@@ -499,7 +499,11 @@ impl ArchiveHost for SiteHost<'_> {
         let done = graftyard_lookup::commit_as(&b, chain, &record, rid, cmd).await?;
         match done.get("ok").and_then(|o| o.get("index")).and_then(serde_json::Value::as_u64) {
             Some(i) => Ok(Ok(Index(i))),
-            None => Ok(Err(done)),
+            None => {
+                // A refusal is planned again next step; logged so a run that never commits says why.
+                console_log!("network gc {chain}: not committed: {done}");
+                Ok(Err(done))
+            }
         }
     }
 

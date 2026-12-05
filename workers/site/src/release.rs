@@ -117,6 +117,9 @@ pub async fn record_for(env: &Env, chain: ChainId) -> Result<PlacementRecord, St
     match chain {
         ChainId::Authz(owner) | ChainId::Identity(owner) => crate::member::owner_record(env, owner).await,
         ChainId::Repo(repo) => crate::member::owner_record(env, crate::member::repo_owner(env, repo).await?).await,
+        // A network chain lives under its root's owner (`archive::network_fold`), not the genesis: F229's network
+        // run reads it as a dep, and under `system_record` that read failed, so every run was refused `NotRead`.
+        ChainId::Network(n) => crate::member::owner_record(env, crate::member::repo_owner(env, n.root()).await?).await,
         c => system_record(env, c).await,
     }
 }
