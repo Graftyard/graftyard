@@ -7,9 +7,9 @@
 // lm3-inrepo.md, lf7.md, lf8.md, tests/m6/results/m6-wp2.md, bf53.md and bm6-lifeboat.md, tests/am4/results/am4-wp1.md,
 // am4-wp2.md and lf18.md, and tests/m7/results/m7-wp1-smoke.md, m7-wp9-bf80.md, m7-wp10-bf82.md, m7-wp11-bf83.md, m7-wp11-f264.md,
 // bf85.md, m7-wp3-bf66.md, bf84-rerun.md, m7-wp6-bf65.md, m7-wp7-restore.md, m7-wp7-restore-time.md, bf86-caps.md,
-// m7-wp3-managed-row.md, m7-wp3-front-content-row.md, m7-wp7-lifeboat-restore.md, m7-wp4-bf62.md, m7-wp5-bf64.md, f280-residency-hosted.md, f280-residency-rerun.md, tests/am3/results/fork-hosted-plan.md
+// m7-wp3-managed-row.md, m7-wp3-front-content-row.md, m7-wp7-lifeboat-restore.md, m7-wp4-bf62.md, m7-wp5-bf64.md, f280-residency-hosted.md, f280-residency-rerun.md, m7-wp14-deployments-design.md, m7-wp7-l010.md, tests/am3/results/fork-hosted-plan.md
 // and lf19.md. The plan wins wherever this file is shorter or older.
-export const asOf = '4 December 2026';
+export const asOf = '5 December 2026';
 const row = (id: string) => ` <span class="rid">${id}</span>`;
 
 export type State = 'done' | 'now' | 'next';
@@ -157,10 +157,10 @@ const plan: Milestone[] = [
         'Forks: <code>gh repo fork</code> into the base\'s network with no pack copied, a stopped fork create finished, a pull request from another network refused, and a fork\'s pull request merged at its reviewed head while a later push was not' + row('BF-79'),
         'Fork mode end to end: an assigned issue became a task in a workspace fork, with the lease on the base held by the agent and the draft pull request opened on the base from the fork' + row('LM-3 A3'),
         'In fork mode, no Sandbox starts until the workspace fork is ready, 500 of 500 pushes and mints outside a task\'s reach refused, and a pinned controller held tasks through a blocked deploy token' + row('F319, LF-9, F299'),
+        'The fork-mode session URL: a reviewer who can read the private base reads a task\'s session log from the draft\'s commit, the fork stays hidden from them, and an anonymous read is refused; a prompt-only task opened its draft on the base' + row('LF-10, LM-3'),
         'Assigning the agent through GraphQL, rotating its keys with no new script version, agent audit fields, a task with failing tests pushing nothing, per-org limits, and a third-party agent end to end' + row('LF-19'),
       ] },
       { title: 'Still to pass', items: [
-        'The fork-mode session URL, read by a reviewer with no access to the fork. Built, not yet run hosted' + row('LF-10'),
         'The provenance row moves to Milestone 7\'s gate, where the vault restore it needs is now built' + row('L0-10'),
       ] },
     ],
@@ -222,12 +222,14 @@ const plan: Milestone[] = [
         'Per-tenant caps: a capped account held to its limits while another account\'s pushes stayed at their baseline' + row('BF-86'),
         'Residency: every rule held, and a fork from another region pushing into an EU network left no object outside the network\'s own regions' + row('BF-86'),
         'Managed cell accounts behind a front: public rate limits with retry-after, each tenant\'s App key minting only for that tenant, a tenant whose stored keys were lost signing again 13.1 s after new ones were drawn, and a new account\'s content limit counted once at the front across two cells, refused at its 21st write' + row('M7-WP3'),
+        'Deployment approvals: a job gated on a protected environment was never offered to a stock runner until a required reviewer approved it, a writer\'s approval and an admin bypass were refused, a rejection failed the run, and deleting the environment failed the waiting job' + row('BF-86'),
         'Metadata child groups under load: a split during 18,826 commands in 24 minutes, none refused with 503, no storage-full error, feed cursors kept and deliveries in order' + row('BF-62'),
       ] },
       { title: 'Still to pass', items: [
         'The last line of the metadata split, the half that moves to the child group, and feed cursors kept through an idle restart' + row('BF-62'),
         'Leaving single-site evaluation mode: the moves, writes and vendor refusal passed hosted; member registry rows still name the old site' + row('BF-64'),
-        'SAML, SCIM and LDAP, deployment approvals and a container registry' + row('BF-86'),
+        'Provenance read back after a vault restore, with 5,000 agent commits: the first hosted run stopped on its own limits, and the rerun is under way' + row('L0-10'),
+        'SAML, SCIM and LDAP, deployment records and statuses, and a container registry' + row('BF-86'),
         'S/MIME-signed commits, set aside for now' + row('BF-83'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
