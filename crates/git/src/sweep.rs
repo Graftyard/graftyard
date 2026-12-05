@@ -70,7 +70,8 @@ pub trait RequestSource {
     async fn gc(&self, _chain: ChainId) -> Option<GcRead> {
         None
     }
-    /// The owner record of the network whose packs `chains` name (its root's chain first): its
+    /// The owner record of the network whose packs `chains` name: callers pass the root's chain alone, since a network's
+    /// objects follow its root owner's record, never a fork chain's (F320). Its
     /// `PlacementRecord::content_sites` are the buckets that hold them. A `*2w` record's Witness holds no content, so
     /// its bucket is never filled (F317). `Ok(None)`: no record, every bucket listed counts. `Err`: unknown this run,
     /// which then fills nothing and deletes no replaced pack of the network.
@@ -321,6 +322,19 @@ pub fn decide(
                 unmarked.insert(m.chain);
             }
         }
+        // F229: a member's pack that the root's network run consumed goes by the root's run, once a later network run
+        // confirmed it when it expired anything, and while every pack the root keeps is marked and held.
+        let root = ChainId::Repo(network.root());
+        if !replaced
+            && let Some(Some(m)) = &marker
+            && m.chain != root
+            && let Some(g) = gc.get(&root).filter(|g| g.member_deletable(id, now))
+        {
+            replaced = ready(g);
+            if !replaced {
+                unmarked.insert(root);
+            }
+        }
         match marker {
             Some(_) if replaced => gc_delete(&mut plan, network, id, held, ix.markers.get(&id).unwrap()),
             Some(body) => committed(&mut plan, id, body, held, ix.markers.get(&id).unwrap(), &sites, &content),
@@ -454,8 +468,8 @@ pub async fn refill_run<B: Bucket, R: RequestSource>(
                 uploads: Vec::new(),
             });
         }
-        let chains: Vec<ChainId> = std::iter::once(ChainId::Repo(n.root())).chain(marked_chains(*n, &views)).collect();
-        match records.owner_record(&chains).await {
+        // The network root owner's record alone (F320): a fork chain's owner may be placed elsewhere.
+        match records.owner_record(&[ChainId::Repo(n.root())]).await {
             Ok(Some(r)) if !r.content_sites().iter().any(|s| *s == lost || *s == spare) => continue,
             Ok(_) => {}
             Err(StoreError(e)) => {
@@ -718,7 +732,15 @@ async fn sweep_metered<B: Bucket, R: RequestSource>(
         .collect()
         .await;
     let mut gc = BTreeMap::new();
-    for chain in marked_chains(network, &views) {
+    let marked = marked_chains(network, &views);
+    // F229: a member's packs a network run consumed are named in the root's GC read, so the root's is read whenever a
+    // fork has marked packs, whether or not the root itself has any.
+    let root = ChainId::Repo(network.root());
+    let forks = marked.iter().any(|c| *c != root);
+    for chain in marked.into_iter().chain(forks.then_some(root)) {
+        if gc.contains_key(&chain) {
+            continue;
+        }
         if let Some(g) = requests.gc(chain).await {
             gc.insert(chain, g);
         }
@@ -728,9 +750,9 @@ async fn sweep_metered<B: Bucket, R: RequestSource>(
     let fills = |p: &Plan| p.actions.iter().any(|a| matches!(a, Action::Fill { .. }));
     let mut content = None;
     if !gc.is_empty() || fills(&decide(network, &views, &lookups, &gc, now, None)) {
-        let chains: Vec<ChainId> =
-            std::iter::once(ChainId::Repo(network.root())).chain(marked_chains(network, &views)).collect();
-        match requests.owner_record(&chains).await {
+        // The network root owner's record alone (F320): a fork chain's owner may be placed elsewhere, and its record
+        // read in place of the root's once filled a `Tri` fork's packs of an `Eu2w` network into the Witness bucket.
+        match requests.owner_record(&[ChainId::Repo(network.root())]).await {
             Ok(r) => content = r.map(|r| SiteSet::of(r.content_sites())),
             Err(_) => {
                 gc.clear();
@@ -1187,6 +1209,28 @@ mod tests {
         put_mark(&third.b[1], id, &marker(2, 40));
         third.run(&tri, T0 + 100 * H);
         assert!(third.has(0, &pack_key(id)) && third.has(2, &pack_key(id)));
+        // F320: a fork chain's pack of the `Eu2w` network, whose owner is `Tri`, while the root's record does not read
+        // this run: the fork owner's record is never taken in its place, so nothing goes to the Witness's bucket.
+        struct ForkOnly;
+        impl RequestSource for ForkOnly {
+            async fn request(&self, _c: ChainId, _id: RequestId) -> Result<Option<RequestRow>, StoreError> {
+                Ok(None)
+            }
+            async fn owner_record(&self, chains: &[ChainId]) -> Result<Option<PlacementRecord>, StoreError> {
+                match chains.iter().find(|c| **c != ChainId::Repo(NET.root())) {
+                    Some(_) => Ok(Some(PlacementRecord { name: graftyard_types::PlacementName::Tri, ..eu2w() })),
+                    None => Err(StoreError("the root's Names shard did not answer".into())),
+                }
+            }
+        }
+        let fork = Bed::new();
+        let fork_chain = ChainId::Repo(graftyard_types::RepoId(DbId(90)));
+        let meta = ObjectMeta { chain: fork_chain, request: rid(2) }.to_pairs().to_vec();
+        fork.b[1].plant(&pack_key(id).to_string(), &body(2), Timestamp(T0), &meta);
+        put_mark(&fork.b[1], id, &Marker { chain: fork_chain, ..marker(2, 40) });
+        let r = block_on(sweep(NET, &fork.buckets(), &ForkOnly, Timestamp(T0 + 100 * H), usize::MAX)).unwrap();
+        assert!(r.plan.actions.iter().all(|a| !matches!(a, Action::Fill { .. })), "{:?}", r.plan.actions);
+        assert!(!fork.has(2, &pack_key(id)), "a fork owner's record never places the network's packs");
     }
 
     struct Bed {
@@ -1389,6 +1433,7 @@ mod tests {
             keep: vec![live_ref],
             windows: Windows { consumed_keep_ms: keep_ms, ..Windows::DEFAULT },
             expired: None,
+            ..GcRead::default()
         };
         let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(g), None);
         let gone = |id: PackId| (0..3).all(|s| !bed.has(s, &pack_key(id)) && !bed.has(s, &mark_key(id)));
@@ -1415,6 +1460,72 @@ mod tests {
         assert!(kept(live) && kept(later), "the kept pack and a push above the run's cover stay");
         // Nothing is left to do, and no orphan rule brings anything back.
         assert!(bed.run(&rows, T0 + 100 * H).plan.actions.is_empty());
+    }
+
+    /// F229 (`decisions/DECISIONS.md`, "`network-gc`"): a fork's pack that the root's expiring network run consumed
+    /// stays past the keep window while no later network run confirmed the run, since a lagging disk's rescue of a stale
+    /// push may need it; once a confirming run commits, it goes after the window, as a root pack would. The root's
+    /// own pack consumed by the same held run waits too.
+    #[test]
+    fn a_held_network_runs_member_packs_wait_for_the_confirming_run() {
+        use crate::gc::{GcRun, NetworkRun, Windows};
+        let bed = Bed::new();
+        let fork = ChainId::Repo(RepoId(DbId(77)));
+        let (member, promoted, live) = (pid(1, T0), pid(2, T0), pid(4, T0));
+        let fork_mark = Marker { chain: fork, ..marker(1, 6) };
+        for b in &bed.b {
+            for (id, n) in [(member, 1), (promoted, 2), (live, 4)] {
+                put_pack(b, id, n, rid(n), T0);
+            }
+            put_mark(b, member, &fork_mark);
+            put_mark(b, promoted, &marker(2, 20));
+            put_mark(b, live, &marker(4, 30));
+        }
+        let keep_ms = 2 * H;
+        let run = |index: u64| GcRun {
+            index: Index(index),
+            at: Timestamp(T0),
+            read_at: Index(index - 1),
+            moves: 0,
+            pruned: Index(0),
+            covered: Index(0),
+            keep: vec![live],
+            consumed: if index == 30 { vec![promoted] } else { vec![] },
+        };
+        let live_ref = crate::PackRef::Stored {
+            id: live,
+            checksum: marker(4, 30).checksum,
+            bytes: marker(4, 30).bytes,
+            sites: graftyard_types::SiteSet(7),
+        };
+        let expiring =
+            (Index(30), NetworkRun { expired: true, confirms: None, members: vec![(RepoId(DbId(77)), vec![member])] });
+        let held = GcRead {
+            runs: vec![run(30)],
+            keep: vec![live_ref.clone()],
+            windows: Windows { consumed_keep_ms: keep_ms, ..Windows::DEFAULT },
+            expired: Some(Index(30)),
+            network: vec![expiring.clone()],
+            confirmed: None,
+        };
+        let kept = |id: PackId| (0..3).all(|s| bed.has(s, &pack_key(id)) && bed.has(s, &mark_key(id)));
+        let gone = |id: PackId| (0..3).all(|s| !bed.has(s, &pack_key(id)) && !bed.has(s, &mark_key(id)));
+        let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(held), None);
+        bed.run(&rows, T0 + 100 * H);
+        assert!(kept(member) && kept(promoted), "an unconfirmed expiring run's consumed packs stay past the window");
+        let confirming = (Index(32), NetworkRun { expired: false, confirms: Some(Index(30)), members: vec![] });
+        let confirmed = GcRead {
+            runs: vec![run(30), run(32)],
+            keep: vec![live_ref],
+            windows: Windows { consumed_keep_ms: keep_ms, ..Windows::DEFAULT },
+            expired: Some(Index(30)),
+            network: vec![expiring, confirming],
+            confirmed: Some(Index(30)),
+        };
+        let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(confirmed), None);
+        bed.run(&rows, T0 + keep_ms);
+        assert!(gone(member) && gone(promoted), "after the confirming run, the held run's packs go");
+        assert!(kept(live));
     }
 
     /// F290: on BF-84 every pack holding a force-pushed blob left the buckets after its windows and every shard
@@ -1468,6 +1579,7 @@ mod tests {
             keep: vec![live_ref],
             windows: Windows { consumed_keep_ms: keep_ms, ..Windows::DEFAULT },
             expired: Some(Index(30)),
+            ..GcRead::default()
         };
         let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(g.clone()), None);
         // An unpinned clone's lookup on the home bucket: no manifest chain here, so it reads the entry.

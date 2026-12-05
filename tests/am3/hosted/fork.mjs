@@ -20,6 +20,8 @@
 //             holds gh's `mergePullRequest` at the edge (test-faults `x-graft-merge-hold-ms`) and the line pushes to
 //             the fork during the hold
 //   lf9 | b036 | a3 | a3inrepo | l012      the fork-mode lines (see each)
+//   lf10      LF-10: m3-reader (read on the private base only) reads a3's session URL from the draft's trailer
+//   held | free  F299's pinned hold: HELD_N held fork-mode tasks started (ids in <out>/held.json), then released
 //   teardown  forks and repositories deleted (j2's with m3-admin), the org's mode back to in_repo
 // Each appends JSON rows to <out>/<line>.jsonl and prints `VERDICT <line> PASS|FAIL|INCOMPLETE <why>`. No token is
 // printed (`lib.mjs`'s `scan`). Tokens of graftyard-agent and graftyard-workspace come from the probe's `/mint`.
@@ -230,8 +232,26 @@ const commitOn = (g, path, k) => {
 // The edge's `server-timing` stages as a map (the last of a repeated name).
 const stages = (t) => Object.fromEntries(String(t ?? "").split(", ").filter(Boolean).map((x) => { const [k, d] = x.split(";dur="); return [k, Number(d)]; }));
 
+// m3-reader (`inrepo.mjs`'s): a user outside both orgs, invited with read on the base only, with a PAT.
+const READER = { id: 7100011, login: "m3-reader" };
+const READER_FILE = `${K}/reader.token`;
+const reader = () => (existsSync(READER_FILE) ? secret(readFileSync(READER_FILE, "utf8").trim()) : null);
+// LM-3 clause 1 and A3's task API: the task's `pr_number` and the draft's `graftyard_agent` (its `AgentMeta`) under
+// the agent media type, which must name the task and its requester.
+async function agentMeta(t, pr) {
+  const got = await task(t.id);
+  const p = await api("GET", `${V3}/pulls/${pr.number}`, admin, undefined, { accept: "application/vnd.graftyard.agent+json" });
+  const me = (await api("GET", "/api/v3/user", admin)).body?.login;
+  const meta = p.body?.graftyard_agent;
+  ev({ pr_number: got?.pr_number, graftyard_agent: meta ?? null, requester_expected: me });
+  check(got?.pr_number === pr.number, `the task's pr_number is the draft #${pr.number} (${got?.pr_number})`);
+  check(meta?.session === t.id && meta?.app_id === AGENT_APP && meta?.requester?.login === me,
+    `the draft's AgentMeta names the task, graftyard-agent and its requester ${me}`);
+}
+
 if (line === "repo") {
-  const made = await api("POST", "/api/v3/orgs/m3org/repos", admin, { name, private: false, auto_init: true });
+  // PRIVATE=1 (LF-10): a private base, so its workspace fork is private too and a base reader cannot read it.
+  const made = await api("POST", "/api/v3/orgs/m3org/repos", admin, { name, private: process.env.PRIVATE === "1", auto_init: true });
   ev({ create: R, status: made.status, id: made.body?.id });
   if (made.status !== 201) process.exit(1);
   const g = await clone();
@@ -458,9 +478,14 @@ if (line === "repo") {
   ev({ rule_removed: (await api("DELETE", `${V3}/branches/main/protection`, admin)).status });
   px.close();
 } else if (line === "lf9") {
-  // LF-9's fork lines, with the org in fork mode and a live task whose fork exists.
+  // LF-9's fork lines, with the org in fork mode and a live task whose fork exists. fh1's counts held, but 56 of its
+  // 100 agent pushes to the fork were "agent admission full" and the rest were F203's refusal, so neither showed the
+  // token rule: a push refused on admission is sent again after its retry-after (up to 5 times), and each push
+  // records its HTTP status when git names one, so the counts below are the rule's refusals.
   await setMode("fork");
   const g = await clone();
+  const other = `${name}-other`;
+  ev({ other_repo: (await api("POST", "/api/v3/orgs/m3org/repos", admin, { name: other, private: true, auto_init: true })).status });
   const id = await liveTask(g, "lf9 fork");
   check(!!id, "a live fork-mode task");
   if (id) {
@@ -468,20 +493,121 @@ if (line === "repo") {
     check(!!fork, `the workspace fork ${WS} exists`);
     const ag = await tok("agent", { repositories: [name], graftyard_task: id });
     const ws = await tok("workspace", { repositories: [name], graftyard_task: id }, INST.ws_org).catch((e) => (ev({ ws_mint: short(e.message) }), null));
-    const a = [], b = [], c = [], d = [];
+    const a = [], b = [], c = [], d = [], e = [];
     const gf = await clone(admin, WS).catch(() => null);
-    for (let i = 0; i < N; i++) { commitAt(g, `lf9/a${i}.txt`, `a${i}`); g.as(ag); a.push(pushResult(g.run(["push", "-q", "origin", `HEAD:refs/heads/graftyard/${id}/a${i}`]))); }
-    if (gf) for (let i = 0; i < N; i++) { commitAt(g, `lf9/b${i}.txt`, `b${i}`); g.as(ag); b.push(pushResult(g.run(["push", "-q", gf.url, `HEAD:refs/heads/graftyard/${id}/b${i}`]))); }
-    if (ws) for (let i = 0; i < N; i++) { commitAt(g, `lf9/c${i}.txt`, `c${i}`); g.as(ws); c.push(pushResult(g.run(["push", "-q", "origin", `HEAD:refs/heads/graftyard/${id}/c${i}`]))); }
+    const pushAs = async (who, url, ref) => {
+      for (let k = 0; ; k++) {
+        g.as(who);
+        const r = g.run(["push", "-q", url, ref]);
+        const wait = r.ok ? null : r.out.match(/agent admission full, retry after (\d+)s/)?.[1];
+        if (wait && k < 5) { await sleep(Number(wait) * 1000); continue; }
+        return r.ok ? "accepted" : (r.out.match(/returned error: \d+/)?.[0] ?? pushResult(r));
+      }
+    };
+    for (let i = 0; i < N; i++) { commitAt(g, `lf9/a${i}.txt`, `a${i}`); a.push(await pushAs(ag, "origin", `HEAD:refs/heads/graftyard/${id}/a${i}`)); }
+    if (gf) for (let i = 0; i < N; i++) { commitAt(g, `lf9/b${i}.txt`, `b${i}`); b.push(await pushAs(ag, gf.url, `HEAD:refs/heads/graftyard/${id}/b${i}`)); }
+    if (ws) for (let i = 0; i < N; i++) { commitAt(g, `lf9/c${i}.txt`, `c${i}`); c.push(await pushAs(ws, "origin", `HEAD:refs/heads/graftyard/${id}/c${i}`)); }
     for (let i = 0; i < N; i++) d.push(String((await ghs({ repositories: [name], graftyard_task: id })).status));
-    const [ca, cb, cc, cd] = [count(a), count(b), count(c), count(d)];
-    ev({ agent_to_base: ca, agent_to_fork: cb, workspace_to_base: cc, third_app: cd });
+    // A repository that is neither the base nor its fork, named by graftyard-workspace's install on the base's org.
+    for (let i = 0; i < N; i++) e.push(String((await mint("workspace", { repositories: [other], graftyard_task: id })).status));
+    const [ca, cb, cc, cd, ce] = [count(a), count(b), count(c), count(d), count(e)];
+    ev({ agent_to_base: ca, agent_to_fork: cb, workspace_to_base: cc, third_app: cd, fourth_repo: ce });
     check(!ca.accepted && total(ca) === N, `${N} of ${N} graftyard-agent pushes to the base refused`);
     check(!cb.accepted && total(cb) === N, `${N} of ${N} graftyard-agent pushes to the fork refused`);
     check(!cc.accepted && total(cc) === N, `${N} of ${N} graftyard-workspace pushes to the base refused`);
     check(!cd["201"] && total(cd) === N, `${N} of ${N} third-App task mints refused`);
+    check(!ce["201"] && total(ce) === N, `${N} of ${N} task mints for a repository neither the base nor its fork refused`);
   }
   await endTask(g, id);
+  ev({ delete_other: (await api("DELETE", `/api/v3/repos/m3org/${other}`, admin)).status });
+} else if (line === "lf10") {
+  // LF-10 (`build/BUILD-PLAN.md`, AM3-WP4): the fork-mode a3 task's session URL, from the draft's commit trailer
+  // `Graftyard-Session:`, read by m3-reader, who reads the private base and has no access to its private workspace
+  // fork. Pass: the page (HTML) and the JSON both 200 with the task's log, from the fork; the URL names the base, never
+  // the fork. Controls: m3-reader's reads of the fork itself are 404, and an anonymous read of the URL is 404.
+  const a3 = JSON.parse(readFileSync(join(out, "a3-task.json"), "utf8"));
+  const { id: rid, login } = READER;
+  await must(`names:${accountShard(rid)}`, { cred: OP, op: { PutAccount: { id: rid, suspended: false, sessions_not_before: 0 } } });
+  await must(`names:${loginShard(login)}`, { cred: OP, op: { ClaimLogin: { login, kind: "User", account: rid } } }, "Taken");
+  await must(`names:${accountShard(rid)}`, { cred: OP, op: { SetAccountLogin: { account: rid, login } } });
+  await must(`names:${accountShard(rid)}`, { cred: OP, op: { InitPlacement: { owner: rid, record: { name: "Tri", sites: [0, 1, 2], home: 0, generation: 1, moving_from: null, at: 5 } } } }, "RecordExists");
+  await must(`authz:${rid}`, { cred: OP, op: { Open: { kind: "User", enterprise: null } } }, "AlreadyOpened");
+  await must(`identity:${rid}`, { cred: OP, op: { Create: { login, kind: "User", created: Date.now() } } }, "AlreadyCreated");
+  let rt = reader();
+  if (!rt) { rt = await pat(rid, "LF-10 base reader"); writeFileSync(READER_FILE, rt, { mode: 0o600 }); }
+  const inv = await api("PUT", `${V3}/collaborators/${login}`, admin, { permission: "pull" });
+  const list = await api("GET", `/api/v3/user/repository_invitations?repo=${R}`, rt);
+  const iid = (Array.isArray(list.body) ? list.body : []).find((x) => x.repository?.full_name === R)?.id;
+  const acc = iid ? await api("PATCH", `/api/v3/user/repository_invitations/${iid}?repo=${R}`, rt) : { status: "no invitation" };
+  const perm = await api("GET", `${V3}/collaborators/${login}/permission`, admin);
+  ev({ invite: inv.status, accept: acc.status, reader_permission: perm.body?.role_name });
+  const base = await api("GET", V3, rt);
+  const wsRead = await api("GET", `/api/v3/repos/${WS}`, rt);
+  const wsAdmin = await api("GET", `/api/v3/repos/${WS}`, admin);
+  ev({ base_private: base.body?.private, reader_base: base.status, reader_fork: wsRead.status, fork_private: wsAdmin.body?.private });
+  check(base.status === 200 && base.body?.private === true, "m3-reader reads the private base");
+  check(wsRead.status === 404 && wsAdmin.body?.private === true, `m3-reader has no access to the private workspace fork ${WS} (${wsRead.status})`);
+  // The session URL as a reader finds it: the trailer of the draft's commit, read by m3-reader on the base.
+  const commits = await api("GET", `${V3}/pulls/${a3.pr}/commits`, rt);
+  const msgs = (Array.isArray(commits.body) ? commits.body : []).map((c) => c.commit?.message ?? "");
+  const url = msgs.map((m) => m.match(/^Graftyard-Session: (\S+)$/m)?.[1]).find(Boolean);
+  ev({ pr_commits: commits.status, n: msgs.length, session_url: url ? url.replace(EDGE, "<edge>") : null });
+  check(!!url, "the draft's commit carries a Graftyard-Session trailer, read by m3-reader");
+  if (url) {
+    const path = url.replace(/^https?:\/\/[^/]+/, "");
+    check(path === `/${R}/_graftyard/sessions/${a3.id}` && !url.includes(WS) && !url.includes("-agents/"),
+      `the session URL names the base ${R} and the task, never the fork`);
+    const get = async (tok, acceptJson) => {
+      const headers = { "user-agent": "graftyard-lf10", accept: acceptJson ? "application/json" : "text/html" };
+      if (tok) headers.authorization = `token ${tok}`;
+      const r = await fetch(`${EDGE}${path}`, { headers, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+      return { status: r.status, type: r.headers.get("content-type"), text: await r.text() };
+    };
+    let page, json;
+    for (let i = 0; i < 6; i++) {
+      [page, json] = [await get(rt, false), await get(rt, true)];
+      if (page.status !== 503 && json.status !== 503) break;
+      await sleep(5000);
+    }
+    let log = null;
+    try { log = JSON.parse(json.text); } catch {}
+    ev({ page: { status: page.status, type: page.type, bytes: page.text.length, names_fork: page.text.includes(WS) },
+      json: { status: json.status, type: json.type, schema: log?.schema, id: log?.id, harness: log?.harness?.name, pushes: log?.pushes?.length, prs: log?.prs } });
+    check(json.status === 200 && log?.schema === 1 && log?.id === a3.id, `the JSON serves the task's log to m3-reader (${json.status})`);
+    check(page.status === 200 && /text\/html/.test(page.type ?? "") && page.text.includes(`Session ${a3.id}`),
+      `the page serves the task's log to m3-reader (${page.status})`);
+    check(!page.text.includes(WS) && !json.text.includes(WS), "neither the page nor the JSON names the fork");
+    // Where the log lives: the fork's session ref (read by m3-admin), not the base's.
+    const ref = `refs/graftyard/sessions/${a3.id}`;
+    // A v2 fetch whose ref-prefix is the session ref: `ls-remote` sends none and so never lists it (B0-37).
+    const has = (repo) => {
+      const g = new Git(repo).as(admin);
+      g.run(["init", "-q", g.wt], g.dir);
+      return g.run(["-c", "protocol.version=2", "fetch", "-q", g.url, `+${ref}:refs/remotes/s`]).ok;
+    };
+    const [onFork, onBase] = [has(WS), has(R)];
+    ev({ ref_on_fork: !!onFork, ref_on_base: !!onBase });
+    check(!!onFork && !onBase, "the log's ref is on the fork and not on the base: the page read it from the fork");
+    const anon = await get(null, true);
+    ev({ anonymous: anon.status });
+    check(anon.status === 404, `an anonymous read of the private base's session URL is 404 (${anon.status})`);
+  }
+} else if (line === "held" || line === "free") {
+  // F299's pinned hold (`fork-row.sh pinhold`): `held` starts HELD_N (default 2) fork-mode tasks whose harness holds
+  // while `hold/<task>` exists, waits for each to run, and saves their ids to <out>/held.json; `free` releases and
+  // cancels them.
+  const g = await clone();
+  const f = join(out, "held.json");
+  if (line === "held") {
+    await setMode("fork");
+    const ids = [];
+    for (let i = 0; i < Number(process.env.HELD_N ?? 2); i++) {
+      const id = await liveTask(g, `pinhold ${i}`);
+      check(!!id, `held task ${i} in progress`);
+      if (id) ids.push(id);
+    }
+    writeFileSync(f, JSON.stringify(ids));
+  } else for (const id of existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : []) await endTask(g, id);
 } else if (line === "b036") {
   // B0-36's fork push after cancel: the workspace token pushes N times to the fork under the cancelled task's prefix.
   await setMode("fork");
@@ -535,6 +661,7 @@ if (line === "repo") {
   }, 8 * 60_000, 5000);
   ev({ draft: pr ? { number: pr.number, draft: pr.draft, head_repo: pr.head?.repo?.full_name } : null });
   check(!!pr && pr.draft === true && pr.head?.repo?.full_name === (fork ? WS : R), `the draft PR on the base from ${fork ? WS : R}`);
+  if (pr) writeFileSync(join(out, `${line}-task.json`), JSON.stringify({ id: t.id, pr: pr.number }));
   // fh3, F273: GraphQL names the same head repository and its owner as REST.
   const g = pr && await gql(admin, "query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){pullRequest(number:$k){isCrossRepository headRepository{nameWithOwner} headRepositoryOwner{login}}}}", { o: "m3org", n: name, k: pr.number });
   const gp = g?.body?.data?.repository?.pullRequest;
@@ -548,6 +675,32 @@ if (line === "repo") {
   check(end === "completed", `the task completes (${end})`);
   check(!still, "no lease of the task after its end");
   if (!fork) check(ws.status === 404, `no workspace fork in in-repo mode (${ws.status})`);
+  if (pr) await agentMeta(t, pr);
+  // LM-3 clause 1's second half (in-repo): a prompt-only task by m3-admin over the task API, not held, runs to its
+  // own draft and completes with pr_number set the same way.
+  if (!fork && process.env.PROMPT_ONLY === "1") {
+    const c = await api("POST", `${V1}/tasks`, admin, { prompt: "fork row prompt-only", summary: "prompt-only" });
+    ev({ prompt_only: c.status, id: c.body?.id });
+    check(c.status === 201, "the prompt-only task is created over the task API");
+    if (c.status === 201) {
+      const pt = { id: c.body.id };
+      const seen = [];
+      const fin = await until(`${pt.id} final`, async () => {
+        const s = (await task(pt.id))?.state;
+        if (s && seen.at(-1) !== s) seen.push(s);
+        return ["completed", "failed", "cancelled"].includes(s) ? s : null;
+      }, 12 * 60_000, 3000);
+      ev({ prompt_only_states: seen });
+      check(fin === "completed" && seen.includes("in_progress"), `the prompt-only task reaches in_progress, then completes (${seen.join(" > ")})`);
+      const ppr = await until("the prompt-only draft", async () => {
+        const r = await api("GET", `${V3}/pulls?state=all&per_page=50`, admin);
+        return (Array.isArray(r.body) ? r.body : []).find((p) => p.head?.ref?.startsWith?.(`graftyard/${pt.id}`));
+      }, 2 * 60_000, 5000);
+      ev({ prompt_only_draft: ppr ? { number: ppr.number, draft: ppr.draft, head_repo: ppr.head?.repo?.full_name } : null });
+      check(!!ppr && ppr.draft === true && ppr.head?.repo?.full_name === R, `the prompt-only task's draft on the base from ${R}`);
+      if (ppr) await agentMeta(pt, ppr);
+    }
+  }
 } else if (line === "l012") {
   // L0-12, the Graftyard-run kind in fork mode: m3-member's Exclusive lease on `l012/<tag>/**`, AgentsExclusive; the
   // live task's graftyard-workspace token pushes N times to the fork under its prefix with paths in the scope.
@@ -625,6 +778,13 @@ if (line === "repo") {
   for (const f of [...names, `${FORKER.login}/${name}-stopped`, `${FORKER.login}/${name}-big`, `${FORKER.login}/${name}-big2`]) ev({ delete: f, status: (await api("DELETE", `/api/v3/repos/${f}`, t ?? admin)).status });
   const j2 = existsSync(join(out, "j2forks.json")) ? JSON.parse(readFileSync(join(out, "j2forks.json"), "utf8")) : [];
   for (const f of [...j2, WS, `${R}-x`, `m3org/${name}-big`, `m3org/${name}-big2`, R]) ev({ delete: f, status: (await api("DELETE", `/api/v3/repos/${f}`, admin)).status });
+  const rt = reader();
+  if (rt) {
+    const h = createHash("sha256").update("graftyard/token/").update(rt.slice(4, 34)).digest();
+    await must(`tokens:${h.readUInt32BE(0) % 3072}`, { cred: OP, op: { Revoke: { hash: [...h] } } }, "NoToken", "AlreadyRevoked");
+    writeFileSync(READER_FILE, "", { mode: 0o600 });
+    ev({ reader_pat: "revoked" });
+  }
   await setMode("in_repo");
   await must(`authz:${FORK_ORG.id}`, { cred: OP, op: { Uninstall: { id: INST.ws_org } } }, "NotFound");
   ev({ policy: (await api("PUT", `${V1}/agents/policy`, admin, { leases: "advisory" })).status });
@@ -635,7 +795,7 @@ if (line === "repo") {
     ev({ forker_pat: "revoked" });
   }
 } else {
-  console.error("line: repo reader big forks stopped cross j2forks j2 forksgone siteclones leader lf9 b036 a3 a3inrepo l012 teardown");
+  console.error("line: repo reader big forks stopped cross j2forks j2 forksgone siteclones leader lf9 lf10 held free b036 a3 a3inrepo l012 teardown");
   process.exit(2);
 }
-if (!["repo", "teardown", "forksgone"].includes(line)) verdict();
+if (!["repo", "teardown", "forksgone", "free"].includes(line)) verdict();

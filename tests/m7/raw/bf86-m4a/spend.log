@@ -1,0 +1,13 @@
+2026-12-05T16:45:00Z before state: $0
+2026-12-05T16:45:07Z graft-m4a since site $0 (stop $2.00)
+2026-12-05T16:45:11Z before site: $0
+2026-12-05T16:45:13Z graft-m4a since site $0 (stop $2.00)
+2026-12-05T16:46:42Z before edge: $0.0
+2026-12-05T16:46:43Z graft-m4a since site $0.0 (stop $2.00)
+2026-12-05T16:48:43Z during edge: $0.01
+2026-12-05T16:50:44Z during edge: $0.01
+2026-12-05T16:51:06Z before drive: $0.01
+2026-12-05T16:51:07Z graft-m4a since site $0.01 (stop $2.00)
+2026-12-05T16:53:07Z during drive: $0.02
+2026-12-05T16:54:48Z before edge-back: $0.03
+2026-12-05T16:55:50Z before site-back: $0.04

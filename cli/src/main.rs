@@ -312,8 +312,30 @@ enum ImportCmd {
         /// `https://<host>/<owner>/<repo>/files/<sha256>/<name>`. Without it, bodies keep the source's links.
         #[arg(long)]
         host: Option<String>,
+        /// Refuse the repository's import when the archive lacks a file an attachment names. Without it, each such
+        /// attachment is left out and listed with the record that named it.
+        #[arg(long)]
+        strict: bool,
         #[arg(long, default_value = "import")]
         out: PathBuf,
+    },
+    /// Signs one of `import ghes`'s request files with the customer key and sends it to the edge's import route: the
+    /// files its steps name first, then its requests in order. Rerun after a failure; requests already committed join.
+    Send {
+        /// The request file, such as import/requests.json.
+        file: PathBuf,
+        /// The customer's Ed25519 private key: a 64-hex-character seed or a PEM PRIVATE KEY.
+        #[arg(long)]
+        key: PathBuf,
+        /// The edge's base URL (default: https://<zone>).
+        #[arg(long)]
+        edge: Option<String>,
+        /// Send only the requests before this position.
+        #[arg(long)]
+        to: Option<usize>,
+        /// Where each request's answer goes (default: <file>.sent.json beside it).
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -597,8 +619,8 @@ enum OidcCmd {
 
 #[derive(Subcommand)]
 enum SshCmd {
-    /// Creates (or rewrites, or with --delete removes) the zone's Spectrum TCP app on port 22 whose Worker origin is
-    /// the edge. Needs a token with zone Spectrum edit and account Workers Scripts read.
+    /// Creates (or rewrites, or with --delete removes) the zone's Spectrum TCP app on port 22 (or --port) whose
+    /// Worker origin is the edge. Needs a token with zone Spectrum edit and account Workers Scripts read.
     Spectrum {
         #[arg(long)]
         account: String,
@@ -610,6 +632,9 @@ enum SshCmd {
         /// The edge script.
         #[arg(long)]
         edge: String,
+        /// The app's TCP port. A Pro zone holds one SSH app and one Worker-origin app on any one port.
+        #[arg(long, default_value_t = 22)]
+        port: u16,
         #[arg(long)]
         delete: bool,
     },
@@ -1175,7 +1200,7 @@ fn run(cli: Cli) -> Res<()> {
                 },
             )
         }
-        Cmd::Import { cmd: ImportCmd::Ghes { archive, source, repo, plan, accounts, claimed, host, out } } => {
+        Cmd::Import { cmd: ImportCmd::Ghes { archive, source, repo, plan, accounts, claimed, host, strict, out } } => {
             import::ghes(&import::Opts {
                 archive: &archive,
                 source: &source,
@@ -1184,10 +1209,15 @@ fn run(cli: Cli) -> Res<()> {
                 accounts: accounts.as_deref(),
                 claimed: claimed.as_deref(),
                 host: host.as_deref(),
+                strict,
                 config,
                 out: &out,
             })
         }
+        Cmd::Import { cmd: ImportCmd::Send { file, key, edge, to, out } } => import::send::send(
+            config,
+            &import::send::SendOpts { file: &file, key: &key, edge: edge.as_deref(), to, out: out.as_deref() },
+        ),
         Cmd::Sign { input, out, key, prev } => genesis::sign(&input, &out, &key, prev.as_deref()),
         Cmd::Release { cmd: ReleaseCmd::Entry { spec, out, prev, keys } } => {
             release::entry(config, &spec, &out, prev.as_deref(), keys.as_deref())
@@ -1359,8 +1389,8 @@ fn run(cli: Cli) -> Res<()> {
             println!("JWKS as {}: 200, {keys} keys", oidc::CHECK_AGENT);
             Ok(())
         }
-        Cmd::Ssh { cmd: SshCmd::Spectrum { account, zone, hostname, edge, delete } } => {
-            let done = ssh::spectrum(&cf::Cf::from_env(&account)?, &zone, &hostname, &edge, delete)?;
+        Cmd::Ssh { cmd: SshCmd::Spectrum { account, zone, hostname, edge, port, delete } } => {
+            let done = ssh::spectrum(&cf::Cf::from_env(&account)?, &zone, &hostname, &edge, port, delete)?;
             println!("{done:?}");
             Ok(())
         }

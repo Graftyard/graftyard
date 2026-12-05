@@ -767,6 +767,39 @@ pub fn waiting(mut call: Value, head: &[u8; 20]) -> Value {
     call
 }
 
+/// M7-WP14's deployments (0x15.16): a `create_run_call` whose jobs wait on their environments' protection rules, or
+/// are refused for a name that reads `needs` (`crate::trigger::EnvPlan`), which the shard creates as
+/// `ActionsOp::CreateRunGated`. A call with no gate and no refusal is unchanged. Only a site whose site day set
+/// `GRAFTYARD_ENVIRONMENTS`, and an edge that enabled 0x15.16, sends one.
+pub fn gated(mut call: Value, plan: &crate::trigger::EnvPlan) -> Value {
+    if !plan.is_empty() {
+        call["gates"] = json!(plan.gates);
+        call["refused"] = json!(plan.refused);
+    }
+    call
+}
+
+/// M7-WP14 (0x15.16): the edge's `review_deployments` call for `POST .../pending_deployments` by `admin`, each
+/// environment id with the reviewer the edge matched (`None` for an admin's bypass).
+pub fn review_deployments_call(
+    run: crate::RunId,
+    admin: graftyard_types::AccountId,
+    envs: &[(DbId, Option<graftyard_git::environments::EnvReviewer>)],
+    approve: bool,
+    comment: &str,
+) -> Value {
+    json!({ "op": "review_deployments", "run": run, "admin": admin, "envs": envs, "approve": approve, "comment": comment })
+}
+
+/// The `ReviewDeployments` a `review_deployments_call` asks for.
+pub fn review_deployments_op(b: &Value) -> Result<crate::shard::ActionsOp, String> {
+    let run = serde_json::from_value(b["run"].clone()).map_err(|e| format!("run: {e}"))?;
+    let envs = serde_json::from_value(b["envs"].clone()).map_err(|e| format!("envs: {e}"))?;
+    let approve = b["approve"].as_bool().ok_or("approve")?;
+    let comment = b["comment"].as_str().ok_or("comment")?.into();
+    Ok(crate::shard::ActionsOp::ReviewDeployments { run, envs, approve, comment })
+}
+
 /// `secrets-wait`: `ActionsTrigger`'s `release_secrets` call for `head` of `repo`, naming the gated `branch` and its
 /// pull requests when `on` holds them (0x15.15, after the day that set `GRAFTYARD_SECRETS_BRANCH`), else 0x15.14's.
 pub fn release_call(
@@ -803,6 +836,17 @@ pub fn release_op(b: &Value) -> Result<crate::shard::ActionsOp, String> {
 /// `CreateRunFrom` for a `pull_request` run with a base and a head, `CreateRunOn` for one with a
 /// base alone, else `CreateRunWith` when the call carries permissions, else `CreateRun`.
 pub fn create_run_op(b: &Value) -> Result<(crate::shard::RunKey, crate::shard::ActionsOp), String> {
+    let (key, op) = create_run_held(b)?;
+    // M7-WP14 (0x15.16): the gates wrap the hold or the secrets wait, which a gated job waits behind.
+    if b.get("gates").is_some() || b.get("refused").is_some() {
+        let gates = serde_json::from_value(b["gates"].clone()).map_err(|e| format!("gates: {e}"))?;
+        let refused = serde_json::from_value(b["refused"].clone()).map_err(|e| format!("refused: {e}"))?;
+        return Ok((key, crate::shard::ActionsOp::CreateRunGated { create: Box::new(op), gates, refused }));
+    }
+    Ok((key, op))
+}
+
+fn create_run_held(b: &Value) -> Result<(crate::shard::RunKey, crate::shard::ActionsOp), String> {
     let (key, op) = create_run_op_plain(b)?;
     if b["held"].as_bool() == Some(true) {
         return Ok((key, crate::shard::ActionsOp::CreateRunHeld { create: Box::new(op) }));

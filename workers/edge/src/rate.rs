@@ -18,6 +18,9 @@
 //! - **Content limits.** An issue-family write counts against `content_minute` (80) and `content_hour` (500), and a
 //!   spent window answers GitHub's secondary rate limit. `graftyard-insights` writes and agent-gate approvals are
 //!   exempt from them only; `core` still counts.
+//!   On a managed front the same `content` runs in `api::front_count`, for the writes `graftyard_wire::rate`'s route
+//!   table names, before the request goes to its cell, whose edge counts nothing (`decisions/DECISIONS.md`,
+//!   "`front-content`").
 //! - **Push caps.** With the edge's `PUSH_CAPS` set, a push asks its repository owner's and its network's
 //!   `RateCounter` once each before any byte is read (`POST /push`, F298): the counter checks the `push_bytes` minute,
 //!   takes the push lease, and reserves the push's `Content-Length`, or the rest of the minute's budget when git sent
@@ -583,6 +586,22 @@ async fn push_send(env: &Env, sites: &SiteTable, key: &RateKey, path: &str, body
 #[cfg(feature = "test-faults")]
 pub(crate) async fn push_state(c: &Ctx<'_>, key: &RateKey) -> Result<Response> {
     stub(c.env, c.sites, key)?.fetch_with_str("https://rate/push_state").await
+}
+
+/// Test installs: `key`'s total in `resource`'s `window` (the current one when `None`; the counter answers the one
+/// before it too), from an empty flush under an isolate id no edge uses.
+#[cfg(feature = "test-faults")]
+pub(crate) async fn total(c: &Ctx<'_>, key: &RateKey, resource: &str, window: Option<u64>) -> Result<Response> {
+    let Some(r) = Resource::parse(resource) else { return Response::error("unknown resource", 400) };
+    let window = window.unwrap_or_else(|| key.window_start(r, crate::now().0 / 1_000));
+    let f = Flush {
+        isolate: "bed-total".into(),
+        counts: vec![graftyard_wire::rate::Count { resource: r.name().into(), window, own: 0 }],
+    };
+    match send(c.env, c.sites, key, &f).await {
+        Some(t) => Response::from_json(&json!({ "key": key.name(), "window": window, "totals": t })),
+        None => Response::error("the counter did not answer", 503),
+    }
 }
 
 #[cfg(test)]

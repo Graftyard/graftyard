@@ -17,6 +17,10 @@ use graftyard_types::DbId;
 /// job's own `permissions:`, else the workflow's (`crate::token::declared`). A job with neither is left out.
 pub type Declared = Vec<(u16, PermissionSet)>;
 
+/// Each job whose `environment:` name is an expression, by its position in `job_specs`, with the expression
+/// (M7-WP14's deployments, F257): `JobSpec::environment` holds only a literal name, so the trigger evaluates these.
+pub type EnvExprs = Vec<(u16, String)>;
+
 /// The run's jobs, or the first reason the workflow cannot run: a bad matrix, bad labels, or a job whose `needs`
 /// names a job that is not in the workflow (the parser refuses cycles).
 pub fn job_specs(w: &Workflow) -> Result<Vec<JobSpec>, String> {
@@ -25,10 +29,20 @@ pub fn job_specs(w: &Workflow) -> Result<Vec<JobSpec>, String> {
 
 /// `job_specs` and each job's declared permissions, each matrix leg its own position.
 pub fn job_specs_declared(w: &Workflow) -> Result<(Vec<JobSpec>, Declared), String> {
+    job_specs_all(w).map(|(j, d, _)| (j, d))
+}
+
+/// Each job whose environment name is an expression, by its position in `job_specs` (F257).
+pub fn env_exprs(w: &Workflow) -> Result<EnvExprs, String> {
+    job_specs_all(w).map(|(_, _, e)| e)
+}
+
+fn job_specs_all(w: &Workflow) -> Result<(Vec<JobSpec>, Declared, EnvExprs), String> {
     // Each workflow job's positions in the output, which its dependents' `needs` name.
     let mut at: Vec<Vec<usize>> = vec![Vec::new(); w.jobs.len()];
     let mut out: Vec<JobSpec> = Vec::new();
     let mut declared: Declared = Vec::new();
+    let mut exprs: EnvExprs = Vec::new();
     for i in order(w)? {
         let j = &w.jobs[i];
         let o = ordinary(w, j)?;
@@ -38,10 +52,13 @@ pub fn job_specs_declared(w: &Workflow) -> Result<(Vec<JobSpec>, Declared), Stri
             if let Some(p) = &o.perms {
                 declared.push((out.len() as u16, p.clone()));
             }
+            if let Some(e) = &o.env_expr {
+                exprs.push((out.len() as u16, e.clone()));
+            }
             out.push(o.spec(name, m, needs.clone()));
         }
     }
-    Ok((out, declared))
+    Ok((out, declared, exprs))
 }
 
 /// The workflow's jobs in an order where every need comes first; `needs` are checked acyclic by the parser.
@@ -81,6 +98,8 @@ pub(crate) struct Ordinary {
     pub labels: LabelSet,
     pub steps: Box<str>,
     pub environment: Option<Box<str>>,
+    /// The environment name's expression, when it is one (F257).
+    pub env_expr: Option<String>,
     pub perms: Option<PermissionSet>,
     pub legs: Vec<crate::reusable::Leg>,
 }
@@ -128,14 +147,15 @@ pub(crate) fn ordinary(w: &Workflow, j: &crate::workflow::Job) -> Result<Ordinar
         .collect();
     let steps: Box<str> = runsvc::steps_json(&steps).to_string().into();
     // `environment: prod` or `environment: {name: prod, url: ...}`; an expression is not resolved here, so such a
-    // job reads no environment's rows [inference: no gate names an expression environment].
-    let environment: Option<Box<str>> = j
-        .environment
-        .as_ref()
-        .and_then(|e| e.str().or_else(|| e.get("name")?.str()))
-        .filter(|n| !n.contains("${{"))
-        .map(Into::into);
-    Ok(Ordinary { labels, steps, environment, perms, legs: legs(j)? })
+    // job's spec names no environment, and the trigger evaluates `env_expr` (F257).
+    let name = j.environment.as_ref().and_then(|e| if e.map().is_some() { e.get("name") } else { Some(e) });
+    let environment: Option<Box<str>> =
+        name.and_then(|n| n.str()).filter(|n| !n.contains("${{") && !n.is_empty()).map(Into::into);
+    let env_expr = name.and_then(|n| match &n.t {
+        T::Expr(e) => Some(e.clone()),
+        _ => None,
+    });
+    Ok(Ordinary { labels, steps, environment, env_expr, perms, legs: legs(j)? })
 }
 
 /// Job `j`'s legs: each matrix configuration's name and matrix, named as the runner's `MatrixBuilder` names it, or

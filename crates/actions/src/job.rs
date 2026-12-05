@@ -17,6 +17,9 @@ pub const JOB_LEASE: Duration = Duration::from_secs(600);
 pub const LEASE_REWRITE_UNDER: Duration = Duration::from_secs(300);
 /// A job `Queued` this long gets `QueueExpired` (SHARED, Queue limit) [unverified: GitHub's limit].
 pub const QUEUE_LIMIT: Duration = Duration::from_secs(24 * 3_600);
+/// A job waiting on its environment's reviewers this long fails (`JobState::EnvWait`) [doc: GHES 3.22 "Reviewing
+/// deployments": "Jobs that are not approved within 30 days will fail"].
+pub const GATE_LIMIT: Duration = Duration::from_secs(30 * 24 * 3_600);
 
 fn after(t: Timestamp, d: Duration) -> Timestamp {
     Timestamp(t.0 + d.as_millis() as u64)
@@ -72,6 +75,17 @@ pub enum JobState {
         since: Timestamp,
         head: [u8; 20],
     },
+    /// M7-WP14's deployments (0x15.16): a job whose environment has required reviewers or a wait timer
+    /// (`crate::shard::EnvGate`), waiting where it would have been queued, so its needs all succeeded: since `since`,
+    /// its timer ending at `until`, and `approved` once a reviewer approved it (from the start, for a gate with no
+    /// reviewers). No runner takes it. `EnvApproved` queues it once the timer ended, else marks it approved, and the
+    /// leader's alarm then sends `NeedsMet` at `until` (an event every release reads, so the alarm's 0x15.1 entry
+    /// carries no new variant); `EnvRejected` fails it; an unapproved one fails at `GATE_LIMIT`.
+    EnvWait {
+        since: Timestamp,
+        until: Timestamp,
+        approved: bool,
+    },
 }
 
 impl JobState {
@@ -90,10 +104,13 @@ impl JobState {
         }
     }
 
-    /// When the leader's alarm must act on this job: a lease end, or the queue limit.
+    /// When the leader's alarm must act on this job: a lease end, the queue limit, or an environment gate's timer end or
+    /// expiry.
     pub fn deadline(&self) -> Option<Timestamp> {
         match self {
             JobState::Queued { since, .. } | JobState::SecretsWait { since, .. } => Some(after(*since, QUEUE_LIMIT)),
+            JobState::EnvWait { until, approved: true, .. } => Some(*until),
+            JobState::EnvWait { since, approved: false, .. } => Some(after(*since, GATE_LIMIT)),
             JobState::Assigned { lease_until, .. } | JobState::InProgress { lease_until, .. } => Some(*lease_until),
             _ => None,
         }
@@ -116,6 +133,12 @@ pub enum JobEvent {
     Approved,
     /// `secrets-wait` (0x15.14): `AgentGate` holds for the waiting job's head (`ActionsOp::ReleaseSecrets`).
     GateHeld,
+    /// M7-WP14's deployments (0x15.16): a listed reviewer, or an admin's bypass, approved the job's environment
+    /// (`ActionsOp::ReviewDeployments`).
+    EnvApproved,
+    /// M7-WP14's deployments (0x15.16): a reviewer rejected the job's environment, or the environment was deleted
+    /// (`ActionsOp::ReviewDeployments`, `ActionsOp::EnvDeleted`), or its name could not be known at creation (F257).
+    EnvRejected,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -134,6 +157,7 @@ fn state_name(s: &JobState) -> &'static str {
         JobState::Completed { .. } => "Completed",
         JobState::Held { .. } => "Held",
         JobState::SecretsWait { .. } => "SecretsWait",
+        JobState::EnvWait { .. } => "EnvWait",
     }
 }
 
@@ -150,6 +174,8 @@ fn event_name(e: &JobEvent) -> &'static str {
         JobEvent::Cancel => "Cancel",
         JobEvent::Approved => "Approved",
         JobEvent::GateHeld => "GateHeld",
+        JobEvent::EnvApproved => "EnvApproved",
+        JobEvent::EnvRejected => "EnvRejected",
     }
 }
 
@@ -208,6 +234,26 @@ pub fn transition(
         }
         (S::InProgress { lease_until, .. }, E::LeaseExpired) if now >= *lease_until => Some(done(Conclusion::Failure)),
         (S::InProgress { .. } | S::Assigned { .. }, E::Finished(c)) => Some(done(*c)),
+        // M7-WP14's deployments (0x15.16). An approval queues the job once its timer ended; before, it marks it
+        // approved, and the alarm's `NeedsMet` at `until` queues it. A second approval is refused.
+        (S::EnvWait { until, approved: false, .. }, E::EnvApproved) if now >= *until => {
+            Some(S::Queued { labels: labels.clone(), since: now })
+        }
+        (S::EnvWait { since, until, approved: false }, E::EnvApproved) => {
+            Some(S::EnvWait { since: *since, until: *until, approved: true })
+        }
+        (S::EnvWait { until, approved: true, .. }, E::NeedsMet) if now >= *until => {
+            Some(S::Queued { labels: labels.clone(), since: now })
+        }
+        (S::EnvWait { since, approved: false, .. }, E::QueueExpired) if now >= after(*since, GATE_LIMIT) => {
+            Some(done(Conclusion::Failure))
+        }
+        // A rejection or a deleted environment fails a waiting job; F257's refusal fails a job not started yet, in its
+        // run's own creating entry.
+        (
+            S::EnvWait { .. } | S::Queued { .. } | S::Pending { .. } | S::Held { .. } | S::SecretsWait { .. },
+            E::EnvRejected,
+        ) => Some(done(Conclusion::Failure)),
         _ => None,
     };
     next.ok_or(IllegalTransition { from: state_name(s), event: event_name(e) })

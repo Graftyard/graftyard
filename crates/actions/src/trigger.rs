@@ -585,6 +585,117 @@ pub fn agent_run(
     }
 }
 
+/// M7-WP14's deployments: what a run's jobs wait on, from the repository's `environment` rows as the trigger read them
+/// on the repository's leader at creation (`ActionsOp::CreateRunGated`). `gates` and `refused` name jobs by position.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EnvPlan {
+    pub gates: Vec<(u16, crate::shard::EnvGate)>,
+    pub refused: Vec<(u16, Box<str>)>,
+}
+
+impl EnvPlan {
+    pub fn is_empty(&self) -> bool {
+        self.gates.is_empty() && self.refused.is_empty()
+    }
+}
+
+/// The contexts an `environment:` name expression is evaluated over at creation: `github` (the trigger's facts about
+/// the run), `vars` (the repository's variables over the owner's that reach it), and per job `matrix`; `inputs` and
+/// `strategy` are empty for the events the trigger starts [inference: none of them carries inputs].
+pub fn github_context(run: &WorkflowRun, repository: &str, actor: Option<&str>) -> serde_json::Value {
+    let sha: String = run.head_sha.iter().map(|b| format!("{b:02x}")).collect();
+    let ref_name = run.head_ref.strip_prefix("refs/heads/").or_else(|| run.head_ref.strip_prefix("refs/tags/"));
+    serde_json::json!({
+        "event_name": &*run.event,
+        "ref": &*run.head_ref,
+        "ref_name": ref_name.unwrap_or(&run.head_ref),
+        "sha": sha,
+        "repository": repository,
+        "repository_owner": repository.split('/').next().unwrap_or(""),
+        "workflow": &*run.workflow,
+        "actor": actor,
+    })
+}
+
+/// F257's annotation for a job whose `environment:` name cannot be known when its run is created.
+pub const ENV_NEEDS_REFUSAL: &str = "This job's environment name reads `needs`, which is not known when the run is \
+     created, and this repository has protected environments, so the job cannot be held for its environment's \
+     reviewers. Name the environment without `needs` (decisions/OPEN-QUESTIONS.md, F257).";
+
+/// Each job's environment gate (`EnvPlan`), with each expression name (`exprs`, from `crate::specs::env_exprs`)
+/// evaluated over `github` and `vars` and the job's own matrix, written into its spec's `environment` so its
+/// environment's secrets and variables are read. A literal or evaluated name whose `environment` row has reviewers or a
+/// timer gates the job on a snapshot of that row. A name expression that reads `needs` cannot be known yet: while any
+/// environment of the repository has protection rules, the job is refused (F257, the lead's ruling); otherwise it runs
+/// as before, reading no environment. An expression that evaluates to an empty name names no environment
+/// [inference: GitHub runs such a job with none].
+pub fn env_plan(
+    core: &(impl Read + ?Sized),
+    jobs: &mut [JobSpec],
+    exprs: &[(u16, String)],
+    github: &serde_json::Value,
+    vars: &serde_json::Value,
+) -> EnvPlan {
+    use crate::workflow::expr;
+    use graftyard_git::environments as envs;
+    use graftyard_identity::sealed::EnvName;
+    let mut plan = EnvPlan::default();
+    let guarded = envs::any_gated(core);
+    let names = ["github", "inputs", "vars", "needs", "strategy", "matrix"];
+    let allowed = expr::Allowed::new(&names);
+    for (p, e) in exprs {
+        let Some(job) = jobs.get_mut(usize::from(*p)) else { continue };
+        let ast = match expr::parse(e, &allowed) {
+            Ok(Some(a)) => a,
+            _ => continue,
+        };
+        if reads_ctx(&ast, "needs") {
+            if guarded {
+                plan.refused.push((*p, ENV_NEEDS_REFUSAL.into()));
+            }
+            continue;
+        }
+        let matrix: serde_json::Map<String, serde_json::Value> = job
+            .matrix
+            .iter()
+            .map(|(k, v)| (k.to_string(), serde_json::from_str(v).unwrap_or(serde_json::Value::Null)))
+            .collect();
+        let mut ctx = serde_json::Map::new();
+        ctx.insert("github".into(), github.clone());
+        ctx.insert("vars".into(), vars.clone());
+        ctx.insert("inputs".into(), serde_json::json!({}));
+        ctx.insert("strategy".into(), serde_json::json!({}));
+        ctx.insert("matrix".into(), serde_json::Value::Object(matrix));
+        let name = expr::evaluate(&ast, &ctx, &|_| None).map(|v| expr::coerce_string(&v)).unwrap_or_default();
+        if !name.is_empty() && name.len() <= 255 {
+            job.environment = Some(name.into());
+        }
+    }
+    for (p, job) in jobs.iter().enumerate() {
+        let Some(n) = job.environment.as_deref() else { continue };
+        let name = EnvName(n.into());
+        if let Some(r) = envs::gate(core, &name)
+            && let Ok(p) = u16::try_from(p)
+        {
+            plan.gates.push((p, crate::shard::EnvGate::of(name, &r)));
+        }
+    }
+    plan
+}
+
+/// Whether expression `a` reads context `name`.
+fn reads_ctx(a: &crate::workflow::expr::Ast, name: &str) -> bool {
+    use crate::workflow::expr::Ast;
+    match a {
+        Ast::Ctx(n) => n.eq_ignore_ascii_case(name),
+        Ast::Index(e, i) => reads_ctx(e, name) || reads_ctx(i, name),
+        Ast::Call(_, args) | Ast::And(args) | Ast::Or(args) => args.iter().any(|x| reads_ctx(x, name)),
+        Ast::Not(e) | Ast::Group(e) => reads_ctx(e, name),
+        Ast::Cmp(_, l, r) => reads_ctx(l, name) || reads_ctx(r, name),
+        Ast::Lit(_) | Ast::Star => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

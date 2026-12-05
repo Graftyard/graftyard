@@ -1589,6 +1589,52 @@ fn rest_pull_files_pages_the_git_cache_s_diff_as_diff_entries() {
     assert_eq!(max.value().as_array().unwrap().len(), 100, "per_page is at most 100");
 }
 
+/// REST `GET pulls/{n}/commits` (F326): the git cache's `/ui/commits` for the pull request's base and head as GHES
+/// `commit` items in the shard's order (oldest first), each with its own message, and one page of `per_page` with `Link`.
+#[test]
+fn rest_pull_commits_lists_a_two_commit_pull_request_oldest_first() {
+    use graftyard_api::ui::rest_commits;
+    use graftyard_git::refs::ObjectId;
+    let c = seeded();
+    let (h, dir) = (host(), Dir::new(WRITER));
+    let r = c.repo(0, &h, &dir);
+    let raw = |parent: ObjectId, at: u64, msg: &str| {
+        format!(
+            "tree {}\nparent {}\nauthor A <a@example.com> {at} +0000\ncommitter A <a@example.com> {at} +0000\n\n{msg}\n",
+            oid(30).hex(),
+            parent.hex()
+        )
+    };
+    let (first, second) = (oid(41), oid(42));
+    let shard = json!({ "commits": [
+        { "sha": first.hex(), "raw": raw(oid(1), 1_700_000_000, "first\n\nGraftyard-Session: https://h/o/r/_graftyard/sessions/t") },
+        { "sha": second.hex(), "raw": raw(first, 1_700_000_100, "second") },
+    ], "truncated": false });
+    let all = rest_commits(&r, "2", &shard, "");
+    assert_eq!(all.status, 200);
+    let items = all.value().as_array().unwrap();
+    let got: Vec<(&str, &str)> =
+        items.iter().map(|c| (c["sha"].as_str().unwrap(), c["commit"]["message"].as_str().unwrap())).collect();
+    assert_eq!(
+        got,
+        [
+            (&*first.hex(), "first\n\nGraftyard-Session: https://h/o/r/_graftyard/sessions/t"),
+            (&*second.hex(), "second")
+        ]
+    );
+    assert_eq!(items[1]["parents"][0]["sha"], first.hex(), "the second commit's parent is the first");
+    assert_eq!(next(&all), None, "two commits fit one page");
+    keep_rest("pull-commits", "/repos/{owner}/{repo}/pulls/{pull_number}/commits", &all);
+    let one = rest_commits(&r, "2", &shard, "per_page=1&page=2");
+    assert_eq!(
+        one.value().as_array().unwrap().iter().map(|c| c["sha"].clone()).collect::<Vec<_>>(),
+        [json!(second.hex())]
+    );
+    let paged = rest_commits(&r, "2", &shard, "per_page=1");
+    let link = next(&paged).expect("a next page");
+    assert!(link.contains("/pulls/2/commits?") && link.contains("page=2"), "{link}");
+}
+
 /// F264's note: a repository with no `RepoSettings` row (made without settings) names REST's default branch on
 /// GraphQL too, so Renovate does not read it as empty; a row's own default branch wins once written.
 #[test]

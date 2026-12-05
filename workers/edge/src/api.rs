@@ -194,12 +194,47 @@ pub(crate) async fn front_count(
     let who = crate::authenticate_only(c, req).await.ok().flatten();
     let _ = crate::rate::count(c, who.as_ref(), req).await;
     let (refused, limits) = (c.rate.borrow().refusal(), c.rate.borrow().limits());
-    let Some(no) = refused else { return Ok(Ok(limits.headers(r.name()))) };
+    // A content-creating write also counts against the caller's content windows here, a new account's reduced ones
+    // read from its `Identity` chain in its cell over the ring (`rate::content`), so the cell's edge, which runs
+    // with limits off, never counts them and a caller has one window across cells ("`front-content`").
+    let no = match refused {
+        Some(no) => no,
+        None if front_content(req, e).await? => match crate::rate::content(c, false).await {
+            Some(no) => no,
+            None => return Ok(Ok(limits.headers(r.name()))),
+        },
+        None => return Ok(Ok(limits.headers(r.name()))),
+    };
     let (ua, ver) = (req.headers().get("user-agent")?, req.headers().get("x-github-api-version")?);
     let i = Incoming { user_agent: ua.as_deref(), api_version: ver.as_deref(), accept: None, if_none_match: None };
     let s = e.map_or(Surface::Rest, |e| surface(&e));
     let version = graftyard_wire::serve(&i, s).unwrap_or(graftyard_wire::ApiVersion::V2022_11_28);
     Ok(Err(frame(&i, no, s, &Meta { rid: c.rid, version, rate: limits })?))
+}
+
+/// Whether a request the front sends to a cell is a content-creating write (`graftyard_wire::rate::content_rest` and
+/// `content_graphql`), as the cell's `commit_issue` would count it. A GraphQL body is read from a copy, so the cell
+/// still gets the client's stream.
+async fn front_content(req: &Request, e: Option<Endpoint<'_>>) -> Result<bool> {
+    let method = req.method();
+    match e {
+        Some(Endpoint::Rest(p)) => Ok(graftyard_wire::rate::content_rest(method.as_ref(), p)),
+        Some(Endpoint::Graphql) if method == Method::Post => {
+            let body: Value = req.clone()?.json().await.unwrap_or(Value::Null);
+            let q = match crate::ui::persisted(&body) {
+                Ok(Some(text)) => text,
+                Ok(None) => body["query"].as_str().unwrap_or("").to_owned(),
+                Err(_) => return Ok(false),
+            };
+            let op = body["operationName"].as_str().map(str::to_owned);
+            let Ok(gq) = Gql::parse(&q, body["variables"].as_object().cloned(), op) else { return Ok(false) };
+            Ok(gq.is_mutation().unwrap_or(false)
+                && gq.roots().is_ok_and(|roots| {
+                    roots.iter().any(|(f, a)| graftyard_wire::rate::content_graphql(f, a.get("input")))
+                }))
+        }
+        _ => Ok(false),
+    }
 }
 
 /// One request to a surface this module serves.
@@ -620,6 +655,10 @@ pub(crate) async fn read_repo(
     // 404 the caller would take as "no such repository".
     let core = TierRows::store(&rows.core);
     repo.fix(graftyard_git::tiers::fork(&core).map(|f| f.network));
+    // The network's record for its shards and buckets (`crate::Repo::net_record`, F320), once the network is fixed.
+    if let Err(e) = repo.net_record(c).await {
+        return Ok(Err(unavailable(&format!("the network's placement did not answer; retry ({e})"))));
+    }
     // A read-class request's owner `Authz` may be up to `READ_CACHE` old (`crate::rcache`): one that would hide the
     // repository is read again fresh first, so a grant shows at once and only a revocation waits out the cache.
     if gate == Gate::Readers
@@ -1010,7 +1049,8 @@ async fn authz(c: &Ctx<'_>, repo: &Repo) -> Option<AuthzFold> {
     crate::authz_read(c, repo.owner, &repo.record).await.ok().flatten()
 }
 
-/// The placement's content buckets (its Full sites', never a Witness's: F317), home site first.
+/// The placement's content buckets (its Full sites', never a Witness's: F317), home site first. A repository's blobs
+/// are the chain's own objects, so they follow the chain owner's record, not the network's (F320).
 pub(crate) fn buckets(c: &Ctx<'_>, repo: &Repo) -> Result<Vec<(SiteId, R2)>> {
     let mut out: Vec<(SiteId, R2)> =
         crate::buckets(c.env, c.sites)?.into_iter().filter(|(s, _)| repo.record.content_sites().contains(s)).collect();
@@ -2949,6 +2989,9 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
     if let Some(r) = crate::hooks::repo_route(c, req, &rd, who.as_ref(), tail, host).await? {
         return Ok(r);
     }
+    if let Some(r) = crate::environments::repo_route(c, req, &rd, who.as_ref(), tail).await? {
+        return Ok(r);
+    }
     if let Some(r) = crate::secrets::repo_route(c, req, &rd, who.as_ref(), tail).await? {
         return Ok(r);
     }
@@ -3073,11 +3116,14 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
         (Method::Get, ["issues", n, "labels"]) => rest::list_issue_labels(&r, n, query),
         (Method::Get, ["issues", n, "events"]) => rest::list_issue_events(&r, n, query),
         (Method::Get, ["issues", n, "timeline"]) => rest::list_timeline(&r, n, query),
-        // The pull request's diff from the merge base, as the web app's `pulls/{n}/files` reads it from the git cache.
-        (Method::Get, ["pulls", n, "files"]) => match graftyard_api::ui::pull_shas(&r, n) {
+        // The pull request's diff from the merge base and its commits (F326), as the web app's `pulls/{n}/files` and
+        // `pulls/{n}/commits` read them from the git cache.
+        (Method::Get, ["pulls", n, what @ ("files" | "commits")]) => match graftyard_api::ui::pull_shas(&r, n) {
             Some((base, head)) => {
-                match crate::ui::shard_json(c, &rd, "diff", &[("base", base.hex()), ("head", head.hex())]).await {
-                    Ok(x) => graftyard_api::ui::rest_files(&r, n, head, &x, query),
+                let route = if *what == "files" { "diff" } else { "commits" };
+                match crate::ui::shard_json(c, &rd, route, &[("base", base.hex()), ("head", head.hex())]).await {
+                    Ok(x) if *what == "files" => graftyard_api::ui::rest_files(&r, n, head, &x, query),
+                    Ok(x) => graftyard_api::ui::rest_commits(&r, n, &x, query),
                     Err(x) => x,
                 }
             }
@@ -4105,7 +4151,8 @@ async fn codeload(c: &Ctx<'_>, req: &Request, host: &Host, owner: &str, name: &s
         Ok(cl) => cl,
         Err(x) => return Ok(x),
     };
-    let warm = R2(c.env.bucket(&format!("BUCKET_{}", rd.repo.record.home.0))?);
+    // The archive cache is the network's, on its record's home (F320).
+    let warm = R2(c.env.bucket(&format!("BUCKET_{}", rd.repo.placed().home.0))?);
     let ar = ArchiveRequest { network: rd.repo.network(), commit: cl.commit, prefix: &cl.prefix, format: cl.format };
     let git = ShardArchiver { c, repo: &rd.repo };
     Ok(match graftyard_git::blob::archive(&warm, &git, &ar).await {

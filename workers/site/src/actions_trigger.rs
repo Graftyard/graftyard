@@ -361,9 +361,7 @@ async fn run_item(h: &Rc<Host<Repo>>, f: &Found, c: &Carried) -> Tried {
             let call = Call::Run { base: None, head: None, actor: None };
             // A queue ref is the queue's, never an agent's (`agent_ci_of`).
             let agent = (AgentRun::No, q.tip);
-            match runs_on(&h.env, &site, &b, f.repo, f.net, f.owner, &f.record, q.tip, make, call, agent, &mut times)
-                .await
-            {
+            match runs_on(h, &site, &b, f.repo, f.net, f.owner, &f.record, q.tip, make, call, agent, &mut times).await {
                 Ok(n) => {
                     let ms = crate::now_ms() - t0;
                     console_log!(
@@ -500,7 +498,7 @@ async fn pull_request_try(
             let call = Call::Run { base: Some(&base), head: head.as_deref(), actor };
             // The jobs of a waiting run wait on the head this merge was computed from, the agent's commit it tests.
             let agent = (agent_ci_of(h, repo, p.n).await?.0, v.head);
-            let n = runs_on(&h.env, site, b, repo, net, owner, record, merge, make, call, agent, &mut times).await?;
+            let n = runs_on(h, site, b, repo, net, owner, record, merge, make, call, agent, &mut times).await?;
             if waits(&h.env, agent.0) {
                 release_if_gated(h, b, repo, owner, record, agent.1).await?;
             }
@@ -651,7 +649,7 @@ async fn push_runs(
     let mut times = Times::default();
     let agent = agent_ci_on(h, repo, &p.r#ref, p.after).await?;
     let call = Call::Push { actor, event: &event };
-    let n = runs_on(env, site, b, repo, net, f.owner, record, p.after, make, call, agent, &mut times).await?;
+    let n = runs_on(h, site, b, repo, net, f.owner, record, p.after, make, call, agent, &mut times).await?;
     if waits(env, agent.0) {
         release_if_gated(h, b, repo, f.owner, record, p.after).await?;
     }
@@ -668,7 +666,8 @@ async fn head_commit(
     record: &PlacementRecord,
     id: git::refs::ObjectId,
 ) -> std::result::Result<Vec<u8>, String> {
-    let me = site.id;
+    // The network's content sites' shard: this site's, else the network's home (F320).
+    let me = crate::member::net_shard_site(env, ChainId::Repo(repo), net, record, site.id).await?;
     let region = site.sites.get(me).ok_or("this site is not in GRAFTYARD_SITES")?.region;
     let stub = env
         .durable_object(&format!("SHARD_{}", me.0))
@@ -837,7 +836,7 @@ enum Call<'a> {
 /// created.
 #[allow(clippy::too_many_arguments)]
 async fn runs_on(
-    env: &Env,
+    h: &Rc<Host<Repo>>,
     site: &SiteEnv,
     b: &Bindings<'_>,
     repo: RepoId,
@@ -850,6 +849,7 @@ async fn runs_on(
     (agent, agent_head): (AgentRun, git::refs::ObjectId),
     times: &mut Times,
 ) -> std::result::Result<usize, String> {
+    let env = &h.env;
     let commit = tip.hex();
     let t = crate::now_ms();
     let tree = ui(env, site, repo, net, record, "tree", &[("commit", &commit), ("path", WORKFLOWS)]).await;
@@ -907,18 +907,30 @@ async fn runs_on(
         if let Some(e) = reads.failed.take() {
             return Err(format!("{path}: {e}"));
         }
-        let plan = match planned {
+        let (plan, exprs) = match planned {
             Ok(Some(e)) => {
                 (jobs, permissions) = (e.jobs, e.declared);
-                e.plan
+                (e.plan, e.env_exprs)
             }
-            Ok(None) => None,
+            Ok(None) => (None, graftyard_actions::specs::env_exprs(&parsed.workflow).unwrap_or_default()),
             Err(e) => {
                 console_error!("actions trigger {} {path}: {e}", repo.0.0);
                 continue;
             }
         };
         agent.mark(&mut run);
+        // M7-WP14's deployments: each job's environment gate, read on this leader now (`env_plan`).
+        let gates = if crate::actions::environments(env) {
+            let actor = match &call {
+                Call::Run { actor, .. } | Call::Push { actor, .. } => actor.map(|(_, l)| l),
+            };
+            let t = crate::now_ms();
+            let p = env_plan(h, owner, record, &run, &mut jobs, &exprs, actor).await?;
+            times.reads += crate::now_ms().saturating_sub(t);
+            p
+        } else {
+            graftyard_actions::trigger::EnvPlan::default()
+        };
         let body = graftyard_actions::runsvc::with_plan(
             match &call {
                 Call::Run { base, head, actor } => {
@@ -940,6 +952,8 @@ async fn runs_on(
         // `secrets-wait`: an agent's run under `ci: AutoReadOnly` is created waiting, so its jobs that reference a
         // secret wait for `AgentGate` on the agent's own commit, not the pull request's test merge (0x15.14).
         let body = if waits(env, agent) { graftyard_actions::runsvc::waiting(body, &agent_head.0) } else { body };
+        // M7-WP14 (0x15.16): the gates wrap the hold and the secrets wait (`CreateRunGated`).
+        let body = graftyard_actions::runsvc::gated(body, &gates);
         let t = crate::now_ms();
         let created = async {
             graftyard_lookup::create(b, chain, record, &json!({})).await?;
@@ -959,6 +973,53 @@ async fn runs_on(
         }
     }
     Ok(n)
+}
+
+/// M7-WP14's deployments, where a site day set `GRAFTYARD_ENVIRONMENTS`: run `run`'s environment gates from this
+/// leader's `environment` rows now (`graftyard_actions::trigger::env_plan`), which the create's entry snapshots, so the
+/// shard never reads the repository and an edit after creation moves no waiting job. A job whose name is an expression
+/// (`exprs`) is evaluated over `github` and `vars` first: the owner's `Authz` (the repository's name and the org
+/// variables that reach it) and the owner's login are read only then. Not yet: GHES's create of a missing environment
+/// row for a literal name, which needs a bot command on the repository chain (piece 2); such a job has no gate, as on
+/// GHES, where a new environment has no rules.
+async fn env_plan(
+    h: &Rc<Host<Repo>>,
+    owner: AccountId,
+    record: &PlacementRecord,
+    run: &WorkflowRun,
+    jobs: &mut [JobSpec],
+    exprs: &[(u16, String)],
+    actor: Option<&str>,
+) -> std::result::Result<graftyard_actions::trigger::EnvPlan, String> {
+    let mut github = Value::Null;
+    let mut vars = serde_json::Map::new();
+    if !exprs.is_empty() {
+        let (v, _) =
+            crate::lookup::call(&h.env, ChainId::Authz(owner), record, "/read", &json!({ "q": { "dep": true } }))
+                .await?;
+        let bytes = v.get("value").and_then(Value::as_str).and_then(crate::host::unhex).ok_or("no Authz fold")?;
+        let authz: graftyard_identity::AuthzFold =
+            graftyard_raft::codec::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let name = authz.id_name(run.repo).ok_or("the owner's Authz names no such repository")?.as_str().to_owned();
+        let login = crate::activity::login_of(&h.env, owner).await?;
+        github = graftyard_actions::trigger::github_context(run, &format!("{login}/{name}"), actor);
+        let core = h.core.borrow();
+        let core = &*core.as_ref().ok_or("not joined")?.m.group_fold().fold.core;
+        let private = git::tiers::get_rec::<git::issues::RepoSettings>(core, "settings", &[])
+            .is_none_or(|s| s.visibility != graftyard_identity::Visibility::Public);
+        // Lowest precedence first, as the edge's `job_config` reads them: the org's, then the repository's.
+        for (n, (scope, r)) in &authz.actions().variables {
+            if scope.reaches(None, run.repo, private, None) {
+                vars.insert(n.as_str().to_owned(), Value::String(r.value.to_string()));
+            }
+        }
+        for (n, r) in git::secrets::variables(core, &graftyard_identity::sealed::SecretScope::Repo) {
+            vars.insert(n.as_str().to_owned(), Value::String(r.value.into()));
+        }
+    }
+    let core = h.core.borrow();
+    let core = &*core.as_ref().ok_or("not joined")?.m.group_fold().fold.core;
+    Ok(graftyard_actions::trigger::env_plan(core, jobs, exprs, &github, &Value::Object(vars)))
 }
 
 /// `ActionsTrigger`'s reads for a plan (`graftyard_actions::reusable::called_file`, F132), as the edge's dispatch's:
@@ -1078,7 +1139,8 @@ async fn ui(
     route: &str,
     q: &[(&str, &str)],
 ) -> std::result::Result<Option<Value>, String> {
-    let me = site.id;
+    // The network's content sites' shard: this site's, else the network's home (F320).
+    let me = crate::member::net_shard_site(env, ChainId::Repo(repo), net, record, site.id).await?;
     let region = site.sites.get(me).ok_or("this site is not in GRAFTYARD_SITES")?.region;
     let stub = env
         .durable_object(&format!("SHARD_{}", me.0))

@@ -249,9 +249,12 @@ impl SiteHost<'_> {
         Some(git::tiers::network(&*c.m.group_fold().fold.core, repo))
     }
 
-    /// The record's content sites' buckets (`PlacementRecord::content_sites`: never a Witness's, F317).
-    fn buckets(&self) -> std::result::Result<Vec<(SiteId, git::host::R2)>, String> {
-        let (_, record) = self.chain()?;
+    /// The content sites' buckets of `record` (`PlacementRecord::content_sites`: never a Witness's, F317): the chain
+    /// owner's for its archive objects, the network's for its packs' markers (F320).
+    fn buckets(
+        &self,
+        record: &graftyard_types::PlacementRecord,
+    ) -> std::result::Result<Vec<(SiteId, git::host::R2)>, String> {
         record
             .content_sites()
             .iter()
@@ -263,6 +266,11 @@ impl SiteHost<'_> {
 /// How many forks the network chain lists, through its leader's `fresh`; 0 when it has no group, which the first
 /// fork's `ForkAdded` creates.
 async fn network_forks(env: &Env, n: NetworkId) -> std::result::Result<usize, String> {
+    Ok(network_fold(env, n).await?.forks.len())
+}
+
+/// The network chain's fold through its leader's `fresh`; empty when it has no group yet.
+async fn network_fold(env: &Env, n: NetworkId) -> std::result::Result<git::network::NetworkFold, String> {
     let owner = crate::member::repo_owner(env, n.root()).await?;
     let record = crate::member::owner_record(env, owner).await?;
     let site = crate::SiteEnv::read(env).map_err(|e| e.to_string())?;
@@ -270,11 +278,18 @@ async fn network_forks(env: &Env, n: NetworkId) -> std::result::Result<usize, St
     let q = serde_json::json!({ "q": { "dep": true } }).to_string();
     let Some((v, _, _)) = graftyard_lookup::call_opt(&b, ChainId::Network(n), &record, "/read", q.as_bytes()).await?
     else {
-        return Ok(0);
+        return Ok(git::network::NetworkFold::new(n));
     };
     let bytes = v.get("value").and_then(serde_json::Value::as_str).and_then(crate::host::unhex).ok_or("no fold")?;
-    let fold: git::network::NetworkFold = graftyard_raft::codec::from_bytes(&bytes).map_err(|e| e.to_string())?;
-    Ok(fold.forks.len())
+    graftyard_raft::codec::from_bytes(&bytes).map_err(|e| e.to_string())
+}
+
+/// F229: one member's `MemberRoots` from its leader (`{"gcRoots": true}`).
+async fn member_roots(env: &Env, repo: graftyard_types::RepoId) -> std::result::Result<git::gc::MemberRoots, String> {
+    let record = crate::release::record_for(env, ChainId::Repo(repo)).await?;
+    let q = serde_json::json!({ "q": { "gcRoots": true } });
+    let (v, _) = crate::lookup::call(env, ChainId::Repo(repo), &record, "/read", &q).await?;
+    serde_json::from_value(v["value"].clone()).map_err(|e| format!("repo:{}: gcRoots: {e}", repo.0.0))
 }
 
 impl ArchiveHost for SiteHost<'_> {
@@ -409,6 +424,59 @@ impl ArchiveHost for SiteHost<'_> {
         git::gc::Plan::Run { expire: Vec::new() }
     }
 
+    /// F229, on a root whose site runs network GC (`GRAFTYARD_GC_EXPIRE_NETWORK`, which a site day sets only after
+    /// every site runs the release whose shards answer `x-graft-walked` with the root's cursor for a fork push): the
+    /// network chain's forks, each member's roots from its leader, and `network_step` on this leader's fold. A read
+    /// that fails is `None`, and the root's run expires nothing.
+    async fn network_step(
+        &self,
+        root: &git::gc::RunInputs,
+    ) -> Option<(Vec<graftyard_types::RepoId>, git::gc::NetworkStep)> {
+        let on = git::gc::enabled(self.h.env.var("GRAFTYARD_GC_EXPIRE_NETWORK").ok().map(|v| v.to_string()).as_deref());
+        if !on {
+            return None;
+        }
+        let network = self.network()?;
+        // Only the root runs the network's GC: a fork's own step keeps every generation (`gc_plan`, `members` 2).
+        let me = {
+            let core = self.h.core.borrow();
+            core.as_ref().map(|c| c.join.chain)
+        };
+        if me != Some(ChainId::Repo(network.root())) {
+            return None;
+        }
+        let fold = network_fold(&self.h.env, network).await.ok()?;
+        if fold.forks.is_empty() {
+            return None;
+        }
+        let forks: Vec<_> = fold.forks.keys().copied().collect();
+        let mut members = Vec::new();
+        for r in &forks {
+            members.push(member_roots(&self.h.env, *r).await.ok()?);
+        }
+        let core = self.h.core.borrow();
+        let c = core.as_ref().filter(|c| c.m.role() == Role::Leader)?;
+        let step = git::gc::network_step(&*c.m.group_fold().fold.core, root.clone(), &members);
+        Some((forks, step))
+    }
+
+    async fn commit_gc(
+        &self,
+        chain: ChainId,
+        cmd: git::gc::GcCmd,
+    ) -> std::result::Result<std::result::Result<Index, serde_json::Value>, String> {
+        let record = crate::release::record_for(&self.h.env, chain).await?;
+        let rid = cmd.request();
+        let cmd = serde_json::to_value(git::repo::RepoCmd::Gc(cmd)).map_err(|e| e.to_string())?;
+        let site = crate::SiteEnv::read(&self.h.env).map_err(|e| e.to_string())?;
+        let b = graftyard_lookup::Bindings { env: &self.h.env, sites: &site.sites };
+        let done = graftyard_lookup::commit_as(&b, chain, &record, rid, cmd).await?;
+        match done.get("ok").and_then(|o| o.get("index")).and_then(serde_json::Value::as_u64) {
+            Some(i) => Ok(Ok(Index(i))),
+            None => Ok(Err(done)),
+        }
+    }
+
     fn gc_inputs(&self, expire: Vec<Index>) -> Option<git::gc::RunInputs> {
         let core = self.h.core.borrow();
         let c = core.as_ref().filter(|c| c.m.role() == Role::Leader)?;
@@ -454,9 +522,12 @@ impl ArchiveHost for SiteHost<'_> {
     }
 
     async fn mark(&self, pack: &PackRef, index: Index) {
-        let (Ok((chain, _)), Ok(raw)) = (self.chain(), self.buckets()) else { return };
+        let Ok((chain, own)) = self.chain() else { return };
         let ChainId::Repo(_) = chain else { return };
         let Some(network) = self.network() else { return };
+        // A pack's own `sites` say where its marker goes; the network's buckets are where those sites are (F320).
+        let Ok(record) = crate::member::net_record(&self.h.env, chain, network, &own).await else { return };
+        let Ok(raw) = self.buckets(&record) else { return };
         let refs: Vec<(SiteId, &git::host::R2)> = raw.iter().map(|(s, b)| (*s, b)).collect();
         let failed = git::mark_committed(&refs, network, pack, chain, index).await;
         self.h.stats.borrow_mut().marker_failures += failed as u32;
@@ -471,7 +542,8 @@ impl ArchiveHost for SiteHost<'_> {
     /// Both puts at once, from the same bytes: an archive step puts up to `ARCHIVE_PIECES` objects, and their puts are
     /// most of its time (`log_archive::PROMOTE_RANGES`).
     async fn put(&self, key: &str, bytes: &[u8], digest: Digest) -> std::result::Result<usize, String> {
-        let buckets = self.buckets()?;
+        let (_, own) = self.chain()?;
+        let buckets = self.buckets(&own)?;
         let puts = buckets.iter().take(2).map(|(_, b)| b.put_new(key, bytes, digest, &[]));
         let mut held = 0;
         for r in futures_util::future::join_all(puts).await {
@@ -643,12 +715,22 @@ async fn promote(env: &Env, p: &Promote) -> std::result::Result<Option<PackRef>,
     // but a 200 or the pack's 422 (`git::promote_sites`, `git::promote_moves_on`): after a reset this site's shard
     // rehydrates the tail for half an hour, and every promotion meanwhile answered 503 warming, so archiving
     // stopped behind it (`tests/am1/results/hot-shards.md`).
-    // A detached fork's copy reads the parent's shards and places the pack in the fork's buckets, under its network.
-    let (to_chain, to_record) = p.into.clone().unwrap_or((p.chain, p.record.clone()));
+    // A detached fork's copy reads the parent's shards and places the pack in the fork's buckets, under its network,
+    // which is its own root, so its own record places it.
+    let (to_chain, own) = p.into.clone().unwrap_or((p.chain, p.record.clone()));
     let ChainId::Repo(to_repo) = to_chain else { return Err("not a repository chain".into()) };
     let to_network =
         if p.into.is_some() { NetworkId::of_root(to_repo) } else { p.network.unwrap_or(NetworkId::of_root(repo)) };
-    // Only the record's content sites: a `*2w` owner's Witness bucket takes no pack (F317).
+    // The network's record places the pack, never the chain owner's: a `Tri` fork of an `Eu2w` network promoted into
+    // enam's bucket under its own (F320). Only its content sites: a `*2w` owner's Witness bucket takes no pack (F317).
+    let to_record = crate::member::net_record(env, to_chain, to_network, &own).await?;
+    // The shards tried are the source network's: the network's own for a promotion, the parent's for a detach copy.
+    let from_record = match &p.into {
+        None => to_record.clone(),
+        Some(_) => {
+            crate::member::net_record(env, p.chain, p.network.unwrap_or(NetworkId::of_root(repo)), &p.record).await?
+        }
+    };
     let raw: Vec<(SiteId, git::host::R2)> = to_record
         .content_sites()
         .iter()
@@ -657,7 +739,7 @@ async fn promote(env: &Env, p: &Promote) -> std::result::Result<Option<PackRef>,
     let refs: Vec<(SiteId, &git::host::R2)> = raw.iter().map(|(s, b)| (*s, b)).collect();
     let store = git::PackStore { sites: &site.sites, buckets: &refs, copies: git::Copies::of(&to_record) };
     let (mut last, mut skipped) = (String::new(), 0);
-    let sites = git::promote_sites(&p.record, site.id);
+    let sites = git::promote_sites(&from_record, site.id);
     for (i, at) in sites.iter().copied().enumerate() {
         // The id is fresh per attempt: an attempt whose `Promoted` never committed leaves an unmarked pack, which
         // the sweeper deletes once its `request` row is still missing past `ORPHAN_AFTER`.

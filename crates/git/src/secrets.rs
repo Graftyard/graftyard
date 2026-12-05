@@ -94,6 +94,18 @@ pub fn all_secrets(core: &(impl Read + ?Sized)) -> Vec<(SecretScope, ActionsName
         .collect()
 }
 
+/// Every variable of the repository and its environments, for the environments list's `env:` scopes.
+pub fn all_variables(core: &(impl Read + ?Sized)) -> Vec<(SecretScope, ActionsName, VariableRecord)> {
+    core.prefix("actions_variable", &[])
+        .into_iter()
+        .filter_map(|(k, _)| {
+            let s = scope_of(k.first()?)?;
+            let Val::Text(n) = k.get(1)? else { return None };
+            Some((s, ActionsName::parse(n)?, get_rec(core, "actions_variable", &k)?))
+        })
+        .collect()
+}
+
 pub(crate) fn write_core(w: &mut dyn Rows, ev: &RepoEvent) {
     match ev {
         RepoEvent::ActionsSecret { scope, name, record, .. } => {

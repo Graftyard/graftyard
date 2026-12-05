@@ -1,0 +1,22 @@
+2026-12-05T16:46:42Z
+a29b3c483
+2026-12-05T16:46:43Z graft-m4a since site $0.0 (stop $2.00)
+32.61 graft-m4a-site-a build a29b3c483: reader f02c586c9 ok
+32.61 graft-m4a-site-b build a29b3c483: reader f02c586c9 ok
+32.61 graft-m4a-site-c build a29b3c483: reader f02c586c9 ok
+21.16 graft-m4a-site-a build a29b3c483: reader f02c586c9 ok
+21.16 graft-m4a-site-b build a29b3c483: reader f02c586c9 ok
+21.16 graft-m4a-site-c build a29b3c483: reader f02c586c9 ok
+readers ok
+live_guard: graft-m4a-edge: /settings and the deployed version 5a1de79d disagree on bindings: {"settings_only":["GRAFTYARD_CELL","GRAFTYARD_CELLS","MANAGED","RATE_LIMITS","RING_KEY"],"deployed_only":[]}
+live_settings: WARNING (F297) graft-m4a-edge: /settings disagrees with the deployed version 5a1de79d: {"settings_only":["GRAFTYARD_CELL","GRAFTYARD_CELLS","MANAGED","RATE_LIMITS","RING_KEY"],"deployed_only":[]}; reading the deployed version
+before {"script":"graft-m4a-edge","created_on":"2026-12-05T01:27:45.181715Z","versions":["5a1de79d 100"]}; edge from TREE a29b3c483
+deploy exit 0
+Current Version ID: db3ed33c-fa11-4038-9a31-b2db444e26b7
+binding diff (plain text):
+<   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,3
+>   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,3
+after {"script":"graft-m4a-edge","created_on":"2026-12-05T16:51:02.009408Z","versions":["db3ed33c 100"]}, FORMATS_ENABLED 61
+edge: graft-m4a-edge serves db3ed33c at 100% (rev [INFO]: 🌀  Compiling to Wasm...), as ~/workspace/repo/tests/m7/raw/bf86-m4a/edge.deploy.raw deployed
+edgever exit 0
+2026-12-05T16:50:58Z

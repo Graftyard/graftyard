@@ -1,0 +1,12 @@
+2026-12-05T15:47:44Z
+1a6eae4fd
+row since 2026-12-05T15:26:29Z: graft-m4a $0.03, graft-agents-m4a- $0, graft-runners $0.0, total $0.03 (stop $0.50)
+c1 release 9ba1c519b60437981cff7176b04a0ccb0fdb4280be31badaa03a859db7741fd6
+uploads hold c1: true
+before: {"count":673,"current":false,"controller_pin":null,"rolled":"9ba1c519"}
+deploy token blocked
+tests/am3/hosted/fork-row.sh: line 279: ~/workspace/repo/target/debug/graftyard: No such file or directory
+tests/am3/hosted/fork-row.sh: line 79: ~/workspace/repo/target/debug/graftyard: No such file or directory
+deploy token unblocked
+after: {"count":673,"current":false,"controller_pin":null,"rolled":"9ba1c519"}
+{"script":"graft-agents-m4a-controller","created_on":"2026-12-05T15:30:29.625394Z","versions":["9265ebd5 100"]}

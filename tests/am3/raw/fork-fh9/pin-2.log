@@ -1,0 +1,7 @@
+2026-12-05T15:48:09Z
+1a6eae4fd
+view: {"count":673,"current":false,"controller_pin":null,"rolled":"9ba1c519"}
+controller deployment: [["9265ebd5-653d-4bd7-8b0a-46b20ac1ac71",100]]
+jq: parse error: Invalid numeric literal at line 1, column 6
+front: 
+pin PASS: controller 9265ebd5-653d-4bd7-8b0a-46b20ac1ac71 at 100%, view pin none, front pin none

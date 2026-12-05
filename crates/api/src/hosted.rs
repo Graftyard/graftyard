@@ -833,6 +833,12 @@ pub enum What {
     },
     /// `POST /repos/{o}/{r}/pulls` (F264, format 32.52): 201 with the pinned `pull-request` and `Location`.
     PullCreated,
+    /// `PUT /repos/{o}/{r}/environments/{name}` (M7-WP14, format 32.61): 200 with GHES's `environment` as the entry
+    /// left it, for a create and an update alike [doc: GHES 3.22 documents only 200]. Only an edge that enabled 32.61
+    /// sends it, and only to members that read 32.61.
+    Environment {
+        name: graftyard_identity::sealed::EnvName,
+    },
 }
 
 /// The render request an issue command carries to its leader.
@@ -1000,6 +1006,10 @@ pub fn render_ok(render: &Render, acked: &Acked<IssueOut>, core: &dyn Read, meta
             _ => Reply::empty(204),
         }),
         What::Insight { put } => WireReply::of(&crate::agents::insight_ok(put, acked.out == IssueOut::Created)),
+        What::Environment { name } => WireReply::of(&match graftyard_git::environments::environment(core, name) {
+            Some(rec) => Reply::json(200, crate::environments::environment(&r, render.dir.authz.as_ref(), name, &rec)),
+            None => Reply::not_found(),
+        }),
     }
 }
 
@@ -1043,6 +1053,10 @@ pub fn render_err(render: &Render, e: &IssueErr) -> WireReply {
         What::IssueUpdated { .. } => WireReply::of(&crate::rest::issue_edit_refused(e)),
         What::IssueCommentUpdated { .. } => WireReply::of(&crate::rest::issue_comment_edit_refused(e)),
         What::IssueLocked => WireReply::of(&crate::rest::issue_lock_refused(e)),
+        What::Environment { .. } => WireReply::of(&match e {
+            IssueErr::Invalid(m) => Reply::error(422, m, crate::environments::DOC),
+            e => crate::webhooks::refused(e),
+        }),
         What::ActionsConfig => WireReply::of(&match e {
             IssueErr::Exists => Reply::error(409, "Already exists", "rest/actions/variables"),
             e => crate::webhooks::refused(e),
