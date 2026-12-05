@@ -1883,6 +1883,9 @@ fn identity_dep(chain: ChainId, bytes: &[u8]) -> Result<IdentityDep, String> {
             Some(r) => Ok(IdentityDep::Repo(r)),
             None => Err(format!("{chain} holds no repository")),
         },
+        // F229's network GC run: the network chain's `fold_bytes` is its `NetworkFold`, whose fields `NetworkRows`
+        // copies. Without this arm every such run was refused `NotRead` (F229 rerun, after `record_for` was fixed).
+        ChainId::Network(_) => Ok(IdentityDep::Network(codec::from_bytes(bytes).map_err(e)?)),
         other => Err(format!("{other} is not an identity dependency")),
     }
 }
@@ -2541,6 +2544,25 @@ mod tests {
         let q = serde_json::json!({ "solo": 0 });
         assert_eq!(Names::read_json(&f, &q)["solo"], serde_json::json!([3, 5]));
         assert_eq!(Names::read_json(&f, &serde_json::json!({ "solo": 2 }))["solo"], serde_json::json!([]));
+    }
+
+    /// F229: a network chain's dep read (its `fold_bytes`) decodes as the root's `Repo` group reads it, to the forks
+    /// a network GC run checks its members against. With no `Network` arm every run was refused `NotRead`.
+    #[test]
+    fn a_root_reads_its_network_chain_as_a_dependency() {
+        use graftyard_types::{ChainId, DbId, NetworkId, RepoId};
+        let n = NetworkId::of_root(RepoId(DbId(65545)));
+        let mut f = graftyard_git::network::NetworkFold::new(n);
+        f.forks.insert(RepoId(DbId(65546)), RepoId(DbId(65545)));
+        f.forks.insert(RepoId(DbId(65547)), RepoId(DbId(65546)));
+        let bytes = super::Network::fold_bytes(&f);
+        match Repo::dep(ChainId::Network(n), &bytes) {
+            Ok(graftyard_identity::IdentityDep::Network(r)) => {
+                assert_eq!(r.network, Some(n));
+                assert_eq!(r.forks, f.forks);
+            }
+            other => panic!("network dep: {other:?}"),
+        }
     }
 
     /// Repository formats the site deliberately does not read, each with why. Every other `REPO_FORMAT_*` constant in
