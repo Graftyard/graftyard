@@ -1166,3 +1166,35 @@ load. The 30-minute idle window adds Durable Object storage and the containers' 
 $0.50 to $1.00 [inference from the sixth run's meter reads between 21:17 and 21:33Z, $0.44 in 16 min with the load
 stopped]. **Expected $4 to $5; stop at $10** (`STOP_LOAD=9` stops the load, and the operator tears down at $9 on the
 meter whatever the line).
+
+## Run 7 (2026-12-05, graft-m7w7, branch `idle-restarts` at `087d377a`)
+
+Run by `tests/m7/wp4/run7.sh chain` as an orb service, 18:18:49Z to 19:48:58Z, with the chain's own stop (the prefix
+read before each step and every 2 minutes, $9.5) and its teardown trap, both proven first at $0 with stub steps
+(a failing step, SIGTERM, a service stop, a read over the stop, an unreadable read, a step past its time, ROW_MAX, and
+a SIGKILL then restart). Every step exited 0; no stop tripped. Raw: `tests/m7/raw/bf62r7/`.
+
+| Line | Result | Measured |
+|---|---|---|
+| Seed | as the sixth run | 140,000 rows, 422 MB per member, digests equal |
+| `split` | **pass** | 16,367 commands in 23.1 min (11.8/s); 0 `SQLITE_FULL`; 0 metadata 503s. 4 merges answered 503 "the git cache: warming" at 18:58:08Z (a merge's git half, not a metadata write); 1,682 merges 409 and 508 PR opens 422, as before |
+| `after`: bodies | **pass** | 100 of 100 equal through the parent |
+| `after`: feed | **pass** | `before` cursor 200 |
+| `after`: deliveries | **pass** | 100 of 100 in order |
+| `after`: clusters, LF-17 | **pass** | unchanged; `graftyard/overlap` neutral, verdict `conflict` on the `after-slim` head |
+| `after`: `metaHalf` (G12's stand-in) | **fail** | site 0's `repo-meta:196608` answered the `rows.child` read with all 100 keys missing (0 equal, 0 differing, 0 twice) for 63.6 s. Not traced: the parent's fill gave the same 100 bodies, so either the child serves them by another path than `split::child_rows` or the parent still holds them [unverified] |
+| `idle` (stored ring) | **pass** | 6 polls of the `before` cursor over 30 min, all 200, 0 410s. Every voter came back on a new boot at each 6-minute read; site 1, the follower holding the ring, kept floor 826 with through 8,531 → 8,552 across five boots. Sites 0 and 2 held no ring (floor 0, never polled) |
+| F302's leaderless spell | recorded | no leader at the reads of minutes 6.2, 12.1, 18.1 and 24.1; site 0 led again at 30.1 after the reads woke the group |
+| `write` (first write after 5 min idle) | **fail** at the 2 s line | 201 in 5,364 ms; site 0 led after it, 738 ms later |
+| F310's route map | as the sixth run | 10 routes, 30 of 30 2xx, 0 of 3 whole-tier reads on each |
+
+**Teardown.** Workers Logs saved first (235,333 events over four scripts; 88 minute windows at the query's 2,000 cap,
+2 failed), `teardown.py --sweep` (6 shards, all 200, none left), then 3 consumers, 7 scripts, 3 container
+applications, 3 buckets (44 objects), 3 queues, 5 secrets and the image deleted. Read-back at 19:48:56Z: no scripts,
+containers, buckets, queues, secrets or Durable Object namespaces under `graft-m7w7-`.
+
+**Cost.** $3.35 on the prefix meter at the last read before teardown (19:47:22Z), against the $4 to $5 expected.
+
+**What is left.** `metaHalf`: why the child answers no sampled row ($0, in a bed). The first write: 5.4 s after five
+idle minutes against the 2 s line; the `named-stored` index answers a woken follower in 73 to 190 ms in the bed, so the
+rest is the group's election or the edge's read while leaderless (F302), not yet split by a trace.
