@@ -34,10 +34,12 @@ const [phase, ...args] = process.argv.slice(2);
 const EDGE = process.env.GRAFT_EDGE;
 if (!EDGE || !phase) throw new Error("usage: GRAFT_EDGE=.. node f229.mjs <phase>");
 const M = `${process.env.HOME}/.graft-m2b`;
-const HOME = process.env.F229_HOME ?? `${M}/f229`;
+const NAME = process.env.F229_NAME ?? "f229";
+const HOME = process.env.F229_HOME ?? `${M}/${NAME}`;
 const BED = readFileSync(process.env.BED_TOKEN_FILE ?? `${M}/bed.token`, "utf8").trim();
 const TOKEN = readFileSync(`${M}/tokens.txt`, "utf8").split("\n")[0].split(" ")[0];
-const OWNER = "m2b", ROOT = "f229", FORK = "f229f", FORK2 = "f229g";
+// A rerun takes fresh repositories (F229_NAME, such as f229r): the root, its fork, and the young-member fork.
+const OWNER = "m2b", ROOT = NAME, FORK = `${NAME}f`, FORK2 = `${NAME}g`;
 const WIN = Number(process.env.F229_WIN_MS ?? 600_000);
 mkdirSync(HOME, { recursive: true, mode: 0o700 });
 const statePath = `${HOME}/state.json`;

@@ -11,8 +11,11 @@
 # the teardown, so the install is never left on the row's days. Logs: tests/m7/raw/f229/chain.log and each step's log.
 set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
-O=$REPO/tests/m7/raw/f229; mkdir -p "$O"
-W=${STATE:-$HOME/.graft-f229}; mkdir -p "$W"
+# A rerun: F229_NAME (fresh repositories), F229_RAW (its logs), STATE (its markers) and STOP (what is left of $1).
+export F229_NAME=${F229_NAME:-f229} F229_RAW=${F229_RAW:-f229} STATE=${STATE:-$HOME/.graft-f229} STOP=${STOP:-1}
+O=$REPO/tests/m7/raw/$F229_RAW; mkdir -p "$O"
+W=$STATE; mkdir -p "$W"
+SJ=$HOME/.graft-m2b/$F229_NAME/state.json
 export GRAFT_EDGE=https://graft-m2b-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
 export PATH=$HOME/.cargo/bin:$PATH CARGO_INCREMENTAL=0
 scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" -e "s#$HOME/#~/#g"; }
@@ -39,8 +42,8 @@ teardown() {
   local now; now=$(date +%s); local next=$(( (now / 900 + 1) * 900 + 480 ))
   say "waiting for site a's sweep after $t0 (until $(date -u -d @$next +%T))"
   sleep $(( next - now ))
-  local net; net=$(jq -r '.root // empty' "$HOME/.graft-m2b/f229/state.json" 2>/dev/null)
-  python3 tests/m7/wp12/sweeplog.py --since "$t0" --net "${net:-0}" --grep "rescue missed" 2>&1 | scrub >"$O/sweep-after.log"
+  local net; net=$(jq -r '.root // empty' "$SJ" 2>/dev/null)
+  python3 tests/m7/wp12/sweeplog.py --since "$t0" --net "${net:-0}" --grep "rescue missed" --grep "not committed" 2>&1 | scrub >"$O/sweep-after.log"
   say "sweep-after: $(grep -c '"site": "a"' "$O/sweep-after.log") lines for site a; errors $(jq -s '[.[] | select(.grep) | .count] | add' "$O/sweep-after.log" 2>/dev/null)"
   say "final $(bash tests/m7/wp12/f229row.sh spend 2>&1 | tail -1)"
   touch "$W/chain.done"
@@ -72,7 +75,7 @@ step state row state
 touch "$W/site1.done"; step site1 row site1
 touch "$W/edge.done"; step edge row edge
 step setup drv setup
-GC_CHAINS=$(jq -r '"\(.root),\(.fork)"' "$HOME/.graft-m2b/f229/state.json")
+GC_CHAINS=$(jq -r '"\(.root),\(.fork)"' "$SJ")
 step site2 env GC_CHAINS="$GC_CHAINS" bash tests/m7/wp12/f229row.sh site2
 step windows drv windows
 step doomed drv doomed

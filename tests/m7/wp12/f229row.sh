@@ -20,11 +20,12 @@
 #   siteoff  the same site build (--skip-build) with every GC variable dropped, the f229 image kept
 #   revert   `wrangler rollback` of the edge to the version `state` saved; its bindings against the start
 #   sweep    every git shard container torn down (tests/fanout/teardown.py --sweep), then the spend
+# A rerun names its own logs (F229_RAW, such as f229r), state (STATE) and remaining stop (STOP); the image stays f229's.
 # Needs CLOUDFLARE_*, CF_WORKERS_SUBDOMAIN, ~/.graft-m2b/{sites.json,install.toml,bed.token} and tests/m0's wrangler.
 set -uo pipefail
 STEP=${1:?step}
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
-O=$REPO/tests/m7/raw/f229; mkdir -p "$O"
+O=$REPO/tests/m7/raw/${F229_RAW:-f229}; mkdir -p "$O"
 W=${STATE:-$HOME/.graft-f229}; mkdir -p "$W"; chmod 700 "$W"
 M=$HOME/.graft-m2b
 EDGE=graft-m2b-edge; EH=$EDGE.$CF_WORKERS_SUBDOMAIN.workers.dev
@@ -58,7 +59,7 @@ spend() {
 stopped() { spend | tee /dev/stderr | grep -q "^STOP" && { echo "not run: past a stop"; return 0; }; return 1; }
 running() { for a in $(api "/containers/applications" | jq -r '.result[] | select(.name | test("^graft-m2b-")) | .id'); do
   api "/containers/applications/$a/instances?per_page=1000" | jq -r '.result.instances[]? // .instances[]? | select(.status.state == "running") | .name'; done | wc -l; }
-IMG() { sed "s/<install-account>/$CLOUDFLARE_ACCOUNT_ID/" "$O/image.txt"; }
+IMG() { sed "s/<install-account>/$CLOUDFLARE_ACCOUNT_ID/" "$REPO/tests/m7/raw/f229/image.txt"; }
 
 # A site day from this tree's build (--skip-build): every live plain-text var of site a but the ones deploy.mjs
 # writes, minus $DROP, plus the --var arguments given; the f229 image.
@@ -106,8 +107,8 @@ image)
     sudo -n docker build -q -t graft-m1-site-gitshard-git:f229 containers/git && \
       (cd tests/m0 && WRANGLER_DOCKER_BIN="$bin/docker" npx wrangler containers push graft-m1-site-gitshard-git:f229); echo "push exit $?"
     sudo -n docker inspect --format '{{join .RepoDigests "\n"}}' graft-m1-site-gitshard-git:f229 | grep -E '^registry.cloudflare.com/' | head -1 \
-      | sed "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/" >"$O/image.txt"
-    cat "$O/image.txt"; rm -rf "$bin"
+      | sed "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/" >"$REPO/tests/m7/raw/f229/image.txt"
+    cat "$REPO/tests/m7/raw/f229/image.txt"; rm -rf "$bin"
     spend
   } 2>&1 | log ;;
 site1) { siteday; } 2>&1 | log ;;

@@ -13,3 +13,21 @@ shard containers running: 0
 live_settings: WARNING (F297) graft-m2b-edge: /settings disagrees with the deployed version ce30b589: {"settings_only":[],"deployed_only":["SLO_STREAM"]}; reading the deployed version
 revert to graft-m2b-edge ce30b589-3d56-4921-9b4f-aa360a1e6a6d, 47 bindings saved
 graft-m2b today $1.28; the row $0.0 since $1.28 (stop $1); 4 s of 10800 s
+{"at":"2026-12-05T15:56:05.146Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":128}
+{"at":"2026-12-05T15:58:07.463Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":250}
+{"at":"2026-12-05T16:00:10.226Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":373}
+{"at":"2026-12-05T16:02:13.118Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":496}
+{"at":"2026-12-05T16:04:16.109Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":618}
+{"at":"2026-12-05T16:06:19.153Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":742}
+{"at":"2026-12-05T16:08:22.045Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":864}
+{"at":"2026-12-05T16:10:24.451Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":987}
+{"at":"2026-12-05T16:12:26.686Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":1109}
+{"at":"2026-12-05T16:14:29.420Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":1232}
+{"at":"2026-12-05T16:16:31.968Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":1354}
+{"at":"2026-12-05T16:18:34.041Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":1476}
+{"at":"2026-12-05T16:20:36.652Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":1599}
+{"at":"2026-12-05T16:22:39.263Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":1722}
+{"at":"2026-12-05T16:24:41.186Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":1844}
+{"at":"2026-12-05T16:26:43.835Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":1966}
+{"at":"2026-12-05T16:28:45.896Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":2088}
+{"at":"2026-12-05T16:30:48.277Z","phase":"state","root":null,"fork_seen":null,"since_delete_s":2211}
