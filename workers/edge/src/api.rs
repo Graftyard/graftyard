@@ -3116,11 +3116,14 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
         (Method::Get, ["issues", n, "labels"]) => rest::list_issue_labels(&r, n, query),
         (Method::Get, ["issues", n, "events"]) => rest::list_issue_events(&r, n, query),
         (Method::Get, ["issues", n, "timeline"]) => rest::list_timeline(&r, n, query),
-        // The pull request's diff from the merge base, as the web app's `pulls/{n}/files` reads it from the git cache.
-        (Method::Get, ["pulls", n, "files"]) => match graftyard_api::ui::pull_shas(&r, n) {
+        // The pull request's diff from the merge base and its commits (F326), as the web app's `pulls/{n}/files` and
+        // `pulls/{n}/commits` read them from the git cache.
+        (Method::Get, ["pulls", n, what @ ("files" | "commits")]) => match graftyard_api::ui::pull_shas(&r, n) {
             Some((base, head)) => {
-                match crate::ui::shard_json(c, &rd, "diff", &[("base", base.hex()), ("head", head.hex())]).await {
-                    Ok(x) => graftyard_api::ui::rest_files(&r, n, head, &x, query),
+                let route = if *what == "files" { "diff" } else { "commits" };
+                match crate::ui::shard_json(c, &rd, route, &[("base", base.hex()), ("head", head.hex())]).await {
+                    Ok(x) if *what == "files" => graftyard_api::ui::rest_files(&r, n, head, &x, query),
+                    Ok(x) => graftyard_api::ui::rest_commits(&r, n, &x, query),
                     Err(x) => x,
                 }
             }

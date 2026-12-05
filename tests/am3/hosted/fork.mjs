@@ -548,16 +548,8 @@ if (line === "repo") {
   check(base.status === 200 && base.body?.private === true, "m3-reader reads the private base");
   check(wsRead.status === 404 && wsAdmin.body?.private === true, `m3-reader has no access to the private workspace fork ${WS} (${wsRead.status})`);
   // The session URL as a reader finds it: the trailer of the draft's commit, read by m3-reader on the base.
-  // The edge serves no REST `pulls/{n}/commits` (only `/_t/ui/`'s), so a 404 there falls back to the PR's head commit.
   const commits = await api("GET", `${V3}/pulls/${a3.pr}/commits`, rt);
-  let msgs = (Array.isArray(commits.body) ? commits.body : []).map((c) => c.commit?.message ?? "");
-  let head = null;
-  if (commits.status !== 200) {
-    const pr = await api("GET", `${V3}/pulls/${a3.pr}`, rt);
-    head = pr.body?.head?.sha ? await api("GET", `${V3}/commits/${pr.body.head.sha}`, rt) : null;
-    ev({ pr: pr.status, head_commit: head?.status ?? null });
-    msgs = head?.status === 200 ? [head.body?.commit?.message ?? ""] : [];
-  }
+  const msgs = (Array.isArray(commits.body) ? commits.body : []).map((c) => c.commit?.message ?? "");
   const url = msgs.map((m) => m.match(/^Graftyard-Session: (\S+)$/m)?.[1]).find(Boolean);
   ev({ pr_commits: commits.status, n: msgs.length, session_url: url ? url.replace(EDGE, "<edge>") : null });
   check(!!url, "the draft's commit carries a Graftyard-Session trailer, read by m3-reader");

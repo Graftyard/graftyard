@@ -232,6 +232,16 @@ pub fn rest_files(r: &Repo<'_>, n: &str, head: ObjectId, shard: &Value, query: &
     crate::rest::paged_values(r, &format!("/pulls/{num}/files"), query, all)
 }
 
+/// REST `GET /repos/{o}/{r}/pulls/{n}/commits` (F326): `commits`' items for the shard's `/ui/commits` (oldest first, at
+/// most 250, as GHES lists [doc: GHES 3.22 REST, "List commits on a pull request"]), one page of `per_page` (30 by
+/// default, at most 100) with GHES's `Link` while more remain.
+pub fn rest_commits(r: &Repo<'_>, n: &str, shard: &Value, query: &str) -> Reply {
+    let all = commits(r, shard);
+    let Value::Array(all) = all.value().clone() else { return all };
+    let num = n.parse::<u32>().unwrap_or_default();
+    crate::rest::paged_values(r, &format!("/pulls/{num}/commits"), query, all)
+}
+
 /// A path with each segment percent-encoded, as GHES writes file URLs.
 fn url_path(p: &str) -> String {
     p.split('/')
