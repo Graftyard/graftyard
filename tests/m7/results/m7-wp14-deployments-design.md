@@ -1,6 +1,6 @@
 # M7-WP14, deployments with required reviewers (BF-86's deployment clause): the design before code
 
-This file sets out the shapes before any code is written (`AGENTS.md`, "How to change the design"), for the lead's review. BF-86's clause is "a deployment to an environment with a required reviewer": pass when "the job waits for approval", fail on "an unapproved deployment job" (`build/BUILD-PLAN.md`, M7-WP14). SHARED's `rest:deployments` row (T1) asks for "Environments and deployments rows, approvals gate job queueing", with "a workflow with `environment:` protection and `gh api` deployment listing" as its oracle.
+This file sets out the shapes before any code is written (`AGENTS.md`, "How to change the design"). The lead approved it on 2026-12-05 with the rulings folded in below: team ids in the snapshot and the review, the reviewer's current access re-checked, `wait_timer` from the job's `EnvWait` entry, F257 failing at once, and the formats. BF-86's clause is "a deployment to an environment with a required reviewer": pass when "the job waits for approval", fail on "an unapproved deployment job" (`build/BUILD-PLAN.md`, M7-WP14). SHARED's `rest:deployments` row (T1) asks for "Environments and deployments rows, approvals gate job queueing", with "a workflow with `environment:` protection and `gh api` deployment listing" as its oracle.
 
 Nobody else holds this item. On 2026-12-05 I checked every open child thread of the lead:
 - WP11 is on idle-restart fixes, WP1 on L0-10, WP12 on F229 network GC, and WP3 on the front-content row.
@@ -62,15 +62,15 @@ pub enum EnvReviewer { User(AccountId), Team(TeamId) }
   ```rust
   ActionsOp::CreateRunGated { create: Box<ActionsOp>, gates: Vec<(JobId, EnvGate)> }
   ActionsEvent::EnvGates { run: RunId, gates: Vec<(JobId, EnvGate)> }
-  pub struct EnvGate { env: EnvName, env_id: DbId, reviewers: SmallVec<[EnvReviewer; 6]>,
-                       prevent_self_review: bool, ready_at: Timestamp /* entry time + wait_timer */,
-                       admins_bypass: bool }
+  pub struct EnvGate { env: EnvName, env_id: DbId, reviewers: SmallVec<[EnvReviewer; 6]> /* user and team ids */,
+                       prevent_self_review: bool, wait_timer: u16 /* minutes */, admins_bypass: bool }
   ```
 
   The shard's `decide` then stays pure: it never reads the repository chain, and an edit to the rules after creation does not move a run already waiting. GitHub's behaviour on an edit mid-run is undocumented [inference]. A delete is documented, and `EnvDeleted` covers it.
 - **The waiting state.** `JobState::EnvWait { needs, since, env: EnvName }` is appended. A gated job enters it where it would have become `Queued`: at creation when it has no needs, or at `NeedsMet`. The fold applies this from the `gates` map; the pure `transition` table gets the edges below. No runner matches a waiting job, so no runner holds the job's token or environment secrets until the gate passes.
 - **Edges added to `transition`:**
-  - `EnvWait` + `EnvApproved` → `Queued` once `ready_at` has passed. Otherwise the job stays in `EnvWait`, marked approved, and the leader's alarm commits `TimerDone` at `ready_at`.
+  - The wait timer runs from the job's own `EnvWait` entry, as GHES's does (the lead's ruling), not from run creation: `EnvWait.since` plus `wait_timer` minutes, so a job that waited on its needs first still waits its full timer.
+  - `EnvWait` + `EnvApproved` → `Queued` once that time has passed (with no reviewers, the timer alone gates it). Otherwise the job stays in `EnvWait`, marked approved, and the leader's alarm commits `TimerDone` at that time.
   - `EnvWait` + `EnvRejected` → `Completed(Failure)`. Its dependents get `NeedsFailed`, so the run fails as GitHub's does.
   - `EnvWait` + `QueueExpired` → `Completed(Failure)` after `GATE_LIMIT`, 30 days [doc], not the 24 h `QUEUE_LIMIT`.
   - `EnvWait` + `EnvDeleted` → `Completed(Failure)`.
@@ -81,22 +81,21 @@ pub enum EnvReviewer { User(AccountId), Team(TeamId) }
                                  via: Option<EnvReviewer> /* None: admin bypass */, comment: Box<str> }
   ```
 
-  The edge sends it as `ActionsActor::Admin(user)`, as it sends `ApproveRun`. `decide` refuses each of these:
+  The edge sends it as `ActionsActor::Admin(user)`, as it sends `ApproveRun`. `via` names the snapshot entry the edge matched: the user, or the team id whose membership it checked. `decide` refuses each of these:
   - an env id with no job of the run in `EnvWait`;
-  - a `via` that is not in that job's snapshot;
+  - a `via` that is not in that job's snapshot, a team included, so an edge bug can release a job only on a listed reviewer or team, never an unlisted one (the lead's ruling);
   - `via = User(u)` with `u` not the actor;
   - `prevent_self_review` with the actor being the run's triggering actor (`ActionsFold::run_actor`, already recorded);
   - `via: None` when the snapshot says `admins_bypass: false`.
 
-  The edge, not `decide`, checks team membership (from the owner's `Authz` fold) and admin status, as `ApproveRun` trusts the edge's write check. Each accepted review commits `ActionsEvent::DeploymentReviewed { run, envs, approve, user, comment, at }`, which `/approvals` lists, and an `EnvApproved` or `EnvRejected` for every waiting job of those environments.
+  The edge, not `decide`, checks team membership (from the owner's `Authz` fold) and admin status, as `ApproveRun` trusts the edge's write check. It also re-checks the reviewer's current access to the repository at review time (GHES: "The reviewers must have at least read access"), so a reviewer who lost access after the run was created cannot approve. Each accepted review commits `ActionsEvent::DeploymentReviewed { run, envs, approve, user, comment, at }`, which `/approvals` lists, and an `EnvApproved` or `EnvRejected` for every waiting job of those environments.
 - **Secrets.** `job_config` reads `env:` rows only for a job the gate released, or one that never had a gate. Release is the fold's record, as `released` is for `SecretsWait`. An approved job therefore gets its environment's secrets, and one that is waiting or rejected never does.
 
-### Expression environment names (F257, proposed)
+### Expression environment names (F257, the lead's ruling: fail at once)
 
-Today a job with `environment: ${{ ... }}` reads no environment rows, so with a gate it would run ungated. It skips the protection its environment asks for, which is BF-86's fail cell.
-- The trigger evaluates the name at creation over the contexts it already has: `github`, `inputs`, `vars`, `strategy` and `matrix`.
-- A name that needs `needs` cannot be known at creation. Such a job is created `EnvWait` against a placeholder gate that only an admin bypass releases, and it fails with an annotation naming the cause after `GATE_LIMIT` [inference: the safe side].
-- The lead may prefer to fail such a job at once. I'd ask before taking F257.
+Today a job with `environment: ${{ ... }}` reads no environment rows, so with a gate it would run ungated: BF-86's fail cell.
+- The trigger evaluates the name at creation over the contexts it already has (`github`, `inputs`, `vars`, `strategy`, `matrix`), and gates the job on the environment it names.
+- A name that needs `needs` cannot be known at creation. Such a job fails at creation with an annotation naming the cause, unless no environment of the repository has protection rows at all, in which case it runs as today. A 30-day wait only an admin can end is worse than a clear failure (the lead). F257 records it, flip: a customer's workflow measured to need dynamic names.
 
 ### REST (the edge, GHES 3.22's bodies)
 
@@ -121,16 +120,14 @@ SHARED's oracle lists `gh api` deployments, and GitHub creates one deployment ob
 ### Left out, each recorded with a reason
 
 - **Branch policies** (5 routes; `deployment_branch_policy` non-null). `PUT` accepts only `null` here and answers 422 otherwise, with the routes 404 until built.
-- **Custom deployment protection rules** (5 routes, the `deployment_protection_rule` webhook, `POST .../deployment_protection_rule`). They need GitHub App rule integrations and are in public preview on github.com [doc]. I'd ask before adding them.
+- **Custom deployment protection rules** (5 routes, the `deployment_protection_rule` webhook, `POST .../deployment_protection_rule`). They need GitHub App rule integrations and are in public preview on github.com [doc]. Out, by the lead's ruling.
+- Both are one row in `decisions/OPEN-QUESTIONS.md`, filed with this piece.
 - **`environment.deployment: false`.** This is newer than 3.22's syntax docs. A job always gets a deployment once piece 2 lands.
 
-## Formats and ids I need from the lead
+## Formats and ids (the lead's ruling)
 
-- One repository format for the `environment` row and its ops, at or above the newest on main. Main's newest is 32.59, F229 holds 32.60, and WP3's and others' reservations are yours to place.
-- `RepoEvent` tag(s) at main's last position + 1 when it merges, and `IssueOp` tags.
-- One Actions format, 0x15.16 if free: `CreateRunGated`, `ReviewDeployments`, `EnvDeleted`, `EnvGates`, `DeploymentReviewed`, `JobState::EnvWait`, and the `EnvApproved`, `EnvRejected` and `TimerDone` events.
-- For piece 2: one more repository format, or the same one if both land together.
-- F257 (above) is in my range. Plants: my 383–387 are used, so the new ones need numbers from you.
+- Repository format main's newest + 1 for piece 1 (32.60 as built on main ecf188ef), and Actions 0x15.16. Piece 2 shares the repository format if both land together, or takes its own at merge.
+- Tags at main's last position + 1; plants the next free at merge (458 now), piece 2 the one after. The lead renumbers at merge, so nothing is pre-claimed.
 
 ## Tests and proof, at $0 first
 
@@ -139,7 +136,7 @@ SHARED's oracle lists `gh api` deployments, and GitHub creates one deployment ob
   - A listed reviewer's approval queues it; a non-listed user, a non-member of a listed team, and a self-review under `prevent_self_review` are refused.
   - An admin bypass works, and is refused when `can_admins_bypass` is false.
   - A rejection fails the job, skips its dependents and fails the run.
-  - The wait timer holds an approved job until `ready_at`, and the alarm releases it.
+  - The wait timer holds an approved job until its `EnvWait` entry plus the timer, and the alarm releases it.
   - The 30-day expiry fails it.
   - Deleting the environment fails the jobs waiting on it.
   - A run naming a missing environment creates it with no rules.
@@ -154,10 +151,3 @@ SHARED's oracle lists `gh api` deployments, and GitHub creates one deployment ob
   - a second run is rejected and fails.
 - **Before merge.** `edgeboot` (both modes) and the plants.
 - **Hosted, only with your GO.** BF-86's deployment cell as one row on an existing test install with a runner, which I'd cost as a plan before running anything.
-
-## Decision needed
-
-1. The shape above: a snapshot at creation, the edge checking teams and admin, and the gate in the shard.
-2. F257's handling of a name that needs `needs`: wait for an admin bypass, or fail at once.
-3. The format numbers, tags and plant numbers.
-4. Branch policies and custom rules out of this piece, as recorded.
