@@ -4,8 +4,8 @@
 // 1. `PATCH /repos/cw/r` makes the parent public with default branch `trunk`, and `POST /user/keys` adds an SSH key.
 // 2. `POST /repos/cw/r/forks` with `x-graft-kill: after_fork`: the commit point (Authz 18.25's `CreateForkPending`)
 //    commits and the edge stops before the finish, so the fork stays pending with no `created` row.
-// 3. While pending: `GET /repos/cw/r-f` answers 200 with `fork: true`, `parent` and `source` `cw/r`, and the parent's
-//    `default_branch` and `visibility`; every write kind answers 404 (GraphQL: NOT_FOUND), and nothing commits.
+// 3. While pending: `GET /repos/cw/r-f` answers 200 with `fork: true`, `parent` and `source` `cw/r` as GHES's
+//    `repository` (F327), and the parent's `default_branch` and `visibility`; every write kind answers 404 (GraphQL: NOT_FOUND), and nothing commits.
 // 4. The site's `Audit` consumer finishes the fork (within `FINISH_AFTER` plus a batch); then the same writes succeed.
 // Exits 1 on any other answer. With `$GRAFTYARD_REPLIES` set, the pending GET and the 404s are kept for validate.py.
 import { execFileSync } from "node:child_process";
@@ -108,6 +108,12 @@ check(k.status === 201, `POST /user/keys: ${k.status}`);
 // 2. The fork, its edge stopped after the commit point.
 const f = await api("POST", `/repos/${R}/forks`, { name: FORK }, { "x-graft-kill": "after_fork" });
 check(f.status === 202 && f.body?.fork === true, `POST ${R}/forks (killed after the commit point): ${f.status}`);
+keep("fork_202", "POST", "/repos/{owner}/{repo}/forks", f);
+// F327: `parent` and `source` are GHES's `repository`, as a client like gh reads `parent.clone_url`.
+const full = (v) => v?.clone_url === `https://cw.example/${R}.git` && v?.default_branch === "trunk"
+  && v?.visibility === "public" && typeof v?.created_at === "string" && v?.permissions === undefined;
+check(f.body?.clone_url === `https://cw.example/${FR}.git` && full(f.body?.parent) && f.body?.default_branch === "trunk",
+  `202 as full-repository with parent as repository: clone_url ${f.body?.clone_url} parent ${f.body?.parent?.clone_url}`);
 const id = f.body?.id;
 // The finisher's steps before its first touch, as the operator: the fork's `RepoOwner` row with its network on its
 // `Names` shard. The fork's group then forms on first use while its chain holds no `Genesis`: the window in which the
@@ -122,6 +128,7 @@ check(got.status === 200 && got.body?.fork === true && got.body?.parent?.full_na
   `pending GET ${FR}: ${got.status} fork ${got.body?.fork} parent ${got.body?.parent?.full_name} source ${got.body?.source?.full_name} `
   + `default_branch ${got.body?.default_branch} visibility ${got.body?.visibility}`);
 keep("pending_get", "GET", "/repos/{owner}/{repo}", got);
+check(full(got.body?.parent) && full(got.body?.source), `pending GET parent and source as repository: clone_url ${got.body?.parent?.clone_url}`);
 const writes = async () => ({
   patch: await api("PATCH", `/repos/${FR}`, { description: "early" }),
   issue: await api("POST", `/repos/${FR}/issues`, { title: "early" }),
@@ -162,6 +169,8 @@ check(done, `${FR} finished by the Audit consumer (created_at set)`);
 const after = await api("GET", `/repos/${FR}`);
 check(after.status === 200 && after.body?.fork === true && after.body?.parent?.full_name === R && after.body?.id === id,
   `finished GET ${FR}: fork ${after.body?.fork} parent ${after.body?.parent?.full_name}`);
+keep("finished_get", "GET", "/repos/{owner}/{repo}", after);
+check(full(after.body?.parent) && full(after.body?.source), `finished GET parent and source as repository: clone_url ${after.body?.parent?.clone_url}`);
 const a = await api("POST", `/repos/${FR}/issues`, { title: "after" });
 check(a.status === 201, `finished POST issues: ${a.status}`);
 const ap = await api("PATCH", `/repos/${FR}`, { description: "after" });

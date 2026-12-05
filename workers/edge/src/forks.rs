@@ -345,10 +345,42 @@ fn owed(
         "init": init, "parent": parent, "network": network, "at": at } } })
 }
 
-/// The fork as GHES's 202 renders it: `fork: true`, `parent` the repository forked and `source` its network's root.
-/// `gh repo fork` reads `full_name`, `clone_url` and `parent`.
+/// The fork as GHES's 202 renders it, `full-repository` (F327): `fork: true`, `parent` the repository forked and
+/// `source` its network's root, each `repository`. The fork has no rows yet, so it carries the parent's settings, which
+/// its first touch copies, 0 counts and no `permissions`. `gh repo fork` reads `full_name`, `clone_url` and `parent`.
 async fn fork_json(c: &Ctx<'_>, rd: &Read, id: i64, owner: AccountId, login: &str, name: &str, org: bool) -> Value {
     let mut v = crate::transfer::minimal_repository(c, id, owner, login, name, org);
+    if let Ok(host) = graftyard_wire::Host::new(&c.cfg.host, false) {
+        let none = graftyard_fold::MemStore::default();
+        let at = graftyard_api::view::RepoRef {
+            id: RepoId(graftyard_types::DbId(id)),
+            owner: login.to_owned(),
+            owner_id: owner,
+            name: name.to_owned(),
+        };
+        let view = graftyard_api::view::Repo { host: &host, at, core: &none, meta: &none, dir: &rd.dir };
+        let mut full = graftyard_api::repos::full_repository(&view);
+        let from = graftyard_api::repos::full_repository(&rd.view(&host));
+        for k in
+            ["default_branch", "private", "visibility", "description", "homepage", "topics", "has_issues", "has_wiki"]
+        {
+            full[k] = from[k].clone();
+        }
+        full["owner"] = v["owner"].clone();
+        for k in
+            ["open_issues", "open_issues_count", "stargazers_count", "watchers", "watchers_count", "subscribers_count"]
+        {
+            full[k] = json!(0);
+        }
+        if let Some(m) = full.as_object_mut() {
+            m.remove("permissions");
+            m.remove("organization");
+            if org {
+                m.insert("organization".into(), v["owner"].clone());
+            }
+        }
+        v = full;
+    }
     let parent = parent_json(c, rd);
     let source = source_json(c, rd, &parent).await;
     let m = v.as_object_mut().expect("object");
@@ -358,9 +390,18 @@ async fn fork_json(c: &Ctx<'_>, rd: &Read, id: i64, owner: AccountId, login: &st
     v
 }
 
+/// The parent as GHES's `repository` (F327), from the read the fork's request already holds, with no `permissions`.
 fn parent_json(c: &Ctx<'_>, rd: &Read) -> Value {
-    let org = rd.dir.authz.as_ref().and_then(graftyard_identity::AuthzRead::opened) == Some(AccountKind::Org);
-    let mut p = crate::transfer::minimal_repository(c, rd.repo.id.0.0, rd.repo.owner, &rd.at.owner, &rd.at.name, org);
+    let mut p = match graftyard_wire::Host::new(&c.cfg.host, false) {
+        Ok(host) => graftyard_api::repos::full_repository(&rd.view(&host)),
+        Err(_) => {
+            let org = rd.dir.authz.as_ref().and_then(graftyard_identity::AuthzRead::opened) == Some(AccountKind::Org);
+            crate::transfer::minimal_repository(c, rd.repo.id.0.0, rd.repo.owner, &rd.at.owner, &rd.at.name, org)
+        }
+    };
+    if let Some(m) = p.as_object_mut() {
+        m.remove("permissions");
+    }
     p["fork"] = json!(rd.repo.network().root() != rd.repo.id);
     p
 }
@@ -371,7 +412,7 @@ async fn source_json(c: &Ctx<'_>, rd: &Read, parent: &Value) -> Value {
     if root == rd.repo.id {
         return parent.clone();
     }
-    member_json(c, crate::repo_by_id(c, root).await.ok(), root, false).await
+    repository_json(c, crate::repo_by_id(c, root).await.ok(), root, false).await
 }
 
 /// A network member's `minimal-repository` with `fork` set, named from its owner's login and `Authz`; only `{"id",
@@ -382,6 +423,45 @@ async fn member_json(c: &Ctx<'_>, repo: Option<crate::Repo>, id: RepoId, fork: b
         None => None,
     }
     .unwrap_or_else(|| json!({ "id": id.0.0, "fork": fork }))
+}
+
+/// A fork's `parent` or `source` as GHES's `full-repository` gives them, `repository` (F327): the member read as its own
+/// `GET /repos/{o}/{r}` reads it, with no viewer, so no `permissions`, and `fork` set. When that read does not
+/// answer, `member_json`'s `minimal-repository`.
+async fn repository_json(c: &Ctx<'_>, repo: Option<crate::Repo>, id: RepoId, fork: bool) -> Value {
+    if let Some(r) = repo.clone()
+        && let Some(v) = Box::pin(full_json(c, r)).await
+    {
+        let mut v = v;
+        v["fork"] = json!(fork);
+        return v;
+    }
+    member_json(c, repo, id, fork).await
+}
+
+/// `r`'s `full-repository` body from a narrow read of its own `GET`, read as the host (`api::Gate::Invitees`): a fork's
+/// readers see its parent named whatever the parent's visibility, as `minimal-repository` named it before.
+async fn full_json(c: &Ctx<'_>, r: crate::Repo) -> Option<Value> {
+    let (login, name, r, a) = crate::api::repo_named(c, r).await?;
+    let route = graftyard_api::narrow::Route::Rest {
+        tail: Vec::new(),
+        query: String::new(),
+        path: format!("/repos/{login}/{name}"),
+        agent: false,
+    };
+    let host = graftyard_wire::Host::new(&c.cfg.host, false).ok()?;
+    let gate = crate::api::Gate::Invitees;
+    let rows = crate::api::Rows::Api(route);
+    let rd = crate::api::read_repo(c, r.clone(), &login, &name, None, Some(a.clone()), rows, gate).await.ok()?.ok()?;
+    let mut v = graftyard_api::repos::full_repository(&rd.view(&host));
+    // A member of another release that made no pick for a count: both tiers, as `rest_narrow`'s caller reads them.
+    if rd.dir.picks.missed() {
+        let rd =
+            crate::api::read_repo(c, r, &login, &name, None, Some(a), crate::api::Rows::Core, gate).await.ok()?.ok()?;
+        v = graftyard_api::repos::full_repository(&rd.view(&host));
+    }
+    v.as_object_mut()?.remove("permissions");
+    Some(v)
 }
 
 /// `r`'s `minimal-repository` with `fork` set, or `None` when its owner's login or its name does not answer.
@@ -545,13 +625,14 @@ pub(crate) async fn with_fork_fields(c: &Ctx<'_>, rd: &Read, mut r: Reply, index
     if let Some(p) = waiting {
         parent_settings(c, p.parent, body).await;
     }
+    // `parent` and `source` are GHES's `repository`, each read as its own `GET` reads it (F327).
     if let Some(row) = row {
-        let source = member_json(c, root.ok(), root_id, false).await;
+        let source = repository_json(c, root.ok(), root_id, false).await;
         if let Some((parent, _)) = row.fork_of {
             body["parent"] = if parent == root_id {
                 source.clone()
             } else {
-                member_json(c, crate::repo_by_id(c, parent).await.ok(), parent, true).await
+                repository_json(c, crate::repo_by_id(c, parent).await.ok(), parent, true).await
             };
         }
         body["source"] = source;
@@ -560,8 +641,9 @@ pub(crate) async fn with_fork_fields(c: &Ctx<'_>, rd: &Read, mut r: Reply, index
         let root_id = p.as_ref().map_or(parent, |p| p.network().root());
         let parent_fork = root_id != parent;
         let root = if parent_fork { crate::repo_by_id(c, root_id).await.ok() } else { None };
-        body["parent"] = member_json(c, p, parent, parent_fork).await;
-        body["source"] = if parent_fork { member_json(c, root, root_id, false).await } else { body["parent"].clone() };
+        body["parent"] = repository_json(c, p, parent, parent_fork).await;
+        body["source"] =
+            if parent_fork { repository_json(c, root, root_id, false).await } else { body["parent"].clone() };
     }
     let tag = graftyard_wire::etag(&f.resource(rd.repo.id), graftyard_types::Index(index));
     r.with("etag", tag)
