@@ -2083,6 +2083,7 @@ It also builds managed mode's agents account per cell with per-tenant App keys (
 
 **F302's fixes (2026-12-05, branch `idle-restarts`, at $0):** the restarts are idle evictions (`tests/m7/results/m7-wp4-bf62.md`, "The idle restarts after the sixth run, traced"). (a) Each tier stores its named-accounts index beside its rows, so a woken follower's first write read took 73 to 190 ms in the bed at 451 MB, against 1.6 to 1.9 s (`decisions/DECISIONS.md`, "`named-stored`"). The stored ring: a polled member stores its feed ring in each input's transaction and a boot serves it at its applied index, so a cursor survives an eviction; natively, a cursor held across five evictions gets the live ring's events byte for byte (`decisions/DECISIONS.md`, "`feed-ring-stored`"). Both priced from measured rows (`scripts/cost.py`). BF-62's run 7 checks them hosted.
 
+**`MetaHalf`'s stand-in (2026-12-05, branch `idle-restarts`):** the split as built has no `MetaHalf` (G12), so `tests/m7/wp4/row.mjs after` now records `metaHalf` under G12's reading: the 100 sampled comment rows read straight from the child `repo-meta:<id>` equal their bytes from before the split, none missing or answered twice, within 60 s of the line. It stands in for BF-62's `MetaHalf` clause until the operator rules on G12; it has not run hosted yet.
 
 **Acceptance.**
 

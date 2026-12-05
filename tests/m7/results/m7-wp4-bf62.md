@@ -1140,3 +1140,29 @@ leases (both mutants run, both fail). `workers/site/src/feedrows.rs`'s test runs
 `scripts/cost.py` now prices both (`NAMED_ROWS`, `NAMED_ROWS_KIND`, `FEED_ENTRY_ROWS`, `FEED_LEASE_ROWS`): the base
 $9,333 → $9,348 at 2,000 developers (rows written $420 → $435), and the agent layer $3,101 → $3,191, its feed line
 $342 → $384 with the stored rings on both followers as an upper bound.
+
+## Run 7 plan (not run; needs the lead's GO)
+
+**What it checks.** BF-62's lines as in the sixth run, from a main that holds branch `idle-restarts`, plus three reads
+the sixth run could not make:
+
+1. `metaHalf` (G12's stand-in): `row.mjs after` reads the 100 sampled slimmed rows straight from the child; pass when
+   all 100 equal their bytes before the split, none missing or answered twice, within 60 s.
+2. The stored ring across an idle eviction (`feed-ring-stored`): after `after`, the load stays off and every voter's
+   `/status` is read every 6 min for 30 min with the `before` cursor polled once each time (`?cursor=<before>&wait=0`).
+   Pass when every poll answers 200 and a voter shows a new `boot` with its ring's `floor` and `through` unchanged
+   (so the boot served the stored ring). A 410 after a new boot fails the fix.
+3. The first write after the idle window (`named-stored`): one `POST issues/{n}/comments`; pass at 201 in under 2 s.
+   The followers' leaderless spell after a reset is its own finding (F302) and may still send the read to whole tiers;
+   the line records it either way.
+
+**Steps.** As the sixth run (`tests/m7/results/m7-wp4-bf62.md`, "Steps (sixth run)"): builds from the merged main,
+`init`, sites a then b and c, apps, site day with `GRAFTYARD_SPLIT_KEEP=1` and 32.54 enabled, seed, `seedrows.mjs` to
+about 420 MB, `before`, `split` at `RATE=300` with `STOP_LOAD=9`, `after`, the idle window, the write, F310's route
+map, then `teardown.py --sweep` with Workers Logs saved first and the read-back.
+
+**Expected cost.** The sixth run spent $3.41 on the prefix meter over 70 minutes, most of it during the 24-minute split
+load. The 30-minute idle window adds Durable Object storage and the containers' idle minutes until teardown: about
+$0.50 to $1.00 [inference from the sixth run's meter reads between 21:17 and 21:33Z, $0.44 in 16 min with the load
+stopped]. **Expected $4 to $5; stop at $10** (`STOP_LOAD=9` stops the load, and the operator tears down at $9 on the
+meter whatever the line).

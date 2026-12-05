@@ -13,7 +13,11 @@
 //           5 min (the load stops at STOP_LOAD dollars, default 9, and the row records a partial)
 //   after   the 100 bodies again (equal), the feed cursor continued (no 410), the sink's deliveries (each opened
 //           issue's comment after its open), the clusters again (unchanged), SQLITE_FULL, and LF-17's line: a new
-//           head on a pre-seed agent ref after the slim, with its overlap check run and verdict
+//           head on a pre-seed agent ref after the slim, with its overlap check run and verdict; and `metaHalf`, the
+//           stand-in for BF-62's `MetaHalf` line under G12's reading (the split as built has no halves: a slimmed field
+//           must read the same from the child as before the split): the same 100 rows read straight from the child
+//           `repo-meta:<id>` (`{"rows":{"child"}}`), each equal to its `before` bytes, none missing, none twice, and
+//           how long this line waited for the child to answer all 100 (at most 60 s)
 //
 //   node tests/m7/wp4/row.mjs <before|split|after>
 import { execFileSync } from "node:child_process";
@@ -66,6 +70,22 @@ async function clusters() {
   const o = await api("GET", `${V1}/overlaps?paths=${encodeURIComponent("src/**")}`);
   out.overlaps = (o.body?.overlaps ?? []).map((r) => ({ ref: r.ref, pr: r.pr, shared: r.shared_paths })).sort((a, b) => a.pr - b.pr);
   return out;
+}
+// The sampled rows straight from the metadata child, in any order: `{key: base64 or null}` and keys answered twice.
+async function childBodies() {
+  const q = { q: { rows: { child: keys.map((k) => ["comment", [{ Int: k }]]) } } };
+  for (const s of [0, 1, 2]) {
+    const v = (await voter(`repo-meta:${seed.repo}`, s, "/read", q, 120_000).catch((e) => ({ v: { error: String(e) } }))).v;
+    if (!Array.isArray(v?.value)) continue;
+    const out = {}, twice = [];
+    for (const [, key, cols] of v.value) {
+      const k = key[0].Int;
+      if (k in out) twice.push(k);
+      out[k] = cols ? Buffer.from(cols[0].Blob).toString("base64") : null;
+    }
+    return { out, twice, site: s };
+  }
+  return null;
 }
 const sqliteFull = async () => (await Promise.all([0, 1, 2].map(size))).map((s) => s.sqliteFull ?? null);
 const sinkDump = async () => (await (await fetch(`${SINK}/dump`)).json());
@@ -206,6 +226,20 @@ if (line === "before") {
     const com = dump.find((d) => d.event === "issue_comment" && d.comment === p.comment);
     return { n: p.n, open: open?.seq ?? null, comment: com?.seq ?? null, ok: !!open && !!com && open.seq < com.seq };
   });
+  // G12's stand-in for `MetaHalf`: the child serves every sampled row as it read before the split, within 60 s.
+  let half = null;
+  const t60 = Date.now();
+  for (; Date.now() - t60 < 60_000; await sleep(5_000)) {
+    half = await childBodies();
+    if (half && Object.keys(b0).every((k) => half.out[k] === b0[k])) break;
+  }
+  const metaHalf = half && {
+    site: half.site, of: Object.keys(b0).length,
+    same: Object.keys(b0).filter((k) => half.out[k] === b0[k]).length,
+    missing: Object.keys(b0).filter((k) => half.out[k] == null).length,
+    differ: Object.keys(b0).filter((k) => half.out[k] != null && half.out[k] !== b0[k]).length,
+    twice: half.twice.length, ms: Date.now() - t60,
+  };
   const cl = await clusters();
   // LF-17 hosted: a new head on a pre-seed agent ref after the slim; its job plans against the kept `path_set`.
   const pushed = JSON.parse(execFileSync("node", ["tests/m7/wp4/push.mjs", EDGE, ROW, "a1", "after-slim"], { encoding: "utf8" }).trim());
@@ -219,6 +253,7 @@ if (line === "before") {
   const cl2 = await clusters();
   ev({
     bodies: { same, of: Object.keys(b0).length },
+    metaHalf: metaHalf ?? { error: "the child answered no read" },
     feed: { status: feed.status, events: feed.body?.events?.length ?? null, cursor: !!feed.body?.cursor, gone, rings },
     deliveries: { pairs: pairs.length, inOrder: order.filter((o) => o.ok).length, bad: order.filter((o) => !o.ok).slice(0, 10) },
     clusters: { before: before.clusters, after: cl, unchanged: JSON.stringify(before.clusters) === JSON.stringify(cl) },
