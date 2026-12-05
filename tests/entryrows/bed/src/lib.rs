@@ -1,7 +1,7 @@
 //! Rows written per entry, counted by local workerd (`tests/entryrows/run.sh`). Each object applies one entry the way
 //! a member's `host::SqlStore` does, and answers each statement's `rows_written()`, the counter Cloudflare bills.
 //!
-//! - `/repo?kind=K` builds a repository chain's two tiers with the member's own `workers/site/src/tier.rs` (its DDL,
+//! - `/repo?kind=K` (`&named=1`: with each tier's stored named-accounts index kept, `named-stored`) builds a repository chain's two tiers with the member's own `workers/site/src/tier.rs` (its DDL,
 //!   its `seal` statements, and the metadata tier's FTS5 rows), applies `crates/git/tests/fold_corpus.json`'s setup
 //!   entry, then entry 2 holding fixture `K`, and counts entry 2: the `request` expiry delete, the request row, the
 //!   `log` row, one `raft_state` row, and the tiers' sealed statements (fold rows and FTS5 rows apart).
@@ -9,6 +9,10 @@
 //!   Names, Authz, Ids), with a fold row already there, as on every entry after the first.
 //! - `/deletes` counts the steady-state deletes an entry causes later: an expired `request` row, a `_digest` row past
 //!   `DIGESTS_KEEP`, and a `log` row truncated after its archive.
+//! - `/feed` counts what a polled member's stored feed ring (`workers/site/src/feedrows.rs`) writes per entry, with
+//!   the member's own statements: an entry with no lease change and a full ring (`lease=0`), an entry that acquires
+//!   or ends one lease (`lease=1`), the ring's restart at a first poll (`start=1`), and an owner read that changed it
+//!   (`owner=1`).
 //!
 //! The member DDL below is copied from `workers/site/src/host.rs` `SCHEMA`; run.sh fails if any line is not there
 //! verbatim.
@@ -39,6 +43,10 @@ mod tier;
 #[path = "../../../../workers/site/src/txn.rs"]
 #[allow(dead_code)]
 mod txn;
+
+#[path = "../../../../workers/site/src/feedrows.rs"]
+#[allow(dead_code)]
+mod feedrows;
 
 const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS raft_state (id INTEGER PRIMARY KEY CHECK (id = 1), row BLOB NOT NULL)",
@@ -130,7 +138,13 @@ fn seal(c: &mut Count, fold: &RepoFold) -> Result<()> {
     tier::handle(&*fold.core).seal(&mut stmts);
     tier::handle(&*fold.meta).seal(&mut stmts);
     for (q, a) in stmts {
-        let part = if q.contains("_fts") { "fts" } else { "fold" };
+        let part = if q.contains("_fts") {
+            "fts"
+        } else if q.contains("__named") {
+            "named"
+        } else {
+            "fold"
+        };
         c.run(part, q, a)?;
     }
     tier::handle(&*fold.core).flushed();
@@ -201,6 +215,12 @@ impl DurableObject for M {
                 let mut s = Count { sql: &sql, parts: Default::default() };
                 seal(&mut s, &fold)?;
                 host_rows(&mut s, 1, "r1", 1_000, codec::to_bytes(&first))?;
+                // `named=1`: each tier's named-accounts index built and stored before the counted entry, as on a
+                // member a narrow read has asked since its boot (`tier::NamedKeep`, `named-stored`), so the entry's
+                // seal writes the counts it moved and the mark (`named`).
+                if q("named") == "1" {
+                    let _ = (tier::handle(&*fold.core).named(), tier::handle(&*fold.meta).named());
+                }
                 let second = entry(2, digest(&first), events);
                 fold.apply_entry(&second);
                 seal(&mut c, &fold)?;
@@ -238,6 +258,48 @@ impl DurableObject for M {
                 }
                 c.run("log truncated", "DELETE FROM log WHERE idx < ?", vec![i(2)])?;
                 let _ = core.loaded();
+            }
+            // The stored feed ring's rows (`feedrows`): the ring already holds FEED_RING.0 entries, so each entry also
+            // trims one.
+            "/feed" => {
+                use graftyard_git::feed::{FEED_RING, RingRows, encode_events};
+                for q in feedrows::SCHEMA {
+                    sql.exec(q, None)?;
+                }
+                let n = FEED_RING.0 as u64;
+                let mut setup = Vec::new();
+                let reset = RingRows { reset: Some(Index(1)), put: Vec::new(), below: Index(1), live: Vec::new() };
+                feedrows::stmts(Some(reset), Some(&[5u8; 3_000]), &mut setup);
+                for (q, a) in setup {
+                    sql.exec(q, a)?;
+                }
+                let ins = "INSERT OR REPLACE INTO feed_ring (idx, part, at, events) VALUES (?, ?, ?, ?)";
+                for k in 1..=n {
+                    sql.exec(ins, vec![i(k), i(0), i(k), encode_events(&[]).remove(0).into()])?;
+                }
+                let lease = |k: u8| (vec![k; 16], Some(vec![k; 180]));
+                let live = "INSERT OR REPLACE INTO feed_live (id, lease) VALUES (?, ?)";
+                sql.exec(live, vec![vec![9u8; 16].into(), vec![9u8; 180].into()])?;
+                let mut stmts = Vec::new();
+                if q("start") == "1" {
+                    let next = Index(n + 1);
+                    let r =
+                        RingRows { reset: Some(next), put: Vec::new(), below: next, live: vec![lease(1), lease(2)] };
+                    feedrows::stmts(Some(r), Some(&[5u8; 3_000]), &mut stmts);
+                } else if q("owner") == "1" {
+                    feedrows::stmts(None, Some(&[6u8; 3_000]), &mut stmts);
+                } else {
+                    let live = match q("lease").as_str() {
+                        "1" => vec![lease(1)],
+                        "end" => vec![(vec![9u8; 16], None)],
+                        _ => Vec::new(),
+                    };
+                    let put = vec![(Index(n + 1), 0, Timestamp(n + 1), vec![3u8; 300])];
+                    feedrows::stmts(Some(RingRows { reset: None, put, below: Index(2), live }), None, &mut stmts);
+                }
+                for (q, a) in stmts {
+                    c.run("feed", q, a)?;
+                }
             }
             // Test installs only: the `arrival` row the leader writes for each `/commit` (`workers/site/src/member.rs`),
             // in `workers/site/src/faults.rs`' DDL, so K12's hosted 19 can be split.

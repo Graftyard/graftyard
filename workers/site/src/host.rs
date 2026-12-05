@@ -2764,7 +2764,7 @@ impl<F: Family> Host<F> {
                 self.trace(Trace::Transfer, to.0, transfer_why_code(*why), 0, 0);
             }
         }
-        let (applied, stmts, archived) = (store.applied, store.stmts, store.archived);
+        let (applied, mut stmts, archived) = (store.applied, store.stmts, store.archived);
         #[cfg(feature = "test-faults")]
         if core.m.role() == Role::Leader {
             let mut appends = 0;
@@ -2828,7 +2828,7 @@ impl<F: Family> Host<F> {
             drop(guard);
             return Err(self.fire(fl, out, stmts));
         }
-        F::stepped(&core.m, &core.join, applied0, applied, &out);
+        F::stepped(&core.m, &core.join, applied0, applied, &out, &mut stmts);
         core.applied = applied;
         let early = std::mem::take(&mut out.early);
         if wrote {
@@ -3142,6 +3142,13 @@ impl<F: Family> Host<F> {
                 h.fail();
             }
         });
+    }
+
+    /// Queues `stmts` behind every input's queued writes, in the next transaction, with no input: a write that only
+    /// has to follow them in order, such as the owner's `Authz` a feed poll read (`crate::feed`).
+    pub fn write_later(self: &Rc<Self>, stmts: Vec<Stmt>) {
+        self.queue.borrow_mut().extend(stmts);
+        self.defer_flush();
     }
 
     /// Resolves once no transaction is deferred, so a response sent after it is held by the output gate until the

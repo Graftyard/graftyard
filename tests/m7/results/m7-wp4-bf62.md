@@ -1093,3 +1093,50 @@ the window leaves no event and no row, so no rebuild from the log can report its
 
 A rebuilt ring would serve such a cursor with a hold that silently skips those lease events, which the design's ring
 rule exists to prevent (it answers 410 rather than skip). Not built; the lead's call is in "Next".
+
+### The stored feed ring: built ($0, 2026-12-05)
+
+The lead's GO for option 1: store each member's ring beside its tiers, from the same `ActivityEvent`s the live ring
+computes, in the transaction of the input that fed it (`decisions/DECISIONS.md`, "`feed-ring-stored`").
+
+**What is stored.** `workers/site/src/feedrows.rs`: `feed_ring` (one row per entry the ring holds, its events in the
+crate's codec), `feed_live` (the ring's live lease set), `feed_owner` (the owner's `Authz` it judged with) and
+`feed_mark` (its first index and `RING_FORMAT`). `Ring::take_rows` returns what changed since the last store;
+`Repo::stepped` adds it to the input's statements, so it commits with the entries' tier rows. A boot serves the stored
+ring only when its rows run unbroken to the member's applied index (`Ring::restore`).
+
+**Where `Expired` comes from.** Only `Ring::feed`, once per applied entry: no alarm, timer or read emits one, and
+`lease::prune` runs in `on_entry`, inside an entry. So every `Expired` reaches the stored rows with the entry that
+produced it. One for a holder who lost access depends on the owner's `Authz` the member last read (a poll refreshes it
+each minute, outside the log), so two members may report it at different entries; that was already so, and the stored
+owner keeps a restored ring judging as the live one would [read from the code].
+
+**Native test.** `crates/git/tests/lease_gates.rs`, `a_cursor_held_across_an_eviction_gets_the_live_rings_events`, on
+real members: one ring fed live, one stored after every input and restored from its rows five times, a cursor held
+from the ring's start. Byte-equal JSON of `past(cursor, paths)` for no filter and for each case's path:
+
+| Case | Live ring | Ring restored from stored rows |
+| --- | --- | --- |
+| Lease acquired before the floor, released in the window | `Released` | `Released` |
+| Lease acquired in the window, renewed, released after its first `expires` | `Acquired`, `Released` | `Acquired`, `Released` |
+| Lease acquired before the floor, expires in the window | `Expired` | `Expired` |
+
+A stored ring one entry behind or past the applied index, or with a hole, is refused; the 7-day window trims the stored
+rows with the ring. The test fails with `restore` ignoring the stored live set, and with `take_rows` dropping changed
+leases (both mutants run, both fail). `workers/site/src/feedrows.rs`'s test runs the member's own statements in SQLite.
+
+**Rows written** (`bash tests/entryrows/run.sh`, local workerd's `rows_written()`, the member's own statements):
+
+| Case | Rows |
+| --- | --- |
+| Feed ring: an entry on a full ring (its row, and the trim of the oldest) | 2 |
+| Feed ring: an entry that acquires or ends a lease | 3 |
+| Feed ring: a restart over a full stored ring (every row deleted, the mark, the owner, 2 leases) | 10,007 |
+| Feed ring: an owner read that changed the owner | 2 |
+| `named-stored`: an entry on a member that keeps the index (both tiers' marks) | 2 |
+| `named-stored`: an entry whose rows start or stop naming an account (`Comment`, `PrOpened`, ...) | 3 |
+| `named-stored`: `Assigned`, `Imported` | 4 |
+
+`scripts/cost.py` now prices both (`NAMED_ROWS`, `NAMED_ROWS_KIND`, `FEED_ENTRY_ROWS`, `FEED_LEASE_ROWS`): the base
+$9,333 → $9,348 at 2,000 developers (rows written $420 → $435), and the agent layer $3,101 → $3,191, its feed line
+$342 → $384 with the stored rings on both followers as an upper bound.

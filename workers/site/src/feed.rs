@@ -13,8 +13,10 @@
 //! - Its peak held count and refusals go out on `/status` (`feed`), which `place_learners`' driver reads
 //!   (`graftyard_git::feed::learners_for_feed`).
 //!
-//! The ring starts empty at boot (a restarted member serves cursors from its first applied entry on, and an older
-//! cursor gets 410 with the oldest it can serve, as the design's ring rule allows).
+//! The member stores its ring beside its tiers in the transaction of each input that fed it (`crate::feedrows`;
+//! `decisions/DECISIONS.md`, "`feed-ring-stored`"), so a new boot of the member serves the cursors its last boot
+//! served. A boot whose stored ring does not stand at its applied index starts empty: it serves cursors from its first
+//! poll on, and an older cursor gets 410 with the oldest it can serve, as the design's ring rule allows.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -58,6 +60,10 @@ pub struct Poll {
 /// One member's feed: its ring, its held polls, and the owner's `Authz` it last read (lease checks read it).
 pub struct Feed {
     pub ring: Ring,
+    /// Where the stored ring stands (`Ring::stored_at` when it was last stored), and whether `owner` changed since it
+    /// was stored.
+    stored: Option<(Index, Index)>,
+    owner_moved: bool,
     pub serving: Serving,
     pub owner: Option<AuthzFold>,
     pub owner_at: u64,
@@ -143,6 +149,8 @@ impl Default for Feed {
     fn default() -> Feed {
         Feed {
             ring: Ring::default(),
+            stored: None,
+            owner_moved: false,
             serving: Serving::default(),
             owner: None,
             owner_at: 0,
@@ -245,6 +253,22 @@ impl Feed {
         let (tx, rx) = oneshot::channel();
         self.waiters.push(tx);
         Some(rx)
+    }
+
+    /// The statements that store what the ring took since it was last stored, run in the transaction of the input
+    /// that fed it (`Repo::stepped`). Nothing while the ring has not started.
+    pub fn store(&mut self, stmts: &mut Vec<crate::family::Stmt>) {
+        let rows = self.ring.take_rows(self.stored);
+        let restart = rows.as_ref().is_some_and(|r| r.reset.is_some());
+        let owner = (restart || (self.owner_moved && self.stored.is_some()))
+            .then(|| self.owner.as_ref().map(graftyard_raft::codec::to_bytes))
+            .flatten();
+        if rows.is_none() && owner.is_none() {
+            return;
+        }
+        crate::feedrows::stmts(rows, owner.as_deref(), stmts);
+        self.stored = self.ring.stored_at();
+        self.owner_moved = false;
     }
 
     pub fn status(&self) -> Value {
@@ -441,6 +465,7 @@ pub async fn route(host: &Rc<crate::host::Host<crate::family::Repo>>, body: Valu
             && let Ok(f) = graftyard_raft::codec::from_bytes::<AuthzFold>(&b)
         {
             let mut fd = feed.borrow_mut();
+            fd.owner_moved |= fd.owner.as_ref() != Some(&f);
             fd.owner = Some(f);
             fd.owner_at = now_ms();
         }
@@ -454,12 +479,49 @@ pub async fn route(host: &Rc<crate::host::Host<crate::family::Repo>>, body: Valu
             let mut fd = feed.borrow_mut();
             let at = c.m.entry_at(applied).map_or(fd.applied_at, |e| e.at);
             fd.ring.start(repo, &o, &c.m.group_fold().fold.core, (applied, at));
+            // The ring's start, or the owner it now judges with, is stored behind every input queued so far, so the
+            // stored ring stands where this one does, at `applied`, unless an input after this one stores more.
+            let mut stmts = Vec::new();
+            fd.store(&mut stmts);
+            drop(fd);
+            if !stmts.is_empty() {
+                host.write_later(stmts);
+            }
         }
     }
     if feed.borrow().owner.is_none() {
         return Ok(json!({ "admit": "lagging", "lagMs": u64::MAX }));
     }
     Ok(poll(feed, repo, role, committed, p).await)
+}
+
+/// A new boot of a repository member reads its stored ring (`crate::feedrows`) and serves from it when it stands at
+/// the member's applied index (`Ring::restore`), with the owner's `Authz` it was judged with; that owner is a minute
+/// old at most for the next poll, which reads it again. Anything else leaves the ring to start at the first poll, as
+/// before: the stored rows are replaced then.
+pub fn restored(host: &Rc<crate::host::Host<crate::family::Repo>>) {
+    let sql = host.state.storage().sql();
+    let core = host.core.borrow();
+    let Some(c) = core.as_ref() else { return };
+    if c.m.group_fold().fold.repo.is_none() {
+        return;
+    }
+    let applied = c.m.group_fold().applied();
+    let rows = |q: &'static str| crate::host::rows(&sql, q, vec![]).map_err(|e| e.to_string());
+    let read = crate::feedrows::read(rows, applied).map(|r| {
+        r.and_then(|(ring, owner)| graftyard_raft::codec::from_bytes::<AuthzFold>(&owner).ok().map(|o| (ring, o)))
+    });
+    match read {
+        Ok(Some((ring, owner))) => {
+            let feed = of(&c.join.me.do_name, c.m.boot());
+            let mut f = feed.borrow_mut();
+            f.stored = ring.stored_at();
+            f.ring = ring;
+            f.owner = Some(owner);
+        }
+        Ok(None) => {}
+        Err(e) => worker::console_error!("stored feed ring not read: {e}"),
+    }
 }
 
 #[cfg(test)]
@@ -617,7 +679,7 @@ mod tests {
             ..Default::default()
         };
         let at = vm.state().applied;
-        Repo::stepped(&vm, &voter, at, at, &out);
+        Repo::stepped(&vm, &voter, at, at, &out, &mut Vec::new());
 
         assert!(super::of(&voter.me.do_name, vm.boot()).borrow().gap, "the voter's own feed took its gap");
         assert_eq!(held.try_recv(), Ok(None), "the voter's input woke no poll of the learner");

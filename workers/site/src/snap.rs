@@ -50,6 +50,11 @@ const BUSY_MS: i64 = 20;
 pub const IDLE_MS: i64 = 30_000;
 
 pub const SCHEMA: &[&str] = &[
+    // `crate::feedrows`: the member's stored feed ring.
+    crate::feedrows::SCHEMA[0],
+    crate::feedrows::SCHEMA[1],
+    crate::feedrows::SCHEMA[2],
+    crate::feedrows::SCHEMA[3],
     // The running snapshot job of each tier.
     "CREATE TABLE IF NOT EXISTS snap_run (tier INTEGER PRIMARY KEY, row BLOB NOT NULL)",
     // Its bytes not yet in a part, in chunks of at most BUF_CHUNK: a part is 8 MiB and a row at most 2 MB.

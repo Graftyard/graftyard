@@ -29,6 +29,7 @@ mod fanout;
 #[cfg(feature = "test-faults")]
 mod faults;
 mod feed;
+mod feedrows;
 mod fold_audit;
 mod gatecount;
 mod heapcount;

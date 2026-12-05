@@ -46,8 +46,17 @@ for wr in 0 1; do
 	for k in $kinds $combos; do case_ "$p$k" "/repo?kind=$k&wr=$wr"; done
 	case_ "${p}DefineLabel (K12)" "/repo?setup=4&wr=$wr"
 done
+# The same entries on a member that keeps each tier's named-accounts index (`named-stored`): `named` is its rows.
+for k in $kinds $combos; do case_ "named $k" "/repo?kind=$k&wr=0&named=1"; done
 case_ "blob family entry" "/blob?"
 case_ "later deletes" "/deletes?"
+# A polled member's stored feed ring (`workers/site/src/feedrows.rs`): an entry, an entry that acquires or ends a
+# lease, a restart at a first poll, and an owner read that changed the owner.
+case_ "feed ring entry" "/feed?lease=0"
+case_ "feed ring entry, lease acquired" "/feed?lease=1"
+case_ "feed ring entry, lease ended" "/feed?lease=end"
+case_ "feed ring start" "/feed?start=1"
+case_ "feed ring owner" "/feed?owner=1"
 case_ "test-only arrival" "/arrival?"
 # Storage per row as built and `WITHOUT ROWID`, at a snapshot's 65 B, ROW_KB's 620 B, and comment-sized rows.
 for b in 65 620 1000 2000 3000 4700; do

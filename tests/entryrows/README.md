@@ -13,9 +13,13 @@ Cases:
 - each of the 48 `crates/git/tests/fold_corpus.json` kinds, applied after the corpus's setup entry, plus an agent push (`Refs,Provenance,PathSet`), a PrSync round (`Refs,TestMerged,ConsumerCursor`), and K12's `DefineLabel`. Each case is run as built and again with every tier table `WITHOUT ROWID` (`wr`). `fold` and `fts` are the tiers' sealed statements; `request`, `log` and `raft_state` are the host's.
 - `blob family entry`: a family whose fold is one `fold` row (Actions, Identity, Tokens, Names, Authz, Ids).
 - `later deletes`: an expired `request` row, a truncated `log` row, and a `_digest` row past `DIGESTS_KEEP`.
+- `named K`: kind `K` again on a member whose tiers keep their stored named-accounts index (`named`, `decisions/DECISIONS.md`, "`named-stored`").
+- `feed ring ...`: a polled member's stored feed ring (`workers/site/src/feedrows.rs`): an entry, an entry with a lease change, a restart over a full ring, and an owner read ("`feed-ring-stored`").
 - `test-only arrival`: the leader's `arrival` row on `test-faults` builds.
 - `size b=… wr=…`: bytes on disk per row of a two-column-key table, as built and `WITHOUT ROWID`.
 
 `scripts/cost.py`'s `REPO_KIND_ROWS`, `HOST_ROWS`, `REPO_DELETE_ROWS` and `BLOB_ENTRY_ROWS` come from this output (`decisions/DECISIONS.md`, "`k12-rows`" and "`without-rowid`").
 
 Result, 2026-11-19, main `efc92735`: fold-tier rows per entry run from 6 (`Refused`) to 23 (`PrOpened`), and 6 to 14 with `WITHOUT ROWID`. Every repository entry also writes `request` 3, `log` 1 and `raft_state` 1 in its input. `DefineLabel` writes 14 here, against graft-m3f's hosted 15 on followers and 19 on the leader, which add a second `raft_state` write and, on the leader, the 3-row test-only `arrival` (`tests/am1/results/lm1-rows-m3f.md`, K12). A blob-fold entry writes 6 here. Per row on disk, as built against `WITHOUT ROWID`: 122 against 104 B at 65 B of value, 712 against 681 B at 620 B, 1,398 against 4,679 B at 1,000 B, 2,080 against 4,679 B at 2,000 B, and 4,134 against 4,679 B at 3,000 B.
+
+Result, 2026-12-05 (branch `idle-restarts`): the stored named-accounts index adds 2 rows to every kind (each tier's mark), 3 to a kind whose rows start or stop naming an account, and 4 to `Assigned` and `Imported`. The stored feed ring writes 2 rows per entry, 3 with a lease change, 10,007 on a restart over a full ring, and 2 on an owner read.

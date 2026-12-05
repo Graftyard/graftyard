@@ -2081,6 +2081,9 @@ It also builds managed mode's agents account per cell with per-tenant App keys (
 
 **BF-62's sixth run (2026-12-04, main `4e52e2b0`, `tests/m7/results/m7-wp4-bf62.md`, "Sixth run"):** the four lines `row.mjs` measures pass hosted: 0 `SQLITE_FULL`, 0 of 18,826 commands answered 503 (merges included), 100 of 100 deliveries in order, and the `before` cursor continued with no 410; LF-17's check run appeared on the `after-slim` head. $3.41, torn down. The `MetaHalf` line is still not measured by the row. After the row, idle members restarted about every minute and each restart restarted its feed ring, so the same cursor got 410 from two minutes after the row (F302, F316 in `decisions/OPEN-QUESTIONS.md`).
 
+**F302's fixes (2026-12-05, branch `idle-restarts`, at $0):** the restarts are idle evictions (`tests/m7/results/m7-wp4-bf62.md`, "The idle restarts after the sixth run, traced"). (a) Each tier stores its named-accounts index beside its rows, so a woken follower's first write read took 73 to 190 ms in the bed at 451 MB, against 1.6 to 1.9 s (`decisions/DECISIONS.md`, "`named-stored`"). The stored ring: a polled member stores its feed ring in each input's transaction and a boot serves it at its applied index, so a cursor survives an eviction; natively, a cursor held across five evictions gets the live ring's events byte for byte (`decisions/DECISIONS.md`, "`feed-ring-stored`"). Both priced from measured rows (`scripts/cost.py`). BF-62's run 7 checks them hosted.
+
+
 **Acceptance.**
 
 | Row | Measurement | Pass | Fail |

@@ -396,11 +396,17 @@ def lines(tier):
 	fold_rows = cf.kind_rows(AGENT_PUSH_KIND) - cf.kind_rows(cf.PUSH_KIND)
 	out["Folds: PathSet and provenance rows"] = (agent_pushes * fold_rows * MEMBERS / 1e6
 		* price("cf.do.sqlite.rows_written"))
+	# `feed-ring-stored` (F302): each member a poll reached stores its feed ring with every entry it applies, and a lease
+	# row for each lease command. Priced on every repository entry of the agent workload, base entries included, on both
+	# followers (MEMBERS - 1): an upper bound, since only a polled member stores one, and no tier places learners.
+	repo_entries = per_month(devs, a1["pushes"] * cf.ENTRY_PER_PUSH + a1["metadata_writes"]
+		+ a1["ci_jobs"] * cf.ENTRY_PER_JOB_REPO)
+	ring_rows = (MEMBERS - 1) * (repo_entries * cf.FEED_ENTRY_ROWS + tasks * LEASE_CMDS_PER_TASK * cf.FEED_LEASE_ROWS)
 	# Each working agent keeps one feed poll held on a member. Priced as the base prices DO wall time, per request with
 	# no sharing, so an upper bound: on a group that commits every second the member is active anyway.
 	share = cf.FEED_SHARE if "feed-shared" in cf.LEVERS else 1
-	out["Activity feed: long-poll hold time on members (upper bound)"] = (tasks * TASK_MIN * 60 * cf.DO_GB / 1e6
-		* price("cf.do.duration") / share)
+	out["Activity feed: long-poll hold time and stored rings on members (upper bounds)"] = (tasks * TASK_MIN * 60
+		* cf.DO_GB / 1e6 * price("cf.do.duration") / share + ring_rows / 1e6 * price("cf.do.sqlite.rows_written"))
 	hs = hot_storage(tier)
 	out["R2: hot-group log archive and stored .idx of inline packs (two buckets)"] = (
 		hs["archive_gb"] * ARCHIVE_BUCKETS * ARCHIVE_DAYS / DAYS * r2_gb
