@@ -59,13 +59,18 @@ touch "$W/chain.started"
 trap 'rc=$?; teardown $rc; sleep infinity' EXIT
 trap 'exit 143' TERM INT
 
-# The stop and the wall: every 3 minutes the row's spend; past either, the chain ends and the trap tears down.
+# The stop and the wall: every 3 minutes the row's spend; past either, the chain ends and the trap tears down. A
+# `touch $STATE/stop` ends it the same way from inside, so the teardown runs to its end; `amp orb service stop` kills the
+# service after its grace period, which cut the rerun's teardown off before its sweep.
 MAIN=$$
-( while sleep "${STOP_EVERY:-180}"; do
+end() { echo "$(date -u +%FT%TZ) $1: ending the chain" >>"$O/chain.log"; kill -TERM $MAIN; pkill -TERM -P $MAIN; exit; }
+( n=0; while sleep 10; do
+    [ -e "$W/stop" ] && end "stop marker"
+    n=$((n + 10)); [ $n -lt "${STOP_EVERY:-180}" ] && continue; n=0
     s=$(bash tests/m7/wp12/f229row.sh spend 2>&1 | tail -1)
     echo "$(date -u +%FT%TZ) watch spend: $s" >>"$O/chain.log"
     # The chain's own trap waits for its foreground step, so that step goes too.
-    case $s in *STOP*) echo "$(date -u +%FT%TZ) STOP reached: ending the chain" >>"$O/chain.log"; kill -TERM $MAIN; pkill -TERM -P $MAIN; exit;; esac
+    case $s in *STOP*) end "STOP reached";; esac
   done ) &
 STOPPER=$!
 
