@@ -1165,3 +1165,29 @@ and shardkill exited 0, and shardkill was deleted. `cost` at 16:32:56Z: graft-m4
 **Left on graft-m4a.** Sites `040f4836` / `16678fad` / `de139973`, edge `5a1de79d`, 0 containers. The Release view's
 last committed roll is still `9ba1c519` (1625, its `Abort` 1626). graft-m4a-edge's `/settings` still holds the f1 row's
 rolled-back bindings (F297), which the next edge day clears.
+
+## What AM3 still owes after fh9 ($0, 2026-12-05)
+
+Read from `lm3-gate.md`, the rows above and OPEN-QUESTIONS on main `8dca4570`.
+
+**Gate (LM-3).** One clause is open: **L0-10, the provenance row**, carried to BM-7 by the lead's ruling
+(`decisions/DECISIONS.md`, "`l010-at-bm7`"). WP7's graft-m7q rerun is measuring it now. The other nine clauses are met.
+fh9 closed clause 1's draft leg. Clause 8's real-harness case passed in `lm3-kill-real.md` (real1, 2026-11-27), so
+the ledger line now cites it.
+
+**One reading for the lead.** Clause 3 says "prompt-only tasks included", and the A3 clause says "in both modes". A
+prompt-only task has run to its draft only in-repo (fh9, draft #5). In fork mode, prompt-only tasks reached
+`in_progress` with their workspace fork (fh1, fh2) and were cancelled by the driver. If clause 3 is read per mode,
+that is one fork-mode prompt-only task to a draft: `fork.mjs`'s prompt-only step under fork mode, a few cents on any
+fork row. If not, nothing is owed.
+
+**Hosted checks that ride later rows and gate nothing:**
+- F326: one `lf10` read of `pulls/{n}/commits` on the next graft-m4a edge day (the lead, 2026-12-05).
+- F164: cancel to stop under 5 s on every started task, on the next graft-m4a row with an agents half.
+- A57: a timed `release/errors` read from the agents account after an edge day.
+- F305: its settling condition (the first workspace token meets a forming fork, 503 then 201) held in fh8's `f305`
+  line. The row has not been closed yet.
+
+**Carried out of AM3:** F146's verdict pass-through goes to AM4-WP2. F200 stays open as a known gap by the lead's
+ruling. Managed mode's agents account per cell goes with M7-WP3. graft-m4a-edge's F297 leftover clears on the next
+edge day.
