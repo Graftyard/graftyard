@@ -1191,3 +1191,57 @@ fork row. If not, nothing is owed.
 **Carried out of AM3:** F146's verdict pass-through goes to AM4-WP2. F200 stays open as a known gap by the lead's
 ruling. Managed mode's agents account per cell goes with M7-WP3. graft-m4a-edge's F297 leftover clears on the next
 edge day.
+
+## Row `fh10` (2026-12-05)
+
+The lead's GO after fh9. LM-3 clause 3 is per mode ("A3 end to end in both modes, prompt-only tasks included"), so
+fork mode owes one prompt-only task, created by m3-admin over the task API, run to its draft on the base with
+`pr_number` and `AgentMeta`. The agents half also carries F164's cancel to stop at no extra cost. **Stop $0.50** on
+graft-m4a and the runner account, counted from the row's start. The driver is branch `m7-fh10` from main `78bae4bb`.
+There is no site or edge day: the controller (c1) is built from this checkout by `agents2`, and both lines are
+controller- and API-side. So F326's `lf10` read waits for the next m4a edge day, by the lead's ruling.
+
+**New steps ($0, checked with `node --check`).**
+- `fork-row.sh promptfork`: in fork mode, m3-admin `POST .../tasks` with a prompt only. PASS when the task goes
+  `in_progress`, then `completed`; the workspace fork exists with the base as its parent; a draft opens on the base from
+  the fork; and `pr_number` and `AgentMeta` name the task, graftyard-agent and m3-admin.
+- `fork-row.sh f164`: 3 fork-mode tasks, each held until `in_progress`, then cancelled before the hold is released.
+  Each stop (`alarm: Stop` or `cancelled during its start`) is read from Workers Logs against the cancel's
+  `updated_at`. PASS when every task started a Sandbox and stopped within 5 s.
+- `fh10.sh`: runs `state`, `agents2`, `roll`, `pin`, `repo`, `promptfork` and `f164` in order, then `teardown` and
+  `cost`. Any non-zero step, `STOP`, `pin FAIL` or a FAIL verdict runs the teardown at once. A watcher reads the spend
+  every 2 minutes and stops the row at the stop.
+
+## Results, row `fh10` (2026-12-05)
+
+**Both lines pass. LM-3 clause 3 holds in fork mode, and F164 stops every cancelled task within 5 s.** The row cost
+**$0.14** of the $0.50 stop, all on graft-m4a; the runner account's `graft-agents-m4a-` prefix and `graft-runners`
+were $0. No unexpected 5xx, no site or edge day, and no step needed the self-teardown. The raw logs are in
+`tests/am3/raw/fork-fh10/` and `tests/am3/raw/kill-fh10/`.
+
+**Agents half, roll and pin (17:23–17:46Z).** `agents2`: both rotate `PutApp`s `ok`, the ops cron fired at 17:34:40Z,
+signed ping 202, and c1 (`69fe7a31…`) was built from this checkout with test-faults and uploaded. `roll` committed the
+`ControllerRoll` to c1 at **1651** and the customer's `Abort` at **1652**. graft-ops deployed c1 as controller
+**`62e63cea` at 100%**, and every task below ran on it. The view after: count 680, current false, pin null, rolled
+`69fe7a31`. `pin` **PASS** (view pin none, front pin none). `repo` made `m3org/fork-fh10`.
+
+| Line | Verdict | Numbers |
+| --- | --- | --- |
+| **LM-3 clause 3, fork mode** (`promptfork`) | **PASS, every check** | m3-admin's `POST .../tasks` with a prompt only, 201, task `01a24752…`: `queued > in_progress > completed`. Workspace fork `m3org-agents/fork-fh10`, with parent `m3org/fork-fh10`. Draft **#1** on the base `m3org/fork-fh10` from the fork. The task's `pr_number` is 1, and the draft's `AgentMeta` names the task, graftyard-agent (3801088) and m3-admin |
+| **F164** (`f164`) | **PASS, 3 of 3** | Three fork-mode tasks, each cancelled once `in_progress` with its Sandbox started (`started …-1 from Base`, draft opened). The controller's `alarm: Stop` came **1,898, 1,029 and 2,364 ms** after each cancel's `updated_at` (Workers Logs against the task API, both on Cloudflare clocks; whole seconds, so up to 1 s high). l014c's five slow cases stopped 32.0 to 33.1 s after theirs |
+
+So fork mode now has a prompt-only task run to its draft, as fh9 showed in-repo. The F164 cancels landed after the
+start and the draft, where fh10 could place them. l014c's slow cases came from a cancel inside the alarm's
+`open_task`, a window under 2 s that a driver cannot aim for. The fix's native test covers that window (plant297), and
+this row shows the hosted stop path is under 5 s.
+
+**Teardown (17:52–17:57Z).** `fork-row.sh fh10 teardown` **rc 0**. The box namespaces held 0 objects before and were
+deleted with the controller, with 0 box alarm lines in the 60 s before. `m3org-agents/fork-fh10` and `m3org/fork-fh10`
+were deleted (204), and the org is back to `in_repo`. The runner account holds only `graft-runners`, with no
+`graft-agents-m4a-` secrets, buckets or apps. Two shard containers were torn down (200), with 0 Sandboxes. Sweep and
+shardkill exited 0, and shardkill was deleted. `cost` after the teardown: graft-m4a **$0.14**, `graft-agents-m4a-` $0,
+`graft-runners` $0.
+
+**Left on graft-m4a.** Sites `040f4836` / `16678fad` / `de139973`, edge `5a1de79d`, 0 containers. The Release view's
+last committed roll is c1 `69fe7a31` (1651, its `Abort` 1652), with no pin. F326's `lf10` read and F297's
+`/settings` leftover wait for the next m4a edge day.
