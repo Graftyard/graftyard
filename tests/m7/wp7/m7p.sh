@@ -110,6 +110,13 @@ ssh-prep)
 l010-setup) rowgate "$step"; node tests/m7/wp7/l010.mjs setup "$(edge src)" "$K/src/bed.token" "$OUT" 2>&1 | log l010 ;;
 l010-push)
   rowgate "$step"
+  # PUSH_AFTER=<file>: the push waits until <file> holds a line PASS (a local bed proving this driver), at most 30
+  # minutes, and fails on FAIL or the wait running out (the trap then tears the row down).
+  if [ -n "${PUSH_AFTER:-}" ]; then
+    for _ in $(seq 180); do grep -qx "PASS\|FAIL" "$PUSH_AFTER" 2>/dev/null && break; sleep 10; done
+    grep -qx PASS "$PUSH_AFTER" || { mark "push held: $PUSH_AFTER did not PASS"; exit 1; }
+    mark "push released: $PUSH_AFTER PASS"
+  fi
   [ -f "$L/push-start" ] || date +%s >"$L/push-start"
   # L010_PAR sessions at once (8). A stop sends SIGTERM, which drains: no new session starts, and the ones in flight
   # push to their end, so every acknowledged commit is expected. At 60 minutes, under 5,000 commits with no admission
