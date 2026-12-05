@@ -1,0 +1,31 @@
+2026-12-05T15:51:02Z
+1a6eae4fd
+box namespaces before: []
+box alarm lines in 60 s before: 0
+2026-12-05T15:52:08.566Z {"delete":"m3-fork/fork-fh9-stopped","status":404}
+2026-12-05T15:52:09.224Z {"delete":"m3-fork/fork-fh9-big","status":404}
+2026-12-05T15:52:09.552Z {"delete":"m3-fork/fork-fh9-big2","status":404}
+2026-12-05T15:52:13.593Z {"delete":"m3org-agents/fork-fh9","status":404}
+2026-12-05T15:52:16.952Z {"delete":"m3org/fork-fh9-x","status":404}
+2026-12-05T15:52:17.315Z {"delete":"m3org/fork-fh9-big","status":404}
+2026-12-05T15:52:17.653Z {"delete":"m3org/fork-fh9-big2","status":404}
+2026-12-05T15:52:17.930Z {"delete":"m3org/fork-fh9","status":404}
+2026-12-05T15:52:19.536Z {"mode":"in_repo","was":"in_repo","status":200,"body":{"agents_enabled":true,"code_mode":false,"workspace":"in_repo","workspace_org":"m3org-agents"}}
+2026-12-05T15:52:20.299Z {"policy":404}
+fork teardown exit 0
+row token and secret files shredded
+runner scripts: ["graft-runners"]
+runner store secrets named graft-agents-m4a-: []
+runner buckets: []
+agents container applications: []
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+agents apps after: []
+kill-row teardown exit 0
+box namespaces after: []
+graft-runners Sandboxes running: 0
+shardkill deployed: https://graft-m4a-shardkill.<sub>.workers.dev
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+shardkill deleted: True
+sweep exit 0

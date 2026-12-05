@@ -1,0 +1,16 @@
+{"t":1796487805788,"invite":204,"accept":"no invitation","reader_permission":"read"}
+{"t":1796487811111,"base_private":true,"reader_base":200,"reader_fork":404,"fork_private":true}
+{"t":1796487811112,"check":"m3-reader reads the private base","ok":true}
+{"t":1796487811112,"check":"m3-reader has no access to the private workspace fork m3org-agents/fork-fh9 (404)","ok":true}
+{"t":1796487818744,"pr":200,"head_commit":200}
+{"t":1796487818747,"pr_commits":404,"n":1,"session_url":"<edge>/m3org/fork-fh9/_graftyard/sessions/01a246fb-8358-8902-a2ca-b663331911a0"}
+{"t":1796487818747,"check":"the draft's commit carries a Graftyard-Session trailer, read by m3-reader","ok":true}
+{"t":1796487818747,"check":"the session URL names the base m3org/fork-fh9 and the task, never the fork","ok":true}
+{"t":1796487821995,"page":{"status":200,"type":"text/html; charset=utf-8","bytes":791,"names_fork":false},"json":{"status":200,"type":null,"schema":1,"id":"01a246fb-8358-8902-a2ca-b663331911a0","harness":"lm3-harness","pushes":2,"prs":[]}}
+{"t":1796487821995,"check":"the JSON serves the task's log to m3-reader (200)","ok":true}
+{"t":1796487821995,"check":"the page serves the task's log to m3-reader (200)","ok":true}
+{"t":1796487821995,"check":"neither the page nor the JSON names the fork","ok":true}
+{"t":1796487829469,"ref_on_fork":false,"ref_on_base":false}
+{"t":1796487829470,"check":"the log's ref is on the fork and not on the base: the page read it from the fork","ok":false}
+{"t":1796487830646,"anonymous":404}
+{"t":1796487830646,"check":"an anonymous read of the private base's session URL is 404 (404)","ok":true}

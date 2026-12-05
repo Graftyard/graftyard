@@ -548,8 +548,16 @@ if (line === "repo") {
   check(base.status === 200 && base.body?.private === true, "m3-reader reads the private base");
   check(wsRead.status === 404 && wsAdmin.body?.private === true, `m3-reader has no access to the private workspace fork ${WS} (${wsRead.status})`);
   // The session URL as a reader finds it: the trailer of the draft's commit, read by m3-reader on the base.
+  // The edge serves no REST `pulls/{n}/commits` (only `/_t/ui/`'s), so a 404 there falls back to the PR's head commit.
   const commits = await api("GET", `${V3}/pulls/${a3.pr}/commits`, rt);
-  const msgs = (Array.isArray(commits.body) ? commits.body : []).map((c) => c.commit?.message ?? "");
+  let msgs = (Array.isArray(commits.body) ? commits.body : []).map((c) => c.commit?.message ?? "");
+  let head = null;
+  if (commits.status !== 200) {
+    const pr = await api("GET", `${V3}/pulls/${a3.pr}`, rt);
+    head = pr.body?.head?.sha ? await api("GET", `${V3}/commits/${pr.body.head.sha}`, rt) : null;
+    ev({ pr: pr.status, head_commit: head?.status ?? null });
+    msgs = head?.status === 200 ? [head.body?.commit?.message ?? ""] : [];
+  }
   const url = msgs.map((m) => m.match(/^Graftyard-Session: (\S+)$/m)?.[1]).find(Boolean);
   ev({ pr_commits: commits.status, n: msgs.length, session_url: url ? url.replace(EDGE, "<edge>") : null });
   check(!!url, "the draft's commit carries a Graftyard-Session trailer, read by m3-reader");
@@ -579,10 +587,13 @@ if (line === "repo") {
     check(!page.text.includes(WS) && !json.text.includes(WS), "neither the page nor the JSON names the fork");
     // Where the log lives: the fork's session ref (read by m3-admin), not the base's.
     const ref = `refs/graftyard/sessions/${a3.id}`;
-    const g = new Git(WS).as(admin);
-    const onFork = g.run(["ls-remote", g.url, ref]).out.trim();
-    const gb = new Git(R).as(admin);
-    const onBase = gb.run(["ls-remote", gb.url, ref]).out.trim();
+    // A v2 fetch whose ref-prefix is the session ref: `ls-remote` sends none and so never lists it (B0-37).
+    const has = (repo) => {
+      const g = new Git(repo).as(admin);
+      g.run(["init", "-q", g.wt], g.dir);
+      return g.run(["-c", "protocol.version=2", "fetch", "-q", g.url, `+${ref}:refs/remotes/s`]).ok;
+    };
+    const [onFork, onBase] = [has(WS), has(R)];
     ev({ ref_on_fork: !!onFork, ref_on_base: !!onBase });
     check(!!onFork && !onBase, "the log's ref is on the fork and not on the base: the page read it from the fork");
     const anon = await get(null, true);

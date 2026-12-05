@@ -1111,3 +1111,57 @@ containers. The Release view's `ControllerPointer` is **`950a0256`** (c1, now de
 it: the next row's roll clears it. Its last entries are the c1 roll (1601), its `Abort` (1602), the c2 roll and the
 pointer (1614). graft-m4a-edge's `/settings` still lists the f1 row's rolled-back bindings (F297); the next edge day
 clears it by deploying, as the lead asked.
+
+## Results, row `fh9` (2026-12-05)
+
+The lead's GO for LF-10 (AM3-WP4: a fork-mode session URL read by a base reader with no fork access) and LM-3 clause
+1's in-repo draft leg (F140, built and deployed), on graft-m4a with no site or edge day. **Stop $0.50**, counted from
+15:26:29Z by the lead's ruling after the orb outage. The driver is branch `m7-lf10`, tag `fh9`.
+
+**Both lines pass on the gate: LF-10 9 of 9 checks, clause 1's draft leg with `pr_number` and `AgentMeta` for an
+assigned task and a prompt-only one.** The cost was **$0.24** of the $0.50 stop, all on graft-m4a; the runner account's
+`graft-agents-m4a-` prefix and `graft-runners` were $0. No unexpected 5xx. The raw logs are in
+`tests/am3/raw/fork-fh9/` and `tests/am3/raw/kill-fh9/`.
+
+**Cost from the outage (`cost.from.outage`).** The orb outage ran from 04:39Z to about 14:55Z with the first fh9
+setup live, until the lead tore it down from its own orb. graft-m4a's idle site cost from 04:17Z to the restart was
+**$0.83** (site b $0.52, site a $0.18). It sits beside the row's own $0.24 and is not part of it.
+
+**Setup.** Attempt 1 (15:26Z) stopped in setup because the outage had taken `target/debug/graftyard`. It was torn
+down with rc 0 and cost $0.04, which is inside the $0.24. Attempt 2 rebuilt the CLI. `agents2` passed: `PutApp`s `ok`,
+the ops cron fired at 16:03:07Z, signed ping 202, and c1 was uploaded.
+
+**Which controller was measured** (the lead's condition). The controller step deployed **`37924ac7` at 100%**
+(15:56:51Z), and every task below ran on it. The Release view's rolled release stayed `9ba1c519`: the first fh9 setup
+committed its `ControllerRoll` to c1 at view 669 (edge index **1625**) and the `Abort` at 670 (**1626**). Attempt 2's
+`release roll` answered `{"roll":"done"}` with the same release, so it committed no new roll intent. Its `Abort` was
+refused 422 `NotCurrent`, which is harmless. The view after: count 674, current false, pin null. `pin` **PASS** (view
+pin none, front pin none).
+
+| Line | Verdict | Numbers |
+| --- | --- | --- |
+| A3 fork (`a3`, private base) | **PASS, every clause** | `m3org/fork-fh9` private (id 65669); task `01a246fb…`; Shared lease held by graftyard-agent (3801088); workspace fork `m3org-agents/fork-fh9` private, in the base's network; draft #2 from the fork on REST and GraphQL; task `completed`, no lease after; `pr_number` 2; `AgentMeta` names the task, graftyard-agent and m3-admin |
+| **LF-10** (`lf10`) | **PASS, 9 of 9** | m3-reader (read on the base) reads the private base (200) and gets 404 on the private fork. The draft's head commit carries `Graftyard-Session: <edge>/m3org/fork-fh9/_graftyard/sessions/01a246fb…`, which names the base and never the fork. Under m3-reader's PAT the page answers **200** HTML (791 bytes, `Session <id>`) and the JSON **200** (schema 1, the task's id, harness `lm3-harness`, 2 pushes). Neither names the fork. The session ref is on the fork and not on the base (a v2 fetch with that `ref-prefix`), so the page read the log from the fork. An anonymous read is **404** |
+| **LM-3 clause 1, draft leg** (`a3inrepo`, `PROMPT_ONLY=1`) | **PASS on the gate; one driver check false for a leftover** | Assigned task `01a24707…`: Shared lease held by graftyard-workspace (3866624); draft **#4** on the base from `m3org/fork-fh9` (GraphQL `headRepository` the base); `completed`, no lease after; `pr_number` 4; `AgentMeta` names the task, graftyard-agent and m3-admin. Prompt-only task `01a24708…`, created by m3-admin over the task API (201): `queued > in_progress > completed`, draft **#5** on the base from the base, `pr_number` 5, the same `AgentMeta`. The driver's "no workspace fork" check read 200 because a3's fork `m3org-agents/fork-fh9` was still there, as in fh1 |
+
+**`pulls/{n}/commits` is not served (new finding, F id from the lead).** LF-10's first driver run read the trailer from
+`GET /api/v3/repos/m3org/fork-fh9/pulls/2/commits`. It answered **404** to m3-reader and to m3-admin, while
+`/pulls/2`, `/commits/{head}` and `/git/commits/{head}` answered 200 to both. The edge's REST router
+(`workers/edge/src/api.rs`) serves `pulls/{n}/files` from the git cache but has no `pulls/{n}/commits` route. Only the
+private `/_t/ui/` API serves one (`workers/edge/src/ui.rs`). GHES 3.22 lists `pulls/list-commits`
+(`workers/mcp/src/ghes-3.22-repos.json`), so a stock client that lists a pull request's commits gets 404 on every pull
+request, cross-fork or not. `fork.mjs lf10` now falls back to the head commit (`/pulls/{n}` then `/commits/{sha}`) when
+that route is not 200, and records both statuses. The pass above used that fallback. Two runs (`lf10-2`, `lf10-3`) failed
+on the driver's ref check: it ran `ls-remote` from an uncloned worktree, then by name, and both list no hidden
+session ref (B0-37). It now fetches with the ref as `ref-prefix`.
+
+**Teardown (16:29–16:32Z).** `fork-row.sh fh9 teardown` **rc 0**. The box namespaces were deleted with the controller,
+with 0 box alarm lines in the 60 s before. `m3org-agents/fork-fh9` and `m3org/fork-fh9` were deleted (204), the org is
+back to `in_repo`, and the reader's PAT was revoked. The runner account holds only `graft-runners`, with no
+`graft-agents-m4a-` secrets, buckets or apps. Three shard containers were torn down (200), with 0 Sandboxes. Sweep
+and shardkill exited 0, and shardkill was deleted. `cost` at 16:32:56Z: graft-m4a **$0.24**, `graft-agents-m4a-` $0,
+`graft-runners` $0.
+
+**Left on graft-m4a.** Sites `040f4836` / `16678fad` / `de139973`, edge `5a1de79d`, 0 containers. The Release view's
+last committed roll is still `9ba1c519` (1625, its `Abort` 1626). graft-m4a-edge's `/settings` still holds the f1 row's
+rolled-back bindings (F297), which the next edge day clears.

@@ -1,0 +1,11 @@
+2026-12-05T16:16:33Z
+1a6eae4fd
+row since 2026-12-05T15:26:29Z: graft-m4a $0.11, graft-agents-m4a- $0.0, graft-runners $0.0, total $0.11 (stop $0.50)
+2026-12-05T16:16:58.317Z {"invite":204,"accept":204,"reader_permission":"read"}
+2026-12-05T16:17:03.101Z {"base_private":true,"reader_base":200,"reader_fork":404,"fork_private":true}
+2026-12-05T16:17:03.102Z {"check":"m3-reader reads the private base","ok":true}
+2026-12-05T16:17:03.102Z {"check":"m3-reader has no access to the private workspace fork m3org-agents/fork-fh9 (404)","ok":true}
+2026-12-05T16:17:03.730Z {"pr_commits":404,"n":0,"session_url":null}
+2026-12-05T16:17:03.730Z {"check":"the draft's commit carries a Graftyard-Session trailer, read by m3-reader","ok":false}
+VERDICT lf10 FAIL the draft's commit carries a Graftyard-Session trailer, read by m3-reader
+lf10 exit 1

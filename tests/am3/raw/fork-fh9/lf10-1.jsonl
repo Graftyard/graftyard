@@ -1,0 +1,6 @@
+{"t":1796487418317,"invite":204,"accept":204,"reader_permission":"read"}
+{"t":1796487423101,"base_private":true,"reader_base":200,"reader_fork":404,"fork_private":true}
+{"t":1796487423102,"check":"m3-reader reads the private base","ok":true}
+{"t":1796487423102,"check":"m3-reader has no access to the private workspace fork m3org-agents/fork-fh9 (404)","ok":true}
+{"t":1796487423730,"pr_commits":404,"n":0,"session_url":null}
+{"t":1796487423730,"check":"the draft's commit carries a Graftyard-Session trailer, read by m3-reader","ok":false}
