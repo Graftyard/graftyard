@@ -18,6 +18,7 @@ The pass line is all of these, each read back from state, not from a reply alone
 | 4 | The confirming run | The fork gets a `Seen` at or past the expiring run (its `gc_root_seen` row), then the root commits a second network run with `confirms` naming the first (`gc_confirmed`), and that run's live pack holds X (its `.idx` names X's id) |
 | 5 | The sweeper waits | Pack `F` (and the root's packs the expiring run consumed) is in every content bucket at every sweep between the expiring run's `consumed_keep_ms` and the confirming run, and leaves only after the confirming run plus the window (`sweeplog.py`, bucket listings each watch tick) |
 | 6 | The rescue, if it fires | Any shard catch-up that logs a rescue (`ShardIo::rescue`, `rescue` in the catch-up line) ends with P ingested and no `rescue missed`; the pager's webhook bin receives no `PAGE shard network` line |
+| 6b | The young member | A second fork `m2b/f229g`, created 4 minutes before the earliest expiring run, has a `gc_start` inside the root's `ref_log_keep_ms`: the root's site logs `expiry withheld: repo:<f229g> is young` and commits no expiring run until that fork's start plus the window (`sweeplog.py --grep "is young"`); the native case is `the_planner_withholds_expiry_while_a_member_s_gc_start_is_young` |
 | 7 | The fork guard | A fork push with `walked` forced to 0 (the test-faults edge's `x-graft-test-walked`) is refused `GcBehind` 503; the same push with no override commits |
 
 Fail lines: a `PAGE ... rescue missed`; X or P missing from any pinned shard or the unpinned clone after the row; `F`
@@ -74,8 +75,12 @@ Timeline from the site day, about 70 minutes of GC and 30 of setup and teardown:
    `GRAFTYARD_GC_EXPIRE_NETWORK=1` and `GRAFTYARD_GC_CHAINS=<root>,<fork>`. Every site already runs the root-cursor
    shard (day 1), and the row's two chains are new, so the switch is safe here; on a product install it waits for a
    later day (`design/DESIGN.md`, Site day).
-7. The row: `windows`, `doomed`, `race`, `guard`, then `state`, `heads` and `live` until the confirming run
+7. The row, unattended (`tests/m7/wp12/f229chain.sh`, a supervised orb service): `windows`, `doomed`, `race`, `guard`, then `state`, `heads` and `live` until the confirming run
    and the sweeper's deletes, then `verify`. A watch loop runs `state` and `heads` every 2 minutes.
+
+**The chain tears itself down** on any non-zero step, the $1 stop or the wall (a watcher reads the spend every 3
+minutes and ends the chain), a signal, or the end; a restart after a crash runs only the teardown. It never waits on
+this thread (the lead's condition of 2026-12-05, after WP7's row billed 10 idle hours).
 
 **Teardown (the lead's ruling, 2026-12-05).** The sites are **not** rolled back: `48afe63b` predates 32.60, and a
 rollback to a release that cannot read committed history is what the executor refuses (BF-7). Instead:
@@ -95,7 +100,14 @@ Both are on this branch and checked natively before any day:
   pass. `network_step` now plans expiry again from the root's fold (`workers/site/src/archive.rs`).
 - **A quiet root never confirmed.** `gc::plan` skips a run whose roots and packs did not change; after an expiring
   network run on a quiet root that skipped the confirming run forever, so the consumed packs stayed held. It now runs
-  while an expiring network run is unconfirmed (`crates/git/src/gc.rs`; `network_gc.rs`; plant362 mutant 51).
+  while an expiring network run is unconfirmed (`crates/git/src/gc.rs`; `network_gc.rs`; plant362 mutant 51). The
+  forced pass cannot skip the gate: with an idle fork and no `Seen`, the planner sends `Seen`, a run proposed anyway is
+  refused `NotSeen`, the next pass confirms, and a confirmed quiet root waits again
+  (`a_quiet_root_s_forced_pass_waits_for_the_idle_fork_s_seen_then_stops`).
+- **The planner keeps every member's `gc_start` wait.** `network_step`'s expiry is withheld while any member's GC
+  started less than the root's `ref_log_keep_ms` ago (`gc::young_member`, the planner's copy of `decide`'s
+  `TooYoung`), so a fork younger than the root holds expiry off rather than costing a refused run each pass.
+  `GRAFTYARD_GC_CHAINS` now also admits every fork of a listed root, since the row forks mid-run.
 
 ## Cost
 

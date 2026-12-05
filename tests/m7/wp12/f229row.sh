@@ -64,7 +64,8 @@ IMG() { sed "s/<install-account>/$CLOUDFLARE_ACCOUNT_ID/" "$O/image.txt"; }
 # writes, minus $DROP, plus the --var arguments given; the f229 image.
 siteday() {
   live_guard $SITES
-  stopped && exit 3
+  # The teardown's site-off day runs past a stop: it is what stops the row's spending.
+  [ "$STEP" = siteoff ] || ! stopped || exit 3
   [ -s workers/site/build/index.js ] || { echo "no site build: run worker-build --release --features test-faults in workers/site"; exit 1; }
   local img; img=$(IMG); [ -n "$img" ] || { echo "no image: run the image step"; exit 1; }
   for s in $SITES; do echo "before $(deployment $s) $(plain $s | jq -c 'del(.GRAFTYARD_INSTALL, .GRAFTYARD_SITES, .GRAFTYARD_CUSTOMER_KEY)')"; done

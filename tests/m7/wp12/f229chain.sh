@@ -1,0 +1,93 @@
+#!/bin/bash
+# F229's hosted row as one unattended chain (tests/m7/results/f229-network-gc-hosted-plan.md), run as a supervised orb
+# service so it outlives the agent:
+#
+#   amp orb service start f229-chain --command "bash tests/m7/wp12/f229chain.sh"
+#
+# The days and the row's phases in order (f229row.sh, f229.mjs), a watch every 2 minutes, and the teardown, which runs
+# by itself on any exit: a failed step, the $1 stop or the wall (a watcher kills the chain), a signal, or the end.
+# Teardown: the site-off day, the edge's rollback read back, every shard torn down, then site a's next */15 sweep of the
+# root network read from Workers Logs. A restart after a crash (the started marker without the done marker) runs only
+# the teardown, so the install is never left on the row's days. Logs: tests/m7/raw/f229/chain.log and each step's log.
+set -u
+REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
+O=$REPO/tests/m7/raw/f229; mkdir -p "$O"
+W=${STATE:-$HOME/.graft-f229}; mkdir -p "$W"
+export GRAFT_EDGE=https://graft-m2b-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
+export PATH=$HOME/.cargo/bin:$PATH CARGO_INCREMENTAL=0
+scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" -e "s#$HOME/#~/#g"; }
+say() { echo "$(date -u +%FT%TZ) $*" | scrub >>"$O/chain.log"; }
+row() { bash tests/m7/wp12/f229row.sh "$@" >/dev/null 2>&1; }
+drv() { local p=$1; shift; node tests/m7/wp12/f229.mjs "$p" "$@" 2>&1 | scrub >>"$O/$p.log"; return "${PIPESTATUS[0]}"; }
+
+if [ -e "$W/chain.done" ]; then say "already done; nothing to do"; sleep infinity; fi
+
+teardown() {
+  [ -e "$W/chain.teardown" ] && return
+  touch "$W/chain.teardown"
+  # Nothing interrupts the teardown: the stopper goes first, and a second TERM is ignored.
+  trap '' TERM INT
+  [ -n "${STOPPER:-}" ] && kill "$STOPPER" 2>/dev/null
+  [ -n "${WATCH:-}" ] && kill "$WATCH" 2>/dev/null
+  say "teardown (exit $1)"
+  # The site-off day once a site day began; the edge rollback once the edge day began (each marker precedes its deploy).
+  if [ -e "$W/site1.done" ]; then row siteoff; say "siteoff exit $?"; fi
+  if [ -e "$W/edge.done" ]; then row revert; say "revert exit $?"; fi
+  row sweep; say "sweep exit $?"
+  local t0; t0=$(date -u +%FT%TZ)
+  # Site a's next */15 sweep after the site-off day, plus 8 minutes for its run and Workers Logs.
+  local now; now=$(date +%s); local next=$(( (now / 900 + 1) * 900 + 480 ))
+  say "waiting for site a's sweep after $t0 (until $(date -u -d @$next +%T))"
+  sleep $(( next - now ))
+  local net; net=$(jq -r '.root // empty' "$HOME/.graft-m2b/f229/state.json" 2>/dev/null)
+  python3 tests/m7/wp12/sweeplog.py --since "$t0" --net "${net:-0}" --grep "rescue missed" 2>&1 | scrub >"$O/sweep-after.log"
+  say "sweep-after: $(grep -c '"site": "a"' "$O/sweep-after.log") lines for site a; errors $(jq -s '[.[] | select(.grep) | .count] | add' "$O/sweep-after.log" 2>/dev/null)"
+  say "final $(bash tests/m7/wp12/f229row.sh spend 2>&1 | tail -1)"
+  touch "$W/chain.done"
+  say "done"
+}
+
+if [ -e "$W/chain.started" ]; then
+  say "restarted after a crash: teardown only"
+  teardown restart
+  sleep infinity
+fi
+touch "$W/chain.started"
+trap 'rc=$?; teardown $rc; sleep infinity' EXIT
+trap 'exit 143' TERM INT
+
+# The stop and the wall: every 3 minutes the row's spend; past either, the chain ends and the trap tears down.
+MAIN=$$
+( while sleep "${STOP_EVERY:-180}"; do
+    s=$(bash tests/m7/wp12/f229row.sh spend 2>&1 | tail -1)
+    echo "$(date -u +%FT%TZ) watch spend: $s" >>"$O/chain.log"
+    # The chain's own trap waits for its foreground step, so that step goes too.
+    case $s in *STOP*) echo "$(date -u +%FT%TZ) STOP reached: ending the chain" >>"$O/chain.log"; kill -TERM $MAIN; pkill -TERM -P $MAIN; exit;; esac
+  done ) &
+STOPPER=$!
+
+step() { local name=$1; shift; say "step $name"; "$@"; local rc=$?; say "step $name exit $rc"; [ $rc = 0 ] || exit $rc; }
+
+step state row state
+touch "$W/site1.done"; step site1 row site1
+touch "$W/edge.done"; step edge row edge
+step setup drv setup
+GC_CHAINS=$(jq -r '"\(.root),\(.fork)"' "$HOME/.graft-m2b/f229/state.json")
+step site2 env GC_CHAINS="$GC_CHAINS" bash tests/m7/wp12/f229row.sh site2
+step windows drv windows
+step doomed drv doomed
+( while sleep 120; do drv state; drv heads; done ) &
+WATCH=$!
+step young drv young
+step race drv race 3600
+step guard drv guard
+# The confirming run and the sweeper's deletes: up to 50 minutes, read every 2 minutes by the watch.
+say "waiting for the confirming run and F's delete"
+for _ in $(seq 1 25); do
+  sleep 120
+  tail -1 "$O/heads.log" | grep -q '"F_gone":true' && break
+done
+step live drv live
+step verify drv verify
+kill "$STOPPER" 2>/dev/null
+exit 0

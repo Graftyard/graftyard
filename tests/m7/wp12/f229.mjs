@@ -11,11 +11,14 @@
 //   doomed    branch `x` on the fork: 1,000 random 2 KiB blobs (a stored pack F over INLINE_MAX); then `x` deleted.
 //             X is one of its blobs; F's id comes from the fork's markers
 //   race      line 2: waits until the root's cruft holding X is about to expire, then, until the expiring network run
-//             commits plus one push, every 20 s starts P_i to `refs/heads/p/<i>` of the fork: a commit on x's tip
+//             commits plus one push, every 45 s starts P_i to `refs/heads/p/<i>` of the fork: a commit on x's tip
 //             adding one file, sent as a raw receive-pack whose pack is thin against x's tip (it carries neither X nor
 //             x's tree), held F229_HOLD_MS (150 s) at the edge between its validate and its commit send
 //             (`x-graft-push-hold-ms`), so pushes validated before the run commit after it. Each result: HTTP status,
 //             report-status, and the root's `expired` before the push and after its answer
+//   young     the young-member line: a second fork `m2b/f229g` created 4 minutes before the earliest expiring run,
+//             so its `gc_start` is inside the window when the root plans that run; the site logs `expiry withheld`
+//             (read by `sweeplog.py --grep`) until the window passes
 //   guard     line 7: the same kind of push with `x-graft-test-walked: 0` (expect 503 GcBehind once an expiring
 //             network run committed), then without it (expect it to commit)
 //   state     the root's GC read (network runs, expired, confirmed, kept packs) and the fork's `Seen` (gcRoots)
@@ -34,7 +37,7 @@ const M = `${process.env.HOME}/.graft-m2b`;
 const HOME = process.env.F229_HOME ?? `${M}/f229`;
 const BED = readFileSync(process.env.BED_TOKEN_FILE ?? `${M}/bed.token`, "utf8").trim();
 const TOKEN = readFileSync(`${M}/tokens.txt`, "utf8").split("\n")[0].split(" ")[0];
-const OWNER = "m2b", ROOT = "f229", FORK = "f229f";
+const OWNER = "m2b", ROOT = "f229", FORK = "f229f", FORK2 = "f229g";
 const WIN = Number(process.env.F229_WIN_MS ?? 600_000);
 mkdirSync(HOME, { recursive: true, mode: 0o700 });
 const statePath = `${HOME}/state.json`;
@@ -121,7 +124,7 @@ const phases = {
   async setup() {
     let root = await api("GET", `/api/v3/repos/${OWNER}/${ROOT}`);
     if (root.status === 404) root = await api("POST", "/api/v3/user/repos", { name: ROOT, private: false });
-    if (!root.json?.id) return out({ phase: "setup", root: root.status, body: root.text });
+    if (!root.json?.id) throw new Error(`setup: root ${root.status} ${root.text}`);
     state.root = root.json.id;
     rmSync(work, { recursive: true, force: true });
     execFileSync("git", ["init", "-q", "-b", "main", work]);
@@ -135,7 +138,7 @@ const phases = {
     }
     let fork = await api("GET", `/api/v3/repos/${OWNER}/${FORK}`);
     if (fork.status === 404) fork = await api("POST", `/api/v3/repos/${OWNER}/${ROOT}/forks`, { name: FORK });
-    if (!fork.json?.id) return out({ phase: "setup", root: state.root, fork: fork.status, body: fork.text });
+    if (!fork.json?.id) throw new Error(`setup: fork ${fork.status} ${fork.text}`);
     state.fork = fork.json.id;
     // The fork's `main` once its finish copied the root's branches.
     let ready = false;
@@ -145,6 +148,7 @@ const phases = {
     }
     save();
     out({ phase: "setup", root: state.root, fork: state.fork, fork_ready: ready, gc_chains: `${state.root},${state.fork}` });
+    if (!ready) throw new Error("setup: the fork never showed main");
   },
 
   async windows() {
@@ -157,6 +161,7 @@ const phases = {
     state.windows = { ...w, set: Date.now() };
     save();
     out({ phase: "windows", windows: w, chains: res });
+    if (Object.values(res).some((r) => r.status !== 200 || r.answer?.recorded == null)) throw new Error("windows: not recorded on both chains");
   },
 
   async doomed() {
@@ -210,13 +215,25 @@ const phases = {
         save();
         out({ phase: "race", ...row });
       }));
-      await sleep(20_000);
+      await sleep(Number(process.env.F229_EVERY_PUSH_MS ?? 45_000));
     }
     await Promise.all(inflight);
     const raced = state.p.filter((p) => p.hold && p.expired_before == null && p.expired_after != null);
     out({ phase: "race", pushes: state.p.length, committed: state.p.filter((p) => p.committed).length, expired: expiredAt,
       raced: raced.map((p) => ({ i: p.i, status: p.status, committed: p.committed })),
       pass: raced.length > 0 && raced.every((p) => p.committed || p.status === 503) });
+  },
+
+  async young() {
+    // Wait for the moment the earliest expiring run comes due (as `race` does), then fork again.
+    while (Date.now() < state.x.deleted + 2 * WIN - 240_000) await sleep(15_000);
+    let f = await api("GET", `/api/v3/repos/${OWNER}/${FORK2}`);
+    if (f.status === 404) f = await api("POST", `/api/v3/repos/${OWNER}/${ROOT}/forks`, { name: FORK2 });
+    if (!f.json?.id) throw new Error(`young: fork ${f.status} ${f.text}`);
+    state.fork2 = f.json.id; state.fork2_at = Date.now();
+    save();
+    out({ phase: "young", fork2: state.fork2, created: new Date(state.fork2_at).toISOString(),
+      young_until_about: new Date(state.fork2_at + WIN + 120_000).toISOString() });
   },
 
   async guard() {
@@ -244,7 +261,12 @@ const phases = {
     for (const [, n] of gc?.network ?? []) for (const [, ps] of n.members) ps.forEach((p) => consumed.add(p));
     for (const r of gc?.runs ?? []) if (gc.network.some(([i, n]) => i === r.index && n.expired)) r.consumed.forEach((p) => consumed.add(p));
     const ids = [...new Set([state.x?.F, ...consumed].filter(Boolean))];
-    out({ phase: "heads", confirmed: gc?.confirmed ?? null, expired: gc?.expired ?? null, F: state.x?.F?.slice(-8), packs: await heads(ids) });
+    const packs = await heads(ids);
+    const f = packs.find((p) => p.id === state.x?.F?.slice(-8));
+    const fGone = !!f && !/P/.test(f.buckets);
+    out({ phase: "heads", confirmed: gc?.confirmed ?? null, expired: gc?.expired ?? null, F: state.x?.F?.slice(-8), F_gone: fGone,
+      F_gone_before_confirm: fGone && gc?.confirmed == null, packs });
+    if (fGone && gc?.confirmed == null) process.exitCode = 3;
   },
 
   async live() {
@@ -275,7 +297,7 @@ const phases = {
   async verify() {
     const tips = (state.p ?? []).filter((p) => p.committed).map((p) => p.tip);
     const res = [];
-    for (const name of [FORK, ROOT]) {
+    for (const name of [FORK, FORK2, ROOT]) {
       for (const shard of [0, 1, 2, null]) {
         const dir = `${HOME}/verify-${name}-${shard ?? "u"}`;
         rmSync(dir, { recursive: true, force: true });
@@ -297,6 +319,7 @@ const phases = {
     }
     const pass = res.every((r) => !r.err && r.fsck === "ok" && (r.repo !== FORK || (r.X && r.p_tips === `${tips.length}/${tips.length}`)));
     out({ phase: "verify", committed_p: tips.length, pass });
+    if (!pass) process.exitCode = 4;
   },
 };
 
