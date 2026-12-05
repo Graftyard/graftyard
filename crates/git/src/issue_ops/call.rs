@@ -202,6 +202,10 @@ impl IssueCall {
         if self.op.is_secret() {
             return crate::secrets::REPO_FORMAT_SECRETS;
         }
+        // M7-WP14 likewise: an environment command is never an agent, task, or lease command.
+        if self.op.is_environment() {
+            return crate::environments::REPO_FORMAT_ENVIRONMENTS;
+        }
         // AM4-WP2 likewise: an `InsightVerdict`, which carries the `graftyard-insights` App's claims.
         if matches!(self.op, IssueOp::PutInsight(_)) {
             return crate::insights::REPO_FORMAT_INSIGHTS;
@@ -457,6 +461,7 @@ impl<'de> Deserialize<'de> for IssueCall {
             crate::repo::REPO_FORMAT_SITE_ADMIN,
             crate::insights::REPO_FORMAT_INSIGHTS,
             REPO_FORMAT_PULL_CREATE,
+            crate::environments::REPO_FORMAT_ENVIRONMENTS,
         ];
         if !reads.iter().any(|r| f == serde_json::json!([r.family, r.version])) {
             return Err(serde::de::Error::custom(format!("issue command format {f} is not one this release reads")));
@@ -478,7 +483,8 @@ impl<'de> Deserialize<'de> for IssueCall {
         // 32.22 carries an App's claims, or none for a user, as 32.16 does.
         let reviews = fmt(REPO_FORMAT_REVIEWS);
         // 32.23 carries an App's claims, or none for a user, as 32.16 does.
-        let secrets = fmt(crate::secrets::REPO_FORMAT_SECRETS);
+        // M7-WP14's environment format carries what 32.23 does.
+        let secrets = fmt(crate::secrets::REPO_FORMAT_SECRETS) || fmt(crate::environments::REPO_FORMAT_ENVIRONMENTS);
         // 32.29 carries an App's claims, or none for a user, as 32.16 does.
         let routes = fmt(REPO_FORMAT_ROUTES);
         // 32.52 carries what 32.29 does.

@@ -409,7 +409,8 @@ type Pairs = Vec<(String, String)>;
 /// fork-PR run reads no secret; it still reads variables, which GitHub passes to forks [doc]. The one exception is a job
 /// `released` from `SecretsWait` (0x15.14, F142): an agent run's job that waited until `AgentGate` held for its head,
 /// which gets its secrets and keeps the fork run's read-only token (`decisions/DECISIONS.md`, "`secrets-wait`").
-/// Secrets are opened by
+/// A job gated on its environment (M7-WP14, `JobState::EnvWait`) is never acquired before its gate releases it: only a
+/// `Queued` job is matched, and an `EnvWait` job becomes `Queued` only on an approval or its timer. Secrets are opened by
 /// `graft-ops` (`POST /actions/open`), so only the job message ever holds a plaintext, and nothing here logs one.
 /// Nothing is read before 32.23 and 0x12.12 are enabled.
 async fn job_config(
@@ -1013,9 +1014,10 @@ pub async fn rest_read(c: &Ctx<'_>, rd: &Read, view: &graftyard_api::view::Repo<
     let created = jobs
         .iter()
         .filter_map(|j| match &j.state {
-            JobState::Queued { since, .. } | JobState::Held { since, .. } | JobState::SecretsWait { since, .. } => {
-                Some(*since)
-            }
+            JobState::Queued { since, .. }
+            | JobState::Held { since, .. }
+            | JobState::SecretsWait { since, .. }
+            | JobState::EnvWait { since, .. } => Some(*since),
             JobState::Completed { at, .. } => Some(*at),
             _ => None,
         })

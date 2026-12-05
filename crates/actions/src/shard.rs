@@ -95,10 +95,16 @@ pub const ACTIONS_FORMAT_SECRETS_WAIT: Format = Format { family: 0x15, version: 
 /// Only a site whose site day set `GRAFTYARD_SECRETS_BRANCH` sends it, after the day that shipped this reader to every
 /// member (`decisions/DECISIONS.md`, "`secrets-wait`").
 pub const ACTIONS_FORMAT_SECRETS_BRANCH: Format = Format { family: 0x15, version: 15 };
+/// M7-WP14's deployments (BF-86): `CreateRunGated`, whose entry holds each job whose environment has required reviewers
+/// or a wait timer (`ActionsEvent::EnvGates`, `JobState::EnvWait`) and fails each whose environment name cannot be known
+/// at creation (F257); `ReviewDeployments`, a reviewer's approval or rejection (`ActionsEvent::DeploymentReviewed`); and
+/// `EnvDeleted`, which fails the jobs gated on a deleted environment. Only a site whose site day set
+/// `GRAFTYARD_ENVIRONMENTS`, and an edge that enabled this format, sends any of them.
+pub const ACTIONS_FORMAT_ENVIRONMENTS: Format = Format { family: 0x15, version: 16 };
 /// Every Actions format this release reads, which a member's `reads()` is: a format a command can be sent as and a
 /// member does not list is refused `Unsupported` on every site, as 0x15.7 was on main 46ea4200
 /// (`every_command_format_is_read`).
-pub const ACTIONS_FORMATS: [Format; 14] = [
+pub const ACTIONS_FORMATS: [Format; 15] = [
     ACTIONS_FORMAT,
     ACTIONS_FORMAT_ANNOTATIONS,
     ACTIONS_FORMAT_MERGE_GROUP,
@@ -113,6 +119,7 @@ pub const ACTIONS_FORMATS: [Format; 14] = [
     ACTIONS_FORMAT_AGENT_CI,
     ACTIONS_FORMAT_SECRETS_WAIT,
     ACTIONS_FORMAT_SECRETS_BRANCH,
+    ACTIONS_FORMAT_ENVIRONMENTS,
 ];
 
 #[cfg(test)]
@@ -211,6 +218,48 @@ pub struct RunnerRecord {
     pub ephemeral: bool,
     pub hosted: bool,
     pub version: Box<str>,
+}
+
+/// M7-WP14's deployments: a job's environment and its protection rules as the trigger read them on the repository's
+/// leader when it created the run (`graftyard_git::environments`), which no later edit of the rules moves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvGate {
+    pub env: graftyard_identity::sealed::EnvName,
+    pub env_id: DbId,
+    pub reviewers: SmallVec<[graftyard_git::environments::EnvReviewer; 6]>,
+    pub prevent_self_review: bool,
+    /// Minutes.
+    pub wait_timer: u16,
+    pub admins_bypass: bool,
+}
+
+impl EnvGate {
+    pub fn of(env: graftyard_identity::sealed::EnvName, r: &graftyard_git::environments::EnvironmentRecord) -> EnvGate {
+        EnvGate {
+            env,
+            env_id: r.id,
+            reviewers: r.rules.reviewers.clone(),
+            prevent_self_review: r.rules.prevent_self_review,
+            wait_timer: r.rules.wait_timer,
+            admins_bypass: r.rules.can_admins_bypass,
+        }
+    }
+
+    /// The `EnvWait` a job of this gate enters at `at`.
+    fn wait(&self, at: Timestamp) -> JobState {
+        let until = Timestamp(at.0 + u64::from(self.wait_timer) * 60_000);
+        JobState::EnvWait { since: at, until, approved: self.reviewers.is_empty() }
+    }
+}
+
+/// M7-WP14's deployments: one accepted review of a run's environments, which `/approvals` lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeploymentReview {
+    pub envs: SmallVec<[DbId; 4]>,
+    pub approve: bool,
+    pub user: AccountId,
+    pub comment: Box<str>,
+    pub at: Timestamp,
 }
 
 /// DESIGN's `ActionsEvent`. Wire tags: postcard stores and sends the variants by position
@@ -331,6 +380,24 @@ pub enum ActionsEvent {
         run: RunId,
         head: [u8; 20],
         jobs: Vec<JobId>,
+    },
+    /// M7-WP14's deployments (0x15.16): in its `RunCreated`'s entry, each gated job's environment snapshot, and each
+    /// job whose environment name could not be known at creation (F257) with why. A gated job that would be queued
+    /// waits (`JobState::EnvWait`); one with needs, or held or waiting for secrets, waits once it would be queued. A
+    /// refused job fails with that reason as its check run's annotation, and its dependents are skipped.
+    EnvGates {
+        run: RunId,
+        gates: Vec<(JobId, EnvGate)>,
+        refused: Vec<(JobId, Box<str>)>,
+    },
+    /// M7-WP14's deployments (0x15.16): a review of `run`'s environments `envs` by `user`, beside the `EnvApproved` or
+    /// `EnvRejected` of each job it released or failed.
+    DeploymentReviewed {
+        run: RunId,
+        envs: SmallVec<[DbId; 4]>,
+        approve: bool,
+        user: AccountId,
+        comment: Box<str>,
     },
 }
 
@@ -469,6 +536,11 @@ trait Tables {
     fn put_annotations(&mut self, _job: JobId, _a: &[CheckAnnotation]) {}
     /// A job `GateHeld` released, which may read secrets; `decide` never reads it either.
     fn put_released(&mut self, _job: JobId) {}
+    /// A job's environment gate (0x15.16), which `decide` reads to judge a review and `apply` to hold the job.
+    fn gate(&self, j: JobId) -> Option<&EnvGate>;
+    fn put_gate(&mut self, j: JobId, g: &EnvGate);
+    /// A run's deployment review, which `decide` never reads.
+    fn put_review(&mut self, _run: RunId, _r: DeploymentReview) {}
 }
 
 fn is_queued(s: &JobState) -> bool {
@@ -503,6 +575,16 @@ fn apply_event(t: &mut impl Tables, ev: &ActionsEvent, at: Timestamp) {
             if let Ok(next) = transition(&j.state, event, &j.spec.labels, at)
                 && next != j.state
             {
+                // A gated job (0x15.16) waits for its environment where it would leave its needs, its hold or its
+                // secrets wait for the queue; once released from `EnvWait` it queues as any job.
+                let next = match (&j.state, &next, t.gate(*job)) {
+                    (
+                        JobState::Pending { .. } | JobState::Held { .. } | JobState::SecretsWait { .. },
+                        JobState::Queued { .. },
+                        Some(g),
+                    ) => g.wait(at),
+                    _ => next,
+                };
                 let moved = is_queued(&j.state) != is_queued(&next);
                 let row = JobRow { state: next, version: j.version + 1, ..j.clone() };
                 t.put_job(*job, row);
@@ -568,6 +650,59 @@ fn apply_event(t: &mut impl Tables, ev: &ActionsEvent, at: Timestamp) {
                 }
             }
         }
+        ActionsEvent::EnvGates { run, gates, refused } => {
+            for (j, g) in gates {
+                t.put_gate(*j, g);
+                let Some(row) = t.job(*j) else { continue };
+                if !is_queued(&row.state) {
+                    continue;
+                }
+                let row = JobRow { state: g.wait(at), version: row.version + 1, ..row.clone() };
+                t.put_job(*j, row);
+                t.queue_moved();
+            }
+            if refused.is_empty() {
+                return;
+            }
+            // F257: each refused job fails, and every job of the run that needs a failed or skipped one is skipped, in
+            // spec order, where every need comes first.
+            let Some(r) = t.run(*run) else { return };
+            let (ids, workflow) = (r.jobs.clone(), r.run.workflow.clone());
+            let mut out: BTreeMap<JobId, Conclusion> = BTreeMap::new();
+            for (j, why) in refused {
+                out.insert(*j, Conclusion::Failure);
+                let a = CheckAnnotation {
+                    path: workflow.clone(),
+                    start_line: 1,
+                    end_line: 1,
+                    level: graftyard_git::issues::AnnotationLevel::Failure,
+                    message: why.clone(),
+                    title: None,
+                };
+                t.put_annotations(*j, &[a]);
+            }
+            for j in ids {
+                let Some(row) = t.job(j) else { continue };
+                let c = match out.get(&j) {
+                    Some(c) => *c,
+                    None if row.spec.needs.iter().any(|n| out.contains_key(n)) => Conclusion::Skipped,
+                    None => continue,
+                };
+                out.insert(j, c);
+                let was_queued = is_queued(&row.state);
+                let done = JobState::Completed { conclusion: c, at };
+                let row = JobRow { state: done, version: row.version + 1, ..row.clone() };
+                t.put_job(j, row);
+                if was_queued {
+                    t.queue_moved();
+                }
+            }
+        }
+        ActionsEvent::DeploymentReviewed { run, envs, approve, user, comment } => {
+            let r =
+                DeploymentReview { envs: envs.clone(), approve: *approve, user: *user, comment: comment.clone(), at };
+            t.put_review(*run, r);
+        }
         ActionsEvent::SecretsWait { head, jobs, .. } => {
             for j in jobs {
                 let Some(row) = t.job(*j) else { continue };
@@ -599,6 +734,10 @@ fn extended(s: &JobState, x: ExtendLeases) -> Option<JobState> {
             lease_until.0 += by
         }
         JobState::Queued { since, .. } | JobState::SecretsWait { since, .. } => since.0 += by,
+        JobState::EnvWait { since, until, .. } => {
+            since.0 += by;
+            until.0 += by;
+        }
         _ => return None,
     }
     Some(s)
@@ -691,6 +830,15 @@ impl Tables for ActionsFold {
     }
     fn put_released(&mut self, job: JobId) {
         self.more.more.more.more.more.more.more.more.released.insert(job);
+    }
+    fn gate(&self, j: JobId) -> Option<&EnvGate> {
+        self.more.more.more.more.more.more.more.more.more.gates.get(&j)
+    }
+    fn put_gate(&mut self, j: JobId, g: &EnvGate) {
+        self.more.more.more.more.more.more.more.more.more.gates.insert(j, g.clone());
+    }
+    fn put_review(&mut self, run: RunId, r: DeploymentReview) {
+        self.more.more.more.more.more.more.more.more.more.reviews.entry(run).or_default().push(r);
     }
     fn put_number(&mut self, run: RunId, number: u64) {
         let Some(row) = self.runs.get(&run) else { return };
@@ -816,6 +964,14 @@ impl ActionsFold {
     pub fn released(&self, j: JobId) -> bool {
         self.more.more.more.more.more.more.more.more.released.contains(&j)
     }
+    /// M7-WP14's deployments (0x15.16): job `j`'s environment gate, from its run's creation.
+    pub fn gate(&self, j: JobId) -> Option<&EnvGate> {
+        Tables::gate(self, j)
+    }
+    /// M7-WP14's deployments (0x15.16): run `r`'s accepted deployment reviews, oldest first.
+    pub fn reviews(&self, r: RunId) -> &[DeploymentReview] {
+        self.more.more.more.more.more.more.more.more.more.reviews.get(&r).map_or(&[], Vec::as_slice)
+    }
     /// The run of a running job, which a cache call acts for.
     pub fn cache_run(&self, job: JobId) -> Result<&WorkflowRun, ActionsErr> {
         let j = self.job(job).ok_or(ActionsErr::NotFound)?;
@@ -894,6 +1050,7 @@ pub struct ActionsScratch<'a> {
     cache: BTreeMap<CacheId, Option<CacheEntry>>,
     cache_next: u64,
     counters: BTreeMap<(RepoId, Box<str>), u64>,
+    gates: BTreeMap<JobId, EnvGate>,
 }
 
 impl Tables for ActionsScratch<'_> {
@@ -946,6 +1103,12 @@ impl Tables for ActionsScratch<'_> {
         let n = Tables::counter(self, &key).unwrap_or(0).max(number);
         self.counters.insert(key, n);
     }
+    fn gate(&self, j: JobId) -> Option<&EnvGate> {
+        self.gates.get(&j).or_else(|| self.base.gate(j))
+    }
+    fn put_gate(&mut self, j: JobId, g: &EnvGate) {
+        self.gates.insert(j, g.clone());
+    }
 }
 
 impl<'a> ActionsScratch<'a> {
@@ -963,6 +1126,7 @@ impl<'a> ActionsScratch<'a> {
             cache: BTreeMap::new(),
             cache_next: base.more.more.next,
             counters: BTreeMap::new(),
+            gates: BTreeMap::new(),
         }
     }
     /// The number the next run of `(repo, workflow)` takes (F119): one past the last numbered one, or, for a workflow
@@ -1107,6 +1271,30 @@ impl Scratch for ActionsScratch<'_> {
                 }
                 Some(_) => Ok(()),
             },
+            ActionsEvent::EnvGates { run, gates, refused } => match self.run(*run) {
+                None => Err("environment gates for a run the entry did not create".into()),
+                Some(r)
+                    if gates
+                        .iter()
+                        .map(|(j, _)| j)
+                        .chain(refused.iter().map(|(j, _)| j))
+                        .any(|j| !r.jobs.contains(j)) =>
+                {
+                    Err("environment gates for another run's job".into())
+                }
+                Some(_) if gates.iter().any(|(_, g)| !gate_ok(g)) => {
+                    Err("an environment gate past GitHub's limits".into())
+                }
+                Some(_)
+                    if refused.iter().any(|(_, why)| why.is_empty() || why.len() > crate::annotations::MESSAGE_MAX) =>
+                {
+                    Err("a refused job's reason is empty or past the annotation cap".into())
+                }
+                Some(_) => Ok(()),
+            },
+            ActionsEvent::DeploymentReviewed { run, .. } if self.run(*run).is_none() => {
+                Err("a review of no run".into())
+            }
             ActionsEvent::RunEvent { run, .. } if !self.run(*run).is_some_and(|r| r.run.is_push()) => {
                 Err("a push payload for a run the entry did not create, or not a push run".into())
             }
@@ -1385,6 +1573,30 @@ pub enum ActionsOp {
         branch: Box<str>,
         pulls: Vec<graftyard_git::issues::IssueNumber>,
     },
+    /// M7-WP14's deployments (0x15.16): `create`, any run-creating op (a held or waiting one included), whose entry
+    /// also records each gated job's environment snapshot by its position in the run's jobs, and fails each job whose
+    /// environment name could not be known at creation, by position with why (F257): `ActionsEvent::EnvGates`, last.
+    CreateRunGated {
+        create: Box<ActionsOp>,
+        gates: Vec<(u16, EnvGate)>,
+        refused: Vec<(u16, Box<str>)>,
+    },
+    /// M7-WP14's deployments (0x15.16): `POST .../actions/runs/{run}/pending_deployments` by the admin actor's user,
+    /// approving or rejecting the run's jobs waiting on each environment of `envs`. Beside each environment's id is
+    /// the snapshot's reviewer the edge matched for it (the user, or a team it found the user in), or `None` for an
+    /// admin's bypass.
+    ReviewDeployments {
+        run: RunId,
+        envs: SmallVec<[(DbId, Option<graftyard_git::environments::EnvReviewer>); 4]>,
+        approve: bool,
+        comment: Box<str>,
+    },
+    /// M7-WP14's deployments (0x15.16): environment `env` of `repo` was deleted (`IssueOp::DeleteEnvironment`): every
+    /// job of the repository's runs gated on it and not started yet fails, as GHES fails the jobs waiting on it.
+    EnvDeleted {
+        repo: RepoId,
+        env: graftyard_identity::sealed::EnvName,
+    },
 }
 
 impl ActionsOp {
@@ -1398,7 +1610,9 @@ impl ActionsOp {
             | ActionsOp::CreateRunAs { run, .. }
             | ActionsOp::CreateRunPlanned { run, .. }
             | ActionsOp::CreateRunPush { run, .. } => Some(run),
-            ActionsOp::CreateRunHeld { create } | ActionsOp::CreateRunWaiting { create, .. } => create.created(),
+            ActionsOp::CreateRunHeld { create }
+            | ActionsOp::CreateRunWaiting { create, .. }
+            | ActionsOp::CreateRunGated { create, .. } => create.created(),
             _ => None,
         }
     }
@@ -1526,6 +1740,70 @@ fn release_secrets(
         }
     }
     evs
+}
+
+/// An environment gate within GitHub's limits: a name of 1 to 255 bytes, at most six reviewers, and a timer of at most
+/// 43,200 minutes, as `IssueOp::PutEnvironment` takes them.
+fn gate_ok(g: &EnvGate) -> bool {
+    use graftyard_git::environments::{REVIEWERS_MAX, WAIT_TIMER_MAX};
+    !g.env.0.is_empty() && g.env.0.len() <= 255 && g.reviewers.len() <= REVIEWERS_MAX && g.wait_timer <= WAIT_TIMER_MAX
+}
+
+/// `ReviewDeployments`' events: the review, then `EnvApproved` or `EnvRejected` for each job of `run` waiting on one
+/// of `envs` for a review, and what a rejection skips. Each environment named must have such a job, and the review must
+/// be one its snapshot takes: its `via` a listed reviewer (`user` itself, or a team the edge found it in), or an admin's
+/// bypass where the snapshot allows one; never an approval under `prevent_self_review` by the run's own actor, or of a
+/// run whose actor was not recorded.
+fn review(
+    s: &ActionsScratch<'_>,
+    (run, envs): (RunId, &[(DbId, Option<graftyard_git::environments::EnvReviewer>)]),
+    approve: bool,
+    user: AccountId,
+    comment: &str,
+) -> Result<Decided, ActionsErr> {
+    use graftyard_git::environments::EnvReviewer;
+    s.run(run).ok_or(ActionsErr::NotFound)?;
+    if envs.is_empty() || comment.len() > crate::annotations::MESSAGE_MAX {
+        return Err(ActionsErr::Illegal("name at least one environment, with a comment of at most 4 KB".into()));
+    }
+    let mut ids: Vec<DbId> = envs.iter().map(|(e, _)| *e).collect();
+    ids.sort();
+    ids.dedup();
+    if ids.len() != envs.len() {
+        return Err(ActionsErr::Illegal("an environment is named once".into()));
+    }
+    let mut evs: SmallVec<[ActionsEvent; 4]> = SmallVec::new();
+    let event = if approve { JobEvent::EnvApproved } else { JobEvent::EnvRejected };
+    let own = s.base.run_actor(run).map(|(a, _)| a);
+    for (env, via) in envs {
+        if matches!(via, Some(EnvReviewer::User(u)) if *u != user) {
+            return Err(ActionsErr::Forbidden);
+        }
+        let mut any = false;
+        for j in s.run_jobs(run) {
+            let Some(g) = Tables::gate(s, j.spec.id).filter(|g| g.env_id == *env) else { continue };
+            if !matches!(j.state, JobState::EnvWait { approved: false, .. }) {
+                continue;
+            }
+            let allowed = match via {
+                Some(r) => g.reviewers.contains(r),
+                None => g.admins_bypass,
+            };
+            let self_review = approve && g.prevent_self_review && own.is_none_or(|a| a == user);
+            if !allowed || self_review {
+                return Err(ActionsErr::Forbidden);
+            }
+            any = true;
+            evs.push(ActionsEvent::Job { job: j.spec.id, version: j.version, event: event.clone() });
+        }
+        if !any {
+            return Err(ActionsErr::Illegal(format!("no job of the run waits on environment {}", env.0).into()));
+        }
+    }
+    release_needs(s, &mut evs);
+    let review = ActionsEvent::DeploymentReviewed { run, envs: ids.into(), approve, user, comment: comment.into() };
+    evs.insert(0, review);
+    Ok((evs, ActionsOut::Done))
 }
 
 impl ActionsCmd {
@@ -1721,6 +1999,9 @@ impl Command for ActionsCmd {
 
     fn format(&self) -> Format {
         match &self.op {
+            ActionsOp::CreateRunGated { .. } | ActionsOp::ReviewDeployments { .. } | ActionsOp::EnvDeleted { .. } => {
+                ACTIONS_FORMAT_ENVIRONMENTS
+            }
             ActionsOp::CreateRunWaiting { .. } | ActionsOp::ReleaseSecrets { .. } => ACTIONS_FORMAT_SECRETS_WAIT,
             ActionsOp::ReleaseSecretsOn { .. } => ACTIONS_FORMAT_SECRETS_BRANCH,
             ActionsOp::CreateRunHeld { .. } | ActionsOp::ApproveRun { .. } => ACTIONS_FORMAT_AGENT_CI,
@@ -1823,7 +2104,9 @@ impl Command for ActionsCmd {
             }
             // The wrapped create is operator-only itself.
             ActionsOp::CreateRunHeld { create } => {
-                if create.created().is_none() || matches!(**create, ActionsOp::CreateRunHeld { .. }) {
+                // A gated create inside a hold would gate its jobs before the hold holds them (0x15.16 wraps the hold).
+                let nested = matches!(**create, ActionsOp::CreateRunHeld { .. } | ActionsOp::CreateRunGated { .. });
+                if create.created().is_none() || nested {
                     return Err(ActionsErr::Illegal("CreateRunHeld takes a run create".into()));
                 }
                 let inner = ActionsCmd { actor: self.actor.clone(), op: (**create).clone() };
@@ -1836,7 +2119,12 @@ impl Command for ActionsCmd {
             // The wrapped create is operator-only itself. The jobs that wait are read from the command alone (each
             // job's steps), so a follower's `decide` and the leader's agree.
             ActionsOp::CreateRunWaiting { create, head } => {
-                let nested = matches!(**create, ActionsOp::CreateRunHeld { .. } | ActionsOp::CreateRunWaiting { .. });
+                let nested = matches!(
+                    **create,
+                    ActionsOp::CreateRunHeld { .. }
+                        | ActionsOp::CreateRunWaiting { .. }
+                        | ActionsOp::CreateRunGated { .. }
+                );
                 if create.created().is_none() || nested {
                     return Err(ActionsErr::Illegal("CreateRunWaiting takes a run create".into()));
                 }
@@ -1854,6 +2142,67 @@ impl Command for ActionsCmd {
                     }
                 }
                 Ok((evs, out))
+            }
+            // The wrapped create is operator-only itself. The gates and refusals come from the trigger's read of the
+            // repository, in the command, so a follower's `decide` and the leader's agree; they are recorded last, after
+            // a hold or a secrets wait, which a gated job then waits behind.
+            ActionsOp::CreateRunGated { create, gates, refused } => {
+                if create.created().is_none() || matches!(**create, ActionsOp::CreateRunGated { .. }) {
+                    return Err(ActionsErr::Illegal("CreateRunGated takes a run create".into()));
+                }
+                let inner = ActionsCmd { actor: self.actor.clone(), op: (**create).clone() };
+                let (mut evs, out) = inner.decide(s, &[])?;
+                let Some(ids) = evs.iter().find_map(|e| match e {
+                    ActionsEvent::RunCreated { jobs, .. } => Some(jobs.iter().map(|j| j.id).collect::<Vec<_>>()),
+                    _ => None,
+                }) else {
+                    return Ok((evs, out));
+                };
+                let ActionsOut::Run(run) = out else { return Ok((evs, out)) };
+                let at = |p: u16| ids.get(usize::from(p)).copied().ok_or(ActionsErr::BadNeeds);
+                let mut seen = std::collections::BTreeSet::new();
+                let mut gated = Vec::with_capacity(gates.len());
+                for (p, g) in gates {
+                    if !gate_ok(g) || !seen.insert(*p) {
+                        return Err(ActionsErr::Illegal("an environment gate past GitHub's limits, or twice".into()));
+                    }
+                    gated.push((at(*p)?, g.clone()));
+                }
+                let mut failed = Vec::with_capacity(refused.len());
+                for (p, why) in refused {
+                    if !seen.insert(*p) || why.is_empty() || why.len() > crate::annotations::MESSAGE_MAX {
+                        return Err(ActionsErr::Illegal("a refused job twice, or its reason past the cap".into()));
+                    }
+                    failed.push((at(*p)?, why.clone()));
+                }
+                if !gated.is_empty() || !failed.is_empty() {
+                    evs.push(ActionsEvent::EnvGates { run, gates: gated, refused: failed });
+                }
+                Ok((evs, out))
+            }
+            ActionsOp::ReviewDeployments { run, envs, approve, comment } => {
+                let Admin(user) = self.actor else { return Err(ActionsErr::Forbidden) };
+                review(s, (*run, envs), *approve, user, comment)
+            }
+            ActionsOp::EnvDeleted { repo, env } => {
+                only(operator)?;
+                let mut evs = SmallVec::new();
+                for (id, j) in s.jobs() {
+                    let waits = matches!(
+                        j.state,
+                        JobState::Pending { .. }
+                            | JobState::Held { .. }
+                            | JobState::SecretsWait { .. }
+                            | JobState::EnvWait { .. }
+                    );
+                    let on = |g: &EnvGate| g.env == *env;
+                    if waits && Tables::gate(s, id).is_some_and(on) && s.run(j.run).is_some_and(|r| r.run.repo == *repo)
+                    {
+                        evs.push(ActionsEvent::Job { job: id, version: j.version, event: JobEvent::EnvRejected });
+                    }
+                }
+                release_needs(s, &mut evs);
+                Ok((evs, ActionsOut::Done))
             }
             ActionsOp::ReleaseSecrets { repo, head } => {
                 only(operator)?;
@@ -1987,6 +2336,10 @@ impl Command for ActionsCmd {
                 for (id, j) in s.jobs() {
                     let event = match &j.state {
                         JobState::Queued { .. } | JobState::SecretsWait { .. } => JobEvent::QueueExpired,
+                        // An environment gate (0x15.16): an approved job's timer end queues it, an unapproved one's
+                        // `GATE_LIMIT` fails it.
+                        JobState::EnvWait { approved: true, .. } => JobEvent::NeedsMet,
+                        JobState::EnvWait { approved: false, .. } => JobEvent::QueueExpired,
                         JobState::Assigned { .. } | JobState::InProgress { .. } => JobEvent::LeaseExpired,
                         _ => continue,
                     };
@@ -2980,7 +3333,37 @@ mod tests {
             ActionsCmd { actor: ActionsActor::Operator, op: waiting.clone() }.format(),
             ACTIONS_FORMAT_SECRETS_WAIT
         );
-        ops.push(waiting);
+        ops.push(waiting.clone());
+        // M7-WP14 (0x15.16): a gated call wraps whatever create it carries, a waiting one included, and the review and
+        // delete ops ride the same format.
+        let call = crate::runsvc::waiting(
+            crate::runsvc::create_run_call(&r, &j, &Vec::new(), false, None, None, None),
+            &[9; 20],
+        );
+        let plan = crate::trigger::EnvPlan { gates: Vec::new(), refused: vec![(0, "why".into())] };
+        let (_, gated) = crate::runsvc::create_run_op(&crate::runsvc::gated(call.clone(), &plan)).unwrap();
+        assert_eq!(
+            gated,
+            ActionsOp::CreateRunGated { create: Box::new(waiting), gates: Vec::new(), refused: plan.refused }
+        );
+        let (_, plain) = crate::runsvc::create_run_op(&crate::runsvc::gated(call, &Default::default())).unwrap();
+        assert!(matches!(plain, ActionsOp::CreateRunWaiting { .. }), "an empty plan leaves the call as it was");
+        ops.extend([
+            gated,
+            ActionsOp::ReviewDeployments {
+                run: RunId(DbId(1)),
+                envs: SmallVec::new(),
+                approve: true,
+                comment: "".into(),
+            },
+            ActionsOp::EnvDeleted { repo, env: graftyard_identity::sealed::EnvName("e".into()) },
+        ]);
+        for op in &ops[ops.len() - 3..] {
+            assert_eq!(
+                ActionsCmd { actor: ActionsActor::Operator, op: op.clone() }.format(),
+                ACTIONS_FORMAT_ENVIRONMENTS
+            );
+        }
         for op in ops {
             let f = ActionsCmd { actor: ActionsActor::Operator, op: op.clone() }.format();
             assert!(ACTIONS_FORMATS.contains(&f), "{op:?} is sent as {f:?}, which no member reads");
@@ -2988,7 +3371,7 @@ mod tests {
         // 0x15.11 is another branch's (the lead's reservation); it joins this list as it merges.
         let mut versions: Vec<u16> = ACTIONS_FORMATS.iter().map(|f| f.version).collect();
         versions.sort_unstable();
-        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15]);
+        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 16]);
     }
 
     /// A recorded stall moves a live lease and a queued job's `since` by exactly its length, through the fold and

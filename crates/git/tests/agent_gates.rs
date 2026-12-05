@@ -166,6 +166,19 @@ fn b0_36_agents_are_refused_and_others_are_not() {
         ),
         ("settings", AgentRule::Rules, Box::new(|_, a, _| issue(app(a), IssueOp::Settings(settings())))),
         (
+            "deployment environment",
+            AgentRule::Rules,
+            Box::new(|_, a, _| {
+                issue(
+                    app(a),
+                    IssueOp::PutEnvironment {
+                        name: graftyard_identity::sealed::EnvName("production".into()),
+                        rules: Default::default(),
+                    },
+                )
+            }),
+        ),
+        (
             "release",
             AgentRule::Release,
             Box::new(move |_, a, i| {

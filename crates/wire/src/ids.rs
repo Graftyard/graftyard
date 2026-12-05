@@ -65,10 +65,14 @@ pub enum NodeType {
     MergedEvent,
     /// A milestone (32.37), GitHub's `MI_` prefix.
     Milestone,
+    /// A deployment environment (M7-WP14), GitHub's `EN_` prefix.
+    Environment,
+    /// An environment's protection rule (M7-WP14), GitHub's `GA_` prefix (a "gate").
+    ProtectionRule,
 }
 
 impl NodeType {
-    const ALL: [NodeType; 15] = [
+    const ALL: [NodeType; 17] = [
         Self::User,
         Self::Organization,
         Self::Repository,
@@ -84,6 +88,8 @@ impl NodeType {
         Self::Bot,
         Self::MergedEvent,
         Self::Milestone,
+        Self::Environment,
+        Self::ProtectionRule,
     ];
 
     pub const fn prefix(self) -> &'static str {
@@ -103,6 +109,8 @@ impl NodeType {
             Self::Bot => "BOT",
             Self::MergedEvent => "ME",
             Self::Milestone => "MI",
+            Self::Environment => "EN",
+            Self::ProtectionRule => "GA",
         }
     }
 
@@ -123,6 +131,8 @@ impl NodeType {
             Self::Bot => "Bot",
             Self::MergedEvent => "MergedEvent",
             Self::Milestone => "Milestone",
+            Self::Environment => "Environment",
+            Self::ProtectionRule => "DeploymentProtectionRule",
         }
     }
 

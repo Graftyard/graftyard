@@ -95,6 +95,7 @@ pub fn tier_of(e: &RepoEvent) -> TierSet {
         RepoEvent::Watchers(_) => TierSet::METADATA,
         RepoEvent::Split(x) => crate::split::tiers(x),
         RepoEvent::ActionsSecret { .. } | RepoEvent::ActionsVariable { .. } => TierSet::CORE,
+        RepoEvent::Environment { .. } => TierSet::CORE,
         RepoEvent::WorkflowJob(_) | RepoEvent::Assigned { .. } | RepoEvent::Milestones(_) => TierSet::METADATA,
         RepoEvent::Gc(_) => TierSet::CORE,
         RepoEvent::SiteAdmin { .. } => TierSet::CORE,
@@ -217,6 +218,9 @@ pub const CORE: Schema = Schema {
         t("gc_confirmed", &[]),
         t("gc_root_seen", &[]),
         t("gc_net_expired", &[]),
+        // M7-WP14's deployments (`crate::environments::REPO_FORMAT_ENVIRONMENTS`): each environment's protection rules
+        // by name (`RepoEvent::Environment`).
+        t("environment", &["name"]),
     ],
 };
 
@@ -1159,6 +1163,13 @@ impl RepoTiers {
             }
             RepoEvent::Split(x) => crate::split::write_core(w, x, at),
             RepoEvent::ActionsSecret { .. } | RepoEvent::ActionsVariable { .. } => crate::secrets::write_core(w, ev),
+            RepoEvent::Environment { record, .. } => {
+                // A new environment's id is the core tier's next one, which the tier's cursor passes, as a hook's does.
+                if let Some(r) = record {
+                    assigned(w, ev, Tier::Core, r.id);
+                }
+                crate::environments::write_core(w, ev)
+            }
             RepoEvent::WorkflowJob(_) | RepoEvent::Assigned { .. } | RepoEvent::Milestones(_) => {}
             RepoEvent::SiteAdmin { admin, action, reason, until } => {
                 use crate::issues::SiteAdminAction as A;

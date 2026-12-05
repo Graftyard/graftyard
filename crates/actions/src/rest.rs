@@ -40,7 +40,9 @@ pub fn conclusion_word(c: Conclusion) -> &'static str {
 /// reads [doc: GHES 3.22 `job.status` enum: `queued`, `in_progress`, `completed`, `waiting`, `requested`, `pending`].
 pub fn job_status(s: &JobState) -> (&'static str, Option<&'static str>) {
     match s {
-        JobState::Pending { .. } | JobState::Held { .. } | JobState::SecretsWait { .. } => ("waiting", None),
+        JobState::Pending { .. } | JobState::Held { .. } | JobState::SecretsWait { .. } | JobState::EnvWait { .. } => {
+            ("waiting", None)
+        }
         JobState::Queued { .. } | JobState::Assigned { .. } => ("queued", None),
         JobState::InProgress { .. } => ("in_progress", None),
         JobState::Completed { conclusion, .. } => ("completed", Some(conclusion_word(*conclusion))),
@@ -75,7 +77,12 @@ fn branch(r: &WorkflowRun) -> Option<&str> {
 /// GHES's `workflow-run`. `created` is when the run was created (the shard's first job `since`, or the caller's).
 pub fn workflow_run(c: &Ctx<'_>, run: &WorkflowRun, jobs: &[JobRow], created: &str, updated: &str) -> Value {
     let states: Vec<JobState> = jobs.iter().map(|j| j.state.clone()).collect();
-    let (status, conclusion) = run_status(derive_run_status(&states));
+    let (mut status, conclusion) = run_status(derive_run_status(&states));
+    // M7-WP14's deployments: a run not started whose job waits on its environment's protection rules is GHES's
+    // `waiting` [doc: GHES 3.22 `workflow-run` `status`, "waiting"]; the stored status stays `Queued`.
+    if status == "queued" && states.iter().any(|s| matches!(s, JobState::EnvWait { .. })) {
+        status = "waiting";
+    }
     let id = run.id.0.0;
     let base = format!("{}/repos/{}/actions/runs/{id}", c.api, c.full_name);
     json!({

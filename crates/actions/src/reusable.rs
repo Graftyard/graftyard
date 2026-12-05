@@ -310,11 +310,13 @@ pub struct Expanded {
     pub jobs: Vec<JobSpec>,
     pub declared: Declared,
     pub plan: Option<RunPlan>,
+    /// Each job whose environment name is an expression, by position (F257).
+    pub env_exprs: crate::specs::EnvExprs,
 }
 
 /// `top`'s jobs with every call flattened from `called`; the first reason the tree cannot run otherwise.
 pub fn expand(top: &Workflow, origin: &Origin, called: &Called) -> Result<Expanded, String> {
-    let mut b = Build { jobs: Vec::new(), declared: Vec::new(), plan: RunPlan::default() };
+    let mut b = Build { jobs: Vec::new(), declared: Vec::new(), plan: RunPlan::default(), env_exprs: Vec::new() };
     let mut ancestry = vec![origin.key()];
     b.add(
         top,
@@ -325,13 +327,14 @@ pub fn expand(top: &Workflow, origin: &Origin, called: &Called) -> Result<Expand
         called,
     )?;
     let needs_plan = !b.plan.calls.is_empty() || b.plan.jobs.iter().any(|j| j.outputs.is_some());
-    Ok(Expanded { jobs: b.jobs, declared: b.declared, plan: needs_plan.then_some(b.plan) })
+    Ok(Expanded { jobs: b.jobs, declared: b.declared, plan: needs_plan.then_some(b.plan), env_exprs: b.env_exprs })
 }
 
 struct Build {
     jobs: Vec<JobSpec>,
     declared: Declared,
     plan: RunPlan,
+    env_exprs: crate::specs::EnvExprs,
 }
 
 /// The call a file's jobs are added under.
@@ -381,6 +384,9 @@ impl Build {
                     at[i].push(pos);
                     if let Some(p) = &declared {
                         self.declared.push((pos as u16, p.clone()));
+                    }
+                    if let Some(e) = &o.env_expr {
+                        self.env_exprs.push((pos as u16, e.clone()));
                     }
                     self.jobs.push(o.spec(format!("{}{name}", fr.prefix), m, ids.clone()));
                     let outputs = j.outputs.as_ref().map(|n| n.json().to_string().into());

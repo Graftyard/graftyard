@@ -403,6 +403,17 @@ pub enum IssueOp<B = DurableBlob> {
     /// `POST /api/graftyard/v1/repos/{o}/{r}/insights`: one ref's `InsightVerdict`, by the `graftyard-insights`
     /// installation only (`crate::insights::decide`).
     PutInsight(Box<crate::insights::InsightPut>),
+    // ---- M7-WP14's deployments (`crate::environments::REPO_FORMAT_ENVIRONMENTS`) ----
+    /// `PUT /repos/{o}/{r}/environments/{name}`: the environment's protection rules, created when it has no row.
+    /// Admin only.
+    PutEnvironment {
+        name: graftyard_identity::sealed::EnvName,
+        rules: crate::environments::EnvironmentRules,
+    },
+    /// `DELETE /repos/{o}/{r}/environments/{name}`: the row and its `env:` secrets and variables.
+    DeleteEnvironment {
+        name: graftyard_identity::sealed::EnvName,
+    },
 }
 
 impl<B> IssueOp<B> {
@@ -486,6 +497,8 @@ impl<B> IssueOp<B> {
                 O::OpenIssueWithMilestone { title, body, labels, assignees, milestone }
             }
             O::PutInsight(p) => O::PutInsight(p),
+            O::PutEnvironment { name, rules } => O::PutEnvironment { name, rules },
+            O::DeleteEnvironment { name } => O::DeleteEnvironment { name },
         })
     }
 
@@ -515,6 +528,11 @@ impl<B> IssueOp<B> {
                 | IssueOp::PutActionsVariable { .. }
                 | IssueOp::DeleteActionsVariable { .. }
         )
+    }
+
+    /// Whether this is an environment command (`crate::environments::REPO_FORMAT_ENVIRONMENTS`).
+    pub fn is_environment(&self) -> bool {
+        matches!(self, IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. })
     }
 
     /// Whether this is a hook command, format 32.16.
@@ -637,6 +655,7 @@ impl IssueCmd {
             | IssueOp::DeleteActionsSecret { .. }
             | IssueOp::PutActionsVariable { .. }
             | IssueOp::DeleteActionsVariable { .. } => TierSet::CORE,
+            IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => TierSet::CORE,
             // `Settings` writes the metadata tier's `retention` too.
             IssueOp::InitRepo(_) => both,
             // A task's core row changes on every task command, and its metadata row on a create, a `pr`, or a summary.
@@ -1777,6 +1796,42 @@ impl IssueCmd {
                     RepoEvent::ActionsVariable { scope: scope.clone(), name: name.clone(), record: None, actor: me };
                 Ok((one(ev), IssueOut::Done))
             }
+            IssueOp::PutEnvironment { name, rules } => {
+                use crate::environments as envs;
+                need(RepoPermission::Admin)?;
+                secret_scope_ok(&graftyard_identity::sealed::SecretScope::Env(name.clone()))?;
+                if rules.reviewers.len() > envs::REVIEWERS_MAX {
+                    return Err(IssueErr::Invalid("an environment has at most 6 reviewers"));
+                }
+                if rules.wait_timer > envs::WAIT_TIMER_MAX {
+                    return Err(IssueErr::Invalid("a wait timer is at most 43,200 minutes"));
+                }
+                let mut seen = rules.reviewers.to_vec();
+                seen.sort();
+                seen.dedup();
+                if seen.len() != rules.reviewers.len() {
+                    return Err(IssueErr::Invalid("a reviewer is listed once"));
+                }
+                let old = envs::environment(v.core(), name);
+                if old.as_ref().is_some_and(|o| o.rules == *rules) {
+                    return Ok((SmallVec::new(), IssueOut::Done));
+                }
+                if old.is_none() && envs::environments(v.core()).len() >= envs::ENVIRONMENTS_MAX {
+                    return Err(IssueErr::Invalid("a repository has at most 1,000 environments"));
+                }
+                let (id, created) = match &old {
+                    Some(o) => (o.id, o.created),
+                    None => (v.next_id(Tier::Core)?, v.at),
+                };
+                let record = envs::EnvironmentRecord { id, rules: rules.clone(), created, updated: v.at };
+                let ev = RepoEvent::Environment { name: name.clone(), record: Some(record), actor: me };
+                Ok((one(ev), if old.is_none() { IssueOut::Created } else { IssueOut::Done }))
+            }
+            IssueOp::DeleteEnvironment { name } => {
+                need(RepoPermission::Admin)?;
+                crate::environments::environment(v.core(), name).ok_or(IssueErr::NotFound)?;
+                Ok((crate::environments::delete_events(v.core(), name, me), IssueOut::Done))
+            }
         }
     }
 
@@ -2006,6 +2061,8 @@ impl IssueCmd {
             IssueOp::PutActionsVariable { .. } | IssueOp::DeleteActionsVariable { .. } => {
                 smallvec![w("actions_variables")]
             }
+            // GHES's App permission for `PUT` and `DELETE /environments/{name}`.
+            IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => smallvec![w("administration")],
         }
     }
 
@@ -2073,6 +2130,11 @@ fn agent_refusal<B>(op: &IssueOp<B>, v: &RepoView<'_>) -> Option<crate::agent::A
         | IssueOp::PutActionsVariable { .. }
         | IssueOp::DeleteActionsVariable { .. } => {
             Some(AgentRefusal::new(AgentRule::Rules, "refused: agents may not edit Actions secrets or variables"))
+        }
+        // An agent that set an environment's reviewers could approve its own deployment [inference: DESIGN's agent rules
+        // refuse settings edits, and protection rules are settings].
+        IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => {
+            Some(AgentRefusal::new(AgentRule::Rules, "refused: agents may not edit deployment environments"))
         }
         IssueOp::PutRelease { .. } | IssueOp::DeleteRelease { .. } | IssueOp::PutAsset { .. } => {
             Some(AgentRefusal::of(AgentRule::Release))

@@ -309,6 +309,9 @@ fn check_run(
         JobState::Pending { .. } | JobState::Queued { .. } | JobState::Held { .. } | JobState::SecretsWait { .. } => {
             (CheckStatus::Queued, None, None)
         }
+        // GHES shows a check run waiting on an environment's protection rules as `waiting` [doc: GHES 3.22 check run
+        // `status` enum].
+        JobState::EnvWait { .. } => (CheckStatus::Waiting, None, None),
         JobState::Assigned { .. } | JobState::InProgress { .. } => (CheckStatus::InProgress, None, None),
         JobState::Completed { conclusion: k, at } => (CheckStatus::Completed, Some(conclusion(*k)), Some(*at)),
     };
