@@ -41,7 +41,13 @@ impl World {
             let shard = graftyard_types::NameShard(s);
             let mut g = Group::reading(
                 chain,
-                vec![NAMES_FORMAT, NAMES_FORMAT_V2, NAMES_FORMAT_V3, NAMES_FORMAT_V4],
+                vec![
+                    NAMES_FORMAT,
+                    NAMES_FORMAT_V2,
+                    NAMES_FORMAT_V3,
+                    NAMES_FORMAT_V4,
+                    graftyard_identity::NAMES_FORMAT_V5,
+                ],
                 NamesFold::new(shard),
             );
             g.elect(A);
@@ -62,6 +68,7 @@ impl World {
                     graftyard_identity::TOKENS_FORMAT_V4,
                     graftyard_identity::TOKENS_FORMAT_V5,
                     graftyard_identity::TOKENS_FORMAT_V6,
+                    graftyard_identity::TOKENS_FORMAT_V7,
                 ],
                 TokensFold::new(shard),
             );
@@ -92,6 +99,8 @@ impl World {
                     graftyard_identity::AUTHZ_FORMAT_V21,
                     graftyard_identity::AUTHZ_FORMAT_V22,
                     graftyard_identity::AUTHZ_FORMAT_V23,
+                    graftyard_identity::AUTHZ_FORMAT_V24,
+                    graftyard_identity::AUTHZ_FORMAT_V25,
                 ],
                 AuthzFold::new(owner),
             );
@@ -114,6 +123,7 @@ impl World {
                     graftyard_identity::IDENTITY_FORMAT_V7,
                     graftyard_identity::IDENTITY_FORMAT_V8,
                     graftyard_identity::IDENTITY_FORMAT_V9,
+                    graftyard_identity::IDENTITY_FORMAT_V10,
                 ],
                 IdentityFold::new(account),
             );

@@ -1,0 +1,8 @@
+<r:root xmlns:r="urn:r" xmlns="urn:default" xmlns:unused="urn:unused" xmlns:b="urn:b" xmlns:a="urn:a" ID="t0">
+  <child ID="t1" b:z="1" a:z="2" z="3" a:y="4" xml:lang="en">
+    <inner xmlns="" ID="t2">text &amp; &lt;tag&gt; "q" 'a' &#13; &#9;<![CDATA[<cdata> & ]]></inner>
+    <!-- dropped --><?pi dropped?>
+    <r:x xmlns:r="urn:r2" ID="t3" attr="tab&#9;nl&#10;cr&#13;amp&amp;lt&lt;gt&gt;quot&quot;"><r:y/><b:w/></r:x>
+  </child>
+  <a:solo ID="t4"><plain xmlns="urn:other"><deeper/></plain></a:solo>
+</r:root>

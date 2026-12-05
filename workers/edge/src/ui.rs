@@ -74,7 +74,8 @@ pub(crate) async fn cookie_session(c: &Ctx<'_>, req: &Request) -> Result<Option<
     else {
         return Ok(None);
     };
-    if !f.sessions.contains_key(&id) {
+    // M7-WP14: a SAML session ends at its assertion's `SessionNotOnOrAfter` when that is sooner than the cookie.
+    if !f.sessions.contains_key(&id) || f.session_until(id).is_some_and(|t| crate::now() >= t) {
         return Ok(None);
     }
     let row = crate::system_read(

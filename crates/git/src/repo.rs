@@ -1219,8 +1219,14 @@ fn may_write(actor: &Principal, s: &RepoScratch<'_>, deps: &[(ChainId, IdentityD
     if crate::tiers::deleted(s.core()).is_some() {
         return false;
     }
-    let access = crate::issue_ops::Access { repo, owner, core: s.core() };
     let folds = authz_folds(deps);
+    // F324: no push to a fork whose create is pending until its first touch writes `created` (`IssueCmd::decide_in`).
+    if crate::tiers::created(s.core()).is_none()
+        && folds.iter().any(|a| a.owner() == Some(owner) && a.pending_fork(repo).is_some())
+    {
+        return false;
+    }
+    let access = crate::issue_ops::Access { repo, owner, core: s.core() };
     graftyard_identity::authorize_write(actor, WriteAction::Push, &folds, &access) == Decision::Allow
         && graftyard_identity::token_allows(
             stored_fields(actor, deps),

@@ -64,6 +64,10 @@ pub const IDENTITY_FORMAT_V8: Format = Format { family: 0x14, version: 8 };
 /// M7-WP13: `IdentityOp::AdminAudit`, a site admin's line on another account's audit log (DECISIONS "`admin-audit`").
 /// Sent only once `FormatsEnable` enabled it.
 pub const IDENTITY_FORMAT_V9: Format = Format { family: 0x14, version: 9 };
+/// M7-WP14 (`design/SHARED.md`, "Instance SAML"): `IdentityOp::SamlSignIn`, a SAML sign-in that binds the account to
+/// its IdP subject on first use and may end its session at the assertion's `SessionNotOnOrAfter` (`SessionRows`). Sent
+/// only once `FormatsEnable` enabled it.
+pub const IDENTITY_FORMAT_V10: Format = Format { family: 0x14, version: 10 };
 
 /// The audit log keeps this many entries in the fold; the archive keeps them all [guess].
 pub const AUDIT_KEEP: usize = 1_000;
@@ -179,6 +183,11 @@ pub enum IdentityEvent {
     Gpg(GpgEvent),
     /// Format 0x14.7: a second factor added, removed, or spent, or an org's hold (`crate::factors`).
     Factor(FactorEvent),
+    /// Format 0x14.10: a SAML session ends at `until`, its assertion's `SessionNotOnOrAfter` (`crate::factors::SessionRows`).
+    SessionUntil {
+        id: WebSessionId,
+        until: Timestamp,
+    },
 }
 
 /// `design/AGENT-LAYER.md`, Shape, "graft-mcp": one approved MCP client in the user's `Identity` group. `id` is drawn
@@ -440,6 +449,11 @@ impl Record for IdentityEvent {
                 e.u8(20);
                 crate::factors::factor_event(&mut e, f);
             }
+            IdentityEvent::SessionUntil { id, until } => {
+                e.u8(21);
+                e.u128(id.0.0);
+                enc::at(&mut e, *until);
+            }
             IdentityEvent::Session(s) => {
                 e.u8(5);
                 match s {
@@ -612,6 +626,11 @@ impl IdentityFold {
         &self.more.more.more.more.more.more
     }
 
+    /// When a SAML session ends sooner than its cookie (format 0x14.10): its assertion's `SessionNotOnOrAfter`.
+    pub fn session_until(&self, id: WebSessionId) -> Option<Timestamp> {
+        self.factors().more.until.get(&id).copied()
+    }
+
     /// A live grant of this account.
     pub fn live_grant(&self, id: GrantId) -> Option<&McpGrant> {
         self.grants().get(&id).filter(|r| r.live()).map(|r| &r.grant)
@@ -646,6 +665,9 @@ impl IdentityFold {
                 }
             }
             IdentityEvent::Factor(ev) => self.more.more.more.more.more.more.write(ev, set.at),
+            IdentityEvent::SessionUntil { id, until } => {
+                self.more.more.more.more.more.more.more.until.insert(*id, *until);
+            }
             IdentityEvent::Record(r) => self.more.more.write(r, set),
             IdentityEvent::Email(ev) => self.more.more.more.more.write(ev, set.at),
             IdentityEvent::Gpg(ev) => self.more.more.more.more.more.write(ev),
@@ -676,6 +698,7 @@ impl IdentityFold {
             }
             IdentityEvent::Session(SessionEvent::Ended { id }) => {
                 self.sessions.remove(id);
+                self.more.more.more.more.more.more.more.until.remove(id);
             }
             IdentityEvent::Sso(SsoEvent::Linked { org, subject }) => {
                 self.sso.insert(*org, *subject);
@@ -730,6 +753,10 @@ impl Scratch for IdentityScratch<'_> {
             }
             IdentityEvent::Session(SessionEvent::Started { id, .. }) if f.sessions.contains_key(id) => {
                 Err(format!("{id:?} started twice").into())
+            }
+            // Format 0x14.10: an end time only for a session this chain lists.
+            IdentityEvent::SessionUntil { id, .. } if !f.sessions.contains_key(id) => {
+                Err(format!("{id:?} has no session to end").into())
             }
             // A grant is created at generation 0, moves only one generation forward, and stays revoked.
             IdentityEvent::McpGrant { grant, revoked } => match f.grants().get(&grant.id) {
@@ -948,6 +975,18 @@ pub enum IdentityOp {
         name: Box<str>,
         armored: Box<str>,
     },
+    // ---- format 0x14.10 (M7-WP14) ----
+    /// A SAML sign-in the edge verified (`crate::saml`), after its assertion's replay row committed on `Tokens`:
+    /// `SignIn`'s rule for `SignInMethod::Saml`, then the account's subject under the install's org. The first SAML
+    /// sign-in binds it (`SsoEvent::Linked`); a different subject later is refused `OtherSubject`, GHES's "Another
+    /// user already owns the account" (`design/SHARED.md`, "Instance SAML"). `until` is the assertion's
+    /// `SessionNotOnOrAfter`, which ends the session sooner than its cookie.
+    SamlSignIn {
+        id: WebSessionId,
+        install: AccountId,
+        subject: Digest,
+        until: Option<Timestamp>,
+    },
 }
 
 /// The longest action and reason an `AdminAudit` line carries [guess: an action name and a sentence].
@@ -1018,6 +1057,8 @@ pub enum IdentityErr {
     Replayed,
     /// Format 0x14.7: the last factor of the only admin of an org that requires two factors.
     SoleAdmin,
+    /// Format 0x14.10: the account is bound to another SAML subject.
+    OtherSubject,
 }
 
 impl Record for IdentityCmd {
@@ -1155,6 +1196,13 @@ impl Record for IdentityCmd {
                 e.str(name);
                 e.str(armored);
             }
+            IdentityOp::SamlSignIn { id, install, subject, until } => {
+                e.u8(39);
+                e.u128(id.0.0);
+                enc::account(&mut e, *install);
+                e.0.extend_from_slice(&subject.0);
+                e.option(until.as_ref(), |e, t| enc::at(e, *t));
+            }
         }
     }
 }
@@ -1185,7 +1233,12 @@ impl IdentityCmd {
                 smallvec![ChainId::Tokens(credential.shard())]
             }
             (IdentityOp::AddKey { fingerprint, .. }, _) => smallvec![ChainId::Tokens(fingerprint_shard(fingerprint))],
-            (IdentityOp::SignIn { install, .. } | IdentityOp::UseFactor { install, .. }, Some(a)) => {
+            (
+                IdentityOp::SignIn { install, .. }
+                | IdentityOp::UseFactor { install, .. }
+                | IdentityOp::SamlSignIn { install, .. },
+                Some(a),
+            ) => {
                 smallvec![ChainId::Authz(*install), ChainId::Names(account_shard(a))]
             }
             // Only a removal that leaves no factor can break a hold, but which removal that is depends on the fold,
@@ -1273,6 +1326,7 @@ impl Command for IdentityCmd {
             | IdentityOp::FailAttempt { .. } => IDENTITY_FORMAT_V7,
             IdentityOp::AdminAudit { .. } => IDENTITY_FORMAT_V9,
             IdentityOp::ImportGpg { .. } => IDENTITY_FORMAT_V8,
+            IdentityOp::SamlSignIn { .. } => IDENTITY_FORMAT_V10,
             _ => IDENTITY_FORMAT,
         }
     }
@@ -1369,6 +1423,27 @@ impl Command for IdentityCmd {
             }
             IdentityOp::LinkSso { org, subject } => {
                 one(IdentityEvent::Sso(SsoEvent::Linked { org: *org, subject: *subject }))
+            }
+            IdentityOp::SamlSignIn { id, install, subject, until } => {
+                // Only the edge, after it verified the assertion, signs in by SAML.
+                if !self.cred.is_operator() {
+                    return Err(IdentityErr::Forbidden);
+                }
+                sign_in_allowed(account, SignInMethod::Saml, *install, deps)?;
+                let org = OrgId(*install);
+                let mut evs = SmallVec::new();
+                match f.sso.get(&org) {
+                    Some(s) if s != subject => return Err(IdentityErr::OtherSubject),
+                    Some(_) => {}
+                    None => evs.push(IdentityEvent::Sso(SsoEvent::Linked { org, subject: *subject })),
+                }
+                if !f.sessions.contains_key(id) {
+                    evs.push(IdentityEvent::Session(SessionEvent::Started { id: *id, method: SignInMethod::Saml }));
+                    if let Some(t) = until {
+                        evs.push(IdentityEvent::SessionUntil { id: *id, until: *t });
+                    }
+                }
+                Ok((evs, IdentityOut::Done))
             }
             IdentityOp::AddKey { fingerprint, key, title } => {
                 if key_fingerprint(key) != Some(*fingerprint) {

@@ -189,8 +189,8 @@ plant init-settings-keeps-enterprise crates/git/src/lifecycle.rs \
 	''
 # A delete finisher step is mapped with a retention one millisecond later than the name's.
 plant of-step-changes-retain-until crates/git/src/lifecycle.rs \
-	'            Some(Ok(Lifecycle { op: LifecycleOp::Delete { retain_until: *retain_until }, request }))' \
-	'            Some(Ok(Lifecycle { op: LifecycleOp::Delete { retain_until: Timestamp(retain_until.0 + 1) }, request }))'
+	'            Some(Ok(Lifecycle { op: LifecycleOp::Delete { retain_until: *retain_until }, request, first: false }))' \
+	'            Some(Ok(Lifecycle { op: LifecycleOp::Delete { retain_until: Timestamp(retain_until.0 + 1) }, request, first: false }))'
 # The edge's late InitRepo can initialize a create after Audit aborted its name.
 plant issue-init-without-live crates/git/src/issue_ops.rs \
 	'                if !live {

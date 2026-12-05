@@ -38,6 +38,7 @@ mod org;
 mod overlay;
 pub mod password;
 mod placement;
+pub mod saml;
 pub mod sealed;
 pub mod stateless;
 pub mod tenant;
@@ -56,8 +57,9 @@ pub use apps::{
 pub use authz::{
     AccountKind, AccountTombstone, ActionsRows, ActionsSubstitution, AgentRows, AuthzCmd, AuthzErr, AuthzEvent,
     AuthzFold, AuthzMore, AuthzOp, AuthzOut, AuthzRead, AuthzScratch, CREATE_INIT_MAX, CodeModeRows, CursorRows,
-    InstallationRow, InstallationState, NameEpoch, OrgRole, OrgRows, RETAIN_DELETED_MS, RepoEntry, RepoPermission,
-    SITE_ADMIN_REASON_MAX, SubstitutionRows, TombstoneRows, TwoFactorRows, actions_row, sole_admin_of_requiring,
+    InstallationRow, InstallationState, NameEpoch, OrgRole, OrgRows, PendingFork, PendingForks, RETAIN_DELETED_MS,
+    RepoEntry, RepoPermission, SITE_ADMIN_REASON_MAX, SubstitutionRows, TombstoneRows, TwoFactorRows, actions_row,
+    sole_admin_of_requiring,
 };
 pub use cache::{IDENTITY_BUDGET_PER_ISOLATE, IdentityCache, Lookup, READ_CACHE, RequestClass};
 pub use credential::{
@@ -67,16 +69,16 @@ pub use credential::{
 pub use identity::{
     ADMIN_AUDIT_MAX, AUDIT_KEEP, AccountCapture, AuditEvent, CredentialEvent, CredentialRef, GrantRow, IDENTITY_FORMAT,
     IDENTITY_FORMAT_V2, IDENTITY_FORMAT_V3, IDENTITY_FORMAT_V4, IDENTITY_FORMAT_V5, IDENTITY_FORMAT_V6,
-    IDENTITY_FORMAT_V7, IDENTITY_FORMAT_V8, IDENTITY_FORMAT_V9, IdentityCmd, IdentityErr, IdentityEvent, IdentityFold,
-    IdentityMore, IdentityOp, IdentityOut, IdentityScratch, McpGrant, McpRows, RecordAt, SessionEvent, SsoEvent,
-    ThreadId, ThreadRow, UserRecord, UserRows, WatchRow, admin_audit_line, key_fingerprint,
+    IDENTITY_FORMAT_V7, IDENTITY_FORMAT_V8, IDENTITY_FORMAT_V9, IDENTITY_FORMAT_V10, IdentityCmd, IdentityErr,
+    IdentityEvent, IdentityFold, IdentityMore, IdentityOp, IdentityOut, IdentityScratch, McpGrant, McpRows, RecordAt,
+    SessionEvent, SsoEvent, ThreadId, ThreadRow, UserRecord, UserRows, WatchRow, admin_audit_line, key_fingerprint,
 };
 pub use ids::{IdBlock, IdCursor, IdsCmd, IdsErr, IdsEvent, IdsFold, IdsScratch};
 pub use manifest::{ManifestCode, ManifestRows};
 pub use names::{
     AccountRow, ClientRoute, CursorPart, ForkRows, Login, LoginKey, LoginRow, NAME_SHARDS, NameError, NameKey,
     NamesCmd, NamesErr, NamesEvent, NamesFold, NamesMore, NamesOp, NamesOut, NamesRead, NamesScratch, RESERVED,
-    RepoName, RepoNameKey, Shortcode, SlugRow, account_shard, name_shard,
+    RESERVED_NEW, RepoName, RepoNameKey, Shortcode, SlugRow, account_shard, name_shard,
 };
 pub use org::{
     INVITATION_TTL, InstanceAuth, InvitationEvent, InvitationGrant, InvitationId, InvitationRow, Invitee, LdapConfig,
@@ -85,10 +87,11 @@ pub use org::{
 pub use placement::validate_record;
 pub use tokens::{
     AUTHORIZATION_CODE_TTL, CodeKind, CodeRow, DEVICE_CODE_TTL, Ed25519Public, Family, Fingerprint, GrantId, Jti, Kid,
-    OpaqueToken, RedrawExhausted, RepoScope, SHARDS_PER_FAMILY, SIGN_IN_LINK_TTL, ScopeSet, SshKeyRow, TOKEN_SHARDS,
-    TokenError, TokenFields, TokenKind, TokenRow, TokensCmd, TokensErr, TokensEvent, TokensFold, TokensMore, TokensOp,
-    TokensRead, TokensScratch, VerifyingKeyRow, WriteScope, code_hash, draw_device_code, draw_secret, draw_secret_on,
-    family_of, fingerprint_shard, jti_shard, lifeboat_shard, scope_allows, shard_of_hash, token_shard,
+    OpaqueToken, RedrawExhausted, RepoScope, SAML_ASSERTION_TTL, SHARDS_PER_FAMILY, SIGN_IN_LINK_TTL, ScopeSet,
+    SshKeyRow, TOKEN_SHARDS, TokenError, TokenFields, TokenKind, TokenRow, TokensCmd, TokensErr, TokensEvent,
+    TokensFold, TokensMore, TokensOp, TokensRead, TokensScratch, VerifyingKeyRow, WriteScope, code_hash,
+    draw_device_code, draw_secret, draw_secret_on, family_of, fingerprint_shard, jti_shard, lifeboat_shard,
+    scope_allows, shard_of_hash, token_shard,
 };
 
 use graftyard_raft::Format;
@@ -158,12 +161,22 @@ pub const AUTHZ_FORMAT_V22: Format = Format { family: 0x12, version: 22 };
 /// the key an owner's installations of a `GraftyardRun` App take JWTs of in managed mode (`crate::tenant`). Read and
 /// enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V23: Format = Format { family: 0x12, version: 23 };
+/// M7-WP14 (`design/SHARED.md`, "Instance SAML"): `SetInstanceAuth(InstanceAuth::SamlWith)`, a SAML config with its
+/// username attribute. Read and enabled on the same terms as version 2.
+pub const AUTHZ_FORMAT_V24: Format = Format { family: 0x12, version: 24 };
+/// F324: AuthzOp::CreateForkPending and ForkDone, and AuthzEvent::ForkPending, a fork's pending row (crate::authz::PendingForks) from its commit point until its chain is created. Read and enabled on the same terms as version 2.
+pub const AUTHZ_FORMAT_V25: Format = Format { family: 0x12, version: 25 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };
 /// AM3-WP2a: `NamesOp::RepoOwnerIn` and `NamesEvent::ForkOwner`, a fork's `RepoOwner` row with its network
 /// (`build/BUILD-PLAN.md`, AM3-WP2a). Read and enabled on the same terms as version 2.
 pub const NAMES_FORMAT_V4: Format = Format { family: 0x10, version: 4 };
+/// F325: a `ClaimLogin` of a login in `names::RESERVED_NEW` (`saml`, `sso`), which `decide` refuses `Reserved`. A
+/// claim committed before it is format 1 and replays as it was, since followers' `check` keeps `RESERVED` only; a
+/// member that does not read this format answers such a claim `Unsupported`, so none commits on the old rule once the
+/// edge sends it. Read on the same terms as version 2.
+pub const NAMES_FORMAT_V5: Format = Format { family: 0x10, version: 5 };
 pub const TOKENS_FORMAT_V3: Format = Format { family: 0x11, version: 3 };
 /// AM2-WP1: `StoreWith` of a `ghu_` from `token/scoped`, which may carry `repos` and an MCP grant's `grant` and
 /// `write` (`TokenFields::fits_at`). Read and enabled on the same terms as version 2.
@@ -177,3 +190,6 @@ pub const TOKENS_FORMAT_V5: Format = Format { family: 0x11, version: 5 };
 /// acts within its scopes (`decisions/DECISIONS.md`, "`classic-scopes`"). Read and enabled on the same terms as
 /// version 2.
 pub const TOKENS_FORMAT_V6: Format = Format { family: 0x11, version: 6 };
+/// M7-WP14 (`design/SHARED.md`, "Instance SAML"): `PutCode` of a `CodeKind::SamlAssertion`, a SAML assertion's
+/// replay row. Read and enabled on the same terms as version 2.
+pub const TOKENS_FORMAT_V7: Format = Format { family: 0x11, version: 7 };

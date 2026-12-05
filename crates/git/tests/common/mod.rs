@@ -380,6 +380,7 @@ pub fn repo_reads() -> Vec<Format> {
         graftyard_git::import::REPO_FORMAT_IMPORT_BLOBS,
         graftyard_git::gc::REPO_FORMAT_GC_NETWORK,
         graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS,
+        graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST,
     ]
 }
 

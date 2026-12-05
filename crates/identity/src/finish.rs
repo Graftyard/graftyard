@@ -90,12 +90,24 @@ pub enum RepoStep {
         name: RepoName,
         network: NetworkId,
         parent: RepoId,
+        /// The fork has a pending row (F324), so its first touch is sent at repository format 32.62, which writes
+        /// Genesis and Created even after a Settings row.
+        first: bool,
     },
     /// M7-WP13: a site admin's undelete of the chain (32.46), after its name went `Live` again on the owner's chain.
     Undelete { admin: AccountId, reason: Box<str> },
     /// M7-WP14: a detached fork's first touch (`AuthzOp::CreateDetachedFork`, repository format 32.58): as `Fork`, but
     /// its network is its own id, and the site copies the parent's objects at the cut into the fork's own buckets.
-    Detach { owner: AccountId, enterprise: Option<AccountId>, init: Box<str>, name: RepoName, parent: RepoId },
+    Detach {
+        owner: AccountId,
+        enterprise: Option<AccountId>,
+        init: Box<str>,
+        name: RepoName,
+        parent: RepoId,
+        /// The fork has a pending row (F324), so its first touch is sent at repository format 32.62, which writes
+        /// Genesis and Created even after a Settings row.
+        first: bool,
+    },
 }
 
 /// How long the finisher keeps trying a create's first settings before it aborts the create and releases its name
@@ -191,7 +203,14 @@ pub fn fork(
         RepoEntry::Live { repo, .. } if *repo == f.repo => Some(k),
         _ => None,
     });
-    let Some(key) = live else { return Ok(None) };
+    let pending = authz.pending_fork(f.repo).is_some();
+    let done = || {
+        Step::Authz(
+            ChainId::Authz(f.owner),
+            Box::new(AuthzCmd { cred: CredentialShard::NONE, op: AuthzOp::ForkDone { repo: f.repo } }),
+        )
+    };
+    let Some(key) = live else { return Ok(pending.then(done)) };
     // A detached fork (`AuthzOp::CreateDetachedFork`) roots its own network: a root's `RepoOwner` row, no `ForkAdded`.
     let detached = f.network.root() == f.repo;
     match repo_owner {
@@ -208,7 +227,7 @@ pub fn fork(
         Some(_) => {}
     }
     match life.ok_or(ChainId::Repo(f.repo))? {
-        RepoLife::Created | RepoLife::Deleted => Ok(None),
+        RepoLife::Created | RepoLife::Deleted => Ok(pending.then(done)),
         RepoLife::NoGroup | RepoLife::Open => {
             if now.0 >= f.at.0.saturating_add(CREATE_ABORT_AFTER.as_millis() as u64) {
                 let op = AuthzOp::AbortCreate { key: key.clone(), repo: f.repo };
@@ -224,6 +243,7 @@ pub fn fork(
                     init: f.init.into(),
                     name: f.name.clone(),
                     parent: f.parent,
+                    first: pending,
                 };
                 return Ok(Some(Step::Repo(f.repo, detach)));
             }
@@ -237,6 +257,7 @@ pub fn fork(
                 name: f.name.clone(),
                 network: f.network,
                 parent: f.parent,
+                first: pending,
             };
             Ok(Some(Step::Repo(f.repo, fork)))
         }

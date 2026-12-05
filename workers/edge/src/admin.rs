@@ -297,6 +297,7 @@ async fn undelete_repo(
     let cmd = graftyard_git::lifecycle::Lifecycle {
         op: graftyard_git::lifecycle::LifecycleOp::Undelete { admin, reason },
         request: c.rid,
+        first: false,
     };
     if let Err(e) = commit_repo(c, repo, id, json!({ "lifecycle": cmd })).await {
         console_error!("undelete {owner}/{name}: the chain's undelete is left to the finisher: {e}");

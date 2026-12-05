@@ -158,6 +158,8 @@ id::AuthzEvent 26 ManifestCode 1a01010101010101010101010101010101010101010101010
 id::AuthzEvent 27 Legacy 1b00016102
 # M7-WP3: a tenant's App key on its own chain (0x12.23).
 id::AuthzEvent 28 TenantAppKey 1c0200
+# F324: a fork's pending row (0x12.25).
+id::AuthzEvent 29 ForkPending 1d0200
 id::AuthzOp 0 Open 000000
 id::AuthzOp 1 SetMember 010200
 id::AuthzOp 2 SetGrant 02020200
@@ -212,6 +214,9 @@ id::AuthzOp 50 ReserveTransferResident 32016102020202
 id::AuthzOp 51 CreateDetachedFork 330161016102
 # M7-WP3 (0x12.23).
 id::AuthzOp 52 SetTenantAppKey 340200
+# F324: a pending fork's create and finisher (0x12.25).
+id::AuthzOp 53 CreateForkPending 35000000
+id::AuthzOp 54 ForkDone 3602
 id::IdentityEvent 0 Created 0001610001
 id::IdentityEvent 1 Credential 0100000101010101010101010101010101010101010101010101010101010101010101000161
 id::IdentityEvent 2 Sso 0200020101010101010101010101010101010101010101010101010101010101010101
@@ -226,6 +231,7 @@ id::IdentityEvent 10 Email 0a000161
 id::IdentityEvent 11 Gpg 0b000101610161
 # M7-WP10: second factors (0x14.7).
 id::IdentityEvent 12 Factor 0c00010000
+id::IdentityEvent 13 SessionUntil 0d1a303030303030303030303030303030303030303030303030303101
 id::IdentityOp 0 Create 0001610001
 id::IdentityOp 1 AddCredential 01000101010101010101010101010101010101010101010101010101010101010101000161
 id::IdentityOp 2 RemoveCredential 0200010101010101010101010101010101010101010101010101010101010101010100
@@ -252,6 +258,7 @@ id::IdentityOp 22 FailAttempt 16010101010101010101010101010101010101010101010101
 id::IdentityOp 23 AdminAudit 1702016101610161
 # M7-WP6: an import's GPG key, the operator's (0x14.8).
 id::IdentityOp 24 ImportGpg 1801610161
+id::IdentityOp 25 SamlSignIn 191a303030303030303030303030303030303030303030303030303102010101010101010101010101010101010101010101010101010101010101010100
 id::NamesEvent 0 LoginClaimed 0001610200
 id::NamesEvent 1 Account 01020001
 id::NamesEvent 2 FormerName 02016102
@@ -497,6 +504,7 @@ id::IdentityErr 19 BadFactor 13
 id::IdentityErr 20 NeedFactor 14
 id::IdentityErr 21 Replayed 15
 id::IdentityErr 22 SoleAdmin 16
+id::IdentityErr 23 OtherSubject 17
 id::LoginRow 0 Claimed 000200
 id::LoginRow 1 Former 0102
 id::NamesOut 0 Account 0002
@@ -518,6 +526,7 @@ id::InstanceAuth 0 Builtin 00
 id::InstanceAuth 1 Saml 010161016100
 id::InstanceAuth 2 Oidc 020161016100
 id::InstanceAuth 3 Ldap 0301610161
+id::InstanceAuth 4 SamlWith 04016101610000
 id::SignInMethod 0 Password 00
 id::SignInMethod 1 Saml 01
 id::SignInMethod 2 Oidc 02
@@ -541,6 +550,7 @@ id::CodeKind 0 Device 0001010101010101010101010101010101010101010101010101010101
 id::CodeKind 1 User 010101010101010101010101010101010101010101010101010101010101010101
 id::CodeKind 2 Authorization 02016100
 id::CodeKind 3 SignInLink 03
+id::CodeKind 4 SamlAssertion 04
 id::TokensErr 0 Unauthorized 000002
 id::TokensErr 1 Forbidden 01
 id::TokensErr 2 WrongShard 0201
