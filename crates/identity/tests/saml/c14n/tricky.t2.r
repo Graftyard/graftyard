@@ -1,0 +1,1 @@
+<inner xmlns:r="urn:r" ID="t2">text &amp; &lt;tag&gt; "q" 'a' &#xD; 	&lt;cdata&gt; &amp; </inner>

@@ -23,6 +23,9 @@
 //!   with `fork_of`, the first settings and `Created`, and the parent's branches and tags as one `Refs` carrying the
 //!   pack the site copied them into, only while the owner's chain names the fork `Live`. It writes a `detached` row,
 //!   not a `fork` row, so the chain is its network's root and never reads the parent's chain or packs.
+//! - `first` on `Fork` or `Detach` (repository format 32.62, `REPO_FORMAT_FORK_FIRST`) is a pending fork's first
+//!   touch (F324): it writes `Genesis`, the refs and `Created` even when a client `Settings` row committed before the
+//!   finisher, and keeps that row rather than writing the command's settings.
 //!
 //! A member reads 32.17 only after a site day put every member of the group on a release that lists it, and the
 //! finisher sends it only once `FormatsEnable` (the test edge's `FORMATS_ENABLED`) enabled it.
@@ -44,6 +47,10 @@ pub const REPO_FORMAT_LIFECYCLE: Format = Format { family: 0x20, version: 17 };
 /// M7-WP14 residency: `LifecycleOp::Detach` (tag 4) and the `detached` row it writes. 32.57 is WP3's (the lead,
 /// 2026-12-04); an entry of an older format never holds a `Genesis` on the fork's own network, which `Fork` refuses.
 pub const REPO_FORMAT_DETACH: Format = Format { family: 0x20, version: 58 };
+/// F324: a fork's or detached fork's first touch sent for a fork with a pending row; it writes Genesis, the refs and
+/// Created even when the chain already holds a Settings row, keeping that row. 32.62 is main's newest (32.61,
+/// `crate::environments::REPO_FORMAT_ENVIRONMENTS`) plus one.
+pub const REPO_FORMAT_FORK_FIRST: Format = Format { family: 0x20, version: 62 };
 
 /// The most refs a `Fork` copies from its parent [guess: 1,000 refs of about 100 bytes keep the entry under
 /// ENTRY_SOFT].
@@ -90,6 +97,9 @@ pub enum LifecycleOp {
 pub struct Lifecycle {
     pub op: LifecycleOp,
     pub request: RequestId,
+    /// F324: a `Fork` or `Detach` for a fork whose owner's `Authz` holds its pending row, sent at 32.62
+    /// (`REPO_FORMAT_FORK_FIRST`).
+    pub first: bool,
 }
 
 /// Wire tags: JSON by name (`crates/git/tests/wire_tags.golden`). Add a variant only at the end.
@@ -121,8 +131,10 @@ impl Lifecycle {
     pub fn format(&self) -> Format {
         match self.op {
             LifecycleOp::Init(_) | LifecycleOp::Delete { .. } => REPO_FORMAT_LIFECYCLE,
+            LifecycleOp::Fork { .. } if self.first => REPO_FORMAT_FORK_FIRST,
             LifecycleOp::Fork { .. } => REPO_FORMAT_FORKS,
             LifecycleOp::Undelete { .. } => crate::repo::REPO_FORMAT_SITE_ADMIN,
+            LifecycleOp::Detach { .. } if self.first => REPO_FORMAT_FORK_FIRST,
             LifecycleOp::Detach { .. } => REPO_FORMAT_DETACH,
         }
     }
@@ -251,7 +263,11 @@ impl Lifecycle {
         if deleted(s.core()).is_some() {
             return Err(LifecycleErr::Gone);
         }
-        if created(s.core()).is_some() || get_rec::<RepoSettings>(s.core(), "settings", &[]).is_some() {
+        if created(s.core()).is_some() {
+            return Ok((SmallVec::new(), LifecycleOut { changed: false }));
+        }
+        let settings_before = get_rec::<RepoSettings>(s.core(), "settings", &[]).is_some();
+        if settings_before && !self.first {
             return Ok((SmallVec::new(), LifecycleOut { changed: false }));
         }
         if !live(authz, repo) {
@@ -271,8 +287,11 @@ impl Lifecycle {
             }
         }
         let genesis = RepoEvent::Genesis { owner: settings.owner, network, name: name.clone(), fork_of: Some(fork_of) };
-        let mut events: SmallVec<[RepoEvent; 4]> =
-            smallvec![genesis, RepoEvent::Settings(settings.clone()), RepoEvent::Created { actor: None }];
+        let mut events: SmallVec<[RepoEvent; 4]> = smallvec![genesis];
+        if !settings_before {
+            events.push(RepoEvent::Settings(settings.clone()));
+        }
+        events.push(RepoEvent::Created { actor: None });
         if !refs.is_empty() {
             let updates =
                 refs.iter().map(|(n, o)| RefUpdate { name: n.clone(), expect: None, new: Some(*o) }).collect();
@@ -310,16 +329,21 @@ pub fn init_settings(init: &str, owner: AccountId, enterprise: Option<AccountId>
 pub fn of_step(step: &graftyard_identity::finish::RepoStep, request: RequestId) -> Option<Result<Lifecycle, String>> {
     use graftyard_identity::finish::RepoStep;
     match step {
-        RepoStep::Init { owner, enterprise, init } => Some(
-            init_settings(init, *owner, *enterprise)
-                .map(|settings| Lifecycle { op: LifecycleOp::Init(settings), request }),
-        ),
+        RepoStep::Init { owner, enterprise, init } => {
+            Some(init_settings(init, *owner, *enterprise).map(|settings| Lifecycle {
+                op: LifecycleOp::Init(settings),
+                request,
+                first: false,
+            }))
+        }
         RepoStep::Delete { retain_until } => {
-            Some(Ok(Lifecycle { op: LifecycleOp::Delete { retain_until: *retain_until }, request }))
+            Some(Ok(Lifecycle { op: LifecycleOp::Delete { retain_until: *retain_until }, request, first: false }))
         }
-        RepoStep::Undelete { admin, reason } => {
-            Some(Ok(Lifecycle { op: LifecycleOp::Undelete { admin: *admin, reason: reason.clone() }, request }))
-        }
+        RepoStep::Undelete { admin, reason } => Some(Ok(Lifecycle {
+            op: LifecycleOp::Undelete { admin: *admin, reason: reason.clone() },
+            request,
+            first: false,
+        })),
         RepoStep::Move { .. }
         | RepoStep::Settings { .. }
         | RepoStep::DropActions
@@ -337,12 +361,13 @@ pub fn detach_of_step(
     pack: Option<crate::pack::PackRef>,
     request: RequestId,
 ) -> Option<Result<Lifecycle, String>> {
-    let graftyard_identity::finish::RepoStep::Detach { owner, enterprise, init, name, parent } = step else {
+    let graftyard_identity::finish::RepoStep::Detach { owner, enterprise, init, name, parent, first } = step else {
         return None;
     };
     Some(init_settings(init, *owner, *enterprise).map(|settings| Lifecycle {
         op: LifecycleOp::Detach { settings, name: name.clone(), parent: *parent, cut, refs, pack },
         request,
+        first: *first,
     }))
 }
 
@@ -354,12 +379,14 @@ pub fn fork_of_step(
     refs: Vec<(RefName, ObjectId)>,
     request: RequestId,
 ) -> Option<Result<Lifecycle, String>> {
-    let graftyard_identity::finish::RepoStep::Fork { owner, enterprise, init, name, network, parent } = step else {
+    let graftyard_identity::finish::RepoStep::Fork { owner, enterprise, init, name, network, parent, first } = step
+    else {
         return None;
     };
     Some(init_settings(init, *owner, *enterprise).map(|settings| Lifecycle {
         op: LifecycleOp::Fork { settings, name: name.clone(), network: *network, parent: *parent, cut, refs },
         request,
+        first: *first,
     }))
 }
 
@@ -370,19 +397,26 @@ struct Wire {
     format: (u16, u16),
     op: LifecycleOp,
     request: RequestId,
+    /// F324: only on a 32.62 command, so every earlier command's JSON is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    first: bool,
 }
 
 impl Serialize for Lifecycle {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let f = self.format();
-        Wire { format: (f.family, f.version), op: self.op.clone(), request: self.request }.serialize(s)
+        Wire { format: (f.family, f.version), op: self.op.clone(), request: self.request, first: self.first }
+            .serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for Lifecycle {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Lifecycle, D::Error> {
         let w = Wire::deserialize(d)?;
-        let c = Lifecycle { op: w.op, request: w.request };
+        if w.first && !matches!(w.op, LifecycleOp::Fork { .. } | LifecycleOp::Detach { .. }) {
+            return Err(serde::de::Error::custom("only a fork's first touch is sent as `first`"));
+        }
+        let c = Lifecycle { op: w.op, request: w.request, first: w.first };
         let f = c.format();
         if w.format != (f.family, f.version) {
             return Err(serde::de::Error::custom(format!(
@@ -397,6 +431,11 @@ impl<'de> Deserialize<'de> for Lifecycle {
 impl graftyard_raft::Record for Lifecycle {
     fn encode(&self, out: &mut Vec<u8>) {
         out.push(0x4c);
-        graftyard_fold::canon::write(out, &(&self.op, self.request));
+        // A 32.62 command adds the flag; every earlier one keeps its bytes.
+        if self.first {
+            graftyard_fold::canon::write(out, &(&self.op, self.request, true));
+        } else {
+            graftyard_fold::canon::write(out, &(&self.op, self.request));
+        }
     }
 }

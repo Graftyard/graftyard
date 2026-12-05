@@ -119,6 +119,13 @@ pub enum InstanceAuth {
     Saml(SamlConfig),
     Oidc(OidcConfig),
     Ldap(LdapConfig),
+    /// M7-WP14, Authz format 0x12.24: `Saml` with the attribute GHES reads the username from first
+    /// (`design/SHARED.md`, "Instance SAML"), as `StoredWith` is `Stored` with fields. The edge writes it for every
+    /// SAML config it is sent; `Saml` stays readable.
+    SamlWith {
+        config: SamlConfig,
+        username_attribute: Option<Box<str>>,
+    },
 }
 
 /// [inference: SHARED names the config types only.]
@@ -160,9 +167,18 @@ impl InstanceAuth {
     pub fn method(&self) -> SignInMethod {
         match self {
             InstanceAuth::Builtin => SignInMethod::Password,
-            InstanceAuth::Saml(_) => SignInMethod::Saml,
+            InstanceAuth::Saml(_) | InstanceAuth::SamlWith { .. } => SignInMethod::Saml,
             InstanceAuth::Oidc(_) => SignInMethod::Oidc,
             InstanceAuth::Ldap(_) => SignInMethod::Ldap,
+        }
+    }
+
+    /// The SAML config and its username attribute, when the install signs in with SAML.
+    pub fn saml(&self) -> Option<(&SamlConfig, Option<&str>)> {
+        match self {
+            InstanceAuth::Saml(c) => Some((c, None)),
+            InstanceAuth::SamlWith { config, username_attribute } => Some((config, username_attribute.as_deref())),
+            _ => None,
         }
     }
 
@@ -282,6 +298,13 @@ pub(crate) fn instance_auth(e: &mut Enc, a: &InstanceAuth) {
             e.u8(3);
             e.str(&c.host);
             e.str(&c.base);
+        }
+        InstanceAuth::SamlWith { config: c, username_attribute } => {
+            e.u8(4);
+            apps::url(e, &c.sso_url);
+            e.str(&c.issuer);
+            e.bytes(&c.certificate);
+            e.option(username_attribute.as_ref(), |e, a| e.str(a));
         }
     }
 }

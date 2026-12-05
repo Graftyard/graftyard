@@ -15,7 +15,8 @@ use graftyard_raft::{EntryBody, Fold, Format, LogEntry, PREV_ZERO, Term, digest}
 use graftyard_types::{AccountId, DbId, Index, RepoId, Tier, Timestamp};
 use serde_json::Value;
 
-/// The newest repository format: M7-WP14's deployments (`graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS`,
+/// The newest repository format: F324's pending fork's first touch (`graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST`,
+/// 32.62), which adds no tag, after M7-WP14's deployments (`graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS`,
 /// 32.61, `Environment` tag 59), after F229's network GC (`graftyard_git::gc::REPO_FORMAT_GC_NETWORK`, 32.60), which adds
 /// no tag, only `GcEvent::Network` and `GcEvent::Seen` (`fold_corpus.json`'s `variants`), after F254's import files
 /// (`graftyard_git::import::REPO_FORMAT_IMPORT_BLOBS`, 32.59, `Attachment` tag 58), after M7-WP14's detached fork (`graftyard_git::lifecycle::REPO_FORMAT_DETACH`, 32.58),
@@ -30,7 +31,7 @@ use serde_json::Value;
 /// (`graftyard_git::repo::REPO_FORMAT_SITE_ADMIN`, tag 53) and M7-WP12's object GC
 /// (`graftyard_git::gc::REPO_FORMAT_GC`, tag 52). Each takes main's newest plus one when it merges, so this,
 /// `first_version` and the golden rows move with it. 32.40 and 32.42 were retired unused.
-const NEWEST: u16 = graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS.version;
+const NEWEST: u16 = graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST.version;
 
 /// The first format version a kind can be committed at, by wire tag: the version that introduced it
 /// (`crate::repo::RepoEvent`'s comments). Tags 0 to 26, Milestones 1 and 2, from version 1.

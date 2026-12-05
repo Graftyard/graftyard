@@ -85,6 +85,7 @@ mod release;
 mod repos;
 mod restore;
 mod rules;
+mod saml;
 mod secrets;
 mod signin;
 mod ssh;
@@ -834,8 +835,11 @@ async fn fresh_gate_on(
     let access = graftyard_git::issue_ops::Access { repo: repo.id, owner: repo.owner, core: &core };
     // M7-WP10: whether the repository is public, and whether its owner requires two factors, from the same fold.
     let two_factor = std::cell::Cell::new((true, false));
+    // F324: whether the owner's `Authz` holds the repository as a fork whose first touch has not landed.
+    let pending = std::cell::Cell::new(false);
     let decide = |owner| {
         let owner = gate_owner(owner)?;
+        pending.set(crate::forks::pending(Some(&owner), repo.id, &core).is_some());
         let folds: [&dyn graftyard_identity::AuthzRead; 1] = [&owner];
         let fields = c.token_fields.borrow();
         if let Some(w) = writable {
@@ -847,6 +851,14 @@ async fn fresh_gate_on(
         Ok(graftyard_identity::authorize_read(who, fields.as_ref(), &folds, &access))
     };
     let (d, stamp) = reopened(held.map(|(t, _)| t), at, decide(owner), fresh, decide).await.map_err(GateFail::Read)?;
+    // F324: a push (HTTPS or SSH, advertisement or POST) to a pending fork is "Repository not found", not cached, so
+    // it opens as soon as the first touch lands.
+    if c.write.get() && pending.get() {
+        if let Some(w) = writable {
+            w.set(false);
+        }
+        return Ok((graftyard_identity::Decision::Hidden, None));
+    }
     let (public, requires) = two_factor.get();
     let root = graftyard_git::tiers::fork(&core).map(|f| f.network.root());
     if d == graftyard_identity::Decision::Allow
@@ -2151,7 +2163,7 @@ fn git_result(rid: RequestId, service: Service, body: Vec<u8>) -> Result<Respons
 
 // ---- authentication ----
 
-fn b64_decode(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn b64_decode(s: &str) -> Option<Vec<u8>> {
     graftyard_git::pack::b64::decode(s.trim())
 }
 
@@ -5733,6 +5745,9 @@ async fn serve(
         return agents::respond(&c, r);
     }
     if let Some(r) = oidc::route(&c, &mut req, &path).await? {
+        return Ok(r);
+    }
+    if let Some(r) = saml::route(&c, &mut req, &path).await? {
         return Ok(r);
     }
     #[cfg(feature = "test-faults")]

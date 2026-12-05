@@ -280,7 +280,7 @@ impl G {
 
     fn lifecycle(&mut self, op: LifecycleOp) -> Result<LifecycleOut, LifecycleErr> {
         let request = self.rid();
-        match self.commit(RepoCmd::Lifecycle(Lifecycle { op, request })) {
+        match self.commit(RepoCmd::Lifecycle(Lifecycle { op, request, first: false })) {
             Ok(RepoOut::Lifecycle(out)) => Ok(out),
             Err(RepoErr::Lifecycle(err)) => Err(err),
             other => panic!("unexpected lifecycle result: {other:?}"),
@@ -512,7 +512,7 @@ fn delete_needs_the_deleted_name_and_matching_retain_until() {
 #[test]
 fn lifecycle_wire_shape() {
     let request = RequestId(Ulid(0x59));
-    let cmd = RepoCmd::Lifecycle(Lifecycle { op: LifecycleOp::Init(settings("wire")), request });
+    let cmd = RepoCmd::Lifecycle(Lifecycle { op: LifecycleOp::Init(settings("wire")), request, first: false });
     assert_eq!(cmd.format(), REPO_FORMAT_LIFECYCLE);
     assert_eq!((REPO_FORMAT_LIFECYCLE.family, REPO_FORMAT_LIFECYCLE.version), (32, 17));
 
@@ -533,7 +533,7 @@ fn lifecycle_wire_shape() {
     assert!(matches!(result, Err(CallError::Unsupported(unsupported)) if unsupported.format == REPO_FORMAT_LIFECYCLE));
     assert_eq!(old.created(SITES[0]), None);
 
-    let fork = RepoCmd::Lifecycle(Lifecycle { op: fork_op(fork_refs()), request });
+    let fork = RepoCmd::Lifecycle(Lifecycle { op: fork_op(fork_refs()), request, first: false });
     assert_eq!(fork.format(), REPO_FORMAT_FORKS);
     let value = serde_json::to_value(&fork).unwrap();
     assert_eq!(value["lifecycle"]["format"], serde_json::json!([32, 34]));
@@ -552,9 +552,10 @@ fn lifecycle_wire_shape() {
         name: RepoName::parse("tool").unwrap(),
         network: NETWORK,
         parent: ROOT,
+        first: false,
     };
     let mapped = fork_of_step(&step, CUT, fork_refs(), request).expect("Fork maps").expect("valid settings JSON");
-    assert_eq!(mapped, Lifecycle { op: fork_op(fork_refs()), request });
+    assert_eq!(mapped, Lifecycle { op: fork_op(fork_refs()), request, first: false });
     assert!(of_step(&step, request).is_none(), "of_step has no parent refs");
     assert!(detach_of_step(&step, CUT, fork_refs(), Some(copied()), request).is_none(), "a Fork is not a Detach");
     let detach = RepoStep::Detach {
@@ -563,6 +564,7 @@ fn lifecycle_wire_shape() {
         init: init.clone(),
         name: RepoName::parse("tool").unwrap(),
         parent: ROOT,
+        first: false,
     };
     let mapped = detach_of_step(&detach, CUT, fork_refs(), Some(copied()), request).expect("Detach maps").unwrap();
     let want = LifecycleOp::Detach {
@@ -573,9 +575,9 @@ fn lifecycle_wire_shape() {
         refs: fork_refs(),
         pack: Some(copied()),
     };
-    assert_eq!(mapped, Lifecycle { op: want.clone(), request });
+    assert_eq!(mapped, Lifecycle { op: want.clone(), request, first: false });
     assert!(of_step(&detach, request).is_none(), "of_step has no parent refs");
-    let cmd = RepoCmd::Lifecycle(Lifecycle { op: want, request });
+    let cmd = RepoCmd::Lifecycle(Lifecycle { op: want, request, first: false });
     assert_eq!(cmd.format(), REPO_FORMAT_DETACH);
     let value = serde_json::to_value(&cmd).unwrap();
     assert_eq!(value["lifecycle"]["format"], serde_json::json!([32, 58]));
@@ -600,7 +602,7 @@ fn of_step_maps_init_and_delete_only() {
     let retain_until = Timestamp(123_456);
     let step = RepoStep::Delete { retain_until };
     let command = of_step(&step, request).expect("Delete maps").unwrap();
-    assert_eq!(command, Lifecycle { op: LifecycleOp::Delete { retain_until }, request });
+    assert_eq!(command, Lifecycle { op: LifecycleOp::Delete { retain_until }, request, first: false });
 
     let movement = RepoStep::Move { to: placement() };
     assert!(of_step(&movement, request).is_none());
@@ -1037,4 +1039,187 @@ fn committed_history_with_a_detach_verifies_on_a_fresh_follower() {
         fold.apply(e);
     }
     assert_eq!(detached, 1);
+}
+
+// ---- F324: a pending fork's first touch (32.62) and its write refusal ----
+
+fn first_reads() -> Vec<Format> {
+    let mut r = detach_reads();
+    r.extend([graftyard_git::repo::REPO_FORMAT_SITE_ADMIN, graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST]);
+    r
+}
+
+fn first_group() -> G {
+    let mut g = G::with_reads(first_reads());
+    g.on(SITES[0], |m, now| m.id_block(now, graftyard_identity::IdBlock::whole(0, 77).unwrap())).unwrap();
+    g.pass(2_000);
+    g
+}
+
+impl G {
+    fn first_touch(&mut self, op: LifecycleOp) -> Result<LifecycleOut, LifecycleErr> {
+        let request = self.rid();
+        // Through the wire, as the site sends it.
+        let cmd = RepoCmd::Lifecycle(Lifecycle { op, request, first: true });
+        let cmd = serde_json::from_value::<RepoCmd>(serde_json::to_value(&cmd).unwrap()).unwrap();
+        match self.commit(cmd) {
+            Ok(RepoOut::Lifecycle(out)) => Ok(out),
+            Err(RepoErr::Lifecycle(err)) => Err(err),
+            other => panic!("unexpected lifecycle result: {other:?}"),
+        }
+    }
+
+    fn pending(&mut self, on: bool) {
+        let row = on.then_some(graftyard_identity::PendingFork { parent: ROOT, network: NETWORK });
+        self.deps.owner.apply(&AuthzEvent::ForkPending { repo: REPO, row });
+    }
+}
+
+fn patched() -> RepoSettings {
+    RepoSettings { description: Some("patched before the touch".into()), ..settings("a fork") }
+}
+
+/// The probe that found F324: a client `PATCH` (`IssueOp::Settings`) committed on the fork's empty chain before its
+/// first touch, as history committed before 0x12.25 can hold. 32.34's touch then writes nothing; 32.62's writes
+/// `Genesis`, the parent's refs and `Created` and keeps the patched settings.
+#[test]
+fn a_settings_row_before_a_pending_forks_first_touch_keeps_the_fork() {
+    let mut g = first_group();
+    assert!(g.issue(IssueOp::Settings(patched())).is_ok());
+    assert_eq!(g.lifecycle(fork_op(fork_refs())), Ok(LifecycleOut { changed: false }), "32.34 writes nothing");
+    assert_eq!(g.created(SITES[0]), None);
+    assert_eq!(g.first_touch(fork_op(fork_refs())), Ok(LifecycleOut { changed: true }));
+    g.pass(4_000);
+    for site in SITES {
+        let scratch: RepoScratch<'_> = g.m(site).group_fold().fold.scratch();
+        let core = scratch.core();
+        assert_eq!(graftyard_git::tiers::fork(core), Some(ForkRow { network: NETWORK, fork_of: Some((ROOT, CUT)) }));
+        assert!(created(core).is_some(), "{site:?} has the Created row");
+        assert_eq!(get_rec::<RepoSettings>(core, "settings", &[]), Some(patched()), "{site:?} keeps the PATCH");
+        for (name, oid) in fork_refs() {
+            assert_eq!(scratch.get(&name), Some(oid), "{site:?} reads {name:?}");
+        }
+    }
+    assert_eq!(g.first_touch(fork_op(fork_refs())), Ok(LifecycleOut { changed: false }), "a re-sent touch");
+}
+
+/// While the owner's `Authz` holds the fork's pending row and the chain has no `created` row, every client write is
+/// refused `NotFound`; the first touch then writes the fork's own settings, and writes go through even before the
+/// finisher's `ForkDone` drops the row.
+#[test]
+fn a_pending_fork_takes_no_client_write_until_its_first_touch() {
+    let mut g = first_group();
+    g.pending(true);
+    for op in [IssueOp::Settings(patched()), open_issue("early")] {
+        assert!(matches!(g.issue(op), Err(RepoErr::Issue { err: IssueErr::NotFound, .. })));
+    }
+    assert_eq!(g.settings(SITES[0]), None, "nothing committed");
+    assert_eq!(g.first_touch(fork_op(fork_refs())), Ok(LifecycleOut { changed: true }));
+    assert_eq!(g.settings(SITES[0]), Some(settings("a fork")));
+    assert!(g.issue(open_issue("after the touch")).is_ok(), "created, with the row still pending");
+    g.pending(false);
+    assert!(g.issue(open_issue("after ForkDone")).is_ok());
+}
+
+/// The same for a detached fork (32.58's touch, sent as 32.62): its `detached` row, the copied refs and `Created`
+/// after a client `Settings`.
+#[test]
+fn a_detached_pending_forks_first_touch_writes_after_a_settings_row() {
+    let mut g = first_group();
+    assert!(g.issue(IssueOp::Settings(patched())).is_ok());
+    assert_eq!(g.first_touch(detach_op(fork_refs(), Some(copied()))), Ok(LifecycleOut { changed: true }));
+    g.pass(4_000);
+    for site in SITES {
+        let scratch: RepoScratch<'_> = g.m(site).group_fold().fold.scratch();
+        let core = scratch.core();
+        assert_eq!(graftyard_git::tiers::detached(core).map(|d| d.0), Some(ROOT), "{site:?}");
+        assert!(created(core).is_some());
+        assert_eq!(get_rec::<RepoSettings>(core, "settings", &[]), Some(patched()));
+        for (name, oid) in fork_refs() {
+            assert_eq!(scratch.get(&name), Some(oid), "{site:?} reads {name:?}");
+        }
+    }
+}
+
+/// A 32.62 touch crosses the binding with `first` and its own format; a 32.34 one keeps its JSON and bytes, and a
+/// member that does not read 32.62 refuses it before it commits.
+#[test]
+fn a_first_touch_has_its_own_wire_form() {
+    let request = RequestId(Ulid(0x324));
+    let old = Lifecycle { op: fork_op(fork_refs()), request, first: false };
+    let new = Lifecycle { first: true, ..old.clone() };
+    assert_eq!(RepoCmd::Lifecycle(new.clone()).format(), graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST);
+    let v = serde_json::to_value(RepoCmd::Lifecycle(new.clone())).unwrap();
+    assert_eq!(
+        (v["lifecycle"]["format"].clone(), v["lifecycle"]["first"].clone()),
+        (serde_json::json!([32, 62]), serde_json::json!(true))
+    );
+    assert_eq!(serde_json::from_value::<RepoCmd>(v.clone()).unwrap(), RepoCmd::Lifecycle(new.clone()));
+    let mut relabelled = v;
+    relabelled["lifecycle"]["format"] = serde_json::json!([32, 34]);
+    assert!(serde_json::from_value::<RepoCmd>(relabelled).is_err());
+    let v = serde_json::to_value(RepoCmd::Lifecycle(old.clone())).unwrap();
+    assert!(v["lifecycle"].get("first").is_none(), "32.34's JSON is unchanged");
+    let mut init = serde_json::to_value(RepoCmd::Lifecycle(Lifecycle {
+        op: LifecycleOp::Init(settings("x")),
+        request,
+        first: false,
+    }))
+    .unwrap();
+    init["lifecycle"]["first"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<RepoCmd>(init).is_err(), "only a fork's touch is first");
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    old.encode(&mut a);
+    let mut want = vec![0x4c];
+    graftyard_fold::canon::write(&mut want, &(&old.op, request));
+    assert_eq!(a, want, "32.34's bytes are unchanged");
+    new.encode(&mut b);
+    assert_ne!(a, b);
+    let step = graftyard_identity::finish::RepoStep::Fork {
+        owner: OWNER,
+        enterprise: Some(ENTERPRISE),
+        init: serde_json::to_string(&settings("a fork")).unwrap().into(),
+        name: RepoName::parse("tool").unwrap(),
+        network: NETWORK,
+        parent: ROOT,
+        first: true,
+    };
+    assert!(fork_of_step(&step, CUT, fork_refs(), request).unwrap().unwrap().first);
+    let mut older = G::with_reads(detach_reads());
+    let rid = older.rid();
+    let r = older.on(SITES[0], |m, now| m.commit(now, rid, RepoCmd::Lifecycle(new)));
+    assert!(
+        matches!(r, Err(CallError::Unsupported(u)) if u.format == graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST)
+    );
+}
+
+/// Every entry of a chain whose client `Settings` came before a 32.62 touch passes a fresh follower's `verify`.
+#[test]
+fn committed_history_with_a_pending_first_touch_verifies_on_a_fresh_follower() {
+    let mut g = first_group();
+    assert!(g.issue(IssueOp::Settings(patched())).is_ok());
+    assert_eq!(g.first_touch(fork_op(fork_refs())), Ok(LifecycleOut { changed: true }));
+    g.pending(true);
+    assert!(g.issue(open_issue("after the touch")).is_ok());
+    let m = g.m(SITES[0]);
+    let reads = first_reads();
+    let mut fold = graftyard_raft::GroupFold::new(RepoFold::new(REPO, OWNER));
+    assert_eq!(m.log_base().index.0, 0, "the whole log is in memory");
+    let mut first = 0;
+    for (i, e) in m.log().iter().enumerate() {
+        let view = graftyard_raft::FoldView {
+            fold: &fold.fold,
+            id_block: fold.id_block(),
+            unapplied: &[],
+            index: e.index,
+            prev: if i == 0 { graftyard_raft::PREV_ZERO } else { m.digests()[i - 1] },
+            boot: m.digests()[0],
+            reads: &reads,
+            release: config(SITES[1], &reads).release,
+        };
+        graftyard_raft::verify(e, &view).unwrap_or_else(|r| panic!("entry {:?}: {r:?}", e.index));
+        first += usize::from(e.format == graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST);
+        fold.apply(e);
+    }
+    assert_eq!(first, 1);
 }

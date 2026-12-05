@@ -915,3 +915,313 @@ fn committed_residency_history_verifies_on_a_fresh_follower() {
     assert!(matches!(leader.name(&RepoName::parse("copy").unwrap().key()), Some(RepoEntry::Live { .. })));
     assert_eq!(leader.name(&RepoName::parse("no").unwrap().key()), None);
 }
+
+// ---- F324: a fork's pending row (Authz 0x12.25) ----
+
+#[test]
+fn a_pending_fork_holds_its_row_from_its_commit_point_until_fork_done() {
+    use graftyard_identity::{AuthzEvent, PendingFork};
+    use graftyard_raft::{Command, EntryBody};
+
+    let mut w = World::default();
+    let (owner, admin) = (acct(0, 9, 8), acct(0, 2, 8));
+    org(&mut w, owner, admin);
+    let (parent, root) = (RepoId(DbId(9_100)), RepoId(DbId(9_000)));
+    let network = NetworkId::of_root(root);
+    let create = AuthzOp::CreateForkPending(Box::new(AuthzOp::CreateFork {
+        name: RepoName::parse("pending").unwrap(),
+        init: "{}".into(),
+        parent,
+        network,
+    }));
+    let cmd = AuthzCmd { cred: as_user(admin), op: create };
+    assert_eq!(cmd.format(), graftyard_identity::AUTHZ_FORMAT_V25);
+    let acked = w.authz_cmd(owner, cmd).unwrap();
+    let AuthzOut::Repo { repo, .. } = acked.out else { panic!("fork returned {:?}", acked.out) };
+    {
+        let g = w.authz(owner);
+        let entry = g.m(g.leader().unwrap()).entry_at(acked.index).unwrap();
+        assert_eq!(entry.format, graftyard_identity::AUTHZ_FORMAT_V25);
+        let EntryBody::Events(evs) = &entry.body else { panic!("fork committed no events") };
+        assert!(
+            matches!(evs[0], AuthzEvent::RepoName { entry: Some(RepoEntry::Live { repo: r, .. }), .. } if r == repo)
+        );
+        assert!(
+            matches!(evs[1], AuthzEvent::ForkCreate { repo: r, parent: p, network: n, .. } if r == repo && p == parent && n == network)
+        );
+        assert_eq!(evs[2], AuthzEvent::ForkPending { repo, row: Some(PendingFork { parent, network }) });
+        assert_eq!(evs.len(), 3);
+    }
+    let f: AuthzFold = w.authz(owner).fresh_leader();
+    assert_eq!(f.pending_fork(repo), Some(&PendingFork { parent, network }));
+    assert!(
+        matches!(f.name(&RepoName::parse("pending").unwrap().key()), Some(RepoEntry::Live { repo: r, .. }) if r == repo)
+    );
+
+    let detached = AuthzCmd {
+        cred: as_user(admin),
+        op: AuthzOp::CreateForkPending(Box::new(AuthzOp::CreateDetachedFork {
+            name: RepoName::parse("detached-pending").unwrap(),
+            init: "{}".into(),
+            parent,
+        })),
+    };
+    let acked = w.authz_cmd(owner, detached).unwrap();
+    let AuthzOut::Repo { repo: detached_repo, .. } = acked.out else { panic!("fork returned {:?}", acked.out) };
+    let f: AuthzFold = w.authz(owner).fresh_leader();
+    assert_eq!(
+        f.pending_fork(detached_repo),
+        Some(&PendingFork { parent, network: NetworkId::of_root(detached_repo) })
+    );
+
+    let bad =
+        AuthzCmd { cred: as_user(admin), op: AuthzOp::CreateForkPending(Box::new(AuthzOp::SetCodeMode { on: true })) };
+    assert_eq!(refused(w.authz_cmd(owner, bad)), AuthzErr::BadRecord);
+    let done = AuthzCmd { cred: as_user(admin), op: AuthzOp::ForkDone { repo } };
+    assert_eq!(refused(w.authz_cmd(owner, done)), AuthzErr::Forbidden, "only the finisher drops the row");
+    let operator_done = AuthzCmd { cred: OPS, op: AuthzOp::ForkDone { repo } };
+    assert_eq!(operator_done.format(), graftyard_identity::AUTHZ_FORMAT_V25);
+    w.authz_cmd(owner, operator_done.clone()).unwrap();
+    let f: AuthzFold = w.authz(owner).fresh_leader();
+    assert_eq!(f.pending_fork(repo), None);
+    assert!(f.pending_fork(detached_repo).is_some(), "one fork's finish leaves another's row");
+
+    let before = w.authz(owner).committed_events(common::A).len();
+    let again = w.authz_cmd(owner, operator_done).unwrap();
+    assert_eq!(w.authz(owner).committed_events(common::A).len(), before, "a second finish writes no event");
+    let g = w.authz(owner);
+    let entry = g.m(g.leader().unwrap()).entry_at(again.index).unwrap();
+    assert!(matches!(&entry.body, EntryBody::Events(evs) if evs.is_empty()));
+}
+
+#[test]
+fn committed_pending_fork_history_verifies_on_a_fresh_follower() {
+    let mut w = World::default();
+    let (owner, admin) = (acct(0, 9, 8), acct(0, 2, 8));
+    org(&mut w, owner, admin);
+    let parent = RepoId(DbId(9_100));
+    let old = AuthzOp::CreateFork {
+        name: RepoName::parse("old-fork").unwrap(),
+        init: "{}".into(),
+        parent,
+        network: NetworkId::of_root(parent),
+    };
+    w.authz_cmd(owner, AuthzCmd { cred: as_user(admin), op: old }).unwrap();
+    let pending = |name: &str| AuthzCmd {
+        cred: as_user(admin),
+        op: AuthzOp::CreateForkPending(Box::new(AuthzOp::CreateFork {
+            name: RepoName::parse(name).unwrap(),
+            init: "{}".into(),
+            parent,
+            network: NetworkId::of_root(parent),
+        })),
+    };
+    let finished = w.authz_cmd(owner, pending("finished-pending")).unwrap();
+    let AuthzOut::Repo { repo: finished_repo, .. } = finished.out else { panic!("fork returned {:?}", finished.out) };
+    w.authz_cmd(owner, AuthzCmd { cred: OPS, op: AuthzOp::ForkDone { repo: finished_repo } }).unwrap();
+    w.authz_cmd(owner, AuthzCmd { cred: OPS, op: AuthzOp::ForkDone { repo: finished_repo } }).unwrap();
+    let held = pending("held-pending");
+    let held = w.authz_cmd(owner, held).unwrap();
+    let AuthzOut::Repo { repo: held_repo, .. } = held.out else { panic!("fork returned {:?}", held.out) };
+
+    let g = w.authz(owner);
+    let m = g.m(g.leader().unwrap());
+    let reads = g.reads.clone();
+    let mut fold = graftyard_raft::GroupFold::new(AuthzFold::new(owner));
+    assert_eq!(m.log_base().index.0, 0, "the whole log is in memory");
+    let mut v25 = Vec::new();
+    for (i, e) in m.log().iter().enumerate() {
+        let view = graftyard_raft::FoldView {
+            fold: &fold.fold,
+            id_block: fold.id_block(),
+            unapplied: &[],
+            index: e.index,
+            prev: if i == 0 { graftyard_raft::PREV_ZERO } else { m.digests()[i - 1] },
+            boot: m.digests()[0],
+            reads: &reads,
+            release: g.config(common::B).release,
+        };
+        graftyard_raft::verify(e, &view).unwrap_or_else(|r| panic!("entry {:?}: {r:?}", e.index));
+        fold.apply(e);
+        if e.format == graftyard_identity::AUTHZ_FORMAT_V25 {
+            v25.push(matches!(&e.body, graftyard_raft::EntryBody::Events(evs) if !evs.is_empty()));
+        }
+    }
+    assert_eq!(v25, [true, true, false, true], "the create, its finish, a repeat finish, and another create");
+    let leader: AuthzFold = w.authz(owner).fresh_leader();
+    assert_eq!(fold.fold, leader);
+    assert_eq!(leader.pending_fork(finished_repo), None);
+    assert_eq!(
+        leader.pending_fork(held_repo),
+        Some(&graftyard_identity::PendingFork { parent, network: NetworkId::of_root(parent) })
+    );
+}
+
+#[test]
+fn a_fold_with_no_pending_fork_keeps_its_bytes() {
+    use graftyard_identity::{AppKey, PendingFork, PendingForks, RsaPublic};
+    use graftyard_raft::{Fold, codec};
+
+    let owner = acct(0, 9, 8);
+    let app = graftyard_identity::AppId(DbId(70));
+    let key = AppKey { id: DbId(1), public: RsaPublic(vec![1, 2, 3].into()), created: Timestamp(7) };
+    let mut fold = AuthzFold::new(owner);
+    fold.apply(&graftyard_identity::AuthzEvent::TenantAppKey { app, key: Some(key) });
+    let without = codec::to_bytes(&fold);
+    assert_eq!(codec::from_bytes::<AuthzFold>(&without).unwrap(), fold);
+    // The old derived TenantKeys { keys } form is exactly its map; no marker or empty PendingForks follows it.
+    let old_tenant_keys = codec::to_bytes(&fold.legacy().more.keys);
+    assert!(without.ends_with(&old_tenant_keys), "the key-only fold ends at 0x12.23's last byte");
+
+    let (repo, parent) = (RepoId(DbId(71)), RepoId(DbId(72)));
+    let network = NetworkId::of_root(parent);
+    let row = PendingFork { parent, network };
+    fold.apply(&graftyard_identity::AuthzEvent::ForkPending { repo, row: Some(row) });
+    assert_eq!(fold.pending_fork(repo), Some(&row));
+    let with = codec::to_bytes(&fold);
+    assert_eq!(codec::from_bytes::<AuthzFold>(&with).unwrap(), fold);
+    assert_eq!(&with[..without.len()], without, "the pending tail follows 0x12.23's bytes");
+    let tails = PendingForks { forks: [(repo, row)].into_iter().collect() };
+    assert_eq!(with.len(), without.len() + codec::to_bytes(&tails).len(), "one marker and the row's codec payload");
+
+    let mut old_only = AuthzFold::new(owner);
+    old_only.apply(&graftyard_identity::AuthzEvent::TenantAppKey { app, key: fold.tenant_key(app).cloned() });
+    let before = codec::to_bytes(&old_only);
+    old_only.apply(&graftyard_identity::AuthzEvent::ForkCreate {
+        key: RepoName::parse("old-fork").unwrap().key(),
+        name: RepoName::parse("old-fork").unwrap(),
+        repo,
+        init: "{}".into(),
+        parent,
+        network,
+    });
+    assert_eq!(old_only.pending_fork(repo), None);
+    assert_eq!(codec::to_bytes(&old_only), before, "ForkCreate alone never writes the F324 tail");
+}
+
+/// M7-WP14 (`design/SHARED.md`, "Instance SAML"): an imported login signs in by SAML. Its first sign-in binds the
+/// account to the assertion's subject; the same subject signs in again with no new binding, and another subject (a
+/// second identity that normalizes to the same login) is refused `OtherSubject`. Under `Builtin` it is `WrongMethod`,
+/// a suspended account starts no session, only the operator (the edge) may send it, and a session the IdP bounded by
+/// `SessionNotOnOrAfter` keeps that end time until it ends.
+#[test]
+fn an_imported_login_signs_in_by_saml_and_a_second_subject_is_refused() {
+    use graftyard_identity::{IdentityEvent, OrgId, SamlConfig, SsoEvent};
+    use graftyard_raft::{Command, EntryBody};
+    use graftyard_types::Ulid;
+    let mut w = World::default();
+    let install = install_account();
+    let admin = acct(0, 2, 1);
+    let m7ya = acct(0, 2, 7);
+    org(&mut w, install, admin);
+    account(&mut w, m7ya);
+    created(&mut w, m7ya, "m7ya");
+    let sid = |n: u8| WebSessionId(Ulid::new(Timestamp(9_000), [n; 10]));
+    let saml = |n: u8, subject: Digest, until: Option<Timestamp>| IdentityCmd {
+        cred: OPS,
+        op: IdentityOp::SamlSignIn { id: sid(n), install, subject, until },
+    };
+    let (ours, theirs) = (Digest([0x51; 32]), Digest([0x52; 32]));
+    assert_eq!(saml(0, ours, None).format(), graftyard_identity::IDENTITY_FORMAT_V10);
+    assert_eq!(refused(w.identity_cmd(m7ya, saml(1, ours, None))), IdentityErr::WrongMethod, "Builtin takes no SAML");
+    let cfg = SamlConfig {
+        sso_url: Url("https://idp.example/sso".into()),
+        issuer: "idp".into(),
+        certificate: vec![1].into(),
+    };
+    let with = InstanceAuth::SamlWith { config: cfg, username_attribute: Some("uid".into()) };
+    let set = AuthzCmd { cred: as_user(admin), op: AuthzOp::SetInstanceAuth(with) };
+    assert_eq!(set.format(), graftyard_identity::AUTHZ_FORMAT_V24);
+    w.authz_cmd(install, set).unwrap();
+    let mine = IdentityCmd { cred: as_user(m7ya), op: saml(2, ours, None).op };
+    assert_eq!(refused(w.identity_cmd(m7ya, mine)), IdentityErr::Forbidden, "only the edge signs in by SAML");
+
+    let first = w.identity_cmd(m7ya, saml(3, ours, Some(Timestamp(50_000)))).unwrap();
+    let g = w.identity(m7ya);
+    let e = g.m(g.leader().unwrap()).entry_at(first.index).unwrap();
+    let EntryBody::Events(evs) = &e.body else { panic!("no events") };
+    assert_eq!(
+        evs.as_slice(),
+        [
+            IdentityEvent::Sso(SsoEvent::Linked { org: OrgId(install), subject: ours }),
+            IdentityEvent::Session(graftyard_identity::SessionEvent::Started {
+                id: sid(3),
+                method: SignInMethod::Saml
+            }),
+            IdentityEvent::SessionUntil { id: sid(3), until: Timestamp(50_000) },
+        ]
+    );
+    let again = w.identity_cmd(m7ya, saml(4, ours, None)).unwrap();
+    let g = w.identity(m7ya);
+    let e = g.m(g.leader().unwrap()).entry_at(again.index).unwrap();
+    let EntryBody::Events(evs) = &e.body else { panic!("no events") };
+    assert_eq!(evs.len(), 1, "the same subject binds nothing new: {evs:?}");
+    assert_eq!(refused(w.identity_cmd(m7ya, saml(5, theirs, None))), IdentityErr::OtherSubject);
+    let f: IdentityFold = w.identity(m7ya).fresh_leader();
+    assert_eq!(f.sso.get(&OrgId(install)), Some(&ours));
+    assert_eq!((f.session_until(sid(3)), f.session_until(sid(4))), (Some(Timestamp(50_000)), None));
+    assert_eq!(f.sessions.get(&sid(4)), Some(&SignInMethod::Saml));
+    // Sign-out drops the end time with the session.
+    w.identity_cmd(m7ya, IdentityCmd { cred: OPS, op: IdentityOp::SignOut { id: sid(3) } }).unwrap();
+    let f: IdentityFold = w.identity(m7ya).fresh_leader();
+    assert_eq!(f.session_until(sid(3)), None);
+
+    let put = NamesOp::PutAccount { id: m7ya, suspended: true, sessions_not_before: Timestamp(0) };
+    w.names_cmd(ChainId::Names(account_shard(m7ya)), NamesCmd { cred: OPS, op: put }).unwrap();
+    assert_eq!(refused(w.identity_cmd(m7ya, saml(6, ours, None))), IdentityErr::Suspended);
+}
+
+/// M7-WP14: a SAML assertion's replay row (Tokens 0x11.7). The edge puts it before the sign-in; the same assertion again
+/// is `Exists`, the row cannot be spent as a code, and it lapses after `SAML_ASSERTION_TTL`.
+#[test]
+fn a_saml_assertion_is_taken_once() {
+    use graftyard_identity::{CodeKind, TokensErr, TokensRead, code_hash};
+    use graftyard_raft::Command;
+    let mut w = World::default();
+    let u = acct(0, 2, 7);
+    account(&mut w, u);
+    let hash = code_hash(b"graftyard/saml/idp\0_assertion-1");
+    let put = || TokensCmd {
+        cred: OPS,
+        op: TokensOp::PutCode {
+            hash,
+            kind: CodeKind::SamlAssertion,
+            client: None,
+            scopes: ScopeSet(0),
+            account: Some(u),
+        },
+    };
+    assert_eq!(put().format(), graftyard_identity::TOKENS_FORMAT_V7);
+    w.tokens_cmd(put()).unwrap();
+    assert_eq!(refused(w.tokens_cmd(put())), TokensErr::Exists, "a replayed assertion");
+    let as_user_put = TokensCmd { cred: as_user(u), op: put().op };
+    let other = code_hash(b"other");
+    let as_user_put = TokensCmd {
+        op: match as_user_put.op {
+            TokensOp::PutCode { kind, client, scopes, account, .. } => {
+                TokensOp::PutCode { hash: other, kind, client, scopes, account }
+            }
+            o => o,
+        },
+        ..as_user_put
+    };
+    assert_eq!(refused(w.tokens_cmd(as_user_put)), TokensErr::Forbidden, "only the edge puts one");
+    let spend = TokensCmd { cred: OPS, op: TokensOp::UseCode { hash, client: None } };
+    assert_eq!(refused(w.tokens_cmd(spend)), TokensErr::WrongCode, "an assertion row is no sign-in code");
+    let shard = graftyard_identity::shard_of_hash(&hash);
+    let f: graftyard_identity::TokensFold = w.tokens(shard).fresh_leader();
+    let ttl = graftyard_identity::SAML_ASSERTION_TTL.as_millis() as u64;
+    assert_eq!(ttl, (3_600 + 2 * 60) * 1_000, "the 1 h window plus the skew either side");
+    let row = f.code(&hash, Timestamp(0)).expect("the row");
+    // The row's entry is the shard's first with events: its time plus the TTL is when the row lapses.
+    let g = w.tokens(shard);
+    let m = g.m(g.leader().unwrap());
+    let at = (1..=m.last_index().0)
+        .filter_map(|i| m.entry_at(graftyard_types::Index(i)))
+        .find(|e| matches!(&e.body, graftyard_raft::EntryBody::Events(v) if !v.is_empty()))
+        .map(|e| e.at)
+        .expect("the put's entry");
+    assert_eq!(row.expires.0, at.0 + ttl);
+    assert!(f.code(&hash, Timestamp(row.expires.0 - 1)).is_some());
+    assert!(f.code(&hash, Timestamp(row.expires.0)).is_none(), "it lapses at its time");
+}

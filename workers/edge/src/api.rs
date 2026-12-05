@@ -699,6 +699,14 @@ pub(crate) async fn read_repo(
     dir.site_admins = crate::enterprise_admin::site_admins(install.as_ref());
     let meta = TierRows::store(meta);
     let mut rd = Read { repo, at, core, meta, dir, index: rows.index };
+    // F324: every client write to a fork whose first touch has not landed is 404: REST, GraphQL mutations, and the
+    // task and agent API all read through here (`c.write`); a release upload and LFS check `pending_write` themselves.
+    if gate == Gate::Readers
+        && c.write.get()
+        && let Some(r) = crate::forks::pending_write(&rd)
+    {
+        return Ok(Err(r));
+    }
     if merge.is_none() {
         rd.dir.logins = timed(c, "logins", read_logins(c, &rd)).await;
     }
@@ -3800,6 +3808,9 @@ async fn upload(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: &st
         Ok(r) => r,
         Err(r) => return Ok(r),
     };
+    if let Some(x) = crate::forks::pending_write(&rd) {
+        return Ok(x);
+    }
     let r = rd.view(host);
     if !can_write(&rd, Some(&who)) {
         return Ok(Reply::error(403, "Resource not accessible by integration", "rest"));
@@ -3840,6 +3851,14 @@ async fn lfs_route(
         Ok(r) => r,
         Err(r) => return Ok(r),
     };
+    // F324: an LFS write (verify, lock, unlock) to a pending fork is 404, as every other write is.
+    if method == Method::Post
+        && rest != "objects/batch"
+        && rest != "locks/verify"
+        && let Some(x) = crate::forks::pending_write(&rd)
+    {
+        return Ok(x);
+    }
     let r = rd.view(host);
     let write = can_write(&rd, Some(&who));
     let me = who.actor.user().map(|u| u.0);

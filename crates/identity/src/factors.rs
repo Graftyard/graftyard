@@ -136,13 +136,29 @@ pub const MAX_FAILURES: u8 = 5;
 /// Pending attempts an account keeps at most; a new one past this drops the oldest [guess].
 pub const MAX_ATTEMPTS: usize = 8;
 
-/// Format 0x14.7's rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Format 0x14.7's rows. Then 0x14.10's `SessionRows` as a trailing part, so a fold with no SAML session keeps 0x14.7's
+/// bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FactorRows {
     pub factors: BTreeMap<u32, FactorRow>,
     pub holds: BTreeSet<AccountId>,
     /// Each pending attempt's start and wrong factors so far.
     pub attempts: BTreeMap<[u8; 32], (Timestamp, u8)>,
+    pub more: SessionRows,
+}
+
+crate::compat::tail_serde!(FactorRows {
+    factors: BTreeMap<u32, FactorRow>,
+    holds: BTreeSet<AccountId>,
+    attempts: BTreeMap<[u8; 32], (Timestamp, u8)>,
+} more: SessionRows);
+
+/// Format 0x14.10 (M7-WP14): when each session a SAML sign-in started ends, the assertion's `SessionNotOnOrAfter` when
+/// it is sooner than the cookie's 14 days (`design/SHARED.md`, "Instance SAML"). A session with no row ends with its
+/// cookie.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRows {
+    pub until: BTreeMap<crate::credential::WebSessionId, Timestamp>,
 }
 
 impl FactorRows {

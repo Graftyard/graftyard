@@ -26,7 +26,10 @@ use crate::compat::tail_serde;
 use crate::credential::{CredentialRefusal, IdentityDep, OrgId, Own, check_credential, credential_chains, encode_cred};
 use crate::enc;
 use crate::overlay::{Overlay, SetOverlay, Table};
-use crate::{TOKENS_FORMAT, TOKENS_FORMAT_V2, TOKENS_FORMAT_V3, TOKENS_FORMAT_V4, TOKENS_FORMAT_V5, TOKENS_FORMAT_V6};
+use crate::{
+    TOKENS_FORMAT, TOKENS_FORMAT_V2, TOKENS_FORMAT_V3, TOKENS_FORMAT_V4, TOKENS_FORMAT_V5, TOKENS_FORMAT_V6,
+    TOKENS_FORMAT_V7,
+};
 
 /// 1,024 shards per home family.
 pub const SHARDS_PER_FAMILY: u16 = 1024;
@@ -578,6 +581,10 @@ pub const DEVICE_CODE_TTL: Duration = Duration::from_secs(900);
 pub const AUTHORIZATION_CODE_TTL: Duration = Duration::from_secs(600);
 /// [guess]
 pub const SIGN_IN_LINK_TTL: Duration = Duration::from_secs(900);
+/// A SAML assertion's replay row lives as long as any bearer assertion the verifier still takes: `NotOnOrAfter` at most
+/// `crate::saml::SAML_ASSERTION_MAX_S` ahead, plus the skew either side (`design/SHARED.md`, "Instance SAML").
+pub const SAML_ASSERTION_TTL: Duration =
+    Duration::from_secs(crate::saml::SAML_ASSERTION_MAX_S + 2 * crate::saml::SAML_SKEW_S);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CodeKind {
@@ -594,6 +601,9 @@ pub enum CodeKind {
         pkce: Option<Digest>,
     },
     SignInLink,
+    /// M7-WP14, Tokens format 0x11.7: a SAML assertion the edge took, keyed by `crate::saml::replay_hash` of its issuer
+    /// and ID, so the same assertion posted again is `Exists` (`design/SHARED.md`, "Instance SAML"). Never used.
+    SamlAssertion,
 }
 
 impl CodeKind {
@@ -602,6 +612,7 @@ impl CodeKind {
             CodeKind::Device { .. } | CodeKind::User { .. } => DEVICE_CODE_TTL,
             CodeKind::Authorization { .. } => AUTHORIZATION_CODE_TTL,
             CodeKind::SignInLink => SIGN_IN_LINK_TTL,
+            CodeKind::SamlAssertion => SAML_ASSERTION_TTL,
         }
     }
 }
@@ -803,6 +814,7 @@ fn code_kind(e: &mut Enc, k: &CodeKind) {
             e.option(pkce.as_ref(), |e, d| e.0.extend_from_slice(&d.0));
         }
         CodeKind::SignInLink => e.u8(3),
+        CodeKind::SamlAssertion => e.u8(4),
     }
 }
 
@@ -1665,14 +1677,14 @@ impl TokensCmd {
                 // A device flow's pair comes only from `PutDeviceCode`; a sign-in link names its account.
                 let ok = match kind {
                     CodeKind::Authorization { .. } => client.is_some() && account.is_some(),
-                    CodeKind::SignInLink => client.is_none() && account.is_some(),
+                    CodeKind::SignInLink | CodeKind::SamlAssertion => client.is_none() && account.is_some(),
                     CodeKind::Device { .. } | CodeKind::User { .. } => false,
                 };
                 if !ok {
                     return Err(TokensErr::WrongCode);
                 }
                 if account.is_some_and(|a| !self.acts_for(a))
-                    || matches!(kind, CodeKind::SignInLink) && !self.operator()
+                    || matches!(kind, CodeKind::SignInLink | CodeKind::SamlAssertion) && !self.operator()
                 {
                     return Err(TokensErr::Forbidden);
                 }
@@ -1736,7 +1748,7 @@ impl TokensCmd {
                     return Err(TokensErr::CodeUsed);
                 }
                 match &c.kind {
-                    CodeKind::User { .. } => return Err(TokensErr::WrongCode),
+                    CodeKind::User { .. } | CodeKind::SamlAssertion => return Err(TokensErr::WrongCode),
                     CodeKind::Device { user_code, .. } => {
                         if s.code(user_code, now).and_then(|u| u.approved).is_none() {
                             return Err(TokensErr::Pending);
@@ -1797,6 +1809,7 @@ impl Command for TokensCmd {
             {
                 TOKENS_FORMAT_V6
             }
+            TokensOp::PutCode { kind: CodeKind::SamlAssertion, .. } => TOKENS_FORMAT_V7,
             TokensOp::Store { .. } | TokensOp::Revoke { .. } => TOKENS_FORMAT,
             TokensOp::AuditCursor { .. } => TOKENS_FORMAT_V3,
             TokensOp::StoreLifeboat { .. } => TOKENS_FORMAT_V5,

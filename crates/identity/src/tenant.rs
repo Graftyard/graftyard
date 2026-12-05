@@ -6,6 +6,7 @@
 //! Format 0x12.23: `AuthzOp::SetTenantAppKey`, the operator's, on the tenant's own chain (the org, and
 //! `<org>-agents`), writes `AuthzEvent::TenantAppKey`: the `AppKey` this owner's installations of `app` verify against,
 //! or `None` to drop it. The rows are a trailing part of `LegacyRows`, so a fold that holds none keeps its bytes.
+//! F324's `PendingForks` is `TenantKeys`' trailing part, so a fold with no pending fork keeps 0x12.23's bytes.
 //!
 //! `installation_keys` is the rule the edge applies when it reads an installation's owner: with a tenant key for the
 //! App, that key alone; without one, the record's keys, unless the install is managed and the App is a
@@ -13,15 +14,16 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::apps::{AppId, AppKey, AppRecord};
 
-/// The owner's tenant App keys, by App.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The owner's tenant App keys, by App, then F324's pending-fork rows as a trailing part.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TenantKeys {
     pub keys: BTreeMap<AppId, AppKey>,
+    pub more: crate::authz::PendingForks,
 }
+
+crate::compat::tail_serde!(TenantKeys { keys: BTreeMap<AppId, AppKey>, } more: crate::authz::PendingForks);
 
 /// The keys a JWT of `app` must verify against to reach an installation of the owner whose tenant key for it is
 /// `tenant`. A tenant key replaces the record's keys; under managed mode a `GraftyardRun` App's installation on an

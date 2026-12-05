@@ -1,0 +1,5 @@
+<child xmlns="urn:default" xmlns:a="urn:a" xmlns:b="urn:b" ID="t1" z="3" xml:lang="en" a:y="4" a:z="2" b:z="1">
+    <inner xmlns="" ID="t2">text &amp; &lt;tag&gt; "q" 'a' &#xD; 	&lt;cdata&gt; &amp; </inner>
+    <?pi dropped?>
+    <r:x xmlns:r="urn:r2" ID="t3" attr="tab&#x9;nl&#xA;cr&#xD;amp&amp;lt&lt;gt>quot&quot;"><r:y></r:y><b:w></b:w></r:x>
+  </child>

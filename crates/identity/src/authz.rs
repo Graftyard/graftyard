@@ -34,7 +34,8 @@ use crate::tokens::RepoScope;
 use crate::{
     AUTHZ_FORMAT, AUTHZ_FORMAT_V2, AUTHZ_FORMAT_V3, AUTHZ_FORMAT_V4, AUTHZ_FORMAT_V11, AUTHZ_FORMAT_V12,
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
-    AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23,
+    AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
+    AUTHZ_FORMAT_V25,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -72,6 +73,19 @@ pub enum RepoEntry {
     Live { repo: RepoId, epoch: NameEpoch },
     Alias { repo: RepoId, epoch: NameEpoch },
     Deleted { repo: RepoId, retain_until: Timestamp },
+}
+
+/// F324: a fork's parent and network while its chain is being created.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingFork {
+    pub parent: RepoId,
+    pub network: graftyard_types::NetworkId,
+}
+
+/// F324: pending forks by repository, a trailing part of the owner's tenant-key rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingForks {
+    pub forks: BTreeMap<RepoId, PendingFork>,
 }
 
 /// Wire tags: postcard stores and sends the variants by position, JSON by name (`crates/git/tests/wire_tags.golden`).
@@ -243,6 +257,13 @@ pub enum AuthzEvent {
     TenantAppKey {
         app: AppId,
         key: Option<apps::AppKey>,
+    },
+    // ---- F324, format 25 ----
+    /// A fork's pending row: Some at its commit point (`AuthzOp::CreateForkPending`), None once its chain is created,
+    /// deleted, or its create aborted (`AuthzOp::ForkDone`).
+    ForkPending {
+        repo: RepoId,
+        row: Option<PendingFork>,
     },
 }
 
@@ -476,6 +497,10 @@ impl Record for AuthzEvent {
                 e.u8(28);
                 apps::app_id(&mut e, *app);
                 e.option(key.as_ref(), apps::app_key);
+            }
+            AuthzEvent::ForkPending { repo, row } => {
+                e.u8(29);
+                graftyard_fold::canon::write(e.0, &(repo, row));
             }
         }
     }
@@ -729,6 +754,12 @@ impl ActionsRows {
             AuthzEvent::TenantAppKey { app, key: None } => {
                 self.more.more.more.more.more.more.more.keys.remove(app);
             }
+            AuthzEvent::ForkPending { repo, row: Some(r) } => {
+                self.more.more.more.more.more.more.more.more.forks.insert(*repo, *r);
+            }
+            AuthzEvent::ForkPending { repo, row: None } => {
+                self.more.more.more.more.more.more.more.more.forks.remove(repo);
+            }
             _ => {}
         }
     }
@@ -945,6 +976,8 @@ pub trait AuthzRead {
     fn tombstone(&self) -> Option<&AccountTombstone>;
     /// The key this owner's installations of `app` take JWTs of, M7-WP3's (`crate::tenant`).
     fn tenant_key(&self, app: AppId) -> Option<&apps::AppKey>;
+    /// F324: the fork's pending row, from its commit point until its chain is created.
+    fn pending_fork(&self, repo: RepoId) -> Option<&PendingFork>;
     /// The enterprise an org belongs to, whose own `Authz` chain is a third dependency.
     fn enterprise(&self) -> Option<AccountId> {
         self.org().enterprise
@@ -1040,6 +1073,9 @@ impl AuthzRead for AuthzFold {
     }
     fn tenant_key(&self, app: AppId) -> Option<&apps::AppKey> {
         self.legacy().more.keys.get(&app)
+    }
+    fn pending_fork(&self, repo: RepoId) -> Option<&PendingFork> {
+        self.legacy().more.more.forks.get(&repo)
     }
 }
 
@@ -1143,7 +1179,8 @@ where
         | AuthzEvent::Undeleted { .. }
         | AuthzEvent::ManifestCode { .. }
         | AuthzEvent::Legacy(_)
-        | AuthzEvent::TenantAppKey { .. } => {}
+        | AuthzEvent::TenantAppKey { .. }
+        | AuthzEvent::ForkPending { .. } => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
         AuthzEvent::Team(TeamEvent::Created { team, .. }) => t.ids.apply_assigned(team.0),
         AuthzEvent::Invitation(InvitationEvent::Sent { id, .. }) => t.ids.apply_assigned(id.0),
@@ -1237,6 +1274,9 @@ impl AuthzRead for AuthzScratch<'_> {
     fn tenant_key(&self, app: AppId) -> Option<&apps::AppKey> {
         self.actions.more.more.more.more.more.more.more.keys.get(&app)
     }
+    fn pending_fork(&self, repo: RepoId) -> Option<&PendingFork> {
+        self.actions.more.more.more.more.more.more.more.more.forks.get(&repo)
+    }
 }
 
 /// Whether a new `Live` or `Reserved` entry for `repo` may take a key holding `prev`. `Reserved`, `Live`, and
@@ -1329,6 +1369,7 @@ impl Scratch for AuthzScratch<'_> {
                 | AuthzEvent::ManifestCode { .. }
                 | AuthzEvent::Legacy(_)
                 | AuthzEvent::TenantAppKey { .. }
+                | AuthzEvent::ForkPending { .. }
         ) {
             self.actions.to_mut().write(ev);
         }
@@ -1806,6 +1847,16 @@ pub enum AuthzOp {
         app: AppId,
         key: Option<apps::AppKey>,
     },
+    // ---- F324, format 25 ----
+    /// `CreateFork` or `CreateDetachedFork` with the fork's pending row: the same events, then
+    /// `AuthzEvent::ForkPending` naming the parent and network, so the edge hides the fork from writes and renders it
+    /// as a fork until its chain holds `created` (F324). Any other inner op is `BadRecord`.
+    CreateForkPending(Box<AuthzOp>),
+    /// The finisher drops a fork's pending row once its chain is created or deleted or its create aborted. Operator
+    /// only; a repository with no pending row writes nothing.
+    ForkDone {
+        repo: RepoId,
+    },
 }
 
 /// `SetActionsSubstitution.pin_map` in a text format: `null` keeps, a digest approves, and `"withdraw"` withdraws.
@@ -1902,262 +1953,275 @@ impl Record for AuthzCmd {
     fn encode(&self, out: &mut Vec<u8>) {
         let mut e = Enc(out);
         encode_cred(&mut e, &self.cred);
-        match &self.op {
-            AuthzOp::Open { kind, enterprise } => {
-                e.u8(0);
-                e.u8(*kind as u8);
-                e.option(enterprise.as_ref(), |e, a| enc::account(e, *a));
+        encode_authz_op(&self.op, out);
+    }
+}
+
+fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
+    let mut e = Enc(out);
+    match op {
+        AuthzOp::Open { kind, enterprise } => {
+            e.u8(0);
+            e.u8(*kind as u8);
+            e.option(enterprise.as_ref(), |e, a| enc::account(e, *a));
+        }
+        AuthzOp::SetMember { user, role } => {
+            e.u8(1);
+            enc::account(&mut e, user.0);
+            e.option(role.as_ref(), |e, r| e.u8(*r as u8));
+        }
+        AuthzOp::SetGrant { repo, user, permission } => {
+            e.u8(2);
+            enc::repo(&mut e, *repo);
+            enc::account(&mut e, user.0);
+            e.option(permission.as_ref(), |e, p| e.u8(perm(*p)));
+        }
+        AuthzOp::CreateRepo { name } => {
+            e.u8(3);
+            e.str(name.as_str());
+        }
+        AuthzOp::RenameRepo { from, to } => {
+            e.u8(4);
+            e.str(from.as_str());
+            e.str(to.as_str());
+        }
+        AuthzOp::DeleteRepo { key, retain_until } => {
+            e.u8(5);
+            e.str(key.as_str());
+            enc::at(&mut e, *retain_until);
+        }
+        AuthzOp::PutApp { record } => {
+            e.u8(6);
+            apps::app_record(&mut e, record);
+        }
+        AuthzOp::CloseApp { app } => {
+            e.u8(7);
+            apps::app_id(&mut e, *app);
+        }
+        AuthzOp::PutOAuthApp { record } => {
+            e.u8(8);
+            apps::oauth_app_record(&mut e, record);
+        }
+        AuthzOp::DeleteOAuthApp { client } => {
+            e.u8(9);
+            apps::client(&mut e, client);
+        }
+        AuthzOp::CreateTeam { name } => {
+            e.u8(10);
+            e.str(name);
+        }
+        AuthzOp::SetTeamMember { team, user, on } => {
+            e.u8(11);
+            enc::db(&mut e, team.0);
+            enc::account(&mut e, user.0);
+            e.u8(u8::from(*on));
+        }
+        AuthzOp::DeleteTeam { team } => {
+            e.u8(12);
+            enc::db(&mut e, team.0);
+        }
+        AuthzOp::SetTeamGrant { repo, team, permission } => {
+            e.u8(13);
+            enc::repo(&mut e, *repo);
+            enc::db(&mut e, team.0);
+            e.option(permission.as_ref(), |e, p| e.u8(perm(*p)));
+        }
+        AuthzOp::SetPolicy(p) => {
+            e.u8(14);
+            org::policy(&mut e, p);
+        }
+        AuthzOp::Invite { invitee, role, teams } => {
+            e.u8(15);
+            let ev = InvitationEvent::Sent {
+                id: InvitationId(graftyard_types::DbId(0)),
+                invitee: *invitee,
+                grant: InvitationGrant::Org { role: *role, teams: teams.clone() },
+                inviter: None,
+                expires: Timestamp(0),
+            };
+            org::invitation_event(&mut e, &ev);
+        }
+        AuthzOp::Accept { id } | AuthzOp::Decline { id } | AuthzOp::Cancel { id } => {
+            e.u8(match op {
+                AuthzOp::Accept { .. } => 16,
+                AuthzOp::Decline { .. } => 17,
+                _ => 18,
+            });
+            enc::db(&mut e, id.0);
+        }
+        AuthzOp::SetInstanceAuth(a) => {
+            e.u8(19);
+            org::instance_auth(&mut e, a);
+        }
+        AuthzOp::SetEnterprise { enterprise } => {
+            e.u8(20);
+            e.option(enterprise.as_ref(), |e, a| enc::account(e, *a));
+        }
+        AuthzOp::ReserveTransfer { name, repo, from } => {
+            e.u8(21);
+            e.str(name.as_str());
+            enc::repo(&mut e, *repo);
+            enc::account(&mut e, *from);
+        }
+        AuthzOp::CompleteTransfer { key, repo } | AuthzOp::LeaveAlias { key, repo } => {
+            e.u8(if matches!(op, AuthzOp::CompleteTransfer { .. }) { 22 } else { 23 });
+            e.str(key.as_str());
+            enc::repo(&mut e, *repo);
+        }
+        AuthzOp::Install { id, row, app_owner } => {
+            e.u8(24);
+            enc::db(&mut e, id.0);
+            installation_row(&mut e, row);
+            enc::account(&mut e, *app_owner);
+        }
+        AuthzOp::Uninstall { id } => {
+            e.u8(25);
+            enc::db(&mut e, id.0);
+        }
+        AuthzOp::PutAgentApp(a) => {
+            e.u8(26);
+            agents::agent_app(&mut e, a);
+        }
+        AuthzOp::DeleteAgentApp { app } => {
+            e.u8(27);
+            apps::app_id(&mut e, *app);
+        }
+        AuthzOp::SetOrgAgents { enabled, workspace } => {
+            e.u8(28);
+            e.option(enabled.as_ref(), |e, b| e.u8(u8::from(*b)));
+            e.option(workspace.as_ref(), |e, w| e.u8(*w as u8));
+        }
+        AuthzOp::AuditCursor { through } => {
+            e.u8(29);
+            e.u64(through.0);
+        }
+        AuthzOp::CreateRepoWith { name, init } => {
+            e.u8(30);
+            e.str(name.as_str());
+            e.str(init);
+        }
+        AuthzOp::AbortCreate { key, repo } => {
+            e.u8(31);
+            e.str(key.as_str());
+            enc::repo(&mut e, *repo);
+        }
+        AuthzOp::PutSealKey { key } => {
+            e.u8(32);
+            graftyard_fold::canon::write(e.0, key);
+        }
+        AuthzOp::RetireSealKey { key_id, drop } => {
+            e.u8(33);
+            graftyard_fold::canon::write(e.0, &(key_id, drop));
+        }
+        AuthzOp::PutOrgSecret { name, scope, sealed, key_id } => {
+            e.u8(34);
+            graftyard_fold::canon::write(e.0, &(name, scope, sealed, key_id));
+        }
+        AuthzOp::DeleteOrgSecret { name } => {
+            e.u8(35);
+            graftyard_fold::canon::write(e.0, name);
+        }
+        AuthzOp::PutOrgVariable { name, scope, value, create } => {
+            e.u8(36);
+            graftyard_fold::canon::write(e.0, &(name, scope, value, create));
+        }
+        AuthzOp::DeleteOrgVariable { name } => {
+            e.u8(37);
+            graftyard_fold::canon::write(e.0, name);
+        }
+        AuthzOp::SetAppHook { app, webhook, secret } => {
+            e.u8(38);
+            graftyard_fold::canon::write(e.0, &(app, webhook, secret));
+        }
+        AuthzOp::SetActionsSubstitution { tags, pin_map } => {
+            e.u8(39);
+            graftyard_fold::canon::write(e.0, &(tags, pin_map));
+        }
+        AuthzOp::CreateFork { name, init, parent, network } => {
+            e.u8(40);
+            graftyard_fold::canon::write(e.0, &(name, init, parent, network));
+        }
+        AuthzOp::SetCodeMode { on } => {
+            // 41 to 43 are M7-WP13's (the lead's coordination rule for Authz changes).
+            e.u8(44);
+            e.u8(u8::from(*on));
+        }
+        AuthzOp::DeleteAccount { retain_until, suspended, reason } => {
+            e.u8(41);
+            graftyard_fold::canon::write(e.0, &(retain_until, suspended, reason));
+        }
+        AuthzOp::UndeleteAccount { reason } => {
+            e.u8(42);
+            graftyard_fold::canon::write(e.0, reason);
+        }
+        AuthzOp::UndeleteRepo { key, repo, reason } => {
+            e.u8(43);
+            graftyard_fold::canon::write(e.0, &(key, repo, reason));
+        }
+        AuthzOp::SetTwoFactorRequired { on } => {
+            e.u8(45);
+            e.u8(u8::from(*on));
+        }
+        AuthzOp::PutManifestApp { record, code, url, description } => {
+            e.u8(46);
+            apps::app_record(&mut e, record);
+            e.0.extend_from_slice(code);
+            apps::url(&mut e, url);
+            e.option(description.as_ref(), |e, d| e.str(d));
+        }
+        AuthzOp::ConvertManifest { code, public, client_secret, webhook_secret } => {
+            e.u8(47);
+            e.0.extend_from_slice(code);
+            e.bytes(&public.0);
+            e.0.extend_from_slice(&client_secret.0);
+            e.bytes(webhook_secret);
+        }
+        AuthzOp::Legacy { rows } => {
+            e.u8(48);
+            e.count(rows.len());
+            for r in rows {
+                legacy_row(&mut e, r);
             }
-            AuthzOp::SetMember { user, role } => {
-                e.u8(1);
-                enc::account(&mut e, user.0);
-                e.option(role.as_ref(), |e, r| e.u8(*r as u8));
+        }
+        AuthzOp::ImportTeam { url, name, members, grants } => {
+            e.u8(49);
+            e.str(url);
+            e.str(name);
+            e.count(members.len());
+            for u in members {
+                enc::account(&mut e, u.0);
             }
-            AuthzOp::SetGrant { repo, user, permission } => {
-                e.u8(2);
+            e.count(grants.len());
+            for (repo, p) in grants {
                 enc::repo(&mut e, *repo);
-                enc::account(&mut e, user.0);
-                e.option(permission.as_ref(), |e, p| e.u8(perm(*p)));
+                e.u8(perm(*p));
             }
-            AuthzOp::CreateRepo { name } => {
-                e.u8(3);
-                e.str(name.as_str());
-            }
-            AuthzOp::RenameRepo { from, to } => {
-                e.u8(4);
-                e.str(from.as_str());
-                e.str(to.as_str());
-            }
-            AuthzOp::DeleteRepo { key, retain_until } => {
-                e.u8(5);
-                e.str(key.as_str());
-                enc::at(&mut e, *retain_until);
-            }
-            AuthzOp::PutApp { record } => {
-                e.u8(6);
-                apps::app_record(&mut e, record);
-            }
-            AuthzOp::CloseApp { app } => {
-                e.u8(7);
-                apps::app_id(&mut e, *app);
-            }
-            AuthzOp::PutOAuthApp { record } => {
-                e.u8(8);
-                apps::oauth_app_record(&mut e, record);
-            }
-            AuthzOp::DeleteOAuthApp { client } => {
-                e.u8(9);
-                apps::client(&mut e, client);
-            }
-            AuthzOp::CreateTeam { name } => {
-                e.u8(10);
-                e.str(name);
-            }
-            AuthzOp::SetTeamMember { team, user, on } => {
-                e.u8(11);
-                enc::db(&mut e, team.0);
-                enc::account(&mut e, user.0);
-                e.u8(u8::from(*on));
-            }
-            AuthzOp::DeleteTeam { team } => {
-                e.u8(12);
-                enc::db(&mut e, team.0);
-            }
-            AuthzOp::SetTeamGrant { repo, team, permission } => {
-                e.u8(13);
-                enc::repo(&mut e, *repo);
-                enc::db(&mut e, team.0);
-                e.option(permission.as_ref(), |e, p| e.u8(perm(*p)));
-            }
-            AuthzOp::SetPolicy(p) => {
-                e.u8(14);
-                org::policy(&mut e, p);
-            }
-            AuthzOp::Invite { invitee, role, teams } => {
-                e.u8(15);
-                let ev = InvitationEvent::Sent {
-                    id: InvitationId(graftyard_types::DbId(0)),
-                    invitee: *invitee,
-                    grant: InvitationGrant::Org { role: *role, teams: teams.clone() },
-                    inviter: None,
-                    expires: Timestamp(0),
-                };
-                org::invitation_event(&mut e, &ev);
-            }
-            AuthzOp::Accept { id } | AuthzOp::Decline { id } | AuthzOp::Cancel { id } => {
-                e.u8(match self.op {
-                    AuthzOp::Accept { .. } => 16,
-                    AuthzOp::Decline { .. } => 17,
-                    _ => 18,
-                });
-                enc::db(&mut e, id.0);
-            }
-            AuthzOp::SetInstanceAuth(a) => {
-                e.u8(19);
-                org::instance_auth(&mut e, a);
-            }
-            AuthzOp::SetEnterprise { enterprise } => {
-                e.u8(20);
-                e.option(enterprise.as_ref(), |e, a| enc::account(e, *a));
-            }
-            AuthzOp::ReserveTransfer { name, repo, from } => {
-                e.u8(21);
-                e.str(name.as_str());
-                enc::repo(&mut e, *repo);
-                enc::account(&mut e, *from);
-            }
-            AuthzOp::CompleteTransfer { key, repo } | AuthzOp::LeaveAlias { key, repo } => {
-                e.u8(if matches!(self.op, AuthzOp::CompleteTransfer { .. }) { 22 } else { 23 });
-                e.str(key.as_str());
-                enc::repo(&mut e, *repo);
-            }
-            AuthzOp::Install { id, row, app_owner } => {
-                e.u8(24);
-                enc::db(&mut e, id.0);
-                installation_row(&mut e, row);
-                enc::account(&mut e, *app_owner);
-            }
-            AuthzOp::Uninstall { id } => {
-                e.u8(25);
-                enc::db(&mut e, id.0);
-            }
-            AuthzOp::PutAgentApp(a) => {
-                e.u8(26);
-                agents::agent_app(&mut e, a);
-            }
-            AuthzOp::DeleteAgentApp { app } => {
-                e.u8(27);
-                apps::app_id(&mut e, *app);
-            }
-            AuthzOp::SetOrgAgents { enabled, workspace } => {
-                e.u8(28);
-                e.option(enabled.as_ref(), |e, b| e.u8(u8::from(*b)));
-                e.option(workspace.as_ref(), |e, w| e.u8(*w as u8));
-            }
-            AuthzOp::AuditCursor { through } => {
-                e.u8(29);
-                e.u64(through.0);
-            }
-            AuthzOp::CreateRepoWith { name, init } => {
-                e.u8(30);
-                e.str(name.as_str());
-                e.str(init);
-            }
-            AuthzOp::AbortCreate { key, repo } => {
-                e.u8(31);
-                e.str(key.as_str());
-                enc::repo(&mut e, *repo);
-            }
-            AuthzOp::PutSealKey { key } => {
-                e.u8(32);
-                graftyard_fold::canon::write(e.0, key);
-            }
-            AuthzOp::RetireSealKey { key_id, drop } => {
-                e.u8(33);
-                graftyard_fold::canon::write(e.0, &(key_id, drop));
-            }
-            AuthzOp::PutOrgSecret { name, scope, sealed, key_id } => {
-                e.u8(34);
-                graftyard_fold::canon::write(e.0, &(name, scope, sealed, key_id));
-            }
-            AuthzOp::DeleteOrgSecret { name } => {
-                e.u8(35);
-                graftyard_fold::canon::write(e.0, name);
-            }
-            AuthzOp::PutOrgVariable { name, scope, value, create } => {
-                e.u8(36);
-                graftyard_fold::canon::write(e.0, &(name, scope, value, create));
-            }
-            AuthzOp::DeleteOrgVariable { name } => {
-                e.u8(37);
-                graftyard_fold::canon::write(e.0, name);
-            }
-            AuthzOp::SetAppHook { app, webhook, secret } => {
-                e.u8(38);
-                graftyard_fold::canon::write(e.0, &(app, webhook, secret));
-            }
-            AuthzOp::SetActionsSubstitution { tags, pin_map } => {
-                e.u8(39);
-                graftyard_fold::canon::write(e.0, &(tags, pin_map));
-            }
-            AuthzOp::CreateFork { name, init, parent, network } => {
-                e.u8(40);
-                graftyard_fold::canon::write(e.0, &(name, init, parent, network));
-            }
-            AuthzOp::SetCodeMode { on } => {
-                // 41 to 43 are M7-WP13's (the lead's coordination rule for Authz changes).
-                e.u8(44);
-                e.u8(u8::from(*on));
-            }
-            AuthzOp::DeleteAccount { retain_until, suspended, reason } => {
-                e.u8(41);
-                graftyard_fold::canon::write(e.0, &(retain_until, suspended, reason));
-            }
-            AuthzOp::UndeleteAccount { reason } => {
-                e.u8(42);
-                graftyard_fold::canon::write(e.0, reason);
-            }
-            AuthzOp::UndeleteRepo { key, repo, reason } => {
-                e.u8(43);
-                graftyard_fold::canon::write(e.0, &(key, repo, reason));
-            }
-            AuthzOp::SetTwoFactorRequired { on } => {
-                e.u8(45);
-                e.u8(u8::from(*on));
-            }
-            AuthzOp::PutManifestApp { record, code, url, description } => {
-                e.u8(46);
-                apps::app_record(&mut e, record);
-                e.0.extend_from_slice(code);
-                apps::url(&mut e, url);
-                e.option(description.as_ref(), |e, d| e.str(d));
-            }
-            AuthzOp::ConvertManifest { code, public, client_secret, webhook_secret } => {
-                e.u8(47);
-                e.0.extend_from_slice(code);
-                e.bytes(&public.0);
-                e.0.extend_from_slice(&client_secret.0);
-                e.bytes(webhook_secret);
-            }
-            AuthzOp::Legacy { rows } => {
-                e.u8(48);
-                e.count(rows.len());
-                for r in rows {
-                    legacy_row(&mut e, r);
-                }
-            }
-            AuthzOp::ImportTeam { url, name, members, grants } => {
-                e.u8(49);
-                e.str(url);
-                e.str(name);
-                e.count(members.len());
-                for u in members {
-                    enc::account(&mut e, u.0);
-                }
-                e.count(grants.len());
-                for (repo, p) in grants {
-                    enc::repo(&mut e, *repo);
-                    e.u8(perm(*p));
-                }
-            }
-            AuthzOp::ReserveTransferResident { name, repo, from, network, network_owner } => {
-                // `ReserveTransfer`'s fields as tag 21 writes them, then the network and its root's owner.
-                e.u8(50);
-                e.str(name.as_str());
-                enc::repo(&mut e, *repo);
-                enc::account(&mut e, *from);
-                enc::db(&mut e, network.0);
-                enc::account(&mut e, *network_owner);
-            }
-            AuthzOp::CreateDetachedFork { name, init, parent } => {
-                e.u8(51);
-                graftyard_fold::canon::write(e.0, &(name, init, parent));
-            }
-            AuthzOp::SetTenantAppKey { app, key } => {
-                e.u8(52);
-                apps::app_id(&mut e, *app);
-                e.option(key.as_ref(), apps::app_key);
-            }
+        }
+        AuthzOp::ReserveTransferResident { name, repo, from, network, network_owner } => {
+            // `ReserveTransfer`'s fields as tag 21 writes them, then the network and its root's owner.
+            e.u8(50);
+            e.str(name.as_str());
+            enc::repo(&mut e, *repo);
+            enc::account(&mut e, *from);
+            enc::db(&mut e, network.0);
+            enc::account(&mut e, *network_owner);
+        }
+        AuthzOp::CreateDetachedFork { name, init, parent } => {
+            e.u8(51);
+            graftyard_fold::canon::write(e.0, &(name, init, parent));
+        }
+        AuthzOp::SetTenantAppKey { app, key } => {
+            e.u8(52);
+            apps::app_id(&mut e, *app);
+            e.option(key.as_ref(), apps::app_key);
+        }
+        AuthzOp::CreateForkPending(inner) => {
+            e.u8(53);
+            encode_authz_op(inner, e.0);
+        }
+        AuthzOp::ForkDone { repo } => {
+            e.u8(54);
+            enc::repo(&mut e, *repo);
         }
     }
 }
@@ -2448,7 +2512,9 @@ impl AuthzCmd {
         }
         let next = NameEpoch(s.epoch.0 + 1);
         match &self.op {
-            AuthzOp::Open { .. } | AuthzOp::AuditCursor { .. } => unreachable!("handled above"),
+            AuthzOp::Open { .. } | AuthzOp::AuditCursor { .. } | AuthzOp::CreateForkPending(_) => {
+                unreachable!("handled above")
+            }
             AuthzOp::SetMember { user, role } => {
                 if s.opened != Some(AccountKind::Org) {
                     return Err(AuthzErr::NotAnOrg);
@@ -2528,6 +2594,13 @@ impl AuthzCmd {
                     }
                     _ => Ok((SmallVec::new(), AuthzOut::Done)),
                 }
+            }
+            AuthzOp::ForkDone { repo } => {
+                if !self.cred.is_operator() {
+                    return Err(AuthzErr::Forbidden);
+                }
+                let ev = s.pending_fork(*repo).map(|_| AuthzEvent::ForkPending { repo: *repo, row: None });
+                Ok((ev.into_iter().collect(), AuthzOut::Done))
             }
             AuthzOp::RenameRepo { from, to } => {
                 let Some(RepoEntry::Live { repo, .. }) = s.name(from) else { return Err(AuthzErr::NoRepo) };
@@ -3054,6 +3127,8 @@ impl Command for AuthzCmd {
             AuthzOp::CreateFork { .. } => AUTHZ_FORMAT_V16,
             AuthzOp::ReserveTransferResident { .. } | AuthzOp::CreateDetachedFork { .. } => AUTHZ_FORMAT_V22,
             AuthzOp::SetTenantAppKey { .. } => AUTHZ_FORMAT_V23,
+            AuthzOp::SetInstanceAuth(InstanceAuth::SamlWith { .. }) => AUTHZ_FORMAT_V24,
+            AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetCodeMode { .. } => AUTHZ_FORMAT_V17,
             AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
                 AUTHZ_FORMAT_V18
@@ -3080,6 +3155,9 @@ impl Command for AuthzCmd {
         TierSet::CORE
     }
     fn deps(&self, fold: &AuthzFold) -> SmallVec<[ChainId; 3]> {
+        if let AuthzOp::CreateForkPending(inner) = &self.op {
+            return AuthzCmd { cred: self.cred, op: (**inner).clone() }.deps(fold);
+        }
         let mut d = credential_chains(&self.cred, None);
         for c in self.extra_deps(fold) {
             if !d.contains(&c) {
@@ -3093,6 +3171,21 @@ impl Command for AuthzCmd {
         s: &AuthzScratch<'_>,
         deps: &[(ChainId, IdentityDep)],
     ) -> Result<(SmallVec<[Ev<Self>; 4]>, AuthzOut), AuthzErr> {
+        if let AuthzOp::CreateForkPending(inner) = &self.op {
+            if !matches!(**inner, AuthzOp::CreateFork { .. } | AuthzOp::CreateDetachedFork { .. }) {
+                return Err(AuthzErr::BadRecord);
+            }
+            let inner = AuthzCmd { cred: self.cred, op: (**inner).clone() };
+            let (mut evs, out) = inner.decide(s, deps)?;
+            let pending = evs.iter().find_map(|ev| match ev {
+                AuthzEvent::ForkCreate { repo, parent, network, .. } => Some((*repo, *parent, *network)),
+                _ => None,
+            });
+            if let Some((repo, parent, network)) = pending {
+                evs.push(AuthzEvent::ForkPending { repo, row: Some(PendingFork { parent, network }) });
+            }
+            return Ok((evs, out));
+        }
         check_credential(&self.cred, Own::Other, deps).map_err(AuthzErr::Unauthorized)?;
         if let AuthzOp::AuditCursor { through } = &self.op {
             if !self.cred.is_operator() {
