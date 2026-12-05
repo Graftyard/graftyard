@@ -161,4 +161,44 @@ What the design above says, with these changes: 32.61 (F229 took 32.60), `can_ad
 - **REST bodies**: `crates/api/tests/environments.rs`'s 8 replies and envbed's 7 validate against `ghes-3.22.json` with `crates/api/gh/validate.py`, 0 failed. A required field removed fails it.
 - **A local bed on the real builds** (`bash tests/envbed/run.sh`: three site scripts and one edge of the site's and edge's own test-faults builds in local workerd, the sites with `GRAFTYARD_ENVIRONMENTS=1`): 22 of 22 checks pass. A writer's `PUT` is 404 and a branch policy 422; the pushed run and its job read `waiting`; `pending_deployments` says the team's reviewer may approve and a writer may not; the writer's approval and the admin's bypass (`can_admins_bypass: false`) are 422 and the job still waits; the team reviewer's approval is 200 and the job is `queued`; `approvals` lists it; a rejection fails the job and the run; a delete fails the waiting job and the environment is 404. No wasm trap.
 - **An unmodified `actions/runner` 2.338.2** (`HOST_GATE=production:100:90 bash tests/m4/wp3/run-host.sh <runner> deploy.yml <out>`; `runsvc_host` creates the run gated as `CreateRunGated` and commits the reviewer's `ReviewDeployments` 90 s in): the runner's session opened at 31 s, its first long poll answered empty at 81 s, the approval committed at 90.3 s, and the next poll carried the job at 90.5 s; `deploying to production` is in the step log and the job completed `Success`. The host exits 1 if a runner is matched before the approval [measured, local].
-- **Not yet run**: the hosted row, which waits on the lead's GO.
+- **Hosted**: passed on graft-m4a, below.
+
+## BF-86's deployment clause hosted on graft-m4a (2026-12-05, 16:45 to 16:58Z, $0.07)
+
+The lead's GO, with a stop of $2 from the row's start, after WP3's fh9 tore down. Built from main `a29b3c48` (the
+`m7-deployments` merge `6ad00606` plus test-only changes): the site with `worker-build --release --features
+test-faults`, the edge by `deploy-edge.mjs --test-faults`, and the web build unchanged since `5385102c`. The script is
+`tests/envbed/m4a.sh`. It ran as one `chain` under an orb service, and the raw logs are in `tests/m7/raw/bf86-m4a/`.
+The release view's `current` was null before the site day and after teardown, at 674 entries.
+
+The two rules after the 12-05 outage:
+- **Self-teardown.** Any non-zero exit of `chain` runs `down`: edge-back if the edge day started and edge-back hasn't passed, then the same for site-back, then the shard sweep. Each part runs whatever the part before answered. A step that runs past its time limit counts as a failure, and so does a signal.
+- **Spend.** The chain reads graft-m4a's prefix spend before each step and every 2 minutes during one. A read at or over the stop kills the step, and so does a read that fails five times.
+
+Both were proved at $0 first with `DRILL=1` (`tests/envbed/m4a.sh`), in 7 cases:
+- A clean run.
+- A failure in the site day, in the drive, in site-back, or in teardown.
+- A spend over the stop.
+- An edge day that hangs past its time limit.
+
+Each failure ran exactly the backs it needed, then teardown.
+
+| Step | When | Read-back |
+| --- | --- | --- |
+| `state` | 16:45Z | Sites `040f4836` / `16678fad` / `de139973`, edge `5a1de79d` (59 formats), ops `ac4cd9a5`, crons `[]` |
+| `site` | 16:45 to 16:46Z | `fork-row.sh site` with `--insights`. Every live flag and the live shard image `7efb8455` kept; `GRAFTYARD_PUSH_TRIGGER=1` and `GRAFTYARD_ENVIRONMENTS=1` added. Sites a `459ac20d`, b `2d34c02d`, c `3adb6e84`; `readers.py` recorded `a29b3c48` |
+| `edge` | 16:47 to 16:51Z | `readers.py check` ok for 32.61 and 21.16 on every site. Edge `db3ed33c`, 59 → 61 formats; the plain-text diff is `FORMATS_ENABLED` alone; `edgever` exit 0 |
+| `drive` | 16:51 to 16:54Z | `tests/envbed/drive.mjs` against the workers.dev edge, with logins `m7d*h1`: **24 of 24 PASS**. Details are below |
+| `edge-back` | 16:55Z | Edge `9e0ce7d4`, 59 formats, and every plain binding equal to the row's before |
+| `site-back` | 16:56 to 16:57Z | Sites a `4acec6ac`, b `65c77ad2`, c `7f809ced`. Site a's `GRAFTYARD_*` flags equal the row's before |
+| `teardown` | 16:57Z | 3 shard containers of `m7dh1/app`'s network torn down (200); the sweep found none running. Afterwards the three applications read 0 active and 0 starting |
+| `cost` | 16:58Z | **$0.07** on the graft-m4a prefix from 16:44:58Z |
+
+The drive's checks:
+- **Access.** A writer's environment `PUT` is 404, and a branch policy is 422. The admin's `PUT` is 200, with a `required_reviewers` rule that names the team.
+- **The runner.** An unmodified actions/runner 2.338.2, registered for the repository before the first push, listened for 63 s and was not offered the waiting job. The job stayed `waiting`.
+- **Who may approve.** `pending_deployments` says the team's reviewer may approve and the writer may not. The writer's approval and the admin's bypass (bypass off) are 422, and the job still waits.
+- **The approval.** The reviewer's approval is 200. The runner then took the job (`Running job: deploy` at 16:54:06Z) and it completed `success` 15 s after the approval. `approvals` lists the approval.
+- **A rejection** fails the second run.
+- **A delete** of the environment fails the third run's waiting job, and the environment then answers 404.
+- **Schema.** The 7 environment and review replies validate against `ghes-3.22.json` (`validate.py`, 0 failed).
