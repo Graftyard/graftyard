@@ -290,7 +290,16 @@ if (MODE === "setup") {
     s.ref = `refs/heads/claude/${s.sid}`;
     const baseRef = `refs/l010/base/${s.sid}`;
     // By URL, so concurrent fetches never race on `refs/remotes/origin/main`.
-    await gitAsync(["fetch", "-q", "--no-write-fetch-head", `${EDGE}/${FULL}.git`, `+refs/heads/main:${baseRef}`], a);
+    // A read: retried, and counted (`state.fetchRetries`). Hosted, one answered "fatal: error processing acks: 4" (a
+    // v2 response-end packet inside the acknowledgments section) while main moved under eight sessions.
+    for (let i = 0; ; i++) {
+      try { await gitAsync(["fetch", "-q", "--no-write-fetch-head", `${EDGE}/${FULL}.git`, `+refs/heads/main:${baseRef}`], a); break; } catch (e) {
+        if (i >= 4) throw e;
+        state.fetchRetries = (state.fetchRetries ?? 0) + 1;
+        log(`base fetch ${s.sid} retried: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`);
+        await sleep(2000 * (i + 1));
+      }
+    }
     s.base = git(["rev-parse", baseRef], a).trim();
     git(["update-ref", "-d", baseRef], a);
     s.tip = s.base;
@@ -389,15 +398,27 @@ if (MODE === "setup") {
   const done0 = state.pushed;
   let draining = false, finished = 0;
   process.on("SIGTERM", () => { if (!draining) log(`SIGTERM: draining ${live.length} sessions in flight`); draining = true; });
+  // An error in one session drains the rest (each runs to its end and is saved), then the run exits 1 naming it.
+  let failed = null;
   async function worker() {
     while (!draining && planned < total) {
-      const s = await start();
-      while (s.left > 0) await step(s);
-      live.splice(live.indexOf(s), 1);
-      await finish(s);
+      let s;
+      try {
+        s = await start();
+        while (s.left > 0) await step(s);
+        live.splice(live.indexOf(s), 1);
+        await finish(s);
+      } catch (e) {
+        failed ??= e;
+        if (!draining) log(`session ${s?.sid ?? "(starting)"} failed, draining ${live.length - 1} others: ${String(e.message).slice(0, 400)}`);
+        draining = true;
+        state.failedSessions = [...(state.failedSessions ?? []), { sid: s?.sid, made: s?.made?.length ?? 0, error: String(e.message).slice(0, 300) }];
+        saveAll();
+        return;
+      }
       if (++finished % 10 === 0) {
         const per = (Date.now() - t0) / 1000 / Math.max(1, state.pushed - done0);
-        log(`${state.pushed} commits in ${state.sessions} sessions, ${state.merged} squashed, ${Object.keys(expect).length} expected; ${per.toFixed(2)} s a commit at ${running} at once; admission 429s ${state.admission ?? 0}, base retries ${state.baseRetries ?? 0}, merge retries ${state.mergeRetries ?? 0}`);
+        log(`${state.pushed} commits in ${state.sessions} sessions, ${state.merged} squashed, ${Object.keys(expect).length} expected; ${per.toFixed(2)} s a commit at ${running} at once; admission 429s ${state.admission ?? 0}, base retries ${state.baseRetries ?? 0}, merge retries ${state.mergeRetries ?? 0}, fetch retries ${state.fetchRetries ?? 0}`);
       }
     }
   }
@@ -414,6 +435,7 @@ if (MODE === "setup") {
   while (all.length) await Promise.all(all.splice(0));
   clearInterval(tick);
   saveAll();
+  if (failed) { log(`failed and drained at ${state.pushed} commits, ${Object.keys(expect).length} expected; run adopt for the failed session`); process.exit(1); }
   if (draining) { log(`drained at ${state.pushed} commits, ${Object.keys(expect).length} expected`); process.exit(5); }
   log(`${MODE}: ${state.pushed} commits, ${state.sessions} sessions, ${state.merged} squash merges, ${Object.keys(expect).length} expected, kinds ${JSON.stringify(state.kinds)}; admission 429s ${state.admission ?? 0}, base retries ${state.baseRetries ?? 0}, merge retries ${state.mergeRetries ?? 0}`);
 } else if (MODE === "adopt") {

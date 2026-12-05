@@ -11,14 +11,14 @@
 # on the prefix and the vault account together at every step. l010.mjs exits on any status it does not expect.
 set -uo pipefail
 root=${M7P_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
-export P=graft-m7p SSH_DST=1
-L=${L:-$HOME/.cache/m7p}; K=${K:-$HOME/.graft-m7p}; export L K
+export P=${P:-graft-m7p} SSH_DST=1
+L=${L:-$HOME/.cache/${P#graft-}}; K=${K:-$HOME/.$P}; export L K
 mkdir -p "$L" "$K"; chmod 700 "$K"
 # shellcheck disable=SC1091
 [ -f "$L/env.sh" ] && . "$L/env.sh"
 export IMG=${IMG:-} SIMG=${SIMG:-}
 G=${G:-$root/target/release/graftyard}
-HOSTNAME_SSH=ssh-m7p.graftyard.dev; PORT=2222
+HOSTNAME_SSH=ssh-${P#graft-}.graftyard.dev; PORT=2222
 OUT=$K/src/l010
 ts() { awk '{ print strftime("%FT%TZ", systime(), 1), $0; fflush() }'; }
 log() { tee -a "$L/$1.log" | ts >>"$L/all.log"; }
@@ -31,7 +31,8 @@ m7t() { bash tests/m7/wp7/m7t.sh "$@"; }
 # The row's spend: the prefix on the install account plus the source's last read once it is torn down (the prefix
 # read drops deleted scripts), plus the prefix on the vault account. Prints dollars.
 # One read, retried up to 5 times when the GraphQL answer is not JSON (a transient API error, which once tripped the
-# $9.5 gate falsely at 04:17); 99 only when every try failed.
+# $9.5 gate falsely at 04:17). When every try failed, spend prints `unknown`: that drains (no new session or step
+# starts, the ones in flight finish, exit 6); only a real read over a cap kills.
 read_cost() { # $1: install|vault
   local o t
   for t in 1 2 3 4 5; do
@@ -44,18 +45,27 @@ read_cost() { # $1: install|vault
     echo "$o" | jq -e .prefix_usd >/dev/null 2>&1 && { echo "$o"; return; }
     echo "$1 read $t failed: ${o:0:200}" | ts >>"$L/spend.log"; sleep 10
   done
-  echo '{"prefix_usd": 99}'
+  echo unknown
 }
 spend() {
   local i v s
   i=$(read_cost install); v=$(read_cost vault)
+  [ "$i" = unknown ] || [ "$v" = unknown ] && { echo "row spend unknown: a cost read failed 5 times" | ts >>"$L/spend.log"; echo unknown; return; }
   s=$(cat "$L/src-last" 2>/dev/null || echo 0)
   echo "install $i" | ts >>"$L/spend.log"; echo "vault $v" | ts >>"$L/spend.log"
   python3 -c 'import json,sys; print(round(json.loads(sys.argv[1])["prefix_usd"] + json.loads(sys.argv[2])["prefix_usd"] + float(sys.argv[3]), 2))' "$i" "$v" "$s" \
-    || echo 99
+    || echo unknown
 }
-over() { python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$2"; }
-rowgate() { local s; s=$(spend); echo "row spend \$$s" | log spend; ! over "$s" 9.5 || { mark "GATE: $P past \$9.5 at $1"; exit 3; }; }
+# The longest a chain step may run: the push's 90-minute clock plus its drain, the restore's apply four passes, the
+# rest an hour.
+step_max() { case $1 in l010-push) echo 7200 ;; apply) echo 14400 ;; *) echo 3600 ;; esac; }
+killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }
+over() { [ "$1" != unknown ] && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$2"; }
+rowgate() {
+  local s; s=$(spend); echo "row spend \$$s" | log spend
+  [ "$s" = unknown ] && { mark "DRAIN: spend unreadable before $1, not started"; exit 6; }
+  ! over "$s" 9.5 || { mark "GATE: $P past \$9.5 at $1"; exit 3; }
+}
 pushed() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pushed", 0))' "$OUT/l010.json" 2>/dev/null || echo 0; }
 ssh_cmd() { # $1: key; the client orb's dead source ports held back and the dialer as ProxyCommand (F177)
   # shellcheck disable=SC1091
@@ -106,8 +116,10 @@ l010-push)
   pid=$!; next=$(( ($(pushed) / 1000 + 1) * 1000 )); ps=$(date +%s)
   while kill -0 $pid 2>/dev/null; do
     sleep 20; n=$(pushed); el=$(( $(date +%s) - $(cat "$L/push-start") ))
+    if [ -f "$L/drain" ]; then mark "DRAIN: $(cat "$L/drain"), push draining at $n"; kill $pid; wait $pid; mark "drained at $(pushed)"; exit 6; fi
     if [ "$n" -ge "$next" ]; then
       s=$(spend); echo "push gate at $n commits: \$$s" | log spend; next=$(( (n / 1000 + 1) * 1000 ))
+      [ "$s" = unknown ] && { mark "DRAIN: spend unreadable at $n commits, push draining"; kill $pid; wait $pid; mark "drained at $(pushed)"; exit 6; }
       over "$s" 5 && { mark "GATE: \$5 at $n commits, push draining"; kill $pid; wait $pid; mark "drained at $(pushed)"; exit 3; }
     fi
     if [ $el -ge 3600 ] && [ $(( $(date +%s) - ps )) -ge 300 ] && [ ! -f "$OUT/par" ] && [ "$n" -lt 5000 ] && [ "$(jq '.admission // 0' "$OUT/l010.json")" = 0 ]; then
@@ -131,6 +143,7 @@ resolve)
     sleep 20
     if [ $(( $(date +%s) - t )) -ge 300 ]; then
       t=$(date +%s); s=$(spend); echo "resolve $label: \$$s" | log spend
+      [ "$s" = unknown ] && { mark "DRAIN: spend unreadable during resolve $label; it runs to its end, then the row stops"; touch "$L/stop-after"; }
       over "$s" "$lim" && { mark "GATE: \$$lim during resolve $label"; [ "$label" = before ] || { kill $pid; wait $pid; exit 3; }; }
     fi
   done
@@ -193,22 +206,35 @@ chain)
   # The steps named after it, in order (`resolve:<label>` for a resolve), each into $L/<step>.out; stops at the first
   # that fails. A tripped push gate (3) or wall-clock stop (4) still resolves what was pushed, then stops.
   # Each step runs from a copy of this script taken now, so an edit to it during the run changes no step.
+  # Every way out but success tears the row down (`down`), so a stopped chain never leaves the installs billing: on
+  # graft-m7p a push that exited 1 at 04:34 left the source's 12 gitshards running ten idle hours ($10.92).
   shift; run=$L/m7p-run-$$.sh; cp "$0" "$run"
+  trap 'rc=$?; if [ $rc != 0 ]; then mark "chain: exit $rc, tearing down"; M7P_ROOT=$root bash "$run" down >"$L/down.out" 2>&1; echo "exit $?" >>"$L/down.out"; fi' EXIT
   for s in "$@"; do
     mark "chain: $s"; M7P_ROOT=$root bash "$run" ${s/:/ } >"$L/${s/:/-}.out" 2>&1 &
-    pid=$!; t=$(date +%s)
+    pid=$!; t=$(date +%s); t0=$t
     # The row's $9.5 read every 5 minutes inside each step (down excepted).
     while kill -0 $pid 2>/dev/null; do
       sleep 15
       if [ "$s" != down ] && [ $(( $(date +%s) - t )) -ge 300 ]; then
         t=$(date +%s); sp=$(spend); echo "chain $s: row \$$sp" | log spend
-        over "$sp" 9.5 && { mark "GATE: \$9.5 during $s"; pkill -TERM -P $pid; kill $pid; wait $pid; echo "exit 3" >>"$L/${s/:/-}.out"; exit 3; }
+        # Unreadable: the step drains (a push stops starting sessions) and the chain stops after it. Over: killed.
+        [ "$sp" = unknown ] && [ ! -f "$L/stop-after" ] && { mark "DRAIN: spend unreadable during $s; draining"; echo "spend unreadable" >"$L/drain"; touch "$L/stop-after"; }
+        over "$sp" 9.5 && { mark "GATE: \$9.5 during $s, killed"; killtree $pid; wait $pid; echo "exit 3" >>"$L/${s/:/-}.out"; exit 3; }
+      fi
+      # A step past its time (`step_max`), or the row 6 hours after the push started, ends like a failed step.
+      if [ "$s" != down ] && [ $(( $(date +%s) - t0 )) -ge "$(step_max "$s")" ]; then
+        mark "chain: $s ran past $(step_max "$s") s, killed"; killtree $pid; wait $pid; echo "exit 7" >>"$L/${s/:/-}.out"; exit 7
+      fi
+      if [ "$s" != down ] && [ -f "$L/push-start" ] && [ $(( $(date +%s) - $(cat "$L/push-start") )) -ge "${ROW_MAX:-21600}" ]; then
+        mark "chain: 6 hours since the push started, killed during $s"; killtree $pid; wait $pid; echo "exit 8" >>"$L/${s/:/-}.out"; exit 8
       fi
     done
     wait $pid; rc=$?; echo "exit $rc" >>"$L/${s/:/-}.out"
+    [ -f "$L/stop-after" ] && [ "$s" != down ] && { rm -f "$L/drain" "$L/stop-after"; mark "chain: stopped after $s (spend unreadable), exit $rc"; exit 6; }
     [ $rc = 0 ] && continue
     mark "chain: $s exit $rc"
-    if [ "$s" = l010-push ] && { [ $rc = 3 ] || [ $rc = 4 ]; }; then
+    if [ "$s" = l010-push ] && { [ $rc = 3 ] || [ $rc = 4 ] || [ $rc = 6 ]; }; then
       M7P_ROOT=$root bash "$run" resolve before >"$L/resolve-before.out" 2>&1; echo "exit $?" >>"$L/resolve-before.out"
     fi
     exit $rc
