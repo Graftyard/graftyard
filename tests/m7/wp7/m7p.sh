@@ -92,8 +92,10 @@ push)
   done
   ;;
 src-install)
+  # One rerun when ranges did not start (install's "run install again"; graft-m7p's first pass lost 2 of 192 to a
+  # client-side EAGAIN): the genesis is kept, so install retries every range. A $2.5 trip (3) ends the row.
   rowgate "$step"; m7t src-install; rc=$?
-  [ $rc = 3 ] && bash "$0" down
+  if [ $rc = 1 ] && grep -q "did not start" "$L/src-install.log"; then mark "precreate: ranges did not start, rerun"; m7t src-install; rc=$?; fi
   exit $rc
   ;;
 ssh-prep)
