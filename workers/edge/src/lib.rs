@@ -1460,6 +1460,14 @@ fn merge_hold_asked(header: Option<&str>, token: Option<&str>, secret: Option<&s
     (bed && (1..=60_000).contains(&ms)).then_some(ms)
 }
 
+/// A number a test header asks for, honoured only with the bed token: `x-graft-test-walked` (`Ctx::walked_force`) and
+/// `x-graft-push-hold-ms` (`Ctx::push_hold_ms`).
+#[cfg_attr(not(feature = "test-faults"), allow(dead_code))]
+fn bed_u64(header: Option<&str>, token: Option<&str>, secret: Option<&str>) -> Option<u64> {
+    let n: u64 = header?.trim().parse().ok()?;
+    matches!((token, secret), (Some(t), Some(s)) if t == s).then_some(n)
+}
+
 /// How long a delete this request commits keeps its tombstone: 90 days, or a test install's `x-graft-test-retain-ms`.
 pub(crate) fn retain_ms(c: &Ctx<'_>) -> u64 {
     #[cfg(feature = "test-faults")]
@@ -1547,9 +1555,14 @@ pub(crate) async fn admission(
 /// GC's push guard (format 32.53, `graftyard_git::gc::REPO_FORMAT_GC_GUARD`), once `FormatsEnable` enabled it: the index
 /// the disk that validated the push had caught up to, 0 when the shard named none, so the push is refused rather than
 /// trusted after an expiring `Collect` (`graftyard_git::repo::Push::walked`). Until then `None`, so every push keeps its
-/// bytes and the site's GC expires nothing (`git::gc::plan`'s `expiry`).
+/// bytes and the site's GC expires nothing (`git::gc::plan`'s `expiry`). A test install's `x-graft-test-walked` replaces
+/// the shard's answer (`Ctx::walked_force`).
 pub(crate) fn gc_walked(c: &Ctx<'_>) -> Option<graftyard_types::Index> {
     let on = c.cfg.enabled.contains(&graftyard_git::gc::REPO_FORMAT_GC_GUARD);
+    #[cfg(feature = "test-faults")]
+    if let Some(n) = c.walked_force.filter(|_| on) {
+        return Some(graftyard_types::Index(n));
+    }
     on.then(|| c.walked.get().unwrap_or_default())
 }
 
@@ -2729,6 +2742,15 @@ struct Ctx<'a> {
     /// `advert` mark before any agent loads (`tests/am1/rest/a1.mjs`, `--advert-probe`).
     #[cfg(feature = "test-faults")]
     advert_force: Option<u64>,
+    /// F229's hosted fork guard (`x-graft-test-walked: N` with the bed token): this request's pushes carry `walked` N in
+    /// place of the validating shard's answer (`gc_walked`), so a test install can send a push walked below an expiring
+    /// network run and read its `GcBehind` refusal (`tests/m7/wp12/f229.mjs`, `guard`).
+    #[cfg(feature = "test-faults")]
+    walked_force: Option<u64>,
+    /// F229's hosted race (`x-graft-push-hold-ms: N` with the bed token, 1 ms to 10 min): a receive-pack waits N ms
+    /// between its validate and its commit send, so the root's expiring network run can commit in between.
+    #[cfg(feature = "test-faults")]
+    push_hold_ms: Option<u64>,
     /// BF-85's day 89 and day 91 on a test install: `x-graft-test-retain-ms: N` with the bed token makes a delete this
     /// request commits keep its tombstone N ms instead of 90 days (`retain_ms`), so an undelete before and after it runs
     /// on the members' own clock. A product edge refuses the header (`TEST_RETAIN_HEADER`).
@@ -2856,6 +2878,10 @@ impl<'a> Ctx<'a> {
             link_guess: None,
             #[cfg(feature = "test-faults")]
             advert_force: None,
+            #[cfg(feature = "test-faults")]
+            walked_force: None,
+            #[cfg(feature = "test-faults")]
+            push_hold_ms: None,
             #[cfg(feature = "test-faults")]
             test_retain_ms: None,
             #[cfg(feature = "test-faults")]
@@ -3301,6 +3327,13 @@ async fn receive_pack_body(
     if !push.test_format {
         push.walked = gc_walked(c);
         push.audit = audit_mark(c);
+    }
+    // F229's hosted race on a test install: the push waits here, validated with its `walked` set, while the root's
+    // expiring network run commits, so its commit is decided after the run (`Ctx::push_hold_ms`).
+    #[cfg(feature = "test-faults")]
+    if let Some(ms) = c.push_hold_ms {
+        worker::Delay::from(std::time::Duration::from_millis(ms)).await;
+        c.timing.mark("hold");
     }
     let len = push.encoded_len();
     if len > COMMAND_MAX {
@@ -5640,6 +5673,19 @@ async fn serve(
             })
             .and_then(|v| v.trim().parse().ok()),
         #[cfg(feature = "test-faults")]
+        walked_force: bed_u64(
+            req.headers().get("x-graft-test-walked")?.as_deref(),
+            req.headers().get("x-bed-token")?.as_deref(),
+            env.secret("BED_TOKEN").ok().map(|s| s.to_string()).as_deref(),
+        ),
+        #[cfg(feature = "test-faults")]
+        push_hold_ms: bed_u64(
+            req.headers().get("x-graft-push-hold-ms")?.as_deref(),
+            req.headers().get("x-bed-token")?.as_deref(),
+            env.secret("BED_TOKEN").ok().map(|s| s.to_string()).as_deref(),
+        )
+        .filter(|ms| (1..=600_000).contains(ms)),
+        #[cfg(feature = "test-faults")]
         test_retain_ms: test_retain_asked(
             req.headers().get(TEST_RETAIN_HEADER)?.as_deref(),
             req.headers().get("x-bed-token")?.as_deref(),
@@ -6143,8 +6189,8 @@ mod tests {
     use graftyard_types::{AccountId, DbId, NetworkId, PlacementName, PlacementRecord, RepoId, SiteId, Timestamp};
 
     use super::{
-        CommitFail, Cut, NO_REPO_OWNER, ReadBasis, Repo, ShardRefusal, beside_rows, bound_at_send, capped, chained,
-        client_push_id, commit_result, fivexx_line, gate_ng, git_class, gunzip, lean_asked, ls_refs_at_edge,
+        CommitFail, Cut, NO_REPO_OWNER, ReadBasis, Repo, ShardRefusal, bed_u64, beside_rows, bound_at_send, capped,
+        chained, client_push_id, commit_result, fivexx_line, gate_ng, git_class, gunzip, lean_asked, ls_refs_at_edge,
         merge_hold_asked, read_basis, reopened, repo_owner_of, route_kind, shard_fail_line, shard_refusal, shard_url,
         streamed_site, test_retain_asked, validate_failed, validate_sites, validate_timing, validate_url, warm_first,
     };
@@ -6307,6 +6353,13 @@ mod tests {
         assert_eq!(hold(Some("25000"), None), None, "no token holds nothing");
         assert_eq!(hold(Some("60001"), Some("bed")), None, "never past 60 s");
         assert_eq!(merge_hold_asked(Some("1000"), Some("bed"), None), None, "an install with no bed token");
+        let walked = |h, t| bed_u64(h, t, Some("bed"));
+        assert_eq!(walked(Some("0"), Some("bed")), Some(0), "walked 0, below any expiring run, with the bed token");
+        assert_eq!(walked(Some(" 41 "), Some("bed")), Some(41));
+        assert_eq!(walked(Some("41"), Some("guess")), None, "a wrong token keeps the shard's answer");
+        assert_eq!(walked(Some("41"), None), None, "no token keeps the shard's answer");
+        assert_eq!(walked(Some("-1"), Some("bed")), None);
+        assert_eq!(bed_u64(Some("41"), Some("bed"), None), None, "an install with no bed token");
         assert_eq!(client_push_id(Some("mwm4d2ho-a17-3")).as_deref(), Some("mwm4d2ho-a17-3"));
         assert_eq!(client_push_id(Some("x\", \"end\": 1")), None);
         assert_eq!(client_push_id(Some(&"a".repeat(65))), None);

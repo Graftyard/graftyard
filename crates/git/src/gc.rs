@@ -754,12 +754,16 @@ pub fn plan(core: &(impl Read + ?Sized), now: Timestamp, enabled: bool, members:
         Vec::new()
     };
     // The same roots over the same packs would write the same live pack again: a quiet chain is not repacked daily.
+    // A root holding an unconfirmed expiring network run still runs: its confirming run (F229) is what releases the
+    // packs that run consumed, and a quiet root would otherwise never send it.
     let same = runs(core).last().is_some_and(|r| {
         r.moves == moves(core)
             && r.pruned == pruned(core)
             && crate::repo::gc_packs(core).iter().all(|p| r.keep.contains(p))
     });
-    if same && expire.is_empty() {
+    let done = confirmed(core);
+    let unconfirmed = network_runs(core).iter().any(|(i, r)| r.expired && done.is_none_or(|c| c < *i));
+    if same && expire.is_empty() && !unconfirmed {
         return Plan::Wait;
     }
     Plan::Run { expire }

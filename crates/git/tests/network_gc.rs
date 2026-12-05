@@ -310,10 +310,14 @@ fn a_network_run_is_refused_when_its_member_reads_moved_and_an_idle_fork_needs_o
     let o = go(&mut w, vec![first], 12, None);
     assert!(matches!(o, Ok(RepoOut::Gc)), "{o:?}");
     let e = gc::net_expired(&*w.fold().core).unwrap();
+    // Nothing moved on the root since, yet its plan still runs: only the confirming run releases what `e` consumed.
+    let later = |w: &World| Timestamp(w.now.0 + 2 * DAY);
+    assert_eq!(gc::plan(&*w.fold().core, later(&w), true, 1, true), gc::Plan::Run { expire: Vec::new() });
     assert!(matches!(step(&mut w, Vec::new()), NetworkStep::Seen(_)));
     assert!(matches!(seen(&mut w), Ok(RepoOut::Gc)));
     assert!(matches!(go(&mut w, Vec::new(), 15, None), Ok(RepoOut::Gc)));
     assert_eq!(gc::confirmed(&*w.fold().core), Some(e));
+    assert_eq!(gc::plan(&*w.fold().core, later(&w), true, 1, true), gc::Plan::Wait, "confirmed and quiet: no run");
 }
 
 /// A `Seen` and a network run are refused below their format, and a run confirms only a kept expiring network run

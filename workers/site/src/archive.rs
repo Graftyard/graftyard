@@ -454,9 +454,23 @@ impl ArchiveHost for SiteHost<'_> {
         for r in &forks {
             members.push(member_roots(&self.h.env, *r).await.ok()?);
         }
+        // `gc_plan` withholds expiry from a root whose network lists a fork, so the single-chain fallback (this step
+        // `None`) expires nothing; the network run plans expiry again here as the network's only GC.
+        let var = |k: &str| self.h.env.var(k).ok().map(|v| v.to_string());
+        let (gc_on, expiry) =
+            (git::gc::enabled(var("GRAFTYARD_GC").as_deref()), git::gc::enabled(var("GRAFTYARD_GC_EXPIRE").as_deref()));
+        let expire = {
+            let core = self.h.core.borrow();
+            let c = core.as_ref().filter(|c| c.m.role() == Role::Leader)?;
+            match git::gc::plan(&*c.m.group_fold().fold.core, Timestamp(now_ms()), gc_on, 1, expiry) {
+                git::gc::Plan::Run { expire } => expire,
+                _ => Vec::new(),
+            }
+        };
+        let root = if expire.is_empty() { root.clone() } else { self.gc_inputs(expire)? };
         let core = self.h.core.borrow();
         let c = core.as_ref().filter(|c| c.m.role() == Role::Leader)?;
-        let step = git::gc::network_step(&*c.m.group_fold().fold.core, root.clone(), &members);
+        let step = git::gc::network_step(&*c.m.group_fold().fold.core, root, &members);
         Some((forks, step))
     }
 
