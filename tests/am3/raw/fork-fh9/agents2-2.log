@@ -1,0 +1,53 @@
+2026-12-05T15:26:56Z
+1a6eae4f
+row since 2026-12-05T15:26:29Z: graft-m4a $0.0, graft-agents-m4a- $0, graft-runners $0, total $0.0 (stop $0.50)
+init exit 0
+register exit 0
+keys exit 0
+infra exit 0
+app ids 3801088 3866624
+rotate graftyard-agent exit 127
+rotate graftyard-workspace exit 127
+node:fs:782
+  return binding.open(
+                 ^
+
+Error: ENOENT: no such file or directory, open '~/.graft-m4a/kill/agents/agents-rotate-graftyard-agent.request.json'
+    at Object.openSync (node:fs:782:18)
+    at Object.readFileSync (node:fs:628:35)
+    at [eval]:1:100 {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: '~/.graft-m4a/kill/agents/agents-rotate-graftyard-agent.request.json'
+}
+
+Node.js v26.12.0
+node:fs:782
+  return binding.open(
+                 ^
+
+Error: ENOENT: no such file or directory, open '~/.graft-m4a/kill/agents/agents-rotate-graftyard-workspace.request.json'
+    at Object.openSync (node:fs:782:18)
+    at Object.readFileSync (node:fs:628:35)
+    at [eval]:1:100 {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: '~/.graft-m4a/kill/agents/agents-rotate-graftyard-workspace.request.json'
+}
+
+Node.js v26.12.0
+taskbox exit 0
+controller exit 0
+front exit 0
+taskbox (front) exit 0
+{"slots":{"AGENT_APP_KEY":["graft-agents-m4a-AGENTS_APP_KEY_A","graft-agents-m4a-AGENTS_APP_KEY_B"],"WORKSPACE_APP_KEY":["graft-agents-m4a-WORKSPACE_APP_KEY_A","graft-agents-m4a-WORKSPACE_APP_KEY_B"]},"agents_front":"graft-agents-m4a-front","harness":["python3","/harness.py","graft-m4a-edge.<sub>.workers.dev","m3org/fork-fh9","2","15"]}
+controller (front) exit 0
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 404: Not Found
+STOP: the agents graft-ops cron never fired
+ops exit 3
+probe-deploy exit 0
+install exit 0
+hook exit 2

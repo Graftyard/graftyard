@@ -15,7 +15,7 @@
 #              three sites on the site day's versions. ADDFMT defaults to the forks formats (18.16, 16.4, 33.1, 32.34),
 #              32.39, and AM4-WP3's 18.17, 20.4 and 17.4, so this one edge day also serves LF-18 (lead, 2026-12-03)
 #   agents     the kill row's agents half under this tag (as inrepo-row.sh)
-#   repo | reader | big | forks | stopped | cross | j2forks | j2 | forksgone | siteclones | leader | lf9 | b036 | a3 |
+#   repo | reader | big | forks | stopped | cross | j2forks | j2 | forksgone | siteclones | leader | lf9 | lf10 | b036 | a3 |
 #   a3inrepo | l012      `fork.mjs <line>`
 #   alarms     F299: each timed-out pointer read since a3.t0 and when the box's next alarm came (runner account)
 #   f305       F305: the edge's `workspace_base:` and `graftyard_task:` lines and its token requests since a3.t0
@@ -138,7 +138,7 @@ agents)
       echo "kill-row $s exit $e"; [ $e -eq 0 ] || break
     done
   } 2>&1 | log ;;
-repo | reader | big | forks | stopped | cross | j2forks | j2 | forksgone | siteclones | leader | lf9 | b036 | a3 | a3inrepo | l012)
+repo | reader | big | forks | stopped | cross | j2forks | j2 | forksgone | siteclones | leader | lf9 | lf10 | b036 | a3 | a3inrepo | l012)
   { spend | tee /dev/stderr | grep -q "^STOP" && { echo "not run: past the stop"; exit 3; }
     [ "$STEP" = a3 ] && date +%s%3N >"$O/a3.t0"
     PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs "$STEP" "$O" "fork-$TAG" "$K/ctrl.token" "$FRONT_URL"; echo "$STEP exit $?"
@@ -509,5 +509,5 @@ print(json.dumps({"sandbox_starts": len(starts), "unready_lines": len(unready), 
 PY
   } 2>&1 | log ;;
 cost) spend 2>&1 | log ;;
-*) echo "step: state site edge agents agents2 roll pin repo reader big forks stopped cross j2forks j2 forksgone shardstop siteclones bslog leader lf9 b036 a3 f305 f319 alarms pinhold a3inrepo l012 teardown cost"; exit 2 ;;
+*) echo "step: state site edge agents agents2 roll pin repo reader big forks stopped cross j2forks j2 forksgone shardstop siteclones bslog leader lf9 lf10 b036 a3 f305 f319 alarms pinhold a3inrepo l012 teardown cost"; exit 2 ;;
 esac

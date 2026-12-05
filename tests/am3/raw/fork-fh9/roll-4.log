@@ -1,0 +1,12 @@
+2026-12-05T16:08:14Z
+1a6eae4fd
+row since 2026-12-05T15:26:29Z: graft-m4a $0.06, graft-agents-m4a- $0, graft-runners $0.0, total $0.06 (stop $0.50)
+c1 release 9ba1c519b60437981cff7176b04a0ccb0fdb4280be31badaa03a859db7741fd6
+uploads hold c1: true
+before: {"count":674,"current":false,"controller_pin":null,"rolled":"9ba1c519"}
+deploy token blocked
+{"roll": "done", "release": "9ba1c519b60437981cff7176b04a0ccb0fdb4280be31badaa03a859db7741fd6"}
+Abort: {"message":"intent IntentId(Ulid(2171769152293020109915960616131154241)) is not the current intent","refusal":"NotCurrent","status":422}
+deploy token unblocked
+after: {"count":674,"current":false,"controller_pin":null,"rolled":"9ba1c519"}
+{"script":"graft-agents-m4a-controller","created_on":"2026-12-05T15:56:51.369688Z","versions":["37924ac7 100"]}

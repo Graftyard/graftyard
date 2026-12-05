@@ -1,0 +1,10 @@
+2026-12-05T15:46:39Z
+1a6eae4fd
+{"status":200,"url":"https://graft-agents-m4a-front.<runner-sub>.workers.dev/","secret":"********","events":null}
+signed ping 1: 404
+signed ping 2: 404
+signed ping 3: 404
+signed ping 4: 404
+signed ping 5: 404
+signed ping 6: 404
+HOOK CHECK FAILED: the controller refuses the row's webhook secret
