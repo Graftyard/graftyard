@@ -1,0 +1,26 @@
+2026-12-05T17:49:41Z
+78bae4bb5
+row since 2026-12-05T17:23:49Z: graft-m4a $0.06, graft-agents-m4a- $0.0, graft-runners $0.0, total $0.06 (stop $0.50)
+2026-12-05T17:49:48.543Z {"mode":"fork","was":"fork","status":200,"body":{"agents_enabled":true,"code_mode":false,"workspace":"fork","workspace_org":"m3org-agents"}}
+2026-12-05T17:49:51.826Z {"create":"f164 0","status":201,"id":"01a24753-b433-8f19-9abf-3195648a94d3","state":"queued"}
+2026-12-05T17:49:55.298Z {"hold":"01a24753-b433-8f19-9abf-3195648a94d3","on":true,"ok":true}
+2026-12-05T17:50:20.765Z {"live":"f164 0","id":"01a24753-b433-8f19-9abf-3195648a94d3","in_progress":true}
+2026-12-05T17:50:20.766Z {"check":"f164 task 0 in progress","ok":true}
+2026-12-05T17:50:21.967Z {"cancel":"01a24753-b433-8f19-9abf-3195648a94d3","status":200}
+2026-12-05T17:50:24.352Z {"hold":"01a24753-b433-8f19-9abf-3195648a94d3","on":false,"ok":true}
+2026-12-05T17:50:25.676Z {"create":"f164 1","status":201,"id":"01a24754-3948-8176-aad2-a1b80dbde5f7","state":"queued"}
+2026-12-05T17:50:29.878Z {"hold":"01a24754-3948-8176-aad2-a1b80dbde5f7","on":true,"ok":true}
+2026-12-05T17:50:54.908Z {"live":"f164 1","id":"01a24754-3948-8176-aad2-a1b80dbde5f7","in_progress":true}
+2026-12-05T17:50:54.909Z {"check":"f164 task 1 in progress","ok":true}
+2026-12-05T17:50:55.980Z {"cancel":"01a24754-3948-8176-aad2-a1b80dbde5f7","status":200}
+2026-12-05T17:50:58.119Z {"hold":"01a24754-3948-8176-aad2-a1b80dbde5f7","on":false,"ok":true}
+2026-12-05T17:50:59.100Z {"create":"f164 2","status":201,"id":"01a24754-bd1a-873c-8727-4f09fd57f606","state":"queued"}
+2026-12-05T17:51:02.086Z {"hold":"01a24754-bd1a-873c-8727-4f09fd57f606","on":true,"ok":true}
+2026-12-05T17:51:27.813Z {"live":"f164 2","id":"01a24754-bd1a-873c-8727-4f09fd57f606","in_progress":true}
+2026-12-05T17:51:27.813Z {"check":"f164 task 2 in progress","ok":true}
+2026-12-05T17:51:28.903Z {"cancel":"01a24754-bd1a-873c-8727-4f09fd57f606","status":200}
+2026-12-05T17:51:31.369Z {"hold":"01a24754-bd1a-873c-8727-4f09fd57f606","on":false,"ok":true}
+2026-12-05T17:52:07.495Z {"f164":[{"id":"01a24753-b433-8f19-9abf-3195648a94d3","state":"cancelled","started":true,"stop_ms":1898},{"id":"01a24754-3948-8176-aad2-a1b80dbde5f7","state":"cancelled","started":true,"stop_ms":1029},{"id":"01a24754-bd1a-873c-8727-4f09fd57f606","state":"cancelled","started":true,"stop_ms":2364}]}
+2026-12-05T17:52:07.496Z {"check":"every started task stopped within 5 s of its cancel (1898, 1029, 2364 ms)","ok":true}
+VERDICT f164 PASS 
+f164 exit 0

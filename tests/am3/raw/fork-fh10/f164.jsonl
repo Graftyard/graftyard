@@ -1,0 +1,21 @@
+{"t":1796492988543,"mode":"fork","was":"fork","status":200,"body":{"agents_enabled":true,"code_mode":false,"workspace":"fork","workspace_org":"m3org-agents"}}
+{"t":1796492991826,"create":"f164 0","status":201,"id":"01a24753-b433-8f19-9abf-3195648a94d3","state":"queued"}
+{"t":1796492995298,"hold":"01a24753-b433-8f19-9abf-3195648a94d3","on":true,"ok":true}
+{"t":1796493020765,"live":"f164 0","id":"01a24753-b433-8f19-9abf-3195648a94d3","in_progress":true}
+{"t":1796493020765,"check":"f164 task 0 in progress","ok":true}
+{"t":1796493021967,"cancel":"01a24753-b433-8f19-9abf-3195648a94d3","status":200}
+{"t":1796493024352,"hold":"01a24753-b433-8f19-9abf-3195648a94d3","on":false,"ok":true}
+{"t":1796493025676,"create":"f164 1","status":201,"id":"01a24754-3948-8176-aad2-a1b80dbde5f7","state":"queued"}
+{"t":1796493029878,"hold":"01a24754-3948-8176-aad2-a1b80dbde5f7","on":true,"ok":true}
+{"t":1796493054908,"live":"f164 1","id":"01a24754-3948-8176-aad2-a1b80dbde5f7","in_progress":true}
+{"t":1796493054909,"check":"f164 task 1 in progress","ok":true}
+{"t":1796493055980,"cancel":"01a24754-3948-8176-aad2-a1b80dbde5f7","status":200}
+{"t":1796493058119,"hold":"01a24754-3948-8176-aad2-a1b80dbde5f7","on":false,"ok":true}
+{"t":1796493059100,"create":"f164 2","status":201,"id":"01a24754-bd1a-873c-8727-4f09fd57f606","state":"queued"}
+{"t":1796493062086,"hold":"01a24754-bd1a-873c-8727-4f09fd57f606","on":true,"ok":true}
+{"t":1796493087812,"live":"f164 2","id":"01a24754-bd1a-873c-8727-4f09fd57f606","in_progress":true}
+{"t":1796493087813,"check":"f164 task 2 in progress","ok":true}
+{"t":1796493088903,"cancel":"01a24754-bd1a-873c-8727-4f09fd57f606","status":200}
+{"t":1796493091369,"hold":"01a24754-bd1a-873c-8727-4f09fd57f606","on":false,"ok":true}
+{"t":1796493127495,"f164":[{"id":"01a24753-b433-8f19-9abf-3195648a94d3","state":"cancelled","started":true,"stop_ms":1898},{"id":"01a24754-3948-8176-aad2-a1b80dbde5f7","state":"cancelled","started":true,"stop_ms":1029},{"id":"01a24754-bd1a-873c-8727-4f09fd57f606","state":"cancelled","started":true,"stop_ms":2364}]}
+{"t":1796493127496,"check":"every started task stopped within 5 s of its cancel (1898, 1029, 2364 ms)","ok":true}
