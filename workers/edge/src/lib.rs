@@ -61,6 +61,7 @@ mod cell;
 mod collab;
 mod colo;
 mod enterprise_admin;
+mod environments;
 mod export;
 mod forks;
 mod gpg;

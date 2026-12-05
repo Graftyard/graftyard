@@ -1604,6 +1604,81 @@ fn secret_and_variable_commands_keep_scopes_apart_and_store_only_the_sealed_byte
     c.agree();
 }
 
+/// M7-WP14's environment commands (BF-86): admin only; a create is 201 and takes a core id that an update keeps; an
+/// identical put commits nothing; GitHub's limits of 6 reviewers, each once, and a 43,200-minute timer; only an
+/// environment with a reviewer or a timer gates a job; a delete removes the row with its own `env:` secrets and
+/// variables, and leaves the repository's and another environment's. Every member reaches the same digests.
+#[test]
+fn environment_commands_are_admin_only_and_a_delete_takes_its_secrets_with_it() {
+    use graftyard_git::environments::{EnvReviewer, EnvironmentRules, any_gated, environment, gate};
+    use graftyard_git::secrets::{secret, variable};
+    use graftyard_identity::TeamId;
+    use graftyard_identity::sealed::{ActionsName, EnvName, SecretScope};
+    let (prod, stage) = (EnvName("production".into()), EnvName("staging".into()));
+    let n = |s: &str| ActionsName::parse(s).unwrap();
+    let put = |name: &EnvName, rules: EnvironmentRules| IssueOp::PutEnvironment { name: name.clone(), rules };
+    let user = |i: i64| EnvReviewer::User(AccountId(DbId(i)));
+    let mut c = Chain::new(3);
+    assert_eq!(c.commit(WRITER, put(&prod, EnvironmentRules::default())), Err(IssueErr::Forbidden));
+    assert_eq!(c.commit(OWNER, put(&prod, EnvironmentRules::default())), Ok(IssueOut::Created));
+    assert_eq!(c.commit(OWNER, put(&stage, EnvironmentRules::default())), Ok(IssueOut::Created));
+    let first = environment(&c.members[0].core, &prod).unwrap();
+    assert!(gate(&c.members[0].core, &prod).is_none() && !any_gated(&c.members[0].core), "no rule, no gate");
+    let len = c.log.len();
+    assert_eq!(c.commit(OWNER, put(&prod, EnvironmentRules::default())), Ok(IssueOut::Done));
+    assert_eq!(c.log.len(), len, "an identical put commits nothing");
+    let rules = EnvironmentRules {
+        reviewers: smallvec![user(READER), EnvReviewer::Team(TeamId(DbId(3)))],
+        prevent_self_review: true,
+        wait_timer: 43_200,
+        can_admins_bypass: false,
+    };
+    assert_eq!(c.commit(OWNER, put(&prod, rules.clone())), Ok(IssueOut::Done), "an update is 200, not 201");
+    let now = environment(&c.members[2].core, &prod).unwrap();
+    assert_eq!((now.id, now.created, &now.rules), (first.id, first.created, &rules), "an update keeps id and created");
+    assert_ne!(environment(&c.members[2].core, &stage).unwrap().id, first.id);
+    assert!(gate(&c.members[1].core, &prod).is_some() && gate(&c.members[1].core, &stage).is_none());
+    assert!(any_gated(&c.members[1].core));
+    let timer_only = EnvironmentRules { wait_timer: 1, ..EnvironmentRules::default() };
+    assert_eq!(c.commit(OWNER, put(&stage, timer_only)), Ok(IssueOut::Done));
+    assert!(gate(&c.members[1].core, &stage).is_some(), "a timer alone gates");
+    let mut try_put = |r: EnvironmentRules| c.commit(OWNER, put(&prod, r));
+    let seven = EnvironmentRules { reviewers: (0..7).map(|i| user(200 + i)).collect(), ..rules.clone() };
+    let six = EnvironmentRules { reviewers: (0..6).map(|i| user(200 + i)).collect(), ..rules.clone() };
+    assert!(matches!(try_put(seven), Err(IssueErr::Invalid(_))));
+    assert!(matches!(try_put(six.clone()), Ok(IssueOut::Done)), "six reviewers is GitHub's limit");
+    let twice = EnvironmentRules { reviewers: smallvec![user(READER), user(READER)], ..rules.clone() };
+    assert!(matches!(try_put(twice), Err(IssueErr::Invalid(_))));
+    let long = EnvironmentRules { wait_timer: 43_201, ..rules.clone() };
+    assert!(matches!(try_put(long), Err(IssueErr::Invalid(_))));
+    assert_eq!(environment(&c.members[0].core, &prod).unwrap().rules, six, "a refused put changed nothing");
+    // Secrets and variables of both environments and the repository; the delete takes only production's.
+    let sealed = [vec![9u8; 48], b"ciphertext".to_vec()].concat();
+    for scope in [SecretScope::Env(prod.clone()), SecretScope::Env(stage.clone()), SecretScope::Repo] {
+        let s = IssueOp::PutActionsSecret {
+            scope: scope.clone(),
+            name: n("TOKEN"),
+            sealed: sealed.clone().into(),
+            key_id: "568250167242549743".into(),
+        };
+        assert_eq!(c.commit(OWNER, s), Ok(IssueOut::Created));
+        let v = IssueOp::PutActionsVariable { scope, name: n("REGION"), value: "enam".into(), create: true };
+        assert_eq!(c.commit(OWNER, v), Ok(IssueOut::Created));
+    }
+    let del = IssueOp::DeleteEnvironment { name: prod.clone() };
+    assert_eq!(c.commit(READER, del.clone()), Err(IssueErr::Forbidden));
+    assert_eq!(c.commit(OWNER, del.clone()), Ok(IssueOut::Done));
+    assert_eq!(c.commit(OWNER, del), Err(IssueErr::NotFound));
+    let core = &c.members[1].core;
+    assert_eq!(environment(core, &prod), None);
+    let p = SecretScope::Env(prod.clone());
+    assert!(secret(core, &p, &n("TOKEN")).is_none() && variable(core, &p, &n("REGION")).is_none());
+    for scope in [SecretScope::Env(stage.clone()), SecretScope::Repo] {
+        assert!(secret(core, &scope, &n("TOKEN")).is_some() && variable(core, &scope, &n("REGION")).is_some());
+    }
+    c.agree();
+}
+
 /// M4-WP1's hook commands: admin only; a create takes the next core id and is flagged `created` (so the consumer
 /// pings it) while an edit is not; an identical edit commits nothing; a second hook on the same URL is refused; at
 /// most 20 per repository; a delete removes the row. Every member reaches the same digests.

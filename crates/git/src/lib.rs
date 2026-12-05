@@ -16,6 +16,7 @@ pub mod commit_fetch;
 pub mod compose;
 pub mod controller;
 pub mod email;
+pub mod environments;
 pub mod export;
 pub mod feed;
 pub mod gc;

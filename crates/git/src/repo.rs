@@ -542,6 +542,14 @@ pub enum RepoEvent {
     /// Metadata. A file attached to an issue, a pull request, or a comment on one, which only an import's `Items` step
     /// carries (`crate::import::Attachment`).
     Attachment(crate::import::Attachment),
+    // M7-WP14's deployments, format `crate::environments::REPO_FORMAT_ENVIRONMENTS`: tag
+    // `crate::environments::ENVIRONMENT_TAG`.
+    /// Core. A deployment environment's protection rules (`crate::environments`), by name. `record: None` deletes it.
+    Environment {
+        name: graftyard_identity::sealed::EnvName,
+        record: Option<crate::environments::EnvironmentRecord>,
+        actor: Option<AccountId>,
+    },
 }
 
 impl RepoEvent {
@@ -1156,7 +1164,8 @@ impl Fold for RepoFold {
             | RepoEvent::Deleted { actor, .. }
             | RepoEvent::Hook { actor, .. }
             | RepoEvent::ActionsSecret { actor, .. }
-            | RepoEvent::ActionsVariable { actor, .. } => by(actor),
+            | RepoEvent::ActionsVariable { actor, .. }
+            | RepoEvent::Environment { actor, .. } => by(actor),
             RepoEvent::Milestones(
                 crate::issues::MilestoneEvent::Defined { actor, .. } | crate::issues::MilestoneEvent::Set { actor, .. },
             ) => by(actor),
@@ -2465,6 +2474,10 @@ impl Record for RepoEvent {
             RepoEvent::Imported(b) => return tagged(out, crate::import::IMPORT_TAG, b),
             // F254.
             RepoEvent::Attachment(x) => return tagged(out, crate::import::ATTACHMENT_TAG, x),
+            // M7-WP14's deployments.
+            RepoEvent::Environment { name, record, actor } => {
+                return tagged(out, crate::environments::ENVIRONMENT_TAG, &(name, record, actor));
+            }
         };
         e.u8(0);
         e.u128(push.0.0);

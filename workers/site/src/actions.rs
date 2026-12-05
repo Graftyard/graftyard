@@ -148,7 +148,11 @@ impl Family for Actions {
         if let Some(r) = id_of(q, "run") {
             let jobs: Vec<Value> =
                 f.run_jobs(RunId(r)).into_iter().map(|j| serde_json::to_value(j).unwrap_or(Value::Null)).collect();
-            return json!({ "run": f.run(RunId(r)), "jobs": jobs });
+            // M7-WP14 (0x15.16): each gated job's environment snapshot and the run's deployment reviews, which the
+            // edge's `pending_deployments` and `approvals` render. A member built before 0x15.16 answers neither.
+            let gates: Vec<(i64, &act::EnvGate)> =
+                f.run_jobs(RunId(r)).into_iter().filter_map(|j| Some((j.spec.id.0.0, f.gate(j.spec.id)?))).collect();
+            return json!({ "run": f.run(RunId(r)), "jobs": jobs, "gates": gates, "reviews": f.reviews(RunId(r)) });
         }
         // `{"repoRuns": repo}`: every run of the repository with its trigger, for BF-37's driver (the edge's admin
         // `GET runs`), newest first, at most 200.
@@ -309,6 +313,13 @@ pub fn secrets_wait(env: &worker::Env) -> bool {
 /// runs alone. Until then it sends 0x15.14's `ReleaseSecrets`, which also releases another branch's runs at that commit.
 pub fn secrets_branch(env: &worker::Env) -> bool {
     env.var("GRAFTYARD_SECRETS_BRANCH").is_ok_and(|v| v.to_string() == "1")
+}
+
+/// Whether a site day set `GRAFTYARD_ENVIRONMENTS` (M7-WP14's deployments), after the day that shipped repository
+/// format 32.61's and Actions format 0x15.16's readers: only then does `ActionsTrigger` read each job's environment gate
+/// and create a gated run as `CreateRunGated`. Until then a job with `environment:` runs ungated, as before.
+pub fn environments(env: &worker::Env) -> bool {
+    env.var("GRAFTYARD_ENVIRONMENTS").is_ok_and(|v| v.to_string() == "1")
 }
 
 /// Whether a site day set `GRAFTYARD_AGENT_CI` (`agent-ci`), after the day that shipped format 0x15.13's reader: only
@@ -985,6 +996,38 @@ async fn runsvc_route(h: &Rc<Host<Actions>>, b: Value) -> worker::Result<Value> 
             match commit(h, fresh_rid(), ActionsActor::Admin(admin), ActionsOp::ApproveRun { run }).await {
                 Ok(Ok(_)) => json!({ "status": 201, "body": {} }),
                 Ok(Err(ActionsErr::NotFound)) => refused(404, "Not Found"),
+                Ok(r) => refused(409, r),
+                Err(e) => refused(503, e),
+            }
+        }
+        // M7-WP14 (0x15.16): `POST .../actions/runs/{id}/pending_deployments` from a caller the edge matched to each
+        // environment's reviewer (`via`, none for an admin's bypass), after its own team, admin and access checks:
+        // `ReviewDeployments`, whose `decide` re-checks `via` against the run's snapshot.
+        ("review_deployments", None) => {
+            let (Ok(admin), Ok(op)) =
+                (serde_json::from_value::<AccountId>(b["admin"].clone()), runsvc::review_deployments_op(&b))
+            else {
+                return Ok(refused(400, "admin, run, envs, approve and comment are required"));
+            };
+            match commit(h, fresh_rid(), ActionsActor::Admin(admin), op).await {
+                Ok(Ok(_)) => json!({ "status": 200, "body": {} }),
+                Ok(Err(ActionsErr::NotFound)) => refused(404, "Not Found"),
+                Ok(Err(ActionsErr::Illegal(m))) => refused(422, m),
+                Ok(r) => refused(422, r),
+                Err(e) => refused(503, e),
+            }
+        }
+        // M7-WP14 (0x15.16): environment `env` of `repo` was deleted (`IssueOp::DeleteEnvironment` committed), from the
+        // edge after that commit: `EnvDeleted` fails the repository's jobs still gated on it. Retried, it fails nothing
+        // twice: a failed job no longer waits.
+        ("env_deleted", None) => {
+            let (Ok(repo), Ok(env)) =
+                (serde_json::from_value(b["repo"].clone()), serde_json::from_value(b["env"].clone()))
+            else {
+                return Ok(refused(400, "repo and env are required"));
+            };
+            match commit(h, fresh_rid(), ActionsActor::Operator, ActionsOp::EnvDeleted { repo, env }).await {
+                Ok(Ok(_)) => json!({ "status": 200, "body": {} }),
                 Ok(r) => refused(409, r),
                 Err(e) => refused(503, e),
             }

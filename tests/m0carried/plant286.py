@@ -58,9 +58,13 @@ MUTANTS = [
     ("a waiting job whose needs succeeded stays pending after its release", SHARD,
      '        if !needs.is_empty() && needs.iter().all(met) {', '        if false && needs.iter().all(met) {', GATES),
     ("a waiting job renders queued", REST,
-     '        JobState::Pending { .. } | JobState::Held { .. } | JobState::SecretsWait { .. } => ("waiting", None),\n'
+     '        JobState::Pending { .. } | JobState::Held { .. } | JobState::SecretsWait { .. } | JobState::EnvWait { .. } => {\n'
+     '            ("waiting", None)\n'
+     '        }\n'
      '        JobState::Queued { .. } | JobState::Assigned { .. } => ("queued", None),',
-     '        JobState::Pending { .. } | JobState::Held { .. } => ("waiting", None),\n'
+     '        JobState::Pending { .. } | JobState::Held { .. } | JobState::EnvWait { .. } => {\n'
+     '            ("waiting", None)\n'
+     '        }\n'
      '        JobState::Queued { .. } | JobState::Assigned { .. } | JobState::SecretsWait { .. } => ("queued", None),',
      LIB),
     ("one approval's entry releases twice", TRIG,

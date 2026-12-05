@@ -964,6 +964,9 @@ impl Family for Repo {
             // of this release records itself, on a site whose `GRAFTYARD_GC` a site day set (`decisions/DECISIONS.md`,
             // "`network-gc`").
             git::gc::REPO_FORMAT_GC_NETWORK,
+            // M7-WP14's deployments: an environment's protection rules (`RepoEvent::Environment`), which the edge sends
+            // only on a site whose `GRAFTYARD_ENVIRONMENTS` a site day set.
+            git::environments::REPO_FORMAT_ENVIRONMENTS,
             #[cfg(feature = "test-format")]
             git::repo::REPO_FORMAT_TEST,
         ]

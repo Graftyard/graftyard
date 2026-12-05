@@ -19,6 +19,10 @@
 //! `CreateRunPlanned`, as the edge's dispatch creates it. `HOST_SECRETS=NAME=value,...` are the repository's secrets
 //! every job of the run's own workflow is given; called jobs get what their call passes. A job's `completejob` outputs
 //! commit with its `Finished` (`FinishWith`), and `idtokens.jsonl` shows each token's `job_workflow_ref`.
+//!
+//! M7-WP14's deployments: `HOST_GATE=<env>:<reviewer id>:<s>` creates the run gated (`CreateRunGated`), each job
+//! waiting on environment `<env>` with that one reviewer; the host fails if a runner is matched before it commits the
+//! reviewer's approval, `<s>` seconds in.
 
 #[path = "../tests/common/mod.rs"]
 mod common;
@@ -915,6 +919,33 @@ fn main() {
         runsvc::create_run_call(&run, &jobs, &permissions, true, None, None, actor.as_deref().map(|a| (OWNER, a))),
         plan.as_ref(),
     );
+    // `HOST_GATE=<env>:<reviewer id>:<approve after s>` (M7-WP14's deployments, 0x15.16): every job waits on that
+    // environment's snapshot, as `ActionsTrigger` creates a gated run, until the loop below commits the reviewer's
+    // `ReviewDeployments` that many seconds in. Until then no runner is matched, which the loop checks.
+    let gate = std::env::var("HOST_GATE").ok().and_then(|g| {
+        let mut it = g.splitn(3, ':');
+        let (env, reviewer, after) =
+            (it.next()?.to_string(), it.next()?.parse::<i64>().ok()?, it.next()?.parse().ok()?);
+        Some((env, AccountId(DbId(reviewer)), Duration::from_secs(after)))
+    });
+    let call = match &gate {
+        Some((env, reviewer, _)) => {
+            let g = graftyard_actions::shard::EnvGate {
+                env: graftyard_identity::sealed::EnvName(env.as_str().into()),
+                env_id: DbId(71),
+                reviewers: [graftyard_git::environments::EnvReviewer::User(*reviewer)].into_iter().collect(),
+                prevent_self_review: false,
+                wait_timer: 0,
+                admins_bypass: false,
+            };
+            let plan = graftyard_actions::trigger::EnvPlan {
+                gates: (0..jobs.len() as u16).map(|p| (p, g.clone())).collect(),
+                refused: Vec::new(),
+            };
+            runsvc::gated(call, &plan)
+        }
+        None => call,
+    };
     let (_, op) = runsvc::create_run_op(&call).unwrap();
     let created = w.cmd(ActionsActor::Operator, op);
     assert!(matches!(created, Some(Ok(ActionsOut::Run(_)))), "{created:?}");
@@ -958,6 +989,41 @@ fn main() {
             }
             last = Instant::now();
             w.shard.tick(now());
+            if let Some((_, reviewer, after)) = &gate {
+                let waiting: Vec<JobId> = w
+                    .fold()
+                    .jobs
+                    .iter()
+                    .filter(|(_, j)| matches!(j.state, JobState::EnvWait { .. }))
+                    .map(|(id, _)| *id)
+                    .collect();
+                let early = w.fold().jobs.values().any(|j| j.state.runner().is_some() && j.state.completed().is_none());
+                if host.t0.elapsed() < *after && early {
+                    writeln!(lg.lock().unwrap(), "{}", json!({"gate": "a job was matched before its approval"}))
+                        .unwrap();
+                    eprintln!("FAIL: a gated job was matched before its approval");
+                    std::process::exit(1);
+                }
+                if host.t0.elapsed() >= *after && !waiting.is_empty() {
+                    let run = w.fold().job(waiting[0]).map(|j| j.run).unwrap();
+                    let op = ActionsOp::ReviewDeployments {
+                        run,
+                        envs: [(DbId(71), Some(graftyard_git::environments::EnvReviewer::User(*reviewer)))]
+                            .into_iter()
+                            .collect(),
+                        approve: true,
+                        comment: "approved by the host".into(),
+                    };
+                    let r = w.cmd(ActionsActor::Admin(*reviewer), op);
+                    writeln!(
+                        lg.lock().unwrap(),
+                        "{}",
+                        json!({"gate": "approved", "after_ms": host.t0.elapsed().as_millis() as u64, "waiting": waiting.len(), "result": format!("{r:?}")})
+                    )
+                    .unwrap();
+                    println!("approved {} waiting jobs at {:?}: {r:?}", waiting.len(), host.t0.elapsed());
+                }
+            }
             if w.replace && !w.fold().queued().is_empty() {
                 w.replace = false;
                 register(&mut w, &host.urls, &o);

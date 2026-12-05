@@ -378,6 +378,9 @@ fn current() -> (Vec<String>, Vec<String>) {
         git::import::ImportStep, git::import::LegacyKind, git::import::ImportErr,
         // M7-WP6 (Authz 0x12.20): the kind inside `AuthzEvent::Legacy` and `AuthzOp::Legacy`.
         id::legacy::LegacyKind,
+        // M7-WP14's deployments (`REPO_FORMAT_ENVIRONMENTS`): inside `RepoEvent::Environment`, and the Actions
+        // shard's `EnvGate` and `ActionsOp::ReviewDeployments` (0x15.16).
+        git::environments::EnvReviewer,
     }
 }
 

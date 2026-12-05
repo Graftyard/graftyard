@@ -183,10 +183,22 @@ graftyard_identity::tail_serde!(AnnotationRows {
 } more: SecretRows);
 
 /// Format 0x15.14's rows (F142): the jobs `GateHeld` released from `SecretsWait`, the only jobs of a fork run that
-/// may read secrets (`ActionsFold::released`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// may read secrets (`ActionsFold::released`). The environment rows (0x15.16) are a trailing part of their own, so a
+/// fold with none keeps 0x15.14's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SecretRows {
     pub released: std::collections::BTreeSet<JobId>,
+    pub more: EnvRows,
+}
+
+graftyard_identity::tail_serde!(SecretRows { released: std::collections::BTreeSet<JobId>, } more: EnvRows);
+
+/// Format 0x15.16's rows (M7-WP14's deployments): each gated job's environment snapshot (`ActionsEvent::EnvGates`),
+/// and each run's deployment reviews (`ActionsEvent::DeploymentReviewed`), which `/approvals` lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvRows {
+    pub gates: BTreeMap<JobId, crate::shard::EnvGate>,
+    pub reviews: BTreeMap<RunId, Vec<crate::shard::DeploymentReview>>,
 }
 
 impl CacheRows {
