@@ -14,8 +14,12 @@
 //   6. A third push, then `DELETE /environments/production`: its waiting job fails.
 // Checks are written to <out>/envbed.jsonl. Exits 1 on any failure.
 //   node tests/envbed/drive.mjs <edge> <bed token file> <out dir> [--mk]
+// On a live install (`m4a.sh`): ENVBED_TAG suffixes every login (org `m7d<tag>`, users `m7da<tag>`...) and ENVBED_ID
+// is the id base (users base+1..3, org base+10), so a rerun takes new names. RUNNER=<unpacked actions/runner 2.338.2>
+// registers one ephemeral runner for the repository right after the first push (`jitconfig`, JIT=<its binary>): it
+// must not be offered the waiting job in the next 60 s, and after the approval it must run it to `success`.
 import { createHash, randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,9 +30,12 @@ const BED = readFileSync(BEDFILE, "utf8").trim();
 const OP = { account: null, key: null };
 const TRI = { name: "Tri", sites: [0, 1, 2], home: 0, generation: 1, moving_from: null, at: 1 };
 const INSTALL = 1;
-const ORG = { id: 7700010, login: "m7d" };
-const USERS = [{ id: 7700001, login: "m7da" }, { id: 7700002, login: "m7dr" }, { id: 7700003, login: "m7dw" }];
-const REPO = "m7d/app";
+const T = process.env.ENVBED_TAG ?? "";
+const ID = Number(process.env.ENVBED_ID ?? 7700000);
+const ORG = { id: ID + 10, login: `m7d${T}` };
+const USERS = [{ id: ID + 1, login: `m7da${T}` }, { id: ID + 2, login: `m7dr${T}` }, { id: ID + 3, login: `m7dw${T}` }];
+const [A, R, W] = USERS.map((u) => u.login);
+const REPO = `${ORG.login}/app`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 mkdirSync(OUT, { recursive: true });
 const J = join(OUT, "envbed.jsonl");
@@ -128,43 +135,43 @@ await commit(`authz:${ORG.id}`, { SetMember: { user: USERS[2].id, role: "Member"
 console.log("seeded m7d with m7da (admin), m7dr and m7dw");
 
 // ---- 1. The repository, the team and its grant
-const made1 = await api("POST", `/orgs/${ORG.login}/repos`, "m7da", { name: "app", private: true });
+const made1 = await api("POST", `/orgs/${ORG.login}/repos`, A, { name: "app", private: true });
 check("m7da creates m7d/app", made1.status === 201, { status: made1.status });
-const team = await api("POST", `/orgs/${ORG.login}/teams`, "m7da", { name: "Release Managers" });
+const team = await api("POST", `/orgs/${ORG.login}/teams`, A, { name: "Release Managers" });
 check("m7da creates team Release Managers", team.status === 201, { status: team.status, slug: team.body?.slug });
 const teamId = team.body?.id;
-const mem = await api("PUT", `/orgs/${ORG.login}/teams/release-managers/memberships/m7dr`, "m7da", {});
-const grant = await api("PUT", `/orgs/${ORG.login}/teams/release-managers/repos/${REPO}`, "m7da", { permission: "pull" });
+const mem = await api("PUT", `/orgs/${ORG.login}/teams/release-managers/memberships/${R}`, A, {});
+const grant = await api("PUT", `/orgs/${ORG.login}/teams/release-managers/repos/${REPO}`, A, { permission: "pull" });
 check("m7dr joins the team, which gets read on m7d/app", mem.status === 200 && grant.status === 204,
   { membership: mem.status, grant: grant.status });
 // An org member's permission comes from the org, not a collaborator row (422), so `m7dw` writes through a team.
-const devs = await api("POST", `/orgs/${ORG.login}/teams`, "m7da", { name: "Developers" });
-const devm = await api("PUT", `/orgs/${ORG.login}/teams/developers/memberships/m7dw`, "m7da", {});
-const devg = await api("PUT", `/orgs/${ORG.login}/teams/developers/repos/${REPO}`, "m7da", { permission: "push" });
+const devs = await api("POST", `/orgs/${ORG.login}/teams`, A, { name: "Developers" });
+const devm = await api("PUT", `/orgs/${ORG.login}/teams/developers/memberships/${W}`, A, {});
+const devg = await api("PUT", `/orgs/${ORG.login}/teams/developers/repos/${REPO}`, A, { permission: "push" });
 check("m7dw writes on m7d/app through team Developers", devs.status === 201 && devm.status === 200 && devg.status === 204,
   { team: devs.status, membership: devm.status, grant: devg.status });
 
 // ---- 2. The environment
 const rules = { wait_timer: 0, prevent_self_review: false, reviewers: [{ type: "Team", id: teamId }],
   deployment_branch_policy: null, can_admins_bypass: false };
-const byWriter = await api("PUT", `/repos/${REPO}/environments/production`, "m7dw", rules);
+const byWriter = await api("PUT", `/repos/${REPO}/environments/production`, W, rules);
 check("a writer's PUT /environments is 404 (admin only)", byWriter.status === 404, { status: byWriter.status });
-const policy = await api("PUT", `/repos/${REPO}/environments/production`, "m7da",
+const policy = await api("PUT", `/repos/${REPO}/environments/production`, A,
   { ...rules, deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } });
 check("a branch policy is 422 (F257's row)", policy.status === 422, { status: policy.status, message: policy.body?.message });
-const put = await api("PUT", `/repos/${REPO}/environments/production`, "m7da", rules);
+const put = await api("PUT", `/repos/${REPO}/environments/production`, A, rules);
 const envId = put.body?.id;
 check("PUT /environments/production: 200 with a required_reviewers rule naming the team", put.status === 200
   && put.body?.protection_rules?.[0]?.type === "required_reviewers"
   && put.body?.protection_rules?.[0]?.reviewers?.[0]?.reviewer?.id === teamId,
   { status: put.status, rules: put.body?.protection_rules });
-const list = await api("GET", `/repos/${REPO}/environments`, "m7dr");
+const list = await api("GET", `/repos/${REPO}/environments`, R);
 check("a reader lists one environment", list.status === 200 && list.body?.total_count === 1
   && list.body.environments[0].id === envId, { status: list.status, total: list.body?.total_count });
 
 // ---- 3. Pushes and runs
 const dir = mkdtempSync(join(tmpdir(), "envbed-git-"));
-writeFileSync(join(dir, ".tok"), tokens.m7da, { mode: 0o600 });
+writeFileSync(join(dir, ".tok"), tokens[A], { mode: 0o600 });
 writeFileSync(join(dir, ".cred.sh"), `#!/bin/sh\n[ "$1" = get ] || exit 0\necho username=x\necho "password=$(cat "${dir}/.tok")"\n`, { mode: 0o700 });
 const wt = join(dir, "wt");
 const git = (args, cwd = wt) => execFileSync("git", ["-c", "credential.helper=", "-c", `credential.helper=${dir}/.cred.sh`,
@@ -188,54 +195,97 @@ async function push() {
   git(["commit", "-q", "-m", `push ${n}`]);
   git(["push", "-q", `${EDGE}/${REPO}.git`, "HEAD:refs/heads/main"]);
   const sha = git(["rev-parse", "HEAD"]);
-  for (let i = 0; i < 40; i++) {
-    const r = await api("GET", `/api/graftyard/v1/repos/${REPO}/actions/runs`, "m7da");
+  for (let i = 0; i < 100; i++) {
+    const r = await api("GET", `/api/graftyard/v1/repos/${REPO}/actions/runs`, A);
     const run = (r.body?.runs ?? []).find((x) => x.head_sha === sha);
     if (run) return { sha, id: run.id };
     await sleep(3000);
   }
   return { sha, id: null };
 }
-const runOf = async (id) => (await api("GET", `/repos/${REPO}/actions/runs/${id}`, "m7da")).body;
-const jobsOf = async (id) => (await api("GET", `/repos/${REPO}/actions/runs/${id}/jobs`, "m7da")).body?.jobs ?? [];
+const runOf = async (id) => (await api("GET", `/repos/${REPO}/actions/runs/${id}`, A)).body;
+const jobsOf = async (id) => (await api("GET", `/repos/${REPO}/actions/runs/${id}/jobs`, A)).body?.jobs ?? [];
 
+// RUNNER: one ephemeral runner for the repository, registered before the first push's run exists, so it long-polls the
+// whole time the job waits.
+let runner = null;
+const ran = () => (runner ? readFileSync(runner.out, "utf8") : "");
+async function startRunner() {
+  const d = join(OUT, "runner"); rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true });
+  const key = execFileSync(process.env.JIT, ["keygen", d]).toString().trim();
+  // A new repository's Actions chain may answer 503 for its first minutes (hosted-run.mjs's `retry503`).
+  let reg;
+  for (const t0 = Date.now(); ; await sleep(5000)) {
+    reg = await api("POST", `/api/graftyard/v1/repos/${REPO}/actions/runners`, A,
+      { labels: ["self-hosted", "linux", "x64"], key, name: `${ORG.login}-gate` });
+    if (reg.status !== 503 || Date.now() - t0 > 300_000) break;
+  }
+  check("a repository runner registers", reg.status === 201, { status: reg.status, runner: reg.body?.runner });
+  writeFileSync(join(d, "answer.json"), JSON.stringify(reg.body));
+  const config = execFileSync(process.env.JIT, ["config", d, join(d, "answer.json"), `${ORG.login}-gate`]).toString();
+  for (const f of [".runner", ".credentials", ".credentials_rsaparams"]) rmSync(join(process.env.RUNNER, f), { force: true });
+  const out = join(OUT, "runner.out");
+  writeFileSync(out, "");
+  const child = spawn("bash", ["-c", `exec ./run.sh --jitconfig "$(cat)" >> ${JSON.stringify(out)} 2>&1`],
+    { cwd: process.env.RUNNER, stdio: ["pipe", "ignore", "ignore"], detached: true });
+  child.stdin.end(config);
+  runner = { child, out };
+  process.on("exit", () => { try { process.kill(-child.pid, "SIGKILL"); } catch {} });
+}
+if (process.env.RUNNER) await startRunner();
 const r1 = await push();
+if (runner) {
+  for (let i = 0; i < 180 && !/Listening for Jobs/.test(ran()); i++) await sleep(1000);
+  const t0 = Date.now();
+  await sleep(60_000);
+  const j = await jobsOf(r1.id);
+  check("the listening runner is not offered the waiting job in 60 s", /Listening for Jobs/.test(ran())
+    && !/Running job/.test(ran()) && j[0]?.status === "waiting", { status: j[0]?.status, waited_s: Math.round((Date.now() - t0) / 1000) });
+}
 check("a push queues one push run", r1.id != null, r1);
 const run1 = await runOf(r1.id);
 const jobs1 = await jobsOf(r1.id);
 check("the run and its deploy job read waiting", run1?.status === "waiting" && jobs1.length === 1
   && jobs1[0].status === "waiting", { run: run1?.status, jobs: jobs1.map((j) => [j.name, j.status]) });
-const pend = await api("GET", `/repos/${REPO}/actions/runs/${r1.id}/pending_deployments`, "m7dr");
+const pend = await api("GET", `/repos/${REPO}/actions/runs/${r1.id}/pending_deployments`, R);
 check("pending_deployments lists production for the reviewer, who may approve", pend.status === 200
   && pend.body?.length === 1 && pend.body[0].environment.id === envId && pend.body[0].current_user_can_approve === true,
   { status: pend.status, body: JSON.stringify(pend.body).slice(0, 300) });
-const pendW = await api("GET", `/repos/${REPO}/actions/runs/${r1.id}/pending_deployments`, "m7dw");
+const pendW = await api("GET", `/repos/${REPO}/actions/runs/${r1.id}/pending_deployments`, W);
 check("the writer, not a reviewer, may not approve", pendW.body?.[0]?.current_user_can_approve === false,
   { can: pendW.body?.[0]?.current_user_can_approve });
 
 // ---- 4. Reviews
 const review = (who, run, state) => api("POST", `/repos/${REPO}/actions/runs/${run}/pending_deployments`, who,
   { environment_ids: [envId], state, comment: `${who} ${state}` });
-const byW = await review("m7dw", r1.id, "approved");
+const byW = await review(W, r1.id, "approved");
 check("the writer's approval is 422", byW.status === 422, { status: byW.status, message: byW.body?.message });
-const byA = await review("m7da", r1.id, "approved");
+const byA = await review(A, r1.id, "approved");
 check("the admin's bypass is 422 (can_admins_bypass false)", byA.status === 422, { status: byA.status });
 const still = await jobsOf(r1.id);
 check("the job still waits after both refusals", still[0]?.status === "waiting", { status: still[0]?.status });
-const byR = await review("m7dr", r1.id, "approved");
+const byR = await review(R, r1.id, "approved");
 check("the team reviewer's approval is 200", byR.status === 200, { status: byR.status, body: byR.body });
 const after = await jobsOf(r1.id);
-check("the approved job is queued for a runner", after[0]?.status === "queued", { status: after[0]?.status });
-const appr = await api("GET", `/repos/${REPO}/actions/runs/${r1.id}/approvals`, "m7dw");
+if (runner) {
+  const t1 = Date.now();
+  let j = after;
+  for (; Date.now() - t1 < 300_000 && j[0]?.status !== "completed"; j = await jobsOf(r1.id)) await sleep(3000);
+  check("after the approval the runner runs the job to success", j[0]?.conclusion === "success"
+    && /Running job: deploy/.test(ran()), { job: [j[0]?.status, j[0]?.conclusion], after_s: Math.round((Date.now() - t1) / 1000) });
+} else {
+  check("the approved job is queued for a runner", after[0]?.status === "queued", { status: after[0]?.status });
+}
+const appr = await api("GET", `/repos/${REPO}/actions/runs/${r1.id}/approvals`, W);
 check("approvals lists m7dr's approval of production", appr.status === 200 && appr.body?.length === 1
-  && appr.body[0].state === "approved" && appr.body[0].user?.login === "m7dr" && appr.body[0].environments?.[0]?.id === envId,
+  && appr.body[0].state === "approved" && appr.body[0].user?.login === R && appr.body[0].environments?.[0]?.id === envId,
   { body: JSON.stringify(appr.body).slice(0, 300) });
-const again = await review("m7dr", r1.id, "approved");
+const again = await review(R, r1.id, "approved");
 check("a second approval finds nothing waiting (422)", again.status === 422, { status: again.status });
 
 // ---- 5. A rejection
 const r2 = await push();
-const rej = await review("m7dr", r2.id, "rejected");
+const rej = await review(R, r2.id, "rejected");
 const run2 = await runOf(r2.id);
 const jobs2 = await jobsOf(r2.id);
 check("a rejection fails the job and the run", rej.status === 200 && jobs2[0]?.conclusion === "failure"
@@ -245,7 +295,7 @@ check("a rejection fails the job and the run", rej.status === 200 && jobs2[0]?.c
 // ---- 6. A delete
 const r3 = await push();
 const before3 = await jobsOf(r3.id);
-const del = await api("DELETE", `/repos/${REPO}/environments/production`, "m7da");
+const del = await api("DELETE", `/repos/${REPO}/environments/production`, A);
 let jobs3 = [];
 for (let i = 0; i < 10; i++) {
   jobs3 = await jobsOf(r3.id);
@@ -254,7 +304,7 @@ for (let i = 0; i < 10; i++) {
 }
 check("deleting the environment fails the job waiting on it", before3[0]?.status === "waiting" && del.status === 204
   && jobs3[0]?.conclusion === "failure", { before: before3[0]?.status, delete: del.status, after: [jobs3[0]?.status, jobs3[0]?.conclusion] });
-const gone = await api("GET", `/repos/${REPO}/environments/production`, "m7da");
+const gone = await api("GET", `/repos/${REPO}/environments/production`, A);
 check("the deleted environment is 404", gone.status === 404, { status: gone.status });
 rmSync(dir, { recursive: true, force: true });
 

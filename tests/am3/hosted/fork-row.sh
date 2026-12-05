@@ -95,6 +95,9 @@ site_day() {
   local extra
   extra=$(live_settings graft-m4a-site-a |
     jq -r --arg s "$sets" '[.result.bindings[] | select(.type == "plain_text" and (.name | test("^GRAFTYARD_")) and (.name | test($s) | not)) | "--var \(.name)=\(.text)"] | join(" ")')
+  # SITE_DROP (a name regex) leaves those live flags out; SITE_ADD (`--var K=V ...`) adds flags (BF-86's row).
+  [ -n "${SITE_DROP:-}" ] && extra=$(echo "$extra" | sed -E "s/--var ($SITE_DROP)=[^ ]*//g; s/  +/ /g; s/^ //; s/ $//")
+  extra="$extra${SITE_ADD:+ $SITE_ADD}"
   # INSIGHTS=1 (fb1, the lead: F206 is on main) keeps the consumer: `--insights` sets both vars, the binding and
   # `global_fetch_strictly_public` again, through EXTRA, which row.sh splices into the deploy line.
   if [ "${INSIGHTS:-}" = 1 ]; then
