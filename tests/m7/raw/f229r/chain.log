@@ -1,0 +1,32 @@
+2026-12-05T16:47:58Z step state
+2026-12-05T16:48:11Z step state exit 0
+2026-12-05T16:48:11Z step site1
+2026-12-05T16:49:30Z step site1 exit 0
+2026-12-05T16:49:30Z step edge
+2026-12-05T16:51:01Z watch spend: graft-m2b today $1.58; the row $0.01 since $1.57 (stop $0.74); 173 s of 10800 s
+2026-12-05T16:51:19Z step edge exit 0
+2026-12-05T16:51:19Z step setup
+2026-12-05T16:52:02Z step setup exit 0
+2026-12-05T16:52:02Z step site2
+2026-12-05T16:53:20Z step site2 exit 0
+2026-12-05T16:53:20Z step windows
+2026-12-05T16:53:22Z step windows exit 0
+2026-12-05T16:53:22Z step doomed
+2026-12-05T16:53:37Z step doomed exit 0
+2026-12-05T16:53:37Z step young
+2026-12-05T16:54:04Z watch spend: graft-m2b today $1.6; the row $0.03 since $1.57 (stop $0.74); 356 s of 10800 s
+2026-12-05T16:57:06Z watch spend: graft-m2b today $1.62; the row $0.05 since $1.57 (stop $0.74); 538 s of 10800 s
+2026-12-05T17:00:12Z watch spend: graft-m2b today $1.63; the row $0.06 since $1.57 (stop $0.74); 724 s of 10800 s
+2026-12-05T17:03:14Z watch spend: graft-m2b today $1.65; the row $0.08 since $1.57 (stop $0.74); 906 s of 10800 s
+2026-12-05T17:06:17Z watch spend: graft-m2b today $1.67; the row $0.1 since $1.57 (stop $0.74); 1089 s of 10800 s
+2026-12-05T17:09:19Z watch spend: graft-m2b today $1.68; the row $0.11 since $1.57 (stop $0.74); 1271 s of 10800 s
+2026-12-05T17:09:44Z step young exit 0
+2026-12-05T17:09:44Z step race
+2026-12-05T17:12:23Z watch spend: graft-m2b today $1.71; the row $0.14 since $1.57 (stop $0.74); 1455 s of 10800 s
+2026-12-05T17:15:25Z watch spend: graft-m2b today $1.72; the row $0.15 since $1.57 (stop $0.74); 1637 s of 10800 s
+2026-12-05T17:18:27Z watch spend: graft-m2b today $1.74; the row $0.17 since $1.57 (stop $0.74); 1819 s of 10800 s
+2026-12-05T17:22:29Z watch spend: graft-m2b today $1.76; the row $0.19 since $1.57 (stop $0.74); 2061 s of 10800 s
+2026-12-05T17:25:32Z watch spend: graft-m2b today $1.78; the row $0.21 since $1.57 (stop $0.74); 2243 s of 10800 s
+2026-12-05T17:26:15Z teardown (exit 143)
+2026-12-05T17:27:31Z siteoff exit 0
+2026-12-05T17:27:37Z revert exit 0
