@@ -2546,23 +2546,49 @@ mod tests {
         assert_eq!(Names::read_json(&f, &serde_json::json!({ "solo": 2 }))["solo"], serde_json::json!([]));
     }
 
-    /// F229: a network chain's dep read (its `fold_bytes`) decodes as the root's `Repo` group reads it, to the forks
-    /// a network GC run checks its members against. With no `Network` arm every run was refused `NotRead`.
-    #[test]
-    fn a_root_reads_its_network_chain_as_a_dependency() {
-        use graftyard_types::{ChainId, DbId, NetworkId, RepoId};
-        let n = NetworkId::of_root(RepoId(DbId(65545)));
-        let mut f = graftyard_git::network::NetworkFold::new(n);
-        f.forks.insert(RepoId(DbId(65546)), RepoId(DbId(65545)));
-        f.forks.insert(RepoId(DbId(65547)), RepoId(DbId(65546)));
-        let bytes = super::Network::fold_bytes(&f);
-        match Repo::dep(ChainId::Network(n), &bytes) {
-            Ok(graftyard_identity::IdentityDep::Network(r)) => {
-                assert_eq!(r.network, Some(n));
-                assert_eq!(r.forks, f.forks);
+    /// Every dep as the site's host hands it to `decide` (`read_deps`): the source group's `fold_bytes`, then the
+    /// reader's `Repo::dep`. A dep that does not decode fails here, where the host would refuse `NotRead`.
+    fn site_wire(c: graftyard_types::ChainId, d: graftyard_identity::IdentityDep) -> graftyard_identity::IdentityDep {
+        use graftyard_identity::IdentityDep as D;
+        let bytes = match d {
+            D::Network(r) => {
+                super::Network::fold_bytes(&super::git::network::NetworkFold { network: r.network, forks: r.forks })
             }
-            other => panic!("network dep: {other:?}"),
-        }
+            D::Repo(b) => super::codec::to_bytes(&Some(b)),
+            D::Authz(f) => super::Authz::fold_bytes(&f),
+            D::Names(f) => Names::fold_bytes(&f),
+            D::Tokens(f) => super::Tokens::fold_bytes(&f),
+        };
+        Repo::dep(c, &bytes).unwrap_or_else(|e| panic!("{c}: the site's dep decode refused: {e}"))
+    }
+
+    /// F229, past the decode (the lead's condition for run 3): a root and its fork, every dep crossing the site's
+    /// codecs, each member read crossing `{"gcRoots": true}`'s JSON as `archive::member_roots` reads it, and each
+    /// command crossing `commit_gc`'s JSON. An expiring network run commits, the fork sends `Seen`, and the root's
+    /// confirming run commits with no refusal: `confirmed` names the expiring run.
+    #[test]
+    fn a_network_gc_run_commits_and_confirms_through_the_site_s_codecs() {
+        use crate::git_common::net::*;
+        use crate::git_common::*;
+        use graftyard_git::gc::{self, GcCmd, NetworkStep};
+        let mut w = net_world();
+        w.ident.wire = Some(site_wire);
+        let e = expire(&mut w);
+        assert_eq!(gc::confirmed(&*w.fold().core), None);
+        assert!(matches!(seen(&mut w), Ok(RepoOut::Gc)), "the fork's Seen");
+        let m: gc::MemberRoots = serde_json::from_value(serde_json::json!(member(&mut w, FORK))).unwrap();
+        let (at, f) = (leader_index(&w), w.fold());
+        let root = gc::RunInputs::read(&*f.core, at, f.refs().into_iter().map(|(_, o)| o), Vec::new());
+        let s = gc::network_step(&*f.core, root, &[m]);
+        let NetworkStep::Run { inputs, members, confirms } = s else { panic!("not a run: {s:?}") };
+        assert_eq!(confirms, Some(e));
+        refresh(&mut w);
+        let run = Box::new(inputs.network(stored(30), None, members, confirms));
+        let cmd = RepoCmd::Gc(GcCmd::Collect { run, forks: vec![FORK], request: w.rid() });
+        let cmd: RepoCmd = serde_json::from_value(serde_json::to_value(&cmd).unwrap()).unwrap();
+        let o = w.commit(cmd);
+        assert!(matches!(o, Ok(RepoOut::Gc)), "the confirming run: {o:?}");
+        assert_eq!(gc::confirmed(&*w.fold().core), Some(e));
     }
 
     /// Repository formats the site deliberately does not read, each with why. Every other `REPO_FORMAT_*` constant in
