@@ -261,6 +261,54 @@ fn a_confirming_run_needs_each_member_read_at_or_after_its_seen() {
     assert_eq!(gc::confirmed(&*w.fold().core), Some(e));
 }
 
+/// The lead's case for the forced pass: a quiet root holding an unconfirmed expiring run, and one idle fork with no
+/// `Seen`. The root's plan runs every pass, yet the planner sends `Seen` rather than a run; a run proposed anyway (a
+/// planner on a stale member read) is refused `NotSeen`; after the `Seen` the next pass confirms; and once confirmed
+/// the quiet root waits again, so the pass neither skips the gate nor spins.
+#[test]
+fn a_quiet_root_s_forced_pass_waits_for_the_idle_fork_s_seen_then_stops() {
+    let mut w = net_world();
+    let e = expire(&mut w);
+    let pass = |w: &mut World| {
+        let later = Timestamp(w.now.0 + 2 * DAY);
+        gc::plan(&*w.fold().core, later, true, 1, true)
+    };
+    assert_eq!(pass(&mut w), gc::Plan::Run { expire: Vec::new() }, "quiet, but unconfirmed: it runs");
+    assert_eq!(step(&mut w, Vec::new()), NetworkStep::Seen(vec![FORK]), "the planner sends Seen, not a run");
+    let NetworkStep::Run { inputs, members, .. } = force_run(&mut w, e) else { unreachable!() };
+    assert_eq!(commit_run(&mut w, &inputs, members, Some(e)), Err(RepoErr::Gc(GcErr::NotSeen(FORK))));
+    assert_eq!(gc::confirmed(&*w.fold().core), None);
+    assert_eq!(pass(&mut w), gc::Plan::Run { expire: Vec::new() }, "still unconfirmed after the refusal");
+    assert!(matches!(seen(&mut w), Ok(RepoOut::Gc)));
+    let s = step(&mut w, Vec::new());
+    assert!(matches!(&s, NetworkStep::Run { confirms: Some(c), .. } if *c == e), "{s:?}");
+    assert!(matches!(run(&mut w, s, 16, None), Ok(RepoOut::Gc)));
+    assert_eq!(gc::confirmed(&*w.fold().core), Some(e));
+    assert_eq!(pass(&mut w), gc::Plan::Wait, "confirmed and quiet: the forced pass ends");
+}
+
+/// The root's planner keeps every member's `gc_start` wait (`TooYoung`'s rule, at the root's `ref_log_keep_ms`): a
+/// fork whose GC started after the root's is young until its own start plus the window, and one that never started
+/// is young for good.
+#[test]
+fn the_planner_withholds_expiry_while_a_member_s_gc_start_is_young() {
+    let mut w = net_world();
+    let f = w.fold();
+    let core = &*f.core;
+    let keep = gc::windows(core).ref_log_keep_ms;
+    let root_start = gc::start(core).unwrap();
+    let mut m = gc::MemberRoots::read(core, FORK, Index(1), Vec::new());
+    // The fork started 10 days after the root: at root start + keep + 1 ms the root is old enough, the fork is not.
+    let fork_at = Timestamp(root_start.at.0 + 10 * DAY);
+    m.start = Some(gc::GcStart { index: Index(9), at: fork_at });
+    let at = |t: u64| Timestamp(t);
+    assert_eq!(gc::young_member(core, at(root_start.at.0 + keep + 1), &[m.clone()]), Some(FORK));
+    assert_eq!(gc::young_member(core, at(fork_at.0 + keep - 1), &[m.clone()]), Some(FORK));
+    assert_eq!(gc::young_member(core, at(fork_at.0 + keep), &[m.clone()]), None);
+    m.start = None;
+    assert_eq!(gc::young_member(core, at(fork_at.0 + 100 * DAY), &[m]), Some(FORK), "never started: young");
+}
+
 /// The run as the planner would build it with no `Seen` check, for the refusal tests.
 fn force_run(w: &mut World, e: Index) -> NetworkStep {
     let m = member(w, FORK);

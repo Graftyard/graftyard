@@ -399,16 +399,19 @@ impl ArchiveHost for SiteHost<'_> {
             let Some(c) = core.as_ref() else { return git::gc::Plan::Wait };
             let fold = &c.m.group_fold().fold;
             let ChainId::Repo(repo) = c.join.chain else { return git::gc::Plan::Wait };
-            // BF-84 on a shared test install: `GRAFTYARD_GC_CHAINS=<repo id>,..` limits GC to those repositories, so
-            // the row's switch does not start a run, and a shard, on every older network the install holds. A
-            // product build ignores the variable.
+            let network = git::tiers::network(&*fold.core, repo);
+            // BF-84 on a shared test install: `GRAFTYARD_GC_CHAINS=<repo id>,..` limits GC to those repositories, and
+            // to every fork of a listed network root (F229's row forks mid-run), so the row's switch does not start a
+            // run, and a shard, on every older network the install holds. A product build ignores the variable.
             #[cfg(feature = "test-faults")]
             if let Some(only) = var("GRAFTYARD_GC_CHAINS")
-                && !only.split(',').any(|r| r.trim().parse::<i64>().ok() == Some(repo.0.0))
+                && !only
+                    .split(',')
+                    .filter_map(|r| r.trim().parse::<i64>().ok())
+                    .any(|r| r == repo.0.0 || r == network.root().0.0)
             {
                 return git::gc::Plan::Wait;
             }
-            let network = git::tiers::network(&*fold.core, repo);
             // A fork's chain is never a network's only member (F229): it keeps every generation.
             if network.root() != repo {
                 return git::gc::plan(&*fold.core, now, on, 2, expiry);
@@ -459,11 +462,20 @@ impl ArchiveHost for SiteHost<'_> {
         let var = |k: &str| self.h.env.var(k).ok().map(|v| v.to_string());
         let (gc_on, expiry) =
             (git::gc::enabled(var("GRAFTYARD_GC").as_deref()), git::gc::enabled(var("GRAFTYARD_GC_EXPIRE").as_deref()));
+        // Every member's `gc_start` must be `ref_log_keep_ms` old too, as `decide` refuses (`TooYoung`).
         let expire = {
             let core = self.h.core.borrow();
             let c = core.as_ref().filter(|c| c.m.role() == Role::Leader)?;
-            match git::gc::plan(&*c.m.group_fold().fold.core, Timestamp(now_ms()), gc_on, 1, expiry) {
-                git::gc::Plan::Run { expire } => expire,
+            let (fold, now) = (&*c.m.group_fold().fold.core, Timestamp(now_ms()));
+            match git::gc::plan(fold, now, gc_on, 1, expiry) {
+                git::gc::Plan::Run { expire } if !expire.is_empty() => match git::gc::young_member(fold, now, &members)
+                {
+                    Some(m) => {
+                        console_log!("network gc {}: expiry withheld: repo:{} is young", network.0.0, m.0.0);
+                        Vec::new()
+                    }
+                    None => expire,
+                },
                 _ => Vec::new(),
             }
         };

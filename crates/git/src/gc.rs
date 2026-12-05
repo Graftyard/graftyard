@@ -1128,6 +1128,21 @@ pub struct MemberRoots {
     pub roots: Vec<ObjectId>,
     pub packs: Vec<PackId>,
     pub root_seen: Option<(Index, Index)>,
+    /// The member's `gc_start`, which `young_member` reads. Absent from a member of an older release: young.
+    #[serde(default)]
+    pub start: Option<GcStart>,
+}
+
+/// The first member whose GC started less than the root's `ref_log_keep_ms` before `now`, or has not started: a run
+/// that expired now would be refused `TooYoung`, so the root's planner expires nothing yet rather than have the shard
+/// build a run's packs on every pass for `decide` to refuse.
+pub fn young_member(
+    core: &(impl Read + ?Sized),
+    now: Timestamp,
+    members: &[MemberRoots],
+) -> Option<graftyard_types::RepoId> {
+    let keep = windows(core).ref_log_keep_ms;
+    members.iter().find(|m| m.start.is_none_or(|s| now.0 < s.at.0.saturating_add(keep))).map(|m| m.repo)
 }
 
 impl MemberRoots {
@@ -1148,6 +1163,7 @@ impl MemberRoots {
             roots,
             packs: crate::repo::gc_packs(core),
             root_seen: root_seen(core),
+            start: start(core),
         }
     }
 }
