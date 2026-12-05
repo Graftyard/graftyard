@@ -11,9 +11,11 @@ P=${1:?prefix}
 if [ "$P" = vault ]; then
   A=$CLOUDFLARE_VAULT_ACCOUNT_ID; T=CLOUDFLARE_VAULT_API_TOKEN; B=${2:?bucket}; S=${3:?script}
   r2() { R2_ACCOUNT=$A R2_TOKEN_VAR=$T python3 tests/m5/vaulthosted/r2.py "$B" "$@" | tail -1; }
-  r2 lock-clear; r2 empty; r2 bucket-delete
+  # The script first, so its pull cron writes nothing after the empty (graft-m7p's bucket kept one `feed/` object), and
+  # the empty twice when an object refused its delete.
   curl -s -X DELETE -H "Authorization: Bearer ${!T}" "https://api.cloudflare.com/client/v4/accounts/$A/workers/scripts/$S?force=true" |
     jq -c --arg s "$S" '{script: $s, deleted: .success, errors: [.errors[]?.code]}'
+  r2 lock-clear; r2 empty | tee /dev/stderr | grep -q '"left": 0' || { sleep 10; r2 empty; }; r2 bucket-delete
   sleep 5
   curl -s -H "Authorization: Bearer ${!T}" "https://api.cloudflare.com/client/v4/accounts/$A/r2/buckets?per_page=1000" |
     jq -c --arg b "$B" '{vault_bucket_left: [.result.buckets[].name | select(. == $b)]}'
