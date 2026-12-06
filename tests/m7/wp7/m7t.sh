@@ -26,6 +26,9 @@ import json,sys; b=json.load(sys.stdin)["result"]["bindings"]
 print(next(x["text"] for x in b if x["name"]=="GRAFTYARD_SITES"))' >"$K/$1/sites.json"
 }
 spend() { PREFIX=$P timeout 100 python3 tests/fanout/acctcost.py "$(cat "$L/start.iso")" 2>&1 | head -1; }
+# The row cap: the dollars in $L/cap when it holds a number, else $1, read at each check (as m7p.sh's `row_cap`), so
+# an operator's raise applies to the next check. The precreate's $2.5 is a step stop, not the row cap.
+row_cap() { local c; c=$(tr -d '[:space:]$' 2>/dev/null <"$L/cap"); [[ $c =~ ^[0-9]+([.][0-9]+)?$ ]] && echo "$c" || echo "$1"; }
 gate() { # $1: dollars; exits 3 past it. A read that is not JSON is retried; 5 failed reads pass the gate this once
   # (the next read decides), since only a real read over the line stops the row.
   local s t
@@ -218,7 +221,7 @@ check)
   mark T8
   ;;
 spend)
-  gate 8; echo "exit $?"
+  c=$(row_cap 8); gate "$c"; echo "exit $? (cap \$$c)"
   CLOUDFLARE_ACCOUNT_ID=$CLOUDFLARE_VAULT_ACCOUNT_ID CLOUDFLARE_API_TOKEN=$CLOUDFLARE_VAULT_API_TOKEN spend | sed 's/^/vault /' | log spend
   ;;
 down)
