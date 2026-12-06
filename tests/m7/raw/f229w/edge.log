@@ -1,0 +1,30 @@
+2026-12-06T12:54:28Z
+2bcee0775
+live_guard: graft-m2b-edge: /settings and the deployed version ce30b589 disagree on bindings: {"settings_only":[],"deployed_only":["SLO_STREAM"]}
+graft-m2b today $1.15; the row $0.0 since $1.15 (stop $0.50); 85 s of 10800 s
+18.16 graft-m2b-site-a build 2bcee0775: reader 41475c941 ok
+18.16 graft-m2b-site-b build 2bcee0775: reader 41475c941 ok
+18.16 graft-m2b-site-c build 2bcee0775: reader 41475c941 ok
+16.4 graft-m2b-site-a build 2bcee0775: reader 25b0bcac0 ok
+16.4 graft-m2b-site-b build 2bcee0775: reader 25b0bcac0 ok
+16.4 graft-m2b-site-c build 2bcee0775: reader 25b0bcac0 ok
+33.1 graft-m2b-site-a build 2bcee0775: reader 41475c941 ok
+33.1 graft-m2b-site-b build 2bcee0775: reader 41475c941 ok
+33.1 graft-m2b-site-c build 2bcee0775: reader 41475c941 ok
+32.34 graft-m2b-site-a build 2bcee0775: reader 38016495c ok
+32.34 graft-m2b-site-b build 2bcee0775: reader 38016495c ok
+32.34 graft-m2b-site-c build 2bcee0775: reader 38016495c ok
+readers ok
+live_settings: WARNING (F297) graft-m2b-edge: /settings disagrees with the deployed version ce30b589: {"settings_only":[],"deployed_only":["SLO_STREAM"]}; reading the deployed version
+FORMATS_ENABLED adds: ,18.16,16.4,33.1,32.34
+kept as live: FORMATS_ENABLED LOGINS 
+before {"script":"graft-m2b-edge","created_on":"2026-12-06T09:38:18.649361Z","versions":["ce30b589-3d56-4921-9b4f-aa360a1e6a6d 100"]}
+deploy exit 0
+Current Version ID: 98a9f0a1-6faf-4a9b-9f68-7e8897f9250f
+plain-text diff (only FORMATS_ENABLED may change):
+<   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,32.18,18.3,18.11,32.17,32.45,32.46,18.18,32.53",
+>   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,32.18,18.3,18.11,32.17,32.45,32.46,18.18,32.53,18.16,16.4,33.1,32.34",
+binding names added or dropped: {"added":[],"dropped":["SLO_STREAM"]}
+after {"script":"graft-m2b-edge","created_on":"2026-12-06T12:54:43.46817Z","versions":["98a9f0a1-6faf-4a9b-9f68-7e8897f9250f 100"]}
+GET /api/v3/meta on m2b: 200
+graft-m2b today $1.15; the row $0.0 since $1.15 (stop $0.50); 181 s of 10800 s

@@ -1,0 +1,11 @@
+{"at":"2026-12-06T13:35:14.660Z","phase":"afterdrop","confirmed":29,"packs":[{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"},{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"}]}
+{"at":"2026-12-06T13:37:15.954Z","phase":"afterdrop","confirmed":29,"packs":[{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"},{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"}]}
+{"at":"2026-12-06T13:39:17.321Z","phase":"afterdrop","confirmed":29,"packs":[{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"},{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"}]}
+{"at":"2026-12-06T13:41:18.556Z","phase":"afterdrop","confirmed":29,"packs":[{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"},{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"}]}
+{"at":"2026-12-06T13:43:19.716Z","phase":"afterdrop","confirmed":29,"packs":[{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"},{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"}]}
+{"at":"2026-12-06T13:45:20.961Z","phase":"afterdrop","confirmed":29,"packs":[{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"},{"id":"MF7J94QA","buckets":"0:PM 1:PM 2:PM"}]}
+{"at":"2026-12-06T13:47:22.135Z","phase":"afterdrop","confirmed":29,"packs":[{"id":"MF7J94QA","buckets":"0:-- 1:-- 2:--"},{"id":"MF7J94QA","buckets":"0:-- 1:-- 2:--"}]}
+{"at":"2026-12-06T13:48:10.576Z","phase":"afterdrop","shard":0,"err":"error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503","fsck":null,"X":null,"tips":"0/5"}
+{"at":"2026-12-06T13:48:10.576Z","phase":"afterdrop","shard":1,"err":"error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503","fsck":null,"X":null,"tips":"0/5"}
+{"at":"2026-12-06T13:48:10.576Z","phase":"afterdrop","shard":2,"err":"error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503","fsck":null,"X":null,"tips":"0/5"}
+{"at":"2026-12-06T13:48:10.576Z","phase":"afterdrop","held":2,"pass":false}

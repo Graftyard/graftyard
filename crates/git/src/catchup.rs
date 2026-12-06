@@ -354,6 +354,10 @@ pub struct Report {
     /// (the catch-up's, plus the rehydrate tail's when it rehydrated). The shard's log lines carry it, so a hosted row
     /// counts the hits: a chain whose fork merges carry whole packs never needs one.
     pub backstop: usize,
+    /// F229: the committed loads this call completed through the rescue (`rescue`), the rehydrate's tail and its
+    /// catch-up together. The shard's catch-up and rehydrate lines carry it: a missed rescue pages, and this is the
+    /// only trace of one that worked (`tests/m7/results/f229-rescue-plan.md`, line 6.2).
+    pub rescued: usize,
 }
 
 /// A catch-up's or a rehydrate tail's time per part of applying its log pages, summed over the pages: `make_room`
@@ -704,13 +708,13 @@ pub fn rescue_missed(e: &str) -> bool {
 /// disk. The root's GC read names the packs that may hold them (`crate::gc::GcRead::rescue`: an unconfirmed expiring
 /// run's consumed packs, then the packs the set keeps, the confirming run's live pack among them). `None` when the
 /// root names none, so the caller's `Unresolved` stands as before; otherwise how many of `plan`'s packs the disk does
-/// not hold still miss.
+/// not hold still miss, and how many the rescue completed.
 async fn rescue<I: ShardIo, L: ChainLog>(
     io: &I,
     log: &L,
     network: NetworkId,
     plan: &[Load],
-) -> Result<Option<usize>, StoreError> {
+) -> Result<Option<(usize, usize)>, StoreError> {
     let Some(g) = log.head(ChainId::Repo(network.root())).await?.gc else { return Ok(None) };
     let ids = g.rescue();
     if ids.is_empty() {
@@ -722,7 +726,8 @@ async fn rescue<I: ShardIo, L: ChainLog>(
     let held = io.have(&sums).await?;
     let left: Vec<&Load> = plan.iter().zip(&sums).filter(|(_, s)| !held.contains(s)).map(|(l, _)| l).collect();
     let done = io.rescue(&packs, &left).await?;
-    Ok(Some(done.iter().filter(|d| !**d).count()))
+    let ok = done.iter().filter(|d| **d).count();
+    Ok(Some((done.len() - ok, ok)))
 }
 
 /// The work a page's entries ask for: a catch-up applies their packs and ref changes and saves its cursor; a
@@ -758,6 +763,8 @@ struct Tally {
     ms: PageMs,
     /// The packs and bytes this call applied, against its `Piece`.
     took: (usize, u64),
+    /// Loads F229's rescue completed (`Report::rescued`).
+    rescued: usize,
 }
 
 /// Why a range stopped early.
@@ -944,8 +951,11 @@ async fn apply_page<I: ShardIo, S: Saved, L: ChainLog>(
             match ingested {
                 Ok(n) => t.packs += n,
                 Err(n) => match rescue(io, log, net, &plan).await? {
-                    Some(0) => t.packs += plan.len(),
-                    Some(m) => {
+                    Some((0, done)) => {
+                        t.packs += plan.len();
+                        t.rescued += done;
+                    }
+                    Some((m, _)) => {
                         let e = unresolved(chain, m, from, last);
                         return Err(Stop::Unresolved(StoreError(format!("{RESCUE_MISSED}{}", e.0))));
                     }
@@ -980,8 +990,8 @@ async fn apply_page<I: ShardIo, S: Saved, L: ChainLog>(
             let ingested = ingest_all(io, &plan, &promoted, &mut t.calls).await?;
             if let Err(n) = ingested {
                 match rescue(io, log, state.tail.network, &plan).await? {
-                    Some(0) => {}
-                    Some(m) => {
+                    Some((0, done)) => t.rescued += done,
+                    Some((m, _)) => {
                         let e = unresolved(chain, m, from, last);
                         return Err(Stop::Unresolved(StoreError(format!("{RESCUE_MISSED}{}", e.0))));
                     }
@@ -1214,6 +1224,7 @@ pub async fn catch_up<I: ShardIo, S: Saved, L: ChainLog>(
         *run = Run { until: Some(to.clone()), room: t.room, tail: carry };
     }
     Ok(Report {
+        rescued: t.rescued,
         room_calls: t.room_calls,
         backstop: retried,
         behind,
@@ -1729,6 +1740,7 @@ async fn rehydrate<I: ShardIo, S: Saved, L: ChainLog>(
     let mut pages_ms = t.ms;
     pages_ms.add(&c.ms);
     Ok(Report {
+        rescued: t.rescued + c.rescued,
         room_calls: t.room_calls + c.room_calls,
         backstop: retried,
         behind: false,

@@ -27,6 +27,16 @@
 //             between its validate and its commit send (`x-graft-push-hold-ms`), so pushes validated before the run
 //             commit after it. Each result: HTTP status, report-status, and the root's `expired` before the push and
 //             after its answer
+//   rescue    line 6.1 (tests/m7/results/f229-rescue-plan.md, in place of `race` and `young`): from F229_RESCUE_LEAD_MS
+//             (60 s) before the earliest expiring run until the root's `expired` is set, every 15 s P_i as in `race`,
+//             with `x-graft-push-hold-until-expired` (300 s asked, the edge caps it at 240 s) and `x-graft-test-walked`
+//             past any index: each waits at the edge after its validate until the root's expiring run commits, then
+//             commits about 5 s after it. The order check, on the fork's log: every committed P's entry is after the
+//             run's commit and before the fork's `Seen` of it, or the stage is invalid (exit 6, the chain tears down)
+//   probe     lines 6.2 and 6.3, run by `rescue` 30 s after the run expired, before the confirming run: `/_bed/catchup` on the fork's shards
+//             0, 1 and 2 (each answer's `rescued`), then a fork clone pinned to each: every committed P tip, X, fsck
+//   afterdrop line 6.4: once the expiring run's held packs are gone from every bucket, every shard torn down
+//             (`teardown.py --sweep`), then the fork cloned pinned to each shard: every committed P tip, X, fsck
 //   guard     line 7: a push on the fork's `main` (never on x, which may have expired) with `x-graft-test-walked: 0`
 //             (expect 503 GcBehind once an expiring network run committed), then without it (expect it to commit)
 //   state     the root's GC read (network runs, expired, confirmed, kept packs) and the fork's `Seen` (gcRoots)
@@ -157,6 +167,61 @@ async function until(what, f, ms = 15_000, wall = 3_600_000) {
     if (d.passed()) throw new Error(`${phase}: no ${what} within ${wall / 1000} s`);
     await sleep(ms);
   }
+}
+// The fork's log on its leader (`/_bed/log`), every page.
+async function forkLog() {
+  const all = [];
+  for (let from = 1; ;) {
+    const r = await bed(`/_bed/log?repo=${state.fork}&from=${from}`);
+    if (r.status !== 200 || !Array.isArray(r.json)) throw new Error(`${phase}: /_bed/log ${r.status} ${r.text}`);
+    if (!r.json.length) return all;
+    all.push(...r.json);
+    from = r.json.at(-1).index + 1;
+  }
+}
+// The fork (or `name`) cloned pinned to `shard` (null: unpinned), with whether it has each of `objs`, and fsck.
+function pinnedClone(name, shard, objs, tag) {
+  const dir = `${HOME}/${tag}-${name}-${shard ?? "u"}`;
+  rmSync(dir, { recursive: true, force: true });
+  const h = shard == null ? [] : ["-c", `http.extraHeader=x-graft-shard: ${shard}`, "-c", `http.extraHeader=x-bed-token: ${BED}`];
+  let err = null;
+  try {
+    execFileSync("git", [...h, "clone", "-q", "--mirror", remote(name), dir], { stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 });
+  } catch (e) { err = String(e.stderr ?? e).split("\n").find((l) => /fatal|error/.test(l))?.slice(0, 160) ?? "failed"; }
+  const has = (o) => { try { git(dir, "cat-file", "-e", o); return true; } catch { return false; } };
+  let fsck = null;
+  if (!err) { try { git(dir, "fsck", "--connectivity-only", "--no-progress"); fsck = "ok"; } catch (e) { fsck = String(e.stderr ?? e).slice(0, 200); } }
+  const got = err ? null : objs.filter(has);
+  rmSync(dir, { recursive: true, force: true });
+  return { repo: name, shard: shard ?? "unpinned", err, fsck, has: got };
+}
+// The rescue stage's committed P tips, and whether a clone row has them all and X.
+const rescueTips = () => (state.p ?? []).filter((p) => p.committed && p.rescue).map((p) => p.tip);
+const whole = (row, tips) => !row.err && row.fsck === "ok" && row.has.includes(state.x.X) && tips.every((t) => row.has.includes(t));
+// Line 6.1's order check, on the fork's log: each committed rescue P's entry after the expiring run (`at`) and before
+// the fork's `Seen` of it. False when the stage is invalid (exit 6) or no P committed (exit 5).
+async function orderCheck() {
+  const gc = await rootGc();
+  const run = gc?.runs.find((r) => r.index === gc.expired);
+  const seen = (await forkSeen()) ?? null;
+  const log = await forkLog();
+  const committed = state.p.filter((p) => p.rescue && p.committed);
+  const order = committed.map((p) => {
+    const e = log.find((e) => e.committed && (e.refs ?? []).some(([name, tip]) => name === p.ref && tip === p.tip));
+    const after = !!e && !!run && e.at > run.at;
+    // A `Seen` of a newer run hides when this run's was: the stage cannot show its order, so it is invalid.
+    const before = !!e && (seen == null || seen[0] < gc.expired || (seen[0] === gc.expired && e.index < seen[1]));
+    return { i: p.i, entry: e?.index ?? null, entry_at: e?.at ?? null, after_run: after, before_seen: before, ok: after && before };
+  });
+  state.rescue = { expired: gc?.expired ?? null, run_at: run?.at ?? null, seen, order };
+  save();
+  const valid = order.every((o) => o.ok);
+  out({ phase: "rescue", expired: gc?.expired ?? null, run_at: run?.at ?? null, fork_seen: seen, pushes: state.p.filter((p) => p.rescue).length,
+    committed: committed.length, harness_timeouts: state.p.filter((p) => p.harness).length, order, valid,
+    pass: valid && committed.length > 0 });
+  if (!valid) process.exitCode = 6;
+  else if (!committed.length) process.exitCode = 5;
+  return valid && committed.length > 0;
 }
 const summary = (gc) => gc && {
   runs: gc.runs.map((r) => r.index), expired: gc.expired, confirmed: gc.confirmed,
@@ -346,6 +411,109 @@ const phases = {
       pass: raced.length > 0 && raced.every((p) => p.committed || p.status === 503) });
   },
 
+  async rescue() {
+    const wallD = deadline(Number(args[0] ?? 3600) * 1000);
+    state.p = state.p ?? [];
+    let i = state.p.length;
+    const off = await offset();
+    const earliest = toOrb(state.x.cruft.at + WIN, off);
+    const from = earliest - Number(process.env.F229_RESCUE_LEAD_MS ?? 60_000);
+    out({ phase, cruft_at_edge: new Date(state.x.cruft.at).toISOString(), earliest_orb: new Date(earliest).toISOString(),
+      pushes_from_orb: new Date(from).toISOString() });
+    const late = deadline(Math.max(0, earliest - Date.now()) + 120_000 + LATE);
+    for (;;) {
+      const gc = await rootGc();
+      if (gc?.expired != null) { process.exitCode = 5; return out({ phase, error: `expired ${gc.expired} before the first push` }); }
+      if (Date.now() >= from) break;
+      if (wallD.passed()) { process.exitCode = 5; return out({ phase, error: "the wall came before the earliest expiring run" }); }
+      out({ phase, waiting: summary(gc) });
+      await sleep(Math.min(30_000, Math.max(1_000, from - Date.now())));
+    }
+    // Each P is held at the edge until the expiring run commits; the harness stops sending once it has.
+    const hdrs = { "x-graft-push-hold-until-expired": "300000", "x-graft-test-walked": "1000000000", "x-bed-token": BED };
+    const inflight = [];
+    let expired = null;
+    while (expired == null) {
+      if (late.passed() || wallD.passed()) {
+        process.exitCode = 5;
+        out({ phase, error: `no expiring run within the planned moment plus ${(120_000 + LATE) / 1000} s` });
+        break;
+      }
+      const n = i++;
+      inflight.push(pushP(n, hdrs).then((r) => {
+        const row = { ...r, rescue: true, harness: /hold-until-expired timed out/.test(r.body ?? "") || undefined, t: Date.now() };
+        state.p.push(row);
+        save();
+        out({ phase, ...row });
+      }));
+      await sleep(Number(process.env.F229_RESCUE_EVERY_MS ?? 15_000));
+      expired = (await rootGc())?.expired ?? null;
+    }
+    // A P that commits does so about 5 s after the run; one sent as the run committed holds to its cap and answers 503.
+    // So the order check and `probe` go on 30 s after `expired` was seen, before the confirming run, and wait for the
+    // stragglers only after.
+    const all = Promise.all(inflight);
+    await Promise.race([all, sleep(30_000)]);
+    if (expired == null || !(await orderCheck())) return;
+    // A probe that fails is a finding, not a reason to stop: the row goes on to the confirming run and `afterdrop`.
+    await phases.probe();
+    if (process.exitCode === 4) { state.probe_failed = true; save(); process.exitCode = undefined; }
+    await all;
+    await orderCheck();
+  },
+
+  async probe() {
+    const tips = rescueTips();
+    const res = [];
+    for (const shard of [0, 1, 2]) {
+      const before = (await rootGc())?.confirmed ?? null;
+      let r = null;
+      for (let k = 0; k < 6; k++) {
+        r = await bed(`/_bed/catchup?repo=${state.fork}&shard=${shard}`, {});
+        if (r.status === 200) break;
+        out({ phase, shard, status: r.status, body: r.text });
+        await sleep(15_000);
+      }
+      const c = r?.json ?? {};
+      const clone = pinnedClone(FORK, shard, [state.x.X, ...tips], "probe");
+      const row = { shard, status: r?.status, rescued: c.rescued ?? null, rehydrated: c.rehydrated != null, confirmed_before: before,
+        clone: { err: clone.err, fsck: clone.fsck, X: clone.has?.includes(state.x.X) ?? null, tips: `${clone.has?.filter((o) => tips.includes(o)).length ?? 0}/${tips.length}` },
+        // 6.2's `rescued` is judged on every site's lines since P's commit (`sweeplog.py --show`), since a shard may
+        // have rescued before this call; a shard probed after the confirming run is recorded, not judged.
+        judged: before == null, pass: whole(clone, tips) };
+      res.push(row);
+      out({ phase, ...row });
+    }
+    state.probe = res;
+    save();
+    const pass = res.every((r) => r.pass);
+    out({ phase, pass });
+    if (!pass) process.exitCode = 4;
+  },
+
+  async afterdrop() {
+    // The held packs: the consumed packs of the expiring network run, deleted by the sweeper after the confirming run.
+    const held = await until("the expiring run's held packs gone from every bucket", async () => {
+      const gc = await rootGc();
+      const run = gc?.runs.find((r) => r.index === gc.expired);
+      if (!run || gc.confirmed == null) return null;
+      const packs = await heads(run.consumed);
+      out({ phase, confirmed: gc.confirmed, packs });
+      return packs.length && packs.every((p) => !/P/.test(p.buckets)) ? packs : null;
+    }, 120_000, Number(args[0] ?? 2700) * 1000);
+    execFileSync("python3", ["tests/fanout/teardown.py", "--sweep"], {
+      stdio: ["ignore", "pipe", "pipe"], timeout: 900_000,
+      env: { ...process.env, INSTALL: "graft-m2b", BED_TOKEN_FILE: process.env.BED_TOKEN_FILE ?? `${M}/bed.token` },
+    });
+    const tips = rescueTips();
+    const res = [0, 1, 2].map((shard) => pinnedClone(FORK, shard, [state.x.X, ...tips], "afterdrop"));
+    for (const r of res) out({ phase, shard: r.shard, err: r.err, fsck: r.fsck, X: r.has?.includes(state.x.X) ?? null,
+      tips: `${r.has?.filter((o) => tips.includes(o)).length ?? 0}/${tips.length}` });
+    const pass = res.every((r) => whole(r, tips));
+    out({ phase, held: held.length, pass });
+    if (!pass) process.exitCode = 4;
+  },
+
   async young() {
     // 4 minutes before the generation holding X comes due (an edge time, turned into the orb's clock), fork again.
     await sleepUntil(toOrb(state.x.cruft.at + WIN - 240_000, await offset()));
@@ -419,24 +587,15 @@ const phases = {
   async verify() {
     const tips = (state.p ?? []).filter((p) => p.committed).map((p) => p.tip);
     const res = [];
-    for (const name of [FORK, FORK2, ROOT]) {
+    // The rescue stage has no young fork.
+    for (const name of [FORK, ...(state.fork2 ? [FORK2] : []), ROOT]) {
       for (const shard of [0, 1, 2, null]) {
-        const dir = `${HOME}/verify-${name}-${shard ?? "u"}`;
-        rmSync(dir, { recursive: true, force: true });
-        const h = shard == null ? [] : ["-c", `http.extraHeader=x-graft-shard: ${shard}`, "-c", `http.extraHeader=x-bed-token: ${BED}`];
-        let err = null;
-        try {
-          execFileSync("git", [...h, "clone", "-q", "--mirror", remote(name), dir], { stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 });
-        } catch (e) { err = String(e.stderr ?? e).split("\n").find((l) => /fatal|error/.test(l))?.slice(0, 160) ?? "failed"; }
-        const has = (o) => { try { git(dir, "cat-file", "-e", o); return true; } catch { return false; } };
-        let fsck = null;
-        if (!err) { try { git(dir, "fsck", "--connectivity-only", "--no-progress"); fsck = "ok"; } catch (e) { fsck = String(e.stderr ?? e).slice(0, 200); } }
-        const row = { repo: name, shard: shard ?? "unpinned", err, fsck,
-          X: err ? null : name === FORK ? has(state.x.X) : null,
-          p_tips: err ? null : name === FORK ? `${tips.filter(has).length}/${tips.length}` : null };
+        const c = pinnedClone(name, shard, name === FORK ? [state.x.X, ...tips] : [], "verify");
+        const row = { repo: name, shard: c.shard, err: c.err, fsck: c.fsck,
+          X: c.err ? null : name === FORK ? c.has.includes(state.x.X) : null,
+          p_tips: c.err ? null : name === FORK ? `${tips.filter((t) => c.has.includes(t)).length}/${tips.length}` : null };
         res.push(row);
         out({ phase: "verify", ...row });
-        rmSync(dir, { recursive: true, force: true });
       }
     }
     const needX = (state.p ?? []).some((p) => p.committed && !p.guard);

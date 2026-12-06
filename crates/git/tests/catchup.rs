@@ -2325,6 +2325,7 @@ fn a_lagging_disk_rescues_a_stale_push_from_the_held_runs_consumed_packs() {
     let r = r.unwrap_or_else(|e| panic!("{}", e.0));
     assert!(r.rehydrated.is_none());
     assert_eq!(r.cursor.at(FORK), Index(8));
+    assert_eq!(r.rescued, 1, "P's one load is the rescue's, and the report says so (the shard's log line)");
     let rescues = b.disk.rescues.borrow().clone();
     assert_eq!(rescues.len(), 1, "{rescues:?}");
     assert!(
@@ -2344,6 +2345,7 @@ fn a_disk_lagging_past_the_confirming_run_and_the_sweeper_rescues_from_the_live_
     let r = block_on(catch_up(&b.disk, &b.store, &net, NET, &[CHAIN, FORK], WHOLE, &mut Run::default(), &|| 0));
     let r = r.unwrap_or_else(|e| panic!("{}", e.0));
     assert_eq!(r.cursor.at(FORK), Index(8));
+    assert_eq!(r.rescued, 1);
     let rescues = b.disk.rescues.borrow().clone();
     assert_eq!(rescues.iter().map(|(ps, _)| ps.clone()).collect::<Vec<_>>(), [vec![PackId(Ulid(7_000_033))]]);
     assert!(b.disk.objects.borrow().contains(&900));

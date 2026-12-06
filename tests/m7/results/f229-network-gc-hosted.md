@@ -250,12 +250,60 @@ and 65538 each stopped by themselves 10 to 12 minutes after the same kind of sta
 designed one: about 10 minutes of a container per due range on a quiet network, hourly, until that network's aged
 entries are archived. It is not F332. The shard is named for the root's own id, and every later call keys by it.
 
-## Open: the rescue (line 6)
+## Run 5 (`f229w`, 2026-12-06): the rescue, hosted
 
-No hosted run has exercised the rescue. In run 4c, every raced P that validated before the expiring run was refused
-`GcBehind` 503, and none committed, so no ingest missed a base. The rescue's evidence is native only
-(`crates/git/tests/catchup.rs`, `containers/git/server/rescue_test.go`). The lead's ruling of 2026-12-06 adds no row
-for it now. F229 is hosted on every other line.
+Run 5 ran F229 line 6's rescue stage (`tests/m7/results/f229-rescue-plan.md`). It ran on the lead's GO of 2026-12-06
+from `m7-f229-rescue` (`2bcee077`): a site day and an edge day from that tree, a $0.50 stop counted from the row's
+start, and the self-tearing-down orb service (`F229_STAGE=rescue`). Names `f229w`: root 65558 and fork 65559. Raw logs:
+`tests/m7/raw/f229w/`.
+
+**What the product did** (edge times, from the root's GC read and the fork's log):
+
+| Chain, index | Time | What |
+| --- | --- | --- |
+| root 28 | 13:13:09Z | Network run: the cruft run holding X; member 65559's two packs consumed |
+| root 29 | 13:23:14.8Z | Network run, `expired: true`: X left every kept pack |
+| fork 31 to 34 | 13:23:20.7Z to 13:23:21.7Z | P0 to P4 committed (P1 and P2 in one entry), each held at the edge from its validate until run 29 committed, plus 5 s |
+| fork 35 | after 34 | The fork's `Seen` of run 29 (`root_seen` `[29, 35]`) |
+| root 30 | before 13:35Z | Network run, `confirms: 29`; its live pack `…KJVDFZ32` (1,021 objects) names X in all three buckets |
+
+The harness sent P0 to P4 from 13:22:10Z, one every 15 s. Their holds lasted 9 s (P4) to 71 s (P0). None timed out,
+and no harness 503s were returned.
+
+| Line | Run 5 |
+| --- | --- |
+| 6.1 | **Pass.** 5 of 5 P committed, each after run 29 (entries 31 to 34, 5.9 to 6.9 s after it) and before the fork's `Seen` (35). The order check ran at 13:24:38Z and again after the stragglers, both valid |
+| 6.2 | **Pass.** Each shard (`/_bed/catchup?shard=N` at 13:24:41 to 13:25:08Z, before the confirming run) logged a rescue. Site a: catch-up 13:23:22Z, `rescued: 1`. Its rehydrate at 13:23:16Z (tail 5 entries) had `rescued: 0`, and the next catch-up, `from: 29`, rescued P0's load. Site b: rehydrate 13:23:41Z, `rescued: 5` (tail 9 entries). Site c: rehydrate 13:23:57Z, `rescued: 5` (tail 9 entries). 0 `rescue missed` and 0 `PAGE shard network` on any site, from 13:14Z to the end (`rescue-lines.log`, `sweep-after.log`) |
+| 6.3 | **Pass.** At `probe`, the fork cloned pinned to shards 0, 1 and 2: X present, 5/5 P tips, `fsck --connectivity-only` ok on each |
+| 4 (X) | **Pass**, for the first time hosted. Confirming run 30's live pack `.idx` names X in buckets a, b and c |
+| 6.4 | **Not shown (harness).** The held packs (`…MF7J94QA`, F `…NDTM7453` and the run's consumed packs) were gone from every bucket by 13:47:22Z. `afterdrop` then tore down every shard and cloned pinned to each in the same second. All three clones got HTTP 503. They read neither P nor X, so this shows nothing about the product. The likely cause is that a freshly torn-down shard answers 503 while it warms, and the harness did not retry; the 503 body was not kept. The chain stopped there (exit 4), so `verify` did not run |
+
+`probe`'s own reads: shard 0 answered `rescued: 0, rehydrated: false`, because site a's shard had already rescued at
+13:23:22Z, before the probe. Shards 1 and 2 answered `rescued: 5, rehydrated: true`. This is why 6.2 reads the site
+lines since the stage began, not only `probe`'s answers.
+
+**Teardown read-back** (from inside, after `afterdrop`'s exit 4):
+- **Site-off day** (13:49:25Z): sites a, b and c carry only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, with
+  build `2bcee077` recorded. `GET /api/v3/meta` answers 200.
+- **Edge revert** (13:49:31Z): back to `ce30b589`, "bindings same as before the row: yes".
+- **Shard sweep** (13:50:16Z): `/_bed/kill_net` on the resting edge answered 500 for `git#{0,1,2}#net:65558`. The
+  sweep fell back to `--shardkill` by name (3 of 3 answered 200, and the scratch Worker was deleted), then read
+  0 shard containers running. A separate read at 14:13Z (CF containers API) also found 0 graft-m2b shard containers
+  running.
+- **Site a's next */15 sweep** (14:00, read at 14:08:25Z): 0 for each of `Too many API requests`, `sweep failed`,
+  `fold audit failed`, `rescue missed` and `not committed`.
+
+graft-m2b's sites now run `2bcee077` (the branch, GC off), as run 3's site-off day left `0b482728`. The next graft-m2b
+site day from main replaces it.
+
+Nothing was deleted on graft-m2b, F329's networks included. New leftover repositories: 65558 and 65559.
+
+## Open: line 6.4 after the drop
+
+Run 5 showed the rescue hosted (6.1, 6.2, 6.3 and line 4's X clause). It did not show 6.4, a pinned clone after the
+held packs are gone and every shard rehydrated from `keep`. The product claim behind 6.4 rests on line 4's pass:
+X is in the confirming run's live pack, which `keep` names. `afterdrop` needs to retry a 503 while a shard warms
+before it can show that.
 
 ## Teardown read-back (run 3, from inside)
 
@@ -280,6 +328,7 @@ on that branch build with GC off. The next graft-m2b site day from main replaces
 | 4 (`f229t`, 2026-12-06) | $0.07 of its own $0.50 stop |
 | 4b (`f229u`, 2026-12-06) | $0.23 of its $0.43 stop |
 | 4c (`f229v`, 2026-12-06) | $0.19 of its $0.50 stop |
+| 5 (`f229w`, 2026-12-06, the rescue) | $0.38 of its $0.50 stop (graft-m2b today $1.53 at 14:08Z) |
 
 Leftover repositories on graft-m2b (GC rows, GC off): 65542 to 65544 (run 1), 65545 to 65547 (run 2) and 65548 to
 65550 (run 3).
