@@ -7,8 +7,9 @@
 # l010-push, resolve before, cutoff, seed-b, late, resolve late, s3, plan-wait, src-down, dst, apply, check, spectrum,
 # resolve after, spend, down. Every m7t.sh step runs through m7t.sh with P=graft-m7p and SSH_DST=1.
 # Stops (the lead's GO): $2.5 on the precreate (m7t.sh), $5 on the prefix while `l010-push` and `resolve before` run
-# (the push is stopped and what was pushed is resolved), fewer than 5,000 commits 90 minutes into the push, and $9.5
-# on the prefix and the vault account together at every step. l010.mjs exits on any status it does not expect.
+# (the push is stopped and what was pushed is resolved), fewer than 5,000 commits 90 minutes into the push, and the
+# row cap on the prefix and the vault account together at every step: $9.5, or the number in $L/cap, read at each
+# check (`row_cap`). l010.mjs exits on any status it does not expect.
 set -uo pipefail
 root=${M7P_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
 export P=${P:-graft-m7p} SSH_DST=1
@@ -61,10 +62,14 @@ spend() {
 step_max() { case $1 in l010-push) echo 7200 ;; apply) echo 14400 ;; *) echo 3600 ;; esac; }
 killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }
 over() { [ "$1" != unknown ] && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$2"; }
+# The row cap: the dollars in $L/cap when it holds a number, else $1. Read at every check, so an operator's raise
+# (`echo 20 >$L/cap`) applies to a running chain at its next check; graft-m7r2's $20 raise could not, because the
+# chain compared with a literal 9.5 parsed at its start. A file that is not a number reads as the default.
+row_cap() { local c; c=$(tr -d '[:space:]$' 2>/dev/null <"$L/cap"); [[ $c =~ ^[0-9]+([.][0-9]+)?$ ]] && echo "$c" || echo "$1"; }
 rowgate() {
-  local s; s=$(spend); echo "row spend \$$s" | log spend
+  local s c; s=$(spend); c=$(row_cap 9.5); echo "row spend \$$s (cap \$$c)" | log spend
   [ "$s" = unknown ] && { mark "DRAIN: spend unreadable before $1, not started"; exit 6; }
-  ! over "$s" 9.5 || { mark "GATE: $P past \$9.5 at $1"; exit 3; }
+  ! over "$s" "$c" || { mark "GATE: $P past \$$c at $1"; exit 3; }
 }
 pushed() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("pushed", 0))' "$OUT/l010.json" 2>/dev/null || echo 0; }
 ssh_cmd() { # $1: key; the client orb's dead source ports held back and the dialer as ProxyCommand (F177)
@@ -144,14 +149,14 @@ late) rowgate "$step"; node tests/m7/wp7/l010.mjs late "$(edge src)" "$OUT" 2>&1
 resolve)
   label=${2:?before|late|after}; rowgate "resolve $label"
   side=src; [ "$label" = after ] && side=dst
-  lim=9.5; [ "$label" = before ] && lim=5
   if [ "$label" = after ]; then export LATE_ABSENT=1; fi
   node tests/m7/wp7/l010.mjs resolve "$(edge $side)" "$OUT" "$label" > >(log l010) 2>&1 &
   pid=$!; t=$(date +%s)
   while kill -0 $pid 2>/dev/null; do
     sleep 20
     if [ $(( $(date +%s) - t )) -ge 300 ]; then
-      t=$(date +%s); s=$(spend); echo "resolve $label: \$$s" | log spend
+      t=$(date +%s); s=$(spend); lim=$(row_cap 9.5); [ "$label" = before ] && lim=5
+      echo "resolve $label: \$$s (cap \$$lim)" | log spend
       [ "$s" = unknown ] && { mark "DRAIN: spend unreadable during resolve $label; it runs to its end, then the row stops"; touch "$L/stop-after"; }
       over "$s" "$lim" && { mark "GATE: \$$lim during resolve $label"; [ "$label" = before ] || { kill $pid; wait $pid; exit 3; }; }
     fi
@@ -214,22 +219,25 @@ down)
 chain)
   # The steps named after it, in order (`resolve:<label>` for a resolve), each into $L/<step>.out; stops at the first
   # that fails. A tripped push gate (3) or wall-clock stop (4) still resolves what was pushed, then stops.
-  # Each step runs from a copy of this script taken now, so an edit to it during the run changes no step.
+  # Each step runs from a copy of this script taken now, so an edit to it during the run changes no step; the row cap
+  # ($L/cap) is the one setting read live. CHECK_EVERY (300 s) spaces the spend checks.
   # Every way out but success tears the row down (`down`), so a stopped chain never leaves the installs billing: on
   # graft-m7p a push that exited 1 at 04:34 left the source's 12 gitshards running ten idle hours ($10.92).
   shift; run=$L/m7p-run-$$.sh; cp "$0" "$run"
   trap 'rc=$?; if [ $rc != 0 ]; then mark "chain: exit $rc, tearing down"; M7P_ROOT=$root bash "$run" down >"$L/down.out" 2>&1; echo "exit $?" >>"$L/down.out"; fi' EXIT
+  cap=$(row_cap 9.5); mark "chain: row cap \$$cap"
   for s in "$@"; do
     mark "chain: $s"; M7P_ROOT=$root bash "$run" ${s/:/ } >"$L/${s/:/-}.out" 2>&1 &
     pid=$!; t=$(date +%s); t0=$t
-    # The row's $9.5 read every 5 minutes inside each step (down excepted).
+    # The row's spend against the row cap every CHECK_EVERY seconds inside each step (down excepted).
     while kill -0 $pid 2>/dev/null; do
       sleep 15
-      if [ "$s" != down ] && [ $(( $(date +%s) - t )) -ge 300 ]; then
-        t=$(date +%s); sp=$(spend); echo "chain $s: row \$$sp" | log spend
+      if [ "$s" != down ] && [ $(( $(date +%s) - t )) -ge "${CHECK_EVERY:-300}" ]; then
+        c=$(row_cap 9.5); [ "$c" = "$cap" ] || { mark "chain: row cap now \$$c (was \$$cap)"; cap=$c; }
+        t=$(date +%s); sp=$(spend); echo "chain $s: row \$$sp (cap \$$cap)" | log spend
         # Unreadable: the step drains (a push stops starting sessions) and the chain stops after it. Over: killed.
         [ "$sp" = unknown ] && [ ! -f "$L/stop-after" ] && { mark "DRAIN: spend unreadable during $s; draining"; echo "spend unreadable" >"$L/drain"; touch "$L/stop-after"; }
-        over "$sp" 9.5 && { mark "GATE: \$9.5 during $s, killed"; killtree $pid; wait $pid; echo "exit 3" >>"$L/${s/:/-}.out"; exit 3; }
+        over "$sp" "$cap" && { mark "GATE: \$$cap during $s, killed"; killtree $pid; wait $pid; echo "exit 3" >>"$L/${s/:/-}.out"; exit 3; }
       fi
       # A step past its time (`step_max`), or the row 6 hours after the push started, ends like a failed step.
       if [ "$s" != down ] && [ $(( $(date +%s) - t0 )) -ge "$(step_max "$s")" ]; then

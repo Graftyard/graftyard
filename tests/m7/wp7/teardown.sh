@@ -37,9 +37,13 @@ done
 for a in $(api /containers/applications | jq -r --arg p "$P" '.result[] | select(.name | startswith($p)) | .id'); do
   api "/containers/applications/$a" -X DELETE | jq -c '{container_app_deleted: .success}'
 done
+# Each bucket emptied twice when the first empty did not print `"left": 0`, as the vault's: on graft-m7r2 the source's
+# export bucket's empty died on a read timeout, its delete answered 10008 (not empty), and the bucket was left.
+r2() { R2_ACCOUNT=$A R2_TOKEN_VAR=CLOUDFLARE_API_TOKEN python3 tests/m5/vaulthosted/r2.py "$@" 2>&1 | tail -1; }
 for b in $(api "/r2/buckets?per_page=1000" | jq -r --arg p "$P" '.result.buckets[] | select(.name | startswith($p)) | .name'); do
-  echo "$b: $(R2_ACCOUNT=$A R2_TOKEN_VAR=CLOUDFLARE_API_TOKEN python3 tests/m5/vaulthosted/r2.py "$b" empty | tail -1)"
-  echo "$b: $(R2_ACCOUNT=$A R2_TOKEN_VAR=CLOUDFLARE_API_TOKEN python3 tests/m5/vaulthosted/r2.py "$b" bucket-delete | tail -1)"
+  o=$(r2 "$b" empty); echo "$b: $o"
+  grep -q '"left": 0' <<<"$o" || { sleep 10; echo "$b: second empty $(r2 "$b" empty)"; }
+  echo "$b: $(r2 "$b" bucket-delete)"
 done
 for q in $(queues); do api "/queues/$q" -X DELETE | jq -c '{queue_deleted: .success}'; done
 sleep 10
