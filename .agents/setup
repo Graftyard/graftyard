@@ -22,8 +22,11 @@ fi
 rustup target add wasm32-unknown-unknown
 
 step "worker-build $WORKER_BUILD_VERSION"
+# No release ships a binary, so this builds from source. An unoptimized build without debug info compiles in about
+# 30 s instead of 100 s on a1.medium; worker-build's run time is the cargo, wasm-bindgen and wasm-opt it drives, and its
+# output for workers/edge is byte-identical either way.
 if ! worker-build --version 2>/dev/null | grep -q "$WORKER_BUILD_VERSION"; then
-  cargo install worker-build --version "$WORKER_BUILD_VERSION" --locked
+  CARGO_PROFILE_DEV_DEBUG=0 cargo install worker-build --version "$WORKER_BUILD_VERSION" --locked --debug
 fi
 
 step "PATH for login shells"
