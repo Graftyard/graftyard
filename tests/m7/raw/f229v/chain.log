@@ -1,0 +1,51 @@
+2026-12-06T08:49:54Z step state
+2026-12-06T08:50:05Z step state exit 0
+2026-12-06T08:50:05Z step site1
+2026-12-06T08:51:21Z step site1 exit 0
+2026-12-06T08:51:21Z step edge
+2026-12-06T08:52:57Z watch spend: graft-m2b today $0.81; the row $0.0 since $0.81 (stop $0.50); 175 s of 10800 s
+2026-12-06T08:55:29Z step edge exit 0
+2026-12-06T08:55:29Z step setup
+2026-12-06T08:55:59Z watch spend: graft-m2b today $0.81; the row $0.0 since $0.81 (stop $0.50); 357 s of 10800 s
+2026-12-06T08:56:00Z step setup exit 0
+2026-12-06T08:56:00Z step site2
+2026-12-06T08:57:24Z step site2 exit 0
+2026-12-06T08:57:24Z step windows
+2026-12-06T08:57:26Z step windows exit 0
+2026-12-06T08:57:26Z step doomed
+2026-12-06T08:59:02Z watch spend: graft-m2b today $0.82; the row $0.01 since $0.81 (stop $0.50); 539 s of 10800 s
+2026-12-06T09:02:00Z step doomed exit 0
+2026-12-06T09:02:00Z step wake
+2026-12-06T09:02:04Z watch spend: graft-m2b today $0.83; the row $0.02 since $0.81 (stop $0.50); 722 s of 10800 s
+2026-12-06T09:05:09Z watch spend: graft-m2b today $0.85; the row $0.04 since $0.81 (stop $0.50); 907 s of 10800 s
+2026-12-06T09:08:11Z watch spend: graft-m2b today $0.86; the row $0.05 since $0.81 (stop $0.50); 1089 s of 10800 s
+2026-12-06T09:11:18Z watch spend: graft-m2b today $0.87; the row $0.06 since $0.81 (stop $0.50); 1276 s of 10800 s
+2026-12-06T09:13:28Z step wake exit 0
+2026-12-06T09:13:28Z step young
+2026-12-06T09:14:20Z watch spend: graft-m2b today $0.87; the row $0.06 since $0.81 (stop $0.50); 1458 s of 10800 s
+2026-12-06T09:17:24Z watch spend: graft-m2b today $0.88; the row $0.07 since $0.81 (stop $0.50); 1642 s of 10800 s
+2026-12-06T09:19:22Z step young exit 0
+2026-12-06T09:19:22Z step race
+2026-12-06T09:20:26Z watch spend: graft-m2b today $0.89; the row $0.08 since $0.81 (stop $0.50); 1824 s of 10800 s
+2026-12-06T09:23:29Z watch spend: graft-m2b today $0.9; the row $0.09 since $0.81 (stop $0.50); 2007 s of 10800 s
+2026-12-06T09:26:31Z watch spend: graft-m2b today $0.91; the row $0.1 since $0.81 (stop $0.50); 2189 s of 10800 s
+2026-12-06T09:29:35Z watch spend: graft-m2b today $0.92; the row $0.11 since $0.81 (stop $0.50); 2373 s of 10800 s
+2026-12-06T09:32:37Z watch spend: graft-m2b today $0.93; the row $0.12 since $0.81 (stop $0.50); 2555 s of 10800 s
+2026-12-06T09:35:40Z watch spend: graft-m2b today $0.95; the row $0.14 since $0.81 (stop $0.50); 2738 s of 10800 s
+2026-12-06T09:35:44Z step race exit 0
+2026-12-06T09:35:44Z step guard
+2026-12-06T09:35:47Z step guard exit 0
+2026-12-06T09:35:47Z waiting for the confirming run and F's delete
+2026-12-06T09:37:47Z step live
+2026-12-06T09:37:49Z step live exit 0
+2026-12-06T09:37:49Z step verify
+2026-12-06T09:38:09Z step verify exit 0
+2026-12-06T09:38:09Z teardown (exit 0)
+2026-12-06T09:39:25Z siteoff exit 0
+2026-12-06T09:39:30Z revert exit 0
+2026-12-06T09:40:08Z sweep exit 0
+2026-12-06T09:40:08Z waiting for site a's sweep after 2026-12-06T09:40:08Z (until 09:53:00)
+2026-12-06T09:53:10Z sweep-after: 6 lines for site a; errors 0
+2026-12-06T09:53:13Z final graft-m2b today $1.0; the row $0.19 since $0.81 (stop $0.50); 3791 s of 10800 s
+2026-12-06T09:53:13Z done
+2026-12-06T09:53:13Z stopping orb service f229v-chain
