@@ -754,12 +754,16 @@ pub fn plan(core: &(impl Read + ?Sized), now: Timestamp, enabled: bool, members:
         Vec::new()
     };
     // The same roots over the same packs would write the same live pack again: a quiet chain is not repacked daily.
+    // A root holding an unconfirmed expiring network run still runs: its confirming run (F229) is what releases the
+    // packs that run consumed, and a quiet root would otherwise never send it.
     let same = runs(core).last().is_some_and(|r| {
         r.moves == moves(core)
             && r.pruned == pruned(core)
             && crate::repo::gc_packs(core).iter().all(|p| r.keep.contains(p))
     });
-    if same && expire.is_empty() {
+    let done = confirmed(core);
+    let unconfirmed = network_runs(core).iter().any(|(i, r)| r.expired && done.is_none_or(|c| c < *i));
+    if same && expire.is_empty() && !unconfirmed {
         return Plan::Wait;
     }
     Plan::Run { expire }
@@ -1124,6 +1128,21 @@ pub struct MemberRoots {
     pub roots: Vec<ObjectId>,
     pub packs: Vec<PackId>,
     pub root_seen: Option<(Index, Index)>,
+    /// The member's `gc_start`, which `young_member` reads. Absent from a member of an older release: young.
+    #[serde(default)]
+    pub start: Option<GcStart>,
+}
+
+/// The first member whose GC started less than the root's `ref_log_keep_ms` before `now`, or has not started: a run
+/// that expired now would be refused `TooYoung`, so the root's planner expires nothing yet rather than have the shard
+/// build a run's packs on every pass for `decide` to refuse.
+pub fn young_member(
+    core: &(impl Read + ?Sized),
+    now: Timestamp,
+    members: &[MemberRoots],
+) -> Option<graftyard_types::RepoId> {
+    let keep = windows(core).ref_log_keep_ms;
+    members.iter().find(|m| m.start.is_none_or(|s| now.0 < s.at.0.saturating_add(keep))).map(|m| m.repo)
 }
 
 impl MemberRoots {
@@ -1144,6 +1163,7 @@ impl MemberRoots {
             roots,
             packs: crate::repo::gc_packs(core),
             root_seen: root_seen(core),
+            start: start(core),
         }
     }
 }

@@ -12,131 +12,19 @@
 //! - The replay: every committed entry of both chains passes a fresh follower's `verify`.
 
 mod common;
+use common::net::*;
 use common::*;
 
+use graftyard_git::PackId;
 use graftyard_git::gc::{
     self, Collect, GcCmd, GcErr, GcEvent, MemberRead, NetworkCollect, NetworkStep, REPO_FORMAT_GC,
     REPO_FORMAT_GC_GUARD, REPO_FORMAT_GC_NETWORK,
 };
 use graftyard_git::repo::Push;
-use graftyard_git::{PackId, Promoted};
-use graftyard_identity::NetworkRows;
-use graftyard_types::{Index, NetworkId};
-
-const FORK: RepoId = RepoId(DbId(70));
-const DAY: u64 = 86_400_000;
-
-fn stored(n: u128) -> PackRef {
-    PackRef::Stored {
-        id: PackId(Ulid(n)),
-        checksum: graftyard_types::Digest([n as u8; 32]),
-        bytes: 100,
-        sites: graftyard_types::SiteSet(7),
-    }
-}
+use graftyard_types::Index;
 
 fn id(n: u128) -> PackId {
     PackId(Ulid(n))
-}
-
-fn leader_index(w: &World) -> Index {
-    let l = w.repo.leader();
-    w.repo.members[l.0 as usize].state().applied
-}
-
-/// Root and fork with GC started on both, a stored promotion on each, and the network chain listing the fork.
-fn net_world() -> World {
-    let mut w = World::new();
-    let grant = AuthzEvent::Grant {
-        repo: FORK,
-        grantee: UserId(AccountId(DbId(WRITER))),
-        permission: Some(graftyard_identity::RepoPermission::Write),
-    };
-    w.ident.owner.apply(&grant);
-    w.record_in(REPO_FORMAT_GC, vec![RepoEvent::Gc(GcEvent::Start)]);
-    promote(&mut w, 1);
-    w.add_repo(FORK);
-    w.switch(FORK);
-    let genesis = RepoEvent::Genesis {
-        owner: AccountId(DbId(OWNER)),
-        network: NetworkId::of_root(REPO),
-        name: graftyard_identity::RepoName::parse("r").unwrap(),
-        fork_of: Some((REPO, Index(3))),
-    };
-    w.record_in(graftyard_git::issue_ops::call::REPO_FORMAT_FORKS, vec![genesis]);
-    w.record_in(REPO_FORMAT_GC, vec![RepoEvent::Gc(GcEvent::Start)]);
-    promote(&mut w, 2);
-    w.switch(REPO);
-    let mut forks = std::collections::BTreeMap::new();
-    forks.insert(FORK, REPO);
-    w.ident.networks = vec![NetworkRows { network: Some(NetworkId::of_root(REPO)), forks }];
-    refresh(&mut w);
-    w
-}
-
-fn promote(w: &mut World, n: u128) {
-    let from = w.fold().promoted().map_or(Index(1), |p| Index(p.to.0 + 1));
-    let to = leader_index(w);
-    w.record_in(REPO_FORMAT_GC, vec![RepoEvent::Promoted(Promoted { from, to, pack: stored(n) })]);
-}
-
-/// Both chains' dep answers as their leaders read them now.
-fn refresh(w: &mut World) {
-    let was = w.current;
-    let mut rows = Vec::new();
-    for r in [REPO, FORK] {
-        w.switch(r);
-        rows.push(graftyard_git::repo::base_rows(&w.fold()).expect("a repository"));
-    }
-    w.ident.bases = rows;
-    w.switch(was);
-}
-
-fn on<T>(w: &mut World, r: RepoId, f: impl FnOnce(&mut World) -> T) -> T {
-    let was = w.current;
-    w.switch(r);
-    let t = f(w);
-    w.switch(was);
-    t
-}
-
-fn member(w: &mut World, r: RepoId) -> gc::MemberRoots {
-    on(w, r, |w| {
-        let f = w.fold();
-        let at = leader_index(w);
-        gc::MemberRoots::read(&*f.core, r, at, f.refs().into_iter().map(|(_, o)| o))
-    })
-}
-
-/// The root's next network step, read as the leader reads it, with `expire` asked for.
-fn step(w: &mut World, expire: Vec<Index>) -> NetworkStep {
-    let m = member(w, FORK);
-    let f = w.fold();
-    let at = leader_index(w);
-    let root = gc::RunInputs::read(&*f.core, at, f.refs().into_iter().map(|(_, o)| o), expire);
-    gc::network_step(&*f.core, root, &[m])
-}
-
-/// A network run committed through `GcCmd::Collect` on the root, `live` and `cruft` standing in for the shard's
-/// packs. Its outcome.
-fn run(w: &mut World, s: NetworkStep, live: u128, cruft: Option<u128>) -> RepoOutcome {
-    let NetworkStep::Run { inputs, members, confirms } = s else { panic!("not a run: {s:?}") };
-    refresh(w);
-    let net = inputs.network(stored(live), cruft.map(stored), members, confirms);
-    let request = w.rid();
-    w.commit(RepoCmd::Gc(GcCmd::Collect { run: Box::new(net), forks: vec![FORK], request }))
-}
-
-/// `step` then `run`.
-fn go(w: &mut World, expire: Vec<Index>, live: u128, cruft: Option<u128>) -> RepoOutcome {
-    let s = step(w, expire);
-    run(w, s, live, cruft)
-}
-
-fn seen(w: &mut World) -> RepoOutcome {
-    refresh(w);
-    let request = w.rid();
-    on(w, FORK, |w| w.commit(RepoCmd::Gc(GcCmd::Seen { root: REPO, request })))
 }
 
 fn fork_push(w: &mut World, branch: &str, n: u32, walked: Option<u64>) -> RepoOutcome {
@@ -146,19 +34,6 @@ fn fork_push(w: &mut World, branch: &str, n: u32, walked: Option<u64>) -> RepoOu
         let p = Push::from_wire(&p.to_wire()).expect("the push crosses the member wire");
         w.commit(RepoCmd::Push(p))
     })
-}
-
-/// Two network runs 40 days apart past both chains' `RESTORE_WINDOW`: the first writes a cruft generation, the
-/// second expires it. The expiring run's index.
-fn expire(w: &mut World) -> Index {
-    assert!(matches!(go(w, Vec::new(), 10, Some(11)), Ok(RepoOut::Gc)));
-    let first = gc::cruft(&*w.fold().core)[0].0;
-    w.now = Timestamp(w.now.0 + 40 * DAY);
-    let o = go(w, vec![first], 12, None);
-    assert!(matches!(o, Ok(RepoOut::Gc)), "{o:?}");
-    let e = gc::net_expired(&*w.fold().core).expect("an expiring network run");
-    assert_eq!(e, leader_index(w));
-    e
 }
 
 fn behind(o: &RepoOutcome) -> Option<(Index, Index)> {
@@ -261,6 +136,54 @@ fn a_confirming_run_needs_each_member_read_at_or_after_its_seen() {
     assert_eq!(gc::confirmed(&*w.fold().core), Some(e));
 }
 
+/// The lead's case for the forced pass: a quiet root holding an unconfirmed expiring run, and one idle fork with no
+/// `Seen`. The root's plan runs every pass, yet the planner sends `Seen` rather than a run; a run proposed anyway (a
+/// planner on a stale member read) is refused `NotSeen`; after the `Seen` the next pass confirms; and once confirmed
+/// the quiet root waits again, so the pass neither skips the gate nor spins.
+#[test]
+fn a_quiet_root_s_forced_pass_waits_for_the_idle_fork_s_seen_then_stops() {
+    let mut w = net_world();
+    let e = expire(&mut w);
+    let pass = |w: &mut World| {
+        let later = Timestamp(w.now.0 + 2 * DAY);
+        gc::plan(&*w.fold().core, later, true, 1, true)
+    };
+    assert_eq!(pass(&mut w), gc::Plan::Run { expire: Vec::new() }, "quiet, but unconfirmed: it runs");
+    assert_eq!(step(&mut w, Vec::new()), NetworkStep::Seen(vec![FORK]), "the planner sends Seen, not a run");
+    let NetworkStep::Run { inputs, members, .. } = force_run(&mut w, e) else { unreachable!() };
+    assert_eq!(commit_run(&mut w, &inputs, members, Some(e)), Err(RepoErr::Gc(GcErr::NotSeen(FORK))));
+    assert_eq!(gc::confirmed(&*w.fold().core), None);
+    assert_eq!(pass(&mut w), gc::Plan::Run { expire: Vec::new() }, "still unconfirmed after the refusal");
+    assert!(matches!(seen(&mut w), Ok(RepoOut::Gc)));
+    let s = step(&mut w, Vec::new());
+    assert!(matches!(&s, NetworkStep::Run { confirms: Some(c), .. } if *c == e), "{s:?}");
+    assert!(matches!(run(&mut w, s, 16, None), Ok(RepoOut::Gc)));
+    assert_eq!(gc::confirmed(&*w.fold().core), Some(e));
+    assert_eq!(pass(&mut w), gc::Plan::Wait, "confirmed and quiet: the forced pass ends");
+}
+
+/// The root's planner keeps every member's `gc_start` wait (`TooYoung`'s rule, at the root's `ref_log_keep_ms`): a
+/// fork whose GC started after the root's is young until its own start plus the window, and one that never started
+/// is young for good.
+#[test]
+fn the_planner_withholds_expiry_while_a_member_s_gc_start_is_young() {
+    let mut w = net_world();
+    let f = w.fold();
+    let core = &*f.core;
+    let keep = gc::windows(core).ref_log_keep_ms;
+    let root_start = gc::start(core).unwrap();
+    let mut m = gc::MemberRoots::read(core, FORK, Index(1), Vec::new());
+    // The fork started 10 days after the root: at root start + keep + 1 ms the root is old enough, the fork is not.
+    let fork_at = Timestamp(root_start.at.0 + 10 * DAY);
+    m.start = Some(gc::GcStart { index: Index(9), at: fork_at });
+    let at = |t: u64| Timestamp(t);
+    assert_eq!(gc::young_member(core, at(root_start.at.0 + keep + 1), &[m.clone()]), Some(FORK));
+    assert_eq!(gc::young_member(core, at(fork_at.0 + keep - 1), &[m.clone()]), Some(FORK));
+    assert_eq!(gc::young_member(core, at(fork_at.0 + keep), &[m.clone()]), None);
+    m.start = None;
+    assert_eq!(gc::young_member(core, at(fork_at.0 + 100 * DAY), &[m]), Some(FORK), "never started: young");
+}
+
 /// The run as the planner would build it with no `Seen` check, for the refusal tests.
 fn force_run(w: &mut World, e: Index) -> NetworkStep {
     let m = member(w, FORK);
@@ -310,10 +233,14 @@ fn a_network_run_is_refused_when_its_member_reads_moved_and_an_idle_fork_needs_o
     let o = go(&mut w, vec![first], 12, None);
     assert!(matches!(o, Ok(RepoOut::Gc)), "{o:?}");
     let e = gc::net_expired(&*w.fold().core).unwrap();
+    // Nothing moved on the root since, yet its plan still runs: only the confirming run releases what `e` consumed.
+    let later = |w: &World| Timestamp(w.now.0 + 2 * DAY);
+    assert_eq!(gc::plan(&*w.fold().core, later(&w), true, 1, true), gc::Plan::Run { expire: Vec::new() });
     assert!(matches!(step(&mut w, Vec::new()), NetworkStep::Seen(_)));
     assert!(matches!(seen(&mut w), Ok(RepoOut::Gc)));
     assert!(matches!(go(&mut w, Vec::new(), 15, None), Ok(RepoOut::Gc)));
     assert_eq!(gc::confirmed(&*w.fold().core), Some(e));
+    assert_eq!(gc::plan(&*w.fold().core, later(&w), true, 1, true), gc::Plan::Wait, "confirmed and quiet: no run");
 }
 
 /// A `Seen` and a network run are refused below their format, and a run confirms only a kept expiring network run

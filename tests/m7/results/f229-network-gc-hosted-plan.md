@@ -2,8 +2,9 @@
 
 F229 is merged (main `b9392f70`; `decisions/DECISIONS.md`, "`network-gc`"). Its guards are native, Go and plant tests
 only: no network `Collect`, `Seen`, confirming run or rescue has run on a real install. This plan runs them once on
-`graft-m2b`, sharing a site day with another row. Nothing here has run. It waits on the lead's GO, the slot and the
-stop.
+`graft-m2b`. **GO** from the lead, 2026-12-05 (T-01a17bda): $1 stop, new image `f229`, the `gcWindows` hook, an edge
+day for the guard line, run alone (B0-02 has no graft-m2b row ready), and the teardown below. Scripts:
+`tests/m7/wp12/f229row.sh` (days, revert, sweep) and `tests/m7/wp12/f229.mjs` (the row's phases).
 
 ## What the row proves
 
@@ -17,18 +18,19 @@ The pass line is all of these, each read back from state, not from a reply alone
 | 4 | The confirming run | The fork gets a `Seen` at or past the expiring run (its `gc_root_seen` row), then the root commits a second network run with `confirms` naming the first (`gc_confirmed`), and that run's live pack holds X (its `.idx` names X's id) |
 | 5 | The sweeper waits | Pack `F` (and the root's packs the expiring run consumed) is in every content bucket at every sweep between the expiring run's `consumed_keep_ms` and the confirming run, and leaves only after the confirming run plus the window (`sweeplog.py`, bucket listings each watch tick) |
 | 6 | The rescue, if it fires | Any shard catch-up that logs a rescue (`ShardIo::rescue`, `rescue` in the catch-up line) ends with P ingested and no `rescue missed`; the pager's webhook bin receives no `PAGE shard network` line |
-| 7 | The fork guard | A fork push with `walked` forced below the expiring run (the bed's `x-graft-walked` override, below) is refused `GcBehind` 503; the same push with no override commits |
+| 6b | The young member | A second fork `m2b/f229g`, created 4 minutes before the earliest expiring run, has a `gc_start` inside the root's `ref_log_keep_ms`: the root's site logs `expiry withheld: repo:<f229g> is young` and commits no expiring run until that fork's start plus the window (`sweeplog.py --grep "is young"`); the native case is `the_planner_withholds_expiry_while_a_member_s_gc_start_is_young` |
+| 7 | The fork guard | A fork push with `walked` forced to 0 (the test-faults edge's `x-graft-test-walked`) is refused `GcBehind` 503; the same push with no override commits |
 
 Fail lines: a `PAGE ... rescue missed`; X or P missing from any pinned shard or the unpinned clone after the row; `F`
 deleted before the confirming run committed; a network run on the fork chain (`NotRoot` is the guard); a committed
 fork push walked below the expiring run.
 
-Line 2 is the hard one to stage, because the race needs P's validate before the run and its commit after. The bed
-holds P's commit with the member's existing `hold_deps_ms` (test-faults, `workers/site/src/member.rs`): the push's
-`decide` waits for its `Repo(root)` dep read while the root's run commits. If the hold cannot be aimed at one push
-through git, the fallback is `/_bed/rows/queue`'s path with a pack (one new bed phase, `$0` to build): it sends P to
-the fork leader's `/commit_many` with `hold_deps_ms`. Either way the row records which interleaving it got, from the
-fork's `deps_log` and the root's entry indexes.
+Line 2 is the hard one to stage, because the race needs P's validate before the run and its commit after. The member's
+`hold_deps_ms` cannot be aimed at one git push, so the test-faults edge gains `x-graft-push-hold-ms: N` with the bed
+token: a receive-pack waits N ms after its validate (with `walked` set) and before its commit send. `f229.mjs race`
+starts a held P every 20 s from 4 minutes before the earliest expiring run until two pushes after it, each held 150 s,
+and records the root's `expired` before each push and after its answer. A push with no expiring run before and one
+after is the raced case: it passes if it commits (its disk held X and `walked` was at or past the run) or answers 503.
 
 ## How the windows shrink (test-faults only)
 
@@ -60,29 +62,52 @@ Timeline from the site day, about 70 minutes of GC and 30 of setup and teardown:
 
 ## Install and days
 
-**Install: graft-m2b**, sharing the lead's next site day there. The row needs:
-- **A site day** from main at or after `b9392f70` plus this branch's `NotRoot` guard, test-faults build, adding
-  `GRAFTYARD_GC=1`, `GRAFTYARD_GC_EXPIRE=1`, `GRAFTYARD_GC_EXPIRE_NETWORK=1` and `GRAFTYARD_GC_CHAINS`. Because the site
-  day itself ships the root-cursor shard to every site, the switch's precondition holds once that day reaches 100%
-  on all three sites; the row checks each site script's live deployment (`days.sh check`) before its first push.
-  Setting the switch in the same day is safe here only because the row's two chains are new: no fork push on them
-  predates the day. On a product install the switch waits for a later day (`design/DESIGN.md`, Site day).
-- **No edge day.** 32.60 is written only by site members (the root's GC step and the fork's `Seen`), never sent by
-  the edge, so `FORMATS_ENABLED` does not change. The edge already sends `walked` (32.53 is enabled on m2b).
-- **The image** must carry the container's `/spool&rescue=1`, `/ingest&rescue=1` and `/rescue-drop`: a new image from
-  main's `containers/git`, prepared before the site day (`IMAGE_TAG=f229`), as gcon2 did.
-- **A teardown site day** dropping the GC variables, as both GC-on rows ended.
+**Install: graft-m2b**, alone. The sites start on `48afe63b` (F280's rerun), the edge on `ce30b589`. In order:
+1. `f229row.sh state`: saves the edge's version and bindings and the sites' versions, the row's start cost and time.
+2. `image`: `graft-m1-site-gitshard-git:f229` from this tree's `containers/git`, for the rescue routes.
+3. **Site day 1** from this tree, test-faults, every live var, the `f229` image, no GC variable: it ships F229's
+   shards and members and records the build for `readers.py`.
+4. **Edge day**: this tree's test-faults edge (it carries `x-graft-test-walked` and `x-graft-push-hold-ms`), every live
+   var kept, `FORMATS_ENABLED` plus 18.16, 16.4, 33.1 and 32.34, which F280's rollback took off. 32.60 is written only by
+   site members, so it is not added. `readers.py check` first.
+5. `f229.mjs setup`: the root `m2b/f229` and the fork `m2b/f229f`, whose ids GC is limited to.
+6. **Site day 2** (`--skip-build`) adding `GRAFTYARD_GC=1`, `GRAFTYARD_ROLLUP=1`, `GRAFTYARD_GC_EXPIRE=1`,
+   `GRAFTYARD_GC_EXPIRE_NETWORK=1` and `GRAFTYARD_GC_CHAINS=<root>,<fork>`. Every site already runs the root-cursor
+   shard (day 1), and the row's two chains are new, so the switch is safe here; on a product install it waits for a
+   later day (`design/DESIGN.md`, Site day).
+7. The row, unattended (`tests/m7/wp12/f229chain.sh`, a supervised orb service): `windows`, `doomed`, `race`, `guard`, then `state`, `heads` and `live` until the confirming run
+   and the sweeper's deletes, then `verify`. A watch loop runs `state` and `heads` every 2 minutes.
 
-Pager: `gcon.sh setup`'s webhook bin and the ops pager, for line 6. No SLO pipeline is needed; if the shared row
-needs one it brings its own.
+**The chain tears itself down** on any non-zero step, the $1 stop or the wall (a watcher reads the spend every 3
+minutes and ends the chain), a signal, or the end; a restart after a crash runs only the teardown. It never waits on
+this thread (the lead's condition of 2026-12-05, after WP7's row billed 10 idle hours).
 
-Harness, all $0 to build before the GO: `tests/m7/wp12/f229.mjs` (phases `setup` for the org, root, fork and
-tokens, `windows` on both chains, `seed`, `doomed` for `x`, `race` for P, `guard`, `verify` for clones and fsck,
-`state` reading `gc_*` rows through the bed), reusing `bf84.mjs`'s helpers, plus `watch.sh` and `sweeplog.py`
-unchanged. Line 7 needs a bed override for `walked`: the edge's test-faults build gains
-`x-graft-test-walked: N` with the bed token, replacing the shard's answer on that push only (as
-`x-graft-merge-hold-ms` does). That is an edge change, so if the shared day has no edge day, line 7 runs natively
-only (`network_gc.rs` covers it) and the row records it as not hosted.
+**Teardown (the lead's ruling, 2026-12-05).** The sites are **not** rolled back: `48afe63b` predates 32.60, and a
+rollback to a release that cannot read committed history is what the executor refuses (BF-7). Instead:
+- `siteoff`: a site day from this tree with every GC variable dropped, the `f229` image kept, as gcon2 ended;
+- `revert`: the edge rolled back to its saved version, its bindings read back against the saved ones;
+- `sweep`: every shard container torn down;
+- site a's next `*/15` sweep of the root's network read from Workers Logs (`sweeplog.py --net <root>`): no error;
+- the results record that graft-m2b's sites now run this tree, not `48afe63b`, so the next row there starts from it.
+
+Pager: no ops day; line 6 reads the sites' `rescue missed` lines from Workers Logs instead of a webhook bin.
+
+## Two fixes found building the row
+
+Both are on this branch and checked natively before any day:
+- **The network run never expired.** `gc_plan` withholds expiry from a root whose network lists a fork (so the
+  single-chain fallback expires nothing), and the site's `network_step` took those empty inputs, so line 1 could never
+  pass. `network_step` now plans expiry again from the root's fold (`workers/site/src/archive.rs`).
+- **A quiet root never confirmed.** `gc::plan` skips a run whose roots and packs did not change; after an expiring
+  network run on a quiet root that skipped the confirming run forever, so the consumed packs stayed held. It now runs
+  while an expiring network run is unconfirmed (`crates/git/src/gc.rs`; `network_gc.rs`; plant362 mutant 51). The
+  forced pass cannot skip the gate: with an idle fork and no `Seen`, the planner sends `Seen`, a run proposed anyway is
+  refused `NotSeen`, the next pass confirms, and a confirmed quiet root waits again
+  (`a_quiet_root_s_forced_pass_waits_for_the_idle_fork_s_seen_then_stops`).
+- **The planner keeps every member's `gc_start` wait.** `network_step`'s expiry is withheld while any member's GC
+  started less than the root's `ref_log_keep_ms` ago (`gc::young_member`, the planner's copy of `decide`'s
+  `TooYoung`), so a fork younger than the root holds expiry off rather than costing a refused run each pass.
+  `GRAFTYARD_GC_CHAINS` now also admits every fork of a listed root, since the row forks mid-run.
 
 ## Cost
 
@@ -107,14 +132,4 @@ row tears down at once. Every row stops at $10; this one is far under.
 - `answers_cut`'s window with 10-minute windows (gcon's finding 1) can miss a late sweep; it does not touch any
   line here, which reads packs, not caches.
 
-## What the lead decides
-
-1. GO and the $1 stop.
-2. Which site day it shares, and whether that day has an edge day (line 7 hosted or native only).
-3. Whether `NotRoot` (below) merges first; the row needs it.
-
-`NotRoot` (branch `m7-f229-root`, $0): writing this plan found that a fork chain's leader with
-`GRAFTYARD_GC_EXPIRE_NETWORK` set would run the network step too, since the fork is a member of a network that lists
-forks, and could commit a network `Collect` on the fork. `decide` now refuses a network run on any chain but its
-network's root (`GcErr::NotRoot`), and the site host's `network_step` returns `None` off the root.
-`crates/git/tests/network_gc.rs` gains the refusal; plant362 mutant 49 catches its removal.
+`NotRoot` (merged `a4cc3134`): a network run on any chain but its network's root is refused.

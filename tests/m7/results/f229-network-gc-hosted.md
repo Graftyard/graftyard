@@ -1,0 +1,116 @@
+# M7-WP12: F229's network GC hosted (results, 2026-12-05)
+
+The plan is `tests/m7/results/f229-network-gc-hosted-plan.md`, and its pass lines are numbered as there. Three runs went
+on `graft-m2b`, each a supervised chain (`tests/m7/wp12/f229chain.sh`) under the lead's GO, $1 for all three. Raw logs:
+`tests/m7/raw/f229/` (run 1), `tests/m7/raw/f229r/` (run 2), `tests/m7/raw/f229s/` (run 3).
+
+**Result.** Run 3's network runs committed and confirmed on a real install. Runs 1 and 2 lost every run to two bugs on
+the network dep's read path, each fixed on this branch. Lines 2, 6b and 7 were not staged, because of an ordering bug
+in the harness. The consumed packs stayed in every bucket for about 50 minutes after the confirming run plus its
+window, which is open below.
+
+| Line | Run 3 |
+| --- | --- |
+| 1. The network run | **Pass.** Root `f229s` (65548) committed network runs 15 (18:23:57Z), 26 (18:34:23Z, `expired: true`, member fork 65549 with its 2 packs consumed) and 29 (18:37:30Z, `confirms: 26`), read through `/_bed/identity` `ranges` |
+| 2. The three-step race | **Not staged** (the harness bug below). Both raced pushes were refused at validate (`did not receive expected object` X), so nothing committed and nothing was lost |
+| 3. No object lost | **Pass for what was staged.** A mirror clone of root, fork and young fork pinned to shards 0, 1 and 2, and unpinned, passes `git fsck --connectivity-only` (12 of 12). X is absent everywhere, as it should be: X expired legitimately. `verify` exits 4 only because its fork check expects X and at least one committed P |
+| 4. The confirming run | **Commit half passes.** The fork's `Seen` is `[26, 30]` (root index 26, read at fork index 30). Run 29 confirms 26 and `confirmed` reads 26. "Its live pack holds X" is moot: X expired. `live` found X in no confirming pack, which is right |
+| 5. The sweeper waits | **Pass on order, open on timing.** F and the packs runs 26 and 29 consumed stayed in all three buckets at every 2-minute read from the expiry (18:34Z) through 19:28Z. Nothing went before the confirming run. They were gone at 19:55Z, and site a's 19:30 sweep logged 62 deletes for the network. See "Open: the late delete" |
+| 6. The rescue | Not exercised (no P committed). No `rescue missed` line on any site |
+| 6b. The young member | **Not staged.** Fork `f229sg` (65550) was created at 18:37:45Z, after the expiring run, so the planner never had a young member to withhold for. No `is young` line in run 3. Run 2 logged one: `network gc 65545: expiry withheld: repo:65547 is young` at 17:20:11Z |
+| 7. The fork guard | **Not staged.** Both pushes (`walked` forced to 0, and plain) failed at validate for the same reason as line 2, so neither reached the guard |
+
+## The three runs
+
+**Run 1** (`f229`, 15:48–16:33Z). `release::record_for` sent `ChainId::Network` to `system_record` ("not a system
+chain"), so the root's Network dep read failed and `decide` refused `NotRead` on every run. The service was stopped and
+the trap tore down (site-off day, edge revert, bindings read back). The sweep was run by hand: 0 containers. $0.26.
+Fix `9f7fbbc4`: `record_for` maps `Network(n)` to the owner record of `repo_owner(n.root())`, as archive's
+`network_fold` and audit's `network_target` do. `RepoMeta` and `Actions` were checked and never reach `record_for` on a
+site path, so they were left alone:
+
+- The Actions shard's `deps` returns nothing, and GC's `deps` names only Network and Repo.
+- Audit's reads name Tokens, Identity, Names, Authz, Repo and Network.
+- `actions.rs` passes only Tokens chains.
+- `RepoMeta` is read only through `split.rs`'s own lookups.
+
+`commit_gc` now logs `network gc {chain}: not committed: {refusal}` on any refusal.
+
+**Run 2** (`f229r`, 16:47–17:31Z). The read reached the network chain's group, but `family.rs`'s `identity_dep` had no
+`ChainId::Network` arm, so the bytes it read back did not decode. Every run was refused `NotRead(network:65545)` from
+16:55 to 17:31Z, 16 logged refusals in all. 6b's line was logged at 17:20:11Z. The service was stopped. The trap ran the
+site-off day and the revert, but the service stop cut it off before its sweep. The sweep was run by hand: 0 containers.
+Site a's 17:30 sweep showed no error, with network 65545 at 18 done and 0 failed. $0.25.
+Fix `d7526fc0`: the `Network` arm.
+
+**Before run 3** (the lead's condition: two failures on one path, so prove the next hop at $0). A site test,
+`family::tests::a_network_gc_run_commits_and_confirms_through_the_site_s_codecs` (`271b6638`), drives the git crate's in-memory root and fork members:
+
+- Every dep crosses the site's `fold_bytes` and `Repo::dep`.
+- The member read crosses the `gcRoots` JSON.
+- The `Collect` crosses `commit_gc`'s JSON.
+
+An expiring network run commits, the fork's `Seen` commits, and the confirming run commits with `confirmed` naming the
+expiring run. It fails without the `Network` arm, at the decode. No native test reaches `record_for`, which needs real
+owner lookups in workerd; run 3 covers it. The chain also gained a stop marker (`$STATE/stop`), so it ends from
+inside and the trap runs to its end.
+
+**Run 3** (`f229s`, 18:15:55–19:53:11Z, site build of `0b482728`). No refusal of any kind was logged; site a's
+`not committed` count is 0 for the whole run. The chain ran every step: `verify` exited 4 for the reason in line 3, and
+the trap tore down from inside.
+
+## The harness bug: why lines 2, 6b and 7 were not staged
+
+`doomed` deleted fork branch `x` at 18:21:35Z, before GC started on the fork. The site day had set `GRAFTYARD_GC`, but
+the fork's `GcEvent::Start` was recorded at 18:23:53Z. Before `Start`, a ref move writes no `ref_log` row
+(`gc::log_move`). So X was never a `ref_log` root:
+
+1. Run 15 found X unreachable and put it in a cruft generation.
+2. Run 26 expired that generation 10 minutes later. This is allowed: `Start` plus the shortened windows had passed.
+3. `young` and `race` timed themselves off the delete, not the cruft run, and ran after the expiry.
+4. Each P is thin against `x`'s tip, which no longer existed, so every receive-pack was refused at validate.
+
+The product did what it should. The fix for a later run is in the harness only:
+
+- `doomed` waits for the fork's `gc_start` before the delete.
+- `young` and `race` time off the root's first cruft run.
+
+## Open: the late delete
+
+After the confirming run (18:37:30Z) plus `consumed_keep_ms` (10 minutes), the consumed packs could go from 18:48Z. They
+were still in all three buckets at 19:28Z, after site a's 19:00 and 19:15 sweeps. They were gone by 19:55Z, and site
+a's 19:30 sweep, read at 19:33:50Z, logged `deletes: 62` for the network with 0 failed. So the sweeper deleted them
+about 40 to 50 minutes late. The order held: nothing went before the confirming run.
+
+Not yet known: why the 19:00 and 19:15 sweeps did not delete. Candidates:
+
+- `consumed_deletable`'s "every shard holding the network past the `Collect`" was not yet true.
+- The sweep's page did not reach the network (its `from` cursor).
+- The test windows do not reach the sweeper's own keep.
+
+The next step is to read site a's 19:00 and 19:15 sweep lines for network 65548 and the shards' root cursors. This
+was not investigated before the pause.
+
+## Teardown read-back (run 3, from inside)
+
+- **Site-off day** (19:31:50Z): sites a, b and c carry only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, with
+  build `0b482728` recorded. `GET /api/v3/meta` answers 200.
+- **Edge revert** (19:31:58Z): back to `ce30b589`, "bindings same as before the row: yes".
+- **Shard sweep** (19:32:38Z): 0 shard containers running.
+- **Site a's next */15 sweep** (19:45, read at 19:53:09Z): 0 for each of `Too many API requests`, `sweep failed`,
+  `fold audit failed`, `rescue missed` and `not committed`.
+
+graft-m2b's sites ran `49672c75` after run 2. Run 3's site day put them on `0b482728`, and the site-off day leaves them
+on that branch build with GC off. The next graft-m2b site day from main replaces it.
+
+## Cost
+
+| Run | Spend |
+| --- | --- |
+| 1 (`f229`) | $0.26 |
+| 2 (`f229r`) | $0.25 |
+| 3 (`f229s`) | $0.42 |
+| **All three** | **$0.93 of the $1 stop** (graft-m2b today $2.34 at 19:53Z) |
+
+Leftover repositories on graft-m2b (GC rows, GC off): 65542 to 65544 (run 1), 65545 to 65547 (run 2) and 65548 to
+65550 (run 3).

@@ -399,16 +399,19 @@ impl ArchiveHost for SiteHost<'_> {
             let Some(c) = core.as_ref() else { return git::gc::Plan::Wait };
             let fold = &c.m.group_fold().fold;
             let ChainId::Repo(repo) = c.join.chain else { return git::gc::Plan::Wait };
-            // BF-84 on a shared test install: `GRAFTYARD_GC_CHAINS=<repo id>,..` limits GC to those repositories, so
-            // the row's switch does not start a run, and a shard, on every older network the install holds. A
-            // product build ignores the variable.
+            let network = git::tiers::network(&*fold.core, repo);
+            // BF-84 on a shared test install: `GRAFTYARD_GC_CHAINS=<repo id>,..` limits GC to those repositories, and
+            // to every fork of a listed network root (F229's row forks mid-run), so the row's switch does not start a
+            // run, and a shard, on every older network the install holds. A product build ignores the variable.
             #[cfg(feature = "test-faults")]
             if let Some(only) = var("GRAFTYARD_GC_CHAINS")
-                && !only.split(',').any(|r| r.trim().parse::<i64>().ok() == Some(repo.0.0))
+                && !only
+                    .split(',')
+                    .filter_map(|r| r.trim().parse::<i64>().ok())
+                    .any(|r| r == repo.0.0 || r == network.root().0.0)
             {
                 return git::gc::Plan::Wait;
             }
-            let network = git::tiers::network(&*fold.core, repo);
             // A fork's chain is never a network's only member (F229): it keeps every generation.
             if network.root() != repo {
                 return git::gc::plan(&*fold.core, now, on, 2, expiry);
@@ -454,9 +457,32 @@ impl ArchiveHost for SiteHost<'_> {
         for r in &forks {
             members.push(member_roots(&self.h.env, *r).await.ok()?);
         }
+        // `gc_plan` withholds expiry from a root whose network lists a fork, so the single-chain fallback (this step
+        // `None`) expires nothing; the network run plans expiry again here as the network's only GC.
+        let var = |k: &str| self.h.env.var(k).ok().map(|v| v.to_string());
+        let (gc_on, expiry) =
+            (git::gc::enabled(var("GRAFTYARD_GC").as_deref()), git::gc::enabled(var("GRAFTYARD_GC_EXPIRE").as_deref()));
+        // Every member's `gc_start` must be `ref_log_keep_ms` old too, as `decide` refuses (`TooYoung`).
+        let expire = {
+            let core = self.h.core.borrow();
+            let c = core.as_ref().filter(|c| c.m.role() == Role::Leader)?;
+            let (fold, now) = (&*c.m.group_fold().fold.core, Timestamp(now_ms()));
+            match git::gc::plan(fold, now, gc_on, 1, expiry) {
+                git::gc::Plan::Run { expire } if !expire.is_empty() => match git::gc::young_member(fold, now, &members)
+                {
+                    Some(m) => {
+                        console_log!("network gc {}: expiry withheld: repo:{} is young", network.0.0, m.0.0);
+                        Vec::new()
+                    }
+                    None => expire,
+                },
+                _ => Vec::new(),
+            }
+        };
+        let root = if expire.is_empty() { root.clone() } else { self.gc_inputs(expire)? };
         let core = self.h.core.borrow();
         let c = core.as_ref().filter(|c| c.m.role() == Role::Leader)?;
-        let step = git::gc::network_step(&*c.m.group_fold().fold.core, root.clone(), &members);
+        let step = git::gc::network_step(&*c.m.group_fold().fold.core, root, &members);
         Some((forks, step))
     }
 
@@ -473,7 +499,11 @@ impl ArchiveHost for SiteHost<'_> {
         let done = graftyard_lookup::commit_as(&b, chain, &record, rid, cmd).await?;
         match done.get("ok").and_then(|o| o.get("index")).and_then(serde_json::Value::as_u64) {
             Some(i) => Ok(Ok(Index(i))),
-            None => Ok(Err(done)),
+            None => {
+                // A refusal is planned again next step; logged so a run that never commits says why.
+                console_log!("network gc {chain}: not committed: {done}");
+                Ok(Err(done))
+            }
         }
     }
 

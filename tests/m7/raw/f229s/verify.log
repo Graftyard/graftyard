@@ -1,0 +1,13 @@
+{"at":"2026-12-05T19:29:28.278Z","phase":"verify","repo":"f229sf","shard":0,"err":null,"fsck":"ok","X":false,"p_tips":"0/0"}
+{"at":"2026-12-05T19:29:34.979Z","phase":"verify","repo":"f229sf","shard":1,"err":null,"fsck":"ok","X":false,"p_tips":"0/0"}
+{"at":"2026-12-05T19:29:50.883Z","phase":"verify","repo":"f229sf","shard":2,"err":null,"fsck":"ok","X":false,"p_tips":"0/0"}
+{"at":"2026-12-05T19:29:52.737Z","phase":"verify","repo":"f229sf","shard":"unpinned","err":null,"fsck":"ok","X":false,"p_tips":"0/0"}
+{"at":"2026-12-05T19:29:54.918Z","phase":"verify","repo":"f229sg","shard":0,"err":null,"fsck":"ok","X":null,"p_tips":null}
+{"at":"2026-12-05T19:29:56.001Z","phase":"verify","repo":"f229sg","shard":1,"err":null,"fsck":"ok","X":null,"p_tips":null}
+{"at":"2026-12-05T19:29:57.524Z","phase":"verify","repo":"f229sg","shard":2,"err":null,"fsck":"ok","X":null,"p_tips":null}
+{"at":"2026-12-05T19:29:59.217Z","phase":"verify","repo":"f229sg","shard":"unpinned","err":null,"fsck":"ok","X":null,"p_tips":null}
+{"at":"2026-12-05T19:30:00.536Z","phase":"verify","repo":"f229s","shard":0,"err":null,"fsck":"ok","X":null,"p_tips":null}
+{"at":"2026-12-05T19:30:01.917Z","phase":"verify","repo":"f229s","shard":1,"err":null,"fsck":"ok","X":null,"p_tips":null}
+{"at":"2026-12-05T19:30:04.391Z","phase":"verify","repo":"f229s","shard":2,"err":null,"fsck":"ok","X":null,"p_tips":null}
+{"at":"2026-12-05T19:30:05.607Z","phase":"verify","repo":"f229s","shard":"unpinned","err":null,"fsck":"ok","X":null,"p_tips":null}
+{"at":"2026-12-05T19:30:05.608Z","phase":"verify","committed_p":0,"pass":false}

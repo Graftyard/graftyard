@@ -42,6 +42,7 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--since", required=True)
     a.add_argument("--net", type=int, default=65541)
+    a.add_argument("--grep", action="append", default=[], help="also count log lines with this text (repeatable)")
     o = a.parse_args()
     since = int(datetime.fromisoformat(o.since.replace("Z", "+00:00")).timestamp() * 1000)
     for site in "abc":
@@ -59,7 +60,7 @@ def main():
                               "cut": v.get("cut"), "networks": len(v.get("swept", [])),
                               "alarms": sum(s.get("alarms", 0) for s in v.get("swept", [])),
                               "net": [{k: s.get(k) for k in ("kinds", "done", "failed", "failures")} for s in mine]}))
-        for grep in ("Too many API requests", "sweep failed", "fold audit failed"):
+        for grep in ("Too many API requests", "sweep failed", "fold audit failed", *o.grep):
             hits = events(script, since, grep)
             print(json.dumps({"site": site, "grep": grep, "count": len(hits), "at": [hm(t) for t, _ in hits]}))
 

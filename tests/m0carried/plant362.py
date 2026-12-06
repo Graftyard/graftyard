@@ -67,7 +67,7 @@ MUTANTS = [
      '    if last(core).is_some_and(|(_, _, at)| now.0 < at.0.saturating_add(win.every_ms)) {',
      '    if last(core).is_some_and(|(_, _, at)| now.0 < at.0.saturating_add(GC_EVERY_MS)) {', GC),
     ("a quiet chain is repacked every run", G,
-     '    if same && expire.is_empty() {', '    if false && same && expire.is_empty() {', ARCHIVE),
+     '    if same && expire.is_empty() && !unconfirmed {', '    if false && same && expire.is_empty() && !unconfirmed {', ARCHIVE),
     ("a run collects before promoting the tail", L,
      '    if run.gc_chased != Some(done) && names_a_pack(h, done, v.commit)? {',
      '    if false && run.gc_chased != Some(done) && names_a_pack(h, done, v.commit)? {', ARCHIVE),
@@ -191,6 +191,11 @@ MUTANTS = [
      '.is_none_or(|(r, n)| n.root() != r) {', '.is_none_or(|(_, _)| false) {', NETGC),
     ("the rescue's side directory outlives its ingest", GOMAIN,
      '\tdefer os.RemoveAll(side)\n', '', GORESCUE),
+    ("a quiet root never sends its confirming run", G,
+     'if same && expire.is_empty() && !unconfirmed {', 'if same && expire.is_empty() {', NETGC),
+    ("the planner expires while a member's GC is young", G,
+     'members.iter().find(|m| m.start.is_none_or(|s| now.0 < s.at.0.saturating_add(keep))).map(|m| m.repo)',
+     'members.iter().find(|_| false).map(|m| m.repo)', NETGC),
 ]
 
 if __name__ == '__main__':

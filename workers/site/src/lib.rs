@@ -67,6 +67,12 @@ mod sweep;
 mod tier;
 mod txn;
 
+/// The git crate's in-memory members (`crates/git/tests/common`), for the site's tests that drive real `decide` through
+/// its own codecs (F229's network GC, `family::tests`).
+#[cfg(test)]
+#[path = "../../../crates/git/tests/common/mod.rs"]
+mod git_common;
+
 pub use broker::RunnerBroker;
 pub use hookseq::HookSequencer;
 pub use inbox::Inbox;

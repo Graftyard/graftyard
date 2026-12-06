@@ -40,6 +40,8 @@ pub use graftyard_types::{
 };
 pub use smallvec::{SmallVec, smallvec};
 
+pub mod net;
+
 pub const SITES: [SiteId; 3] = [SiteId(0), SiteId(1), SiteId(2)];
 pub const REPO: RepoId = RepoId(DbId(7));
 pub const OWNER: i64 = 100;
@@ -145,6 +147,9 @@ pub struct Ident {
     pub bases: Vec<graftyard_identity::BaseRows>,
     /// Network chains' member lists a root's GC run reads (`IdentityDep::Network`, F229).
     pub networks: Vec<graftyard_identity::NetworkRows>,
+    /// What a dep crosses on its way to `decide`: none here; the site's test routes each dep through its own
+    /// `fold_bytes` and `Family::dep` (`workers/site/src/family.rs`), as its host's `read_deps` does.
+    pub wire: Option<fn(ChainId, IdentityDep) -> IdentityDep>,
 }
 
 impl Ident {
@@ -184,10 +189,18 @@ impl Ident {
             let row = InstallationRow { app: a, repos: c.repos.clone(), permissions: everything() };
             owner.apply(&AuthzEvent::Installation { id: c.installation, row: Some(row), not_before: Timestamp(0) });
         }
-        Ident { names, tokens, owner, bases: Vec::new(), networks: Vec::new() }
+        Ident { names, tokens, owner, bases: Vec::new(), networks: Vec::new(), wire: None }
     }
 
     pub fn dep(&self, c: ChainId, install: &AuthzFold) -> IdentityDep {
+        let d = self.answer(c, install);
+        match self.wire {
+            Some(wire) => wire(c, d),
+            None => d,
+        }
+    }
+
+    fn answer(&self, c: ChainId, install: &AuthzFold) -> IdentityDep {
         match c {
             ChainId::Names(_) => IdentityDep::Names(self.names.clone()),
             ChainId::Tokens(s) => {
