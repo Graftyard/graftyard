@@ -2,7 +2,8 @@
 """teardown.py FIRST LAST [FIRST LAST ...] | --all-nets -> tears down every running graft-m2b (or $INSTALL) git shard container of
 the networks in any range FIRST..LAST (`git#<site>#net:<repo>`), or of every network with `--all-nets` (older
 installs' networks, such as 65536-65540 and 131072-131073, sit outside every range `rows.sh` uses), through the test
-edge's `/_bed/kill?repo=&shard=`, as `workers/site/deploy.mjs --roll-shards` does. Shards are derived caches: the next request catches the network up again. Container instances
+edge's `/_bed/kill_net?site=&net=`, which names each listed object as the container list does (F332: a fork's early
+read can start `git#<site>#net:<fork>`, which `/_bed/kill?repo=` never reaches). Shards are derived caches: the next request catches the network up again. Container instances
 of the `durable_object` policy never sleep on their own, so an idle shard bills its 6 GiB and 12 GB until torn down.
 Pool shards (`git#<site>#pool:<n>`) are shared between networks and left running, unless `--pools` is given: then
 every running pool shard is torn down too, through `/_bed/kill_pool?site=&pool=`. The bed token is read from
@@ -30,8 +31,8 @@ keep = {n for n in os.environ.get("KEEP_NETS", "").split(",") if n}
 acct, tok = os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_API_TOKEN"]
 edge = os.environ["GRAFT_EDGE"]
 install = os.environ.get("INSTALL", "graft-m2b")
-kill = None
-if "--shardkill" in sys.argv[1:]:
+def shardkill():
+    """Deploys the scratch `$INSTALL-shardkill` Worker and returns its `kill(site, name)`; it is deleted at exit."""
     wrangler = os.environ.get("WRANGLER", os.path.abspath("tests/m0/node_modules/.bin/wrangler"))
     # A fresh worktree has no `tests/m0/node_modules`: fh6's sweep stopped on the missing wrangler with every other
     # teardown step done. `npm ci` installs the lockfile's wrangler first.
@@ -83,11 +84,18 @@ if "--shardkill" in sys.argv[1:]:
 
     atexit.register(lambda: (shutil.rmtree(work), print("shardkill deleted:", subprocess.run(
         [wrangler, "delete", name, "--force"], capture_output=True, text=True).returncode == 0, flush=True)))
-else:
+    return kill
+
+
+kill = shardkill() if "--shardkill" in sys.argv[1:] else None
+bed = None
+if not kill:
     bed = open(os.environ["BED_TOKEN_FILE"]).read().strip()
 H = {"authorization": f"Bearer {tok}"}
+# CLOUDFLARE_API_BASE: a stand-in for the containers API (tests/edgeboot's stub listing).
+api_base = os.environ.get("CLOUDFLARE_API_BASE", "https://api.cloudflare.com")
 api = lambda p: json.load(urllib.request.urlopen(urllib.request.Request(
-    f"https://api.cloudflare.com/client/v4/accounts/{acct}/containers/{p}", headers=H), timeout=60))["result"]
+    f"{api_base}/client/v4/accounts/{acct}/containers/{p}", headers=H), timeout=60))["result"]
 done = {}
 if sweep and not kill:
     # A site fault left armed (L0-12's stall killed mid-run, m3fr2: `site=255` for 30 minutes) fails every member
@@ -113,7 +121,9 @@ for app in api("applications"):
             print(f"kept: {i.get('name')}", flush=True)
             continue
         if m and any(a <= int(m[2]) <= b for a, b in ranges):
-            url = f"{edge}/_bed/kill?repo={m[2]}&shard={m[1]}"
+            # By the listed name, never `/_bed/kill?repo=`: that one keys by the repository's network now, so a shard
+            # a fork's early read started as `git#S#net:<fork>` was never reached and its 200 was the root's (F332).
+            url = f"{edge}/_bed/kill_net?site={m[1]}&net={m[2]}"
         elif p and pools:
             url = f"{edge}/_bed/kill_pool?site={p[1]}&pool={p[2]}"
         elif sweep:
@@ -131,6 +141,16 @@ for app in api("applications"):
                            capture_output=True, text=True)
         done[i["name"]] = r.stdout or f"fail({r.returncode})"
         print(i["name"], done[i["name"]], flush=True)
+# An edge from before `/_bed/kill_net` (a resting install's edge after a row's revert) answers it 500, since it reads
+# `repo=` first: those shards go by their object name through `--shardkill` instead, never through `/_bed/kill?repo=`,
+# which misses a shard named for a fork's own id (F332).
+missed = [n for n, v in done.items() if v != "200" and re.match(r"^git#\d+#net:\d+$", n)]
+if missed and not kill:
+    print(f"/_bed/kill_net answered no 200 for {len(missed)}; --shardkill by name", flush=True)
+    kill = shardkill()
+    for n in missed:
+        done[n] = kill(n.split("#")[1], n)
+        print(n, done[n], flush=True)
 codes = {}
 for v in done.values():
     codes[v] = codes.get(v, 0) + 1

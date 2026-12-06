@@ -251,12 +251,73 @@ if [ -z "${PRODUCT:-}" ]; then
   { [ "$codes" = " 200 200 200" ] && [ "$term" = 1 ] && [ "$reinit" = 1 ] && ! grep -q 'Module terminated' "$B/dev.log"; } \
     || { echo "  FAIL: a terminated instance must be replaced at the next entry"; ok=0; }
 fi
+# F332 (1), test builds only: `teardown.py --sweep` tears down each listed shard by its object name through
+# `/_bed/kill_net`. A stub containers API lists `git#0#net:65553` and `git#0#net:65554`, the second named for a fork's
+# own id as a fork's early read starts it (F332, run 4b's 65554 in network 65553), and the edge's `SHARD_0` is a stub
+# `GitShard` class that logs each `/teardown` with its object's name. The API lists a shard as running until its
+# teardown is logged, so the sweep's recheck passes only if both were torn down by name: `/_bed/kill?repo=65554`
+# keys by the fork's network and would never reach the second.
+if [ -z "${PRODUCT:-}" ]; then
+  KP=$((P + 4)); AP=$((P + 5))
+  python3 - "$B" <<'PY'
+import json, sys
+b = sys.argv[1]
+w = json.load(open(f"{b}/wrangler.json"))
+w["name"] = "edgeboot-kill-edge"
+w.pop("r2_buckets", None)
+w["durable_objects"] = {"bindings": [{"name": "SHARD_0", "class_name": "GitShard", "script_name": "edgeboot-shards"}]}
+json.dump(w, open(f"{b}/kill-edge.json", "w"))
+open(f"{b}/shards.js", "w").write(
+    'import { DurableObject } from "cloudflare:workers";\n'
+    "export class GitShard extends DurableObject {\n"
+    "  async fetch(req) { console.log(`shard ${new URL(req.url).pathname} ${this.ctx.id.name}`);"
+    " return Response.json({ torn_down: true }); }\n}\n"
+    'export default { async fetch() { return new Response("shards"); } };\n')
+json.dump({"name": "edgeboot-shards", "main": f"{b}/shards.js", "compatibility_date": "2026-10-01",
+           "durable_objects": {"bindings": [{"name": "SHARD", "class_name": "GitShard"}]},
+           "migrations": [{"tag": "v1", "new_sqlite_classes": ["GitShard"]}]}, open(f"{b}/shards.json", "w"))
+open(f"{b}/api.py", "w").write("""import http.server, json, sys
+log, port = sys.argv[1], int(sys.argv[2])
+NAMES = ["git#0#net:65553", "git#0#net:65554"]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        torn = open(log, errors="replace").read()
+        if self.path.endswith("/containers/applications"):
+            r = [{"id": "a", "name": "edgeboot-site-a"}]
+        elif "/applications/a/instances" in self.path:
+            r = {"instances": [{"name": n, "status": {"state": "stopped" if f"shard /teardown {n}" in torn else "running"}}
+                               for n in NAMES]}
+        else:
+            self.send_response(404); self.end_headers(); return
+        body = json.dumps({"result": r}).encode()
+        self.send_response(200); self.send_header("content-type", "application/json"); self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+""")
+PY
+  "$W" dev --port $KP -c "$B/kill-edge.json" -c "$B/shards.json" >"$B/kill.log" 2>&1 & KILL=$!
+  python3 "$B/api.py" "$B/kill.log" $AP & API=$!
+  trap 'kill $DEV ${FRONT:-} ${SLO:-} $KILL $API 2>/dev/null; wait $DEV ${FRONT:-} ${SLO:-} $KILL $API 2>/dev/null; rm -rf "$B"' EXIT
+  for _ in $(seq 90); do grep -q "Ready on" "$B/kill.log" && break; sleep 1; done
+  printf 'edgeboot-bed' >"$B/bed.token"
+  out=$(GRAFT_EDGE=http://127.0.0.1:$KP INSTALL=edgeboot BED_TOKEN_FILE=$B/bed.token CLOUDFLARE_ACCOUNT_ID=edgeboot \
+    CLOUDFLARE_API_TOKEN=stub CLOUDFLARE_API_BASE=http://127.0.0.1:$AP \
+    timeout 120 python3 "$root/tests/fanout/teardown.py" --sweep 2>&1); rc=$?
+  echo "kill_net sweep: exit $rc; $(tr '\n' ' ' <<<"$out" | cut -c1-300)"
+  echo "teardowns: $(grep -o 'shard /teardown git#[0-9]*#net:[0-9]*' "$B/kill.log" | sort | tr '\n' ' ')"
+  { [ "$rc" = 0 ] && grep -q 'shard /teardown git#0#net:65553' "$B/kill.log" \
+    && grep -q 'shard /teardown git#0#net:65554' "$B/kill.log"; } \
+    || { echo "  FAIL: the sweep must tear down each listed shard by its name"; ok=0; }
+  [ "$(grep -c 'out of bounds\|RuntimeError' "$B/kill.log")" = 0 ] || { echo "  FAIL: trap on /_bed/kill_net"; ok=0; }
+fi
 # F291: an isolate that gets no later request still sends its last counts. 30 reads, then none: within
 # `SLO_FLUSH_MS` (20 s) and the `waitUntil` that waits it out, the stream must have got all 30, once each. Before F291
 # the open minute went only with the reply that opened the next, so an idle isolate sent nothing.
 SP=$((P + 2))
 "$W" dev --port $SP -c "$B/slo-edge.json" -c "$B/slo.json" >"$B/slo.log" 2>&1 & SLO=$!
-trap 'kill $DEV ${FRONT:-} $SLO 2>/dev/null; wait $DEV ${FRONT:-} $SLO 2>/dev/null; rm -rf "$B"' EXIT
+trap 'kill $DEV ${FRONT:-} ${KILL:-} ${API:-} $SLO 2>/dev/null; wait $DEV ${FRONT:-} ${KILL:-} ${API:-} $SLO 2>/dev/null; rm -rf "$B"' EXIT
 for _ in $(seq 90); do grep -q "Ready on" "$B/slo.log" && break; sleep 1; done
 codes=$(for _ in $(seq 30); do
   curl -s -m 30 -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$SP/_services/token/.well-known/openid-configuration"

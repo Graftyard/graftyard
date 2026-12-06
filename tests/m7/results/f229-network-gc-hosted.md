@@ -220,7 +220,7 @@ next planner pass.
 | 2. The three-step race | **Pass, on the 503 branch.** P0, P1 and P2 validated before run 37 (walked 36), were held 240 s and were refused `GcBehind` 503 ("at 36, GC expired at 37") after it committed. None committed, so no commit could miss X. The harness does not retry them. P3 and P4, sent after run 37, failed validation with a 422 (`did not receive expected object 8cbc03f6…`): their thin base was x's tree, which had legitimately expired |
 | 3. No object lost | **Pass.** Clones of the fork, the young fork and the root, pinned to shards 0, 1 and 2 and unpinned, all fsck `ok`. The one committed P (the guard's plain push) is present in all of them. X is absent everywhere, which is correct because no raced P reached it |
 | 4. The confirming run | **Commit half passes.** The fork's `Seen` is 37 and run 38 confirms 37; `confirmed` reads 37. The live pack (`…SECBYVH6`, in buckets a and b; c answers 404, so it is not stored there) does not hold X. That is correct, because no committed push reached X before run 37 expired it. The line's X clause assumed a P that committed |
-| 5. The sweeper waits | **Pass for the packs run 37 held; the line's wording is wrong about F.** `…M3A318MX` and `…3CS5754V` were in every bucket at every 2-minute read through 09:36:52Z, after the confirming run, and were gone by 10:02Z, after 38's keep ended (09:43:50Z); site a's 09:45 sweep deleted 87. F (`…AC0N62DH`) and member pack `…YYG4` were gone by 09:32:45Z, before run 38 (`heads` `F_gone_before_confirm: true`). Each had already been replaced by a run that no expiry holds. F was replaced by the fork's own run 16 (09:02:30Z, `covered` 14, at or past F's marker index 13, F not kept). `…YYG4` was replaced by root run 28, the first network run that names it (`member_deletable`). That is the `deletable` rule: a pack goes once any unheld run that replaced it is `consumed_keep_ms` old, because that run's packs hold its objects. X went from F into the fork's generation, then into root run 28's generation `…ZYDB…M3A318MX`, which run 37 held [inference: run 28 is the run `wake` picked for writing X's generation; its `.idx` was gone before it could be read] |
+| 5. The sweeper waits | **Pass**, on the line as reworded by the lead's ruling of 2026-12-06: the packs the expiring run consumed stay until the confirming run, then until its keep ends. The line had said F stays too. `…M3A318MX` and `…3CS5754V` were in every bucket at every 2-minute read through 09:36:52Z, after the confirming run, and were gone by 10:02Z, after 38's keep ended (09:43:50Z); site a's 09:45 sweep deleted 87. F (`…AC0N62DH`) and member pack `…YYG4` were gone by 09:32:45Z, before run 38 (`heads` `F_gone_before_confirm: true`). Each had already been replaced by a run that no expiry holds. F was replaced by the fork's own run 16 (09:02:30Z, `covered` 14, at or past F's marker index 13, F not kept). `…YYG4` was replaced by root run 28, the first network run that names it (`member_deletable`). That is the `deletable` rule: a pack goes once any unheld run that replaced it is `consumed_keep_ms` old, because that run's packs hold its objects. X went from F into the fork's generation, then into root run 28's generation `…ZYDB…M3A318MX`, which run 37 held [inference: run 28 is the run `wake` picked for writing X's generation; its `.idx` was gone before it could be read] |
 | 6. The rescue | Not exercised. 0 `rescue` and 0 `rescue missed` lines on any site |
 | 6b. The young member | **Pass.** 4 `is young` and 4 `expiry withheld` lines on site a, 09:22:14Z to 09:28:33Z. The first expiring run (37) committed after the young fork's `gc_start` plus the window |
 | 7. The fork guard | **Pass.** `walked` forced to 0: 503 `GcBehind` ("at 0, GC expired at 37"). The same push with no override committed |
@@ -239,6 +239,23 @@ next planner pass.
 **Spend:** $0.19 of the $0.50 stop. graft-m2b's total for the day was $1.00 at 09:53Z.
 
 Nothing was deleted on graft-m2b. Leftover repositories: 65555 to 65557.
+
+**After the row: the 10:30Z shard (the lead's watchdog, 10:33Z).** `git#0#net:65539` was running on site a. It is an
+old root from 2026-11-06: no fork, and nothing the row touched. Site a's hourly archive alarm (`repo:65539#1#f0 alarm
+step archive`, 10:30:36Z) found entries 41 onward past `LOG_KEEP` (30 days). It promoted the due range
+(`/promote`, `/validate` and `/idx` with `warm=start`, `Caller::Start`), which started the stopped shard, and archived
+41 to 161 (entry 3794). Such a shard lapses `PROMOTE_LAPSE` (10 minutes) after its last call. On 12-05, 65537, 65536
+and 65538 each stopped by themselves 10 to 12 minutes after the same kind of start (02:30 to 02:41Z, 10:31 to 10:43Z,
+12:30 to 12:41Z). This one was torn down at 10:36:56Z by the resting-edge sweep below, before its lapse. The cost is the
+designed one: about 10 minutes of a container per due range on a quiet network, hourly, until that network's aged
+entries are archived. It is not F332. The shard is named for the root's own id, and every later call keys by it.
+
+## Open: the rescue (line 6)
+
+No hosted run has exercised the rescue. In run 4c, every raced P that validated before the expiring run was refused
+`GcBehind` 503, and none committed, so no ingest missed a base. The rescue's evidence is native only
+(`crates/git/tests/catchup.rs`, `containers/git/server/rescue_test.go`). The lead's ruling of 2026-12-06 adds no row
+for it now. F229 is hosted on every other line.
 
 ## Teardown read-back (run 3, from inside)
 

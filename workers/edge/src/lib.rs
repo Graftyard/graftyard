@@ -5031,17 +5031,25 @@ async fn bed(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Response> {
             .await;
     }
     // A hot-pool shard, `git#<site>#pool:<n>`, belongs to no one network, so `?site=S&pool=N` names it directly; it
-    // is torn down like a network's shard (`tests/fanout/teardown.py --pools`).
-    if path == "/_bed/kill_pool" {
+    // is torn down like a network's shard (`tests/fanout/teardown.py --pools`). `?site=S&net=N` names
+    // `git#<site>#net:<n>` as the container list does, reading no repository: `/_bed/kill?repo=` keys by the
+    // repository's network now, so it never reaches a shard a fork's early read started under the fork's own id (F332).
+    if path == "/_bed/kill_pool" || path == "/_bed/kill_net" {
         let site = qp("site").and_then(|v| v.parse::<u8>().ok()).map(SiteId).ok_or("site")?;
-        let pool = qp("pool").and_then(|v| v.parse::<u32>().ok()).ok_or("pool")?;
+        let name = if path == "/_bed/kill_pool" {
+            let pool = qp("pool").and_then(|v| v.parse::<u32>().ok()).ok_or("pool")?;
+            format!("git#{}#pool:{pool}", site.0)
+        } else {
+            let net = qp("net").and_then(|v| v.parse::<i64>().ok()).ok_or("net")?;
+            graftyard_git::first_shard_name(NetworkId(DbId(net)), site)
+        };
         let region = c.sites.get(site).ok_or("unknown site")?.region;
         let mut init = RequestInit::new();
         init.with_method(Method::Post);
         return c
             .env
             .durable_object(&format!("SHARD_{}", site.0))?
-            .get_by_name_with_location_hint(&format!("git#{}#pool:{pool}", site.0), region.hint())?
+            .get_by_name_with_location_hint(&name, region.hint())?
             .fetch_with_request(Request::new_with_init("https://shard/teardown", &init)?)
             .await;
     }
