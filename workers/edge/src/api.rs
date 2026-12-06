@@ -148,6 +148,14 @@ impl Timing {
     pub(crate) fn header(&self) -> String {
         self.phases().iter().map(|(n, d)| format!("{n};dur={d:.0}")).collect::<Vec<_>>().join(", ")
     }
+    /// Where this request's spread passes and system leader reads write their lines: `spread` on a test install,
+    /// nowhere on a product one.
+    pub(crate) fn spread_trace(&self) -> Option<&std::cell::RefCell<Vec<(u64, String)>>> {
+        #[cfg(feature = "test-faults")]
+        return Some(&self.spread);
+        #[cfg(not(feature = "test-faults"))]
+        None
+    }
     /// Test installs: the spread passes as `x-graft-spread`, `<ms> <chain> <tries> <end>` joined by `; `.
     #[cfg(feature = "test-faults")]
     pub(crate) fn spread_header(&self) -> String {

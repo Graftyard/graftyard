@@ -616,16 +616,89 @@ pub async fn call_opt(
     path: &str,
     body: &[u8],
 ) -> std::result::Result<Option<(Value, Step, Target)>, String> {
+    call_opt_traced(b, chain, record, path, body, None).await
+}
+
+/// `call_opt`, and with `trace` its posts as one line there (`gate-trace`), as `read_spread_traced` writes a pass:
+/// `<ms> <chain> <tries> call:<end>`. Each try is `try_line`'s (`F0:612:ok`: the member on site 0 answered in
+/// 612 ms; `nl` a `notLeader`), and `end` is `ok` (a member answered), `none` (no group) or `err`. So a test edge's
+/// `x-graft-spread` names each leader read of a request, such as `authenticate`'s `Tokens` and `Names` reads and
+/// `resolve`'s `Names` reads (F302). Logging only: the posts and their order are `call_opt`'s.
+pub async fn call_opt_traced(
+    b: &Bindings<'_>,
+    chain: ChainId,
+    record: &PlacementRecord,
+    path: &str,
+    body: &[u8],
+    trace: Option<&RefCell<Vec<(u64, String)>>>,
+) -> std::result::Result<Option<(Value, Step, Target)>, String> {
     let colo = COLO.with(|c| c.get());
-    lookup(
+    lookup_traced(
         chain,
         now_ms,
         |k| candidates(b, chain, record, k),
         move |s, name: String, by| async move { post_kind(b, s, &name, path, body, CALL, by).await },
         move |about: Target, term, all| async move { suspect(b, chain, &about, term, colo, all).await },
         Delay::from,
+        trace,
     )
     .await
+}
+
+/// `lookup`, and with `trace` its posts as `call_opt_traced`'s line.
+async fn lookup_traced<C, CF, P, PF, S, SF, D, DF>(
+    chain: ChainId,
+    now: impl Fn() -> u64,
+    candidates: C,
+    post: P,
+    suspect: S,
+    delay: D,
+    trace: Option<&RefCell<Vec<(u64, String)>>>,
+) -> std::result::Result<Option<(Value, Step, Target)>, String>
+where
+    C: Fn(usize) -> CF,
+    CF: Future<Output = Option<Vec<(SiteId, String, Step)>>>,
+    P: Fn(SiteId, String, SentBy) -> PF,
+    PF: Future<Output = Option<(u16, Value)>>,
+    S: Fn(Target, u64, bool) -> SF,
+    SF: Future<Output = Option<Target>>,
+    D: Fn(Duration) -> DF,
+    DF: Future<Output = ()>,
+{
+    let Some(trace) = trace else { return lookup(chain, now, candidates, post, suspect, delay).await };
+    let tries: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    let (now, post, tries_ref) = (&now, &post, &tries);
+    let start = now();
+    let out = lookup(
+        chain,
+        now,
+        candidates,
+        move |s, name, by| {
+            let call = post(s, name, by);
+            async move {
+                let at = now();
+                let r = call.await;
+                tries_ref.borrow_mut().push(try_line(
+                    s,
+                    false,
+                    now().saturating_sub(at),
+                    r.as_ref().map(|(s, v)| (*s, v)),
+                ));
+                r
+            }
+        },
+        suspect,
+        delay,
+    )
+    .await;
+    let end = match &out {
+        Ok(Some(_)) => "ok",
+        Ok(None) => "none",
+        Err(_) => "err",
+    };
+    let line = format!("{chain} {} call:{end}", tries.borrow().join(" "));
+    trace.borrow_mut().push((now().saturating_sub(start), line));
+    out
 }
 
 /// How long a request waits after its cached leader's first miss before it asks that leader again (`lookup`) [guess]:
@@ -5288,6 +5361,60 @@ mod tests {
         // A later reply names a leader on another site: the member kept is not that leader, so none is cached.
         learn_leader(chain, &json!({ "meta": { "term": 4, "leader": 1 } }));
         assert_eq!(cached_leader(chain), None, "site 0's member is not site 1's leader");
+    }
+
+    /// F302: a traced leader read writes one `x-graft-spread` line naming each post's member, its own time and its
+    /// answer, and the lookup's whole time: here a follower's `notLeader` (30 ms), then the leader it named (70 ms),
+    /// 100 ms in all.
+    #[test]
+    fn a_traced_leader_read_names_each_post_and_its_answer() {
+        use futures_util::FutureExt;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let chain = ChainId::Tokens(graftyard_types::TokenShard(613));
+        let m = |s: u8| graftyard_types::Member::new(chain, SiteId(s), graftyard_types::MemberKind::Full, s, 1);
+        let cfg = json!({ "index": 5, "config": { "normal": {
+            "voters": [m(0), m(1), m(2)], "learners": [], "home": 0, "generation": 1 } } });
+        let names: Vec<(SiteId, String, Step)> =
+            (0..3).map(|s| (SiteId(s), m(s).do_name.to_string(), Step::Bootstrap { depth: 0 })).collect();
+        let run = |trace: Option<&RefCell<Vec<(u64, String)>>>| {
+            KNOWN.with(|k| k.borrow_mut().remove(&chain));
+            let clock = Rc::new(Cell::new(1_000u64));
+            let (c1, c2) = (clock.clone(), clock.clone());
+            let (names, cfg) = (names.clone(), cfg.clone());
+            lookup_traced(
+                chain,
+                move || c1.get(),
+                move |k| {
+                    let v = names.clone();
+                    async move { (k == 0).then_some(v) }
+                },
+                move |s, _name, _by| {
+                    let (c, cfg) = (c2.clone(), cfg.clone());
+                    async move {
+                        if s == SiteId(0) {
+                            c.set(c.get() + 30);
+                            let nl = json!({ "term": 2, "leader": 1, "config": cfg });
+                            Some((200, json!({ "error": { "notLeader": nl }, "meta": { "term": 2 } })))
+                        } else {
+                            c.set(c.get() + 70);
+                            Some((200, json!({ "value": { "token": null }, "meta": { "term": 2, "leader": 1 } })))
+                        }
+                    }
+                },
+                |_about: Target, _term, _all| async { None },
+                |_d: Duration| async {},
+                trace,
+            )
+            .now_or_never()
+            .expect("no real wait")
+        };
+        let lines = RefCell::new(Vec::new());
+        let (_, _, t) = run(Some(&lines)).expect("answered").expect("a group");
+        assert_eq!(t.site, SiteId(1), "the leader the follower named answered");
+        assert_eq!(*lines.borrow(), [(100, "tokens:613 F0:30:nl F1:70:ok call:ok".to_owned())]);
+        let (_, _, t) = run(None).expect("answered").expect("a group");
+        assert_eq!(t.site, SiteId(1), "untraced, the same posts answer the same");
     }
 
     /// F321: a create whose joins a majority refused (graft-m2b `repo:17235970`: `#f0` and `#f1` answered 409 while the

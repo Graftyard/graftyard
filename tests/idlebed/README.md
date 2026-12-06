@@ -18,6 +18,15 @@ KIND=access node tests/idlebed/probe.mjs $F a   # the read gate's access rows al
 `probe.mjs` sends each follower the read the edge sends for `POST issues/{n}/comments` (`write_tier_rows`), with
 `index: true`, and prints one JSON line with each member's role and boot and each read's time and answer kind.
 
+`sysgroups.mjs` is one trial of the edge's system reads (F302 after BF-62 run 9): it resets every member of the
+write's `Tokens` and `Names` groups (RESET=1) or leaves them, waits GAP s, sends `POST issues/4/comments` through
+the edge twice, and prints each write's `server-timing` and `x-graft-spread` (each `auth` and `resolve` leader read
+by group, with its ms and answer) and each reset member's trace split.
+
+```
+node tests/idlebed/sysgroups.mjs $F <bed dir> <label> [GAP=3] [EDGE=0] [RESET=1]
+```
+
 `cold.mjs` is one cold trial as `tests/m7/results/m7-wp4-bf62.md`, "Fix (a)", ran it: it resets both followers, waits
 until each new boot names the leader (a reset follower knows none until a request wakes the group, and a read before
 then answers `notLeader` without building anything), then times each follower's first `write: true` read of the boot.
