@@ -11,14 +11,16 @@
 //           done: mixed load at RATE commands/s (comments on seeded issues, 100 issues opened each with a comment
 //           right after, PR opens on new branches, merges of them, releases with tags), every request's status
 //           counted (a 503 on a metadata write fails the row), the split state every 10 s, and the spend every
-//           5 min (the load stops at STOP_LOAD dollars, default 9, and the row records a partial)
+//           5 min (the load stops at STOP_LOAD dollars, default 9, and the row records a partial). Run 8b:
+//           LOAD_UNTIL=dropped stops the load LOAD_AFTER_MIN (5) after `MetaDropped` instead of at the slim's end
 //   after   the 100 bodies again (equal), the feed cursor continued (no 410), the sink's deliveries (each opened
 //           issue's comment after its open), the clusters again (unchanged), SQLITE_FULL, and LF-17's line: a new
 //           head on a pre-seed agent ref after the slim, with its overlap check run and verdict; and `metaHalf`, the
 //           stand-in for BF-62's `MetaHalf` line under G12's reading (the split as built has no halves: a slimmed field
 //           must read the same from the child as before the split): the same 100 rows read straight from the child
 //           `repo-meta:<id>` (`{"rows":{"child"}}`), each equal to its `before` bytes, none missing, none twice, and
-//           how long this line waited for the child to answer all 100 (at most 60 s)
+//           how long this line waited for the child to answer all 100 (at most 60 s). LOAD_ONLY=1 (run 8b, the slim
+//           not ended) skips `metaHalf`, LF-17's push and the move
 //   idle    the stored feed ring across an idle eviction (`feed-ring-stored`): no load for IDLE_MIN (30) minutes; every
 //           IDLE_EVERY (6) minutes each voter's `/status` (role, leader, boot, the ring's `floor` and `through`) and one
 //           poll of the `before` cursor (`?cursor=<before>&wait=0`). Passes when every poll answers 200 and some voter
@@ -188,14 +190,21 @@ if (line === "before") {
       count("release", rel.status, rel.body);
     }
   }
-  let last = "", lastSpend = Date.now(), done = false, i = 0;
+  let last = "", lastSpend = Date.now(), done = false, i = 0, droppedAt = null, slimDone = false;
   const watch = (async () => {
     while (!done) {
       const lead = await leaderOf(C).catch(() => null);
       const v = lead === null ? {} : await size(lead);
       const sp = JSON.stringify({ state: v.split?.state, slim: v.split?.slim && { done: v.split.slim.done, table: v.split.slim.table } });
       if (sp !== last) { ev({ step: v.split, dbBytes: v.dbBytes, lead, sqliteFull: v.sqliteFull, min: +((Date.now() - t0) / 60_000).toFixed(1) }); last = sp; }
-      done = v.split?.slim?.done === true;
+      slimDone = v.split?.slim?.done === true;
+      done = slimDone;
+      // Run 8b: LOAD_UNTIL=dropped ends the load LOAD_AFTER_MIN (5) after the parent's `MetaDropped`, the end of the
+      // child's restore, instead of at the slim's end.
+      if (process.env.LOAD_UNTIL === "dropped" && v.split?.state?.dropped && droppedAt === null) {
+        droppedAt = Date.now(); ev({ dropped: true, min: +((droppedAt - t0) / 60_000).toFixed(1) });
+      }
+      if (droppedAt !== null && Date.now() - droppedAt >= Number(process.env.LOAD_AFTER_MIN ?? 5) * 60_000) done = true;
       if (Date.now() - lastSpend > 300_000) {
         lastSpend = Date.now();
         const usd = spend();
@@ -222,7 +231,7 @@ if (line === "before") {
   await watch;
   writeFileSync(`${ROW}/pairs.json`, JSON.stringify(pairs));
   const min = (Date.now() - t0) / 60_000;
-  ev({ summary: true, min: +min.toFixed(1), sent: i, perSec: +(i / (min * 60)).toFixed(1), counts, s503, other, stopped, pairs: pairs.length, slimDone: done });
+  ev({ summary: true, min: +min.toFixed(1), sent: i, perSec: +(i / (min * 60)).toFixed(1), counts, s503, other, stopped, pairs: pairs.length, slimDone, droppedAt: droppedAt && new Date(droppedAt).toISOString() });
 } else if (line === "after") {
   const before = JSON.parse(readFileSync(`${ROW}/before.json`, "utf8"));
   const b0 = JSON.parse(readFileSync(`${ROW}/bodies.before.json`, "utf8"));
@@ -246,6 +255,7 @@ if (line === "before") {
     gone = { oldest: b ? b.readBigUInt64BE(9).toString() : null, before: at(before.cursor),
       members: sts.map((s) => ({ site: s.site, role: s.role, boot: s.boot, boots: s.boots, floor: s.feed?.floor ?? null, through: s.feed?.through ?? null })) };
   }
+  const loadOnly = process.env.LOAD_ONLY === "1";
   const pairs = existsSync(`${ROW}/pairs.json`) ? JSON.parse(readFileSync(`${ROW}/pairs.json`, "utf8")) : [];
   // Deliveries arrive within seconds; wait until every pair's comment arrived, at most 5 min.
   let dump = [];
@@ -261,7 +271,7 @@ if (line === "before") {
   // G12's stand-in for `MetaHalf`: the child serves every sampled row as it read before the split, within 60 s.
   let half = null;
   const t60 = Date.now();
-  for (; Date.now() - t60 < 60_000; await sleep(5_000)) {
+  for (; !loadOnly && Date.now() - t60 < 60_000; await sleep(5_000)) {
     half = await childBodies();
     if (half && Object.keys(b0).every((k) => half.out[k] === b0[k])) break;
   }
@@ -274,9 +284,10 @@ if (line === "before") {
   };
   const cl = await clusters();
   // LF-17 hosted: a new head on a pre-seed agent ref after the slim; its job plans against the kept `path_set`.
-  const pushed = JSON.parse(execFileSync("node", ["tests/m7/wp4/push.mjs", EDGE, ROW, "a1", "after-slim"], { encoding: "utf8" }).trim());
+  // Run 8b (LOAD_ONLY=1): the load line's checks only; the slim has not ended, so no metaHalf, LF-17 or move.
+  const pushed = loadOnly ? null : JSON.parse(execFileSync("node", ["tests/m7/wp4/push.mjs", EDGE, ROW, "a1", "after-slim"], { encoding: "utf8" }).trim());
   let run = null;
-  for (let t = Date.now(); Date.now() - t < 180_000 && !run; await sleep(5_000)) {
+  for (let t = Date.now(); pushed && Date.now() - t < 180_000 && !run; await sleep(5_000)) {
     const r = await api("GET", `${V3}/commits/${pushed.head}/check-runs`);
     run = (r.body?.check_runs ?? []).find((c) => c.name === "graftyard/overlap") ?? null;
   }
@@ -285,7 +296,7 @@ if (line === "before") {
   const cl2 = await clusters();
   ev({
     bodies: { same, of: Object.keys(b0).length },
-    metaHalf: metaHalf ?? { error: "the child answered no read" },
+    metaHalf: loadOnly ? "skipped" : metaHalf ?? { error: "the child answered no read" },
     feed: { status: feed.status, events: feed.body?.events?.length ?? null, cursor: !!feed.body?.cursor, gone, rings },
     deliveries: { pairs: pairs.length, inOrder: order.filter((o) => o.ok).length, bad: order.filter((o) => !o.ok).slice(0, 10) },
     clusters: { before: before.clusters, after: cl, unchanged: JSON.stringify(before.clusters) === JSON.stringify(cl) },
@@ -294,7 +305,7 @@ if (line === "before") {
     split: st.map((s) => ({ role: s.role, dbBytes: s.dbBytes, split: s.split })),
     // The move: each member's SQLite after the slim against its size before the split; passes under half.
     moved: { before: before.dbBytes ?? null, after: st.map((s) => s.dbBytes ?? null),
-      pass: Array.isArray(before.dbBytes) && st.every((s, i) => s.dbBytes > 0 && s.dbBytes < before.dbBytes[i] / 2) },
+      pass: loadOnly ? "skipped" : Array.isArray(before.dbBytes) && st.every((s, i) => s.dbBytes > 0 && s.dbBytes < before.dbBytes[i] / 2) },
   });
 } else if (line === "idle") {
   const before = JSON.parse(readFileSync(`${ROW}/before.json`, "utf8"));
