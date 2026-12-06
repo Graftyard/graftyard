@@ -495,4 +495,106 @@ leaves the default and relies on that merge gets 201 and a deployment of the ref
   name with a local CA, the run service's key with its public half on the edge (`RUN_KEY_HEX`, migbed's default
   unchanged), and `GRAFTYARD_HOST` on the sites so the runner's token audience matches; 0x15.5 and 0x12.14 are left off
   so `acquirejob` mints no `GITHUB_TOKEN`, which needs graft-ops.
-- **Hosted**: none, until the lead's GO.
+- **Hosted**: none, until the lead's GO; the plan is "Piece 2 hosted plan" below.
+
+## Piece 2 hosted plan (graft-m4a, for the lead's GO; 2026-12-06)
+
+Status: **plan only, nothing booked; no hosted row without the lead's GO.** graft-m4a is B0-02's SAML row's first (once
+Ben approves the Okta org, `m7-wp14-saml-row-plan.md`); this row follows it. Piece 2 is on main (`4beaa863`). The
+row is piece 1's row (above) with one more site day and more checks, run by the same script: `PIECE=2 bash
+tests/envbed/m4a.sh chain`. Logs go to `tests/m7/raw/bf86-m4a-p2/`, and the logins are `m7d*h2` from id base 7870000,
+so nothing collides with piece 1's `h1` rows.
+
+### The days, in order
+
+| Step | What | Limit |
+| --- | --- | --- |
+| `state` | Every script's version, the edge's format count, site a's flags and crons, the spend | 600 s |
+| `site` | Site day from TREE (main `4beaa863` or later, test-faults) through `fork-row.sh site`: every live flag, `--insights` and the live shard image kept; `GRAFTYARD_PUSH_TRIGGER=1` and `GRAFTYARD_ENVIRONMENTS=1` added. `readers.py record` writes TREE for all three sites | 1,500 s |
+| `edge` | `readers.py check m4a 32.61,21.16,32.63` (each site's build reads each format, else the step refuses, exit 3), then the edge from TREE with the live `FORMATS_ENABLED` plus those three; every other plain var kept; `edgever` | 2,400 s |
+| `site2` | Site day from TREE again, **adding `GRAFTYARD_DEPLOYMENTS=1`** with every flag `site` set kept. Refuses unless site a's `GRAFTYARD_ENVIRONMENTS=1` is live. This is the lead's order: the flag ships only on the site day after the one that enables 32.63 | 1,500 s |
+| `drive` | `drive.mjs` against the workers.dev edge with one unmodified actions/runner 2.338.2 and `GH=1`; then `validate.py` on every kept reply. Either failing fails the step | 1,800 s |
+| `edge-back` | The edge with `formats.before`; every plain binding read back equal to the row's before | 2,400 s |
+| `site-back` | Site day without `GRAFTYARD_PUSH_TRIGGER`, `GRAFTYARD_ENVIRONMENTS` and `GRAFTYARD_DEPLOYMENTS`; site a's flags read back equal to the row's before | 1,500 s |
+| `teardown` | The runner stopped if it still runs; every shard container stopped (`teardown.py --sweep --shardkill`), failing while one runs | 600 s |
+| `cost` | graft-m4a's prefix since `site` | 600 s |
+
+Why a separate `site2` instead of adding the flag on `site`: with the flag on and 32.63 not yet enabled, `RunOwner`
+would send `RunChecksCmd`s carrying deployments that the leader refuses until the edge day. That breaks nothing,
+because the members read 32.63 from `site` on, but it is the order the lead ruled. Piece 1's three backs stay as
+they were.
+
+**Forward-only state, accepted as piece 1's.** The sites go back to TREE's build with the flags off, not to the
+build before the row. The chains of `m7dh2/app` then hold 32.63 entries (deployments, statuses, the run-created
+`staging`), and a member of an earlier build could not replay them (`design/DESIGN.md`, Shape, `cannot_follow`).
+Main reads every earlier format, so TREE stays. The edge goes back to its exact before, so the 7 routes fall through
+to their earlier replies once the row ends. The repository is left in place, as `m7dh1/app` was.
+
+### What the drive checks (43 checks; the local bed passes all 43)
+
+- **Piece 1's 22 again,** on the new formats: environment access, the waiting job, who may approve, the approval
+  and the runner taking the job, a rejection, and a delete.
+- **An environment job's deployment through the real runner.** Run 1's job has exactly one `production` deployment
+  by `github-actions[bot]`, reading waiting, queued, in_progress, success. The rejected run's and the deleted
+  environment's deployments read waiting, failure. The deleted environment stays 404 after its job's failure status.
+  A job naming `staging`, which does not exist, creates it with no rules and a queued deployment at the pushed commit.
+- **All 7 routes:**
+  - `POST /deployments`:
+    - a failing required context is **409** "Conflict: Commit status checks failed for main.";
+    - `required_contexts: []` is 201 with the object payload;
+    - a reader's create is 403 or 404;
+    - an unknown ref is 422.
+  - `GET /deployments` with `?sha=` and `?environment=`.
+  - `GET /deployments/{id}` is 200, and 404 after a delete.
+  - `POST` and `GET .../statuses`, and `GET .../statuses/{id}`.
+  - `DELETE /deployments/{id}`: the active one among others is 422; an inactive one is 204.
+- **Both webhooks.** A repository hook on `deployment` and `deployment_status` gets `deployment.created` and
+  `deployment_status.created`. Each delivery's payload, read back through
+  `GET /hooks/{id}/deliveries/{delivery_id}`, is kept as a `.webhook.json`. The hook URL is the edge's own
+  `/envbed-hook`, so a delivery's result does not matter, only that it was recorded and rendered.
+- **`gh api`** (gh 2.x, `GH_HOST` set to the workers.dev host) lists the same deployment ids and statuses as REST.
+- **`validate.py`** checks every kept reply against `ghes-3.22.json`. The local bed keeps 17 REST replies and 4
+  webhook payloads, and 0 fail.
+
+### Stops and teardown
+
+- **Spend stop $2.00** from `site`'s start. The chain reads graft-m4a's prefix spend before each step and every 2
+  minutes during one. A read at or over the stop kills the step, and so does a read that fails five times. Piece 1's
+  row cost $0.07 for the same shape with one site day fewer, so this one should cost **about $0.10**. A site day is
+  pennies of build and deploy, and the containers run only during the drive.
+- **Self-teardown on any exit.** Any non-zero exit of `chain` runs `down`: a step's failure, a step past its time
+  limit, the stop, a refused `readers.py`, or a signal. `down` runs edge-back if the edge day started and edge-back
+  has not passed, then site-back if a site day started (`site` or `site2`), then teardown. Each part runs whatever the
+  part before answered. A chain started again after one that never ended runs `down` only.
+- **Proved at $0** with `PIECE=2 DRILL=1` in 6 cases (2026-12-06):
+  - a clean run;
+  - a failure in `site2`, in `drive` and in `site-back`;
+  - a spend over the stop before the first step;
+  - `site2` hanging past its time limit.
+
+  Each case ran exactly the backs it needed, then teardown. A failure in `site-back` ran it once more in `down`,
+  then teardown. Piece 1's `DRILL=1` drive failure still runs edge-back, site-back and teardown.
+
+### What the row needs before it starts
+
+- **The GO, and m4a after the SAML row.** The SAML row leaves the sites forward on main (its plan, "Which
+  install"), which this row's `site` day replaces with TREE anyway.
+- **TREE:** a worktree at main `4beaa863` or later. **BUILD_LOG:** its site build (`worker-build --release
+  --features test-faults`), ending "build exit 0". **WEB:** the web build's client directory.
+- **RUNNER:** an unpacked actions/runner 2.338.2. **JIT:** `jitconfig` built from TREE.
+- **`/tmp/ghes`:** `ghes-3.22.json`, `schema.docs-enterprise.graphql` and dotcom's `api.github.com.json` (validate.py's
+  pinned inputs).
+- **Not needed:** graft-ops' `GITHUB_TOKEN` minting. `FORMATS_ENABLED` keeps whatever 0x15.5 and 0x12.14 state the live
+  edge has, and the workflow only echoes.
+
+### Pass and fail
+
+The row passes when `chain` exits 0. That means:
+- all 43 drive checks pass;
+- `validate.py` reports 0 failed;
+- edge-back and site-back read back equal to the row's before;
+- teardown's sweep finds no container running;
+- the cost is under $2.
+
+Any other outcome is a fail, and it is recorded with its logs. A drive failure that the local bed did not show goes to
+`decisions/OPEN-QUESTIONS.md` under F328 before any rerun.
