@@ -1428,6 +1428,8 @@ three.
   the verdict is `Leader` after one try.
 
 **Fix 2: an idle group's first write resumes `led_term` instead of electing (the member and the edge).**
+- **Withdrawn (the lead, 2026-12-06).** The cause below was wrong: run 8's write resumed `led_term` and elected
+  nothing ("Run 8's first write, read again", below). Not built. `commit_hedged`'s `leaderless()` path stays a note.
 - **The cause [inference].** Run 8's write went to a new term because the edge had no cached leader and every
   follower named none. So `call_opt`'s leaderless walk reported `suspect` to a voter whose promise had lapsed, and
   that voter campaigned. The member that held `led_term` (site 1) was never asked first.
@@ -1467,3 +1469,55 @@ The idle 429 goes away for a poll that arrives within one round of an election.
 
 **Order.** Fix 1 first: edge only, smallest, measurable on the next row's `x-graft-spread`. Then Fix 3's logging and
 fix. Then Fix 2, whose site half needs a site day. Each comes with its native test, a plant, and edgeboot.
+
+## Run 8's first write, read again ($0, 2026-12-06)
+
+The plan's fix 2 rested on an inference: that run 8's first write started a new term. Run 8's saved Workers Logs
+(`~/.cache/m7w8/logs`, not committed) say otherwise. Times are 06:31 UTC, in seconds; a handler's start is its
+`timestamp` less `wallTimeMs`.
+
+| When | Where | What |
+| --- | --- | --- |
+| 35.33 to 36.55 | site c `repo:196608#1#f2` | the spread's `/read`, `nl` (each woken member's first input) |
+| 35.78 to 36.23 | site a `#1#f0` | the spread's `/read`, `nl` |
+| 36.28 to 36.45 | site a | the leader walk's first ask, `nl` (177 ms) |
+| 36.67 to 38.60 | site b `#2#f1` | the leader walk's second ask: site b held `led_term` 3 and resumed it on this read (1,930 ms) |
+| 36.69, 36.72 | sites a, c | the resume's appends arrive; their handlers' walls (2,051 and 2,052 ms) end at the leader's next round, 38.74 and 38.78 |
+| 38.58 to 38.85 | site b | the edge's `/commit` |
+| 39.44 | site b | `TransferStarted { to: SiteId(0), why: Home }`: term 4 is this home transfer, after the commit |
+
+No `/suspect` or `/campaign` reached any of the three members from 06:30 to 06:33 [measured]. So nothing elected,
+and fix 2 would have saved only site a's 177 ms `nl`.
+
+**A `/raft` wall is not the answer's time.** A member's ticker runs ACTIVE_FOR_MS (3 s) after its last input, and the
+invocation's wall counts it, as `tests/m6/results/m6-wp2.md` found for `/read`. Of the 2,283 member `/raft` invocations
+of 1.4 s or more on the three sites in run 8, 2,161 ran 3.0 s or more with no other input to their member inside them,
+and 94 of the other 122 ended within 15 ms of their member's next input [measured]. So the followers' 2 s walls above
+say only when the leader's next round arrived; what the leader waited on for 1.9 s is not in the logs [unverified].
+
+### The woken followers' 2 s, traced in the bed
+
+F276's bed (`tests/f276bed`, three site scripts and an edge in local workerd) on main `4dc57a08`'s site and edge
+builds (test-faults), with `repo:65536` at 451 MB a member from the idle bed's state. Each trial resets all three
+members, waits 3 to 30 s, sends `POST issues/4/comments` through the edge, then a second at once, and reads each
+member's `/trace` from the first write on. A cold trial restarts workerd instead. Both writes answer 503 "too large
+for this edge's tier read" in the bed, after the resume and the narrow read (F302's bed finding of 2026-12-05 in
+`decisions/OPEN-QUESTIONS.md`).
+
+| Trial | Write 1 | Write 2 | Leader's resume appends answered (`AppendEnded`) | Follower `/raft` handlers | Output-gate wait (`RaftCall` `gate_ms`) | Storage syncs |
+| --- | --- | --- | --- | --- | --- | --- |
+| reset, 3 s gap (×3) | 1,109 to 2,482 ms | 378 to 942 ms | 190 to 240 ms (two trials traced) | 1 to 64 ms | 0 | 13 to 143 ms |
+| reset, 10 s gap | 1,912 ms | 929 ms | | 24 to 87 ms | 0 | 21 to 128 ms |
+| reset, 30 s gap (×2) | 1,592 to 4,419 ms | 527 to 617 ms | | 20 to 152 ms | 0 | 14 to 173 ms |
+| workerd restarted | 2,807 ms | 739 ms | | 2 to 87 ms | 0 | 14 to 124 ms |
+
+So in the bed a woken group's resume round is about 250 ms, with no output-gate or storage cost near 2 s, and the
+second write is two to five times faster than the first [measured]. Write 1's extra is the spread's `nl` reads, the
+`Elect` probe that resumes the leader, and a second pass. The 1.9 s hosted is therefore in what the bed does not
+have: the network between sites, or a woken object's first storage or stub calls on Cloudflare [inference]. A bed
+cannot split it further.
+
+**For run 9.** `row.mjs write` now reads each voter's `/trace` right after the write and records `split`: the leader's
+`AppendIssued` and `AppendEnded` per peer, every `Sync` and `Confirm`, and each `/raft` handler's own time (raw rows in
+`write-trace.json`). The idle reads and the write record each voter's `ledTerm` (the lead's ruling 3), so a minute-12
+election shows whether the old leader still held its term.
