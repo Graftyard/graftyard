@@ -14850,3 +14850,15 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 **Evidence.** `crates/git/src/sweep.rs`, `a_network_whose_replaced_packs_come_due_is_swept_first_whatever_the_cursor`: a network swept inside its keep is named due at the keep's end, and is not swept a millisecond before. At the keep's end it goes before the cursor's network, its consumed pack is deleted, and the cursor stays. Without the due list the test sweeps the cursor's network instead. plant362's cursor mutants 39 and 40 are re-anchored on the new loop, and both are caught.
 
 **Flip.** Drop the list if a whole pass of every site's sweep fits within one cron interval on every install, so the cursor alone comes round in time.
+
+### `sweep-settled`: an unmarked pack past `LOOKUP_SETTLED` is not looked up, 2026-12-06
+
+**Decision.** The sweeper does not ask a `request` row for an unmarked pack whose `PackId` time is at least `LOOKUP_SETTLED` old (`REQUEST_RETENTION` plus `PACK_COMMIT_WINDOW` plus `ORPHAN_AFTER`, 73 hours). It reads such a pack as having no row, which keeps it and alarms `PastRetention` as before. The rule is per pack, so a newer unmarked pack in the same network is looked up in the same run.
+
+**Why.** On graft-m2b's site a, five networks of AM1's B0-33 rows hold about 8,800 unmarked packs of 2026-11-23 and 24 that never committed (F329). Each pass asked a row for every one, about 9,900 lookups: nearly all of the 18:45 run's 6,000 calls, and part of why a pass took four runs. Every answer was no row. Past retention that proves nothing, so the lookups could not change what the sweep did. The lead's ruling asked for a once-a-day retry of fully failed lookups per network. Those lookups did not fail, though; they answered. The retry would never have fired for them, and storing per-network state would have bought nothing a pack's own age does not already settle.
+
+**What it beat.** (1) A daily retry per network, with its failure time in the cursor object: it covers lookups that fail, which `RunRows`' dead set already limits to one ask per chain per run, and not these. (2) Deleting the packs: past retention a missing row is not proof, so a deletion needs the chain's log (F329).
+
+**Evidence.** `crates/git/src/sweep.rs`, `a_pack_no_request_row_can_name_is_not_looked_up_and_a_new_pack_is`: a pack exactly `LOOKUP_SETTLED` old is not asked about and is kept with `PastRetention`. A pack 1 ms younger is asked about, and kept the same way. A 25-hour-old orphan in the same network is asked about and deleted in the same run. Without the rule the settled pack is asked about too.
+
+**Flip.** If `decide` ever accepts a stored pack older than `PACK_COMMIT_WINDOW`, or `request` rows are kept longer, raise `LOOKUP_SETTLED` with them.

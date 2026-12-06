@@ -35,7 +35,7 @@ use graftyard_types::{ChainId, Index, NetworkId, PlacementRecord, RequestId, Sit
 use crate::bucket::{Bucket, ObjectInfo, StoreError};
 use crate::gc::GcRead;
 use crate::key::R2Key;
-use crate::pack::{Marker, ORPHAN_AFTER, ObjectMeta, PackId, PackRef, REQUEST_RETENTION};
+use crate::pack::{Marker, ORPHAN_AFTER, ObjectMeta, PACK_COMMIT_WINDOW, PackId, PackRef, REQUEST_RETENTION};
 use crate::store::{marker_from_meta, put_marker};
 
 /// What the chain's `request` table says about one `RequestId`: the entry's index and the stored packs its events
@@ -241,12 +241,26 @@ fn index<'a>(network: NetworkId, views: &'a [BucketView]) -> Index_<'a> {
     ix
 }
 
-/// The (chain, request) pairs whose `request` rows `decide` needs: every unmarked pack with readable metadata.
-pub fn lookups_needed(network: NetworkId, views: &[BucketView]) -> BTreeSet<(ChainId, RequestId)> {
+/// Past this age by its `PackId` time no `request` row can name an unmarked pack: `decide` refuses a pack older than
+/// `PACK_COMMIT_WINDOW`, so its entry's time is at most that past the id, and the row goes `REQUEST_RETENTION` after
+/// the entry. `ORPHAN_AFTER` more covers clock skew between the edge that named the pack and the leader. Such a pack
+/// is not looked up: its answer can only be no row, so it is kept and alarmed `PastRetention` as before. On graft-m2b
+/// site a asked about 9,900 of these a pass, on five networks' packs of 2026-11-23 and 24 that never committed (F329).
+pub const LOOKUP_SETTLED: u64 =
+    (REQUEST_RETENTION.as_millis() + PACK_COMMIT_WINDOW.as_millis() + ORPHAN_AFTER.as_millis()) as u64;
+
+/// Whether no `request` row can name pack `id` at `now` (`LOOKUP_SETTLED`).
+fn lookup_settled(id: PackId, now: Timestamp) -> bool {
+    now.0.saturating_sub(id.time().0) >= LOOKUP_SETTLED
+}
+
+/// The (chain, request) pairs whose `request` rows `decide` needs at `now`: every unmarked pack with readable
+/// metadata that a row could still name (`LOOKUP_SETTLED`).
+pub fn lookups_needed(network: NetworkId, views: &[BucketView], now: Timestamp) -> BTreeSet<(ChainId, RequestId)> {
     let ix = index(network, views);
     let mut out = BTreeSet::new();
     for (id, sites) in &ix.held {
-        if ix.markers.contains_key(id) {
+        if ix.markers.contains_key(id) || lookup_settled(*id, now) {
             continue;
         }
         for h in sites.values() {
@@ -577,7 +591,12 @@ fn uncommitted(
     let youngest = held.values().flat_map(|h| [h.pack, h.idx]).flatten().map(|o| o.uploaded.0).max().unwrap_or(0);
     let age = now.0.saturating_sub(youngest.max(id.time().0));
     let id_age = now.0.saturating_sub(id.time().0);
-    let row = meta.map(|m| (m, lookups.get(&(m.chain, m.request)).cloned().unwrap_or(Lookup::Unavailable)));
+    // A pack no row can name was not looked up (`lookups_needed`): its answer is no row.
+    let settled = lookup_settled(id, now);
+    let row = meta.map(|m| {
+        let l = lookups.get(&(m.chain, m.request)).cloned();
+        (m, if settled { Lookup::NoRow } else { l.unwrap_or(Lookup::Unavailable) })
+    });
     if let Some((_, Lookup::Row(row))) = &row
         && let Some((_, marker)) = row.packs.iter().find(|(p, _)| *p == id)
     {
@@ -722,7 +741,7 @@ async fn sweep_metered<B: Bucket, R: RequestSource>(
             uploads: list(b, R2Key::upload_prefix(network)).await?,
         });
     }
-    let lookups: BTreeMap<(ChainId, RequestId), Lookup> = stream::iter(lookups_needed(network, &views))
+    let lookups: BTreeMap<(ChainId, RequestId), Lookup> = stream::iter(lookups_needed(network, &views, now))
         .map(|(chain, id)| async move {
             let l = match requests.request(chain, id).await {
                 Ok(Some(row)) => Lookup::Row(row),
@@ -1752,14 +1771,14 @@ mod tests {
         rows.0.insert(rid(3), RequestRow { index: Index(9), packs: vec![(unmarked, marker(3, 9))] });
         rows.2.insert(CHAIN);
         let before: Vec<Vec<String>> = bed.b.iter().map(MemBucket::keys).collect();
-        let r = bed.run(&rows, T0 + 100 * H);
+        let r = bed.run(&rows, T0 + 50 * H);
         assert_eq!((r.done, r.failed.len()), (0, 0), "{:?}", r.plan.actions);
         assert!(r.plan.actions.is_empty(), "{:?}", r.plan.actions);
         assert!(r.plan.alarms.contains(&Alarm::Gone { chain: CHAIN }), "{:?}", r.plan.alarms);
         let after: Vec<Vec<String>> = bed.b.iter().map(MemBucket::keys).collect();
         assert_eq!(before, after, "a gone chain's buckets changed");
         // The same buckets with the group alive: filled and marked, as before.
-        let r = bed.run(&Rows(rows.0.clone(), false, BTreeSet::new(), None, None), T0 + 100 * H);
+        let r = bed.run(&Rows(rows.0.clone(), false, BTreeSet::new(), None, None), T0 + 50 * H);
         assert!(r.failed.is_empty() && r.done > 0, "{r:?}");
         assert!((0..3).all(|s| bed.has(s, &pack_key(id)) && bed.has(s, &mark_key(id))));
         assert!(bed.has(0, &mark_key(unmarked)));
@@ -1787,7 +1806,7 @@ mod tests {
         let all = block_on(sweep_all(
             &bed.buckets(),
             &Gone,
-            Timestamp(T0 + 100 * H),
+            Timestamp(T0 + 50 * H),
             CronBudget::SITE_CRON,
             None,
             &BTreeMap::new(),
@@ -2261,6 +2280,36 @@ mod tests {
             assert_eq!(b.keys().iter().filter(|k| k.starts_with("pack/20/")).count(), 1, "the orphan is deleted");
             assert!(b.keys().iter().any(|k| k.starts_with("pack/21/")), "network 21 is another site's");
         }
+    }
+
+    /// F329: site a of graft-m2b asked about 9,900 `request` rows a pass for five networks' unmarked packs of 2026-11-23
+    /// and 24, and every answer was no row, which proves nothing past retention. A pack no row can still name
+    /// (`LOOKUP_SETTLED`) is not looked up and stays kept and alarmed. In the same network a new unmarked pack is looked
+    /// up in the same run, and a pack one millisecond short of the bound is looked up too.
+    #[test]
+    fn a_pack_no_request_row_can_name_is_not_looked_up_and_a_new_pack_is() {
+        struct Asked(std::cell::RefCell<Vec<RequestId>>);
+        impl RequestSource for Asked {
+            async fn request(&self, _chain: ChainId, id: RequestId) -> Result<Option<RequestRow>, StoreError> {
+                self.0.borrow_mut().push(id);
+                Ok(None)
+            }
+        }
+        let now = T0 + 100 * H;
+        let bed = Bed::new();
+        let old = pid(1, now - LOOKUP_SETTLED);
+        let edge = pid(2, now - LOOKUP_SETTLED + 1);
+        let fresh = pid(3, now - 25 * H);
+        for (id, n) in [(old, 1), (edge, 2), (fresh, 3)] {
+            put_pack(&bed.b[0], id, n, rid(n), id.time().0);
+        }
+        let rows = Asked(Default::default());
+        let r = block_on(sweep(NET, &bed.buckets(), &rows, Timestamp(now), usize::MAX)).unwrap();
+        assert_eq!(*rows.0.borrow(), [rid(2), rid(3)], "the settled pack is not asked about");
+        assert!(r.plan.alarms.contains(&Alarm::PastRetention { site: SiteId(0), id: old }), "{:?}", r.plan.alarms);
+        assert!(r.plan.alarms.contains(&Alarm::PastRetention { site: SiteId(0), id: edge }));
+        assert!(bed.has(0, &pack_key(old)) && bed.has(0, &pack_key(edge)), "both kept");
+        assert!(!bed.has(0, &pack_key(fresh)), "the new orphan is judged and deleted in the same run");
     }
 
     #[test]
