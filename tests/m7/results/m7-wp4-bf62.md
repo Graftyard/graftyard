@@ -1655,3 +1655,66 @@ spread" helps nothing here, since those reads come before the repository read. W
 groups early, alongside `auth`, would help, but on a new isolate the edge knows neither group until `resolve` answers.
 I propose run 10 as run 9 (idle, then write), on this branch, to put each `auth` and `resolve` read's ms in the
 header. Then pick among item 1, the overlap, and an early wake on a warm isolate.
+
+## Run 10 (2026-12-06, graft-m7w11, main `78bbd029`)
+
+The chain was run 9's, from main `78bbd029`, whose test edge names each system leader read in `x-graft-spread`. It
+ran under the lead's GO (STOP 1.5) from 13:41:25Z to 14:34:03Z. Every step exited 0, and the chain stopped its own
+service. Raw: `tests/m7/raw/bf62r10/`.
+
+| Line | Result | Measured |
+|---|---|---|
+| `before` | **pass** | 100 bodies; the `before` cursor 200 |
+| `idle` | **pass** | 6 of 6 polls 200, with none 410 or 429; site 1, the ring holder, kept its ring. Site 0 held `ledTerm` 2 at every read and led at minutes 0 and 30.1; no member led at 6.1 to 24.1; term 2 throughout, no election |
+| `write` | **fail** at the 2 s line | 201 in 3,307 ms (run 9: 4,090; run 8: 5,096). Site 0 led at term 2 after it |
+| F310's route map | as runs 6 to 9 | 10 routes, 30 of 30 2xx, 0 of 3 whole-tier reads |
+| Spend | $0.08 | the prefix's last read before teardown (the highest read was $0.22) |
+| Teardown | clean | the read-back of graft-m7w11 lists no scripts, containers, buckets, queues, secrets or Durable Object namespaces; the image `graft-m7w11-gitshard:78bbd029` was deleted |
+
+**The write's header.** `server-timing`: `auth` 792, `resolve` 1,329 (the two run in parallel), `authz` 420, `tier`
+1,286, total 3,115 ms. `x-graft-spread`, in the order the reads ended:
+
+```
+499 names:580 F0:499:ok call:ok; 646 names:277 F0:646:ok call:ok; 646 names:277 F0:646:ok call:ok;
+792 tokens:2471 F0:792:ok call:ok; 1329 authz:7400001 F1:187:nl F2:567:nl leader:575;
+398 names:24 F0:398:ok call:ok; 420 authz:7400001 F2:420:ok use;
+1286 repo:196608 F2:519:nl F1:466:nl leader:301; 1518 authz:1 F1:520:nl F2:538:nl leader:460
+```
+
+What the header shows:
+- **Every system read went to its leader first and was answered `ok`.** `names:580` (login) took 499 ms,
+  `names:277` (account and `Placement`) 646, and `tokens:2471` 792. Each is one woken leader's read round, as in
+  the bed.
+- **`auth` is the token read** (792 ms), alongside the account read. This edge isolate had already seen the token, so
+  it read both at once.
+- **`resolve` (1,329 ms) is the owner's `Authz` spread, started on this isolate's held guess at the request's
+  start.** Its woken followers answered `nl` in 187 and 567 ms, then the leader read took 575 ms. The fresh chain
+  beside it (login then `Placement`, 499 + 646 = 1,145 ms) ended first.
+- **`tier` (1,286 ms) is the repository spread.** It got two `nl` answers (519 and 466 ms), then a 301 ms leader
+  read. The pass asked both followers before the leader. Fix 1 did not cut it short after the first `nl`, and why
+  not is untraced [unverified].
+- **`authz:1`** (the install account, 1,518 ms) ran beside the tier read and is on no stage's critical path
+  [inference from the stage sums].
+
+**(a), (b) and (c) against these numbers.**
+- **(a) The cold registry path saves 0 ms in this write.** The edge isolate held its genesis: the write's Workers Logs
+  show its first member `/read` at +106 ms, with no registry or `release_copy` read from the edge before it. Run 9's
+  first member read came at +505 ms, after registry reads, so its cold path cost about 0.4 s [inference: two runs
+  compared]. A product edge carries `GRAFTYARD_GENESIS_SIGNED` and never takes this path. This row's harness
+  (`tests/m7/wp4/run7.sh`, the `genesis` and `ops` edge deploys) passes `--anchor` without `--genesis-signed`, so only
+  a new edge isolate in this row pays it.
+- **(b) The overlap** sends the leader read when the spread pass starts, if no leader is cached. On `tier`, it
+  saves the 985 ms of `nl` answers, minus whatever more the leader read costs once the followers are not yet awake:
+  `tier` would be about 301 to 600 ms, a saving of about 700 to 985 ms. On `resolve`, the `Authz` read would end at
+  about 575 ms, but the fresh chain (1,145 ms) then sets the stage, so the saving is about 184 ms. Total: about
+  0.9 to 1.2 s, putting the write near 2.0 to 2.3 s [inference from the per-try times].
+- **(c) An early Repo wake** at the request's start, alongside `auth` and `resolve`: by the tier read about 1.3 s
+  later, the group has led and its followers know the leader, so a follower answers at once. That is about 400 ms,
+  like `authz:7400001 F2:420:ok`, a saving of about 900 ms on `tier` [inference]. The early `Authz` wake already
+  happens on a warm isolate: `resolve` starts the `Authz` read at once on its guess. Waking Repo early needs the
+  repository's id before `resolve` answers. A warm isolate's `Authz` fold has it, as the read gate's `beside` rows
+  already use (`resolve_on`, `beside_start`); a write does not start them today.
+
+So with (b) or (c), the write would be about 2.1 to 2.3 s here; both are needed to reach the 2 s line on this shape
+[inference]. The remaining floor is the fresh name chain (1,145 ms), two woken `Names` leaders in series. (a) matters
+only for a new edge isolate, and the product already avoids it.
