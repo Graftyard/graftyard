@@ -1007,9 +1007,16 @@ pub(crate) async fn activity(
         // it may lead now). It holds the poll, or misses too, and then the 410 is the poll's.
         let b = json!({ "cursor": q.cursor, "wait_s": q.wait.as_secs(), "paths": q.paths, "learner_answers": false,
                         "token": token, "ip": ip, "ring_miss": true });
-        match graftyard_lookup::post_within(&c.bindings(), *site, name, "/feed", b.to_string().as_bytes(), deadline)
-            .await
-        {
+        let t0 = js_sys::Date::now();
+        let r = graftyard_lookup::post_within(&c.bindings(), *site, name, "/feed", b.to_string().as_bytes(), deadline)
+            .await;
+        // F302: which answer the leader gave when it did not hold the poll. BF-62 run 8's idle poll at minute 12 got
+        // this arm's 429 right after an election, and no line said whether the leader answered `lagging`,
+        // `notServing`, or nothing.
+        if !matches!(&r, Some((200, v)) if v["admit"] == "hold") {
+            worker::console_log!("{}", ring_miss_line(rd.repo.id.0.0, *site, &r, (js_sys::Date::now() - t0) as u64));
+        }
+        match r {
             Some((200, v)) if v["admit"] == "hold" => return Ok(render_feed(view, &v)),
             Some((200, v)) if v["admit"] == "tooMany" => return Ok(graftyard_api::leases::too_many()),
             Some((200, v)) if v["admit"] == "gone" => {}
@@ -1055,6 +1062,18 @@ fn render_feed(view: &graftyard_api::view::Repo<'_>, v: &Value) -> Reply {
         })
         .unwrap_or_default();
     Reply::json(200, json!({ "cursor": v["cursor"], "events": events }))
+}
+
+/// The edge's line for a ring-miss poll its leader did not hold (F302): the repository, the leader's site, the status
+/// and `admit` it answered (`none` for no answer within the poll's deadline), its `lagMs` when it lagged, and how long
+/// the call took.
+fn ring_miss_line(repo: i64, site: graftyard_types::SiteId, r: &Option<(u16, Value)>, ms: u64) -> String {
+    let (status, admit, lag) = match r {
+        Some((s, v)) => (json!(s), v["admit"].as_str().unwrap_or("other").to_owned(), v.get("lagMs").cloned()),
+        None => (Value::Null, "none".to_owned(), None),
+    };
+    json!({ "feedRingMiss": { "repo": repo, "leader": site.0, "status": status, "admit": admit, "lagMs": lag, "ms": ms } })
+        .to_string()
 }
 
 #[cfg(test)]
