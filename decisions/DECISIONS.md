@@ -14974,3 +14974,23 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 **Evidence.** `crates/git/src/sweep.rs`, `a_pack_no_request_row_can_name_is_not_looked_up_and_a_new_pack_is`: a pack exactly `LOOKUP_SETTLED` old is not asked about and is kept with `PastRetention`. A pack 1 ms younger is asked about, and kept the same way. A 25-hour-old orphan in the same network is asked about and deleted in the same run. Without the rule the settled pack is asked about too.
 
 **Flip.** If `decide` ever accepts a stored pack older than `PACK_COMMIT_WINDOW`, or `request` rows are kept longer, raise `LOOKUP_SETTLED` with them.
+
+### `spread-leaderless-end`: a spread pass ends at the first member that knows no leader at the known term, 2026-12-06
+
+**Status.** The lead's GO for F302's fix 1 (T-01a17bda, 2026-12-06), built at $0 on branch `f302-spread`. Edge only (`graftyard_lookup`). No format version, R number, repository change, new class or new account.
+
+**Decision.** In a read-index spread pass, once a member answers `notLeader` naming no leader, at a term at or above the highest this isolate has seen, with a config not older than the one it holds (`stale_answer`), and this isolate holds no leader either (`leaderless_at_known_term`), the pass stops asking members. It stops only when the answers so far already give `Spread::Leader`, so the read goes the leader's way by `call_opt` at once. Every other answer keeps today's rules: a `notLeader` that names a leader, an answer from a member behind the group, a miss, `overloaded`, `busy` and `leaderUnanswered`. A read the leader never serves (a dump, `ls-refs`) still asks every member, because `Elect` needs each member's answer.
+
+**Why.** F302. BF-62 run 8's first write after the idle window spent 1,316 ms asking three members of a woken group, each answering `nl` (210, 653 and 453 ms), before the same `Spread::Leader` call it then made (`x-graft-spread` `3329 repo:196608 F1:210:nl F2:653:nl F0:453:nl leader:2013`; `tests/m7/results/m7-wp4-bf62.md`, "Run 8"). Members of a group that names no leader answer alike until an election or a resume, so the later answers add nothing and cost up to FOLLOWER_CALL each.
+
+**What it beat.** (1) Ending at any `notLeader`: a member naming a leader is a follower whose peers may serve the read, and a stale member (behind the group, or removed) says nothing of it. (2) Ending at a leaderless answer while this isolate holds a leader: one evicted follower knows none while its peers do, and the read should reach a peer, not the leader. (3) Asking the members in parallel: twice the reads on every pass, to save time only on this one shape.
+
+**Evidence.** `crates/lookup/src/lib.rs`, `a_leaderless_answer_at_the_known_term_ends_the_pass_but_a_named_or_stale_one_asks_on`:
+- Run 8's shape (all three leaderless at the known term 3): one member is asked, then the leader. Without the change, three are asked.
+- A first answer naming a leader asks on; every member naming one is asked, as before.
+- A first answer from term 2 under a known 3, or with no config, asks on.
+- An isolate holding leader 2 asks past an evicted follower to the next member.
+- A dump asks every member before its `Elect` probe.
+Plant 463 covers it, 3 of 3. Expected hosted effect: about 1.1 s off the first write after idle [inference from run 8's spread], measured on BF-62's next idle/write row.
+
+**Flip.** If a hosted row shows a read sent the leader's way by this rule while a later member would have served it (a `notLeader` naming none from a current member of a group that had a leader), require two such answers before the pass ends.
