@@ -6,7 +6,8 @@
 //   before  100 seeded comment bodies read by key through the parent's leader (`/read {"rows":{"keys"}}`); a feed
 //           cursor opened (`/activity`); the hook sink's count; the insights clusters (labels on the agent PRs and
 //           `/overlaps`); SQLITE_FULL counts
-//   split   `splitAt` (min dbBytes - 1 MB) on every member, then `force` on the leader; then until the slim pass is
+//   split   `splitAt` (min dbBytes - 1 MB) on every member, then `force` on the leader; then the seed gate (the seed
+//           at or after `MetaSplit` within SEED_MAX_MIN, else exit 4 with no load); then until the slim pass is
 //           done: mixed load at RATE commands/s (comments on seeded issues, 100 issues opened each with a comment
 //           right after, PR opens on new branches, merges of them, releases with tags), every request's status
 //           counted (a 503 on a metadata write fails the row), the split state every 10 s, and the spend every
@@ -109,7 +110,8 @@ if (line === "before") {
   writeFileSync(`${ROW}/bodies.before.json`, JSON.stringify(b));
   const feed = await api("GET", `${V1}/activity?wait=0`);
   const cl = await clusters();
-  writeFileSync(`${ROW}/before.json`, JSON.stringify({ cursor: feed.body?.cursor, clusters: cl, sink: (await sinkDump()).length }));
+  const sz0 = (await Promise.all([0, 1, 2].map(size))).map((s) => s.dbBytes);
+  writeFileSync(`${ROW}/before.json`, JSON.stringify({ cursor: feed.body?.cursor, clusters: cl, sink: (await sinkDump()).length, dbBytes: sz0 }));
   ev({ bodies: Object.keys(b).length, feed: feed.status, cursor: !!feed.body?.cursor, clusters: cl, sqliteFull: await sqliteFull(),
     sizes: (await Promise.all([0, 1, 2].map(size))).map((s) => ({ dbBytes: s.dbBytes, role: s.role, split: s.split?.state })) });
 } else if (line === "split") {
@@ -118,6 +120,22 @@ if (line === "before") {
   for (const s of [0, 1, 2]) ev({ splitAt: s, v: (await voter(C, s, "/bench_seed", { splitAt: at })).v });
   const lead = await leaderOf(C);
   ev({ force: lead, v: (await voter(C, lead, "/bench_seed", { force: 1 })).v, dbBytes: sizes.map((s) => s.dbBytes) });
+  // `seed-after-split` gate (the lead's GO for run 8): no load on a split that moves nothing. `MetaSplit` commits after
+  // `splitAt`, so its index is above every member's applied index read before it; the seed must be at or after it.
+  // No seed within SEED_MAX_MIN (10), or a seed below that index, ends the row before the load (exit 4), and the
+  // chain tears down.
+  const applied0 = Math.max(...sizes.map((s) => s.applied ?? 0));
+  const tSeed = Date.now();
+  let seed = null;
+  while (Date.now() - tSeed < Number(process.env.SEED_MAX_MIN ?? 10) * 60_000) {
+    const l = await leaderOf(C).catch(() => null);
+    const st = l === null ? null : (await size(l)).split?.state;
+    if (st?.seed) { seed = { at: st.seed[0], key: st.seed[1], lead: l }; break; }
+    await sleep(5_000);
+  }
+  const seedOk = !!seed && seed.at > applied0;
+  ev({ seedGate: { seed, applied0, ok: seedOk, waitedS: Math.round((Date.now() - tSeed) / 1000) } });
+  if (!seedOk) process.exit(4);
   const t0 = Date.now();
   // The load: one command every 1000/RATE ms, in flight at most IN_FLIGHT, by kind. Merges and releases are rarer.
   const counts = {}, s503 = [], other = {};
@@ -274,6 +292,9 @@ if (line === "before") {
     lf17: { pushed, checkRun: run && { conclusion: run.conclusion, title: run.output?.title, head: run.head_sha }, verdict: verdict && { verdict: verdict.verdict, last_push: verdict.last_push }, clustersAfterPush: cl2 },
     sqliteFull: st.map((s) => s.sqliteFull ?? null),
     split: st.map((s) => ({ role: s.role, dbBytes: s.dbBytes, split: s.split })),
+    // The move: each member's SQLite after the slim against its size before the split; passes under half.
+    moved: { before: before.dbBytes ?? null, after: st.map((s) => s.dbBytes ?? null),
+      pass: Array.isArray(before.dbBytes) && st.every((s, i) => s.dbBytes > 0 && s.dbBytes < before.dbBytes[i] / 2) },
   });
 } else if (line === "idle") {
   const before = JSON.parse(readFileSync(`${ROW}/before.json`, "utf8"));
