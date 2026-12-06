@@ -1,6 +1,6 @@
 # F332 (2): a new fork's first read keys a shard by the fork's own id (design, 2026-12-06)
 
-This is a plan, not code. The lead's ruling (3) of 2026-12-06 (T-01a17bda): F332's product half is mine, design
+**Built (2026-12-06, branch `m7-f332`): option (A) only, the lead's ruling; (D) is not built.** This was a plan, not code. The lead's ruling (3) of 2026-12-06 (T-01a17bda): F332's product half is mine, design
 only, brought for review. It covers what happened, which side owns the fix, how the edge can know a fork's network
 before its first read, and the replay check. The tooling half, F332 (1), is separate: `teardown.py --sweep` kills each
 listed shard by its object name.

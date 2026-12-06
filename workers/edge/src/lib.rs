@@ -832,7 +832,7 @@ async fn fresh_gate_on(
         Err(e) if graftyard_lookup::is_gone(&e) => return Ok((graftyard_identity::Decision::Hidden, None)),
         Err(e) => return Err(GateFail::Read(e)),
     };
-    repo.fix(graftyard_git::tiers::fork(&core).map(|f| f.network));
+    repo.fix(crate::forks::network(owner.as_ref().ok().and_then(Option::as_ref), repo.id, &core));
     let access = graftyard_git::issue_ops::Access { repo: repo.id, owner: repo.owner, core: &core };
     // M7-WP10: whether the repository is public, and whether its owner requires two factors, from the same fold.
     let two_factor = std::cell::Cell::new((true, false));

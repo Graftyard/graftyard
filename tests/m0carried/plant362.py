@@ -14,7 +14,8 @@ alerts test, and F313's (the builder drops a chain built before an expiring run'
 of the derived answers is recorded only once it all ran) the sweeper's and builder's tests, and F295's per-call
 budget (a sweep run stops at its subrequest budget and the next resumes from its cursor) the sweeper's test. F229's
 network GC (`decisions/DECISIONS.md`, "`network-gc`"): the fork guard's two terms, the confirming run's `Seen` and
-read-after-`Seen` checks, the per-member move guard and the held packs run `network_gc`; the sweeper's wait for the
+read-after-`Seen` checks, the per-member move guard and the held packs run `network_gc`; F332 (2)'s (a pending fork's
+first read keys by its owner's `ForkPending` network) the edge's forks test; the sweeper's wait for the
 confirming run its test; the rescue on a catch-up's missed base the catch-up tests; and the container's rescue (a
 424 on a base in neither, and its side directory deleted) the Go test. Run from the repository root:
 
@@ -53,6 +54,8 @@ HELD = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', 'a_held_network_r
 RESCUE = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'catchup', 'rescue']
 GORESCUE = ['sh', '-c', 'cd containers/git/server && go test -count=1 -run TestRescue ./...']
 GOMAIN = 'containers/git/server/main.go'
+FORKS = 'workers/edge/src/forks.rs'
+PENDNET = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', 'a_pending_forks_first_read_keys_by']
 MUTANTS = [
     ("a window hook commits in an entry below its format", G,
      '            if format.is_none_or(|f| f < REPO_FORMAT_GC_GUARD) {', '            if format.is_none() {', GC),
@@ -196,6 +199,11 @@ MUTANTS = [
     ("the planner expires while a member's GC is young", G,
      'members.iter().find(|m| m.start.is_none_or(|s| now.0 < s.at.0.saturating_add(keep))).map(|m| m.repo)',
      'members.iter().find(|_| false).map(|m| m.repo)', NETGC),
+    ("a pending fork's first read keys by its own id", FORKS,
+     '.or_else(|| pending(authz, repo, core).map(|p| p.network))', '.or(None)', PENDNET),
+    ("a detached fork keys by its parent's network while pending", FORKS,
+     '(graftyard_git::tiers::fork(core).is_none() && graftyard_git::tiers::detached(core).is_none()).then_some(row)',
+     'graftyard_git::tiers::fork(core).is_none().then_some(row)', PENDNET),
 ]
 
 if __name__ == '__main__':
