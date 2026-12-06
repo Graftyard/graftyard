@@ -361,9 +361,7 @@ pub const RESET_QUARANTINE: Duration = Duration::from_secs(300);
 /// margin]. Each step runs in band on the parent leader's alarm. Start. At SPLIT_AT of `ctx.storage.sql.databaseSize`
 /// (https://developers.cloudflare.com/durable-objects/api/storage-api/), which leaves out free pages [doc: workerd
 /// `getDatabaseSize`], the leader records `MetaSplit { child: RepoMeta(repo) }`. Seed. At its newest committed metadata
-/// snapshot p at or after `MetaSplit` (an older one lacks the rows written since, which the slim would then keep; until
-/// one commits the tier's writer snapshots at once and the leader waits, logging the wait every SEED_WAIT_PASSES alarm
-/// passes; `decisions/DECISIONS.md`, "`seed-after-split`"), the leader records `MetaSeed { at: p, key }`, creates `RepoMeta(repo)` on the parent's placement record
+/// snapshot p at or after `MetaSplit`, waiting for one (`decisions/DECISIONS.md`, "`seed-after-split`"), the leader records `MetaSeed { at: p, key }`, creates `RepoMeta(repo)` on the parent's placement record
 /// (`repo-meta:<id>`, hosted by the repository family), and records the same `MetaSeed` there. Each child member
 /// restores that snapshot in the background; nothing writes its tier after, and the child decides nothing. Commit
 /// point. Once the child leader has restored it, the parent records `MetaDropped { seed: p }`, then paced `MetaSlim`
