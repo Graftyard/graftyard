@@ -14838,3 +14838,15 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 **Evidence.** `crates/identity/tests/decide.rs`, `a_login_claimed_before_the_saml_routes_keeps_replaying_and_a_new_claim_is_refused`; plant459.
 
 **Flip.** Move them into `RESERVED` once no install holds either login and every member reads 0x10.5.
+
+### `sweep-due`: a network whose replaced packs come due is swept first, ahead of the cursor, 2026-12-06
+
+**Decision.** A sweep that reads a GC run not yet past its `consumed_keep_ms` reports when it comes due (`GcRead::next_delete`, `SweepReport::next_delete`). `sweep_all` takes the stored due list and returns it updated (`SweepAll::due`). Each run first sweeps the networks whose time has come, earliest first, and then resumes the cursor. A due visit does not move the cursor. The site keeps the list in its sweep cursor object (`Registry` table `sweep_due`), beside `next`, so it survives isolates.
+
+**Why.** F229 run 3 on graft-m2b (`tests/m7/results/f229-network-gc-hosted.md`, "Open: the late delete"). The confirming run committed at 18:37:30Z and its consumed packs could go from 18:47:30Z. Site a's cursor had passed network 65548 at 18:30, and its 18:45, 19:00 and 19:15 runs covered 131391 to the end of the list. The 18:45 run stopped at its 6,000 calls. The packs went at 19:30, 42 minutes late. A late delete is safe but leaves storage behind. How late depends on how long a whole pass takes, and that grows with the install's network count.
+
+**What it beat.** (1) Sweeping each network more often, or raising `CronBudget::SITE_CRON`: that only shortens the pass, and the subrequest cap (F295) bounds the budget. (2) A separate cron for GC deletes: it needs a second trigger and its own listing of every network, while the sweep already reads each network's GC. (3) Moving the cursor back to the due network: that would sweep every network after it again.
+
+**Evidence.** `crates/git/src/sweep.rs`, `a_network_whose_replaced_packs_come_due_is_swept_first_whatever_the_cursor`: a network swept inside its keep is named due at the keep's end, and is not swept a millisecond before. At the keep's end it goes before the cursor's network, its consumed pack is deleted, and the cursor stays. Without the due list the test sweeps the cursor's network instead. plant362's cursor mutants 39 and 40 are re-anchored on the new loop, and both are caught.
+
+**Flip.** Drop the list if a whole pass of every site's sweep fits within one cron interval on every install, so the cursor alone comes round in time.

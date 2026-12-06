@@ -173,17 +173,26 @@ async fn read_home(env: &Env, n: NetworkId) -> std::result::Result<SiteId, Strin
     Ok(crate::member::owner_record(env, owner).await?.home)
 }
 
-/// Reads the cursor and the cached homes, or with `put` stores the next cursor and the run's report.
+/// What a run reads from, and stores into, the cursor object: the next network, the cached homes and the networks due
+/// first (`graftyard_git::SweepAll::due`).
+struct Cursor {
+    next: Option<NetworkId>,
+    homes: BTreeMap<NetworkId, Home>,
+    due: BTreeMap<NetworkId, Timestamp>,
+}
+
+/// Reads the cursor, or with `put` stores the next cursor, the due list and the run's report.
 async fn cursor(
     env: &Env,
     site: &SiteEnv,
-    put: Option<(Option<NetworkId>, &Value)>,
-) -> Result<(Option<NetworkId>, BTreeMap<NetworkId, Home>)> {
+    put: Option<(Option<NetworkId>, &BTreeMap<NetworkId, Timestamp>, &Value)>,
+) -> Result<Cursor> {
     let stub = site.registry(env, site.id, CURSOR)?;
     let mut init = RequestInit::new();
-    if let Some((next, last)) = put {
+    if let Some((next, due, last)) = put {
+        let due: Vec<[i64; 2]> = due.iter().map(|(n, t)| [n.0.0, t.0 as i64]).collect();
         init.with_method(Method::Put)
-            .with_body(Some(json!({ "next": next.map(|n| n.0.0), "last": last }).to_string().into()));
+            .with_body(Some(json!({ "next": next.map(|n| n.0.0), "due": due, "last": last }).to_string().into()));
     }
     let mut res = stub.fetch_with_request(Request::new_with_init("https://registry/sweep", &init)?).await?;
     let v: Value = res.json().await?;
@@ -196,7 +205,13 @@ async fn cursor(
             Some((NetworkId(DbId(h[0].as_i64()?)), Home { site: SiteId(site), at: h[2].as_u64()? }))
         })
         .collect();
-    Ok((v["next"].as_i64().map(|n| NetworkId(DbId(n))), homes))
+    let due = v["due"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| Some((NetworkId(DbId(d[0].as_i64()?)), Timestamp(d[1].as_u64()?))))
+        .collect();
+    Ok(Cursor { next: v["next"].as_i64().map(|n| NetworkId(DbId(n))), homes, due })
 }
 
 /// Stores the homes a run read and drops those of networks no bucket holds any more, before the run sweeps, so a run
@@ -235,13 +250,14 @@ pub async fn run_at(env: &Env, now: Timestamp) -> Result<Value> {
     // `mine` is synchronous, so every network's home is known first: from the cache, read again only when `due`. A
     // network whose home cannot be found this run is left to the next one.
     let all = graftyard_git::networks(&buckets).await.map_err(|e| Error::RustError(e.0))?;
-    let (from, cached) = cursor(env, &site, None).await?;
+    let Cursor { next: from, homes: cached, due } = cursor(env, &site, None).await?;
     let (home, fresh, unresolved) = homes(&cached, &all, now.0, |n| read_home(env, n)).await;
     let gone: Vec<NetworkId> = cached.keys().filter(|n| all.binary_search(n).is_err()).copied().collect();
     store_homes(env, &site, &fresh, &gone).await?;
     let me = site.id;
     let rows = Rows { env, records: Default::default() };
-    let r = sweep_all(&buckets, &rows, now, CronBudget::SITE_CRON, from, |n| home.get(&n) == Some(&me), now_ms)
+    let mine = |n| home.get(&n) == Some(&me);
+    let r = sweep_all(&buckets, &rows, now, CronBudget::SITE_CRON, from, &due, mine, now_ms)
         .await
         .map_err(|e| Error::RustError(e.0))?;
     // F318: a lost pack, a bad copy and disagreeing markers page once per isolate and key (`Alarm::page`).
@@ -277,6 +293,9 @@ pub async fn run_at(env: &Env, now: Timestamp) -> Result<Value> {
         }).collect::<Vec<_>>(),
         "failed": r.failed.iter().map(|(n, e)| json!({ "network": n.0.0, "error": e })).collect::<Vec<_>>(),
         "dead": r.dead.iter().map(|c| c.to_string()).collect::<Vec<_>>(),
+        // The networks this run visited first because their replaced packs came due, and those due later.
+        "dueFirst": due.iter().filter(|(_, t)| **t <= now).map(|(n, _)| n.0.0).collect::<Vec<_>>(),
+        "due": r.due.iter().map(|(n, t)| json!([n.0.0, t.0])).collect::<Vec<_>>(),
         "walled": r.walled,
         // F295: the subrequests the run charged against `CronBudget::calls`, and whether it stopped there.
         "calls": r.calls,
@@ -290,7 +309,7 @@ pub async fn run_at(env: &Env, now: Timestamp) -> Result<Value> {
         Ok(v) => v,
         Err(e) => json!({ "error": e.to_string() }),
     };
-    cursor(env, &site, Some((r.next, &report))).await?;
+    cursor(env, &site, Some((r.next, &r.due, &report))).await?;
     Ok(report)
 }
 

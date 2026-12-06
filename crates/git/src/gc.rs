@@ -523,6 +523,21 @@ impl GcRead {
         self.replacing(id, marked).any(|r| !self.held(r.index) && now.0 >= r.at.0.saturating_add(keep_ms))
     }
 
+    /// The next time after `now` at which a kept run's replaced packs become deletable (`deletable`,
+    /// `member_deletable`): its time plus `consumed_keep_ms`, over the runs no unconfirmed expiry holds. The sweeper
+    /// visits the network then, not when its cursor next comes round, which on graft-m2b's site a took an hour (F229
+    /// run 3, `tests/m7/results/f229-network-gc-hosted.md`, "Open: the late delete"). A held run counts again once the
+    /// run that confirms it commits, and that run's own time is later.
+    pub fn next_delete(&self, now: Timestamp) -> Option<Timestamp> {
+        let keep_ms = self.windows.consumed_keep_ms;
+        self.runs
+            .iter()
+            .filter(|r| !self.held(r.index))
+            .map(|r| Timestamp(r.at.0.saturating_add(keep_ms)))
+            .filter(|t| *t > now)
+            .min()
+    }
+
     /// F229: whether the network run at `run` expired anything and no later network run has confirmed it yet: its
     /// consumed packs stay, since a fork push decided on a root read from before it may still commit and reach an
     /// object it dropped (`network-gc`). They are the ingest's rescue source (`rescue`).
