@@ -954,6 +954,8 @@ pub(crate) async fn activity(
     if !contents {
         return Ok(Reply::not_found());
     }
+    // The poll's own start: its `deadline` counts from here for the ring-miss retry's bound (F302).
+    let poll_start = js_sys::Date::now();
     let (members, mut leader) = feed_members(c, &rd.repo).await;
     let body = |learner_answers: bool, wait: u64| {
         json!({ "cursor": q.cursor, "wait_s": wait, "paths": q.paths, "learner_answers": learner_answers,
@@ -1007,14 +1009,32 @@ pub(crate) async fn activity(
         // it may lead now). It holds the poll, or misses too, and then the 410 is the poll's.
         let b = json!({ "cursor": q.cursor, "wait_s": q.wait.as_secs(), "paths": q.paths, "learner_answers": false,
                         "token": token, "ip": ip, "ring_miss": true });
-        let t0 = js_sys::Date::now();
-        let r = graftyard_lookup::post_within(&c.bindings(), *site, name, "/feed", b.to_string().as_bytes(), deadline)
-            .await;
-        // F302: which answer the leader gave when it did not hold the poll. BF-62 run 8's idle poll at minute 12 got
-        // this arm's 429 right after an election, and no line said whether the leader answered `lagging`,
-        // `notServing`, or nothing.
-        if !matches!(&r, Some((200, v)) if v["admit"] == "hold") {
-            worker::console_log!("{}", ring_miss_line(rd.repo.id.0.0, *site, &r, (js_sys::Date::now() - t0) as u64));
+        let ask = async |within: std::time::Duration| {
+            let t0 = js_sys::Date::now();
+            let r =
+                graftyard_lookup::post_within(&c.bindings(), *site, name, "/feed", b.to_string().as_bytes(), within)
+                    .await;
+            // F302: which answer the leader gave when it did not hold the poll. BF-62 run 8's idle poll at minute 12
+            // got this arm's 429 right after an election, and no line said whether the leader answered `lagging`,
+            // `notServing`, or nothing.
+            if !matches!(&r, Some((200, v)) if v["admit"] == "hold") {
+                worker::console_log!(
+                    "{}",
+                    ring_miss_line(rd.repo.id.0.0, *site, &r, (js_sys::Date::now() - t0) as u64)
+                );
+            }
+            r
+        };
+        let mut r = ask(deadline).await;
+        // F302: a leader just elected may lag for a moment (its first entries not yet applied); it is asked once more
+        // after FEED_BATCH, only when the poll's deadline still holds that wait and a whole second call, which gets the
+        // rest of the deadline as its own bound.
+        if matches!(&r, Some((200, v)) if v["admit"] == "lagging")
+            && let Some(within) =
+                ring_miss_retry_within((js_sys::Date::now() - poll_start).max(0.0) as u64, deadline, q.wait)
+        {
+            worker::Delay::from(graftyard_git::feed::FEED_BATCH).await;
+            r = ask(within).await;
         }
         match r {
             Some((200, v)) if v["admit"] == "hold" => return Ok(render_feed(view, &v)),
@@ -1062,6 +1082,20 @@ fn render_feed(view: &graftyard_api::view::Repo<'_>, v: &Value) -> Reply {
         })
         .unwrap_or_default();
     Reply::json(200, json!({ "cursor": v["cursor"], "events": events }))
+}
+
+/// F302: the bound of a ring-miss poll's second ask of its leader, `spent_ms` into the poll's `deadline` (`wait` plus
+/// 5 s, from the poll's start), or `None` when no second ask fits and the poll answers as before. The second ask comes
+/// after FEED_BATCH and needs the poll's whole `wait` plus FEED_BATCH for the call itself; it gets the rest of the
+/// deadline as its own bound, so the poll still ends within its deadline.
+fn ring_miss_retry_within(
+    spent_ms: u64,
+    deadline: std::time::Duration,
+    wait: std::time::Duration,
+) -> Option<std::time::Duration> {
+    let batch = graftyard_git::feed::FEED_BATCH;
+    let left = deadline.checked_sub(std::time::Duration::from_millis(spent_ms))?.checked_sub(batch)?;
+    (left >= wait + batch).then_some(left)
 }
 
 /// The edge's line for a ring-miss poll its leader did not hold (F302): the repository, the leader's site, the status
@@ -1324,5 +1358,25 @@ mod tests {
         assert!(!unlinked_by_cache(&with(empty.clone(), true), &claimed, &d, ORIGIN), "the token's own claim links it");
         let human = empty_push(user_token(), "refs/heads/claude/a");
         assert!(!unlinked_by_cache(&with(empty, true), &human, &d, ORIGIN), "a user's push links no session");
+    }
+
+    /// F302: a ring-miss poll asks its lagging leader once more after FEED_BATCH only when the poll's deadline (`wait`
+    /// plus 5 s) still holds that wait and a whole second call (the poll's `wait` plus FEED_BATCH), and the second call
+    /// is bounded by what is left, so the poll still ends by its deadline. Both sides of the bound.
+    #[test]
+    fn a_lagging_leaders_second_ask_fits_the_polls_deadline_or_is_not_made() {
+        let s = std::time::Duration::from_secs;
+        let ms = std::time::Duration::from_millis;
+        // `wait=0`: deadline 5 s, a second call needs 1 s, plus the 1 s wait: room while 3 s or less is spent.
+        assert_eq!(ring_miss_retry_within(3_000, s(5), s(0)), Some(s(1)), "exactly the room for both");
+        assert_eq!(ring_miss_retry_within(3_001, s(5), s(0)), None, "1 ms short: answered as before");
+        assert_eq!(ring_miss_retry_within(400, s(5), s(0)), Some(ms(3_600)), "the rest of the deadline bounds it");
+        // Run 8's minute-12 poll had spent about 4.1 s when its leader answered: no second ask.
+        assert_eq!(ring_miss_retry_within(4_147, s(5), s(0)), None);
+        // `wait=30`: deadline 35 s, a second call needs 31 s.
+        assert_eq!(ring_miss_retry_within(3_000, s(35), s(30)), Some(s(31)));
+        assert_eq!(ring_miss_retry_within(3_001, s(35), s(30)), None);
+        // Past the deadline already: never.
+        assert_eq!(ring_miss_retry_within(6_000, s(5), s(0)), None);
     }
 }
