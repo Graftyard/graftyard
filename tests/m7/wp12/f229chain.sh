@@ -48,7 +48,10 @@ teardown() {
   # The site-off day once a site day began; the edge rollback once the edge day began (each marker precedes its deploy).
   if [ -e "$W/site1.done" ]; then row siteoff; say "siteoff exit $?"; fi
   if [ -e "$W/edge.done" ]; then row revert; say "revert exit $?"; fi
-  row sweep; say "sweep exit $?"
+  # F332: the sweep fails when a shard is still running after the bed kills and the `--shardkill` fallback; the chain
+  # says so in its log, and `sweep.failed` stays for the report, since that container bills until it is stopped.
+  row sweep; local sw=$?; say "sweep exit $sw"
+  [ "$sw" = 0 ] || { touch "$W/sweep.failed"; say "SWEEP FAILED: a shard container is still running; stop it by hand"; }
   local t0; t0=$(date -u +%FT%TZ)
   # Site a's next */15 sweep after the site-off day, plus 8 minutes for its run and Workers Logs.
   local now; now=$(date +%s); local next=$(( (now / 900 + 1) * 900 + 480 ))

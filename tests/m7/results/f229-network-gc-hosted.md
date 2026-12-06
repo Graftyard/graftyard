@@ -170,7 +170,9 @@ same skew moves `young`'s and `race`'s start times and the past-plan bound 70 s 
 - The shard sweep's `/_bed/kill` answered 200 for `net:65553` and `net:65554`, but `net:65554` (site a, running since
   07:34:58Z) was still up at the recheck and again on a second sweep. One `--shardkill` (`shardkill.log`, through the
   GitShard object itself) tore it down, and 0 shard containers were running at 08:27Z. Why the bed's kill answered 200
-  and left that container running is not known.
+  and left that container running is now known (F332): `net:65554` is a second shard object named for the fork's own
+  id, started by the fork's first `upload-pack` (07:34:59Z) before the edge knew its network, and `/_bed/kill?repo=65554`
+  derives `net:65553` from the fork's network and tears that one down, so the 200 was the other shard's.
 - In each site's next */15 sweep, the counts of `Too many API requests`, `sweep failed`, `fold audit failed`, `rescue
   missed` and `not committed` were all 0.
 - The chain stopped its own orb service at 08:23:13Z.
@@ -179,6 +181,17 @@ same skew moves `young`'s and `race`'s start times and the past-plan bound 70 s 
 
 Nothing was deleted on graft-m2b. Leftover repositories: 65553 and 65554. **This is the second harness failure in a
 row**, so per the lead's standing rule no run 4c is planned until the lead has the analysis.
+
+**The fixes for run 4c** (`m7-f229-clock`, the lead's rulings of 2026-12-06):
+- `tests/m7/wp12/f229time.mjs` holds the clock rules. `wake` reads the root's newest run index before its root push and
+  takes the first later run that writes a new generation, so no orb time meets an edge time. `young` and `race` turn the
+  edge's `at` into the orb's clock through an offset read from three of the edge's `Date` headers at the start of each
+  phase. Every wait bound and the past-plan bound run on the orb's monotonic clock.
+- `tests/m7/wp12/f229time.test.mjs` replays the recorded runs. With the orb at 0, +70 and -70 s, run 4b's wake picks 28
+  and run 3's picks 15. The old rule misses 28 at +70 s, and at -70 s it takes a run written before the wake. The offset
+  reads +70, -70 and +3 s within a second.
+- F332's teardown guard: `f229row.sh sweep` reruns `--shardkill` when a shard is still running and fails the step if
+  one is still up, and `f229chain.sh` logs `SWEEP FAILED` and leaves `sweep.failed`.
 
 ## Teardown read-back (run 3, from inside)
 
