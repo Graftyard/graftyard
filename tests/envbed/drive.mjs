@@ -260,9 +260,9 @@ async function tlsFront() {
   return front;
 }
 
-// GH=1: `gh api` as `m7dr`, through the front.
+// GH=1: `gh api` as `m7dr`, through the front, or straight to the edge's own HTTPS host on a live install.
 async function ghApi(paths) {
-  const f = await tlsFront();
+  const f = process.env.LOCAL_HOST ? await tlsFront() : { host: new URL(EDGE).host, env: {} };
   const env = { ...process.env, ...f.env, GH_HOST: f.host, GH_ENTERPRISE_TOKEN: tokens[R], GH_CONFIG_DIR: join(OUT, "ghcfg"),
     GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" };
   delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
@@ -440,6 +440,9 @@ const c201 = await create(W, { ref: "main", environment: "qa", required_contexts
 check("required_contexts [] is 201", c201.status === 201 && c201.body?.environment === "qa" && c201.body?.creator?.login === W
   && c201.body?.payload?.v === 1, { status: c201.status, env: c201.body?.environment, creator: c201.body?.creator?.login });
 const qa = c201.body?.id;
+const got = await api("GET", `/repos/${REPO}/deployments/${qa}`, R);
+check("GET one deployment", got.status === 200 && got.body?.id === qa && got.body?.sha === c201.body?.sha,
+  { status: got.status });
 const byReader = await create(R, { ref: "main", environment: "qa", required_contexts: [] });
 check("a reader's create is refused", byReader.status === 403 || byReader.status === 404, { status: byReader.status });
 const noRef = await create(W, { ref: "no-such-branch", environment: "qa", required_contexts: [] });
@@ -467,6 +470,23 @@ for (let i = 0; i < 30; i++) {
 }
 check("the hook gets deployment.created and deployment_status.created", evs.includes("deployment.created")
   && evs.includes("deployment_status.created"), { deliveries: evs });
+// REPLIES: each deployment delivery's payload, as `validate.py` reads a `<case>.webhook.json`.
+if (process.env.REPLIES) {
+  const keys = { "deployment.created": "deployment-created", "deployment_status.created": "deployment-status-created" };
+  const list = (await api("GET", `/repos/${REPO}/hooks/${hk.body?.id}/deliveries`, A)).body;
+  const kept = {};
+  for (const x of Array.isArray(list) ? list : []) {
+    const key = keys[`${x.event}.${x.action}`];
+    if (!key) continue;
+    const one = await api("GET", `/repos/${REPO}/hooks/${hk.body.id}/deliveries/${x.id}`, A);
+    const body = one.body?.request?.payload;
+    if (one.status !== 200 || !body || typeof body !== "object") continue;
+    kept[key] = (kept[key] ?? 0) + 1;
+    writeFileSync(join(process.env.REPLIES, `envbed-hook-${key}-${kept[key]}.webhook.json`), JSON.stringify({ key, body }));
+  }
+  check("each deployment delivery's payload is kept for validate.py", kept["deployment-created"] >= 1
+    && kept["deployment-status-created"] >= 1, kept);
+}
 if (process.env.GH) {
   const g = await ghApi([`repos/${REPO}/deployments`, `repos/${REPO}/deployments/${d4[0]?.id}/statuses`]);
   const all = await listDeps();

@@ -3,6 +3,12 @@
 # `tests/m7/results/m7-wp14-deployments-design.md`). One step per call, each logged to tests/m7/raw/bf86-m4a/<step>.log
 # (scrubbed), or `chain` to run them all in order with the teardown below.
 #
+# PIECE=2 runs piece 2's row instead (deployments, 32.63; the design doc's "Piece 2 hosted plan"): logs under
+# tests/m7/raw/bf86-m4a-p2/, logins m7d*h2 from id base 7870000, the edge day adds 32.63 too, a second site day
+# `site2` after the edge day adds GRAFTYARD_DEPLOYMENTS=1 (the lead's order: the flag only on the site day after the
+# one that enables 32.63), the drive reads the deployments with `gh api` (GH=1) and keeps the hook payloads, and
+# validate.py checks the replies. site-back drops GRAFTYARD_DEPLOYMENTS as well.
+#
 #   bash tests/envbed/m4a.sh <step>
 #
 # Steps, in order:
@@ -17,7 +23,8 @@
 #   site-back  site day from TREE without GRAFTYARD_PUSH_TRIGGER and GRAFTYARD_ENVIRONMENTS: site a's flags of `site`'s before
 #   teardown   every shard container stopped (teardown.py --sweep --shardkill); fails while one runs
 #   cost       graft-m4a since `site`
-#   chain      state site edge drive edge-back site-back teardown cost, each into $O/<step>.out, stopping at the first
+#   site2      (PIECE=2) site day from TREE adding GRAFTYARD_DEPLOYMENTS=1, every flag `site` set kept
+#   chain      state site edge [site2] drive edge-back site-back teardown cost, each into $O/<step>.out, stopping at the first
 #              that fails. The prefix spend is read before each step and every 2 minutes inside one: past STOP the
 #              step is killed, and an unreadable spend stops the chain. Any non-zero exit of the chain (a step, a
 #              step past its time, the stop, a signal) runs `down`: edge-back if the edge day started and edge-back has
@@ -35,17 +42,24 @@ set -a; . "$HOME/.env"; set +a
 source tests/am1/lf13/env-m4a.sh
 export TREE=${TREE:-/tmp/bf86tree} BUILD_LOG=${BUILD_LOG:-$HOME/bf86/site-build.log} WEB=${WEB:-/tmp/bf86web}
 export RUNNER=${RUNNER:-/tmp/runner} JIT=${JIT:-$REPO/target/release/examples/jitconfig}
-export ENVBED_TAG=${ENVBED_TAG:-h1} ENVBED_ID=${ENVBED_ID:-7860000}
-O=$REPO/tests/m7/raw/bf86-m4a
+P=${PIECE:-1}
+if [ "$P" = 2 ]; then
+  export ENVBED_TAG=${ENVBED_TAG:-h2} ENVBED_ID=${ENVBED_ID:-7870000} GH=1
+  O=$REPO/tests/m7/raw/bf86-m4a-p2 FT=bf86m4a2 ADD=32.61,21.16,32.63 STEPS="state site edge site2 drive edge-back site-back teardown cost"
+  DROP='GRAFTYARD_ENVIRONMENTS|GRAFTYARD_DEPLOYMENTS' OUTD=bf86p2
+else
+  export ENVBED_TAG=${ENVBED_TAG:-h1} ENVBED_ID=${ENVBED_ID:-7860000}
+  O=$REPO/tests/m7/raw/bf86-m4a FT=bf86m4a ADD=32.61,21.16 STEPS="state site edge drive edge-back site-back teardown cost"
+  DROP=GRAFTYARD_ENVIRONMENTS OUTD=bf86
+fi
 # DRILL=1 proves the chain's teardown at $0: logs under /tmp/bf86drill, every step but chain and down only prints its
 # name (DRILL_FAIL=<step> exits 1 there, DRILL_HANG=<step> sleeps past its limit), and the spend reads DRILL_COST.
-[ -n "${DRILL:-}" ] && O=/tmp/bf86drill
+[ -n "${DRILL:-}" ] && O=/tmp/bf86drill$( [ "$P" = 2 ] && echo -p2)
 mkdir -p "$O"
 W=$HOME/.graft-m4a
 WD=graft-m4a-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
 B="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
 STOP=${STOP:-2.00}
-ADD=32.61,21.16
 api() { curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$1" "${@:2}"; }
 source "$REPO/tests/fanout/live.sh"
 scrub() { sed -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" \
@@ -95,14 +109,14 @@ site_day() {  # through fork-row.sh's site day; the live shard image, read from 
   local img; img=$(api "$B/workers/scripts/graft-m4a-site-a/versions/$(live_version graft-m4a-site-a)" | jq -r '.result.resources.script_runtime.containers[0].images.git')
   [[ $img == registry.cloudflare.com/*@sha256:* ]] || { echo "no live shard image: $img"; return 1; }
   echo "shard image (live, kept): ${img##*@}"
-  INSIGHTS=1 IMGV=$img bash tests/am3/hosted/fork-row.sh "bf86m4a-$STEP" site | tail -25
-  local n; n=$(ls -t "$REPO/tests/am3/raw/fork-bf86m4a-$STEP/" | head -1)
-  grep -q "deploy exit 0" "$REPO/tests/am3/raw/fork-bf86m4a-$STEP/$n"
+  INSIGHTS=1 IMGV=$img bash tests/am3/hosted/fork-row.sh "$FT-$STEP" site | tail -25
+  local n; n=$(ls -t "$REPO/tests/am3/raw/fork-$FT-$STEP/" | head -1)
+  grep -q "deploy exit 0" "$REPO/tests/am3/raw/fork-$FT-$STEP/$n"
 }
 
 if [ -n "${DRILL:-}" ] && [ "$STEP" != chain ] && [ "$STEP" != down ]; then
   echo "drill $STEP" | tee -a "$O/drill.log"
-  case $STEP in site) touch "$O/site.started" ;; edge) touch "$O/edge.started" ;; esac
+  case $STEP in site | site2) touch "$O/site.started" ;; edge) touch "$O/edge.started" ;; esac
   [ "$STEP" = "${DRILL_HANG:-}" ] && sleep 100000
   [ "$STEP" = "${DRILL_FAIL:-}" ] && exit 1
   exit 0
@@ -125,6 +139,14 @@ site)
     PUSH=1 SITE_ADD="--var GRAFTYARD_ENVIRONMENTS=1" site_day || exit 1
     echo "site a flags now: $(flags | grep -E 'PUSH_TRIGGER|ENVIRONMENTS' | tr '\n' ' ')"
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
+site2)
+  { [ "$P" = 2 ] || { echo "site2 is piece 2's"; exit 2; }
+    spend || exit 3
+    grep -q "^GRAFTYARD_ENVIRONMENTS=1$" <(flags) || { echo "not run: site's GRAFTYARD_ENVIRONMENTS is not live"; exit 3; }
+    echo "site day from TREE $(git -C "$TREE" rev-parse --short HEAD), adding GRAFTYARD_DEPLOYMENTS=1 after the edge day enabled 32.63"
+    PUSH=1 SITE_ADD="--var GRAFTYARD_DEPLOYMENTS=1" site_day || exit 1
+    echo "site a flags now: $(flags | grep -E 'PUSH_TRIGGER|ENVIRONMENTS|DEPLOYMENTS' | tr '\n' ' ')"
+  } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 edge)
   { spend || exit 3
     live=$(live_settings graft-m4a-edge 2>/dev/null | jq -r '.result.bindings[] | select(.name == "FORMATS_ENABLED") | .text')
@@ -138,9 +160,14 @@ drive)
   { spend || exit 3
     # No proxy: the runner and git go straight to the edge, as BF-70's and BF-74's runners did.
     unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
-    mkdir -p "$W/bf86/replies"
-    REPLIES=$W/bf86/replies node tests/envbed/drive.mjs "https://$WD" "$W/bed.token" "$W/bf86"; rc=$?; echo "drive exit $rc"
-    grep -E "Running job|completed with result" "$W/bf86/runner.out" 2>/dev/null
+    mkdir -p "$W/$OUTD/replies"
+    REPLIES=$W/$OUTD/replies node tests/envbed/drive.mjs "https://$WD" "$W/bed.token" "$W/$OUTD"; rc=$?; echo "drive exit $rc"
+    grep -E "Running job|completed with result" "$W/$OUTD/runner.out" 2>/dev/null
+    if [ "$P" = 2 ]; then  # every kept reply against GHES 3.22's description; a failure fails the step
+      DOTCOM_OPENAPI=${DOTCOM_OPENAPI:-/tmp/ghes/api.github.com.json} uv run -q --with graphql-core --with jsonschema \
+        python3 crates/api/gh/validate.py "${GHES:-/tmp/ghes}/ghes-3.22.json" "${GHES:-/tmp/ghes}/schema.docs-enterprise.graphql" \
+        "$W/$OUTD/replies" | tail -8; v=${PIPESTATUS[0]}; echo "validate exit $v"; [ "$rc" = 0 ] && rc=$v
+    fi
     exit $rc
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 edge-back)
@@ -153,8 +180,8 @@ edge-back)
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 site-back)
   { [ -s "$O/site-flags.before" ] || { echo "no site-flags.before"; exit 3; }
-    echo "site day from TREE $(git -C "$TREE" rev-parse --short HEAD), without GRAFTYARD_PUSH_TRIGGER and GRAFTYARD_ENVIRONMENTS"
-    SITE_DROP=GRAFTYARD_ENVIRONMENTS site_day; rc=$?
+    echo "site day from TREE $(git -C "$TREE" rev-parse --short HEAD), without GRAFTYARD_PUSH_TRIGGER and $DROP"
+    SITE_DROP=$DROP site_day; rc=$?
     diff <(cat "$O/site-flags.before") <(flags) && echo "site a's flags equal the row's before" || { echo "site a's flags DIFFER from the row's before"; rc=1; }
     exit $rc
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
@@ -184,8 +211,8 @@ chain)
   killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }
   trap 'exit 143' TERM HUP INT
   trap 'rc=$?; if [ $rc != 0 ]; then mark "chain: exit $rc, tearing down"; bash "$0" down; mark "chain: down exit $?"; fi; touch "$O/chain.ended"' EXIT
-  for s in state site edge drive edge-back site-back teardown cost; do
-    case $s in site | site-back) max=1500 ;; edge | edge-back) max=2400 ;; drive) max=1800 ;; *) max=600 ;; esac
+  for s in $STEPS; do
+    case $s in site | site2 | site-back) max=1500 ;; edge | edge-back) max=2400 ;; drive) max=1800 ;; *) max=600 ;; esac
     max=${DRILL_MAX:-$max}
     if [ "$s" != teardown ] && [ "$s" != cost ]; then
       sp=$(cost); echo "$(date -u +%FT%TZ) before $s: \$$sp" >>"$O/spend.log"
