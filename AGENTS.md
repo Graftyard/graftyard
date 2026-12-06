@@ -60,6 +60,7 @@ Implementation will find places where the design is wrong. When it does, fix the
 
 - Take cost numbers only from `scripts/cost.py` and `scripts/cost_agents.py`. Never edit `research/costs.md` by hand, because `scripts/costs_report.py` writes it.
 - Use Cloudflare products only. A product qualifies only if the first table of `research/cloudflare.md` lists it with a usable status, and `design/DESIGN.md`, "Stack", copies that status. Workers KV, D1, Artifacts, and K2 are not used (`decisions/DECISIONS.md`, "KV, D1, and K2 are not used" and "Artifacts is not used").
+- In an orb, run Cargo through `cargo gc`, as in `cargo gc test`, `cargo gc clippy --workspace --all-targets` and `cargo gc build --release`. One `cargo test --workspace --no-run` fills about 16 GB of `target/`, and each `Cargo.lock` change adds most of that again under plain Cargo. `cargo gc` runs the command unchanged, then removes what the last `gc.keep` builds (`.cargo/config.toml`) did not use. `.agents/setup` installs it. Scripts that call Cargo or `worker-build` directly are fine: `cargo gc` treats what they built as used.
 - Run workerd only for the lifeboat and evaluation installs (`FRAME.md`, "Four Cloudflare questions still carry the run's defaults").
 - Cite paths in this folder's layout, and cite design sections by heading, not by line number.
 - Never write the project's old name. `scripts/check_names.py` lists any occurrence outside `history/`.

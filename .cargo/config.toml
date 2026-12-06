@@ -1,0 +1,4 @@
+# cargo-gc (AGENTS.md, Conventions): keep only what the last 2 builds through `cargo gc` used. At its default of 8,
+# 4 builds across 2 Cargo.lock changes grew target/ from 15 to 29 GB with nothing collected; at 2 it held at 16 GB.
+[gc]
+keep = 2

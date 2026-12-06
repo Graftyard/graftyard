@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 step() { printf '\n== %s (%s)\n' "$1" "$(date +%T)"; }
 
 WORKER_BUILD_VERSION=0.8.7
+CARGO_GC_VERSION=0.2
 
 step "rustup and the stable toolchain"
 if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
@@ -27,6 +28,23 @@ step "worker-build $WORKER_BUILD_VERSION"
 # output for workers/edge is byte-identical either way.
 if ! worker-build --version 2>/dev/null | grep -q "$WORKER_BUILD_VERSION"; then
   CARGO_PROFILE_DEV_DEBUG=0 cargo install worker-build --version "$WORKER_BUILD_VERSION" --locked --debug
+fi
+
+step "cargo-gc $CARGO_GC_VERSION"
+# Agents build through `cargo gc` (AGENTS.md, Conventions), which prunes target/ to what the last `gc.keep` builds used
+# (.cargo/config.toml). The release archive is checked against its pinned SHA-256.
+if ! cargo-gc --version 2>/dev/null | grep -qx "cargo-gc $CARGO_GC_VERSION"; then
+  case "$(uname -m)" in
+    x86_64) gc_target=x86_64-unknown-linux-gnu gc_sum=d9c54f01095e39195173db70d97e792545a8d4745d30e80aabde33f2aa486601 ;;
+    aarch64) gc_target=aarch64-unknown-linux-gnu gc_sum=4b7e766d5e603efb5bfa274ba4c5f67b3b9b531c48930899b173930fe349178c ;;
+  esac
+  gc_tmp=$(mktemp -d)
+  curl --proto '=https' --tlsv1.2 -sSfL --compressed -o "$gc_tmp/gc.tar.gz" \
+    "https://github.com/leostera/cargo-gc/releases/download/v$CARGO_GC_VERSION/cargo-gc-v$CARGO_GC_VERSION-$gc_target.tar.gz"
+  echo "$gc_sum  $gc_tmp/gc.tar.gz" | sha256sum -c --quiet
+  tar xzf "$gc_tmp/gc.tar.gz" -C "$gc_tmp" ./cargo-gc
+  install -m 755 "$gc_tmp/cargo-gc" "$HOME/.cargo/bin/cargo-gc"
+  rm -rf "$gc_tmp"
 fi
 
 step "PATH for login shells"
