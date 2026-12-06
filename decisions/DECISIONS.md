@@ -14887,3 +14887,29 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 **Cost.** Per applied entry on a member whose ring a poll started, 2 rows (its `feed_ring` row and the trim of the entry FEED_RING dropped), plus 1 per lease the entry acquires, renews or ends; an owner read that changed the owner, 2; a restart over a full stored ring, 10,007, once per install or untrusted boot of a polled member [measured, `bash tests/entryrows/run.sh`, `feed ring` cases]. `scripts/cost_agents.py` prices the per-entry rows on both followers for every repository entry of the agent workload, an upper bound: $1, $6 and $42 a month at 50, 300 and 2,000 developers, inside the activity feed's line. `named-stored`'s rows are priced in `scripts/cost.py` in the same change (`NAMED_ROWS`, measured with `named=1`): the base moves $1,016 → $1,018 and $9,333 → $9,348, and agents $350 → $364 and $3,101 → $3,191 with both.
 
 **Flip.** Stored ring rows measured hosted at more than 4 per applied entry on a polled member, averaged over a BF-62 row (twice the bed's 2): then store only on learners, which serve first, and let followers restart. A boot whose restored ring serves a cursor different events than a member that never restarted: then the stored rows are not the ring, and the ring rule's 410 comes back until they are.
+
+### `seed-after-split`: a split seeds only from a metadata snapshot at or after its `MetaSplit`, and the writer takes one at once, 2026-12-06
+
+**Status.** The lead's GO (T-01a17bda, 2026-12-06) after BF-62's run 7's `metaHalf` line, built at $0 on branch `idle-restarts`. No format version, R number or new refusal: only what a leader proposes changes.
+
+**Decision.**
+- `graftyard_git::split::plan` takes as the seed the newest committed metadata snapshot whose `to` is at or after the entry that recorded `MetaSplit` (its core `split` row's `written`). Until one has committed it answers `WaitSnapshot`.
+- While a split waits for its seed, the tier's snapshot writer is due a metadata snapshot at once (`seed_snapshot_due`, beside `slim_snapshot_due` in `workers/site/src/snap.rs`), rather than after `SNAPSHOT_EVERY` entries, `SNAPSHOT_BYTES` of log or the day.
+- The parent leader counts its alarm passes on `WaitSnapshot`. Every `SEED_WAIT_PASSES` (10) it logs `split seed waits: no metadata snapshot at or after MetaSplit <i> after <n> passes (newest <to>)` to the console and to `/stats` alarms. It keeps waiting and never falls back to an older snapshot.
+- `check` is unchanged, so a `MetaSeed` already committed with an older seed still verifies and replays.
+
+**Why.** BF-62's runs 6 and 7 seeded `repo-meta:196608` from `snapshot/repo:196608/metadata/00000000000000000000-00000000000000000004-…`, the tier's first snapshot at index 4 [measured: `tests/m7/raw/bf62r7/bf62.jsonl`, the split line's `state.seed`; `tests/m7/raw/bf62r6/bf62.jsonl`, the same index]. The 140,000 seeded rows carry `written` 820 and 839. They came after that snapshot, written outside the log, so no snapshot came due after them. The forced snapshot had not committed when the alarm chose the seed. So the child held none of them, and `slim` empties only rows written at or before the seed, so it emptied none. The parent kept every text and grew from 422 to 455 MB. `metaHalf` read all 100 sampled rows missing from the child. The old rule, "the newest committed metadata snapshot", is wrong for any tier whose newest snapshot is old. Hosted, a snapshot can be up to a day old, and then the slim frees only what that snapshot covers.
+
+**What it beat.**
+- **Seeding from the newest snapshot and slimming only what it covers (the old rule).** The split looks done while moving little or nothing.
+- **Seeding at a forced snapshot only when the old one is older than a bound.** It still leaves the rows since the old snapshot on the parent, which is the bytes the split exists to move.
+- **A refusal in `check` for a seed below `MetaSplit`.** Followers apply it to committed history, and runs 6 and 7 committed exactly such seeds. The leader-side rule needs no activation point.
+- **Falling back to the old snapshot after a timeout.** The lead's condition: the split must not look done when it is not. The wait is logged instead.
+
+**Evidence.** `crates/git/tests/split.rs`:
+- `a_seed_covers_every_row_written_before_the_split`: an old snapshot, rows, then `MetaSplit` give `WaitSnapshot` with a snapshot due. The next snapshot seeds; the child holds every row and the parent slims each one. It fails on the old `plan`.
+- `a_seed_that_waits_logs_and_keeps_waiting`: the line every 10 passes, `WaitSnapshot` throughout, and no line once a covering snapshot commits. It fails on the old `plan`.
+- `a_committed_seed_older_than_its_split_still_verifies_and_replays`: an old `MetaSeed` verifies, a replay from the start gives the same core and metadata digests, and rows after the old seed keep their text, as before.
+- Plant 462 covers it, 3 of 3.
+
+**Flip.** If a tier near `SPLIT_AT` takes longer to snapshot than a split can wait, measured on a hosted row as `split seed waits` lines past an hour: seed from an older snapshot and add a second seed for the rows after it.

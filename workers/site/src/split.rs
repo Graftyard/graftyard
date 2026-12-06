@@ -51,6 +51,8 @@ thread_local! {
     static CACHE: RefCell<Cache> = RefCell::new((0, HashMap::new()));
     /// The child rows the answer being built missed.
     static MISSED: RefCell<Vec<(RepoId, String, Vec<Val>)>> = const { RefCell::new(Vec::new()) };
+    /// The parent leader's alarm passes in a row on `WaitSnapshot`, for `git::split::seed_wait_note`.
+    static SEED_WAITS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// Test installs: `SPLIT_AT` by chain (`set_split_at`).
     #[cfg(feature = "test-faults")]
     static SPLIT_AT_FOR: RefCell<HashMap<ChainId, u64>> = RefCell::new(HashMap::new());
@@ -420,8 +422,22 @@ async fn run(h: &Rc<Host<Repo>>, repo: RepoId) -> std::result::Result<bool, Stri
             let bytes = db_bytes(h).max(0.0) as u64;
             (git::split::plan(&*f.core, &f.meta, bytes, split_at(c.join.chain), view.as_ref()), c.join.record.clone())
         };
+        // A split waiting for a seed snapshot logs every SEED_WAIT_PASSES passes and keeps waiting.
+        let waits = if step == SplitStep::WaitSnapshot { SEED_WAITS.with(|w| w.get() + 1) } else { 0 };
+        SEED_WAITS.with(|w| w.set(waits));
         match step {
-            SplitStep::Idle | SplitStep::WaitSnapshot => return Ok(false),
+            SplitStep::WaitSnapshot => {
+                let line = h
+                    .core
+                    .borrow()
+                    .as_ref()
+                    .and_then(|c| git::split::seed_wait_note(&*c.m.group_fold().fold.core, waits));
+                if let Some(line) = line {
+                    note(h, line);
+                }
+                return Ok(false);
+            }
+            SplitStep::Idle => return Ok(false),
             SplitStep::Split => {
                 record_on(h, SplitEntry::MetaSplit { child: ChainId::RepoMeta(repo) }).await?;
             }

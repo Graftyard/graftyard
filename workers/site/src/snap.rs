@@ -464,9 +464,11 @@ fn begin(
         return Ok(false);
     }
     let due = || -> Result<bool> {
-        // A split parent's slim pass just ended: the slimmed tier is snapshotted at once (`slim_snapshot_due`).
+        // A split parent's slim pass just ended, or its split waits for a seed: the metadata tier is snapshotted at
+        // once (`slim_snapshot_due`, `seed_snapshot_due`).
         if snapshot_due(last, m.applied, m.at, 0)
-            || (t == Tier::Metadata && git::split::slim_snapshot_due(core, &*store))
+            || (t == Tier::Metadata
+                && (git::split::slim_snapshot_due(core, &*store) || git::split::seed_snapshot_due(core)))
         {
             return Ok(true);
         }
