@@ -225,9 +225,10 @@ const plan: Milestone[] = [
         'Deployment approvals: a job gated on a protected environment was never offered to a stock runner until a required reviewer approved it, a writer\'s approval and an admin bypass were refused, a rejection failed the run, and deleting the environment failed the waiting job' + row('BF-86'),
         'Provenance kept through a vault restore at scale: 10,000 agent commits pushed in 44 minutes, 4,114 chains restored into a new account in 41 minutes, 2,060 of 2,060 compared byte for byte, and every commit\'s session or pull request the same after as before' + row('L0-10, BM-7'),
         'Metadata child groups under load: a split during 18,826 commands in 24 minutes, none refused with 503, no storage-full error, feed cursors kept and deliveries in order' + row('BF-62'),
+        'The metadata split moving its half to the child group: each member went from 422 MB to under 69 MB, and all 100 sampled rows read back from the child unchanged' + row('BF-62'),
       ] },
       { title: 'Still to pass', items: [
-        'The last line of the metadata split, the half that moves to the child group, and feed cursors kept through an idle restart' + row('BF-62'),
+        'The metadata split\'s load line with the half moving, and feed cursors kept through an idle restart' + row('BF-62'),
         'Leaving single-site evaluation mode: the moves, writes and vendor refusal passed hosted; member registry rows still name the old site' + row('BF-64'),
         'SAML, SCIM and LDAP, deployment records and statuses, and a container registry' + row('BF-86'),
         'S/MIME-signed commits, set aside for now' + row('BF-83'),
