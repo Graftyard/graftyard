@@ -1,0 +1,41 @@
+2026-12-06T14:32:03Z MARK down: start
+{"script": "graft-m7w11-edge", "events": 567, "capped": 0, "failed": 0}
+{"script": "graft-m7w11-site-b", "events": 13052, "capped": 0, "failed": 0}
+{"script": "graft-m7w11-site-c", "events": 12550, "capped": 0, "failed": 0}
+{"script": "graft-m7w11-site-a", "events": 28973, "capped": 6, "failed": 0}
+last read before teardown: $0.08
+git#0#net:196608 200
+{"torn_down": 2, "codes": {"200": 2}}
+sweep: no shard container running
+sweep exit 0
+consumer 65c3e90c5e07449891591a55f603d6ee: true
+consumer 35e47e815f504b45af2e5679a7efec1a: true
+consumer b4721a0ec9354fceb48ec6543e6c2eee: true
+script graft-m7w11-edge: true
+script graft-m7w11-hooksink: true
+script graft-m7w11-ops: true
+script graft-m7w11-site-a: true
+script graft-m7w11-site-b: true
+script graft-m7w11-site-c: true
+script graft-m7w11-tools-edge: true
+container app 97ceae38273f4cc6ace7ad333746bd79: true
+container app c75f19eecb22435cb70772e2737a2528: true
+container app 03ae45b8333246f9beba60b0b80f9664: true
+graft-m7w11-site-a-packs: {"emptied": 10, "refused": [], "left": 0}
+graft-m7w11-site-a-packs: {"bucket_delete": 200, "errors": []}
+graft-m7w11-site-b-packs: {"emptied": 9, "refused": [], "left": 0}
+graft-m7w11-site-b-packs: {"bucket_delete": 200, "errors": []}
+graft-m7w11-site-c-packs: {"emptied": 4, "refused": [], "left": 0}
+graft-m7w11-site-c-packs: {"bucket_delete": 200, "errors": []}
+queue 608e8bd2284542ecaec15d508de9c62e: true
+queue a81e84f25dd949e9a9f7aff56562475a: true
+queue 66017537ee43474b9ad288cfefaf4dc9: true
+secret ea7fb0422dd6461b8b1bc83a47616803: true
+secret 74af57a0e1f34157a7bdc2f09fdf8a8a: true
+secret 55295307795e4cdd9ea2293ea081bb00: true
+secret 75fc440e217043f39f7ce259b67f343a: true
+secret 74fc7ab8a3394d658947530eb88a3544: true
+Deleted graft-m7w11-gitshard:78bbd029 (sha256:9aafdae60af04badc961a1c71b419d60e52a8b861b928c6e7c91f602d4c119b1)
+read-back graft-m7w11: {"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}
+2026-12-06T14:34:01Z MARK down: done
+exit 0
