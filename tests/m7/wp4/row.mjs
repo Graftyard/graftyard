@@ -22,13 +22,14 @@
 //           how long this line waited for the child to answer all 100 (at most 60 s). LOAD_ONLY=1 (run 8b, the slim
 //           not ended) skips `metaHalf`, LF-17's push and the move
 //   idle    the stored feed ring across an idle eviction (`feed-ring-stored`): no load for IDLE_MIN (30) minutes; every
-//           IDLE_EVERY (6) minutes each voter's `/status` (role, leader, boot, the ring's `floor` and `through`) and one
+//           IDLE_EVERY (6) minutes each voter's `/status` (role, leader, ledTerm, boot, its ring's floor, through), one
 //           poll of the `before` cursor (`?cursor=<before>&wait=0`). Passes when every poll answers 200 and some voter
 //           came back on a new boot with its ring's floor and through as `after` left them; a 410 after a new boot fails
 //           the fix. Who leads at each read is F302's leaderless spell, recorded either way
 //   write   the first write after the idle window (`named-stored`): WRITE_GAP_S (300) seconds with no request, then one
 //           `POST issues/{n}/comments`, timed (passes at 201 in under 2 s), then the voters' roles and how long until
-//           the group had a leader (F302's leaderless spell)
+//           the group had a leader (F302's leaderless spell), and each voter's resume split from its trace (`split`;
+//           raw rows in write-trace.json)
 //
 //   node tests/m7/wp4/row.mjs <before|split|after|idle|write>
 import { execFileSync } from "node:child_process";
@@ -310,8 +311,8 @@ if (line === "before") {
 } else if (line === "idle") {
   const before = JSON.parse(readFileSync(`${ROW}/before.json`, "utf8"));
   const MIN = Number(process.env.IDLE_MIN ?? 30), EVERY = Number(process.env.IDLE_EVERY ?? 6);
-  const view = (s) => ({ site: s.site, role: s.role ?? null, leader: s.leader ?? null, term: s.term ?? null, boot: s.boot ?? null,
-    floor: s.feed?.floor ?? null, through: s.feed?.through ?? null, error: s.error });
+  const view = (s) => ({ site: s.site, role: s.role ?? null, leader: s.leader ?? null, term: s.term ?? null, ledTerm: s.ledTerm ?? null,
+    boot: s.boot ?? null, floor: s.feed?.floor ?? null, through: s.feed?.through ?? null, error: s.error });
   const reads = [];
   const t0 = Date.now();
   for (let k = 0; k * EVERY <= MIN; k++) {
@@ -351,8 +352,28 @@ if (line === "before") {
   await sleep(Number(process.env.WRITE_GAP_S ?? 300) * 1000);
   const c = await api("POST", `${V3}/issues/4/comments`, { body: "first write after the idle window" });
   const t = Date.now();
-  const roles = (await statuses(C)).map((s) => ({ site: s.site, role: s.role ?? null, leader: s.leader ?? null, term: s.term ?? null, boot: s.boot ?? null }));
+  const roles = (await statuses(C)).map((s) => ({ site: s.site, role: s.role ?? null, leader: s.leader ?? null, term: s.term ?? null, ledTerm: s.ledTerm ?? null,
+    boot: s.boot ?? null }));
   const led = await leaderOf(C).catch(() => null);
+  // F302's resume split: each voter's test-faults trace from the write, read before an idle eviction drops it. A
+  // `/raft` handler's Workers Logs wall runs on with the ticker until the member's next input, so it is not the
+  // answer's time; the leader's `AppendEnded` is. Kept per voter: AppendIssued/AppendEnded [peer, ms], Sync and
+  // Confirm walls, and each `/raft` handler's own time (CallLeft at minus its entry). The raw rows go to write-trace.json.
+  const KIND = { 13: "issued", 14: "ended", 31: "sync", 10: "confirm", 24: "callLeft", 4: "applied" };
+  // Every member woke for this write (the gap outlasts an idle object), so its trace starts at the wake: `since=0`
+  // needs no clock between the orb and the members.
+  const traces = await Promise.all([0, 1, 2].map((s) => voter(C, s, "/trace?since=0").then((r) => r.v, () => null)));
+  writeFileSync(`${ROW}/write-trace.json`, JSON.stringify(traces));
+  const split = traces.map((rows, s) => {
+    const o = { site: s };
+    for (const [at, k, peer, , index, ms] of Array.isArray(rows) ? rows : []) {
+      const name = KIND[k];
+      if (!name) continue;
+      const v = k === 24 ? [peer, at - index] : k === 13 || k === 14 ? [peer, ms] : k === 4 ? index : ms;
+      (o[name] ??= []).length < 12 && o[name].push(v);
+    }
+    return o;
+  });
   ev({ write: { status: c.status, ms: c.ms, timing: c.timing, message: c.status === 201 ? undefined : String(c.body?.message ?? c.body).slice(0, 160) },
-    voters: roles, leaderAfter: led, leaderWaitMs: led === null ? null : Date.now() - t, pass: c.status === 201 && c.ms < 2000 });
+    voters: roles, leaderAfter: led, leaderWaitMs: led === null ? null : Date.now() - t, split, pass: c.status === 201 && c.ms < 2000 });
 } else throw new Error("line: before split after idle write");
