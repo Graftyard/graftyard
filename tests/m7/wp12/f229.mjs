@@ -50,6 +50,9 @@ const TOKEN = readFileSync(`${M}/tokens.txt`, "utf8").split("\n")[0].split(" ")[
 // A rerun takes fresh repositories (F229_NAME, such as f229r): the root, its fork, and the young-member fork.
 const OWNER = "m2b", ROOT = NAME, FORK = `${NAME}f`, FORK2 = `${NAME}g`;
 const WIN = Number(process.env.F229_WIN_MS ?? 600_000);
+// The lead's bound for run 4: a phase that waits past its plan by more than one window plus a planner pass ends the
+// row (the chain tears down) rather than waits.
+const LATE = WIN + Number(process.env.F229_EVERY_MS ?? 120_000);
 mkdirSync(HOME, { recursive: true, mode: 0o700 });
 const statePath = `${HOME}/state.json`;
 const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {};
@@ -201,10 +204,11 @@ const phases = {
 
   async doomed() {
     // GC started on both chains (`GcEvent::Start`), so x's delete writes the fork's `ref_log` row.
+    // Planned: the first GC step after the site day, one planner pass.
     const started = await until("gc_start on root and fork", async () => {
       const [r, f] = [await memberRoots(state.root), await memberRoots(state.fork)];
       return r?.start && f?.start ? { root: r.start, fork: f.start } : null;
-    });
+    }, 15_000, 120_000 + LATE);
     out({ phase: "doomed", started });
     git(work, "fetch", "-q", remote(FORK), "main");
     const base = git(work, "rev-parse", "FETCH_HEAD").trim();
@@ -236,13 +240,13 @@ const phases = {
       if (m && !m.roots.map(hex).includes(state.x.tip)) return { read_at: m.read_at, roots: m.roots.length };
       if (Date.now() >= state.x.deleted + WIN) git(work, "push", "-q", remote(FORK), `${state.x.base}:refs/heads/w/${n++}`);
       return null;
-    }, 30_000);
+    }, 30_000, Math.max(0, state.x.deleted + WIN - Date.now()) + 60_000 + LATE);
     // The root's own move: without it a quiet root plans no run, and X never reaches a cruft generation.
     git(work, "fetch", "-q", remote(ROOT), "main");
     state.x.woke = Date.now();
     git(work, "push", "-q", remote(ROOT), "FETCH_HEAD:refs/heads/wake");
     save();
-    const c = await until("the root's cruft run", cruftRun, 15_000, 900_000);
+    const c = await until("the root's cruft run", cruftRun, 15_000, 120_000 + LATE);
     state.x.cruft = c;
     save();
     out({ phase: "wake", fork_pushes: n, pruned, woke: new Date(state.x.woke).toISOString(), cruft_run: c.index,
@@ -256,22 +260,30 @@ const phases = {
     let i = state.p.length;
     // The generation holding X may expire WIN after the cruft run, and not before the young fork's `gc_start` plus
     // WIN (`gc::young_member`): start F229_LEAD_MS before the later of the two.
-    const start2 = state.fork2 ? (await until("the young fork's gc_start", async () => (await memberRoots(state.fork2))?.start)).at : 0;
+    const start2 = state.fork2
+      ? (await until("the young fork's gc_start", async () => (await memberRoots(state.fork2))?.start, 15_000, 120_000 + LATE)).at
+      : 0;
     const earliest = Math.max(state.x.cruft.at, start2) + WIN;
     const from = earliest - Number(process.env.F229_LEAD_MS ?? 30_000);
     out({ phase: "race", cruft_at: new Date(state.x.cruft.at).toISOString(), young_start: start2 ? new Date(start2).toISOString() : null,
       earliest: new Date(earliest).toISOString(), pushes_from: new Date(from).toISOString() });
     for (;;) {
       const gc = await rootGc();
-      if (gc?.expired != null) return out({ phase: "race", error: `expired ${gc.expired} before the first push` });
+      if (gc?.expired != null) { process.exitCode = 5; return out({ phase: "race", error: `expired ${gc.expired} before the first push` }); }
       if (Date.now() >= from) break;
-      if (Date.now() > wall) return out({ phase: "race", error: "the wall came before the earliest expiring run" });
+      if (Date.now() > wall) { process.exitCode = 5; return out({ phase: "race", error: "the wall came before the earliest expiring run" }); }
       out({ phase: "race", waiting: summary(gc) });
       await sleep(Math.min(30_000, Math.max(1_000, from - Date.now())));
     }
     const inflight = [];
     let expiredAt = null, after = 0;
     while (Date.now() < wall && after < 2) {
+      // Planned: the expiring run within one planner pass of `earliest`.
+      if (expiredAt == null && Date.now() > earliest + 120_000 + LATE) {
+        process.exitCode = 5;
+        out({ phase: "race", error: `no expiring run by ${new Date(earliest + 120_000 + LATE).toISOString()}` });
+        break;
+      }
       const before = (await rootGc())?.expired ?? null;
       if (before != null && expiredAt == null) expiredAt = before;
       if (expiredAt != null) after++;
