@@ -1521,3 +1521,64 @@ cannot split it further.
 `AppendIssued` and `AppendEnded` per peer, every `Sync` and `Confirm`, and each `/raft` handler's own time (raw rows in
 `write-trace.json`). The idle reads and the write record each voter's `ledTerm` (the lead's ruling 3), so a minute-12
 election shows whether the old leader still held its term.
+
+## Run 9 (2026-12-06, graft-m7w10, main `1f999c95`)
+
+Run by `tests/m7/wp4/run7.sh chain` as an orb service, 11:30:27Z to 12:25:20Z, under the lead's GO: the steps were
+prep through `before`, then `idle`, `write`, `f310` and `down`, with no split or load. STOP was 2, and the lead's limit
+was to stop and report past $2. Every step exited 0, no stop tripped, and the chain stopped its own service. The prefix
+is graft-m7w10 because graft-m7w9 was run 8b's. Raw: `tests/m7/raw/bf62r9/`. `write-trace.json` holds each voter's
+`/trace` rows from just after the write.
+
+| Line | Result | Measured |
+|---|---|---|
+| `before` | **pass** | 100 bodies; the `before` cursor 200. `repo:196608` held about 422 MB on each member |
+| `idle` | **pass** | 6 polls of the `before` cursor over 30 min: 6 got 200, with none 410 or 429. Site 1, the ring holder, came back at minute 6.1 on a new boot with its ring (floor 839) |
+| `ledTerm` at each idle read | term 2 throughout | site 0 held `ledTerm` 2 at all six reads and led at minutes 0 and 30.1. No member led at 6.1, 12.1, 18.1 or 24.1. Sites 1 and 2 had `ledTerm` null |
+| The minute-12 election (run 8) | **did not recur** | term 2 from the first read to after the write; no member campaigned |
+| `write` (first write after 5 min idle) | **fail** at the 2 s line | 201 in 4,090 ms (run 8: 5,096; run 7: 5,364). Site 0 led at term 2 after it (`leaderWaitMs` 829) |
+| F310's route map | as runs 6 to 8 | 10 routes, 30 of 30 2xx, 0 of 3 whole-tier reads on each |
+| Spend | $0.33 | the prefix's last read before teardown (account $0.56). The reads moved between $0.09 and $0.52 over the last 15 minutes as the analytics caught up; the highest was $0.52 |
+| Teardown | clean | the read-back of graft-m7w10 listed no scripts, containers, buckets, queues, secrets or Durable Object namespaces; the image `graft-m7w10-gitshard:1f999c95` was deleted |
+
+### Where the first write's 4.1 s went
+
+The edge's `server-timing` for the write is `auth` 1,669, `resolve` 2,040 (the two run in parallel), `authz` 262,
+`tier` 1,307, and a total of 3,817 ms. `x-graft-spread` breaks `tier` down as `1307 repo:196608 F2:681:nl leader:626`.
+Site 2's woken follower answered `nl` in 681 ms, and then the leader read took 626 ms. Run 8's `tier` was 3,329 ms:
+three `nl` answers and a 2,013 ms wait for a leader.
+
+The `split` from each voter's trace, with times from site 0's first row:
+
+| | Site 0 (leader, `ledTerm` 2) | Site 1 | Site 2 |
+|---|---|---|---|
+| Resume round (entry 862) issued | +32 ms to both peers, 0 ms queued | | |
+| Its answer (`AppendEnded`) | 233 ms (site 1), 283 ms (site 2) | | |
+| Every `AppendEnded` (9) | site 1: 105 to 233 ms; site 2: 278 to 338 ms | | |
+| `/raft` handler (`CallLeft`) | | 0 ms (×7) | 0 to 1 ms (×6) |
+| Storage syncs = confirms | 13 to 50 ms (11) | 9 to 32 ms (8) | 41 to 94 ms (6) |
+| Applied | 862 to 866 | 862 to 866 | 862 to 865 |
+
+So the hosted resume costs what the bed's does: the leader's first round was answered in 233 ms at site 1 and 283 ms
+at site 2. The followers handled each append in 0 to 1 ms and synced in 9 to 94 ms, so the time is in the call
+between sites. Site 0's placement probes read 75 to 92 ms to site 1 and 161 to 217 ms to site 2, and later rounds were
+answered in 105 to 148 ms and 278 to 338 ms [measured]. Run 8's 1.9 s resume did not recur. This run's `write-trace.json` cannot say whether run 8's came from an
+election wait or a slow first wake, since run 8 had no trace [unverified].
+
+About 2.0 s of the 4.1 s is now `auth` and `resolve`, before the repository group is read. Over that time the
+Workers Logs show `/read` calls on woken small groups on site a: `names:580` and `tokens:613` from +505 and +546 ms,
+and `names:277` from +998 ms (681 ms wall), plus `/raft` rounds on their followers on sites b and c. The calls carry
+the write's trace id. A member's wall includes the ticker's ACTIVE_FOR_MS, as "Run 8's first write, read again"
+found. `names:580` and `tokens:613` show 2,023 and 2,025 ms walls, against an `auth` of 1,669 ms. So the walls do
+not split `auth` or `resolve`, and `x-graft-spread` does not carry those reads [unverified]. Run 8's `auth` and
+`resolve` were 1,020 and 825 ms.
+
+**Recommendation.** Do not fix the repository group's resume: it costs about 0.3 s hosted. The next step is to
+measure, at $0: give the edge's `auth` and `resolve` lookups the same `x-graft-spread` entries `authz` and `tier`
+carry. Then a run names which woken group and which answer hold the 2 s. After that measurement, two fixes are open:
+
+1. The spread-to-leader overlap. It is now measured at 681 ms, the woken follower's `nl` in this write.
+2. Waking the identity and name groups with the repository group.
+
+The overlap alone leaves the write near 3.4 s, so it does not meet the 2 s line by itself [inference from the stage
+times].
