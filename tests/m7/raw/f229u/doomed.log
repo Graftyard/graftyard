@@ -1,0 +1,2 @@
+{"at":"2026-12-06T07:42:01.216Z","phase":"doomed","started":{"root":{"at":1796542834798,"index":14},"fork":{"at":1796542835615,"index":11}}}
+{"at":"2026-12-06T07:42:15.703Z","phase":"doomed","tip":"f67aa7465472158cb1635a85e43f8b7dc0dd53fc","X":"3b3ecdd82b0c0b8e9a723b328260b64b6356a5a6","F":"01M954S2Y6TWWQJEM33EZ01R6P","objects":1003,"deleted_at":"2026-12-06T07:42:12.813Z"}
