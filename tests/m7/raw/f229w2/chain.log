@@ -1,0 +1,17 @@
+2026-12-06T14:43:19Z step state
+2026-12-06T14:43:31Z step state exit 0
+2026-12-06T14:43:31Z step edge
+2026-12-06T14:46:22Z watch spend: graft-m2b today $1.57; the row $0.0 since $1.57 (stop $0.25); 175 s of 3600 s
+2026-12-06T14:47:28Z step edge exit 0
+2026-12-06T14:47:28Z step afterdrop
+2026-12-06T14:49:26Z watch spend: graft-m2b today $1.57; the row $0.0 since $1.57 (stop $0.25); 359 s of 3600 s
+2026-12-06T14:52:06Z step afterdrop exit 4
+2026-12-06T14:52:06Z teardown (exit 4)
+2026-12-06T14:52:13Z revert exit 0
+2026-12-06T14:52:44Z sweep exit 0
+2026-12-06T14:52:44Z waiting for site a's sweep after 2026-12-06T14:52:44Z (until 15:08:00)
+2026-12-06T15:08:23Z rescue-lines: 0 lines
+2026-12-06T15:08:23Z sweep-after: 6 lines for site a; errors 0
+2026-12-06T15:08:26Z final graft-m2b today $1.61; the row $0.04 since $1.57 (stop $0.25); 1499 s of 3600 s
+2026-12-06T15:08:26Z done
+2026-12-06T15:08:26Z stopping orb service f229w2-chain

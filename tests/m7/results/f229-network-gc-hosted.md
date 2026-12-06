@@ -334,6 +334,70 @@ the check's 55 s, so it showed nothing about 6.4. `teardown.py --sweep` tore the
 (`kill_net` 500, then `--shardkill` 3 of 3). A read at 14:38:30Z found 0 graft-m2b shard containers running. Cost:
 about 5 minutes of three containers.
 
+## Run 5b (`f229w2`, 2026-12-06): 6.4 on f229w, fails on a product defect
+
+Run 5b ran on the lead's GO of 2026-12-06 from main `89c0227f`, with `F229_STAGE=afterdrop` on run 5's repositories
+(`F229_NAME=f229w`: root 65558, fork 65559). It had a $0.25 stop, a 1 h wall, and the self-tearing-down orb service.
+Raw logs: `tests/m7/raw/f229w2/`.
+
+**6.4: FAIL, a product cause.** `afterdrop` read the held packs gone (`…MF7J94QA` on no bucket) and swept the shards.
+It then cloned the fork pinned to each shard. Each clone tried 5 times over 76 to 86 s, and every try got the same 503
+from `git-upload-pack`:
+
+```
+git cache: 503 pack/65558/01M95R9Z98EF56QQ925HB3ME50.pack: no bucket holds a copy matching its checksum
+```
+
+| Shard | Tries | 503s (all the body above) | Final | P / X / fsck |
+| --- | --- | --- | --- | --- |
+| 0 | 5 (14:47:53 to 14:49:09Z) | 5 | 503 | not read |
+| 1 | 5 (14:49:13 to 14:50:34Z) | 5 | 503 | not read |
+| 2 | 5 (14:50:40 to 14:52:06Z) | 5 | 503 | not read |
+
+`afterdrop` exited 4, so `verify` did not run. Sites a, b and c logged the same error on their `shard catch-up 65558`
+lines (3, 5 and 5 lines from 14:47Z). There was no `PAGE shard network` and no `rescue missed`: the error does not
+pass through the rescue.
+
+**The cause.** `…ME50` is the fork's last promotion (fork entry 29, `from` 17, `to` 28). The fork's own GC run 30
+consumed it, and the sweeper deleted it. The fork's GC `keep` (`…ZYZ4Y31W`, `…2WXV5XE7`) are member packs that the
+root's network runs 28 and 29 consumed. After confirming run 30 the sweeper deleted them too: no pack and no marker in
+any bucket. A rehydrate of the network then works like this:
+- `catchup::marked_gc` drops every chain's GC read whose `keep` is not all marked. So it drops the fork's read.
+- With that read gone, `…ME50` is no longer a GC-consumed pack.
+- The fork's tail (from `tail_start`, entry 29) names `…ME50` as its `Promoted` pack, so the rehydrate fetches it, and
+  no bucket holds it.
+
+The objects are not lost: the root's `keep`, confirming run 30's live pack `…KJVDFZ32`, holds them. But no fresh disk
+can serve network 65558, root or fork, until this is fixed. Run 5's 13:48:10Z 503s were very likely the same error,
+because the held packs had gone one minute earlier [inference]. Run 5's 14:33Z wake logged the same error on site a.
+
+**Reproduced natively ($0).** A scratch test in `crates/git/tests/catchup.rs` builds the same state:
+- the fork's promotion M is consumed by the fork's own GC run, whose `keep` K is consumed by a root network run;
+- M and K are in no bucket;
+- the root's live pack L holds every object.
+
+`catch_up` fails with `no such pack`, having fetched L, then M. A candidate change to `marked_gc` makes it pass, with
+all 43 catch-up tests still passing: a member's kept pack that a network run consumed counts as covered. The change
+is not committed. It also needs a guard: keep the member's read only while the root's read that consumed its `keep`
+is kept too.
+
+**GC-off sites.** This run could not test whether GC-off sites rehydrate from `keep`. The rehydrate failed before
+loading anything a GC variable could change, and the failing path reads only the committed GC fold.
+
+**Teardown read-back:**
+- **Edge revert** (14:52:13Z): back to `ce30b589`, "bindings same as before the row: yes".
+- **No site day:** the sites stayed on `2bcee077` with GC off.
+- **Shard sweep** (14:52:44Z): `kill_net` answered 500 on the resting edge, so the sweep used `--shardkill` by name
+  for `git#{0,1,2}#net:65558` (3 of 3 answered 200, and the scratch Worker was deleted). It then read 0 shard
+  containers running.
+- **Separate read** (15:09:11Z, CF containers API): 0 graft-m2b shard containers running. No graft-m2b gitshard
+  outlives the row.
+- **Site a's 15:00 sweep** (read at 15:08:23Z): 0 for each of `Too many API requests`, `sweep failed`,
+  `fold audit failed`, `rescue missed` and `not committed`.
+- **No unpinned clones** were sent by hand during the row.
+
+Nothing was deleted. Cost: $0.04 of the $0.25 stop, 25 minutes of the 1 h wall.
+
 ## Teardown read-back (run 3, from inside)
 
 - **Site-off day** (19:31:50Z): sites a, b and c carry only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, with
@@ -358,6 +422,7 @@ on that branch build with GC off. The next graft-m2b site day from main replaces
 | 4b (`f229u`, 2026-12-06) | $0.23 of its $0.43 stop |
 | 4c (`f229v`, 2026-12-06) | $0.19 of its $0.50 stop |
 | 5 (`f229w`, 2026-12-06, the rescue) | $0.38 of its $0.50 stop (graft-m2b today $1.53 at 14:08Z) |
+| 5b (`f229w2`, 2026-12-06, 6.4 on f229w) | $0.04 of its $0.25 stop (graft-m2b today $1.61 at 15:08Z) |
 
 Leftover repositories on graft-m2b (GC rows, GC off): 65542 to 65544 (run 1), 65545 to 65547 (run 2) and 65548 to
 65550 (run 3).
