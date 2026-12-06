@@ -15032,3 +15032,65 @@ Plant 463 covers it, 3 of 3. Expected hosted effect: about 1.1 s off the first w
 - Plants 464 (2 of 2) and 465 (3 of 3).
 
 **Flip.** If `feedRingMiss` lines on a hosted row show a leader answering `lagging` past its retry with its applied index at its commit, the lag is the stamps', not the log's: judge a leader on the fallback by `applied == commit` alone.
+
+### `spread-cold-overlap`: on a cold group, a spread read the leader serves goes the leader's way beside its members, 2026-12-06
+
+**Status.** The lead's GO for F302's (b) (T-01a17bda, 2026-12-06), built at $0 on branch `f302-wake-overlap`. Edge only (`graftyard_lookup`). No format version, R number, repository change, new class or new account.
+
+**Decision.** Each edge isolate notes when a member of each chain last answered it (`answered`: any status under 500 to a lookup post or a spread read). A group no member answered within `WAKE_AFTER` (`LEASE`, 9 s), or ever, is cold (`cold`). A read-index spread pass for a read the leader serves, on a cold group, sends the leader read (`call_opt`) at the pass's start beside the member pass (`overlap_pass`):
+- A member's value serves the read, and the leader read is dropped.
+- A leader value serves the read, and the member pass is dropped.
+- A member pass that goes the leader's way takes the leader read already in flight; there is no second one.
+- A member pass that sheds still sheds.
+- A leader read that finds no group or fails leaves the member pass to decide, as without the overlap.
+
+A dump and an `ls-refs` (`leader_never_serves`) never overlap, and neither does a pass on a warm group. Any member answer makes the group warm, so the next pass of a shed retry, and every read on a loaded group, run as before. `spread-leaderless-end` is unchanged.
+
+**Why.** F302. BF-62 run 10's first write after idle: this isolate held site 0 as the cached leader, so the pass left it out and asked both evicted followers, which answered `nl` in 519 and 466 ms, before a 301 ms leader read: `tier` took 1,286 ms (`tests/m7/results/m7-wp4-bf62.md`, "Run 10's tier pass, traced"). `resolve`'s owner `Authz` spread did the same: 187 and 567 ms of `nl`, then the leader in 575 ms.
+
+**What it beat.**
+1. Ending the pass at a leaderless answer while a leader is cached: one evicted follower knows none while its peers may (`spread-leaderless-end`, "What it beat (2)"), and that rule stays.
+2. Sending every read the leader's way first after idle: a warm isolate's followers serve most reads, and that sends every one to the leader for the first `LEASE` after any idle isolate wakes.
+3. A `PassIo` field for the gate: six test sites construct it, and the gate needs only the clock and the chain.
+
+**Evidence.** `crates/lookup/src/lib.rs`, `a_cold_groups_read_sends_the_leader_read_beside_its_members_and_a_warm_one_does_not`, with run 10's shape (cached leader 0, both followers `nl` at 500 ms, the leader at 300 ms):
+- Cold: one member asked, and the leader's value at 300 ms.
+- Warm: both members, then the leader, at 1,300 ms, as before.
+- A dump on a cold group: no leader read, `TierOff`.
+- A member's value at 100 ms beats the leader's 300 ms.
+- A leader read that finds no group or fails leaves the members to decide; a member's value still beats it.
+
+Plant 466 covers it, mutants 0 to 2. Expected hosted effect: about 0.9 to 1.2 s off run 10's first write [inference], measured on BF-62's run 11.
+
+**Flip.** If a hosted row shows the overlap's leader reads on a loaded group's leader (a `x-graft-spread` `overlap` on a group that served reads in the second before), or the leader's read p99 rising with them, gate it on the cached leader too: overlap only when this isolate holds no leader for the group.
+
+### `write-wake-ahead`: a write wakes its guessed repository group beside its identity reads, 2026-12-06
+
+**Status.** The lead's GO for F302's (c) (T-01a17bda, 2026-12-06), built at $0 on branch `f302-wake-overlap`. Edge only (`graftyard_lookup::wake`, `workers/edge/src/lib.rs`, `wake_ahead`). No format version, R number, repository change, new class or new account.
+
+**Decision.** A write guesses its repository at its start:
+- a REST call other than `GET`, and a GraphQL mutation by name, from the isolate's last login, `Placement` and `Authz` answers (`held_repo`);
+- receive-pack's advertisement and POST from the same answers, else from the data center's link guess.
+
+When the guessed group is `cold` (as `spread-cold-overlap` defines it), the write sends one probe `/read` (`{"q":{"probe":true}}`) under `waitUntil`, beside its token and name reads. It goes to the cached leader, else the record's home member. The probe:
+- drops its answer;
+- takes no lookup mark, walks no member, reports no `suspect`, learns no config or leader, and creates no group;
+- makes the group warm only when it is served.
+
+A read-class request never wakes. The write's own reads are unchanged, and it uses `resolve`'s repository whatever the guess named.
+
+**Why.** F302. A leader idle past `LEASE` confirms a read with a round, and its followers, evicted while idle, know no leader until a round reaches them (`lead_or_resume`). On run 10 the write's `auth` (792 ms) and `resolve` (1,329 ms) ran before its `tier` read, which then met the woken group cold (`tests/m7/results/m7-wp4-bf62.md`, "Run 10"). A probe sent at the start makes that round during `auth` and `resolve`.
+
+**What it beat.**
+1. Waking through `call_opt`: on a guess that names a renamed or retired repository it would walk, report and create, for a request that never reads the group.
+2. Waking every group the isolate holds: it resumes groups no request reads.
+3. Waking on reads too: a read-class request is served by followers and learners, and a woken leader does not help it.
+
+**Evidence.**
+- `crates/lookup/src/lib.rs`, `a_wake_posts_one_probe_to_a_cold_group_and_learns_nothing_from_its_answer`: one probe to the home member with no leader cached; a `notLeader` naming leader 2 and config index 7 teaches nothing and leaves the group cold; a missed probe or a 409 is dropped; with leader 2 cached the probe goes to it; a served probe makes the group warm, and a warm group gets no post.
+- `workers/edge/src/lib.rs`, `only_a_writes_guess_on_a_cold_group_is_woken`: only a write wakes, only a cold group, and a renamed guess wakes the guess's group, not the one `resolve` finds.
+- Plant 466, mutants 3 to 6.
+
+Expected hosted effect: about 0.9 s off run 10's `tier` alone, about 1.4 to 1.7 s with `spread-cold-overlap` [inference], measured on BF-62's run 11.
+
+**Flip.** If a hosted row shows wakes resuming groups the request did not then read (a `SentBy` wake on a repository group with no write after it within `LEASE`), or a wake's round slowing the write's own reads on that leader, wake only from the receive-pack POST, whose advertisement guessed the same repository moments before.

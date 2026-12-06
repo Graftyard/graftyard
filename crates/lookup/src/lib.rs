@@ -133,6 +133,36 @@ pub async fn within<T>(d: Duration, f: impl Future<Output = T>) -> Option<T> {
     }
 }
 
+/// How long after this isolate last heard a chain's members its group counts as cold (`cold`): its leader's lease,
+/// past which a leader read needs a read round and the followers of an idle group may have been evicted. In the idle
+/// bed a leader read after 8 to 20 s idle took 274 to 419 ms against 47 to 59 ms after 2 to 5 s (F302,
+/// `tests/m7/results/m7-wp4-bf62.md`, "The edge's `auth` and `resolve` after idle, split").
+pub const WAKE_AFTER: Duration = graftyard_raft::LEASE;
+
+thread_local! {
+    /// Per isolate: when a member of each chain last answered this isolate anything (`answered`), for `cold`.
+    static ANSWERED: RefCell<HashMap<ChainId, u64>> = RefCell::new(HashMap::new());
+}
+
+/// A member of `chain` answered this isolate at `now`: any status under 500 to a lookup post or a spread read (a
+/// value, `notLeader`, a 4xx or a shed), or a served `wake` probe. A fetch that threw or a 5xx is no answer.
+pub fn answered(chain: ChainId, now: u64) {
+    ANSWERED.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.len() > 4_096 {
+            h.clear();
+        }
+        h.insert(chain, now);
+    });
+}
+
+/// Whether `chain`'s group is cold to this isolate at `now`: no member answered it within WAKE_AFTER, or ever. A group
+/// under load is heard by every isolate that serves it many times a second, so it is never cold, and neither
+/// `spread-cold-overlap` nor `write-wake-ahead` adds a read there.
+pub fn cold(chain: ChainId, now: u64) -> bool {
+    ANSWERED.with(|h| h.borrow().get(&chain).is_none_or(|&at| now >= at + WAKE_AFTER.as_millis() as u64))
+}
+
 /// Per isolate: each chain's voters and learners from its last config, and the leader its replies named.
 #[derive(Clone, Default)]
 struct Known {
@@ -204,6 +234,8 @@ pub enum SentBy {
     Send = 4,
     /// `commit_hedged`'s `/outcome_by_request` ask.
     Ask = 5,
+    /// `wake`'s probe to a cold repository group, ahead of a write's own reads.
+    Wake = 6,
 }
 
 #[cfg(feature = "test-faults")]
@@ -935,6 +967,9 @@ where
                     format!("t{token} cached leader {}/{name}: {answer:?} in {} ms", s.0, now() - posted)
                 });
             }
+            if r.as_ref().is_some_and(|(s, _)| (1..500).contains(s)) {
+                answered(chain, now());
+            }
             // lookup-retry: the first miss of a post to the cached leader, or its `busy`, is reported (a miss only) at
             // the term this isolate holds, and the leader is asked again after LEADER_RETRY; only a second miss walks
             // the voters. Before, the same pass posted every follower, whose `NotLeader` named the leader already
@@ -1537,7 +1572,109 @@ async fn spread_once(
             suspect(b, chain, &about, term, colo, false).await;
         },
     };
-    spread_pass(chain, record, body, to_leader, restart_for, trace, &io).await
+    // Boxed: inline, the overlap's two passes and its leader call grew every edge future that reads a spread, and the
+    // edge trapped on every request in local workerd (edgeboot), as mt16's overflowed stack did.
+    Box::pin(overlap_pass(chain, record, body, to_leader, restart_for, trace, &io)).await
+}
+
+/// `spread-cold-overlap` (F302): `spread_pass`, and on a group cold to this isolate (`cold`), for a read the leader
+/// serves, the leader read (`io.leader`) sent at the pass's start beside it. The first usable answer is the read's: a
+/// member's value, or the leader's. A pass whose members all declined goes the leader's way, which is the read already
+/// in flight; a pass the members shed drops the leader read and is shed as before. Only a pass that starts cold
+/// overlaps, and any member answer makes the group warm, so `retry_shed`'s next pass and every read on a loaded group
+/// run as `spread_pass` alone. A whole-tier dump or an `ls-refs` never overlaps (`leader_never_serves`). BF-62 run
+/// 10's first write after idle asked two evicted followers (519 and 466 ms of `nl`) before its 301 ms leader read,
+/// because a cached leader kept `spread-leaderless-end` from ending the pass (`tests/m7/results/m7-wp4-bf62.md`, "Run
+/// 10's tier pass, traced").
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+async fn overlap_pass<N, W, P, L, R, S>(
+    chain: ChainId,
+    record: &PlacementRecord,
+    body: &Value,
+    to_leader: bool,
+    restart_for: Duration,
+    trace: Option<&RefCell<Vec<(u64, String)>>>,
+    io: &PassIo<'_, N, W, P, L, R, S>,
+) -> std::result::Result<std::result::Result<Option<(Value, Step, Target)>, String>, (String, u64)>
+where
+    N: Fn() -> u64,
+    W: AsyncFn(u64),
+    P: AsyncFn(&Target, &[u8]) -> Option<(u16, Value)>,
+    L: AsyncFn(&[u8]) -> std::result::Result<Option<(Value, Step, Target)>, String>,
+    R: AsyncFn(&Target, &Value),
+    S: AsyncFn(Target, u64),
+{
+    let start = (io.now)();
+    if !(to_leader && !body.get("q").is_some_and(leader_never_serves) && cold(chain, start)) {
+        return spread_pass(chain, record, body, to_leader, restart_for, trace, io).await;
+    }
+    let bytes = body.to_string();
+    let note = |what: String| {
+        if let Some(t) = trace {
+            t.borrow_mut().push(((io.now)().saturating_sub(start), format!("{chain} overlap {what}")));
+        }
+    };
+    // The pass with `to_leader` off answers `Ok(None)` where it would go the leader's way: every member declined.
+    let pass = std::pin::pin!(spread_pass(chain, record, body, false, restart_for, trace, io));
+    let lead = std::pin::pin!(async { (io.leader)(bytes.as_bytes()).await });
+    match select(pass, lead).await {
+        Either::Left((Ok(Ok(None)), lead)) => {
+            let r = lead.await;
+            note(format!("leader:{}", if r.as_ref().is_ok_and(Option::is_some) { "ok" } else { "none" }));
+            Ok(r)
+        }
+        // A member served it, or the members shed it: the leader read is dropped.
+        Either::Left((out, _)) => out,
+        Either::Right((Ok(Some(v)), _)) => {
+            note("leader:ok".to_owned());
+            Ok(Ok(Some(v)))
+        }
+        // The leader read found no group or failed: the members' pass decides, as with no overlap, and where it
+        // would go the leader's way, this read is that answer.
+        Either::Right((r, pass)) => match pass.await {
+            Ok(Ok(None)) => Ok(r),
+            out => out,
+        },
+    }
+}
+
+/// `wake`'s body: the cheapest read a member answers, never a dump.
+const WAKE_PROBE: &str = r#"{"q":{"probe":true}}"#;
+
+/// `write-wake-ahead` (F302): one probe `/read` to a group cold to this isolate (`cold`), sent beside a write's
+/// identity and name reads (`workers/edge/src/lib.rs`, `wake_ahead`), to its cached leader, else its record's home
+/// member; nothing on a warm group. A member that holds `led_term` resumes its lead on a leader read
+/// (`lead_or_resume`), and that round tells its followers the leader, so they serve the write's own reads instead of
+/// answering `notLeader`. Its answer is dropped: it addresses nothing and answers nothing. It takes no lookup mark,
+/// walks no member, reports no `suspect`, learns no config or leader, and never creates a group, so a guess that names
+/// a renamed, moved or retired repository costs one read with no effect. Only a served probe makes the group warm
+/// (`answered`): after a `notLeader` the write's own leader reads still overlap (`overlap_pass`). Returns the status,
+/// for tests.
+pub async fn wake(b: &Bindings<'_>, chain: ChainId, record: &PlacementRecord) -> Option<u16> {
+    let post =
+        async |t: Target, body: &[u8]| post_by(b, t.site, &t.do_name, "/read", body, FOLLOWER_CALL, SentBy::Wake).await;
+    wake_with(chain, record, now_ms, post).await
+}
+
+/// `wake` with its clock and its one post passed in.
+async fn wake_with(
+    chain: ChainId,
+    record: &PlacementRecord,
+    now: impl Fn() -> u64,
+    post: impl AsyncFn(Target, &[u8]) -> Option<(u16, Value)>,
+) -> Option<u16> {
+    if !cold(chain, now()) {
+        return None;
+    }
+    let t = cached_leader(chain).or_else(|| {
+        let home = record.bootstrap_members(chain).into_iter().find(|m| m.site == record.home)?;
+        Some(Target { site: home.site, do_name: home.do_name.to_string() })
+    })?;
+    let r = post(t, WAKE_PROBE.as_bytes()).await;
+    if follower_answer_usable(r.as_ref().map(|(s, v)| (*s, v))) {
+        answered(chain, now());
+    }
+    r.map(|(s, _)| s)
 }
 
 /// What one spread pass calls, so a native test drives a whole pass, its leader probe and its second pass included,
@@ -1624,6 +1761,9 @@ where
         for (i, t) in timed_spread_order(learners, voters, known.leader, io.pick).into_iter().enumerate() {
             let start = (io.now)();
             let r = (io.post)(&t, bytes.as_bytes()).await;
+            if r.as_ref().is_some_and(|(s, _)| (1..500).contains(s)) {
+                answered(chain, (io.now)());
+            }
             let seen = r.as_ref().map(|(s, v)| (*s, v));
             let took = (io.now)().saturating_sub(start);
             if trace.is_some() {
@@ -4617,6 +4757,159 @@ mod tests {
         // A dump the leader never serves still needs every member's answer for `Elect` (whose second pass asks again).
         let (_, asked, _) = run(196_614, &|_, c| nl(3, Value::Null, c), json!({ "q": { "rows": true } }), 3, None);
         assert_eq!(asked[..3], [0, 1, 2], "a dump's pass asks every member before its `Elect` probe: {asked:?}");
+    }
+
+    /// `spread-cold-overlap` (F302, BF-62 run 10's first write after idle): this isolate holds leader 0, followers 1
+    /// and 2 were evicted and answer `notLeader` naming no leader after 500 ms each, and the leader read takes 300 ms.
+    /// On a cold group the leader read goes at the pass's start and serves the read at 300 ms; on a warm one, and for a
+    /// dump on a cold one, the pass is `spread_pass`'s alone. A member's value beats a slower leader read; a leader read
+    /// that finds nothing leaves the members to decide, and is the read's answer only where they go the leader's way.
+    /// Returns the result, when it came, the members asked, the leader reads sent and the trace.
+    #[allow(clippy::type_complexity)]
+    fn run_overlap(
+        id: i64,
+        q: Value,
+        warm: bool,
+        member: &dyn Fn(u8) -> (u64, Value),
+        leader: (u64, std::result::Result<bool, &'static str>),
+    ) -> (std::result::Result<std::result::Result<Option<Value>, String>, String>, u64, Vec<u8>, usize, String) {
+        use futures_util::FutureExt;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct At(Rc<Cell<u64>>, u64);
+        impl Future for At {
+            type Output = ();
+            fn poll(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+                if self.0.get() >= self.1 { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+            }
+        }
+        let chain = ChainId::Repo(graftyard_types::RepoId(graftyard_types::DbId(id)));
+        let m = |s: u8| graftyard_types::Member::new(chain, SiteId(s), graftyard_types::MemberKind::Full, s, 1);
+        let cfg = json!({ "index": 1, "config": { "normal": {
+            "voters": [m(0), m(1), m(2)], "learners": [], "home": 0, "generation": 1 } } });
+        learn(chain, &json!({ "config": cfg }));
+        learn_leader(chain, &json!({ "meta": { "term": 3, "leader": 0 } }));
+        let clock = Rc::new(Cell::new(100_000u64));
+        if warm {
+            answered(chain, clock.get() - WAKE_AFTER.as_millis() as u64 + 1);
+        }
+        let (asked, led) = (RefCell::new(Vec::<u8>::new()), Cell::new(0usize));
+        let trace = RefCell::new(Vec::new());
+        let io = PassIo {
+            now: &|| clock.get(),
+            wait: &async |_: u64| {},
+            pick: 0,
+            post: &async |t: &Target, _: &[u8]| {
+                asked.borrow_mut().push(t.site.0);
+                let (ms, mut v) = member(t.site.0);
+                if let Some(nl) = v.pointer_mut("/error/notLeader") {
+                    nl["config"] = cfg.clone();
+                }
+                At(clock.clone(), clock.get() + ms).await;
+                Some((200, v))
+            },
+            leader: &async |_: &[u8]| {
+                led.set(led.get() + 1);
+                At(clock.clone(), clock.get() + leader.0).await;
+                let to = Target { site: SiteId(0), do_name: "f0".into() };
+                match leader.1 {
+                    Ok(true) => Ok(Some((json!({ "value": "leader" }), Step::Cached, to))),
+                    Ok(false) => Ok(None),
+                    Err(e) => Err(e.to_owned()),
+                }
+            },
+            refresh: &async |_: &Target, _: &Value| {},
+            report: &async |_: Target, _: u64| {},
+        };
+        let (start, record) = (clock.get(), rec(1, None));
+        let mut f = Box::pin(overlap_pass(chain, &record, &q, true, Duration::ZERO, Some(&trace), &io));
+        let out = loop {
+            if let Some(out) = (&mut f).now_or_never() {
+                break out;
+            }
+            clock.set(clock.get() + 1);
+            assert!(clock.get() < start + 30_000, "the pass never ended");
+        };
+        drop(f);
+        SPREAD_LINES.with(|l| l.borrow_mut().clear());
+        let out = out.map(|r| r.map(|o| o.map(|(v, _, _)| v["value"].clone()))).map_err(|(w, _)| w);
+        let lines = trace.into_inner().into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("; ");
+        (out, clock.get() - start, asked.into_inner(), led.get(), lines)
+    }
+
+    #[test]
+    fn a_cold_groups_read_sends_the_leader_read_beside_its_members_and_a_warm_one_does_not() {
+        let nl = |_: u8| (500, json!({ "error": { "notLeader": { "term": 3, "leader": null } } }));
+        let narrow = json!({ "q": { "authz": { "name": "o/r" } } });
+        let leader = (300, Ok(true));
+        // Cold: the leader read went with the first member's and served the read at 300 ms.
+        let (out, ms, asked, led, trace) = run_overlap(262_401, narrow.clone(), false, &nl, leader);
+        assert_eq!(out, Ok(Ok(Some(json!("leader")))));
+        assert_eq!((ms, asked, led), (300, vec![1], 1), "{trace}");
+        assert!(trace.contains("overlap leader:ok"), "{trace}");
+        // Warm: both members first (cached leader 0, so no early end), then the leader: run 10's 1,300 ms.
+        let (out, ms, asked, led, trace) = run_overlap(262_402, narrow.clone(), true, &nl, leader);
+        assert_eq!(out, Ok(Ok(Some(json!("leader")))));
+        assert_eq!((ms, asked, led), (1_300, vec![1, 2], 1), "{trace}");
+        assert!(!trace.contains("overlap"), "{trace}");
+        // A dump the leader never serves: no leader read on a cold group either; the pass goes `TierOff`.
+        let dump = json!({ "q": { "rows": true } });
+        let named = |_: u8| (500, json!({ "error": { "notLeader": { "term": 3, "leader": 0 } } }));
+        let (out, _, asked, led, _) = run_overlap(262_403, dump, false, &named, leader);
+        assert!(matches!(&out, Err(w) if w.contains(TIER_OFF)), "{out:?}");
+        assert_eq!((asked, led), (vec![1, 2], 0));
+        // A member's value at 100 ms beats the 300 ms leader read, which is dropped.
+        let served = |_: u8| (100, json!({ "value": "member", "meta": { "term": 3, "leader": 0 } }));
+        let (out, ms, _, led, _) = run_overlap(262_404, narrow.clone(), false, &served, leader);
+        assert_eq!((out, ms, led), (Ok(Ok(Some(json!("member")))), 100, 1));
+        // The leader read found no group at 50 ms: the members decide, and their `Leader` verdict takes that answer
+        // with no second leader read. A leader read that failed is the read's error only where the members decline.
+        let (out, ms, asked, led, _) = run_overlap(262_405, narrow.clone(), false, &nl, (50, Ok(false)));
+        assert_eq!((out, ms, asked, led), (Ok(Ok(None)), 1_000, vec![1, 2], 1));
+        let (out, _, _, led, _) = run_overlap(262_406, narrow.clone(), false, &nl, (50, Err("no member answered")));
+        assert_eq!((out, led), (Ok(Err("no member answered".to_owned())), 1));
+        let (out, ms, _, _, _) = run_overlap(262_407, narrow, false, &served, (50, Err("no member answered")));
+        assert_eq!((out, ms), (Ok(Ok(Some(json!("member")))), 100), "a member's value beats the failed leader read");
+    }
+
+    /// `write-wake-ahead`: a cold group gets one probe `/read` to its cached leader, else its home member, and its
+    /// answer is dropped: no config or leader learned, no second post, nothing on a warm group. Only a served probe
+    /// makes the group warm.
+    #[test]
+    fn a_wake_posts_one_probe_to_a_cold_group_and_learns_nothing_from_its_answer() {
+        use futures_util::FutureExt;
+        let chain = ChainId::Repo(graftyard_types::RepoId(graftyard_types::DbId(262_410)));
+        let wake = |now: u64, answer: Option<(u16, Value)>| {
+            let sent = RefCell::new(Vec::<(u8, String, String)>::new());
+            let post = async |t: Target, body: &[u8]| {
+                sent.borrow_mut().push((t.site.0, t.do_name, String::from_utf8(body.to_vec()).unwrap()));
+                answer.clone()
+            };
+            let r = wake_with(chain, &rec(1, None), || now, post).now_or_never().expect("no real wait");
+            (r, sent.into_inner())
+        };
+        // No leader cached: the record's home member, with the probe.
+        let other = json!({ "error": { "notLeader": { "term": 9, "leader": 2, "config": { "index": 7 } } } });
+        let (r, sent) = wake(1_000, Some((200, other)));
+        assert_eq!(r, Some(200));
+        assert_eq!(sent.len(), 1);
+        assert_eq!((sent[0].0, sent[0].2.as_str()), (0, WAKE_PROBE));
+        assert!(KNOWN.with(|k| k.borrow().get(&chain).is_none()), "the answer taught this isolate nothing");
+        assert!(cold(chain, 1_000), "a `notLeader` answer leaves the group cold");
+        // A missed probe or a 409 is dropped the same way.
+        assert_eq!(wake(1_100, None), (None, sent.clone()));
+        assert_eq!(wake(1_200, Some((409, Value::Null))).0, Some(409));
+        // A cached leader is the target; its served probe makes the group warm, and a warm group gets no wake.
+        let m = |s: u8| graftyard_types::Member::new(chain, SiteId(s), graftyard_types::MemberKind::Full, s, 1);
+        let cfg = json!({ "index": 1, "config": { "normal": {
+            "voters": [m(0), m(1), m(2)], "learners": [], "home": 0, "generation": 1 } } });
+        learn(chain, &json!({ "config": cfg }));
+        learn_leader(chain, &json!({ "meta": { "term": 3, "leader": 2 } }));
+        let (r, sent) = wake(2_000, Some((200, json!({ "value": null, "meta": { "term": 3, "leader": 2 } }))));
+        assert_eq!((r, sent[0].0), (Some(200), 2));
+        assert!(!cold(chain, 2_000 + WAKE_AFTER.as_millis() as u64 - 1));
+        assert_eq!(wake(3_000, Some((200, Value::Null))), (None, vec![]), "warm: nothing sent");
+        assert!(cold(chain, 2_000 + WAKE_AFTER.as_millis() as u64), "cold again after WAKE_AFTER");
     }
 
     /// F165 (BM-6, graft-m6a, 06:38 to 06:46Z): site 0's members were faulted and answered 503 "member class failing";

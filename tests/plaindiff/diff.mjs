@@ -60,7 +60,10 @@ const appJwt = (() => {
 const VOL = new Set(["date", "cf-ray", "x-github-request-id", "server-timing", "report-to", "nel", "alt-svc",
   "x-ratelimit-reset", "cf-cache-status", "content-length", "x-graft-timing", "x-graftyard-edge-version",
   // A test install's edge isolate id (`rate::isolate`), random per isolate: two edges never share one.
-  "x-graft-rate-isolate"]);
+  "x-graft-rate-isolate",
+  // A test install's spread trace (`gate-trace`): each pass's ms and the member it picked at random; a product edge
+  // never sends it.
+  "x-graft-spread"]);
 const pkt = (s) => { const b = Buffer.from(s); return Buffer.concat([Buffer.from((b.length + 4).toString(16).padStart(4, "0")), b]); };
 const lsRefs = Buffer.concat([pkt("command=ls-refs\n"), Buffer.from("0001"), pkt("peel\n"), pkt("ref-prefix refs/heads/\n"), Buffer.from("0000")]);
 // A fetch of an object no shard holds: no git cache shard runs here, so the shard read answers non-200 and the edge

@@ -1843,3 +1843,26 @@ which member answers first. Both answer at or above the read's floor, so a clien
   - Longer token caching for writes. That changes revocation's 10 s bound in `design/SHARED.md`, "Token revocation".
 - None of these is for BF-62. Under load these groups are warm, and with (b) and (c) the idle write is projected under
   2 s anyway [inference]. **Out of scope for BF-62.**
+
+## (b) and (c), built ($0, 2026-12-06, branch `f302-wake-overlap`)
+
+Built as planned, with these differences from the plan above:
+- The cold gate is its own per-isolate map (`graftyard_lookup::answered`, `cold`), not a `Known` field. Any status
+  under 500 to a lookup post or a spread read counts; a thrown fetch or a 5xx does not.
+- (b) runs in `overlap_pass`, beside `spread_pass` rather than inside it, with `spread_pass`'s `to_leader` off. It
+  overlaps the whole first pass, not only the first member read. A test edge's `x-graft-spread` shows
+  `<chain> overlap leader:ok` when the leader read served the pass.
+- (c)'s guess for receive-pack is `held_repo`, else the data center's link guess the push already takes. The wake
+  goes out only while the group is cold, and only a served probe makes the group warm.
+
+**Native results.** Run 10's `tier` shape: the leader is cached, both followers answer `nl` at 500 ms, and the leader
+answers at 300 ms. The read is served at 300 ms on a cold group, against 1,300 ms on a warm one
+(`a_cold_groups_read_sends_the_leader_read_beside_its_members_and_a_warm_one_does_not`). Plant 466 catches 7 of 7.
+Run 11 measures both hosted.
+
+**Checks.** Both edgeboots PASS. As first built, unboxed, every request on the head edge trapped `unreachable` in
+local workerd, the token discovery route included, while the base edge served; boxing `overlap_pass` in
+`spread_once` fixed it [measured; that it was the stack, as mt16's was, is an inference]. `BASE=0e87f23c bash
+tests/plaindiff/run.sh`: 47 request pairs, 47 identical, 0 differences. `diff.mjs` now masks `x-graft-spread`, a
+test install's per-request trace of each pass's ms and randomly picked member, which no product edge sends; before
+the mask, 43 pairs differed in that header alone.
