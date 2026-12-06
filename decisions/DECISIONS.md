@@ -15119,3 +15119,40 @@ A read-class request never wakes. The write's own reads are unchanged, and it us
 Expected hosted effect: about 0.9 s off run 10's `tier` alone, about 1.4 to 1.7 s with `spread-cold-overlap` [inference], measured on BF-62's run 11.
 
 **Flip.** If a hosted row shows wakes resuming groups the request did not then read (a `SentBy` wake on a repository group with no write after it within `LEASE`), or a wake's round slowing the write's own reads on that leader, wake only from the receive-pack POST, whose advertisement guessed the same repository moments before.
+
+### `write-authz-once`: an API write's authz stage takes the owner's `Authz` fold its own `resolve` read, 2026-12-06
+
+**Status.** The lead's ruling on F302's option 2 (T-01a17bda, 2026-12-06), built at $0 on branch `f302-authz-reuse`. Edge only. No format version, R number, repository change, new class or new account.
+
+**The design check, before building.** The lead's condition: reuse only if `resolve`'s read came through `fresh` in the same request, read the same row, and nothing in between could change it. No clause requires the authz stage to make its own read:
+- `design/DESIGN.md`, "Follower read": the owner's `Authz` is read by read-index, which "holds every entry acknowledged before the read arrived, as a leader's `fresh` does" (F65 follow-up, below); "a write still reads fresh" names the reads (`git-read-class`), not their number.
+- `design/SHARED.md`, "Revocation": `Authz` changes "bind every command decided after the acknowledgment". The binding read is the leader's `deps` read in `decide`, which this changes nothing in; the edge's stage is a pre-check (`can_write`: "The leader's `decide` authorizes the command again either way").
+- `design/SHARED.md`, "Token revocation", and `write-identity`: these bound token rows, not the owner's `Authz`.
+- "F65 follow-up", what it beat: "An edge cache of the `Authz` fold: it would break read-your-writes for a permission change". This entry keeps no fold past the request.
+
+What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`, the name row, not the fold. So the reuse needs `resolve` to read the fold instead. A read-class request already resolves names this way (`named`, from `rcache`), so the fold's `AuthzRead::resolve` is the name rule the edge already uses.
+
+**Decision.**
+- An API write (a REST call other than `GET`, other than a REST merge; a GraphQL mutation) sets `Ctx::owner_authz`. Its `resolve` then reads the owner's whole `Authz` fold fresh (`authz_read_as`, never `rcache`) as its third read, resolves the name in it, and keeps the fold with the account and record it was read under.
+- `api::authz`, the write's authz stage, takes that fold when its owner and record are the repository's (`resolved_authz`), and reads nothing. Otherwise it reads as before (`authz_or`).
+- Nothing crosses requests: the fold lives on the request's `Ctx`, and a read from a guess that `chained` did not keep is never taken, because its account or record differs.
+- A REST merge keeps its own ahead read (`merge-front`). Git pushes, read-class requests and node-id requests are unchanged.
+
+**Why.** F302. BF-62 run 11's first write after idle: `resolve`'s owner-`Authz` read answered at 226 ms on the leader, and then the authz stage read the same fold again for 909 ms (F1 `nl` 596, F2 313), the write's largest stage (`tests/m7/results/m7-wp4-bf62.md`, "Run 11"). The two reads were about 1 s apart in one request.
+
+**What it beat.**
+1. Taking `rcache`'s fold: a write reads fresh (`git-read-class`, "What it beat").
+2. Keeping the name read and adding a parallel fold read in `resolve`: two reads where one serves both.
+3. Option 1 alone (keep a group cold until a follower serves): it shortens the second read but keeps it; see "Option 1's plan" below.
+
+**Evidence.**
+- `workers/edge/src/api.rs`, `a_writes_authz_stage_takes_its_own_resolves_fold_and_reads_otherwise`: with resolve's fold for the same owner and record, the stage reads nothing; with no write, no fold, another owner or another record, it reads.
+- Plant 467: 4 of 4.
+- Both edgeboots PASS. `B=... BASE=f28f0416 bash tests/plaindiff/run.sh`: 47 request pairs, 47 identical, among them a REST label create (201) and GraphQL mutations.
+- Expected hosted effect: run 11's 909 ms `authz` stage goes, so the edge's 2,290 ms becomes about 1.4 s, and about 1.85 s at the client [inference].
+
+**Option 1's plan (not built).** Keep a group cold until a follower or learner serves a value (`follower_answer_usable`), not until any member answers.
+- Where option 2 does not apply: a git push. Its read gate (`fresh_gate`) reads the owner's `Authz` again after `resolve` read the name, beside the access rows. On run 11's group that second read would meet the same evicted F1 (596 ms `nl`) and F2 (313 ms), about 900 ms; overlapped, about the leader's time, 200 to 300 ms [inference from run 11's per-try times]. So about 600 ms on a cold push's gate, less whatever the gate's access rows take beside it.
+- Cost: a group read only by its leader after idle stays cold longer, so more reads overlap until a follower serves, each one more leader read. Flip of `spread-cold-overlap` applies.
+
+**Flip.** If a hosted row shows a write refused or allowed at the edge differently from its leader's `decide` more often than before (a permission change landing between `resolve` and the stage, which this now reads once), or the fold read making `resolve` slower than the name read by more than the stage saved, read the name row again and keep the stage's own read.

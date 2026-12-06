@@ -546,6 +546,16 @@ async fn named(
     {
         return Ok(Some(Repo::new(r, account, record)));
     }
+    // `write-authz-once`: an API write reads the owner's whole fold fresh here instead of the name alone, resolves the
+    // name in it as the member's name read does (`AuthzRead::resolve`), and keeps it for its own authz stage.
+    if c.owner_authz.borrow().is_some() {
+        let Some(f) = authz_read_as(c, account, &record, false).await? else { return Ok(None) };
+        let found = graftyard_identity::AuthzRead::resolve(&f, &name.key()).map(|(r, _)| r);
+        if let Some(held) = c.owner_authz.borrow_mut().as_mut() {
+            held.push((account, record.clone(), f));
+        }
+        return Ok(found.map(|r| Repo::new(r, account, record)));
+    }
     let authz = ChainId::Authz(account);
     let b = c.bindings();
     // By read-index on the `Authz` group's learners and followers, as `authz_read`: one per request, it was about
@@ -2907,6 +2917,25 @@ struct Ctx<'a> {
     /// most `rate::ANON_SHARD_WAIT_S`, so under load it is shed with 503 and `Retry-After` before an authenticated
     /// one (`shard_read`). False for every other request.
     shed_first: std::cell::Cell<bool>,
+    /// `write-authz-once`: `Some` on an API write, whose `resolve` reads the owner's whole `Authz` fold fresh and
+    /// keeps each read here with the account and record it was read under, for that request's authz stage
+    /// (`api::authz`). `None` on every other request, whose `resolve` reads the name alone.
+    owner_authz: std::cell::RefCell<Option<Vec<OwnerAuthz>>>,
+}
+
+/// One fresh read of an owner's `Authz` fold that a request's `resolve` made: the account, the record it was read
+/// under, and the fold.
+type OwnerAuthz = (AccountId, PlacementRecord, graftyard_identity::AuthzFold);
+
+/// `write-authz-once`: the owner's `Authz` fold this request's `resolve` read fresh for `owner` on `record`, if it read
+/// one. A read under another account or record (a guess `chained` did not keep, or a moved placement) is not it, and
+/// neither is anything from another request: `held` is the request's own `Ctx::owner_authz`.
+fn resolved_authz(
+    held: Option<&[OwnerAuthz]>,
+    owner: AccountId,
+    record: &PlacementRecord,
+) -> Option<graftyard_identity::AuthzFold> {
+    held?.iter().find(|(a, r, _)| *a == owner && r == record).map(|(_, _, f)| f.clone())
 }
 
 impl<'a> Ctx<'a> {
@@ -2992,6 +3021,7 @@ impl<'a> Ctx<'a> {
             chain: Default::default(),
             walked: std::cell::Cell::new(None),
             shed_first: std::cell::Cell::new(false),
+            owner_authz: std::cell::RefCell::new(None),
         }
     }
 }
@@ -5712,6 +5742,7 @@ async fn serve(
         chain,
         walked: std::cell::Cell::new(None),
         shed_first: std::cell::Cell::new(false),
+        owner_authz: std::cell::RefCell::new(None),
         #[cfg(feature = "test-faults")]
         kill: req.headers().get("x-graft-kill")?,
         #[cfg(feature = "test-faults")]
