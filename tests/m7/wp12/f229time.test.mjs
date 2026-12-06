@@ -4,7 +4,7 @@
 //   node --test tests/m7/wp12/f229time.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cruftRun, deadline, edgeOffset, newestRun, toOrb } from "./f229time.mjs";
+import { cruftRun, deadline, edgeOffset, edgeSince, newestRun, toOrb } from "./f229time.mjs";
 
 // Run 4b (`f229u`, root 65553): 28 wrote the generation holding X. `wake` would read the root's newest run, 15,
 // before its root push.
@@ -71,6 +71,20 @@ for (const skew of [70_000, -70_000, 3_000]) {
     assert.ok(Math.abs(off - skew) <= 1000, `${off} vs ${skew}`);
     const due = toOrb(run4b[1].at + 600_000, off);
     assert.ok(Math.abs(due - (run4b[1].at + 600_000 + skew)) <= 1000);
+  });
+}
+
+// Run 5c: the orb 68 s ahead, the search started at the orb's 15:49:40Z and the first site's rehydrate line at
+// Cloudflare's 15:48:59Z, after that start. A search from the edge's clock finds it; one from the orb's missed it.
+for (const skew of [68_000, -68_000, 0]) {
+  test(`edgeSince starts a Workers Logs search before a line logged just after it, the orb ${skew / 1000} s off`, () => {
+    const start = Date.parse("2026-12-06T15:48:32Z"); // Cloudflare's time when the chain wrote rescue.since
+    const samples = [0, 337, 812].map((ms) => ({ sent: start + ms + skew - 40, got: start + ms + skew + 45,
+      date: Math.floor((start + ms) / 1000) * 1000 }));
+    const since = Date.parse(edgeSince(start + skew, edgeOffset(samples)));
+    const line = start + 1_000;
+    assert.ok(since <= line && since >= start - 7_000, `${new Date(since).toISOString()}`);
+    if (skew > 0) assert.ok(start + skew > line, "the orb's own clock would have started after the line");
   });
 }
 

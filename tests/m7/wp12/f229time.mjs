@@ -36,6 +36,11 @@ export function edgeOffset(samples) {
 // An edge time as the orb's clock reads it.
 export const toOrb = (edgeMs, offset) => edgeMs + offset;
 
+// An orb time as Cloudflare's clock reads it, as the ISO string a Workers Logs search (`sweeplog.py --since`) takes,
+// `marginMs` earlier to cover the offset's error. Run 5c's search started from the orb's clock, 68 s ahead, and missed
+// every site's rehydrate line.
+export const edgeSince = (orbMs, offset, marginMs = 5_000) => new Date(orbMs - offset - marginMs).toISOString();
+
 // A deadline on the orb's monotonic clock: `ms` from now, immune to the wall clock stepping.
 export function deadline(ms, mono = () => performance.now()) {
   const end = mono() + ms;
