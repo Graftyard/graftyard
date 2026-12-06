@@ -592,6 +592,80 @@ if (line === "repo") {
     ev({ anonymous: anon.status });
     check(anon.status === 404, `an anonymous read of the private base's session URL is 404 (${anon.status})`);
   }
+} else if (line === "promptfork") {
+  // LM-3 clause 3 in fork mode (the lead's ruling, 2026-12-05: "prompt-only tasks included" covers both modes): a
+  // prompt-only task created by m3-admin over the task API, not held, runs to its draft on the base from the workspace
+  // fork and completes, with `pr_number` and `AgentMeta` as a3's.
+  await setMode("fork");
+  const c = await api("POST", `${V1}/tasks`, admin, { prompt: "fork row prompt-only, fork mode", summary: "prompt-only fork" });
+  ev({ prompt_only: c.status, id: c.body?.id });
+  check(c.status === 201, "the prompt-only task is created over the task API");
+  if (c.status === 201) {
+    const pt = { id: c.body.id };
+    const seen = [];
+    const fin = await until(`${pt.id} final`, async () => {
+      const s = (await task(pt.id))?.state;
+      if (s && seen.at(-1) !== s) seen.push(s);
+      return ["completed", "failed", "cancelled"].includes(s) ? s : null;
+    }, 12 * 60_000, 3000);
+    ev({ prompt_only_states: seen });
+    check(fin === "completed" && seen.includes("in_progress"), `the prompt-only task reaches in_progress, then completes (${seen.join(" > ")})`);
+    const ws = await repoGet(WS);
+    ev({ workspace_fork: ws.status, parent: ws.body?.parent?.full_name });
+    check(ws.status === 200 && ws.body?.parent?.full_name === R, `the workspace fork ${WS} of ${R}`);
+    const ppr = await until("the prompt-only draft", async () => {
+      const r = await api("GET", `${V3}/pulls?state=all&per_page=50`, admin);
+      return (Array.isArray(r.body) ? r.body : []).find((p) => p.head?.ref?.startsWith?.(`graftyard/${pt.id}`));
+    }, 2 * 60_000, 5000);
+    ev({ prompt_only_draft: ppr ? { number: ppr.number, draft: ppr.draft, head_repo: ppr.head?.repo?.full_name, base_repo: ppr.base?.repo?.full_name } : null });
+    check(!!ppr && ppr.draft === true && ppr.head?.repo?.full_name === WS && ppr.base?.repo?.full_name === R,
+      `the prompt-only task's draft on the base ${R} from the fork ${WS}`);
+    if (ppr) { writeFileSync(join(out, `${line}-task.json`), JSON.stringify({ id: pt.id, pr: ppr.number })); await agentMeta(pt, ppr); }
+  }
+} else if (line === "f164") {
+  // F164 hosted (cancel to stop under 5 s on every started task): CANCEL_N (default 3) fork-mode tasks, each held and
+  // cancelled once it is `in_progress` (its Sandbox started). The stop is the controller's `alarm: Stop` or `cancelled
+  // during its start` line, read from Workers Logs (the record of truth), against the cancel's `updated_at`, both on
+  // Cloudflare clocks (whole seconds, so up to 1 s high). PASS when every task started a Sandbox and stopped within 5 s.
+  await setMode("fork");
+  const g = await clone();
+  const ids = [];
+  for (let i = 0; i < Number(process.env.CANCEL_N ?? 3); i++) {
+    const id = await liveTask(g, `f164 ${i}`);
+    check(!!id, `f164 task ${i} in progress`);
+    if (!id) continue;
+    ids.push(id);
+    // The cancel first, then the hold's release, so the harness cannot finish the task before the cancel lands.
+    ev({ cancel: id, status: (await api("POST", `${V1}/tasks/${encodeURIComponent(id)}/cancel`, admin)).status });
+    await hold(g, id, false);
+  }
+  const wl = async (id, from) => {
+    const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_RUNNER_ACCOUNT_ID}/workers/observability/telemetry/query`, {
+      method: "POST", headers: { authorization: `Bearer ${process.env.CLOUDFLARE_RUNNER_API_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ queryId: "q", timeframe: { from, to: Date.now() }, view: "events", limit: 200, parameters: { limit: 200, filters: [
+        { key: "$metadata.service", operation: "eq", type: "string", value: "graft-agents-m4a-controller" },
+        { key: "$metadata.message", operation: "includes", type: "string", value: `task ${id} ` }] } }) });
+    const ev = r.ok ? (await r.json()).result?.events?.events ?? [] : [];
+    return ev.map((e) => ({ at: e.timestamp, m: String(e.$metadata?.message ?? "").slice(0, 200) })).sort((a, b) => a.at - b.at);
+  };
+  const rows = [];
+  for (const id of ids) {
+    const t = await task(id);
+    const created = Date.parse(t?.created_at ?? "") || Date.now() - 900_000, updated = Date.parse(t?.updated_at ?? "");
+    let lines = [];
+    for (let i = 0; i < 6; i++) {
+      if (i) await sleep(15_000);
+      lines = await wl(id, created - 60_000);
+      if (lines.some((l) => / alarm: Stop| cancelled during its start/.test(l.m))) break;
+    }
+    const started = lines.find((l) => / started \S+-\d+ from /.test(l.m))?.at ?? null;
+    const stop = lines.find((l) => l.at >= updated - 1000 && / alarm: Stop| cancelled during its start/.test(l.m))?.at ?? null;
+    rows.push({ id, state: t?.state, updated_at: t?.updated_at, started, stop, stop_ms: stop && updated ? stop - updated : null, lines });
+  }
+  writeFileSync(join(out, "f164.json"), JSON.stringify(rows, null, 1));
+  ev({ f164: rows.map(({ id, state, started, stop_ms }) => ({ id, state, started: !!started, stop_ms })) });
+  check(rows.length > 0 && rows.every((r) => r.started && r.stop_ms !== null && r.stop_ms <= 5000),
+    `every started task stopped within 5 s of its cancel (${rows.map((r) => r.stop_ms).join(", ")} ms)`);
 } else if (line === "held" || line === "free") {
   // F299's pinned hold (`fork-row.sh pinhold`): `held` starts HELD_N (default 2) fork-mode tasks whose harness holds
   // while `hold/<task>` exists, waits for each to run, and saves their ids to <out>/held.json; `free` releases and

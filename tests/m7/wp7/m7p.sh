@@ -92,8 +92,10 @@ push)
   done
   ;;
 src-install)
+  # One rerun when ranges did not start (install's "run install again"; graft-m7p's first pass lost 2 of 192 to a
+  # client-side EAGAIN): the genesis is kept, so install retries every range. A $2.5 trip (3) ends the row.
   rowgate "$step"; m7t src-install; rc=$?
-  [ $rc = 3 ] && bash "$0" down
+  if [ $rc = 1 ] && grep -q "did not start" "$L/src-install.log"; then mark "precreate: ranges did not start, rerun"; m7t src-install; rc=$?; fi
   exit $rc
   ;;
 ssh-prep)
@@ -108,6 +110,13 @@ ssh-prep)
 l010-setup) rowgate "$step"; node tests/m7/wp7/l010.mjs setup "$(edge src)" "$K/src/bed.token" "$OUT" 2>&1 | log l010 ;;
 l010-push)
   rowgate "$step"
+  # PUSH_AFTER=<file>: the push waits until <file> holds a line PASS (a local bed proving this driver), at most 30
+  # minutes, and fails on FAIL or the wait running out (the trap then tears the row down).
+  if [ -n "${PUSH_AFTER:-}" ]; then
+    for _ in $(seq 180); do grep -qx "PASS\|FAIL" "$PUSH_AFTER" 2>/dev/null && break; sleep 10; done
+    grep -qx PASS "$PUSH_AFTER" || { mark "push held: $PUSH_AFTER did not PASS"; exit 1; }
+    mark "push released: $PUSH_AFTER PASS"
+  fi
   [ -f "$L/push-start" ] || date +%s >"$L/push-start"
   # L010_PAR sessions at once (8). A stop sends SIGTERM, which drains: no new session starts, and the ones in flight
   # push to their end, so every acknowledged commit is expected. At 60 minutes, under 5,000 commits with no admission

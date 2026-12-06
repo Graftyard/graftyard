@@ -1120,7 +1120,15 @@ fn a_fork_is_finished_in_order_owner_row_network_then_chain() {
         finish::fork(&f, &authz, Some(owner), &net, Some(RepoLife::Open), now),
         Ok(Some(Step::Repo(
             repo,
-            RepoStep::Fork { owner, enterprise: None, init: init.into(), name: name.clone(), network, parent },
+            RepoStep::Fork {
+                owner,
+                enterprise: None,
+                init: init.into(),
+                name: name.clone(),
+                network,
+                parent,
+                first: false,
+            },
         )))
     );
     assert_eq!(finish::fork(&f, &authz, Some(owner), &net, Some(RepoLife::Created), now), Ok(None));
@@ -1133,6 +1141,39 @@ fn a_fork_is_finished_in_order_owner_row_network_then_chain() {
             Box::new(AuthzCmd { cred: CredentialShard::NONE, op: AuthzOp::AbortCreate { key: name.key(), repo } }),
         ))),
         "the create-style abort precedes either remaining follow-up after the deadline"
+    );
+
+    authz.apply(&AuthzEvent::ForkPending { repo, row: Some(graftyard_identity::PendingFork { parent, network }) });
+    assert_eq!(
+        finish::fork(&f, &authz, Some(owner), &net, Some(RepoLife::Open), now),
+        Ok(Some(Step::Repo(
+            repo,
+            RepoStep::Fork {
+                owner,
+                enterprise: None,
+                init: init.into(),
+                name: name.clone(),
+                network,
+                parent,
+                first: true,
+            },
+        ))),
+        "a pending fork's first touch is marked"
+    );
+    let done = Step::Authz(
+        ChainId::Authz(owner),
+        Box::new(AuthzCmd { cred: CredentialShard::NONE, op: AuthzOp::ForkDone { repo } }),
+    );
+    assert_eq!(
+        finish::fork(&f, &authz, Some(owner), &net, Some(RepoLife::Created), now),
+        Ok(Some(done.clone())),
+        "Created drops the pending row"
+    );
+    authz.apply(&AuthzEvent::RepoName { key: name.key(), entry: None });
+    assert_eq!(
+        finish::fork(&f, &authz, None, &net, None, now),
+        Ok(Some(done)),
+        "the create-style abort drops the pending row after the name goes"
     );
 }
 
@@ -1255,7 +1296,7 @@ fn a_detached_fork_is_its_own_network_and_is_finished_without_a_network_chain() 
     assert_eq!((report.owed, report.steps, report.refused), (1, 2, 0), "RepoOwner, then Detach");
     assert_eq!(
         chain.steps,
-        vec![RepoStep::Detach { owner, enterprise: None, init: init.into(), name: name.clone(), parent }]
+        vec![RepoStep::Detach { owner, enterprise: None, init: init.into(), name: name.clone(), parent, first: false }]
     );
     let names: NamesFold = w.names(ChainId::Names(name_shard(&NameKey::Repo(repo)))).fresh_leader();
     assert_eq!(names.repo_owner(repo), Some(owner));

@@ -53,6 +53,25 @@ async fn detaches(c: &Ctx<'_>, rd: &Read, owner: AccountId) -> std::result::Resu
     Ok(net.name.residency() != Some(r))
 }
 
+/// F324: the fork's pending row while its first touch has not landed: the owner's `Authz` holds it (Authz 0x12.25,
+/// `AuthzOp::CreateForkPending`) and the chain's access rows hold neither a `fork` nor a `detached` row, which the
+/// first touch writes in the entry that writes `created`. Every client write to it answers 404 until then
+/// (`decisions/OPEN-QUESTIONS.md`, F324), and `with_fork_fields` renders it from the row.
+pub(crate) fn pending(
+    authz: Option<&graftyard_identity::AuthzFold>,
+    repo: RepoId,
+    core: &dyn graftyard_fold::Read,
+) -> Option<graftyard_identity::PendingFork> {
+    use graftyard_identity::AuthzRead;
+    let row = *authz?.pending_fork(repo)?;
+    (graftyard_git::tiers::fork(core).is_none() && graftyard_git::tiers::detached(core).is_none()).then_some(row)
+}
+
+/// The 404 a client write to a pending fork answers (`pending`), on what a repository read holds.
+pub(crate) fn pending_write(rd: &Read) -> Option<Reply> {
+    pending(rd.dir.authz.as_ref(), rd.repo.id, &rd.core).map(|_| Reply::not_found())
+}
+
 /// The first format of `NEEDS` that `FormatsEnable` has not enabled on this install.
 fn missing(c: &Ctx<'_>) -> Option<Format> {
     NEEDS.iter().find(|f| !c.cfg.enabled.contains(f)).copied()
@@ -167,7 +186,16 @@ async fn commit(
             f.family, f.version
         ))));
     }
-    let cmd = json!({ "cred": cred, "op": create_op(name, &init, rd.repo.id, network, detached) });
+    let mut op = create_op(name, &init, rd.repo.id, network, detached);
+    // F324: with Authz 0x12.25 enabled the commit point also writes the fork's pending row, which hides it from
+    // writes and renders it as a fork until its first touch.
+    // The finisher's first touch for it is 32.62, so both must be enabled.
+    if c.cfg.enabled.contains(&graftyard_identity::AUTHZ_FORMAT_V25)
+        && c.cfg.enabled.contains(&graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST)
+    {
+        op = json!({ "CreateForkPending": op });
+    }
+    let cmd = json!({ "cred": cred, "op": op });
     let done = match crate::ident::commit_owner(c, ChainId::Authz(owner), owner, cmd).await {
         Ok(d) => d,
         Err(x) => return Ok(Err(x)),
@@ -474,7 +502,30 @@ impl ForkFields {
 /// the fork's `parent` and `source` as only what its row names.
 pub(crate) async fn with_fork_fields(c: &Ctx<'_>, rd: &Read, mut r: Reply, index: u64) -> Reply {
     let row = graftyard_git::tiers::fork(&rd.core);
-    let network = graftyard_git::tiers::network(&rd.core, rd.repo.id);
+    // A detached fork (M7-WP14 residency) is a fork with its own network: `parent` from its `detached` row, and
+    // `source` its parent's network's root.
+    let detached = graftyard_git::tiers::detached(&rd.core);
+    // F324: before its first touch a fork is rendered from its pending row on the owner's `Authz`, as its `fork` or
+    // `detached` row would render it, with the parent's default branch and visibility, which the first touch copies.
+    // A read-class `GET` may hold the owner's fold from `READ_CACHE` before the commit point, so a chain with no
+    // `created` row that the cached fold shows as no pending fork reads the fold again fresh.
+    let mut waiting = pending(rd.dir.authz.as_ref(), rd.repo.id, &rd.core);
+    if waiting.is_none() && row.is_none() && detached.is_none() && graftyard_git::tiers::created(&rd.core).is_none() {
+        let fresh = crate::authz_read_as(c, rd.repo.owner, &rd.repo.record, false).await.ok().flatten();
+        waiting = pending(fresh.as_ref(), rd.repo.id, &rd.core);
+    }
+    let (row, detached) = match waiting {
+        Some(p) if p.network.root() == rd.repo.id => (row, Some((p.parent, graftyard_types::Index(0)))),
+        Some(p) => (
+            Some(graftyard_git::tiers::ForkRow {
+                network: p.network,
+                fork_of: Some((p.parent, graftyard_types::Index(0))),
+            }),
+            detached,
+        ),
+        None => (row, detached),
+    };
+    let network = row.map_or(graftyard_git::tiers::network(&rd.core, rd.repo.id), |r| r.network);
     let root_id = network.root();
     let root = if root_id == rd.repo.id { Ok(rd.repo.clone()) } else { crate::repo_by_id(c, root_id).await };
     let answer = match &root {
@@ -485,15 +536,15 @@ pub(crate) async fn with_fork_fields(c: &Ctx<'_>, rd: &Read, mut r: Reply, index
         console_error!("{network:?}: the fork counts of {:?} did not answer: {e}", rd.repo.id);
         None
     });
-    // A detached fork (M7-WP14 residency) is a fork with its own network: `parent` from its `detached` row, and
-    // `source` its parent's network's root.
-    let detached = graftyard_git::tiers::detached(&rd.core);
     let f = ForkFields::of(answer.as_ref(), row.is_some() || detached.is_some());
     if !f.moves() {
         return r;
     }
     let graftyard_wire::Body::Json(body) = &mut r.body else { return r };
     f.render(body);
+    if let Some(p) = waiting {
+        parent_settings(c, p.parent, body).await;
+    }
     if let Some(row) = row {
         let source = member_json(c, root.ok(), root_id, false).await;
         if let Some((parent, _)) = row.fork_of {
@@ -514,6 +565,25 @@ pub(crate) async fn with_fork_fields(c: &Ctx<'_>, rd: &Read, mut r: Reply, index
     }
     let tag = graftyard_wire::etag(&f.resource(rd.repo.id), graftyard_types::Index(index));
     r.with("etag", tag)
+}
+
+/// A pending fork's `default_branch`, `private` and `visibility` from its parent's `settings` row, which its first touch
+/// copies (`commit`). A parent whose rows do not answer leaves the defaults the empty chain renders.
+async fn parent_settings(c: &Ctx<'_>, parent: RepoId, body: &mut Value) {
+    let Ok(p) = crate::repo_by_id(c, parent).await else { return };
+    let Ok(Ok(core)) = crate::api::core_rows(c, &p, "access").await else { return };
+    let Some(s) = graftyard_git::tiers::get_rec::<graftyard_git::issues::RepoSettings>(&core, "settings", &[]) else {
+        return;
+    };
+    let vis = match s.visibility {
+        graftyard_git::issues::Visibility::Public => "public",
+        graftyard_git::issues::Visibility::Private => "private",
+        graftyard_git::issues::Visibility::Internal => "internal",
+    };
+    let d = s.default_branch.display();
+    body["default_branch"] = json!(d.strip_prefix("refs/heads/").unwrap_or(&d));
+    body["private"] = json!(s.visibility != graftyard_git::issues::Visibility::Public);
+    body["visibility"] = json!(vis);
 }
 
 #[cfg(test)]

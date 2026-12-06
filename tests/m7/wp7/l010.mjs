@@ -39,6 +39,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pushAdmitted } from "./l010-admit.mjs";
 
 const [MODE, EDGE, ...rest] = process.argv.slice(2);
 const OUT = MODE === "setup" ? rest[1] : rest[0];
@@ -175,13 +176,23 @@ function gitAsync(args, token) {
     cwd: WT, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", L010_TOKEN: token ?? "" }, timeout: 300_000, maxBuffer: 1 << 26,
   }, (e, out, err) => e ? no(Object.assign(e, { stderr: err })) : ok(out)));
 }
-async function pushSha(sha, ref, token) {
-  for (let i = 0, waits = 0; ; i++) {
-    try { return await gitAsync(["push", "-q", `${EDGE}/${FULL}.git`, `${sha}:${ref}`], token); } catch (e) {
+// Agent admission (a full agent share's `ng ... agent admission full, retry after Ns`, or an HTTP 429) is waited out
+// by `pushAdmitted` (l010-admit.mjs), which graft-m7q's push lacked at 6,607 commits; past its bound it is a refusal.
+// Each session's waits go to `state.admissionBySession[sid]`; `state.admission` is their count.
+async function pushSha(sha, ref, token, sid) {
+  const rec = ((state.admissionBySession ??= {})[sid] ??= {});
+  for (let i = 0; ; i++) {
+    const before = rec.waits ?? 0;
+    try {
+      return await pushAdmitted(() => gitAsync(["push", "-q", `${EDGE}/${FULL}.git`, `${sha}:${ref}`], token), rec);
+    } catch (e) {
+      if (e.admission) throw new Error(`push ${ref}: ${e.message}`);
       const err = String(e.stderr ?? e.message);
-      if (/\b429\b/.test(err) && waits++ < 30) { state.admission = (state.admission ?? 0) + 1; await sleep(5000); i--; continue; }
       if (i >= 4 || /refused|rejected|declined/.test(err) && !/50[234]/.test(err)) throw new Error(`push ${ref}: ${err.slice(0, 500)}`);
       await sleep(3000 * (i + 1));
+    } finally {
+      state.admission = (state.admission ?? 0) + (rec.waits ?? 0) - before;
+      if (!rec.waits) delete state.admissionBySession[sid];
     }
   }
 }
@@ -339,7 +350,7 @@ if (MODE === "setup") {
       git(["commit", "-q", "-F", join(OUT, "msg")], a);
       shas.push(git(["rev-parse", "HEAD"], a).trim());
     }
-    await pushSha(shas.at(-1), s.ref, s.kind === "forged" ? a : ghs());
+    await pushSha(shas.at(-1), s.ref, s.kind === "forged" ? a : ghs(), s.sid);
     s.tip = shas.at(-1);
     s.made.push(...shas);
     s.left -= cut;
@@ -434,6 +445,14 @@ if (MODE === "setup") {
   }, 30_000);
   while (all.length) await Promise.all(all.splice(0));
   clearInterval(tick);
+  // Backpressure the sessions met: agent-admission waits across sessions, the most one session took, and the
+  // server's retry-after values.
+  const adm = Object.values(state.admissionBySession ?? {});
+  state.admissionSummary = { sessions: adm.length, waits: adm.reduce((n, r) => n + r.waits, 0),
+    seconds: Math.round(adm.reduce((n, r) => n + r.seconds, 0) * 10) / 10,
+    maxWaits: Math.max(0, ...adm.map((r) => r.waits)), maxSeconds: Math.round(Math.max(0, ...adm.map((r) => r.seconds)) * 10) / 10,
+    after: adm.reduce((o, r) => { for (const [k, v] of Object.entries(r.after ?? {})) o[k] = (o[k] ?? 0) + v; return o; }, {}) };
+  log(`agent admission: ${JSON.stringify(state.admissionSummary)}`);
   saveAll();
   if (failed) { log(`failed and drained at ${state.pushed} commits, ${Object.keys(expect).length} expected; run adopt for the failed session`); process.exit(1); }
   if (draining) { log(`drained at ${state.pushed} commits, ${Object.keys(expect).length} expected`); process.exit(5); }

@@ -737,6 +737,12 @@ impl IssueCmd {
         let owner = v.owner();
         let folds = crate::repo::authz_folds(deps);
         let authz = folds.iter().copied().find(|a| a.owner() == Some(owner));
+        // F324: a fork whose create is pending (Authz 0x12.25) takes no client write until its first touch writes
+        // `created`. Only an entry after the owner's own `ForkPending` can meet this, so committed history replays
+        // unchanged and no activation point is needed.
+        if authz.is_some_and(|a| a.pending_fork(v.tiers.repo).is_some()) && crate::tiers::created(v.core()).is_none() {
+            return Err(IssueErr::NotFound);
+        }
         // An installation token is authorized once, by the GitHub App permission the command needs, intersected with
         // the installation's current row; past that gate it may do what a role check below would ask of a user.
         let perm = match app {

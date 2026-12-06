@@ -1,0 +1,29 @@
+# cargo-fuzz target for `graftyard_identity::saml::verify_response` (`design/SHARED.md`, "Instance SAML"). Not a
+# workspace member: the empty `[workspace]` keeps it standalone, so `cargo build --workspace` never builds libfuzzer.
+# Needs nightly and cargo-fuzz, from this directory:
+#
+#     cargo +nightly fuzz run saml_response ../tests/saml
+#
+# The stable stand-in that CI runs is `fuzzed_responses_never_panic` in `crates/identity/tests/saml.rs`.
+[package]
+name = "graftyard-identity-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+graftyard-identity = { path = ".." }
+graftyard-types = { path = "../../types" }
+
+[[bin]]
+name = "saml_response"
+path = "fuzz_targets/saml_response.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

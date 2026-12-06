@@ -607,3 +607,29 @@ fn a_repository_id_is_never_reused_across_blocks() {
     let AuthzOut::Repo { repo, .. } = r[0].clone().unwrap() else { panic!() };
     assert_eq!((repo.0.block(), repo.0.offset()), (78, 0));
 }
+
+/// F325: `saml` and `sso` are refused to a new claim, in any case, but a claim committed before this release replays on
+/// a follower and keeps its account: `check` keeps `RESERVED`'s committed list, and only `decide` adds `RESERVED_NEW`.
+#[test]
+fn a_login_claimed_before_the_saml_routes_keeps_replaying_and_a_new_claim_is_refused() {
+    use graftyard_identity::RESERVED_NEW;
+    for r in RESERVED_NEW {
+        for spelling in [r.to_string(), r.to_ascii_uppercase()] {
+            let mut f = shard_for(&spelling, 1);
+            // Its own format, 0x10.5, the activation point: a member that does not read it never decides it.
+            assert_eq!(graftyard_raft::Command::format(&claim(&spelling)), graftyard_identity::NAMES_FORMAT_V5);
+            assert_eq!(entry(&mut f, &[claim(&spelling)], &[]), [Err(NamesErr::Reserved)], "{spelling}");
+        }
+        // A holder from before: its committed claim passes a follower's check and applies.
+        let mut f = shard_for(r, 1);
+        let a = acct(0, 1, 0);
+        let ev = NamesEvent::LoginClaimed { key: key(r), account: a, kind: AccountKind::User };
+        assert!(f.scratch().check(&ev).is_ok(), "{r}: a follower refuses a committed claim");
+        f.apply(&ev);
+        assert_eq!(f.login(&key(r)), Some(LoginRow::Claimed { account: a, kind: AccountKind::User }));
+        // A second claim by anyone is still `Reserved`, never `Taken`, so the routes win from here on.
+        assert_eq!(entry(&mut f, &[claim(r)], &[]), [Err(NamesErr::Reserved)]);
+    }
+    // Every other claim keeps format 1, so its entries are what an older release reads.
+    assert_eq!(graftyard_raft::Command::format(&claim("samlx")), graftyard_identity::NAMES_FORMAT);
+}

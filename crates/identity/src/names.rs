@@ -25,7 +25,7 @@ use crate::credential::{CredentialRefusal, IdentityDep, Own, check_credential, c
 use crate::enc;
 use crate::ids::{IdBlock, IdCursor};
 use crate::overlay::{Overlay, SetOverlay, Table};
-use crate::{NAMES_FORMAT, NAMES_FORMAT_V2, NAMES_FORMAT_V3, NAMES_FORMAT_V4};
+use crate::{NAMES_FORMAT, NAMES_FORMAT_V2, NAMES_FORMAT_V3, NAMES_FORMAT_V4, NAMES_FORMAT_V5};
 
 pub const NAME_SHARDS: u16 = 1024;
 
@@ -54,6 +54,12 @@ pub const RESERVED: &[&str] = &[
     "_codeload",
     "_registry",
 ];
+
+/// M7-WP14's SAML routes, `GET /sso` and `/saml/*` (`design/SHARED.md`, "Instance SAML"): reserved for new claims only.
+/// A claim of one is format 0x10.5 (`crate::NAMES_FORMAT_V5`, the activation point), which `decide` refuses; `check`
+/// does not refuse them, so a login an install already holds keeps replaying on every follower and keeps its account
+/// (F325). The routes shadow such a login.
+pub const RESERVED_NEW: &[&str] = &["saml", "sso"];
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
@@ -157,8 +163,14 @@ impl LoginKey {
         &self.0
     }
 
-    /// Whether the key is a first path segment the host serves.
+    /// Whether a new claim of the key is refused: a first path segment the host serves, `RESERVED` or `RESERVED_NEW`.
     pub fn is_reserved(&self) -> bool {
+        RESERVED.contains(&&*self.0) || RESERVED_NEW.contains(&&*self.0)
+    }
+
+    /// Whether a follower refuses a committed claim of the key: `RESERVED` only, the list every committed history
+    /// already keeps.
+    pub fn is_reserved_for_followers(&self) -> bool {
         RESERVED.contains(&&*self.0)
     }
 }
@@ -911,7 +923,7 @@ impl Scratch for NamesScratch<'_> {
         let held = |what: &str, by: AccountId| Err(format!("{what} is held by {by:?}").into());
         match ev {
             NamesEvent::LoginClaimed { key, account, .. } => {
-                if key.is_reserved() {
+                if key.is_reserved_for_followers() {
                     return Err(format!("{key:?} is reserved").into());
                 }
                 match self.login(key) {
@@ -1583,7 +1595,8 @@ impl Command for NamesCmd {
 
     /// Milestone 1's ops keep format 1, so their entries are what an older release reads; the rest are format 2.
     fn format(&self) -> Format {
-        match self.op {
+        match &self.op {
+            NamesOp::ClaimLogin { login, .. } if RESERVED_NEW.contains(&login.key().as_str()) => NAMES_FORMAT_V5,
             NamesOp::ClaimLogin { .. }
             | NamesOp::ReleaseLogin { .. }
             | NamesOp::PutAccount { .. }

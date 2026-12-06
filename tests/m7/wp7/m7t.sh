@@ -26,8 +26,14 @@ import json,sys; b=json.load(sys.stdin)["result"]["bindings"]
 print(next(x["text"] for x in b if x["name"]=="GRAFTYARD_SITES"))' >"$K/$1/sites.json"
 }
 spend() { PREFIX=$P timeout 100 python3 tests/fanout/acctcost.py "$(cat "$L/start.iso")" 2>&1 | head -1; }
-gate() { # $1: dollars; exits 3 past it
-  local s; s=$(spend); echo "spend $s" | ts | tee -a "$L/spend.log"
+gate() { # $1: dollars; exits 3 past it. A read that is not JSON is retried; 5 failed reads pass the gate this once
+  # (the next read decides), since only a real read over the line stops the row.
+  local s t
+  for t in 1 2 3 4 5; do
+    s=$(spend); echo "spend $s" | ts | tee -a "$L/spend.log"
+    echo "$s" | jq -e .prefix_usd >/dev/null 2>&1 && break; s=""; sleep 10
+  done
+  [ -n "$s" ] || return 0
   python3 -c 'import json,sys; sys.exit(3 if json.loads(sys.argv[1])["prefix_usd"] > float(sys.argv[2]) else 0)' "$s" "$1"
 }
 install_side() { # $1: src|dst
@@ -77,13 +83,14 @@ open(f"{d}/release.json", "wb").write(json.dumps({"files": sorted(files, key=lam
 PY
   openssl pkeyutl -sign -rawin -inkey "$K/release.key" -in "$R/release.json" -out "$R/release.sig" || exit 1
   # The git shard image, built here and pushed at `src` (spend starts with the push).
-  sudo -n docker build -q -t "$P-gitshard:$(git rev-parse --short HEAD)" containers/git 2>&1 | log build || exit 1
-  [ -z "${SSH_DST:-}" ] || sudo -n docker build -q -t "$P-sshfront:$(git rev-parse --short HEAD)" containers/ssh 2>&1 | log build || exit 1
+  git rev-parse --short HEAD >"$L/image.tag"   # the tag the push step pushes, whatever HEAD is by then
+  sudo -n docker build -q -t "$P-gitshard:$(cat "$L/image.tag")" containers/git 2>&1 | log build || exit 1
+  [ -z "${SSH_DST:-}" ] || sudo -n docker build -q -t "$P-sshfront:$(cat "$L/image.tag")" containers/ssh 2>&1 | log build || exit 1
   ;;
 push)
   date -u +%FT%TZ >"$L/start.iso"
   for c in gitshard ${SSH_DST:+sshfront}; do
-    (cd tests/m0 && sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx wrangler containers push "$P-$c:$(git rev-parse --short HEAD)") 2>&1 | log build
+    (cd tests/m0 && sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx wrangler containers push "$P-$c:$(cat "$L/image.tag")") 2>&1 | log build
   done
   echo "set IMG (and SIMG for sshfront) to the digest-pinned registry names the push printed"
   ;;

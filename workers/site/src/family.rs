@@ -969,6 +969,9 @@ impl Family for Repo {
             // M7-WP14's deployments: an environment's protection rules (`RepoEvent::Environment`), which the edge sends
             // only on a site whose `GRAFTYARD_ENVIRONMENTS` a site day set.
             git::environments::REPO_FORMAT_ENVIRONMENTS,
+            // F324: a pending fork's first touch (`git::lifecycle`, `REPO_FORMAT_FORK_FIRST`), which only the finisher
+            // sends.
+            git::lifecycle::REPO_FORMAT_FORK_FIRST,
             #[cfg(feature = "test-format")]
             git::repo::REPO_FORMAT_TEST,
         ]
@@ -1923,8 +1926,9 @@ impl Family for Names {
 
     /// Format 3 is the `Audit` cursor's, written only by this release's own consumer once `GRAFTYARD_AUDIT` is set.
     /// Format 4 is a fork's `RepoOwner` row with its network (AM3-WP2a), sent only once `FormatsEnable` enabled it.
+    /// Format 5 is a claim of a login F325 reserves (`saml`, `sso`), which `decide` refuses.
     fn reads() -> Vec<Format> {
-        vec![id::NAMES_FORMAT, id::NAMES_FORMAT_V2, id::NAMES_FORMAT_V3, id::NAMES_FORMAT_V4]
+        vec![id::NAMES_FORMAT, id::NAMES_FORMAT_V2, id::NAMES_FORMAT_V3, id::NAMES_FORMAT_V4, id::NAMES_FORMAT_V5]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`).
     fn fold_alarm_ms(leading: bool) -> Option<i64> {
@@ -2053,6 +2057,8 @@ impl Family for Tokens {
             id::TOKENS_FORMAT_V4,
             id::TOKENS_FORMAT_V5,
             id::TOKENS_FORMAT_V6,
+            // M7-WP14's SAML assertion replay row, which the edge sends only once `FormatsEnable` enabled it.
+            id::TOKENS_FORMAT_V7,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`).
@@ -2178,6 +2184,10 @@ impl Family for Authz {
             id::AUTHZ_FORMAT_V22,
             // M7-WP3's `SetTenantAppKey`, which only the operator sends, once `FormatsEnable` enabled it.
             id::AUTHZ_FORMAT_V23,
+            // M7-WP14's `SetInstanceAuth(SamlWith)`, which the edge sends only once `FormatsEnable` enabled it.
+            id::AUTHZ_FORMAT_V24,
+            // F324's pending-fork rows and the finisher's `ForkDone`, sent only once `FormatsEnable` enabled it.
+            id::AUTHZ_FORMAT_V25,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`): a transfer's
@@ -2302,6 +2312,8 @@ impl Family for Identity {
             id::IDENTITY_FORMAT_V7,
             id::IDENTITY_FORMAT_V8,
             id::IDENTITY_FORMAT_V9,
+            // M7-WP14's `SamlSignIn`, likewise.
+            id::IDENTITY_FORMAT_V10,
         ]
     }
     /// A leader's alarm right after it applies entries runs the `Counts` consumer (`crate::activity`).
