@@ -37,6 +37,7 @@
 //             (`git cat-file -e`), and `git fsck --connectivity-only`
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { setDefaultResultOrder } from "node:dns";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const [phase, ...args] = process.argv.slice(2);
@@ -59,9 +60,26 @@ const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")
 const save = () => writeFileSync(statePath, JSON.stringify(state, null, 2));
 const out = (o) => console.log(JSON.stringify({ at: new Date().toISOString(), ...o }));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Run 4's `wake` died on one read whose every connect failed ENETUNREACH (the orb has no IPv6 route, and that lookup
+// tried only the edge's IPv6 addresses). IPv4 first, and a fetch whose connect failed (nothing was sent, so a POST is
+// safe to send again) is tried up to 6 times, 10 s apart.
+setDefaultResultOrder("ipv4first");
+const CONNECT = new Set(["ENETUNREACH", "EHOSTUNREACH", "ECONNREFUSED", "EAI_AGAIN", "ENOTFOUND", "UND_ERR_CONNECT_TIMEOUT"]);
+async function fetchRetry(url, init) {
+  for (let k = 1; ; k++) {
+    try {
+      return await fetch(url, init);
+    } catch (e) {
+      const code = e?.cause?.code ?? e?.cause?.errors?.[0]?.code;
+      if (k >= 6 || !CONNECT.has(code)) throw e;
+      console.error(JSON.stringify({ at: new Date().toISOString(), retry: k, code, path: new URL(url).pathname }));
+      await sleep(10_000);
+    }
+  }
+}
 
 async function bed(path, body, method = body === undefined ? "GET" : "POST") {
-  const r = await fetch(`${EDGE}${path}`, {
+  const r = await fetchRetry(`${EDGE}${path}`, {
     method, headers: { "x-bed-token": BED, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(180_000),
   });
@@ -69,7 +87,7 @@ async function bed(path, body, method = body === undefined ? "GET" : "POST") {
   try { return { status: r.status, json: JSON.parse(t) }; } catch { return { status: r.status, text: t.slice(0, 400) }; }
 }
 async function api(method, path, body) {
-  const r = await fetch(EDGE + path, {
+  const r = await fetchRetry(EDGE + path, {
     method, signal: AbortSignal.timeout(300_000),
     headers: { accept: "application/vnd.github+json", authorization: `token ${TOKEN}`, "user-agent": "graftyard-f229/1",
       ...(body ? { "content-type": "application/json" } : {}) },
@@ -141,7 +159,7 @@ async function pushP(i, extra = {}, base = state.x.tip) {
   const ref = `refs/heads/p/${i}`;
   const body = Buffer.concat([pkt(`${"0".repeat(40)} ${tip} ${ref}\0report-status agent=graftyard-f229\n`), Buffer.from("0000"), pack]);
   const t0 = Date.now();
-  const r = await fetch(`${EDGE}/${OWNER}/${FORK}.git/git-receive-pack`, {
+  const r = await fetchRetry(`${EDGE}/${OWNER}/${FORK}.git/git-receive-pack`, {
     method: "POST", body, signal: AbortSignal.timeout(Number(extra["x-graft-push-hold-ms"] ?? 0) + 300_000),
     headers: { authorization: `Basic ${Buffer.from(`x:${TOKEN}`).toString("base64")}`, "user-agent": "git/2.43.0",
       "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result", ...extra },
