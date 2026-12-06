@@ -151,7 +151,7 @@ mint)
   ;;
 ops)
   node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
-  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults --anchor "$K/install.toml" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
+  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
   echo "ops and the edge with --ops deployed"
   ;;
 seed) node tests/m7/wp4/seed.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$SINK" "$K/app-ids" "$K/apps/apps-register.request.json" >"$L/seed.log" 2>&1; e=$?; tail -n 2 "$L/seed.log" | scrub | cut -c1-250; exit $e ;;
