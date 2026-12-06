@@ -28,6 +28,14 @@ scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CF_WOR
 say() { echo "$(date -u +%FT%TZ) $*" | scrub >>"$O/chain.log"; }
 row() { bash tests/m7/wp12/f229row.sh "$@" >/dev/null 2>&1; }
 drv() { local p=$1; shift; node tests/m7/wp12/f229.mjs "$p" "$@" 2>&1 | scrub >>"$O/$p.log"; return "${PIPESTATUS[0]}"; }
+# Now on Cloudflare's clock less 5 s, for a Workers Logs search's start (`f229.mjs since`, the edge's `Date` offset):
+# run 5c's orb ran 68 s ahead, and a search from its clock missed every rehydrate line. If the edge does not answer,
+# the orb's clock less 2 minutes.
+cfnow() {
+  local t; t=$(node tests/m7/wp12/f229.mjs since 2>>"$O/since.log" | tee -a "$O/since.log" | tail -1)
+  [[ $t =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] && { echo "$t"; return; }
+  say "since: no edge offset; the orb's clock less 120 s"; date -u -d '-120 sec' +%FT%TZ
+}
 
 # The orb's supervisor restarts a service whatever its exit (`Restart=always`), so the chain, run as service SERVICE
 # (default f229-chain), stops its own unit once nothing is left to do, as tests/m7/wp4/run7.sh does: `systemctl stop`
@@ -58,7 +66,7 @@ teardown() {
   # for the report, since that container bills until it is stopped.
   row sweep; local sw=$?; say "sweep exit $sw"
   [ "$sw" = 0 ] || { touch "$W/sweep.failed"; say "SWEEP FAILED: a shard container is still running; stop it by hand"; }
-  local t0; t0=$(date -u +%FT%TZ)
+  local t0; t0=$(cfnow)
   # Site a's next */15 sweep after the site-off day, plus 8 minutes for its run and Workers Logs.
   local now; now=$(date +%s); local next=$(( (now / 900 + 1) * 900 + 480 ))
   say "waiting for site a's sweep after $t0 (until $(date -u -d @$next +%T))"
@@ -108,7 +116,7 @@ if [ "$F229_STAGE" = afterdrop ]; then
   [ -s "$SJ" ] || { say "no $SJ: afterdrop runs on a rescue stage that already ran"; exit 2; }
   touch "$W/site1.done"; step site1 row site1
   touch "$W/edge.done"; step edge row edge
-  date -u +%FT%TZ >"$W/rescue.since"
+  cfnow >"$W/rescue.since"
   step afterdrop drv afterdrop 600
   step verify drv verify
   kill "$STOPPER" 2>/dev/null
@@ -125,7 +133,7 @@ step doomed drv doomed
 WATCH=$!
 step wake drv wake
 if [ "$F229_STAGE" = rescue ]; then
-  date -u +%FT%TZ >"$W/rescue.since"
+  cfnow >"$W/rescue.since"
   step rescue drv rescue 3600
 else
   step young drv young

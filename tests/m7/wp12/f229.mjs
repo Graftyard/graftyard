@@ -43,6 +43,7 @@
 //             are gone, such as run 5's f229w
 //   guard     line 7: a push on the fork's `main` (never on x, which may have expired) with `x-graft-test-walked: 0`
 //             (expect 503 GcBehind once an expiring network run committed), then without it (expect it to commit)
+//   since     now on Cloudflare's clock less 5 s, through the edge's `Date` offset, for a Workers Logs search's start
 //   state     the root's GC read (network runs, expired, confirmed, kept packs) and the fork's `Seen` (gcRoots)
 //   heads     F and every pack the network runs consumed, in each bucket (pack and marker)
 //   live      line 4: whether the confirming run's live pack's `.idx` names X, read from each bucket (R2 API)
@@ -54,7 +55,7 @@ import { randomBytes } from "node:crypto";
 import { setDefaultResultOrder } from "node:dns";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cloneWithRetry } from "./f229clone.mjs";
-import { cruftRun as firstCruftRun, deadline, edgeOffset, newestRun, toOrb } from "./f229time.mjs";
+import { cruftRun as firstCruftRun, deadline, edgeOffset, edgeSince, newestRun, toOrb } from "./f229time.mjs";
 
 const [phase, ...args] = process.argv.slice(2);
 const EDGE = process.env.GRAFT_EDGE;
@@ -562,6 +563,13 @@ const phases = {
     out({ phase: "guard", expired: gc?.expired ?? null, forced: { status: forced.status, committed: forced.committed, gc_behind: behind, body: forced.body },
       plain: { status: plain.status, committed: plain.committed, report: plain.report },
       pass: gc?.expired != null && forced.status === 503 && behind && plain.committed });
+  },
+
+  // Now on Cloudflare's clock, less a margin, from the edge's `Date` headers: the last stdout line is the ISO time a
+  // Workers Logs search starts from (`f229chain.sh`'s `rescue.since` and the teardown's sweep).
+  async since() {
+    const at = Date.now();
+    console.log(edgeSince(at, await offset()));
   },
 
   async state() {
