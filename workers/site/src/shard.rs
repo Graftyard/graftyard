@@ -696,7 +696,7 @@ impl Jobs {
         let v = serde_json::to_value(&c).unwrap_or(Value::Null);
         if c.rehydrated.is_some() {
             console_log!("shard rehydrate {}: {v}", self.net.0.0);
-        } else if c.stored.packs > 0 || c.entries > 0 || c.backstop > 0 {
+        } else if c.stored.packs > 0 || c.entries > 0 || c.backstop > 0 || c.rescued > 0 {
             // Where a catch-up's stored packs came from, how its time split between their fetch and `index-pack`, and
             // how long its ingests and ref writes waited for the network lock, inline-only catch-ups too. `backstop`: F282's
             // retries after `Unresolved` (`graftyard_git::catchup::Report::backstop`), which a hosted row counts.
@@ -704,6 +704,7 @@ impl Jobs {
             // run, `null` after a reset) and after, and the entries it read that the cursor before already held, so a
             // row splits a site's catch-ups by shard and sees any page read twice (B0-33 m61's 2,348 entries on site a
             // were four shard objects', three pool shards at 740 each, `tests/am1/results/lm1-floor-dump.md`).
+            // `rescued`: the loads F229's rescue completed (`Report::rescued`); the rehydrate line carries it in `v`.
             // Logging only.
             let to = c.cursor.at(chain).0;
             let refetched = before.map(|b| (c.entries as u64).saturating_sub(to.saturating_sub(b)));
@@ -712,7 +713,7 @@ impl Jobs {
                 self.net.0.0,
                 serde_json::json!({ "ms": c.ms, "pages_ms": c.pages_ms, "stored": c.stored, "entries": c.entries, "obj": self.obj,
                     "from": before, "to": to, "refetched": refetched, "behind": c.behind, "room_calls": c.room_calls,
-                    "backstop": c.backstop })
+                    "backstop": c.backstop, "rescued": c.rescued })
             );
         }
         REPORTS.with(|m| m.borrow_mut().insert(self.key(), v));

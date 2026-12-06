@@ -15,7 +15,8 @@ of the derived answers is recorded only once it all ran) the sweeper's and build
 budget (a sweep run stops at its subrequest budget and the next resumes from its cursor) the sweeper's test. F229's
 network GC (`decisions/DECISIONS.md`, "`network-gc`"): the fork guard's two terms, the confirming run's `Seen` and
 read-after-`Seen` checks, the per-member move guard and the held packs run `network_gc`; F332 (2)'s (a pending fork's
-first read keys by its owner's `ForkPending` network) the edge's forks test; the sweeper's wait for the
+first read keys by its owner's `ForkPending` network) the edge's forks test; F229 line 6's (a rescue the catch-up
+completed is reported in `Report::rescued`) the catch-up tests; the sweeper's wait for the
 confirming run its test; the rescue on a catch-up's missed base the catch-up tests; and the container's rescue (a
 424 on a base in neither, and its side directory deleted) the Go test. Run from the repository root:
 
@@ -204,6 +205,9 @@ MUTANTS = [
     ("a detached fork keys by its parent's network while pending", FORKS,
      '(graftyard_git::tiers::fork(core).is_none() && graftyard_git::tiers::detached(core).is_none()).then_some(row)',
      'graftyard_git::tiers::fork(core).is_none().then_some(row)', PENDNET),
+    ("a catch-up's rescue goes unreported", 'crates/git/src/catchup.rs',
+     '                        t.packs += plan.len();\n                        t.rescued += done;\n',
+     '                        t.packs += plan.len();\n                        let _ = done;\n', RESCUE),
 ]
 
 if __name__ == '__main__':

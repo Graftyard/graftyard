@@ -1461,12 +1461,67 @@ fn merge_hold_asked(header: Option<&str>, token: Option<&str>, secret: Option<&s
     (bed && (1..=60_000).contains(&ms)).then_some(ms)
 }
 
-/// A number a test header asks for, honoured only with the bed token: `x-graft-test-walked` (`Ctx::walked_force`) and
-/// `x-graft-push-hold-ms` (`Ctx::push_hold_ms`).
+/// A number a test header asks for, honoured only with the bed token: `x-graft-test-walked` (`Ctx::walked_force`),
+/// `x-graft-push-hold-ms` (`Ctx::push_hold_ms`) and `x-graft-push-hold-until-expired`
+/// (`Ctx::push_hold_until_expired_ms`).
 #[cfg_attr(not(feature = "test-faults"), allow(dead_code))]
 fn bed_u64(header: Option<&str>, token: Option<&str>, secret: Option<&str>) -> Option<u64> {
     let n: u64 = header?.trim().parse().ok()?;
     matches!((token, secret), (Some(t), Some(s)) if t == s).then_some(n)
+}
+
+/// The longest `x-graft-push-hold-until-expired` hold, whatever the header asks: run 4c's 240 s `x-graft-push-hold-ms`,
+/// so the validate before it, `HOLD_UNTIL_EXPIRED_AFTER_MS` and the commit still answer inside the driver's 300 s
+/// headers timeout (node's fetch) and the driver always reads the edge's own answer.
+#[cfg_attr(not(feature = "test-faults"), allow(dead_code))]
+const HOLD_UNTIL_EXPIRED_MAX_MS: u64 = 240_000;
+/// How long the hold goes on after the root's GC read first names an expiring run.
+#[cfg(feature = "test-faults")]
+const HOLD_UNTIL_EXPIRED_AFTER_MS: u64 = 5_000;
+#[cfg(feature = "test-faults")]
+const HOLD_UNTIL_EXPIRED_POLL_MS: u64 = 2_000;
+
+/// `x-graft-push-hold-until-expired`'s wait: the network root's GC read (`{"ranges": true}`, its `gc.expired`, as the
+/// harness's `rootGc` reads it) every `HOLD_UNTIL_EXPIRED_POLL_MS` until it names an expiring run newer than the first
+/// read's, then `HOLD_UNTIL_EXPIRED_AFTER_MS`. Only a run that commits while the push waits ends the hold: one already
+/// expired when it arrived has had its `Seen` planned, and a push committed behind it could follow that `Seen`. An
+/// error once `hold_cap(asked)` passes with none; a failed read counts as none.
+#[cfg(feature = "test-faults")]
+async fn hold_until_expired(c: &Ctx<'_>, repo: &Repo, asked: u64) -> std::result::Result<(), String> {
+    let cap = hold_cap(asked);
+    let root = repo.network().root();
+    let record = if root == repo.id { repo.record.clone() } else { repo_by_id(c, root).await?.record };
+    let body = json!({ "q": { "ranges": true } }).to_string();
+    let wait = |ms: u64| worker::Delay::from(std::time::Duration::from_millis(ms));
+    let until = now().0 + cap;
+    let mut first: Option<Option<u64>> = None;
+    loop {
+        let read =
+            graftyard_lookup::call_opt(&c.bindings(), ChainId::Repo(root), &record, "/read", body.as_bytes()).await;
+        if let Ok(Some((v, _, _))) = read {
+            let expired = v["value"]["gc"]["expired"].as_u64();
+            if expired_since(*first.get_or_insert(expired), expired) {
+                wait(HOLD_UNTIL_EXPIRED_AFTER_MS).await;
+                return Ok(());
+            }
+        }
+        if now().0 + HOLD_UNTIL_EXPIRED_POLL_MS > until {
+            return Err(format!("no expiring run on repo:{} within {cap} ms; not committed", root.0.0));
+        }
+        wait(HOLD_UNTIL_EXPIRED_POLL_MS).await;
+    }
+}
+
+/// Whether the root's newest expiring run `now` is newer than `first`, the one the hold's first read found.
+#[cfg_attr(not(feature = "test-faults"), allow(dead_code))]
+fn expired_since(first: Option<u64>, now: Option<u64>) -> bool {
+    now > first
+}
+
+/// The hold `x-graft-push-hold-until-expired: N` gets: N ms, at most `HOLD_UNTIL_EXPIRED_MAX_MS`.
+#[cfg_attr(not(feature = "test-faults"), allow(dead_code))]
+fn hold_cap(asked: u64) -> u64 {
+    asked.min(HOLD_UNTIL_EXPIRED_MAX_MS)
 }
 
 /// How long a delete this request commits keeps its tombstone: 90 days, or a test install's `x-graft-test-retain-ms`.
@@ -2752,6 +2807,12 @@ struct Ctx<'a> {
     /// between its validate and its commit send, so the root's expiring network run can commit in between.
     #[cfg(feature = "test-faults")]
     push_hold_ms: Option<u64>,
+    /// F229 line 6's hosted rescue (`x-graft-push-hold-until-expired: N` with the bed token): a receive-pack waits
+    /// between its validate and its commit send until the network root's GC read names an expiring run, then
+    /// `HOLD_UNTIL_EXPIRED_AFTER_MS` more; at N ms, never past `HOLD_UNTIL_EXPIRED_MAX_MS`, it answers 503 and never
+    /// commits (`hold_until_expired`, `tests/m7/results/f229-rescue-plan.md`). A product build never reads the header.
+    #[cfg(feature = "test-faults")]
+    push_hold_until_expired_ms: Option<u64>,
     /// BF-85's day 89 and day 91 on a test install: `x-graft-test-retain-ms: N` with the bed token makes a delete this
     /// request commits keep its tombstone N ms instead of 90 days (`retain_ms`), so an undelete before and after it runs
     /// on the members' own clock. A product edge refuses the header (`TEST_RETAIN_HEADER`).
@@ -2883,6 +2944,8 @@ impl<'a> Ctx<'a> {
             walked_force: None,
             #[cfg(feature = "test-faults")]
             push_hold_ms: None,
+            #[cfg(feature = "test-faults")]
+            push_hold_until_expired_ms: None,
             #[cfg(feature = "test-faults")]
             test_retain_ms: None,
             #[cfg(feature = "test-faults")]
@@ -3334,6 +3397,16 @@ async fn receive_pack_body(
     #[cfg(feature = "test-faults")]
     if let Some(ms) = c.push_hold_ms {
         worker::Delay::from(std::time::Duration::from_millis(ms)).await;
+        c.timing.mark("hold");
+    }
+    // F229 line 6's hosted rescue: held until the root's expiring network run committed, so the push commits after it
+    // and before the fork's `Seen` of it (`Ctx::push_hold_until_expired_ms`). Timed out, it never commits.
+    #[cfg(feature = "test-faults")]
+    if let Some(ms) = c.push_hold_until_expired_ms {
+        if let Err(why) = hold_until_expired(c, repo, ms).await {
+            console_log!("{}", json!({ "holdUntilExpired": repo.id.0.0, "rid": c.rid.to_string(), "failed": why }));
+            return text(c.rid, 503, &format!("harness: hold-until-expired timed out: {why}\n"));
+        }
         c.timing.mark("hold");
     }
     let len = push.encoded_len();
@@ -5695,6 +5768,13 @@ async fn serve(
         )
         .filter(|ms| (1..=600_000).contains(ms)),
         #[cfg(feature = "test-faults")]
+        push_hold_until_expired_ms: bed_u64(
+            req.headers().get("x-graft-push-hold-until-expired")?.as_deref(),
+            req.headers().get("x-bed-token")?.as_deref(),
+            env.secret("BED_TOKEN").ok().map(|s| s.to_string()).as_deref(),
+        )
+        .filter(|ms| *ms >= 1),
+        #[cfg(feature = "test-faults")]
         test_retain_ms: test_retain_asked(
             req.headers().get(TEST_RETAIN_HEADER)?.as_deref(),
             req.headers().get("x-bed-token")?.as_deref(),
@@ -6373,6 +6453,21 @@ mod tests {
         assert_eq!(client_push_id(Some("x\", \"end\": 1")), None);
         assert_eq!(client_push_id(Some(&"a".repeat(65))), None);
         assert_eq!(client_push_id(Some("")), None);
+    }
+
+    /// F229 line 6's hold ends only on an expiring run that commits while the push waits, and never runs past the
+    /// ceiling under the driver's 300 s fetch timeout, whatever the header asks.
+    #[test]
+    fn the_hold_until_expired_waits_for_a_new_run_and_is_capped() {
+        use super::{HOLD_UNTIL_EXPIRED_MAX_MS, expired_since, hold_cap};
+        assert!(expired_since(None, Some(28)));
+        assert!(expired_since(Some(28), Some(41)));
+        assert!(!expired_since(Some(28), Some(28)), "a run already expired when the push arrived");
+        assert!(!expired_since(None, None));
+        assert_eq!(hold_cap(300_000), HOLD_UNTIL_EXPIRED_MAX_MS);
+        assert_eq!(hold_cap(u64::MAX), HOLD_UNTIL_EXPIRED_MAX_MS);
+        assert_eq!(hold_cap(9_000), 9_000);
+        const { assert!(HOLD_UNTIL_EXPIRED_MAX_MS + 60_000 <= 300_000, "room for the validate, the tail and the commit") };
     }
 
     /// B0-33 m51: a write whose read the members kept shedding held 19 to 24 s, LOOKUP_FOR, before its 503. A write

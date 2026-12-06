@@ -153,6 +153,19 @@ if [ -n "${PRODUCT:-}" ]; then
 else
   [ "$c" = 401 ] || { echo "  FAIL: a test-faults edge takes it and asks a token"; ok=0; }
 fi
+# F229 line 6's `x-graft-push-hold-until-expired` (test-faults only): a receive-pack carrying it with the bed token
+# answers as one without it, promptly, never a 500 or a trap; a product edge never reads it. With no member bound both
+# stop at the repository's lookup, before the hold.
+rp=()
+for h in "" "x-graft-push-hold-until-expired: 300000"; do
+  t0=$(date +%s)
+  c=$(curl -s -m 90 -X POST -o "$B/body" -w '%{http_code}' -H 'x-bed-token: edgeboot-bed' ${h:+-H "$h"} \
+    -H 'content-type: application/x-git-receive-pack-request' --data-binary '0000' "http://127.0.0.1:$P/o/r.git/git-receive-pack")
+  s=$(($(date +%s) - t0)); rp+=("$c")
+  echo "POST /o/r.git/git-receive-pack ${h:-without the hold header}: $c in ${s}s $(head -c 100 "$B/body" | tr -d '\n')"
+  { [ "$c" = 500 ] || [ "$c" = 000 ] || [ "$s" -gt 60 ]; } && { echo "  FAIL: want no 500, no hang, under 60 s"; ok=0; }
+done
+[ "${rp[0]}" = "${rp[1]}" ] || { echo "  FAIL: the hold header changed the answer (${rp[0]} without, ${rp[1]} with)"; ok=0; }
 # LM-3: the controller-count route stores nothing without a graftyard-agent App JWT: no token, or one that names no
 # App, is 401 before any read (`release::errors`, `ident::graftyard_agent`).
 for auth in "" "Bearer not.a.jwt"; do

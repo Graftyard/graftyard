@@ -1,4 +1,4 @@
-# F229 line 6, the rescue, hosted: a stage plan (design, 2026-12-06)
+# F229 line 6, the rescue, hosted: a stage plan (design, 2026-12-06; built at $0, 2026-12-06)
 
 This is a plan for a later F229 row, not a row. The lead's order of 2026-12-06 (T-01a17bda): design a hosted stage
 that makes the ingest's rescue path run, and run no row until the lead has seen it. Line numbers refer to
@@ -29,8 +29,8 @@ expiring run, and X only in the held packs. Two test-faults pieces do it. Both a
   test the guard: line 7 proved it hosted, and `crates/git/tests/network_gc.rs` proves the stale-dep interleaving.
 - **P commits right after the run, never before it and never after the fork's `Seen`.** A new edge header
   `x-graft-push-hold-until-expired: <max ms>`: between validate and the commit send, the edge reads the root's
-  `gc_dep` (`net_expired`) every 2 s, and sends the commit 5 s after it first names a run. At `max` it sends anyway;
-  the harness then discards that P (below). `x-graft-push-hold-ms`'s fixed hold cannot do this:
+  GC (`gc.expired`) every 2 s, and sends the commit 5 s after it first names a newer run. At `max` (capped at 240 s)
+  it answers 503 and never commits (lead's condition; see "Built"). `x-graft-push-hold-ms`'s fixed hold cannot do this:
   - A P that commits **before** the run makes X live. The run's walk then keeps X in its live pack, and nothing is
     left to rescue.
   - A P that commits **after** the fork's `Seen` (about `every_ms` after the run: 2 min 4 s in 4c) is outside the
@@ -86,7 +86,7 @@ the run's moment. The new phases follow.
   says a rescue ran, only one that missed. 6.2 has nothing to read without it. The existing
   `a_lagging_disk_rescues_…` and `…_rescues_from_the_live_pack` tests assert the count, and a plant362 mutant drops it.
 - **`x-graft-push-hold-until-expired`** (edge, test-faults only), next to `x-graft-push-hold-ms`
-  (`workers/edge/src/lib.rs`, `Ctx::push_hold_ms`). The product build refuses it, like the other test headers.
+  (`workers/edge/src/lib.rs`, `Ctx::push_hold_ms`). A product build ignores it, like `x-graft-test-walked`.
 - **The harness phases** in `tests/m7/wp12/f229.mjs` and `f229chain.sh`: `rescue`, `probe`, the order check,
   `afterdrop` and `verify`'s `needX`. The clock rules stay those of `f229time.mjs`.
 - **Checks:** native tests and clippy for `graftyard-git` and `graftyard-edge`, both edgeboots, and check_plants.
@@ -125,6 +125,37 @@ everything line 6 asks.
 - **F332's stray shard.** graft-m2b lacks Authz 0x12.25, so a new fork's first read can still start
   `git#S#net:<fork>`. The teardown now kills it by name (F332 (1)).
 - **Leftovers:** three new repositories (root, fork, and none for `young`), kept like 4c's.
+
+## Built ($0, branch `m7-f229-rescue`), on the lead's ruling of 2026-12-06 (option A)
+
+- **`Report::rescued`** (`crates/git/src/catchup.rs`): `rescue` returns the loads it missed and the loads it
+  completed, and both callers add the completed ones to the run's tally. The site's `shard catch-up stored` line now
+  carries `rescued` and is logged when it is above 0. The `shard rehydrate` line serializes the whole report, so it
+  carries it too. `a_lagging_disk_rescues_…` and `…_rescues_from_the_live_pack` assert `rescued == 1`, and plant362
+  mutant 55 ("a catch-up's rescue goes unreported") fails them.
+- **`x-graft-push-hold-until-expired: <ms>`** (`workers/edge/src/lib.rs`, `Ctx::push_hold_until_expired_ms`,
+  `hold_until_expired`): only test-faults builds have the header. A product build never reads it, and the PRODUCT=1
+  edgeboot shows that a receive-pack with and without it answers the same. With the bed token, the push waits between
+  its validate and its commit send. Every 2 s it reads the root's GC (`/read {"ranges": true}`, `gc.expired`). The
+  hold ends 5 s after `expired` names a run **newer than the one the first read found**, so a run already expired when
+  the push arrived never ends it. The hold lasts at most the header's value and never past
+  `HOLD_UNTIL_EXPIRED_MAX_MS`, 240 s. That ceiling is run 4c's hold, and it leaves the validate, the 5 s tail and the
+  commit inside the driver's 300 s fetch timeout. On timeout the push answers 503
+  `harness: hold-until-expired timed out: …` with a `holdUntilExpired` console line, and it never commits.
+- **The harness** (`tests/m7/wp12/f229.mjs`, `f229chain.sh` with `F229_STAGE=rescue`):
+  - `rescue` replaces `young`, `race` and `guard`. From 60 s before the earliest expiring run, it sends one P every
+    15 s with the hold header (300000 asked) and `x-graft-test-walked` at 10⁹, and it stops sending once `expired` is
+    set.
+  - The order check reads the fork's log through `/_bed/log`. Each committed P's entry must come after the run (`at`)
+    and before the fork's `Seen` of that run. If not, the phase exits 6, the chain stops, and the trap tears down.
+  - `probe` calls `/_bed/catchup` on the fork's shards 0, 1 and 2, records each `rescued`, and clones the fork pinned
+    to each shard (P tips, X, fsck).
+  - `afterdrop` waits until the run's consumed packs are gone from every bucket. It then runs `teardown.py --sweep`
+    and clones the fork pinned to each shard.
+  - `verify` asks for X, since a raced P committed (`needX`).
+  - Line 6.2 reads every site's lines from the start of the stage: `sweeplog.py --show --grep '"rescued":'`, with
+    `rescue missed` and `PAGE shard network`, written to `rescue-lines.log` at teardown.
+- **No format, `decide` or fold change**, so nothing new runs on committed history.
 
 ## Asked of the lead
 

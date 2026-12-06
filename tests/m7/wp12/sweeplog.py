@@ -43,6 +43,7 @@ def main():
     a.add_argument("--since", required=True)
     a.add_argument("--net", type=int, default=65541)
     a.add_argument("--grep", action="append", default=[], help="also count log lines with this text (repeatable)")
+    a.add_argument("--show", action="store_true", help="also print each --grep line's message, cut to 600 characters")
     o = a.parse_args()
     since = int(datetime.fromisoformat(o.since.replace("Z", "+00:00")).timestamp() * 1000)
     for site in "abc":
@@ -63,6 +64,9 @@ def main():
         for grep in ("Too many API requests", "sweep failed", "fold audit failed", *o.grep):
             hits = events(script, since, grep)
             print(json.dumps({"site": site, "grep": grep, "count": len(hits), "at": [hm(t) for t, _ in hits]}))
+            if o.show and grep in o.grep:
+                for t, m in hits:
+                    print(json.dumps({"site": site, "grep": grep, "at": hm(t), "message": str(m)[:600]}))
 
 
 if __name__ == "__main__":

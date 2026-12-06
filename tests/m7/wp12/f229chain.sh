@@ -9,10 +9,13 @@
 # Teardown: the site-off day, the edge's rollback read back, every shard torn down, then site a's next */15 sweep of the
 # root network read from Workers Logs. A restart after a crash (the started marker without the done marker) runs only
 # the teardown, so the install is never left on the row's days. Logs: tests/m7/raw/f229/chain.log and each step's log.
+# F229_STAGE=rescue runs line 6's rescue stage (tests/m7/results/f229-rescue-plan.md) in place of young, race and
+# guard: rescue (an invalid order exits 6 and the chain tears down), probe, the confirming run, afterdrop, verify.
 set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
 # A rerun: F229_NAME (fresh repositories), F229_RAW (its logs), STATE (its markers) and STOP (what is left of $1).
 export F229_NAME=${F229_NAME:-f229} F229_RAW=${F229_RAW:-f229} STATE=${STATE:-$HOME/.graft-f229} STOP=${STOP:-1}
+F229_STAGE=${F229_STAGE:-race}
 O=$REPO/tests/m7/raw/$F229_RAW; mkdir -p "$O"
 W=$STATE; mkdir -p "$W"
 SJ=$HOME/.graft-m2b/$F229_NAME/state.json
@@ -59,6 +62,12 @@ teardown() {
   sleep $(( next - now ))
   local net; net=$(jq -r '.root // empty' "$SJ" 2>/dev/null)
   python3 tests/m7/wp12/sweeplog.py --since "$t0" --net "${net:-0}" --grep "rescue missed" --grep "not committed" 2>&1 | scrub >"$O/sweep-after.log"
+  # Line 6.2: every site's rescue lines since the rescue stage began (its catch-up and rehydrate lines carry `rescued`).
+  if [ "$F229_STAGE" = rescue ] && [ -e "$W/rescue.since" ]; then
+    python3 tests/m7/wp12/sweeplog.py --since "$(cat "$W/rescue.since")" --net "${net:-0}" --show --grep '"rescued":' \
+      --grep "rescue missed" --grep "PAGE shard network" 2>&1 | scrub >"$O/rescue-lines.log"
+    say "rescue-lines: $(grep -c '"message"' "$O/rescue-lines.log") lines"
+  fi
   say "sweep-after: $(grep -c '"site": "a"' "$O/sweep-after.log") lines for site a; errors $(jq -s '[.[] | select(.grep) | .count] | add' "$O/sweep-after.log" 2>/dev/null)"
   say "final $(bash tests/m7/wp12/f229row.sh spend 2>&1 | tail -1)"
   touch "$W/chain.done"
@@ -102,9 +111,15 @@ step doomed drv doomed
 ( while sleep 120; do drv state; drv heads; done ) &
 WATCH=$!
 step wake drv wake
-step young drv young
-step race drv race 3600
-step guard drv guard
+if [ "$F229_STAGE" = rescue ]; then
+  date -u +%FT%TZ >"$W/rescue.since"
+  step rescue drv rescue 3600
+  step probe drv probe
+else
+  step young drv young
+  step race drv race 3600
+  step guard drv guard
+fi
 # The confirming run and the sweeper's deletes: planned within one window plus site a's 15-minute sweep cadence after
 # the expiring run, so up to 38 minutes (that plus one window and a planner pass, the lead's bound), read every 2
 # minutes by the watch.
@@ -114,6 +129,7 @@ for _ in $(seq 1 19); do
   tail -1 "$O/heads.log" | grep -q '"F_gone":true' && break
 done
 step live drv live
+[ "$F229_STAGE" = rescue ] && step afterdrop drv afterdrop 2700
 step verify drv verify
 kill "$STOPPER" 2>/dev/null
 exit 0
