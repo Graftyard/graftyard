@@ -588,6 +588,25 @@ fn held_repo(owner: &str, repo: &str) -> Option<Repo> {
     Some(Repo::new(id, account, record))
 }
 
+/// `write-wake-ahead` (F302): a write that guesses its repository (`held_repo`, or a git push's link entry) wakes that
+/// group with one probe beside its own token and name reads (`graftyard_lookup::wake`), when the group is cold to this
+/// isolate, so its followers know the leader by the time the write's own reads reach them. The probe outlives nothing
+/// the write waits on (`waitUntil`) and its answer is dropped: the write uses `resolve`'s repository whatever the guess
+/// named, and a guess that names a renamed or retired repository wakes a group no request reads.
+fn wake_ahead(c: &Ctx<'_>, guess: Option<Repo>) {
+    let Some(g) = wake_of(c.write.get(), guess, |chain| graftyard_lookup::cold(chain, now().0)) else { return };
+    let (env, sites) = (c.env.clone(), c.sites.clone());
+    c.ctx.wait_until(async move {
+        let b = graftyard_lookup::Bindings { env: &env, sites: &sites };
+        graftyard_lookup::wake(&b, ChainId::Repo(g.id), &g.record).await;
+    });
+}
+
+/// The group `wake_ahead` wakes: a write's guess whose group is `cold`; never a read-class request's.
+fn wake_of(write: bool, guess: Option<Repo>, cold: impl Fn(ChainId) -> bool) -> Option<Repo> {
+    guess.filter(|g| write && cold(ChainId::Repo(g.id)))
+}
+
 /// Whether the caller may read `repo`, before the edge serves any of its bytes (`graftyard_identity::authorize_read`
 /// over the repository's `settings` and `collaborator` rows and the owner's `Authz`, both read through `fresh`, at
 /// once). `who` is the caller `authenticate` found, so the token's own reach is the one in `c.token_fields`.
@@ -6090,6 +6109,7 @@ async fn serve(
         Some(g) if read_class && !gate_shared(&c, &req, g).await? => Some(beside_start(&c, g.clone())),
         _ => None,
     };
+    wake_ahead(&c, held_repo(&owner, &name).or_else(|| linked.clone()));
     let both =
         futures_util::future::join(api::timed(&c, "resolve", resolve_on(&c, &owner, &name, linked.as_ref())), auth);
     let (repo, who) = api::timed(&c, "front", driving(both, side.as_mut().map(|s| s.rows.as_mut()))).await;
@@ -7106,6 +7126,34 @@ mod tests {
         assert_eq!(class("/o/r.git/git-receive-pack", ""), (false, true));
         assert_eq!(class("/o/r.git/info/refs", ""), (false, false));
         assert_eq!(class("/o/r.git/HEAD", ""), (false, false));
+    }
+
+    /// `write-wake-ahead`: only a write wakes, only the group its guess names, and only while that group is cold. A
+    /// guess that names a renamed or retired repository wakes that repository's group, never the one `resolve` finds,
+    /// and the write goes on with `resolve`'s repository (the wake returns nothing to it).
+    #[test]
+    fn only_a_writes_guess_on_a_cold_group_is_woken() {
+        let record = PlacementRecord {
+            name: PlacementName::Tri,
+            sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+            home: SiteId(0),
+            generation: 1,
+            moving_from: None,
+            at: Timestamp(0),
+        };
+        let repo = |id: i64| Repo::new(RepoId(DbId(id)), AccountId(DbId(7)), record.clone());
+        let woken = |write: bool, guess: Option<Repo>, cold: &[i64]| {
+            super::wake_of(write, guess, |c| {
+                cold.iter().any(|&id| c == graftyard_types::ChainId::Repo(RepoId(DbId(id))))
+            })
+            .map(|g| g.id)
+        };
+        assert_eq!(woken(true, Some(repo(5)), &[5]), Some(RepoId(DbId(5))));
+        assert_eq!(woken(false, Some(repo(5)), &[5]), None, "a read-class request never wakes");
+        assert_eq!(woken(true, Some(repo(5)), &[]), None, "a warm group is not woken");
+        assert_eq!(woken(true, None, &[5]), None, "no guess, no wake");
+        // The isolate's entries still name repository 5, renamed away; `resolve` found 9, also cold. Only 5 is woken.
+        assert_eq!(woken(true, Some(repo(5)), &[5, 9]), Some(RepoId(DbId(5))));
     }
 
     /// `write-identity`: of git's requests only receive-pack's POST takes its token row from `rcache`, since

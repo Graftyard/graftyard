@@ -2443,6 +2443,9 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
             }
         }
     };
+    if let Some(graphql::Target::Name { owner, name }) = &target {
+        crate::wake_ahead(c, crate::held_repo(owner, name));
+    }
     let (who, found) =
         futures_util::future::join(timed(c, "auth", authenticate(c, req)), timed(c, "resolve", find)).await;
     let Some(who) = who? else {
@@ -2918,6 +2921,9 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
         let authz = timed(c, "authz_ahead", crate::authz_read_as(c, g.owner, &g.record, false));
         Some(futures_util::future::join(rows, authz).await)
     };
+    if let graftyard_wire::RepoPath::Name { owner, name } = &at {
+        crate::wake_ahead(c, crate::held_repo(owner, name));
+    }
     let (who, found, ahead) =
         futures_util::future::join3(timed(c, "auth", authenticate(c, req)), timed(c, "resolve", find), ahead).await;
     let who = who?;
