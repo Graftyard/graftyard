@@ -70,10 +70,22 @@ the fork's `GcEvent::Start` was recorded at 18:23:53Z. Before `Start`, a ref mov
 3. `young` and `race` timed themselves off the delete, not the cruft run, and ran after the expiry.
 4. Each P is thin against `x`'s tip, which no longer existed, so every receive-pack was refused at validate.
 
-The product did what it should. The fix for a later run is in the harness only:
+The product did what it should. The fix for a later run is in the harness only (`m7-f229-harness`, proven at $0):
 
-- `doomed` waits for the fork's `gc_start` before the delete.
-- `young` and `race` time off the root's first cruft run.
+- `doomed` waits until root and fork both read a `gc_start` (`gcRoots`' `start`) before it pushes and deletes `x`.
+- A new phase, `wake`, follows. With `Start` before the delete, `x`'s tip stays a fork `ref_log` root until a fork entry
+  a window after the delete prunes it, and a root whose own refs and packs did not move plans no run at all (F330).
+  Checked natively with a scratch test on `net_world`, not kept: before the prune the run's roots hold `x`'s tip; after
+  the window and before any fork entry they still do; one fork entry prunes it; the quiet root's plan stays `Wait`
+  until one root ref move, after which the run writes a cruft generation and an expiring plan comes exactly
+  `cruft_keep_ms` later. So `wake` pushes fork refs (no objects) until `gcRoots` no longer names `x`'s tip, pushes one
+  root ref, and waits for the root's run that writes a new generation (a `keep` id past the live pack that the run
+  before did not keep; checked against run 3's runs, where it picks run 15 and nothing after).
+- `young` forks 4 minutes before that run plus the window, and `race` starts 30 s before the later of that and the
+  young fork's `gc_start` plus the window, so the young member's withholding and the race both fall inside the line.
+  Each P is held 240 s (was 150 s), since run 3's expiring run landed 26 s after its earliest moment.
+- `guard` pushes on the fork's `main`, not on `x`, so line 7 never depends on X.
+- `verify` asks for X only once a raced P committed.
 
 ## Open: the late delete
 
@@ -82,14 +94,11 @@ were still in all three buckets at 19:28Z, after site a's 19:00 and 19:15 sweeps
 a's 19:30 sweep, read at 19:33:50Z, logged `deletes: 62` for the network with 0 failed. So the sweeper deleted them
 about 40 to 50 minutes late. The order held: nothing went before the confirming run.
 
-Not yet known: why the 19:00 and 19:15 sweeps did not delete. Candidates:
-
-- `consumed_deletable`'s "every shard holding the network past the `Collect`" was not yet true.
-- The sweep's page did not reach the network (its `from` cursor).
-- The test windows do not reach the sweeper's own keep.
-
-The next step is to read site a's 19:00 and 19:15 sweep lines for network 65548 and the shards' root cursors. This
-was not investigated before the pause.
+**Cause (found 2026-12-06 from site a's sweep logs):** the sweep's page cursor. The 18:30 sweep visited 65548 before
+its packs came due (18:47:30Z). The 18:45 run was cut at 6,000 calls, and the runs from 18:45 to 19:15 covered 131391
+to the end of the list, so 65548's next visit was 19:30, 42 minutes late. Fixed in `sweep-due` (merged): a network
+whose replaced packs come due is swept first, whatever the cursor (`decisions/DECISIONS.md`, "`sweep-due`"). The
+calls that ate the 18:45 run are F329's.
 
 ## Teardown read-back (run 3, from inside)
 

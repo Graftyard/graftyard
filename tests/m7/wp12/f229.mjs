@@ -8,24 +8,33 @@
 // Phases:
 //   setup     the root (created over REST, `main` pushed) and its fork; their repository ids, for GRAFTYARD_GC_CHAINS
 //   windows   the GC window hook on both chains: cruft, ref_log and consumed keep F229_WIN_MS (10 min), every 2 min
-//   doomed    branch `x` on the fork: 1,000 random 2 KiB blobs (a stored pack F over INLINE_MAX); then `x` deleted.
-//             X is one of its blobs; F's id comes from the fork's markers
-//   race      line 2: waits until the root's cruft holding X is about to expire, then, until the expiring network run
-//             commits plus one push, every 45 s starts P_i to `refs/heads/p/<i>` of the fork: a commit on x's tip
-//             adding one file, sent as a raw receive-pack whose pack is thin against x's tip (it carries neither X nor
-//             x's tree), held F229_HOLD_MS (150 s) at the edge between its validate and its commit send
-//             (`x-graft-push-hold-ms`), so pushes validated before the run commit after it. Each result: HTTP status,
-//             report-status, and the root's `expired` before the push and after its answer
-//   young     the young-member line: a second fork `m2b/f229g` created 4 minutes before the earliest expiring run,
-//             so its `gc_start` is inside the window when the root plans that run; the site logs `expiry withheld`
-//             (read by `sweeplog.py --grep`) until the window passes
-//   guard     line 7: the same kind of push with `x-graft-test-walked: 0` (expect 503 GcBehind once an expiring
-//             network run committed), then without it (expect it to commit)
+//   doomed    once the fork's `gc_start` exists (before it a ref move writes no `ref_log` row, so a deleted `x` would
+//             never be a root: run 3's harness bug), branch `x` on the fork: 1,000 random 2 KiB blobs (a stored pack F
+//             over INLINE_MAX); then `x` deleted. X is one of its blobs; F's id comes from the fork's markers
+//   wake      x's tip stays a root through the fork's `ref_log` until a fork entry WIN after the delete prunes it, and
+//             a root whose own refs and packs did not move plans no run whatever its forks did (`gc::plan`, F330). So:
+//             fork ref creates until the fork's `gcRoots` no longer name x's tip, then one root ref create, after
+//             which the root's next run writes the cruft generation holding X
+//   young     the young-member line: a second fork `m2b/f229g` created 4 minutes before the cruft run's generation
+//             comes due, so its `gc_start` is inside the window when the root plans that run; the site logs `expiry
+//             withheld` (read by `sweeplog.py --grep`) until the window passes
+//   race      line 2: waits until F229_LEAD_MS (30 s) before the earliest expiring run (the cruft run plus WIN, or the
+//             young fork's `gc_start` plus WIN, whichever is later), then, until the expiring network run commits plus
+//             two pushes, every 45 s starts P_i to `refs/heads/p/<i>` of the fork: a commit on x's tip adding one file,
+//             sent as a raw receive-pack whose pack is thin against x's tip (it carries neither X nor x's tree), held
+//             F229_HOLD_MS (240 s: run 3's expiring run landed 26 s after its earliest moment, so even the first push
+//             commits after it rather than making X live first; under fetch's 300 s headers timeout) at the edge
+//             between its validate and its commit send (`x-graft-push-hold-ms`), so pushes validated before the run
+//             commit after it. Each result: HTTP status, report-status, and the root's `expired` before the push and
+//             after its answer
+//   guard     line 7: a push on the fork's `main` (never on x, which may have expired) with `x-graft-test-walked: 0`
+//             (expect 503 GcBehind once an expiring network run committed), then without it (expect it to commit)
 //   state     the root's GC read (network runs, expired, confirmed, kept packs) and the fork's `Seen` (gcRoots)
 //   heads     F and every pack the network runs consumed, in each bucket (pack and marker)
 //   live      line 4: whether the confirming run's live pack's `.idx` names X, read from each bucket (R2 API)
-//   verify    line 3: clones of the fork and the root pinned to shards 0, 1 and 2 and unpinned: X and every committed
-//             P tip present (`git cat-file -e`), and `git fsck --connectivity-only`
+//   verify    line 3: clones of the fork and the root pinned to shards 0, 1 and 2 and unpinned: every committed P tip
+//             present, and X too once a raced P committed (it reaches X; with none X expired legitimately)
+//             (`git cat-file -e`), and `git fsck --connectivity-only`
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -82,9 +91,32 @@ async function rootGc() {
   const r = await bed("/_bed/identity", { chain: `repo:${state.root}`, read: { ranges: true } });
   return r.json?.value?.gc ?? null;
 }
+// A member's `gc::MemberRoots` (`{"gcRoots": true}`): its roots, `gc_start` and `Seen`.
+async function memberRoots(repo) {
+  const r = await bed("/_bed/identity", { chain: `repo:${repo}`, read: { gcRoots: true } });
+  return r.json?.value ?? null;
+}
 async function forkSeen() {
-  const r = await bed("/_bed/identity", { chain: `repo:${state.fork}`, read: { gcRoots: true } });
-  return r.json?.value?.root_seen ?? null;
+  return (await memberRoots(state.fork))?.root_seen ?? null;
+}
+// An object id as the JSON gives it: hex, or ObjectId's derived form, 20 numbers.
+const hex = (o) => (typeof o === "string" ? o : Buffer.from(o).toString("hex"));
+// The root's first run after `wake` that wrote a cruft generation: the one holding X, whose expiry `young` and `race`
+// time off. A run's `keep` is its live pack, then every kept generation, so a new generation is a `keep` id past the
+// first that the run before did not keep.
+async function cruftRun() {
+  const runs = (await rootGc())?.runs ?? [];
+  const r = runs.find((r, k) => r.at > state.x.woke && r.keep.slice(1).some((id) => !(runs[k - 1]?.keep ?? []).includes(id)));
+  return r ? { index: r.index, at: r.at } : null;
+}
+async function until(what, f, ms = 15_000, wall = 3_600_000) {
+  const end = Date.now() + wall;
+  for (;;) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`${phase}: no ${what} within ${wall / 1000} s`);
+    await sleep(ms);
+  }
 }
 const summary = (gc) => gc && {
   runs: gc.runs.map((r) => r.index), expired: gc.expired, confirmed: gc.confirmed,
@@ -94,19 +126,20 @@ const summary = (gc) => gc && {
 // One pkt-line.
 const pkt = (s) => { const b = Buffer.from(s); return Buffer.concat([Buffer.from((b.length + 4).toString(16).padStart(4, "0")), b]); };
 
-// P_i: a commit on x's tip adding `p/<i>`, sent as one raw receive-pack request whose pack is thin against x's tip
-// (`pack-objects --thin`, so it carries neither X nor x's tree). `extra` are request headers (the guard's override).
-async function pushP(i, extra = {}) {
-  git(work, "checkout", "-q", "--detach", state.x.tip);
+// P_i: a commit on `base` (x's tip) adding `p/<i>`, sent as one raw receive-pack request whose pack is thin against
+// `base` (`pack-objects --thin`, so it carries neither X nor x's tree). `extra` are request headers (the guard's
+// override).
+async function pushP(i, extra = {}, base = state.x.tip) {
+  git(work, "checkout", "-q", "--detach", base);
   writeFileSync(`${work}/p-${i}`, `${i} ${randomBytes(8).toString("hex")}\n`);
   git(work, "add", `p-${i}`); git(work, "commit", "-qm", `P ${i}`);
   const tip = git(work, "rev-parse", "HEAD").trim();
-  const pack = gitIn(work, `${tip}\n^${state.x.tip}\n`, "pack-objects", "--revs", "--thin", "--stdout", "-q");
+  const pack = gitIn(work, `${tip}\n^${base}\n`, "pack-objects", "--revs", "--thin", "--stdout", "-q");
   const ref = `refs/heads/p/${i}`;
   const body = Buffer.concat([pkt(`${"0".repeat(40)} ${tip} ${ref}\0report-status agent=graftyard-f229\n`), Buffer.from("0000"), pack]);
   const t0 = Date.now();
   const r = await fetch(`${EDGE}/${OWNER}/${FORK}.git/git-receive-pack`, {
-    method: "POST", body, signal: AbortSignal.timeout(300_000),
+    method: "POST", body, signal: AbortSignal.timeout(Number(extra["x-graft-push-hold-ms"] ?? 0) + 300_000),
     headers: { authorization: `Basic ${Buffer.from(`x:${TOKEN}`).toString("base64")}`, "user-agent": "git/2.43.0",
       "content-type": "application/x-git-receive-pack-request", accept: "application/x-git-receive-pack-result", ...extra },
   });
@@ -167,7 +200,14 @@ const phases = {
   },
 
   async doomed() {
+    // GC started on both chains (`GcEvent::Start`), so x's delete writes the fork's `ref_log` row.
+    const started = await until("gc_start on root and fork", async () => {
+      const [r, f] = [await memberRoots(state.root), await memberRoots(state.fork)];
+      return r?.start && f?.start ? { root: r.start, fork: f.start } : null;
+    });
+    out({ phase: "doomed", started });
     git(work, "fetch", "-q", remote(FORK), "main");
+    const base = git(work, "rev-parse", "FETCH_HEAD").trim();
     git(work, "checkout", "-q", "-B", "x", "FETCH_HEAD");
     mkdirSync(`${work}/d`, { recursive: true });
     for (let i = 0; i < 1000; i++) writeFileSync(`${work}/d/${String(i).padStart(4, "0")}`, randomBytes(2048));
@@ -183,25 +223,51 @@ const phases = {
     git(work, "checkout", "-q", "--detach");
     git(work, "branch", "-q", "-D", "x");
     rmSync(`${work}/d`, { recursive: true, force: true });
-    state.x = { tip, X, F, objects: objects.length, deleted: t0 };
+    state.x = { tip, X, F, base, objects: objects.length, deleted: t0 };
     save();
     out({ phase: "doomed", tip, X, F, objects: objects.length, deleted_at: new Date(t0).toISOString() });
   },
 
+  async wake() {
+    // A fork ref create (main's tip, no objects) once WIN has passed since the delete prunes x's `ref_log` row.
+    let n = 0;
+    const pruned = await until("fork ref_log prune of x's tip", async () => {
+      const m = await memberRoots(state.fork);
+      if (m && !m.roots.map(hex).includes(state.x.tip)) return { read_at: m.read_at, roots: m.roots.length };
+      if (Date.now() >= state.x.deleted + WIN) git(work, "push", "-q", remote(FORK), `${state.x.base}:refs/heads/w/${n++}`);
+      return null;
+    }, 30_000);
+    // The root's own move: without it a quiet root plans no run, and X never reaches a cruft generation.
+    git(work, "fetch", "-q", remote(ROOT), "main");
+    state.x.woke = Date.now();
+    git(work, "push", "-q", remote(ROOT), "FETCH_HEAD:refs/heads/wake");
+    save();
+    const c = await until("the root's cruft run", cruftRun, 15_000, 900_000);
+    state.x.cruft = c;
+    save();
+    out({ phase: "wake", fork_pushes: n, pruned, woke: new Date(state.x.woke).toISOString(), cruft_run: c.index,
+      cruft_at: new Date(c.at).toISOString(), expires_from: new Date(c.at + WIN).toISOString() });
+  },
+
   async race() {
-    const hold = Number(process.env.F229_HOLD_MS ?? 150_000);
+    const hold = Number(process.env.F229_HOLD_MS ?? 240_000);
     const wall = Date.now() + Number(args[0] ?? 2400) * 1000;
     state.p = state.p ?? [];
     let i = state.p.length;
-    // X stays a root through the fork's `ref_log` for WIN after `x`'s delete, enters a cruft generation at the next
-    // run, and expires WIN after that: start 4 minutes before the earliest expiring run.
+    // The generation holding X may expire WIN after the cruft run, and not before the young fork's `gc_start` plus
+    // WIN (`gc::young_member`): start F229_LEAD_MS before the later of the two.
+    const start2 = state.fork2 ? (await until("the young fork's gc_start", async () => (await memberRoots(state.fork2))?.start)).at : 0;
+    const earliest = Math.max(state.x.cruft.at, start2) + WIN;
+    const from = earliest - Number(process.env.F229_LEAD_MS ?? 30_000);
+    out({ phase: "race", cruft_at: new Date(state.x.cruft.at).toISOString(), young_start: start2 ? new Date(start2).toISOString() : null,
+      earliest: new Date(earliest).toISOString(), pushes_from: new Date(from).toISOString() });
     for (;;) {
       const gc = await rootGc();
-      if (gc?.expired != null) break;
-      if (Date.now() >= state.x.deleted + 2 * WIN - 240_000) break;
-      if (Date.now() > wall) return out({ phase: "race", error: "no cruft generation near its keep before the wall" });
+      if (gc?.expired != null) return out({ phase: "race", error: `expired ${gc.expired} before the first push` });
+      if (Date.now() >= from) break;
+      if (Date.now() > wall) return out({ phase: "race", error: "the wall came before the earliest expiring run" });
       out({ phase: "race", waiting: summary(gc) });
-      await sleep(30_000);
+      await sleep(Math.min(30_000, Math.max(1_000, from - Date.now())));
     }
     const inflight = [];
     let expiredAt = null, after = 0;
@@ -227,8 +293,8 @@ const phases = {
   },
 
   async young() {
-    // Wait for the moment the earliest expiring run comes due (as `race` does), then fork again.
-    while (Date.now() < state.x.deleted + 2 * WIN - 240_000) await sleep(15_000);
+    // 4 minutes before the generation holding X comes due, fork again.
+    while (Date.now() < state.x.cruft.at + WIN - 240_000) await sleep(15_000);
     let f = await api("GET", `/api/v3/repos/${OWNER}/${FORK2}`);
     if (f.status === 404) f = await api("POST", `/api/v3/repos/${OWNER}/${ROOT}/forks`, { name: FORK2 });
     if (!f.json?.id) throw new Error(`young: fork ${f.status} ${f.text}`);
@@ -240,8 +306,8 @@ const phases = {
 
   async guard() {
     const gc = summary(await rootGc());
-    const forced = await pushP(`g${Date.now()}`, { "x-graft-test-walked": "0", "x-bed-token": BED });
-    const plain = await pushP(`h${Date.now()}`);
+    const forced = await pushP(`g${Date.now()}`, { "x-graft-test-walked": "0", "x-bed-token": BED }, state.x.base);
+    const plain = await pushP(`h${Date.now()}`, {}, state.x.base);
     state.p = state.p ?? [];
     state.p.push({ ...forced, guard: "forced" }, { ...plain, guard: "plain" });
     save();
@@ -319,7 +385,9 @@ const phases = {
         rmSync(dir, { recursive: true, force: true });
       }
     }
-    const pass = res.every((r) => !r.err && r.fsck === "ok" && (r.repo !== FORK || (r.X && r.p_tips === `${tips.length}/${tips.length}`)));
+    const needX = (state.p ?? []).some((p) => p.committed && !p.guard);
+    const pass = res.every((r) => !r.err && r.fsck === "ok" &&
+      (r.repo !== FORK || ((r.X || !needX) && r.p_tips === `${tips.length}/${tips.length}`)));
     out({ phase: "verify", committed_p: tips.length, pass });
     if (!pass) process.exitCode = 4;
   },
