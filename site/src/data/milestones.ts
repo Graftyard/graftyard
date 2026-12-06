@@ -227,9 +227,10 @@ const plan: Milestone[] = [
         'Metadata child groups under load: a split during 18,826 commands in 24 minutes, none refused with 503, no storage-full error, feed cursors kept and deliveries in order' + row('BF-62'),
         'The metadata split moving its half to the child group: each member went from 422 MB to under 69 MB, and all 100 sampled rows read back from the child unchanged' + row('BF-62'),
         'The metadata split under load while its half moved: 7,134 commands in 6.5 minutes, none refused with 503, no storage-full error, deliveries in order' + row('BF-62'),
+        'Feed cursors kept through 30 idle minutes of the metadata group: 6 of 6 polls answered, none lost to a restart' + row('BF-62'),
       ] },
       { title: 'Still to pass', items: [
-        'Feed cursors kept and a fast first write through an idle restart of the metadata group' + row('BF-62'),
+        'A fast first write after the metadata group sits idle: 4.1 s against a 2 s line, mostly sign-in and name lookups waking up' + row('BF-62'),
         'Leaving single-site evaluation mode: the moves, writes and vendor refusal passed hosted; member registry rows still name the old site' + row('BF-64'),
         'SAML, SCIM and LDAP, deployment records and statuses, and a container registry' + row('BF-86'),
         'S/MIME-signed commits, set aside for now' + row('BF-83'),
