@@ -1,0 +1,18 @@
+{
+  "chain": "repo:196608",
+  "rows": 140000,
+  "bytesPerRow": 1800,
+  "written": 821,
+  "dbBytes": [
+    422195200,
+    422150144,
+    422150144
+  ],
+  "digests": [
+    "fa23993ce9ef8e6f1c4f94ae402d67fe3f23de08c51ea32b84209cc61f370164",
+    "fa23993ce9ef8e6f1c4f94ae402d67fe3f23de08c51ea32b84209cc61f370164",
+    "cc077ebe8d49c91f3bf83aa3a993c7af7b48b7490e6d03a224eebe073f970e81"
+  ],
+  "equal": false,
+  "at": "2026-12-06T07:33:31.026Z"
+}

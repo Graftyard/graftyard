@@ -1339,7 +1339,7 @@ seed snapshot, three child restores and the slim's deletes on top of the load, $
 The first write: 5.1 s, all of it the woken group naming no leader (F302, not ordered). The idle line's two failed
 polls: one during an election, one in the orb.
 
-### Run 8b proposal (not run; the lead's decision)
+### Run 8b proposal (run on 2026-12-06 under the lead's GO; results in "Run 8b")
 
 **What it checks.** Only the load line under a split that moves, at run 7's full mix (70% comments on seeded issues)
 with the fixed harness. The window that matters is from `MetaSeed` to `MetaDropped`: the child's three members restoring
@@ -1355,3 +1355,115 @@ slim. The move, `metaHalf`, `idle` and `write` are skipped: they do not depend o
 the child restores, which this row repeats), then about $0.09 a minute under load to the slim's end. Here about 7
 minutes of load at the full mix (3.5 times run 8's rate), then teardown: about $3 to $4 [inference from run 8's meter].
 **Expected $3 to $4; the chain stops at $9.5, the row at $10.**
+
+## Run 8b (2026-12-06, graft-m7w9, main `8ee62ddf` with `cdb5c332`)
+
+Run by `tests/m7/wp4/run7.sh chain` as an orb service, 07:06:57Z to 07:43:32Z, under the lead's GO (STOP 9.5, row
+$10, expected $3 to $4). The steps ran prep to `before`, then `split` with `LOAD_UNTIL=dropped` (the load stops 5
+minutes after `MetaDropped`), then `after` with `LOAD_ONLY=1` (the load line's checks only), then `down`. There was no
+idle and no write. Every step exited 0, no stop tripped, and the chain stopped its own service. Image
+`graft-m7w9-gitshard:cdb5c332`. Raw: `tests/m7/raw/bf62r8b/`.
+
+**The split under the full mix.** The seed gate passed: the seed at index 829, above every member's applied index
+before `splitAt` (827), 60 s after `force`. The child's three members restored the 422 MB seed and the parent
+recorded `MetaDropped` 1.3 minutes into the load. The load ran on for 5 more minutes. At `after` the members stood at
+339 MB (from 422 MB), with the slim still running; the move itself was scored in run 8.
+
+| Line | Result | Measured |
+|---|---|---|
+| Load rate | **pass** | 7,134 commands in 6.5 min, 18.2/s, against run 7's 16,367 in 23.1 min (11.8/s). Comments on seeded issues: 5,104 answered 201, none 404 (run 8: 16,272 to issue `NaN`) |
+| `SQLITE_FULL` | **pass** | 0 on every member, at every step line and at `after` |
+| Metadata 503s | **pass** | 0 503s of any kind. No merge answered "warming" either: no git cache 503 window this run (run 8: 118 from 05:36:40 to 05:38:25Z) |
+| Deliveries | **pass** | 100 of 100 issue-then-comment pairs in order |
+| `after`: bodies, feed, clusters | **pass** | 100 of 100 bodies equal through the parent; the `before` cursor 200; clusters unchanged |
+
+The other answers are the mix's own, as in every run: 619 merges 409 ("Base branch was modified") and 331 PR opens 422
+("Validation Failed"). 5 commands (4 releases, 1 merge) got status 0, a fetch that failed in the orb. The edge's
+Workers Logs for the load's minutes hold no 5xx and no request whose outcome was other than `ok`.
+
+**Teardown.** Workers Logs saved first (site a 30,699 events, site b 21,570, site c 21,406, edge 14,220; 33 minute
+windows at the query's 2,000 cap, 0 failed). Then every resource under the prefix was deleted, and the image. Read-back
+at 07:43:30Z: no scripts, containers, buckets, queues, secrets or Durable Object namespaces under `graft-m7w9-`.
+
+**Cost.** $1.31 on the prefix meter at the last read before teardown (07:42:01Z), against the $3 to $4 expected. The
+meter lags by minutes, so the row's last minutes may not all be in it [inference]. Run 8's $1.83 in its split's first
+4 minutes, on which the estimate rested, was mostly the slim's deletes over the whole 422 MB, which here stopped
+minutes into the slim.
+
+**BF-62 by line, runs 8 and 8b together.** The move and `metaHalf` pass (run 8). The load line under a split that
+moves passes (run 8b). Idle and the first write fail on F302 (run 8), which the lead ruled no further row changes;
+F302's fix design follows.
+
+## F302's fix design (plan for the lead, not built; $0, 2026-12-06)
+
+**The state.** An idle group's members are all evicted. Each new boot builds its member with `leader: None`
+(`Member::build`), so a woken follower answers every read-index read `notLeader` naming none. The last leader keeps
+`led_term` and resumes it on its first write or read-index read in one round, with no election (F173,
+`one_request_elects_an_idle_group_whose_leader_restarted`). That test restarts only the leader, though; F302 is all
+three.
+
+**What run 8 measured.**
+- **The first write (201 in 5,096 ms).** `x-graft-spread` reads `3329 repo:196608 F1:210:nl F2:653:nl F0:453:nl
+  leader:2013`. The edge's spread pass asked all three members in turn and each answered `nl` (1,316 ms). Then the
+  `Spread::Leader` call took 2,013 ms. After it, site 0 led at term 4, while site 1 had led at term 3, so this write
+  elected a new term instead of resuming site 1's. `resolve;dur=825, auth;dur=1020` also show a cold edge isolate
+  with no cached leader.
+- **The idle 429 (minute 12, 06:08:25Z, 4,147 ms).** The group had elected at term 3 (site 1). Sites 0 and 2 held
+  empty rings (floor 0), so the `before` cursor was below their floor and each answered a ring miss (`member/feed` 67
+  and 1,082 ms). Site 1, now leading, answered `notServing`. Every other answer was a miss, so the edge asked the
+  leader with `ring_miss` (site 1's second `member/feed`, 1,250 ms), and the reply was not `hold`. The leader arm in
+  `workers/edge/src/agents.rs` answers everything but `hold`, `tooMany` and `gone` with 429. Which `admit` site 1 sent
+  is not logged [inference: `lagging`, because a just-elected leader's ring has not been fed its own `Noop`, or
+  `notServing`].
+
+**Fix 1: stop spreading while the group names no leader (the edge, `graftyard_lookup`).**
+- **Change.** In a read-index spread pass, a `notLeader` that names no leader and carries a term at or above the
+  isolate's known term ends the pass at once with `Spread::Leader`, instead of asking the next member.
+- **Why that is safe.** Every member of a group that names no leader answers the same way until an election or a
+  resume. The other members' answers add nothing and cost up to FOLLOWER_CALL each.
+- **What stays.** A miss, `overloaded` or `leaderUnanswered` keeps today's rules (F165, F173). A `notLeader` that
+  names a leader keeps today's path.
+- **Saves.** About 1.1 s of the first write's 1.3 s spread.
+- **Proof at $0.** A `spread_verdict` / `spread_pass` unit test where the first answer is `nl` with no leader, and
+  the verdict is `Leader` after one try.
+
+**Fix 2: an idle group's first write resumes `led_term` instead of electing (the member and the edge).**
+- **The cause [inference].** Run 8's write went to a new term because the edge had no cached leader and every
+  follower named none. So `call_opt`'s leaderless walk reported `suspect` to a voter whose promise had lapsed, and
+  that voter campaigned. The member that held `led_term` (site 1) was never asked first.
+- **Change.** A woken follower's `NotLeader` names its `promised_to`, persisted in its row, as a new `hint` field.
+  `leader` stays None, so nothing treats the hint as a known leader. The edge's lookup asks the hinted member first,
+  before any `suspect`. If that member holds `led_term` at the hint's term, it resumes in one round (F173) and no
+  term starts.
+- **Wire.** The field is optional: an old edge ignores it, and a new edge without it walks as today. The site half
+  ships only through a site day.
+- **Saves.** The election, about 2 s in run 8 (`leader:2013`). It leaves the resume round (310 ms in run 7's split).
+- **Proof at $0.** A `crates/raft/tests/leadership.rs` case where all three members restart after ELECTION_AFTER x 3
+  and one write goes through the hinted member: same term, a leader within one round, and no `suspect`. Then the edge
+  half in `tests/f276bed` with all three members evicted. The bed reproduces the woken group's leaderless window
+  (F302's bed finding).
+
+**Fix 3: no 429 for a poll just after an election (the edge's feed route and the member's ring).**
+- **Change.**
+  1. On the ring-miss fallback, the leader arm treats `lagging` as "ask again once after one round" (`FEED_BATCH`,
+     at most the poll's deadline), not as 429.
+  2. A leader feeds its ring with the entries it applies, as followers do, so its first poll after an election
+     stands at its own `Noop`.
+- **What stays.** A `notServing` from the leader on that arm stays 429, because the group has no ring holder then.
+- **Proof at $0.** Native `feed::route` and member-feed tests: a leader just elected, holding a ring stored at the
+  previous term's last entry, answers `hold` for a ring-miss poll once its `Noop` applies.
+- **First step.** Log `admit` on the edge's ring-miss arm on test installs, so the next hosted row names which
+  answer it was.
+
+**What none of the three change.**
+- No GHES 3.22 response body or status for a client that does not opt in: only latency and fewer 503s and 429s.
+- No `decide` refusal, no format version, no new failure domain.
+- Fix 2's `NotLeader.hint` is a member-to-edge field, not a log entry. I'll ask you before taking a format version if
+  the review finds one is needed.
+
+**Expected effect [inference].** The first write after idle drops from 5.1 s to about 0.6 to 1.0 s: one `nl` try,
+the hinted member's resume round, and the commit. That is under the 2 s line only if Fix 2's resume holds hosted.
+The idle 429 goes away for a poll that arrives within one round of an election.
+
+**Order.** Fix 1 first: edge only, smallest, measurable on the next row's `x-graft-spread`. Then Fix 3's logging and
+fix. Then Fix 2, whose site half needs a site day. Each comes with its native test, a plant, and edgeboot.
