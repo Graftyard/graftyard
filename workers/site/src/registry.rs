@@ -566,12 +566,21 @@ impl DurableObject for Registry {
                     "CREATE TABLE IF NOT EXISTS sweep (k INTEGER PRIMARY KEY CHECK (k = 0), next INTEGER, last TEXT NOT NULL)",
                     None,
                 )?;
+                sweep_due(&sql)?;
                 if req.method() == Method::Put {
                     let v: serde_json::Value = req.json().await?;
                     sql.exec(
                         "INSERT OR REPLACE INTO sweep (k, next, last) VALUES (0, ?, ?)",
                         vec![v["next"].as_i64().into(), v["last"].to_string().into()],
                     )?;
+                    // The run's whole due list (`graftyard_git::SweepAll::due`) replaces the stored one.
+                    sql.exec("DELETE FROM sweep_due", None)?;
+                    for d in v["due"].as_array().into_iter().flatten() {
+                        sql.exec(
+                            "INSERT OR REPLACE INTO sweep_due (network, at) VALUES (?, ?)",
+                            vec![d[0].as_i64().into(), d[1].as_i64().into()],
+                        )?;
+                    }
                 }
                 let rows: Vec<Sweep> = sql.exec("SELECT next, last FROM sweep WHERE k = 0", None)?.to_array()?;
                 let last = rows.first().map_or(serde_json::Value::Null, |r| {
@@ -586,9 +595,16 @@ impl DurableObject for Registry {
                 sweep_homes(&sql)?;
                 let homes: Vec<H> = sql.exec("SELECT network, site, at FROM sweep_home", None)?.to_array()?;
                 let homes: Vec<[i64; 3]> = homes.iter().map(|h| [h.network, h.site, h.at]).collect();
-                Response::from_json(
-                    &serde_json::json!({ "next": rows.first().and_then(|r| r.next), "last": last, "homes": homes }),
-                )
+                #[derive(Deserialize)]
+                struct D {
+                    network: i64,
+                    at: i64,
+                }
+                let due: Vec<D> = sql.exec("SELECT network, at FROM sweep_due", None)?.to_array()?;
+                let due: Vec<[i64; 2]> = due.iter().map(|d| [d.network, d.at]).collect();
+                Response::from_json(&serde_json::json!({
+                    "next": rows.first().and_then(|r| r.next), "last": last, "homes": homes, "due": due,
+                }))
             }
             // Blob GC's first-unreferenced times (`graftyard_git::gc::blob_sweep`), kept beside the sweep cursor: `GET`
             // answers `[repo, oid hex, at]` rows, `PUT` stores `first` rows and deletes `drop` rows.
@@ -749,6 +765,12 @@ fn has_table(sql: &SqlStorage, name: &str) -> Result<bool> {
     let rows =
         crate::host::rows(sql, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", vec![name.into()])?;
     Ok(!rows.is_empty())
+}
+
+/// The networks the sweeper visits first once their time comes (`graftyard_git::SweepAll::due`), created on first use.
+fn sweep_due(sql: &SqlStorage) -> Result<()> {
+    sql.exec("CREATE TABLE IF NOT EXISTS sweep_due (network INTEGER PRIMARY KEY, at INTEGER NOT NULL)", None)?;
+    Ok(())
 }
 
 /// The sweeper's home cache table, created on first use.

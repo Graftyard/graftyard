@@ -166,9 +166,9 @@ MUTANTS = [
     ("actions run past the budget", S,
      '.take_while(|a| meter.take(action_calls(a, &mut batches)))', '.take_while(|a| action_calls(a, &mut batches) < usize::MAX)', CALLS),
     ("a cut run resumes past the network it stopped in", S,
-     '} else { Some(*n) };', '} else { all.get(i + 1).copied() };', CALLS),
+     '                        _ => here,', '                        _ => at.and_then(|i| all.get(i + 1).copied()),', CALLS),
     ("a network whose lookups outrun a run is retried at its start forever", S,
-     'out.next = if first && meter.unasked.get() > unasked {', 'out.next = if false {', CALLS),
+     'Some(i) if i == start && starved => all.get(i + 1).copied(),', 'Some(i) if false && i == start && starved => all.get(i + 1).copied(),', CALLS),
     ("listings are free", S, '        meter.charge(list_calls(l.len()));\n', '', CALLS),
     # F229: network GC's guards, the confirming run's hold, and the rescue in ingest only.
     ("a fork push after a Seen trusts its stale root dep", G,

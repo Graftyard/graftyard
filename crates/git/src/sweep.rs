@@ -35,7 +35,7 @@ use graftyard_types::{ChainId, Index, NetworkId, PlacementRecord, RequestId, Sit
 use crate::bucket::{Bucket, ObjectInfo, StoreError};
 use crate::gc::GcRead;
 use crate::key::R2Key;
-use crate::pack::{Marker, ORPHAN_AFTER, ObjectMeta, PackId, PackRef, REQUEST_RETENTION};
+use crate::pack::{Marker, ORPHAN_AFTER, ObjectMeta, PACK_COMMIT_WINDOW, PackId, PackRef, REQUEST_RETENTION};
 use crate::store::{marker_from_meta, put_marker};
 
 /// What the chain's `request` table says about one `RequestId`: the entry's index and the stored packs its events
@@ -241,12 +241,26 @@ fn index<'a>(network: NetworkId, views: &'a [BucketView]) -> Index_<'a> {
     ix
 }
 
-/// The (chain, request) pairs whose `request` rows `decide` needs: every unmarked pack with readable metadata.
-pub fn lookups_needed(network: NetworkId, views: &[BucketView]) -> BTreeSet<(ChainId, RequestId)> {
+/// Past this age by its `PackId` time no `request` row can name an unmarked pack: `decide` refuses a pack older than
+/// `PACK_COMMIT_WINDOW`, so its entry's time is at most that past the id, and the row goes `REQUEST_RETENTION` after
+/// the entry. `ORPHAN_AFTER` more covers clock skew between the edge that named the pack and the leader. Such a pack
+/// is not looked up: its answer can only be no row, so it is kept and alarmed `PastRetention` as before. On graft-m2b
+/// site a asked about 9,900 of these a pass, on five networks' packs of 2026-11-23 and 24 that never committed (F329).
+pub const LOOKUP_SETTLED: u64 =
+    (REQUEST_RETENTION.as_millis() + PACK_COMMIT_WINDOW.as_millis() + ORPHAN_AFTER.as_millis()) as u64;
+
+/// Whether no `request` row can name pack `id` at `now` (`LOOKUP_SETTLED`).
+fn lookup_settled(id: PackId, now: Timestamp) -> bool {
+    now.0.saturating_sub(id.time().0) >= LOOKUP_SETTLED
+}
+
+/// The (chain, request) pairs whose `request` rows `decide` needs at `now`: every unmarked pack with readable
+/// metadata that a row could still name (`LOOKUP_SETTLED`).
+pub fn lookups_needed(network: NetworkId, views: &[BucketView], now: Timestamp) -> BTreeSet<(ChainId, RequestId)> {
     let ix = index(network, views);
     let mut out = BTreeSet::new();
     for (id, sites) in &ix.held {
-        if ix.markers.contains_key(id) {
+        if ix.markers.contains_key(id) || lookup_settled(*id, now) {
             continue;
         }
         for h in sites.values() {
@@ -577,7 +591,12 @@ fn uncommitted(
     let youngest = held.values().flat_map(|h| [h.pack, h.idx]).flatten().map(|o| o.uploaded.0).max().unwrap_or(0);
     let age = now.0.saturating_sub(youngest.max(id.time().0));
     let id_age = now.0.saturating_sub(id.time().0);
-    let row = meta.map(|m| (m, lookups.get(&(m.chain, m.request)).cloned().unwrap_or(Lookup::Unavailable)));
+    // A pack no row can name was not looked up (`lookups_needed`): its answer is no row.
+    let settled = lookup_settled(id, now);
+    let row = meta.map(|m| {
+        let l = lookups.get(&(m.chain, m.request)).cloned();
+        (m, if settled { Lookup::NoRow } else { l.unwrap_or(Lookup::Unavailable) })
+    });
     if let Some((_, Lookup::Row(row))) = &row
         && let Some((_, marker)) = row.packs.iter().find(|(p, _)| *p == id)
     {
@@ -624,6 +643,9 @@ pub struct SweepReport {
     /// Actions run this time, from the front of `plan.actions`.
     pub done: usize,
     pub failed: Vec<(Action, String)>,
+    /// When a GC run this sweep read next makes packs deletable (`GcRead::next_delete`): the caller visits the
+    /// network again then (`sweep_all`'s `due`).
+    pub next_delete: Option<Timestamp>,
 }
 
 /// R2 and `request` calls in flight at once during a sweep.
@@ -719,7 +741,7 @@ async fn sweep_metered<B: Bucket, R: RequestSource>(
             uploads: list(b, R2Key::upload_prefix(network)).await?,
         });
     }
-    let lookups: BTreeMap<(ChainId, RequestId), Lookup> = stream::iter(lookups_needed(network, &views))
+    let lookups: BTreeMap<(ChainId, RequestId), Lookup> = stream::iter(lookups_needed(network, &views, now))
         .map(|(chain, id)| async move {
             let l = match requests.request(chain, id).await {
                 Ok(Some(row)) => Lookup::Row(row),
@@ -745,6 +767,8 @@ async fn sweep_metered<B: Bucket, R: RequestSource>(
             gc.insert(chain, g);
         }
     }
+    // Read before an unknown owner record clears `gc`: the next visit is due whatever this one may delete.
+    let next_delete = gc.values().filter_map(|g| g.next_delete(now)).min();
     // The network's content sites, asked only when the plan would fill or a GC read could delete: a `*2w` network's
     // Witness bucket takes no copy (F317). Unknown this run: no fill, and no replaced pack or derived answer goes.
     let fills = |p: &Plan| p.actions.iter().any(|a| matches!(a, Action::Fill { .. }));
@@ -807,7 +831,7 @@ async fn sweep_metered<B: Bucket, R: RequestSource>(
         plan.alarms.extend(gone.into_iter().map(|chain| Alarm::Gone { chain }));
     }
     let bucket = |s: SiteId| buckets.iter().find(|(x, _)| *x == s).map(|(_, b)| *b).expect("planned site");
-    let mut report = SweepReport { plan: Plan::default(), done: 0, failed: Vec::new() };
+    let mut report = SweepReport { plan: Plan::default(), done: 0, failed: Vec::new(), next_delete };
     // The plan's front, in its order, while each action's calls fit the run's: a run that stops here has marked and
     // filled before it deletes, as one cut by `budget` has. A refused `gone` probe left the meter full, so no write
     // for a chain it did not clear runs.
@@ -982,6 +1006,9 @@ pub struct SweepAll {
     pub calls: usize,
     /// The run stopped at `CronBudget::calls`.
     pub cut: bool,
+    /// When each network a GC run's replaced packs make due next is to be visited (`GcRead::next_delete`): the caller
+    /// stores it and passes it as `due` on the next run, which sweeps those networks first once their time comes.
+    pub due: BTreeMap<NetworkId, Timestamp>,
 }
 
 /// The networks with anything under `pack/`, `committed/pack/`, or `upload/` in any of `buckets`, ascending.
@@ -1002,21 +1029,24 @@ pub async fn networks<B: Bucket>(buckets: &[(SiteId, &B)]) -> Result<Vec<Network
 /// The site script's sweeper cron (`design/DESIGN.md`, Stack, Cron Triggers: "pack sweeper (including orphan
 /// multipart aborts)"): every network `mine` accepts, in id order from `from`, swept with `sweep` until `budget`
 /// runs out. `mine` lets each site sweep only the networks it is home for, so three sites do not repeat one another;
-/// the sweep is idempotent either way. The caller stores `next` and passes it as `from` on the next run. `clock` is the
-/// run's real time in ms, for `budget.wall_ms`; `now` is the sweeper's clock for ages, which BF-19 advances.
+/// the sweep is idempotent either way. The caller stores `next` and `due` and passes them as `from` and `due` on the
+/// next run; a network whose `due` time has come is swept first. `clock` is the run's real time in ms, for
+/// `budget.wall_ms`; `now` is the sweeper's clock for ages, which BF-19 advances.
+#[allow(clippy::too_many_arguments)]
 pub async fn sweep_all<B: Bucket, R: RequestSource>(
     buckets: &[(SiteId, &B)],
     requests: &R,
     now: Timestamp,
     budget: CronBudget,
     from: Option<NetworkId>,
+    due: &BTreeMap<NetworkId, Timestamp>,
     mine: impl Fn(NetworkId) -> bool,
     clock: impl Fn() -> u64,
 ) -> Result<SweepAll, StoreError> {
     let deadline = clock().saturating_add(budget.wall_ms);
     let meter = Meter::new(budget.calls);
     let rows = RunRows { inner: requests, clock, deadline, dead: Default::default(), meter };
-    let mut out = sweep_networks(buckets, &rows, now, budget, from, mine).await?;
+    let mut out = sweep_networks(buckets, &rows, now, budget, from, due, mine).await?;
     out.calls = rows.meter.used.get();
     out.dead = rows.dead.into_inner().into_iter().collect();
     Ok(out)
@@ -1028,6 +1058,7 @@ async fn sweep_networks<B: Bucket, R: RequestSource, C: Fn() -> u64>(
     now: Timestamp,
     budget: CronBudget,
     from: Option<NetworkId>,
+    due: &BTreeMap<NetworkId, Timestamp>,
     mine: impl Fn(NetworkId) -> bool,
 ) -> Result<SweepAll, StoreError> {
     let meter = &rows.meter;
@@ -1036,48 +1067,82 @@ async fn sweep_networks<B: Bucket, R: RequestSource, C: Fn() -> u64>(
     meter.charge(3 * buckets.len() * list_calls(found.len()));
     let all: Vec<NetworkId> = found.into_iter().filter(|n| mine(*n)).collect();
     let start = from.map_or(0, |f| all.partition_point(|n| n.0.0 < f.0.0));
+    // A network whose replaced packs came due goes first, the earliest due first, and the cursor resumes after them:
+    // left to the cursor, F229 run 3's consumed packs on graft-m2b waited a whole pass of site a, 42 minutes past their
+    // keep. Each entry is the network and, for a cursor visit, its place in `all`.
+    let mut first: Vec<(Timestamp, NetworkId)> =
+        due.iter().filter(|(n, t)| **t <= now && all.binary_search(n).is_ok()).map(|(n, t)| (*t, *n)).collect();
+    first.sort();
+    let order: Vec<(NetworkId, Option<usize>)> = first
+        .iter()
+        .map(|(_, n)| (*n, None))
+        .chain(
+            all.iter()
+                .enumerate()
+                .skip(start)
+                .filter(|(_, n)| !first.iter().any(|(_, f)| f == *n))
+                .map(|(i, n)| (*n, Some(i))),
+        )
+        .collect();
+    // Where the cursor stays when the run stops at a due network: where it would have resumed.
+    let resume = all.get(start).copied();
+    let mut next_due: BTreeMap<NetworkId, Timestamp> =
+        due.iter().filter(|(n, _)| all.binary_search(n).is_ok()).map(|(n, t)| (*n, *t)).collect();
     let mut out = SweepAll::default();
     let mut actions = budget.actions;
-    for (i, n) in all.iter().enumerate().skip(start) {
+    for (n, at) in order {
+        let here = if at.is_some() { Some(n) } else { resume };
         if out.swept.len() + out.failed.len() >= budget.networks || actions == 0 {
-            out.next = Some(*n);
-            return Ok(out);
+            out.next = here;
+            break;
         }
         if (rows.clock)() >= rows.deadline {
-            out.next = Some(*n);
+            out.next = here;
             out.walled = true;
-            return Ok(out);
+            break;
         }
         // Room for the network's three listings per bucket, each at least a call.
         if !meter.take(0) || meter.used.get() + 3 * buckets.len() > meter.limit {
-            out.next = Some(*n);
+            out.next = here;
             out.cut = true;
-            return Ok(out);
+            break;
         }
-        let first = i == start;
         let unasked = meter.unasked.get();
-        match sweep_metered(*n, buckets, rows, now, actions, meter).await {
+        match sweep_metered(n, buckets, rows, now, actions, meter).await {
             Ok((r, taken)) => {
                 // Cut by a budget, with planned actions left: the next run continues at this network. Failed
                 // actions alone do not hold the cron on one network; the next full pass retries them.
                 let rest = r.plan.actions.len() > taken;
+                // Lookups are not kept between runs, so a network whose lookups alone outrun a whole run would be
+                // asked the same first ones on every run it starts: the next run starts after it instead.
+                let starved = meter.stopped.get() && meter.unasked.get() > unasked;
                 actions = actions.saturating_sub(taken);
-                out.swept.push((*n, r));
+                next_due.remove(&n);
+                if let Some(t) = r.next_delete {
+                    next_due.insert(n, t);
+                }
+                // A due visit cut short goes first again next run, unless its own lookups starved it.
+                if at.is_none() && (rest || meter.stopped.get()) && !starved {
+                    next_due.insert(n, now);
+                }
+                out.swept.push((n, r));
                 if meter.stopped.get() {
                     out.cut = true;
-                    // Lookups are not kept between runs, so a network whose lookups alone outrun a whole run would be
-                    // asked the same first ones on every run it starts: the next run starts after it instead.
-                    out.next = if first && meter.unasked.get() > unasked { all.get(i + 1).copied() } else { Some(*n) };
-                    return Ok(out);
+                    out.next = match at {
+                        Some(i) if i == start && starved => all.get(i + 1).copied(),
+                        _ => here,
+                    };
+                    break;
                 }
                 if rest {
-                    out.next = Some(*n);
-                    return Ok(out);
+                    out.next = here;
+                    break;
                 }
             }
-            Err(StoreError(e)) => out.failed.push((*n, e)),
+            Err(StoreError(e)) => out.failed.push((n, e)),
         }
     }
+    out.due = next_due;
     Ok(out)
 }
 
@@ -1706,14 +1771,14 @@ mod tests {
         rows.0.insert(rid(3), RequestRow { index: Index(9), packs: vec![(unmarked, marker(3, 9))] });
         rows.2.insert(CHAIN);
         let before: Vec<Vec<String>> = bed.b.iter().map(MemBucket::keys).collect();
-        let r = bed.run(&rows, T0 + 100 * H);
+        let r = bed.run(&rows, T0 + 50 * H);
         assert_eq!((r.done, r.failed.len()), (0, 0), "{:?}", r.plan.actions);
         assert!(r.plan.actions.is_empty(), "{:?}", r.plan.actions);
         assert!(r.plan.alarms.contains(&Alarm::Gone { chain: CHAIN }), "{:?}", r.plan.alarms);
         let after: Vec<Vec<String>> = bed.b.iter().map(MemBucket::keys).collect();
         assert_eq!(before, after, "a gone chain's buckets changed");
         // The same buckets with the group alive: filled and marked, as before.
-        let r = bed.run(&Rows(rows.0.clone(), false, BTreeSet::new(), None, None), T0 + 100 * H);
+        let r = bed.run(&Rows(rows.0.clone(), false, BTreeSet::new(), None, None), T0 + 50 * H);
         assert!(r.failed.is_empty() && r.done > 0, "{r:?}");
         assert!((0..3).all(|s| bed.has(s, &pack_key(id)) && bed.has(s, &mark_key(id))));
         assert!(bed.has(0, &mark_key(unmarked)));
@@ -1741,9 +1806,10 @@ mod tests {
         let all = block_on(sweep_all(
             &bed.buckets(),
             &Gone,
-            Timestamp(T0 + 100 * H),
+            Timestamp(T0 + 50 * H),
             CronBudget::SITE_CRON,
             None,
+            &BTreeMap::new(),
             |_| true,
             || 0,
         ))
@@ -1923,7 +1989,8 @@ mod tests {
     }
 
     fn all(bed: &Bed, rows: &Rows, budget: CronBudget, from: Option<NetworkId>) -> SweepAll {
-        block_on(sweep_all(&bed.buckets(), rows, Timestamp(T0), budget, from, |_| true, || T0)).unwrap()
+        block_on(sweep_all(&bed.buckets(), rows, Timestamp(T0), budget, from, &BTreeMap::new(), |_| true, || T0))
+            .unwrap()
     }
 
     /// A `request` table whose chains in `down` never answer, each ask costing `cost` ms of a shared clock, as a
@@ -1944,7 +2011,17 @@ mod tests {
     }
 
     fn slow_all(bed: &Bed, rows: &Slow, budget: CronBudget, from: Option<NetworkId>) -> SweepAll {
-        block_on(sweep_all(&bed.buckets(), rows, Timestamp(T0), budget, from, |_| true, || rows.clock.get())).unwrap()
+        block_on(sweep_all(
+            &bed.buckets(),
+            rows,
+            Timestamp(T0),
+            budget,
+            from,
+            &BTreeMap::new(),
+            |_| true,
+            || rows.clock.get(),
+        ))
+        .unwrap()
     }
 
     /// Site a's wedged cron: network 8's group no member answers, and each of its 30 orphans asked its lookup for
@@ -2071,8 +2148,10 @@ mod tests {
         // 71 calls fit network 8 (61), network 9's listings and one of its lookups, and none of its deletes.
         let rows = Counted(BTreeMap::new(), 0.into());
         let budget = CronBudget { networks: 20, actions: 600, wall_ms: SWEEP_WALL, calls: 71 };
-        let run =
-            |from| block_on(sweep_all(&bed.buckets(), &rows, Timestamp(T0), budget, from, |_| true, || T0)).unwrap();
+        let run = |from| {
+            block_on(sweep_all(&bed.buckets(), &rows, Timestamp(T0), budget, from, &BTreeMap::new(), |_| true, || T0))
+                .unwrap()
+        };
         let left = |n: i64| {
             bed.b
                 .iter()
@@ -2095,11 +2174,75 @@ mod tests {
         }
         orphan(&bed, 9, 61);
         let small = CronBudget { calls: 30, ..budget };
-        let r = block_on(sweep_all(&bed.buckets(), &rows, Timestamp(T0), small, None, |_| true, || T0)).unwrap();
+        let r =
+            block_on(sweep_all(&bed.buckets(), &rows, Timestamp(T0), small, None, &BTreeMap::new(), |_| true, || T0))
+                .unwrap();
         assert!(r.cut && r.calls <= small.calls, "{r:?}");
         assert_eq!((left(8), r.next), (120, Some(net(9))), "network 8 kept whole, and the next run starts after it");
-        let r = block_on(sweep_all(&bed.buckets(), &rows, Timestamp(T0), small, r.next, |_| true, || T0)).unwrap();
+        let r =
+            block_on(sweep_all(&bed.buckets(), &rows, Timestamp(T0), small, r.next, &BTreeMap::new(), |_| true, || T0))
+                .unwrap();
         assert_eq!((left(9), r.next), (0, None));
+    }
+
+    /// F229 run 3's late delete (`tests/m7/results/f229-network-gc-hosted.md`, "Open: the late delete"): site a's cursor
+    /// took four runs to come round, so a network swept just before its GC run's keep ended had its replaced packs
+    /// deleted a whole pass late. A sweep that reads a run not yet past its keep names the network due at the keep's
+    /// end; the first run at or after it sweeps that network before resuming the cursor, which then stays where it was.
+    #[test]
+    fn a_network_whose_replaced_packs_come_due_is_swept_first_whatever_the_cursor() {
+        use crate::gc::{GcRun, Windows};
+        let bed = Bed::new();
+        let (old, live) = (pid(1, T0), pid(2, T0));
+        for (id, n, index) in [(old, 1, 20), (live, 2, 30)] {
+            for b in &bed.b {
+                put_pack(b, id, n, rid(n), T0);
+                put_mark(b, id, &marker(n, index));
+            }
+        }
+        // Networks 8 and 9 come after network 7 in the cursor's order.
+        orphan(&bed, 8, 8);
+        orphan(&bed, 9, 9);
+        let keep_ms = 2 * H;
+        let run = GcRun {
+            index: Index(30),
+            at: Timestamp(T0),
+            read_at: Index(29),
+            moves: 0,
+            pruned: Index(0),
+            covered: Index(0),
+            keep: vec![live],
+            consumed: vec![old],
+        };
+        let m = marker(2, 30);
+        let keep = vec![crate::PackRef::Stored { id: live, checksum: m.checksum, bytes: m.bytes, sites: SiteSet(7) }];
+        let windows = Windows { consumed_keep_ms: keep_ms, ..Windows::DEFAULT };
+        let g = GcRead { runs: vec![run], keep, windows, ..GcRead::default() };
+        let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(g), None);
+        let one = CronBudget { networks: 1, actions: 600, wall_ms: SWEEP_WALL, calls: usize::MAX };
+        let at = |now: u64, from, due: &BTreeMap<NetworkId, Timestamp>| {
+            block_on(sweep_all(&bed.buckets(), &rows, Timestamp(now), one, from, due, |_| true, || T0)).unwrap()
+        };
+        let held = |id: PackId| (0..3).all(|s| bed.has(s, &pack_key(id)));
+        // Inside the keep: network 7 keeps its consumed pack and is named due at the keep's end.
+        let r = at(T0 + H, None, &BTreeMap::new());
+        assert_eq!(r.swept.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [NET]);
+        assert!(held(old));
+        assert_eq!(r.due, BTreeMap::from([(NET, Timestamp(T0 + keep_ms))]));
+        assert_eq!(r.next, Some(net(8)));
+        // Not yet due: the cursor's network goes, and the due entry is kept.
+        let r = at(T0 + keep_ms - 1, r.next, &r.due);
+        assert_eq!(r.swept.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [net(8)]);
+        assert!(held(old));
+        assert_eq!((r.next, r.due.get(&NET)), (Some(net(9)), Some(&Timestamp(T0 + keep_ms))));
+        // Due, with the cursor at network 9: network 7 goes first, its pack is deleted, and the cursor stays at 9.
+        let r = at(T0 + keep_ms, r.next, &r.due);
+        assert_eq!(r.swept.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [NET]);
+        assert!((0..3).all(|s| !bed.has(s, &pack_key(old)) && !bed.has(s, &mark_key(old))), "deleted on time");
+        assert!(held(live));
+        assert_eq!((r.next, r.due.is_empty()), (Some(net(9)), true), "{r:?}");
+        let r = at(T0 + keep_ms, r.next, &r.due);
+        assert_eq!(r.swept.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [net(9)]);
     }
 
     #[test]
@@ -2117,8 +2260,17 @@ mod tests {
         block_on(put_marker(&bed.b[0], net(20), id, &marker(3, 9))).unwrap();
         let rows = Rows::default();
         let even = |n: NetworkId| n.0.0 % 2 == 0;
-        let r = block_on(sweep_all(&bed.buckets(), &rows, Timestamp(T0), CronBudget::SITE_CRON, None, even, || T0))
-            .unwrap();
+        let r = block_on(sweep_all(
+            &bed.buckets(),
+            &rows,
+            Timestamp(T0),
+            CronBudget::SITE_CRON,
+            None,
+            &BTreeMap::new(),
+            even,
+            || T0,
+        ))
+        .unwrap();
         assert_eq!(r.swept.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [net(20)]);
         let pk = R2Key::Pack { network: net(20), id }.to_string();
         let mk = R2Key::committed(R2Key::Pack { network: net(20), id }).unwrap().to_string();
@@ -2128,6 +2280,36 @@ mod tests {
             assert_eq!(b.keys().iter().filter(|k| k.starts_with("pack/20/")).count(), 1, "the orphan is deleted");
             assert!(b.keys().iter().any(|k| k.starts_with("pack/21/")), "network 21 is another site's");
         }
+    }
+
+    /// F329: site a of graft-m2b asked about 9,900 `request` rows a pass for five networks' unmarked packs of 2026-11-23
+    /// and 24, and every answer was no row, which proves nothing past retention. A pack no row can still name
+    /// (`LOOKUP_SETTLED`) is not looked up and stays kept and alarmed. In the same network a new unmarked pack is looked
+    /// up in the same run, and a pack one millisecond short of the bound is looked up too.
+    #[test]
+    fn a_pack_no_request_row_can_name_is_not_looked_up_and_a_new_pack_is() {
+        struct Asked(std::cell::RefCell<Vec<RequestId>>);
+        impl RequestSource for Asked {
+            async fn request(&self, _chain: ChainId, id: RequestId) -> Result<Option<RequestRow>, StoreError> {
+                self.0.borrow_mut().push(id);
+                Ok(None)
+            }
+        }
+        let now = T0 + 100 * H;
+        let bed = Bed::new();
+        let old = pid(1, now - LOOKUP_SETTLED);
+        let edge = pid(2, now - LOOKUP_SETTLED + 1);
+        let fresh = pid(3, now - 25 * H);
+        for (id, n) in [(old, 1), (edge, 2), (fresh, 3)] {
+            put_pack(&bed.b[0], id, n, rid(n), id.time().0);
+        }
+        let rows = Asked(Default::default());
+        let r = block_on(sweep(NET, &bed.buckets(), &rows, Timestamp(now), usize::MAX)).unwrap();
+        assert_eq!(*rows.0.borrow(), [rid(2), rid(3)], "the settled pack is not asked about");
+        assert!(r.plan.alarms.contains(&Alarm::PastRetention { site: SiteId(0), id: old }), "{:?}", r.plan.alarms);
+        assert!(r.plan.alarms.contains(&Alarm::PastRetention { site: SiteId(0), id: edge }));
+        assert!(bed.has(0, &pack_key(old)) && bed.has(0, &pack_key(edge)), "both kept");
+        assert!(!bed.has(0, &pack_key(fresh)), "the new orphan is judged and deleted in the same run");
     }
 
     #[test]
