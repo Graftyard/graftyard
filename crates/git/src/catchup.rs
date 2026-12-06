@@ -783,14 +783,27 @@ impl From<StoreError> for Stop {
 }
 
 /// The chains' GC reads whose kept packs all have a marker. A `Collect` commits before the leader marks its packs, so
-/// in between its replaced packs still load and its own do not.
+/// in between its replaced packs still load and its own do not. A member chain's kept pack that a network run of a
+/// root read kept here consumed counts as marked too (`gc-member-covered`): the sweeper deletes it once the run that
+/// consumed it is confirmed, and the root's kept packs hold its objects. Without that the member's read dropped, its
+/// own run's consumed packs, deleted long before, loaded again, and no fresh disk could serve the network (F229 run
+/// 5b). Only a root read that is itself kept covers: one whose own packs are not all marked yet covers nothing.
 fn marked_gc(
     gc: BTreeMap<ChainId, crate::gc::GcRead>,
     markers: &[(PackId, Marker)],
 ) -> BTreeMap<ChainId, crate::gc::GcRead> {
     let marked: BTreeSet<PackId> = markers.iter().map(|(id, _)| *id).collect();
+    let all_marked = |g: &crate::gc::GcRead| {
+        g.keep.iter().filter_map(crate::pack::PackRef::stored_id).all(|id| marked.contains(&id))
+    };
+    let roots: Vec<crate::gc::GcRead> = gc.values().filter(|g| all_marked(g)).cloned().collect();
     gc.into_iter()
-        .filter(|(_, g)| g.keep.iter().filter_map(crate::pack::PackRef::stored_id).all(|id| marked.contains(&id)))
+        .filter(|(_, g)| {
+            g.keep
+                .iter()
+                .filter_map(crate::pack::PackRef::stored_id)
+                .all(|id| marked.contains(&id) || roots.iter().any(|r| r.member_replaced(id)))
+        })
         .collect()
 }
 

@@ -16,7 +16,9 @@ budget (a sweep run stops at its subrequest budget and the next resumes from its
 network GC (`decisions/DECISIONS.md`, "`network-gc`"): the fork guard's two terms, the confirming run's `Seen` and
 read-after-`Seen` checks, the per-member move guard and the held packs run `network_gc`; F332 (2)'s (a pending fork's
 first read keys by its owner's `ForkPending` network) the edge's forks test; F229 line 6's (a rescue the catch-up
-completed is reported in `Report::rescued`) the catch-up tests; the sweeper's wait for the
+completed is reported in `Report::rescued`) the catch-up tests; F229 run 5b's (`gc-member-covered`: a member's kept
+pack that a kept root read's network run consumed counts as marked, and only a marked root read covers) the catch-up
+tests; the sweeper's wait for the
 confirming run its test; the rescue on a catch-up's missed base the catch-up tests; and the container's rescue (a
 424 on a base in neither, and its side directory deleted) the Go test. Run from the repository root:
 
@@ -57,6 +59,7 @@ GORESCUE = ['sh', '-c', 'cd containers/git/server && go test -count=1 -run TestR
 GOMAIN = 'containers/git/server/main.go'
 FORKS = 'workers/edge/src/forks.rs'
 PENDNET = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', 'a_pending_forks_first_read_keys_by']
+COVERED = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'catchup', 'member_keep']
 MUTANTS = [
     ("a window hook commits in an entry below its format", G,
      '            if format.is_none_or(|f| f < REPO_FORMAT_GC_GUARD) {', '            if format.is_none() {', GC),
@@ -208,6 +211,12 @@ MUTANTS = [
     ("a catch-up's rescue goes unreported", 'crates/git/src/catchup.rs',
      '                        t.packs += plan.len();\n                        t.rescued += done;\n',
      '                        t.packs += plan.len();\n                        let _ = done;\n', RESCUE),
+    ("a member's kept pack a root network run consumed is not covered", C,
+     '.all(|id| marked.contains(&id) || roots.iter().any(|r| r.member_replaced(id)))',
+     '.all(|id| marked.contains(&id))', COVERED),
+    ("a root read whose keep is unmarked covers its members anyway", C,
+     'let roots: Vec<crate::gc::GcRead> = gc.values().filter(|g| all_marked(g)).cloned().collect();',
+     'let roots: Vec<crate::gc::GcRead> = gc.values().cloned().collect();', COVERED),
 ]
 
 if __name__ == '__main__':

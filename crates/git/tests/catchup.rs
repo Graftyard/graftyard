@@ -2363,3 +2363,110 @@ fn a_base_missing_after_the_confirming_run_pages() {
     assert!(!b.disk.objects.borrow().contains(&1000));
     assert!(block_on(b.store.cursor()).unwrap().is_none(), "the cursor is dropped");
 }
+
+// ---- `gc-member-covered`: a member's kept packs that a root network run consumed, swept (F229 run 5b) ----
+
+/// The fork's promotion `M` of its entries 1..=5 (objects 501..=505), at fork entry 6, consumed by the fork's own GC
+/// run at 7, whose kept pack `K` the root's network run at root entry 31 consumed in turn; `K` has no marker, as
+/// after the sweeper. The root's run keeps `L`, which holds every object of the network. `root_marked`: `L` has its
+/// marker (else the root's `Collect` committed and the leader has not marked it yet). `m_in_bucket`: `M` is still
+/// stored and marked (else the sweeper deleted it, as on graft-m2b's network 65558).
+fn swept_member_keep(root_marked: bool, m_in_bucket: bool) -> (Bed, Log) {
+    use graftyard_git::gc::{GcRead, GcRun, NetworkRun, Windows};
+    let b = bed(30, 0, 0);
+    let fork = fork_log(5);
+    // A promotion is complete: it holds its range's objects and every object they need.
+    let mb = bytes_of(&Pack { brings: (1..=3).chain(501..=505).collect(), needs: vec![], pad: 2 });
+    let m = PackId(Ulid(8_000_006));
+    let m_ref = PackRef::Stored { id: m, checksum: sum(&mb), bytes: mb.len() as u64, sites: SiteSet(3) };
+    if m_in_bucket {
+        b.disk.bucket.borrow_mut().insert(m, mb.clone());
+        b.disk
+            .markers
+            .borrow_mut()
+            .push((m, Marker { chain: FORK, index: Index(6), checksum: sum(&mb), bytes: mb.len() as u64 }));
+    }
+    let promoted = Promoted { from: Index(1), to: Index(5), pack: m_ref };
+    let entry = |i: u64, promoted: Option<Promoted>| LogPacks {
+        index: Index(i),
+        packs: vec![],
+        promoted,
+        compacted: None,
+        consumed: vec![],
+        refs: Some(vec![]),
+    };
+    fork.entries.borrow_mut().extend([entry(6, Some(promoted.clone())), entry(7, None)]);
+    *fork.promoted.borrow_mut() = Some(promoted);
+    let run = |index: u64, keep: PackId, consumed: Vec<PackId>| GcRun {
+        index: Index(index),
+        at: graftyard_types::Timestamp(0),
+        read_at: Index(index - 1),
+        moves: 0,
+        pruned: Index(0),
+        covered: Index(0),
+        keep: vec![keep],
+        consumed,
+    };
+    let k = PackId(Ulid(8_000_007));
+    *fork.gc.borrow_mut() = Some(GcRead {
+        runs: vec![run(7, k, vec![m])],
+        keep: vec![PackRef::Stored { id: k, checksum: sum(b"k"), bytes: 1, sites: SiteSet(3) }],
+        windows: Windows::DEFAULT,
+        expired: None,
+        network: vec![],
+        confirmed: None,
+    });
+    let lb = bytes_of(&Pack { brings: (1..=30).chain(501..=505).collect(), needs: vec![], pad: 1 });
+    let l = PackId(Ulid(7_000_031));
+    b.disk.bucket.borrow_mut().insert(l, lb.clone());
+    if root_marked {
+        b.disk
+            .markers
+            .borrow_mut()
+            .push((l, Marker { chain: CHAIN, index: Index(31), checksum: sum(&lb), bytes: lb.len() as u64 }));
+    }
+    b.log.entries.borrow_mut().push(entry(31, None));
+    *b.log.gc.borrow_mut() = Some(GcRead {
+        runs: vec![run(31, l, vec![])],
+        keep: vec![PackRef::Stored { id: l, checksum: sum(&lb), bytes: lb.len() as u64, sites: SiteSet(3) }],
+        windows: Windows::DEFAULT,
+        expired: None,
+        network: vec![(
+            Index(31),
+            NetworkRun { expired: false, confirms: None, members: vec![(RepoId(DbId(77)), vec![k])] },
+        )],
+        confirmed: None,
+    });
+    (b, fork)
+}
+
+/// F229 run 5b: once the sweeper deleted the fork's own GC run's consumed promotion `M` and the fork's kept pack that
+/// the root's network run consumed, a fresh disk rehydrates the network from the root's kept pack, never asking for
+/// `M`. On main the fork's GC read dropped (its kept pack had no marker), `M` loaded again from the fork's tail, and
+/// every shard answered 503 "no bucket holds a copy".
+#[test]
+fn a_fresh_disk_rehydrates_a_network_whose_member_keep_a_root_run_consumed_and_the_sweeper_deleted() {
+    let (b, fork) = swept_member_keep(true, false);
+    let net = Net { root: &b.log, fork: &fork, down: Cell::new(false) };
+    let r = block_on(catch_up(&b.disk, &b.store, &net, NET, &[CHAIN, FORK], WHOLE, &mut Run::default(), &|| 0));
+    let r = r.unwrap_or_else(|e| panic!("{}", e.0));
+    assert!(r.rehydrated.is_some());
+    assert!(!b.disk.fetch_order.borrow().contains(&PackId(Ulid(8_000_006))), "M is never asked for");
+    let objects = b.disk.objects.borrow();
+    assert!((1..=30).chain(501..=505).all(|o| objects.contains(&o)), "the root's kept pack serves both chains");
+    assert_eq!(b.disk.refs.borrow().get("refs/namespaces/77/refs/heads/b5"), Some(&oid(505)));
+}
+
+/// The guard: a root read whose own kept pack is not marked yet is dropped, and covers no member. The fork's read
+/// drops with it, so the fork's promotion `M`, still stored, loads as before GC; a rule that took any run's consumed
+/// packs as covered would keep the fork's read, skip `M`, and leave the fork's objects off the disk.
+#[test]
+fn a_member_keep_counts_as_covered_only_by_a_root_read_that_is_itself_marked() {
+    let (b, fork) = swept_member_keep(false, true);
+    let net = Net { root: &b.log, fork: &fork, down: Cell::new(false) };
+    let r = block_on(catch_up(&b.disk, &b.store, &net, NET, &[CHAIN, FORK], WHOLE, &mut Run::default(), &|| 0));
+    r.unwrap_or_else(|e| panic!("{}", e.0));
+    assert!(b.disk.fetch_order.borrow().contains(&PackId(Ulid(8_000_006))), "M loads, as before GC");
+    let objects = b.disk.objects.borrow();
+    assert!((501..=505).all(|o| objects.contains(&o)), "the fork's objects are on the disk");
+}

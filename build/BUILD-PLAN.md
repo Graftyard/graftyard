@@ -2339,6 +2339,12 @@ Added by the operator (`FRAME.md`, "Operator decision, 2026-12-03, the plan's ga
 
 **F229 hosted (2026-12-06, graft-m2b, run 4c from main `3ab338a2`, $0.19 of a $0.50 stop, the lead's GO)** (`tests/m7/results/f229-network-gc-hosted.md`, "Run 4c"). Every line ran. The network run expired with both forks as members after a young fork's window withheld it four times. Pushes validated before it were refused `GcBehind` 503 once it committed. The confirming run committed, and every clone passed fsck on each shard. The forced-cursor guard answered 503. The sweeper line, as the lead reworded it on 2026-12-06: the packs the expiring run consumed stay until the confirming run, then until its keep ends. A pack an earlier unheld run already replaced, such as the fork's stored pack, goes by that run's keep (`GcRead::deletable`). That X's copy sat in the cruft generation the expiring run held is [inference]: its `.idx` was gone before it was read. Open: the rescue (line 6) is not exercised hosted, with no row for it now.
 
+**F229 line 6.4 (2026-12-06).**
+- Run 5 (`f229w`): the rescue passed hosted (6.1 to 6.3 and line 4's X clause).
+- Run 5b (`f229w2`, $0.04): 6.4 failed on a product defect. Once the sweeper deleted a fork's GC-consumed promotion and the fork's kept packs, which the root's network run had consumed, no fresh disk could rehydrate the network.
+- Fixed at $0 on `m7-f229-marked-gc` (`decisions/DECISIONS.md`, "`gc-member-covered`"): a member's kept pack that a kept root read's network run consumed counts as marked.
+- Not yet hosted: the same f229w reuse row is the check.
+
 **Depends on.** M5-WP3, M3-WP5.
 
 **Acceptance.**

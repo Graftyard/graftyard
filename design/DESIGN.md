@@ -1079,8 +1079,8 @@ pub struct Promoted { pub from: Index, pub to: Index, pub pack: PackRef /* alway
 /// promotions first, a midx per 50 ingests [measured, `hot-shards-2`]; inline packs one `index-pack` per 4 MB run
 /// [measured, `rehydrate-batch`]. A promoted or rolled pack has its `.idx` beside it (`R2Key::Idx`, create-only,
 /// before its entry), loaded in place of `index-pack` once it checks against the trailer and kept (`.keep`). Pushed
-/// packs in a range a committed `Promoted` or `Compacted` and its `.idx` both cover are not loaded;
-/// then every ref's history and tip tree must be on disk, checked before the repack [measured, `lm1-memory` 21], else
+/// packs in a range a committed `Promoted` or `Compacted` and its `.idx` both cover are not loaded, nor a GC run's
+/// replaced packs once each kept pack is marked or consumed by a kept root read's network run; then every ref's history and tip tree must be on disk, checked before the repack [measured, `lm1-memory` 21], else
 /// the skipped packs load and it checks again; a disk failing both never serves. Stored packs and `.idx` stream four at
 /// once [`fetchmem`], in log order. Thin: G5. Repack rolls unkept packs at nice 19 on 2 threads, a midx over all; kept
 /// and named `--keep-pack` (its hint walk ignores a `.keep`): 104 CPU-s not 588, 1.7 GB not 2.2 [measured, `lm1-memory` 25, 27].

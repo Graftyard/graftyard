@@ -12,7 +12,8 @@
 # F229_STAGE=rescue runs line 6's rescue stage (tests/m7/results/f229-rescue-plan.md) in place of young, race and
 # guard: rescue (an invalid order exits 6 and the chain tears down; it runs probe), the confirming run, afterdrop, verify.
 # F229_STAGE=afterdrop runs line 6.4 alone on a rescue stage that already ran (F229_NAME names its repositories, whose
-# held packs are gone): the edge day, afterdrop and verify. No site day: the sites keep the build and vars they have.
+# held packs are gone): the site day (this tree's build, GC off: the shard's catch-up runs in the site), the edge day,
+# afterdrop and verify; the teardown's site-off day follows.
 set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
 # A rerun: F229_NAME (fresh repositories), F229_RAW (its logs), STATE (its markers) and STOP (what is left of $1).
@@ -105,6 +106,7 @@ step() { local name=$1; shift; say "step $name"; "$@"; local rc=$?; say "step $n
 step state row state
 if [ "$F229_STAGE" = afterdrop ]; then
   [ -s "$SJ" ] || { say "no $SJ: afterdrop runs on a rescue stage that already ran"; exit 2; }
+  touch "$W/site1.done"; step site1 row site1
   touch "$W/edge.done"; step edge row edge
   date -u +%FT%TZ >"$W/rescue.since"
   step afterdrop drv afterdrop 600

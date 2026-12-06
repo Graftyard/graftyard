@@ -14785,6 +14785,31 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 
 **Flip.** Build the network chain if `deps` reads across members exceed N per Collect or a member count makes the read set unbounded. Build it also if `Seen` round trips keep a confirming run from committing within two GC periods. If a network keeps gaining forks often enough that the `RESTORE_WINDOW` wait on each new member's `gc_start` holds off expiry for good, start a new fork's `ref_log` from its parent's at the fork's creation.
 
+### `gc-member-covered`: a rehydrate keeps a member's GC read whose kept packs a kept root read's network run consumed (F229 run 5b), 2026-12-06
+
+**Status.** Ruled by the lead (T-01a17bda), 2026-12-06. Built on `m7-f229-marked-gc` at $0. The change is shard-side only: a catch-up's rehydrate and a fork's join choose which packs to load. There is no format, `decide`, fold or refusal change, so nothing new runs on committed history and no replay rule applies. Not hosted.
+
+**Decision.** `catchup::marked_gc` keeps a chain's GC read while every pack it keeps meets one of two conditions:
+- it has a marker, as before; or
+- a network run of a root read that this map also keeps consumed it (`GcRead::member_replaced`).
+
+Only a kept root read covers a member. A root read whose own kept packs are not all marked is dropped, as before, and it covers no member. So the member's read drops with it, and the member's replaced packs load as they did before GC.
+
+**Why.** F229 run 5b (`tests/m7/results/f229-network-gc-hosted.md`, "Run 5b"). On graft-m2b's network 65558 the fork's GC run consumed its last promotion `…ME50` and kept two packs. The root's network runs consumed those two, and after the confirming run the sweeper deleted all three. On a fresh disk the old rule dropped the fork's GC read, because its kept packs had no marker. `…ME50` was then no longer a GC-consumed pack, the fork's tail named it as its `Promoted` pack, and every shard answered 503 "no bucket holds a copy matching its checksum". No fresh disk could serve the network, though the root's kept live pack held every object.
+
+**What it beat.**
+- Covering by any run's consumed packs, whatever the root read's markers: a root `Collect` that has committed but whose packs the leader has not marked yet would then hide the member's replaced packs behind kept packs that do not load.
+- Skipping a tail's `Promoted` pack that no bucket holds: that turns a missing pack into a silent partial load instead of the rule that says why it is not needed.
+- Having the sweeper keep a member's GC `keep` while the member's read names it: the packs would stay forever, since a member's GC never runs again once its network's root runs GC.
+
+**Evidence.** [measured, native, $0] `crates/git/tests/catchup.rs`:
+- `a_fresh_disk_rehydrates_a_network_whose_member_keep_a_root_run_consumed_and_the_sweeper_deleted` rebuilds run 5b's state: the fork's promotion `M` is consumed by the fork's GC, whose kept pack the root's network run consumed, and both are in no bucket. The rehydrate never asks for `M`, and the root's kept pack serves both chains. On main it fails with `no such pack`.
+- `a_member_keep_counts_as_covered_only_by_a_root_read_that_is_itself_marked` checks the guard: with the root's kept pack unmarked, the fork's read drops and `M` loads.
+
+plant362 mutants 56 (no member is covered) and 57 (an unmarked root read covers anyway) are caught.
+
+**Flip.** If a member chain could again run its own `Collect` after its root's network GC began (it cannot today: `NotRoot`, `network-gc`), its kept packs would no longer be all consumed by the root, and this rule would need the member's newest run instead.
+
 ### `env-gates`: a job whose environment has required reviewers or a wait timer waits in the Actions shard on a snapshot of the environment taken when its run is created, and a reviewer's approval names the reviewer it matched, 2026-12-05
 
 **Status.** Built on `m7-deployments` at $0, piece 1 of M7-WP14's deployments (BF-86's deployment clause), with the lead's rulings of 2026-12-05 (T-01a17bda): team ids in the snapshot, the reviewer's current access re-checked by the edge, the wait timer from the job's own wait, and F257 failing at once. Repository format `REPO_FORMAT_ENVIRONMENTS`, 32.61, and Actions format `ACTIONS_FORMAT_ENVIRONMENTS`, 0x15.16, each main's newest plus one at merge. No new chain, Durable Object class, account or outside dependency, so no new failure domain. `ActionsTrigger` sends a gated run only where a site day set `GRAFTYARD_ENVIRONMENTS`, and the edge serves the routes only once `FormatsEnable` enabled both formats (`design/DESIGN.md`, "Install operations", Site day).
