@@ -1866,3 +1866,59 @@ local workerd, the token discovery route included, while the base edge served; b
 tests/plaindiff/run.sh`: 47 request pairs, 47 identical, 0 differences. `diff.mjs` now masks `x-graft-spread`, a
 test install's per-request trace of each pass's ms and randomly picked member, which no product edge sends; before
 the mask, 43 pairs differed in that header alone.
+
+## Run 11 (2026-12-06, graft-m7w12, main `f1947dfb`)
+
+Run 10's chain, from main `f1947dfb` (`spread-cold-overlap` and `write-wake-ahead`), under the lead's GO (STOP 1.5,
+flag at $1). The ops step's edge carried `GRAFTYARD_GENESIS_SIGNED` (its deploy log lists the binding). The run went
+from 16:59:30Z to 18:06:22Z on the orb's clock, which ran about 68 s ahead of Cloudflare's; every step exited 0, and
+the chain stopped its own service. Raw: `tests/m7/raw/bf62r11/`.
+
+| Line | Result | Measured |
+|---|---|---|
+| `before` | **pass** | 100 bodies; the `before` cursor 200 |
+| `idle` | **pass** | 6 of 6 polls 200, with none 410 or 429; site 1, the ring holder, kept its ring. Site 0 led at minutes 0 and 6.1 and held `ledTerm` 2 at every read; no member led at 12.1 to 30.1; term 2 throughout, no election |
+| `write` | **fail** at the 2 s line | 201 in 2,738 ms at the client, 2,290 at the edge (run 10: 3,307 and 3,115). Site 0 led at term 2 after it |
+| F310's route map | as runs 6 to 10 | 10 routes, 30 of 30 2xx, 0 of 3 whole-tier reads |
+| Spend | $0.08 | the highest read and the last before teardown |
+| Teardown | clean | the read-back of graft-m7w12 lists no scripts, containers, buckets, queues, secrets or Durable Object namespaces; the image `graft-m7w12-gitshard:f1947dfb` was deleted |
+
+**The write's header.** `server-timing`: `auth` 561, `resolve` 997 (the two run in parallel), `tier` 277, `authz`
+909 (the two run in parallel), total 2,290 ms. `x-graft-spread`, in the order the reads ended:
+
+```
+355 tokens:644 F0:355:ok call:ok; 206 names:277 F0:206:ok call:ok; 710 names:580 F0:710:ok call:ok;
+61 names:277 F0:61:ok call:ok; 226 authz:7400001 overlap leader:ok; 157 repo:196608 F2:157:nl leader;
+201 authz:1 overlap leader:ok; 224 names:24 F0:224:ok call:ok; 277 repo:196608 overlap leader:ok;
+909 authz:7400001 F1:596:nl F2:313:ok use
+```
+
+What the header shows:
+- **The overlap fired on all three cold spreads.** `tier`: the leader read served the pass at 277 ms, while the member
+  pass had one `nl` (F2, 157 ms) and was waiting on the leader read already in flight (run 10: 1,286 ms). `resolve`'s
+  owner `Authz` and the install's `authz:1`: the leader answered at 226 and 201 ms, before any member, so the member
+  passes were dropped and logged no tries (run 10: 1,329 and 1,518 ms).
+- **This edge isolate held nothing for the owner or the token.** `auth` read the token (355 ms) and then the account
+  (206 ms) in series, and `resolve` read the login (710), `Placement` (61) and `Authz` (226) in series: 997 ms, which
+  is their sum. On run 10 the isolate held the owner's entries, so the three started at once. A new isolate after the
+  5-minute gap fits both [inference: the edge's Workers Logs show nothing from 17:55:41Z, the idle line's last poll,
+  to the write].
+- **`authz` (909 ms) is now the largest stage.** It is the write's second read of the owner's `Authz`, after
+  `resolve`'s. That group was warm by then (its leader answered at 226 ms), so it did not overlap: F1, still evicted,
+  answered `nl` in 596 ms, then F2 served it in 313 ms (run 10: F2 alone, 420 ms).
+- About 450 ms of the client's 2,738 is outside the edge (run 10: about 190).
+
+**The wake did not fire.** No repository voter's trace has a `SentBy` wake row from any isolate. The write's isolate
+reached the repository group first at about +1,195 ms, the overlap's leader read on site 0 (a `walk`, since this
+isolate cached no leader for the group), then at +1,216 ms its spread read on site 2. Its commit reached site 0 at
++2,081 ms. These times are measured from the edge request's start, taken as the Workers Logs timestamp less its
+2,475 ms wall. With no held login, `Placement` and `Authz` entries, `held_repo` has no guess, and `wake_ahead`
+does nothing, as designed [inference from the serial `resolve`; `held_repo`'s result is not logged].
+
+**What would take the write under 2 s.** The edge's 2,290 ms is `resolve` 997, then `authz` 909 beside `tier` 277,
+then about 380 ms of plan, commit and render. A new isolate pays the serial `auth` and `resolve`, and neither (b) nor
+(c) helps it. The largest stage left is the second owner-`Authz` read, which follows a leader answer on a group whose
+followers are still evicted. Two options, neither built [inference]:
+1. Keep a group cold until a follower or learner serves a value, not until any member answers, so that read also
+   overlaps: about 909 down to the leader's read time, around 300 ms.
+2. Let the write's `authz` stage take the fresh `Authz` read `resolve` made in the same request: about 909 ms saved.
