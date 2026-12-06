@@ -14827,6 +14827,8 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 - **Signed `AuthnRequest`s:** an IdP refuses unsigned requests.
 - **IdP-initiated SSO:** an install asks for it, with the `InResponseTo` check replaced by a replay row for unsolicited assertions.
 - **The `administrator`, `emails`, `public_keys` and `gpg_keys` attributes:** an install provisions site admins or keys from its IdP.
+- **Known gaps, refused by the lead's ruling of 2026-12-05 (T-01a17bda):** a `ds:Object` element in a `Signature` (`verify_signature`, `SignatureShape`: only `SignedInfo`, `SignatureValue` and `KeyInfo`), the shape XSW8 hides a copy in; and an exclusive-C14N `InclusiveNamespaces` `PrefixList` naming `#default` (`exc_c14n`, `Algorithm`), where libxml2 ignores the token and the spec renders the default namespace. Flip for each: a real IdP response carrying it. The Okta-shaped corpus carries neither.
+- **Fuzzing:** `crates/identity/fuzz` (cargo-fuzz) built and **not run**: this orb has no nightly toolchain, and the gate needs none. `fuzzed_responses_never_panic` (20,000 mutations on stable) is what ran.
 
 ### `saml-reserve`: `saml` and `sso` are refused to new login claims under `Names` 0x10.5, and a committed holder keeps its login, 2026-12-05
 
@@ -14839,3 +14841,17 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 **Evidence.** `crates/identity/tests/decide.rs`, `a_login_claimed_before_the_saml_routes_keeps_replaying_and_a_new_claim_is_refused`; plant459.
 
 **Flip.** Move them into `RESERVED` once no install holds either login and every member reads 0x10.5.
+
+### `fork-parent-full`: a fork's `parent` and `source`, and its 202, render as GHES's `repository` and `full-repository` (F327), 2026-12-05
+
+**Status.** Built on `m7-f327` at $0 with the lead's ruling of 2026-12-05 (T-01a17bda) on `decisions/OPEN-QUESTIONS.md`, F327. No new format, chain or failure domain. Rides the next edge day.
+
+**Decision.** `GET /repos/{o}/{r}` on a fork renders `parent` and `source` from a narrow read of each one's own `GET` (`Rows::Api` with an empty tail, `Gate::Invitees`, no viewer), through `graftyard_api::repos::full_repository` with `permissions` removed and `fork` set; a member that made no pick for a count is read again over both tiers. When the member, its owner's login or that read does not answer, the old `minimal-repository` stands. The `POST .../forks` 202 renders the fork itself as `full-repository`: its own names over no rows, the parent's `default_branch`, visibility, description, homepage, topics and features (its first touch copies them), 0 counts, and no `permissions`; its `parent` comes from the read the request already holds, and its `source` as above. A parent the viewer cannot read is still named, as `minimal-repository` named it, now with its settings: GHES's `parent` of a fork of a private repository is equally visible to the fork's readers [inference].
+
+**Why.** GHES 3.22's `full-repository` gives `parent` and `source` as `repository`, which requires `clone_url`, `ssh_url`, `default_branch`, the counts and the dates; a client like `gh` reads `parent.clone_url`. validate.py failed the pending fork's `GET` on it.
+
+**What it beat.** Rendering from the network chain alone (no settings there); reading only the parent's `settings` row as `parent_settings` does (the counts and dates stay wrong).
+
+**Evidence.** [measured, local workerd, $0] `tests/f324bed/run.sh`, 23 of 23: the 202, the pending `GET` and the created `GET` each with `parent` and `source` carrying the parent's `clone_url`, `trunk`, `public` and `created_at`, and no `permissions`; all five kept replies valid against `ghes-3.22.json` (validate.py exit 0). Edgeboot passes in both modes.
+
+**Flip.** If one more read per fork `GET` shows in a latency row, cache the member's render per isolate under `READ_CACHE`.
