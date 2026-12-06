@@ -36,7 +36,11 @@
 //   probe     lines 6.2 and 6.3, run by `rescue` 30 s after the run expired, before the confirming run: `/_bed/catchup` on the fork's shards
 //             0, 1 and 2 (each answer's `rescued`), then a fork clone pinned to each: every committed P tip, X, fsck
 //   afterdrop line 6.4: once the expiring run's held packs are gone from every bucket, every shard torn down
-//             (`teardown.py --sweep`), then the fork cloned pinned to each shard: every committed P tip, X, fsck
+//             (`teardown.py --sweep`), then the fork cloned pinned to each shard: every committed P tip, X, fsck. A
+//             clone the edge answers 503 is tried again for up to 90 s (`f229clone.mjs`), and every non-2xx answer
+//             (status, first 300 bytes, path, time) is kept in the phase's log and `state.afterdrop`. Run alone
+//             (`F229_STAGE=afterdrop` in `f229chain.sh`) on a fork whose rescue stage already ran and whose held packs
+//             are gone, such as run 5's f229w
 //   guard     line 7: a push on the fork's `main` (never on x, which may have expired) with `x-graft-test-walked: 0`
 //             (expect 503 GcBehind once an expiring network run committed), then without it (expect it to commit)
 //   state     the root's GC read (network runs, expired, confirmed, kept packs) and the fork's `Seen` (gcRoots)
@@ -49,6 +53,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { setDefaultResultOrder } from "node:dns";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cloneWithRetry } from "./f229clone.mjs";
 import { cruftRun as firstCruftRun, deadline, edgeOffset, newestRun, toOrb } from "./f229time.mjs";
 
 const [phase, ...args] = process.argv.slice(2);
@@ -188,12 +193,24 @@ function pinnedClone(name, shard, objs, tag) {
   try {
     execFileSync("git", [...h, "clone", "-q", "--mirror", remote(name), dir], { stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 });
   } catch (e) { err = String(e.stderr ?? e).split("\n").find((l) => /fatal|error/.test(l))?.slice(0, 160) ?? "failed"; }
+  return inspect(name, shard, objs, dir, err);
+}
+// A clone's `objs` present and its fsck, then the clone removed.
+function inspect(name, shard, objs, dir, err) {
   const has = (o) => { try { git(dir, "cat-file", "-e", o); return true; } catch { return false; } };
   let fsck = null;
   if (!err) { try { git(dir, "fsck", "--connectivity-only", "--no-progress"); fsck = "ok"; } catch (e) { fsck = String(e.stderr ?? e).slice(0, 200); } }
   const got = err ? null : objs.filter(has);
   rmSync(dir, { recursive: true, force: true });
   return { repo: name, shard: shard ?? "unpinned", err, fsck, has: got };
+}
+// `pinnedClone`, with a 503 tried again for up to 90 s; `attempts` and `tries` say what it took.
+async function retriedClone(name, shard, objs, tag) {
+  const dir = `${HOME}/${tag}-${name}-${shard}`;
+  const r = await cloneWithRetry({ edge: EDGE, path: `/${OWNER}/${name}.git`, user: "x", token: TOKEN, dir,
+    config: [`http.extraHeader=x-graft-shard: ${shard}`, `http.extraHeader=x-bed-token: ${BED}`],
+    rm: (d) => rmSync(d, { recursive: true, force: true }) });
+  return { ...inspect(name, shard, objs, dir, r.err), tries: r.tries, attempts: r.attempts };
 }
 // The rescue stage's committed P tips, and whether a clone row has them all and X.
 const rescueTips = () => (state.p ?? []).filter((p) => p.committed && p.rescue).map((p) => p.tip);
@@ -506,11 +523,19 @@ const phases = {
       env: { ...process.env, INSTALL: "graft-m2b", BED_TOKEN_FILE: process.env.BED_TOKEN_FILE ?? `${M}/bed.token` },
     });
     const tips = rescueTips();
-    const res = [0, 1, 2].map((shard) => pinnedClone(FORK, shard, [state.x.X, ...tips], "afterdrop"));
-    for (const r of res) out({ phase, shard: r.shard, err: r.err, fsck: r.fsck, X: r.has?.includes(state.x.X) ?? null,
-      tips: `${r.has?.filter((o) => tips.includes(o)).length ?? 0}/${tips.length}` });
-    const pass = res.every((r) => whole(r, tips));
-    out({ phase, held: held.length, pass });
+    const res = [];
+    for (const shard of [0, 1, 2]) {
+      const r = await retriedClone(FORK, shard, [state.x.X, ...tips], "afterdrop");
+      const row = { shard: r.shard, err: r.err, fsck: r.fsck, X: r.has?.includes(state.x.X) ?? null,
+        tips: `${r.has?.filter((o) => tips.includes(o)).length ?? 0}/${tips.length}`, tries: r.tries, attempts: r.attempts,
+        pass: whole(r, tips) };
+      res.push(row);
+      out({ phase, ...row });
+    }
+    state.afterdrop = res;
+    save();
+    const pass = res.every((r) => r.pass);
+    out({ phase, held: held.length, retried: res.filter((r) => r.tries > 1).map((r) => r.shard), pass });
     if (!pass) process.exitCode = 4;
   },
 

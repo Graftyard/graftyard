@@ -305,6 +305,35 @@ held packs are gone and every shard rehydrated from `keep`. The product claim be
 X is in the confirming run's live pack, which `keep` names. `afterdrop` needs to retry a 503 while a shard warms
 before it can show that.
 
+**Built at $0** (`m7-f229-afterdrop`, the lead's ruling of 2026-12-06):
+- **The retry.** `afterdrop`'s pinned clones go through `tests/m7/wp12/f229clone.mjs`. A loopback proxy forwards
+  each git request to the edge unchanged and records each non-2xx answer: status, first 300 bytes of the body, path
+  and time. A clone that got a 503 is tried again 5, 10, 20 and 30 s later, until 90 s from its first try; any other
+  failure ends it. A clone that succeeds after retries passes, and its tries and attempts stay in the phase's log and
+  in `state.afterdrop`.
+- **Why the proxy.** Run 5's 503 body is lost: git prints only the status, and no edge or site log line at 13:48:10Z
+  names the request (Workers Logs, read after the row).
+- **Tests.** `f229clone.test.mjs` runs `git http-backend` behind a stub edge. Its three cases are: two 503s, then a
+  pass on the third try with both bodies recorded and waits of 5 and 10 s; 503 every time, stopping after 65 s of
+  waits, short of 90; and a 404, which is not retried. A retry-off mutant and a budget-off mutant each fail them.
+- **`F229_STAGE=afterdrop`** in `f229chain.sh` runs `state`, the edge day, `afterdrop`, `verify` and the usual
+  teardown on the repositories `F229_NAME` names. It has no site day: the sites keep the build and vars they have.
+
+**Run 5's repositories can be reused.** 6.4 needs a rescue stage whose held packs are already gone, and f229w is in
+exactly that state. A read after the row (`/_bed/identity` and `/_bed/heads`) found root 65558 at `expired: 29` and
+`confirmed: 29`. Run 29's consumed packs (`…MF7J94QA`) and F (`…NDTM7453`) are gone from all three buckets, and
+confirming run 30's live pack, which names X, is kept. A shard's rehydrate takes `keep` from the root's GC read
+(`catchup::rehydrate`, `log.head(..).gc`), which comes from the committed fold. So the sites' `2bcee077` build with GC
+off should serve it [inference]; the row would show it.
+The edge day is kept: the pinned clone (`x-graft-shard`) and `/_bed` need a test-faults edge, and the resting edge
+`ce30b589` lacks the fork formats.
+
+**A shard wake while building this ($0 work, by mistake).** At 14:33Z an end-to-end check of `f229clone.mjs` sent an
+unpinned clone of `m2b/f229wf` to the resting edge. It woke `git#0..2#net:65558`, and the clone did not finish within
+the check's 55 s, so it showed nothing about 6.4. `teardown.py --sweep` tore the three shards down at 14:37Z
+(`kill_net` 500, then `--shardkill` 3 of 3). A read at 14:38:30Z found 0 graft-m2b shard containers running. Cost:
+about 5 minutes of three containers.
+
 ## Teardown read-back (run 3, from inside)
 
 - **Site-off day** (19:31:50Z): sites a, b and c carry only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, with
