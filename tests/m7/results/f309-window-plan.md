@@ -64,10 +64,12 @@ Before the window, the row confirms the line will mean something:
 
 So the refusal in the window is the re-applied removal, not a key the destination never had.
 
-**The driver** will be `tests/m7/wp7/f309.sh` (not yet written). It is m7p.sh's chain (`row_cap` from `$L/cap`, `read_cost` with
-`unknown` draining, `step_max`, the `EXIT` trap) over m7t.sh's steps, with two changes: a `src-genesis` step that
-posts the genesis with `release post`, and `apply` with `--no-tokens`. It also adds the window steps below. The driver
-and a $0 drill of the window are written and run before any hosted step (below). Nothing else in the product changes.
+**The driver** is `tests/m7/wp7/f309.sh`. It runs m7p.sh's chain (`row_cap` from `$L/cap`, `read_cost` with `unknown`
+draining, `step_max`, the `EXIT` trap) over m7t.sh's steps, with two changes: a `src-genesis` step that posts the
+genesis with `release post`, and `apply` with `--no-tokens` (`NO_TOKENS=1` in m7t.sh). It adds `ready`, `canary` (option (1) only), the
+window steps below and its own `down`. That `down` reverts the app first and never deletes one; m7p.sh's `down` deletes
+its own tcp/2222 app by hostname. m7p.sh's chain gains `CHAIN_SCRIPT`, `CHAIN_MAX`, `STEP_LIMITS` and `STEP_DEFAULT`,
+so f309.sh reuses it, and m7t.sh's `apply` takes `NO_TOKENS`. Nothing in the product changes.
 
 **Cost and stops.**
 
@@ -98,13 +100,9 @@ while the app points at it.
    `dns`, `traffic_type`, `origin_worker_id`, `origin_worker_name`, `modified_on`). The step refuses unless there is
    exactly one app named `ssh.graftyard.dev`, `tcp/22`, `traffic_type: worker`, whose origin is the current tag of
    `graft-m3f-edge`.
-2. `ssh-keyscan` of `ssh.graftyard.dev` must serve the slot-A key. Its output becomes the window's `known_hosts`, and
-   every clone runs `StrictHostKeyChecking=yes`, so a success also proves the host key did not change.
-3. **The production canary.**
-   - A new ed25519 key is added to graft-m3f's `m3-member` (`POST /user/keys` over HTTPS).
-   - `git clone git@ssh.graftyard.dev:m3-member/bf46-ssh.git` must pass. If it does not, production SSH is already
-     down, and the window does not open.
-   - The key exists only on graft-m3f, so the canary passes only when the app's origin is graft-m3f.
+2. **The production probe** (`probe before`, below) must pass. If it does not, production SSH is already in trouble,
+   and the window does not open. Its keyscan becomes the window's `known_hosts`, and every clone runs
+   `StrictHostKeyChecking=yes`, so a success also proves the host key did not change.
 4. The destination is ready:
    - `check.mjs` passed;
    - the `late` key's row reads `sshRemoved: true`;
@@ -137,14 +135,47 @@ answer by 180 s reverts**, and F309 records that result. The window's own limit 
 
 **After the revert** (step `window-post`):
 
-1. **The production canary**, retried every 10 s for at most 300 s: a clone of `m3-member/bf46-ssh` through
-   `ssh.graftyard.dev` with the canary key must pass. That proves production SSH is back on graft-m3f.
+1. **The production probe** (`probe after`), retried every 10 s for at most 300 s, must pass with the same pinned host
+   key. That shows production SSH is back on graft-m3f, to the strength stated below.
 2. **The control:** a clone with the destination's `keep` key through `ssh.graftyard.dev` must now be refused, so no
    traffic still reaches the destination.
-3. `$L/reverted` is written, the watchdog service stops, the canary key is deleted from `m3-member`, and the schedule
-   is cleared.
-4. **Expected:** production SSH answers on graft-m3f within about 2 minutes of w4. Counted from w0 to the canary's
+3. `$L/reverted` is written, the watchdog service stops, and the schedule is cleared (and, under option (1), the
+   canary key is deleted from `m3-member`).
+4. **Expected:** production SSH answers on graft-m3f within about 2 minutes of w4. Counted from w0 to the probe's
    pass, production SSH is off graft-m3f for about **3 to 5 minutes**. HTTPS on graft-m3f is not touched.
+
+**The production probe, a weaker canary than a full clone** (the lead's ruling, 2026-12-06: option (3)). The plan
+first called for a clone through `ssh.graftyard.dev` with a key added to graft-m3f's `m3-member`. **No graft-m3f
+credential is reachable.** The M6 threads that last held `~/.graft-m3f` (T-01a20679-a80d and T-01a20679-a14f) no
+longer exist, no live orb or 1Password item holds it, and minting one through the admin or bed routes needs a
+credential of the same install. Setting a new `BED_TOKEN` on graft-m3f's edge would be a production edge change that
+the window ruling does not cover. So the probe uses no credential. `probe before` and `probe after` each require all
+of the following:
+
+| Check | What it shows |
+| --- | --- |
+| `ssh-keyscan` serves the slot-A ED25519 key `SHA256:TMEOnX…`, the same key pinned at `probe before` | the connection reaches graft-m3f's `graft-sshd` (or one holding the same Secrets Store key) |
+| A session with a new random ed25519 key, user `git`, gets `Permission denied (publickey)` | `graft-sshd` ran its `authenticate`, which asks the edge's key lookup (`/_graftyard/ssh/key`) and refuses on its 404 (`containers/ssh/server/main.go`). So the edge, its SSH front and the `Tokens` read answer, not only the TCP path |
+| The Spectrum app's `GET` matches `spectrum-before.json`: the same `id`, `protocol`, `dns`, `traffic_type` and `origin_worker_id`, so the origin is `graft-m3f-edge` | the zone routes `ssh.graftyard.dev` to graft-m3f |
+| An anonymous `GET /m3-member/bf46-ssh.git/info/refs?service=git-upload-pack` through graft-m3f's edge answers 200 with a `HEAD` line | the edge serves git reads for the canary repository (HTTPS, not SSH) |
+
+All four passed against production from 06:42:04Z to 06:42:10Z on 2026-12-06, through `probe before` itself, reads
+only and no PUT [measured]: slot A served, a random key refused with `Permission denied (publickey)`, and info/refs
+200 with HEAD `8b9f9ba3`. The first such run failed the info/refs check against a live 200: the probe
+kept only the last 300 bytes of the 434-byte body, which cut off the `HEAD` line. It now keeps the first 64 KiB, and
+the drill's stub answers a body of production's length.
+
+**Why it is weaker:** it never runs git over SSH for an authorized key. A fault that only affects an accepted
+session, after `authenticate` (graft-sshd's exec of `git-upload-pack`, its smart-HTTP call to the edge, or the pack
+stream), would pass the probe and still break clones. The refusal also proves only that the key lookup answered 404,
+which a `Tokens` shard that is down could not produce: graft-sshd retries a 503 for 20 s and then refuses with the
+same message, and the probe cannot tell those apart [inference from `authenticate`]. The control after the revert,
+the destination's `keep` key refused through `ssh.graftyard.dev`, shows that no connection still reaches the
+destination.
+
+**Option (1), if graft-m3f's member PAT reaches this orb before Monday:** `f309.sh canary` adds a key to `m3-member`,
+and both probes also run the full clone of `bf46-ssh` with it. `window-post` deletes the key. Without the PAT, `canary`
+does nothing, and the probe runs its four checks. The row does not wait for the PAT.
 
 **If the orb itself is lost in the window,** neither the chain nor the watchdog is left. The GO request will carry the
 one revert command, so the lead can run it from its own orb:
@@ -169,14 +200,14 @@ shows no daily pattern in two days of counts (above). What matters is:
 
 **Proposed:** 2026-12-07 (Monday), row from 15:00Z, window at about 16:00Z, which is 09:00 in Arizona (UTC−7). The
 alternative is the first such morning after the GO. The lead holds graft-m3f's other SSH rows and deploys from 15:45Z
-until the canary passes after the revert.
+until the probe passes after the revert.
 
 ## The $0 drill, before the row
 
-`tests/m7/wp7/f309drill.sh` (not yet written), on the pattern of `tests/m7/wp7/capdrill.sh`, runs the real `window` and watchdog steps
-against a stub Spectrum API (a local HTTP server that records PUTs) and stub clones. It makes no Cloudflare call. The
-drill passes only if each case below ends with the stub's origin back to the recorded value and no `DELETE` or `POST`
-of an app:
+`tests/m7/wp7/f309drill.sh` runs the real `window-pre`, `window`, `window-post`, `revert` and `watchdog` steps and the
+real `graftyard ssh spectrum` against a stub Cloudflare API (a local HTTP server holding one app and recording every
+request) and stub clones whose answer follows the app's origin. It makes no Cloudflare call. The drill passes only if
+each case below ends with the stub's origin back to the recorded value and no `DELETE` or `POST` of an app:
 
 - a clean window (one PUT out, one back);
 - the chain killed with `-9` at w2: the watchdog reverts at its deadline;
@@ -184,19 +215,40 @@ of an app:
 - a revert PUT that fails twice: the trap or watchdog retries until a `GET` matches;
 - an app missing at w0: the step refuses before any PUT.
 
+**Result, 2026-12-06, $0: PASS, all five cases** (with the clone canary; the six-case rerun with the probe is below). Each case ended with the origin as recorded and no `POST` or
+`DELETE`:
+
+| Case | PUTs | What reverted |
+| --- | --- | --- |
+| clean | 2 | the window's w4 |
+| kill9 | 2 | the watchdog at its deadline, after the window's tree was killed with -9 mid-w2 |
+| hang | 2 | the window's cap at WIN_MAX (12 s in the drill); the watchdog then found it reverted and disarmed |
+| badput | 4 | the revert's third try, after two PUTs answered 500 |
+| missing | 0 | nothing to revert: `window-pre` refused no app, and `window` refused an app recorded and gone |
+
+- **A mutant whose revert sends no PUT fails 4 of the 5 cases** (`missing` has nothing to revert).
+- **The chain path:** `f309.sh chain window-pre window window-post` through m7p.sh's chain also passed, with the $3
+  cap read from `$L/cap`, the under-$2 gate, and the watchdog disarmed after the revert.
+- `tests/m7/wp7/capdrill.sh` still passes on the changed chain.
+
+**Rerun with the production probe, 2026-12-06, $0: PASS, six cases.** The five above, now with the four probe checks
+before and after (all 8 lines logged in `clean`), and a sixth, `probe`:
+- a changed host key at `window-pre`: refused, no PUT;
+- an info/refs 503 at `window-pre`: refused, no PUT;
+- after a clean window, a `window-post` whose info/refs keeps answering 503: exits non-zero after `POST_MAX`, with
+  the app already reverted.
+
 ## Prerequisites for the GO
 
-- **graft-m3f's `m3-member` PAT, for the canary.** This orb does not hold graft-m3f's state (`tests/am1/lf13/env-m3f.sh`
-  reads `$HOME/.graft-m3f/m3/m3-tokens.txt`). The lead sends the `member` line as a file, or names the thread that
-  holds it.
+- **graft-m3f's `m3-member` PAT is optional** (option (1), above). The probe needs no graft-m3f credential.
 - **The canary repository.** `m3-member/bf46-ssh` answered `ls-remote` over HTTPS at 05:20Z. `m3-member/ssh-m3fcut`,
   the cutover's repository, answered 503 twice: "the repository's tier rows did not answer; retry (repo:3932162:
-  repo:3932162#2#f1: 409)" [measured]. That is not this row's to fix. It is reported to the lead.
+  repo:3932162#2#f1: 409)" [measured]. That is not this row's to fix: it is OPEN-QUESTIONS F331.
 
 ## Risks
 
 - **Propagation of an update is unmeasured.** Some Cloudflare edges may still send connections to graft-m3f for a
-  while after the PUT. The bracket at w1 to w3 covers that inside the window. After w4, the 300 s canary loop and the
+  while after the PUT. The bracket at w1 to w3 covers that inside the window. After w4, the 300 s probe loop and the
   control cover it.
 - **First use on the source:** set A's first writes each create their shard's group, about 13 s each (F215). So set A
   takes a few minutes, not seconds [measured on graft-m7r-src, inference here].
@@ -210,4 +262,4 @@ of an app:
 
 A push over SSH, which `check.mjs` already covers over HTTPS for the restored install and which would lengthen the
 window. BM-7's other lines, which passed on graft-m7t, graft-m7b and graft-m7r2. Any change to graft-m3f beyond the
-app's origin for the window and one canary key, added and then deleted.
+app's origin for the window (and, under option (1), one canary key, added and then deleted).
