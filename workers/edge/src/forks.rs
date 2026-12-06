@@ -67,6 +67,20 @@ pub(crate) fn pending(
     (graftyard_git::tiers::fork(core).is_none() && graftyard_git::tiers::detached(core).is_none()).then_some(row)
 }
 
+/// The network a read of `repo` keys its shards and buckets by (`Repo::fix`): the `fork` row's, or, while the fork is
+/// pending (`pending`), the owner's `ForkPending` row's, since that row commits with the fork's name before the 202
+/// and so before any client can read it. `None` reads as the repository's own id, a root's. F332 (2): a fork's first
+/// read on a member that had not applied its first touch found no `fork` row and started `git#S#net:<fork>`, a shard
+/// no later request used, billing up to F168's 6 h. On an install without Authz 0x12.25 there is no pending row, so
+/// that case stays possible there (the lead's ruling of 2026-12-06: no leader re-read in its place).
+pub(crate) fn network(
+    authz: Option<&graftyard_identity::AuthzFold>,
+    repo: RepoId,
+    core: &dyn graftyard_fold::Read,
+) -> Option<NetworkId> {
+    graftyard_git::tiers::fork(core).map(|f| f.network).or_else(|| pending(authz, repo, core).map(|p| p.network))
+}
+
 /// The 404 a client write to a pending fork answers (`pending`), on what a repository read holds.
 pub(crate) fn pending_write(rd: &Read) -> Option<Reply> {
     pending(rd.dir.authz.as_ref(), rd.repo.id, &rd.core).map(|_| Reply::not_found())
@@ -708,6 +722,39 @@ mod tests {
             at: Timestamp(9),
         };
         assert_eq!(owed, want);
+    }
+
+    /// F332 (2): a fork whose first touch this read's member has not applied (no `fork` row) keys by the network its
+    /// owner's `ForkPending` row names, not by its own id, so its first read starts no `git#S#net:<fork>` shard. A
+    /// `fork` row wins over the pending row; a detached fork (its own network, the `detached` row) and a root with no
+    /// pending row key by their own id; another repository's pending row moves nothing.
+    #[test]
+    fn a_pending_forks_first_read_keys_by_its_pending_rows_network() {
+        use graftyard_fold::{MemStore, Store, Stored, Val};
+        use graftyard_identity::{AuthzEvent, AuthzFold, PendingFork};
+        use graftyard_raft::Fold;
+        let (fork, parent, other) = (RepoId(DbId(65_554)), RepoId(DbId(65_553)), RepoId(DbId(65_560)));
+        let root_net = NetworkId::of_root(parent);
+        let mut owner = AuthzFold::new(AccountId(DbId(7)));
+        owner.apply(&AuthzEvent::ForkPending { repo: fork, row: Some(PendingFork { parent, network: root_net }) });
+        let put = |rows: &mut MemStore, table: &str, v: Vec<u8>| {
+            rows.put(table, vec![], Stored { written: Default::default(), cols: vec![Val::Blob(v.into())] });
+        };
+        let empty = MemStore::default();
+        assert_eq!(super::network(Some(&owner), fork, &empty), Some(root_net), "the pending row's network");
+        assert_eq!(super::network(None, fork, &empty), None, "no owner fold: the fork's own id, as before");
+        assert_eq!(super::network(Some(&owner), other, &empty), None, "another repository's pending row");
+        let mut with_row = MemStore::default();
+        let row_net = NetworkId(DbId(65_500));
+        let row = graftyard_git::tiers::ForkRow { network: row_net, fork_of: Some((parent, Default::default())) };
+        put(&mut with_row, "fork", postcard::to_allocvec(&row).unwrap());
+        assert_eq!(super::network(Some(&owner), fork, &with_row), Some(row_net), "the fork row wins");
+        let mut detached = MemStore::default();
+        put(&mut detached, "detached", postcard::to_allocvec(&(parent, graftyard_types::Index(3))).unwrap());
+        assert_eq!(super::network(Some(&owner), fork, &detached), None, "a detached fork roots its own network");
+        let mut done = owner.clone();
+        done.apply(&AuthzEvent::ForkPending { repo: fork, row: None });
+        assert_eq!(super::network(Some(&done), fork, &empty), None, "a finished fork's row is gone");
     }
 
     /// A repository with no forks renders main's three zeros and `fork: false`, and keeps main's ETag resource; no

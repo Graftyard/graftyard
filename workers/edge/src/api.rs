@@ -657,7 +657,7 @@ pub(crate) async fn read_repo(
     // `settings` and the `collaborator` rows. A private repository whose owner's `Authz` did not answer is 503, not a
     // 404 the caller would take as "no such repository".
     let core = TierRows::store(&rows.core);
-    repo.fix(graftyard_git::tiers::fork(&core).map(|f| f.network));
+    repo.fix(crate::forks::network(authz.as_ref(), repo.id, &core));
     // The network's record for its shards and buckets (`crate::Repo::net_record`, F320), once the network is fixed.
     if let Err(e) = repo.net_record(c).await {
         return Ok(Err(unavailable(&format!("the network's placement did not answer; retry ({e})"))));

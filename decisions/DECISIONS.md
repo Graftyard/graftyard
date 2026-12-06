@@ -12185,6 +12185,23 @@ Container calls:
 
 **Flip.** If the access rows ever stop being read on every request, such as a gate served wholly from a cache that carries no rows and no `net`: then the `o/r` path reads the network from `RepoOwner` (A) or carries it in the resolve.
 
+### `fork-pending-network`: a pending fork's read keys by its owner's `ForkPending` network (F332 (2)), 2026-12-06
+
+**Status.** Ruled by the lead (T-01a17bda), 2026-12-06, option (A) of `tests/m7/results/f332-fork-shard-plan.md`, with no fallback. Built on `m7-f332` at $0. No format, `decide` or fold change, so nothing new runs on committed history. Not hosted.
+
+**Decision.** The read gate (`fresh_gate_on`) and every tier read (`api::read_repo`) fix the request's network with `forks::network`: the access rows' `fork` row, or else the owner's `Authz` `ForkPending` row (0x12.25) while the fork is pending (no `fork` and no `detached` row). The owner's fold is the one each read already holds.
+
+**Why.** F332 run 4b: a fork's first read landed on a member that had not applied its first touch, found no `fork` row, and keyed by the fork's own id, which started `git#0#net:65554`, a shard no later request used [inference from timestamps; `tests/m7/results/f332-fork-shard-plan.md`]. The pending row commits with the fork's name before the 202, so it is there for every client read of the fork.
+
+**What it beat.**
+- (D) A leader re-read when the access rows hold no `settings` row: a round trip on every brand-new repository's first read. The lead's ruling: no fallback while 0x12.25 is off.
+- (B) `RepoOwner`'s network on the `o/r` path: the `Names` read `fork-network-read` chose to avoid.
+- (C) A retry for an early read, and (E) a shard that refuses a fork's call: (C) breaks clients that clone at once; (E) still starts the container.
+
+**Evidence.** [measured, native] `workers/edge/src/forks.rs`, `a_pending_forks_first_read_keys_by_its_pending_rows_network`; `tests/m0carried/plant362.py` mutants 53 and 54; both edgeboots.
+
+**Flip.** If an install keeps 0x12.25 off for good, the stray shard stays possible there (graft-m2b today), and (D) is the fallback to build. If a hosted fork row still shows a `git#S#net:<fork>` with 0x12.25 on, the cause is not the pending row's absence.
+
 ### `fork-create`: a fork's commit point is its own `CreateFork` with the parent and network, and `ForkAdded` names the parent, 2026-11-27
 
 **Status.** Wire numbers cleared by the lead (T-01a17bda), 2026-11-27: `AuthzOp` 40 `CreateFork`, `AuthzEvent` 21 `ForkCreate`, `audit::Owed` 7 `Fork`, Authz 0x12.16; `ForkAdded { repo, parent }` approved. Built in AM3-WP2a's head 3 at $0 (`build/BUILD-PLAN.md`, AM3-WP2a, Progress). Not hosted.
