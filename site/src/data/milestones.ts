@@ -230,7 +230,7 @@ const plan: Milestone[] = [
         'Feed cursors kept through 30 idle minutes of the metadata group: 6 of 6 polls answered, none lost to a restart' + row('BF-62'),
       ] },
       { title: 'Still to pass', items: [
-        'A fast first write after the metadata group sits idle: 4.1 s against a 2 s line, mostly sign-in and name lookups waking up' + row('BF-62'),
+        'A fast first write after the metadata group sits idle: 3.3 s against a 2 s line, each lookup waiting on a woken group' + row('BF-62'),
         'Leaving single-site evaluation mode: the moves, writes and vendor refusal passed hosted; member registry rows still name the old site' + row('BF-64'),
         'SAML, SCIM and LDAP, deployment records and statuses, and a container registry' + row('BF-86'),
         'S/MIME-signed commits, set aside for now' + row('BF-83'),
