@@ -64,6 +64,8 @@ case "$step" in
 prep)
   # Keys, tokens, the 70 formats the sixth run enabled (32.48 and 32.54 among them), and the meter's start.
   [ -f "$K/start.iso" ] && { echo "$K already prepared"; exit 0; }
+  # Before any spend: no driver hides an import under a local (run 8's `let seed` sent 70% of its load to issue NaN).
+  node --test tests/m7/wp4/shadow.test.mjs >"$L/shadow.log" 2>&1 || { echo "shadow test failed"; tail -n 20 "$L/shadow.log"; exit 1; }
   ( cd "$K" && umask 077 && for k in customer release; do
       openssl genpkey -algorithm ed25519 -out $k.key 2>/dev/null && openssl pkey -in $k.key -pubout -out $k.pub || exit 1
     done

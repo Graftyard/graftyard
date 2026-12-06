@@ -126,15 +126,15 @@ if (line === "before") {
   // chain tears down.
   const applied0 = Math.max(...sizes.map((s) => s.applied ?? 0));
   const tSeed = Date.now();
-  let seed = null;
+  let gate = null;
   while (Date.now() - tSeed < Number(process.env.SEED_MAX_MIN ?? 10) * 60_000) {
     const l = await leaderOf(C).catch(() => null);
     const st = l === null ? null : (await size(l)).split?.state;
-    if (st?.seed) { seed = { at: st.seed[0], key: st.seed[1], lead: l }; break; }
+    if (st?.seed) { gate = { at: st.seed[0], key: st.seed[1], lead: l }; break; }
     await sleep(5_000);
   }
-  const seedOk = !!seed && seed.at > applied0;
-  ev({ seedGate: { seed, applied0, ok: seedOk, waitedS: Math.round((Date.now() - tSeed) / 1000) } });
+  const seedOk = !!gate && gate.at > applied0;
+  ev({ seedGate: { seed: gate, applied0, ok: seedOk, waitedS: Math.round((Date.now() - tSeed) / 1000) } });
   if (!seedOk) process.exit(4);
   const t0 = Date.now();
   // The load: one command every 1000/RATE ms, in flight at most IN_FLIGHT, by kind. Merges and releases are rarer.
