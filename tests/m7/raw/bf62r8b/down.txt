@@ -1,0 +1,43 @@
+2026-12-06T07:41:32Z MARK down: start
+{"script": "graft-m7w9-site-c", "events": 21406, "capped": 7, "failed": 0}
+{"script": "graft-m7w9-site-b", "events": 21570, "capped": 7, "failed": 0}
+{"script": "graft-m7w9-edge", "events": 14220, "capped": 6, "failed": 0}
+{"script": "graft-m7w9-site-a", "events": 30699, "capped": 13, "failed": 0}
+last read before teardown: $1.31
+git#0#net:196608 200
+{"torn_down": 7, "codes": {"200": 7}}
+sweep: no shard container running
+sweep exit 0
+consumer 675cecaa48bb4edcbb35909b053c6451: true
+consumer 4bca7b34171e4d0f878ee5c868be5586: true
+consumer 06367ac852204e129ac34966d27d51a4: true
+script graft-m7w9-edge: true
+script graft-m7w9-hooksink: true
+script graft-m7w9-ops: true
+script graft-m7w9-site-a: true
+script graft-m7w9-site-b: true
+script graft-m7w9-site-c: true
+script graft-m7w9-tools-edge: true
+container app f02a49e0dba54975b2cafaa58201bfd7: true
+container app e31f5e0a9bf0499cac313639b524e60c: true
+container app d5fad963ce284241b3a3b21cb5199d74: true
+graft-m7w9-site-a-packs: {"emptied": 19, "refused": [], "left": 0}
+graft-m7w9-site-a-packs: {"bucket_delete": 200, "errors": []}
+graft-m7w9-site-b-packs: aborted an upload
+graft-m7w9-site-b-packs: {"emptied": 18, "refused": [], "left": 0}
+graft-m7w9-site-b-packs: {"bucket_delete": 200, "errors": []}
+graft-m7w9-site-c-packs: aborted an upload
+graft-m7w9-site-c-packs: {"emptied": 4, "refused": [], "left": 0}
+graft-m7w9-site-c-packs: {"bucket_delete": 200, "errors": []}
+queue 7ed61755f0594df4be7c164177946a4e: true
+queue 4a45c1d36c0442e8809a53a46acc79f2: true
+queue 5f5b5e9aa2524c16b95ec954b62effee: true
+secret 1bb32c85974f47ae8e0896bcad4511dc: true
+secret 46ee32edd99246c88633c1eefd6fa781: true
+secret 625a6cc6394a4a0491075865f8f8cf26: true
+secret da37aba7d9114420b689d10558af7de7: true
+secret b88dd017253240ce846f7f0ac9f7974e: true
+Deleted graft-m7w9-gitshard:cdb5c332 (sha256:9aafdae60af04badc961a1c71b419d60e52a8b861b928c6e7c91f602d4c119b1)
+read-back graft-m7w9: {"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}
+2026-12-06T07:43:30Z MARK down: done
+exit 0
