@@ -120,13 +120,15 @@ pub trait Family: 'static {
         None
     }
     /// After an input that applied entries `from+1..=to` (or wrote nothing but stepped): a repository member feeds
-    /// its activity-feed ring (`crate::feed`). Synchronous, inside the input, so the ring sees the tiers the input left.
+    /// its activity-feed ring (`crate::feed`). Synchronous, inside the input, so the ring sees the tiers the input left,
+    /// and what it adds to `stmts` runs in the input's transaction.
     fn stepped(
         _m: &raft::Member<Self::C>,
         _join: &Join,
         _from: raft::Index,
         _to: raft::Index,
         _out: &raft::Out<Self::C>,
+        _stmts: &mut Vec<Stmt>,
     ) {
     }
     /// The family's work on the member's alarm, before the Raft tick: a repository member's snapshot batches and
@@ -1013,10 +1015,17 @@ impl Family for Repo {
         let (c, m) = (crate::tier::handle(&*fold.core).read_counts(), crate::tier::handle(&*fold.meta).read_counts());
         (c.0 + m.0, c.1 + m.1)
     }
-    /// Feeds the activity feed's ring each applied entry (`crate::feed`), and marks a gap or an install, which stop
-    /// the member following until it catches up. The ring waits for the owner's `Authz` (`crate::feed::Feed::owner`,
-    /// read on the first poll) and keeps the entries meanwhile.
-    fn stepped(m: &raft::Member<Self::C>, join: &Join, from: raft::Index, to: raft::Index, out: &raft::Out<Self::C>) {
+    /// Feeds the activity feed's ring each applied entry (`crate::feed`), stores what it took in the input's
+    /// transaction (`crate::feedrows`), and marks a gap or an install, which stop the member following until it
+    /// catches up. The ring waits for the owner's `Authz` (`crate::feed::Feed::owner`, read on the first poll).
+    fn stepped(
+        m: &raft::Member<Self::C>,
+        join: &Join,
+        from: raft::Index,
+        to: raft::Index,
+        out: &raft::Out<Self::C>,
+        stmts: &mut Vec<Stmt>,
+    ) {
         let ChainId::Repo(repo) = join.chain else { return };
         let f = crate::feed::of(&join.me.do_name, m.boot());
         let mut f = f.borrow_mut();
@@ -1056,6 +1065,7 @@ impl Family for Repo {
                 ring.feed(repo, owner, &fold.core, meta, (e.index, e.at, evs));
             }
         }
+        f.store(stmts);
         if to > from || (gap, !out.install.is_empty()) != (false, false) || was != (f.gap, f.installing) {
             f.fed(crate::now_ms());
         }
@@ -1658,6 +1668,7 @@ impl Family for Repo {
     }
     fn restored(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::load::restored(host);
+        crate::feed::restored(host);
         crate::split::restored(host);
     }
     fn needs_leader(host: &std::rc::Rc<crate::host::Host<Self>>) -> bool {

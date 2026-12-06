@@ -50,6 +50,11 @@ const BUSY_MS: i64 = 20;
 pub const IDLE_MS: i64 = 30_000;
 
 pub const SCHEMA: &[&str] = &[
+    // `crate::feedrows`: the member's stored feed ring.
+    crate::feedrows::SCHEMA[0],
+    crate::feedrows::SCHEMA[1],
+    crate::feedrows::SCHEMA[2],
+    crate::feedrows::SCHEMA[3],
     // The running snapshot job of each tier.
     "CREATE TABLE IF NOT EXISTS snap_run (tier INTEGER PRIMARY KEY, row BLOB NOT NULL)",
     // Its bytes not yet in a part, in chunks of at most BUF_CHUNK: a part is 8 MiB and a row at most 2 MB.
@@ -459,9 +464,11 @@ fn begin(
         return Ok(false);
     }
     let due = || -> Result<bool> {
-        // A split parent's slim pass just ended: the slimmed tier is snapshotted at once (`slim_snapshot_due`).
+        // A split parent's slim pass just ended, or its split waits for a seed: the metadata tier is snapshotted at
+        // once (`slim_snapshot_due`, `seed_snapshot_due`).
         if snapshot_due(last, m.applied, m.at, 0)
-            || (t == Tier::Metadata && git::split::slim_snapshot_due(core, &*store))
+            || (t == Tier::Metadata
+                && (git::split::slim_snapshot_due(core, &*store) || git::split::seed_snapshot_due(core)))
         {
             return Ok(true);
         }

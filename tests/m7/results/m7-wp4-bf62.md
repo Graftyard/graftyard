@@ -812,6 +812,13 @@ plus the orphan.
 
 ## Sixth run (2026-12-04, main `4e52e2b0`): F315 and F316 hold hosted; every measured BF-62 line passes
 
+**Correction (2026-12-06, `decisions/DECISIONS.md`, "`seed-after-split`").** This run's split held under load (no
+`SQLITE_FULL`, no metadata 503, deliveries in order) but moved none of the seeded rows. `MetaSeed` named the metadata
+snapshot at index 4, taken before `seedrows.mjs` wrote the 140,000 rows (`written` 839), so the child restored a
+tier without them, and the slim, which empties only rows written at or before the seed, emptied none. The members grew
+from about 422 MB to 464 to 467 MB through the split. BF-62's half-move clause (`MetaHalf`) was never exercised. Read
+"PASS" below as the load lines only, not as a split that freed storage. See "Run 7", "`metaHalf`: the cause".
+
 **Result: PASS on the four BF-62 lines `row.mjs` measures; the `MetaHalf` line is still not measured.** Under the
 split's load, 18,826 commands in 23.9 min, 0 answered 503 (145 merges did in the fifth run), and `merge_plan`'s git cache
 logged no 4,096-connection error. The pre-split feed cursor continued (200, cursor returned, no 410). Every voter's
@@ -896,7 +903,7 @@ first comment above, and none moved a voter's whole-tier `rows` count (0 of 3 ea
 | --- | --- |
 | Zero `SQLITE_FULL` | Pass (0, 0, 0) |
 | No metadata write gets 503 | **Pass** (0 of 18,826) |
-| `MetaHalf` within 60 s, none lost or doubled | Not measured by `row.mjs`, as in every run |
+| `MetaHalf` within 60 s, none lost or doubled | Not measured by `row.mjs`, as in every run; and not exercised: the seed at index 4 held none of the seeded rows, so none moved (correction above) |
 | Comment never delivered before its issue, 100 of 100 | Pass (100 of 100) |
 | Pre-split feed cursors continue with no 410 | **Pass** (200 at `after`, from the cursor's own follower's ring) |
 
@@ -929,3 +936,345 @@ runs: $11.12 + $3.41 = $14.53 on the prefix, plus the fourth run's orphan ($0.35
 | Durable Object namespaces, image | Namespaces gone with their scripts; image `graft-m7w4-gitshard:4e52e2b0` deleted |
 | 21:42:33Z, read-back | No script, container application, bucket, queue, secret or Durable Object namespace with the prefix; the image list holds none for `m7w4` |
 | 22:06:43Z, container usage by application | Sites a, b and c's gitshard applications (`dda1385b`, `d5203fb7`, `78df766f`, deleted 21:36:40Z) have usage through the 21:30Z bucket (113.0, 109.1 and 23.0 GiB-min) and none in the 21:45Z or 22:00Z buckets: no container of this run outlived its application, unlike the fourth run's site b. Usage in those buckets belongs only to applications outside the prefix |
+
+## The idle restarts after the sixth run, traced ($0)
+
+The lead's ruling of 2026-12-04: find what a restart is, what wakes the members, and why the first read after an idle
+spell sheds, before any fix. Read from the three site scripts' saved Workers Logs (every event, 21:21 to 21:26 and
+21:30:20 to 21:31:10) and the edge's 503 line, then reproduced in local workerd (`tests/idlebed`). Nothing hosted ran.
+
+### What a restart is: an idle eviction, woken by the reads that saw it
+
+No event in the window ends `exceededMemory`, `exceededCpu`, in an exception or with a deploy; every outcome is `ok`,
+except three `canceled` alarms of other objects on site b [measured]. Sites b and c's repository members (`72d4be14…`,
+`4e0a464e…`) took their last request at 21:24:06 and then nothing for 374 s; site a's (`84ee3c9d…`) took alarms about
+every 2 s until 21:25:04 and then nothing for 316 s. The next event on all three was one of the four `/status` reads my
+probes sent at 21:30:21 [measured]. A restore draws a new `boot`, and `boots` stayed `[0, 0]`, because a boot more than
+`BOOT_IDLE` (5 s) after `saved_at` is an idle eviction and is not counted (`design/DESIGN.md`, Shape, `boots`). So the
+"restart about once a minute" was the cadence of my own `/status` reads, each waking an evicted object. No self-armed
+alarm and no reconnect woke the members in the silent spans, and site a's 2 s alarms stopped on their own.
+
+### Why the feed cursor got 410
+
+A member's feed ring lives in memory, keyed by object and boot (`workers/site/src/feed.rs`, `of`; `feed-per-member`),
+and a new boot starts it at the first poll (`Ring::start`). Site b's ring held the cursor at 21:21:53 (floor 839) and
+read floor = through = 8,929 at 21:22:58, the first poll after its restart at 21:22:55 (the isolate's first-log line)
+[measured]. Any eviction of the member that holds a cursor loses it, and a follower of an idle group is evicted within
+seconds of its last request. BF-62's line passed only because `after` polled within 80 s of the load. The ring rule
+(`design/AGENT-LAYER.md`, "Activity feed": "An install or a first poll ... restarts the ring") allows this 410, so
+it is a design gap, not a code bug.
+
+### Why the first write after the idle spell got 503
+
+The edge's line for `POST issues/4/comments` at 21:31:00: `spread: "shed"`, members `repo:196608#1#f1` and `#f2`, each
+`ms: 2000`, `shed: false`: neither follower answered its read-index `/read` inside `FOLLOWER_CALL` (2 s), so the write's
+tier read failed "every member asked shed the read" (`graftyard_lookup::spread_verdict`) [measured]. On the members,
+site b's `/read` ran 4,421 ms wall with 2,614 ms CPU and site c's 1,999 ms wall with 1,611 ms CPU; after the load, no
+other `/read` on them took over 500 ms of CPU except site c's first one after the load (1,473 ms at 21:21:34)
+[measured]. Site a had resumed its term by 21:31:04 (`/commit`), so the leader was not the cause.
+
+The cost is the account index's rebuild. The write's read is a narrow write answer
+(`graftyard_api::narrow::write_answer`), which calls `named_accounts` for its login picks; that reads each tier's kept
+`NamedIndex` (`workers/site/src/tier.rs`, `TierSql::named`), held in memory only, so a new boot finds it empty and
+`NamedIndex::build` scans every `NAMING` table, `comment`'s 140,000 rows among them. F276 put this index in so the scan
+would not run per hook delivery; it still runs once per boot, and an idle group's members boot on every wake.
+
+The bed (`tests/idlebed`, F276's bed at about 422 MB, the site's own build of `cfc6dfb3`, with a log line around
+`NamedIndex::build` added for the run and removed after):
+
+| Read on each follower | Site 1 | Site 2 |
+| --- | --- | --- |
+| First narrow write read of a boot (three boots each) | 2,009 to 2,245 ms | 1,952 to 2,302 ms |
+| The same read again, same boot | 97 to 571 ms | 113 to 457 ms |
+| Access rows alone, first of a boot (no account index) | 202 ms | 118 ms |
+| `NamedIndex::build` of the metadata tier, logged | 1,523 and 1,529 ms | 1,538 and 1,456 ms |
+| `NamedIndex::build` of the core tier, logged | 0 ms | 0 ms |
+
+So on a woken follower the first write read spends about 1.5 s scanning the metadata tier, and with the read itself
+it passes 2 s, as hosted [measured, local workerd; hosted CPU was 1.6 to 2.6 s]. Every repository write and every
+narrow API read that needs logins (`narrow::answer`, `command_rows`) and every hook directory
+(`hookseq::directory`) pays it once per boot. The scan grows with the tier: this is 140,000 comments.
+
+Site a's first `/entries` after its own restore (2,586 ms CPU, 21:30:48) is a log read, not this index, and did not
+shed anything; it is noted, not traced.
+
+### What a fix would change (not built)
+
+The 503 and the 410 have one trigger, a woken member, and separate causes:
+
+1. **The account index.** Persist `NamedIndex` with the tier (a table of account and count, written in the same
+   transaction as the rows that change it), so a boot reads it instead of scanning; or build it on the alarm after a
+   restore, off the read path, and let a read before then answer `whole: true` for its picks. The first moves the
+   cost to every apply that touches a `NAMING` row; the second leaves the first read slower but never past 2 s.
+2. **The feed ring.** A ring that dies with the boot cannot keep a cursor across an idle eviction on any member. The
+   edge's ring-miss fallback (`feed-ring-miss`) ends at the leader, whose ring is also in memory. Either the ring
+   restarts from the member's applied log back to its floor on the first poll after a boot (the events are a fold
+   of the log the member still holds), or the design's 410 rule names an idle eviction and BF-62's line is read
+   against it. Which one is the lead's call; the first changes `Ring::start` and costs a log scan of up to
+   `FEED_RING` entries per boot of a polled member.
+
+### Fix (a): the account index stored with the tier ($0, 2026-12-05)
+
+The lead's GO for (a). Each tier keeps its `NamedIndex` in `<t>__named` beside its rows (`workers/site/src/tier.rs`,
+`NamedKeep`; `decisions/DECISIONS.md`, "`named-stored`"): one row per named account with its count, written by `seal`
+in the same transaction as the rows that moved it, and a mark row naming the tier's `applied` when they were stored.
+A boot whose tier stands at the mark reads the copy; any write the copy did not follow deletes the mark in its own
+transaction, and a tier past the mark (a release that kept no copy wrote it) builds from the rows as before.
+
+The bed: F276's bed, seeded fresh to 451 MB a member (150,000 comment rows), the site's own build of this branch
+(`test-faults`) against the same bed on the build without the fix (`cfc6dfb3`'s, kept from the trace). Each trial
+resets both followers, waits until each new boot names the leader (git advertisements only, which build no index),
+then times each follower's first `write: true` narrow write read of the boot (`/read` with `index: true`, the read the
+edge sends for `POST issues/{n}/comments`). The harness waits for the leader because a reset follower knows no leader
+until a request wakes the group (F302's leaderless state), and a read before that answers `notLeader` without
+building anything; those are not counted.
+
+| First narrow write read of a boot | Site 1 | Site 2 |
+| --- | --- | --- |
+| Without the fix, 4 boots each | 1,729 to 1,818 ms | 1,616 to 1,890 ms |
+| With the fix, 21 boots each | 77 to 128 ms | 73 to 190 ms |
+| The same read warm, same boot (either build) | 63 to 292 ms | 60 to 152 ms |
+| First read after a whole reload, no copy stored yet (builds and stores) | 1,728 and 1,733 ms | 2,306 and 1,785 ms |
+
+So with the copy a woken follower's first write read is at the warm figure, about 1.9 s under `FOLLOWER_CALL`; the
+scan runs once, on the first read after the copy is missing, and stores it [measured, local workerd]. A whole reload
+of the scripts resets every member and the copy is then read, as the 21 boots after it show; the first-read rows
+above are the build that first stored it.
+
+Not measured in the bed: a write that lands between storing the copy and the next boot through the edge. The bed's
+REST writes answered 503 "too large for this edge's tier read" on both builds, because the edge's narrow write read
+met followers that knew no leader (`notLeader`) and fell back to a whole-tier read; that is F302's leaderless state,
+not this change. 200 rows written through `/bench_seed` between storing and a boot (`graftyard_fold::seed`, which tells
+the store of each row as `apply` does, so the copy followed them) left the next boot's read at 106 and 175 ms with
+`write: true`; those rows name no author, so they moved no count, and the bed does not show a count moving between
+boots. The native test does: `a_boot_reads_the_stored_named_accounts_only_while_they_follow_the_rows` in
+`workers/site/src/tier.rs` moves counts across boots, lands a write while the index is not kept and a row restored
+without `apply`, and checks each next boot against a scan of its rows.
+
+### (c), the feed ring rebuilt after a boot: measured, not built ($0, 2026-12-05)
+
+The lead's GO for (c), then its narrowing: measure a cold rebuild natively at 1,000, 9,000 and 30,000 log entries with
+0 and 500 leases, and rebuild from a fold of current leases plus the log since the floor; stop above 5 s of CPU.
+
+**Cost.** A scratch benchmark (not kept) built a repository fold over in-memory tiers with N live leases, encoded a log
+of comment entries (1,800-byte bodies, about BF-62's) as a member stores them, then rebuilt a ring the way (c) would:
+decode the last `FEED_RING.0` entries, `Ring::skip` at the window's floor with the current core tier, then
+`Ring::feed` each entry with the current tiers. Native is x86-64 release; V8 is the same code built for
+`wasm32-wasip1` and run in Node's V8, the engine workerd runs.
+
+| Leases | Log entries | Window fed | Native decode + feed | V8 (wasm) decode + feed |
+| --- | --- | --- | --- | --- |
+| 0 | 1,000 | 1,000 | 2 ms | 6 ms |
+| 0 | 9,000 | 9,000 | 35 ms | 129 ms |
+| 0 | 30,000 | 10,000 | 41 ms | 147 ms |
+| 500 | 1,000 | 1,000 | 357 ms | 444 ms |
+| 500 | 9,000 | 9,000 | 3,245 ms | 3,837 ms |
+| 500 | 30,000 | 10,000 | 3,579 ms | 4,249 ms |
+| 4,000 (`LEASES_PER_REPO`) | 9,000 | 9,000 | 28,663 ms | not run |
+
+Decoding is cheap (17 ms for 10,000 entries, 22 ms for all 30,000 in V8). The feed is the cost: `Ring::feed` rebuilds
+the live-lease set (`LeaseView::live`, every lease row and its `holds` check) once per entry, so a rebuild costs about
+0.4 ms per entry at 500 leases and scales with window times leases [measured]. These are in-memory tiers: a member
+reads the lease rows through SQLite (`TierSql`, with the read memo in front), which this does not count, and LM-1's
+hosted first poll took 15 to 46 s for about 1,070 entries at 500 leases before round 7's scan fix and the memo
+(`decisions/DECISIONS.md`, "LM-1 round 7: a member's ring starts at its first poll"). Under 5 s at 500 leases, then,
+but in one synchronous turn of about 4 s in V8, which is what put LM-1's isolate-mates into "Requests queued for too
+long", and 28.7 s at the per-repository cap.
+
+**Correctness.** A scratch test (not kept) on `lease_gates.rs`'s real members fed one ring live and rebuilt others
+from the same log, and compared their events:
+
+| Case | Live ring | Rebuilt with current leases | Rebuilt with the leases at the floor |
+| --- | --- | --- | --- |
+| Lease acquired before the floor, released in the window | `Released` | missing | `Released` |
+| Lease acquired in the window, renewed, released after its first `expires` passed | `Released` at the release | `Expired` one entry early | `Expired` one entry early |
+| Acquire, release, renew and expiry all inside the window | all four | the same | the same |
+
+So a fold of current leases does not recover the named gap: a released lease's row is gone from the current tier, and
+a `LeaseRelease` names only ids, so the rebuild cannot say what was released, nor its paths, which a poll's filter
+reads. The floor's lease set recovers it, but no member holds the core tier as it stood at the floor. A rebuild also
+reads each entry's live set from the current tier, so a renewal inside the window is not seen at the entries before
+the end, and a lease looks expired at its first `expires`. And a lease acquired before the floor that expires inside
+the window leaves no event and no row, so no rebuild from the log can report its `Expired` [read from the code:
+`lease::prune` deletes it in `on_entry` with no event].
+
+A rebuilt ring would serve such a cursor with a hold that silently skips those lease events, which the design's ring
+rule exists to prevent (it answers 410 rather than skip). Not built; the lead's call is in "Next".
+
+### The stored feed ring: built ($0, 2026-12-05)
+
+The lead's GO for option 1: store each member's ring beside its tiers, from the same `ActivityEvent`s the live ring
+computes, in the transaction of the input that fed it (`decisions/DECISIONS.md`, "`feed-ring-stored`").
+
+**What is stored.** `workers/site/src/feedrows.rs`: `feed_ring` (one row per entry the ring holds, its events in the
+crate's codec), `feed_live` (the ring's live lease set), `feed_owner` (the owner's `Authz` it judged with) and
+`feed_mark` (its first index and `RING_FORMAT`). `Ring::take_rows` returns what changed since the last store;
+`Repo::stepped` adds it to the input's statements, so it commits with the entries' tier rows. A boot serves the stored
+ring only when its rows run unbroken to the member's applied index (`Ring::restore`).
+
+**Where `Expired` comes from.** Only `Ring::feed`, once per applied entry: no alarm, timer or read emits one, and
+`lease::prune` runs in `on_entry`, inside an entry. So every `Expired` reaches the stored rows with the entry that
+produced it. One for a holder who lost access depends on the owner's `Authz` the member last read (a poll refreshes it
+each minute, outside the log), so two members may report it at different entries; that was already so, and the stored
+owner keeps a restored ring judging as the live one would [read from the code].
+
+**Native test.** `crates/git/tests/lease_gates.rs`, `a_cursor_held_across_an_eviction_gets_the_live_rings_events`, on
+real members: one ring fed live, one stored after every input and restored from its rows five times, a cursor held
+from the ring's start. Byte-equal JSON of `past(cursor, paths)` for no filter and for each case's path:
+
+| Case | Live ring | Ring restored from stored rows |
+| --- | --- | --- |
+| Lease acquired before the floor, released in the window | `Released` | `Released` |
+| Lease acquired in the window, renewed, released after its first `expires` | `Acquired`, `Released` | `Acquired`, `Released` |
+| Lease acquired before the floor, expires in the window | `Expired` | `Expired` |
+
+A stored ring one entry behind or past the applied index, or with a hole, is refused; the 7-day window trims the stored
+rows with the ring. The test fails with `restore` ignoring the stored live set, and with `take_rows` dropping changed
+leases (both mutants run, both fail). `workers/site/src/feedrows.rs`'s test runs the member's own statements in SQLite.
+
+**Rows written** (`bash tests/entryrows/run.sh`, local workerd's `rows_written()`, the member's own statements):
+
+| Case | Rows |
+| --- | --- |
+| Feed ring: an entry on a full ring (its row, and the trim of the oldest) | 2 |
+| Feed ring: an entry that acquires or ends a lease | 3 |
+| Feed ring: a restart over a full stored ring (every row deleted, the mark, the owner, 2 leases) | 10,007 |
+| Feed ring: an owner read that changed the owner | 2 |
+| `named-stored`: an entry on a member that keeps the index (both tiers' marks) | 2 |
+| `named-stored`: an entry whose rows start or stop naming an account (`Comment`, `PrOpened`, ...) | 3 |
+| `named-stored`: `Assigned`, `Imported` | 4 |
+
+`scripts/cost.py` now prices both (`NAMED_ROWS`, `NAMED_ROWS_KIND`, `FEED_ENTRY_ROWS`, `FEED_LEASE_ROWS`): the base
+$9,333 → $9,348 at 2,000 developers (rows written $420 → $435), and the agent layer $3,101 → $3,191, its feed line
+$342 → $384 with the stored rings on both followers as an upper bound.
+
+## Run 7 plan (not run; needs the lead's GO)
+
+**What it checks.** BF-62's lines as in the sixth run, from a main that holds branch `idle-restarts`, plus three reads
+the sixth run could not make:
+
+1. `metaHalf` (G12's stand-in): `row.mjs after` reads the 100 sampled slimmed rows straight from the child; pass when
+   all 100 equal their bytes before the split, none missing or answered twice, within 60 s.
+2. The stored ring across an idle eviction (`feed-ring-stored`): after `after`, the load stays off and every voter's
+   `/status` is read every 6 min for 30 min with the `before` cursor polled once each time (`?cursor=<before>&wait=0`).
+   Pass when every poll answers 200 and a voter shows a new `boot` with its ring's `floor` and `through` unchanged
+   (so the boot served the stored ring). A 410 after a new boot fails the fix.
+3. The first write after the idle window (`named-stored`): one `POST issues/{n}/comments`; pass at 201 in under 2 s.
+   The followers' leaderless spell after a reset is its own finding (F302) and may still send the read to whole tiers;
+   the line records it either way.
+
+**Steps.** As the sixth run (`tests/m7/results/m7-wp4-bf62.md`, "Steps (sixth run)"): builds from the merged main,
+`init`, sites a then b and c, apps, site day with `GRAFTYARD_SPLIT_KEEP=1` and 32.54 enabled, seed, `seedrows.mjs` to
+about 420 MB, `before`, `split` at `RATE=300` with `STOP_LOAD=9`, `after`, the idle window, the write, F310's route
+map, then `teardown.py --sweep` with Workers Logs saved first and the read-back.
+
+**Expected cost.** The sixth run spent $3.41 on the prefix meter over 70 minutes, most of it during the 24-minute split
+load. The 30-minute idle window adds Durable Object storage and the containers' idle minutes until teardown: about
+$0.50 to $1.00 [inference from the sixth run's meter reads between 21:17 and 21:33Z, $0.44 in 16 min with the load
+stopped]. **Expected $4 to $5; stop at $10** (`STOP_LOAD=9` stops the load, and the operator tears down at $9 on the
+meter whatever the line).
+
+## Run 7 (2026-12-05, graft-m7w7, branch `idle-restarts` at `087d377a`)
+
+**Correction (2026-12-06).** Like the sixth run, this run's split held under load but moved none of the seeded rows:
+the seed was the index-4 snapshot, older than every seeded row (`written` 820), so the child held none of them and
+the slim emptied none; the members grew from 422 MB to 452 to 456 MB. The half-move clause was never exercised. The
+`metaHalf` fail below is that cause, not a lost row ("`metaHalf`: the cause", at the end of this section).
+
+Run by `tests/m7/wp4/run7.sh chain` as an orb service, 18:18:49Z to 19:48:58Z, with the chain's own stop (the prefix
+read before each step and every 2 minutes, $9.5) and its teardown trap, both proven first at $0 with stub steps
+(a failing step, SIGTERM, a service stop, a read over the stop, an unreadable read, a step past its time, ROW_MAX, and
+a SIGKILL then restart). Every step exited 0; no stop tripped. Raw: `tests/m7/raw/bf62r7/`.
+
+| Line | Result | Measured |
+|---|---|---|
+| Seed | as the sixth run | 140,000 rows, 422 MB per member, digests equal |
+| `split` | **pass** on load, **no move** | 16,367 commands in 23.1 min (11.8/s); 0 `SQLITE_FULL`; 0 metadata 503s. 4 merges answered 503 "the git cache: warming" at 18:58:08Z (a merge's git half, not a metadata write); 1,682 merges 409 and 508 PR opens 422, as before |
+| `after`: bodies | **pass** | 100 of 100 equal through the parent |
+| `after`: feed | **pass** | `before` cursor 200 |
+| `after`: deliveries | **pass** | 100 of 100 in order |
+| `after`: clusters, LF-17 | **pass** | unchanged; `graftyard/overlap` neutral, verdict `conflict` on the `after-slim` head |
+| `after`: `metaHalf` (G12's stand-in) | **fail** | site 0's `repo-meta:196608` answered the `rows.child` read with all 100 keys missing (0 equal, 0 differing, 0 twice) for 63.6 s. The child never held them: its seed was the index-4 snapshot (below) |
+| `idle` (stored ring) | **pass** | 6 polls of the `before` cursor over 30 min, all 200, 0 410s. Every voter came back on a new boot at each 6-minute read; site 1, the follower holding the ring, kept floor 826 with through 8,531 → 8,552 across five boots. Sites 0 and 2 held no ring (floor 0, never polled) |
+| F302's leaderless spell | recorded | no leader at the reads of minutes 6.2, 12.1, 18.1 and 24.1; site 0 led again at 30.1 after the reads woke the group |
+| `write` (first write after 5 min idle) | **fail** at the 2 s line | 201 in 5,364 ms; site 0 led after it, 738 ms later |
+| F310's route map | as the sixth run | 10 routes, 30 of 30 2xx, 0 of 3 whole-tier reads on each |
+
+**Teardown.** Workers Logs saved first (235,333 events over four scripts; 88 minute windows at the query's 2,000 cap,
+2 failed), `teardown.py --sweep` (6 shards, all 200, none left), then 3 consumers, 7 scripts, 3 container
+applications, 3 buckets (44 objects), 3 queues, 5 secrets and the image deleted. Read-back at 19:48:56Z: no scripts,
+containers, buckets, queues, secrets or Durable Object namespaces under `graft-m7w7-`.
+
+**Cost.** $3.35 on the prefix meter at the last read before teardown (19:47:22Z), against the $4 to $5 expected.
+
+**What is left.** `metaHalf`: why the child answers no sampled row ($0, in a bed). The first write: 5.4 s after five
+idle minutes against the 2 s line; the `named-stored` index answers a woken follower in 73 to 190 ms in the bed, so the
+rest is the group's election or the edge's read while leaderless (F302), not yet split by a trace.
+
+### `metaHalf`: the cause ($0, 2026-12-06)
+
+The split's `MetaSeed` named `snapshot/repo:196608/metadata/00000000000000000000-00000000000000000004-…` in both runs
+[measured: each run's first split `step` line, `state.seed`, in `tests/m7/raw/bf62r6/bf62.jsonl` and
+`tests/m7/raw/bf62r7/bf62.jsonl`]. That is the tier's first snapshot, due as soon as `applied` passed 0. `plan` took
+the newest committed metadata snapshot, as DESIGN said. `seedrows.mjs` writes its rows outside the log, stamped
+`written` 839 and 820, so no log bytes accrued and no later snapshot came due; `row.mjs split`'s forced snapshot had
+not committed when the alarm, 2 s after the `force`, chose the seed. The child restored a tier with no seeded rows.
+`slim` empties only rows written at or before the seed (4), so it emptied none, and every text stayed on the parent:
+bodies read 100 of 100 equal through the parent, the child answered 100 of 100 missing, and the members grew instead
+of shrinking. Nothing was lost.
+
+The rule was wrong for any tier whose newest snapshot is old, not only for a bench seed: hosted, a snapshot can be up
+to a day old, and the slim then frees only what it covers. Fixed on `idle-restarts` (`decisions/DECISIONS.md`,
+"`seed-after-split`"): a seed must be a snapshot at or after `MetaSplit`; until one commits the writer snapshots at
+once and the leader waits, logging `split seed waits: ...` every 10 alarm passes, never falling back.
+`crates/git/tests/split.rs` `a_seed_covers_every_row_written_before_the_split` and
+`a_seed_that_waits_logs_and_keeps_waiting` fail on the old `plan`;
+`a_committed_seed_older_than_its_split_still_verifies_and_replays` shows the two committed old seeds still verify
+and replay. Plant 462, 3 of 3.
+
+### The first write's 5.4 s, split ($0, 2026-12-06, from run 7's Workers Logs)
+
+Every member call of the write carries the edge request's trace id (`dd55c17a…`), so its timeline reads straight
+from the saved logs (`~/.cache/m7w7/logs`, not committed: 235,333 events). Times are 19:43 UTC, in seconds.
+
+| Span | From | To | ms | What |
+| --- | --- | --- | --- | --- |
+| Edge request | 39.288 | 44.391 | 5,103 | `POST issues/4/comments`, 201; the driver saw 5,364 with the client's round trip |
+| Gate and boot | 39.288 | 39.70 | ~410 | the edge's `tokens`, `names` and `release` rows from the registry; each member instance starts (all three were evicted: the first lines of each site's isolate) |
+| No leader | 39.70 | 43.76 | ~4,060 | the edge's spread reads, `member/read` on each site, 18 in all (site a 11, b 3, c 4); the longest are site a's two of 2,042 and 2,053 ms (FOLLOWER_CALL is 2,000 ms) and site b's of 3,140 ms. Meanwhile `member/raft` calls between the members run 0.7 to 3.1 s each from 40.09: the group re-forming in term 2 with no election (term 2 before and after, site 0 leading after, `row.mjs write`'s `voters`) |
+| The commit | 43.760 | 44.070 | 310 | `member/commit` on site a, the leader once again |
+| Reply | 44.07 | 44.39 | ~320 | the reply's rows and render |
+
+So about 80% of the write (4.1 of 5.1 s) is the edge reading while the group has no leader, not the commit and not an
+election: no new term was started. The reads' answers are not in the logs (a REST reply on a test edge did not carry
+`x-graft-spread`), so which of the 18 answered `notLeader` and which timed out at FOLLOWER_CALL is an inference from
+their walls [inference: two of 2,042 and 2,053 ms are FOLLOWER_CALL timeouts; sub-second ones are `notLeader`]. It
+matches the bed's separate finding in F302: a woken group's followers name no leader for 1 to 9 s while the leader
+keeps its term. Not fixed here (F302 stays not ordered). To make the next run name each try, a test edge's REST
+replies now carry `x-graft-spread` as a push's do, and `row.mjs write` records it with `server-timing`.
+
+## Run 8 plan (not run; needs the lead's GO)
+
+**What it checks.** The one clause runs 6 and 7 never exercised: the split moving the seeded text, now that the seed
+must cover it (`seed-after-split`). Plus the lines run 7 failed or could not split, on the same harness
+(`tests/m7/wp4/run7.sh` with `P=graft-m7w8`, from `idle-restarts` merged to a main that holds it):
+
+1. **The move.** In `split`, each step line's `state.seed[0]` is at or after `MetaSplit`'s index (not 4), and
+   `split seed waits` appears in no member's `/stats` alarms past 10 minutes. After the slim, each member's `dbBytes`
+   is below its `before` size (run 7: 422 → 455 MB). B0-30's smoke of the same seed, whose split covered its rows, went from 421 MB to
+   9.5 to 10.2 MB (`tests/am1/results/b030-split.md`, the 421 MB smoke); pass at under half the `before` size, since
+   this row's load writes beside the slim.
+2. **`metaHalf`.** All 100 sampled rows read from the child equal their `before` bytes, none missing or twice, within
+   60 s (run 7: 100 missing).
+3. **The load lines, under a split that moves.** 0 `SQLITE_FULL`, 0 metadata 503s, deliveries 100 of 100 in order, the
+   `before` cursor 200, while the child restores about 420 MB, which run 7 never made it do.
+4. **Idle and the first write, as run 7,** with the stricter `idle` pass (every ring holder back on a new boot with its
+   ring) and `write` recording `x-graft-spread`, so the leaderless reads name their answers.
+
+**Changes from run 7.** `P=graft-m7w8`, a fresh prefix. Nothing else in the steps; the chain now stops its own orb
+service when it ends, so the supervisor does not restart it.
+
+**Expected cost.** Run 7 spent $3.35. The forced seed snapshot of about 420 MB and three child members restoring it
+(about 4 to 5 minutes each, at the 256 MB in 160 s of `tests/am1/results/b030-split.md`, "MetaSeed, child restore")
+add Durable Object rows written and R2 reads, about $0.50 to $1.50 [inference]. **Expected $4 to $5.50; the chain
+stops at $9.5, the row at $10.**

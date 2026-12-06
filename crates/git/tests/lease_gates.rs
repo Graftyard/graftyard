@@ -1460,3 +1460,201 @@ fn a_cursor_below_a_rings_floor_is_a_miss_the_leader_may_still_hold() {
     let full = feed::Answer::Admit(feed::Admit::Full, feed::FeedRole::Learner, std::time::Duration::ZERO);
     assert_eq!(feed::route(&[miss, full]), feed::Route::TooMany { retry_after: feed::FEED_BATCH_ALL });
 }
+
+/// F302 (`decisions/DECISIONS.md`, "`feed-ring-stored`"): a member stores its ring with each input that fed it and a
+/// new boot reads it back (`Ring::take_rows`, `Ring::restore`). One member's ring is fed live; another is stored after
+/// every input into a copy of its rows, evicted and restored from them at points through the run. A cursor held across
+/// each eviction gets byte for byte the events the live ring gives, including the three cases a rebuild from the log
+/// got wrong (`tests/m7/results/m7-wp4-bf62.md`, "(c)"): a lease acquired before the floor and released inside the
+/// window, one renewed and then released after its first `expires`, and one acquired before the floor that expires
+/// inside the window. A stored ring that does not stand at the member's applied index, or whose rows break, is never
+/// served.
+#[test]
+fn a_cursor_held_across_an_eviction_gets_the_live_rings_events() {
+    use std::collections::BTreeMap;
+    let mut w = lease_world();
+    create_ext(&mut w, CLAUDE, "keep", Some(WRITER));
+    let s = ext(CLAUDE, "keep");
+    let last = |w: &mut World| {
+        let l = w.repo.leader();
+        let e = w.repo.members[l.0 as usize].log().last().unwrap().clone();
+        let evs = match e.body {
+            graftyard_raft::EntryBody::Events(evs) => evs.to_vec(),
+            _ => Vec::new(),
+        };
+        (e.index, e.at, evs, w.fold())
+    };
+    // The stored rows, as `crate::feedrows` keeps them: the mark's `first`, the parts by (index, part), the live set.
+    #[derive(Default)]
+    struct Disk {
+        first: Option<Index>,
+        parts: BTreeMap<(Index, u16), (graftyard_types::Timestamp, Vec<u8>)>,
+        live: BTreeMap<Vec<u8>, Vec<u8>>,
+    }
+    impl Disk {
+        fn run(&mut self, r: feed::RingRows) {
+            if let Some(first) = r.reset {
+                *self = Disk { first: Some(first), ..Disk::default() };
+            }
+            for (i, n, at, b) in r.put {
+                self.parts.insert((i, n), (at, b));
+            }
+            if r.reset.is_none() {
+                self.parts.retain(|(i, _), _| *i >= r.below);
+            }
+            for (k, v) in r.live {
+                match v {
+                    Some(v) => self.live.insert(k, v),
+                    None => self.live.remove(&k),
+                };
+            }
+        }
+        fn boot(&self, applied: Index) -> Option<feed::Ring> {
+            let parts = self.parts.iter().map(|((i, n), (at, b))| (*i, *n, *at, b.as_slice()));
+            feed::Ring::restore(self.first?, applied, parts, self.live.values().map(Vec::as_slice))
+        }
+    }
+    /// The two members: `live` feeds only; `kept` feeds, stores after each input, and restarts from its rows.
+    #[derive(Default)]
+    struct Pair {
+        live: feed::Ring,
+        kept: feed::Ring,
+        disk: Disk,
+        stored: Option<(Index, Index)>,
+        restores: u32,
+    }
+    impl Pair {
+        fn store(&mut self) {
+            if let Some(r) = self.kept.take_rows(self.stored) {
+                self.disk.run(r);
+            }
+            self.stored = self.kept.stored_at();
+        }
+        fn start(&mut self, w: &World, (i, at, f): (Index, graftyard_types::Timestamp, &RepoFold)) {
+            self.live.start(REPO, &w.ident.owner, &f.core, (i, at));
+            self.kept.start(REPO, &w.ident.owner, &f.core, (i, at));
+            self.store();
+        }
+        fn step(
+            &mut self,
+            w: &World,
+            (i, at, evs, f): (Index, graftyard_types::Timestamp, &[RepoEvent], &RepoFold),
+            evict: bool,
+        ) {
+            assert_eq!(i.0, self.live.through.0 + 1, "each input applies the next entry");
+            self.live.feed(REPO, &w.ident.owner, &f.core, &f.meta, (i, at, evs));
+            self.kept.feed(REPO, &w.ident.owner, &f.core, &f.meta, (i, at, evs));
+            self.store();
+            if evict {
+                self.kept = self.disk.boot(i).expect("the stored ring stands at the applied index");
+                self.stored = self.kept.stored_at();
+                self.restores += 1;
+            }
+        }
+    }
+    let mut m = Pair::default();
+    let step = |w: &mut World, m: &mut Pair, evict: bool| {
+        let (i, at, evs, f) = last(w);
+        m.step(w, (i, at, &evs, &f), evict);
+    };
+    // Case 1's and case 3's leases are acquired before the ring starts, so before every floor it will have.
+    let pre = lease_id(&w.commit(issue(app(CLAUDE), shared(&["pre/**"], Some("keep")))));
+    let pre_exp =
+        lease_id(&w.commit(issue(app(CLAUDE), new_lease(&["exp/**"], LeaseMode::Shared, Some("keep"), Some(60)))));
+    let (i, at, _, f) = last(&mut w);
+    m.start(&w, (i, at, &f));
+    let cursor = m.live.through;
+    assert_eq!(m.disk.boot(cursor).map(|r| r.through), Some(cursor), "a started ring with no entry fed restores");
+    // Case 1: the pre-floor lease released inside the window, with an eviction just before it.
+    w.commit(issue(app(CLAUDE), shared(&["a/**"], Some("keep")))).unwrap();
+    step(&mut w, &mut m, true);
+    w.commit(issue(app(CLAUDE), IssueOp::ReleaseLease { id: pre })).unwrap();
+    step(&mut w, &mut m, false);
+    // Case 2: acquired in the window, renewed, released after its first `expires` passed; evicted between.
+    let ren =
+        lease_id(&w.commit(issue(app(CLAUDE), new_lease(&["ren/**"], LeaseMode::Shared, Some("keep"), Some(60)))));
+    step(&mut w, &mut m, false);
+    w.commit(issue(app(CLAUDE), IssueOp::RenewLease { id: ren, ttl_seconds: Some(3_600) })).unwrap();
+    step(&mut w, &mut m, true);
+    // Case 3: the pre-floor 60 s lease expires inside the window, at the first entry past its `expires`.
+    w.now = graftyard_types::Timestamp(w.now.0 + 61_000);
+    let mut p = push(app(CLAUDE), vec![up("refs/heads/claude/keep", None, Some(oid(93)))], &["ren/x.rs"]);
+    p.leases = true;
+    w.commit(RepoCmd::Push(p)).unwrap();
+    step(&mut w, &mut m, true);
+    w.commit(issue(app(CLAUDE), IssueOp::ReleaseLease { id: ren })).unwrap();
+    step(&mut w, &mut m, true);
+    // A cancel that releases the task's remaining leases, evicted right after.
+    let cancel = marked(&mut w, user(WRITER), IssueOp::CancelTask { id: s });
+    w.commit(cancel).unwrap();
+    step(&mut w, &mut m, true);
+
+    let ev = |r: &feed::Ring, after: Index, f: &[&str]| -> Vec<u8> {
+        let v: Vec<serde_json::Value> =
+            r.past(after, f).iter().map(|(i, at, e)| serde_json::json!([i.0, at.0, e.to_json()])).collect();
+        serde_json::to_vec(&v).unwrap()
+    };
+    for f in [&[][..], &["pre/**"], &["exp/**"], &["ren/**"]] {
+        assert_eq!(ev(&m.live, cursor, f), ev(&m.kept, cursor, f), "paths {f:?}");
+    }
+    assert_eq!((m.kept.bounds(), m.kept.through), (m.live.bounds(), m.live.through));
+    let changes = |r: &feed::Ring, f: &str| -> Vec<(LeaseId, LeaseChange)> {
+        r.past(cursor, &[f])
+            .into_iter()
+            .filter_map(|(_, _, e)| match e {
+                ActivityEvent::Lease { lease, change } => Some((lease.id, change)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(changes(&m.kept, "pre/**"), [(pre, LeaseChange::Released)], "case 1: the pre-floor lease's release");
+    assert_eq!(
+        changes(&m.kept, "ren/**"),
+        [(ren, LeaseChange::Acquired), (ren, LeaseChange::Released)],
+        "case 2: no early Expired for the renewed lease"
+    );
+    assert_eq!(changes(&m.kept, "exp/**"), [(pre_exp, LeaseChange::Expired)], "case 3: the pre-floor lease's expiry");
+    assert_eq!(m.restores, 5);
+
+    // Never served: a stored ring behind the member's applied index (an input whose rows were lost), past it (rows
+    // from a later state, under a member that went back), or missing an entry.
+    let applied = m.live.through;
+    assert!(m.disk.boot(Index(applied.0 + 1)).is_none(), "behind the applied index");
+    assert!(m.disk.boot(Index(applied.0 - 1)).is_none(), "past the applied index");
+    let mut holed = Disk { first: m.disk.first, parts: m.disk.parts.clone(), live: m.disk.live.clone() };
+    let mid = *holed.parts.keys().nth(2).unwrap();
+    holed.parts.remove(&mid);
+    assert!(holed.boot(applied).is_none(), "a missing entry");
+    // FEED_RING's 7 days trim the stored rows with the ring: an entry 8 days later leaves only itself.
+    w.now = graftyard_types::Timestamp(w.now.0 + 8 * 86_400_000);
+    create_ext(&mut w, CLAUDE, "late", None);
+    step(&mut w, &mut m, true);
+    assert_eq!((m.disk.parts.len(), m.live.held.len()), (1, 1), "the stored rows trimmed with the ring");
+    assert_eq!(ev(&m.kept, Index(0), &[]), ev(&m.live, Index(0), &[]));
+    assert_eq!(m.kept.bounds(), m.live.bounds());
+}
+
+/// One entry whose events pass `RING_PART` (hundreds of leases with 32 globs expiring at once) is stored in parts
+/// that each fit a Durable Object row, and reads back as the same events in order.
+#[test]
+fn an_entry_past_the_part_size_is_stored_in_parts() {
+    let mut w = lease_world();
+    create_ext(&mut w, CLAUDE, "big", Some(WRITER));
+    w.commit(issue(app(CLAUDE), shared(&["big/**"], Some("big")))).unwrap();
+    let l = w.repo.leader();
+    let e = w.repo.members[l.0 as usize].log().last().unwrap().clone();
+    let graftyard_raft::EntryBody::Events(evs) = &e.body else { panic!() };
+    let f = w.fold();
+    let mut ring = feed::Ring::default();
+    ring.feed(REPO, &w.ident.owner, &f.core, &f.meta, (e.index, e.at, evs));
+    let one = ring.events[0].2.clone();
+    let ActivityEvent::Lease { mut lease, change } = one else { panic!() };
+    lease.intent = "i".repeat(280).into();
+    let many: Vec<ActivityEvent> = (0..2_000).map(|_| ActivityEvent::Lease { lease: lease.clone(), change }).collect();
+    let parts = feed::encode_events(&many);
+    assert!(parts.len() > 1 && parts.iter().all(|p| p.len() <= feed::RING_PART), "{:?}", parts.iter().map(Vec::len));
+    let back: Vec<ActivityEvent> =
+        parts.iter().flat_map(|p| graftyard_raft::codec::from_bytes::<Vec<ActivityEvent>>(p).unwrap()).collect();
+    assert_eq!(back, many);
+    assert_eq!(feed::encode_events(&[]).len(), 1, "an entry with no events is one empty part");
+}

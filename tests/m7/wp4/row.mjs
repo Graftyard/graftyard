@@ -13,12 +13,24 @@
 //           5 min (the load stops at STOP_LOAD dollars, default 9, and the row records a partial)
 //   after   the 100 bodies again (equal), the feed cursor continued (no 410), the sink's deliveries (each opened
 //           issue's comment after its open), the clusters again (unchanged), SQLITE_FULL, and LF-17's line: a new
-//           head on a pre-seed agent ref after the slim, with its overlap check run and verdict
+//           head on a pre-seed agent ref after the slim, with its overlap check run and verdict; and `metaHalf`, the
+//           stand-in for BF-62's `MetaHalf` line under G12's reading (the split as built has no halves: a slimmed field
+//           must read the same from the child as before the split): the same 100 rows read straight from the child
+//           `repo-meta:<id>` (`{"rows":{"child"}}`), each equal to its `before` bytes, none missing, none twice, and
+//           how long this line waited for the child to answer all 100 (at most 60 s)
+//   idle    the stored feed ring across an idle eviction (`feed-ring-stored`): no load for IDLE_MIN (30) minutes; every
+//           IDLE_EVERY (6) minutes each voter's `/status` (role, leader, boot, the ring's `floor` and `through`) and one
+//           poll of the `before` cursor (`?cursor=<before>&wait=0`). Passes when every poll answers 200 and some voter
+//           came back on a new boot with its ring's floor and through as `after` left them; a 410 after a new boot fails
+//           the fix. Who leads at each read is F302's leaderless spell, recorded either way
+//   write   the first write after the idle window (`named-stored`): WRITE_GAP_S (300) seconds with no request, then one
+//           `POST issues/{n}/comments`, timed (passes at 201 in under 2 s), then the voters' roles and how long until
+//           the group had a leader (F302's leaderless spell)
 //
-//   node tests/m7/wp4/row.mjs <before|split|after>
+//   node tests/m7/wp4/row.mjs <before|split|after|idle|write>
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { EDGE, ROW, api, leaderOf, log, row, seed, sleep, statuses, voter } from "./lib.mjs";
+import { EDGE, PREFIX, ROW, W, api, leaderOf, log, row, seed, sleep, statuses, voter } from "./lib.mjs";
 
 const [line] = process.argv.slice(2);
 const C = `repo:${seed.repo}`, R = seed.name, V3 = `/api/v3/repos/${R}`, V1 = `/api/graftyard/v1/repos/${R}`;
@@ -32,10 +44,16 @@ const seeded = JSON.parse(readFileSync(`${ROW}/seedrows.json`, "utf8"));
 const keys = Array.from({ length: SAMPLE }, (_, i) => 2 ** 40 + Math.floor((i * seeded.rows) / SAMPLE));
 const ev = (v) => { row(OUT, { line, at: new Date().toISOString(), ...v }); log(JSON.stringify(v).slice(0, 600)); };
 const size = async (s) => (await voter(C, s, "/bench_seed", { b030: { size: true } }, 60_000).catch((e) => ({ v: { error: String(e).slice(0, 120) } }))).v;
+// The prefix's spend, or null when five reads failed: the load then carries on, and run7.sh's own reads drain the row.
 const spend = () => {
-  const o = execFileSync("python3", ["tests/fanout/acctcost.py", readFileSync(`${process.env.HOME}/.graft-m7w4/start.iso`, "utf8").trim()],
-    { env: { ...process.env, PREFIX: "graft-m7w4-" }, encoding: "utf8", timeout: 120_000 });
-  return JSON.parse(o.split("\n")[0]).prefix_usd;
+  for (let i = 0; i < 5; i++) {
+    try {
+      const o = execFileSync("python3", ["tests/fanout/acctcost.py", readFileSync(`${W}/start.iso`, "utf8").trim()],
+        { env: { ...process.env, PREFIX: `${PREFIX}-` }, encoding: "utf8", timeout: 120_000 });
+      return JSON.parse(o.split("\n")[0]).prefix_usd;
+    } catch { /* read again */ }
+  }
+  return null;
 };
 
 async function bodies() {
@@ -66,6 +84,22 @@ async function clusters() {
   const o = await api("GET", `${V1}/overlaps?paths=${encodeURIComponent("src/**")}`);
   out.overlaps = (o.body?.overlaps ?? []).map((r) => ({ ref: r.ref, pr: r.pr, shared: r.shared_paths })).sort((a, b) => a.pr - b.pr);
   return out;
+}
+// The sampled rows straight from the metadata child, in any order: `{key: base64 or null}` and keys answered twice.
+async function childBodies() {
+  const q = { q: { rows: { child: keys.map((k) => ["comment", [{ Int: k }]]) } } };
+  for (const s of [0, 1, 2]) {
+    const v = (await voter(`repo-meta:${seed.repo}`, s, "/read", q, 120_000).catch((e) => ({ v: { error: String(e) } }))).v;
+    if (!Array.isArray(v?.value)) continue;
+    const out = {}, twice = [];
+    for (const [, key, cols] of v.value) {
+      const k = key[0].Int;
+      if (k in out) twice.push(k);
+      out[k] = cols ? Buffer.from(cols[0].Blob).toString("base64") : null;
+    }
+    return { out, twice, site: s };
+  }
+  return null;
 }
 const sqliteFull = async () => (await Promise.all([0, 1, 2].map(size))).map((s) => s.sqliteFull ?? null);
 const sinkDump = async () => (await (await fetch(`${SINK}/dump`)).json());
@@ -148,7 +182,7 @@ if (line === "before") {
         lastSpend = Date.now();
         const usd = spend();
         ev({ spend: usd, counts, s503: s503.length });
-        if (usd >= STOP_LOAD && !stop) { stop = true; stopped = { at: new Date().toISOString(), usd }; ev({ stopLoad: stopped }); }
+        if (usd !== null && usd >= STOP_LOAD && !stop) { stop = true; stopped = { at: new Date().toISOString(), usd }; ev({ stopLoad: stopped }); }
       }
       if (Date.now() - t0 > MAX_MIN * 60_000) { ev({ timeout: `no slim end in ${MAX_MIN} min` }); break; }
       await sleep(10_000);
@@ -206,6 +240,20 @@ if (line === "before") {
     const com = dump.find((d) => d.event === "issue_comment" && d.comment === p.comment);
     return { n: p.n, open: open?.seq ?? null, comment: com?.seq ?? null, ok: !!open && !!com && open.seq < com.seq };
   });
+  // G12's stand-in for `MetaHalf`: the child serves every sampled row as it read before the split, within 60 s.
+  let half = null;
+  const t60 = Date.now();
+  for (; Date.now() - t60 < 60_000; await sleep(5_000)) {
+    half = await childBodies();
+    if (half && Object.keys(b0).every((k) => half.out[k] === b0[k])) break;
+  }
+  const metaHalf = half && {
+    site: half.site, of: Object.keys(b0).length,
+    same: Object.keys(b0).filter((k) => half.out[k] === b0[k]).length,
+    missing: Object.keys(b0).filter((k) => half.out[k] == null).length,
+    differ: Object.keys(b0).filter((k) => half.out[k] != null && half.out[k] !== b0[k]).length,
+    twice: half.twice.length, ms: Date.now() - t60,
+  };
   const cl = await clusters();
   // LF-17 hosted: a new head on a pre-seed agent ref after the slim; its job plans against the kept `path_set`.
   const pushed = JSON.parse(execFileSync("node", ["tests/m7/wp4/push.mjs", EDGE, ROW, "a1", "after-slim"], { encoding: "utf8" }).trim());
@@ -219,6 +267,7 @@ if (line === "before") {
   const cl2 = await clusters();
   ev({
     bodies: { same, of: Object.keys(b0).length },
+    metaHalf: metaHalf ?? { error: "the child answered no read" },
     feed: { status: feed.status, events: feed.body?.events?.length ?? null, cursor: !!feed.body?.cursor, gone, rings },
     deliveries: { pairs: pairs.length, inOrder: order.filter((o) => o.ok).length, bad: order.filter((o) => !o.ok).slice(0, 10) },
     clusters: { before: before.clusters, after: cl, unchanged: JSON.stringify(before.clusters) === JSON.stringify(cl) },
@@ -226,4 +275,52 @@ if (line === "before") {
     sqliteFull: st.map((s) => s.sqliteFull ?? null),
     split: st.map((s) => ({ role: s.role, dbBytes: s.dbBytes, split: s.split })),
   });
-} else throw new Error("line: before split after");
+} else if (line === "idle") {
+  const before = JSON.parse(readFileSync(`${ROW}/before.json`, "utf8"));
+  const MIN = Number(process.env.IDLE_MIN ?? 30), EVERY = Number(process.env.IDLE_EVERY ?? 6);
+  const view = (s) => ({ site: s.site, role: s.role ?? null, leader: s.leader ?? null, term: s.term ?? null, boot: s.boot ?? null,
+    floor: s.feed?.floor ?? null, through: s.feed?.through ?? null, error: s.error });
+  const reads = [];
+  const t0 = Date.now();
+  for (let k = 0; k * EVERY <= MIN; k++) {
+    if (k) await sleep(t0 + k * EVERY * 60_000 - Date.now());
+    const voters = (await statuses(C)).map(view);
+    const poll = await api("GET", `${V1}/activity?cursor=${encodeURIComponent(before.cursor)}&wait=0`);
+    const r = { min: +((Date.now() - t0) / 60_000).toFixed(1), voters, poll: { status: poll.status, ms: poll.ms, events: poll.body?.events?.length ?? null,
+      message: poll.status === 200 ? undefined : String(poll.body?.message ?? poll.body).slice(0, 160) } };
+    reads.push(r);
+    ev({ read: k, ...r });
+  }
+  // A voter that came back on a new boot: its ring after the boot, against the same voter's at the window's start.
+  const first = reads[0].voters;
+  const reboots = [];
+  for (const r of reads.slice(1)) for (const v of r.voters) {
+    const was = first.find((f) => f.site === v.site);
+    if (was?.boot && v.boot && v.boot !== was.boot && !reboots.some((x) => x.site === v.site))
+      reboots.push({ site: v.site, min: r.min, was: { boot: was.boot, floor: was.floor, through: was.through },
+        // Kept: the new boot still holds the old floor (an emptied ring would start at `applied`); entries applied
+        // meanwhile may only move `through` up.
+        now: { boot: v.boot, floor: v.floor, through: v.through },
+        ringKept: v.floor !== null && was.floor !== null && v.floor <= was.floor && v.through >= was.through });
+  }
+  const statuses200 = reads.filter((r) => r.poll.status === 200).length;
+  const gone = reads.filter((r) => r.poll.status === 410).map((r) => r.min);
+  const leaderless = reads.filter((r) => !r.voters.some((v) => v.role === "leader")).map((r) => r.min);
+  // The ring holders: the voters whose ring held events at the window's start. A voter no poll reached holds an empty
+  // ring (floor 0, through 0), so its reboot proves nothing; the line passes only when every holder came back on a new
+  // boot with its ring kept.
+  const holders = first.filter((v) => (v.through ?? 0) > 0).map((v) => v.site);
+  const kept = holders.filter((s) => reboots.some((x) => x.site === s && x.ringKept));
+  ev({ summary: true, polls: reads.length, ok: statuses200, gone, holders, kept, reboots, leaderless,
+    pass: statuses200 === reads.length && holders.length > 0 && kept.length === holders.length });
+} else if (line === "write") {
+  // The idle line's last read woke the members, so the write first waits WRITE_GAP_S (300) with no request at all,
+  // longer than an idle object lives, and is the first request after it; the voters are read only after it.
+  await sleep(Number(process.env.WRITE_GAP_S ?? 300) * 1000);
+  const c = await api("POST", `${V3}/issues/4/comments`, { body: "first write after the idle window" });
+  const t = Date.now();
+  const roles = (await statuses(C)).map((s) => ({ site: s.site, role: s.role ?? null, leader: s.leader ?? null, term: s.term ?? null, boot: s.boot ?? null }));
+  const led = await leaderOf(C).catch(() => null);
+  ev({ write: { status: c.status, ms: c.ms, timing: c.timing, message: c.status === 201 ? undefined : String(c.body?.message ?? c.body).slice(0, 160) },
+    voters: roles, leaderAfter: led, leaderWaitMs: led === null ? null : Date.now() - t, pass: c.status === 201 && c.ms < 2000 });
+} else throw new Error("line: before split after idle write");

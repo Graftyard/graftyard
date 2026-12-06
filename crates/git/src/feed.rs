@@ -401,6 +401,52 @@ pub struct Ring {
     pub through: Index,
     pub first: Option<Index>,
     live: std::collections::BTreeMap<LeaseId, Lease>,
+    /// Leases whose entry in `live` changed since `take_rows` last ran.
+    moved: std::collections::BTreeSet<LeaseId>,
+}
+
+/// The writes that bring a member's stored ring in line with its ring in memory (`design/AGENT-LAYER.md`, "Activity
+/// feed": a member stores its ring), from `Ring::take_rows`: when the ring restarted, `reset` with its new `first`
+/// (every stored row is dropped first); then `put`, each entry fed since in parts of at most `RING_PART` bytes, by its
+/// index, part number, `at`, and the events the ring computed for it (`encode_events`); every stored entry below
+/// `below` dropped, which FEED_RING trimmed; and `live`, each lease of the ring's live set that changed, by its id's
+/// bytes, with its lease (`None`: no longer live).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RingRows {
+    pub reset: Option<Index>,
+    pub put: Vec<(Index, u16, Timestamp, Vec<u8>)>,
+    pub below: Index,
+    pub live: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+}
+
+/// The meaning of a stored ring's rows: each entry's `ActivityEvent`s and each live `Lease` in the crate's codec. A
+/// change to either type's encoding takes a new value, and a ring stored under another is never read back.
+pub const RING_FORMAT: i64 = 1;
+
+/// The most event bytes one stored part holds [guess]: a Durable Object row holds at most 2 MB, and one entry whose
+/// `at` expires hundreds of leases at once carries an `Expired` with up to 32 globs and a 280-byte intent for each.
+pub const RING_PART: usize = 256 << 10;
+
+/// One entry's events in parts of at most `RING_PART` encoded bytes (one part, possibly empty, for most entries), each
+/// a `Vec<ActivityEvent>` in the crate's codec.
+pub fn encode_events(evs: &[ActivityEvent]) -> Vec<Vec<u8>> {
+    let mut parts = Vec::new();
+    let mut from = 0;
+    while from < evs.len() || parts.is_empty() {
+        let mut to = evs.len();
+        let mut b = graftyard_raft::codec::to_bytes(&evs[from..to]);
+        while b.len() > RING_PART && to > from + 1 {
+            to = from + (to - from).div_ceil(2);
+            b = graftyard_raft::codec::to_bytes(&evs[from..to]);
+        }
+        parts.push(b);
+        from = to;
+    }
+    parts
+}
+
+fn lease_key(id: LeaseId) -> Vec<u8> {
+    id.0.0.to_be_bytes().to_vec()
 }
 
 impl Ring {
@@ -518,6 +564,12 @@ impl Ring {
                 now.insert(lease.id, lease.clone());
             }
         }
+        for (id, l) in &now {
+            if self.live.get(id) != Some(l) {
+                self.moved.insert(*id);
+            }
+        }
+        self.moved.extend(self.live.keys().filter(|id| !now.contains_key(id)));
         self.live = now;
         self.through = index;
         self.held.push_back((index, at));
@@ -547,6 +599,79 @@ impl Ring {
         self.live = view.live().into_iter().map(|r| (r.lease.id, r.lease)).collect();
         self.through = to;
         self.first = Some(Index(to.0 + 1));
+    }
+
+    /// Where the stored ring stands once this ring is stored (`take_rows`): its first index and the last index fed.
+    /// `None` before the ring starts.
+    pub fn stored_at(&self) -> Option<(Index, Index)> {
+        Some((self.first?, self.through))
+    }
+
+    /// The writes that store what this ring took since the stored ring stood at `kept` (`stored_at` then; `None`
+    /// when nothing stored is known to follow it), or `None` when there is nothing to write. The host runs them in the
+    /// transaction of the input that fed the ring, so every event, an `Expired` included, is stored with the entry
+    /// that produced it, and a restart with what caused it.
+    pub fn take_rows(&mut self, kept: Option<(Index, Index)>) -> Option<RingRows> {
+        let first = self.first?;
+        let moved = std::mem::take(&mut self.moved);
+        if kept == Some((first, self.through)) && moved.is_empty() {
+            return None;
+        }
+        let from = kept.filter(|(f, _)| *f == first).map(|(_, t)| t);
+        let lease = |l: &Lease| graftyard_raft::codec::to_bytes(l);
+        let live = match from {
+            None => self.live.iter().map(|(id, l)| (lease_key(*id), Some(lease(l)))).collect(),
+            Some(_) => moved.into_iter().map(|id| (lease_key(id), self.live.get(&id).map(lease))).collect(),
+        };
+        // The entries fed since `from` are the ring's newest: read from the back, so an input costs what it fed.
+        let after = from.unwrap_or(Index(0));
+        let mut evs: std::collections::BTreeMap<Index, Vec<ActivityEvent>> = Default::default();
+        for (i, _, e) in self.events.iter().rev().take_while(|(i, _, _)| *i > after) {
+            evs.entry(*i).or_default().insert(0, e.clone());
+        }
+        let mut put = Vec::new();
+        for (i, at) in self.held.iter().rev().take_while(|(i, _)| *i > after) {
+            let parts = encode_events(evs.get(i).map_or(&[], |v| v.as_slice()));
+            put.extend(parts.into_iter().enumerate().rev().map(|(n, b)| (*i, n as u16, *at, b)));
+        }
+        put.reverse();
+        let below = self.held.front().map_or(first, |(i, _)| *i);
+        Some(RingRows { reset: from.is_none().then_some(first), put, below, live })
+    }
+
+    /// A ring read back on a new boot from what `take_rows` stored: the mark's `first`, the entries' parts (index, part
+    /// number, `at`, events) in order, and the live leases. `None` unless the stored ring stands at `applied`, the
+    /// member's applied index, with its entries and parts unbroken and every row decoding: a copy that missed an entry,
+    /// from a release that stores none (a swap-back), or under a restart that was not stored is never served.
+    pub fn restore<'a>(
+        first: Index,
+        applied: Index,
+        parts: impl IntoIterator<Item = (Index, u16, Timestamp, &'a [u8])>,
+        live: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Option<Ring> {
+        let mut r = Ring { through: Index(first.0.checked_sub(1)?), first: Some(first), ..Ring::default() };
+        let mut last: Option<u16> = None;
+        for (i, n, at, b) in parts {
+            let next_entry = i > r.through && (r.held.is_empty() || i.0 == r.through.0 + 1) && n == 0;
+            let next_part = i == r.through && last.is_some_and(|p| p + 1 == n);
+            if !(next_entry || next_part) {
+                return None;
+            }
+            let evs: Vec<ActivityEvent> = graftyard_raft::codec::from_bytes(b).ok()?;
+            if next_entry {
+                r.held.push_back((i, at));
+            }
+            r.events.extend(evs.into_iter().map(|e| (i, at, e)));
+            (r.through, last) = (i, Some(n));
+        }
+        if r.through != applied {
+            return None;
+        }
+        for b in live {
+            let l: Lease = graftyard_raft::codec::from_bytes(b).ok()?;
+            r.live.insert(l.id, l);
+        }
+        Some(r)
     }
 
     /// The member's first poll read its owner's `Authz`, with the member applied through `to`: a ring that never

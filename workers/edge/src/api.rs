@@ -330,6 +330,9 @@ pub async fn serve(c: &Ctx<'_>, req: &mut Request, host: &Host, e: Endpoint<'_>)
     #[cfg(feature = "test-faults")]
     let r = r
         .with("server-timing", c.timing.header())
+        // Each spread read's member tries, as a push answers them (`gate-trace`): a write slow after an idle spell
+        // names which members answered `notLeader` and for how long (F302).
+        .with("x-graft-spread", c.timing.spread_header())
         .with("x-graft-trace", Value::from(c.timing.trace.take()).to_string())
         .with("x-graft-shard-timing", c.timing.shard.take())
         .with("x-graft-colo", colo)

@@ -234,6 +234,8 @@ pub fn install_stmts(stmts: &mut Vec<Stmt>) {
     ] {
         stmts.push((q, vec![]));
     }
+    // The stored feed ring follows the old tables: the ring restarts at the install (`finish_install`).
+    stmts.extend(crate::feedrows::CLEAR.iter().map(|q| (*q, vec![])));
 }
 
 // ---- R2 ----

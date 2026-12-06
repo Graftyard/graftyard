@@ -1,0 +1,41 @@
+2026-12-05T19:45:08Z MARK down: start
+{"script": "graft-m7w7-site-c", "events": 57565, "capped": 23, "failed": 0}
+{"script": "graft-m7w7-edge", "events": 42298, "capped": 12, "failed": 0}
+{"script": "graft-m7w7-site-b", "events": 58096, "capped": 23, "failed": 1}
+{"script": "graft-m7w7-site-a", "events": 77374, "capped": 30, "failed": 1}
+last read before teardown: $3.35
+git#0#net:196608 200
+{"torn_down": 6, "codes": {"200": 6}}
+sweep: no shard container running
+sweep exit 0
+consumer 015cce3d24694b70b216861be674678b: true
+consumer 46bc5bb1add649eaa0d2720fcd564265: true
+consumer 41afc51e731e4ddf8d3f5e7d9a48baff: true
+script graft-m7w7-edge: true
+script graft-m7w7-hooksink: true
+script graft-m7w7-ops: true
+script graft-m7w7-site-a: true
+script graft-m7w7-site-b: true
+script graft-m7w7-site-c: true
+script graft-m7w7-tools-edge: true
+container app 3d88fb33505a47b1b348fc0d9b6789c9: true
+container app 64cefb88ad614226852983ebf4689034: true
+container app 8ea3b0ebf4b645e7a49f84aa25129809: true
+graft-m7w7-site-a-packs: {"emptied": 20, "refused": [], "left": 0}
+graft-m7w7-site-a-packs: {"bucket_delete": 200, "errors": []}
+graft-m7w7-site-b-packs: {"emptied": 19, "refused": [], "left": 0}
+graft-m7w7-site-b-packs: {"bucket_delete": 200, "errors": []}
+graft-m7w7-site-c-packs: {"emptied": 5, "refused": [], "left": 0}
+graft-m7w7-site-c-packs: {"bucket_delete": 200, "errors": []}
+queue ad8b6786a43c4e9c9e421752ea3ea979: true
+queue ad01a532461c4e818c6f2bf0a8fbda36: true
+queue b742134bedb445958984bbaad71102df: true
+secret e0c2ee9d698d4d488848d5e396c71402: true
+secret 66daab4b6c3f4b5ca8dbc1d7f779a666: true
+secret cb8d9e11c1594d5ba515009d68530e59: true
+secret 836fdbc7d8644aadb290544018d5063d: true
+secret cfad6a89dcac48b89d95c4d14a6c3242: true
+Deleted graft-m7w7-gitshard:087d377a (sha256:9aafdae60af04badc961a1c71b419d60e52a8b861b928c6e7c91f602d4c119b1)
+read-back graft-m7w7: {"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}
+2026-12-05T19:48:56Z MARK down: done
+exit 0

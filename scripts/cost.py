@@ -65,6 +65,22 @@ REPO_KIND_ROWS = {"Refs": (10, 6), "Refused": (6, 4), "Promoted": (9, 6), "Archi
                                    # fold-tier rows (FTS5 included) per member for one entry of each kind: (as built,
                                    # with `WITHOUT ROWID` tier tables, the `without-rowid` lever) [measured]. Every entry
                                    # writes `_fold` and `_digest` in both tiers, 6 of them as built
+NAMED_ROWS = 2                     # `named-stored` (F302 fix (a)): a member that keeps each tier's named-accounts index
+                                   # rewrites both tiers' mark rows with every entry, and one count row more for each
+                                   # account an entry's rows start or stop naming (NAMED_ROWS_KIND). Priced on every
+                                   # member and entry, an upper bound: a member keeps it only once a narrow read built it
+                                   # since its boot, and an input of many entries writes the marks once
+                                   # [measured, `bash tests/entryrows/run.sh`, `named` cases, 2026-12-05]
+NAMED_ROWS_KIND = {"IssueOpened": 3, "PrOpened": 3, "Comment": 3, "Review": 3, "Status": 3, "Release": 3,
+	"ReleaseAsset": 3, "LfsLock": 3, "Merged": 3, "Assigned": 4, "Milestones": 3, "Imported": 4}   # [measured, same]
+FEED_ENTRY_ROWS = 2                # `feed-ring-stored` (F302): a member whose feed ring a poll started stores each entry
+                                   # it applies, its `feed_ring` row and the trim of the entry FEED_RING dropped
+                                   # [measured, `tests/entryrows` `feed ring entry`, 2026-12-05]
+FEED_LEASE_ROWS = 1                # and one `feed_live` row more for each lease the entry acquires, renews or ends
+                                   # [measured, `feed ring entry, lease acquired` and `lease ended`]. Not priced: a ring's
+                                   # restart over a full stored ring, 10,007 rows (the 10,000 entries deleted), once per
+                                   # install or untrusted boot of a polled member, and an owner read that changed the
+                                   # owner's `Authz`, 2 rows [measured, `feed ring start` and `feed ring owner`]
 RAFT_STATE_ROWS = (3 + 2 + 2) / 3  # `raft_state` writes per entry, the mean of three members. The bed's `DefineLabel` writes
                                    # 13 rows besides them, and its test-only `arrival` row 3; graft-m3f's leader wrote 19
                                    # (so 3) and its followers 15 (so 2) for that entry [measured, K12,
@@ -322,8 +338,10 @@ def ssh_fronts(tier):
 
 
 def kind_rows(kind):
-	"""Fold-tier rows one repository entry of `kind` writes per member, with `WITHOUT ROWID` tables under the lever."""
-	return REPO_KIND_ROWS[kind][1 if "without-rowid" in LEVERS else 0]
+	"""Fold-tier rows one repository entry of `kind` writes per member, with `WITHOUT ROWID` tables under the lever, and
+	its stored named-accounts rows (`named-stored`)."""
+	named = max((NAMED_ROWS_KIND.get(k, NAMED_ROWS) for k in kind.split(",")), default=NAMED_ROWS)
+	return REPO_KIND_ROWS[kind][1 if "without-rowid" in LEVERS else 0] + named
 
 
 def repo_entry_rows(kind):

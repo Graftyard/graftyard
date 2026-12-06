@@ -1,10 +1,11 @@
 // Shared by BF-62's hosted drivers on graft-m7w4 (`tests/m7/results/m7-wp4-bf62.md`): raw member calls through the
 // install's own tools edge (tests/m1/wp7/edge.ts), the edge's API under m7w's PAT, and `scan`, which refuses a log
 // line holding a token. Self-contained: no other install's files. Environment: M7W4 (the install's dir, default
-// ~/.graft-m7w4), GRAFT_EDGE, GRAFT_TOOLS_EDGE.
+// ~/.graft-m7w4), P (the install's prefix, default graft-m7w4; run 7 is graft-m7w7), GRAFT_EDGE, GRAFT_TOOLS_EDGE.
 import { appendFileSync, readFileSync } from "node:fs";
 
-const W = process.env.M7W4 ?? `${process.env.HOME}/.graft-m7w4`;
+export const W = process.env.M7W4 ?? `${process.env.HOME}/.graft-m7w4`;
+export const PREFIX = process.env.P ?? "graft-m7w4";
 export const EDGE = process.env.GRAFT_EDGE;
 export const TOOLS = process.env.GRAFT_TOOLS_EDGE;
 const TOOLS_TOKEN = readFileSync(`${W}/tools.token`, "utf8").trim();
@@ -74,7 +75,11 @@ export async function api(method, path, body, extra = {}) {
       body: body && JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
     const t = await r.text();
     let b; try { b = t ? JSON.parse(t) : null; } catch { b = t.slice(0, 300); }
-    return { status: r.status, body: b, ms: Date.now() - t0 };
+    // A test edge's stages (`server-timing`), the member tries of each spread read (`x-graft-spread`, `gate-trace`)
+    // and its read trace (`x-graft-trace`), so a slow reply names where it waited.
+    const timing = Object.fromEntries(["server-timing", "x-graft-spread", "x-graft-trace"]
+      .map((h) => [h, r.headers.get(h)]).filter(([, v]) => v));
+    return { status: r.status, body: b, ms: Date.now() - t0, timing };
   } catch (e) {
     return { status: 0, body: String(e).slice(0, 200), ms: Date.now() - t0 };
   }

@@ -856,3 +856,89 @@ fn bf63_a_refold_at_any_t_across_a_split_equals_both_tiers_at_t() {
     assert!(slims >= 3, "{slims}");
     assert!(checked > 2 * slims, "{checked}");
 }
+
+/// `seed-after-split`: a seed covers every row written before `MetaSplit`. BF-62's runs 6 and 7 seeded from the
+/// tier's first snapshot (index 4), committed long before the split, so the child held none of the rows written since
+/// and the slim emptied none of them. With only that old snapshot `plan` waits, the writer is due a snapshot at once
+/// (`seed_snapshot_due`), and the next `plan` seeds from it: the child holds every row and the parent slims them.
+#[test]
+fn a_seed_covers_every_row_written_before_the_split() {
+    use graftyard_git::split::seed_snapshot_due;
+    let mut p = Parent::new();
+    let n = p.open_issue("early");
+    let (old, _) = p.snapshot();
+    let late: Vec<_> = (0..20).map(|i| p.comment(n, &format!("written after the old snapshot {i}"))).collect();
+    assert!(!seed_snapshot_due(&*p.fold.core), "no split yet");
+    p.record(RepoEvent::Split(SplitEntry::MetaSplit { child: ChainId::RepoMeta(REPO) })).unwrap();
+    assert_eq!(p.step(None), SplitStep::WaitSnapshot, "the old snapshot {old} predates the split");
+    assert!(seed_snapshot_due(&*p.fold.core), "the writer snapshots at once");
+    let (key, frames) = p.snapshot();
+    assert!(!seed_snapshot_due(&*p.fold.core));
+    let SplitStep::Seed { at, key: k } = p.step(None) else { panic!("{:?}", p.step(None)) };
+    assert_eq!(k, key);
+    p.record(RepoEvent::Split(SplitEntry::MetaSeed { at, key: k })).unwrap();
+    let child = restore(&frames, at);
+    p.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: at })).unwrap();
+    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+        p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
+    }
+    for (i, id) in late.iter().enumerate() {
+        let k = [int(id.0.0)];
+        assert!(child.get("comment", &k).is_some(), "the child holds row {i}");
+        assert!(slimmed("comment", &p.fold.meta.get("comment", &k).unwrap()), "the parent slimmed row {i}");
+        let want = format!("written after the old snapshot {i}");
+        assert_eq!(&*filled::<CommentRow>(&p.fold.meta, &child, "comment", &k).unwrap().body, want);
+    }
+}
+
+/// A seed that waits is seen, and never falls back to the old snapshot: every `SEED_WAIT_PASSES` passes on
+/// `WaitSnapshot` give the line a row greps for, the step stays `WaitSnapshot`, and the line stops once a covering
+/// snapshot commits.
+#[test]
+fn a_seed_that_waits_logs_and_keeps_waiting() {
+    use graftyard_git::split::{SEED_WAIT_PASSES, seed_wait_note};
+    let mut p = Parent::new();
+    p.open_issue("early");
+    p.snapshot();
+    p.comment(IssueNumber(1), "after it");
+    p.record(RepoEvent::Split(SplitEntry::MetaSplit { child: ChainId::RepoMeta(REPO) })).unwrap();
+    for pass in 1..=SEED_WAIT_PASSES * 3 {
+        assert_eq!(p.step(None), SplitStep::WaitSnapshot, "pass {pass}");
+        let line = seed_wait_note(&*p.fold.core, pass);
+        assert_eq!(line.is_some(), pass.is_multiple_of(SEED_WAIT_PASSES), "pass {pass}: {line:?}");
+        if let Some(l) = line {
+            assert!(l.starts_with("split seed waits: "), "{l}");
+        }
+    }
+    p.snapshot();
+    assert!(matches!(p.step(None), SplitStep::Seed { .. }));
+    assert_eq!(seed_wait_note(&*p.fold.core, SEED_WAIT_PASSES), None);
+}
+
+/// A `MetaSeed` already committed with a seed older than its `MetaSplit`, as BF-62's runs 6 and 7 committed them, still
+/// verifies and replays unchanged: `seed-after-split` changes only what a leader proposes, not `check`, so a
+/// follower's verify takes it and a member folding the log from the start reaches the same digests.
+#[test]
+fn a_committed_seed_older_than_its_split_still_verifies_and_replays() {
+    let mut p = Parent::new();
+    let n = p.open_issue("early");
+    let (old, _) = p.snapshot();
+    let R2Key::Snapshot { to, .. } = old.clone() else { panic!() };
+    let late: Vec<_> = (0..(SLIM_ROWS + 3)).map(|i| p.comment(n, &format!("after the old snapshot {i}"))).collect();
+    p.record(RepoEvent::Split(SplitEntry::MetaSplit { child: ChainId::RepoMeta(REPO) })).unwrap();
+    p.record(RepoEvent::Split(SplitEntry::MetaSeed { at: to, key: old })).expect("an old seed still verifies");
+    p.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: to })).unwrap();
+    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+        p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
+    }
+    let mut replay = RepoFold::new(REPO, AccountId(DbId(OWNER)));
+    for e in &p.log {
+        replay.apply_entry(e);
+    }
+    assert_eq!(fold_digest(&*replay.core, Tier::Core), fold_digest(&*p.fold.core, Tier::Core));
+    assert_eq!(fold_digest(&*replay.meta, Tier::Metadata), fold_digest(&*p.fold.meta, Tier::Metadata));
+    for id in &late {
+        let c = p.fold.meta.get("comment", &[int(id.0.0)]).unwrap();
+        assert!(!slimmed("comment", &c), "a row after the old seed keeps its text, as before");
+    }
+}

@@ -232,10 +232,46 @@ pub enum SplitStep {
     Slim,
 }
 
+/// The entry that recorded `MetaSplit`: its core row's `written`.
+fn split_index(core: &(impl Store + ?Sized)) -> Option<Index> {
+    Store::get(core, "split", &key("split")).map(|s| s.written)
+}
+
+/// The newest committed metadata snapshot at or after `MetaSplit`, which a seed may name.
+fn seed_snapshot(core: &(impl Store + ?Sized)) -> Option<(Index, Timestamp, crate::pack::Archived)> {
+    let from = split_index(core)?;
+    crate::tiers::snapshots(core, Tier::Metadata).pop().filter(|(to, _, _)| *to >= from)
+}
+
+/// Whether the parent's metadata tier is due a snapshot because its split waits for a seed: `MetaSplit` committed and
+/// no metadata snapshot at or after it has (`plan`'s `WaitSnapshot`). The snapshot writer starts one at once instead
+/// of waiting out `SNAPSHOT_EVERY`, `SNAPSHOT_BYTES` or the day.
+pub fn seed_snapshot_due(core: &(impl Store + ?Sized)) -> bool {
+    let st = SplitState::of(core);
+    st.child.is_some() && st.seed.is_none() && seed_snapshot(core).is_none()
+}
+
+/// Alarm passes a parent leader waits on `WaitSnapshot` before it logs each `seed_wait_note` [guess: ten minutes at
+/// the alarm's one check a minute, longer than a snapshot of a tier near `SPLIT_AT` should take].
+pub const SEED_WAIT_PASSES: u32 = 10;
+
+/// The line a parent leader logs after every `SEED_WAIT_PASSES` passes on `WaitSnapshot`, so a stalled seed is seen
+/// rather than mistaken for a split under way; it keeps waiting and never seeds from an older snapshot.
+pub fn seed_wait_note(core: &(impl Store + ?Sized), passes: u32) -> Option<String> {
+    if passes == 0 || !passes.is_multiple_of(SEED_WAIT_PASSES) || !seed_snapshot_due(core) {
+        return None;
+    }
+    let newest = crate::tiers::snapshots(core, Tier::Metadata).pop().map(|(to, _, _)| to.0);
+    Some(format!(
+        "split seed waits: no metadata snapshot at or after MetaSplit {} after {passes} passes (newest {newest:?})",
+        split_index(core).map_or(0, |i| i.0)
+    ))
+}
+
 /// The parent leader's next step, from its tiers, its member SQLite, and the child as last read (`None` before any
 /// read answered).
 pub fn plan(
-    core: &(impl Read + ?Sized),
+    core: &(impl Store + ?Sized),
     meta: &(impl Read + ?Sized),
     db_bytes: u64,
     split_at: u64,
@@ -246,7 +282,9 @@ pub fn plan(
         return if db_bytes >= split_at { SplitStep::Split } else { SplitStep::Idle };
     }
     let Some((at, key)) = st.seed else {
-        return match crate::tiers::snapshots(core, Tier::Metadata).pop() {
+        // Only a snapshot at or after `MetaSplit` seeds: an older one lacks every row written since it, which the slim
+        // then never empties, so the split would move none of them (`decisions/DECISIONS.md`, "`seed-after-split`").
+        return match seed_snapshot(core) {
             Some((to, _, a)) => SplitStep::Seed { at: to, key: a.key },
             None => SplitStep::WaitSnapshot,
         };

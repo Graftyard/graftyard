@@ -138,8 +138,8 @@ The first cost model found three costs that the DSQL design hid.
 | Developers | Cloudflare default (one account, three sites) | Cloudflare, account-separated sites | Cloudflare `Solo` (evaluation, no SLO) | AWS design, one Region | AWS design, Paired |
 | --- | --- | --- | --- | --- | --- |
 | 50 | $237 | $248 | $133 | $1,287 | $2,292 |
-| 300 | $1,016 | $929 | $599 | $2,573 | $4,466 |
-| 2,000 | $9,333 | $9,229 | $5,395 | $12,432 | $20,636 |
+| 300 | $1,018 | $929 | $599 | $2,573 | $4,466 |
+| 2,000 | $9,348 | $9,245 | $5,401 | $12,432 | $20,636 |
 
 At 50 developers the cheapest reliable setups are the Cloudflare default at $237 (RPO zero across three continents, on the Pro plan with a 100 MB HTTPS push cap and an unpriced Spectrum add-on), AWS `scrappy` at $226 (one Region with a cold recovery Region, so a Region loss is not RPO zero), and AWS `scrappy-paired` at $388 (RPO zero across two Regions).
 
@@ -187,6 +187,6 @@ This is the Cloudflare default, from `python3 scripts/cost.py --detail small des
 
 | Developers | Cloudflare default | Agent layer added | Default with agents | Added share |
 | --- | --- | --- | --- | --- |
-| 50 | $237 | $22 | $259 | 9% |
-| 300 | $1,016 | $350 | $1,366 | 34% |
-| 2,000 | $9,333 | $3,101 | $12,434 | 33% |
+| 50 | $237 | $23 | $260 | 10% |
+| 300 | $1,018 | $364 | $1,382 | 36% |
+| 2,000 | $9,348 | $3,191 | $12,540 | 34% |
