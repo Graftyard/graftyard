@@ -23,7 +23,19 @@ say() { echo "$(date -u +%FT%TZ) $*" | scrub >>"$O/chain.log"; }
 row() { bash tests/m7/wp12/f229row.sh "$@" >/dev/null 2>&1; }
 drv() { local p=$1; shift; node tests/m7/wp12/f229.mjs "$p" "$@" 2>&1 | scrub >>"$O/$p.log"; return "${PIPESTATUS[0]}"; }
 
-if [ -e "$W/chain.done" ]; then say "already done; nothing to do"; sleep infinity; fi
+# The orb's supervisor restarts a service whatever its exit (`Restart=always`), so the chain, run as service SERVICE
+# (default f229-chain), stops its own unit once nothing is left to do, as tests/m7/wp4/run7.sh does: `systemctl stop`
+# of `amp-svc-<name>.service`, queued with --no-block since the stop ends this process. Outside systemd it just exits.
+stop_service() {
+  [ -n "${INVOCATION_ID:-}" ] || return 0
+  say "stopping orb service ${SERVICE:-f229-chain}"
+  trap '' TERM
+  sudo -n systemctl stop --no-block "amp-svc-${SERVICE:-f229-chain}.service" ||
+    say "could not stop orb service ${SERVICE:-f229-chain}; stop it by hand"
+  sleep 30
+}
+
+if [ -e "$W/chain.done" ]; then say "already done; nothing to do"; stop_service; exit 0; fi
 
 teardown() {
   [ -e "$W/chain.teardown" ] && return
@@ -53,10 +65,10 @@ teardown() {
 if [ -e "$W/chain.started" ]; then
   say "restarted after a crash: teardown only"
   teardown restart
-  sleep infinity
+  stop_service; exit 0
 fi
 touch "$W/chain.started"
-trap 'rc=$?; teardown $rc; sleep infinity' EXIT
+trap 'rc=$?; teardown $rc; stop_service' EXIT
 trap 'exit 143' TERM INT
 
 # The stop and the wall: every 3 minutes the row's spend; past either, the chain ends and the trap tears down. A
@@ -90,9 +102,11 @@ step wake drv wake
 step young drv young
 step race drv race 3600
 step guard drv guard
-# The confirming run and the sweeper's deletes: up to 50 minutes, read every 2 minutes by the watch.
+# The confirming run and the sweeper's deletes: planned within one window plus site a's 15-minute sweep cadence after
+# the expiring run, so up to 38 minutes (that plus one window and a planner pass, the lead's bound), read every 2
+# minutes by the watch.
 say "waiting for the confirming run and F's delete"
-for _ in $(seq 1 25); do
+for _ in $(seq 1 19); do
   sleep 120
   tail -1 "$O/heads.log" | grep -q '"F_gone":true' && break
 done

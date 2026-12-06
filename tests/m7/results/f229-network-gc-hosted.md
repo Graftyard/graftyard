@@ -100,6 +100,32 @@ to the end of the list, so 65548's next visit was 19:30, 42 minutes late. Fixed 
 whose replaced packs come due is swept first, whatever the cursor (`decisions/DECISIONS.md`, "`sweep-due`"). The
 calls that ate the 18:45 run are F329's.
 
+## Run 4 (`f229t`, 2026-12-06): ended at `wake` on a network error, no line reached
+
+On the lead's GO of 2026-12-06 ($0.50 stop, built from main `7e17f78e` plus `a9608bde`, which makes the chain stop its
+own orb service on exit and ends a wait past its plan by more than one window plus a planner pass). Raw logs:
+`tests/m7/raw/f229t/`.
+
+- **What ran.** `state`, the site day, the edge day (`FORMATS_ENABLED` plus 18.16, 16.4, 33.1 and 32.34), `setup` (root
+  65551, fork 65552), the GC site day and `windows` all passed. `doomed` read `gc_start` on both chains (root index 12,
+  fork index 11) before it pushed `x` (1,003 objects, F `…FECJ1M`) and deleted it at 07:00:28Z, so the run 3 harness bug
+  is fixed: this time `x`'s delete wrote a fork `ref_log` row.
+- **Where it ended.** `wake`'s first fork read, at 07:01:34Z, threw `fetch failed` with `ENETUNREACH`. That lookup tried
+  only the edge's two IPv6 addresses, and the orb has no IPv6 route. Plain fetches to the edge answered 200 a few
+  minutes later. The chain tore down at once. **Lines 1 to 7: not reached.**
+- **The fix** (`bad0a980`): `f229.mjs` resolves IPv4 first and retries a fetch whose connect failed, so nothing was
+  sent, up to 6 times 10 s apart. Checked against an unreachable IPv6 address (gave up after the sixth try) and a
+  reachable host (200).
+- **Teardown, from inside.** The site-off day (07:01:35 to 07:03:20Z) left sites a, b and c with only `GRAFTYARD_AUDIT`,
+  `SHARD_INSTANCE` and `SITE_ID`, on build `a9608bde`, and `GET /api/v3/meta` answered 200. The edge rollback went back
+  to `ce30b589`, with the bindings the same as before the row. The sweep tore down 1 shard (`net:65551`), leaving 0
+  running. In each site's next */15 sweep after the teardown (site a's 07:15 run, read at 07:23Z), the counts of `Too
+  many API requests`, `sweep failed`, `fold audit failed`, `rescue missed` and `not committed` were all 0. The chain
+  then stopped its own orb service at 07:23:14Z.
+- **Spend:** $0.07 of the $0.50 stop. graft-m2b's total for the day was $0.54 at 07:23Z.
+
+graft-m2b's sites now run `a9608bde` with GC off. Leftover repositories: 65551 and 65552.
+
 ## Teardown read-back (run 3, from inside)
 
 - **Site-off day** (19:31:50Z): sites a, b and c carry only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, with
@@ -120,6 +146,7 @@ on that branch build with GC off. The next graft-m2b site day from main replaces
 | 2 (`f229r`) | $0.25 |
 | 3 (`f229s`) | $0.42 |
 | **All three** | **$0.93 of the $1 stop** (graft-m2b today $2.34 at 19:53Z) |
+| 4 (`f229t`, 2026-12-06) | $0.07 of its own $0.50 stop |
 
 Leftover repositories on graft-m2b (GC rows, GC off): 65542 to 65544 (run 1), 65545 to 65547 (run 2) and 65548 to
 65550 (run 3).
