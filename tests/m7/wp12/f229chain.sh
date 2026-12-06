@@ -11,6 +11,8 @@
 # the teardown, so the install is never left on the row's days. Logs: tests/m7/raw/f229/chain.log and each step's log.
 # F229_STAGE=rescue runs line 6's rescue stage (tests/m7/results/f229-rescue-plan.md) in place of young, race and
 # guard: rescue (an invalid order exits 6 and the chain tears down; it runs probe), the confirming run, afterdrop, verify.
+# F229_STAGE=afterdrop runs line 6.4 alone on a rescue stage that already ran (F229_NAME names its repositories, whose
+# held packs are gone): the edge day, afterdrop and verify. No site day: the sites keep the build and vars they have.
 set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
 # A rerun: F229_NAME (fresh repositories), F229_RAW (its logs), STATE (its markers) and STOP (what is left of $1).
@@ -63,7 +65,7 @@ teardown() {
   local net; net=$(jq -r '.root // empty' "$SJ" 2>/dev/null)
   python3 tests/m7/wp12/sweeplog.py --since "$t0" --net "${net:-0}" --grep "rescue missed" --grep "not committed" 2>&1 | scrub >"$O/sweep-after.log"
   # Line 6.2: every site's rescue lines since the rescue stage began (its catch-up and rehydrate lines carry `rescued`).
-  if [ "$F229_STAGE" = rescue ] && [ -e "$W/rescue.since" ]; then
+  if [ -e "$W/rescue.since" ]; then
     python3 tests/m7/wp12/sweeplog.py --since "$(cat "$W/rescue.since")" --net "${net:-0}" --show --grep '"rescued":' \
       --grep "rescue missed" --grep "PAGE shard network" 2>&1 | scrub >"$O/rescue-lines.log"
     say "rescue-lines: $(grep -c '"message"' "$O/rescue-lines.log") lines"
@@ -101,6 +103,15 @@ STOPPER=$!
 step() { local name=$1; shift; say "step $name"; "$@"; local rc=$?; say "step $name exit $rc"; [ $rc = 0 ] || exit $rc; }
 
 step state row state
+if [ "$F229_STAGE" = afterdrop ]; then
+  [ -s "$SJ" ] || { say "no $SJ: afterdrop runs on a rescue stage that already ran"; exit 2; }
+  touch "$W/edge.done"; step edge row edge
+  date -u +%FT%TZ >"$W/rescue.since"
+  step afterdrop drv afterdrop 600
+  step verify drv verify
+  kill "$STOPPER" 2>/dev/null
+  exit 0
+fi
 touch "$W/site1.done"; step site1 row site1
 touch "$W/edge.done"; step edge row edge
 step setup drv setup
