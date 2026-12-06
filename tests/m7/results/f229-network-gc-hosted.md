@@ -240,6 +240,16 @@ next planner pass.
 
 Nothing was deleted on graft-m2b. Leftover repositories: 65555 to 65557.
 
+**After the row: the 10:30Z shard (the lead's watchdog, 10:33Z).** `git#0#net:65539` was running on site a. It is an
+old root from 2026-11-06: no fork, and nothing the row touched. Site a's hourly archive alarm (`repo:65539#1#f0 alarm
+step archive`, 10:30:36Z) found entries 41 onward past `LOG_KEEP` (30 days). It promoted the due range
+(`/promote`, `/validate` and `/idx` with `warm=start`, `Caller::Start`), which started the stopped shard, and archived
+41 to 161 (entry 3794). Such a shard lapses `PROMOTE_LAPSE` (10 minutes) after its last call. On 12-05, 65537, 65536
+and 65538 each stopped by themselves 10 to 12 minutes after the same kind of start (02:30 to 02:41Z, 10:31 to 10:43Z,
+12:30 to 12:41Z). This one was torn down at 10:36:56Z by the resting-edge sweep below, before its lapse. The cost is the
+designed one: about 10 minutes of a container per due range on a quiet network, hourly, until that network's aged
+entries are archived. It is not F332. The shard is named for the root's own id, and every later call keys by it.
+
 ## Open: the rescue (line 6)
 
 No hosted run has exercised the rescue. In run 4c, every raced P that validated before the expiring run was refused
