@@ -812,6 +812,13 @@ plus the orphan.
 
 ## Sixth run (2026-12-04, main `4e52e2b0`): F315 and F316 hold hosted; every measured BF-62 line passes
 
+**Correction (2026-12-06, `decisions/DECISIONS.md`, "`seed-after-split`").** This run's split held under load (no
+`SQLITE_FULL`, no metadata 503, deliveries in order) but moved none of the seeded rows. `MetaSeed` named the metadata
+snapshot at index 4, taken before `seedrows.mjs` wrote the 140,000 rows (`written` 839), so the child restored a
+tier without them, and the slim, which empties only rows written at or before the seed, emptied none. The members grew
+from about 422 MB to 464 to 467 MB through the split. BF-62's half-move clause (`MetaHalf`) was never exercised. Read
+"PASS" below as the load lines only, not as a split that freed storage. See "Run 7", "`metaHalf`: the cause".
+
 **Result: PASS on the four BF-62 lines `row.mjs` measures; the `MetaHalf` line is still not measured.** Under the
 split's load, 18,826 commands in 23.9 min, 0 answered 503 (145 merges did in the fifth run), and `merge_plan`'s git cache
 logged no 4,096-connection error. The pre-split feed cursor continued (200, cursor returned, no 410). Every voter's
@@ -896,7 +903,7 @@ first comment above, and none moved a voter's whole-tier `rows` count (0 of 3 ea
 | --- | --- |
 | Zero `SQLITE_FULL` | Pass (0, 0, 0) |
 | No metadata write gets 503 | **Pass** (0 of 18,826) |
-| `MetaHalf` within 60 s, none lost or doubled | Not measured by `row.mjs`, as in every run |
+| `MetaHalf` within 60 s, none lost or doubled | Not measured by `row.mjs`, as in every run; and not exercised: the seed at index 4 held none of the seeded rows, so none moved (correction above) |
 | Comment never delivered before its issue, 100 of 100 | Pass (100 of 100) |
 | Pre-split feed cursors continue with no 410 | **Pass** (200 at `after`, from the cursor's own follower's ring) |
 
@@ -1169,6 +1176,11 @@ meter whatever the line).
 
 ## Run 7 (2026-12-05, graft-m7w7, branch `idle-restarts` at `087d377a`)
 
+**Correction (2026-12-06).** Like the sixth run, this run's split held under load but moved none of the seeded rows:
+the seed was the index-4 snapshot, older than every seeded row (`written` 820), so the child held none of them and
+the slim emptied none; the members grew from 422 MB to 452 to 456 MB. The half-move clause was never exercised. The
+`metaHalf` fail below is that cause, not a lost row ("`metaHalf`: the cause", at the end of this section).
+
 Run by `tests/m7/wp4/run7.sh chain` as an orb service, 18:18:49Z to 19:48:58Z, with the chain's own stop (the prefix
 read before each step and every 2 minutes, $9.5) and its teardown trap, both proven first at $0 with stub steps
 (a failing step, SIGTERM, a service stop, a read over the stop, an unreadable read, a step past its time, ROW_MAX, and
@@ -1177,12 +1189,12 @@ a SIGKILL then restart). Every step exited 0; no stop tripped. Raw: `tests/m7/ra
 | Line | Result | Measured |
 |---|---|---|
 | Seed | as the sixth run | 140,000 rows, 422 MB per member, digests equal |
-| `split` | **pass** | 16,367 commands in 23.1 min (11.8/s); 0 `SQLITE_FULL`; 0 metadata 503s. 4 merges answered 503 "the git cache: warming" at 18:58:08Z (a merge's git half, not a metadata write); 1,682 merges 409 and 508 PR opens 422, as before |
+| `split` | **pass** on load, **no move** | 16,367 commands in 23.1 min (11.8/s); 0 `SQLITE_FULL`; 0 metadata 503s. 4 merges answered 503 "the git cache: warming" at 18:58:08Z (a merge's git half, not a metadata write); 1,682 merges 409 and 508 PR opens 422, as before |
 | `after`: bodies | **pass** | 100 of 100 equal through the parent |
 | `after`: feed | **pass** | `before` cursor 200 |
 | `after`: deliveries | **pass** | 100 of 100 in order |
 | `after`: clusters, LF-17 | **pass** | unchanged; `graftyard/overlap` neutral, verdict `conflict` on the `after-slim` head |
-| `after`: `metaHalf` (G12's stand-in) | **fail** | site 0's `repo-meta:196608` answered the `rows.child` read with all 100 keys missing (0 equal, 0 differing, 0 twice) for 63.6 s. Not traced: the parent's fill gave the same 100 bodies, so either the child serves them by another path than `split::child_rows` or the parent still holds them [unverified] |
+| `after`: `metaHalf` (G12's stand-in) | **fail** | site 0's `repo-meta:196608` answered the `rows.child` read with all 100 keys missing (0 equal, 0 differing, 0 twice) for 63.6 s. The child never held them: its seed was the index-4 snapshot (below) |
 | `idle` (stored ring) | **pass** | 6 polls of the `before` cursor over 30 min, all 200, 0 410s. Every voter came back on a new boot at each 6-minute read; site 1, the follower holding the ring, kept floor 826 with through 8,531 → 8,552 across five boots. Sites 0 and 2 held no ring (floor 0, never polled) |
 | F302's leaderless spell | recorded | no leader at the reads of minutes 6.2, 12.1, 18.1 and 24.1; site 0 led again at 30.1 after the reads woke the group |
 | `write` (first write after 5 min idle) | **fail** at the 2 s line | 201 in 5,364 ms; site 0 led after it, 738 ms later |
@@ -1198,3 +1210,71 @@ containers, buckets, queues, secrets or Durable Object namespaces under `graft-m
 **What is left.** `metaHalf`: why the child answers no sampled row ($0, in a bed). The first write: 5.4 s after five
 idle minutes against the 2 s line; the `named-stored` index answers a woken follower in 73 to 190 ms in the bed, so the
 rest is the group's election or the edge's read while leaderless (F302), not yet split by a trace.
+
+### `metaHalf`: the cause ($0, 2026-12-06)
+
+The split's `MetaSeed` named `snapshot/repo:196608/metadata/00000000000000000000-00000000000000000004-…` in both runs
+[measured: each run's first split `step` line, `state.seed`, in `tests/m7/raw/bf62r6/bf62.jsonl` and
+`tests/m7/raw/bf62r7/bf62.jsonl`]. That is the tier's first snapshot, due as soon as `applied` passed 0. `plan` took
+the newest committed metadata snapshot, as DESIGN said. `seedrows.mjs` writes its rows outside the log, stamped
+`written` 839 and 820, so no log bytes accrued and no later snapshot came due; `row.mjs split`'s forced snapshot had
+not committed when the alarm, 2 s after the `force`, chose the seed. The child restored a tier with no seeded rows.
+`slim` empties only rows written at or before the seed (4), so it emptied none, and every text stayed on the parent:
+bodies read 100 of 100 equal through the parent, the child answered 100 of 100 missing, and the members grew instead
+of shrinking. Nothing was lost.
+
+The rule was wrong for any tier whose newest snapshot is old, not only for a bench seed: hosted, a snapshot can be up
+to a day old, and the slim then frees only what it covers. Fixed on `idle-restarts` (`decisions/DECISIONS.md`,
+"`seed-after-split`"): a seed must be a snapshot at or after `MetaSplit`; until one commits the writer snapshots at
+once and the leader waits, logging `split seed waits: ...` every 10 alarm passes, never falling back.
+`crates/git/tests/split.rs` `a_seed_covers_every_row_written_before_the_split` and
+`a_seed_that_waits_logs_and_keeps_waiting` fail on the old `plan`;
+`a_committed_seed_older_than_its_split_still_verifies_and_replays` shows the two committed old seeds still verify
+and replay. Plant 462, 3 of 3.
+
+### The first write's 5.4 s, split ($0, 2026-12-06, from run 7's Workers Logs)
+
+Every member call of the write carries the edge request's trace id (`dd55c17a…`), so its timeline reads straight
+from the saved logs (`~/.cache/m7w7/logs`, not committed: 235,333 events). Times are 19:43 UTC, in seconds.
+
+| Span | From | To | ms | What |
+| --- | --- | --- | --- | --- |
+| Edge request | 39.288 | 44.391 | 5,103 | `POST issues/4/comments`, 201; the driver saw 5,364 with the client's round trip |
+| Gate and boot | 39.288 | 39.70 | ~410 | the edge's `tokens`, `names` and `release` rows from the registry; each member instance starts (all three were evicted: the first lines of each site's isolate) |
+| No leader | 39.70 | 43.76 | ~4,060 | the edge's spread reads, `member/read` on each site, 18 in all (site a 11, b 3, c 4); the longest are site a's two of 2,042 and 2,053 ms (FOLLOWER_CALL is 2,000 ms) and site b's of 3,140 ms. Meanwhile `member/raft` calls between the members run 0.7 to 3.1 s each from 40.09: the group re-forming in term 2 with no election (term 2 before and after, site 0 leading after, `row.mjs write`'s `voters`) |
+| The commit | 43.760 | 44.070 | 310 | `member/commit` on site a, the leader once again |
+| Reply | 44.07 | 44.39 | ~320 | the reply's rows and render |
+
+So about 80% of the write (4.1 of 5.1 s) is the edge reading while the group has no leader, not the commit and not an
+election: no new term was started. The reads' answers are not in the logs (a REST reply on a test edge did not carry
+`x-graft-spread`), so which of the 18 answered `notLeader` and which timed out at FOLLOWER_CALL is an inference from
+their walls [inference: two of 2,042 and 2,053 ms are FOLLOWER_CALL timeouts; sub-second ones are `notLeader`]. It
+matches the bed's separate finding in F302: a woken group's followers name no leader for 1 to 9 s while the leader
+keeps its term. Not fixed here (F302 stays not ordered). To make the next run name each try, a test edge's REST
+replies now carry `x-graft-spread` as a push's do, and `row.mjs write` records it with `server-timing`.
+
+## Run 8 plan (not run; needs the lead's GO)
+
+**What it checks.** The one clause runs 6 and 7 never exercised: the split moving the seeded text, now that the seed
+must cover it (`seed-after-split`). Plus the lines run 7 failed or could not split, on the same harness
+(`tests/m7/wp4/run7.sh` with `P=graft-m7w8`, from `idle-restarts` merged to a main that holds it):
+
+1. **The move.** In `split`, each step line's `state.seed[0]` is at or after `MetaSplit`'s index (not 4), and
+   `split seed waits` appears in no member's `/stats` alarms past 10 minutes. After the slim, each member's `dbBytes`
+   is below its `before` size (run 7: 422 → 455 MB). B0-30's smoke of the same seed, whose split covered its rows, went from 421 MB to
+   9.5 to 10.2 MB (`tests/am1/results/b030-split.md`, the 421 MB smoke); pass at under half the `before` size, since
+   this row's load writes beside the slim.
+2. **`metaHalf`.** All 100 sampled rows read from the child equal their `before` bytes, none missing or twice, within
+   60 s (run 7: 100 missing).
+3. **The load lines, under a split that moves.** 0 `SQLITE_FULL`, 0 metadata 503s, deliveries 100 of 100 in order, the
+   `before` cursor 200, while the child restores about 420 MB, which run 7 never made it do.
+4. **Idle and the first write, as run 7,** with the stricter `idle` pass (every ring holder back on a new boot with its
+   ring) and `write` recording `x-graft-spread`, so the leaderless reads name their answers.
+
+**Changes from run 7.** `P=graft-m7w8`, a fresh prefix. Nothing else in the steps; the chain now stops its own orb
+service when it ends, so the supervisor does not restart it.
+
+**Expected cost.** Run 7 spent $3.35. The forced seed snapshot of about 420 MB and three child members restoring it
+(about 4 to 5 minutes each, at the 256 MB in 160 s of `tests/am1/results/b030-split.md`, "MetaSeed, child restore")
+add Durable Object rows written and R2 reads, about $0.50 to $1.50 [inference]. **Expected $4 to $5.50; the chain
+stops at $9.5, the row at $10.**

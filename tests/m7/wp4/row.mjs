@@ -306,8 +306,13 @@ if (line === "before") {
   const statuses200 = reads.filter((r) => r.poll.status === 200).length;
   const gone = reads.filter((r) => r.poll.status === 410).map((r) => r.min);
   const leaderless = reads.filter((r) => !r.voters.some((v) => v.role === "leader")).map((r) => r.min);
-  ev({ summary: true, polls: reads.length, ok: statuses200, gone, reboots, leaderless,
-    pass: statuses200 === reads.length && reboots.some((x) => x.ringKept) });
+  // The ring holders: the voters whose ring held events at the window's start. A voter no poll reached holds an empty
+  // ring (floor 0, through 0), so its reboot proves nothing; the line passes only when every holder came back on a new
+  // boot with its ring kept.
+  const holders = first.filter((v) => (v.through ?? 0) > 0).map((v) => v.site);
+  const kept = holders.filter((s) => reboots.some((x) => x.site === s && x.ringKept));
+  ev({ summary: true, polls: reads.length, ok: statuses200, gone, holders, kept, reboots, leaderless,
+    pass: statuses200 === reads.length && holders.length > 0 && kept.length === holders.length });
 } else if (line === "write") {
   // The idle line's last read woke the members, so the write first waits WRITE_GAP_S (300) with no request at all,
   // longer than an idle object lives, and is the first request after it; the voters are read only after it.
@@ -316,6 +321,6 @@ if (line === "before") {
   const t = Date.now();
   const roles = (await statuses(C)).map((s) => ({ site: s.site, role: s.role ?? null, leader: s.leader ?? null, term: s.term ?? null, boot: s.boot ?? null }));
   const led = await leaderOf(C).catch(() => null);
-  ev({ write: { status: c.status, ms: c.ms, message: c.status === 201 ? undefined : String(c.body?.message ?? c.body).slice(0, 160) },
+  ev({ write: { status: c.status, ms: c.ms, timing: c.timing, message: c.status === 201 ? undefined : String(c.body?.message ?? c.body).slice(0, 160) },
     voters: roles, leaderAfter: led, leaderWaitMs: led === null ? null : Date.now() - t, pass: c.status === 201 && c.ms < 2000 });
 } else throw new Error("line: before split after idle write");

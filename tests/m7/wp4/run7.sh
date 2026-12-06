@@ -218,13 +218,23 @@ chain)
   # Each step runs from a copy of this script taken now, so an edit during the run changes no step.
   # Once only: a supervisor that restarts the service (after a SIGKILL or an orb pause, which no trap sees) must not
   # start the row again; it tears down instead, unless a teardown already finished (the lock stays after the row).
+  # The orb's supervisor restarts a service whatever its exit (`Restart=always`), so a chain run as service SERVICE
+  # (default run7) stops its unit once nothing is left to do, as `amp orb service stop` does (`systemctl stop` of
+  # `amp-svc-<name>.service`), queued with --no-block since the stop ends this process.
+  stop_service() {
+    [ -n "${INVOCATION_ID:-}" ] || return 0
+    mark "chain: stopping orb service ${SERVICE:-run7}"
+    trap '' TERM
+    sudo -n systemctl stop --no-block "amp-svc-${SERVICE:-run7}.service" ||
+      mark "chain: could not stop orb service ${SERVICE:-run7}; stop it by hand"
+  }
   if [ -e "$L/chain.lock" ]; then
-    [ -f "$L/down.done" ] && { mark "chain: restarted after the teardown, nothing to do"; exit 0; }
+    [ -f "$L/down.done" ] && { mark "chain: restarted after the teardown, nothing to do"; stop_service; exit 0; }
     mark "chain: restarted with no teardown done, tearing down"
     # The killed chain's step outlives it: stop every process its frozen copy started first.
     for x in $(pgrep -f "$L/run7-"); do killtree "$x"; done
     bash "$0" down >"$L/down.out" 2>&1; echo "exit $?" >>"$L/down.out"; mark "chain: teardown $(tail -n 1 "$L/down.out")"
-    exit 0  # 0 whatever the teardown said, so the supervisor does not try again in a loop; marks.log has the result
+    stop_service; exit 0  # whatever the teardown said; marks.log has the result
   fi
   date -u +%FT%TZ >"$L/chain.lock"
   shift; run=$L/run7-$$.sh; cp "$0" "$run"; t_row=$(date +%s); cur=""
@@ -237,6 +247,7 @@ chain)
       RUN7_ROOT=$root bash "$run" down >"$L/down.out" 2>&1; echo "exit $?" >>"$L/down.out"
       mark "chain: teardown $(tail -n 1 "$L/down.out")"
     fi
+    stop_service
   }
   trap onexit EXIT
   trap 'mark "chain: SIGINT"; exit 130' INT

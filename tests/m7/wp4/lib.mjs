@@ -75,7 +75,11 @@ export async function api(method, path, body, extra = {}) {
       body: body && JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
     const t = await r.text();
     let b; try { b = t ? JSON.parse(t) : null; } catch { b = t.slice(0, 300); }
-    return { status: r.status, body: b, ms: Date.now() - t0 };
+    // A test edge's stages (`server-timing`), the member tries of each spread read (`x-graft-spread`, `gate-trace`)
+    // and its read trace (`x-graft-trace`), so a slow reply names where it waited.
+    const timing = Object.fromEntries(["server-timing", "x-graft-spread", "x-graft-trace"]
+      .map((h) => [h, r.headers.get(h)]).filter(([, v]) => v));
+    return { status: r.status, body: b, ms: Date.now() - t0, timing };
   } catch (e) {
     return { status: 0, body: String(e).slice(0, 200), ms: Date.now() - t0 };
   }
