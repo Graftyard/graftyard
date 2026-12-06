@@ -1,0 +1,20 @@
+# First attempt (19:15 to 19:25Z), torn down after the tools step's wrangler deploy read the new tools edge back as 10007
+2026-12-06T19:15:19Z MARK chain: prep
+2026-12-06T19:15:26Z MARK chain: build
+2026-12-06T19:16:48Z MARK chain: push
+2026-12-06T19:16:54Z MARK chain: init
+2026-12-06T19:17:00Z MARK chain: sites
+2026-12-06T19:18:20Z MARK chain: appsinit
+2026-12-06T19:18:32Z MARK chain: siteday
+2026-12-06T19:19:37Z MARK chain: genesis
+2026-12-06T19:22:26Z MARK chain: install
+2026-12-06T19:23:17Z MARK chain: apps
+2026-12-06T19:23:58Z MARK chain: tools
+2026-12-06T19:24:03Z MARK chain: tools exit 1
+2026-12-06T19:24:03Z MARK chain: exit 1, tearing down
+2026-12-06T19:24:03Z MARK down: start
+2026-12-06T19:25:02Z MARK down: done
+2026-12-06T19:25:02Z MARK chain: teardown exit 0
+2026-12-06T19:25:02Z MARK chain: stopping orb service run12
+last read before teardown: $0
+read-back graft-m7w13: {"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}

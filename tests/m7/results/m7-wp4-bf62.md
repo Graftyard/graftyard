@@ -1922,3 +1922,50 @@ followers are still evicted. Two options, neither built [inference]:
 1. Keep a group cold until a follower or learner serves a value, not until any member answers, so that read also
    overlaps: about 909 down to the leader's read time, around 300 ms.
 2. Let the write's `authz` stage take the fresh `Authz` read `resolve` made in the same request: about 909 ms saved.
+
+## Run 12 (2026-12-06, graft-m7w13, main `239c9243`)
+
+Run 11's chain, from main `239c9243` (`write-authz-once`), under the lead's GO (STOP 1.5, flag at $1). The first
+attempt (service `run12`) stopped at the `tools` step at about 19:24Z: wrangler's read-back of the new tools edge
+answered 10007 ("This Worker does not exist"), the transient seen in `tests/m7/results/m7-wp7-restore-time.md`. It tore
+itself down at $0 with an empty read-back (`tests/m7/raw/bf62r12/try1.txt`). The retry (service `run12b`, same prefix)
+went from 19:25:52Z to 20:18:42Z on the orb's clock, about 68 s ahead of Cloudflare's; every step exited 0, and the
+chain stopped its own service. The ops step's edge carried `GRAFTYARD_GENESIS_SIGNED`. Raw: `tests/m7/raw/bf62r12/`.
+
+| Line | Result | Measured |
+|---|---|---|
+| `before` | **pass** | 100 bodies; the `before` cursor 200 |
+| `idle` | **pass** | 6 of 6 polls 200, with none 410 or 429; site 1, the ring holder, kept its ring. Site 0 led at minute 0; no member led at 6.1 to 30.1; term 2 throughout, no election |
+| `write` | **fail** at the 2 s line | 201 in 4,168 ms at the client, 3,912 at the edge (run 11: 2,738 and 2,290). Workers Logs: wall 4,128 ms, CPU 180 ms. Site 0 led at term 2 after it, `leaderWaitMs` 843 |
+| F310's route map | as runs 6 to 11 | 10 routes, 30 of 30 2xx, 0 of 3 whole-tier reads |
+| Spend | $0.08 | the highest read and the last before teardown |
+| Teardown | clean | the read-back of graft-m7w13 lists no scripts, containers, buckets, queues, secrets or Durable Object namespaces; the image `graft-m7w13-gitshard:239c9243` was deleted |
+
+**The write's header.** `server-timing`: `auth` 1,697, `resolve` 2,257 (the two run in parallel), `authz` 0, `tier`
+1,153, `logins` 0, `rcread` 6, total 3,912 ms. `x-graft-spread`, in the order the reads ended:
+
+```
+899 names:580 F0:899:ok call:ok; 1169 tokens:2737 F0:1169:ok call:ok; 677 names:277 F0:677:ok call:ok;
+528 names:277 F0:78:ok call:ok; 134 authz:7400001 F2:134:nl leader; 681 authz:7400001 overlap leader:ok;
+104 authz:1 F0:104:nl leader; 342 authz:1 overlap leader:ok; 569 names:24 F0:569:ok call:ok;
+1153 repo:196608 overlap leader:ok
+```
+
+What the header shows:
+- **`write-authz-once` worked.** The `authz` stage took `resolve`'s fold and read nothing (0 ms; run 11: 909).
+- **`resolve` was 2,257 ms (run 11: 997), serial as on run 11.** The isolate was new again and held no guess: the login
+  (899 ms; run 11: 710), then `Placement` (677; run 11: 61), then the owner's whole `Authz` fold from the overlap's
+  leader read (681; run 11's name read: 226). 899 + 677 + 681 = 2,257.
+- **`auth` was 1,697 ms:** the token (1,169; run 11: 355), then the account (528; run 11: 206).
+- **`tier` was 1,153 ms** on the overlap's leader read (run 11: 277).
+- **Every woken read was about 1.3 to 3 times run 11's**, on the same groups and the same steps. So the fold read's
+  own cost cannot be split from this run's slower rounds: 681 ms against 226 is its upper bound [inference].
+- About 256 ms of the client's 4,168 is outside the edge (run 11: about 450).
+- The wake was not traced on this run.
+
+**What is left.** The authz stage is gone, as projected, but the write went from 2,290 to 3,912 at the edge because
+each serial read on a new isolate after idle took longer. The floor left is that serial chain, token then account
+beside login then `Placement` then `Authz`, then `tier`, each a woken leader read; the overlap, the wake and
+`write-authz-once` remove none of it on a new isolate [inference]. Run-to-run spread is as large as any saving built so
+far: run 11's and run 12's same reads differ by up to 616 ms (`Placement`) and 876 ms (`tier`). The next step is the
+lead's call.
