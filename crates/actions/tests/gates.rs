@@ -124,6 +124,10 @@ struct World {
     /// `gh-token`: `RunOwner` denies ended jobs' tokens (the site's `GRAFTYARD_JOB_TOKENS`), on each `jti`'s shard.
     job_tokens: bool,
     tokens: BTreeMap<u16, Group<TokensCmd>>,
+    /// M7-WP14: `RunOwner` sends each environment job's deployment state (the site's `GRAFTYARD_DEPLOYMENTS`).
+    deploys: bool,
+    /// The id blocks the repository's lease loop recorded after a `NeedIdBlock` refusal.
+    leased: u32,
 }
 
 impl World {
@@ -151,6 +155,8 @@ impl World {
             graftyard_git::issue_ops::call::REPO_FORMAT_CHECKS,
             REPO_FORMAT_ACTIONS,
             graftyard_git::workflow_job::REPO_FORMAT_WORKFLOW_JOB,
+            graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS,
+            graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS,
         ];
         let repo = Group::new(ChainId::Repo(REPO), reads.clone(), RepoFold::new(REPO, OWNER), now);
         let repo2 = Group::new(ChainId::Repo(REPO2), reads, RepoFold::new(REPO2, OWNER), now);
@@ -183,6 +189,8 @@ impl World {
             concluded_at: BTreeMap::new(),
             job_tokens: false,
             tokens: BTreeMap::new(),
+            deploys: false,
+            leased: 0,
         };
         w.seed_repo();
         w
@@ -419,7 +427,12 @@ impl World {
         } else {
             Vec::new()
         };
-        let r = round(self.shard.chain, &f, &runs, through, &self.gone, &jobs, &denies);
+        let deploys = if self.deploys {
+            graftyard_actions::run_owner::deployments(&f, entries.iter().flat_map(|(_, e)| e.iter()))
+        } else {
+            Vec::new()
+        };
+        let r = round(self.shard.chain, &f, &runs, through, &self.gone, &jobs, &denies, &deploys);
         if r.checks.is_empty() && r.then.is_empty() {
             return;
         }
@@ -435,6 +448,25 @@ impl World {
                 |o: AccountId| !self.purged.contains(&repo) && self.moved.get(&repo).copied().unwrap_or(OWNER) == o;
             let mut no_group = !at(OWNER);
             let mut commit = (!no_group).then(|| g.commit(self.now, id, RepoCmd::RunChecks(cmd.clone())));
+            // The host's lease loop (`workers/site/src/host.rs`): a refusal for want of an id is not answered; the
+            // leader records a block and re-sends the command under the same request id, which the refusal left no
+            // row for, and the waiter hears the re-sent command's outcome.
+            let blocked = |c: &Option<Option<common::Outcome<RepoCmd>>>| {
+                matches!(
+                    c,
+                    Some(Some(Err(CommitError::Refused {
+                        err: graftyard_git::repo::RepoErr::RunChecks(
+                            graftyard_git::run_checks::RunChecksErr::NeedIdBlock
+                        ),
+                        ..
+                    })))
+                )
+            };
+            if blocked(&commit) {
+                self.leased += 1;
+                g.id_block(self.now, IdBlock::whole(1, self.leased).unwrap());
+                commit = Some(g.commit(self.now, id, RepoCmd::RunChecks(cmd.clone())));
+            }
             let now_owner = self.repo_owner.get(&repo).copied().unwrap_or(OWNER);
             if let Some(o) = record_owner(OWNER, no_group, Some(now_owner)) {
                 no_group = !at(o);
@@ -831,7 +863,7 @@ fn a_finish_annotated_round_writes_the_check_run_annotations() {
     let f = w.fold();
     assert!(matches!(f.job(job).unwrap().state, JobState::InProgress { .. }));
     let checks = |w: &World, f: &ActionsFold| {
-        round(w.shard.chain, f, &BTreeSet::from([run]), w.shard.commit_index(), &BTreeSet::new(), &[], &[])
+        round(w.shard.chain, f, &BTreeSet::from([run]), w.shard.commit_index(), &BTreeSet::new(), &[], &[], &[])
             .checks
             .remove(0)
             .1
@@ -2149,4 +2181,75 @@ fn a_replayed_request_resolves_in_the_admitting_input_and_its_outcome_stays_read
         matches!(w.shard.m(l).outcome(a.ticket), Some(Ok(_))),
         "the leader still answers the resolved ticket, which `wait_ticket` reads first"
     );
+}
+
+/// The deployment states a repository's leader holds for `run`'s jobs: each deployment's environment and its statuses,
+/// oldest first.
+fn deployed(w: &World) -> Vec<(Box<str>, Option<DbId>, Vec<graftyard_git::deployments::DeploymentState>)> {
+    use graftyard_git::deployments::{deployments, statuses};
+    let meta = &*w.repo.fold().meta;
+    deployments(meta)
+        .into_iter()
+        .map(|d| {
+            let s = statuses(meta, d.id).into_iter().rev().map(|s| s.state).collect();
+            (d.environment.0.clone(), d.job, s)
+        })
+        .collect()
+}
+
+/// M7-WP14's deployments, condition (b): the repository holds no id block, so `RunOwner`'s first `RunChecksCmd` with
+/// a deployment is refused `NeedIdBlock`; the lease loop records a block and re-sends it under the same request id,
+/// and the round goes on without moving its cursor past it. Pass: the gated job ends with exactly one deployment, in
+/// the run-created `production` environment, whose statuses run waiting, queued, in progress, success, each once, and
+/// one block was leased. The approved job is matched and acquired in the same step, before the round reads it, so its
+/// queued and in-progress states come from events the fold has already moved past. A rejected run's job ends `failure`, and a job with no environment gets none.
+#[test]
+fn a_gated_jobs_deployment_is_written_once_after_the_lease_loop_resends_its_round() {
+    use graftyard_git::deployments::DeploymentState::{Failure, InProgress, Queued, Success, Waiting};
+    use graftyard_git::environments::EnvReviewer::User;
+    let mut w = World::new();
+    w.deploys = true;
+    for n in ["build", "deploy"] {
+        w.plans.insert(n.into(), Plan { ms: 5_000, ends: Conclusion::Success });
+    }
+    w.register(2);
+    assert!(
+        graftyard_git::environments::environment(
+            &*w.repo.fold().core,
+            &graftyard_identity::sealed::EnvName("production".into())
+        )
+        .is_none()
+    );
+    let jobs = vec![spec("build", &[]), spec("deploy", &[0])];
+    let gates = vec![(1, gate("production", 77, &[User(ALICE)], 0))];
+    let run = gated_run(&mut w, 41, jobs, gates, Vec::new(), CAROL);
+    let deploy = w.fold().run(run).unwrap().jobs[1];
+    w.run_for(MIN);
+    assert!(matches!(job_states(&w, run)[1], JobState::EnvWait { approved: false, .. }));
+    assert_eq!(w.leased, 1, "the first deployment's round leased one block");
+    assert_eq!(deployed(&w), [("production".into(), Some(deploy.0), vec![Waiting])]);
+    assert!(
+        graftyard_git::environments::environment(
+            &*w.repo.fold().core,
+            &graftyard_identity::sealed::EnvName("production".into())
+        )
+        .is_some(),
+        "the run created its environment"
+    );
+    assert!(matches!(review(&mut w, ALICE, run, &[(77, Some(User(ALICE)))], true), Some(Ok(_))));
+    w.run_for(2 * MIN);
+    assert_eq!(w.fold().run(run).unwrap().status, RunStatus::Completed(Conclusion::Success));
+    assert_eq!(deployed(&w), [("production".into(), Some(deploy.0), vec![Waiting, Queued, InProgress, Success])]);
+    assert_eq!(w.leased, 1);
+
+    // A rejection: the job's deployment ends `failure`, after the first's.
+    let jobs = vec![spec("deploy", &[])];
+    let run2 = gated_run(&mut w, 42, jobs, vec![(0, gate("production", 77, &[User(ALICE)], 0))], Vec::new(), CAROL);
+    let job2 = w.fold().run(run2).unwrap().jobs[0];
+    w.run_for(MIN);
+    assert!(matches!(review(&mut w, ALICE, run2, &[(77, Some(User(ALICE)))], false), Some(Ok(_))));
+    w.run_for(MIN);
+    let d = deployed(&w);
+    assert_eq!(d.len(), 2, "{d:?}");
+    assert_eq!(d[0], ("production".into(), Some(job2.0), vec![Waiting, Failure]));
 }

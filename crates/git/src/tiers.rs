@@ -102,6 +102,7 @@ pub fn tier_of(e: &RepoEvent) -> TierSet {
         RepoEvent::InsightVerdict(_) => TierSet::CORE,
         RepoEvent::Imported(_) => both,
         RepoEvent::Attachment(_) => TierSet::METADATA,
+        RepoEvent::Deployment(_) => TierSet::METADATA,
     }
 }
 
@@ -281,6 +282,13 @@ pub const METADATA: Schema = Schema {
         t("legacy_id", &["kind", "legacy"]),
         // F254 (32.59): an imported attachment by its blob's oid and its id (`crate::import::Attachment`).
         t("attachment", &["oid", "id"]),
+        // M7-WP14's deployments (`crate::deployments::REPO_FORMAT_DEPLOYMENTS`), none pruned: each deployment newest
+        // first, its statuses newest first, each environment's deployments, a job's deployment, and the count.
+        t("deployment", &["rev_id"]),
+        t("deployment_status", &["deployment", "rev_id"]),
+        t("deployment_env", &["env", "rev_id"]),
+        t("deployment_job", &["job"]),
+        t("deployment_count", &[]),
     ],
 };
 
@@ -1100,7 +1108,7 @@ impl RepoTiers {
                 }
             }
             RepoEvent::ReleaseAsset { .. } | RepoEvent::LfsObject { .. } | RepoEvent::LfsLock(_) => {}
-            RepoEvent::Attachment(_) => {}
+            RepoEvent::Attachment(_) | RepoEvent::Deployment(_) => {}
             // `PrSync::decide_sync` commits one only for an open pull request's current head.
             RepoEvent::TestMerged { n, base, head, result, .. } => {
                 let m = Mergeability { base: *base, head: *head, result: result.clone() };
@@ -1621,6 +1629,12 @@ impl RepoTiers {
                         put_rec(w, "legacy_id", vec![int(kind as i64), int(it.legacy)], &id);
                     }
                 }
+            }
+            RepoEvent::Deployment(d) => {
+                if let Some(id) = crate::deployments::assigned_id(d) {
+                    assigned(w, ev, Tier::Metadata, id);
+                }
+                crate::deployments::write_meta(w, d, at)
             }
             RepoEvent::Attachment(a) => {
                 assigned(w, ev, Tier::Metadata, a.id);

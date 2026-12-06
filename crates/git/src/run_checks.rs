@@ -39,6 +39,10 @@ pub struct RunChecksCmd {
     /// R24's steps, in the order the shard committed them. Absent from a 32.21 command, whose bytes it keeps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<WorkflowJobUpdate>,
+    /// M7-WP14's deployments: each environment job's step (`crate::deployments::job_events`), format
+    /// `crate::deployments::REPO_FORMAT_DEPLOYMENTS`. Absent from every earlier command, whose bytes it keeps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deployments: Vec<crate::deployments::JobDeployment>,
 }
 
 impl Record for RunChecksCmd {
@@ -58,12 +62,19 @@ pub enum RunChecksOut {
     Unavailable,
 }
 
+/// A `RunChecksCmd` refused: only one with `deployments`, for want of an id, which the host's lease loop answers by
+/// leasing a block and sending the command again under its request id (`Repo::needs_block`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RunChecksErr {
+    NeedIdBlock,
+}
+
 impl RunChecksCmd {
-    pub fn decide(&self, s: &RepoScratch<'_>) -> (SmallVec<[RepoEvent; 4]>, RunChecksOut) {
+    pub fn decide(&self, s: &RepoScratch<'_>) -> Result<(SmallVec<[RepoEvent; 4]>, RunChecksOut), RunChecksErr> {
         if crate::tiers::deleted(s.core()).is_some() {
-            return (SmallVec::new(), RunChecksOut::Gone);
+            return Ok((SmallVec::new(), RunChecksOut::Gone));
         }
-        let Some((core, meta)) = s.view() else { return (SmallVec::new(), RunChecksOut::Unavailable) };
+        let Some((core, meta)) = s.view() else { return Ok((SmallVec::new(), RunChecksOut::Unavailable)) };
         let v = RepoView::new(s.fold().tiers(), core, meta, s.at());
         let mut evs = SmallVec::new();
         if let Some(u) = &self.suite {
@@ -109,20 +120,36 @@ impl RunChecksCmd {
             last.push(u.clone());
             evs.push(RepoEvent::WorkflowJob(u));
         }
+        // M7-WP14's deployments read the view with this command's earlier events on top. A command without
+        // deployments never reaches the refusal, so no committed `RunChecks` entry can meet it.
+        if !self.deployments.is_empty() {
+            let mut w = RepoView::new(s.fold().tiers(), core, meta, s.at());
+            for e in &evs {
+                w.apply(e);
+            }
+            crate::deployments::job_events(&mut w, &self.deployments, &mut evs)
+                .map_err(|_| RunChecksErr::NeedIdBlock)?;
+        }
         let n = evs.iter().filter(|e| !matches!(e, RepoEvent::RequiredCheck { .. })).count() as u32;
-        (evs, RunChecksOut::Applied(n))
+        Ok((evs, RunChecksOut::Applied(n)))
     }
 
-    /// 32.24 when it carries steps, else 32.21.
+    /// `REPO_FORMAT_DEPLOYMENTS` when it carries deployments, 32.24 when it carries steps, else 32.21.
     pub fn format(&self) -> Format {
-        if self.jobs.is_empty() { REPO_FORMAT_ACTIONS } else { crate::workflow_job::REPO_FORMAT_WORKFLOW_JOB }
+        if !self.deployments.is_empty() {
+            crate::deployments::REPO_FORMAT_DEPLOYMENTS
+        } else if self.jobs.is_empty() {
+            REPO_FORMAT_ACTIONS
+        } else {
+            crate::workflow_job::REPO_FORMAT_WORKFLOW_JOB
+        }
     }
 
     pub fn replay(&self, events: &[RepoEvent]) -> RunChecksOut {
         RunChecksOut::Applied(events.iter().filter(|e| !matches!(e, RepoEvent::RequiredCheck { .. })).count() as u32)
     }
 
-    /// `RequiredCheck` is core; check runs and suites are metadata.
+    /// `RequiredCheck` is core; check runs, suites and deployments are metadata; a run-created environment is core.
     pub fn tiers(&self) -> TierSet {
         TierSet::CORE.union(TierSet::METADATA)
     }

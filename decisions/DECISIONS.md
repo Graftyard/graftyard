@@ -14790,6 +14790,26 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 
 **Flip.** Read the rules live through `deps` if GHES is measured to move a waiting job when its environment's rules change. Gate a `needs`-named environment at `NeedsMet` if a customer's workflow needs one (F257).
 
+### `deployments`: a repository's deployments are metadata rows its own commands write, and `RunOwner` writes each environment job's deployment through its `RunChecksCmd`, forward only, 2026-12-06
+
+**Status.** Built on `m7-deployments-2` at $0, piece 2 of M7-WP14's deployments, with the lead's rulings of 2026-12-05 (T-01a17bda): repository format `REPO_FORMAT_DEPLOYMENTS`, 32.63, `RepoEvent::Deployment` tag 60, each main's newest plus one at merge; no Actions format, so 0x15.16's bytes are unchanged. No new chain, Durable Object class, account or outside dependency, so no new failure domain. The edge serves the routes only once `FormatsEnable` enabled 32.63, and `RunOwner` sends a job's deployment only where a site day set `GRAFTYARD_DEPLOYMENTS` beside `GRAFTYARD_ENVIRONMENTS`. What is not built is F328.
+
+**Decision.**
+- **Rows and commands.** `IssueOp::CreateDeployment`, `CreateDeploymentStatus` and `DeleteDeployment` need push (an App `deployments: write`; an agent is refused) and write the metadata tables `deployment`, `deployment_status`, `deployment_env`, `deployment_job` and `deployment_count`, none pruned. A create resolves `ref` to a SHA or answers 422 "No ref found"; `required_contexts` is checked against the repository's own `status` and `check_run` rows on that SHA, latest per context, and a failure answers 409. A delete refuses an active deployment while the repository holds more than one, 422. `auto_inactive` adds the `inactive` statuses GitHub adds, in the same entry.
+- **A job's deployment rides `RunChecksCmd`.** `run_owner::deployments` maps each environment job's state in the round's entries to a deployment state (waiting, queued, in progress, then success, failure or error; a skipped job gets none), and `RunChecksCmd::decide` writes, per job: one deployment (its `deployment_job` row), with the environment row when the repository has none (no rules, under `ENVIRONMENTS_MAX`; only with the first deployment, so a later status never re-creates an environment an admin deleted), and a status only when it moves the deployment forward. A replayed or late round writes nothing.
+- **Ids.** A `RunChecksCmd` with deployments that finds no free id is refused `NeedIdBlock`; the host's lease loop leases a block and re-sends it under the same request id, so `RunOwner`'s round neither fails nor moves its cursor for it. A command without deployments never reaches the refusal, and its request key keeps its old canon bytes.
+
+**Why.** The deployment and its statuses are the repository's, as GitHub's REST shows them, so they live on its chain and `decide` reads nothing else (the lead's condition (a)). Riding `RunChecksCmd` reuses `RunOwner`'s cursor and request ids, which already make a round commit once; forward-only statuses make a re-sent or late round harmless.
+
+**What it beat.**
+- **A second consumer for deployments:** a second cursor over the same entries, and two rounds to order against each other.
+- **The Actions shard writing deployment rows:** the shard does not hold the repository's ids or rows, and GitHub reads them as the repository's.
+- **`JobSpec.env_url` serde-skipped when absent:** postcard does not decode a missing trailing field, so 0x15.16's committed entries would not have decoded (F328 (2)).
+
+**Evidence.** [measured, native, $0] `crates/git/tests/deployments.rs` (permissions, ref resolution, required contexts, `auto_inactive`, the delete rule, a job's deployment once and forward only, the environment limit, and the `NeedIdBlock` refusal only with deployments); `crates/actions/tests/gates.rs`, `a_gated_jobs_deployment_is_written_once_after_the_lease_loop_resends_its_round` (the lead's condition (b)); the fold corpus's 32.63 rows with no earlier row moved; plant461. Every route's reply and both webhook payloads validate against `ghes-3.22.json`, and envbed's deployments half runs the site's and edge's own builds in local workerd with a real runner (`tests/m7/results/m7-wp14-deployments-design.md`, "Built: piece 2 at $0").
+
+**Flip.** Build `auto_merge` when a client is measured to rely on GHES's default merge. Carry `environment.url` in the next Actions format. Move a job's deployment off `RunChecksCmd` if a round's entry grows past `COMMAND_MAX` with them.
+
 ### `fork-pending`: a fork whose create is pending is hidden from every write and rendered as a fork from its owner's pending row, and its first touch writes over a client's early `Settings` (F324), 2026-12-05
 
 **Status.** Built on `m7-saml-design` at $0, with the lead's ruling (iii) of 2026-12-05 (T-01a17bda) on `decisions/OPEN-QUESTIONS.md`, F324. Authz format 0x12.25 (`AUTHZ_FORMAT_V25`), repository format 32.62 (`REPO_FORMAT_FORK_FIRST`, main's newest plus one). No new chain, Durable Object class, account or outside dependency, so no new failure domain. It rides the next edge and site day, with no hosted row.

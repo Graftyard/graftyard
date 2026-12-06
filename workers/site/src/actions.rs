@@ -322,6 +322,13 @@ pub fn environments(env: &worker::Env) -> bool {
     env.var("GRAFTYARD_ENVIRONMENTS").is_ok_and(|v| v.to_string() == "1")
 }
 
+/// Whether a site day set `GRAFTYARD_DEPLOYMENTS` beside `GRAFTYARD_ENVIRONMENTS` (M7-WP14's deployments), which it
+/// does only once `FormatsEnable` enabled repository format 32.63 (`graftyard_git::deployments`), after the day that
+/// shipped its reader to every member: only then does `RunOwner` send each environment job's deployment state.
+pub fn deployments(env: &worker::Env) -> bool {
+    environments(env) && env.var("GRAFTYARD_DEPLOYMENTS").is_ok_and(|v| v.to_string() == "1")
+}
+
 /// Whether a site day set `GRAFTYARD_AGENT_CI` (`agent-ci`), after the day that shipped format 0x15.13's reader: only
 /// then does `ActionsTrigger` follow a repository's `AgentPolicy.ci` for an agent's runs (`crate::actions_trigger`).
 pub fn agent_ci(env: &worker::Env) -> bool {
@@ -413,9 +420,15 @@ async fn run_owner(h: &Rc<Host<Actions>>) {
     } else {
         Vec::new()
     };
+    // M7-WP14's deployments: a job's deployment state rides its run's checks only once a site day enabled 32.63's sends.
+    // A `RunChecksCmd` with deployments that finds no free id is refused `NeedIdBlock` on the repository's leader, whose
+    // lease loop leases a block and re-sends it under the same request id while `commit_as` waits on its ticket, so the
+    // round neither fails nor moves its cursor for it (`Repo::needs_block`).
+    let deploys =
+        if deployments(&h.env) { graftyard_actions::run_owner::deployments(&fold, events.iter()) } else { Vec::new() };
     let mut gone = std::collections::BTreeSet::new();
     let done = loop {
-        let r = graftyard_actions::run_owner::round(chain, &fold, &runs, through, &gone, &jobs, &denies);
+        let r = graftyard_actions::run_owner::round(chain, &fold, &runs, through, &gone, &jobs, &denies, &deploys);
         if r.checks.is_empty() && r.then.is_empty() {
             return;
         }

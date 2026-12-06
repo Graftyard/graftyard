@@ -969,6 +969,9 @@ impl Family for Repo {
             // M7-WP14's deployments: an environment's protection rules (`RepoEvent::Environment`), which the edge sends
             // only on a site whose `GRAFTYARD_ENVIRONMENTS` a site day set.
             git::environments::REPO_FORMAT_ENVIRONMENTS,
+            // M7-WP14's deployments: the deployment commands, which the edge sends once `FormatsEnable` enabled them, and
+            // `RunOwner`'s `RunChecksCmd` with deployments, sent only where a site day set `GRAFTYARD_DEPLOYMENTS`.
+            git::deployments::REPO_FORMAT_DEPLOYMENTS,
             // F324: a pending fork's first touch (`git::lifecycle`, `REPO_FORMAT_FORK_FIRST`), which only the finisher
             // sends.
             git::lifecycle::REPO_FORMAT_FORK_FIRST,
@@ -1464,6 +1467,8 @@ impl Family for Repo {
             }
             // F229: the GC step reads the refusal and plans again (a `NotSeen` sends `Seen` first).
             RepoErr::Gc(e) => json!({ "err": format!("{e:?}"), "gc": e, "status": 409 }),
+            // Never answered: the lease loop re-sends it (`needs_block`).
+            RepoErr::RunChecks(e) => json!({ "err": format!("{e:?}"), "status": 503 }),
             RepoErr::Issue { err, render } => {
                 let reply = serde_json::from_value::<graftyard_api::hosted::Render>(render.clone())
                     .map(|r| graftyard_api::hosted::render_err(&r, err))
@@ -1486,6 +1491,7 @@ impl Family for Repo {
             e,
             git::repo::RepoErr::Issue { err: git::issue_ops::IssueErr::NeedIdBlock, .. }
                 | git::repo::RepoErr::Import(git::import::ImportErr::NeedIdBlock)
+                | git::repo::RepoErr::RunChecks(git::run_checks::RunChecksErr::NeedIdBlock)
         )
     }
     /// An issue command that names a blob: the `DurableBlob` again, from a HEAD of every bucket of the placement

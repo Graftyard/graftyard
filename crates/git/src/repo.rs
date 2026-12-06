@@ -550,6 +550,10 @@ pub enum RepoEvent {
         record: Option<crate::environments::EnvironmentRecord>,
         actor: Option<AccountId>,
     },
+    // M7-WP14's deployments, format `crate::deployments::REPO_FORMAT_DEPLOYMENTS`: tag
+    // `crate::deployments::DEPLOYMENT_TAG`.
+    /// Metadata. A deployment, one of its statuses, or its delete (`crate::deployments`).
+    Deployment(crate::deployments::DeploymentEvent),
 }
 
 impl RepoEvent {
@@ -2484,6 +2488,7 @@ impl Record for RepoEvent {
             RepoEvent::Environment { name, record, actor } => {
                 return tagged(out, crate::environments::ENVIRONMENT_TAG, &(name, record, actor));
             }
+            RepoEvent::Deployment(d) => return tagged(out, crate::deployments::DEPLOYMENT_TAG, d),
         };
         e.u8(0);
         e.u128(push.0.0);
@@ -2758,6 +2763,7 @@ pub enum RepoErr {
     SiteAdmin(crate::site_admin::SiteAdminErr),
     Import(crate::import::ImportErr),
     Gc(crate::gc::GcErr),
+    RunChecks(crate::run_checks::RunChecksErr),
 }
 
 impl crate::smart::PushOutOf for RepoOut {
@@ -2994,10 +3000,7 @@ impl Command for RepoCmd {
                 let (e, o) = c.decide(s);
                 Ok((e, RepoOut::Counts(o)))
             }
-            RepoCmd::RunChecks(c) => {
-                let (e, o) = c.decide(s);
-                Ok((e, RepoOut::RunChecks(o)))
-            }
+            RepoCmd::RunChecks(c) => c.decide(s).map(|(e, o)| (e, RepoOut::RunChecks(o))).map_err(RepoErr::RunChecks),
             RepoCmd::SiteAdmin(c) => {
                 c.decide(s, deps).map(|(e, ())| (e, RepoOut::SiteAdmin)).map_err(RepoErr::SiteAdmin)
             }

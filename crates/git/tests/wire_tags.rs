@@ -381,6 +381,9 @@ fn current() -> (Vec<String>, Vec<String>) {
         // M7-WP14's deployments (`REPO_FORMAT_ENVIRONMENTS`): inside `RepoEvent::Environment`, and the Actions
         // shard's `EnvGate` and `ActionsOp::ReviewDeployments` (0x15.16).
         git::environments::EnvReviewer,
+        // M7-WP14's deployments, piece 2 (`REPO_FORMAT_DEPLOYMENTS`): inside `RepoEvent::Deployment`, and
+        // `RunChecksCmd`'s refusal.
+        git::deployments::DeploymentEvent, git::deployments::DeploymentState, git::run_checks::RunChecksErr,
     }
 }
 

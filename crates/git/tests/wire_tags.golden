@@ -65,6 +65,7 @@ git::repo::RepoEvent 56 Audit 381a3030303030303030303030303030303030303030303030
 git::repo::RepoEvent 57 Imported 391a30303030303030303030303030303030303030303030303030310000
 git::repo::RepoEvent 58 Attachment 3a020100016101610101010101010101010101010101010101010101010101010101010101010101010100
 git::repo::RepoEvent 59 Environment 3b01610000
+git::repo::RepoEvent 60 Deployment 3c00020101010101010101010101010101010101010101016101610161016100016100000200000101
 git::issue_ops::IssueOp<git::blob::BlobRef> 0 OpenIssue 00016101610000
 git::issue_ops::IssueOp<git::blob::BlobRef> 1 OpenPr 01020000016101610001010101010101010101010101010101010101010101010101010101010101010101010101010101
 git::issue_ops::IssueOp<git::blob::BlobRef> 2 Close 0201
@@ -121,6 +122,9 @@ git::issue_ops::IssueOp<git::blob::BlobRef> 52 OpenIssueWithMilestone 3401610161
 git::issue_ops::IssueOp<git::blob::BlobRef> 53 PutInsight 35000101010101010101010101010101010101010101000000000000000000
 git::issue_ops::IssueOp<git::blob::BlobRef> 54 PutEnvironment 36016100000100
 git::issue_ops::IssueOp<git::blob::BlobRef> 55 DeleteEnvironment 370161
+git::issue_ops::IssueOp<git::blob::BlobRef> 56 CreateDeployment 38016101610161000161000000
+git::issue_ops::IssueOp<git::blob::BlobRef> 57 CreateDeploymentStatus 3902000161016101610000
+git::issue_ops::IssueOp<git::blob::BlobRef> 58 DeleteDeployment 3a02
 id::AuthzEvent 0 Opened 000000
 id::AuthzEvent 1 Member 010200
 id::AuthzEvent 2 Grant 02020200
@@ -1088,3 +1092,15 @@ id::legacy::LegacyKind 1 Team 01
 id::legacy::LegacyKind 2 Repo 02
 git::environments::EnvReviewer 0 User 0002
 git::environments::EnvReviewer 1 Team 0102
+git::deployments::DeploymentEvent 0 Created 00020101010101010101010101010101010101010101016101610161016100016100000200000101
+git::deployments::DeploymentEvent 1 Status 0102020001610161016101610201
+git::deployments::DeploymentEvent 2 Deleted 0202
+git::deployments::DeploymentState 0 Error 00
+git::deployments::DeploymentState 1 Failure 01
+git::deployments::DeploymentState 2 Inactive 02
+git::deployments::DeploymentState 3 Pending 03
+git::deployments::DeploymentState 4 Success 04
+git::deployments::DeploymentState 5 Queued 05
+git::deployments::DeploymentState 6 InProgress 06
+git::deployments::DeploymentState 7 Waiting 07
+git::run_checks::RunChecksErr 0 NeedIdBlock 00

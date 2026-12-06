@@ -697,6 +697,8 @@ pub fn refused_field(f: &str, e: &graftyard_git::issue_ops::IssueErr) -> Value {
         E::Task(_) => unprocessable(f, "task"),
         // Nor are lease commands.
         E::Lease(_) => unprocessable(f, "lease"),
+        // Nor are deployment commands, which alone refuse with it.
+        E::Conflict(m) => unprocessable(f, &**m),
     }
 }
 

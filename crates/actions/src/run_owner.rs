@@ -12,6 +12,11 @@
 //! R24: `steps` reads each job's `workflow_job` steps from the entries themselves, not the fold, so a job queued and
 //! taken between two rounds still gets both. The round puts them in its `RunChecksCmd` (format 32.24).
 //!
+//! M7-WP14's deployments: `deployments` reads each environment job's deployment state from the same entries, and the
+//! round puts them in its `RunChecksCmd` (`graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS`), whose `decide` writes
+//! the job's deployment once, its statuses only forward, and a run-created environment row. The site sends them only
+//! where a site day set `GRAFTYARD_ENVIRONMENTS` and `GRAFTYARD_DEPLOYMENTS`.
+//!
 //! `gh-token`: a round also denies the `GITHUB_TOKEN` of every job its entries ended (`crate::token::denies`), as
 //! `TokensOp::RevokeJti` on each `jti`'s shard, beside the repository writes and before the cursor, so a crash after
 //! the denies and before the cursor sends them again and a deny is never skipped. A round with denies and no touched
@@ -19,6 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use graftyard_git::deployments::{DeploymentState, JobDeployment};
 use graftyard_git::issues::{
     CheckAnnotation, CheckConclusion, CheckOutput, CheckRunId, CheckRunUpdate, CheckStatus, CheckSuiteId,
     CheckSuiteUpdate,
@@ -138,10 +144,85 @@ pub fn steps<'a>(
     out
 }
 
+/// Each environment job's deployment states in the committed `entries` after the cursor, in order (`JobDeployment`).
+/// The state after an event is the fold's when the fold is at that event's version plus one, as in `steps`; an event
+/// the fold has moved past gives only what it alone implies: `Matched` means the job was queued, `Acquired` that it
+/// ran, a created or released gated job that it waited. `RunChecksCmd::decide` keeps only the states that move a job's
+/// deployment forward, so a replay, or a state sent twice, writes nothing. A skipped job (a need failed) gets none, as
+/// GitHub creates none for it [inference]. The environment is the job's literal name, else its gate's, which the
+/// trigger evaluated.
+pub fn deployments<'a>(fold: &ActionsFold, entries: impl IntoIterator<Item = &'a ActionsEvent>) -> Vec<JobDeployment> {
+    use DeploymentState as D;
+    let mut out = Vec::new();
+    let env = |j: crate::JobId, spec: &crate::shard::JobSpec| {
+        spec.environment
+            .clone()
+            .map(graftyard_identity::sealed::EnvName)
+            .or_else(|| fold.gate(j).map(|g| g.env.clone()))
+    };
+    let mut push = |j: crate::JobId, row: &RunRow, state: D| {
+        let Some(spec) = fold.job(j).map(|x| &x.spec) else { return };
+        let Some(env) = env(j, spec) else { return };
+        let r = &*row.run.head_ref;
+        let short = r.strip_prefix("refs/heads/").or_else(|| r.strip_prefix("refs/tags/")).unwrap_or(r);
+        out.push(JobDeployment {
+            job: j.0,
+            run: row.run.id.0,
+            env,
+            sha: ObjectId(row.run.head_sha),
+            r#ref: short.into(),
+            state,
+        });
+    };
+    for ev in entries {
+        match ev {
+            ActionsEvent::RunCreated { run, jobs } => {
+                let Some(row) = fold.run(run.id) else { continue };
+                for spec in jobs {
+                    if fold.gate(spec.id).is_some() && spec.needs.is_empty() {
+                        push(spec.id, row, D::Waiting);
+                    } else if spec.needs.is_empty() {
+                        push(spec.id, row, D::Queued);
+                    }
+                }
+            }
+            ActionsEvent::Job { job, version, event } => {
+                let (Some(j), Some(row)) = (fold.job(*job), fold.job(*job).and_then(|j| fold.run(j.run))) else {
+                    continue;
+                };
+                let now = (j.version == version + 1).then_some(&j.state);
+                let state = match (now, event) {
+                    (Some(JobState::Completed { conclusion: c, .. }), _) => match c {
+                        Conclusion::Success => Some(D::Success),
+                        Conclusion::Failure | Conclusion::TimedOut => Some(D::Failure),
+                        Conclusion::Cancelled | Conclusion::StartupFailure => Some(D::Error),
+                        Conclusion::Skipped => None,
+                    },
+                    (Some(JobState::EnvWait { .. }), _) => Some(D::Waiting),
+                    (Some(JobState::Queued { .. } | JobState::Assigned { .. }), _) => Some(D::Queued),
+                    (Some(JobState::InProgress { .. }), _) => Some(D::InProgress),
+                    (Some(_), _) => None,
+                    (None, JobEvent::Matched(_)) => Some(D::Queued),
+                    (None, JobEvent::Acquired) => Some(D::InProgress),
+                    (None, JobEvent::NeedsMet) if fold.gate(*job).is_some() => Some(D::Waiting),
+                    (None, JobEvent::NeedsMet) => Some(D::Queued),
+                    (None, _) => None,
+                };
+                if let Some(s) = state {
+                    push(*job, row, s);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The round for `runs` on shard `chain`, through entry `through`. `gone` names repositories that refused an earlier
 /// round's checks: their unfinished runs are cancelled, and their checks are not sent again. `jobs` are the entries'
 /// `steps`, sent with their run's checks; none when the install has not enabled 32.24. `denies` are the entries' ended
-/// job tokens (`crate::token::denies`); none until a site day set `GRAFTYARD_JOB_TOKENS`.
+/// job tokens (`crate::token::denies`); none until a site day set `GRAFTYARD_JOB_TOKENS`. `deploys` are the entries'
+/// `deployments`, sent with their run's checks; none until a site day enabled them.
 /// With no run touched and nothing to deny the round is empty and the cursor stays: it lags over idle entries, and the
 /// next round with work moves it, so `RunOwner`'s own cursor entries never start another round.
 #[allow(clippy::too_many_arguments)]
@@ -153,6 +234,7 @@ pub fn round(
     gone: &BTreeSet<RepoId>,
     jobs: &[WorkflowJobUpdate],
     denies: &[(Jti, Timestamp)],
+    deploys: &[JobDeployment],
 ) -> Round {
     let denies: Vec<TokensCmd> = denies.iter().map(|(j, exp)| deny_command(*j, *exp)).collect();
     if runs.is_empty() && denies.is_empty() {
@@ -191,14 +273,17 @@ pub fn round(
         for s in suites {
             let runs: Vec<CheckRunUpdate> = checks.iter().filter(|c| c.suite == s.suite).cloned().collect();
             let steps: Vec<WorkflowJobUpdate> = jobs.iter().filter(|j| j.run == DbId(s.suite.0.0)).cloned().collect();
+            let deployments: Vec<JobDeployment> =
+                deploys.iter().filter(|d| d.run == DbId(s.suite.0.0)).cloned().collect();
+            // A command without deployments keeps the key it had, so a round re-sent across this release commits once.
             let mut key = Vec::new();
-            if steps.is_empty() {
-                graftyard_fold::canon::write(&mut key, &(repo, &s, &runs));
-            } else {
-                graftyard_fold::canon::write(&mut key, &(repo, &s, &runs, &steps));
+            match (steps.is_empty(), deployments.is_empty()) {
+                (true, true) => graftyard_fold::canon::write(&mut key, &(repo, &s, &runs)),
+                (false, true) => graftyard_fold::canon::write(&mut key, &(repo, &s, &runs, &steps)),
+                _ => graftyard_fold::canon::write(&mut key, &(repo, &s, &runs, &steps, &deployments)),
             }
             let request = consumer_request(chain, &key);
-            out.push((repo, RunChecksCmd { suite: Some(s), runs, request, jobs: steps }));
+            out.push((repo, RunChecksCmd { suite: Some(s), runs, request, jobs: steps, deployments }));
         }
     }
     Round { checks: out, denies, then }

@@ -181,6 +181,28 @@ fn seeded() -> (Chain, usize) {
     for u in workflow_job_steps() {
         c.entry(EntryBody::Events(vec![RepoEvent::WorkflowJob(u)]), TierSet::METADATA);
     }
+    // M7-WP14's deployments: a REST deployment and its status.
+    let d = graftyard_git::deployments::NewDeployment {
+        r#ref: "main".into(),
+        task: "deploy".into(),
+        environment: graftyard_identity::sealed::EnvName("staging".into()),
+        description: Some("ship".into()),
+        payload: "{\"k\":1}".into(),
+        transient: false,
+        production: None,
+        required_contexts: Some(Vec::new()),
+    };
+    let Ok(IssueOut::Id(dep)) = c.commit(WRITER, IssueOp::CreateDeployment(Box::new(d))) else { panic!() };
+    let s = graftyard_git::deployments::NewStatus {
+        deployment: dep,
+        state: graftyard_git::deployments::DeploymentState::Success,
+        log_url: "https://ci.example/deploy/1".into(),
+        environment_url: "https://staging.example".into(),
+        description: "".into(),
+        environment: None,
+        auto_inactive: true,
+    };
+    c.commit(WRITER, IssueOp::CreateDeploymentStatus(Box::new(s))).unwrap();
     (c, from)
 }
 
@@ -274,6 +296,8 @@ fn every_webhook_the_entries_carry_renders_against_its_schema_key() {
             "check-run-created",
             "create",
             "delete",
+            "deployment-created",
+            "deployment-status-created",
             "issue-comment-created",
             "issues-closed",
             "issues-edited",

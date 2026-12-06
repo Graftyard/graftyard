@@ -63,6 +63,11 @@ impl<'a> RepoView<'a> {
         &self.core
     }
 
+    /// A view over this one, whose own writes (`apply`) this one does not see.
+    pub(crate) fn child(&self) -> RepoView<'_> {
+        RepoView::new(self.tiers, &self.core, &self.meta, self.at)
+    }
+
     /// The entry's time.
     pub fn at(&self) -> Timestamp {
         self.at
@@ -99,7 +104,7 @@ impl<'a> RepoView<'a> {
 
     /// The next free id of `tier`'s own cursor: Core for an event that touches Core, Metadata otherwise
     /// (`crate::tiers::id_tier`).
-    fn next_id(&self, tier: Tier) -> Result<DbId, IssueErr> {
+    pub(crate) fn next_id(&self, tier: Tier) -> Result<DbId, IssueErr> {
         let c = if tier == Tier::Core { ids(&self.core) } else { ids(&self.meta) };
         c.peek().ok_or(IssueErr::NeedIdBlock)
     }
@@ -414,6 +419,15 @@ pub enum IssueOp<B = DurableBlob> {
     DeleteEnvironment {
         name: graftyard_identity::sealed::EnvName,
     },
+    // ---- M7-WP14's deployments, piece 2 (`crate::deployments::REPO_FORMAT_DEPLOYMENTS`) ----
+    /// `POST /repos/{o}/{r}/deployments`. Push access.
+    CreateDeployment(Box<crate::deployments::NewDeployment>),
+    /// `POST /repos/{o}/{r}/deployments/{id}/statuses`. Push access.
+    CreateDeploymentStatus(Box<crate::deployments::NewStatus>),
+    /// `DELETE /repos/{o}/{r}/deployments/{id}`. Push access.
+    DeleteDeployment {
+        id: DbId,
+    },
 }
 
 impl<B> IssueOp<B> {
@@ -499,6 +513,9 @@ impl<B> IssueOp<B> {
             O::PutInsight(p) => O::PutInsight(p),
             O::PutEnvironment { name, rules } => O::PutEnvironment { name, rules },
             O::DeleteEnvironment { name } => O::DeleteEnvironment { name },
+            O::CreateDeployment(d) => O::CreateDeployment(d),
+            O::CreateDeploymentStatus(s) => O::CreateDeploymentStatus(s),
+            O::DeleteDeployment { id } => O::DeleteDeployment { id },
         })
     }
 
@@ -533,6 +550,14 @@ impl<B> IssueOp<B> {
     /// Whether this is an environment command (`crate::environments::REPO_FORMAT_ENVIRONMENTS`).
     pub fn is_environment(&self) -> bool {
         matches!(self, IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. })
+    }
+
+    /// Whether this is a deployment command (`crate::deployments::REPO_FORMAT_DEPLOYMENTS`).
+    pub fn is_deployment(&self) -> bool {
+        matches!(
+            self,
+            IssueOp::CreateDeployment(_) | IssueOp::CreateDeploymentStatus(_) | IssueOp::DeleteDeployment { .. }
+        )
     }
 
     /// Whether this is a hook command, format 32.16.
@@ -619,6 +644,8 @@ pub enum IssueErr {
     Task(crate::task::TaskErr),
     /// A lease command's refusal (`crate::lease::LeaseErr`).
     Lease(crate::lease::LeaseErr),
+    /// GitHub's 409 with this message: a deployment's required contexts did not all succeed (M7-WP14).
+    Conflict(Box<str>),
 }
 
 fn actor_id(p: &Principal) -> Option<AccountId> {
@@ -1838,6 +1865,25 @@ impl IssueCmd {
                 crate::environments::environment(v.core(), name).ok_or(IssueErr::NotFound)?;
                 Ok((crate::environments::delete_events(v.core(), name, me), IssueOut::Done))
             }
+            // An App's deployment and status are its bot account's, as GHES shows `github-actions[bot]`.
+            IssueOp::CreateDeployment(d) => {
+                need(RepoPermission::Write)?;
+                let creator = deploy_creator(&self.actor).ok_or(IssueErr::Forbidden)?;
+                let (mut w, mut evs) = (v.child(), SmallVec::new());
+                let id = crate::deployments::create(&mut w, d, creator, &mut evs)?;
+                Ok((evs, IssueOut::Id(id)))
+            }
+            IssueOp::CreateDeploymentStatus(s) => {
+                need(RepoPermission::Write)?;
+                let creator = deploy_creator(&self.actor).ok_or(IssueErr::Forbidden)?;
+                let (mut w, mut evs) = (v.child(), SmallVec::new());
+                let id = crate::deployments::add_status(&mut w, s, creator, &mut evs)?;
+                Ok((evs, IssueOut::Id(id)))
+            }
+            IssueOp::DeleteDeployment { id } => {
+                need(RepoPermission::Write)?;
+                Ok((crate::deployments::delete(v, *id)?, IssueOut::Done))
+            }
         }
     }
 
@@ -2069,6 +2115,10 @@ impl IssueCmd {
             }
             // GHES's App permission for `PUT` and `DELETE /environments/{name}`.
             IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => smallvec![w("administration")],
+            // GHES's App permission for the deployment and deployment status writes.
+            IssueOp::CreateDeployment(_) | IssueOp::CreateDeploymentStatus(_) | IssueOp::DeleteDeployment { .. } => {
+                smallvec![w("deployments")]
+            }
         }
     }
 
@@ -2101,6 +2151,9 @@ impl IssueCmd {
                 RepoEvent::LeaseRenew { id, .. } if self.op.is_lease() => return IssueOut::Lease(*id),
                 RepoEvent::Hook { id, record: Some(_), .. } => return IssueOut::Id(id.0),
                 RepoEvent::InsightVerdict(_) => return IssueOut::Created,
+                // A create's deployment comes first, a status create's own status before any `auto_inactive` one.
+                RepoEvent::Deployment(crate::deployments::DeploymentEvent::Created(d)) => return IssueOut::Id(d.id),
+                RepoEvent::Deployment(crate::deployments::DeploymentEvent::Status(s)) => return IssueOut::Id(s.id),
                 _ => {}
             }
         }
@@ -2142,6 +2195,11 @@ fn agent_refusal<B>(op: &IssueOp<B>, v: &RepoView<'_>) -> Option<crate::agent::A
         IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => {
             Some(AgentRefusal::new(AgentRule::Rules, "refused: agents may not edit deployment environments"))
         }
+        // A deployment status is what a deploy tool reports, and an agent that wrote one could mark its own change
+        // deployed [inference: DESIGN's agent rules keep host-owned state from agents].
+        IssueOp::CreateDeployment(_) | IssueOp::CreateDeploymentStatus(_) | IssueOp::DeleteDeployment { .. } => {
+            Some(AgentRefusal::new(AgentRule::Rules, "refused: agents may not write deployments"))
+        }
         IssueOp::PutRelease { .. } | IssueOp::DeleteRelease { .. } | IssueOp::PutAsset { .. } => {
             Some(AgentRefusal::of(AgentRule::Release))
         }
@@ -2160,6 +2218,14 @@ fn agent_refusal<B>(op: &IssueOp<B>, v: &RepoView<'_>) -> Option<crate::agent::A
             })
         }
         _ => None,
+    }
+}
+
+/// Who a deployment or status write names as its creator: the user, or an App's bot account.
+fn deploy_creator(p: &Principal) -> Option<AccountId> {
+    match p.actor {
+        Actor::App { app, .. } => Some(app.bot()),
+        _ => actor_id(p),
     }
 }
 

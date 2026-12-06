@@ -12,12 +12,20 @@
 //      `m7dr`'s approval is 200, the job reads `queued`, and `approvals` lists it.
 //   5. A second push queues a second run; `m7dr` rejects it, its job fails and the run concludes `failure`.
 //   6. A third push, then `DELETE /environments/production`: its waiting job fails.
+//   7. Piece 2's deployments (`decisions/DECISIONS.md`, "`deployments`"): each run's job has one `production`
+//      deployment whose statuses read waiting, queued, in_progress, success for the approved one (with RUNNER; else
+//      waiting, queued) and waiting, failure for the rejected and the deleted one, and the delete is not undone. A
+//      push whose job names `staging`, which does not exist, creates it with no rules and a queued deployment. Through
+//      REST: a failing required context is 409, `[]` is 201, its status 201, a delete of the active deployment among
+//      others 422, and of an inactive one 204. A hook gets `deployment` and `deployment_status` deliveries. `GH=1`:
+//      `gh api` lists the same deployments and statuses through a local HTTPS name.
 // Checks are written to <out>/envbed.jsonl. Exits 1 on any failure.
 //   node tests/envbed/drive.mjs <edge> <bed token file> <out dir> [--mk]
 // On a live install (`m4a.sh`): ENVBED_TAG suffixes every login (org `m7d<tag>`, users `m7da<tag>`...) and ENVBED_ID
 // is the id base (users base+1..3, org base+10), so a rerun takes new names. RUNNER=<unpacked actions/runner 2.338.2>
 // registers one ephemeral runner for the repository right after the first push (`jitconfig`, JIT=<its binary>): it
-// must not be offered the waiting job in the next 60 s, and after the approval it must run it to `success`.
+// must not be offered the waiting job in the next 60 s, and after the approval it must run it to `success`. In the
+// local bed, LOCAL_HOST=<HOST> (`run.sh` sets it) serves that name over HTTPS for the runner and for `GH=1`.
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -104,11 +112,14 @@ async function api(method, path, who, body) {
     const t = await r.text();
     if (r.status >= 500 && i < 4) { await sleep(3000 * (i + 1)); continue; }
     let b; try { b = t ? JSON.parse(t) : null; } catch { b = t.slice(0, 300); }
-    // Only statuses the GHES 3.22 description documents for the route are kept: it lists no 404, and no 422 for a review.
-    const documented = r.status < 300 || (r.status === 422 && method === "PUT");
-    if (process.env.REPLIES && documented && /environments|pending_deployments|approvals/.test(path)) {
-      const tpl = path.replace(/^\/repos\/[^/]+\/[^/]+/, "/repos/{owner}/{repo}").replace(/\/runs\/\d+/, "/runs/{run_id}")
-        .replace(/\/environments\/[^/?]+/, "/environments/{environment_name}");
+    // Only statuses the GHES 3.22 description documents for the route are kept: it lists no 404, no 422 for a review,
+    // and a 409 for a deployment create with no body.
+    const deploy = /\/deployments(\/|$|\?)/.test(path);
+    const documented = r.status < 300 || (r.status === 422 && (method === "PUT" || deploy));
+    if (process.env.REPLIES && documented && /environments|pending_deployments|approvals|\/deployments/.test(path)) {
+      const tpl = path.replace(/\?.*$/, "").replace(/^\/repos\/[^/]+\/[^/]+/, "/repos/{owner}/{repo}")
+        .replace(/\/runs\/\d+/, "/runs/{run_id}").replace(/\/environments\/[^/?]+/, "/environments/{environment_name}")
+        .replace(/\/deployments\/\d+/, "/deployments/{deployment_id}").replace(/\/statuses\/\d+/, "/statuses/{status_id}");
       const n = `${method}-${tpl.replace(/[^a-z_]+/gi, "-")}-${r.status}`.replace(/-+/g, "-");
       writeFileSync(join(process.env.REPLIES, `envbed-${n}.rest.json`), JSON.stringify({ method, path: tpl, status: r.status, body: b }));
     }
@@ -203,6 +214,74 @@ async function push() {
   }
   return { sha, id: null };
 }
+// LOCAL_HOST=<the bed's HOST>: an HTTPS front for that name on 443, in front of the edge, with a local CA
+// (lifeboatbed's loopback name), so an unmodified runner reaches the broker URLs the run service writes and `gh` talks
+// HTTPS to a named host. Needs `sudo -n` for `/etc/hosts` and the unprivileged port floor. Not used on a live install.
+let front = null;
+async function tlsFront() {
+  if (front) return front;
+  const host = process.env.LOCAL_HOST, k = join(OUT, "tls");
+  mkdirSync(k, { recursive: true });
+  const ssl = (args) => execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] });
+  ssl(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj", "/CN=envbed-ca",
+    "-keyout", join(k, "ca.key"), "-out", join(k, "ca.pem")]);
+  ssl(["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", `/CN=${host}`,
+    "-keyout", join(k, "tls.key"), "-out", join(k, "tls.csr")]);
+  writeFileSync(join(k, "san.ext"), `subjectAltName=DNS:${host}\n`);
+  ssl(["x509", "-req", "-in", join(k, "tls.csr"), "-CA", join(k, "ca.pem"), "-CAkey", join(k, "ca.key"), "-CAcreateserial",
+    "-days", "1", "-extfile", join(k, "san.ext"), "-out", join(k, "tls.pem")]);
+  if (!readFileSync("/etc/hosts", "utf8").includes(` ${host} `)) {
+    execFileSync("sudo", ["-n", "tee", "-a", "/etc/hosts"], { input: `127.0.0.1 ${host} # envbed\n`, stdio: ["pipe", "ignore", "inherit"] });
+  }
+  execFileSync("sudo", ["-n", "sysctl", "-q", "-w", "net.ipv4.ip_unprivileged_port_start=443"]);
+  const { createServer } = await import("node:https");
+  const srv = createServer({ key: readFileSync(join(k, "tls.key")), cert: readFileSync(join(k, "tls.pem")) }, (req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", async () => {
+      try {
+        const headers = { ...req.headers };
+        delete headers.host; delete headers.connection; delete headers["accept-encoding"];
+        const r = await fetch(`${EDGE}${req.url}`, { method: req.method, headers, redirect: "manual",
+          body: chunks.length ? Buffer.concat(chunks) : undefined });
+        const out = Buffer.from(await r.arrayBuffer());
+        const h = {};
+        r.headers.forEach((v, n) => { if (!["content-encoding", "content-length", "transfer-encoding", "connection"].includes(n)) h[n] = v; });
+        res.writeHead(r.status, h);
+        res.end(out);
+      } catch (e) { res.writeHead(502); res.end(String(e)); }
+    });
+  });
+  await new Promise((ok) => srv.listen(443, "127.0.0.1", ok));
+  const noProxy = (v) => `${v ?? ""},${host}`;
+  front = { host, ca: join(k, "ca.pem"), srv,
+    env: { SSL_CERT_FILE: join(k, "ca.pem"), NO_PROXY: noProxy(process.env.NO_PROXY), no_proxy: noProxy(process.env.no_proxy) } };
+  process.on("exit", () => srv.close());
+  return front;
+}
+
+// GH=1: `gh api` as `m7dr`, through the front.
+async function ghApi(paths) {
+  const f = await tlsFront();
+  const env = { ...process.env, ...f.env, GH_HOST: f.host, GH_ENTERPRISE_TOKEN: tokens[R], GH_CONFIG_DIR: join(OUT, "ghcfg"),
+    GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" };
+  delete env.GH_TOKEN; delete env.GITHUB_TOKEN;
+  const out = [];
+  const once = (p) => new Promise((done) => {
+    const c = spawn("gh", ["api", p], { env });
+    let o = "", e = "";
+    c.stdout.on("data", (d) => (o += d)); c.stderr.on("data", (d) => (e += d));
+    c.on("close", (code) => done({ code, o, e }));
+  });
+  for (const p of paths) {
+    // A 5xx (a member shedding a read) is retried, as `api` does; gh itself does not.
+    let r = await once(p);
+    for (let i = 0; i < 4 && r.code !== 0 && /HTTP 5\d\d/.test(r.e); i++) { await sleep(3000 * (i + 1)); r = await once(p); }
+    let body = null; try { body = JSON.parse(r.o); } catch {}
+    out.push({ ok: r.code === 0 && Array.isArray(body), body, err: r.e.trim().slice(0, 200) });
+  }
+  return out;
+}
 const runOf = async (id) => (await api("GET", `/repos/${REPO}/actions/runs/${id}`, A)).body;
 const jobsOf = async (id) => (await api("GET", `/repos/${REPO}/actions/runs/${id}/jobs`, A)).body?.jobs ?? [];
 
@@ -226,8 +305,9 @@ async function startRunner() {
   for (const f of [".runner", ".credentials", ".credentials_rsaparams"]) rmSync(join(process.env.RUNNER, f), { force: true });
   const out = join(OUT, "runner.out");
   writeFileSync(out, "");
+  const local = process.env.LOCAL_HOST ? (await tlsFront()).env : {};
   const child = spawn("bash", ["-c", `exec ./run.sh --jitconfig "$(cat)" >> ${JSON.stringify(out)} 2>&1`],
-    { cwd: process.env.RUNNER, stdio: ["pipe", "ignore", "ignore"], detached: true });
+    { cwd: process.env.RUNNER, stdio: ["pipe", "ignore", "ignore"], detached: true, env: { ...process.env, ...local } });
   child.stdin.end(config);
   runner = { child, out };
   process.on("exit", () => { try { process.kill(-child.pid, "SIGKILL"); } catch {} });
@@ -306,6 +386,94 @@ check("deleting the environment fails the job waiting on it", before3[0]?.status
   && jobs3[0]?.conclusion === "failure", { before: before3[0]?.status, delete: del.status, after: [jobs3[0]?.status, jobs3[0]?.conclusion] });
 const gone = await api("GET", `/repos/${REPO}/environments/production`, A);
 check("the deleted environment is 404", gone.status === 404, { status: gone.status });
+
+// ---- 7. Deployments (piece 2)
+const hookUrl = `${EDGE}/envbed-hook`;
+const hk = await api("POST", `/repos/${REPO}/hooks`, A,
+  { name: "web", active: true, events: ["deployment", "deployment_status"], config: { url: hookUrl, content_type: "json" } });
+check("a hook on deployment and deployment_status", hk.status === 201, { status: hk.status });
+const listDeps = async (q = "") => (await api("GET", `/repos/${REPO}/deployments${q}`, R)).body ?? [];
+const statesOf = async (id) => {
+  const s = (await api("GET", `/repos/${REPO}/deployments/${id}/statuses`, R)).body;
+  return Array.isArray(s) ? s.map((x) => x.state).reverse() : [];
+};
+const want1 = runner ? ["waiting", "queued", "in_progress", "success"] : ["waiting", "queued"];
+const wants = [[r1, want1], [r2, ["waiting", "failure"]], [r3, ["waiting", "failure"]]];
+let seen = [];
+for (let i = 0; i < 40; i++) {
+  seen = [];
+  for (const [r] of wants) {
+    const d = await listDeps(`?sha=${r.sha}`);
+    seen.push({ n: d.length, env: d[0]?.environment, creator: d[0]?.creator?.login, states: d[0] ? await statesOf(d[0].id) : [] });
+  }
+  if (seen.every((s, k) => s.n === 1 && JSON.stringify(s.states) === JSON.stringify(wants[k][1]))) break;
+  await sleep(3000);
+}
+for (const [k, [, want]] of wants.entries()) {
+  check(`run ${k + 1}'s job has one production deployment reading ${want.join(", ")}`, seen[k].n === 1
+    && seen[k].env === "production" && JSON.stringify(seen[k].states) === JSON.stringify(want), seen[k]);
+}
+check("the jobs' deployments are github-actions[bot]'s", seen.every((s) => s.creator === "github-actions[bot]"),
+  { creators: seen.map((s) => s.creator) });
+const stillGone = await api("GET", `/repos/${REPO}/environments/production`, A);
+check("the deleted environment stays deleted after its job's failure status", stillGone.status === 404, { status: stillGone.status });
+// A job naming an environment that does not exist creates it, as GHES does.
+writeFileSync(join(wt, ".github/workflows/deploy.yml"), readFileSync(join(wt, ".github/workflows/deploy.yml"), "utf8")
+  .replace("environment: production", "environment: staging"));
+const r4 = await push();
+let st4 = { status: 0 }, d4 = [];
+for (let i = 0; i < 40; i++) {
+  st4 = await api("GET", `/repos/${REPO}/environments/staging`, R);
+  d4 = await listDeps(`?environment=staging`);
+  if (st4.status === 200 && d4.length === 1) break;
+  await sleep(3000);
+}
+const s4 = d4[0] ? await statesOf(d4[0].id) : [];
+check("a job naming staging creates it with no rules, and a queued deployment at its commit", st4.status === 200
+  && st4.body?.protection_rules?.length === 0 && d4.length === 1 && d4[0].sha === r4.sha && s4[0] === "queued",
+  { env: st4.status, rules: st4.body?.protection_rules, deployments: d4.length, sha: d4[0]?.sha === r4.sha, states: s4 });
+// REST.
+const create = (who, body) => api("POST", `/repos/${REPO}/deployments`, who, body);
+const c409 = await create(W, { ref: "main", environment: "qa", required_contexts: ["ci/none"] });
+check("a failing required context is 409", c409.status === 409, { status: c409.status, message: c409.body?.message });
+const c201 = await create(W, { ref: "main", environment: "qa", required_contexts: [], payload: { v: 1 }, description: "envbed" });
+check("required_contexts [] is 201", c201.status === 201 && c201.body?.environment === "qa" && c201.body?.creator?.login === W
+  && c201.body?.payload?.v === 1, { status: c201.status, env: c201.body?.environment, creator: c201.body?.creator?.login });
+const qa = c201.body?.id;
+const byReader = await create(R, { ref: "main", environment: "qa", required_contexts: [] });
+check("a reader's create is refused", byReader.status === 403 || byReader.status === 404, { status: byReader.status });
+const noRef = await create(W, { ref: "no-such-branch", environment: "qa", required_contexts: [] });
+check("an unknown ref is 422", noRef.status === 422, { status: noRef.status, message: noRef.body?.message });
+const ok = await api("POST", `/repos/${REPO}/deployments/${qa}/statuses`, W,
+  { state: "success", log_url: "https://ci.example/qa/1", environment_url: "https://qa.example" });
+check("a status is 201", ok.status === 201 && ok.body?.state === "success" && ok.body?.target_url === "https://ci.example/qa/1",
+  { status: ok.status, state: ok.body?.state });
+const one = await api("GET", `/repos/${REPO}/deployments/${qa}/statuses/${ok.body?.id}`, R);
+check("GET one status", one.status === 200 && one.body?.id === ok.body?.id, { status: one.status });
+const delActive = await api("DELETE", `/repos/${REPO}/deployments/${qa}`, W);
+check("deleting the active deployment among others is 422", delActive.status === 422, { status: delActive.status });
+await api("POST", `/repos/${REPO}/deployments/${qa}/statuses`, W, { state: "inactive" });
+const delInactive = await api("DELETE", `/repos/${REPO}/deployments/${qa}`, W);
+const after4 = await api("GET", `/repos/${REPO}/deployments/${qa}`, R);
+check("an inactive one deletes (204) and then reads 404", delInactive.status === 204 && after4.status === 404,
+  { delete: delInactive.status, get: after4.status });
+// The hook's deliveries.
+let evs = [];
+for (let i = 0; i < 30; i++) {
+  const d = await api("GET", `/repos/${REPO}/hooks/${hk.body?.id}/deliveries`, A);
+  evs = Array.isArray(d.body) ? d.body.map((x) => `${x.event}.${x.action}`) : [];
+  if (evs.includes("deployment.created") && evs.filter((e) => e === "deployment_status.created").length >= 3) break;
+  await sleep(4000);
+}
+check("the hook gets deployment.created and deployment_status.created", evs.includes("deployment.created")
+  && evs.includes("deployment_status.created"), { deliveries: evs });
+if (process.env.GH) {
+  const g = await ghApi([`repos/${REPO}/deployments`, `repos/${REPO}/deployments/${d4[0]?.id}/statuses`]);
+  const all = await listDeps();
+  check("gh api lists the same deployments and statuses", g[0]?.ok && g[1]?.ok
+    && JSON.stringify(g[0].body.map((d) => d.id)) === JSON.stringify(all.map((d) => d.id)) && g[1].body[0]?.state === "queued",
+    { gh: g.map((x) => [x.ok, x.err]), ids: g[0]?.body?.map?.((d) => d.id), rest: all.map((d) => d.id) });
+}
 rmSync(dir, { recursive: true, force: true });
 
 console.log(`${fails.length ? "FAILED" : "PASSED"}: ${fails.length} of ${readFileSync(J, "utf8").trim().split("\n").length} checks failed`);

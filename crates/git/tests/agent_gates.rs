@@ -179,6 +179,23 @@ fn b0_36_agents_are_refused_and_others_are_not() {
             }),
         ),
         (
+            "deployment",
+            AgentRule::Rules,
+            Box::new(|_, a, _| {
+                let d = graftyard_git::deployments::NewDeployment {
+                    r#ref: "main".into(),
+                    task: "deploy".into(),
+                    environment: graftyard_identity::sealed::EnvName("production".into()),
+                    description: None,
+                    payload: "{}".into(),
+                    transient: false,
+                    production: None,
+                    required_contexts: Some(Vec::new()),
+                };
+                issue(app(a), IssueOp::CreateDeployment(Box::new(d)))
+            }),
+        ),
+        (
             "release",
             AgentRule::Release,
             Box::new(move |_, a, i| {

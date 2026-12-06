@@ -211,6 +211,19 @@ pub fn payload(r: &Repo<'_>, w: &Webhook, hook: Option<(HookId, &HookRow)>, at: 
             envelope(r, None, with_action(m))
         }
         Subject::WorkflowJob(u) => envelope(r, None, with_action(obj(json!({ "workflow_job": workflow_job(r, u) })))),
+        // `workflow` and `workflow_run` are null even for a job's deployment: the consumer does not read the run
+        // (`decisions/OPEN-QUESTIONS.md`, F328) [doc: GHES 3.22's `webhook-deployment-created` allows null].
+        Subject::Deployment(d) => {
+            let m = obj(json!({ "deployment": crate::deployments::deployment(r, d), "workflow": null,
+                "workflow_run": null }));
+            envelope(r, Some(d.creator), with_action(m))
+        }
+        Subject::DeploymentStatus(s) => {
+            let d = graftyard_git::deployments::deployment(r.meta, s.deployment)?;
+            let m = obj(json!({ "deployment_status": crate::deployments::status(r, s),
+                "deployment": crate::deployments::deployment(r, &d) }));
+            envelope(r, Some(s.creator), with_action(m))
+        }
         Subject::Ping { hook: id } => {
             let (id, row) = hook.filter(|(h, _)| h == id)?;
             ping(r, id, row)

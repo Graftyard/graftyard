@@ -69,10 +69,14 @@ pub enum NodeType {
     Environment,
     /// An environment's protection rule (M7-WP14), GitHub's `GA_` prefix (a "gate").
     ProtectionRule,
+    /// A deployment (M7-WP14), GitHub's `DE_` prefix.
+    Deployment,
+    /// A deployment status (M7-WP14), GitHub's `DES_` prefix.
+    DeploymentStatus,
 }
 
 impl NodeType {
-    const ALL: [NodeType; 17] = [
+    const ALL: [NodeType; 19] = [
         Self::User,
         Self::Organization,
         Self::Repository,
@@ -90,6 +94,8 @@ impl NodeType {
         Self::Milestone,
         Self::Environment,
         Self::ProtectionRule,
+        Self::Deployment,
+        Self::DeploymentStatus,
     ];
 
     pub const fn prefix(self) -> &'static str {
@@ -111,6 +117,8 @@ impl NodeType {
             Self::Milestone => "MI",
             Self::Environment => "EN",
             Self::ProtectionRule => "GA",
+            Self::Deployment => "DE",
+            Self::DeploymentStatus => "DES",
         }
     }
 
@@ -133,6 +141,8 @@ impl NodeType {
             Self::Milestone => "Milestone",
             Self::Environment => "Environment",
             Self::ProtectionRule => "DeploymentProtectionRule",
+            Self::Deployment => "Deployment",
+            Self::DeploymentStatus => "DeploymentStatus",
         }
     }
 
