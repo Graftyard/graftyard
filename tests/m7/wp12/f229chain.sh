@@ -86,6 +86,7 @@ step windows drv windows
 step doomed drv doomed
 ( while sleep 120; do drv state; drv heads; done ) &
 WATCH=$!
+step wake drv wake
 step young drv young
 step race drv race 3600
 step guard drv guard
