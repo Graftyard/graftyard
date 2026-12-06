@@ -1967,10 +1967,7 @@ pub(crate) async fn spread_read(
     q: &serde_json::Value,
 ) -> std::result::Result<Option<(serde_json::Value, graftyard_lookup::Step, graftyard_lookup::Target)>, String> {
     // A test install keeps each pass's member tries for `x-graft-spread` (`gate-trace`).
-    #[cfg(feature = "test-faults")]
-    let trace = Some(&c.timing.spread);
-    #[cfg(not(feature = "test-faults"))]
-    let trace = None;
+    let trace = c.timing.spread_trace();
     let retry = shed_retry_for(c.write.get(), budget_left(c));
     let restart = restart_retry_for(c.write.get(), budget_left(c));
     graftyard_lookup::read_spread_traced(b, chain, record, q, retry, restart, trace).await
@@ -2047,7 +2044,10 @@ async fn system_read_basis(
     let body = json!({ "q": q }).to_string();
     loop {
         let record = c.system_record(chain).await?;
-        match graftyard_lookup::call_opt(&c.bindings(), chain, &record, "/read", body.as_bytes()).await {
+        // A test install names each leader read in `x-graft-spread`: `authenticate`'s `Tokens` and `Names` reads and
+        // `resolve`'s `Names` reads, which held about 2 s of BF-62 run 9's first write (F302).
+        let trace = c.timing.spread_trace();
+        match graftyard_lookup::call_opt_traced(&c.bindings(), chain, &record, "/read", body.as_bytes(), trace).await {
             Ok(Some((v, _, _))) => return system_answer(chain, Some(v), false),
             _ if c.rebind().await => continue,
             Ok(None) => {

@@ -1582,3 +1582,76 @@ carry. Then a run names which woken group and which answer hold the 2 s. After t
 
 The overlap alone leaves the write near 3.4 s, so it does not meet the 2 s line by itself [inference from the stage
 times].
+
+## The edge's `auth` and `resolve` after idle, split ($0, 2026-12-06)
+
+Run 9's first write spent about 2.0 s in `auth` (1,669 ms) and `resolve` (2,040 ms), which run in parallel before the
+repository read. The lead's GO of 2026-12-06 asked for two things. The first was `x-graft-spread` entries for those
+reads. The second was a bed measurement of a woken `Tokens` or `Names` group's first `/read`, to show whether its
+cost is member code or hosted only.
+
+**The header.** A test edge's `x-graft-spread` now names every system leader read (`system_read`, through
+`graftyard_lookup::call_opt_traced`), in the form `<ms> <chain> <tries> call:<end>`. Each try is the spread's
+`try_line`: `F0:612:ok` means site 0's member answered with a value in 612 ms, and `nl` means it answered
+`notLeader`. `end` is `ok`, `none` (no group) or `err`. This covers `authenticate`'s `Tokens` and account reads,
+`resolve`'s login, `Placement` and repository reads, and `rate`'s reads. A product edge records nothing:
+`Timing::spread_trace` is `None` without `test-faults`, and no response changes. Native test:
+`a_traced_leader_read_names_each_post_and_its_answer` in `crates/lookup`.
+
+**The bed.** The bed is the idle bed (`tests/idlebed`, F276's three site scripts and one edge in local workerd), on
+this branch's site and edge builds, with `repo:65536` at about 422 MB a member. The trial is
+`tests/idlebed/sysgroups.mjs`: it resets every member of `tokens:2050`, `names:174` (the owner's account) and
+`names:438` (the login), waits, then sends `POST issues/4/comments` through the edge twice. Every write answers 503
+"too large for this edge's tier read" after the repository read, as F302's bed finding of 2026-12-05 says. The stages
+before it are the product's. Raw: `tests/m7/raw/idlesys/`.
+
+| Trial | Write 1 total | `auth` | `resolve` | System leader reads in `x-graft-spread` | Write 2 `auth` / `resolve` |
+| --- | --- | --- | --- | --- | --- |
+| warm groups, 2 s gap (×3) | 729 to 1,938 ms | 45 to 618 | 47 to 707 | 43 to 636 ms each, all `ok` at the first member | |
+| groups reset, 3 s gap (×3) | 1,351 to 2,404 ms | 539 to 1,055 | 553 to 1,214 | first wave 538 to 1,055 ms, then `names:24` 114 to 567 ms | 52 to 123 / 54 to 126 |
+| groups reset, 10 s gap | 3,362 ms | 1,420 | 1,467 | first wave 1,418 to 1,420, `names:24` 783 | |
+| groups reset, 30 s gap | 4,227 ms | 1,607 | 1,799 | first wave 1,606 to 1,608, `names:24` 811 | |
+| workerd restarted (×2) | 4,068 and 5,952 ms | 1,600 and 4,503 | 1,550 and 4,460 | first wave 832 to 4,098 ms | 76 to 123 / 77 to 126 |
+
+Every system read went to site 0's member first and was answered there (`F0:…:ok`). No read walked and none answered
+`nl`, so leader lookup is not the cost. The cost is what the leader does before it answers.
+
+A woken leader's own trace, from plain `/read` calls straight to `tokens:2050`'s site-0 member, after a reset with
+followers also reset (3 trials):
+- The first read took 270 to 501 ms and the second 56 to 114 ms. With nothing reset the reads took 49 to 69 ms.
+- The first read's time is one read round. The woken leader issued an append to each follower at once (0 to 1 ms
+  queued), and they were answered (`AppendEnded`) in 155 to 341 ms.
+- Each follower's handler took 0 to 1 ms after its body arrived. The body arrived 67 to 200 ms after the leader issued
+  it, which is the woken follower object starting in workerd. Syncs took 13 to 108 ms.
+- A leader that is not reset but has sat idle pays the same round once its lease lapses. Reads after 8, 12, 20 and
+  12 s idle took 419, 63, 285 and 274 ms, against 47 to 59 ms after 2 and 5 s (`LEASE` is 9 s) [measured].
+
+So in the bed, member code costs little: 0 to 1 ms in handlers and 13 to 108 ms in syncs. The time is one quorum
+round per woken group, the followers' object start, and this one workerd's four reads on one site-0 isolate at once
+(the 10 and 30 s gaps), which hosted sites do not share [inference]. Hosted, one round to the nearer follower took
+233 ms in run 9's repository resume.
+
+**Run 9's `auth`, read with this.** Run 9's Workers Logs for the write (trace `049c734f…`) give this order:
+- From +117 to +380 ms: `registry/row`, `registry/release_copy` and `member/view` calls only. That is
+  `system_record`'s cold path, reading member registry rows and refreshing the `Release` view, so the edge's isolate
+  held no genesis yet.
+- From +505 and +546 ms: the first member reads, `names:580` (the login, `resolve`) and `tokens:613` (`auth`), in
+  parallel.
+- From +998 ms: `names:277` (account 7400001), which both `auth`'s account row and `resolve`'s `Placement` read.
+  The token's account is unknown on a new isolate until the token row answers.
+
+That gives auth ≈ 0.5 s cold record + one woken read + one more woken read, in series. [The stage boundaries are
+measured. That the edge isolate was new is an inference from the cold path. The split between the two member reads
+is not measured, because run 9's header did not carry them; run 10 will.]
+
+**Proposal.** No fix yet. The cost sits in three places, and only run 10's header can size each one hosted:
+1. The cold isolate's system records, about 0.5 s. A candidate fix is to accept the signed genesis binding before
+   the first read, so `system_record` skips the registry path [unverified that it can].
+2. Two serial woken reads on the critical path (token, then account), each one quorum round plus an object wake.
+3. The repository read's woken follower answering `nl`, 681 ms.
+
+The spread-to-leader overlap removes only item 3. Waking the identity and names groups "alongside the repository
+spread" helps nothing here, since those reads come before the repository read. Waking the repository and `Authz`
+groups early, alongside `auth`, would help, but on a new isolate the edge knows neither group until `resolve` answers.
+I propose run 10 as run 9 (idle, then write), on this branch, to put each `auth` and `resolve` read's ms in the
+header. Then pick among item 1, the overlap, and an early wake on a warm isolate.
