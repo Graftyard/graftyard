@@ -1,0 +1,4 @@
+shardkill deployed: https://graft-m2b-shardkill.<sub>.workers.dev
+git#0#net:65554 200
+{"torn_down": 1, "codes": {"200": 1}}
+shardkill deleted: True

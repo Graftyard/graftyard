@@ -126,6 +126,60 @@ own orb service on exit and ends a wait past its plan by more than one window pl
 
 graft-m2b's sites now run `a9608bde` with GC off. Leftover repositories: 65551 and 65552.
 
+## Run 4b (`f229u`, 2026-12-06): the product's lines ran, and the harness missed the cruft run by its own clock
+
+Run 4b ran on the lead's GO of 2026-12-06, from main `74a50267` with run 4's site build (no change under `crates/`,
+`workers/` or `containers/` since). Names `f229u`, root 65553 and fork 65554, $0.43 stop. Raw logs:
+`tests/m7/raw/f229u/`.
+
+**The run 3 fix is confirmed.** `doomed` read `gc_start` on both chains (root index 14, fork index 11) before it pushed
+`x` (fork index 13) and deleted it (fork index 14, 07:42:12Z). So `x`'s delete wrote a fork `ref_log` row, and X was a
+root until `wake`'s fork push at 07:51:26Z (`w/0`, fork index 17) pruned it. `wake` then pushed the root's `wake` ref
+(root index 26, 07:52:01Z).
+
+**What the product did** (root log and `/_bed/identity` `ranges`, edge times):
+
+| Root index | Time | What |
+| --- | --- | --- |
+| 28 | 07:52:25Z | Network run, the cruft run: kept the live pack and a new generation, consumed 2 packs |
+| 29 | 08:02:30Z | Network run, `expired: true` (10 min 5 s after 28), member 65554 with its 2 packs consumed |
+| 30 | 08:05:37Z | Network run, `confirms: 29`; the fork's `Seen` is `[29, 29]` |
+
+**Why the harness missed it.** `wake` records `woke` with the orb's clock, and `cruftRun` picks the first run whose
+`at`, stamped by the edge's clock, is past `woke`. The orb's clock runs about 70 s ahead of the edge (`System clock
+synchronized: no`; three `Date` header reads gave 69.7 to 70.2 s). So `woke` read 07:53:08.8Z, run 28's 07:52:25Z
+looked older than the wake, and no later run wrote a new generation. `wake` waited out its bound (840 s) and exited 1 at
+08:07:19Z, after the expiring and confirming runs had already committed. `young`, `race` and `guard` never ran. The
+same skew moves `young`'s and `race`'s start times and the past-plan bound 70 s early.
+
+| Line | Run 4b |
+| --- | --- |
+| 1. The network run | **Pass.** Runs 28, 29 (`expired: true`, member 65554, 2 packs consumed) and 30 (`confirms: 29`) |
+| 2. The three-step race | **Not staged** (the harness's clock) |
+| 3. No object lost | **Not run** (`verify` comes after the race) |
+| 4. The confirming run | **Commit half passes.** `Seen` `[29, 29]`, run 30 confirms 29, `confirmed` reads 29. `live` was not run |
+| 5. The sweeper waits | **Order passes.** F and the packs runs 28 and 29 consumed were in the buckets at every 2-minute read through 08:06:49Z, before and after the confirming run. The delete was not watched: the row tore down before 30's keep ended (08:15:37Z) |
+| 6. The rescue | Not exercised. 0 `rescue missed` on any site |
+| 6b. The young member | **Not staged** (no young fork). 0 `is young` and 0 `expiry withheld` lines |
+| 7. The fork guard | **Not staged** |
+
+**Teardown, from inside.**
+- The site-off day (08:07Z) left sites a, b and c with only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, on build
+  `a9608bde`. `GET /api/v3/meta` answered 200.
+- The edge was rolled back to `ce30b589`, with the bindings the same as before the row.
+- The shard sweep's `/_bed/kill` answered 200 for `net:65553` and `net:65554`, but `net:65554` (site a, running since
+  07:34:58Z) was still up at the recheck and again on a second sweep. One `--shardkill` (`shardkill.log`, through the
+  GitShard object itself) tore it down, and 0 shard containers were running at 08:27Z. Why the bed's kill answered 200
+  and left that container running is not known.
+- In each site's next */15 sweep, the counts of `Too many API requests`, `sweep failed`, `fold audit failed`, `rescue
+  missed` and `not committed` were all 0.
+- The chain stopped its own orb service at 08:23:13Z.
+
+**Spend:** $0.23 of the $0.43 stop. graft-m2b's total for the day was $0.78 at 08:27Z.
+
+Nothing was deleted on graft-m2b. Leftover repositories: 65553 and 65554. **This is the second harness failure in a
+row**, so per the lead's standing rule no run 4c is planned until the lead has the analysis.
+
 ## Teardown read-back (run 3, from inside)
 
 - **Site-off day** (19:31:50Z): sites a, b and c carry only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, with
@@ -147,6 +201,7 @@ on that branch build with GC off. The next graft-m2b site day from main replaces
 | 3 (`f229s`) | $0.42 |
 | **All three** | **$0.93 of the $1 stop** (graft-m2b today $2.34 at 19:53Z) |
 | 4 (`f229t`, 2026-12-06) | $0.07 of its own $0.50 stop |
+| 4b (`f229u`, 2026-12-06) | $0.23 of its $0.43 stop |
 
 Leftover repositories on graft-m2b (GC rows, GC off): 65542 to 65544 (run 1), 65545 to 65547 (run 2) and 65548 to
 65550 (run 3).

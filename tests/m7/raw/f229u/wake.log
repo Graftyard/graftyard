@@ -1,0 +1,11 @@
+file://~/workspace/repo/tests/m7/wp12/f229.mjs:138
+    if (Date.now() > end) throw new Error(`${phase}: no ${what} within ${wall / 1000} s`);
+                                ^
+
+Error: wake: no the root's cruft run within 840 s
+    at until (file://~/workspace/repo/tests/m7/wp12/f229.mjs:138:33)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async Object.wake (file://~/workspace/repo/tests/m7/wp12/f229.mjs:267:15)
+    at async file://~/workspace/repo/tests/m7/wp12/f229.mjs:427:1
+
+Node.js v26.12.0
