@@ -526,3 +526,10 @@ These are outside what Graftyard builds. Each one names where the design says so
 
 - **R2 is on in the vault account.** BM-7 and M7-WP7's restore rows can create buckets there (read back with the vault token: `GET /accounts/{id}/r2/buckets` answered success).
 - **No more Cloudflare test accounts.** Test rows use the install account, the runner account and the vault account only. A row whose design needs a fourth account, such as BF-9's managed-cell half with each cell in an account of its own (`decisions/OPEN-QUESTIONS.md`, F284) or managed mode's agents account per cell, runs on these three or is met by its local bed, with the gap recorded.
+
+### Operator decision, 2026-12-06, AM3 closed
+
+> "GO, close AM3 and update the site"
+
+- **AM3 is closed.** Every LM-3 clause has passed on a hosted test install (`build/BUILD-PLAN.md`, AM3-WP5, "State (2026-12-06)"; `tests/am3/results/lm3-gate.md`): A3 end to end in both modes, prompt-only tasks included (fork rows fh9 and fh10 on graft-m4a, 2026-12-05), the task rules row (L0-14), containment (L0-02), ceiling (L0-03), agent CI (L0-04), a Sandbox killed mid-task resumes, and a bad controller at 1% swaps back. The provenance row, L0-10, passed at BM-7 on graft-m7r2 (2026-12-05, `tests/m7/results/m7-wp7-l010-m7r2.md`): 10,000 agent commits, and all 10,528 expected commits resolve to the same session or pull request before and after the vault restore.
+- **What stays open, not as gate lines:** the hosted reads that ride later rows (F326 on the next graft-m4a edge day, A57 after an edge day), F200 as a known gap, F146's verdict pass-through in AM4-WP2, managed mode's agents account per cell in M7-WP3, and F309, the Spectrum zone's one TCP app, which belongs to BM-7's SSH line, not to AM3.

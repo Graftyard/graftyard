@@ -144,7 +144,7 @@ const plan: Milestone[] = [
     after: 'One known limit stays open: the swap-back is judged on too few requests at 1% (R47). Its fix, a held and judged 100% step, is built and gets its hosted read on the next MCP release.',
   },
   {
-    id: 'am3', code: 'AM3', name: 'The controller and Graftyard-run agents', state: 'now', when: 'Controller rows on a test install',
+    id: 'am3', code: 'AM3', name: 'The controller and Graftyard-run agents', state: 'done', when: 'Closed 6 December',
     lead: 'Graftyard\'s own agents, off until an org turns them on. A controller in a separate account turns an assigned issue into a task, runs it in a Sandbox workspace whose network is closed by default, and keeps a session log for every run.',
     groups: [
       { title: 'Passed on a hosted test install', items: [
@@ -163,7 +163,7 @@ const plan: Milestone[] = [
         'Assigning the agent through GraphQL, rotating its keys with no new script version, agent audit fields, a task with failing tests pushing nothing, per-org limits, and a third-party agent end to end' + row('LF-19'),
       ] },
     ],
-    after: 'Every LM-3 line has now passed on a hosted test install. The milestone is ready to close.',
+    after: 'Every LM-3 line passed on a hosted test install, the provenance row last, after a vault restore at Milestone 7\'s BM-7. Agents stay off until an org turns them on.',
   },
   {
     id: 'm6', code: 'M6', name: 'Region loss, SSH and the lifeboat', state: 'done', when: 'Closed 3 December',

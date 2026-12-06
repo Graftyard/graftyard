@@ -120,6 +120,7 @@ const agentRunRows = [
   ['Writes past a task\'s scope (L0-03)', 'Shipped and widened App permissions', ok('1,200 of 1,200') + ' refused each time'],
   ['Agent CI and secrets (L0-04)', 'An agent push, then approvals on old and current heads', ok('0 leaks') + '; a job reading secrets waits for a person\'s approval of its own head'],
   ['Release entries a controller\'s front must refuse (LF-8)', 'Wrong install, wrong signer, gaps, replays', ok('300 of 300') + ' moved nothing; a valid entry after them was taken'],
+  ['Who made each commit, after a vault restore into a new account (L0-10)', '10,000 agent commits from 1,009 sessions', ok('10,528 of 10,528') + ' named the same session or pull request before and after the restore'],
 ];
 const latencyRows = [
   ['One cross-region round, enam to weur, under 100 commands/s', 'p50 107 to 189 ms', 'p99 283 to 473 ms', 'B0-01, Milestone 0'],
@@ -245,7 +246,7 @@ const latencyRows = [
         <p>AM3's controller turns an assigned issue into a task and runs it in a Sandbox whose network is closed by default. These checks kill the Sandbox, ship a bad controller, and try to get out.</p>
       </div>
       <Table head={['Check', 'Runs', 'Result']} rows={agentRunRows} />
-      <p class="note">On the hosted test install <code>graft-m4a</code>, with the runner account standing in for the agents account, 24 to 30 November 2026. The <a href="/status/#am3">Status page</a> lists what AM3 still needs.</p>
+      <p class="note">On the hosted test install <code>graft-m4a</code>, with the runner account standing in for the agents account, 24 November to 5 December 2026; the provenance row on <code>graft-m7r2</code>, 5 December. Every row of AM3 passes, and it closed on 6 December.</p>
     </div>
   </section>
 
