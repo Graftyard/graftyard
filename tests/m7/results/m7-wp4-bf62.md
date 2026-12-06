@@ -1688,11 +1688,15 @@ What the header shows:
 - **`auth` is the token read** (792 ms), alongside the account read. This edge isolate had already seen the token, so
   it read both at once.
 - **`resolve` (1,329 ms) is the owner's `Authz` spread, started on this isolate's held guess at the request's
-  start.** Its woken followers answered `nl` in 187 and 567 ms, then the leader read took 575 ms. The fresh chain
-  beside it (login then `Placement`, 499 + 646 = 1,145 ms) ended first.
+  start.** Its woken followers answered `nl` in 187 and 567 ms, then the leader read took 575 ms. The fresh login
+  and `Placement` reads beside it started at once on the same guess (499 and 646 ms, `chained`) and ended first
+  [inference: the isolate served this owner's activity polls before the idle window, so it held the login and
+  `Placement` answers, and the write's member reads all started from +106 to +290 ms in its Workers Logs].
+  (Corrected 2026-12-06: an earlier version of this paragraph had them in series, 1,145 ms. `names:277` appears
+  twice at 646 ms because `auth`'s account read and `resolve`'s `Placement` read both start at 0.)
 - **`tier` (1,286 ms) is the repository spread.** It got two `nl` answers (519 and 466 ms), then a 301 ms leader
-  read. The pass asked both followers before the leader. Fix 1 did not cut it short after the first `nl`, and why
-  not is untraced [unverified].
+  read. The pass asked both followers before the leader because this isolate held a cached leader; see "Run 10's
+  tier pass, traced" below.
 - **`authz:1`** (the install account, 1,518 ms) ran beside the tier read and is on no stage's critical path
   [inference from the stage sums].
 
@@ -1703,18 +1707,139 @@ What the header shows:
   compared]. A product edge carries `GRAFTYARD_GENESIS_SIGNED` and never takes this path. This row's harness
   (`tests/m7/wp4/run7.sh`, the `genesis` and `ops` edge deploys) passes `--anchor` without `--genesis-signed`, so only
   a new edge isolate in this row pays it.
-- **(b) The overlap** sends the leader read when the spread pass starts, if no leader is cached. On `tier`, it
-  saves the 985 ms of `nl` answers, minus whatever more the leader read costs once the followers are not yet awake:
-  `tier` would be about 301 to 600 ms, a saving of about 700 to 985 ms. On `resolve`, the `Authz` read would end at
-  about 575 ms, but the fresh chain (1,145 ms) then sets the stage, so the saving is about 184 ms. Total: about
-  0.9 to 1.2 s, putting the write near 2.0 to 2.3 s [inference from the per-try times].
-- **(c) An early Repo wake** at the request's start, alongside `auth` and `resolve`: by the tier read about 1.3 s
-  later, the group has led and its followers know the leader, so a follower answers at once. That is about 400 ms,
-  like `authz:7400001 F2:420:ok`, a saving of about 900 ms on `tier` [inference]. The early `Authz` wake already
-  happens on a warm isolate: `resolve` starts the `Authz` read at once on its guess. Waking Repo early needs the
-  repository's id before `resolve` answers. A warm isolate's `Authz` fold has it, as the read gate's `beside` rows
-  already use (`resolve_on`, `beside_start`); a write does not start them today.
+- **(b) and (c)** are sized in "Plan for (b) and (c)" below (corrected 2026-12-06: an earlier version here took the
+  login and `Placement` reads as serial, 1,145 ms, and so undercounted (b)).
 
-So with (b) or (c), the write would be about 2.1 to 2.3 s here; both are needed to reach the 2 s line on this shape
-[inference]. The remaining floor is the fresh name chain (1,145 ms), two woken `Names` leaders in series. (a) matters
-only for a new edge isolate, and the product already avoids it.
+(a) matters only for a new edge isolate, and the product already avoids it.
+
+## Run 10's tier pass, traced ($0, 2026-12-06)
+
+The lead asked why fix 1 (`spread-leaderless-end`) did not end `tier`'s pass after its first `nl`
+(`1286 repo:196608 F2:519:nl F1:466:nl leader:301`). **It is by design, not a bug.**
+
+The edge isolate that served the write was warm, and it already held site 0 as `repo:196608`'s leader from requests
+before the idle window. Two rules follow from that:
+1. `timed_spread_order` leaves the cached leader out of a spread pass, so the pass asked only the two followers.
+2. `leaderless_at_known_term` ends a pass only while the isolate holds no leader. This is "What it beat (2)" in
+   `decisions/DECISIONS.md`, "`spread-leaderless-end`": one evicted follower knows no leader while its peers do, and
+   the read should go to a peer, not to the leader.
+
+So the pass asked F2, which answered `nl` naming no leader, then F1, which did the same. The verdict was
+`Spread::Leader`, and the read went to the cached leader. The native test already pins this branch
+(`a_leaderless_answer_at_the_known_term_ends_the_pass_but_a_named_or_stale_one_asks_on`, the "isolate that holds
+leader 2" case).
+
+The voters' traces (`tests/m7/raw/bf62r10/write-trace.json`) confirm it:
+- Site 0's first input was a plain read sent as `SentBy::Leader`, `call_opt`'s post to the cached leader. Site 0 had
+  no read-index read in that pass.
+- Sites 1 and 2 each began with one spread read-index read.
+
+Run 9's isolate was new and held no leader, so the same rule ended its pass at the first `nl`
+(`1307 repo:196608 F2:681:nl leader:626`).
+
+The cost of this design in run 10 is the second follower's `nl`, 466 ms: every follower was evicted, not one. Plan
+(b) below starts the leader read at the start of a pass on a group this isolate has not heard from lately, whether
+or not a leader is cached, so it covers this case without changing fix 1's rule.
+
+## Plan for (b) and (c) ($0, not built; for the lead's GO, 2026-12-06)
+
+**What the two would save, from run 10's per-try times [inference].** Run 10's write took 3,307 ms at the client
+and 3,115 ms at the edge.
+- Stages: front (`auth` beside `resolve`) 1,329 ms, `authz` 420, `tier` 1,286, and about 80 ms of plan, commit and
+  render.
+- On this warm isolate, `resolve`'s three reads all started at 0 on its held guess (`chained`). `resolve`'s 1,329 ms
+  is the owner's `Authz` spread, `F1:187:nl F2:567:nl leader:575`. The login (499 ms) and `Placement` (646 ms) reads
+  ended first.
+
+| | Front | `authz` | `tier` | Write at the client |
+|---|---|---|---|---|
+| Run 10 | 1,329 | 420 | 1,286 | 3,307 ms |
+| (b) alone | 792 (`auth`'s token read now sets it; `Authz` about 575) | 420 | about 300 to 650 | about 1.8 to 2.1 s |
+| (c) alone | 1,329 | 420 | about 420 (followers already know the leader) | about 2.4 s |
+| (b) and (c) | 792 | 420 | about 120 to 420 | about 1.6 to 1.9 s |
+
+This corrects "either alone leaves about 2.1 to 2.3 s" in my run 10 report: (b) alone may reach the line, (c)
+alone does not, and the two together are the margin.
+
+**The idle gate, which both use.** `Known` gains `heard_at`: when this isolate last had any answer from the chain's
+members. A group is *cold* to this isolate when that is more than `WAKE_AFTER` ago (`raft::LEASE`, 9 s), or never.
+- Past a leader's lease, any leader read needs a read round anyway. In the idle bed, a leader read after 8 to 20 s
+  idle took 274 to 419 ms, against 47 to 59 ms after 2 to 5 s [measured, "The edge's `auth` and `resolve` after
+  idle, split"].
+- A group under load is heard by every isolate that serves it many times a second, so neither change adds a read
+  there. That keeps F65's reads off the leader (`design/DESIGN.md`, "Follower read") whole on loaded groups.
+
+**(b) The overlap** (`crates/lookup/src/lib.rs`, `spread_pass`).
+- When a pass is for a read the leader serves (`leader_ok`), and the group is cold to this isolate, the pass sends
+  the leader read (`io.leader`, `call_opt`) at the pass's start, beside its first member read. It takes the first
+  usable answer of the two.
+- A follower's value still wins if it comes first. The leader read is dropped once a member answers. If the leader
+  read answered first, the member reads still run to the end of their calls; their answers are dropped.
+- Never for a whole-tier dump or `ls-refs` (`leader_never_serves`). Never on a warm group. Never past the first pass,
+  so a retry for a shed read (`retry_shed`) is unchanged.
+- Fix 1's rule stays as it is, for warm groups.
+- Cost: at most one more leader read per spread read on a cold group, so one per idle group per isolate per 9 s.
+
+**(c) The early Repo wake.**
+- Where, on the edge:
+  - In `workers/edge/src/api.rs`'s REST path, where `auth`, `resolve` and a REST merge's `ahead` already start
+    together (`join3`).
+  - At the GraphQL mutation's `auth` and `find` join.
+  - In `workers/edge/src/lib.rs`'s git path, at the receive-pack `both` join.
+- The guess is `held_repo(owner, name)`: the isolate's login, `Placement` and `Authz` entries at any age, as a REST
+  merge's `merge_guess` uses, without the data-center link match.
+- When the guess exists, `c.write` is set and the repository group is cold, the edge starts
+  `graftyard_lookup::wake(b, chain, record)` under `ctx.wait_until`, so the request never waits on it.
+- `wake` posts one `{"q": {"probe": true}}` `/read` to the cached leader, or to the record's home member when none is
+  cached, with `FOLLOWER_CALL` as its deadline. It drops the answer.
+- `wake` does not use `call_opt`: it takes no lookup mark, walks no voters, sends no `suspect` report and never
+  creates a group.
+- The member side is unchanged. A leader read resumes a member holding `led_term` (`lead_or_resume`). The resume
+  writes its no-op entries and sends the round that tells the followers the leader. The request's own tier read would
+  do exactly this about 1.2 s later; the wake only moves it earlier.
+
+**When the guess is wrong.** The guess only addresses the wake; it never answers anything. The request's `resolve`
+still reads fresh, and its tier read uses the repository `resolve` names.
+- **A renamed or transferred repository:** the probe reaches a group that exists. A probe is a read, commits nothing
+  and changes no fold. At most it resumes that group's leader with no-op entries, as any read of that repository
+  would.
+- **A deleted, retired or never-created group:** its members answer not joined, and `wake` stops there. It never calls
+  `ensure_group` or `create`.
+- **A moved placement:** the old record's members are retired or not joined. Same as the case above.
+- **A probe to a member that is not the leader:** it answers `notLeader`, and `wake` stops. No election starts,
+  because `wake` reports nothing.
+
+The wake needs no Cloudflare API call: it is one Durable Object fetch through the site's binding, as every member read
+is. It adds no failure domain. No GHES response changes, because the wake's answer is never used and (b) only changes
+which member answers first. Both answer at or above the read's floor, so a client sees the same bytes.
+
+**Design sections it touches.**
+- `design/DESIGN.md`, "Shape", "Follower read": the overlap rule beside fix 1's sentence, and the wake beside the
+  REST write's "reads its token and `o/r` at once".
+- `design/DESIGN.md`, "Commit and read paths", journey 1, step 1: the push's parallel reads.
+- Two new `decisions/DECISIONS.md` entries: `spread-cold-overlap` and `write-wake-ahead`, each with a flip. For (b):
+  a row where the overlap's leader reads show up on a loaded group's leader (its `reads_by` plain count rises with no
+  idle). For (c): a row where wakes resume a group the request then did not read.
+- The F302 row in `decisions/OPEN-QUESTIONS.md`.
+- No `design/AGENT-LAYER.md` change, no format version, no R number.
+
+**Tests and plants.**
+- (b): native tests over `spread_pass`'s `PassIo`. On a cold group, the leader is asked at the start and its answer
+  is used when it comes first. On a warm group, nothing changes (fix 1's cases as they are). A dump never overlaps.
+- (c): the wake decision as a pure function over (`held_repo`'s guess, `c.write`, `heard_at`, now), with tests for
+  each arm, and one test that `wake` posts once and never creates.
+- One plant file with about six mutants: overlap on a warm group, overlap on a dump, no overlap when cold, wake on a
+  read-class request, wake on a warm group, and a wake that walks or creates. The plant numbers need your
+  allocation.
+- Both edgeboots, cargo test and clippy for `graftyard-lookup` and `graftyard-edge`, then run 11 to measure.
+
+**The floor that remains.** With (b) and (c), the write is set by its first reads.
+- The token read (792 ms) and the account read (646 ms): each is one woken system leader's read round. Run 10's
+  token, login and `Placement` reads all started at 0, so they are not in series. The "1,145 ms floor of two
+  woken `Names` leaders in series" in my run 10 report was wrong.
+- Cutting below that needs one of three things:
+  - A resumed leader serving reads with no round. Unsafe: its lease is not confirmed.
+  - Keeping system groups awake with no traffic. That costs Durable Object duration on every install.
+  - Longer token caching for writes. That changes revocation's 10 s bound in `design/SHARED.md`, "Token revocation".
+- None of these is for BF-62. Under load these groups are warm, and with (b) and (c) the idle write is projected under
+  2 s anyway [inference]. **Out of scope for BF-62.**
