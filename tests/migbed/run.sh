@@ -74,9 +74,10 @@ json.dump({
 open(f"{b}/.dev.vars", "w").write("BED_TOKEN=mb-bed\n")
 open(f"{b}/bed.token", "w").write("mb-bed\n")
 PY
-# RUN_KEY=1: a local Secrets Store secret `RUN_SERVICE_KEY` for the sites, so `ActionsTrigger` can create runs.
+# RUN_KEY=1: a local Secrets Store secret `RUN_SERVICE_KEY` for the sites, so `ActionsTrigger` can create runs. A caller
+# whose runners must reach the run service sets RUN_KEY_HEX to the key and the edge's RUN_SERVICE_PUBLIC in EDGE_VARS.
 if [ -n "${RUN_KEY:-}" ]; then
-  python3 -c 'import os; print(os.urandom(32).hex(), end="")' |
+  { [ -n "${RUN_KEY_HEX:-}" ] && printf %s "$RUN_KEY_HEX" || python3 -c 'import os; print(os.urandom(32).hex(), end="")'; } |
     "$W" secrets-store secret create mb --name run --scopes workers --persist-to "$B/state" -c "$B/w-site0.json" \
       >"$B/secret.log" 2>&1 || { cat "$B/secret.log"; exit 1; }
 fi

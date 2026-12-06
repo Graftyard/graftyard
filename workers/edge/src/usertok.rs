@@ -224,6 +224,10 @@ pub fn classic_need(method: &Method, segs: &[&str]) -> Option<Need> {
             need(if read { &["read:org"] } else { &["admin:org"] }, MEMBERS)
         }
         (_, ["orgs", _, "teams", ..]) => need(if read { &["read:org"] } else { &["admin:org"] }, TEAMS),
+        // A deployment write: `repo_deployment` or `repo` [doc: GHES 3.22, "Scopes for OAuth apps", `repo_deployment`].
+        (_, ["repos", _, _, "deployments", ..]) if !read => {
+            need(&["repo_deployment", "repo"], "rest/deployments/deployments")
+        }
         // A write to a repository: `public_repo` or `repo`; a private one also needs `repo` to be seen at all.
         (_, ["repos", _, _, ..]) if !read => need(&["public_repo", "repo"], "rest/repos/repos"),
         _ => None,

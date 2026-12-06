@@ -71,11 +71,14 @@
       "agent_session_id": "00000000-0000-0000-0000-000000000031", "access": "ServerToServer"}},
     {"Imported": {"import": "00000000000000000000000077", "step": "Items", "items": [{"event": {"Refs": {"push": "00000000000000000000000077", "actor": null, "updates": [{"name": "@ref:refs/heads/imported", "expect": null, "new": "@oid:cc"}], "pack": null}}, "legacy": 0, "created": 500, "author": null, "merged": null}, {"event": {"PrOpened": {"n": 9, "head": {"repo": 7, "branch": "@ref:refs/heads/imported"}, "base": "@ref:refs/heads/main", "capture": {"head_sha": "@oid:cc", "base_sha": "@oid:aa", "state": {"Open": {"draft": false}}, "labels": [], "issue": {"id": 109, "author": 5, "title": "an imported pull", "body": "fixes #1", "labels": [], "assignees": []}, "changes_from": null}}}, "legacy": 9, "created": 600, "author": 5, "merged": {"commit": "@oid:dd", "at": 700, "by": 5}}, {"event": {"Comment": {"Created": {"id": 509, "on": {"Issue": 9}, "author": null, "body": "an imported comment", "reply_to": null}}}, "legacy": 5009, "created": 650, "author": null, "merged": null}]}},
     {"Attachment": {"id": 903, "n": 1, "comment": null, "name": "shot.png", "content_type": "image/png", "blob": {"oid": "@d:0b", "bytes": 10, "sites": 7}, "uploader": 5}},
-    {"Environment": {"name": "production", "record": {"id": 904, "rules": {"reviewers": [{"User": 5}, {"Team": 3}], "prevent_self_review": true, "wait_timer": 10, "can_admins_bypass": false}, "created": 1000, "updated": 1000}, "actor": 5}}
+    {"Environment": {"name": "production", "record": {"id": 904, "rules": {"reviewers": [{"User": 5}, {"Team": 3}], "prevent_self_review": true, "wait_timer": 10, "can_admins_bypass": false}, "created": 1000, "updated": 1000}, "actor": 5}},
+    {"Deployment": {"Created": {"id": 905, "sha": "@oid:aa", "ref": "main", "task": "deploy", "environment": "production", "original_environment": "production", "description": null, "payload": "{\"k\":1}", "transient": false, "production": true, "creator": 5, "run": 41, "job": 42, "created": 1000, "updated": 1000}}}
   ],
   "variants": [
     {"kind": "Gc.Windows", "first": 53, "event": {"Gc": {"Windows": {"cruft_keep_ms": 60000, "ref_log_keep_ms": 120000, "consumed_keep_ms": 30000, "every_ms": 60000}}}},
     {"kind": "Gc.Network", "first": 60, "event": {"Gc": {"Network": {"collect": {"read_at": 1, "moves": 0, "consumed": [], "live": {"stored": {"id": "00000000000000000000000060", "checksum": "@d:60", "bytes": 500, "sites": 7}}, "cruft": null, "expire": []}, "members": [{"repo": 77, "read_at": 3, "moves": 2, "consumed": []}], "confirms": null}}}},
-    {"kind": "Gc.Seen", "first": 60, "event": {"Gc": {"Seen": {"root": 5}}}}
+    {"kind": "Gc.Seen", "first": 60, "event": {"Gc": {"Seen": {"root": 5}}}},
+    {"kind": "Deployment.Status", "first": 63, "event": {"Deployment": {"Status": {"id": 906, "deployment": 905, "state": "InProgress", "environment": "production", "environment_url": "https://a.test/", "log_url": "", "description": "", "creator": 5, "created": 1000}}}},
+    {"kind": "Deployment.Deleted", "first": 63, "event": {"Deployment": {"Deleted": {"id": 905}}}}
   ]
 }

@@ -111,11 +111,7 @@ The routes stay off until the edge's `FORMATS_ENABLED` holds both new formats, s
 
 ### Deployments (piece 2)
 
-SHARED's oracle lists `gh api` deployments, and GitHub creates one deployment object per job that references an environment.
-- **Rows.** Metadata-tier `deployment` and `deployment_status` rows on the repository chain, with `IssueOp::CreateDeployment` and `CreateDeploymentStatus`, serving the 4 plus 3 REST routes.
-- **Who writes them.** `RunOwner`, which already appends check runs for each job, appends the deployment when a gated or environment job is created. It appends statuses as the job moves: `waiting`, `queued`, `in_progress`, then `success`, `failure` or `error`, with `environment_url` from the job's `url` once known.
-- **Webhooks.** The `deployment`, `deployment_status` and `deployment_review` webhooks follow from those entries through `Webhooks`. They are already in `hooks.rs`' event list, but nothing sends them yet.
-- **Timing.** This is a separate piece because BF-86's pass needs only the gate. I'd build it right after piece 1.
+SHARED's oracle lists `gh api` deployments, and GitHub creates one deployment object per job that references an environment. Piece 1 built the gate alone, since BF-86's pass needs only that. Piece 2's design, for the lead's review before code, is in "Piece 2: deployment rows and run-created environments" below.
 
 ### Left out, each recorded with a reason
 
@@ -202,3 +198,301 @@ The drive's checks:
 - **A rejection** fails the second run.
 - **A delete** of the environment fails the third run's waiting job, and the environment then answers 404.
 - **Schema.** The 7 environment and review replies validate against `ghes-3.22.json` (`validate.py`, 0 failed).
+
+## Piece 2: deployment rows and run-created environments (design for review, 2026-12-05)
+
+From main `e3312a5e` (rebased onto `b1d32ba2`), branch `m7-deployments-2`. Nothing is built yet. Per the lead's rule, this design comes to the
+lead before code because it needs a new repository format, a new event tag, and new refusals.
+
+The scope, from the lead's message of 2026-12-05:
+- GHES 3.22's deployments and deployment statuses for a job's environment.
+- Creating a missing environment's row when a run names it.
+
+The `deployment` and `deployment_status` webhooks come with the rows. Branch policies and custom protection rules stay
+out, as in piece 1.
+
+### What GHES 3.22 does [doc]
+
+- **Deployment per job.** A job that references an environment creates one deployment for that environment. As the job
+  moves, it creates deployment statuses whose `environment` is the environment's name, whose `environment_url` is the
+  job's `environment.url` when set, and whose `state` is the job's status [doc: "Managing environments for deployment",
+  "How environments relate to deployments"].
+  - The status states are `error`, `failure`, `inactive`, `pending`, `success`, `queued` and `in_progress`
+    (`deployment-status.state`). GraphQL's `DeploymentStatusState` adds `WAITING`.
+  - `deployment: false` opts out of the deployment, but it is newer than 3.22's workflow syntax (left out in piece 1).
+- **Run-created environments.** "Running a workflow that references an environment that does not exist will create an
+  environment with the referenced name … the newly created environment will not have any protection rules or secrets
+  configured. Anyone that can edit workflows in the repository can create environments via a workflow file" (same page).
+- **REST routes, 7 in all:**
+  - `GET` and `POST /repos/{o}/{r}/deployments`, `GET` and `DELETE /deployments/{id}`.
+  - `GET` and `POST /deployments/{id}/statuses`, `GET /deployments/{id}/statuses/{status_id}`.
+  - Reads need pull access, and `POST` and `DELETE` need push access.
+  - A classic token needs `repo` or `repo_deployment` for each write. An App needs `deployments`.
+  - `DELETE` removes the repository's only deployment whatever its state. Otherwise it removes only an inactive one,
+    and answers 422 for an active one.
+  - A status `POST` with `auto_inactive` (default true) adds an `inactive` status to each earlier deployment of the
+    same environment whose last state is `success`, when that environment is non-production and non-transient.
+    `environment_url` and `log_url` default to `""`, and setting `log_url` also sets `target_url`.
+  - `POST /deployments` takes `ref` (required), `task` (default `deploy`), `auto_merge` (default true),
+    `required_contexts`, `payload`, `environment` (default `production`), `description`, `transient_environment` and
+    `production_environment` (default true only for `production`).
+  - That `POST` answers 201, or 202 after an auto-merge, 409 on a merge conflict or a failed required context, and 422.
+- **Webhooks.** `deployment.created` carries `deployment`, `workflow` and `workflow_run` (both nullable), `repository`
+  and `sender`. `deployment_status.created` carries `deployment_status` and `deployment`. They are in `hooks.rs`'s event
+  list, but nothing sends them.
+
+### Shape
+
+**Rows**, all metadata tier on the repository chain, pruned like nothing today (see "Retention" below):
+
+```rust
+pub struct DeploymentRecord {
+    pub id: DeploymentId,                  // the metadata tier's next id
+    pub sha: ObjectId, pub r#ref: Box<str>, pub task: Box<str>,
+    pub environment: EnvName, pub original_environment: EnvName,
+    pub description: Option<Box<str>>, pub payload: Box<str>,      // JSON text, as GitHub stores it
+    pub transient: bool, pub production: bool,
+    pub creator: Creator,                  // User(AccountId) | App(AppId): an Actions job's is ACTIONS_APP
+    pub run: Option<(RunId, JobId)>,       // set for a job's deployment: its `workflow_run` and the dedupe key
+    pub created: Timestamp, pub updated: Timestamp,
+}
+pub struct DeploymentStatusRecord {
+    pub id: DeploymentStatusId, pub deployment: DeploymentId,
+    pub state: DeploymentState,            // the 7 REST states plus Waiting (GraphQL's; REST renders it `waiting`)
+    pub environment: EnvName, pub environment_url: Box<str>, pub log_url: Box<str>,
+    pub description: Box<str>, pub creator: Creator, pub created: Timestamp,
+}
+```
+
+- **Tables.**
+  - `deployment`, keyed by id.
+  - `deployment_status`, keyed by `(deployment, status id)`, so each deployment's statuses read newest first with one
+    prefix scan.
+  - `deployment_job`, keyed by job id, with the deployment's id. A replayed `RunOwner` round finds a job's deployment
+    there and writes nothing twice.
+- **One event: `RepoEvent::Deployment(DeploymentEvent)`.** Its tag is main's last plus 1 at merge (60 on `b1d32ba2`), and its
+  variants are `Created(DeploymentRecord)`, `Status(DeploymentStatusRecord)` and `Deleted { id }`. A status also
+  updates its deployment's `updated`.
+
+**Commands.**
+
+- **`IssueOp::CreateDeployment { .. }`**, the REST `POST`.
+  - Needs push. An App needs `deployments: write`. An agent is refused, as the other repository-settings writes are.
+  - `ref` must resolve: a branch, a tag, or a full SHA the repository holds. Otherwise it answers 422 "No ref found
+    for: X" [inference: the message; 3.22's description gives none].
+  - At most 1,000 statuses per deployment and 64 KiB of payload [guess: 3.22 documents neither].
+- **`auto_merge`: not built.** The edge treats `auto_merge` as false. It never merges, and so never answers 202 or a
+  409 merge conflict. A refusal here would break clients that leave the default, and GitHub's default merge creates a
+  commit on the topic branch, which is a push this command can't make in band. Recorded as a new F row. Flip: a
+  client measured to rely on the merge.
+- **`required_contexts`.** Each named context must have a `success` commit status or a successful check run on the
+  SHA, or the edge answers 409 "Conflict: Commit status checks failed for X" (the 409 is documented, the
+  message an inference). An absent `required_contexts` means
+  every unique context on the SHA, as GitHub documents, and `[]` skips the check. **This is one of the new refusals.**
+  It reads only the repository's own fold, no dep (the lead's condition (a)), in `deployments::failed_contexts`:
+  - the metadata `status` rows, keyed `(sha, -id)`, so the first row per context is its latest status;
+  - the metadata `check_run` rows, keyed `(sha, run)`, newest run id first, the first per name its latest; a context
+    with a status row takes the status. A run passes when it is completed with `success`, `neutral` or `skipped`.
+- **`IssueOp::CreateDeploymentStatus { deployment, state, .. }`.** Needs push. It refuses an unknown deployment (404),
+  a state `waiting` (GitHub's REST enum does not list it), and a description over 140 characters (422).
+  `auto_inactive` adds the `inactive` statuses GitHub adds, in the same entry. `environment` defaults to the previous
+  status's environment, then the deployment's.
+- **`IssueOp::DeleteDeployment { id }`.** Needs push. It refuses an active deployment while the repository holds more
+  than one deployment, with 422, as 3.22's description states the rule repository-wide [doc]. "Active" means its last
+  status is not `inactive`, `failure` or `error`, since GitHub marks one inactive by "adding any non-successful
+  deployment status" [doc]. It also deletes the deployment's statuses and its `deployment_job` row. **This is the
+  other new refusal.**
+- **`RunChecksCmd` gains `deployments: Vec<JobDeployment>`**, `RunOwner`'s half, skipped from the bytes when empty, as
+  `jobs` is. Each entry is one environment job's step: `{ job, run, attempt, env, url: Option<Box<str>>, sha, ref,
+  state, at }`. `decide`, for each entry:
+  - **The environment row.** With the job's first deployment, and only then (so a later status of a job whose
+    environment an admin deleted does not bring it back; envbed found this), when the repository has no
+    `environment` row named `env`, it writes one with
+    `EnvironmentRules::default()` (no rules, admins may bypass), as GHES creates it. It does this only when
+    `environments(core)` holds fewer than `ENVIRONMENTS_MAX`; past the limit the job still gets its deployment, and the
+    row is skipped. This is the run-created environment. It writes `RepoEvent::Environment`, the piece-1 event, with
+    `actor: None`. Its id comes from the core tier's next id, and the deployment's and statuses' from the metadata
+    tier's. `RunChecksCmd::decide` cannot fail today, so it gains a `NeedIdBlock` refusal for an empty cursor, taken
+    only when `deployments` is non-empty; `Repo::needs_block` then leases and resends it, as for issue commands. A
+    committed `RunChecks` entry has no `deployments`, so this refusal never meets one.
+  - **The deployment.** When `deployment_job` has no row for the job, it writes `Deployment::Created`, with creator
+    `App(ACTIONS_APP)`, task `deploy`, payload `{}`, and `production: env == "production"` [inference: GitHub's
+    default for an API create; it documents none for Actions]. It then writes the status for `state`.
+  - **The status.** When the job's last status is at or past `state` in the order waiting < queued < in_progress <
+    terminal, it writes nothing. This makes a replay, or a late round, commit nothing twice and never move a
+    deployment back, as `workflow_job`'s rule does. A terminal state is `success`, `failure` or `error`.
+  - **`auto_inactive`.** A job's terminal `success` status in a non-production environment sets the earlier successful
+    deployments of that environment `inactive`. GitHub does this for Actions deployments [unverified]; the default
+    `auto_inactive: true` suggests it.
+- **`RunOwner`'s half** (`crates/actions/src/run_owner.rs`). Beside `steps`, a new pure `deployments(fold, entries)`
+  reads each job with `spec.environment` from the same entries, and maps job states to deployment states:
+
+  | Job event or state | Deployment status |
+  | --- | --- |
+  | Created, or `NeedsMet`, into `EnvWait` | `waiting` |
+  | Into `Queued` (created, `NeedsMet`, `EnvApproved`, `TimerDone`) | `queued` |
+  | `Acquired` | `in_progress` |
+  | `Completed(Success)` | `success` |
+  | `Completed(Failure \| TimedOut)`, including a rejection, the 30-day expiry and `EnvDeleted` | `failure` |
+  | `Completed(Cancelled \| StartupFailure)` | `error` |
+  | `Completed(Skipped)` (a dependency failed) | no deployment, as GitHub creates none for a skipped job [inference] |
+
+  - **`url`: not carried (changed while building).** A job's deployment statuses render `environment_url: ""`.
+    `JobSpec` was to gain `env_url`, serde-skipped when absent, but `ActionsEvent` is stored with postcard, and a
+    postcard test showed that a trailing `skip_serializing_if` field fails to decode when it is absent: the bytes would
+    not have stayed unchanged. So `JobSpec` keeps its 0x15.16 bytes and the URL waits for an Actions format of its
+    own. Recorded as part of F328's row.
+  - **The site gate.** Deployments go only where a site day set `GRAFTYARD_DEPLOYMENTS=1` beside
+    `GRAFTYARD_ENVIRONMENTS` (`workers/site/src/actions.rs`, `deployments`), because the site cannot read the edge's
+    `FORMATS_ENABLED`; the day that sets it comes after the one that enabled 32.63.
+- **Webhooks** (`crates/git/src/hooks.rs`, `crates/api/src/webhooks.rs`).
+  - `Deployment::Created` sends `deployment.created`, with `workflow` and `workflow_run` null, which the 3.22 schema
+    allows: the `Webhooks` consumer does not read the run (F328).
+  - `Deployment::Status` sends `deployment_status.created`.
+  - `SUBSCRIPTIONS` gains both. `app_permission` maps both to `deployments`.
+  - `deployment_review` (`approved` and `rejected`) is not in this piece. Its entry is on the Actions shard, which the
+    `Webhooks` consumer doesn't read. It would need `RunOwner` to carry each `DeploymentReviewed` to the repository as
+    one more `RunChecksCmd` field, and it can follow on its own.
+
+### REST (the edge, GHES 3.22's bodies, `crates/api/src/deployments.rs`)
+
+- **The 7 routes**, with bodies `deployment` and `deployment-status`.
+  - Node ids `DE` (Deployment) and `DES` (DeploymentStatus), repository-scoped in `crates/wire/src/ids.rs`.
+  - `creator` is `simple_user` of the user, or of the App's bot account (`github-actions[bot]` for `ACTIONS_APP`).
+    `performed_via_github_app` is null (F328).
+  - `statuses_url`, `repository_url`, `deployment_url`, `url`: the install's API base.
+  - `log_url` and `target_url` both render the stored `log_url`, as GitHub ties them.
+- **`GET /deployments`** filters by `sha`, `ref`, `task` and `environment`. It lists newest first, paged by
+  `per_page`/`page` with a `Link` header. It scans the `deployment` table newest id first, since ids rise with time
+  within a tier [inference: the metadata cursor only moves forward].
+- **Classic scopes.** `usertok::classic_need` gains `repo_deployment` or `repo` for writes to `deployments`.
+  `public_repo` doesn't cover them; GitHub lists only those two.
+- **Off until enabled.** The routes stay 404 until the edge's `FORMATS_ENABLED` holds 32.63, as piece 1's waited for
+  32.61, so no GHES response changes before then.
+
+### Retention
+
+GitHub keeps deployments and statuses indefinitely. They are not check rows, so the metadata tier's time-based prune
+(`check_retention_days`) skips the three new tables. The limits are per repository: at most 100,000 deployments
+[guess], past which `CreateDeployment` and a new job deployment are refused, with 422 for REST and nothing written for
+a job. Recorded in F328's row with the other guesses.
+
+### Formats and ids (proposed; the lead decides)
+
+- **Repository format 32.63**: the three commands, the `RunChecksCmd` with `deployments`, and the event. It is the
+  next free one, and nothing older carries them, so every committed entry keeps its bytes.
+- **`RepoEvent::Deployment`**: tag main's last plus 1 at merge, 60 on `b1d32ba2`; F324 took 32.62 and added no tag.
+- **Actions**: none. `RunOwner` reads the shard's fold and entries as they are, and `JobSpec.env_url` is serde-skipped
+  when absent, so the 0x15.16 bytes don't change.
+- **F328**: the open question for this piece. It records what isn't built (`auto_merge`, expression `environment.url`,
+  `deployment_review` webhooks, `deployment: false`), the guessed limits, and the run-created row's GHES-unverified
+  details. The flip for each is a client or a measurement.
+- **Plant 461**: mutants for the new refusals and the order rule:
+  - a status that moves a deployment back;
+  - an active deployment deleted while another exists;
+  - a missing required context taken;
+  - a job deployed twice on a replay;
+  - a run-created environment that overwrites an existing row's rules.
+
+### Refusals on committed history (`AGENTS.md`)
+
+The required-context and delete refusals are in new commands of a new format, and `RunChecksCmd`'s `NeedIdBlock`
+needs a non-empty `deployments`. No committed entry carries either, so replaying committed history can't meet them:
+`RunChecksCmd`'s new field is empty in every committed entry, and its `decide` on those entries is unchanged: its
+bytes and format (32.21 or 32.24) are the same, and `RunOwner`'s request key for a round without deployments keeps its
+old canon bytes. `deployments.rs`'s `only_a_run_checks_command_with_deployments_can_need_an_id_block` commits one with
+no id left, and `gates.rs`'s existing rounds, which carry none, decide as before. No activation point is needed.
+
+### Tests and proof, at $0
+
+- **Native (`crates/git/tests/deployments.rs`):**
+  - The three commands' permissions: read refused, push allowed, and an agent refused.
+  - `ref` resolution.
+  - `required_contexts`: the absent, empty, failed and passing cases.
+  - `auto_inactive`.
+  - The delete rule, for the only deployment and for an active one among many.
+  - A `RunChecksCmd` replay writes nothing.
+  - Statuses never move back.
+  - A missing environment is created once, with no rules, and an existing one is left unchanged.
+  - The run-created row at `ENVIRONMENTS_MAX` is skipped while the deployment is still written.
+- **`run_owner` unit tests:** the job-to-deployment table above, from built entries, including a job queued and taken
+  between two rounds, which gets all three statuses.
+- **Goldens:** `fold_corpus` and `wire_tags` regenerated with `GRAFTYARD_PIN=1`, with no existing row moved.
+- **REST bodies:** every route's reply, and both webhook payloads, checked by `validate.py` against `ghes-3.22.json`.
+- **envbed grows a deployments half** (local workerd, the site's and edge's own test-faults builds):
+  - A job naming `staging`, which doesn't exist, creates its row. `GET /environments` then lists it with no rules.
+  - The approved `production` job of piece 1 gets one deployment with statuses `waiting`, `queued`, `in_progress`
+    and `success` (with a real runner, as on graft-m4a), and the rejected run's deployment ends `failure`.
+  - `gh api repos/{o}/{r}/deployments` and `.../statuses` read them (SHARED's oracle, through `gh` itself).
+  - A REST `POST /deployments` with a failing required context answers 409, and with `[]` answers 201.
+  - Deleting the active deployment among several answers 422.
+  - A hook gets `deployment` and `deployment_status` deliveries.
+- **Plant 461** catches every mutant. `edgeboot` runs in both modes, and `check_plants` and the doc checks pass.
+- **Hosted:** none until you've seen the code, as you said.
+
+### Decisions for the lead
+
+1. **The formats and ids above.** I propose repository format 32.63 with event tag 60 at merge, and no Actions format.
+2. **The two new refusals.** `required_contexts` answers 409, and deleting an active deployment answers 422, both as
+   GHES documents them.
+3. **`auto_merge` is not built.** It is treated as false, and recorded in F328.
+4. **`deployment_review` webhooks** are left to a follow-on piece, since they need the Actions-shard-to-repository
+   carry.
+
+## Built: piece 2 at $0 (2026-12-06, branch `m7-deployments-2`)
+
+What the design above says, with the lead's rulings of 2026-12-05 (32.63, tag 60, F328, plant 461; refusals with no
+activation point; conditions (a) and (b)), and these changes: `JobSpec.env_url` is not added, so a job's statuses
+render `environment_url: ""` (postcard does not decode a missing trailing field, so 0x15.16's bytes could not have
+stayed unchanged); `deployment.created` sends `workflow` and `workflow_run` null; `performed_via_github_app` is null;
+and the site sends a job's deployments only under `GRAFTYARD_DEPLOYMENTS=1`. Recorded in `decisions/DECISIONS.md`,
+"`deployments`", and `decisions/OPEN-QUESTIONS.md`, F328.
+
+**`auto_merge` (F328 (1)).** GHES defaults `auto_merge` to true and merges the default branch into the ref before it
+creates the deployment, answering 409 on a conflict and 202 while it merges. Graftyard ignores it: a client that
+leaves the default and relies on that merge gets 201 and a deployment of the ref as it stands.
+
+- **Native** [measured]: `cargo test -p graftyard-git -p graftyard-actions -p graftyard-api -p graftyard-wire`, 1,107
+  passed and 0 failed on main `a5c29743` (1,098 on `b1d32ba2`), with `crates/git/tests/deployments.rs` (6 cases), `crates/api/tests/deployments.rs`, the
+  webhook seed's two new payloads, and the agent gate's deployment entry. The fold corpus's 66 new 32.63 rows and the
+  wire tags' 16 new rows are added, none moved. Clippy on the workspace and wasm32 site and edge.
+- **Condition (b)** [measured]: `crates/actions/tests/gates.rs`,
+  `a_gated_jobs_deployment_is_written_once_after_the_lease_loop_resends_its_round`. The repository group holds no id
+  block, so the first round's `RunChecksCmd` is refused `NeedIdBlock`; the bed's lease loop records one block and
+  re-sends under the same request id; the job ends with exactly one `production` deployment reading waiting, queued,
+  in_progress, success, the run-created environment exists, and one block was leased. The rejected run's job reads
+  waiting, failure.
+- **No change without deployments** [measured]: `only_a_run_checks_command_with_deployments_can_need_an_id_block`
+  commits a `RunChecksCmd` without deployments on a chain with no metadata id, at 32.21 with no `deployments` key in
+  its bytes, and refuses one with them. Every existing `gates.rs` round still passes on the unchanged request keys.
+- **Plants**: `tests/m0carried/plant461.py` catches 6 of 6 (a status moving back, an active delete among others, a
+  failing required context accepted, a job deployed again on a replay, a run-created environment overwriting an
+  existing one's rules, a later status re-creating an environment an admin deleted).
+- **REST bodies**: `crates/api/tests/deployments.rs`'s 10 replies and the `deployment.created` and
+  `deployment_status.created` payloads validate against `ghes-3.22.json` with `crates/api/gh/validate.py`, 0 failed.
+- **edgeboot**: `bash tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` both PASS, 0 wasm traps.
+- **A local bed on the real builds, with an unmodified runner and `gh`** (`B=<dir> REPLIES=<dir> GH=1
+  RUNNER=<actions-runner 2.338.2> JIT=<jitconfig> bash tests/envbed/run.sh`; three site scripts and one edge of the
+  site's and edge's own test-faults builds in local workerd, the edge with 32.63 and the sites with
+  `GRAFTYARD_DEPLOYMENTS=1`): 41 of 41 checks pass, no wasm trap. Piece 1's 22 still pass, now with the runner taking
+  the approved job to `success` in 6 s. Then:
+  - each run's job has exactly one `production` deployment by `github-actions[bot]`: the approved one reads waiting,
+    queued, in_progress, success; the rejected one and the one whose environment was deleted read waiting, failure;
+  - the deleted environment stays 404 after its job's failure status;
+  - a push whose job names `staging`, which did not exist, creates it with no rules and a queued deployment at the
+    pushed commit;
+  - REST: a failing required context is 409 "Conflict: Commit status checks failed for main."; `[]` is 201 with the
+    object payload; a reader's create is 403; an unknown ref is 422; a status is 201 and reads back; deleting the
+    active deployment among others is 422; an inactive one deletes with 204 and then reads 404;
+  - a hook gets `deployment.created` and `deployment_status.created`;
+  - `gh api repos/{o}/{r}/deployments` and `.../statuses`, through a local HTTPS name and CA, list the same ids and
+    states as the REST reads.
+
+  envbed's 16 replies, including every deployment route's, validate against `ghes-3.22.json`, 0 failed. The first run
+  found a bug: a job's failure status re-created `production` after an admin deleted it, because the run-created row
+  was written on any step. It is now written only with the job's first deployment, with a native test and plant 461's
+  sixth mutant. The bed needed three harness changes to run a real runner locally: an HTTPS front on the bed's host
+  name with a local CA, the run service's key with its public half on the edge (`RUN_KEY_HEX`, migbed's default
+  unchanged), and `GRAFTYARD_HOST` on the sites so the runner's token audience matches; 0x15.5 and 0x12.14 are left off
+  so `acquirejob` mints no `GITHUB_TOKEN`, which needs graft-ops.
+- **Hosted**: none, until the lead's GO.

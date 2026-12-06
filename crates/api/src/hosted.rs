@@ -839,6 +839,15 @@ pub enum What {
     Environment {
         name: graftyard_identity::sealed::EnvName,
     },
+    /// `POST /repos/{o}/{r}/deployments` (M7-WP14, format 32.63): 201 with GHES's `deployment` and `Location`, 409 when
+    /// a required context did not succeed.
+    DeploymentCreated,
+    /// `POST /repos/{o}/{r}/deployments/{id}/statuses` (format 32.63): 201 with GHES's `deployment-status`.
+    DeploymentStatusCreated {
+        deployment: i64,
+    },
+    /// `DELETE /repos/{o}/{r}/deployments/{id}` (format 32.63): 204, or 422 for an active deployment among others.
+    DeploymentDeleted,
 }
 
 /// The render request an issue command carries to its leader.
@@ -1010,6 +1019,11 @@ pub fn render_ok(render: &Render, acked: &Acked<IssueOut>, core: &dyn Read, meta
             Some(rec) => Reply::json(200, crate::environments::environment(&r, render.dir.authz.as_ref(), name, &rec)),
             None => Reply::not_found(),
         }),
+        What::DeploymentCreated => WireReply::of(&crate::deployments::created(acked, &r)),
+        What::DeploymentStatusCreated { deployment } => {
+            WireReply::of(&crate::deployments::status_created(acked, &r, *deployment))
+        }
+        What::DeploymentDeleted => WireReply::of(&Reply::empty(204)),
     }
 }
 
@@ -1061,6 +1075,11 @@ pub fn render_err(render: &Render, e: &IssueErr) -> WireReply {
             IssueErr::Exists => Reply::error(409, "Already exists", "rest/actions/variables"),
             e => crate::webhooks::refused(e),
         }),
+        What::DeploymentCreated => WireReply::of(&crate::deployments::refused(e, crate::deployments::DOC)),
+        What::DeploymentStatusCreated { .. } => {
+            WireReply::of(&crate::deployments::refused(e, crate::deployments::STATUS_DOC))
+        }
+        What::DeploymentDeleted => WireReply::of(&crate::deployments::refused(e, crate::deployments::DELETE_DOC)),
     }
 }
 

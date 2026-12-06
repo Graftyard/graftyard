@@ -60,6 +60,7 @@ mod cache;
 mod cell;
 mod collab;
 mod colo;
+mod deployments;
 mod enterprise_admin;
 mod environments;
 mod export;

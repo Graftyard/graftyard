@@ -197,6 +197,8 @@ pub static SUBSCRIPTIONS: &[(&str, &[crate::issues::Consumer])] = {
         ("merge_group", &[Webhooks]),
         ("ping", &[Webhooks]),
         ("workflow_job", &[Webhooks]),
+        ("deployment", &[Webhooks]),
+        ("deployment_status", &[Webhooks]),
     ]
 };
 
@@ -212,6 +214,7 @@ pub fn app_permission(event: &str) -> Option<&'static str> {
         "check_run" => "checks",
         "merge_group" => "merge_queues",
         "workflow_job" => "actions",
+        "deployment" | "deployment_status" => "deployments",
         _ => return None,
     })
 }
@@ -364,6 +367,10 @@ pub enum Subject {
     CheckRun(CheckRunUpdate),
     /// One Actions job's step (R24).
     WorkflowJob(crate::workflow_job::WorkflowJobUpdate),
+    /// M7-WP14: a deployment, as its entry created it.
+    Deployment(crate::deployments::DeploymentRecord),
+    /// M7-WP14: a deployment status, and its deployment.
+    DeploymentStatus(crate::deployments::DeploymentStatusRecord),
     /// A queue entry's group (`merge_group`): the base, the queue ref, and its tips.
     MergeGroup {
         base: RefName,
@@ -508,6 +515,12 @@ pub fn webhooks(core: &dyn Read, repo: RepoId, e: &LogEntry<RepoEvent>) -> Vec<W
             }
             RepoEvent::WorkflowJob(u) => {
                 out.push(w("workflow_job", Some(u.action.name()), Subject::WorkflowJob(u.clone())))
+            }
+            RepoEvent::Deployment(crate::deployments::DeploymentEvent::Created(d)) => {
+                out.push(w("deployment", Some("created"), Subject::Deployment(d.clone())))
+            }
+            RepoEvent::Deployment(crate::deployments::DeploymentEvent::Status(s)) => {
+                out.push(w("deployment_status", Some("created"), Subject::DeploymentStatus(s.clone())))
             }
             RepoEvent::Queue(q) => queue_webhooks(q, &mut out),
             RepoEvent::TaskCreated(t) if t.kind == crate::task::TaskKind::GraftyardRun => {
