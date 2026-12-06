@@ -1065,7 +1065,20 @@ async fn core_rows_at(
 
 /// The owner's `Authz` fold by read-index (`crate::authz_read`), for permissions and `author_association`.
 async fn authz(c: &Ctx<'_>, repo: &Repo) -> Option<AuthzFold> {
-    crate::authz_read(c, repo.owner, &repo.record).await.ok().flatten()
+    let held = crate::resolved_authz(c.owner_authz.borrow().as_deref(), repo.owner, &repo.record);
+    authz_or(held, crate::authz_read(c, repo.owner, &repo.record)).await
+}
+
+/// `write-authz-once`: the fold this request's own `resolve` read fresh for the same owner and record (`held`), else
+/// `read`, the stage's own read.
+async fn authz_or(
+    held: Option<AuthzFold>,
+    read: impl std::future::Future<Output = std::result::Result<Option<AuthzFold>, String>>,
+) -> Option<AuthzFold> {
+    match held {
+        Some(f) => Some(f),
+        None => read.await.ok().flatten(),
+    }
 }
 
 /// The placement's content buckets (its Full sites', never a Witness's: F317), home site first. A repository's blobs
@@ -2414,6 +2427,10 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
     c.read_class.set(!gq.is_mutation().unwrap_or(true));
     c.write.set(!c.read_class.get());
     c.decided.set(graphql_decided(&gq));
+    // `write-authz-once`: a mutation's `resolve` reads the owner's whole `Authz` fold, which its authz stage takes.
+    if c.write.get() {
+        c.owner_authz.replace(Some(Vec::new()));
+    }
     // The caller's token and the repository are read at once: neither read needs the other.
     let find = async {
         match &target {
@@ -2895,6 +2912,11 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
     );
     let merge_of = rest_merge(&method, tail);
     c.leader_reads.set(merge_of.is_some());
+    // `write-authz-once`: a write other than a merge (which reads the owner's `Authz` ahead, `merge-front`) reads the
+    // owner's whole fold once, in `resolve`, and its authz stage takes that read.
+    if c.write.get() && merge_of.is_none() {
+        c.owner_authz.replace(Some(Vec::new()));
+    }
     // A REST merge reads its rows and the owner's `Authz`, both fresh, for the repository it guesses the name names
     // (`crate::merge_guess`), while its own fresh `resolve` runs on the same guess; it keeps them only if that
     // `resolve` names the same repository and record, and reads again otherwise. Serial, the resolve was a REST
@@ -4202,6 +4224,46 @@ async fn codeload(c: &Ctx<'_>, req: &Request, host: &Host, owner: &str, name: &s
 
 #[cfg(test)]
 mod tests {
+    /// `write-authz-once` (F302, BF-62 run 11: `authz` 909 ms after `resolve` had read the same fold 226 ms in): a
+    /// write's authz stage takes the fold its own `resolve` read for the same owner and record and reads nothing; a
+    /// request whose `resolve` read no fold (a read-class request, a merge, a node id), or read it for another owner
+    /// or record (a guess `chained` dropped, a moved placement), reads it in the stage as before.
+    #[test]
+    fn a_writes_authz_stage_takes_its_own_resolves_fold_and_reads_otherwise() {
+        use futures_util::FutureExt;
+        use graftyard_identity::AuthzFold;
+        use graftyard_types::{AccountId, DbId, PlacementName, PlacementRecord, SiteId, Timestamp};
+        let record = |generation| PlacementRecord {
+            name: PlacementName::Tri,
+            sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+            home: SiteId(0),
+            generation,
+            moving_from: None,
+            at: Timestamp(0),
+        };
+        let fold = |owner: i64| AuthzFold { owner: Some(AccountId(DbId(owner))), ..AuthzFold::default() };
+        let (owner, rec) = (AccountId(DbId(7)), record(1));
+        // The stage for `owner` on `rec`: the fold it used, and whether it read.
+        let stage = |held: Option<Vec<crate::OwnerAuthz>>| {
+            let read = std::cell::Cell::new(false);
+            let got = super::authz_or(crate::resolved_authz(held.as_deref(), owner, &rec), async {
+                read.set(true);
+                Ok(Some(fold(100)))
+            })
+            .now_or_never()
+            .expect("no real wait");
+            (got.and_then(|f| f.owner).map(|a| a.0.0), read.get())
+        };
+        assert_eq!(stage(Some(vec![(owner, rec.clone(), fold(7))])), (Some(7), false), "resolve's fold, no read");
+        assert_eq!(stage(None), (Some(100), true), "no write: the stage reads");
+        assert_eq!(stage(Some(vec![])), (Some(100), true), "resolve read no fold: the stage reads");
+        assert_eq!(stage(Some(vec![(AccountId(DbId(8)), rec.clone(), fold(8))])), (Some(100), true), "another owner");
+        assert_eq!(stage(Some(vec![(owner, record(2), fold(7))])), (Some(100), true), "another record");
+        // A dropped guess's read beside the kept one: the kept one is taken.
+        let both = vec![(owner, record(2), fold(70)), (owner, rec.clone(), fold(7))];
+        assert_eq!(stage(Some(both)), (Some(7), false));
+    }
+
     /// F305: a token request whose workspace fork could not be read answers 503 with `retry-after`, never the 422 of a
     /// task check on the fork alone; only a fork proved absent, or proved no workspace fork, goes on to that check.
     /// fh4's first Sandbox asked while the fork's group was forming and got 422 "graftyard_task names no task of this
