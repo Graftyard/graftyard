@@ -2001,3 +2001,196 @@ a warm isolate, or accept. No more F302 builds or rows for now.
 - The 503 line: the lead's reading of the merges' git-cache 503s and of the insights App's pre-split 503s.
 - The measurement: whether the scaled row (422 MB, a forced `splitAt`, at most 18.2/s) stands for `CHILD_GROUP_AT`
   at 300/s, which no hosted run has reached.
+
+## BF-62 after the verdict: three plans and two traces ($0, 2026-12-06, the lead's rulings)
+
+The lead's rulings: the scaled row does not stand in for the measurement; merges and `PutInsight` are metadata
+writes, so their 503s count; and G12's reading is the operator's. Nothing below is built, and no hosted row runs
+until the lead says GO. New raw files are in `tests/m7/raw/bf62-verdict/`: `insights-503.txt`, `merge-warming.txt`
+and `r8b-comment-walls.tsv`.
+
+### 1. The full-size row: plan and cost
+
+**What limits the rate today.** `row.mjs split` keeps at most `IN_FLIGHT` 64 commands open, so by Little's law it
+sends about 64 divided by the mean time of one `one(i)`. A branch step is four or five calls in a row: ref, git
+data commit, `PATCH` ref, PR open and, often, a merge. Runs 4 and 8b settled at 18.3 and 18.2 a second, about 3.5 s
+for each `one(i)`. A comment alone took 1,382 ms at the edge at p50 in run 8b, 1,737 at p90 and 2,307 at p99, with
+12 ms of edge CPU at p50 (3,286 timed calls in `r8b-comment-walls.tsv`). So the driver is the limit, not the edge's
+CPU [inference].
+
+**Can it reach 300 a second?** Not with this driver. Three things stand in the way:
+- **In-flight count.** 300 a second at 1.4 to 3.5 s a command needs about 420 to 1,050 commands open. That fits a
+  Worker load client of the Load34 kind (`tests/am1/load34/`, which drove B0-33's 252 a second), not one orb process
+  [inference].
+- **Admission.** `DEMOTE_PER_MIN` (60) moves an actor's commands to the Agent class after 60 writes a minute on one
+  group (`crates/raft/src/admit.rs`). The load writes as one user, so above 1 a second every command is Agent
+  class, fair-queued as one actor under `AGENT_SHARE`. To stay Human at 300 a second, the load needs at least 300
+  actors, for example 300 tokens of 300 seeded users [inference from the constants]. B0-33 admitted about 250 agent
+  commands a second, but from 5,000 agents [measured, `build/BUILD-PLAN.md`, B0-33].
+- **The group itself.** It is unmeasured for API writes on a 7 GB tier. B0-02 carried 300 to 330 pushes a second
+  with commit p99 249 to 579 ms (`m0-carried-8`). BF-20 carried 300 a second on a 3.99 GB tier in 1 of 3 runs
+  without a snapshot and 4 of 4 with one (`tests/m2/results/m2-wp1.md`). Whether 300 REST writes a second, each
+  with its narrow reads, hold a leader on a 7 GB tier has not been measured [unverified].
+
+**The row as written, read against the code.** `SPLIT_AT` (7 GiB) is where the split starts, below `CHILD_GROUP_AT`
+(8 GiB), the size no member may pass (`crates/git/src/split.rs`). So "a member reaches `CHILD_GROUP_AT` under 300
+commands/s" can only mean: a member grows past `SPLIT_AT` on its own under that load, the split runs under it, and
+no member reaches 8 GiB. That reading is an interpretation; the lead can confirm it.
+
+**Plan.**
+- **$0 first.**
+  - A load client that holds about 1,000 commands open.
+  - A seed that mints 300 user tokens, plus `seedrows.mjs` to about 7.0 GB a member. It is resumable already, and it
+    is about 2.33 M rows at run 8's 3,000 B a member row.
+  - The whole-table `MetaHalf` check (plan 4 below).
+  - Each proven in a local bed.
+- **Calibration row** (needs GO, at most $10):
+  - A fresh small install, with no 7 GB seed.
+  - BF-62's mix through the new client at 50, 100, 200 and 300 a second, one minute each.
+  - It records the achieved rate, p50 and p99, 503s and 429s by class, and leader changes.
+  - Cost: about 39,000 commands at run 7's measured $189 per million (below), plus about $0.50 of install: about $8.
+  - It decides whether the full row can reach 300 a second before anyone spends on it.
+- **Full-size row** (needs GO, and the operator above $10):
+  - Seed to about 7.0 GB a member. Start the load at 300 a second, with no `splitAt`, so the leader crosses
+    `SPLIT_AT` on its own. About 0.5 GB at the roughly 2 KB a command run 7 grew (members 422 to 452–456 MB over
+    16,367 commands) is about 250,000 commands, about 14 minutes [inference].
+  - Keep the load through `MetaSplit`, the seed and the child's restore, until `MetaDropped` plus 5 minutes. The
+    restore is about 4.25 GB of snapshot a member. Run 8's restore went at 256 MB in 179 s, so about 50 minutes.
+  - Stop the load. Let the slim run unloaded, about 10 h at run 8's 68 rows a second (140,000 rows in 34.3 minutes),
+    against B0-30's estimate of 12 h for 4.95 M rows.
+  - Then `after`, the whole-table `MetaHalf` check, and teardown.
+
+**Cost** (`scripts/cost.py` for the model, measured meters for the rest; rows written $1.00 a million):
+
+| Phase | Basis | Low | High |
+|---|---|---|---|
+| Install, site day, seed tooling | runs 9 to 12: about $0.05 to the seed | $1 | $1 |
+| Seed to 7.0 GB a member | run 8: $0.58 for 0.42 GB (do_rows 0.07 → 0.64 at 05:21:01Z), $1.38 a GB; B0-30's third run: $12.75 for 4.02 GB, $3.17 a GB | $10 | $22 |
+| Load at 300/s for about 1.3 h | low: `cost.py`'s `kind_rows`, about 19 rows a command a member, about 60 with three members, $65 an hour; high: run 7's meter, $3.10 for 16,367 commands ($189 a million, about 190 rows a command with PrSync, check runs, feed rings and merges), $204 an hour | $85 | $265 |
+| Child restore, about 4.25 GB × 3 | run 8: $1.83 for 0.256 GB × 3; B0-30: $29.72 for 3.24 GB × 3 | $30 | $39 |
+| Slim, about 2.33 M rows | B0-30 smoke 1: $20.04 for 6.38 M rows, $3.14 a million | $7 | $10 |
+| About 10 h idle while it slims | run 8's idle window: $0.32 in 30 minutes | $6 | $7 |
+| `MetaHalf` check and teardown | rows read at $0.001 a million | $1 | $1 |
+| **Total** | | **about $140** | **about $345** |
+
+Storage (about 34 GB of member SQLite for half a day) is under $0.20. Every figure crosses the $10 row limit, so the
+row is the operator's. The high end also crosses the $200 daily account limit (`FRAME.md`, "Operator decision,
+2026-11-16"), so it would span two UTC days or need a raised limit. The load is most of the spread, and the
+calibration row narrows it: it measures $ a command at the real mix and rate.
+
+### 2. The insights `PutInsight` 503s: traced
+
+All eight came in the `seed` step, before `seedrows`. Run 9's are typical (`insights-503.txt`):
+- At 11:43:46Z, two local `/read`s of `repo:196608` got no answer in 2,000 ms.
+- At 11:43:47Z the site logged `insights POST: 503 ... every member asked shed the read: overloaded`.
+- At 11:43:48Z f1 logged three `sync slow: 2291ms; 1 statements, 38 B`.
+- At 11:43:49Z the edge answered 503 after 12,801 ms.
+- The leader logged `StepDown { CommitErrors }` at 11:43:52Z and 11:44:12Z, and the App's next post answered 201 at
+  11:44:21Z.
+
+**What sheds.** The followers, on a read-index read they could not apply within `FOLLOWER_WAIT` (1 s): `read_wait`
+answers plain `overloaded` (`workers/site/src/member.rs`). Their storage syncs took about 2 s for 38-byte writes:
+F174's `sync slow` line, logged at 1 s or more. So they were behind the leader's index for longer than the wait. The
+edge's `read_spread` saw every member shed, asked again within `SHED_RETRY_FOR` (2 s), and answered 503 with
+`Retry-After: 1` (`api::read_failed`). Which shed reason each member gave is not logged per read; follower lateness
+is an inference from the `sync slow` lines and the missed local reads at the same seconds.
+
+**Correction to the premise.** Runs 11 and 12 did run the seed, as every run did (`marks.log`), and their followers
+stalled the same way:
+
+| Run | `sync slow` lines in the seed step | median ms | max ms | `StepDown` | insights 503s | after the seed step, to teardown |
+|---|---|---|---|---|---|---|
+| 7 | 41 | 2,116 | 2,345 | 0 | 2 | 2 lines |
+| 8 | 24 | 2,169 | 2,227 | 4 | 3 | 13 lines |
+| 8b | 8 | 2,048 | 2,312 | 1 | 1 | 0 |
+| 9 | 48 | 2,174 | 2,864 | 4 | 3 | 0 |
+| 10 | 28 | 2,117 | 3,510 | 1 | 2 | 0 |
+| 11 | 43 | 2,059 | 2,502 | 1 | 0 | 0 |
+| 12 | 28 | 2,102 | 2,519 | 3 | 0 | 0 |
+
+In runs 11 and 12 the App's three posts landed between stalls; run 12's first took 13,449 ms and still answered 201.
+`named-stored` neither caused nor fixed this. The stalls come only while the seed pushes into a group whose members
+are minutes old, and almost never after. Why a fresh member's syncs take 2 s is not traced: it may be new Durable
+Object storage warming up [guess]. No verdict was lost: the consumer arms `RETRY_MS` on an error and the next post
+landed 201 or 200 in each run.
+
+**Should a write ever see that answer?** By design, yes: since `shed-retry-2s` a write whose read every member shed
+answers 503 with `Retry-After`, to bound retry storms (B0-33 m51 and m56). Under BF-62's row it counts. Options,
+none built, all the lead's call [inference]:
+- (a) When every member's shed was "behind" rather than a cap (`READS_MAX`, `ANSWER_BYTES_MAX`, `HEAVY_READS`), a
+  write's read goes to the leader, which was not the member stalling here.
+  - The members' `overloaded` answer would carry the reason, an edge-to-site field that no GHES response shows.
+  - A real overload still sheds.
+  - Cost: leader reads during follower stalls.
+- (b) Trace F174 on followers first: why do a fresh group's syncs take 2 s?
+- (c) Count only the split's window for BF-62.
+
+### 3. The merges' `warming` 503s: tied to G39
+
+Run 8's 118 came from 05:36:40 to 05:38:25Z (`merge-warming.txt`).
+- **The merges waited out `MERGE_WAIT`.** Of the 23 `/merge` calls logged on the leader site's first git shard (site a, the
+  object that runs merges) in that window, 19 took 14,970 to 15,017 ms of wall and 0 to 4 ms of CPU: 15 s, then
+  `warming`. One took 13,495 ms; the others took about 5 s, and one of those was cancelled.
+- **The shard was catching up the network log in small, slow pieces.**
+  - Before the window (05:35:29 to 05:35:40Z): pieces of 1 to 6 entries, each 0.9 to 2.0 s, of which `make_room`
+    was 0.5 to 1.1 s.
+  - In it: pieces of 6 and 8 entries at 2.3 and 5.1 s.
+  - Its keep-warm `catchup` call at 05:37:35Z took 15,660 ms.
+  - Its `/validate` calls at 05:35:29 to 05:35:40Z took 5 to 16.7 s, many cancelled.
+- **The pool shards lagged too.** Run 7's 4 merges at 18:58:18Z fall among `behind: true` pieces of 31 to 63
+  entries on the pool shards.
+
+This is G39's mechanism: a merge needs its head ingested, in order, by a home shard whose catch-up has fallen
+behind the network's pack rate. Each branch step in BF-62's mix writes git data and so adds packs. G39's built
+levers (`catchup-lag`) held B0-32's merges, but here one piece's `make_room` alone took 0.5 to 1.5 s, against about
+16 ms a pack on m3fmA. Why `make_room` is that slow on this shard is not traced [unverified].
+
+About 17 merges were in flight (about 1.1 a second, each held 15 s), under F315's cap of 26, so the cap's wait was
+probably not the cause [inference]. Site a's Workers Logs hit the 2,000-event cap at 05:36, 05:37 and 05:38Z, so
+the lists are partial.
+
+**What would let a merge wait for or avoid the rewarm** [inference, none built]:
+- **Find why `make_room` takes 0.5 to 1.5 s a piece.** It is the largest stage here. Run it in the bed with BF-62's
+  git data mix: $0, and the first step.
+- **Have a merge wait for the piece that brings its head, past `MERGE_WAIT`, inside the edge's write budget.** It
+  still waits as long, but answers 200, not 503. The merge request would hold up to the client's timeout.
+- **Run the merge on a caught-up shard.** Here the pool shards were behind too, so it would not have helped.
+- **G39's priced head-from-validate lever** [unverified], which covers about 1 in 4 merges.
+
+### 4. `MetaHalf`: a whole-table check (plan only)
+
+The clause asks for every moved row, not 100. Either reading of G12 needs the same check: every parent row the
+slim slimmed has exactly one child row, and filling the parent's row from it gives back the row as it was at the
+seed. The child's side is already proved whole on each member that restored. `FrameCheck::finish` refuses a
+restore whose row count or digest differs from the snapshot's trailer, and `childLoaded` is set only after it. What
+no hosted check covers is the parent's side.
+
+**The check.**
+- **Where it runs.** A test-faults `/bench_seed {"halfcheck": {"table", "after", "n"}}` on each parent member.
+- **The walk.** It pages through `SLIM_TABLES`' first `SLIM_KEEP` tables (`issue`, `comment`, `review`, `release`,
+  `agent_task_meta`) in key order, about 2,000 rows a call. It reads each page's slimmed keys from the child through
+  the fill path the member's reads use (`split::fetch`), then counts four things:
+  - `slimmed`, and `filled` (the fill equals the child's row);
+  - `missing` (no child row) and `twice` (a key answered twice);
+  - `differ` (the filled row is not the child's);
+  - `late` (a slimmed row written after the seed index p, which the slim must never touch).
+- **The driver** pages each member to the end. Pass: `missing`, `twice`, `differ` and `late` all 0 on all three
+  members, with `slimmed` equal to the rows written at or before p and not rewritten since.
+- **The 60 s.** While the slim runs, a sampler reads 100 random already-slimmed rows through the API every 60 s. Each
+  must read its text from the child within 60 s of its `MetaSlim` entry's commit, from the parent's log times.
+
+**Rows from committed entries, not only `/bench_seed`.** After the bench seed and before `MetaSplit`, the driver
+writes through the API:
+- about 20,000 comments and 200 issues, with reviews, releases and agent tasks, so every slimmed table holds
+  committed rows;
+- then, after the seed index, edits of 1,000 of them and deletes of 1,000.
+
+The check then also shows three things: an edited row is never slimmed and reads its new text; a deleted row stays
+deleted, with the child's old row not read back; and the committed rows are slimmed and filled like the seeded ones.
+
+**Cost and order.** Reads only: about 2.33 M rows × 3 members × 2 sides, about 14 M rows, $0.014, plus about 3,500
+calls. It needs one new test-faults route and driver code: a site change, so it ships by a site day. Natively, a
+`crates/git/tests/split.rs` case can run the same walk over a split parent with committed, edited and deleted rows
+($0). Then it can run in `tests/f276bed` at 451 MB ($0). Hosted, it can ride the full-size row, about $1, or a
+scaled row: this clause does not depend on size, so a scaled row could carry it, if the lead allows that for this
+clause alone.

@@ -1,0 +1,137 @@
+# The insights App's PutInsight 503s, runs 7 to 12 (graft-m7w7 to m7w13): per run, the seed step's window (marks.log seed to before),
+# the repo:196608 members' slow storage syncs (F174's 'sync slow' line, SLOW_WRITE_MS 1 s) and StepDowns in it, and every edge answer to POST .../insights.
+# Then each 503 with the member lines in the 10 s before it. Times UTC from Workers Logs; member ids dropped.
+## run 7: seed step 2026-12-05T18:37:37Z to 2026-12-05T18:43:24Z
+sync slow lines in the window: 41, median 2116 ms, max 2345 ms; after the window, to teardown: 2
+StepDown lines in the window: 0
+edge POST .../insights answers:       1 200       4 201       2 503 
+18:42:50 member repo:196608#1#f2 sync slow: 1180ms; 1 statements, 38 B, leader false
+18:42:50 member repo:196608#1#f2 sync slow: 1180ms; 1 statements, 38 B, leader false
+18:42:50 member repo:196608#1#f2 sync slow: 1180ms; 19 statements, 1997 B, leader false
+18:42:52 member repo:196608#1#f2 sync slow: 2017ms; 1 statements, 38 B, leader false
+18:42:52 member repo:196608#1#f2 sync slow: 2017ms; 1 statements, 38 B, leader false
+18:42:52 member repo:196608#1#f2 sync slow: 2017ms; 1 statements, 38 B, leader false
+18:42:54 lookup mark repo:196608: t2 cached leader 0/repo:196608#1#f0: Missed("no answer") in 3500 ms
+18:42:54 member repo:196608#1#f2 sync slow: 1787ms; 1 statements, 38 B, leader false
+18:42:54 member repo:196608#1#f2 sync slow: 1787ms; 1 statements, 38 B, leader false
+18:42:54 member repo:196608#1#f2 sync slow: 1787ms; 1 statements, 38 B, leader false
+18:42:54 member repo:196608#1#f2 sync slow: 1787ms; 1 statements, 38 B, leader false
+18:42:55 member repo:196608#1#f1 sync slow: 2272ms; 1 statements, 38 B, leader false
+18:42:55 member repo:196608#1#f1 sync slow: 2272ms; 1 statements, 38 B, leader false
+18:42:55 member repo:196608#1#f1 sync slow: 2275ms; 1 statements, 38 B, leader false
+18:42:57 member repo:196608#1#f2 sync slow: 1960ms; 1 statements, 38 B, leader false
+18:42:57 member repo:196608#1#f2 sync slow: 1961ms; 1 statements, 38 B, leader false
+18:42:57 EDGE POST insights 503 wall 10362 ms
+--
+18:43:06 member repo:196608#1#f2 sync slow: 2345ms; 1 statements, 38 B, leader false
+18:43:06 member repo:196608#1#f2 sync slow: 2345ms; 1 statements, 38 B, leader false
+18:43:06 member repo:196608#1#f2 sync slow: 2345ms; 1 statements, 38 B, leader false
+18:43:15 EDGE POST insights 503 wall 4986 ms
+--
+## run 8: seed step 2026-12-06T05:14:34Z to 2026-12-06T05:20:51Z
+sync slow lines in the window: 24, median 2169 ms, max 2227 ms; after the window, to teardown: 13
+StepDown lines in the window: 4
+edge POST .../insights answers:       4 201       3 503 
+05:18:49 insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)","sta
+05:18:51 EDGE POST insights 503 wall 8698 ms
+--
+05:18:58 member repo:196608#1#f2 sync slow: 2101ms; 1 statements, 38 B, leader false
+05:18:58 member repo:196608#1#f2 sync slow: 2101ms; 1 statements, 38 B, leader false
+05:19:01 member repo:196608#1#f2 sync slow: 2187ms; 1 statements, 38 B, leader false
+05:19:01 member repo:196608#1#f2 sync slow: 2187ms; 1 statements, 38 B, leader false
+05:19:01 member repo:196608#1#f2 sync slow: 2188ms; 1 statements, 38 B, leader false
+05:19:01 member repo:196608#1#f2 sync slow: 2188ms; 1 statements, 38 B, leader false
+05:19:01 member alarm repo:196608#1#f0 : StepDown { why: CommitErrors { calls: [(SiteId(1), 4, 4), (SiteId(2), 6, 5)] }, to: None }
+05:19:02 member repo:196608#2#f1 sync slow: 2099ms; 1 statements, 37 B, leader false
+05:19:02 lookup mark repo:196608: local /read at 0/repo:196608#1#f0: no answer in 2000 ms, to the leader
+05:19:04 member repo:196608#1#f2 sync slow: 2204ms; 1 statements, 38 B, leader false
+05:19:04 member repo:196608#1#f2 sync slow: 2204ms; 1 statements, 38 B, leader false
+05:19:04 member repo:196608#1#f2 sync slow: 2204ms; 1 statements, 38 B, leader false
+05:19:04 member repo:196608#1#f2 sync slow: 2204ms; 1 statements, 38 B, leader false
+05:19:04 member repo:196608#2#f1 sync slow: 1749ms; 1 statements, 37 B, leader false
+05:19:04 member repo:196608#2#f1 sync slow: 1749ms; 1 statements, 37 B, leader false
+05:19:04 member repo:196608#2#f1 sync slow: 1749ms; 1 statements, 37 B, leader false
+05:19:05 lookup mark repo:196608: t2 cached leader 0/repo:196608#1#f0: Missed("no answer") in 3500 ms
+05:19:05 EDGE POST insights 503 wall 5042 ms
+--
+05:19:30 member repo:196608#1#f2 sync slow: 2169ms; 1 statements, 38 B, leader false
+05:19:31 member repo:196608#1#f2 sync slow: 1361ms; 1 statements, 38 B, leader false
+05:19:31 member repo:196608#1#f2 sync slow: 1366ms; 1 statements, 38 B, leader false
+05:19:34 member alarm repo:196608#1#f0 : StepDown { why: CommitErrors { calls: [(SiteId(1), 4, 3), (SiteId(2), 4, 3)] }, to: None }
+05:19:37 EDGE POST insights 503 wall 13397 ms
+--
+## run 8b: seed step 2026-12-06T07:27:58Z to 2026-12-06T07:33:35Z
+sync slow lines in the window: 8, median 2048 ms, max 2312 ms; after the window, to teardown: 0
+StepDown lines in the window: 1
+edge POST .../insights answers:       1 200       3 201       1 503 
+07:31:49 member alarm repo:196608#1#f0 : StepDown { why: CommitErrors { calls: [(SiteId(1), 7, 3), (SiteId(2), 9, 3)] }, to: None }
+07:31:54 member repo:196608#3#f1 sync slow: 1960ms; 1 statements, 43 B, leader false
+07:31:54 lookup mark repo:196608: local /read at 0/repo:196608#1#f0: no answer in 2000 ms, to the leader
+07:31:55 member repo:196608#1#f2 sync slow: 2052ms; 1 statements, 44 B, leader false
+07:31:59 EDGE POST insights 503 wall 13112 ms
+--
+## run 9: seed step 2026-12-06T11:39:51Z to 2026-12-06T11:46:33Z
+sync slow lines in the window: 48, median 2174 ms, max 2864 ms; after the window, to teardown: 0
+StepDown lines in the window: 4
+edge POST .../insights answers:       1 200       3 201       3 503 
+11:43:46 lookup mark repo:196608: local /read at 0/repo:196608#1#f0: no answer in 2000 ms, to the leader
+11:43:46 lookup mark repo:196608: local /read at 1/repo:196608#1#f1: no answer in 2000 ms, to the leader
+11:43:47 insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)","sta
+11:43:48 member repo:196608#1#f1 sync slow: 2291ms; 1 statements, 38 B, leader false
+11:43:48 member repo:196608#1#f1 sync slow: 2292ms; 1 statements, 38 B, leader false
+11:43:48 member repo:196608#1#f1 sync slow: 2292ms; 1 statements, 38 B, leader false
+11:43:49 EDGE POST insights 503 wall 12801 ms
+--
+11:44:09 member repo:196608#1#f1 sync slow: 2211ms; 1 statements, 38 B, leader false
+11:44:09 member repo:196608#1#f1 sync slow: 2211ms; 1 statements, 38 B, leader false
+11:44:09 member repo:196608#1#f1 sync slow: 2311ms; 1 statements, 38 B, leader false
+11:44:12 member repo:196608#1#f1 sync slow: 2093ms; 1 statements, 38 B, leader false
+11:44:12 member repo:196608#1#f1 sync slow: 2093ms; 1 statements, 38 B, leader false
+11:44:12 member repo:196608#1#f1 sync slow: 2096ms; 1 statements, 38 B, leader false
+11:44:12 member alarm repo:196608#1#f0 : StepDown { why: CommitErrors { calls: [(SiteId(1), 3, 3), (SiteId(2), 4, 3)] }, to: None }
+11:44:13 EDGE POST insights 503 wall 11941 ms
+--
+11:44:16 member repo:196608#1#f2 sync slow: 2030ms; 1 statements, 38 B, leader false
+11:44:16 member repo:196608#1#f2 sync slow: 2030ms; 1 statements, 38 B, leader false
+11:44:16 member repo:196608#1#f2 sync slow: 2030ms; 1 statements, 38 B, leader false
+11:44:16 member repo:196608#1#f2 sync slow: 2030ms; 1 statements, 38 B, leader false
+11:44:16 member repo:196608#1#f2 sync slow: 2030ms; 1 statements, 38 B, leader false
+11:44:16 member repo:196608#1#f2 sync slow: 2030ms; 1 statements, 38 B, leader false
+11:44:16 member repo:196608#1#f2 sync slow: 2034ms; 1 statements, 38 B, leader false
+11:44:16 member repo:196608#1#f2 sync slow: 2034ms; 1 statements, 38 B, leader false
+11:44:21 EDGE POST insights 201 wall 3768 ms
+11:44:22 member alarm repo:196608#1#f0 : StepDown { why: CommitErrors { calls: [(SiteId(1), 5, 3), (SiteId(2), 5, 5)] }, to: None }
+11:44:23 lookup mark repo:196608: local /read at 1/repo:196608#1#f1: no answer in 2000 ms, to the leader
+11:44:26 insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)","sta
+11:44:26 EDGE POST insights 503 wall 4194 ms
+--
+## run 10: seed step 2026-12-06T13:49:06Z to 2026-12-06T13:55:08Z
+sync slow lines in the window: 28, median 2117 ms, max 3510 ms; after the window, to teardown: 0
+StepDown lines in the window: 1
+edge POST .../insights answers:       1 200       3 201       2 503 
+13:53:15 member alarm repo:196608#1#f0 : StepDown { why: CommitErrors { calls: [(SiteId(1), 7, 3), (SiteId(2), 5, 3)] }, to: None }
+13:53:16 member repo:196608#3#f1 sync slow: 2166ms; 1 statements, 43 B, leader false
+13:53:16 member repo:196608#1#f2 sync slow: 2297ms; 1 statements, 44 B, leader false
+13:53:16 member repo:196608#1#f2 sync slow: 2298ms; 1 statements, 44 B, leader false
+13:53:17 lookup mark repo:196608: local /read at 0/repo:196608#1#f0: no answer in 2000 ms, to the leader
+13:53:19 lookup mark repo:196608: t3 cached leader 0/repo:196608#1#f0: Missed("no answer") in 3500 ms
+13:53:20 member repo:196608#1#f2 sync slow: 2242ms; 1 statements, 44 B, leader false
+13:53:20 member repo:196608#1#f2 sync slow: 2242ms; 1 statements, 44 B, leader false
+13:53:20 member repo:196608#1#f2 sync slow: 2243ms; 1 statements, 44 B, leader false
+13:53:20 member repo:196608#1#f2 sync slow: 2243ms; 1 statements, 44 B, leader false
+13:53:22 insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: the leader answered no member's read index: overloa
+13:53:23 member repo:196608#1#f2 sync slow: 2490ms; 1 statements, 44 B, leader false
+13:53:24 member repo:196608#3#f1 sync slow: 2126ms; 1 statements, 43 B, leader false
+13:53:24 EDGE POST insights 503 wall 12934 ms
+--
+13:53:40 insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)","sta
+13:53:41 EDGE POST insights 503 wall 5073 ms
+--
+## run 11: seed step 2026-12-06T17:20:47Z to 2026-12-06T17:26:34Z
+sync slow lines in the window: 43, median 2059 ms, max 2502 ms; after the window, to teardown: 0
+StepDown lines in the window: 1
+edge POST .../insights answers:       3 201 
+## run 12: seed step 2026-12-06T19:33:03Z to 2026-12-06T19:39:01Z
+sync slow lines in the window: 28, median 2102 ms, max 2519 ms; after the window, to teardown: 0
+StepDown lines in the window: 3
+edge POST .../insights answers:       3 201 
