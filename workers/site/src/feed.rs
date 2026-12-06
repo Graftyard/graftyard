@@ -286,7 +286,14 @@ impl Feed {
 /// `POST /feed` on a repository member: `{"admit": .., "cursor", "events": [[index, at, event]]}`, where `admit` is
 /// `hold` (answered with the events, possibly none when `wait` ended), `lagging`, `full`, `notServing`, `gone` (410
 /// with `oldest`), or `tooMany` (FEED_POLLS). Events are rendered by the edge from the JSON form here.
-pub async fn poll(feed: Rc<RefCell<Feed>>, repo: RepoId, role: FeedRole, committed: Index, p: Poll) -> Value {
+pub async fn poll(
+    feed: Rc<RefCell<Feed>>,
+    repo: RepoId,
+    role: FeedRole,
+    committed: Index,
+    lead: Option<(Index, Index)>,
+    p: Poll,
+) -> Value {
     let q = match feed::parse_query(&format!(
         "wait={}{}",
         p.wait_s,
@@ -325,6 +332,9 @@ pub async fn poll(feed: Rc<RefCell<Feed>>, repo: RepoId, role: FeedRole, committ
         } else if ahead {
             // The edge's last resort (`lagging_ok`) above still holds such a poll here.
             following = following.behind_cursor();
+        }
+        if let Some((applied, commit)) = lead {
+            following = lead_following(following, applied, commit);
         }
         match f.serving.admit(role, p.learner_answers, following) {
             Admit::Hold => {}
@@ -390,6 +400,16 @@ pub async fn poll(feed: Rc<RefCell<Feed>>, repo: RepoId, role: FeedRole, committ
     json!({ "admit": "hold", "cursor": cursor(repo, f.ring.through.max(after)), "events": events, "answeredAt": now_ms() })
 }
 
+/// F302: how a member that leads its term follows, for a poll on the edge's ring-miss fallback. Its log is its own, so
+/// it has no gap: `gap` moves only with the AppendEntries answers a follower sends, and a member elected while one
+/// was marked kept it for its whole boot. It follows only once it has applied its commit index: a leader whose applied
+/// index is behind its commit lags, whatever its stamps say, so this never makes a lagging leader look current. An
+/// install still lags. Its stamps (`leader_at`, `applied_at`) are the real entries' `at`, refreshed by `route`.
+fn lead_following(f: Following, applied: Index, commit: Index) -> Following {
+    let f = Following { gap: false, ..f };
+    if applied < commit { f.behind_cursor() } else { f }
+}
+
 fn cursor(repo: RepoId, i: Index) -> String {
     feed::FeedCursor { group: repo, index: i }.encode()
 }
@@ -419,7 +439,7 @@ fn feed_role(leading: bool, kind: graftyard_types::MemberKind, alone: bool, ring
 
 pub async fn route(host: &Rc<crate::host::Host<crate::family::Repo>>, body: Value) -> worker::Result<Value> {
     let p: Poll = serde_json::from_value(body).map_err(|e| crate::host::err(e.to_string()))?;
-    let (repo, role, owner, record, committed, feed) = {
+    let (repo, role, owner, record, committed, lead, feed) = {
         let core = host.core.borrow();
         let c = core.as_ref().ok_or_else(|| crate::host::err("member not joined"))?;
         let Some(repo) = c.m.group_fold().fold.repo else { return Ok(json!({ "admit": "notServing" })) };
@@ -444,7 +464,11 @@ pub async fn route(host: &Rc<crate::host::Host<crate::family::Repo>>, body: Valu
         drop(f);
         // The highest index this member knows the group committed (`Host::committed`): a cursor past it is gone.
         let committed = host.committed(c.m.state().commit);
-        (repo, role, c.join.owner, c.join.record.clone(), committed, feed)
+        // F302: a leader on the edge's ring-miss fallback is judged by its own log (`lead_following`), only while it
+        // leads its current term and names itself (`not_leader`, which names no leader while it hands off).
+        let holds = leading && c.m.not_leader().leader == Some(c.join.me.site);
+        let lead = (holds && p.ring_miss && !alone).then(|| (applied, c.m.state().commit));
+        (repo, role, c.join.owner, c.join.record.clone(), committed, lead, feed)
     };
     if matches!(role, FeedRole::Leader | FeedRole::Witness) {
         // Never a witness's, and a leader's only on the edge's ring-miss fallback (`feed_role`): answered before any
@@ -492,7 +516,7 @@ pub async fn route(host: &Rc<crate::host::Host<crate::family::Repo>>, body: Valu
     if feed.borrow().owner.is_none() {
         return Ok(json!({ "admit": "lagging", "lagMs": u64::MAX }));
     }
-    Ok(poll(feed, repo, role, committed, p).await)
+    Ok(poll(feed, repo, role, committed, lead, p).await)
 }
 
 /// A new boot of a repository member reads its stored ring (`crate::feedrows`) and serves from it when it stands at
@@ -526,7 +550,7 @@ pub fn restored(host: &Rc<crate::host::Host<crate::family::Repo>>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Feed, Refresh, Refreshed, feed_role};
+    use super::{Feed, Refresh, Refreshed, feed_role, lead_following};
     use graftyard_git::feed::{Admit, FeedRole, Following};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -547,6 +571,37 @@ mod tests {
         assert_eq!(feed_role(true, Full, false, true), FeedRole::Follower);
         assert_eq!(feed_role(true, Witness, false, true), FeedRole::Leader);
         assert_eq!(feed_role(false, Witness, false, true), FeedRole::Witness);
+    }
+
+    /// F302: a leader on the ring-miss fallback is judged by its own log. A gap it marked as a follower before its
+    /// election no longer makes it lag, and its fresh stamps follow, but a leader whose applied index is behind its
+    /// commit still lags, whatever its stamps say, and so does one installing a snapshot.
+    #[test]
+    fn a_leader_follows_on_its_own_log_and_still_lags_while_applied_is_behind_commit() {
+        use graftyard_types::Index;
+        let stale_gap = Following { gap: true, installing: false, lag: Duration::ZERO };
+        assert!(!stale_gap.following(), "the follower's gap made it lag");
+        let led = lead_following(stale_gap, Index(8_452), Index(8_452));
+        assert!(led.following(), "applied at its commit: it follows, gap cleared");
+        assert_eq!(led.lag, Duration::ZERO, "its own stamps, not a forced lag");
+        // The negative case: applied behind commit lags, with fresh stamps and no gap.
+        let fresh = Following { gap: false, installing: false, lag: Duration::ZERO };
+        assert!(!lead_following(fresh, Index(8_451), Index(8_452)).following(), "applied behind commit still lags");
+        assert!(!lead_following(stale_gap, Index(8_451), Index(8_452)).following(), "with a stale gap, too");
+        let installing = Following { gap: false, installing: true, lag: Duration::ZERO };
+        assert!(!lead_following(installing, Index(8_452), Index(8_452)).following(), "an install still lags");
+        let behind = Following { gap: false, installing: false, lag: Duration::from_secs(5) };
+        assert!(!lead_following(behind, Index(8_452), Index(8_452)).following(), "stamps that lag still lag");
+        // Through `Serving::admit`, as `poll` uses it for a leader served as a follower.
+        let mut f = Feed::default();
+        assert_eq!(
+            f.serving.admit(FeedRole::Follower, false, lead_following(stale_gap, Index(9), Index(9))),
+            Admit::Hold
+        );
+        assert_eq!(
+            f.serving.admit(FeedRole::Follower, false, lead_following(fresh, Index(8), Index(9))),
+            Admit::Lagging
+        );
     }
 
     /// LF-13: a held poll is woken by every fed entry and waits again, so between two of its waits it holds no waiter.
@@ -594,7 +649,7 @@ mod tests {
             lagging_ok: true,
             ring_miss: false,
         };
-        let fut = super::poll(feed.clone(), repo, FeedRole::Learner, graftyard_types::Index(40), p);
+        let fut = super::poll(feed.clone(), repo, FeedRole::Learner, graftyard_types::Index(40), None, p);
         let mut fut = std::pin::pin!(fut);
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         let std::task::Poll::Ready(v) = fut.as_mut().poll(&mut cx) else {

@@ -14994,3 +14994,24 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 Plant 463 covers it, 3 of 3. Expected hosted effect: about 1.1 s off the first write after idle [inference from run 8's spread], measured on BF-62's next idle/write row.
 
 **Flip.** If a hosted row shows a read sent the leader's way by this rule while a later member would have served it (a `notLeader` naming none from a current member of a group that had a leader), require two such answers before the pass ends.
+
+### `feed-ring-miss-retry`: a leader on the ring-miss fallback is judged by its own log, and its lagging answer is asked once more when the deadline holds it, 2026-12-06
+
+**Status.** The lead's GO for F302's fix 3b (T-01a17bda, 2026-12-06), built at $0 on branch `f302-feedretry`, after fix 3a's log line (`feedRingMiss`). No format version, R number, repository change, new class or new account. The site half ships only through a site day, and rides the next BF-62 idle row; the edge half ships with the edge.
+
+**Decision.**
+1. **The site.** A member that leads its current term and names itself (`not_leader().leader` is its own site), asked on the edge's ring-miss fallback (`ring_miss`, not alone), is judged by `lead_following`. It follows when it has applied its commit index and is not installing a snapshot. Its stamps are its real entries' `at`, as `route` already refreshes them. The `gap` it marked as a follower before its election no longer makes it lag: its log is its own, and `gap` moves only with the AppendEntries answers a follower sends, so a member elected while one was marked kept it for its whole boot. A leader whose applied index is behind its commit lags whatever its stamps say, so nothing here makes a lagging leader look current.
+2. **The edge.** On that fallback, a leader's `lagging` is asked once more after `FEED_BATCH`, only when the poll's deadline (its `wait` plus 5 s, from the poll's start) still holds that wait and a whole second call of the poll's `wait` plus `FEED_BATCH` (`ring_miss_retry_within`). The second call is bounded by what is left, so the poll still ends by its deadline. Otherwise the poll answers as before (429). One retry, never two.
+
+**No `decide` change, so no replay test.** The ring, its stamps and `gap` are member-side state (`crate::feed::Feed`), outside `fold_digest` and every snapshot; no `decide` reads them, and no committed entry's verification or replay depends on them (AGENTS.md, Conventions, the replay rule covers a refusal in a group's `decide`).
+
+**Why.** F302. BF-62 run 8's idle poll at minute 12 got 429 from this arm 4,147 ms in, right after an election (term 2 to 3, site 1, the ring's holder, elected) [measured, `tests/m7/results/m7-wp4-bf62.md`, "Run 8", "The idle 429"]. A just-elected leader answers `lagging` while its first entries apply, or for the rest of its boot on a `gap` it marked as a follower [inference from the code; 3a's `feedRingMiss` line names the answer hosted].
+
+**What it beat.** (1) Treating any `lagging` leader as following on the fallback: it would serve a ring behind entries its group committed. (2) Retrying until the deadline: one retry covers a leader's first apply; more would hold a poll on a leader that is behind for a reason. (3) Clearing `gap` on election in `raft`: the member's raft state does not own the feed's stamps.
+
+**Evidence.**
+- `workers/site/src/feed.rs`, `a_leader_follows_on_its_own_log_and_still_lags_while_applied_is_behind_commit`: a leader at its commit with a stale gap follows; with applied behind commit it lags, with or without the gap; installing, or with stamps that lag, it lags; through `Serving::admit`, `Hold` against `Lagging`.
+- `workers/edge/src/agents.rs`, `a_lagging_leaders_second_ask_fits_the_polls_deadline_or_is_not_made`: at `wait=0` a retry fits with 3,000 ms spent (bound 1 s) and not at 3,001; at `wait=30` the same at 3,000 and 3,001 ms; run 8's 4,147 ms gets none.
+- Plants 464 (2 of 2) and 465 (3 of 3).
+
+**Flip.** If `feedRingMiss` lines on a hosted row show a leader answering `lagging` past its retry with its applied index at its commit, the lag is the stamps', not the log's: judge a leader on the fallback by `applied == commit` alone.
