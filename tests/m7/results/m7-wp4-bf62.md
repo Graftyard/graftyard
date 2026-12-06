@@ -1253,7 +1253,7 @@ matches the bed's separate finding in F302: a woken group's followers name no le
 keeps its term. Not fixed here (F302 stays not ordered). To make the next run name each try, a test edge's REST
 replies now carry `x-graft-spread` as a push's do, and `row.mjs write` records it with `server-timing`.
 
-## Run 8 plan (not run; needs the lead's GO)
+## Run 8 plan (run on 2026-12-06 under the lead's GO; results in "Run 8")
 
 **What it checks.** The one clause runs 6 and 7 never exercised: the split moving the seeded text, now that the seed
 must cover it (`seed-after-split`). Plus the lines run 7 failed or could not split, on the same harness
@@ -1278,3 +1278,80 @@ service when it ends, so the supervisor does not restart it.
 (about 4 to 5 minutes each, at the 256 MB in 160 s of `tests/am1/results/b030-split.md`, "MetaSeed, child restore")
 add Durable Object rows written and R2 reads, about $0.50 to $1.50 [inference]. **Expected $4 to $5.50; the chain
 stops at $9.5, the row at $10.**
+
+## Run 8 (2026-12-06, graft-m7w8, main `1c72d519` with run 8's harness)
+
+Run by `tests/m7/wp4/run7.sh chain` as an orb service, 04:51:41Z to 06:37:44Z, under the lead's GO (STOP 9.5, row
+$10, expected $4 to $5.50). Every step exited 0, no stop tripped, and the chain stopped its own service. The working
+tree was the harness commit before its rebase onto `1c72d519`, so `prep` tagged the image `graft-m7w8-gitshard:f7bd1326`.
+That commit differs from the rebased harness `cba9de8f` only in DESIGN.md text, which no build input reads. Raw:
+`tests/m7/raw/bf62r8/`.
+
+**The harness's load bug.** The seed gate added for this run declared `let seed` in `row.mjs`'s `split` block, which
+hid `lib.mjs`'s `seed`. So `seed.issues` was undefined, and the load's comments on seeded issues (70% of the mix) went
+to `POST /issues/NaN/comments` and got 404: 16,272 of them. The edge's Workers Logs show those NaN URLs [measured,
+05:30:00 to 05:30:20Z, 137 of 137 comment POSTs]. Comments posted directly to seeded issues 5, 6, 50, 100, 150 and 199
+during the load all got 201, so the split did not cause them. The rest of the mix ran as written. Below, the NaN 404s
+are left out of every count, error and pass. Fixed after the row: the local is `gate`, and
+`tests/m7/wp4/shadow.test.mjs`, which `run7.sh prep` now runs before any spend, fails when a driver declares a local
+with the same name as one it imports. It fails on `cba9de8f` (naming `row.mjs: seed`) and passes on the fix.
+
+| Line | Result | Measured |
+|---|---|---|
+| The seed | **pass** | `seedGate`: the seed `snapshot/…-00000000000000000864-…` at index 864, above every member's applied index read before `splitAt` (862), 65 s after `force`. Runs 6 and 7 seeded at index 4 |
+| 1. The move | **pass** | each member's SQLite after the slim against its `before` size: 422.4 → 68.7, 422.4 → 66.0, 422.4 → 65.9 MB, all under half. The slim ran 34.3 min to `done` at table 5. B0-30's smoke left 9.5 to 10.2 MB; this row's load wrote about 7,000 commands' rows beside the slim, which no slim empties |
+| 2. `metaHalf` (G12's stand-in) | **pass** | the child `repo-meta:196608` on site 0 answered all 100 sampled rows equal to their `before` bytes, none missing, differing or twice, in 1,090 ms (run 7: 100 missing) |
+| 3. The load, under a split that moves | **partial** | see below |
+| `after`: bodies, feed, deliveries, clusters, LF-17 | **pass** | 100 of 100 bodies equal through the parent; the `before` cursor 200; 100 of 100 deliveries in order; clusters unchanged; `graftyard/overlap` neutral and verdict `conflict` on the `after-slim` head |
+| 4a. `idle` (the stricter pass) | **fail**, ring kept | 6 polls of the `before` cursor over 30 min: 4 got 200 and none got 410. Site 1, the only ring holder, came back on a new boot with its ring (floor 861, through 8,444 → 8,447). The minute-12 poll got 429 "Too many activity polls", and the minute-24 poll failed in the orb's own fetch, never reaching the edge (below) |
+| F302's leaderless spell | recorded | no leader at the reads of minutes 6.1, 18.2, 24.1 and 30.1; site 1 led at term 3 at minute 12.1 |
+| 4b. `write` (first write after 5 min idle) | **fail** at the 2 s line | 201 in 5,096 ms (run 7: 5,364). `x-graft-spread` names the wait: the `repo:196608` read took 3,329 ms, all three members answered `nl` (no leader; 210, 653 and 453 ms), then the edge waited 2,013 ms for a leader. Site 0 led at term 4 after it |
+| F310's route map | as runs 6 and 7 | 10 routes, 30 of 30 2xx, 0 of 3 whole-tier reads on each |
+
+**The load line (partial).** The load ran 34.6 min, from the seed gate to the slim's end. Leaving out the 16,272 NaN
+404s and the 2 comment calls that failed in the orb, it ran 6,960 load commands (3.4/s): 100 issue opens each with
+a comment, 4,540 branch commands (a ref, a git data commit, a PR open and, for half of them, a merge: 3,479 PRs opened
+and 2,594 merges) and 2,320 releases. Run 7 ran 16,367 in 23.1 min (11.8/s), 11,477 of them comments on seeded
+issues. So the row reached about 28% of run 7's command rate and none of its seeded-issue comments. At that
+rate: 0 `SQLITE_FULL` on every member, 0 metadata 503s, and 100 of 100 deliveries in order. 118 merges got 503 "the
+git cache: 503 {"warming":true}", all from 05:36:40 to 05:38:25Z, each after 15.3 to 16.1 s [measured, the edge's
+Workers Logs]. That is the merge's git half on the leader site's git cache while the shards rewarmed (each site logged
+`shard warm` and `catchup?warm=1` at 05:36:34Z), not a metadata write; run 7 had 4 of the same. As before, 2,013
+merges got 409 and 1,061 PR opens got 422.
+
+**The idle 429.** The edge logged the minute-12 poll at 06:08:25Z, 429 after 4,147 ms. The group had just elected
+(term 2 to term 3, site 1 the new leader): sites 1 and 2's `/raft` and `/feed` calls in that window took about 3.1 s
+and 0.7 to 1.3 s. The edge answers a poll 429 when no member holds it within its deadline and the cached members are
+stale (`workers/edge/src/agents.rs`, the leader's ring-miss arm). So this 429 is "no member answered in time during an
+election", not the poll limit [inference from the walls; no line names which arm answered]. The minute-24 poll's
+"fetch failed" has no edge event at all; it failed in the orb.
+
+**Teardown.** Workers Logs saved first (site a 102,034 events, site b 84,524, site c 83,452, edge 51,830; 118 minute
+windows at the query's 2,000 cap, 0 failed). Then the scripts, 3 container applications, 3 buckets (56 objects; two
+aborted uploads), 3 queues, 5 secrets and the image were deleted. Read-back at 06:37:43Z: no scripts, containers,
+buckets, queues, secrets or Durable Object namespaces under `graft-m7w8-`.
+
+**Cost.** $5.79 on the prefix meter at the last read before teardown (06:35:59Z), against the $4 to $5.50 expected.
+Durable Object rows were $5.07 of it. The split step cost $4.77 on the meter (run 7: $3.10 for the same step): the
+seed snapshot, three child restores and the slim's deletes on top of the load, $1.83 of it in the first 4 minutes.
+
+**What is left.** The load line under a split that moves, at the full mix (the proposal below, the lead's decision).
+The first write: 5.1 s, all of it the woken group naming no leader (F302, not ordered). The idle line's two failed
+polls: one during an election, one in the orb.
+
+### Run 8b proposal (not run; the lead's decision)
+
+**What it checks.** Only the load line under a split that moves, at run 7's full mix (70% comments on seeded issues)
+with the fixed harness. The window that matters is from `MetaSeed` to `MetaDropped`: the child's three members restoring
+the 420 MB seed while the parent takes the load. In run 8 that window was about 2 min (the step lines at 0.1 and
+2.2 min: `dropped` true by 2.2 min). The slim after it ran 32 more minutes, under run 8's partial load at 3.4/s.
+
+**How.** The same chain on a fresh `graft-m7w9`, with `row.mjs split` stopping the load at `MetaDropped` plus
+5 minutes (a new `LOAD_UNTIL=dropped`, about 10 lines), then reading the load line's checks at once: `SQLITE_FULL` on
+each member, the 503s by kind, the 100 delivery pairs and the `before` cursor. Then `down`, without waiting for the
+slim. The move, `metaHalf`, `idle` and `write` are skipped: they do not depend on the mix, and run 8 measured them.
+
+**Expected cost.** Run 8 spent $0.62 before the split and $1.83 in the split's first 4 minutes (the seed snapshot and
+the child restores, which this row repeats), then about $0.09 a minute under load to the slim's end. Here about 7
+minutes of load at the full mix (3.5 times run 8's rate), then teardown: about $3 to $4 [inference from run 8's meter].
+**Expected $3 to $4; the chain stops at $9.5, the row at $10.**
