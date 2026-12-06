@@ -1,0 +1,117 @@
+# Run 8's 118 merge 503s {warming:true} (graft-m7w8, 05:36:40 to 05:38:25Z): the leader site's first git shard (site a, object 017cd924...),
+# the one that runs merges, from Workers Logs. Each line: time, request, wall ms, CPU ms, outcome. Then its catch-up pieces 05:35 to 05:39Z
+# (from, entries, the piece's whole ms and its room/refs/ingest ms), and the keep-warm calls ('shard warm', KEEP_WARM_MS 15 s).
+# Site a's Workers Logs hit the 2,000-event cap at 05:36, 05:37 and 05:38, so these lists are partial.
+## the shard's requests over 5 s, 05:35 to 05:39Z
+05:35:29 validate wall 14077 cpu 2 canceled
+05:35:29 validate wall 14520 cpu 5 canceled
+05:35:29 validate wall 15367 cpu 1 canceled
+05:35:29 validate wall 16695 cpu 2 canceled
+05:35:29 validate wall 8942 cpu 0 ok
+05:35:30 validate wall 7603 cpu 0 ok
+05:35:31 validate wall 15029 cpu 0 ok
+05:35:31 validate wall 6414 cpu 1 ok
+05:35:31 validate wall 7102 cpu 1 ok
+05:35:32 validate wall 14851 cpu 0 ok
+05:35:33 validate wall 10956 cpu 0 canceled
+05:35:33 validate wall 12133 cpu 0 canceled
+05:35:33 validate wall 12618 cpu 3 ok
+05:35:33 validate wall 13031 cpu 0 canceled
+05:35:34 validate wall 11738 cpu 4 canceled
+05:35:34 validate wall 12051 cpu 0 canceled
+05:35:34 validate wall 13458 cpu 2 ok
+05:35:35 validate wall 14369 cpu 0 ok
+05:35:36 validate wall 13659 cpu 1 ok
+05:35:36 validate wall 14217 cpu 1 ok
+05:35:36 validate wall 5295 cpu 0 ok
+05:35:37 validate wall 5053 cpu 0 canceled
+05:35:37 validate wall 6228 cpu 0 ok
+05:35:37 validate wall 6951 cpu 0 ok
+05:35:38 validate wall 5363 cpu 0 canceled
+05:35:38 validate wall 6952 cpu 0 ok
+05:35:39 validate wall 10293 cpu 2 canceled
+05:35:39 validate wall 11700 cpu 0 canceled
+05:35:39 validate wall 7443 cpu 1 ok
+05:35:39 validate wall 7919 cpu 3 ok
+05:35:40 validate wall 10211 cpu 0 canceled
+05:35:40 validate wall 8088 cpu 0 ok
+05:36:35 merge wall 5671 cpu 3 canceled
+05:36:36 merge wall 14970 cpu 0 ok
+05:36:38 objects wall 11944 cpu 0 ok
+05:36:38 objects wall 12099 cpu 0 ok
+05:36:38 objects wall 12250 cpu 0 ok
+05:36:38 objects wall 12882 cpu 0 ok
+05:36:38 objects wall 13374 cpu 0 ok
+05:36:40 merge wall 15010 cpu 0 ok
+05:36:40 merge wall 15010 cpu 2 ok
+05:36:40 merge wall 15011 cpu 0 ok
+05:36:40 merge wall 15011 cpu 1 ok
+05:36:40 merge wall 15012 cpu 0 ok
+05:36:40 merge wall 15013 cpu 2 ok
+05:37:33 merge wall 13495 cpu 3 ok
+05:37:33 merge wall 15000 cpu 2 ok
+05:37:33 objects wall 7261 cpu 1 ok
+05:37:34 merge wall 14990 cpu 0 ok
+05:37:34 merge wall 14990 cpu 0 ok
+05:37:34 objects wall 7598 cpu 1 ok
+05:37:35 catchup wall 15660 cpu 3 ok
+05:37:35 objects wall 8193 cpu 0 ok
+05:37:37 merge wall 14985 cpu 0 ok
+05:37:39 merge wall 14991 cpu 0 ok
+05:37:39 merge wall 14991 cpu 1 ok
+05:37:39 merge wall 14993 cpu 0 ok
+05:37:39 merge wall 15017 cpu 4 ok
+05:37:40 merge wall 14994 cpu 1 ok
+05:37:40 merge wall 14995 cpu 0 ok
+05:37:40 merge wall 14995 cpu 0 ok
+05:37:40 merge wall 14995 cpu 1 ok
+05:37:40 objects wall 20872 cpu 0 ok
+05:38:33 merge wall 5326 cpu 4 ok
+05:38:34 merge wall 5030 cpu 0 ok
+05:38:34 objects wall 5536 cpu 0 ok
+05:38:34 objects wall 6558 cpu 1 ok
+05:38:36 objects wall 5430 cpu 5 ok
+05:38:37 objects wall 5907 cpu 0 ok
+05:38:39 objects wall 6151 cpu 0 ok
+## its catch-up pieces
+05:35:29 from 4122 entries 4 whole 1318 ms, room 808, refs 138, ingest 272, behind false
+05:35:30 from 4126 entries 6 whole 889 ms, room 649, refs 54, ingest 101, behind false
+05:35:31 from 4132 entries 6 whole 1121 ms, room 496, refs 269, ingest 198, behind false
+05:35:33 from 4138 entries 3 whole 1651 ms, room 1096, refs 0, ingest 35, behind false
+05:35:34 from 4141 entries 2 whole 1165 ms, room 818, refs 0, ingest 123, behind false
+05:35:35 from 4143 entries 2 whole 1186 ms, room 790, refs 134, ingest 213, behind false
+05:35:36 from 4145 entries 2 whole 950 ms, room 618, refs 110, ingest 166, behind false
+05:35:39 from 4147 entries 4 whole 2031 ms, room 1094, refs 253, ingest 237, behind false
+05:35:40 from 4151 entries 1 whole 1003 ms, room 946, refs 0, ingest 0, behind false
+05:36:33 from 4338 entries 6 whole 2280 ms, room 0, refs 1143, ingest 1054, behind false
+05:37:35 from 4525 entries 8 whole 5052 ms, room 0, refs 1836, ingest 2672, behind false
+05:38:33 from 4767 entries 15 whole 2297 ms, room 1166, refs 490, ingest 591, behind false
+05:38:35 from 4782 entries 10 whole 1733 ms, room 985, refs 342, ingest 260, behind false
+05:38:38 from 4792 entries 7 whole 2884 ms, room 1500, refs 538, ingest 618, behind false
+05:38:40 from 4799 entries 9 whole 2112 ms, room 1512, refs 182, ingest 370, behind false
+## keep-warm calls (prsync warm), site a's log
+05:35:34 shard warm 196608 site 1 1200ms
+05:35:35 shard warm 196608 site 0 2184ms
+05:35:36 shard warm 196608 site 2 3300ms
+05:36:34 shard warm 196608 site 1 706ms
+05:36:35 shard warm 196608 site 2 1176ms
+05:37:35 shard warm 196608 site 0 15752ms
+05:37:35 shard warm 196608 site 1 865ms
+05:37:36 shard warm 196608 site 2 1391ms
+05:38:36 shard warm 196608 site 1 1440ms
+05:38:36 shard warm 196608 site 2 1211ms
+05:38:38 shard warm 196608 site 0 3099ms
+## run 7's 4 merge 503s (graft-m7w7, edge at 18:58:18 to 18:58:19Z): catch-up pieces on any site that logged behind:true, 18:56 to 18:59Z
+18:56:18 from 5102 entries 54 whole 60 ms
+18:56:18 from null entries 36 whole 231 ms
+18:56:27 from 5178 entries 46 whole 494 ms
+18:56:30 from 5178 entries 46 whole 271 ms
+18:57:18 from 5391 entries 60 whole 64 ms
+18:57:18 from 5451 entries 37 whole 63 ms
+18:57:18 from null entries 31 whole 459 ms
+18:57:18 from null entries 32 whole 509 ms
+18:57:30 from null entries 39 whole 309 ms
+18:58:18 from 5747 entries 62 whole 60 ms
+18:58:18 from null entries 61 whole 252 ms
+18:58:30 from 5862 entries 44 whole 526 ms
+18:58:30 from null entries 63 whole 267 ms
