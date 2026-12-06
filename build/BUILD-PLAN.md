@@ -2093,6 +2093,8 @@ It also builds managed mode's agents account per cell with per-tenant App keys (
 
 **BF-62's run 8b (2026-12-06, graft-m7w9, main `8ee62ddf` with `cdb5c332`, the lead's GO, `tests/m7/results/m7-wp4-bf62.md`, "Run 8b"): the load line under a split that moves passes.** The seed was at index 829, after `MetaSplit`, and the child restored the 422 MB seed (`MetaDropped` 1.3 min into the load). Over 6.5 min at run 7's full mix, 7,134 commands ran at 18.2/s (run 7: 11.8/s), with 0 `SQLITE_FULL`, 0 503s of any kind (no git cache `warming` window this run) and 100 of 100 deliveries in order. $1.31, torn down by the chain. With run 8, BF-62's move, `metaHalf` and load lines pass hosted. Idle and the first write fail on F302, which no further row changes (the lead's ruling). F302's fix design is in the results doc, a plan awaiting the lead.
 
+**BF-62 gate verdict (2026-12-06, at $0, `tests/m7/results/m7-wp4-bf62.md`, "BF-62 gate verdict"): not passed as written.** Met at the scaled row (runs 6, 7, 8 and 8b): zero `SQLITE_FULL`, 100 of 100 deliveries in order, and the pre-split cursor never got 410. Met only on the row's own count: no metadata write under the split's load got 503. Not counted there: 122 merges got the git cache's `warming` 503 (runs 7 and 8), and the insights App's `PutInsight` got 503 eight times, each before any split's load (runs 7 to 10). Not met: `MetaHalf`, which has one 100-row sample of rows seeded outside the log (run 8; G12 open). Also not met: the measurement itself, about 422 MB with a forced `splitAt`, not `CHILD_GROUP_AT`, at 3.4 to 18.2 commands/s, not 300. The first write's 2 s line is F302's, not BF-62's (the lead's ruling, 2026-12-06).
+
 **Acceptance.**
 
 | Row | Measurement | Pass | Fail |
