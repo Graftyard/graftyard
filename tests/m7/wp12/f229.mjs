@@ -33,7 +33,7 @@
 //             past any index: each waits at the edge after its validate until the root's expiring run commits, then
 //             commits about 5 s after it. The order check, on the fork's log: every committed P's entry is after the
 //             run's commit and before the fork's `Seen` of it, or the stage is invalid (exit 6, the chain tears down)
-//   probe     lines 6.2 and 6.3, at once after `rescue`, before the confirming run: `/_bed/catchup` on the fork's shards
+//   probe     lines 6.2 and 6.3, run by `rescue` 30 s after the run expired, before the confirming run: `/_bed/catchup` on the fork's shards
 //             0, 1 and 2 (each answer's `rescued`), then a fork clone pinned to each: every committed P tip, X, fsck
 //   afterdrop line 6.4: once the expiring run's held packs are gone from every bucket, every shard torn down
 //             (`teardown.py --sweep`), then the fork cloned pinned to each shard: every committed P tip, X, fsck
@@ -198,6 +198,31 @@ function pinnedClone(name, shard, objs, tag) {
 // The rescue stage's committed P tips, and whether a clone row has them all and X.
 const rescueTips = () => (state.p ?? []).filter((p) => p.committed && p.rescue).map((p) => p.tip);
 const whole = (row, tips) => !row.err && row.fsck === "ok" && row.has.includes(state.x.X) && tips.every((t) => row.has.includes(t));
+// Line 6.1's order check, on the fork's log: each committed rescue P's entry after the expiring run (`at`) and before
+// the fork's `Seen` of it. False when the stage is invalid (exit 6) or no P committed (exit 5).
+async function orderCheck() {
+  const gc = await rootGc();
+  const run = gc?.runs.find((r) => r.index === gc.expired);
+  const seen = (await forkSeen()) ?? null;
+  const log = await forkLog();
+  const committed = state.p.filter((p) => p.rescue && p.committed);
+  const order = committed.map((p) => {
+    const e = log.find((e) => e.committed && (e.refs ?? []).some(([name, tip]) => name === p.ref && tip === p.tip));
+    const after = !!e && !!run && e.at > run.at;
+    // A `Seen` of a newer run hides when this run's was: the stage cannot show its order, so it is invalid.
+    const before = !!e && (seen == null || seen[0] < gc.expired || (seen[0] === gc.expired && e.index < seen[1]));
+    return { i: p.i, entry: e?.index ?? null, entry_at: e?.at ?? null, after_run: after, before_seen: before, ok: after && before };
+  });
+  state.rescue = { expired: gc?.expired ?? null, run_at: run?.at ?? null, seen, order };
+  save();
+  const valid = order.every((o) => o.ok);
+  out({ phase: "rescue", expired: gc?.expired ?? null, run_at: run?.at ?? null, fork_seen: seen, pushes: state.p.filter((p) => p.rescue).length,
+    committed: committed.length, harness_timeouts: state.p.filter((p) => p.harness).length, order, valid,
+    pass: valid && committed.length > 0 });
+  if (!valid) process.exitCode = 6;
+  else if (!committed.length) process.exitCode = 5;
+  return valid && committed.length > 0;
+}
 const summary = (gc) => gc && {
   runs: gc.runs.map((r) => r.index), expired: gc.expired, confirmed: gc.confirmed,
   network: gc.network.map(([i, n]) => ({ i, expired: n.expired, confirms: n.confirms, members: n.members.map(([m, p]) => [m, p.length]) })),
@@ -424,28 +449,17 @@ const phases = {
       await sleep(Number(process.env.F229_RESCUE_EVERY_MS ?? 15_000));
       expired = (await rootGc())?.expired ?? null;
     }
-    await Promise.all(inflight);
-    // The order check: each committed P's fork entry after the expiring run's commit, and before the fork's `Seen`.
-    const gc = await rootGc();
-    const run = gc?.runs.find((r) => r.index === gc.expired);
-    const seen = (await forkSeen()) ?? null;
-    const log = await forkLog();
-    const committed = state.p.filter((p) => p.rescue && p.committed);
-    const order = committed.map((p) => {
-      const e = log.find((e) => e.committed && (e.refs ?? []).some(([name, tip]) => name === p.ref && tip === p.tip));
-      const after = !!e && !!run && e.at > run.at;
-      // A `Seen` of a newer run hides when this run's was: the stage cannot show its order, so it is invalid.
-      const before = !!e && (seen == null || seen[0] < gc.expired || (seen[0] === gc.expired && e.index < seen[1]));
-      return { i: p.i, entry: e?.index ?? null, entry_at: e?.at ?? null, after_run: after, before_seen: before, ok: after && before };
-    });
-    state.rescue = { expired: gc?.expired ?? null, run_at: run?.at ?? null, seen, order };
-    save();
-    const valid = order.every((o) => o.ok);
-    out({ phase, expired: gc?.expired ?? null, run_at: run?.at ?? null, fork_seen: seen, pushes: state.p.filter((p) => p.rescue).length,
-      committed: committed.length, harness_timeouts: state.p.filter((p) => p.harness).length, order, valid,
-      pass: valid && committed.length > 0 });
-    if (!valid) process.exitCode = 6;
-    else if (!committed.length) process.exitCode = 5;
+    // A P that commits does so about 5 s after the run; one sent as the run committed holds to its cap and answers 503.
+    // So the order check and `probe` go on 30 s after `expired` was seen, before the confirming run, and wait for the
+    // stragglers only after.
+    const all = Promise.all(inflight);
+    await Promise.race([all, sleep(30_000)]);
+    if (expired == null || !(await orderCheck())) return;
+    // A probe that fails is a finding, not a reason to stop: the row goes on to the confirming run and `afterdrop`.
+    await phases.probe();
+    if (process.exitCode === 4) { state.probe_failed = true; save(); process.exitCode = undefined; }
+    await all;
+    await orderCheck();
   },
 
   async probe() {
@@ -464,7 +478,6 @@ const phases = {
       const clone = pinnedClone(FORK, shard, [state.x.X, ...tips], "probe");
       const row = { shard, status: r?.status, rescued: c.rescued ?? null, rehydrated: c.rehydrated != null, confirmed_before: before,
         clone: { err: clone.err, fsck: clone.fsck, X: clone.has?.includes(state.x.X) ?? null, tips: `${clone.has?.filter((o) => tips.includes(o)).length ?? 0}/${tips.length}` },
-        // 6.2 judges only a shard probed before the confirming run; a later one is recorded.
         // 6.2's `rescued` is judged on every site's lines since P's commit (`sweeplog.py --show`), since a shard may
         // have rescued before this call; a shard probed after the confirming run is recorded, not judged.
         judged: before == null, pass: whole(clone, tips) };

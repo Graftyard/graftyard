@@ -10,7 +10,7 @@
 # root network read from Workers Logs. A restart after a crash (the started marker without the done marker) runs only
 # the teardown, so the install is never left on the row's days. Logs: tests/m7/raw/f229/chain.log and each step's log.
 # F229_STAGE=rescue runs line 6's rescue stage (tests/m7/results/f229-rescue-plan.md) in place of young, race and
-# guard: rescue (an invalid order exits 6 and the chain tears down), probe, the confirming run, afterdrop, verify.
+# guard: rescue (an invalid order exits 6 and the chain tears down; it runs probe), the confirming run, afterdrop, verify.
 set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
 # A rerun: F229_NAME (fresh repositories), F229_RAW (its logs), STATE (its markers) and STOP (what is left of $1).
@@ -114,7 +114,6 @@ step wake drv wake
 if [ "$F229_STAGE" = rescue ]; then
   date -u +%FT%TZ >"$W/rescue.since"
   step rescue drv rescue 3600
-  step probe drv probe
 else
   step young drv young
   step race drv race 3600
