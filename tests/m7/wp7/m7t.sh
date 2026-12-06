@@ -203,7 +203,10 @@ apply)
   for run in 1 2 3 4; do
     mark "apply run $run"
     (cd "$d" && "$G" --config install.toml restore apply --genesis genesis.signed --key customer.key --bucket "$P-vault" \
-      --edge "$(edge dst)" --out restore-apply.json --mint-key mint.key) 2>&1 | ts | tee -a "$L/apply-$run.log" >>"$L/all.log"
+      --edge "$(edge dst)" --out restore-apply.json --mint-key mint.key ${NO_TOKENS:+--no-tokens}) 2>&1 | ts | tee -a "$L/apply-$run.log" >>"$L/all.log"
+    rc=${PIPESTATUS[0]}
+    # NO_TOKENS=1 (f309.sh): only the chains the source wrote, no precreate after them, so a run is done when it exits 0.
+    if [ -n "${NO_TOKENS:-}" ]; then [ "$rc" = 0 ] && { mark "apply done on run $run (--no-tokens)"; break; }; continue; fi
     grep -q "created all 1024 Names" "$L/apply-$run.log" && { mark "apply done on run $run"; break; }
   done
   ;;

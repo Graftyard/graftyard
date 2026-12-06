@@ -59,7 +59,11 @@ spend() {
 }
 # The longest a chain step may run: the push's 90-minute clock plus its drain, the restore's apply four passes, the
 # rest an hour.
-step_max() { case $1 in l010-push) echo 7200 ;; apply) echo 14400 ;; *) echo 3600 ;; esac; }
+# STEP_LIMITS ("step=seconds ...") and STEP_DEFAULT override these for a driver that reuses the chain (f309.sh).
+step_max() {
+  local v; for v in ${STEP_LIMITS:-}; do [ "${v%%=*}" = "$1" ] && { echo "${v#*=}"; return; }; done
+  case $1 in l010-push) echo 7200 ;; apply) echo 14400 ;; *) echo "${STEP_DEFAULT:-3600}" ;; esac
+}
 killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }
 over() { [ "$1" != unknown ] && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$2"; }
 # The row cap: the dollars in $L/cap when it holds a number, else $1. Read at every check, so an operator's raise
@@ -223,7 +227,9 @@ chain)
   # ($L/cap) is the one setting read live. CHECK_EVERY (300 s) spaces the spend checks.
   # Every way out but success tears the row down (`down`), so a stopped chain never leaves the installs billing: on
   # graft-m7p a push that exited 1 at 04:34 left the source's 12 gitshards running ten idle hours ($10.92).
-  shift; run=$L/m7p-run-$$.sh; cp "$0" "$run"
+  # CHAIN_SCRIPT names another driver whose steps the chain runs (f309.sh, which passes the steps it does not own
+  # back to this script); CHAIN_MAX ends the row that many seconds after the chain starts.
+  shift; run=$L/m7p-run-$$.sh; cp "${CHAIN_SCRIPT:-$0}" "$run"; c0=$(date +%s)
   trap 'rc=$?; if [ $rc != 0 ]; then mark "chain: exit $rc, tearing down"; M7P_ROOT=$root bash "$run" down >"$L/down.out" 2>&1; echo "exit $?" >>"$L/down.out"; fi' EXIT
   cap=$(row_cap 9.5); mark "chain: row cap \$$cap"
   for s in "$@"; do
@@ -242,6 +248,9 @@ chain)
       # A step past its time (`step_max`), or the row 6 hours after the push started, ends like a failed step.
       if [ "$s" != down ] && [ $(( $(date +%s) - t0 )) -ge "$(step_max "$s")" ]; then
         mark "chain: $s ran past $(step_max "$s") s, killed"; killtree $pid; wait $pid; echo "exit 7" >>"$L/${s/:/-}.out"; exit 7
+      fi
+      if [ "$s" != down ] && [ -n "${CHAIN_MAX:-}" ] && [ $(( $(date +%s) - c0 )) -ge "$CHAIN_MAX" ]; then
+        mark "chain: $CHAIN_MAX s since the chain started, killed during $s"; killtree $pid; wait $pid; echo "exit 8" >>"$L/${s/:/-}.out"; exit 8
       fi
       if [ "$s" != down ] && [ -f "$L/push-start" ] && [ $(( $(date +%s) - $(cat "$L/push-start") )) -ge "${ROW_MAX:-21600}" ]; then
         mark "chain: 6 hours since the push started, killed during $s"; killtree $pid; wait $pid; echo "exit 8" >>"$L/${s/:/-}.out"; exit 8

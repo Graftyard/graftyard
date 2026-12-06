@@ -533,3 +533,13 @@ These are outside what Graftyard builds. Each one names where the design says so
 
 - **AM3 is closed.** Every LM-3 clause has passed on a hosted test install (`build/BUILD-PLAN.md`, AM3-WP5, "State (2026-12-06)"; `tests/am3/results/lm3-gate.md`): A3 end to end in both modes, prompt-only tasks included (fork rows fh9 and fh10 on graft-m4a, 2026-12-05), the task rules row (L0-14), containment (L0-02), ceiling (L0-03), agent CI (L0-04), a Sandbox killed mid-task resumes, and a bad controller at 1% swaps back. The provenance row, L0-10, passed at BM-7 on graft-m7r2 (2026-12-05, `tests/m7/results/m7-wp7-l010-m7r2.md`): 10,000 agent commits, and all 10,528 expected commits resolve to the same session or pull request before and after the vault restore.
 - **What stays open, not as gate lines:** the hosted reads that ride later rows (F326 on the next graft-m4a edge day, A57 after an edge day), F200 as a known gap, F146's verdict pass-through in AM4-WP2, managed mode's agents account per cell in M7-WP3, and F309, the Spectrum zone's one TCP app, which belongs to BM-7's SSH line, not to AM3.
+
+### Operator decision, 2026-12-06, F309 through a graft-m3f window
+
+> "F309: use a graft-m3f window, no second zone"
+
+The lead brought the operator F309's three options for BM-7's SSH line. The zone's one TCP Spectrum app is production's `ssh.graftyard.dev` on graft-m3f. A second app was refused with 11034 on `tcp/22` and on `tcp/2222` (`decisions/OPEN-QUESTIONS.md`, F309). The options were a graft-m3f window, a second Pro zone, or carrying the line open. The operator chose the window.
+
+- **A graft-m3f SSH window is allowed for BM-7's SSH line.** For one short planned window, `ssh.graftyard.dev` may point at a test install's edge, then go back to `graft-m3f-edge`. The app is repointed in place (`PUT`, `graftyard ssh spectrum`'s rewrite), never deleted and created again, so the zone's one `tcp/22` slot is never given up. The revert runs on any exit, a clone through `ssh.graftyard.dev` against graft-m3f proves production SSH is back, and the window needs the lead's GO, which sets its time and stops. This narrows "Operator decision, 2026-11-20, SSH on Cloudflare only" for that window only: the hostname still depends on graft-m3f, and `workers/site/sshguard.mjs` still guards it.
+- **No second zone.** BM-7's SSH line does not get a second Pro zone or any new paid product.
+- **The plan:** `tests/m7/results/f309-window-plan.md`.
