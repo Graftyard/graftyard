@@ -1,0 +1,5 @@
+{"at":"2026-12-06T15:49:44.187Z","phase":"afterdrop","confirmed":29,"packs":[{"id":"MF7J94QA","buckets":"0:-- 1:-- 2:--"},{"id":"MF7J94QA","buckets":"0:-- 1:-- 2:--"}]}
+{"at":"2026-12-06T15:50:08.949Z","phase":"afterdrop","shard":0,"err":null,"fsck":"ok","X":true,"tips":"5/5","tries":1,"attempts":[],"pass":true}
+{"at":"2026-12-06T15:50:14.980Z","phase":"afterdrop","shard":1,"err":null,"fsck":"ok","X":true,"tips":"5/5","tries":1,"attempts":[],"pass":true}
+{"at":"2026-12-06T15:50:21.918Z","phase":"afterdrop","shard":2,"err":null,"fsck":"ok","X":true,"tips":"5/5","tries":1,"attempts":[],"pass":true}
+{"at":"2026-12-06T15:50:21.919Z","phase":"afterdrop","held":2,"retried":[],"pass":true}

@@ -1,0 +1,20 @@
+2026-12-06T15:50:37Z
+6480b1638
+before {"script":"graft-m2b-site-a","created_on":"2026-12-06T15:46:15.280805Z","versions":["4765ea7b-b737-4743-949f-540819f574e6 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0"}
+before {"script":"graft-m2b-site-b","created_on":"2026-12-06T15:46:23.940421Z","versions":["421ec10b-c9f3-47fe-bb2c-c4a187405f28 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1"}
+before {"script":"graft-m2b-site-c","created_on":"2026-12-06T15:46:32.96793Z","versions":["4df40421-3f9a-444d-95e8-3b10697d58f7 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2"}
+vars: --var GRAFTYARD_AUDIT=1 --var SHARD_INSTANCE=standard-4
+image: registry/graft-m1-site-gitshard-git@sha256:cb021bc847fb...
+deploy exit 0
+Current Version ID: 0878db65-14ba-4fb4-904f-26e1a4ba96bc
+Current Version ID: e4b8bda8-f723-4f1c-9013-a5f63725ce5e
+Current Version ID: 47e3e4e7-b907-400a-a143-63a3fea68435
+Current Version ID: 8b9f8e8b-c332-4ef2-bc97-cca68d18ead1
+Current Version ID: bbf414b4-d73e-4731-9308-b972f6176382
+Current Version ID: 529f0992-8848-4f4f-942a-e9c3ea2f569e
+after {"script":"graft-m2b-site-a","created_on":"2026-12-06T15:50:15.867101Z","versions":["8b9f8e8b-c332-4ef2-bc97-cca68d18ead1 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0"}
+after {"script":"graft-m2b-site-b","created_on":"2026-12-06T15:50:25.338548Z","versions":["bbf414b4-d73e-4731-9308-b972f6176382 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1"}
+after {"script":"graft-m2b-site-c","created_on":"2026-12-06T15:50:34.259279Z","versions":["529f0992-8848-4f4f-942a-e9c3ea2f569e 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2"}
+recorded 6480b1638 for graft-m2b-site-a, graft-m2b-site-b, graft-m2b-site-c
+GET /api/v3/meta on m2b: 200
+graft-m2b today $1.65; the row $0.02 since $1.63 (stop $0.25); 334 s of 3600 s

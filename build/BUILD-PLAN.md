@@ -2343,7 +2343,7 @@ Added by the operator (`FRAME.md`, "Operator decision, 2026-12-03, the plan's ga
 - Run 5 (`f229w`): the rescue passed hosted (6.1 to 6.3 and line 4's X clause).
 - Run 5b (`f229w2`, $0.04): 6.4 failed on a product defect. Once the sweeper deleted a fork's GC-consumed promotion and the fork's kept packs, which the root's network run had consumed, no fresh disk could rehydrate the network.
 - Fixed at $0 on `m7-f229-marked-gc` (`decisions/DECISIONS.md`, "`gc-member-covered`"): a member's kept pack that a kept root read's network run consumed counts as marked.
-- Not yet hosted: the same f229w reuse row is the check.
+- Run 5c (`f229w3`, from main `6480b163`, with a site day, GC off): 6.4 passed. Each shard's pinned fork clone passed on its first try (fsck ok, X present, P 5/5), verify passed, and each site's rehydrate of 65558 logged no `no bucket holds` (`tests/m7/results/f229-network-gc-hosted.md`, "Run 5c").
 
 **Depends on.** M5-WP3, M3-WP5.
 
