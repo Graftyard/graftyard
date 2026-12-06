@@ -398,6 +398,56 @@ loading anything a GC variable could change, and the failing path reads only the
 
 Nothing was deleted. Cost: $0.04 of the $0.25 stop, 25 minutes of the 1 h wall.
 
+## Run 5c (`f229w3`, 2026-12-06): 6.4 on f229w, passes with `gc-member-covered`
+
+Run 5c ran on the lead's GO of 2026-12-06 from main `6480b163`, which carries the `marked_gc` fix
+(`decisions/DECISIONS.md`, "`gc-member-covered`"). It used `F229_STAGE=afterdrop` on run 5's repositories (root 65558,
+fork 65559), a $0.25 stop, a 1 h wall and the self-tearing-down orb service. Unlike run 5b it had a site day: this
+tree's test-faults site build with GC off, because the shard's catch-up runs in the site. The container image stayed
+f229's, since the Go server has no catch-up code. Raw logs: `tests/m7/raw/f229w3/`.
+
+**Days.** The site day ran 15:46:35 to 15:48:00Z: sites a, b and c went to `4765ea7b`, `421ec10b` and `4df40421`, with
+only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID` set, and `GET /api/v3/meta` answered 200. The edge day ran
+15:48:00 to 15:49:40Z (`842489b6`).
+
+**6.4: PASS.** `afterdrop` read the held pack `…MF7J94QA` on no bucket and swept the shards. It then cloned the fork
+pinned to each shard. Each clone passed on its first try:
+
+| Shard | Tries | Non-2xx | P / X / fsck |
+| --- | --- | --- | --- |
+| 0 | 1 (15:50:08Z) | none | 5/5 tips, X present, fsck ok |
+| 1 | 1 (15:50:14Z) | none | 5/5 tips, X present, fsck ok |
+| 2 | 1 (15:50:21Z) | none | 5/5 tips, X present, fsck ok |
+
+**Verify: PASS.** The fork `f229wf`, pinned to shards 0, 1 and 2 and unpinned, passed fsck with X present and P at 5/5.
+The root `f229w` passed fsck on the same four reads. `committed_p` was 5.
+
+**The sites' lines for net 65558** (Workers Logs from 15:48Z). Each site logged one `shard rehydrate 65558` line,
+from 15:48:59Z (a), 15:49:04Z (b) and 15:49:12Z (c). Each had `fault: null`, `entries: 41`, `markers: 1`,
+`stored: 1` (2,088,210 bytes from the site's own bucket), `rescued: 0` and `until` at root 46 and fork 49. No site
+logged `no bucket holds`, `PAGE shard network` or `rescue missed`. No `shard catch-up 65558` line followed: each rehydrate
+line reads `behind: false`.
+
+The orb's clock ran 68 s ahead of Cloudflare's (unsynchronized; Cloudflare `date` 16:09:01 at orb 16:10:09). The
+times above are Cloudflare's, and the chain's and `afterdrop`'s are the orb's. Corrected, each rehydrate line is
+`afterdrop`'s pinned clone of that shard (orb 15:50:08, 15:50:14 and 15:50:21Z). The same skew is why the teardown's
+`rescue-lines.log` found 0 lines: it searched from the orb's 15:49:40Z, which is Cloudflare's 15:48:32Z plus 68 s.
+
+**Teardown read-back:**
+- **Site-off day** (15:52:03Z): sites a, b and c went to `8b9f8e8b`, `bbf414b4` and `529f0992`, from the same
+  `6480b163` build with every GC variable dropped. `GET /api/v3/meta` answered 200. graft-m2b's sites now run main
+  `6480b163` with GC off, in place of `2bcee077`.
+- **Edge revert** (15:52:09Z): back to `ce30b589`, "bindings same as before the row: yes".
+- **Shard sweep** (15:52:45Z): `kill_net` answered 500, so the sweep used `--shardkill` for `git#{0,1,2}#net:65558`
+  (3 of 3 answered 200, and the scratch Worker was deleted). It then read 0 shard containers running.
+- **Separate read** (16:09:05Z, CF containers API): 0 graft-m2b containers running.
+- **Site a's 16:00 sweep** (read at 16:08:24Z): 0 for each of `Too many API requests`, `sweep failed`,
+  `fold audit failed`, `rescue missed` and `not committed`. Sites b and c read the same.
+- **No unpinned clones** were sent by hand during the row.
+
+Nothing was deleted. Cost: $0.04 of the $0.25 stop (graft-m2b today $1.67 at 16:08Z), 22 minutes of the 1 h wall
+from the state step, which ran 20 s before the site day.
+
 ## Teardown read-back (run 3, from inside)
 
 - **Site-off day** (19:31:50Z): sites a, b and c carry only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, with
@@ -423,6 +473,7 @@ on that branch build with GC off. The next graft-m2b site day from main replaces
 | 4c (`f229v`, 2026-12-06) | $0.19 of its $0.50 stop |
 | 5 (`f229w`, 2026-12-06, the rescue) | $0.38 of its $0.50 stop (graft-m2b today $1.53 at 14:08Z) |
 | 5b (`f229w2`, 2026-12-06, 6.4 on f229w) | $0.04 of its $0.25 stop (graft-m2b today $1.61 at 15:08Z) |
+| 5c (`f229w3`, 2026-12-06, 6.4 with the fix) | $0.04 of its $0.25 stop (graft-m2b today $1.67 at 16:08Z) |
 
 Leftover repositories on graft-m2b (GC rows, GC off): 65542 to 65544 (run 1), 65545 to 65547 (run 2) and 65548 to
 65550 (run 3).
