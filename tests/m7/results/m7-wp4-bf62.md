@@ -1969,3 +1969,35 @@ beside login then `Placement` then `Authz`, then `tier`, each a woken leader rea
 `write-authz-once` remove none of it on a new isolate [inference]. Run-to-run spread is as large as any saving built so
 far: run 11's and run 12's same reads differ by up to 616 ms (`Placement`) and 876 ms (`tier`). The next step is the
 lead's call.
+
+## BF-62 gate verdict ($0, 2026-12-06, the lead's request)
+
+One line per clause of BUILD-PLAN's BF-62 row (M7-WP4, "Acceptance"), from the hosted runs since F310's fix. Runs 9 to
+12 ran no split (`before`, `idle`, `write` only), so they count only for the cursor line. The edge's 5xx answers in
+runs 7 to 12, read from each run's saved Workers Logs, are in `tests/m7/raw/bf62-verdict/edge-5xx.txt`.
+
+**Verdict: not passed as written.** Three clauses pass. "No metadata write gets 503" passes only if two kinds of 503
+are not counted as metadata writes; that is the lead's call. `MetaHalf` is not met. And the measurement itself ran
+smaller and slower than the row names.
+
+| Clause | Verdict | Runs | Measured | Raw |
+|---|---|---|---|---|
+| The measurement: a member reaches `CHILD_GROUP_AT` under 300 commands/s | **not met** as written; run at the scaled row the lead chose (option (b), 2026-12-03) | 6, 7, 8, 8b | No member reached `CHILD_GROUP_AT` (8 GiB): each was seeded to about 422 MB with `/bench_seed`, and `splitAt` (its smallest member less 1 MB) forced the split. The load asked `RATE` 300 but reached 13.1, 11.8, 3.4 (run 8's harness bug) and 18.2 commands/s, held by `IN_FLIGHT` 64 at 3 to 8 s an answer. The mix had comments, PR opens, merges and releases with tags | `bf62r{6,7,8,8b}/bf62.jsonl`, `split` lines (`splitAt`, `summary`) |
+| Zero `SQLITE_FULL` | **met** at the scaled row | 6, 7, 8, 8b | 0 on every member, at every `split` step line and at `after`. At 422 MB this does not test the 10 GB limit that `CHILD_GROUP_AT` sits under | `bf62r{6,7,8,8b}/bf62.jsonl` (`sqliteFull`) |
+| No metadata write gets 503 | **met on the row's count only**; not met if merges and insights posts count | 6, 7, 8, 8b for the load; 7 to 12 for the edge logs | `row.mjs` counted every load answer. Under the split's load, no comment, issue, PR open, ref, git data or release write got 503 in any run: 0 of 18,826 (run 6), 0 of 16,367 (7), 0 of 6,960 (8, leaving out the `NaN` 404s) and 0 of 7,134 (8b). Not counted by the row: **122 merges got 503** "the git cache: 503 {warming:true}" (4 in run 7, 118 in run 8, each after 15.2 to 16.1 s). They came from the git cache's shard rewarm, before the merge's commit [inference from the message; no read checked those pull requests stayed open]. Earlier sections call these "not a metadata write" because the merge failed in its git half. A merge is still a write the row's load sends, so whether it counts is the lead's call. And **the `graftyard-insights` App's `POST .../insights` got 503 eight times** (`IssueOp::PutInsight`, a write to both tiers): 2, 3, 1, 3 and 2 in runs 7, 8, 8b, 9 and 10, none in 11 or 12. Each came before the run's first load comment reached the edge, so before any split's load (runs 9 and 10 ran no split), with "the repository's tier rows did not answer; retry (... every member asked shed the read: overloaded)". The App's later posts in each run answered 201 or 200. Run 8 also had one read 503, `GET issues/5`, during the load. Edge logs are complete in runs 9 to 12 but capped at 2,000 events in 12, 6 and 6 load minutes in runs 7, 8 and 8b, so those lists may miss events outside the row's own count | `bf62r{6,7,8,8b}/bf62.jsonl` (`summary`: `counts`, `s503`); `bf62-verdict/edge-5xx.txt` |
+| Every both-tier entry has its `MetaHalf` within 60 s, zero lost or doubled | **not met** | 8 only (8b skipped it, and runs 6 and 7 moved nothing) | The split as built has no `MetaHalf` (G12, open; the clause's text is the operator's). G12's stand-in passed once: in run 8, 100 of 100 sampled rows read from the child equal to their bytes before the split, none missing, differing or twice, in 1,090 ms. That is a sample, not "every". The 100 keys are 0.07% of the 140,000 seeded rows, from the `comment` table only. Those rows were written by `/bench_seed` outside the log, so **the sample holds no row written by a committed entry**. Rows written by the load after the seed stay on the parent, as designed. The closest thing to "every" is the child's restore check: `FrameCheck::finish` (`crates/fold/src/snapshot.rs`) refuses a seed whose row count or digest differs from the snapshot's trailer, and the parent records `MetaDropped` only after the child's leader is loaded. In run 8 the one restore line in the logs (site c) reads 140,623 rows, 256,033,906 bytes, 179 s. So the child holds the seed's rows exactly [measured for that member; for the other two, inferred from the code]. Nothing hosted checks that each slimmed parent row has its child row | `bf62r8/bf62.jsonl` (`after`: `metaHalf`, `split`) |
+| A comment on #n is never delivered before #n opened, 100 of 100 | **met** | 6, 7, 8, 8b | 100 of 100 issue-then-comment pairs in order at the hook sink in each run | `bf62r{6,7,8,8b}/bf62.jsonl` (`after`: `deliveries`) |
+| Pre-split feed cursors continue with no 410 | **met**, for the one cursor measured | `after` in 6, 7, 8, 8b; idle in 7, 8 (and 9 to 12, with no split) | The `before` cursor answered 200 at `after` in every run. Idle polls: 6 of 6 got 200 in run 7; in run 8, 4 got 200, one got 429 during an election and one failed in the orb, and none got 410; 6 of 6 got 200 in each of runs 9 to 12. Run 6's cursor got 410 after its row, before `feed-ring-stored` (F302, F316). The row opens one cursor, so "cursors" is one cursor | `bf62r{6,7,8,8b,9,10,11,12}/bf62.jsonl` (`after`: `feed`; `idle`) |
+
+**The first write after idle is not a BF-62 clause.** Its 2 s line came from run 7's plan for F302 ("Read again on
+BF-62's rerun"). The lead's ruling (2026-12-06): it is F302's latency question, left open with runs 9 to 12's 4.1,
+3.3, 2.7 and 4.2 s and three options for a later latency package: a parallel `resolve` keyed by the token's account,
+a warm isolate, or accept. No more F302 builds or rows for now.
+
+**What would close the open lines** [inference, not planned]:
+- `MetaHalf`: G12's ruling, then a check of every moved row instead of 100. Either the parent counts fill misses over
+  a whole-table read, or a full compare of the child against the snapshot runs on each member, with seed rows written
+  through entries.
+- The 503 line: the lead's reading of the merges' git-cache 503s and of the insights App's pre-split 503s.
+- The measurement: whether the scaled row (422 MB, a forced `splitAt`, at most 18.2/s) stands for `CHILD_GROUP_AT`
+  at 300/s, which no hosted run has reached.

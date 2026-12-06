@@ -1,0 +1,155 @@
+# Every edge request that answered 5xx in BF-62 runs 7 to 12, from each run's saved edge Workers Logs (time UTC, status, method, path, wall ms, user agent).
+# Workers Logs were read in minute windows capped at 2,000 events; run 7 had 2 failed windows, so its list may miss events.
+## run 7 (graft-m7w7): 42298 edge events
+2026-12-05T18:42:57Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 10362 graftyard-insights
+2026-12-05T18:43:15Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 4986 graftyard-insights
+2026-12-05T18:58:18Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2067/merge 15331 graftyard-m7w4
+2026-12-05T18:58:18Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2068/merge 15305 graftyard-m7w4
+2026-12-05T18:58:19Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2069/merge 15273 graftyard-m7w4
+2026-12-05T18:58:19Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2070/merge 15317 graftyard-m7w4
+# site scripts' own lines for the insights 503s:
+## run 8 (graft-m7w8): 51830 edge events
+2026-12-06T05:18:51Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 8698 graftyard-insights
+2026-12-06T05:19:05Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 5042 graftyard-insights
+2026-12-06T05:19:37Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 13397 graftyard-insights
+2026-12-06T05:30:42Z 503 GET /api/v3/repos/m7w/bf62/issues/5 3682 graftyard-m7w4
+2026-12-06T05:36:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2024/merge 15303 graftyard-m7w4
+2026-12-06T05:36:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2025/merge 15299 graftyard-m7w4
+2026-12-06T05:36:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2026/merge 15306 graftyard-m7w4
+2026-12-06T05:36:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2027/merge 15435 graftyard-m7w4
+2026-12-06T05:36:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2028/merge 15412 graftyard-m7w4
+2026-12-06T05:36:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2029/merge 15429 graftyard-m7w4
+2026-12-06T05:36:41Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2030/merge 15369 graftyard-m7w4
+2026-12-06T05:36:41Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2031/merge 15413 graftyard-m7w4
+2026-12-06T05:36:41Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2032/merge 15416 graftyard-m7w4
+2026-12-06T05:36:41Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2033/merge 15422 graftyard-m7w4
+2026-12-06T05:36:42Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2036/merge 15297 graftyard-m7w4
+2026-12-06T05:36:42Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2039/merge 15424 graftyard-m7w4
+2026-12-06T05:36:42Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2040/merge 15489 graftyard-m7w4
+2026-12-06T05:36:45Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2042/merge 15413 graftyard-m7w4
+2026-12-06T05:36:47Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2044/merge 15513 graftyard-m7w4
+2026-12-06T05:36:49Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2045/merge 15490 graftyard-m7w4
+2026-12-06T05:36:49Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2046/merge 15414 graftyard-m7w4
+2026-12-06T05:36:50Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2047/merge 15443 graftyard-m7w4
+2026-12-06T05:36:50Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2048/merge 15446 graftyard-m7w4
+2026-12-06T05:36:50Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2049/merge 15487 graftyard-m7w4
+2026-12-06T05:36:50Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2051/merge 15433 graftyard-m7w4
+2026-12-06T05:36:50Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2054/merge 15418 graftyard-m7w4
+2026-12-06T05:36:52Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2055/merge 15312 graftyard-m7w4
+2026-12-06T05:36:52Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2056/merge 15408 graftyard-m7w4
+2026-12-06T05:36:53Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2057/merge 15420 graftyard-m7w4
+2026-12-06T05:36:54Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2058/merge 15396 graftyard-m7w4
+2026-12-06T05:36:55Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2059/merge 15424 graftyard-m7w4
+2026-12-06T05:36:57Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2060/merge 15756 graftyard-m7w4
+2026-12-06T05:36:57Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2061/merge 15770 graftyard-m7w4
+2026-12-06T05:36:57Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2063/merge 15762 graftyard-m7w4
+2026-12-06T05:36:59Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2064/merge 16076 graftyard-m7w4
+2026-12-06T05:36:59Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2065/merge 16085 graftyard-m7w4
+2026-12-06T05:36:59Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2070/merge 16076 graftyard-m7w4
+2026-12-06T05:36:59Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2071/merge 16096 graftyard-m7w4
+2026-12-06T05:37:03Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2072/merge 15654 graftyard-m7w4
+2026-12-06T05:37:04Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2074/merge 15277 graftyard-m7w4
+2026-12-06T05:37:08Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2075/merge 15289 graftyard-m7w4
+2026-12-06T05:37:08Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2076/merge 15276 graftyard-m7w4
+2026-12-06T05:37:13Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2084/merge 15353 graftyard-m7w4
+2026-12-06T05:37:15Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2085/merge 15516 graftyard-m7w4
+2026-12-06T05:37:16Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2086/merge 15450 graftyard-m7w4
+2026-12-06T05:37:16Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2087/merge 15426 graftyard-m7w4
+2026-12-06T05:37:16Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2088/merge 15446 graftyard-m7w4
+2026-12-06T05:37:16Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2089/merge 15500 graftyard-m7w4
+2026-12-06T05:37:16Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2092/merge 15293 graftyard-m7w4
+2026-12-06T05:37:16Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2093/merge 15293 graftyard-m7w4
+2026-12-06T05:37:18Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2094/merge 15347 graftyard-m7w4
+2026-12-06T05:37:19Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2095/merge 15289 graftyard-m7w4
+2026-12-06T05:37:19Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2096/merge 15485 graftyard-m7w4
+2026-12-06T05:37:19Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2097/merge 15435 graftyard-m7w4
+2026-12-06T05:37:20Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2099/merge 15427 graftyard-m7w4
+2026-12-06T05:37:21Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2101/merge 15442 graftyard-m7w4
+2026-12-06T05:37:22Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2103/merge 15566 graftyard-m7w4
+2026-12-06T05:37:22Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2104/merge 15617 graftyard-m7w4
+2026-12-06T05:37:22Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2105/merge 15449 graftyard-m7w4
+2026-12-06T05:37:23Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2106/merge 15433 graftyard-m7w4
+2026-12-06T05:37:23Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2107/merge 15456 graftyard-m7w4
+2026-12-06T05:37:24Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2109/merge 15430 graftyard-m7w4
+2026-12-06T05:37:26Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2110/merge 15423 graftyard-m7w4
+2026-12-06T05:37:27Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2112/merge 15422 graftyard-m7w4
+2026-12-06T05:37:27Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2113/merge 15413 graftyard-m7w4
+2026-12-06T05:37:27Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2114/merge 15294 graftyard-m7w4
+2026-12-06T05:37:27Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2115/merge 15274 graftyard-m7w4
+2026-12-06T05:37:27Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2116/merge 15292 graftyard-m7w4
+2026-12-06T05:37:27Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2117/merge 15530 graftyard-m7w4
+2026-12-06T05:37:27Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2118/merge 15529 graftyard-m7w4
+2026-12-06T05:37:28Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2119/merge 15422 graftyard-m7w4
+2026-12-06T05:37:28Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2121/merge 15420 graftyard-m7w4
+2026-12-06T05:37:28Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2122/merge 15402 graftyard-m7w4
+2026-12-06T05:37:29Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2123/merge 15446 graftyard-m7w4
+2026-12-06T05:37:29Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2125/merge 15416 graftyard-m7w4
+2026-12-06T05:37:30Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2128/merge 15419 graftyard-m7w4
+2026-12-06T05:37:30Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2129/merge 15394 graftyard-m7w4
+2026-12-06T05:37:33Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2130/merge 15403 graftyard-m7w4
+2026-12-06T05:37:34Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2133/merge 15275 graftyard-m7w4
+2026-12-06T05:37:34Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2134/merge 15268 graftyard-m7w4
+2026-12-06T05:37:37Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2136/merge 15262 graftyard-m7w4
+2026-12-06T05:37:39Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2137/merge 15434 graftyard-m7w4
+2026-12-06T05:37:39Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2138/merge 15418 graftyard-m7w4
+2026-12-06T05:37:39Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2139/merge 15409 graftyard-m7w4
+2026-12-06T05:37:39Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2140/merge 15531 graftyard-m7w4
+2026-12-06T05:37:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2141/merge 15403 graftyard-m7w4
+2026-12-06T05:37:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2142/merge 15269 graftyard-m7w4
+2026-12-06T05:37:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2143/merge 15402 graftyard-m7w4
+2026-12-06T05:37:40Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2144/merge 15397 graftyard-m7w4
+2026-12-06T05:37:41Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2145/merge 15402 graftyard-m7w4
+2026-12-06T05:37:41Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2146/merge 15442 graftyard-m7w4
+2026-12-06T05:37:41Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2147/merge 15484 graftyard-m7w4
+2026-12-06T05:37:41Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2148/merge 15426 graftyard-m7w4
+2026-12-06T05:37:42Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2151/merge 15421 graftyard-m7w4
+2026-12-06T05:37:42Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2152/merge 15413 graftyard-m7w4
+2026-12-06T05:37:44Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2155/merge 15416 graftyard-m7w4
+2026-12-06T05:37:47Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2157/merge 15408 graftyard-m7w4
+2026-12-06T05:37:48Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2158/merge 15367 graftyard-m7w4
+2026-12-06T05:37:48Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2159/merge 15406 graftyard-m7w4
+2026-12-06T05:37:49Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2160/merge 15410 graftyard-m7w4
+2026-12-06T05:37:50Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2161/merge 15518 graftyard-m7w4
+2026-12-06T05:37:51Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2162/merge 15314 graftyard-m7w4
+2026-12-06T05:37:52Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2164/merge 15416 graftyard-m7w4
+2026-12-06T05:37:52Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2165/merge 15289 graftyard-m7w4
+2026-12-06T05:37:53Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2166/merge 15273 graftyard-m7w4
+2026-12-06T05:37:54Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2167/merge 15480 graftyard-m7w4
+2026-12-06T05:37:57Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2169/merge 15547 graftyard-m7w4
+2026-12-06T05:37:58Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2170/merge 15517 graftyard-m7w4
+2026-12-06T05:38:00Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2171/merge 15427 graftyard-m7w4
+2026-12-06T05:38:00Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2172/merge 15424 graftyard-m7w4
+2026-12-06T05:38:01Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2173/merge 15417 graftyard-m7w4
+2026-12-06T05:38:01Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2174/merge 15417 graftyard-m7w4
+2026-12-06T05:38:01Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2175/merge 15402 graftyard-m7w4
+2026-12-06T05:38:01Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2176/merge 15698 graftyard-m7w4
+2026-12-06T05:38:01Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2177/merge 15706 graftyard-m7w4
+2026-12-06T05:38:02Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2179/merge 15282 graftyard-m7w4
+2026-12-06T05:38:08Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2184/merge 15439 graftyard-m7w4
+2026-12-06T05:38:09Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2185/merge 15416 graftyard-m7w4
+2026-12-06T05:38:09Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2187/merge 15418 graftyard-m7w4
+2026-12-06T05:38:15Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2203/merge 15435 graftyard-m7w4
+2026-12-06T05:38:25Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2219/merge 15262 graftyard-m7w4
+2026-12-06T05:38:25Z 503 PUT /api/v3/repos/m7w/bf62/pulls/2220/merge 15280 graftyard-m7w4
+# site scripts' own lines for the insights 503s:
+2026-12-06T05:18:49Z insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)","sta
+## run 8b (graft-m7w9): 14220 edge events
+2026-12-06T07:31:59Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 13112 graftyard-insights
+# site scripts' own lines for the insights 503s:
+## run 9 (graft-m7w10): 571 edge events
+2026-12-06T11:43:49Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 12801 graftyard-insights
+2026-12-06T11:44:13Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 11941 graftyard-insights
+2026-12-06T11:44:26Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 4194 graftyard-insights
+# site scripts' own lines for the insights 503s:
+2026-12-06T11:43:47Z insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)","sta
+2026-12-06T11:44:26Z insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)","sta
+## run 10 (graft-m7w11): 567 edge events
+2026-12-06T13:53:24Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 12934 graftyard-insights
+2026-12-06T13:53:41Z 503 POST /api/graftyard/v1/repos/m7w/bf62/insights 5073 graftyard-insights
+# site scripts' own lines for the insights 503s:
+2026-12-06T13:53:22Z insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: the leader answered no member's read index: overloa
+2026-12-06T13:53:40Z insights 196608: insights POST: 503 {"message":"the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)","sta
+## run 11 (graft-m7w12): 559 edge events
+# site scripts' own lines for the insights 503s:
+## run 12 (graft-m7w13): 558 edge events
+# site scripts' own lines for the insights 503s:
