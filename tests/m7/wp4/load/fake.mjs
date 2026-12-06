@@ -1,0 +1,48 @@
+// cal.test.mjs's stand-in edge, in the same local workerd as the client: answers the mix's REST calls as Graftyard's
+// edge shapes them (201 creates, 200 `PATCH` ref and merge), after EDGE_DELAY_MS, and keeps every request (method,
+// path, the token's last 4 characters) in one object so the test can check what the clients sent. `/_fake/log`
+// returns it.
+import { DurableObject } from "cloudflare:workers";
+import loader, { Bf62Load } from "./cal.mjs";
+
+export { Bf62Load };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export class FakeEdge extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS log (at INTEGER, method TEXT, path TEXT, who TEXT)");
+    this.n = 0;
+  }
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/_fake/log") return Response.json(this.ctx.storage.sql.exec("SELECT * FROM log").toArray());
+    const auth = req.headers.get("authorization") ?? "";
+    this.ctx.storage.sql.exec("INSERT INTO log VALUES (?, ?, ?, ?)", Date.now(), req.method, url.pathname, auth.startsWith("token ") ? auth.slice(-4) : `bad:${auth.slice(0, 6)}`);
+    await sleep(Number(this.env.EDGE_DELAY_MS ?? 20));
+    const p = url.pathname, n = ++this.n;
+    const sha = (n * 2654435761 % 2 ** 32).toString(16).padStart(40, "0");
+    if (req.method === "POST" && p.endsWith("/comments")) return Response.json({ id: n }, { status: 201 });
+    if (req.method === "POST" && p.endsWith("/issues")) return Response.json({ number: 1000 + n }, { status: 201 });
+    if (req.method === "POST" && /\/git\/(refs|trees|commits)$/.test(p)) return Response.json({ sha }, { status: 201 });
+    if (req.method === "PATCH" && p.includes("/git/refs/heads/")) return Response.json({ object: { sha } });
+    if (req.method === "POST" && p.endsWith("/pulls")) return Response.json({ number: 5000 + n }, { status: 201 });
+    if (req.method === "PUT" && p.endsWith("/merge")) return Response.json({ merged: true });
+    // Every 7th release is a 503, so the table's 503 count is checked against the edge's.
+    if (req.method === "POST" && p.endsWith("/releases")) return n % 7 ? Response.json({ id: n }, { status: 201 }) : Response.json({ message: "busy" }, { status: 503 });
+    return Response.json({ message: "Not Found" }, { status: 404 });
+  }
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (url.pathname.startsWith("/edge/")) {
+      const u = new URL(req.url); u.pathname = u.pathname.slice(5);
+      const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+      return env.EDGE.get(env.EDGE.idFromName("edge")).fetch(u, { method: req.method, headers: req.headers, body });
+    }
+    return loader.fetch(req, env);
+  },
+};

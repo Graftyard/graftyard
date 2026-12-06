@@ -2194,3 +2194,83 @@ calls. It needs one new test-faults route and driver code: a site change, so it 
 ($0). Then it can run in `tests/f276bed` at 451 MB ($0). Hosted, it can ride the full-size row, about $1, or a
 scaled row: this clause does not depend on size, so a scaled row could carry it, if the lead allows that for this
 clause alone.
+
+## BF-62's $0 pieces (2026-12-06, branch `bf62-client`, the lead's GO)
+
+### The Worker load client
+
+`tests/m7/wp4/load/` sends BF-62's mix from Cloudflare, as Load34 sent B0-34's:
+
+- **Clients.** `cal.mjs` runs N Durable Object clients. Each is started by its alarm and keeps at most `SLOTS` (6)
+  fetches waiting for headers. Each sends `rate / N` commands a second in each rate step, evenly spaced from a random
+  phase. A command past `maxInFlight` is not sent; it counts as `skipped`, so the table shows offered and sent rates
+  apart. Samples go to R2 as gzip chunks.
+- **Users.** Each client sends as its share of the users, round robin. With 900 users over 300 clients, at 300
+  commands a second, a user writes about 39 times a minute at the mix's most writes per command (1.95). That is
+  under `DEMOTE_PER_MIN` (60), so every command stays Human. `drive.mjs` refuses a plan at 50 or more in the client
+  with the fewest users.
+- **The mix.** It is `row.mjs` `one(i)`'s (`plan.mjs` `kindOf`). Each client takes its kind from its own count,
+  stepping through the 100-command cycle by 37, from its own offset. So the fleet sends the whole mix from its first
+  second, and a minute of one client's commands holds each kind in its share. In order, the 20 branch steps (about 6
+  writes each) would fall together, and a 2-user client at 1 command a second would pass 60 writes a minute for each
+  user. With the global index alone, a fleet of 100 or 200 clients would have sent each client one kind only.
+- **`users.mjs`.** It makes each user and PAT through `/_bed/identity`, as `seed.mjs` makes `m7w`. Then it invites
+  each user as a `push` collaborator, accepts as the user, and checks `write` through `collaborators/{u}/permission`.
+  It resumes from `users.json` (0600).
+- **`drive.mjs`.** It deploys `<prefix>-load` and starts the clients. Every 10 s it reads their progress and the
+  voters' roles, and every 60 s the prefix's spend; it stops the load at `STOP_LOAD`. It collects the chunks, forgets
+  the run (the spec held the tokens), and prints a table per step: offered, sent and answered a second, 503, 429 and
+  other 5xx, and each call kind's p50 and p99. It prices a command from the spend before and 5 minutes after the
+  load. A line holding any token throws.
+
+Checks:
+- `node --test tests/m7/wp4/load/cal.test.mjs`: 4 of 4.
+  - The mix's counts per 10,000 equal `row.mjs`'s: 7,000/1,000/500/500/1,000, and with the issue cap of 100,
+    7,000/100/1,400/500/1,000.
+  - The rate steps' boundaries and the users' split are checked.
+  - The real client runs in local workerd against a fake edge: each step's fleet rate within 15% of the plan,
+    nothing skipped, every request under one of 40 users with none past twice the mean, a branch step's calls in
+    order, the table's 503 count the edge's, and no token in R2.
+- `tests/m7/wp4/shadow.test.mjs` now reads `load/` too. A redeclared import planted in `drive.mjs` fails it.
+
+**Local bed** (`bed.sh`: coldwrite's three site scripts and edge, test-faults, with BF-62's 70 formats):
+- `users.mjs` joined 24 users to `cw/r` (24 of 24 with `write`).
+- The client then ran 6 clients at 4 and 8 commands a second with `MIX=nogit`; the bed has no git cache, so the
+  branch steps are sent as comments.
+- Every comment and issue answered 201, and 0 calls answered 5xx. Releases answered 422 because the bed's
+  repository has no `main`.
+- The bed is the limit, not the client. A comment took 24 s at p50 with three sites on 4 CPUs, so the clients held
+  their 72 slots and skipped 115 of the second step's sends. The client counted that as skipped, and 0 requests were
+  cut at the tail.
+- The bed proves the wiring, not a rate.
+
+### The whole-table `MetaHalf` check
+
+`graftyard_git::split::check_page` counts one page of a `SLIM_KEEP` table on a parent: `rows`, `slimmed`, `filled`,
+`missing`, `twice`, `differ`, `kept`. A pass has `missing`, `twice`, `differ` and `kept` at 0.
+
+Two corrections to plan 4, found by the native case:
+- **`late` cannot be told from the written index.** The slim rewrites each row it slims, so every slimmed row's index
+  is its `MetaSlim` entry's, after the seed. A row written after the seed and slimmed is told apart only by the
+  child lacking it, so it counts in `missing`.
+- **`differ` compares identity, not text.** The parent holds no text of a slimmed row, so the check confirms the
+  child's row is the same row (author, target, creation) and that the fill leaves nothing slimmed. Text equality
+  stays with the sampled bodies read before the split (`row.mjs` `bodies`).
+- **`kept` is added.** It counts a row last written at or before the seed that still holds its text once the pass is
+  done: a row the slim skipped.
+
+**Native case** (`crates/git/tests/split.rs`,
+`the_whole_table_check_counts_every_moved_row_and_each_planted_fault`): a parent with 552 comments committed before
+the seed, one edited and one deleted after it, and a comment and an issue written after it.
+- The check finds 552 rows, 550 slimmed and 550 filled, and passes. The edited row keeps its new text. The deleted
+  row is not looked at.
+- Each planted fault counts exactly once: a child row gone (`missing`), a key answered twice (`twice`), a child row
+  of another author (`differ`), a row written after the seed and marked slimmed (`missing`), and a row the slim
+  skipped (`kept`).
+- `cargo gc test -p graftyard-git --test split`: 21 of 21.
+
+**The route.** `/bench_seed {"halfcheck": {"table", "after", "n"}}` (test-faults) runs on a parent member. It reads
+up to `n` rows of its own metadata tier with their written index. It asks the child for the slimmed keys through
+`read_spread` of `repo-meta:<id>`, as `split::fetch` does, but uncached, so a key answered twice is seen. It answers
+the counts and the next key. A driver pages each member to each table's end. It is not yet run in a bed: `f276bed`
+splits nothing on its own, and running it there needs the split steps driven through to `MetaDropped`.

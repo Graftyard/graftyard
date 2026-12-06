@@ -1,0 +1,84 @@
+// The BF-62 load client's pure parts (`cal.mjs` runs them in each client object, `drive.mjs` on the orb, and
+// `cal.test.mjs` checks them): row.mjs `split`'s command mix, the rate steps, how the load's users split over N
+// clients, the per-step summary of the samples, and the client's wrangler config.
+
+/** One command of BF-62's mix, as row.mjs `one(i)` picks it from its index `g`: 70% a comment on a seeded issue, 10%
+ *  an issue opened with a comment right after (while `opened` is under `cap`; past it, a branch step, as in row.mjs),
+ *  10% a branch step (ref, git tree and commit, `PATCH` ref, PR, and a merge when `g % 100 < 85`), and the rest
+ *  releases with tags. Returns [kind, merge]. */
+export function kindOf(g, opened, cap) {
+  const r = g % 100;
+  if (r < 70) return ["comment", false];
+  if (r < 80 && opened < cap) return ["issue", false];
+  if (r < 90) return ["branch", r < 85];
+  return ["release", false];
+}
+
+/** The step a moment falls in: `{k, rate, from, to}` with `from`/`to` in ms on the same clock as `t0`, or null
+ *  before the first step and after the last. `steps` is [[rate per second, seconds], ...]. */
+export function stepAt(now, t0, steps) {
+  let from = t0;
+  for (const [k, [rate, seconds]] of steps.entries()) {
+    const to = from + seconds * 1000;
+    if (now >= from && now < to) return { k, rate, from, to };
+    from = to;
+  }
+  return null;
+}
+
+/** The load's whole length in ms. */
+export const stepsMs = (steps) => steps.reduce((s, [, seconds]) => s + seconds * 1000, 0);
+
+/** Client `i` of `n`'s users: every n-th from i, so each user is in exactly one client and the clients' shares differ
+ *  by at most one. Each user's write rate is then the client's rate over its users. */
+export const usersFor = (i, n, users) => users.filter((_, k) => k % n === i);
+
+/** The per-user write rate a plan reaches, in writes a minute, against DEMOTE_PER_MIN (60 committed writes a minute
+ *  by one actor on one group, `crates/raft/src/admit.rs`): `rate` commands a second spread evenly over `users`, at
+ *  `writes` writes a command. The driver refuses a plan at or above DEMOTE_PER_MIN, so every command stays Human. */
+export const perUserPerMin = (rate, users, writes) => (rate * writes * 60) / users;
+
+/** Writes a command makes on average under the mix once the issue cap is spent (the most it makes): comment 1, branch
+ *  step 5 (ref, tree, commit, `PATCH` ref, PR) plus a merge on 15 of every 20, release 1. 1.95. */
+export const WRITES_PER_COMMAND = 0.7 * 1 + 0.15 * 6 + 0.05 * 5 + 0.1 * 1;
+
+export const pct = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : null; };
+
+/** The per-step table from every client's samples. A sample is `[start ms, kind, ms, status, step]`; `cmd:<kind>`
+ *  samples are whole commands (status is the last call's), others single calls, and `skipped` a command the client
+ *  could not send because it already held its most in flight. Per step: commands offered (sent plus skipped), sent and
+ *  answered a second, the calls' p50 and p99 by kind, and the codes by kind. */
+export function summarize(samples, steps) {
+  return steps.map(([rate, seconds], k) => {
+    const mine = samples.filter((s) => s[4] === k);
+    const cmds = mine.filter((s) => s[1].startsWith("cmd:")), skipped = mine.filter((s) => s[1] === "skipped").length;
+    const byKind = {};
+    for (const [, kind, ms, code] of mine) {
+      if (kind === "skipped") continue;
+      const b = (byKind[kind] ??= { n: 0, ms: [], codes: {} });
+      b.n++; b.ms.push(ms); b.codes[code] = (b.codes[code] ?? 0) + 1;
+    }
+    const calls = mine.filter((s) => s[1] !== "skipped" && !s[1].startsWith("cmd:"));
+    const code = (c) => calls.filter((s) => s[3] === c).length;
+    return {
+      step: k, rate, seconds, offeredPerS: +((cmds.length + skipped) / seconds).toFixed(1), sentPerS: +(cmds.length / seconds).toFixed(1),
+      okPerS: +(cmds.filter((s) => /^2/.test(s[3])).length / seconds).toFixed(1), skipped,
+      calls: calls.length, s503: code("503"), s429: code("429"), s5xx: calls.filter((s) => /^5/.test(s[3])).length, failed: code("0"),
+      kinds: Object.fromEntries(Object.entries(byKind).sort().map(([kind, b]) => [kind, { n: b.n, p50: pct(b.ms, 0.5), p99: pct(b.ms, 0.99), codes: b.codes }])),
+    };
+  });
+}
+
+/** The client's wrangler config: `name` is `<prefix>-load`, so the row's teardown deletes it with the prefix, and its
+ *  bucket the same. nodejs_compat: Load34's `Slots` module imports `../rest/wire.mjs`, which uses node:buffer.
+ *  global_fetch_strictly_public: the edge is reached through the front door, as a client reaches it. */
+export function config({ name, main = "cal.mjs", bucket = name, flags = ["nodejs_compat", "global_fetch_strictly_public"] }) {
+  return {
+    name, main, compatibility_date: "2026-10-01", compatibility_flags: flags, workers_dev: true, preview_urls: false,
+    limits: { cpu_ms: 300_000, subrequests: 10_000_000 },
+    durable_objects: { bindings: [{ name: "LOAD", class_name: "Bf62Load" }] },
+    r2_buckets: [{ binding: "BUCKET", bucket_name: bucket }],
+    migrations: [{ tag: "v1", new_sqlite_classes: ["Bf62Load"] }],
+    observability: { enabled: true },
+  };
+}

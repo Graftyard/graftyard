@@ -432,6 +432,131 @@ pub fn fill(table: &str, parent: &[Val], child: Option<&[Val]>) -> Vec<Val> {
     .unwrap_or_else(|| parent.to_vec())
 }
 
+/// The whole-table `MetaHalf` check's counts over one page of the parent's metadata tier (`check_page`;
+/// `tests/m7/results/m7-wp4-bf62.md`, "BF-62 after the verdict", plan 4). A pass has `missing`, `twice`, `differ` and
+/// `kept` all 0 (`pass`). The plan's `late` (a row written after the seed and slimmed) is counted in `missing`: the
+/// slim rewrites each row it slims, so every slimmed row's written index is its `MetaSlim` entry's, after the seed,
+/// and only the child's lack of the row tells a late one from a covered one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HalfCount {
+    /// Rows the page looked at.
+    pub rows: u64,
+    /// Rows holding a slimmed field.
+    pub slimmed: u64,
+    /// Slimmed rows whose fill from the child's row gives a row with no slimmed field left.
+    pub filled: u64,
+    /// Slimmed rows the child holds no row for: a row the seed covered whose child row is gone, or a row written after
+    /// the seed that the slim must never have touched.
+    pub missing: u64,
+    /// Slimmed rows the child answered more than once.
+    pub twice: u64,
+    /// Slimmed rows whose fill still holds `SLIMMED`, or whose child row differs from the parent's in a field no
+    /// command changes (author, target, creation): the child's row is another row. The parent holds no text of a
+    /// slimmed row, so a child row with the right identity and other text is not seen here; the driver's sampled
+    /// bodies, read before the split, check text.
+    pub differ: u64,
+    /// Rows last written at or before the seed that still hold their text, once the pass is done: the slim missed them.
+    pub kept: u64,
+}
+
+/// One page of the whole-table check: `page` is the parent's rows of `table` in key order with the index each was last
+/// written at, `child` the child's answers for the slimmed keys (`(key, row)`, possibly repeated, `None` for no row),
+/// `seed` the `MetaSeed` index, and `done` whether the slim pass ended (only then is a row it should have slimmed and
+/// did not a fault). Pure, so a host and a native test count the same way.
+pub fn check_page(
+    table: &str,
+    page: &[(Vec<Val>, Index, Vec<Val>)],
+    child: &[(Vec<Val>, Option<Vec<Val>>)],
+    seed: Index,
+    done: bool,
+) -> HalfCount {
+    let mut c = HalfCount::default();
+    for (k, written, cols) in page {
+        c.rows += 1;
+        if !slimmed(table, cols) {
+            if done && *written <= seed && has_text(table, cols) {
+                c.kept += 1;
+            }
+            continue;
+        }
+        c.slimmed += 1;
+        let answers: Vec<_> = child.iter().filter(|(ck, _)| ck == k).collect();
+        if answers.len() > 1 {
+            c.twice += 1;
+        }
+        match answers.first().and_then(|(_, r)| r.as_deref()) {
+            None => c.missing += 1,
+            Some(row) => {
+                let f = fill(table, cols, Some(row));
+                if slimmed(table, &f) || !same_but_text(table, &f, row) {
+                    c.differ += 1;
+                } else {
+                    c.filled += 1;
+                }
+            }
+        }
+    }
+    c
+}
+
+impl HalfCount {
+    pub fn add(&mut self, o: &HalfCount) {
+        self.rows += o.rows;
+        self.slimmed += o.slimmed;
+        self.filled += o.filled;
+        self.missing += o.missing;
+        self.twice += o.twice;
+        self.differ += o.differ;
+        self.kept += o.kept;
+    }
+
+    pub fn pass(&self) -> bool {
+        self.missing == 0 && self.twice == 0 && self.differ == 0 && self.kept == 0
+    }
+}
+
+/// Whether a row of a `SLIM_KEEP` table holds text a slim would drop: an empty text has nothing to move, and the slim
+/// still marks it, so only a non-empty field counts.
+fn has_text(table: &str, cols: &[Val]) -> bool {
+    match table {
+        "issue" => dec::<IssueRow>(cols).is_some_and(|r| !r.body.is_empty()),
+        "comment" => dec::<CommentRow>(cols).is_some_and(|r| !r.body.is_empty()),
+        "review" => dec::<ReviewRow>(cols).is_some_and(|r| !r.body.is_empty()),
+        "release" => dec::<ReleaseRow>(cols).is_some_and(|r| !r.rec.body.is_empty()),
+        "agent_task_meta" => dec::<TaskMeta>(cols).is_some_and(|r| !r.summary.is_empty()),
+        _ => false,
+    }
+}
+
+/// Whether the filled parent row and the child's row agree in every field but those written after the seed that a
+/// slim keeps on the parent: the text must be the child's, and the author and target, which no command changes, the
+/// same. Counts, states and times move on the parent after the seed and are not compared.
+fn same_but_text(table: &str, filled: &[Val], child: &[Val]) -> bool {
+    match table {
+        "issue" => match (dec::<IssueRow>(filled), dec::<IssueRow>(child)) {
+            (Some(f), Some(c)) => f.body == c.body && f.author == c.author && f.id == c.id && f.kind == c.kind,
+            _ => false,
+        },
+        "comment" => match (dec::<CommentRow>(filled), dec::<CommentRow>(child)) {
+            (Some(f), Some(c)) => f.body == c.body && f.author == c.author && f.on == c.on && f.created == c.created,
+            _ => false,
+        },
+        "review" => match (dec::<ReviewRow>(filled), dec::<ReviewRow>(child)) {
+            (Some(f), Some(c)) => f.body == c.body && f.reviewer == c.reviewer && f.n == c.n && f.commit == c.commit,
+            _ => false,
+        },
+        "release" => match (dec::<ReleaseRow>(filled), dec::<ReleaseRow>(child)) {
+            (Some(f), Some(c)) => f.rec.body == c.rec.body && f.rec.tag == c.rec.tag && f.created == c.created,
+            _ => false,
+        },
+        "agent_task_meta" => match (dec::<TaskMeta>(filled), dec::<TaskMeta>(child)) {
+            (Some(f), Some(c)) => f.summary == c.summary && f.prompt == c.prompt && f.created == c.created,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The child's row of a table and key as a host holds it: `Some(None)` for no such row, `None` for one not read yet.
 pub type ChildRow<'a> = dyn Fn(&str, &[Val]) -> Option<Option<Vec<Val>>> + 'a;
 

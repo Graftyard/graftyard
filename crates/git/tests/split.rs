@@ -15,7 +15,9 @@ use graftyard_git::issues::{CommentId, CommentTarget, IssueChange, IssueNumber};
 use graftyard_git::key::R2Key;
 use graftyard_git::pack::Archived;
 use graftyard_git::repo::{RepoEvent, RepoFold};
-use graftyard_git::split::{ChildView, Filled, SLIM_ROWS, SLIMMED, SplitEntry, SplitStep, plan, slimmed};
+use graftyard_git::split::{
+    ChildView, Filled, HalfCount, SLIM_ROWS, SLIMMED, SplitEntry, SplitStep, check_page, plan, slimmed,
+};
 use graftyard_git::tiers::{CORE, CommentRow, IssueRow, METADATA, RepoTiers, get_rec, int, n_key, tier_of};
 use graftyard_identity::{
     AccountKind, Actor, AuthzEvent, AuthzFold, Credential, IdentityDep, NamesEvent, NamesFold, Principal,
@@ -941,4 +943,141 @@ fn a_committed_seed_older_than_its_split_still_verifies_and_replays() {
         let c = p.fold.meta.get("comment", &[int(id.0.0)]).unwrap();
         assert!(!slimmed("comment", &c), "a row after the old seed keeps its text, as before");
     }
+}
+
+/// Every row of `table` on the parent with its written index, and the child's answer for each slimmed key, as a host's
+/// `/bench_seed {"halfcheck"}` pages them (`workers/site/src/split.rs`, `halfcheck`), checked in pages of `page`.
+/// The child's answers for one key: `(key, row)`, possibly repeated.
+type Answers = Vec<(Vec<Val>, Option<Vec<Val>>)>;
+
+fn half(p: &Parent, child: &dyn Fn(&[Val]) -> Answers, table: &str, seed: Index, page: usize) -> HalfCount {
+    let mut total = HalfCount::default();
+    let mut from: Vec<Val> = Vec::new();
+    loop {
+        let rows: Vec<_> = graftyard_fold::Store::scan(&*p.fold.meta, table, &from, page + 1)
+            .into_iter()
+            .filter(|(k, _)| from.is_empty() || *k != from)
+            .take(page)
+            .map(|(k, s)| (k, s.written, s.cols))
+            .collect();
+        if rows.is_empty() {
+            return total;
+        }
+        let answers: Vec<_> =
+            rows.iter().filter(|(_, _, c)| slimmed(table, c)).flat_map(|(k, _, _)| child(k)).collect();
+        total.add(&check_page(table, &rows, &answers, seed, true));
+        from = rows.last().unwrap().0.clone();
+    }
+}
+
+/// `MetaHalf`'s whole-table check (`tests/m7/results/m7-wp4-bf62.md`, "BF-62 after the verdict", plan 4) on a split
+/// parent with rows committed before the seed, some edited and some deleted after it, and rows written after it: every
+/// committed row the seed covers is slimmed and fills from the child as it was, an edited row keeps its new text and
+/// is not slimmed, a deleted row is not looked at, and a row written after the seed keeps its text. Then each fault
+/// the check exists to find is planted, and it counts exactly that one: a child row gone (`missing`), a child that
+/// answers a key twice (`twice`), a child row of another author (`differ`), a row written after the seed and slimmed
+/// (`missing` too: the child lacks it), and a row the slim skipped (`kept`).
+#[test]
+fn the_whole_table_check_counts_every_moved_row_and_each_planted_fault() {
+    let mut p = Parent::new();
+    let n = p.open_issue("issue body before the seed");
+    let m = p.open_issue("");
+    let before: Vec<_> =
+        (0..(SLIM_ROWS + 40)).map(|i| p.comment(n, &format!("committed before the seed {i}"))).collect();
+    let (edited, deleted) = (before[7], before[9]);
+    let (child, seed) = split_with(&mut p, |p| {
+        p.commit(IssueOp::EditComment { id: edited, body: "edited after the seed".into() }).unwrap();
+        p.commit(IssueOp::DeleteComment { id: deleted }).unwrap();
+    });
+    let after = p.comment(m, "written after the seed");
+    let child = &child;
+    let ask = |table: &'static str| move |k: &[Val]| vec![(k.to_vec(), child.get(table, k))];
+    let comments = half(&p, &ask("comment"), "comment", seed, 100);
+    // Every comment but the deleted one; all but the edited one slimmed; each filled from the child.
+    let moved = before.len() as u64 - 2;
+    assert_eq!(
+        comments,
+        HalfCount { rows: before.len() as u64, slimmed: moved, filled: moved, ..HalfCount::default() },
+        "rows {} + 1 after the seed - 1 deleted",
+        before.len()
+    );
+    assert!(comments.pass());
+    // Issue n's row was rewritten between the seed and the drop (the delete moved its count), so the slim left its
+    // text. Issue m (empty body) was slimmed, which rewrote it, and its comment rewrote it again: it keeps `SLIMMED`,
+    // and the child's row fills it.
+    let issues = half(&p, &ask("issue"), "issue", seed, 1);
+    assert_eq!((issues.rows, issues.slimmed, issues.filled), (2, 1, 1), "{issues:?}");
+    assert!(issues.pass(), "{issues:?}");
+    let issue = |k: IssueNumber| graftyard_fold::Store::get(&*p.fold.meta, "issue", &[n_key(k)]).unwrap();
+    assert!(!slimmed("issue", &issue(n).cols) && issue(n).written > seed);
+    assert!(slimmed("issue", &issue(m).cols) && issue(m).written > seed);
+    let raw = |id: CommentId| p.fold.meta.get("comment", &[int(id.0.0)]).unwrap();
+    assert!(!slimmed("comment", &raw(edited)) && !slimmed("comment", &raw(after)));
+
+    // Planted faults, one at a time, each against the same parent.
+    let gone = before[3];
+    let missing = half(
+        &p,
+        &|k: &[Val]| vec![(k.to_vec(), if *k == [int(gone.0.0)] { None } else { child.get("comment", k) })],
+        "comment",
+        seed,
+        100,
+    );
+    assert_eq!((missing.missing, missing.filled, missing.twice, missing.differ, missing.kept), (1, moved - 1, 0, 0, 0));
+    let twice = half(
+        &p,
+        &|k: &[Val]| {
+            let r = child.get("comment", k);
+            if *k == [int(before[4].0.0)] {
+                vec![(k.to_vec(), r.clone()), (k.to_vec(), r)]
+            } else {
+                vec![(k.to_vec(), r)]
+            }
+        },
+        "comment",
+        seed,
+        100,
+    );
+    assert_eq!((twice.twice, twice.filled, twice.missing, twice.differ), (1, moved, 0, 0));
+    let other: CommentRow = get_rec(child, "comment", &[int(before[5].0.0)]).unwrap();
+    let wrong = vec![Val::Blob(
+        postcard::to_allocvec(&CommentRow { author: Some(AccountId(DbId(OWNER + 1))), ..other }).unwrap().into(),
+    )];
+    let differ = half(
+        &p,
+        &|k: &[Val]| {
+            vec![(k.to_vec(), if *k == [int(before[5].0.0)] { Some(wrong.clone()) } else { child.get("comment", k) })]
+        },
+        "comment",
+        seed,
+        100,
+    );
+    assert_eq!((differ.differ, differ.filled, differ.missing), (1, moved - 1, 0));
+    // A slimmed row the seed does not cover: the row written after the seed, marked slimmed by hand. The child holds
+    // no row of it.
+    let mut q = Parent { fold: p.fold.clone(), log: Vec::new(), now: p.now, deps: Vec::new() };
+    let _ = (&q.log, q.now, &q.deps);
+    let mut r: CommentRow = get_rec(&*q.fold.meta, "comment", &[int(after.0.0)]).unwrap();
+    r.body = SLIMMED.into();
+    let at = Index(p.log.len() as u64 + 1);
+    graftyard_fold::Store::put(
+        &mut *q.fold.meta,
+        "comment",
+        vec![int(after.0.0)],
+        graftyard_fold::Stored { written: at, cols: vec![Val::Blob(postcard::to_allocvec(&r).unwrap().into())] },
+    );
+    let late = half(&q, &ask("comment"), "comment", seed, 100);
+    assert_eq!((late.missing, late.filled, late.kept), (1, moved, 0));
+    // A row the slim skipped: one of the seed's rows as it was, with its text and an index at or before the seed (the
+    // slim rewrites each row it slims, so a slimmed row's index is its `MetaSlim`'s).
+    let skipped = before[11];
+    graftyard_fold::Store::put(
+        &mut *q.fold.meta,
+        "comment",
+        vec![int(skipped.0.0)],
+        graftyard_fold::Stored { written: seed, cols: child.get("comment", &[int(skipped.0.0)]).unwrap() },
+    );
+    let kept = half(&q, &ask("comment"), "comment", seed, 100);
+    assert_eq!((kept.kept, kept.filled, kept.missing), (1, moved - 1, 1));
+    assert!(!kept.pass() && !late.pass() && !differ.pass() && !twice.pass() && !missing.pass());
 }

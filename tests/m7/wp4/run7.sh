@@ -4,7 +4,8 @@
 # `row.mjs write` (the first write after it), F310's route map, and the teardown. One step per call:
 #   bash tests/m7/wp4/run7.sh <step>
 # In order: prep build push init sites appsinit siteday genesis install apps tools mint ops seed pre1 seedrows before
-# split after idle write f310 down. `chain <step> ...` runs them in order, as an orb service:
+# split after idle write f310 down, and `cal` (BF-62's calibration load). `chain <step> ...` runs them in order, as an
+# orb service:
 #   amp orb service start run7 --command 'bash tests/m7/wp4/run7.sh chain prep build ... f310 down'
 # The stop is the chain's own (the lead's GO): the prefix's spend is read before each step and every CHECK_S (120)
 # seconds during one; a read over STOP (9.5, under the row's $10 because a read lags the meter by minutes) or a read
@@ -52,7 +53,7 @@ spend() {
 over() { [ "$1" = unknown ] || python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$STOP"; }
 step_max() {
   case $1 in
-    build) echo 3000 ;; sites) echo 3600 ;; seedrows) echo 5400 ;; split) echo 8400 ;; idle) echo 2700 ;;
+    build) echo 3000 ;; sites) echo 3600 ;; seedrows) echo 5400 ;; cal) echo 4800 ;; split) echo 8400 ;; idle) echo 2700 ;;
     stub-hang) echo "${STUB_STEP_MAX:-3600}" ;; *) echo 1800 ;;
   esac
 }
@@ -159,6 +160,22 @@ pre1) for x in a1 a2 a3; do node tests/m7/wp4/push.mjs "$GRAFT_EDGE" "$K/row" $x
 seedrows) node tests/m7/wp4/seedrows.mjs 400000000 >"$L/seedrows.log" 2>&1; e=$?; tail -n 2 "$L/seedrows.log" | scrub | cut -c1-250; exit $e ;;
 before|after|idle|write) node_row "$step" ;;
 split) MAX_MIN=120 node_row split ;;
+cal)
+  # BF-62's calibration (`tests/m7/results/m7-wp4-bf62.md`, "Calibration row"; the lead's GO, 2026-12-06): the Worker
+  # load client (`tests/m7/wp4/load/`) as `$P-load`, CAL_USERS users joined to m7w/bf62, then BF-62's mix at
+  # CAL_STEPS. The client stops its load at CAL_STOP_LOAD dollars of the prefix; the chain's STOP still holds.
+  PAR=${CAL_PAR:-24} node tests/m7/wp4/load/users.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$(jq -r .name "$K/row/seed.json")" "$K/row/m7w.pat" "${CAL_USERS:-900}" >"$L/users.log" 2>&1 ||
+    { tail -n 5 "$L/users.log" | scrub; exit 1; }
+  tail -n 1 "$L/users.log"
+  node tests/m7/wp4/load/drive.mjs deploy "$P" "$K" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
+  main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-bf62cal" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
+  [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
+  LOAD=https://$P-load.$SUB.workers.dev EDGE=$GRAFT_EDGE REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json \
+    N=${CAL_N:-300} STEPS=${CAL_STEPS:-50:45,100:45,200:45,300:45} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
+    STOP_LOAD=${CAL_STOP_LOAD:-6} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
+    node tests/m7/wp4/load/drive.mjs run "$K/row" >"$L/cal.log" 2>&1; e=$?
+  grep -E '"(step|summary)"' "$K/row/cal.jsonl" | scrub | cut -c1-1500; exit $e
+  ;;
 f310) node tests/m7/wp4/f310.mjs 3 >"$L/f310.log" 2>&1; e=$?; tail -n 14 "$L/f310.log" | scrub | cut -c1-160; exit $e ;;
 logs)
   # Every script's Workers Logs since the row started (LOG_FROM), before anything is deleted.
@@ -276,5 +293,5 @@ chain)
   done
   mark "chain: done"
   ;;
-*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|f310|logs|down|spend|chain <step>..."; exit 1 ;;
+*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|cal|f310|logs|down|spend|chain <step>..."; exit 1 ;;
 esac
