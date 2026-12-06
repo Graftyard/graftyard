@@ -38,7 +38,8 @@
 # Needs ~/.env (CLOUDFLARE_*, CF_*), ~/.graft-m4a (m3/m3-tokens.txt's admin line is the site admin), TREE (default
 # /tmp/samltree, a worktree at main), BUILD_LOG (TREE's `worker-build --release --features test-faults` site build log
 # ending "build exit 0"), WEB (the web build's client directory), the Okta row file $W/okta-row.json (0600, never
-# printed) and /tmp/ghes's pinned descriptions and venv.
+# printed; `saml.spec.mjs`'s SAML_IDP shape: sso_url, issuer, certificate_pem, embed_link, users), tests/m7/wp14's
+# node_modules (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci`) and /tmp/ghes's pinned descriptions and venv.
 #
 # DRILL=1 proves the chain's teardown at $0: logs under /tmp/samldrill, every step but chain and down only prints its
 # name (DRILL_FAIL=<step> exits 1 there, DRILL_HANG=<step> sleeps past its limit), and the spend is the number in
@@ -177,8 +178,8 @@ drive)
     admin_files || exit 3
     mkdir -p "$S/replies"
     touch "$O/auth.changed"
-    (cd tests/m7/wp14 && SAML_EDGE="https://$WD" SAML_DIR="$S" SAML_OKTA="$W/okta-row.json" SAML_ADMIN_TOKEN_FILE="$S/admin.token" \
-      REPLIES="$S/replies" npx playwright test --reporter=line); rc=$?; echo "playwright exit $rc"
+    (cd tests/m7/wp14 && SAML_EDGE="https://$WD" SAML_DIR="$S" SAML_IDP="$W/okta-row.json" SAML_ADMIN_TOKEN_FILE="$S/admin.token" \
+      SAML_BED_TOKEN_FILE="$W/bed.token" REPLIES="$S/replies" npx playwright test --reporter=line); rc=$?; echo "playwright exit $rc"
     exit $rc
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 restore-auth)

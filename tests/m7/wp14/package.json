@@ -1,0 +1,12 @@
+{
+  "name": "graftyard-wp14-saml",
+  "private": true,
+  "description": "BF-86's SAML hosted row under Playwright (build/BUILD-PLAN.md, M7-WP14; tests/m7/results/m7-wp14-saml-row-plan.md). Never shipped.",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0"
+  }
+}

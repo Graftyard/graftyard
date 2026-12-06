@@ -9,6 +9,7 @@
 # (`crates/identity/tests/saml/idp-key.pem`), checking every answer (see its header). Exits 1 on any other.
 #   bash tests/samlbed/run.sh              # build site and edge into B (default /tmp/samlb), serve, drive, stop
 #   B=<dir> bash tests/samlbed/run.sh      # reuse builds already in <dir>/{site,edge}
+#   DRIVE=<cmd> bash tests/samlbed/run.sh  # run <cmd> <front url> <bed dir> on the bed instead of drive.mjs
 # Needs worker-build, tests/m0's wrangler, and /tmp/samlvenv (signxml; see tests/samlcorpus/gen.py). Builds share
 # CARGO_TARGET_DIR (default <repo>/target-eb, the main checkout's).
 set -uo pipefail
@@ -46,6 +47,7 @@ pid=$(pgrep -f -n "wrangler dev --port $P ")
 stop() { [ -n "$pid" ] && { kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null; }; }
 trap stop EXIT
 [ -f "$B/seed.json" ] || { echo "the bed did not seed"; exit 1; }
-node "$here/drive.mjs" "http://127.0.0.1:$P" "$B"; r=$?
+# DRIVE: another driver on this bed, run as `$DRIVE <front url> <bed dir>` instead of drive.mjs (tests/m7/wp14/localrun.sh).
+${DRIVE:-node "$here/drive.mjs"} "http://127.0.0.1:$P" "$B"; r=$?
 echo "samlbed: $([ $r = 0 ] && echo PASS || echo FAIL)"
 [ $r = 0 ]
