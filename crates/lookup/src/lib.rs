@@ -1285,6 +1285,18 @@ fn spread_verdict(answers: &[Option<(u16, &Value)>], from: &[SiteId], leader_ok:
     Spread::Shed(wait.max().unwrap_or(OVERLOAD_RETRY_MS).clamp(50, 2_000))
 }
 
+/// F302: a member's `notLeader` naming no leader, from a term at or above the highest this isolate has seen and a
+/// config not older than the one it holds, while this isolate holds no leader either: the group may have none. A
+/// member behind the group, or one the group removed, says nothing about it (`stale_answer`), and one that knows no
+/// leader beside a leader this isolate holds is one evicted follower, whose next peer may serve the read.
+fn leaderless_at_known_term(chain: ChainId, v: &Value) -> bool {
+    let Some(nl) = v.pointer("/error/notLeader").or_else(|| v.pointer("/done/notLeader")) else { return false };
+    cached_leader(chain).is_none()
+        && nl.get("leader").is_none_or(Value::is_null)
+        && nl.get("term").and_then(Value::as_u64).is_some_and(|t| t >= known_term(chain))
+        && !stale_answer(chain, v, nl)
+}
+
 /// Whether a follower's answer to a read-index read is used. Only a value is. `notLeader` (it names the leader, or its
 /// metadata tier is loading), `overloaded` (behind, installing, or at its cap), `busy`, a 4xx or 5xx, and no answer
 /// move to the next member, and none is reported with `suspect`: a follower that cannot serve a read is no evidence
@@ -1573,6 +1585,19 @@ where
                 return Ok(Ok(Some((v, Step::Cached, t))));
             }
             asked.push((t, took));
+            // F302: a member at the known term naming no leader knows none, and the rest of a woken group answer the
+            // same, each up to FOLLOWER_CALL (run 8's first write: three `nl` in 1,316 ms before the leader call). The
+            // pass goes the leader's way now when what it heard so far already says so.
+            if leader_ok
+                && answers.last().and_then(Option::as_ref).is_some_and(|(_, v)| leaderless_at_known_term(chain, v))
+            {
+                let so_far: Vec<Option<(u16, &Value)>> =
+                    answers.iter().map(|r| r.as_ref().map(|(s, v)| (*s, v))).collect();
+                let sites: Vec<SiteId> = asked.iter().map(|(t, _)| t.site).collect();
+                if spread_verdict(&so_far, &sites, leader_ok) == Spread::Leader {
+                    break;
+                }
+            }
         }
         let seen: Vec<Option<(u16, &Value)>> = answers.iter().map(|r| r.as_ref().map(|(s, v)| (*s, v))).collect();
         let from: Vec<SiteId> = asked.iter().map(|(t, _)| t.site).collect();
@@ -4446,6 +4471,79 @@ mod tests {
         let why = out.expect_err("shed").0;
         assert!(why.contains(TIER_OFF), "{why}");
         assert_eq!((asked.len(), to_leader.len(), spreads), (3, 0, vec![TIER_OFF.to_owned()]));
+    }
+
+    /// F302 (BF-62 run 8's first write after the idle window): every member of a woken group answered `notLeader`
+    /// naming no leader, one after another, 1,316 ms, before the read went the leader's way. A pass now ends at the
+    /// first such answer from the known term and goes to the leader at once. It asks on when the answer names a
+    /// leader, comes from a term below the one this isolate holds (a member behind the group), or is for a read the
+    /// leader never serves, whose `Elect` verdict needs every member's answer.
+    #[test]
+    fn a_leaderless_answer_at_the_known_term_ends_the_pass_but_a_named_or_stale_one_asks_on() {
+        use futures_util::FutureExt;
+        // (chain id, each member's answer by site, the read, the known term): the sites asked and the reads sent the
+        // leader's way.
+        // Each answer carries the member's committed config, as `host::nl_json` sends it; one without (no committed
+        // config, or behind the config this isolate holds) is `stale_answer` and asks on.
+        let run = |id: i64, answer: &dyn Fn(u8, &Value) -> Value, q: Value, known: u64, leader: Option<u64>| {
+            let chain = ChainId::Repo(graftyard_types::RepoId(graftyard_types::DbId(id)));
+            let m = |s: u8| graftyard_types::Member::new(chain, SiteId(s), graftyard_types::MemberKind::Full, s, 1);
+            let cfg = json!({ "index": 1, "config": { "normal": {
+                "voters": [m(0), m(1), m(2)], "learners": [], "home": 0, "generation": 1 } } });
+            learn(chain, &json!({ "config": cfg }));
+            learn_leader(chain, &json!({ "meta": { "term": known, "leader": leader } }));
+            let (asked, to_leader) = (RefCell::new(Vec::<u8>::new()), RefCell::new(0));
+            let io = PassIo {
+                now: &|| 0,
+                wait: &async |_: u64| {},
+                pick: 0,
+                post: &async |t: &Target, _bytes: &[u8]| {
+                    asked.borrow_mut().push(t.site.0);
+                    Some((200, answer(t.site.0, &cfg)))
+                },
+                leader: &async |_: &[u8]| {
+                    *to_leader.borrow_mut() += 1;
+                    Ok(Some((json!({ "value": 1 }), Step::Cached, Target { site: SiteId(1), do_name: "f1".into() })))
+                },
+                refresh: &async |_: &Target, _: &Value| {},
+                report: &async |_: Target, _: u64| {},
+            };
+            let out = spread_pass(chain, &rec(1, None), &q, true, Duration::ZERO, None, &io).now_or_never();
+            SPREAD_LINES.with(|l| l.borrow_mut().clear());
+            (out.expect("no real wait"), asked.into_inner(), to_leader.into_inner())
+        };
+        let nl = |term: u64, leader: Value, cfg: &Value| json!({ "error": { "notLeader": { "term": term, "leader": leader, "config": cfg } } });
+        let narrow = json!({ "q": { "authz": { "name": "o/r" } } });
+        // Run 8's shape: all three name no leader at term 3, which this isolate holds. One member, then the leader.
+        let (out, asked, led) = run(196_610, &|_, c| nl(3, Value::Null, c), narrow.clone(), 3, None);
+        assert!(matches!(out, Ok(Ok(Some(_)))), "the leader served it");
+        assert_eq!((asked.len(), led), (1, 1), "one member asked, then the leader: {asked:?}");
+        // A member that names a leader is no early end: the pass asks on, and ends at the next leaderless answer.
+        let first_named = |s: u8, c: &Value| if s == 0 { nl(3, json!(1), c) } else { nl(3, Value::Null, c) };
+        let (_, asked, led) = run(196_611, &first_named, narrow.clone(), 3, None);
+        assert_eq!((asked.len(), led), (2, 1), "asked on past the named answer: {asked:?}");
+        let (_, asked, led) = run(196_612, &|_, c| nl(3, json!(2), c), narrow.clone(), 3, None);
+        assert_eq!((asked.len(), led), (3, 1), "every member naming a leader is asked, as before: {asked:?}");
+        // A member behind the group (term 2 under a known 3), or one that sends no committed config, says nothing.
+        let first_behind = |s: u8, c: &Value| if s == 0 { nl(2, Value::Null, c) } else { nl(3, Value::Null, c) };
+        let (_, asked, led) = run(196_613, &first_behind, narrow.clone(), 3, None);
+        assert_eq!((asked.len(), led), (2, 1), "the stale answer did not end the pass: {asked:?}");
+        let first_bare =
+            |s: u8, c: &Value| if s == 0 { nl(3, Value::Null, &Value::Null) } else { nl(3, Value::Null, c) };
+        let (_, asked, _) = run(196_615, &first_bare, narrow.clone(), 3, None);
+        assert_eq!(asked.len(), 2, "an answer with no config did not end the pass: {asked:?}");
+        // An isolate that holds leader 2: a member naming none is one evicted follower, so the next one is asked.
+        let (_, asked, led) = run(
+            196_616,
+            &|s, c| if s == 0 { nl(3, Value::Null, c) } else { nl(3, json!(2), c) },
+            narrow.clone(),
+            3,
+            Some(2),
+        );
+        assert_eq!((asked, led), (vec![0, 1], 1), "asked on past the evicted follower; the cached leader is not asked");
+        // A dump the leader never serves still needs every member's answer for `Elect` (whose second pass asks again).
+        let (_, asked, _) = run(196_614, &|_, c| nl(3, Value::Null, c), json!({ "q": { "rows": true } }), 3, None);
+        assert_eq!(asked[..3], [0, 1, 2], "a dump's pass asks every member before its `Elect` probe: {asked:?}");
     }
 
     /// F165 (BM-6, graft-m6a, 06:38 to 06:46Z): site 0's members were faulted and answered 503 "member class failing";
