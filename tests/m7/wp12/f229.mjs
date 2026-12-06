@@ -39,6 +39,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { setDefaultResultOrder } from "node:dns";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cruftRun as firstCruftRun, deadline, edgeOffset, newestRun, toOrb } from "./f229time.mjs";
 
 const [phase, ...args] = process.argv.slice(2);
 const EDGE = process.env.GRAFT_EDGE;
@@ -122,20 +123,38 @@ async function forkSeen() {
 }
 // An object id as the JSON gives it: hex, or ObjectId's derived form, 20 numbers.
 const hex = (o) => (typeof o === "string" ? o : Buffer.from(o).toString("hex"));
-// The root's first run after `wake` that wrote a cruft generation: the one holding X, whose expiry `young` and `race`
-// time off. A run's `keep` is its live pack, then every kept generation, so a new generation is a `keep` id past the
-// first that the run before did not keep.
+// The orb's clock is never compared with the edge's (run 4b: 70 s apart; `f229time.mjs`). The root's first run after
+// the one `wake` read before its root push that wrote a cruft generation: the one holding X.
 async function cruftRun() {
-  const runs = (await rootGc())?.runs ?? [];
-  const r = runs.find((r, k) => r.at > state.x.woke && r.keep.slice(1).some((id) => !(runs[k - 1]?.keep ?? []).includes(id)));
-  return r ? { index: r.index, at: r.at } : null;
+  return firstCruftRun((await rootGc())?.runs ?? [], state.x.woke_after);
 }
+// orb minus edge, from three `Date` headers of the edge read now; each phase that turns an edge time into a wait reads
+// it again.
+async function offset() {
+  const samples = [];
+  for (let k = 0; k < 3; k++) {
+    const sent = Date.now();
+    const r = await fetchRetry(`${EDGE}/api/v3/meta`, { headers: { "user-agent": "graftyard-f229/1" }, signal: AbortSignal.timeout(30_000) });
+    const got = Date.now();
+    await r.arrayBuffer();
+    samples.push({ sent, got, date: Date.parse(r.headers.get("date")) });
+    await sleep(337);
+  }
+  const off = edgeOffset(samples);
+  out({ phase, clock: { orb_minus_edge_ms: off } });
+  return off;
+}
+// Sleeps until an orb wall time `t`, rechecking every 15 s.
+async function sleepUntil(t) {
+  while (Date.now() < t) await sleep(Math.min(15_000, Math.max(250, t - Date.now())));
+}
+// A wait's bound runs on the monotonic clock.
 async function until(what, f, ms = 15_000, wall = 3_600_000) {
-  const end = Date.now() + wall;
+  const d = deadline(wall);
   for (;;) {
     const v = await f();
     if (v) return v;
-    if (Date.now() > end) throw new Error(`${phase}: no ${what} within ${wall / 1000} s`);
+    if (d.passed()) throw new Error(`${phase}: no ${what} within ${wall / 1000} s`);
     await sleep(ms);
   }
 }
@@ -262,18 +281,19 @@ const phases = {
     // The root's own move: without it a quiet root plans no run, and X never reaches a cruft generation.
     git(work, "fetch", "-q", remote(ROOT), "main");
     state.x.woke = Date.now();
+    state.x.woke_after = newestRun((await rootGc())?.runs ?? []);
     git(work, "push", "-q", remote(ROOT), "FETCH_HEAD:refs/heads/wake");
     save();
     const c = await until("the root's cruft run", cruftRun, 15_000, 120_000 + LATE);
     state.x.cruft = c;
     save();
-    out({ phase: "wake", fork_pushes: n, pruned, woke: new Date(state.x.woke).toISOString(), cruft_run: c.index,
+    out({ phase: "wake", fork_pushes: n, pruned, woke: new Date(state.x.woke).toISOString(), after_run: state.x.woke_after, cruft_run: c.index,
       cruft_at: new Date(c.at).toISOString(), expires_from: new Date(c.at + WIN).toISOString() });
   },
 
   async race() {
     const hold = Number(process.env.F229_HOLD_MS ?? 240_000);
-    const wall = Date.now() + Number(args[0] ?? 2400) * 1000;
+    const wallD = deadline(Number(args[0] ?? 2400) * 1000);
     state.p = state.p ?? [];
     let i = state.p.length;
     // The generation holding X may expire WIN after the cruft run, and not before the young fork's `gc_start` plus
@@ -281,25 +301,29 @@ const phases = {
     const start2 = state.fork2
       ? (await until("the young fork's gc_start", async () => (await memberRoots(state.fork2))?.start, 15_000, 120_000 + LATE)).at
       : 0;
-    const earliest = Math.max(state.x.cruft.at, start2) + WIN;
+    // Both times are the edge's (`gc_runs`' `at`, `gc_start`'s `at`), turned into the orb's clock.
+    const off = await offset();
+    const earliest = toOrb(Math.max(state.x.cruft.at, start2) + WIN, off);
     const from = earliest - Number(process.env.F229_LEAD_MS ?? 30_000);
-    out({ phase: "race", cruft_at: new Date(state.x.cruft.at).toISOString(), young_start: start2 ? new Date(start2).toISOString() : null,
-      earliest: new Date(earliest).toISOString(), pushes_from: new Date(from).toISOString() });
+    out({ phase: "race", cruft_at_edge: new Date(state.x.cruft.at).toISOString(), young_start_edge: start2 ? new Date(start2).toISOString() : null,
+      earliest_orb: new Date(earliest).toISOString(), pushes_from_orb: new Date(from).toISOString() });
+    // The past-plan bound on the monotonic clock, from the expiring run's planned moment.
+    const late = deadline(Math.max(0, earliest - Date.now()) + 120_000 + LATE);
     for (;;) {
       const gc = await rootGc();
       if (gc?.expired != null) { process.exitCode = 5; return out({ phase: "race", error: `expired ${gc.expired} before the first push` }); }
       if (Date.now() >= from) break;
-      if (Date.now() > wall) { process.exitCode = 5; return out({ phase: "race", error: "the wall came before the earliest expiring run" }); }
+      if (wallD.passed()) { process.exitCode = 5; return out({ phase: "race", error: "the wall came before the earliest expiring run" }); }
       out({ phase: "race", waiting: summary(gc) });
       await sleep(Math.min(30_000, Math.max(1_000, from - Date.now())));
     }
     const inflight = [];
     let expiredAt = null, after = 0;
-    while (Date.now() < wall && after < 2) {
+    while (!wallD.passed() && after < 2) {
       // Planned: the expiring run within one planner pass of `earliest`.
-      if (expiredAt == null && Date.now() > earliest + 120_000 + LATE) {
+      if (expiredAt == null && late.passed()) {
         process.exitCode = 5;
-        out({ phase: "race", error: `no expiring run by ${new Date(earliest + 120_000 + LATE).toISOString()}` });
+        out({ phase: "race", error: `no expiring run within the planned moment plus ${(120_000 + LATE) / 1000} s` });
         break;
       }
       const before = (await rootGc())?.expired ?? null;
@@ -323,8 +347,8 @@ const phases = {
   },
 
   async young() {
-    // 4 minutes before the generation holding X comes due, fork again.
-    while (Date.now() < state.x.cruft.at + WIN - 240_000) await sleep(15_000);
+    // 4 minutes before the generation holding X comes due (an edge time, turned into the orb's clock), fork again.
+    await sleepUntil(toOrb(state.x.cruft.at + WIN - 240_000, await offset()));
     let f = await api("GET", `/api/v3/repos/${OWNER}/${FORK2}`);
     if (f.status === 404) f = await api("POST", `/api/v3/repos/${OWNER}/${ROOT}/forks`, { name: FORK2 });
     if (!f.json?.id) throw new Error(`young: fork ${f.status} ${f.text}`);

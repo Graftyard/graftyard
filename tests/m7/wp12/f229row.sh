@@ -156,9 +156,20 @@ revert)
     spend
   } 2>&1 | log ;;
 sweep)
-  { GRAFT_EDGE=https://$EH INSTALL=graft-m2b BED_TOKEN_FILE=$M/bed.token python3 tests/fanout/teardown.py --sweep; echo "sweep exit $?"
-    echo "shard containers running: $(running)"
+  # F332: `/_bed/kill?repo=N` re-derives the shard's name from repository N's network now, so a shard named for a
+  # fork's own id (`git#S#net:<fork>`, started by a read before the edge knew the fork's network) is not the one it
+  # tears down: it answers 200 and the container keeps running (run 4b, net:65554). Until that is fixed, a sweep that
+  # leaves any shard running goes again through `--shardkill`, which names the object itself, and the step fails if
+  # one is still up.
+  { T() { GRAFT_EDGE=https://$EH INSTALL=graft-m2b BED_TOKEN_FILE=$M/bed.token python3 tests/fanout/teardown.py --sweep "$@"; }
+    T; rc=$?; echo "sweep exit $rc"
+    if [ "$rc" != 0 ] || [ "$(running)" != 0 ]; then
+      echo "F332: a shard is still running after the bed kills; --shardkill"
+      T --shardkill; rc=$?; echo "shardkill sweep exit $rc"
+    fi
+    left=$(running); echo "shard containers running: $left"
     spend
+    [ "$rc" = 0 ] && [ "$left" = 0 ] || { echo "SWEEP FAILED: $left shard containers still running"; exit 2; }
   } 2>&1 | log ;;
 *) echo "step: state image site1 edge site2 siteoff revert sweep spend"; exit 2 ;;
 esac
