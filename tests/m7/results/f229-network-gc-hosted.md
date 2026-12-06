@@ -193,6 +193,53 @@ row**, so per the lead's standing rule no run 4c is planned until the lead has t
 - F332's teardown guard: `f229row.sh sweep` reruns `--shardkill` when a shard is still running and fails the step if
   one is still up, and `f229chain.sh` logs `SWEEP FAILED` and leaves `sweep.failed`.
 
+## Run 4c (`f229v`, 2026-12-06): every line ran
+
+Run 4c ran on the lead's GO of 2026-12-06, from main `3ab338a2` with run 4's site build, $0.50 stop. Names `f229v`,
+root 65555, fork 65556 and young fork 65557. Raw logs: `tests/m7/raw/f229v/`.
+
+**The clock fix holds.** `wake` read the root's newest run (15) before its root push and took the next run that wrote a
+generation, 28 (09:12:09Z edge). `young` and `race` each measured `orb_minus_edge_ms` at 69.4 s and converted through
+it.
+
+**What the product did** (root log and `/_bed/identity` `ranges`, edge times):
+
+| Root index | Time | What |
+| --- | --- | --- |
+| 28 | 09:12:09Z | Network run, the cruft run: member 65556's packs `…YX5J…QR3XH2VD` and `…YYG4…QR3XH2VD` consumed; kept the live pack and a generation (`…M3A318MX`) |
+| 33 to 36 | 09:22:16Z to 09:28:35Z | Network runs, `expired: false`, both forks members; site a logged `expiry withheld: … is young` at each (09:22:14Z to 09:28:33Z) |
+| 37 | 09:30:41Z | Network run, `expired: true`, members 65556 and 65557; consumed `…ZYDB…M3A318MX` and `…3CS5754V` |
+| 38 | 09:33:50Z | Network run, `confirms: 37`; the fork's `Seen` is `[37, 29]` |
+
+The young fork's `gc_start` was 09:19:30Z, so 09:29:30Z was the earliest an expiring run could commit; 37 was the
+next planner pass.
+
+| Line | Run 4c |
+| --- | --- |
+| 1. The network run | **Pass.** Run 37, `expired: true`, members 65556 and 65557 |
+| 2. The three-step race | **Pass, on the 503 branch.** P0, P1 and P2 validated before run 37 (walked 36), were held 240 s and were refused `GcBehind` 503 ("at 36, GC expired at 37") after it committed. None committed, so no commit could miss X. The harness does not retry them. P3 and P4, sent after run 37, failed validation with a 422 (`did not receive expected object 8cbc03f6…`): their thin base was x's tree, which had legitimately expired |
+| 3. No object lost | **Pass.** Clones of the fork, the young fork and the root, pinned to shards 0, 1 and 2 and unpinned, all fsck `ok`. The one committed P (the guard's plain push) is present in all of them. X is absent everywhere, which is correct because no raced P reached it |
+| 4. The confirming run | **Commit half passes.** The fork's `Seen` is 37 and run 38 confirms 37; `confirmed` reads 37. The live pack (`…SECBYVH6`, in buckets a and b; c answers 404, so it is not stored there) does not hold X. That is correct, because no committed push reached X before run 37 expired it. The line's X clause assumed a P that committed |
+| 5. The sweeper waits | **Pass for the packs run 37 held; the line's wording is wrong about F.** `…M3A318MX` and `…3CS5754V` were in every bucket at every 2-minute read through 09:36:52Z, after the confirming run, and were gone by 10:02Z, after 38's keep ended (09:43:50Z); site a's 09:45 sweep deleted 87. F (`…AC0N62DH`) and member pack `…YYG4` were gone by 09:32:45Z, before run 38 (`heads` `F_gone_before_confirm: true`). Each had already been replaced by a run that no expiry holds. F was replaced by the fork's own run 16 (09:02:30Z, `covered` 14, at or past F's marker index 13, F not kept). `…YYG4` was replaced by root run 28, the first network run that names it (`member_deletable`). That is the `deletable` rule: a pack goes once any unheld run that replaced it is `consumed_keep_ms` old, because that run's packs hold its objects. X went from F into the fork's generation, then into root run 28's generation `…ZYDB…M3A318MX`, which run 37 held [inference: run 28 is the run `wake` picked for writing X's generation; its `.idx` was gone before it could be read] |
+| 6. The rescue | Not exercised. 0 `rescue` and 0 `rescue missed` lines on any site |
+| 6b. The young member | **Pass.** 4 `is young` and 4 `expiry withheld` lines on site a, 09:22:14Z to 09:28:33Z. The first expiring run (37) committed after the young fork's `gc_start` plus the window |
+| 7. The fork guard | **Pass.** `walked` forced to 0: 503 `GcBehind` ("at 0, GC expired at 37"). The same push with no override committed |
+
+**Teardown, from inside.**
+- The site-off day (09:37Z) left sites a, b and c with only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`.
+  `GET /api/v3/meta` answered 200.
+- The edge was rolled back to `ce30b589`, with the bindings the same as before the row.
+- Shard sweep (09:40:08Z): `/_bed/kill` answered 200 for `git#0`, `git#1` and `git#2` of `net:65555`, then "no shard
+  container running", exit 0. **F332's `--shardkill` fallback did not fire**: the sweep log has no `F332:` line. 0 shard
+  containers were running at the recheck, and again just after 10:02Z through the containers API.
+- In each site's next */15 sweep, the counts of `Too many API requests`, `sweep failed`, `fold audit failed`, `rescue
+  missed` and `not committed` were all 0.
+- The chain stopped its own orb service at 09:53:13Z.
+
+**Spend:** $0.19 of the $0.50 stop. graft-m2b's total for the day was $1.00 at 09:53Z.
+
+Nothing was deleted on graft-m2b. Leftover repositories: 65555 to 65557.
+
 ## Teardown read-back (run 3, from inside)
 
 - **Site-off day** (19:31:50Z): sites a, b and c carry only `GRAFTYARD_AUDIT`, `SHARD_INSTANCE` and `SITE_ID`, with
@@ -215,6 +262,7 @@ on that branch build with GC off. The next graft-m2b site day from main replaces
 | **All three** | **$0.93 of the $1 stop** (graft-m2b today $2.34 at 19:53Z) |
 | 4 (`f229t`, 2026-12-06) | $0.07 of its own $0.50 stop |
 | 4b (`f229u`, 2026-12-06) | $0.23 of its $0.43 stop |
+| 4c (`f229v`, 2026-12-06) | $0.19 of its $0.50 stop |
 
 Leftover repositories on graft-m2b (GC rows, GC off): 65542 to 65544 (run 1), 65545 to 65547 (run 2) and 65548 to
 65550 (run 3).
