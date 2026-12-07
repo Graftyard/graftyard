@@ -253,7 +253,7 @@ down)
   # its row's own tcp/2222 app by hostname: nothing here deletes an app.
   [ -f "$L/spectrum-before.json" ] && [ ! -f "$L/reverted" ] && revert
   bash "$0" canary-del
-  [ -f "$L/src-last" ] || m7p src-down
+  [ -f "$L/src-last" ] || SRC_DOWN_FORCE=1 m7p src-down
   m7t down
   echo "spectrum: $(app)" | log teardown
   for a in "$CLOUDFLARE_ACCOUNT_ID:CLOUDFLARE_API_TOKEN" "$CLOUDFLARE_VAULT_ACCOUNT_ID:CLOUDFLARE_VAULT_API_TOKEN"; do
