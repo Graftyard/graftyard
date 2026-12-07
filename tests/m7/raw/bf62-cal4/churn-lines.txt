@@ -1,0 +1,36 @@
+# Lines the three members of repo:196608 logged during the load (seconds from the load's start, 09:41:20.458Z; site a=0, b=1, c=2). Repeats of one line at one time are shown once.
+53.7 a member repo:196608#1#f0 65f5d707948d6d7e1f46ade5bc874c0d2a81419101a00a6295bfc4eeba5fbc63 alarm slow over 500ms: family 1906ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1906ms
+53.7 a repo:196608#1#f0 alarm steps over 100ms: hookseq 158ms, activity 109ms, repo_audit 197ms, actions_trigger 273ms, snap 962ms; alarm 1906ms
+70.6 a member repo:196608#1#f0 65f5d707948d6d7e1f46ade5bc874c0d2a81419101a00a6295bfc4eeba5fbc63 alarm slow over 500ms: family 7211ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 7211ms
+70.6 a repo:196608#1#f0 alarm steps over 100ms: split 1780ms, load 1164ms, prsync 1804ms, merge_queue 1573ms, hookseq 210ms, activity 203ms, email 255ms, snap 154ms; alarm 7211ms
+73.5 a member repo:196608#1#f0 65f5d707948d6d7e1f46ade5bc874c0d2a81419101a00a6295bfc4eeba5fbc63 sync slow: 2354ms; 33 statements, 2436 B, leader true
+73.6 a member repo:196608#1#f0 65f5d707948d6d7e1f46ade5bc874c0d2a81419101a00a6295bfc4eeba5fbc63 alarm slow over 500ms: family 2800ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2800ms
+73.6 a repo:196608#1#f0 alarm steps over 100ms: load 224ms, hookseq 2212ms, activity 228ms; alarm 2800ms
+77.8 c member repo:196608#1#f2 5c7231898d99e4ed78f6b7747b14ccefaba099b436589bf889db7a3886b987bc sync slow: 1268ms; 24 statements, 2499 B, leader false
+86.0 a member repo:196608#1#f0 65f5d707948d6d7e1f46ade5bc874c0d2a81419101a00a6295bfc4eeba5fbc63 alarm slow over 500ms: family 9560ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 9560ms
+86.0 a repo:196608#1#f0 alarm steps over 100ms: hookseq 382ms, activity 2896ms, email 2302ms, insights 2232ms, repo_audit 1274ms, actions_trigger 379ms; alarm 9560ms
+86.4 b mem high {"at":1796636566883,"total":16839071,"calls":440,"answers":15687054,"held":0,"log":1151577,"wasmMb":31.260672}
+97.4 b insights 196608: refused: NotLeader(NotLeader { term: Term(4), leader: None, config: Some((Index(1), Normal(Placement { voters: [Member { site: SiteId(0), kind: Full, slot: 0, generation: 1, do_name: "repo:196608#1#f0" }, Member { site: Sit
+98.0 b member repo:196608#1#f1 0c725b1a4bede38f7970bb378a194b535a0bb23d93a2acd2880f870e77762ce1 alarm slow over 500ms: family 11614ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 11614ms
+98.0 b repo:196608#1#f1 alarm steps over 100ms: merge_queue 1194ms, hookseq 1086ms, email 221ms, insights 5409ms, repo_audit 3702ms; alarm 11614ms
+105.8 c member repo:196608#1#f2 5c7231898d99e4ed78f6b7747b14ccefaba099b436589bf889db7a3886b987bc alarm slow over 500ms: family 3583ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3583ms
+105.8 c repo:196608#1#f2 alarm steps over 100ms: split 2301ms, load 1178ms; alarm 3583ms
+117.3 c member alarm repo:196608#1#f2 5c7231898d99e4ed78f6b7747b14ccefaba099b436589bf889db7a3886b987bc: TransferStarted { to: SiteId(0), why: Home }
+118.7 c graftyard member storage write failed
+129.7 a member repo:196608#1#f0 65f5d707948d6d7e1f46ade5bc874c0d2a81419101a00a6295bfc4eeba5fbc63 sync slow: 2518ms; 10 statements, 612 B, leader true
+131.8 a insights 196608: refused: NotLeader(NotLeader { term: Term(6), leader: None, config: Some((Index(1), Normal(Placement { voters: [Member { site: SiteId(0), kind: Full, slot: 0, generation: 1, do_name: "repo:196608#1#f0" }, Member { site: Sit
+137.4 b member repo:196608#1#f1 0c725b1a4bede38f7970bb378a194b535a0bb23d93a2acd2880f870e77762ce1 sync slow: 2058ms; 138 statements, 7136 B, leader true
+138.6 b Durable Object's isolate exceeded its memory limit and was reset.
+149.4 b Durable Object's isolate exceeded its memory limit and was reset.
+189.6 c member alarm repo:196608#1#f2 5c7231898d99e4ed78f6b7747b14ccefaba099b436589bf889db7a3886b987bc: StepDown { why: CommitErrors { calls: [(SiteId(0), 50, 3), (SiteId(1), 50, 3)] }, to: None }
+192.1 c graftyard member storage write failed
+194.9 b member repo:196608#1#f1 0c725b1a4bede38f7970bb378a194b535a0bb23d93a2acd2880f870e77762ce1 alarm slow over 500ms: family 823ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 823ms
+194.9 b repo:196608#1#f1 alarm steps over 100ms: split 799ms; alarm 823ms
+207.1 b member repo:196608#1#f1 0c725b1a4bede38f7970bb378a194b535a0bb23d93a2acd2880f870e77762ce1 alarm slow over 500ms: family 1791ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1791ms
+207.1 b repo:196608#1#f1 alarm steps over 100ms: split 864ms, load 759ms, prsync 128ms; alarm 1791ms
+219.5 b member alarm repo:196608#1#f1 0c725b1a4bede38f7970bb378a194b535a0bb23d93a2acd2880f870e77762ce1: TransferStarted { to: SiteId(0), why: Home }
+220.2 b insights 196608: refused: NotLeader(NotLeader { term: Term(11), leader: None, config: Some((Index(1), Normal(Placement { voters: [Member { site: SiteId(0), kind: Full, slot: 0, generation: 1, do_name: "repo:196608#1#f0" }, Member { site: Si
+225.2 a member repo:196608#1#f0 65f5d707948d6d7e1f46ade5bc874c0d2a81419101a00a6295bfc4eeba5fbc63 alarm slow over 500ms: family 1936ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1936ms
+225.2 a repo:196608#1#f0 alarm steps over 100ms: split 243ms, load 726ms, hookseq 778ms; alarm 1936ms
+226.0 a member repo:196608#1#f0 65f5d707948d6d7e1f46ade5bc874c0d2a81419101a00a6295bfc4eeba5fbc63 alarm slow over 500ms: family 668ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 668ms
+226.0 a repo:196608#1#f0 alarm steps over 100ms: split 431ms, load 116ms, prsync 119ms; alarm 668ms

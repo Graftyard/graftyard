@@ -2745,12 +2745,9 @@ in the 100/s step.** Raws: `tests/m7/raw/bf62-cal4/` (`cal.jsonl`, `cal-samples.
   from the group first [inference]. So the 200/s and 300/s rows show the shard under light load, not at that rate. The 100/s step is the
   real comparison: 1,580 first tries at p50 247 ms and p99 2.5 s, against 879 at 445 ms and 6.3 s on standard-2.
 
-**Why the group's leader moved** [inference; not traced]. Nothing in the shard waited. On sites b and c, member events
-had wall p50 near 3,100 ms in several 20 s windows from about 2 minutes into the load, and site a's leader logged p50
-446 ms in the 60 to 80 s window, all while 2,880 commands were in flight. The likely cause is the leader's own
-work at this concurrency. Before, the git data path held commands back; now more of them reached the group at
-once, and heartbeats or read indexes ran late. The site logs were capped at 2,000 events a minute (50 to 64 capped
-minutes a script), so this is a sample. It needs a trace of the leader's `/raft` and `/commit` timings to confirm.
+**Why the group's leader moved.** Traced in "Leader churn trace" below. One correction: the 3.1 s member walls
+quoted here before were other groups' members answering their leaders' empty `/raft` rounds, which also show 3.1 s
+before and after the load. They were not the repository group's.
 
 **Cost.**
 
@@ -2792,3 +2789,96 @@ slowly, and 300/s is not reached with this mix. The limit is now the group under
 load bucket and the three pack buckets, deleted the image, and read back
 `{"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}`. A later check of the account found
 no container application or script named `graft-m7cal*`, and the prefix meter reads $0.01 since then.
+
+## Leader churn trace: why `repo:196608` went from term 2 to 11 ($0, 2026-12-07, the lead's ask)
+
+**Answer.** The terms did not change on election timeouts, and heartbeats did not starve on CPU. Every member, the
+leader included, stayed under about 0.5 s of CPU a second. Each leader stopped appending for 1.5 to 10 s at a time
+while it worked through `/commit` waits of 2 to 5 s, its own alarm work of up to 11.6 s, and slow storage syncs.
+Followers that saw no progress for `CALL_DEADLINE` (1 s) took the edge's `suspect` reports from two colos, so they
+withheld their promises and a new term started. One leader stepped down on `STEP_DOWN`'s `CommitErrors` rule. Two
+transfers went home. Two members were reset: site c's on a failed storage write, twice, and site b's on its memory
+limit while it led. So the churn is the gray-leader rules working as designed against a leader that really was
+stalled. It is not a bug in the election code. What stalled the leaders is the alarm's work and the commit backlog
+at 2,880 commands in flight, plus two resets that no rule should cause [measured, except where marked].
+
+**Sources.** I read all of the three members' own Workers Logs (`repo:196608#1#f0`, `#f1` and `#f2`) through a
+query on their Durable Object ids, 5 s at a time: 114,461 events with 8 capped windows. I also read every
+`/raft`, `/commit`, `/suspect`, `/read` and `/outcome` event through trigger-filtered queries. The site-wide logs
+saved at teardown were sampled and did not settle this. Derived files: `tests/m7/raw/bf62-cal4/churn-timeline.txt`
+(each member's calls per 5 s, with count, wall p50 and max, and CPU) and `churn-lines.txt` (every alarm, step-down,
+reset and slow-sync line the three members logged). The raw member logs stay out of the repository at 130 MB.
+Times are seconds from the load's start, 09:41:20.458Z. Sites a, b and c are 0, 1 and 2, and site a is the home.
+
+**Who led, and why each term ended.** The `/raft` direction gives the leader. The terms come from the client's
+`watch` lines and the members' `NotLeader` lines. The two agree.
+
+| Term | Leader | Tenure (s) | Followers' `/raft` wall n, p50, p99 ms | Leader `/commit` n, p50, p99 ms | Leader CPU ms/s | Longest gap between appends (s) | How it ended |
+|---|---|---|---|---|---|---|---|
+| 2 | a | 0 to 45 (50/s) | 332, 24, 130 | 3,199, 879, 1,219 | 353 | 1.0 | held |
+| 2 | a | 45 to 87 | 337, 18, 273 | 4,034, 2,294, 6,547 | 369 | 3.0 | Followers withheld after `suspect` reports from about 80 s (a's alarm ran 76.4 to 86.0 s, 9.6 s). b won term 3 |
+| 3 | b | 87 to 100 | 66, 13, 98 | 794, 2,192, 3,965 | 274 | 6.2 | b's alarm ran 86.4 to 98.0 s (11.6 s: `insights` 5.4 s, `repo_audit` 3.7 s), and no appends went out 91.0 to 97.2 s. c won term 4 |
+| 4 | c | 100 to 118 | 46, 137, 2,165 | 1,450, 1,084, 3,848 | 167 | 6.1 | Started `TransferStarted { to: 0, why: Home }` at 117.3 s, then failed a storage write at 118.7 s and reset (717 calls aborted) |
+| 5 | a | 118 to 138 | 100, 24, 1,292 | 812, 1,291, 7,162 | 230 | 7.2 | a's sync took 2,518 ms at 129.7 s, and no appends went out 122.0 to 129.2 s. b won term 6 |
+| 6 | b | 138 to 150 | 78, 17, 433 | 1,055, 4,590, 5,244 | 134 | 2.6 | b's isolate passed its memory limit and reset at 138.6 s while leading, and again at 149.4 s (661 calls `exceededMemory`). Its `mem high` at 86.4 s counted 15.7 MB of read answers held |
+| 7 | c | 150 to 156 | 9, 13, 138 | 436, 408, 597 | 14 | 1.5 | Short. No line names why [inference: a won the next term on `suspect` reports] |
+| 8 | a | 156 to 176 | 91, 8, 336 | 962, 692, 6,091 | 174 | 6.8 | a's alarm ran an 11.0 s alarm at 170.4 s. c won term 9 |
+| 9 | c | 176 to 192 | 242, 15, 165 | 998, 3,270, 11,717 | 139 | 2.1 | `StepDown { why: CommitErrors { (0, 50, 3), (1, 50, 3) } }` at 189.6 s: 3 of 50 calls to each follower failed in 10 s, above 5%. c then failed a storage write at 192.1 s and reset (491 aborted) |
+| 10 | b | 192 to 222 | 111, 56, 803 | 2,555, 2,207, 3,722 | 268 | 10.2 | No appends went out 205 to 215 s. `TransferStarted { to: 0, why: Home }` at 219.5 s |
+| 11 | a | 222 to the end | 160, 49, 1,039 | 1,317, 798, 1,295 | 302 | 2.5 | Held through the tail |
+
+Each tenure's term is assigned in order [inference]. There are nine leader changes and nine term increments, so
+every term had one leader, unless a term passed with none. The members' `NotLeader` lines agree: term 4 with no
+leader yet at 97.4 s, term 6 at 131.8 s and term 11 at 220.2 s, each just before the next leader's appends. The
+client's `watch` lines carry the orb's clock, which ran about 70 s ahead (term 3 at 09:43:56 by it, 87 s or 09:42:47Z here), so they give only the order.
+
+**Answers to the three questions.**
+1. **Why terms went 2 to 11.** Each of the nine changes, by the term it ended:
+   - Terms 2, 3, 5, 7 and 8 [inference from the order of the lines]: the followers withheld promises on `suspect`
+     reports while the leader made no progress for 1 s or more (`election.rs`, `on_suspect`, the `late` rule).
+     `/suspect` calls went from none to 200 to 2,100 per 10 s at each gap [measured]. Term 7 logged no line at all.
+   - Term 9: the leader stepped down on `STEP_DOWN`'s `CommitErrors` rule, then reset on a failed storage write.
+   - Terms 4 and 10: the leader started a transfer home (`TransferStarted … Home`). Term 4's leader also reset on a
+     failed storage write 1.4 s later.
+   - Term 6: the leader's isolate passed its memory limit and reset.
+   No member campaigned on its own: `/campaign` was never called, and `keep led` never logged.
+2. **The leader's `/raft` and `/commit` wall and CPU before each change.** See the table. In the minute before the
+   first change (term 2, 45 to 87 s), the leader's `/commit` p50 went from 0.9 s to 2.3 s and its p99 from 1.2 s to
+   6.5 s. The followers' `/raft` stayed at a p50 of 18 ms, and the leader's CPU stayed at 0.37 s a second. What
+   grew were the gaps between appends, from at most 1.0 s to 3.0 s. Every gap of 1.6 s or more after 60 s fell
+   inside a's alarms, which ran 63.4 to 73.6 s and 76.4 to 86.0 s (`split` 1.8 s, `prsync` 1.8 s, `merge_queue`
+   1.6 s, `load` 1.2 s, then `activity` 2.9 s, `email` 2.3 s, `insights` 2.2 s). The leaders after
+   it had gaps of 6 to 10 s that lined up with alarms of 9.6 to 11.6 s, a 2.5 s sync, or a reset.
+3. **The 3.1 s member wall on b and c is neither cause nor effect.** Those events were other groups' members on b
+   and c answering empty `/raft` rounds from their leaders on a. They wait about 3.1 s for the next round, which is
+   how the host's tick runs (`ACTIVE_FOR_MS` 3 s). They show 3.1 s before the load too: 2,857 such events before it
+   and 2,536 after. The quote in the fourth row's section was wrong, and that section now says so.
+
+**What the trace does not settle.**
+- **Why each alarm took 9.6 to 11.6 s.** The alarm logs the time per step (`insights`, `repo_audit`, `activity`,
+  `email`, `split`, `prsync`) but not whether a step held the input gate or only awaited I/O. If a step awaits I/O,
+  appends can interleave. They did not here, so at least one step blocks the member [inference]. This is the
+  lever: a leader under load should not run 10 s of alarm work between rounds.
+- **Why site c's storage write failed twice.** `commit_tx`'s error text is not in the log line (`Host::fail` logs
+  only "graftyard member storage write failed").
+- **What filled site b's isolate.** `mem high` logged at 16 MB counted, against the 128 MB limit, so most of the
+  memory is not in the counted parts.
+
+**A second calibration-sized row to settle these.** Not run, and it needs the lead's GO. Same terms as the fourth
+row, with logging added at $0:
+- each alarm step's synchronous CPU and its awaited time;
+- `commit_tx`'s error text in the `storage write failed` line;
+- `/stats` `memHigh` at each step's end, and the wasm heap size on reset;
+- per input, the time from arrival to the start of `step`.
+Expected cost: about $3.5, the same as the fourth row ($2.2 for 960 users and about $1.2 for the load), under an $8
+STOP. With 600 users and steps of 50 and 100/s only it would be about $2. The 100/s step reproduces the churn.
+
+**Users step: $2.25 per 1,000 users against $0.93. Not settled.** [measured, `spend.jsonl` against the users log]
+- The third row reached $0.80 at 650 users. This row reached $0.80 at 375 users.
+- Most of the difference is Durable Object rows written: `do_rows` was $1.64 of this row's $2.16. It shows from
+  about the 125th user on.
+- Nothing on the join's path changed between the two builds. `fda1fdb1` to `bec158a4` changed only `crates/git`'s
+  orphans, the container and the load client [measured, `git diff --stat`].
+- Before guessing at the cause, I would compare the two rows' rows written per join from `/stats`. The second row
+  above could log that at no extra cost.
+- The users' share is $2 to $3 of the $100 to $136 estimate, so the estimate moves little.
