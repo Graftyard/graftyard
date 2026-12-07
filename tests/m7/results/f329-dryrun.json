@@ -1,0 +1,148 @@
+{
+  "at": 1796615404454,
+  "delete": false,
+  "networks": [
+    {
+      "by_bucket": {
+        "graft-m2b-site-a-packs": {
+          "bytes": 458260931,
+          "objects": 3162,
+          "packs": 3162
+        },
+        "graft-m2b-site-b-packs": {
+          "bytes": 454509525,
+          "objects": 3145,
+          "packs": 3145
+        },
+        "graft-m2b-site-c-packs": {
+          "bytes": 456786752,
+          "objects": 3153,
+          "packs": 3153
+        }
+      },
+      "delete": {
+        "bytes": 1369557208,
+        "objects": 9460,
+        "packs": 3162
+      },
+      "marked": 1236,
+      "named": 1236,
+      "named_unmarked": 0,
+      "network": 131394,
+      "no_meta": 0,
+      "open_window": 0,
+      "rows": {
+        "repo:131394": 1423
+      },
+      "young": 0
+    },
+    {
+      "by_bucket": {
+        "graft-m2b-site-a-packs": {
+          "bytes": 736016410,
+          "objects": 1558,
+          "packs": 1558
+        },
+        "graft-m2b-site-b-packs": {
+          "bytes": 735360157,
+          "objects": 1541,
+          "packs": 1541
+        },
+        "graft-m2b-site-c-packs": {
+          "bytes": 735194141,
+          "objects": 1542,
+          "packs": 1542
+        }
+      },
+      "delete": {
+        "bytes": 2206570708,
+        "objects": 4641,
+        "packs": 1559
+      },
+      "marked": 4332,
+      "named": 4332,
+      "named_unmarked": 0,
+      "network": 131396,
+      "no_meta": 0,
+      "open_window": 0,
+      "rows": {
+        "repo:131396": 2659
+      },
+      "young": 0
+    },
+    {
+      "by_bucket": {
+        "graft-m2b-site-a-packs": {
+          "bytes": 595438116,
+          "objects": 2094,
+          "packs": 2094
+        },
+        "graft-m2b-site-b-packs": {
+          "bytes": 589116027,
+          "objects": 1943,
+          "packs": 1943
+        },
+        "graft-m2b-site-c-packs": {
+          "bytes": 593655270,
+          "objects": 2051,
+          "packs": 2051
+        }
+      },
+      "delete": {
+        "bytes": 1778209413,
+        "objects": 6088,
+        "packs": 2094
+      },
+      "marked": 2951,
+      "named": 2951,
+      "named_unmarked": 0,
+      "network": 131406,
+      "no_meta": 0,
+      "open_window": 0,
+      "rows": {
+        "repo:131406": 2579
+      },
+      "young": 0
+    },
+    {
+      "by_bucket": {
+        "graft-m2b-site-a-packs": {
+          "bytes": 694959628,
+          "objects": 1094,
+          "packs": 1093
+        },
+        "graft-m2b-site-b-packs": {
+          "bytes": 694131052,
+          "objects": 1077,
+          "packs": 1076
+        },
+        "graft-m2b-site-c-packs": {
+          "bytes": 693303121,
+          "objects": 1054,
+          "packs": 1053
+        }
+      },
+      "delete": {
+        "bytes": 2082393801,
+        "objects": 3225,
+        "packs": 1094
+      },
+      "marked": 2572,
+      "named": 2572,
+      "named_unmarked": 0,
+      "network": 131408,
+      "no_meta": 0,
+      "open_window": 0,
+      "rows": {
+        "repo:131408": 2807
+      },
+      "young": 0
+    }
+  ],
+  "refused": [
+    {
+      "network": 131410,
+      "refused": "repo:131410: no log read"
+    }
+  ]
+}
