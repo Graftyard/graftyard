@@ -2097,6 +2097,8 @@ It also builds managed mode's agents account per cell with per-tenant App keys (
 
 **BF-62 plans after the verdict (2026-12-06, at $0, `tests/m7/results/m7-wp4-bf62.md`, "BF-62 after the verdict"), the lead's rulings: the scaled row does not stand in, and merges and `PutInsight` are metadata writes.** The full-size row needs a load client of about 1,000 commands in flight and about 300 actors, since `DEMOTE_PER_MIN` makes one user's commands Agent class. A calibration row at 50 to 300 commands/s comes first (about $8, the lead's GO). The full row is about $140 to $345, the operator's. The insights 503s are followers more than `FOLLOWER_WAIT` behind while their storage syncs took about 2 s during the seed, in every run; the merges' `warming` 503s are G39's catch-up lag, with `make_room` at 0.5 to 1.5 s a piece. `MetaHalf`'s whole-table check is planned, not built.
 
+**BF-62's $0 pieces (2026-12-06, branch `bf62-client`, the lead's GO, `tests/m7/results/m7-wp4-bf62.md`, "BF-62's $0 pieces"):** a Worker load client (`tests/m7/wp4/load/`): N Durable Object clients send BF-62's mix in rate steps, each as its share of many users, so no actor passes `DEMOTE_PER_MIN`. `users.mjs` mints the users and joins them to the repository as collaborators. The whole-table `MetaHalf` check is `graftyard_git::split::check_page` with a test-faults `/bench_seed {"halfcheck"}` route; natively it fills every moved row of a split parent with committed, edited and deleted rows, and counts each planted fault once. The calibration row (`run7.sh cal`) runs on a fresh `graft-m7cal` prefix.
+
 **Acceptance.**
 
 | Row | Measurement | Pass | Fail |

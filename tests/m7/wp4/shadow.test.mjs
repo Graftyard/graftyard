@@ -31,7 +31,9 @@ function declared(src) {
 }
 
 test("no driver redeclares a name it imports", () => {
-  const files = readdirSync(dir).filter((f) => f.endsWith(".mjs") && !f.endsWith(".test.mjs"));
+  // The drivers here and in load/ (the Worker load client).
+  const files = [...readdirSync(dir), ...readdirSync(new URL("load/", dir)).map((f) => `load/${f}`)]
+    .filter((f) => f.endsWith(".mjs") && !f.endsWith(".test.mjs"));
   assert.ok(files.includes("row.mjs"));
   const found = files.flatMap((f) => {
     const src = readFileSync(new URL(f, dir), "utf8");

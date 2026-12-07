@@ -1,0 +1,164 @@
+// The BF-62 load client's tests: `node --test tests/m7/wp4/load/cal.test.mjs` from the worktree root (the workerd half
+// needs tests/m0's wrangler and is skipped with a note without it).
+//   - The mix is row.mjs `one(i)`'s: 70/10/10/10, a merge on the branch steps at r < 85, and issues only while under
+//     the cap.
+//   - Steps and users split as the driver relies on: every user in one client, the rate steps' boundaries inclusive at
+//     the start.
+//   - A short run of the real client in local workerd against a fake edge: the fleet's rate per step lands near the
+//     plan, every request goes as a seeded user under `token`, the users share the writes evenly, a branch step's
+//     calls come in order, the 503 count in the table equals the edge's, and nothing of a token reaches R2.
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
+import { WRITES_PER_COMMAND, config, fitSteps, kindOf, perUserPerMin, refusedTable, shedReason, stepAt, summarize, usersFor } from "./plan.mjs";
+
+const here = new URL(".", import.meta.url).pathname;
+
+test("the mix is row.mjs one(i)'s", () => {
+  const count = (cap) => {
+    const c = {};
+    let opened = 0;
+    for (let g = 0; g < 10_000; g++) {
+      const [k, merge] = kindOf(g, opened, cap);
+      if (k === "issue") opened++;
+      const key = k + (merge ? "+merge" : "");
+      c[key] = (c[key] ?? 0) + 1;
+    }
+    return c;
+  };
+  // Under the cap: 7,000 comments, 1,000 issues, 500 branch steps with a merge and 500 without, 1,000 releases.
+  assert.deepEqual(count(1e9), { comment: 7000, issue: 1000, "branch+merge": 500, branch: 500, release: 1000 });
+  // Cap 100: the first 100 issue slots open issues (g % 100 in 70..79 for g < 1,000), then those slots are branch
+  // steps with a merge, as row.mjs's `else if (r < 90)` makes them.
+  assert.deepEqual(count(100), { comment: 7000, issue: 100, "branch+merge": 1400, branch: 500, release: 1000 });
+  assert.ok(Math.abs(WRITES_PER_COMMAND - 1.95) < 1e-9);
+  // The client's order (`cal.mjs`: steps of 37 through the 100): any 60 consecutive commands hold 10 to 14 of the 20 (12 on average)
+  // branch steps, where in order (step 1) some 60 hold all 20, and every 100 hold the whole mix.
+  for (const [step, lo, hi] of [[37, 10, 14], [1, 0, 20]]) {
+    const branch = (c) => kindOf((c * step) % 100, 1e9, 1e9)[0] === "branch";
+    const counts = Array.from({ length: 100 }, (_, c0) => Array.from({ length: 60 }, (_, d) => branch(c0 + d)).filter(Boolean).length);
+    if (step === 37) assert.ok(Math.min(...counts) >= lo && Math.max(...counts) <= hi, `${Math.min(...counts)}..${Math.max(...counts)}`);
+    else assert.equal(Math.max(...counts), 20);
+  }
+});
+
+test("steps and users split as the driver relies on", () => {
+  const steps = [[50, 60], [100, 60], [300, 30]];
+  assert.equal(stepAt(999, 1000, steps), null);
+  assert.deepEqual(stepAt(1000, 1000, steps), { k: 0, rate: 50, from: 1000, to: 61_000 });
+  assert.equal(stepAt(61_000, 1000, steps).k, 1);
+  assert.equal(stepAt(150_999, 1000, steps).k, 2);
+  assert.equal(stepAt(151_000, 1000, steps), null);
+  const users = Array.from({ length: 300 }, (_, k) => k);
+  const all = Array.from({ length: 64 }, (_, i) => usersFor(i, 64, users));
+  assert.deepEqual(all.flat().sort((a, b) => a - b), users);
+  assert.ok(Math.max(...all.map((u) => u.length)) - Math.min(...all.map((u) => u.length)) <= 1);
+  // 300 a second over 300 users at 1.95 writes a command is 117 a minute each: past DEMOTE_PER_MIN. 600 users is 58.5.
+  assert.ok(perUserPerMin(300, 300, WRITES_PER_COMMAND) > 60 && perUserPerMin(300, 600, WRITES_PER_COMMAND) < 60);
+});
+
+test("the load's steps fit under its stop with the spend already on the meter", () => {
+  // The third row's plan at $189 a million: $0.425, $0.851, $1.701 and $1.701, $4.678 in all.
+  const plan = [[50, 45], [100, 45], [200, 45], [300, 30]];
+  assert.deepEqual(fitSteps(plan, 1.8, 7, 189), { kept: plan, dropped: [], projected: 6.48 });
+  // $2.40 after users: all four would reach $7.08, so the 300/s step goes, though it is not the costliest.
+  assert.deepEqual(fitSteps(plan, 2.4, 7, 189), { kept: plan.slice(0, 3), dropped: [[300, 30]], projected: 5.38 });
+  // At the stop exactly, a step does not run.
+  assert.deepEqual(fitSteps([[100, 10]], 6.811, 7, 189).kept, []);
+  assert.deepEqual(fitSteps(plan, 6.9, 7, 189), { kept: [], dropped: plan, projected: 6.9 });
+});
+
+test("shed reasons read as the edge words them", () => {
+  assert.equal(shedReason("the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)"), "shed");
+  assert.equal(shedReason("the repository's tier rows did not answer; retry (repo:196608: every member declined a read the leader never serves: overloaded (tierOff))"), "tierOff");
+  assert.equal(shedReason("the repository's tier rows did not answer; retry (repo:196608: the leader answered no member's read index: overloaded (unanswered))"), "unanswered");
+  assert.equal(shedReason("the merge's git cache is warming; retry"), "warming");
+  assert.equal(shedReason(undefined), "other");
+});
+
+test("summarize counts per step", () => {
+  const s = [[0, "comment", 10, "201", 0], [0, "cmd:comment", 10, "201", 0], [0, "release", 30, "503", 1], [0, "cmd:release", 30, "503", 1],
+    [0, "skipped", 0, "cap", 1], [0, "comment", 20, "0", 1], [0, "cmd:comment", 20, "0", 1]];
+  const [a, b] = summarize(s, [[1, 1], [2, 2]]);
+  assert.deepEqual([a.sentPerS, a.okPerS, a.s503, a.calls], [1, 1, 0, 1]);
+  assert.deepEqual([b.offeredPerS, b.sentPerS, b.okPerS, b.s503, b.s5xx, b.failed, b.skipped], [1.5, 1, 0, 1, 1, 1, 1]);
+  assert.deepEqual(b.kinds.release, { n: 1, p50: 30, p99: 30, codes: { 503: 1 } });
+});
+
+const WRANGLER = process.env.WRANGLER_CLI ?? resolve(here, "../../../m0/node_modules/wrangler/wrangler-dist/cli.js");
+
+test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 has no wrangler (npm install there)", timeout: 240_000 }, async (t) => {
+  const { unstable_dev } = await import(WRANGLER);
+  const dir = mkdtempSync(join(tmpdir(), "bf62cal-"));
+  const cfg = config({ name: "bf62cal-test", main: resolve(here, "fake.mjs"), flags: ["nodejs_compat"] });
+  cfg.durable_objects.bindings.push({ name: "EDGE", class_name: "FakeEdge" });
+  cfg.migrations[0].new_sqlite_classes.push("FakeEdge");
+  // 150 ms an answer: a client at 10 commands a second holds a few commands, each up to six calls, in flight.
+  cfg.vars = { TOKEN: "t0k3n-for-the-test", EDGE_DELAY_MS: "150" };
+  writeFileSync(join(dir, "wrangler.json"), JSON.stringify(cfg));
+  const w = await unstable_dev(cfg.main, { config: join(dir, "wrangler.json"), experimental: { disableExperimentalWarning: true }, logLevel: "error", persist: false });
+  t.after(() => w.stop());
+  const H = { authorization: "Bearer t0k3n-for-the-test" };
+  const post = async (path, body) => { const r = await w.fetch(path, { method: "POST", headers: H, body: JSON.stringify(body) }); assert.equal(r.status, 200, `${path}: ${await r.clone().text()}`); return r.json(); };
+  assert.equal((await w.fetch("/progress", { method: "POST", body: "{}" })).status, 401);
+
+  const users = Array.from({ length: 40 }, (_, k) => ({ login: `u${k}`, token: `ghp_secrettest${String(k).padStart(4, "0")}` }));
+  const n = 4, steps = [[10, 6], [20, 6]], t0 = Date.now() + 3_000;
+  await post("/start", { spec: { run: "rt", n, t0, steps, edge: `http://${w.address}:${w.port}/edge`, repo: "o/r", main: "a".repeat(40),
+    users, issues: 50, firstIssue: 4, issueCap: 5, maxInFlight: 40 } });
+  let ps;
+  for (let k = 0; k < 90; k++) {
+    await new Promise((r) => setTimeout(r, 1_000));
+    ps = await post("/progress", { run: "rt", n });
+    if (ps.every((p) => p.state === "done")) break;
+  }
+  assert.ok(ps.every((p) => p.state === "done"), JSON.stringify(ps.map((p) => p.state)));
+
+  const { keys } = await (await w.fetch("/list?prefix=runs/rt/", { headers: H })).json();
+  const chunks = [];
+  for (const k of keys) chunks.push(JSON.parse(gunzipSync(Buffer.from(await (await w.fetch(`/get?key=${encodeURIComponent(k)}`, { headers: H })).arrayBuffer())).toString()));
+  assert.equal(chunks.filter((c) => c.done).length, n, "one last chunk per client");
+  const samples = chunks.flatMap((c) => c.samples);
+  const log = await (await w.fetch("/edge/_fake/log")).json();
+  const table = summarize(samples, steps);
+
+  // The fleet's sent rate per step is the plan's within 15% (each client sends rate / n, evenly spaced).
+  for (const [k, [rate]] of steps.entries()) assert.ok(Math.abs(table[k].sentPerS - rate) <= rate * 0.15, `step ${k}: ${JSON.stringify(table[k]).slice(0, 300)}`);
+  assert.equal(table.reduce((s, x) => s + x.skipped, 0), 0, "no client hit its cap or fell behind");
+  // Every request went as one of the users, under `token`, and no user wrote more than twice the mean.
+  const who = new Map();
+  for (const e of log) { assert.ok(!e.who.startsWith("bad:"), e.who); who.set(e.who, (who.get(e.who) ?? 0) + 1); }
+  assert.ok(who.size === users.length, `users seen ${who.size}`);
+  const mean = log.length / users.length;
+  assert.ok(Math.max(...who.values()) <= 2 * mean, `a user wrote ${Math.max(...who.values())} times, the mean ${mean}`);
+  // The whole mix reached the edge, and a branch step's calls are in order: ref, tree, commit, PATCH ref, pull.
+  const kinds = new Set(samples.map((s) => s[1]));
+  for (const k of ["comment", "issue", "ref", "tree", "commit", "patch", "pr", "merge", "release", "cmd:comment", "cmd:branch", "cmd:issue", "cmd:release"]) assert.ok(kinds.has(k), `no ${k}`);
+  // Issues: each one the clients sampled reached the edge, and no client opened more than its cap.
+  const opened = log.filter((e) => e.method === "POST" && /\/issues$/.test(e.path)).length;
+  assert.ok(opened > 0 && opened <= n * 5 && opened === samples.filter((s) => s[1] === "issue").length, `issues ${opened}`);
+  const order = log.filter((e) => /\/git\/|\/pulls$/.test(e.path)).map((e) => `${e.method} ${e.path.replace(/.*\/repos\/o\/r/, "").replace(/heads\/.*/, "heads/b")}`);
+  assert.equal(order[0], "POST /git/refs");
+  // The table's 503 count is the edge's.
+  const edge503 = log.filter((e) => e.path.endsWith("/releases")).length;
+  assert.equal(samples.filter((s) => s[1] === "release").length, edge503);
+  assert.ok(table.reduce((s, x) => s + x.s503, 0) > 0 && table.reduce((s, x) => s + x.s503, 0) < edge503);
+  // The refused table counts each first answer: its 503s are the edge's, each a release, each with the shed reason the
+  // fake's message names, and split by step as the samples are.
+  const sums = chunks.filter((c) => c.done).map((c) => c.summary);
+  const refused = refusedTable(sums, steps);
+  assert.equal(refused.reduce((s, x) => s + x.s503, 0), samples.filter((s) => s[1] === "release" && s[3] === "503").length);
+  assert.deepEqual(refused.map((x) => x.s503), table.map((x) => x.s503));
+  for (const row of refused) {
+    assert.deepEqual(Object.keys(row.byCall).filter((c) => row.byCall[c]), row.s503 ? ["release 503"] : []);
+    assert.deepEqual(Object.keys(row.byReason), row.s503 ? ["shed 503"] : []);
+  }
+  // No token reached R2.
+  assert.ok(!JSON.stringify(chunks).includes("secret"));
+  assert.equal((await post("/forget", { run: "rt", n })).chunks, keys.length);
+  assert.ok((await post("/progress", { run: "rt", n })).every((p) => p.state === "idle"));
+  assert.deepEqual((await (await w.fetch("/list?prefix=runs/rt/", { headers: H })).json()).keys, [], "forget leaves no chunk");
+});

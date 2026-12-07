@@ -1,0 +1,6 @@
+{"tag":"users-before","site":0,"role":"leader","shedReads":0,"shedBy":{"answerBytes":0,"forgot":0,"heavyReads":0,"late":0,"readsMax":0,"rebuild":0,"unanswered":0}}
+{"tag":"users-before","site":1,"role":"follower","shedReads":1,"shedBy":{"answerBytes":0,"forgot":0,"heavyReads":0,"late":0,"readsMax":0,"rebuild":1,"unanswered":0}}
+{"tag":"users-before","site":2,"role":"follower","shedReads":0,"shedBy":{"answerBytes":0,"forgot":0,"heavyReads":0,"late":0,"readsMax":0,"rebuild":0,"unanswered":0}}
+{"tag":"users-after","site":0,"role":"leader","shedReads":0,"shedBy":{"answerBytes":0,"forgot":0,"heavyReads":0,"late":0,"readsMax":0,"rebuild":0,"unanswered":0}}
+{"tag":"users-after","site":1,"role":"follower","shedReads":211,"shedBy":{"answerBytes":0,"forgot":0,"heavyReads":0,"late":0,"readsMax":0,"rebuild":211,"unanswered":0}}
+{"tag":"users-after","site":2,"role":"follower","shedReads":235,"shedBy":{"answerBytes":0,"forgot":0,"heavyReads":0,"late":0,"readsMax":0,"rebuild":235,"unanswered":0}}

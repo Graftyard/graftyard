@@ -1292,6 +1292,11 @@ impl Family for Repo {
                 host.arm_in(0);
                 Some(Ok(crate::archive::set_cap(&body["archiveCap"])))
             }
+            // Test installs: one page of `MetaHalf`'s whole-table check (`crate::split::halfcheck`).
+            #[cfg(feature = "test-faults")]
+            "/bench_seed" if body.get("halfcheck").is_some() => {
+                Some(crate::split::halfcheck(host, &body["halfcheck"]).await)
+            }
             #[cfg(feature = "test-faults")]
             "/bench_seed" if body.get("openPr").is_some() => Some(crate::prsync::open_pr(host, &body["openPr"]).await),
             #[cfg(feature = "test-faults")]
