@@ -11,6 +11,9 @@
 #           is still torn down (by `down`), and no Spectrum request is sent;
 #   nopull  the vault never pulls: plan-wait fails at PLAN_WAIT_MAX (25 s here), the chain tears down, no Spectrum
 #           request;
+#   late    WINDOW_AT 150 s after the chain starts, with hold's configured limit 5 s (STEP_LIMITS): the chain must
+#           size hold's limit from WINDOW_AT and open the window no earlier than WINDOW_AT, as graft-m7f's fifth
+#           start's 3600 s limit would have killed a hold for a window 88 minutes away;
 #   skew    this orb's clock 65 s ahead of Cloudflare's (the stub's Date header, SKEW=65), as graft-m7f's on
 #           2026-12-07: the cutoff must be taken and waited for on Cloudflare's clock, or set B lands before the
 #           cutoff by Cloudflare's time and the stub's check.mjs fails as the real one did (3 of 14).
@@ -220,6 +223,14 @@ check empty 1 "src-down: refused, the vault holds 0 feed/ objects|chain: exit 1,
 fresh nopull; rc=$(run nopull nopull 1)
 check nopull 1 "plan-wait: no stable plan in 25 s|chain: exit 1, tearing down" "chain: src-down|w0: PUT" "$rc"
 [ -s "$S/reqs" ] && grep -q '^PUT' "$S/reqs" && { echo "  nopull: a PUT was sent"; fail=1; }
+
+fresh late; at=$(date -u -d "@$(( $(date +%s) + 150 ))" +%FT%TZ)
+rc=$(WINDOW_AT=$at STEP_LIMITS="hold=5" run late clean 1)
+check late 0 "hold: until $at|hold: released|w0: PUT|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|chain: done" "ran past" "$rc"
+w0=$(grep -m1 'MARK w0: PUT' "$L/marks.log" | cut -c1-20)
+if [ -z "$w0" ]; then echo "  late: no window"; fail=1
+elif [ "$(date -u -d "$w0" +%s)" -ge "$(date -u -d "$at" +%s)" ]; then echo "  late: w0 at $w0, WINDOW_AT $at"
+else echo "  late: the window opened at $w0, before WINDOW_AT $at"; fail=1; fi
 
 # The stub's API restarts with its Date header 65 s behind this orb's clock.
 kill "$SRV"; wait "$SRV" 2>/dev/null; SKEW=65 python3 "$D/api.py" >"$D/port" 2>"$D/api.err" & SRV=$!

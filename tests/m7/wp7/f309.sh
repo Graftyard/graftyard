@@ -271,6 +271,15 @@ chain)
   shift
   export CHAIN_SCRIPT=$root/tests/m7/wp7/f309.sh CHAIN_MAX=${CHAIN_MAX:-10800} STEP_DEFAULT=900
   export STEP_LIMITS=${STEP_LIMITS:-"build=1800 apply=1800 plan-wait=2700 hold=3600 window=660 check=1800"}
+  # hold's limit follows WINDOW_AT: the time from now until it, plus 900 s, and never less than the configured one.
+  # graft-m7f's fifth start (2026-12-07) reached hold at 19:47Z for a 21:15Z window under a fixed 3600 s limit, which
+  # would have killed hold, and torn the row down, at 20:47Z. A window the chain cannot reach is refused at the start.
+  if [ -n "${WINDOW_AT:-}" ]; then
+    until_w=$(( $(date -u -d "$WINDOW_AT" +%s) - $(date +%s) ))
+    h=$(sed -n 's/.*hold=\([0-9]*\).*/\1/p' <<<"$STEP_LIMITS"); h=$(( until_w + 900 > ${h:-0} ? until_w + 900 : ${h:-0} ))
+    STEP_LIMITS="$(sed 's/hold=[0-9]*//' <<<"$STEP_LIMITS") hold=$h"
+    [ $(( until_w + 1800 )) -lt "$CHAIN_MAX" ] || { echo "WINDOW_AT $WINDOW_AT is past CHAIN_MAX ($CHAIN_MAX s) less the window and down"; exit 1; }
+  fi
   [ -f "$L/cap" ] || echo 3 >"$L/cap"
   M7P_ROOT=$root bash tests/m7/wp7/m7p.sh chain "$@"
   ;;
