@@ -659,6 +659,11 @@ const RAFT_IN: usize = 512;
 /// `Stats::input_wait`'s length per route: a few minutes of a loaded leader's commits [guess].
 const INPUT_WAIT: usize = 4_096;
 
+/// F334: at most one `slow input` line per member this often, each naming the slow inputs it skipped. One per
+/// CALL_DEADLINE left 24 lines a follower in row (3)'s 100/s step [the lead's ask, 2026-12-07; a follower takes 10 to 20
+/// appends a second, so this names most of them].
+const SLOW_INPUT_LOG_MS: u64 = 100;
+
 impl Stats {
     /// A leader's apply, which frees the slot the next append takes.
     fn applied_at(&mut self, c: Clocks) {
@@ -691,7 +696,7 @@ impl Stats {
 
     /// F334: records one input's `[transit, to_step]` under `route` (`Host::reached_step`). For an input that waited
     /// CALL_DEADLINE or more on either, answers the slow inputs since the last line, which this one's line names, unless
-    /// a line went out less than CALL_DEADLINE before `now`.
+    /// a line went out less than SLOW_INPUT_LOG_MS before `now`.
     fn input_waited(&mut self, route: &'static str, w: &InputWait, now: u64) -> Option<u32> {
         let deadline = raft::CALL_DEADLINE.as_millis() as u64;
         let slow = w.transit >= deadline || w.to_step >= deadline;
@@ -716,7 +721,7 @@ impl Stats {
             return None;
         }
         let (last, unnamed) = self.slow_input_log;
-        if last != 0 && now.saturating_sub(last) < deadline {
+        if last != 0 && now.saturating_sub(last) < SLOW_INPUT_LOG_MS {
             self.slow_input_log.1 += 1;
             return None;
         }
@@ -1213,18 +1218,55 @@ impl Arrivals {
 pub struct Inbound {
     seq: Cell<u64>,
     open: Rc<Cell<usize>>,
+    /// F334: the handlers open per route code, 0 for any other path (`open_by`).
+    by: [Rc<Cell<usize>>; ROUTES.len() + 1],
+    /// The open count the last `open high` line named (`high`).
+    logged: Cell<usize>,
 }
+
+/// F334: an `open high` line once this many handlers are open in a member, and again each OPEN_LOG_STEP more [guess:
+/// row (3)'s site c held 978 open, most of them `/commit` and `/read`, three seconds before its memory reset].
+#[cfg(any(test, feature = "test-faults"))]
+const OPEN_LOG_FROM: usize = 200;
+#[cfg(any(test, feature = "test-faults"))]
+const OPEN_LOG_STEP: usize = 200;
 
 #[cfg(any(test, feature = "test-faults"))]
 impl Inbound {
     /// A request to `path` arrived: its `Entered` row's `index` (arrival number times 64 plus the route's code) and
     /// `ms` (the requests open, this one included), and a guard that counts it open until the handler drops it.
-    pub fn enter(&self, path: &str) -> (u64, u64, Counted) {
+    pub fn enter(&self, path: &str) -> (u64, u64, (Counted, Counted)) {
         let seq = self.seq.get() + 1;
         self.seq.set(seq);
-        let code = ROUTES.iter().position(|r| *r == path).map_or(0, |i| i as u64 + 1);
-        let open = Counted::new(&self.open, 1);
-        (seq * 64 + code, self.open.get() as u64, open)
+        let code = ROUTES.iter().position(|r| *r == path).map_or(0, |i| i + 1);
+        let open = (Counted::new(&self.open, 1), Counted::new(&self.by[code], 1));
+        (seq * 64 + code as u64, self.open.get() as u64, open)
+    }
+
+    /// F334: the handlers open now, by route, most first, as `/commit 396, /read 357, other 2`.
+    pub fn open_by(&self) -> String {
+        let mut by: Vec<(usize, &str)> = (self.by.iter().map(|c| c.get()))
+            .zip(std::iter::once("other").chain(ROUTES.iter().copied()))
+            .filter(|(n, _)| *n > 0)
+            .collect();
+        by.sort_by_key(|x| std::cmp::Reverse(x.0));
+        by.iter().map(|(n, r)| format!("{r} {n}")).collect::<Vec<_>>().join(", ")
+    }
+
+    /// F334: an `open high` line's text once the open handlers pass OPEN_LOG_FROM, and again each OPEN_LOG_STEP more;
+    /// below OPEN_LOG_FROM the next crossing logs again. A memory reset logs nothing of its own, so these lines are
+    /// what is left of the backlog it held.
+    pub fn high(&self) -> Option<String> {
+        let open = self.open.get();
+        if open < OPEN_LOG_FROM {
+            self.logged.set(0);
+            return None;
+        }
+        if open < self.logged.get() + OPEN_LOG_STEP {
+            return None;
+        }
+        self.logged.set(open);
+        Some(format!("open high {open}: {}", self.open_by()))
     }
 
     /// Requests that have entered so far (sync-trace counts the ones inside a `sync()`).
@@ -2850,8 +2892,8 @@ impl<F: Family> Host<F> {
 
     /// F334: an input reached its first `step`. `arrived` is when its handler began; `w` holds what its sender's
     /// headers said (`InputWait::of`). Records it under `route`, and logs a `slow input` line, at most one a
-    /// CALL_DEADLINE, once transit or the wait to step is CALL_DEADLINE or more: a follower's suspect report waits that
-    /// long, so these are the inputs a stalled leader held.
+    /// SLOW_INPUT_LOG_MS, once transit or the wait to step is CALL_DEADLINE or more: a follower's suspect report waits
+    /// that long, so these are the inputs a stalled leader held.
     pub fn reached_step(&self, route: &'static str, arrived: u64, mut w: InputWait) {
         let now = now_ms();
         w.to_step = now.saturating_sub(arrived);
@@ -4795,7 +4837,12 @@ impl<F: Family> Host<F> {
     /// memory, which the reset loses; the abort's reason stays as it was.
     fn fail(self: &Rc<Self>, write: &str, e: &str) {
         let name = self.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.join.me.do_name.to_string()));
-        console_error!("{}", fail_line(&name.unwrap_or_default(), write, e, crate::load::wasm_mem_mb()));
+        #[allow(unused_mut)]
+        let mut line = fail_line(&name.unwrap_or_default(), write, e, crate::load::wasm_mem_mb());
+        // F334: the handlers open as it failed, which a memory reset holds no other record of.
+        #[cfg(feature = "test-faults")]
+        line.push_str(&format!("; open {}: {}", self.inbound_log.open.get(), self.inbound_log.open_by()));
+        console_error!("{line}");
         self.dying.set(true);
         abort(&self.state, "graftyard member storage write failed");
     }
@@ -5496,14 +5543,14 @@ mod tests {
             "member repo:1#1#f1 slow input commit: transit 2412ms, to step 1200ms; 0 more since last"
         );
         // Each input counts under its route; a line goes out for an input of CALL_DEADLINE or more on transit or to
-        // step, at most one a CALL_DEADLINE, naming the slow inputs it skipped meanwhile.
+        // step, at most one a SLOW_INPUT_LOG_MS, naming the slow inputs it skipped meanwhile.
         let iw = |transit, to_step| super::InputWait { transit, to_step, ..Default::default() };
         let mut s = super::Stats::default();
         assert_eq!(s.input_waited("raft", &iw(999, 999), 10_000), None);
         assert_eq!(s.input_waited("raft", &iw(1_000, 0), 10_000), Some(0));
-        assert_eq!(s.input_waited("commit", &iw(0, 2_500), 10_500), None);
-        assert_eq!(s.input_waited("raft", &w, 10_999), None);
-        assert_eq!(s.input_waited("raft", &iw(30, 1_000), 11_000), Some(2));
+        assert_eq!(s.input_waited("commit", &iw(0, 2_500), 10_050), None);
+        assert_eq!(s.input_waited("raft", &w, 10_099), None);
+        assert_eq!(s.input_waited("raft", &iw(30, 1_000), 10_100), Some(2));
         assert_eq!(s.input_wait["raft"].1, 3);
         assert_eq!(s.input_wait["commit"].1, 1);
         assert_eq!(
@@ -5871,6 +5918,37 @@ mod tests {
         assert_eq!(ROUTES[code(d) - 1], "/read");
         assert_eq!([open_a, open_b, open_c, open_d], [1, 2, 2, 1], "handlers open at each entry, itself included");
         assert!(ROUTES.len() < 64, "a code fits under the arrival number's factor");
+        assert_eq!(log.open_by(), "/read 1", "only the handler still open counts, under its route");
+    }
+
+    /// F334: `open high` names the open handlers by route, most first, once OPEN_LOG_FROM are open and again each
+    /// OPEN_LOG_STEP more; after the count falls below OPEN_LOG_FROM the next crossing logs again.
+    #[test]
+    fn open_high_names_the_backlog_by_route_at_each_step() {
+        use super::{Inbound, OPEN_LOG_FROM, OPEN_LOG_STEP};
+        let log = Inbound::default();
+        let mut held = Vec::new();
+        let mut lines = Vec::new();
+        for i in 0..OPEN_LOG_FROM + OPEN_LOG_STEP {
+            held.push(
+                log.enter(if i % 3 == 0 {
+                    "/read"
+                } else if i % 3 == 1 {
+                    "/commit"
+                } else {
+                    "/x"
+                })
+                .2,
+            );
+            lines.extend(log.high().map(|l| (i + 1, l)));
+        }
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[0], (OPEN_LOG_FROM, "open high 200: /read 67, /commit 67, other 66".to_owned()));
+        assert_eq!(lines[1].0, OPEN_LOG_FROM + OPEN_LOG_STEP);
+        held.truncate(OPEN_LOG_FROM - 1);
+        assert_eq!(log.high(), None, "below the floor: nothing, and the next crossing logs again");
+        held.push(log.enter("/raft").2);
+        assert_eq!(log.high().map(|l| l[..15].to_owned()), Some("open high 200: ".to_owned()));
     }
 
     /// m41-held's read source: a `/read` body names its query by what it selects, the old shape by `key`, and anything
