@@ -172,17 +172,24 @@ plan-wait)
   # Until a plan read adds no row to the one before: the vault has pulled past the cutoff.
   # shellcheck disable=SC1091
   set -a; . "$K/s3.env"; set +a
-  prev=""
-  for i in $(seq 20); do
+  # Bounded by time, not reads: PLAN_WAIT_MAX (2400 s), two of the site's */15 export cycles and margin. graft-m7f's
+  # fourth start (2026-12-07) ran out of 20 one-minute reads 18 minutes after its cutoff, one read after the vault's
+  # first pull: the 18:30 cron carried nothing to the vault and the 18:45 one did.
+  prev=""; t0=$(date +%s)
+  while [ $(( $(date +%s) - t0 )) -lt "${PLAN_WAIT_MAX:-2400}" ]; do
     out=$(cd "$K/dst" && "$G" restore plan --cutoff "$(cat "$L/cutoff")" --bucket "$P-vault" --out "$L/plan.json" 2>&1 | tail -1)
     echo "$out" | log plan
+    # The feed's state beside each read (tests/m7/wp7/feeddiag.py): the source's export/ objects, the vault's
+    # state/status, and site A's crons and export rounds from Workers Logs, kept in $L before src-down deletes the
+    # source, so a slow first pull says whether the source wrote nothing or the vault missed it.
+    timeout 120 python3 tests/m7/wp7/feeddiag.py "$P" "$(cat "$L/start.iso")" >>"$L/feeddiag.jsonl" 2>&1
     # Only a plan that read: an error repeated ("the bucket has no state/vault" before the vault's first pull) is not
-    # a stable plan. graft-m7f's first rerun took two such errors for one and tore its source down with an empty vault.
+    # a stable plan. graft-m7f's second start took two such errors for one and tore its source down with an empty vault.
     case $out in read\ *) ;; *) prev=""; sleep "${PLAN_SLEEP:-60}"; continue ;; esac
     [ -n "$prev" ] && [ "$out" = "$prev" ] && exit 0
     prev=$out; sleep "${PLAN_SLEEP:-60}"
   done
-  mark "plan-wait: no stable plan in 20 reads"; exit 1
+  mark "plan-wait: no stable plan in ${PLAN_WAIT_MAX:-2400} s; the feed: $(tail -1 "$L/feeddiag.jsonl" | cut -c1-400)"; exit 1
   ;;
 src-down)
   echo "source's last read: $(spend)" | log spend

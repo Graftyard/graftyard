@@ -9,7 +9,8 @@
 #           is the committed list (the stub's seed-a refuses a repository create without 32.13, as the edge does);
 #   empty   the plan reads but the vault holds no `feed/` object: src-down refuses, the chain tears down, the source
 #           is still torn down (by `down`), and no Spectrum request is sent;
-#   nopull  the vault never pulls: plan-wait fails after 20 reads, the chain tears down, no Spectrum request;
+#   nopull  the vault never pulls: plan-wait fails at PLAN_WAIT_MAX (25 s here), the chain tears down, no Spectrum
+#           request;
 #   skew    this orb's clock 65 s ahead of Cloudflare's (the stub's Date header, SKEW=65), as graft-m7f's on
 #           2026-12-07: the cutoff must be taken and waited for on Cloudflare's clock, or set B lands before the
 #           cutoff by Cloudflare's time and the stub's check.mjs fails as the real one did (3 of 14).
@@ -26,6 +27,7 @@ trap cleanup EXIT
 mkdir -p "$R/tests/m7/wp7" "$R/tests/fanout" "$R/tests/m5/vaulthosted" "$R/tests/m0" "$D/bin"
 cp "$src"/tests/m7/wp7/{f309,m7p,m7t}.sh "$src/tests/m7/wp7/formats.txt" "$R/tests/m7/wp7/"
 [ -f "$src/tests/m7/wp7/cfclock.sh" ] && cp "$src/tests/m7/wp7/cfclock.sh" "$R/tests/m7/wp7/"
+[ -f "$src/tests/m7/wp7/feeddiag.py" ] && cp "$src/tests/m7/wp7/feeddiag.py" "$R/tests/m7/wp7/"
 cat >"$R/tests/fanout/acctcost.py" <<'EOF'
 import json, os
 v = 0.0 if os.environ["CLOUDFLARE_ACCOUNT_ID"] == "vault" else 0.3
@@ -38,7 +40,7 @@ op, rest = sys.argv[2], sys.argv[3:]
 pulled = os.path.exists(os.environ["S"] + "/pulled") and os.environ.get("VAULT_FEED") != "0"
 keys = {"state/vault": {"size": 10}, "feed/000000000001/0000000000": {"size": 900}} if pulled else {}
 if op == "snap": json.dump(keys, open(rest[0], "w"))
-elif op == "get": open(rest[1], "wb").close()
+elif op == "get": open(rest[1], "w").write('{"at": 0, "lag_ms": null, "drill": true}' if sys.argv[1].endswith("-vault") else "")
 EOF
 printf 'print("compare: ok (drill)")\n' >"$R/tests/m7/wp7/compare.py"
 printf '#!/usr/bin/env bash\necho "teardown $*" >>"$S/teardown.calls"; echo "{\\"teardown\\": \\"$1\\"}"\n' >"$R/tests/m7/wp7/teardown.sh"
@@ -179,7 +181,7 @@ export PATH=$D/bin:$PATH REAL_G GRAFTYARD_CF_API=$API G=$D/bin/graftyard EDGE_UR
   CLOUDFLARE_ACCOUNT_ID=acct CLOUDFLARE_API_TOKEN=x CLOUDFLARE_VAULT_ACCOUNT_ID=vault CLOUDFLARE_VAULT_API_TOKEN=x \
   CF_ZONE_ID=z CF_WORKERS_SUBDOMAIN=drill P=graft-m7f GIT_CLONE=$D/bin/clone WATCHDOG_START=$D/bin/wdstart \
   WATCHDOG_STOP=$D/bin/wdstop PROBE_KEYSCAN=$D/bin/keyscan PROBE_HTTP=$D/bin/http REVERT_SLEEP=1 POST_MAX=20 \
-  CHAIN_POLL=1 CHECK_EVERY=5 PLAN_SLEEP=1 HEAD_SHA=f32a5329a580b45f652cba58ac1ebe6a442b11cd
+  CHAIN_POLL=1 CHECK_EVERY=5 PLAN_SLEEP=1 PLAN_WAIT_MAX=25 HEAD_SHA=f32a5329a580b45f652cba58ac1ebe6a442b11cd
 APP='{"id":"app1","protocol":"tcp/22","dns":{"type":"CNAME","name":"ssh.graftyard.dev"},"traffic_type":"worker","origin_worker_id":"tag-prod","origin_worker_name":"graft-m3f-edge"}'
 STEPS="push ssh-prep src src-genesis vault seed-a cutoff seed-b s3 plan-wait src-down dst apply check ready hold window-pre window window-post spend down"
 fail=0
@@ -204,6 +206,8 @@ check() { # $1 case, $2 chain exit wanted (0 or nonzero), $3 marks that must app
 }
 
 fresh clean; rc=$(run clean clean 1)
+[ "$(grep -c '"vault"' "$L/feeddiag.jsonl" 2>/dev/null)" -ge 3 ] && echo "  feeddiag: $(wc -l <"$L/feeddiag.jsonl") lines, last $(tail -1 "$L/feeddiag.jsonl" | cut -c1-160)" \
+  || { echo "  clean: plan-wait wrote no feeddiag line per read"; fail=1; }
 check clean 0 "src-down: the vault holds 1 feed/ objects, the plan reaches index 7|w0: PUT|w1: keep clone ok|w2: late key refused twice|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|window-post: probe ok|chain: done" "" "$rc"
 cmp -s <(tr -d '\n' <"$S/formats.seen") <(tr -d '\n' <"$src/tests/m7/wp7/formats.txt") \
   && echo "  edge FORMATS_ENABLED: the committed list ($(tr ',' '\n' <"$S/formats.seen" | grep -c .) formats)" || { echo "  edge FORMATS_ENABLED is not the committed list"; fail=1; }
@@ -214,7 +218,7 @@ check empty 1 "src-down: refused, the vault holds 0 feed/ objects|chain: exit 1,
 [ -s "$S/reqs" ] && grep -q '^PUT' "$S/reqs" && { echo "  empty: a PUT was sent"; fail=1; }
 
 fresh nopull; rc=$(run nopull nopull 1)
-check nopull 1 "plan-wait: no stable plan in 20 reads|chain: exit 1, tearing down" "chain: src-down|w0: PUT" "$rc"
+check nopull 1 "plan-wait: no stable plan in 25 s|chain: exit 1, tearing down" "chain: src-down|w0: PUT" "$rc"
 [ -s "$S/reqs" ] && grep -q '^PUT' "$S/reqs" && { echo "  nopull: a PUT was sent"; fail=1; }
 
 # The stub's API restarts with its Date header 65 s behind this orb's clock.
