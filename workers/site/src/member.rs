@@ -228,6 +228,34 @@ fn not_leader_reply(index: bool, nl: &raft::NotLeader, forgot: Option<SiteId>) -
     }
 }
 
+/// F334's `/stats` `inputWait`: per route, the p50, p99 and max of the latest inputs' transit and wait to their first
+/// `step` (`Host::reached_step`), and how many since the last reset waited CALL_DEADLINE or more.
+fn input_wait_json(s: &host::Stats) -> Value {
+    let by: serde_json::Map<String, Value> = s
+        .input_wait
+        .iter()
+        .map(|(route, (xs, slow))| {
+            let col = |i: usize| xs.iter().map(|x| x[i]).collect::<Vec<u32>>();
+            ((*route).to_owned(), json!({ "transit": percentiles(&col(0)), "toStep": percentiles(&col(1)), "slow": slow }))
+        })
+        .collect();
+    Value::Object(by)
+}
+
+/// F334's `/stats` `rowsBy`: each statement kind's runs and SQLite rows written in this member's input transactions
+/// this boot, with their sum, so a driver divides a row's `do_rows` by joins.
+fn rows_by_json(s: &host::Stats) -> Value {
+    let mut by: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
+    for (q, (n, rows)) in &s.rows_by {
+        let e = by.entry(host::stmt_kind(q)).or_default();
+        (e.0, e.1) = (e.0 + n, e.1 + rows);
+    }
+    let total: u64 = by.values().map(|x| x.1).sum();
+    let by: serde_json::Map<String, Value> =
+        by.into_iter().map(|(k, (n, rows))| (k, json!({ "runs": n, "rows": rows }))).collect();
+    json!({ "rows": total, "isolateRows": crate::txn::rows_written(), "by": by })
+}
+
 /// `/stats?summary=1`'s form of a sample array: its count and nearest-rank p50, p99, and max, in the samples' order of
 /// size, not arrival.
 fn percentiles(xs: &[u32]) -> Value {
@@ -1470,7 +1498,12 @@ impl<F: Family> Routes<F> {
         // Every request this object takes, by route: B0-18's leader load.
         *self.host.stats.borrow_mut().inbound.entry(url.path().to_owned()).or_insert(0) += 1;
         // A peer's `/raft` call or an edge's request carries its sender's clock (`crate::clock`).
-        self.host.stamped(req.headers().get(crate::clock::STAMP).ok().flatten());
+        let stamp = req.headers().get(crate::clock::STAMP).ok().flatten();
+        // F334: when this input's handler began, and its sender's clock as it left: a member's own (`host::SENT`), or
+        // the edge's stamp (`Host::reached_step`).
+        let arrived = now_ms();
+        let sent = req.headers().get(host::SENT).ok().flatten().or(stamp.clone()).and_then(|v| v.parse::<u64>().ok());
+        self.host.stamped(stamp);
         // An edge's call for a client: the daily near check runs only after one (`near_due`).
         if req.headers().has(graftyard_lookup::CLIENT_CALL)? {
             self.host.client_at.set(now_ms());
@@ -1551,7 +1584,7 @@ impl<F: Family> Routes<F> {
                     (header("x-graft-call").unwrap_or(0), header("x-graft-from").unwrap_or(0) as u8)
                 };
                 #[cfg(feature = "test-faults")]
-                if let Some(sent) = req.headers().get("x-graft-sent").ok().flatten().and_then(|v| v.parse().ok()) {
+                if let Some(sent) = sent {
                     // From a header: decoding the body here as well held a second decoded copy of every append
                     // while `raft` decoded it again (gate 16's storm, `tests/am1/results/narrow-reads-3.md`).
                     self.host.trace_at(t0, Trace::CallArrived, from, id, sent, t1 - t0);
@@ -1564,6 +1597,8 @@ impl<F: Family> Routes<F> {
                     crate::faults::count("slow_raft");
                     Delay::from(Duration::from_millis(ms)).await;
                 }
+                // No await runs between here and the call's first `step`.
+                self.host.reached_step("raft", arrived, sent);
                 let r = self.raft(&body, id).await;
                 self.host.stats.borrow_mut().raft_in(t0, body.len(), t1 - t0, now_ms() - t1);
                 #[cfg(feature = "test-faults")]
@@ -1611,6 +1646,9 @@ impl<F: Family> Routes<F> {
                     Ok(b) => b,
                     Err(r) => return r,
                 };
+                // Only `Family::admit` awaits between here and the command's `step`: a repository's issue command
+                // that names a blob confirms it first.
+                self.host.reached_step("commit", arrived, sent);
                 #[cfg(feature = "test-faults")]
                 let (rid, receipt) =
                     (body.rid.clone(), body.receipt.as_deref().and_then(crate::faults::Receipt::parse));
@@ -1635,6 +1673,7 @@ impl<F: Family> Routes<F> {
             // Several commands admitted as separate `commit` inputs in one turn, so they share an entry.
             (Method::Post, "/commit_many") => {
                 let body: CommitMany<F> = req.json().await?;
+                self.host.reached_step("commit_many", arrived, sent);
                 #[cfg(feature = "test-faults")]
                 if let Some(ms) = body.hold_deps_ms
                     && let Some(core) = self.host.core.borrow_mut().as_mut()
@@ -2983,6 +3022,8 @@ impl<F: Family> Routes<F> {
                 "held": self.host.callers.borrow_mut().held_stats(reset).into_iter()
                     .map(|(s, n, b, peak, open)| json!([s.0, n, b, peak, open])).collect::<Vec<_>>(),
                 "memSplit": self.mem_split(&s),
+                "inputWait": input_wait_json(&s),
+                "rowsBy": rows_by_json(&s),
             });
             let mut v = v;
             // `?peers=1`: the per-peer call counts too, a few hundred bytes a peer, so a driver's end read gets them
@@ -3085,6 +3126,8 @@ impl<F: Family> Routes<F> {
         v["staleReads"] = json!(s.stale_reads);
         v["releaseView"] = graftyard_lookup::view::status();
         v["raftIn"] = json!(s.raft_in);
+        v["inputWait"] = input_wait_json(&s);
+        v["rowsBy"] = rows_by_json(&s);
         v["placedOverNear"] = json!(s.placed_over_near);
         #[cfg(feature = "test-faults")]
         {

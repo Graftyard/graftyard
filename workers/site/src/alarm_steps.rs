@@ -15,11 +15,40 @@ pub const ALARM_STEP_LOG_MS: u64 = 100;
 /// (`tests/m4/results/m4-wp4.md`, "B0-31 on graft-m4a after test-faults site day 64").
 pub const ALARM_SLOW_MS: u64 = 500;
 
-/// One alarm's step times: `mark` (or `note`) after each step, then `line` or `slow_line` once at the end. `line`
+/// What a member reads at a step's start and end (`crate::host::Host::gauge`), for F334: the inputs it has stepped,
+/// the rows `commit_tx` has written in this isolate, and its counted bytes and wasm memory.
+#[derive(Clone, Copy, Default)]
+pub struct Gauge {
+    pub inputs: u64,
+    pub rows: u64,
+    pub mem_bytes: usize,
+    pub wasm_mb: f64,
+}
+
+/// F334: how a step spent its time. A deployed Worker's clock moves only on I/O [doc, Workers, "Performance and
+/// timers"], so no clock here reads a step's CPU; the alarm invocation's whole CPU is Workers Logs' `cpuTimeMs`. What
+/// the clock does read is each await: `awaited` sums the time from each poll that left the step pending to the poll
+/// that resumed it, which holds the wait and the CPU of the turn before it, and `longest` is the largest. `end` is the
+/// zero timer that ends the step: the CPU of its last turn and the turns queued ahead of the timer. `inputs` are those
+/// the member stepped meanwhile (none while appends were due means the step held the member), `rows` those written in
+/// this isolate meanwhile, and the memory is read at the step's end.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Spent {
+    pub awaits: u32,
+    pub awaited: u64,
+    pub longest: u64,
+    pub end: u64,
+    pub inputs: u64,
+    pub rows: u64,
+    pub mem_bytes: usize,
+    pub wasm_mb: f64,
+}
+
+/// One alarm's step times: `run` (or `note`) for each step, then `line` or `slow_line` once at the end. `line`
 /// names only the steps of ALARM_STEP_LOG_MS or more, so an ordinary alarm logs nothing.
 pub struct AlarmSteps {
     at: u64,
-    steps: Vec<(&'static str, u64)>,
+    steps: Vec<(&'static str, u64, Option<Spent>)>,
     total: u64,
 }
 
@@ -28,27 +57,58 @@ impl AlarmSteps {
         AlarmSteps { at: now, steps: Vec::new(), total: 0 }
     }
 
-    pub async fn mark(&mut self, step: &'static str) {
+    /// Runs one step, counting its awaits (`Spent`), then ends it with a zero-length timer, which moves the isolate's
+    /// clock past any CPU the step spent last and yields once.
+    pub async fn run<T>(
+        &mut self,
+        step: &'static str,
+        fut: impl std::future::Future<Output = T>,
+        gauge: &impl Fn() -> Gauge,
+    ) -> T {
+        let g0 = gauge();
+        let mut fut = std::pin::pin!(fut);
+        let mut spent = Spent::default();
+        let mut last: Option<u64> = None;
+        let out = std::future::poll_fn(|cx| {
+            let now = crate::now_ms();
+            if let Some(last) = last {
+                let ms = now.saturating_sub(last);
+                spent.awaits += 1;
+                spent.awaited += ms;
+                spent.longest = spent.longest.max(ms);
+            }
+            let r = fut.as_mut().poll(cx);
+            last = Some(crate::now_ms());
+            r
+        })
+        .await;
+        let polled = crate::now_ms();
         worker::Delay::from(std::time::Duration::ZERO).await;
-        self.ended(step, crate::now_ms());
+        spent.end = crate::now_ms().saturating_sub(polled);
+        let g1 = gauge();
+        spent.inputs = g1.inputs.saturating_sub(g0.inputs);
+        spent.rows = g1.rows.saturating_sub(g0.rows);
+        (spent.mem_bytes, spent.wasm_mb) = (g1.mem_bytes, g1.wasm_mb);
+        self.ended(step, crate::now_ms(), Some(spent));
+        out
     }
 
-    /// `mark` with no timer: for a step that ends on an await of I/O, which already moved the isolate's clock, so
-    /// the alarm runs exactly as it did before it was timed. A step of CPU alone reads 0 here.
+    /// A step's end with no timer: for a step that ends on an await of I/O, which already moved the isolate's clock,
+    /// so the alarm runs exactly as it did before it was timed. A step of CPU alone reads 0 here.
     pub fn note(&mut self, step: &'static str) {
-        self.ended(step, crate::now_ms());
+        self.ended(step, crate::now_ms(), None);
     }
 
-    fn ended(&mut self, step: &'static str, now: u64) {
+    fn ended(&mut self, step: &'static str, now: u64, spent: Option<Spent>) {
         let ms = now.saturating_sub(self.at);
         self.at = now;
         self.total += ms;
-        self.steps.push((step, ms));
+        self.steps.push((step, ms, spent));
     }
 
     pub fn line(&self) -> Option<String> {
         let slow: Vec<String> =
-            self.steps.iter().filter(|s| s.1 >= ALARM_STEP_LOG_MS).map(|(s, ms)| format!("{s} {ms}ms")).collect();
+            self.steps.iter().filter(|s| s.1 >= ALARM_STEP_LOG_MS).map(|(s, ms, x)| step_text(s, *ms, x)).collect();
         if slow.is_empty() {
             return None;
         }
@@ -61,8 +121,26 @@ impl AlarmSteps {
         if self.total < ALARM_SLOW_MS {
             return None;
         }
-        let steps: Vec<String> = self.steps.iter().map(|(s, ms)| format!("{s} {ms}ms")).collect();
+        let steps: Vec<String> = self.steps.iter().map(|(s, ms, x)| step_text(s, *ms, x)).collect();
         Some(format!("alarm slow over {ALARM_SLOW_MS}ms: {}; alarm {}ms", steps.join(", "), self.total))
+    }
+}
+
+/// `prsync 2288ms`, and for a step `run` timed, what it spent (`Spent`) in brackets.
+fn step_text(step: &str, ms: u64, spent: &Option<Spent>) -> String {
+    match spent {
+        None => format!("{step} {ms}ms"),
+        Some(x) => format!(
+            "{step} {ms}ms [awaits {} awaited {}ms longest {}ms end {}ms inputs {} rows {} mem {:.1}MB wasm {:.1}MB]",
+            x.awaits,
+            x.awaited,
+            x.longest,
+            x.end,
+            x.inputs,
+            x.rows,
+            x.mem_bytes as f64 / 1e6,
+            x.wasm_mb
+        ),
     }
 }
 
@@ -99,11 +177,11 @@ mod tests {
     fn an_alarm_names_only_its_slow_steps() {
         let mut a = AlarmSteps::start(1_000);
         for (step, at) in [("split", 1_000), ("load", 1_099), ("prsync", 3_387), ("snap", 3_487)] {
-            a.ended(step, at);
+            a.ended(step, at, None);
         }
         assert_eq!(a.line().as_deref(), Some("alarm steps over 100ms: prsync 2288ms, snap 100ms; alarm 2487ms"));
         let mut quick = AlarmSteps::start(0);
-        quick.ended("split", 99);
+        quick.ended("split", 99, None);
         assert_eq!(quick.line(), None);
     }
 
@@ -113,9 +191,9 @@ mod tests {
     fn a_slow_alarm_names_every_await() {
         let mut a = AlarmSteps::start(10_000);
         for (step, at) in [("family", 10_002), ("tick", 10_002), ("keep_led", 10_002), ("set_alarm", 13_786)] {
-            a.ended(step, at);
+            a.ended(step, at, None);
         }
-        a.ended("near_check", 13_786);
+        a.ended("near_check", 13_786, None);
         assert_eq!(
             a.slow_line().as_deref(),
             Some(
@@ -124,11 +202,41 @@ mod tests {
             )
         );
         let mut under = AlarmSteps::start(0);
-        under.ended("family", 300);
-        under.ended("set_alarm", 499);
+        under.ended("family", 300, None);
+        under.ended("set_alarm", 499, None);
         assert_eq!(under.slow_line(), None);
-        under.ended("near_check", 500);
+        under.ended("near_check", 500, None);
         assert!(under.slow_line().is_some_and(|l| l.ends_with("near_check 1ms; alarm 500ms")));
+    }
+
+    /// F334: a step `run` timed names its awaits, the wait for its end's timer, the inputs and rows meanwhile, and the
+    /// memory at its end, in the slow alarm's line too; a step that was not run keeps its bare form.
+    #[test]
+    fn a_timed_step_names_what_it_spent() {
+        let mut a = AlarmSteps::start(0);
+        let spent = Spent {
+            awaits: 3,
+            awaited: 2_896,
+            longest: 2_700,
+            end: 4,
+            inputs: 0,
+            rows: 1_210,
+            mem_bytes: 37_400_000,
+            wasm_mb: 151.06,
+        };
+        a.ended("split", 20, Some(Spent::default()));
+        a.ended("activity", 2_920, Some(spent));
+        a.ended("tick", 2_920, None);
+        let activity = "activity 2900ms [awaits 3 awaited 2896ms longest 2700ms end 4ms inputs 0 rows 1210 mem 37.4MB \
+                        wasm 151.1MB]";
+        assert_eq!(a.line(), Some(format!("alarm steps over 100ms: {activity}; alarm 2920ms")));
+        assert_eq!(
+            a.slow_line(),
+            Some(format!(
+                "alarm slow over 500ms: split 20ms [awaits 0 awaited 0ms longest 0ms end 0ms inputs 0 rows 0 mem \
+                 0.0MB wasm 0.0MB], {activity}, tick 0ms; alarm 2920ms"
+            ))
+        );
     }
 
     #[test]

@@ -167,8 +167,7 @@ impl<E> Callers<E> {
         self.by.get(&from).map_or((0, 0), |c| (c.held.len(), c.held_bytes))
     }
 
-    /// The encoded bytes held for every learner now (`Host::mark_mem`).
-    #[cfg(feature = "test-faults")]
+    /// The encoded bytes held for every learner now (`Host::counted_mem`).
     pub fn held_total(&self) -> usize {
         self.by.values().map(|c| c.held_bytes).sum()
     }

@@ -2882,3 +2882,31 @@ STOP. With 600 users and steps of 50 and 100/s only it would be about $2. The 10
 - Before guessing at the cause, I would compare the two rows' rows written per join from `/stats`. The second row
   above could log that at no extra cost.
 - The users' share is $2 to $3 of the $100 to $136 estimate, so the estimate moves little.
+
+## F334 instrumentation ($0, 2026-12-07, branch `f334-instr`, the lead's ask)
+
+What the second calibration-sized row asked for, in the product's own logging (no `test-faults` needed):
+
+- **Each repository alarm step's awaits** (`crate::alarm_steps::AlarmSteps::run`). A deployed Worker's clock moves only
+  on I/O [doc, Workers, "Performance and timers"], so no clock in the member reads a step's CPU; the invocation's
+  CPU stays Workers Logs' `cpuTimeMs`. What the clock does read: per step, its awaits, the time from each poll that
+  left it pending to the poll that resumed it (`awaited`, and the `longest`), and the wait for the zero timer that
+  ends it (`end`: its last turn's CPU and the turns queued ahead). With them, the inputs the member stepped during
+  the step, the rows `commit_tx` wrote in the isolate during it, and the counted bytes and wasm memory at its end.
+  A step with 0 inputs while the load ran held the member; one with inputs did not. The line is the existing
+  `alarm steps over 100ms` (and F109's `alarm slow over 500ms`), each timed step now followed by
+  `[awaits N awaited Nms longest Nms end Nms inputs N rows N mem N.NMB wasm N.NMB]`.
+- **`commit_tx`'s error in the fail line.** `Host::fail` logs
+  `member <group> storage write failed (<input|deferred|fault>, wasm N.NMB): <error>` before the abort, whose reason
+  is unchanged.
+- **Arrival to step, per input** (`Host::reached_step`). Every member call now carries its sender's own clock as it
+  left (`x-graft-sent`, which only test installs sent before); an edge request's clock stamp stands in for it.
+  `/raft`, `/commit` and `/commit_many` record `[transit, to step]`; `/stats` `inputWait` gives each route's p50,
+  p99 and max and the count of CALL_DEADLINE or more, and a `slow input` line names one such input at most once a
+  CALL_DEADLINE, with the count it skipped.
+- **Rows written per join.** `/stats` `rowsBy`: each statement kind's runs and SQLite rows written in this member's
+  input transactions this boot (kept across `?reset`), their sum, and the isolate's rows from every `commit_tx`.
+  `run7.sh users` records it per voter before and after, beside `shedBy`, so the step's `do_rows` divides by joins.
+
+`/stats` `memHigh` stays a test-install counter; the alarm line's `mem` is the same counted bytes, read at each step's
+end, in every build.
