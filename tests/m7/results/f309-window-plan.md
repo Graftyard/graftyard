@@ -238,6 +238,34 @@ before and after (all 8 lines logged in `clean`), and a sixth, `probe`:
 - after a clean window, a `window-post` whose info/refs keeps answering 503: exits non-zero after `POST_MAX`, with
   the app already reverted.
 
+## The 2026-12-07 starts, and the whole-chain drill
+
+Two starts on 2026-12-07 ended before `window-pre`. Neither sent a Spectrum request, and each tore down to an empty
+read-back on both accounts [measured]:
+
+| Start | What stopped it | Spend |
+| --- | --- | --- |
+| 15:15Z, main a71cdcf05 | The source edge deployed with `FORMATS_ENABLED=""`: m7t.sh read `$L/formats.txt`, which earlier rows' state dirs held by hand and a fresh prefix did not. seed-a's repository create answered 503, "record format 32.13, which FormatsEnable has not enabled". Fixed: `tests/m7/wp7/formats.txt` | $0.05 |
+| 15:42Z, main 2ef6d6cf | `plan-wait` took two identical "the bucket has no state/vault" errors (the vault's first pull not yet done) for a stable plan at 15:56Z, and the chain went on to `src-down` with 0 objects in the vault. The operator of the row stopped the chain after it. Fixed: only a plan that read counts | $0.01 |
+
+So nothing that tears the source down may run against an empty vault, whatever `plan-wait` decides: m7p.sh's
+`src-down` refuses unless the vault bucket holds a `feed/` object and `$L/plan.json` has a chain past index 0. A row
+that is ending (`down`) still tears its source down.
+
+The $0 window drill above could not see either miss, because it starts at `window-pre`. `tests/m7/wp7/chaindrill.sh`
+runs the whole chain, `push` to `down`, from a clean state dir: the real f309.sh, m7p.sh and m7t.sh under m7p.sh's
+chain, a stub CLI (only `ssh spectrum` real), a stub API and edge, and shims for node, npx, sudo and curl. Its seed
+refuses a repository create unless the edge was deployed with 32.13. Three cases:
+
+- **clean:** the vault answers "no state/vault" twice, then reads. The chain runs to `chain: done`, src-down's check
+  passes, the window opens and reverts (2 PUTs), and the edge's `FORMATS_ENABLED` is the committed list.
+- **empty:** the plan reads but the vault holds no `feed/` object. src-down refuses, the chain tears down, and the
+  source is still torn down by `down`, with no Spectrum request.
+- **nopull:** the vault never pulls. plan-wait fails after 20 reads, and the chain tears down with no Spectrum request.
+
+**Result, 2026-12-07, $0: PASS, three cases.** Without the src-down check, `empty` fails: the chain goes on to
+`dst` and the window.
+
 ## Prerequisites for the GO
 
 - **graft-m3f's `m3-member` PAT is optional** (option (1), above). The probe needs no graft-m3f credential.

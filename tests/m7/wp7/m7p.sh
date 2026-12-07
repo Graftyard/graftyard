@@ -168,6 +168,17 @@ resolve)
   wait $pid; rc=$?; mark "resolve $label exit $rc"; exit $rc
   ;;
 src-down)
+  # Never against an empty vault (graft-m7f, 2026-12-07: plan-wait took two "no state/vault" errors for a stable plan
+  # and the source went down with 0 objects in the vault): the vault bucket must hold a `feed/` object and
+  # $L/plan.json a chain past index 0, whatever plan-wait decided. `down` sets SRC_DOWN_FORCE=1: a row that is ending
+  # tears its source down whatever the vault holds.
+  if [ -z "${SRC_DOWN_FORCE:-}" ]; then
+    n=$(R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py "$P-vault" snap "$L/vault-pre-down.json" >/dev/null 2>&1 &&
+      python3 -c 'import json,sys; print(sum(k.startswith("feed/") for k in json.load(open(sys.argv[1]))))' "$L/vault-pre-down.json" 2>/dev/null)
+    ix=$(python3 -c 'import json,sys; print(max([c.get("index", 0) for c in json.load(open(sys.argv[1]))["chains"].values()] or [0]))' "$L/plan.json" 2>/dev/null)
+    [ "${n:-0}" -gt 0 ] && [ "${ix:-0}" -gt 0 ] || { mark "src-down: refused, the vault holds ${n:-0} feed/ objects and the plan's highest index is ${ix:-none}"; exit 1; }
+    mark "src-down: the vault holds $n feed/ objects, the plan reaches index $ix"
+  fi
   PREFIX=$P timeout 100 python3 tests/fanout/acctcost.py "$(cat "$L/start.iso")" 2>&1 | head -1 | tee -a "$L/spend.log" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["prefix_usd"])' >"$L/src-last" || exit 1
   echo "source's last read: \$$(cat "$L/src-last")" | log spend
@@ -212,7 +223,7 @@ spend) echo "row spend \$$(spend) (install prefix + source's last read + vault p
 down)
   "$G" ssh spectrum --account "$CLOUDFLARE_ACCOUNT_ID" --zone "$CF_ZONE_ID" --hostname "$HOSTNAME_SSH" \
     --edge "$P-dst-edge" --port $PORT --delete 2>&1 | log teardown
-  [ -f "$L/src-last" ] || bash "$0" src-down
+  [ -f "$L/src-last" ] || SRC_DOWN_FORCE=1 bash "$0" src-down
   m7t down
   echo "spectrum apps left: $(spectrum_apps)" | log teardown
   api "/tokens?per_page=100" | python3 -c 'import json,sys; print("tokens left:", [t["name"] for t in json.load(sys.stdin)["result"] if t["name"].startswith(sys.argv[1])])' "$P" | log teardown
@@ -237,7 +248,7 @@ chain)
     pid=$!; t=$(date +%s); t0=$t
     # The row's spend against the row cap every CHECK_EVERY seconds inside each step (down excepted).
     while kill -0 $pid 2>/dev/null; do
-      sleep 15
+      sleep "${CHAIN_POLL:-15}"
       if [ "$s" != down ] && [ $(( $(date +%s) - t )) -ge "${CHECK_EVERY:-300}" ]; then
         c=$(row_cap 9.5); [ "$c" = "$cap" ] || { mark "chain: row cap now \$$c (was \$$cap)"; cap=$c; }
         t=$(date +%s); sp=$(spend); echo "chain $s: row \$$sp (cap \$$cap)" | log spend
