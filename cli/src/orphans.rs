@@ -37,6 +37,27 @@ pub struct Args<'a> {
     pub token: &'a Path,
     pub delete: bool,
     pub out: &'a Path,
+    pub expect: Option<&'a Path>,
+}
+
+/// Why `now` may not go ahead against `before`, an earlier report of the same network (`--expect`): it would delete
+/// more packs, objects or bytes in any bucket, or it sees fewer marked packs. Fewer deletes are fine.
+pub fn grown(before: &Value, now: &Value) -> Option<String> {
+    if now["marked"].as_u64() < before["marked"].as_u64() {
+        return Some(format!("marked {} is below the expected {}", now["marked"], before["marked"]));
+    }
+    let mut sets = vec![("all".to_string(), &before["delete"], &now["delete"])];
+    if let Some(b) = now["by_bucket"].as_object() {
+        sets.extend(b.iter().map(|(k, v)| (k.clone(), &before["by_bucket"][k], v)));
+    }
+    for (at, b, n) in sets {
+        for f in ["packs", "objects", "bytes"] {
+            if n[f].as_u64().unwrap_or(0) > b[f].as_u64().unwrap_or(0) {
+                return Some(format!("{at}: {f} {} is above the expected {}", n[f], b[f]));
+            }
+        }
+    }
+    None
 }
 
 /// One chain's whole log through the export entries route: every page from index 1 until one with no `next` link.
@@ -109,9 +130,11 @@ pub fn report(network: NetworkId, p: &Plan, buckets: &[(SiteId, String)]) -> Val
     })
 }
 
-/// Deletes `p`'s keys, `.pack` before `.idx` in each bucket; the first failure stops it, and a rerun plans again from
-/// what is left. Answers how many objects went.
+/// Deletes `p`'s keys, `.pack` before `.idx` in each bucket, over one agent's kept connections. A `DELETE` that fails
+/// to connect is sent again, up to three times in all, since it is idempotent; any other failure stops it, and a rerun
+/// plans again from what is left. Answers how many objects went.
 pub fn delete(s3: &S3, buckets: &[(SiteId, String)], p: &Plan) -> Res<usize> {
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(60)).build();
     let mut gone = 0;
     for (site, bucket) in buckets {
         let Some(keys) = p.delete.get(site) else { continue };
@@ -119,12 +142,20 @@ pub fn delete(s3: &S3, buckets: &[(SiteId, String)], p: &Plan) -> Res<usize> {
         keys.sort_by_key(|k| (!k.ends_with(".pack"), k.clone()));
         let b = S3 { bucket: bucket.clone(), ..s3.clone() };
         for k in keys {
-            let signed = b.delete(&k, now().0);
-            let mut req = ureq::delete(&signed.url).timeout(std::time::Duration::from_secs(60));
-            for (h, v) in &signed.headers {
-                req = req.set(h, v);
+            for attempt in 1.. {
+                let signed = b.delete(&k, now().0);
+                let mut req = agent.delete(&signed.url);
+                for (h, v) in &signed.headers {
+                    req = req.set(h, v);
+                }
+                match req.call() {
+                    Ok(_) => break,
+                    Err(ureq::Error::Transport(_)) if attempt < 3 => {
+                        std::thread::sleep(std::time::Duration::from_secs(2))
+                    }
+                    Err(e) => return Err(format!("{bucket}/{k}: {e}")),
+                }
             }
-            req.call().map_err(|e| format!("{bucket}/{k}: {e}"))?;
             gone += 1;
         }
     }
@@ -140,6 +171,13 @@ pub fn run(config: &Path, a: Args) -> Res<()> {
     let token = std::fs::read_to_string(a.token).map_err(|e| format!("{}: {e}", a.token.display()))?;
     let token = token.trim();
     let cf = Cf::from_env(&t.account)?;
+    let expected: Option<Value> = match a.expect {
+        Some(f) => Some(
+            serde_json::from_slice(&std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?)
+                .map_err(|e| format!("{}: {e}", f.display()))?,
+        ),
+        None => None,
+    };
     let s3 = if a.delete {
         let v = |k: &str| {
             std::env::var(k).map_err(|_| format!("{k} is not set: a token that deletes from the site buckets"))
@@ -177,6 +215,17 @@ pub fn run(config: &Path, a: Args) -> Res<()> {
             }
         };
         let mut r = report(network, &p, &buckets);
+        if let Some(e) = &expected {
+            let before = e["networks"].as_array().and_then(|v| v.iter().find(|x| x["network"] == json!(n)));
+            let why = match before {
+                Some(b) => grown(b, &r),
+                None => Some("not in the expected report".into()),
+            };
+            if let Some(why) = why {
+                println!("{r}");
+                return Err(format!("network {n}: stopped, nothing deleted: {why}"));
+            }
+        }
         if let Some(s3) = &s3 {
             r["deleted"] = json!(delete(s3, &buckets, &p)?);
         }
@@ -298,6 +347,22 @@ mod tests {
                 "DELETE /c/pack/9/01M8426HBC12J63N8C63BQJKBR.idx HTTP/1.1",
             ]
         );
+    }
+
+    /// `--expect`: a plan that deletes more in one bucket, even with the same total, or sees fewer marked packs stops;
+    /// one that deletes less goes ahead.
+    #[test]
+    fn a_plan_past_the_expected_report_stops() {
+        let r = |marked: u64, a: u64, b: u64| {
+            json!({ "marked": marked, "delete": { "packs": a + b, "objects": a + b, "bytes": 10 * (a + b) },
+                "by_bucket": { "a": { "packs": a, "objects": a, "bytes": 10 * a },
+                               "b": { "packs": b, "objects": b, "bytes": 10 * b } } })
+        };
+        let before = r(5, 3, 3);
+        assert_eq!(grown(&before, &r(5, 3, 3)), None);
+        assert_eq!(grown(&before, &r(6, 2, 1)), None);
+        assert!(grown(&before, &r(5, 4, 2)).unwrap().starts_with("a: packs 4"));
+        assert!(grown(&before, &r(4, 3, 3)).unwrap().starts_with("marked 4"));
     }
 
     #[test]
