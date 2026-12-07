@@ -32,6 +32,35 @@ fn dup_of(q: &str, args: &[SqlStorageValue], written: usize) -> Option<Stmt> {
 
 thread_local!(static GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
+// F334: the runs and rows written of each statement of the last `commit_tx` in this isolate, in order of first run,
+// and every row it wrote in this isolate. Rows written are what Durable Objects bills, so a row's `do_rows` divides by
+// them. A transaction runs synchronously, so a caller reads its own rows right after it returns.
+thread_local! {
+    static LAST: std::cell::RefCell<Vec<(&'static str, u64, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Each statement of the last `commit_tx`: its text, its runs, and the rows they wrote.
+pub fn last_written() -> Vec<(&'static str, u64, u64)> {
+    LAST.with(|l| l.borrow().clone())
+}
+
+/// Every row `commit_tx` wrote in this isolate, for every member it hosts.
+pub fn rows_written() -> u64 {
+    ROWS.with(std::cell::Cell::get)
+}
+
+fn wrote(q: &'static str, rows: u64) {
+    ROWS.with(|r| r.set(r.get() + rows));
+    LAST.with(|l| {
+        let mut l = l.borrow_mut();
+        match l.iter_mut().find(|x| x.0 == q) {
+            Some(x) => (x.1, x.2) = (x.1 + 1, x.2 + rows),
+            None => l.push((q, 1, rows)),
+        }
+    });
+}
+
 /// How many transactions `commit_tx` has started in this isolate. Every fold tier's read memo is dropped once it
 /// moves (`crate::tier`, "Read memo"), so no memo outlives a transaction, even one that ran outside its tier's
 /// buffers: an install's table swap, or a flush whose `flushed` did not reach the fold.
@@ -46,6 +75,7 @@ pub fn commit_tx(storage: &worker::Storage, stmts: Vec<Stmt>) -> std::result::Re
     }
     // Counted before it runs, so a memo never outlives a transaction that failed partway.
     GENERATION.with(|g| g.set(g.get() + 1));
+    LAST.with(|l| l.borrow_mut().clear());
     let sql = storage.sql();
     let raw: &JsValue = storage.as_raw().as_ref();
     let f = js_sys::Reflect::get(raw, &JsValue::from_str("transactionSync"))
@@ -57,10 +87,12 @@ pub fn commit_tx(storage: &worker::Storage, stmts: Vec<Stmt>) -> std::result::Re
         for (q, a) in stmts {
             #[cfg(feature = "test-faults")]
             let keep = (q == REQUEST_INSERT).then(|| a.clone());
-            let _ran = sql.exec(q, a).map_err(fail)?;
+            let ran = sql.exec(q, a).map_err(fail)?;
+            let rows = ran.rows_written();
+            wrote(q, rows as u64);
             #[cfg(feature = "test-faults")]
             if let Some(a) = keep
-                && let Some((dq, da)) = dup_of(q, &a, _ran.rows_written())
+                && let Some((dq, da)) = dup_of(q, &a, rows)
             {
                 sql.exec(dq, da).map_err(fail)?;
             }

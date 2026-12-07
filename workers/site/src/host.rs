@@ -160,7 +160,7 @@ const CONFIRM_BIG: u32 = 100_000;
 const BIG_KEPT: usize = 20;
 
 /// A statement's verb and table: `INSERT log`, `DELETE request`, `INSERT "core_t3_pr"`.
-fn stmt_kind(q: &str) -> String {
+pub(crate) fn stmt_kind(q: &str) -> String {
     let w: Vec<&str> = q.split_whitespace().collect();
     let verb = w.first().copied().unwrap_or("?");
     let table = w
@@ -358,6 +358,21 @@ pub(crate) fn alarm_page(do_name: &str, a: &graftyard_raft::Alarm) -> Option<(St
 /// F109: a member alarm that ran ALARM_SLOW_MS or more, by group, with every await's ms (`AlarmSteps::slow_line`).
 pub(crate) fn slow_alarm_line(do_name: &str, do_id: &str, steps: &str) -> String {
     format!("member {do_name} {do_id} {steps}")
+}
+
+/// F334: a member call's header naming its sender's own clock as it left, in ms (`Host::reached_step`).
+pub const SENT: &str = "x-graft-sent";
+
+/// F334: an input that waited CALL_DEADLINE or more (`Host::reached_step`), and how many slow inputs the lines
+/// since the last one left unnamed.
+pub(crate) fn slow_input_line(do_name: &str, route: &str, transit: u64, to_step: u64, unnamed: u32) -> String {
+    format!("member {do_name} slow input {route}: transit {transit}ms, to step {to_step}ms; {unnamed} more since last")
+}
+
+/// F334: a failed storage write's line (`Host::fail`). On BF-62's fourth calibration row site c reset twice on a
+/// failed write and nothing said what `commit_tx` refused (`tests/m7/results/m7-wp4-bf62.md`, "Leader churn trace").
+pub(crate) fn fail_line(do_name: &str, write: &str, e: &str, wasm_mb: f64) -> String {
+    format!("member {do_name} storage write failed ({write}, wasm {wasm_mb:.1}MB): {e}")
 }
 
 /// F174: a storage write a member awaited for this long or more is logged (`slow_write_line`) [the lead's bound]. On
@@ -558,12 +573,23 @@ pub struct Stats {
     /// Follower: the last RAFT_IN `/raft` calls of 1 KB or more, each `[at, bytes, body ms, work ms]`: the request
     /// body's arrival, then decode, step, and the output gate (B0-02's per-KB append cost, `tests/m0/results`).
     pub raft_in: VecDeque<[u64; 4]>,
+    /// F334, per route: the latest INPUT_WAIT inputs' `[transit, to_step]` in ms (`Host::reached_step`), and how many
+    /// since the last reset waited CALL_DEADLINE or more on either.
+    pub input_wait: BTreeMap<&'static str, (VecDeque<[u32; 2]>, u32)>,
+    /// When the last `slow input` line was logged, and the slow inputs since then that it did not name.
+    slow_input_log: (u64, u32),
+    /// F334: the runs and rows written of each statement in this member's input transactions (`flush`) this boot,
+    /// which `/stats?reset` keeps. A row's `do_rows` divides by the rows.
+    pub rows_by: BTreeMap<&'static str, (u64, u64)>,
     /// Leader: groups this member placed with no try within `NEAR_RTT`, keeping the nearest (`Member::replace_on`).
     pub placed_over_near: u32,
 }
 
 /// `Stats::raft_in`'s length: a minute of a follower's AppendEntries at B0-02's rate, about 8 a second.
 const RAFT_IN: usize = 512;
+
+/// `Stats::input_wait`'s length per route: a few minutes of a loaded leader's commits [guess].
+const INPUT_WAIT: usize = 4_096;
 
 impl Stats {
     /// A leader's apply, which frees the slot the next append takes.
@@ -593,6 +619,30 @@ impl Stats {
         if self.raft_in.len() > RAFT_IN {
             self.raft_in.pop_front();
         }
+    }
+
+    /// F334: records one input's `[transit, to_step]` under `route` (`Host::reached_step`). For an input that waited
+    /// CALL_DEADLINE or more on either, answers the slow inputs since the last line, which this one's line names, unless
+    /// a line went out less than CALL_DEADLINE before `now`.
+    fn input_waited(&mut self, route: &'static str, transit: u64, to_step: u64, now: u64) -> Option<u32> {
+        let deadline = raft::CALL_DEADLINE.as_millis() as u64;
+        let slow = transit >= deadline || to_step >= deadline;
+        let (xs, n) = self.input_wait.entry(route).or_default();
+        if xs.len() >= INPUT_WAIT {
+            xs.pop_front();
+        }
+        xs.push_back([transit.min(u64::from(u32::MAX)) as u32, to_step.min(u64::from(u32::MAX)) as u32]);
+        *n += u32::from(slow);
+        if !slow {
+            return None;
+        }
+        let (last, unnamed) = self.slow_input_log;
+        if last != 0 && now.saturating_sub(last) < deadline {
+            self.slow_input_log.1 += 1;
+            return None;
+        }
+        self.slow_input_log = (now, 0);
+        Some(unnamed)
     }
 
     /// A first attempt's answer (`crate::prsync::one`): its shard's budget counts, and its asks and sheds.
@@ -684,6 +734,7 @@ impl Stats {
         self.big_tx.clear();
         self.append_ms.clear();
         self.raft_in.clear();
+        self.input_wait.clear();
         self.deps_ms.clear();
         self.dep_fails.clear();
         self.dep_hedges = [0; 2];
@@ -1582,6 +1633,9 @@ pub struct Host<F: Family> {
     /// The highest commit index a peer told this member this boot (`heard`): a member behind its leader's appends
     /// commits only what it holds, and the feed tells a cursor the group committed from one it never did by this.
     heard_commit: Cell<u64>,
+    /// F334: the inputs `step` has run this boot, which an alarm step's line counts across the step
+    /// (`crate::alarm_steps::Spent::inputs`).
+    inputs: Cell<u64>,
     /// Transfers to abandon: their `TimeoutNow` is dropped (`/transfer` with `abandon`).
     #[cfg(feature = "test-faults")]
     pub abandon: RefCell<BTreeSet<u64>>,
@@ -2369,6 +2423,7 @@ impl<F: Family> Host<F> {
             leasing: Cell::new(false),
             callers: RefCell::new(Default::default()),
             heard_commit: Cell::new(0),
+            inputs: Cell::new(0),
             #[cfg(feature = "test-faults")]
             abandon: RefCell::new(BTreeSet::new()),
             #[cfg(feature = "test-faults")]
@@ -2417,14 +2472,30 @@ impl<F: Family> Host<F> {
         self.trace_at(now_ms(), kind, peer, batch, index, ms);
     }
 
+    /// The counted bytes now: call bodies in flight, read answers streaming, learner holds, and the log in memory.
+    fn counted_mem(&self) -> [usize; 4] {
+        let log = self.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.m.log_bytes())).unwrap_or(0);
+        let held = self.callers.try_borrow().map(|c| c.held_total()).unwrap_or(0);
+        let (calls, answers) = (self.call_bytes.get(), self.answers.try_borrow().map(|a| a.bytes()).unwrap_or(0));
+        [calls, answers, held, log]
+    }
+
+    /// F334: what an alarm step's line reads at its start and end (`crate::alarm_steps::Gauge`).
+    pub fn gauge(&self) -> crate::alarm_steps::Gauge {
+        crate::alarm_steps::Gauge {
+            inputs: self.inputs.get(),
+            rows: crate::txn::rows_written(),
+            mem_bytes: self.counted_mem().iter().sum(),
+            wasm_mb: crate::load::wasm_mem_mb(),
+        }
+    }
+
     /// Test installs: takes the counted bytes now into `Stats::mem_high` when they are the most since it was read,
     /// and logs `mem high` each MEM_LOG_STEP past MEM_LOG_FROM. Called where they grow: a call body or read answer
     /// counted, a message held for a learner, an input stepped.
     #[cfg(feature = "test-faults")]
     pub fn mark_mem(&self) {
-        let log = self.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.m.log_bytes())).unwrap_or(0);
-        let held = self.callers.try_borrow().map(|c| c.held_total()).unwrap_or(0);
-        let (calls, answers) = (self.call_bytes.get(), self.answers.try_borrow().map(|a| a.bytes()).unwrap_or(0));
+        let [calls, answers, held, log] = self.counted_mem();
         let total = calls + answers + held + log;
         let Ok(mut s) = self.stats.try_borrow_mut() else { return };
         if total > s.mem_high.total {
@@ -2692,6 +2763,19 @@ impl<F: Family> Host<F> {
         }
     }
 
+    /// F334: an input reached its first `step`. `arrived` is when its handler began, `sent` its sender's clock as it
+    /// left (a member's `SENT`, else an edge's clock stamp). Records `[transit, to_step]` under `route`, and logs a
+    /// `slow input` line, at most one a CALL_DEADLINE, once either is CALL_DEADLINE or more: a follower's suspect
+    /// report waits that long, so these are the inputs a stalled leader held.
+    pub fn reached_step(&self, route: &'static str, arrived: u64, sent: Option<u64>) {
+        let now = now_ms();
+        let transit = sent.map_or(0, |s| arrived.saturating_sub(s));
+        let to_step = now.saturating_sub(arrived);
+        let Some(unnamed) = self.stats.borrow_mut().input_waited(route, transit, to_step, now) else { return };
+        let name = self.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.join.me.do_name.to_string()));
+        console_log!("{}", slow_input_line(&name.unwrap_or_default(), route, transit, to_step, unnamed));
+    }
+
     /// One input to the member: run it, make its writes durable, and return its reply and outputs, not yet released
     /// (`dispatch` releases them). The kill faults fire here.
     pub fn step<R>(
@@ -2702,6 +2786,7 @@ impl<F: Family> Host<F> {
             return Err(err("member is resetting"));
         }
         self.kick();
+        self.inputs.set(self.inputs.get() + 1);
         let mut guard = self.core.try_borrow_mut().map_err(|_| err("member core busy"))?;
         let core = guard.as_mut().ok_or_else(|| err("member not joined"))?;
         let t = self.now();
@@ -2879,7 +2964,7 @@ impl<F: Family> Host<F> {
             self.defer_flush();
         } else if let Err(e) = self.flush() {
             self.full(&e);
-            self.fail();
+            self.fail("input", &e);
             return Err(err(format!("storage write failed: {e}")));
         }
         // In order, one task for all: an entry records up to `ARCHIVE_PIECES` ranges, and each truncates only once its
@@ -3097,7 +3182,7 @@ impl<F: Family> Host<F> {
         }
         if let Err(e) = self.flush() {
             self.full(&e);
-            self.fail();
+            self.fail("fault", &e);
             return err(format!("storage write failed: {e}"));
         }
         let delay = match fl.kill {
@@ -3137,9 +3222,8 @@ impl<F: Family> Host<F> {
             let n = h.queue.borrow().len() as u64;
             h.trace(Trace::Flushed, 0, 0, n, now_ms().saturating_sub(deferred));
             if let Err(e) = h.flush() {
-                console_error!("deferred storage write failed: {e}");
                 h.full(&e);
-                h.fail();
+                h.fail("deferred", &e);
             }
         });
     }
@@ -3191,6 +3275,13 @@ impl<F: Family> Host<F> {
             s.big_tx.push((n_stmts, n_bytes, stmt_mix(&stmts)));
         }
         commit_tx(&self.state.storage(), stmts)?;
+        {
+            let mut s = self.stats.borrow_mut();
+            for (q, n, rows) in crate::txn::last_written() {
+                let e = s.rows_by.entry(q).or_default();
+                (e.0, e.1) = (e.0 + n, e.1 + rows);
+            }
+        }
         if let Some(r) = self.requests.borrow().as_ref() {
             r.flushed();
         }
@@ -3919,15 +4010,17 @@ impl<F: Family> Host<F> {
         }
         let h = Headers::new();
         let _ = h.set(crate::clock::STAMP, &self.now().to_string());
+        // F334: this isolate's own clock as the call leaves, so the callee reads the call's transit
+        // (`Host::reached_step`).
+        let sent = now_ms();
+        let _ = h.set(SENT, &sent.to_string());
         #[cfg(feature = "test-faults")]
         let (id, awaiting) = {
             let id = self.call_seq.get() + 1;
             self.call_seq.set(id);
             // Counted until the response headers arrive, or until the call is dropped unanswered.
             let awaiting = Counted::new(&self.awaiting, 1);
-            let sent = now_ms();
             let _ = h.set("x-graft-hop", &hop.to_string());
-            let _ = h.set("x-graft-sent", &sent.to_string());
             let _ = h.set("x-graft-call", &id.to_string());
             // The sender's address, so the callee traces `CallArrived` without decoding the body a second time.
             if let Some(me) = self.core.borrow().as_ref().map(|c| c.m.me()) {
@@ -4581,8 +4674,12 @@ impl<F: Family> Host<F> {
         }
     }
 
-    /// A storage write failed: reset the object. Every input from now on is refused, so nothing else leaves.
-    fn fail(self: &Rc<Self>) {
+    /// A storage write failed: reset the object. Every input from now on is refused, so nothing else leaves. F334: the
+    /// line names the group, the write (`input`, `deferred` or `fault`), `commit_tx`'s error, and the isolate's wasm
+    /// memory, which the reset loses; the abort's reason stays as it was.
+    fn fail(self: &Rc<Self>, write: &str, e: &str) {
+        let name = self.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.join.me.do_name.to_string()));
+        console_error!("{}", fail_line(&name.unwrap_or_default(), write, e, crate::load::wasm_mem_mb()));
         self.dying.set(true);
         abort(&self.state, "graftyard member storage write failed");
     }
@@ -5234,6 +5331,27 @@ mod tests {
             super::slow_alarm_line("authz:1#1#f0", "56454535", "alarm slow over 500ms: family 3784ms; alarm 3784ms"),
             "member authz:1#1#f0 56454535 alarm slow over 500ms: family 3784ms; alarm 3784ms"
         );
+        // F334: a failed write names its group, which write, `commit_tx`'s error and the wasm memory; a slow input its
+        // route, both waits, and the slow inputs the lines skipped.
+        assert_eq!(
+            super::fail_line("repo:196608#1#f2", "deferred", "Error: SQLITE_FULL", 187.04),
+            "member repo:196608#1#f2 storage write failed (deferred, wasm 187.0MB): Error: SQLITE_FULL"
+        );
+        assert_eq!(
+            super::slow_input_line("repo:196608#1#f1", "raft", 2_412, 3, 7),
+            "member repo:196608#1#f1 slow input raft: transit 2412ms, to step 3ms; 7 more since last"
+        );
+        // Each input counts under its route; a line goes out for an input of CALL_DEADLINE or more on either wait,
+        // at most one a CALL_DEADLINE, naming the slow inputs it skipped meanwhile.
+        let mut s = super::Stats::default();
+        assert_eq!(s.input_waited("raft", 999, 999, 10_000), None);
+        assert_eq!(s.input_waited("raft", 1_000, 0, 10_000), Some(0));
+        assert_eq!(s.input_waited("commit", 0, 2_500, 10_500), None);
+        assert_eq!(s.input_waited("raft", 1_400, 0, 10_999), None);
+        assert_eq!(s.input_waited("raft", 30, 1_000, 11_000), Some(2));
+        assert_eq!(s.input_wait["raft"].1, 3);
+        assert_eq!(s.input_wait["commit"].1, 1);
+        assert_eq!(Vec::from(s.input_wait["raft"].0.clone()), [[999, 999], [1_000, 0], [1_400, 0], [30, 1_000]]);
         // F174: a storage write of SLOW_WRITE_MS or more names its group, the write, its ms and what it carried; one
         // a millisecond under logs nothing.
         assert_eq!(

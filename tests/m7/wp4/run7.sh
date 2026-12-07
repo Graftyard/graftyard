@@ -172,12 +172,13 @@ before|after|idle|write) node_row "$step" ;;
 split) MAX_MIN=120 node_row split ;;
 users)
   # The calibration's users (`tests/m7/wp4/load/users.mjs`): CAL_USERS joined to m7w/bf62, CAL_PAR at once. Resumable.
-  # Each voter's sheds by gate (`shedBy`) before and after, so the seed's own 503s name their cap and member.
+  # Each voter's sheds by gate (`shedBy`) before and after, so the seed's own 503s name their cap and member, and its
+  # rows written by statement (`rowsBy`, F334), so the step's do_rows divides by joins.
   shedby() { CHAIN=repo:$(jq -r .repo "$K/row/seed.json") node --input-type=module -e '
     const { statuses, voter } = await import(process.cwd() + "/tests/m7/wp4/lib.mjs");
     for (const s of await statuses(process.env.CHAIN)) {
       const st = (await voter(process.env.CHAIN, s.site, "/stats?summary=1", undefined, 15_000).catch(() => ({ v: {} }))).v ?? {};
-      console.log(JSON.stringify({ tag: process.argv[1], site: s.site, role: s.role ?? null, shedReads: st.shedReads ?? null, shedBy: st.shedBy ?? null }));
+      console.log(JSON.stringify({ tag: process.argv[1], site: s.site, role: s.role ?? null, shedReads: st.shedReads ?? null, shedBy: st.shedBy ?? null, rowsBy: st.rowsBy ?? null }));
     }' "$1" >>"$K/row/shedby.jsonl" 2>>"$L/shedby.log" || true; }
   shedby users-before
   trap 'shedby users-after' EXIT

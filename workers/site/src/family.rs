@@ -1146,28 +1146,18 @@ impl Family for Repo {
     async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
         // Each step's ms, logged when one is long (`crate::alarm_steps`).
         let mut steps = crate::alarm_steps::AlarmSteps::start(crate::now_ms());
-        crate::split::on_alarm(host).await;
-        steps.mark("split").await;
-        crate::load::on_alarm(host).await;
-        steps.mark("load").await;
-        crate::prsync::on_alarm(host).await;
-        steps.mark("prsync").await;
-        crate::merge_queue::on_alarm(host).await;
-        steps.mark("merge_queue").await;
-        crate::hookseq::on_alarm(host).await;
-        steps.mark("hookseq").await;
-        crate::activity::on_alarm(host).await;
-        steps.mark("activity").await;
-        crate::email::on_alarm(host).await;
-        steps.mark("email").await;
-        crate::insights::on_alarm(host).await;
-        steps.mark("insights").await;
-        crate::repo_audit::on_alarm(host).await;
-        steps.mark("repo_audit").await;
-        crate::actions_trigger::on_alarm(host).await;
-        steps.mark("actions_trigger").await;
-        crate::snap::on_alarm(host).await;
-        steps.mark("snap").await;
+        let gauge = || host.gauge();
+        steps.run("split", crate::split::on_alarm(host), &gauge).await;
+        steps.run("load", crate::load::on_alarm(host), &gauge).await;
+        steps.run("prsync", crate::prsync::on_alarm(host), &gauge).await;
+        steps.run("merge_queue", crate::merge_queue::on_alarm(host), &gauge).await;
+        steps.run("hookseq", crate::hookseq::on_alarm(host), &gauge).await;
+        steps.run("activity", crate::activity::on_alarm(host), &gauge).await;
+        steps.run("email", crate::email::on_alarm(host), &gauge).await;
+        steps.run("insights", crate::insights::on_alarm(host), &gauge).await;
+        steps.run("repo_audit", crate::repo_audit::on_alarm(host), &gauge).await;
+        steps.run("actions_trigger", crate::actions_trigger::on_alarm(host), &gauge).await;
+        steps.run("snap", crate::snap::on_alarm(host), &gauge).await;
         crate::archive::on_alarm(host);
         if let Some(line) = steps.line() {
             let name = host.core.borrow().as_ref().map(|c| c.join.me.do_name.to_string()).unwrap_or_default();
