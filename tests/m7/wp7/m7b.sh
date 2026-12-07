@@ -18,6 +18,8 @@ G=${G:-$root/target/release/graftyard}
 ts() { awk '{ print strftime("%FT%TZ", systime(), 1), $0; fflush() }'; }
 log() { tee -a "$L/$1.log" | ts >>"$L/all.log"; }
 mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
+# shellcheck source=tests/m7/wp7/cfclock.sh
+. "$root/tests/m7/wp7/cfclock.sh"
 api() { local p=$1; shift; curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID$p" "$@"; }
 sub() { api /workers/subdomain | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])'; }
 edge() { echo "https://$P-$1-edge.$(sub).workers.dev"; }
@@ -164,9 +166,8 @@ caught)
   ;;
 seed-a) node tests/m7/wp7/seed.mjs a "$(edge src)" "$K/src/bed.token" "$K/src/seed" 2>&1 | log seed ;;
 cutoff)
-  python3 -c 'import time; t=int(time.time()//60+1)*60; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)))' >"$L/cutoff"
-  c=$(cat "$L/cutoff"); mark "cutoff $c"
-  while [ "$(date -u +%FT%TZ)" \< "$c" ]; do sleep 2; done
+  # On Cloudflare's clock (tests/m7/wp7/cfclock.sh): the lifeboat's rows carry Cloudflare's times.
+  cf_cutoff || exit 1
   ;;
 seed-b) node tests/m7/wp7/seed.mjs b "$(edge src)" "$K/src/bed.token" "$K/src/seed" 2>&1 | log seed ;;
 caught-b)

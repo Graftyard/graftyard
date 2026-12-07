@@ -36,6 +36,8 @@ WIN_MAX=${WIN_MAX:-600}; WATCH_MAX=${WATCH_MAX:-720}; W1_MAX=${W1_MAX:-180}; POS
 ts() { awk '{ print strftime("%FT%TZ", systime(), 1), $0; fflush() }'; }
 log() { tee -a "$L/$1.log" | ts >>"$L/all.log"; }
 mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
+# shellcheck source=tests/m7/wp7/cfclock.sh
+. "$root/tests/m7/wp7/cfclock.sh"
 zget() { curl -s -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$CF/zones/$CF_ZONE_ID$1"; }
 app() { zget /spectrum/apps | jq -c --arg h "$HOST" '[.result[]? | select(.dns.name == $h)]'; }
 # The one app's config as the PUT writes it: what before and after must match.
@@ -147,8 +149,11 @@ hold)
   # The window does not open before the slot the lead holds graft-m3f's other SSH rows for: wait until WINDOW_AT
   # (an ISO time, such as 2026-12-07T16:00:00Z); unset, no wait. The chain's spend checks run during the wait.
   [ -n "${WINDOW_AT:-}" ] || exit 0
-  at=$(date -u -d "$WINDOW_AT" +%s) || exit 1; mark "hold: until $WINDOW_AT"
-  while [ "$(date +%s)" -lt "$at" ]; do sleep 10; done; mark "hold: released"
+  # On Cloudflare's clock, as the operator's slot is wall time and this orb's clock can run ahead (cfclock.sh); an
+  # unreadable Date header waits and reads again, so the window never opens early on the orb's clock.
+  at=$(date -u -d "$WINDOW_AT" +%s) || exit 1; mark "hold: until $WINDOW_AT (Cloudflare's clock)"
+  while :; do t=$(cf_now) && [ "$t" -ge "$at" ] && break; sleep 10; done
+  mark "hold: released at Cloudflare $(date -u -d "@$t" +%TZ), orb $(date -u +%TZ)"
   ;;
 window-pre)
   # Production untouched. The app recorded and checked, the host key pinned, the canary through graft-m3f.
