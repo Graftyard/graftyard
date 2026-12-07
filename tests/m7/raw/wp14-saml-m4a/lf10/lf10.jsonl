@@ -1,0 +1,10 @@
+{"create":"m3org/saml-f326-040709","status":201}
+{"push":true}
+{"pull":201,"number":1}
+{"pr_commits":200,"n":2,"shas_match":true,"trailer":"<edge>/m3org/saml-f326-040709/_graftyard/sessions/f326-row"}
+{"check":"m3-admin's GET pulls/{n}/commits answers 200 (200)","ok":true}
+{"check":"the branch's two commits, oldest first","ok":true}
+{"check":"the second commit's Graftyard-Session trailer reads back","ok":true}
+{"anonymous":404}
+{"check":"an anonymous read of the private repository's route is 404 (404)","ok":true}
+{"delete":"m3org/saml-f326-040709","status":204}

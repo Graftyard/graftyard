@@ -1,0 +1,26 @@
+2026-12-07T04:00:08Z chain: row cap $0.50
+2026-12-07T04:00:11Z chain: state
+2026-12-07T04:00:31Z chain: state exit 0
+2026-12-07T04:00:32Z chain: site
+2026-12-07T04:02:12Z chain: site exit 0
+2026-12-07T04:02:13Z chain: edge
+2026-12-07T04:07:07Z chain: edge exit 0
+2026-12-07T04:07:08Z chain: lf10
+2026-12-07T04:07:48Z chain: lf10 exit 0
+2026-12-07T04:07:49Z chain: seed
+2026-12-07T04:08:09Z chain: seed exit 0
+2026-12-07T04:08:10Z chain: drive
+2026-12-07T04:09:10Z chain: drive exit 0
+2026-12-07T04:09:11Z chain: restore-auth
+2026-12-07T04:09:21Z chain: restore-auth exit 0
+2026-12-07T04:09:22Z chain: validate
+2026-12-07T04:09:32Z chain: validate exit 0
+2026-12-07T04:09:33Z chain: edge-back
+2026-12-07T04:10:23Z chain: edge-back exit 0
+2026-12-07T04:10:23Z chain: teardown
+2026-12-07T04:11:03Z chain: teardown exit 0
+2026-12-07T04:11:04Z chain: traps
+2026-12-07T04:11:24Z chain: traps exit 0
+2026-12-07T04:11:24Z chain: cost
+2026-12-07T04:11:34Z chain: cost exit 0
+2026-12-07T04:11:34Z chain: done

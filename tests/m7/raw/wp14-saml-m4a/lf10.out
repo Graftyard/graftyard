@@ -1,0 +1,15 @@
+2026-12-07T04:07:08Z
+01596f2c
+2026-12-07T04:07:09Z graft-m4a since site $0.01 (cap $0.50)
+2026-12-07T04:07:28.969Z {"create":"m3org/saml-f326-040709","status":201}
+2026-12-07T04:07:37.236Z {"push":true}
+2026-12-07T04:07:39.673Z {"pull":201,"number":1}
+2026-12-07T04:07:40.306Z {"pr_commits":200,"n":2,"shas_match":true,"trailer":"<edge>/m3org/saml-f326-040709/_graftyard/sessions/f326-row"}
+2026-12-07T04:07:40.306Z {"check":"m3-admin's GET pulls/{n}/commits answers 200 (200)","ok":true}
+2026-12-07T04:07:40.306Z {"check":"the branch's two commits, oldest first","ok":true}
+2026-12-07T04:07:40.306Z {"check":"the second commit's Graftyard-Session trailer reads back","ok":true}
+2026-12-07T04:07:40.859Z {"anonymous":404}
+2026-12-07T04:07:40.859Z {"check":"an anonymous read of the private repository's route is 404 (404)","ok":true}
+2026-12-07T04:07:42.863Z {"delete":"m3org/saml-f326-040709","status":204}
+VERDICT lf10 PASS 
+2026-12-07T04:07:42Z

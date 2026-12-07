@@ -1,0 +1,73 @@
+2026-12-07T04:08:10Z
+01596f2c
+2026-12-07T04:08:11Z graft-m4a since site $0.02 (cap $0.50)
+npm notice run npx
+npm notice run 'playwright' test --reporter=line
+
+Running 8 tests using 1 worker
+
+[1/8] saml.spec.mjs:120:1 › 1 config: the site admin PUTs type saml
+saml.spec.mjs:120:1 › 1 config: the site admin PUTs type saml
+ok   PUT instance-auth (saml) as the site admin: 204
+
+ok   GET instance-auth: 200 type saml, certificate_sha256 bac494faaf9dde5ed8541922a2672d19bafcbc4b92a7ad7fd6f223eea1b6f047 = the PEM's DER SHA-256 bac494faaf9dde5ed8541922a2672d19bafcbc4b92a7ad7fd6f223eea1b6f047
+
+[2/8] saml.spec.mjs:136:1 › 2 metadata
+saml.spec.mjs:136:1 › 2 metadata
+ok   GET /saml/metadata: 200, entity https://graft-m4a-edge.<sub>.workers.dev true, ACS https://graft-m4a-edge.<sub>.workers.dev/saml/consume true
+
+[3/8] saml.spec.mjs:149:1 › 3 JIT: samlrow1 signs up by SAML
+saml.spec.mjs:149:1 › 3 JIT: samlrow1 signs up by SAML
+ok   GET /users/samlrow1 before the sign-in: 404
+
+ok   the consume for samlrow1: 200, session cookie true
+
+ok   the browser lands on graft-m4a-edge.<sub>.workers.dev/
+
+ok   captured the POST: SAMLResponse true, RelayState true, relay cookie true
+
+ok   GET /user with the context's cookies: 200 samlrow1
+
+ok   GET /users/samlrow1 after: 200 id 9109504
+
+[4/8] saml.spec.mjs:168:1 › 4 imported: alice signs in to the seeded account
+saml.spec.mjs:168:1 › 4 imported: alice signs in to the seeded account
+ok   the consume for alice@example.com: 200
+
+ok   GET /user: 200 alice id 7870001 (seeded alice id 7870001)
+
+[5/8] saml.spec.mjs:178:1 › 5 replay: case 3's response and cookie again
+saml.spec.mjs:178:1 › 5 replay: case 3's response and cookie again
+ok   case 3's POST was captured
+
+ok   the replay: 401 "this SAML assertion was already used", session cookie false
+
+[6/8] saml.spec.mjs:189:1 › 6 second subject: samlrow2 whose username is samlrow1
+saml.spec.mjs:189:1 › 6 second subject: samlrow2 whose username is samlrow1
+ok   the consume for samlrow2@example.com: 403 "Another user already owns the account.", session cookie false
+
+ok   GET /user in that context: 401
+
+[7/8] saml.spec.mjs:199:1 › 7 unsolicited: the IdP's embed link
+saml.spec.mjs:199:1 › 7 unsolicited: the IdP's embed link
+     the first POST: RelayState present, InResponseTo absent, relay cookie false
+
+ok   the unsolicited response: 302 to https://integrator-9129834.okta.com/app/integrator-9129834_graftyardrow_1/exk1ao6vmrugP9uVY698/sso/saml with a new AuthnRequest true, session cookie false
+
+     then: 1 more POST(s) to the ACS (200), the page at graft-m4a-edge.<sub>.workers.dev/, GET /user 200 alice
+
+[8/8] saml.spec.mjs:253:1 › 8 session bound: SessionNotOnOrAfter and the cookie
+saml.spec.mjs:253:1 › 8 session bound: SessionNotOnOrAfter and the cookie
+ok   case 3's response and session cookie were captured
+
+ok   the session cookie: Max-Age 1209600 s (14.00 d), within 14 d
+
+ok   SessionUntil in the Identity fold: null (SessionNotOnOrAfter absent)
+
+ok   the session's end, min(cookie, SessionUntil) 2026-12-21T04:08:35.000Z <= min(14 d, SessionNotOnOrAfter) 2026-12-21T04:08:35.000Z
+
+     f325: 7817 bytes, assertion until +300 s, bearer +300 s, SessionNotOnOrAfter absent, skew 12 s, written to ~/.graft-m4a/saml/f325.json
+
+  8 passed (51.8s)
+playwright exit 0
+2026-12-07T04:09:04Z

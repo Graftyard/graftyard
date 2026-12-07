@@ -1,0 +1,7 @@
+2026-12-07T04:09:11Z
+01596f2c
+PUT builtin: 204
+GET: {"type":"builtin"}
+InstanceAuth equals the row's before
+alice's password sign-in: 200
+2026-12-07T04:09:15Z

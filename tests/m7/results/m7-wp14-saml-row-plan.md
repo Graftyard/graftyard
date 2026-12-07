@@ -1,6 +1,6 @@
 # M7-WP14: BF-86's SAML clause, hosted row plan (for the lead's review)
 
-Status: **plan only, nothing booked; no hosted row without the lead's GO.** It needs Ben's approval for a new outside account (an Okta Integrator Free Plan
+Status: **ran 2026-12-07 04:00Z to 04:11Z on graft-m4a, PASS, $0.05** (`tests/m7/results/m7-wp14-saml-row.md`). The plan as it stood before the row follows. It needs Ben's approval for a new outside account (an Okta Integrator Free Plan
 org) and the lead's GO for the install day. Instance SAML is on main (`fbcd2b76`): `tests/samlbed/run.sh` 20 of 20 in
 local workerd, plant460 8 of 8 (`build/BUILD-PLAN.md`, M7-WP14; `design/SHARED.md`, "Instance SAML";
 `decisions/DECISIONS.md`, "`saml-verifier`").
@@ -56,12 +56,33 @@ The instance's sign-in switches to SAML for the row (`PUT /api/graftyard/v1/admi
 everyone on graft-m4a signs in. The row saves the current `InstanceAuth`, and its last step puts it back and reads it
 back. PATs and the bootstrap link keep working throughout.
 
-## Setup (Okta side, by hand, about 15 minutes)
+## Setup (Okta side, through the API, done 2026-12-07)
 
-1. Create App Integration, SAML 2.0, "graftyard-row".
-2. Single sign-on URL: `https://<m4a host>/saml/consume`; Audience URI: `https://<m4a host>`; Name ID format
-   `Unspecified`, Application username `Okta username prefix`; attribute statement `username` = `user.login` (prefix).
-3. Assign the three users. Download the IdP metadata (SSO URL, issuer, certificate).
+Done by `tests/m7/wp14/okta.py` with the project secret `OKTA_API_TOKEN` on `integrator-9129834.okta.com`, the org
+Ben signed up for (`FRAME.md`, "Operator decision, 2026-12-06, BF-62's full row, G12, F309's time, Okta and F329"),
+instead of by hand. It is idempotent: every object is found by name and reused.
+
+1. Users `samlrow1`, `samlrow2` and `alice` (logins `<name>@example.com`), active, with no activation email; their
+   passwords are in `~/.graft-m4a/okta-row.json` (0600). The `username` attribute is `user.nickName`, which is the
+   name except for samlrow2, whose is `samlrow1` (case 6). The three are in group `graftyard-row`.
+2. SAML 2.0 app `graftyard-row` (`0oa1ao6vmrv3b35X5698`): ACS `https://<m4a host>/saml/consume`, audience
+   `https://<m4a host>`, NameID `Unspecified` as the username prefix, response and assertion signed RSA-SHA256,
+   attribute `username`. The group is assigned.
+3. IdP metadata: issuer `http://www.okta.com/exk1ao6vmrugP9uVY698`, SSO
+   `https://integrator-9129834.okta.com/app/integrator-9129834_graftyardrow_1/exk1ao6vmrugP9uVY698/sso/saml`,
+   certificate DER SHA-256 `bac494faaf9dde5ed8541922a2672d19bafcbc4b92a7ad7fd6f223eea1b6f047`.
+
+**Deviation (accepted by the lead, 2026-12-07):** the app has its own sign-on policy, "graftyard-row password", one
+factor, the password, applied to this app only. The org's default app policy, "Any two factors", requires a
+phishing-resistant, device-bound factor that a test user cannot have. Authenticator enrollment stays the org's
+default (password required, the rest optional), because Okta refuses a policy that allows the password alone.
+
+**Preflight ($0, nothing sent to graft-m4a):** `tests/m7/wp14/preflight.mjs` signed each user in once through Okta's
+own widget with an `AuthnRequest` shaped as the edge's; each went from the password straight to the POST with no
+enrollment, MFA or password-change prompt. `graftyard_identity::saml::verify_response` (a scratch test, not kept)
+accepted all three responses: samlrow1 to `samlrow1`, samlrow2 to `samlrow1`, alice to `alice`. Each is about 7.8 KB
+with six `ds:Signature` elements, `InclusiveNamespaces` and no `ds:Object`, an assertion life of about 5 minutes and
+**no `SessionNotOnOrAfter`**.
 
 ## Cases (Playwright in Chromium, as `tests/m7/wp10/bf82.spec.mjs`)
 
@@ -78,7 +99,7 @@ the session cookie.
 | 5 | Replay: the browser's captured SAMLResponse POSTed again with its cookie | 401 "already used", no session |
 | 6 | Second subject: Okta user `samlrow2` whose `username` attribute is set to `samlrow1` | 403 "Another user already owns the account." |
 | 7 | Unsolicited: Okta's "launch app" tile (IdP-initiated) | a new AuthnRequest (302 to Okta), not a session (IdP-initiated is out of scope) |
-| 8 | Session bound: the assertion's `SessionNotOnOrAfter` as Okta sets it | the session cookie's life is min(14 d, it), read from `SessionUntil` |
+| 8 | Session bound: the assertion's `SessionNotOnOrAfter` as Okta sets it | the session cookie's life is min(14 d, it), read from `SessionUntil`. Okta's preflight responses carry no `SessionNotOnOrAfter`, so the pass is **no `SessionUntil` row for the session and a cookie Max-Age of at most 14 d** (the lead's ruling, 2026-12-07, written before the row) |
 | 9 | Restore: the saved `InstanceAuth` PUT back | `GET` answers it; a password sign-in works again |
 
 Recorded for F325 (5): Okta's assertion lifetime, `SessionNotOnOrAfter`, response size and clock skew, from the
