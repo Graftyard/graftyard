@@ -1,6 +1,6 @@
 # M7-WP14: BF-86's SAML clause, hosted row plan (for the lead's review)
 
-Status: **plan only, nothing booked; no hosted row without the lead's GO.** It needs Ben's approval for a new outside account (an Okta Integrator Free Plan
+Status: **ran 2026-12-07 04:00Z to 04:11Z on graft-m4a, PASS, $0.05** (`tests/m7/results/m7-wp14-saml-row.md`). The plan as it stood before the row follows. It needs Ben's approval for a new outside account (an Okta Integrator Free Plan
 org) and the lead's GO for the install day. Instance SAML is on main (`fbcd2b76`): `tests/samlbed/run.sh` 20 of 20 in
 local workerd, plant460 8 of 8 (`build/BUILD-PLAN.md`, M7-WP14; `design/SHARED.md`, "Instance SAML";
 `decisions/DECISIONS.md`, "`saml-verifier`").
