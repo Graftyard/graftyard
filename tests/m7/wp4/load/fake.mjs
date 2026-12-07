@@ -30,7 +30,7 @@ export class FakeEdge extends DurableObject {
     if (req.method === "POST" && p.endsWith("/pulls")) return Response.json({ number: 5000 + n }, { status: 201 });
     if (req.method === "PUT" && p.endsWith("/merge")) return Response.json({ merged: true });
     // Every 7th release is a 503, so the table's 503 count is checked against the edge's.
-    if (req.method === "POST" && p.endsWith("/releases")) return n % 7 ? Response.json({ id: n }, { status: 201 }) : Response.json({ message: "busy" }, { status: 503 });
+    if (req.method === "POST" && p.endsWith("/releases")) return n % 7 ? Response.json({ id: n }, { status: 201 }) : Response.json({ message: "the repository's tier rows did not answer; retry (repo:1: every member asked shed the read: overloaded)" }, { status: 503 });
     return Response.json({ message: "Not Found" }, { status: 404 });
   }
 }

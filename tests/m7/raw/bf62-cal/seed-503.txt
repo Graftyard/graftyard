@@ -1,0 +1,26 @@
+# graft-m7cal's first calibration, users step: the edge's 503s from its Workers Logs (2026-12-06, 23:17 to 23:24Z).
+# Lines: by minute, by route (method, path with ids as N), and by the edge's 503 reason (its `fivexx` log line).
+
+## by minute (responses)
+23:17 84
+23:18 83
+23:19 87
+23:20 91
+23:21 106
+23:22 108
+23:23 120
+23:24 48
+
+## by route
+  261 GET /api/v3/user/repository_invitations
+  260 GET /api/v3/repos/m7w/bf62/collaborators/cal-uN/permission
+  180 PATCH /api/v3/user/repository_invitations/N
+   26 PUT /api/v3/repos/m7w/bf62/collaborators/cal-uN
+
+## by reason (edge kind, message)
+  283 other: the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)
+  192 rest-repo-read: the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)
+  158 other: the repository's tier rows did not answer; retry (repo:196608: every member declined a read the leader never serves: overloaded (tierOff))
+   68 rest-repo-read: the repository's tier rows did not answer; retry (repo:196608: every member declined a read the leader never serves: overloaded (tierOff))
+   17 rest-repo-write: the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)
+    9 rest-repo-write: the repository's tier rows did not answer; retry (repo:196608: every member declined a read the leader never serves: overloaded (tierOff))

@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, perUserPerMin, stepsMs, summarize } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, perUserPerMin, refusedTable, stepAt, stepsMs, summarize } from "./plan.mjs";
 
 const here = dirname(new URL(import.meta.url).pathname);
 const root = join(here, "../../../..");
@@ -75,11 +75,18 @@ const spend = () => {
     return JSON.parse(o.split("\n")[0]).prefix_usd;
   } catch { return null; }
 };
-const roles = async () => {
+// Each voter's role, term and per-gate shed counts (`shedBy`, by `host::SHED_GATES`), so a step's sheds name their
+// gate and member.
+const voters = async () => {
   if (!env.CHAIN || !env.GRAFT_TOOLS_EDGE) return null;
   const { statuses } = await import("../lib.mjs");
-  return (await statuses(env.CHAIN)).map((s) => [s.role ?? s.error?.slice(0, 30) ?? null, s.term ?? null]);
+  return (await statuses(env.CHAIN)).map((s) => ({ site: s.site, role: s.role ?? s.error?.slice(0, 30) ?? null, term: s.term ?? null,
+    shedBy: s.shedBy ?? null, shedReads: s.shedReads ?? null }));
 };
+// One voter's `shedBy` since an earlier read of it.
+const shedSince = (now, was) => now?.shedBy && was?.shedBy
+  ? Object.fromEntries(Object.entries(now.shedBy).map(([g, n]) => [g, n - (was.shedBy[g] ?? 0)]).filter(([, n]) => n))
+  : null;
 
 const run = `cal${Date.now().toString(36)}`, t0 = Date.now() + 30_000;
 const spec = { run, n, t0, steps, edge: env.EDGE, repo: env.REPO, main: env.MAIN, users, issues: Number(env.ISSUES ?? 196),
@@ -90,14 +97,24 @@ ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.t
 await call("/start", { spec }, 300_000);
 const end = t0 + stepsMs(steps);
 let stopped = null, lastSpend = 0, terms = new Set();
+// The voters at the load's start and at each step's end: `gates[k]` is each voter's sheds in step k, by gate.
+let atStep = await voters().catch(() => null), lastStep = -1;
+const gates = steps.map(() => null);
 for (;;) {
   await sleep(10_000);
   const ps = await call("/progress", { run, n }).catch((e) => [{ state: `progress ${String(e).slice(0, 80)}` }]);
   const states = {};
   for (const p of ps) states[p.state] = (states[p.state] ?? 0) + 1;
-  const r = await roles().catch(() => null);
-  for (const [, term] of r ?? []) if (term !== null) terms.add(term);
-  const line = { min: +((Date.now() - t0) / 60_000).toFixed(1), states, inflight: ps.reduce((s, p) => s + (p.inflight ?? 0), 0), roles: r };
+  const v = await voters().catch(() => null);
+  for (const x of v ?? []) if (x.term !== null) terms.add(x.term);
+  // A step that ended since the last read: its sheds are this read's counts less the last step end's.
+  const k = stepAt(Date.now(), t0, steps)?.k ?? (Date.now() >= t0 ? steps.length : -1);
+  if (v && k - 1 > lastStep) {
+    for (let j = lastStep + 1; j < k && j < steps.length; j++) gates[j] = v.map((x) => ({ site: x.site, role: x.role, shed: shedSince(x, atStep?.find((y) => y.site === x.site)) }));
+    lastStep = k - 1; atStep = v;
+  }
+  const line = { min: +((Date.now() - t0) / 60_000).toFixed(1), states, inflight: ps.reduce((s, p) => s + (p.inflight ?? 0), 0),
+    roles: v?.map((x) => [x.role, x.term]) };
   if (Date.now() - lastSpend > 60_000) {
     lastSpend = Date.now(); line.spend = spend();
     if (line.spend !== null && line.spend >= STOP_LOAD && !stopped) { stopped = { at: new Date().toISOString(), usd: line.spend }; await call("/stop", { run, n }); line.stopLoad = stopped; }
@@ -120,6 +137,10 @@ const errors = {};
 for (const s of sums) for (const [k, v] of Object.entries(s.errors ?? {})) errors[k] = (errors[k] ?? 0) + v;
 const table = summarize(samples, steps);
 for (const row of table) ev({ step: row });
+// BF-62's 503s per step: every call's first answer, by call and reason, with each voter's sheds by gate in the step.
+// A step's gates are read at the first progress read after it ended (every 10 s), so a few seconds of the next step
+// can fall in it.
+for (const row of refusedTable(sums, steps)) ev({ refused: { ...row, gates: gates[row.step] } });
 // The meter lags by minutes: the last read waits LAG_S (300) after the load's end.
 await sleep(Number(env.LAG_S ?? 300) * 1000);
 const spend1 = spend(), cmds = samples.filter((s) => s[1].startsWith("cmd:")).length;

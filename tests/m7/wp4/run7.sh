@@ -162,6 +162,12 @@ before|after|idle|write) node_row "$step" ;;
 split) MAX_MIN=120 node_row split ;;
 users)
   # The calibration's users (`tests/m7/wp4/load/users.mjs`): CAL_USERS joined to m7w/bf62, CAL_PAR at once. Resumable.
+  # Each voter's sheds by gate (`shedBy`) before and after, so the seed's own 503s name their cap and member.
+  shedby() { CHAIN=repo:$(jq -r .repo "$K/row/seed.json") node --input-type=module -e '
+    const { statuses } = await import(process.cwd() + "/tests/m7/wp4/lib.mjs");
+    for (const s of await statuses(process.env.CHAIN)) console.log(JSON.stringify({ tag: process.argv[1], site: s.site, role: s.role ?? null, shedReads: s.shedReads ?? null, shedBy: s.shedBy ?? null }));' "$1" >>"$K/row/shedby.jsonl" 2>>"$L/shedby.log" || true; }
+  shedby users-before
+  trap 'shedby users-after' EXIT
   PAR=${CAL_PAR:-8} node tests/m7/wp4/load/users.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$(jq -r .name "$K/row/seed.json")" "$K/row/m7w.pat" "${CAL_USERS:-900}" >"$L/users.log" 2>&1 ||
     { tail -n 5 "$L/users.log" | scrub; exit 1; }
   tail -n 1 "$L/users.log"
@@ -177,7 +183,7 @@ cal)
     N=${CAL_N:-300} STEPS=${CAL_STEPS:-50:45,100:45,200:45,300:45} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
     STOP_LOAD=${CAL_STOP_LOAD:-6} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
     node tests/m7/wp4/load/drive.mjs run "$K/row" >"$L/cal.log" 2>&1; e=$?
-  grep -E '"(step|summary)"' "$K/row/cal.jsonl" | scrub | cut -c1-1500; exit $e
+  grep -E '"(step|refused|summary)"' "$K/row/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;
 f310) node tests/m7/wp4/f310.mjs 3 >"$L/f310.log" 2>&1; e=$?; tail -n 14 "$L/f310.log" | scrub | cut -c1-160; exit $e ;;
 logs)

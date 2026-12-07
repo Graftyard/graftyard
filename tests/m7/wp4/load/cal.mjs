@@ -16,7 +16,7 @@
 // its last call). A sample leaves out the time spent waiting for a slot.
 import { DurableObject } from "cloudflare:workers";
 import { Slots } from "../../../am1/load34/plan.mjs";
-import { kindOf, stepAt, stepsMs, usersFor } from "./plan.mjs";
+import { kindOf, shedReason, stepAt, stepsMs, usersFor } from "./plan.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 const TAIL_MS = 130_000;
@@ -27,7 +27,7 @@ class Run {
     this.t0 = spec.t0; this.end = spec.t0 + stepsMs(spec.steps);
     this.users = usersFor(spec.i, spec.n, spec.users);
     this.slots = new Slots();
-    this.samples = []; this.errors = {}; this.inflight = new Set();
+    this.samples = []; this.errors = {}; this.refused = {}; this.inflight = new Set();
     this.state = "waiting"; this.stopped = false; this.u = 0; this.c = 0; this.opened = 0; this.branches = 0; this.lags = [];
   }
   now() { return Date.now(); }
@@ -70,6 +70,12 @@ class Run {
       if (r.status >= 400 || r.status === 0) {
         const key = `${k} ${r.status} ${String(r.body?.message ?? r.body ?? "").slice(0, 80)}`;
         this.errors[key] = (this.errors[key] ?? 0) + 1;
+      }
+      // Each 5xx and 429, by step, call and reason (`plan.mjs` `shedReason`). Nothing is retried: this is each call's
+      // first and only answer, so the count is BF-62's.
+      if (r.status >= 500 || r.status === 429) {
+        const key = `${step}\t${k}\t${r.status}\t${shedReason(r.body?.message ?? r.body)}`;
+        this.refused[key] = (this.refused[key] ?? 0) + 1;
       }
       return r;
     };
@@ -140,7 +146,7 @@ class Run {
   summary() {
     const w = this.slots.waits, l = this.lags, mx = (xs) => (xs.length ? Math.max(...xs) : 0);
     return { i: this.spec.i, state: this.state, startLateMs: this.startLateMs ?? null, cutAtTail: this.cutAtTail ?? null, users: this.users.length,
-      inflight: this.inflight.size, errors: this.errors, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
+      inflight: this.inflight.size, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
   }
   async flush(done) {
     const chunk = { run: this.spec.run, i: this.spec.i, seq: this.seq = (this.seq ?? 0) + 1, done, samples: this.samples, ...(done ? { summary: this.summary() } : {}) };

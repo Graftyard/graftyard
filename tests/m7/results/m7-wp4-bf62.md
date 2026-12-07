@@ -2307,3 +2307,21 @@ splits nothing on its own, and running it there needs the split steps driven thr
   inside the load's time.
 - Each join's three reads are seed work, not BF-62's load: the load itself reads as each user, which the client sends
   at the plan's rate.
+
+**The seed's 503s, kept for trace (b)** (`tests/m7/raw/bf62-cal/seed-503.txt`, from the edge's Workers Logs): 961
+answers from 23:17 to 23:24Z, 83 to 120 a minute.
+- By route: 261 `GET /user/repository_invitations`, 260 `GET collaborators/{u}/permission`, 180 `PATCH
+  /user/repository_invitations/{id}` and 26 `PUT collaborators/{u}`.
+- By reason: 492 "every member asked shed the read: overloaded" and 235 "every member declined a read the leader
+  never serves: overloaded (tierOff)". The edge logged a reason for 727 of the 961.
+- In the same window the three sites logged no `sync slow` line and no `StepDown`.
+
+So this is `overloaded` shedding at about 24 concurrent joins with no follower lag beside it. It weakens trace (b)'s
+premise that a shed read means a follower behind `FOLLOWER_WAIT`. Which gate fired on which member is not in the
+logs: the members' `shedBy` counters were not read in this row. The rerun reads each voter's `shedBy` before and
+after its `users` step, and at each load step's end.
+
+**Per-step 503s in `cal`.** The client counts each call's first answer, never retried. Every 5xx and 429 is recorded
+by step, call, status and reason (`plan.mjs` `shedReason`: `shed`, `tierOff`, `unanswered`, `noLeader`, `warming`,
+`admission`, `timeout`, `other`). `drive.mjs` prints a `refused` line per step: 503s and 429s, the 503s a second, and
+each voter's sheds by gate in the step.

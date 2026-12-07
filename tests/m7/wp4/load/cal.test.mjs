@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, kindOf, perUserPerMin, stepAt, summarize, usersFor } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, kindOf, perUserPerMin, refusedTable, shedReason, stepAt, summarize, usersFor } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -58,6 +58,13 @@ test("steps and users split as the driver relies on", () => {
   assert.ok(Math.max(...all.map((u) => u.length)) - Math.min(...all.map((u) => u.length)) <= 1);
   // 300 a second over 300 users at 1.95 writes a command is 117 a minute each: past DEMOTE_PER_MIN. 600 users is 58.5.
   assert.ok(perUserPerMin(300, 300, WRITES_PER_COMMAND) > 60 && perUserPerMin(300, 600, WRITES_PER_COMMAND) < 60);
+});
+
+test("shed reasons read as the edge words them", () => {
+  assert.equal(shedReason("the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)"), "shed");
+  assert.equal(shedReason("the repository's tier rows did not answer; retry (repo:196608: every member declined a read the leader never serves: overloaded (tierOff))"), "tierOff");
+  assert.equal(shedReason("the merge's git cache is warming; retry"), "warming");
+  assert.equal(shedReason(undefined), "other");
 });
 
 test("summarize counts per step", () => {
@@ -127,6 +134,16 @@ test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 h
   const edge503 = log.filter((e) => e.path.endsWith("/releases")).length;
   assert.equal(samples.filter((s) => s[1] === "release").length, edge503);
   assert.ok(table.reduce((s, x) => s + x.s503, 0) > 0 && table.reduce((s, x) => s + x.s503, 0) < edge503);
+  // The refused table counts each first answer: its 503s are the edge's, each a release, each with the shed reason the
+  // fake's message names, and split by step as the samples are.
+  const sums = chunks.filter((c) => c.done).map((c) => c.summary);
+  const refused = refusedTable(sums, steps);
+  assert.equal(refused.reduce((s, x) => s + x.s503, 0), samples.filter((s) => s[1] === "release" && s[3] === "503").length);
+  assert.deepEqual(refused.map((x) => x.s503), table.map((x) => x.s503));
+  for (const row of refused) {
+    assert.deepEqual(Object.keys(row.byCall).filter((c) => row.byCall[c]), row.s503 ? ["release 503"] : []);
+    assert.deepEqual(Object.keys(row.byReason), row.s503 ? ["shed 503"] : []);
+  }
   // No token reached R2.
   assert.ok(!JSON.stringify(chunks).includes("secret"));
   await post("/forget", { run: "rt", n });

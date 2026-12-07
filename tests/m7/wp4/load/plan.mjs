@@ -42,6 +42,38 @@ export const perUserPerMin = (rate, users, writes) => (rate * writes * 60) / use
  *  step 5 (ref, tree, commit, `PATCH` ref, PR) plus a merge on 15 of every 20, release 1. 1.95. */
 export const WRITES_PER_COMMAND = 0.7 * 1 + 0.15 * 6 + 0.05 * 5 + 0.1 * 1;
 
+/** The reason a 5xx or 429 names, as the edge words it (`api::read_failed`, `graftyard_lookup`): `shed` (every member
+ *  shed the read: `overloaded`), `tierOff` (every member declined a read the leader never serves), `unanswered` (the
+ *  leader answered no read index), `noLeader`, `warming` (the git cache), `admission` (a 429 or the leader's `full`),
+ *  `timeout` (status 0), or `other`. */
+export function shedReason(message) {
+  const m = String(message ?? "");
+  if (/declined a read the leader never serves/.test(m)) return "tierOff";
+  if (/shed the read: overloaded|overloaded/.test(m)) return "shed";
+  if (/unanswered|answered no read/i.test(m)) return "unanswered";
+  if (/no leader|has no leader/i.test(m)) return "noLeader";
+  if (/warming/.test(m)) return "warming";
+  if (/rate limit|admission|retry after/i.test(m)) return "admission";
+  if (/abort|timeout|timed out/i.test(m)) return "timeout";
+  return "other";
+}
+
+/** Every client's `refused` counts (`step\tcall\tstatus\treason`) as one table: per step, the 503s and 429s by call
+ *  and by reason, and their rate over the step's seconds. */
+export function refusedTable(summaries, steps) {
+  const out = steps.map(([rate, seconds], k) => ({ step: k, rate, seconds, s503: 0, s429: 0, other5xx: 0, byCall: {}, byReason: {} }));
+  for (const s of summaries) for (const [key, n] of Object.entries(s.refused ?? {})) {
+    const [k, call, status, reason] = key.split("\t");
+    const row = out[Number(k)];
+    if (!row) continue;
+    if (status === "503") row.s503 += n; else if (status === "429") row.s429 += n; else row.other5xx += n;
+    row.byCall[`${call} ${status}`] = (row.byCall[`${call} ${status}`] ?? 0) + n;
+    row.byReason[`${reason} ${status}`] = (row.byReason[`${reason} ${status}`] ?? 0) + n;
+  }
+  for (const row of out) row.per503S = +(row.s503 / row.seconds).toFixed(2);
+  return out;
+}
+
 export const pct = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : null; };
 
 /** The per-step table from every client's samples. A sample is `[start ms, kind, ms, status, step]`; `cmd:<kind>`
