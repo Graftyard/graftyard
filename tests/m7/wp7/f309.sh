@@ -169,23 +169,35 @@ window-pre)
   echo "$a" >"$L/spectrum-before.json"
   out=$(probe before); rc=$?; echo "$out" | log window
   [ $rc = 0 ] || { mark "window-pre: the graft-m3f probe failed; no window ($(echo "$out" | grep -v ': .*(pinned)\|refused by sshd\|as recorded\|200, HEAD\|clone (member key) ok' | tr '\n' ' ' | cut -c1-200))"; exit 1; }
-  rm -f "$L/reverted"; mark "window-pre: $HOST on $PROD recorded, probe passed ($(echo "$out" | wc -l) checks)"
+  rm -f "$L/reverted" "$L/w0-sent" "$L/post-ran"; mark "window-pre: $HOST on $PROD recorded, probe passed ($(echo "$out" | wc -l) checks)"
   ;;
 window)
   # w0 to w4, capped at WIN_MAX; any exit reverts. The watchdog starts before the PUT.
   # Only a recorded app that is still there, under the recorded id: the PUT never becomes a create.
   id=$(jq -r 'if length == 1 then .[0].id else empty end' "$L/spectrum-before.json" 2>/dev/null)
   [ -n "$id" ] && [ "$(app | jq -r '.[0].id // empty')" = "$id" ] || { mark "window: no recorded app $HOST; no PUT"; exit 1; }
+  # The head w1 and w3 expect: the destination's main, which check.mjs moves past set A's with its push after the
+  # restore (graft-m7f's sixth start, 2026-12-07, cloned check's f21ccc0b at w1 and stopped, expecting set A's
+  # 41fe16c4). From check.log; else read from the destination over HTTPS with the keep PAT, before the PUT. Neither:
+  # no window.
+  s=$K/src/seed; repo=$(jq -r '.repos.own.full' "$s/seed.json")
+  head=$(sed -n "s|.*PASS $repo takes a push after the restore: main \([0-9a-f]\{40\}\) .*|\1|p" "$L/check.log" 2>/dev/null | tail -1)
+  from=check.log
+  if [ -z "$head" ]; then
+    from=HTTPS
+    head=$(curl -s -m 60 -K - "$(edge_url "$DST")/$repo.git/info/refs?service=git-upload-pack" \
+      <<<"user = \"x:$(cat "$s/${repo%%/*}-keep.pat" 2>/dev/null)\"" | tr -d '\0' | grep -ao '[0-9a-f]\{40\} refs/heads/main' | head -1 | cut -c1-40)
+  fi
+  [ -n "$head" ] || { mark "window: no destination main for $repo in check.log or over HTTPS; no PUT"; exit 1; }
   trap 'rc=$?; [ -n "${cap:-}" ] && { pkill -P "$cap" 2>/dev/null; kill "$cap" 2>/dev/null; }; [ -f "$L/reverted" ] || revert; exit $rc' EXIT
   # The cap reverts itself, then ends the window, so a step blocked in a clone cannot hold it.
   me=$$; ( sleep "$WIN_MAX"; [ -f "$L/reverted" ] && exit 0; mark "window: WIN_MAX $WIN_MAX s, reverting"
     bash "$0" revert; kill -TERM "$me" 2>/dev/null ) & cap=$!
   ${WATCHDOG_START:-amp orb service start f309-watchdog --cwd "$root" --command} \
     "env P=$P L=$L K=$K bash tests/m7/wp7/f309.sh watchdog $(( $(date +%s) + WATCH_MAX ))" 2>&1 | log window
-  mark "w0: PUT $HOST -> $DST"
+  mark "w0: PUT $HOST -> $DST"; touch "$L/w0-sent"
   o=$(spectrum "$DST" 2>&1); echo "w0: $o" | log window
   echo "$o" | grep -qx "Rewritten(\"$id\")" || { mark "w0: not a rewrite of $id ($o)"; exit 2; }
-  s=$K/src/seed; repo=$(jq -r '.repos.own.full' "$s/seed.json"); head=$(jq -r '.repos.own.heads[1]' "$s/seed.json")
   w=$(mktemp -d); t0=$(date +%s); ok=""
   while [ $(( $(date +%s) - t0 )) -lt "$W1_MAX" ]; do
     rm -rf "$w/k"; out=$(clone "$s/keep.key" "$repo" "$w/k") && { ok=1; break; }
@@ -193,8 +205,8 @@ window)
   done
   [ -n "$ok" ] || { mark "w1: no destination answer in $W1_MAX s"; exit 3; }
   got=$(git -C "$w/k" rev-parse HEAD 2>/dev/null || cat "$w/k/HEAD" 2>/dev/null)
-  mark "w1: keep clone ok in $(( $(date +%s) - t0 )) s, head $got (set A's $head)"
-  [ "$got" = "$head" ] || { mark "w1: head is not set A's"; exit 4; }
+  mark "w1: keep clone ok in $(( $(date +%s) - t0 )) s, head $got (the destination's main $head, from $from)"
+  [ "$got" = "$head" ] || { mark "w1: head is not the destination's main"; exit 4; }
   [ -n "${GIT_CLONE:-}" ] || git -C "$w/k" fsck --strict -q || { mark "w1: fsck failed"; exit 4; }
   for i in 1 2; do
     rm -rf "$w/l"; out=$(clone "$s/late.key" "$repo" "$w/l"); rc=$?
@@ -203,12 +215,16 @@ window)
   done
   mark "w2: late key refused twice"
   rm -rf "$w/k2"; clone "$s/keep.key" "$repo" "$w/k2" >/dev/null || { mark "w3: keep clone failed after w2"; exit 6; }
-  mark "w3: keep clone ok"; rm -rf "$w"
+  got=$(git -C "$w/k2" rev-parse HEAD 2>/dev/null || cat "$w/k2/HEAD" 2>/dev/null)
+  [ "$got" = "$head" ] || { mark "w3: keep clone head $got is not the destination's main $head"; exit 6; }
+  mark "w3: keep clone ok, head $got"; rm -rf "$w"
   revert || exit 7
   mark "w4: window closed"
   ;;
 window-post)
   # Production back: the same probe as window-pre, retried for POST_MAX, then the destination's key refused.
+  # `down` runs it too when the window sent its PUT and failed before this step ran.
+  touch "$L/post-ran"
   t0=$(date +%s); ok=""
   while [ $(( $(date +%s) - t0 )) -lt "$POST_MAX" ]; do
     out=$(probe after) && ok=1; echo "$out" | log window
@@ -257,6 +273,9 @@ down)
   # The Spectrum app first, if the window opened and did not revert; then the pair. Not m7p.sh's down, which deletes
   # its row's own tcp/2222 app by hostname: nothing here deletes an app.
   [ -f "$L/spectrum-before.json" ] && [ ! -f "$L/reverted" ] && revert
+  # A window that failed after w0 ends the chain before window-post: its probes still run, before the teardown
+  # (graft-m7f's sixth start, 2026-12-07, stopped at w1 and its window-post ran by hand).
+  [ -f "$L/w0-sent" ] && [ ! -f "$L/post-ran" ] && { mark "down: the window failed after w0; window-post first"; bash "$0" window-post; }
   bash "$0" canary-del
   [ -f "$L/src-last" ] || SRC_DOWN_FORCE=1 m7p src-down
   m7t down

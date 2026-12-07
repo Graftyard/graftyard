@@ -311,6 +311,51 @@ chain must hold past the configured limit and open the window no earlier than WI
 plus 3 s, w0 came a second later, and the chain reached `chain: done`; the other four cases pass unchanged [measured,
 $0, 2026-12-07].
 
+## The sixth start: a window, stopped at w1
+
+The sixth start (20:23Z Cloudflare, main 831260fb8, WINDOW_AT 22:00Z, `hold=7200`) passed all five pre-hold checks:
+
+- the cutoff was 20:32:00Z, with the orb 64 s ahead, and set B landed at 20:32:16 Cloudflare;
+- check.mjs passed 14 of 14;
+- the destination's formats were the committed list;
+- seed-a's creates answered 201;
+- the vault held 1 `feed/` object, and the plan reached index 12.
+
+`plan-wait` took 15 minutes. The first cron fired at 20:38, and the first `*/15` round wrote
+`export/000029944605/0000000000` (29 chains, 171 entries) at 20:45:56. The window then ran, in orb time (about 64 s
+ahead of Cloudflare's):
+
+- **22:01:48, w0:** the PUT, answered `Rewritten`. The first clone try was refused: Spectrum had not yet propagated.
+- **22:02:14, w1:** the kept key cloned m7ra/own through `ssh.graftyard.dev` from the destination after 25 s, with head
+  `f21ccc0b`.
+- **The stop:** f309.sh expected set A's head, `41fe16c4`, and exited 4.
+- **22:02:16, reverted:** on the first try, 28 s after w0. The chain then tore down.
+- **22:03:22, window-post, run by hand:** the chain skipped it after the exit, so it was run by hand. It is probes only,
+  with no Spectrum write. The probe passed 8 s after the revert, and the control (the destination's key through
+  production) was refused.
+
+Row spend: $0.29. The read-back was empty on both accounts, and the app was back on graft-m3f-edge [measured].
+
+The expectation was wrong, not the destination. check.mjs's "m7ra/own takes a push after the restore" moved the
+destination's main from `41fe16c4` to `f21ccc0b` at 20:57:04, so only the destination could serve `f21ccc0b`. The w1
+clone reached it, but w2 (the removed key refused) and w3 never ran. The lead counts w1 as supporting evidence only:
+a refusal at w2 shows the destination refused the key only when kept-key clones succeed on both sides of it in the
+same window, since a refusal while Spectrum still propagates looks the same. So the next window reruns w1, w2 and
+w3, in that order.
+
+**Fixed:**
+
+- w1 and w3 expect the destination's main: the head check.log records for m7ra/own after check's push, or, when
+  that line is missing, the destination's main read over HTTPS with the keep PAT before the PUT. Without either, no
+  PUT is sent. w3 now checks its head too.
+- A window that fails after w0 no longer skips window-post: `down` runs window-post's probes and control before the
+  teardown when `w0-sent` is set and window-post has not run.
+
+chaindrill.sh's stub check.mjs now pushes after the restore, as the real one does. Its `late` case has no push line,
+so it exercises the HTTPS fallback. A sixth case, **w2fail**, has the destination accept the removed key: w2 fails,
+the window reverts, and `down` runs window-post first. With main's f309.sh, clean, late, w2fail and skew fail at w1
+(chain exit 4), as the row did. With the fix, all six cases pass [measured, $0, 2026-12-07].
+
 ## Prerequisites for the GO
 
 - **graft-m3f's `m3-member` PAT is optional** (option (1), above). The probe needs no graft-m3f credential.
