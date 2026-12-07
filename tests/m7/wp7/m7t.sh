@@ -17,6 +17,8 @@ G=${G:-$root/target/release/graftyard}
 ts() { awk '{ print strftime("%FT%TZ", systime(), 1), $0; fflush() }'; }
 log() { tee -a "$L/$1.log" | ts >>"$L/all.log"; }
 mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
+# shellcheck source=tests/m7/wp7/cfclock.sh
+. "$root/tests/m7/wp7/cfclock.sh"
 api() { local p=$1; shift; curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID$p" "$@"; }
 sub() { api /workers/subdomain | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])'; }
 edge() { echo "https://$P-$1-edge.$(sub).workers.dev"; }
@@ -131,10 +133,8 @@ vault)
   ;;
 seed-a) node tests/m7/wp7/seed.mjs a "$(edge src)" "$K/src/bed.token" "$K/src/seed" 2>&1 | log seed ;;
 cutoff)
-  # The next whole minute, after set A.
-  python3 -c 'import time; t=int(time.time()//60+1)*60; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)))' >"$L/cutoff"
-  c=$(cat "$L/cutoff"); mark "cutoff $c"
-  while [ "$(date -u +%FT%TZ)" \< "$c" ]; do sleep 2; done
+  # The next whole minute after set A, on Cloudflare's clock (tests/m7/wp7/cfclock.sh).
+  cf_cutoff || exit 1
   ;;
 seed-b) node tests/m7/wp7/seed.mjs b "$(edge src)" "$K/src/bed.token" "$K/src/seed" 2>&1 | log seed ;;
 s3)
@@ -227,9 +227,13 @@ check)
     R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py "$P-vault" get "$k" "$L/feed/${k//\//_}" >/dev/null
   done
   node tests/m7/wp7/check.mjs "$(edge dst)" "$K/src/seed" 2>&1 | log check
+  # check.mjs's exit decides the step (after compare.py has run): graft-m7f's 2026-12-07 destination failed 3 of 14
+  # and the chain went on to `ready` and `hold`, because the pipe into `log` hid it.
+  crc=${PIPESTATUS[0]}
   (cd "$K/dst" && "$G" --config install.toml vault token --key customer.key --scope install --holder $tag-compare --days 1 --out export.token) 2>&1 | log check
   python3 tests/m7/wp7/compare.py "$K/dst/plan.json" "$L/feed" "$(edge dst)" "$K/dst/export.token" 2>&1 | log check
   mark T8
+  [ "$crc" = 0 ] || { mark "check: check.mjs failed: $(grep -o "[0-9]* checks\? failed" "$L/check.log" | tail -1)"; exit 1; }
   ;;
 spend)
   c=$(row_cap 8); gate "$c"; echo "exit $? (cap \$$c)"

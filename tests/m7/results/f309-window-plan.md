@@ -240,13 +240,14 @@ before and after (all 8 lines logged in `clean`), and a sixth, `probe`:
 
 ## The 2026-12-07 starts, and the whole-chain drill
 
-Two starts on 2026-12-07 ended before `window-pre`. Neither sent a Spectrum request, and each tore down to an empty
+Three starts on 2026-12-07 ended before `window-pre`. None sent a Spectrum request, and each tore down to an empty
 read-back on both accounts [measured]:
 
 | Start | What stopped it | Spend |
 | --- | --- | --- |
 | 15:15Z, main a71cdcf05 | The source edge deployed with `FORMATS_ENABLED=""`: m7t.sh read `$L/formats.txt`, which earlier rows' state dirs held by hand and a fresh prefix did not. seed-a's repository create answered 503, "record format 32.13, which FormatsEnable has not enabled". Fixed: `tests/m7/wp7/formats.txt` | $0.05 |
 | 15:42Z, main 2ef6d6cf | `plan-wait` took two identical "the bucket has no state/vault" errors (the vault's first pull not yet done) for a stable plan at 15:56Z, and the chain went on to `src-down` with 0 objects in the vault. The operator of the row stopped the chain after it. Fixed: only a plan that read counts | $0.01 |
+| 17:01Z, main 444c1dc8 | The destination's `check.mjs` failed 3 of 14 at 17:42Z: m7ra/own's main was set B's `bbefa83d`, m7ra/after existed, and the clone held `b1.txt`. This orb's clock ran 65 s ahead of Cloudflare's (`date -u` 17:47:54 against the API's `Date` 17:46:49, three reads; `timedatectl`: not synchronized). The cutoff step waited on the orb clock for 17:20:00Z, so set B ran at about 17:19:12 to 17:19:37 by Cloudflare's time, before the cutoff, and was restored: the plan's newest row was 17:19:57.423. The restore was right by Cloudflare's clock. The chain went on to `ready` and `hold` because m7t.sh's `check` piped check.mjs into its log and lost its exit; the operator of the row set stop-after, and the lead chose to tear down at 17:49Z. Fixed: the cutoff on Cloudflare's clock, and `check` fails on check.mjs's exit | $0.12 |
 
 So nothing that tears the source down may run against an empty vault, whatever `plan-wait` decides: m7p.sh's
 `src-down` refuses unless the vault bucket holds a `feed/` object and `$L/plan.json` has a chain past index 0. A row
@@ -265,6 +266,29 @@ refuses a repository create unless the edge was deployed with 32.13. Three cases
 
 **Result, 2026-12-07, $0: PASS, three cases.** Without the src-down check, `empty` fails: the chain goes on to
 `dst` and the window.
+
+**Cloudflare's clock.** A cutoff is compared with the times Cloudflare stamps on committed rows, so the steps that
+take or wait for one read Cloudflare's clock, not the orb's: `tests/m7/wp7/cfclock.sh`'s `cf_now` reads the API's
+`Date` header, and `cf_cutoff` picks the next whole Cloudflare minute, marks the cutoff with both clocks and the skew,
+and waits until Cloudflare's time is the cutoff plus 5 s before set B. An unreadable `Date` fails the step; nothing
+falls back to the orb clock. A sweep of the WP7 drivers for the orb clock against Cloudflare-side times:
+
+| Where | Clock use | Change |
+| --- | --- | --- |
+| m7t.sh `cutoff` (the vault pair, and f309.sh, m7p.sh through it) | the cutoff and its wait | `cf_cutoff` |
+| m7b.sh `cutoff` (the lifeboat pair) | the same | `cf_cutoff` |
+| f309.sh `hold` | waits for WINDOW_AT, the operator's wall-clock slot | waits on `cf_now`, so a fast orb cannot open the window early |
+| l010.mjs `ghs` | an App token's `iat`, 5 s back, checked against the edge's clock with 60 s of skew (`APP_JWT_SKEW_S`) | 60 s back, as `appauth.rs`'s `app_jwt`: a 65 s-fast orb's tokens would have been refused |
+| seed.mjs `created` | an identity's creation time, for display | none: no cutoff reads it |
+| m7b.sh `export`'s cursor plan, l010bed.sh, lifeboat-dry.sh | a cutoff on the orb's clock, against local workerd or a lifeboat on the same orb | none: same clock on both sides |
+| the chain's step limits, spend checks, WIN_MAX, WATCH_MAX, W1_MAX, POST_MAX | durations | none: a constant skew cancels |
+
+chaindrill.sh gains a fourth case, **skew**: the stub's `Date` header runs 65 s behind the orb, set B records
+Cloudflare's time, and the stub check.mjs fails when set B came before the cutoff, as the real one did. With the old
+scripts (main 444c1dc8) it fails as the row did: check.mjs fails 3 of 14 and the chain still opens the window. With
+only the old cutoff step it fails at `check` (3 checks failed, teardown, no Spectrum request). With the new scripts it
+passes: the cutoff mark reads `orb ahead by 65 s`, set B lands at Cloudflare's cutoff plus 6 s, and every check
+passes [measured, $0, 2026-12-07].
 
 ## Prerequisites for the GO
 

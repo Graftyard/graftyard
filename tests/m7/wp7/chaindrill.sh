@@ -9,7 +9,10 @@
 #           is the committed list (the stub's seed-a refuses a repository create without 32.13, as the edge does);
 #   empty   the plan reads but the vault holds no `feed/` object: src-down refuses, the chain tears down, the source
 #           is still torn down (by `down`), and no Spectrum request is sent;
-#   nopull  the vault never pulls: plan-wait fails after 20 reads, the chain tears down, no Spectrum request.
+#   nopull  the vault never pulls: plan-wait fails after 20 reads, the chain tears down, no Spectrum request;
+#   skew    this orb's clock 65 s ahead of Cloudflare's (the stub's Date header, SKEW=65), as graft-m7f's on
+#           2026-12-07: the cutoff must be taken and waited for on Cloudflare's clock, or set B lands before the
+#           cutoff by Cloudflare's time and the stub's check.mjs fails as the real one did (3 of 14).
 # Each case must end with the app's origin as recorded and no POST or DELETE of an app. Prints each case's marks,
 # then PASS or FAIL. About 4 minutes (each `cutoff` waits for the next whole minute).
 #   bash tests/m7/wp7/chaindrill.sh       (G= the graftyard binary; default target/release/graftyard)
@@ -22,6 +25,7 @@ cleanup() { for f in "$D"/*/wd.pid; do [ -f "$f" ] && kill -- -"$(cat "$f")" 2>/
 trap cleanup EXIT
 mkdir -p "$R/tests/m7/wp7" "$R/tests/fanout" "$R/tests/m5/vaulthosted" "$R/tests/m0" "$D/bin"
 cp "$src"/tests/m7/wp7/{f309,m7p,m7t}.sh "$src/tests/m7/wp7/formats.txt" "$R/tests/m7/wp7/"
+[ -f "$src/tests/m7/wp7/cfclock.sh" ] && cp "$src/tests/m7/wp7/cfclock.sh" "$R/tests/m7/wp7/"
 cat >"$R/tests/fanout/acctcost.py" <<'EOF'
 import json, os
 v = 0.0 if os.environ["CLOUDFLARE_ACCOUNT_ID"] == "vault" else 0.3
@@ -79,7 +83,15 @@ json.dump({fp("keep"): "keep", fp("late"): "late"}, open(out, "w"))
 PY
       echo "{\"repos\":{\"own\":{\"full\":\"m7ra/own\",\"heads\":[\"fec436f8\",\"$HEAD_SHA\"]}}}" >"$dir/seed.json"
       echo "repository m7ra/own = repo:65536 (201)"
+    else
+      # Set B's writes carry Cloudflare's time, as committed rows do: the stub's Date header.
+      d=$(curl -s -o /dev/null -D - "$GRAFTYARD_CF_API/" | tr -d '\r' | sed -n 's/^[Dd]ate: //p'); date -u -d "$d" +%s >"$S/setb.cf"
+      echo "set B at Cloudflare $(date -u -d "$d" +%T)"
     fi ;;
+  *check.mjs)
+    c=$(date -u -d "$(cat "$L/cutoff")" +%s); b=$(cat "$S/setb.cf")
+    [ "$b" -ge "$c" ] && { echo "every check passed (set B at Cloudflare $(date -u -d "@$b" +%T), cutoff $(cat "$L/cutoff"))"; exit 0; }
+    echo "FAIL m7ra/own main is set B's: set B at Cloudflare $(date -u -d "@$b" +%T), before the cutoff $(cat "$L/cutoff")"; echo "3 checks failed"; exit 1 ;;
   *) echo "node (drill): $*" ;;
 esac
 EOF
@@ -105,8 +117,12 @@ cat >"$D/api.py" <<'EOF'
 import json, os, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 TAGS = {"graft-m3f-edge": "tag-prod", "graft-m7f-dst-edge": "tag-dst"}
+import time
+from email.utils import formatdate
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def date_time_string(self, timestamp=None):
+        return formatdate(time.time() - int(os.environ.get("SKEW", "0")), usegmt=True)
     def out(self, code, v):
         b = json.dumps(v).encode(); self.send_response(code); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -200,6 +216,18 @@ check empty 1 "src-down: refused, the vault holds 0 feed/ objects|chain: exit 1,
 fresh nopull; rc=$(run nopull nopull 1)
 check nopull 1 "plan-wait: no stable plan in 20 reads|chain: exit 1, tearing down" "chain: src-down|w0: PUT" "$rc"
 [ -s "$S/reqs" ] && grep -q '^PUT' "$S/reqs" && { echo "  nopull: a PUT was sent"; fail=1; }
+
+# The stub's API restarts with its Date header 65 s behind this orb's clock.
+kill "$SRV"; wait "$SRV" 2>/dev/null; SKEW=65 python3 "$D/api.py" >"$D/port" 2>"$D/api.err" & SRV=$!
+for _ in $(seq 50); do [ -s "$D/port" ] && [ "$(cat "$D/port")" != "${API##*:}" ] && break; sleep 0.1; done
+API=http://127.0.0.1:$(cat "$D/port"); export GRAFTYARD_CF_API=$API EDGE_URL_BASE=$API/edge
+fresh skew; rc=$(run skew clean 1)
+check skew 0 "cutoff passed: Cloudflare|w0: PUT|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|chain: done" "" "$rc"
+grep -h "set B at\|checks\? \(passed\|failed\)\|FAIL m7ra" "$L"/seed.log "$L"/check.log 2>/dev/null | sed 's/^/  /'
+grep -q "every check passed" "$L/check.log" || { echo "  skew: check.mjs failed (set B before the cutoff by Cloudflare's clock)"; fail=1; }
+grep -q "every check passed" "$L/check.log" || ! grep -q "w0: PUT" "$L/marks.log" || { echo "  skew: the window opened after a failed check"; fail=1; }
+grep -o "orb ahead by [0-9-]* s" "$L/marks.log" | grep -qE "by 6[4-6] s" && echo "  $(grep -o 'MARK cutoff .*' "$L/marks.log" | head -1 | cut -c6-)" \
+  || { echo "  skew: the cutoff mark does not show the 65 s skew"; fail=1; }
 
 [ $fail = 0 ] && echo PASS || echo FAIL
 exit $fail

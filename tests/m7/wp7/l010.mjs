@@ -137,7 +137,9 @@ function ghs() {
   const A = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   let v = (BigInt(Date.now()) << 80n) | BigInt("0x" + randomBytes(10).toString("hex")), jti = "";
   for (let i = 0; i < 26; i++) { jti = A[Number(v & 31n)] + jti; v >>= 5n; }
-  const iat = Math.floor(Date.now() / 1000) - 5;
+  // 60 s back, as appauth.rs's `app_jwt` does: the verifier refuses an `iat` more than APP_JWT_SKEW_S (60 s) ahead of
+  // Cloudflare's clock, and graft-m7f's orb ran 65 s ahead on 2026-12-07.
+  const iat = Math.floor(Date.now() / 1000) - 60;
   const perms = Object.fromEntries(Object.entries(PERMS).map(([k, a]) => [k, a.toLowerCase()]));
   const payload = { iss: state.app, ins: INSTALLATION, repos: [state.repo], perms, jti, iat, exp: iat + 3600 };
   const signed = `${b64(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: String(KID) }))}.${b64(JSON.stringify(payload))}`;
