@@ -1,0 +1,19 @@
+2026-12-07T08:17:35Z MARK chain: prep
+2026-12-07T08:17:42Z MARK chain: build
+2026-12-07T08:29:24Z MARK chain: push
+2026-12-07T08:29:29Z MARK chain: init
+2026-12-07T08:29:35Z MARK chain: sites
+2026-12-07T08:31:01Z MARK chain: appsinit
+2026-12-07T08:31:18Z MARK chain: siteday
+2026-12-07T08:32:35Z MARK chain: genesis
+2026-12-07T08:35:59Z MARK chain: install
+2026-12-07T08:36:50Z MARK chain: apps
+2026-12-07T08:37:31Z MARK chain: tools
+2026-12-07T08:37:42Z MARK chain: mint
+2026-12-07T08:37:48Z MARK chain: ops
+2026-12-07T08:38:03Z MARK chain: ops exit 1
+2026-12-07T08:38:03Z MARK chain: exit 1, tearing down
+2026-12-07T08:38:03Z MARK down: start
+2026-12-07T08:39:15Z MARK down: done
+2026-12-07T08:39:15Z MARK chain: teardown exit 0
+2026-12-07T08:39:15Z MARK chain: stopping orb service m7cal4

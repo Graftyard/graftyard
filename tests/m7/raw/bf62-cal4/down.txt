@@ -1,0 +1,13 @@
+last read before teardown: $3.45
+sweep: no shard container running
+sweep exit 0
+graft-m7cal-load: {"emptied": 0, "refused": [], "left": 0}
+graft-m7cal-load: {"bucket_delete": 200, "errors": []}
+graft-m7cal-site-a-packs: {"emptied": 21, "refused": [], "left": 0}
+graft-m7cal-site-a-packs: {"bucket_delete": 200, "errors": []}
+graft-m7cal-site-b-packs: {"emptied": 23, "refused": [], "left": 0}
+graft-m7cal-site-b-packs: {"bucket_delete": 200, "errors": []}
+graft-m7cal-site-c-packs: {"emptied": 4, "refused": [], "left": 0}
+graft-m7cal-site-c-packs: {"bucket_delete": 200, "errors": []}
+Deleted graft-m7cal-gitshard:890b9a3f (sha256:aa9daf8d260693a5a340859c9f6f384b62746d5c9ffeb89878fd70cb38cfb180)
+read-back graft-m7cal: {"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}

@@ -39,6 +39,9 @@ mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
 scrub() { sed -e "s/$CLOUDFLARE_ACCOUNT_ID/<acct>/g" -e "s/$SUB/<sub>/g" -e "s/$CF_ZONE_ID/<zone>/g"; }
 store() { [ -s "$K/store" ] || api /secrets_store/stores | jq -r '.result[0].id' >"$K/store"; cat "$K/store"; }
 tag() { cat "$K/tag" 2>/dev/null || echo none; }
+# A first Worker deploy can upload and then read the new Worker back as 10007 ("does not exist"); a second converges
+# (`tests/m7/wp7/m7b.sh`). Hit at `tools` in run 12 and at `ops` in the fourth calibration row's first start.
+twice() { "$@" && return 0; sleep 20; "$@"; }
 
 # The prefix's spend in dollars, or `unknown` after five failed reads (a transient API error is not JSON).
 spend() {
@@ -85,6 +88,8 @@ build)
   cargo build -q --release -p graftyard >"$L/cli.log" 2>&1 || { echo "cli build failed"; tail -n 20 "$L/cli.log"; exit 1; }
   (cd workers/site && worker-build --release --features test-faults) >"$L/site-build.log" 2>&1 || { echo "site build failed"; tail -n 20 "$L/site-build.log"; exit 1; }
   wait $d || { echo "image build failed"; tail -n 20 "$L/docker.log"; exit 1; }
+  # The digest this head's image has (its local id is its manifest digest), which `imagecheck` holds the shards to.
+  sudo -n docker image inspect --format '{{.Id}}' "$P-gitshard:$(tag)" >"$K/built.digest" || exit 1
   echo "built $(tag): cli, site (test-faults), $P-gitshard"
   ;;
 push)
@@ -115,7 +120,8 @@ appsinit)
   ;;
 siteday)
   timeout 900 node workers/site/deploy.mjs "$K/sites.json" --skip-build --anchor "$K/install.toml" --image "$(cat "$K/image")" --ssh-off --test-faults \
-    --insights "$(store)/$P-INSIGHTS_APP_KEY_A" --edge-origin "$GRAFT_EDGE" --var GRAFTYARD_SPLIT_KEEP=1 --var GRAFTYARD_LAST_PUSH=1 >"$L/siteday.log" 2>&1; e=$?
+    --insights "$(store)/$P-INSIGHTS_APP_KEY_A" --edge-origin "$GRAFT_EDGE" --var GRAFTYARD_SPLIT_KEEP=1 --var GRAFTYARD_LAST_PUSH=1 \
+    ${SHARD_INSTANCE:+--var "SHARD_INSTANCE=$SHARD_INSTANCE"} >"$L/siteday.log" 2>&1; e=$?
   tail -n 3 "$L/siteday.log" | scrub | cut -c1-250; exit $e
   ;;
 genesis)
@@ -142,7 +148,7 @@ apps)
   node tests/m7/wp4/bed.mjs "$GRAFT_EDGE" "$K/bed.token" file "$K/apps/apps-register.request.json" 2>&1 | cut -c1-160
   ;;
 tools)
-  SITES=$K/sites.json GENESIS=tests/m1/wp7/genesis.json EDGES=$P-tools-edge node tests/m1/wp7/deploy-edge.mjs >"$L/toolsedge.log" 2>&1 || { tail -n 5 "$L/toolsedge.log" | scrub; exit 1; }
+  SITES=$K/sites.json GENESIS=tests/m1/wp7/genesis.json EDGES=$P-tools-edge twice node tests/m1/wp7/deploy-edge.mjs >"$L/toolsedge.log" 2>&1 || { tail -n 5 "$L/toolsedge.log" | scrub; exit 1; }
   (cd tests/m1/wp7/.gen && wrangler secret put TOKEN -c "$P-tools-edge.jsonc" <"$K/tools.token") 2>&1 | tail -n 1
   (cd tests/m7/wp4/hooksink && wrangler deploy -c wrangler.json --name "$P-hooksink") >"$L/hooksink.log" 2>&1 || { tail -n 5 "$L/hooksink.log" | scrub; exit 1; }
   echo "tools edge and hook sink deployed"
@@ -155,7 +161,7 @@ mint)
   node tests/m7/wp4/bed.mjs "$GRAFT_EDGE" "$K/bed.token" file <(jq '[.]' "$K/mint-key.request.json") 2>&1 | cut -c1-150
   ;;
 ops)
-  node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
+  twice node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
   timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
   echo "ops and the edge with --ops deployed"
   ;;
@@ -175,7 +181,7 @@ users)
     }' "$1" >>"$K/row/shedby.jsonl" 2>>"$L/shedby.log" || true; }
   shedby users-before
   trap 'shedby users-after' EXIT
-  PAR=${CAL_PAR:-8} node tests/m7/wp4/load/users.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$(jq -r .name "$K/row/seed.json")" "$K/row/m7w.pat" "${CAL_USERS:-720}" >"$L/users.log" 2>&1 ||
+  PAR=${CAL_PAR:-8} node tests/m7/wp4/load/users.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$(jq -r .name "$K/row/seed.json")" "$K/row/m7w.pat" "${CAL_USERS:-960}" >"$L/users.log" 2>&1 ||
     { tail -n 5 "$L/users.log" | scrub; exit 1; }
   tail -n 1 "$L/users.log"
   ;;
@@ -184,10 +190,11 @@ cal)
   # load client (`tests/m7/wp4/load/`) as `$P-load`, with the `users` step's users, then BF-62's mix at
   # CAL_STEPS. Its stop, CAL_STOP_LOAD dollars, is on the prefix's total since the row's start: before the load it drops
   # steps from the top that would not fit (`plan.mjs` `fitSteps`), and during it stops the load there. The chain's STOP
-  # still holds. 720 users over 240 clients keep each user at 48.75 writes a minute at 300/s, under DEMOTE_PER_MIN.
+  # still holds. 960 users over 240 clients keep each user at 39.4 writes a minute at 300/s with deleteMerged's 2.10 writes
+  # a command, under the driver's 50 and DEMOTE_PER_MIN's 60; 720 (52.5 a minute) is refused before any load.
   # One directory for both: deploy writes load.token there and run reads it (the rerun's cal died on two).
   D=$K/row
-  node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
+  twice node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
   main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-bf62cal" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
   [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
   LOAD=$LOAD_URL EDGE=$GRAFT_EDGE REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json \
@@ -196,11 +203,34 @@ cal)
     node tests/m7/wp4/load/drive.mjs run "$D" >"$L/cal.log" 2>&1; e=$?
   grep -E '"(step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;
+imagecheck)
+  # Before `cal` (the lead's GO for the fourth calibration row): the shard image that runs is the one `build` made from
+  # this head, so it carries snapshotNamed. The digest `build` recorded, the one `push` pinned in $K/image (what the site
+  # day deployed), and every git shard instance's under the prefix must be one (the prefix is fresh, so each instance
+  # was started by this row; a sleeping one still names its image), and at least one must exist; else the step fails
+  # and the chain tears down.
+  built=$(cat "$K/built.digest"); pinned=$(cat "$K/image"); pinned=${pinned##*@}
+  echo "built  $built"; echo "pinned $pinned"
+  n=0; bad=0
+  for a in $(api /containers/applications | jq -r --arg p "$P-site-" '.result[]? | select(.name | startswith($p)) | .id'); do
+    while read -r name img; do
+      n=$((n + 1)); echo "instance $name ${img##*@}"; [ "${img##*@}" = "$built" ] || bad=$((bad + 1))
+      # SHARD_INSTANCE=standard-4 runs 4 vCPU; a shard on another size counts as wrong too.
+      [ "${SHARD_INSTANCE:-}" != standard-4 ] || [ "${name##*vcpu=}" = 4 ] || bad=$((bad + 1))
+    done < <(api "/containers/applications/$a/instances?per_page=1000" | jq -r '.result.instances[]? | "\(.name)/\(.status.state)/vcpu=\(.configuration.vcpu) \(.image)"')
+  done
+  echo "instances $n, on another image or size $bad"
+  [ ${#built} = 71 ] && [ "$built" = "$pinned" ] && [ $n -gt 0 ] && [ $bad = 0 ] || { echo "image check failed"; exit 1; }
+  ;;
 f310) node tests/m7/wp4/f310.mjs 3 >"$L/f310.log" 2>&1; e=$?; tail -n 14 "$L/f310.log" | scrub | cut -c1-160; exit $e ;;
 logs)
   # Every script's Workers Logs since the row started (LOG_FROM), before anything is deleted.
   mkdir -p "$L/logs"; to=$(date -u +%FT%TZ); from=${LOG_FROM:-$(cat "$K/start.iso" 2>/dev/null || date -u -d "-45 min" +%FT%TZ)}
-  for s in edge site-a site-b site-c; do timeout 600 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/$s.jsonl" & done; wait
+  for s in edge site-a site-b site-c; do timeout 600 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/$s.jsonl" & done
+  # The shards' /validate events alone, 10 s at a time, so the cap of 2,000 a query keeps every one (`valsteps.py`).
+  for s in site-a site-b site-c; do
+    timeout 900 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/validate-$s.jsonl" 10000 /validate &
+  done; wait
   ;;
 down)
   # Logs, the last spend read (the prefix meter drops deleted applications), then deploy/install/README.md's order:
@@ -313,5 +343,5 @@ chain)
   done
   mark "chain: done"
   ;;
-*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|cal|f310|logs|down|spend|chain <step>..."; exit 1 ;;
+*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|imagecheck|cal|f310|logs|down|spend|chain <step>..."; exit 1 ;;
 esac

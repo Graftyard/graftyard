@@ -1,0 +1,5 @@
+built  sha256:aa9daf8d260693a5a340859c9f6f384b62746d5c9ffeb89878fd70cb38cfb180
+pinned sha256:aa9daf8d260693a5a340859c9f6f384b62746d5c9ffeb89878fd70cb38cfb180
+instance git#0#net:196608/running/vcpu=4 sha256:aa9daf8d260693a5a340859c9f6f384b62746d5c9ffeb89878fd70cb38cfb180
+instances 1, on another image or size 0
+exit 0
