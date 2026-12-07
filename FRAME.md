@@ -572,3 +572,11 @@ The third calibration row (`tests/m7/results/m7-wp4-bf62.md`, "Calibration row, 
 F309's two morning starts on 2026-12-07 stopped before the window, with production untouched: the source edge first deployed without its format list, and then plan-wait took two "no state/vault" errors for a stable plan (`tests/m7/results/f309-window-plan.md`, "The 2026-12-07 starts, and the whole-chain drill"). Both are fixed, and src-down now refuses an empty vault. The plan says the window's hour does not matter, because graft-m3f's SSH traffic shows no daily pattern.
 
 - **F309's window: 2026-12-07 at 18:45Z (11:45 Arizona)**, from main with the fixes, on the same plan and stops: $3, at most 10 minutes, and the automatic revert. If the pair has not reached hold by 18:45Z, the row tears down and does not open late.
+
+### Operator decision, 2026-12-07, F309 runs again this afternoon
+
+> "Run it again this afternoon once the clock fix is in"
+
+F309's third start passed the vault's first pull, but its destination failed `check.mjs`. The orb's clock ran about 65 s ahead of Cloudflare's, and `m7t.sh`'s cutoff step waits on the orb clock, so set B's writes landed before the cutoff by Cloudflare's clock and the restore rightly kept them. The product was correct. The row tore down with no window, and production was untouched.
+
+- **A fourth start runs on 2026-12-07 once the cutoff step reads Cloudflare's clock** and the whole-chain drill passes a skewed-clock case. The window is the start plus about 105 minutes, no later than 22:00Z (15:00 Arizona), on the same plan and stops. Otherwise the lead re-slots.
