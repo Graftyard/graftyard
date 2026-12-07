@@ -2999,3 +2999,97 @@ The callee records both beside transit and to-step (`/stats` `inputWait`: `sende
 `senderGateOldest`), and the `slow input` line names them: `transit 2412ms (sender: queued 650ms before its fetch,
 gate 3 tx, oldest 2100ms), to step 3ms`. Transit with a short queue wait and an empty gate is the network or the
 callee's input gate; transit that tracks the gate's oldest age is the output gate.
+
+## F334 row (3): the fourth row's shape with the send-side headers (2026-12-07, graft-m7cal, main `882b3e7c`, the lead's GO)
+
+960 users, 50:45, 100:45, 200:45 and 300:30 per second, standard-4, deleteMerged on, STOP 8, CAL_STOP_LOAD 7, torn
+down on exit. Raw: `tests/m7/raw/bf62-f334c/` (`cal.jsonl`, the samples, `shedby.jsonl`, every `repo:196608` line in
+`lines.jsonl`, and `poll.jsonl.gz`: each voter's role, term and `/stats?summary=1&reset=1` raft `inputWait` every
+10 s, so each read covers the 10 s before it). The orb's clock ran 64 s ahead of Cloudflare's; every time below is
+Cloudflare's, and the steps are the load samples' own: 50/s 17:33:31Z, 100/s 17:34:16Z, 200/s 17:35:01Z, 300/s
+17:35:46Z to 17:36:16Z.
+
+**The first try stopped at `install`** (try5c): the genesis POST answered an empty 404, and the edge's Workers Logs
+hold no POST in that minute, only `/_bed/fault` and `/api/v3/meta` (200) [measured]. It was torn down at $0 with an
+empty read-back, and the second try, from the same commit, installed at once [measured]. Not explained [unverified].
+
+**The churn reproduced.** The group went from term 2 to term 10 [measured, the poll and `summary.terms`]:
+
+| Step | Terms | Logged causes |
+| --- | --- | --- |
+| 50/s | 2 | none |
+| 100/s | 2, 3 | 17:34:38Z site a `StepDown { CommitErrors { (1, 7, 3), (2, 6, 3) } }` |
+| 200/s | 4, 5, 6 | none logged (no line names a withhold) |
+| 300/s | 6, 7, 8 | 17:35:59Z site c reset: "isolate exceeded its memory limit" at wasm 70.7 MB |
+| tail | 8, 9, 10 | site a `StepDown CommitErrors` at 17:36:12Z and 17:36:21Z; site b `TransferStarted { to: 0, why: Home }` at 17:36:35Z |
+
+**Transit split** [measured, the followers' `slow input raft` lines: inputs that took 1 s or more; ms]:
+
+| Step | Inputs | Transit p50/p90/max | Gate oldest p50/p90/max | Remainder p50/p90/max |
+| --- | --- | --- | --- | --- |
+| 50/s | 39 | 1,430 / 3,114 / 3,481 | 113 / 1,000 / 1,923 | 1,230 / 2,753 / 3,477 |
+| 100/s | 45 | 2,733 / 4,356 / 6,581 | 657 / 4,655 / 6,387 | 1,003 / 4,271 / 5,760 |
+| 200/s | 24 | 3,171 / 11,203 / 11,456 | 1,823 / 5,739 / 7,566 | 1,740 / 8,493 / 11,418 |
+| 300/s | 25 | 2,460 / 5,724 / 8,043 | 998 / 6,537 / 7,646 | 1,474 / 4,726 / 6,430 |
+| tail | 38 | 1,851 / 3,545 / 9,476 | 346 / 1,325 / 2,639 | 1,546 / 3,476 / 9,476 |
+
+The remainder is transit less the gate's oldest age, floored at 0. `queued` was 0 ms on every input in every step,
+in the lines and in every 10 s read. Over all of each follower's raft inputs (the poll), the median 10 s p50 of
+transit was 992, 2,082, 2,512 and 2,711 ms by step, of the gate's oldest age 310, 450, 2,351 and 6,416 ms, and of the
+gate's count 44, 59, 845 and 1,522 transactions.
+
+- **Neither the sender's queue nor its output gate tracks transit; the remainder does.** During the churn (17:34:46Z
+  to 17:37:05Z, 104 slow inputs) transit's correlation with the gate's oldest age is 0.02, with the gate's count
+  0.16, and with the remainder 0.88. The gate's oldest age covers at least the whole transit on only 24 of the load's
+  133 slow inputs, and 38% of the churn's summed transit [measured].
+- **The remainder is on the sender's side.** In 51 pairs of one sender's call, the same gate value reaching both
+  followers, transit differed by p50 100 ms and at most 951 ms, against a pair's transit p50 of 2,658 ms [measured].
+  So neither follower's input gate holds it.
+- **Even the calm step has it:** at 50/s, with no term change, 39 inputs took 1.4 to 3.5 s and their gate was small.
+- **What is left for the remainder** [inference; not yet split]:
+  - (a) The runtime's fetch queue. An invocation may have six fetches waiting for response headers, and a seventh
+    waits (`developers.cloudflare.com/workers/platform/limits`, "Simultaneous open connections"). A follower's raft
+    answer comes back only after its own step and sync, and the leader has calls open to two followers plus reads
+    and edges.
+  - (b) The network.
+  - (c) The sender's clock. `Date.now()` advances only at I/O (`developers.cloudflare.com/workers/runtime-apis/performance`),
+    so `SENT` is the sender's last I/O time. A long synchronous stretch before the fetch reads as transit, and the
+    same rule makes `queued` and the gate's ages lower bounds: 7 inputs carried 500 or more unconfirmed transactions
+    whose oldest read under 200 ms.
+
+**503s by reason** [measured, `cal.jsonl` `refused`]. "Tier rows did not answer" (the leader answered or every member
+was asked) made up most of them, then "no outcome: … missed" and "no leader". `merge` answered 503 only 3 times,
+all at 50/s, and no "git cache: warming" error is among the summary's errors this time.
+
+| Step | Sent/s | Answered/s | 503s | Unanswered | Shed | Other | No leader |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 50/s | 50.3 | 46.0 | 60 | 28 | 18 | 9 | 5 |
+| 100/s | 96.0 | 42.6 | 2,342 | 1,131 | 836 | 297 | 78 |
+| 200/s | 55.4 (6,393 skipped) | 9.6 | 1,983 | 983 | 851 | 149 | 0 |
+| 300/s | 88.7 (6,288 skipped) | 37.6 | 1,318 | 518 | 800 | 0 | 0 |
+
+At 200/s the followers' sheds were site 2's `unanswered` 1,822, `forgot` 968, `readsMax` 392 and `late` 66, and site
+0's `forgot` 387 and `unanswered` 238 [measured, `gates`].
+
+**Alarm lines** [measured, `alarm steps over` and `alarm slow over` on `repo:196608`]:
+
+| Step | Runs over 500 ms (max) | Steps of 100 ms or more | Their ms | Awaits (ms) | Inputs stepped during them |
+| --- | --- | --- | --- | --- | --- |
+| 50/s | 1 (2,927) | 5 | 2,811 | 0 (0) | 348 |
+| 100/s | 4 (11,607) | 22 | 25,437 | 1 (0) | 3,513 |
+| 200/s | 2 (11,640) | 11 | 12,099 | 2 (82) | 3,111 |
+| 300/s | 2 (9,363) | 10 | 17,459 | 1 (0) | 5,796 |
+
+As in the second try, the steps await nothing and the member steps inputs throughout them, so a step's ms is the
+zero timer queued behind inputs. The longest were `hookseq` 4,071, `repo_audit` 5,230, `load` 6,506 (site c, 661
+inputs, `mem 16.9MB` four seconds before its reset) and `merge_queue` 6,097 ms.
+
+**Write failures and resets** [measured]:
+- One write failed: site c's input transaction at 17:35:59Z, when its isolate went over the memory limit and was
+  reset at wasm 70.7 MB.
+- The leader logged `sync slow` six times, from 1,055 to 2,736 ms, on transactions of 9 to 1,855 statements (up to
+  120 KB).
+
+**Cost** [measured]:
+- The last read before teardown was $3.0: $0.83 before the load, $0.82 for the load, 11,740 commands.
+- The read-back after teardown was empty on both tries, and the first try cost $0.
