@@ -85,6 +85,8 @@ build)
   cargo build -q --release -p graftyard >"$L/cli.log" 2>&1 || { echo "cli build failed"; tail -n 20 "$L/cli.log"; exit 1; }
   (cd workers/site && worker-build --release --features test-faults) >"$L/site-build.log" 2>&1 || { echo "site build failed"; tail -n 20 "$L/site-build.log"; exit 1; }
   wait $d || { echo "image build failed"; tail -n 20 "$L/docker.log"; exit 1; }
+  # The digest this head's image has (its local id is its manifest digest), which `imagecheck` holds the shards to.
+  sudo -n docker image inspect --format '{{.Id}}' "$P-gitshard:$(tag)" >"$K/built.digest" || exit 1
   echo "built $(tag): cli, site (test-faults), $P-gitshard"
   ;;
 push)
@@ -197,6 +199,25 @@ cal)
     STOP_LOAD=${CAL_STOP_LOAD:-7} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
     node tests/m7/wp4/load/drive.mjs run "$D" >"$L/cal.log" 2>&1; e=$?
   grep -E '"(step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
+  ;;
+imagecheck)
+  # Before `cal` (the lead's GO for the fourth calibration row): the shard image that runs is the one `build` made from
+  # this head, so it carries snapshotNamed. The digest `build` recorded, the one `push` pinned in $K/image (what the site
+  # day deployed), and every git shard instance's under the prefix must be one (the prefix is fresh, so each instance
+  # was started by this row; a sleeping one still names its image), and at least one must exist; else the step fails
+  # and the chain tears down.
+  built=$(cat "$K/built.digest"); pinned=$(cat "$K/image"); pinned=${pinned##*@}
+  echo "built  $built"; echo "pinned $pinned"
+  n=0; bad=0
+  for a in $(api /containers/applications | jq -r --arg p "$P-site-" '.result[]? | select(.name | startswith($p)) | .id'); do
+    while read -r name img; do
+      n=$((n + 1)); echo "instance $name ${img##*@}"; [ "${img##*@}" = "$built" ] || bad=$((bad + 1))
+      # SHARD_INSTANCE=standard-4 runs 4 vCPU; a shard on another size counts as wrong too.
+      [ "${SHARD_INSTANCE:-}" != standard-4 ] || [ "${name##*vcpu=}" = 4 ] || bad=$((bad + 1))
+    done < <(api "/containers/applications/$a/instances?per_page=1000" | jq -r '.result.instances[]? | "\(.name)/\(.status.state)/vcpu=\(.configuration.vcpu) \(.image)"')
+  done
+  echo "instances $n, on another image or size $bad"
+  [ ${#built} = 71 ] && [ "$built" = "$pinned" ] && [ $n -gt 0 ] && [ $bad = 0 ] || { echo "image check failed"; exit 1; }
   ;;
 f310) node tests/m7/wp4/f310.mjs 3 >"$L/f310.log" 2>&1; e=$?; tail -n 14 "$L/f310.log" | scrub | cut -c1-160; exit $e ;;
 logs)
@@ -315,5 +336,5 @@ chain)
   done
   mark "chain: done"
   ;;
-*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|cal|f310|logs|down|spend|chain <step>..."; exit 1 ;;
+*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|imagecheck|cal|f310|logs|down|spend|chain <step>..."; exit 1 ;;
 esac
