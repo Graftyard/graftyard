@@ -2944,3 +2944,40 @@ at $0: `/start` now begins the clients 24 at a time, tries each up to 5 times, a
 
 **Cost:** $0.23 on the prefix's meter at its last read during the row (14:07Z; do_rows $0.17, containers $0.09,
 do_duration $0.06). The account's whole window from 13:10Z was $0.93, other threads' installs included.
+
+## F334 reproduction, second try (2026-12-07, graft-m7cal, main `a71cdcf0`, the lead's GO)
+
+**Ran both steps and tore down clean; the churn did not reproduce.** `/start` began all 240 clients with no failed
+begin (the new response named none). 50/s: 2,259 commands, 46.3 answered a second, no 503. 100/s: 4,371 commands,
+97.1 sent and 80.6 answered a second, 333 503s (295 `merge` "the git cache: warming", 31 unanswered, 7 shed). The
+group stayed in term 2 throughout, and the leader never changed [measured, `cal.jsonl` `summary.terms`]. Read-back
+after teardown is empty; the last read before it was $0.21.
+
+**Alarm steps do not hold the leader at 100/s** [measured, `alarm steps over` lines of `repo:196608#1#f0`]:
+- In the 100/s step, 6 lines name 24 steps of 100 ms or more, 16.8 s in all (one alarm 6,805 ms: `hookseq 3993ms`,
+  `merge_queue 752ms`, and so on). Every one reads `awaits 0 awaited 0ms` and `end` equal to the step's ms, and the
+  member stepped 2,132 inputs during them (`hookseq 3993ms` alone: 608).
+- So each step's own body returns at once (the work runs in tasks it spawns), and the step's ms is its end's zero
+  timer waiting behind other turns, which here are the inputs. The alarm's CPU in the leader's per-object events
+  was 0 to 15 ms per 10 s during the step, against 2.5 to 3.9 s per 10 s for the object as a whole.
+- This also reads the fourth row's step times (`activity 2896ms`, `email 2302ms`, ...) differently: `mark` timed the
+  same zero timer, so they were queue time, not work the step did [inference: those lines had no `awaits`].
+
+**Follower transit against toStep** [measured, `slow input` lines on `repo:196608`'s followers]:
+- 50/s: 7 slow inputs, transit p50 1.04 s, max 1.17 s, to step 0 ms.
+- 100/s: 66 slow inputs (39 lines plus 27 they skipped), transit p50 2.7 s, p90 6.3 s, max 9.8 s; to step p50 0 ms,
+  max 103 ms. The 45 s after the load: 103 more, transit p50 2.7 s, max 7.2 s.
+- Both followers show the same transit at the same moment (15:25:17Z: b 9,580 ms, c 9,753 ms; 15:25:44Z: b 3,191, c
+  3,432), so the wait is on the shared sender, the leader, not in either follower's handler.
+- It does not follow the leader's `sync()` alone: the leader logged `sync slow` (1 s or more) twice, 1,015 ms at
+  15:25:28Z (1,907 statements, 132 KB) and 1,383 ms at 15:26:06Z, while transit stayed at 1 to 10 s throughout. What
+  holds a stamped send for seconds (the output gate behind several unconfirmed transactions, or the fetch queue) is
+  not measured: the stamp is taken just before the fetch, so transit holds the output gate, the network and the
+  callee's input gate together [unverified which].
+- **Write failures:** none. No reset, no `mem high`.
+
+**Rows per join** (users step, `rowsBy`): the leader 498,067 rows for 600 joins, 830 a join; the followers 409 and 411.
+The leader ran 32,221 commands (54 a join), 27,287 of them consumer-cursor commits (85%). The first try read 807 and
+55 a join.
+
+**Cost:** $0.21 on the prefix at the last read before teardown; the load's own window read $0.03 (6,630 commands).
