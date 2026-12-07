@@ -6,7 +6,7 @@
 # removed after the cutoff is refused, and the app goes back to `graft-m3f-edge`. One step per call:
 #   P=graft-m7f bash tests/m7/wp7/f309.sh <step>
 # Steps: build, push (IMG and SIMG pinned), ssh-prep, src, src-genesis, vault, seed-a, cutoff, seed-b, s3,
-# plan-wait, src-down, dst, apply, check, ready, canary, window-pre, window, window-post, spend, down; `chain <steps...>` runs
+# plan-wait, src-down, dst, apply, check, ready, canary, hold, window-pre, window, window-post, spend, down; `chain <steps...>` runs
 # them under m7p.sh's chain (`$L/cap`, default $3; the step limits below; 3 hours; `down` on any failure). The window
 # step's chain limit (660 s) is past WIN_MAX, so the window's own cap acts first.
 # `revert` is the window's revert alone, and `watchdog <deadline epoch>` the separate service's loop.
@@ -18,6 +18,10 @@
 # GIT_CLONE (a stub clone), PROBE_KEYSCAN and PROBE_HTTP (stub host-key and info/refs reads), CANARY_DIR (where an
 # option (1) member PAT and canary key live), WATCHDOG_START and WATCHDOG_STOP (the watchdog service).
 set -uo pipefail
+# An orb service starts without the accounts' tokens, so the watchdog service (and a chain run as one) reads them from
+# the orb's env file; without them its revert could not authenticate.
+[ -n "${CLOUDFLARE_API_TOKEN:-}" ] || [ ! -f "${ENV_FILE:-$HOME/.env}" ] ||
+  eval "$(set -a; . "${ENV_FILE:-$HOME/.env}"; export -p | grep -E '^declare -x (CLOUDFLARE|CF)_[A-Z_]*=')"
 root=${M7P_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
 export P=${P:-graft-m7f} SSH_DST=1 NO_TOKENS=1 BIG_PUSHES=0
 L=${L:-$HOME/.cache/${P#graft-}}; K=${K:-$HOME/.$P}; export L K
@@ -139,6 +143,13 @@ ready)
   [ "$m" = "$p" ] && [ "$m" != "[]" ] || { mark "ready: the destination's host keys are not graft-m3f's"; exit 1; }
   mark "ready: keep names m7ra, late removed, host keys match graft-m3f's"
   ;;
+hold)
+  # The window does not open before the slot the lead holds graft-m3f's other SSH rows for: wait until WINDOW_AT
+  # (an ISO time, such as 2026-12-07T16:00:00Z); unset, no wait. The chain's spend checks run during the wait.
+  [ -n "${WINDOW_AT:-}" ] || exit 0
+  at=$(date -u -d "$WINDOW_AT" +%s) || exit 1; mark "hold: until $WINDOW_AT"
+  while [ "$(date +%s)" -lt "$at" ]; do sleep 10; done; mark "hold: released"
+  ;;
 window-pre)
   # Production untouched. The app recorded and checked, the host key pinned, the canary through graft-m3f.
   # The window opens only while the row reads under WINDOW_UNDER ($2).
@@ -254,9 +265,9 @@ down)
 chain)
   shift
   export CHAIN_SCRIPT=$root/tests/m7/wp7/f309.sh CHAIN_MAX=${CHAIN_MAX:-10800} STEP_DEFAULT=900
-  export STEP_LIMITS=${STEP_LIMITS:-"build=1800 apply=1800 plan-wait=1500 window=660 check=1800"}
+  export STEP_LIMITS=${STEP_LIMITS:-"build=1800 apply=1800 plan-wait=1500 hold=3600 window=660 check=1800"}
   [ -f "$L/cap" ] || echo 3 >"$L/cap"
   M7P_ROOT=$root bash tests/m7/wp7/m7p.sh chain "$@"
   ;;
-*) echo "usage: f309.sh build|push|ssh-prep|src|src-genesis|vault|seed-a|cutoff|seed-b|s3|plan-wait|src-down|dst|apply|check|ready|canary|canary-del|window-pre|window|window-post|spend|down|revert|watchdog <epoch>|chain <steps...>"; exit 1 ;;
+*) echo "usage: f309.sh build|push|ssh-prep|src|src-genesis|vault|seed-a|cutoff|seed-b|s3|plan-wait|src-down|dst|apply|check|ready|canary|canary-del|hold|window-pre|window|window-post|spend|down|revert|watchdog <epoch>|chain <steps...>"; exit 1 ;;
 esac
