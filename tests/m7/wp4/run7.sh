@@ -39,6 +39,9 @@ mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
 scrub() { sed -e "s/$CLOUDFLARE_ACCOUNT_ID/<acct>/g" -e "s/$SUB/<sub>/g" -e "s/$CF_ZONE_ID/<zone>/g"; }
 store() { [ -s "$K/store" ] || api /secrets_store/stores | jq -r '.result[0].id' >"$K/store"; cat "$K/store"; }
 tag() { cat "$K/tag" 2>/dev/null || echo none; }
+# A first Worker deploy can upload and then read the new Worker back as 10007 ("does not exist"); a second converges
+# (`tests/m7/wp7/m7b.sh`). Hit at `tools` in run 12 and at `ops` in the fourth calibration row's first start.
+twice() { "$@" && return 0; sleep 20; "$@"; }
 
 # The prefix's spend in dollars, or `unknown` after five failed reads (a transient API error is not JSON).
 spend() {
@@ -145,7 +148,7 @@ apps)
   node tests/m7/wp4/bed.mjs "$GRAFT_EDGE" "$K/bed.token" file "$K/apps/apps-register.request.json" 2>&1 | cut -c1-160
   ;;
 tools)
-  SITES=$K/sites.json GENESIS=tests/m1/wp7/genesis.json EDGES=$P-tools-edge node tests/m1/wp7/deploy-edge.mjs >"$L/toolsedge.log" 2>&1 || { tail -n 5 "$L/toolsedge.log" | scrub; exit 1; }
+  SITES=$K/sites.json GENESIS=tests/m1/wp7/genesis.json EDGES=$P-tools-edge twice node tests/m1/wp7/deploy-edge.mjs >"$L/toolsedge.log" 2>&1 || { tail -n 5 "$L/toolsedge.log" | scrub; exit 1; }
   (cd tests/m1/wp7/.gen && wrangler secret put TOKEN -c "$P-tools-edge.jsonc" <"$K/tools.token") 2>&1 | tail -n 1
   (cd tests/m7/wp4/hooksink && wrangler deploy -c wrangler.json --name "$P-hooksink") >"$L/hooksink.log" 2>&1 || { tail -n 5 "$L/hooksink.log" | scrub; exit 1; }
   echo "tools edge and hook sink deployed"
@@ -158,7 +161,7 @@ mint)
   node tests/m7/wp4/bed.mjs "$GRAFT_EDGE" "$K/bed.token" file <(jq '[.]' "$K/mint-key.request.json") 2>&1 | cut -c1-150
   ;;
 ops)
-  node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
+  twice node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
   timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
   echo "ops and the edge with --ops deployed"
   ;;
@@ -191,7 +194,7 @@ cal)
   # a command, under the driver's 50 and DEMOTE_PER_MIN's 60; 720 (52.5 a minute) is refused before any load.
   # One directory for both: deploy writes load.token there and run reads it (the rerun's cal died on two).
   D=$K/row
-  node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
+  twice node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
   main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-bf62cal" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
   [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
   LOAD=$LOAD_URL EDGE=$GRAFT_EDGE REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json \
