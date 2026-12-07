@@ -2638,3 +2638,48 @@ their recorded setup]:
   B0-33 h1A's quick validates had `v_walk` p50 65 ms (`tests/am1/results/g40-slot.md`), against 268 ms here.
 - What their rows recorded as their limits were other causes: G39's catch-up rate, at 11.8 to 18 packs a second, and
   the leader host (A44).
+
+## `named-refs`: a REST ref write's validate stops scaling with the ref count ($0, 2026-12-07, the lead's ruling 3(a))
+
+**Rulings recorded here** (T-01a17bda, 2026-12-07, after the git data trace):
+- **Instance size.** The full row and every calibration row from the fourth on run `SHARD_INSTANCE=standard-4`, the size every B0 row ran. The third row ran `standard-2`, the wrong install shape.
+- **The mix deletes a merged branch step's head branch.** This is a deliberate harness choice, not a gate change. It works the way GitHub's "automatically delete head branches" does. BF-62's mix names comments, PR opens, merges and releases with tags, and says nothing about keeping branches. The client (`tests/m7/wp4/load/cal.mjs`, `deleteMerged`) sends `DELETE git/refs/heads/<b>` after each merge that answers 200, sampled as `unref`. It is on by default from the fourth row; `DELETE_MERGED=0` keeps branches, as the first three rows did. That adds 0.15 writes a command, 2.10 in all (`plan.mjs`, `writesPerCommand`). A branch step that is not merged keeps its ref, as on GitHub, so refs still grow by about 5% of branch steps [inference: 5 of 20 branch steps in the mix have no merge].
+
+**The change** (`containers/git/server/main.go`; `decisions/DECISIONS.md`, "`named-refs`"):
+- A detail-only validate, which a REST ref write sends, reads only its updates' refs and HEAD (`snapshotNamed`), not every ref the network holds.
+- A pack validate with no tips and no updates, which `POST git/trees` and `git/commits` send, reads no refs.
+- A push's validate is unchanged: its connectivity check still reads every ref.
+
+**Correctness, before the measurement.** `TestNamedSnapshotAnswersAsTheFullOne` checks the named snapshot against the full snapshot on one repository with 300 extra branches and a fork's namespace, across ten writes: a create at HEAD's tip, at a commit no ref names, and at another branch's tip; a fast-forward and a non-fast-forward; a name with refs below it; two updates; a fork's write; a root write to a fork's ref; and a fork-mode write with `basehead`.
+- The fast-forward, the merge base and the paths are equal for every write.
+- The new commits hold the full snapshot's commits, in order, and may add commits another branch reaches. That is the design's own definition (`design/DESIGN.md`, Shape, `GitCacheShard::validate`).
+- A write the full snapshot holds for a catch-up is held.
+- Through `/validate`, a fast-forward and a non-fast-forward answer as before, and a missing object is 422.
+
+**What the client sees.** A REST ref write's response is the edge's `git-ref`, rendered from the fold, so its bytes do not change.
+- The two 422s it can give, "Object does not exist" and "Update is not a fast forward", read only the object's existence and the fast-forward check, which this leaves alone.
+- The oracle has no ref-write fixture to diff against. The oracle test `rest_git_objects_render_githubs_values_from_raw_objects` covers the git object reads and the ref reads on the fold, none of which this changes.
+
+**Checks.**
+- `go test` in `containers/git/server`: all pass.
+- `tests/namedrefs/plant.py`: 5 of 5 caught.
+- `check_plants`: 3,911 mutants, 0 drifted.
+- `cal.test.mjs`: 6 of 6, including deletes equal to merges, and it fails with the delete off. `stub.sh` passes.
+- Not run: edgeboot and cargo. No edge-linked crate or Rust file changed.
+
+**Before and after** (`tests/m7/wp4/shardcap.py`, the container's own server on the orb, each op alone for 10 s: 4 in flight on 1 CPU, 8 on 4 CPUs; ops a second; raws `tests/m7/raw/bf62-trace/named.jsonl`) [measured]:
+
+| CPUs | Op | 0 refs | 3,000 | 10,000 | 50,000 |
+|---|---|---|---|---|---|
+| 1 | ref write, before → after | 124 → 113 | 28.5 → 113 | 9.8 → 109 | 1.9 → 108 |
+| 1 | tree or commit, before → after | 169 → 188 | 104 → 187 | 50.4 → 188 | 14.0 → 182 |
+| 4 | ref write, before → after | 329 → 316 | 96.2 → 297 | 35.1 → 314 | 6.9 → 314 |
+| 4 | tree or commit, before → after | 295 → 309 | 245 → 291 | 164 → 314 | 51.5 → 311 |
+
+- Both ops are now flat in the ref count.
+- At 0 refs a ref write is 4 to 9% slower: it runs `for-each-ref` on its names and `rev-parse HEAD`, two processes where the full snapshot ran one.
+- At the third row's scale (about 2,000 refs, 1 CPU), a ref write goes from about 35 a second to about 112 [inference: between the 0 and 3,000 points].
+
+**Ruling 3(b), the commit-graph under load: not built.** (a) leaves it nothing to do on BF-62's mix: no op the mix sends reads more than a few refs now. Only a git push's validate still walks every ref, with `--not --all` for its connectivity, and the design keeps that flat with a commit-graph at each delta-searching repack (`hot-shards-4`). The B0 rows measured pushes there. If a hosted row shows push validates slowing with refs under load, (b) is the lever.
+
+**What it means for 300/s** [inference]. On `standard-4` with the new mix, BF-62's 60 branch steps a second at 300/s send about 120 ref writes (POST and `PATCH`) and 120 tree or commit validates a second. Against the table's 4-CPU figures that is about 0.4 + 0.4 of one container. The 45 deletes a second commit with no validate (`api::delete_ref`), so they add nothing on the container. So the first shard is no longer the limit the third row hit. Whether 300/s holds end to end is the fourth calibration row's question.

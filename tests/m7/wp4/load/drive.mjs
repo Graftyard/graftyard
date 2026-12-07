@@ -7,13 +7,14 @@
 // `run`'s environment: LOAD (the client's URL), EDGE, REPO (owner/name), MAIN (main's sha), USERS (users.json), N
 // (clients, default 200), STEPS ("50:45,100:45,200:45,300:60", rate:seconds), MAX_IN_FLIGHT (12 commands a client),
 // ISSUES and FIRST_ISSUE (the seeded issues the comments go to), ISSUE_CAP (issues each client opens, default 1), MIX
-// (`bf62`, or `nogit` for a bed with no git cache: branch steps sent as comments), and
+// (`bf62`, or `nogit` for a bed with no git cache: branch steps sent as comments), DELETE_MERGED ("0" keeps a merged
+// branch step's head branch; by default it is deleted, as GitHub's "automatically delete head branches" does), and
 // for the watch CHAIN (`repo:<id>`) with M7W4 set as lib.mjs reads it, and P with start.iso for the spend.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize } from "./plan.mjs";
+import { config, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, writesPerCommand } from "./plan.mjs";
 
 const here = dirname(new URL(import.meta.url).pathname);
 const root = join(here, "../../../..");
@@ -44,6 +45,9 @@ const LOAD = env.LOAD, TOKEN = readFileSync(join(out, "load.token"), "utf8").tri
 const users = JSON.parse(readFileSync(env.USERS, "utf8")).filter((u) => u.joined !== false).map(({ login, token }) => ({ login, token }));
 const planned = (env.STEPS ?? "50:45,100:45,200:45,300:60").split(",").map((s) => s.split(":").map(Number));
 const n = Number(env.N ?? 200), STOP_LOAD = Number(env.STOP_LOAD ?? 7);
+// Each merged branch step deletes its head branch (the default from the fourth calibration row on; DELETE_MERGED=0
+// keeps them, as the first three rows did).
+const DELETE_MERGED = env.DELETE_MERGED !== "0";
 const OUT = join(out, "cal.jsonl");
 const secrets = [TOKEN, ...users.map((u) => u.token)];
 const ev = (v) => {
@@ -75,7 +79,7 @@ if (!steps.length) throw new Error(`no step fits under $${STOP_LOAD} from $${spe
 // DEMOTE_PER_MIN: every user stays Human only under 60 writes a minute at the top step's rate, in the client with the
 // fewest users (each client sends rate / n over its own users).
 const top = Math.max(...steps.map(([r]) => r)), fewest = Math.floor(users.length / n);
-const perUser = perUserPerMin(top / n, fewest, WRITES_PER_COMMAND);
+const perUser = perUserPerMin(top / n, fewest, writesPerCommand(DELETE_MERGED));
 if (!(perUser < 50)) throw new Error(`${fewest} users a client at ${top}/s write ${perUser.toFixed(1)} a minute each, too near DEMOTE_PER_MIN`);
 
 async function call(path, body, timeout = 120_000) {
@@ -106,8 +110,9 @@ const shedSince = (now, was) => now?.shedBy && was?.shedBy
 
 const run = `cal${Date.now().toString(36)}`, t0 = Date.now() + 30_000;
 const spec = { run, n, t0, steps, edge: env.EDGE, repo: env.REPO, main: env.MAIN, users, issues: Number(env.ISSUES ?? 196),
-  firstIssue: Number(env.FIRST_ISSUE ?? 4), issueCap: Number(env.ISSUE_CAP ?? 1), mix: env.MIX ?? "bf62", maxInFlight: Number(env.MAX_IN_FLIGHT ?? 12) };
-ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.toFixed(1), maxInFlight: spec.maxInFlight, spend: spend0 } });
+  firstIssue: Number(env.FIRST_ISSUE ?? 4), issueCap: Number(env.ISSUE_CAP ?? 1), mix: env.MIX ?? "bf62", maxInFlight: Number(env.MAX_IN_FLIGHT ?? 12),
+  deleteMerged: DELETE_MERGED };
+ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.toFixed(1), maxInFlight: spec.maxInFlight, deleteMerged: DELETE_MERGED, spend: spend0 } });
 await call("/start", { spec }, 300_000);
 const end = t0 + stepsMs(steps);
 let stopped = null, lastSpend = 0, terms = new Set();

@@ -15170,3 +15170,40 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 - Cost: a group read only by its leader after idle stays cold longer, so more reads overlap until a follower serves, each one more leader read. Flip of `spread-cold-overlap` applies.
 
 **Flip.** If a hosted row shows a write refused or allowed at the edge differently from its leader's `decide` more often than before (a permission change landing between `resolve` and the stage, which this now reads once), or the fold read making `resolve` slower than the name read by more than the stage saved, read the name row again and keep the stage's own read.
+
+### `named-refs`: a REST ref write's validate reads only its refs and HEAD, 2026-12-07
+
+**Status.** The lead's ruling 3(a) on the BF-62 git data trace (T-01a17bda, 2026-12-07), built at $0 on branch `named-refs`. Container only (`containers/git/server/main.go`). No format version, R number, wire change, new class or new account. It ships in a new shard image through a site day.
+
+**Decision.**
+- A detail-only validate, which a REST ref write sends (`POST git/refs`, `PATCH git/refs/{ref}`), reads only its updates' refs and HEAD (`snapshotNamed`), not every ref the network holds. A fork's write reads them in its namespace, and a root's write hides the forks' namespaces, as the full snapshot does.
+- A validate of a pack with no tips and no updates, which a `rest:git` object write sends (`POST git/trees`, `git/commits`, `git/blobs`, `git/tags`), reads no refs: its connectivity check and detail never run.
+- A push's validate still reads every ref, for its connectivity check (`--not --all`, design/DESIGN.md, Shape, `GitCacheShard::validate`).
+
+**Why.**
+- BF-62's third calibration row was limited by one shard container's ref write validates. Each one fed every ref to `rev-list --not`, so its cost was linear in the network's refs (`tests/m7/results/m7-wp4-bf62.md`, "Git data trace").
+- On one CPU, a ref write validated 124 times a second at 0 refs, 28.5 at 3,000, 9.8 at 10,000 and 1.9 at 50,000 (`tests/m7/raw/bf62-trace/named.jsonl`). A real monorepo carries tens of thousands of refs.
+
+**What the answer reads, and what changes.**
+- **Fast-forward.** `merge-base --is-ancestor` on the old and new tips. It reads no ref, so it is unchanged.
+- **Merge base and paths.** Taken against HEAD (or `basehead`) and the old tip. Both are still read, so they are unchanged.
+- **New commits.** These were "reachable from the new tip and from no ref". They are now "reachable from the new tip and from no old tip and not HEAD", which is the design's own definition (Shape, `GitCacheShard::validate`: "the new commits for `Provenance` are those reachable from the new tips and not from the updated refs' old tips or the default branch's tip"). The new list holds every commit the old one held, in the same order. It can add commits another branch already holds. Only an agent's write reads them, as `Provenance` of that write's ref. A human's write sends the same lines and drops the commits (`agents::write_ref` reads only `ff`).
+- **`behind`** (a `disk=1` write held for a catch-up). It is at least as conservative as before: a write the full snapshot held is still held. A write whose new tip only another branch reaches is now held once, until the disk is current.
+- **Existence.** A tip the disk lacks is still 422 "Object does not exist".
+- **What the client sees.** A REST ref write's response is `git-ref` from the edge's fold, and the container's detail is not in it. So no GHES 3.22 response changes, and no client opts into anything. The answers a REST ref write's response depends on, the 422s "Object does not exist" and "Update is not a fast forward", read only the fast-forward check and existence, which are unchanged.
+
+**What it beat.**
+1. Keeping the snapshot and writing a commit-graph sooner (ruling 3(b)). That makes each ref cheaper, but the cost is still linear in the ref count: on 4 CPUs, 94 a second at 10,000 refs and 35 at 30,000 with a current graph (`tests/m7/raw/bf62-trace/shardcap.jsonl`).
+2. Reading every ref but passing only the update's refs to `rev-list`. The `for-each-ref` listing is itself linear: 6 ms at 10,000 refs and 28 ms at 50,000, against about 1.5 ms for named refs [measured, git 2.56, reftable].
+3. Asking the edge for the default branch's tip and the old tip and skipping the container's ref read. That needs a wire change, and the disk's refs are what `behind` must compare.
+
+**Evidence.**
+- `containers/git/server/named_test.go`, `TestNamedSnapshotAnswersAsTheFullOne`. On one repository with 300 extra branches and a fork's namespace, across nine writes, it compares the two snapshots: a create at HEAD's tip, at a commit no ref names, and at another branch's tip; a fast-forward and a non-fast-forward; a name with refs below it; two updates; a fork's write; and a root write to a fork's ref. For each write the fast-forward, the merge base and the paths are equal, and the new commits hold the full snapshot's in order. A write the full snapshot holds is held. The named snapshot reads no ref the write does not name.
+- Through `/validate`: a fast-forward and a non-fast-forward answer as before, and a missing object is 422.
+- `tests/namedrefs/plant.py`: 5 of 5 caught.
+- `go test` in `containers/git/server`: all pass.
+- Measured before and after with `tests/m7/wp4/shardcap.py`: `tests/m7/results/m7-wp4-bf62.md`, "named-refs".
+
+**Flip.**
+- If an agent's REST ref write records `Provenance` for a commit that an earlier push or write already recorded, and a reader counts it twice (insights, the activity feed), read every ref again for an agent's write only. The `--not` cost then binds only agents, which the edge already caps.
+- If a hosted row shows writes held for a catch-up (`missingBase` on a detail-only validate) more often than before, cut the tips of the branches the shard's last catch-up applied as well.

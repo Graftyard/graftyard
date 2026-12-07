@@ -92,7 +92,10 @@ class Run {
       const cm = t?.status === 201 && await call("commit", "POST", "/git/commits", { message: b, tree: t.body.sha, parents: [main] });
       const up = cm?.status === 201 && await call("patch", "PATCH", `/git/refs/heads/${b}`, { sha: cm.body.sha });
       const p = up?.status === 200 && await call("pr", "POST", "/pulls", { title: b, head: b, base: "main" });
-      if (p?.status === 201 && merge) await call("merge", "PUT", `/pulls/${p.body.number}/merge`, { merge_method: "squash" });
+      const m = p?.status === 201 && merge && await call("merge", "PUT", `/pulls/${p.body.number}/merge`, { merge_method: "squash" });
+      // A merged PR's head branch is deleted, as GitHub's "automatically delete head branches" does, so the network's
+      // refs stay near the branch steps in flight (the lead's ruling, 2026-12-07; `m7-wp4-bf62.md`, "named-refs").
+      if (m?.status === 200 && this.spec.deleteMerged) await call("unref", "DELETE", `/git/refs/heads/${b}`);
     } else {
       await call("release", "POST", "/releases", { tag_name: `cal-${this.spec.run}-${g}`, target_commitish: "main", name: `release ${g}` });
     }

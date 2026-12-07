@@ -41,6 +41,8 @@ export const perUserPerMin = (rate, users, writes) => (rate * writes * 60) / use
 /** Writes a command makes on average under the mix once the issue cap is spent (the most it makes): comment 1, branch
  *  step 5 (ref, tree, commit, `PATCH` ref, PR) plus a merge on 15 of every 20, release 1. 1.95. */
 export const WRITES_PER_COMMAND = 0.7 * 1 + 0.15 * 6 + 0.05 * 5 + 0.1 * 1;
+/** With `deleteMerged`, each merged branch step also deletes its head branch: 0.15 more, 2.10. */
+export const writesPerCommand = (deleteMerged) => WRITES_PER_COMMAND + (deleteMerged ? 0.15 : 0);
 
 /** The steps a load may run under its stop (the lead's GO for the third calibration row, 2026-12-07): `spent` is the
  *  prefix meter's total since the row's start, users and install included, and each kept step adds its commands at
