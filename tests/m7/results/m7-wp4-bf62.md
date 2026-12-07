@@ -2683,3 +2683,112 @@ their recorded setup]:
 **Ruling 3(b), the commit-graph under load: not built.** (a) leaves it nothing to do on BF-62's mix: no op the mix sends reads more than a few refs now. Only a git push's validate still walks every ref, with `--not --all` for its connectivity, and the design keeps that flat with a commit-graph at each delta-searching repack (`hot-shards-4`). The B0 rows measured pushes there. If a hosted row shows push validates slowing with refs under load, (b) is the lever.
 
 **What it means for 300/s** [inference]. On `standard-4` with the new mix, BF-62's 60 branch steps a second at 300/s send about 120 ref writes (POST and `PATCH`) and 120 tree or commit validates a second. Against the table's 4-CPU figures that is about 0.4 + 0.4 of one container. The 45 deletes a second commit with no validate (`api::delete_ref`), so they add nothing on the container. So the first shard is no longer the limit the third row hit. Whether 300/s holds end to end is the fourth calibration row's question.
+
+## Calibration row, fourth try (2026-12-07, graft-m7cal, branch `bf62-cal4`, the lead's GO)
+
+**The row ran all four steps and tore down clean. It cost about $3.45 against the $7 load stop and the $8 STOP. The
+first shard's validates held: first-try wall p50 stayed between 44 and 271 ms in every step, against 17.9 and 42.2 s
+in the third row's top two steps. The limit moved to the repository's group. Its leader changed nine times in four
+minutes (terms 2 to 11), and the install answered 45.8 commands a second at 50/s and 54.6 at 100/s, with 1,854 503s
+in the 100/s step.** Raws: `tests/m7/raw/bf62-cal4/` (`cal.jsonl`, `cal-samples.json.gz`, `valsteps.txt`,
+`imagecheck.txt`, `marks.log`, `spend.log`, `shedby.jsonl`, `down.txt`; the first start in `try1/`).
+
+- **Terms.** Fresh prefix, `SHARD_INSTANCE=standard-4` (the site day printed it for all three sites), deleteMerged
+  on, 960 users (39.4 writes a minute each at 300/s), 240 clients with 12 in flight each, steps 50:45, 100:45,
+  200:45 and 300:30. STOP 8, a load stop of 7 that counted prefix spend, ROW_MAX 3 h, and teardown on any exit.
+- **First start.** It stopped at `ops` at 08:38Z: wrangler uploaded `graft-m7cal-ops`, then read it back as 10007
+  (run 12's transient). The trap tore down at $0 with an empty read-back. `run7.sh` now retries the ops, tools and
+  load deploys once (`890b9a3f`). The second start began at 08:44:26Z.
+- **Steps.** `prep` to `seed` took 08:44 to 08:56Z, the build being cached. `users` joined 960 users in 2,670 s.
+  `imagecheck` passed at 09:40:33Z, `cal` ran 09:40:39 to 09:56:20Z (the load from 09:41:20Z on Cloudflare's
+  clock), and `down` finished at 10:03:21Z.
+- **Image check** [measured, `imagecheck.txt`]. Built, pinned and running were the same digest,
+  `sha256:aa9daf8d260693a5a340859c9f6f384b62746d5c9ffeb89878fd70cb38cfb180`, and the one shard,
+  `git#0#net:196608`, ran 4 vCPU. The image was built from `bec158a4`, which carries `snapshotNamed`; the later
+  commits on the branch touch only scripts.
+- **Fit.** The prefix read $2.16 before the load. At $189 a million the four steps projected $6.84, under $7, so
+  all four ran.
+
+**Per step** [measured; each command counted at its first answer, never retried, and placed in the step it started in]:
+
+| Step | Offered/s | Sent/s | 2xx/s | Skipped at the cap | Calls | 503 | `unanswered` | `shed` | `noLeader` | Other 503 | Timeouts |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 50/s × 45 s | 49.8 | 49.8 | 45.8 | 0 | 3,507 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 100/s × 45 s | 97.3 | 97.3 | 54.6 | 0 | 5,670 | 1,854 | 519 | 559 | 362 | 414 | 0 |
+| 200/s × 45 s | 197.4 | 59.1 | 12.6 | 6,227 | 3,211 | 1,963 | 675 | 462 | 144 | 682 | 1 |
+| 300/s × 30 s | 298.8 | 24.7 | 14.0 | 8,223 | 1,194 | 216 | 213 | 3 | 0 | 0 | 0 |
+
+- "Other 503" is mostly `no outcome: ... not leader` and `no outcome: ... missed` on comments.
+- **Branch steps at 50/s.** `ref` p50 2.4 s and p99 4.5 s, against 2.9 s p50 in the third row. Every ref, tree,
+  commit and `PATCH` answered 2xx. 14 merges deleted their branches (`unref` 204). PR opens answered 422 121 times
+  and merges answered 409 57 times, as in the third row; both are the mix's own.
+- **Elections** (the client's `watch` lines, every 11 to 20 s). Term 2 held through the 50/s step and into 100/s.
+  Terms then went 3, 4, ... 11 between about 09:43:25 and 09:45:45Z, with readings where no member led, while the
+  in-flight count sat at the 2,880 cap. Site 0 led again at term 11 once the tail drained.
+- **Members' gates** (`shedBy` at each step's end): nothing until step 2. Then the followers shed by `unanswered`
+  (871 and 834) and by `forgot` (177 and 200). By step 3, each member, the leader included, had shed by `forgot`,
+  `unanswered` and `readsMax`, and site 1 also by `answerBytes`.
+
+**The first shard's `/validate` wall** [measured, `valsteps.txt`: every `/validate` event, read from Workers Logs
+10 s at a time with a trigger filter, none capped; a first try is `wait=15`]:
+
+| Step | Fourth row, first tries: n, p50, p99 (ms) | Third row, first tries on its first shard (site b, standard-2) |
+|---|---|---|
+| 50/s | 904, 44, 649 (all on site a) | 230, 44, 622 |
+| 100/s | 1,580, 247, 2,505 (site a 1,478: 271, 2,505) | 879, 445, 6,250 |
+| 200/s | 238, 60, 4,848 (site a 159: 80, 4,476) | 302, 17,889, 38,179 |
+| 300/s | 120, 42, 4,085 (site a 100: 46, 4,085) | 129, 42,238, 64,885 |
+| After the steps | 1,114, 637, 3,178 | 2,455, 66,000 or more |
+
+- The edge sent first tries to site a's shard this time. In the third row it sent them to site b's.
+- In the top two steps, few validates ran because few branch steps were sent, and 376 and 50 of their refs got 503
+  from the group first [inference]. So the 200/s and 300/s rows show the shard under light load, not at that rate. The 100/s step is the
+  real comparison: 1,580 first tries at p50 247 ms and p99 2.5 s, against 879 at 445 ms and 6.3 s on standard-2.
+
+**Why the group's leader moved** [inference; not traced]. Nothing in the shard waited. On sites b and c, member events
+had wall p50 near 3,100 ms in several 20 s windows from about 2 minutes into the load, and site a's leader logged p50
+446 ms in the 60 to 80 s window, all while 2,880 commands were in flight. The likely cause is the leader's own
+work at this concurrency. Before, the git data path held commands back; now more of them reached the group at
+once, and heartbeats or read indexes ran late. The site logs were capped at 2,000 events a minute (50 to 64 capped
+minutes a script), so this is a sample. It needs a trace of the leader's `/raft` and `/commit` timings to confirm.
+
+**Cost.**
+
+| Part | $ | Basis |
+|---|---|---|
+| First start (stopped at `ops`) | about 0.00 | its spend log read $0 throughout |
+| Install to seed | about 0.00 | prefix meter at `users` |
+| 960 users | 2.16 | prefix at `cal`'s start: $2.25 per 1,000 users, against the third row's $0.93 |
+| The load | about 1.1 to 1.3 | prefix $2.16 → $3.26 at the client's end and $3.45 at the last read before the teardown |
+| **Row** | **about 3.45** | The account meter over the same window read $4.39, an upper bound that includes other prefixes |
+
+- **$ per 1,000 commands.** $0.11 to $0.13 over the 10,016 commands sent, or $0.20 to $0.23 over the 5,505 that got
+  a 2xx. At 50/s, where nearly every command was answered, the step's own meter window read $0.098 per 1,000.
+- **Users cost more than twice as much per user** as in the third row. Not traced. The likeliest reason is the join's
+  whole-tier reads (F333) on standard-4 shards, which took longer to warm [guess].
+
+**The full row's rate and cost.**
+- Rate: the mix is answered steadily at about 46 a second, the 50/s step with no refusal. At 100/s the group's
+  leadership churned. So the full row's load runs at 50/s [inference: one step of 45 s, on a fresh member].
+- Commands: the 250,000 to reach `SPLIT_AT` take about 90 minutes at 46/s. The 55-minute hold through the restore
+  adds about 150,000 to 165,000 more. That is about 400,000 to 415,000 commands over about 2.4 h of load.
+- Cost: at $110 to $130 a million (this row, per command sent), the load costs about $44 to $54.
+
+| Phase | Low | High |
+|---|---|---|
+| Install, site day, seed tooling, about 960 users | $2 | $3 |
+| Seed to 7.0 GB a member | $10 | $22 |
+| Load, about 400,000 to 415,000 commands at 46/s | $44 | $54 |
+| Child restore | $30 | $39 |
+| Slim | $7 | $10 |
+| Idle while it slims | $6 | $7 |
+| `MetaHalf` check and teardown | $1 | $1 |
+| **Total** | **about $100** | **about $136** |
+
+This replaces "about $180 to $220". The caveats from the third row still apply: a 7 GB member may answer more
+slowly, and 300/s is not reached with this mix. The limit is now the group under concurrency, not the shard.
+
+**Teardown.** `down` saved the logs, swept the shards ("no shard container running"), emptied and deleted the
+load bucket and the three pack buckets, deleted the image, and read back
+`{"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}`. A later check of the account found
+no container application or script named `graft-m7cal*`, and the prefix meter reads $0.01 since then.

@@ -1,0 +1,3 @@
+read-back graft-m7cal: {"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}
+2026-12-07T08:39:15Z MARK down: done
+exit 0
