@@ -33,6 +33,7 @@ pub mod release;
 pub mod repos;
 pub mod rest;
 pub mod schema;
+pub mod scim;
 pub mod tasks;
 pub mod trust;
 pub mod ui;

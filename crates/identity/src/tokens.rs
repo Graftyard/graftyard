@@ -112,7 +112,7 @@ pub struct ScopeSet(pub u64);
 
 impl ScopeSet {
     pub const NAMED: u64 = 1 << 40;
-    pub const NAMES: [&'static str; 39] = [
+    pub const NAMES: [&'static str; 40] = [
         "repo",
         "repo:status",
         "repo_deployment",
@@ -152,6 +152,10 @@ impl ScopeSet {
         "admin:ssh_signing_key",
         "write:ssh_signing_key",
         "read:ssh_signing_key",
+        // M7-WP14: SCIM's setup-user scope [doc: GHES 3.22, "Configuring SCIM provisioning to manage users"]. Bit 39
+        // needs no Tokens format: an older release decodes the same `u64` and its `NAMES` drops the bit it does not
+        // know (`decisions/DECISIONS.md`, "`scim`").
+        "scim:enterprise",
     ];
     /// What each scope includes [doc: the same page; `repo`'s sub-scopes, `admin:` over `write:` over `read:`, `user`'s
     /// three, `admin:enterprise`'s three, and `write:packages` over `read:packages`, as gh's `generateScopesSuggestion`

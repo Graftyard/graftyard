@@ -39,6 +39,7 @@ mod overlay;
 pub mod password;
 mod placement;
 pub mod saml;
+pub mod scim;
 pub mod sealed;
 pub mod stateless;
 pub mod tenant;
@@ -166,6 +167,9 @@ pub const AUTHZ_FORMAT_V23: Format = Format { family: 0x12, version: 23 };
 pub const AUTHZ_FORMAT_V24: Format = Format { family: 0x12, version: 24 };
 /// F324: AuthzOp::CreateForkPending and ForkDone, and AuthzEvent::ForkPending, a fork's pending row (crate::authz::PendingForks) from its commit point until its chain is created. Read and enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V25: Format = Format { family: 0x12, version: 25 };
+/// M7-WP14's SCIM (`crate::scim`; `design/SHARED.md`, "SCIM"): `AuthzOp::SetScim`, `ScimPut` and `ScimHardDelete`
+/// on the install's own chain, and their events. Read and enabled on the same terms as version 2.
+pub const AUTHZ_FORMAT_V26: Format = Format { family: 0x12, version: 26 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };

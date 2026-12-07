@@ -10,6 +10,7 @@
 #   bash tests/samlbed/run.sh              # build site and edge into B (default /tmp/samlb), serve, drive, stop
 #   B=<dir> bash tests/samlbed/run.sh      # reuse builds already in <dir>/{site,edge}
 #   DRIVE=<cmd> bash tests/samlbed/run.sh  # run <cmd> <front url> <bed dir> on the bed instead of drive.mjs
+#   EXTRA_FORMATS=18.26 ...                 # more formats in FORMATS_ENABLED (tests/scimbed)
 # Needs worker-build, tests/m0's wrangler, and /tmp/samlvenv (signxml; see tests/samlcorpus/gen.py). Builds share
 # CARGO_TARGET_DIR (default <repo>/target-eb, the main checkout's).
 set -uo pipefail
@@ -24,9 +25,9 @@ build() { (cd "$root/workers/$1" && worker-build --release --out-dir "$B/$1" --f
 [ -f "$B/site/index.js" ] || build site
 [ -f "$B/edge/index.js" ] || build edge
 ln -sfn "$B/site" "$B/out"
-python3 - "$cw" "$B" "$root" <<'PY' || exit 1
+python3 - "$cw" "$B" "$root" "${EXTRA_FORMATS:-}" <<'PY' || exit 1
 import sys
-cw, b, root = sys.argv[1:]
+cw, b, root, extra = sys.argv[1:]
 def edit(text, old, new):
     assert text.count(old) == 1, f"not found once: {old!r}"
     return text.replace(old, new)
@@ -36,7 +37,7 @@ d = edit(d, "    return env[`EDGE${n}`].fetch(req);\n",
          "return env[`EDGE${n}`].fetch(new Request(url, req)); }\n    return env[`EDGE${n}`].fetch(req);\n")
 open(f"{b}/driver.mjs", "w").write(d)
 r = open(f"{cw}/run.sh").read()
-r = edit(r, '32.12,32.14,18.3"', '32.12,32.14,18.3,17.2,18.19,20.7,17.7,18.24,20.10,16.5"')
+r = edit(r, '32.12,32.14,18.3"', '32.12,32.14,18.3,17.2,18.19,20.7,17.7,18.24,20.10,16.5' + (f',{extra}' if extra else '') + '"')
 r = edit(r, 'here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)', f"here={cw}; root={root}")
 r = edit(r, 'B=${B:-$(mktemp -d)}; cp "$here"/site.mjs "$here"/driver.mjs "$B/"', 'B=${B:-$(mktemp -d)}')
 open(f"{b}/bed.sh", "w").write(r)

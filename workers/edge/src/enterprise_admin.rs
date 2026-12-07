@@ -54,17 +54,17 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, segs: &[&str]) -> Result<Repl
         return Ok(Reply::error(401, "Requires authentication", DOC));
     };
     let Actor::User(admin) = who.actor else { return Ok(Reply::not_found()) };
-    match crate::admin::site_fold(c).await {
-        Ok(f) if admits(&f, who.actor) => {}
+    let install = match crate::admin::site_fold(c).await {
+        Ok(f) if admits(&f, who.actor) => f,
         Ok(_) => return Ok(Reply::not_found()),
         Err(r) => return Ok(r),
-    }
+    };
     let Some(admin_login) = crate::ident::login(c, admin.0).await else {
         return Ok(crate::api::unavailable("the admin's login did not answer; retry"));
     };
     let Ok(host) = Host::new(&c.cfg.host, false) else { return Ok(crate::api::unavailable("host")) };
     let body: Value = serde_json::from_slice(&req.bytes().await.unwrap_or_default()).unwrap_or(Value::Null);
-    let a = Admin { c, who: &who, id: admin.0, login: &admin_login, host: &host };
+    let a = Admin { c, who: &who, id: admin.0, login: &admin_login, host: &host, install: &install };
     let r = match (req.method(), segs) {
         (m @ (Method::Put | Method::Delete), ["users", u, "suspended"]) => a.suspend(u, m == Method::Put, &body).await,
         (Method::Post, ["admin", "users"]) => a.create_user(&body).await,
@@ -94,6 +94,13 @@ struct Admin<'a, 'c> {
     id: AccountId,
     login: &'a str,
     host: &'a Host,
+    /// The install's `Authz` fold this request read fresh: its SCIM rows refuse a suspend or delete SCIM manages.
+    install: &'a graftyard_identity::AuthzFold,
+}
+
+/// GHES's refusal of a site admin's suspend or delete of a user SCIM provisioned.
+fn scim_managed() -> Reply {
+    Reply::error(403, "This user is managed by SCIM; change it through the identity provider.", DOC)
 }
 
 fn invalid(resource: &'static str, field: &'static str, code: &'static str, message: &str) -> Reply {
@@ -161,6 +168,9 @@ impl Admin<'_, '_> {
         let u = self.user(login).await?;
         if u == self.id {
             return Err(Reply::error(403, "You cannot suspend yourself.", DOC));
+        }
+        if crate::scim::managed(self.install, u) {
+            return Err(scim_managed());
         }
         let (action, verb) = if on { ("suspend", "Suspended") } else { ("unsuspend", "Unsuspended") };
         let why = reason(b, &format!("{verb} via API by {}", self.login));
@@ -235,6 +245,9 @@ impl Admin<'_, '_> {
         let u = self.user(login).await?;
         if u == self.id {
             return Err(Reply::error(403, "You cannot delete yourself.", DOC));
+        }
+        if crate::scim::managed(self.install, u) {
+            return Err(scim_managed());
         }
         let why = format!("deleted via API by {}", self.login);
         self.audit(u, "delete_user", &why).await?;

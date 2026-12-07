@@ -2192,6 +2192,8 @@ impl Family for Authz {
             id::AUTHZ_FORMAT_V24,
             // F324's pending-fork rows and the finisher's `ForkDone`, sent only once `FormatsEnable` enabled it.
             id::AUTHZ_FORMAT_V25,
+            // M7-WP14's SCIM rows on the install's chain, which the edge sends only once `FormatsEnable` enabled it.
+            id::AUTHZ_FORMAT_V26,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`): a transfer's
