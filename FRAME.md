@@ -543,3 +543,15 @@ The lead brought the operator F309's three options for BM-7's SSH line. The zone
 - **A graft-m3f SSH window is allowed for BM-7's SSH line.** For one short planned window, `ssh.graftyard.dev` may point at a test install's edge, then go back to `graft-m3f-edge`. The app is repointed in place (`PUT`, `graftyard ssh spectrum`'s rewrite), never deleted and created again, so the zone's one `tcp/22` slot is never given up. The revert runs on any exit, a clone through `ssh.graftyard.dev` against graft-m3f proves production SSH is back, and the window needs the lead's GO, which sets its time and stops. This narrows "Operator decision, 2026-11-20, SSH on Cloudflare only" for that window only: the hostname still depends on graft-m3f, and `workers/site/sshguard.mjs` still guards it.
 - **No second zone.** BM-7's SSH line does not get a second Pro zone or any new paid product.
 - **The plan:** `tests/m7/results/f309-window-plan.md`.
+
+### Operator decision, 2026-12-06, BF-62's full row, G12, F309's time, Okta and F329
+
+> "1a. 2a. 3 time zone is good skip the optional copy. 4. I have signed up and have an instance at integrator-9129834.okta.com. Prompt me for whatever you need access wise. 5a."
+
+The lead brought the operator five open calls (this thread, 2026-12-06).
+
+- **BF-62's full-size row waits for the calibration row.** WP4's $8 calibration row on `graft-m7cal` prices it; the lead brings the operator a firmer cost, and the full row runs only on the operator's approval of that number (`tests/m7/results/m7-wp4-bf62.md`, "BF-62 after the verdict").
+- **G12, reading (a).** BF-62's `MetaHalf` clause reads as: every row the split moved reads from the child the same as it read from the parent before the split, with zero missing or doubled, checked across the whole table and within 60 s. No per-entry halves are built (`decisions/DECISIONS.md`, "A split moves only the text `decide` never reads" stands).
+- **F309's window: Monday 2026-12-07, row from 15:00Z, window at about 16:00Z (09:00 Arizona).** The optional `~/.graft-m3f` copy is skipped, so the window's checks are the credential-free probe (`tests/m7/results/f309-window-plan.md`, option (3)).
+- **Okta Integrator Free org approved** as a new outside account at $0: `integrator-9129834.okta.com`, signed up by the operator. Its API token is the project secret `OKTA_API_TOKEN`. It is used only for BF-86's SAML row (`tests/m7/results/m7-wp14-saml-row-plan.md`); the edge never calls Okta.
+- **F329, option (a).** Build an operator command that checks a network's packs against its chain's log and deletes the packs no entry names, past `LOOKUP_SETTLED`. Running it on graft-m2b's five B0-33 networks follows the command's own tests and the lead's GO.
