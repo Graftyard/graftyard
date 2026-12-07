@@ -1,6 +1,7 @@
 // The BF-62 load's users (`cal.mjs`): N accounts, each with a PAT, made through a test-faults edge's `/_bed/identity` as
 // the operator in the same steps as tests/m7/wp4/seed.mjs makes `m7w`, then each invited to the repository as a `push`
-// collaborator by its owner and accepting (tests/m7/hosted/bf80.mjs's steps), so each user writes as its own actor
+// collaborator by its owner and accepting (tests/m7/hosted/bf80.mjs's steps), so each user writes as its own actor. A
+// sample of about 20 is then checked for `write`, one at a time
 // and no actor passes DEMOTE_PER_MIN. Resumable: a user already in <out>/users.json is skipped, and an invitation
 // already accepted answers 204 on the next `PUT`. Writes <out>/users.json (0600): [{login, id, token}]; never prints a
 // token.
@@ -12,7 +13,7 @@ const [EDGE, BEDFILE, OUT, REPO, PATFILE, N, FIRST] = process.argv.slice(2);
 const BED = readFileSync(BEDFILE, "utf8").trim(), OWNER_PAT = readFileSync(PATFILE, "utf8").trim();
 const OP = { account: null, key: null };
 const TRI = { name: "Tri", sites: [0, 1, 2], home: 0, generation: 1, moving_from: null, at: 1 };
-const FIRST_ID = Number(FIRST ?? 7410001), PAR = Number(process.env.PAR ?? 12);
+const FIRST_ID = Number(FIRST ?? 7410001), PAR = Number(process.env.PAR ?? 8);
 const FILE = `${OUT}/users.json`;
 
 const be64 = (n) => { const b = Buffer.alloc(8); b.writeBigInt64BE(BigInt(n)); return b; };
@@ -50,10 +51,12 @@ async function api(method, path, tok, body) {
       const r = await fetch(`${EDGE}/api/v3${path}`, { method, headers: { authorization: `token ${tok}`, accept: "application/vnd.github+json",
         "content-type": "application/json", "user-agent": "graftyard-bf62cal" }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
       const t = await r.text();
-      if ((r.status >= 500 || r.status === 429) && i < 8) { await sleep(2000 * (i + 1)); continue; }
+      // A shed read answers 503 with `Retry-After` (`api::read_failed`): waited out for up to about 4 minutes, since
+      // graft-m7cal's first seed stopped on one at 24 joins at once (`tests/m7/results/m7-wp4-bf62.md`, "Calibration row").
+      if ((r.status >= 500 || r.status === 429) && i < 16) { await sleep(1000 * Math.max(Number(r.headers.get("retry-after")) || 0, Math.min(2 * (i + 1), 20))); continue; }
       let b; try { b = t ? JSON.parse(t) : null; } catch { b = t.slice(0, 200); }
       return { status: r.status, body: b };
-    } catch (e) { if (i >= 8) throw e; await sleep(2000 * (i + 1)); }
+    } catch (e) { if (i >= 16) throw e; await sleep(1000 * Math.min(2 * (i + 1), 20)); }
   }
 }
 
@@ -82,8 +85,14 @@ async function join(login, tok) {
     const a = await api("PATCH", `/user/repository_invitations/${inv.id}?repo=${REPO}`, tok);
     if (a.status !== 204) throw new Error(`${login} accepts ${inv.id}: ${a.status} ${JSON.stringify(a.body).slice(0, 200)}`);
   }
-  const p = await api("GET", `/repos/${REPO}/collaborators/${login}/permission`, OWNER_PAT);
-  if (p.body?.permission !== "write") throw new Error(`${login}: permission ${p.status} ${JSON.stringify(p.body).slice(0, 120)}`);
+}
+
+/** After the joins, one at a time: each of `sample` users reads `write` on the repository. */
+async function check(sample) {
+  for (const u of sample) {
+    const p = await api("GET", `/repos/${REPO}/collaborators/${u.login}/permission`, OWNER_PAT);
+    if (p.body?.permission !== "write") throw new Error(`${u.login}: permission ${p.status} ${JSON.stringify(p.body).slice(0, 120)}`);
+  }
 }
 
 const users = existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : [];
@@ -101,4 +110,6 @@ await Promise.all(Array.from({ length: PAR }, async () => {
     if (++done % 25 === 0) console.log(`${done} of ${todo.length} users in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   }
 }));
+const joined = users.filter((u) => u.joined);
+await check(joined.filter((_, k) => k % Math.max(1, Math.floor(joined.length / 20)) === 0));
 console.log(`users: ${users.filter((u) => u.joined).length} joined ${REPO} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);

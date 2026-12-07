@@ -2274,3 +2274,36 @@ up to `n` rows of its own metadata tier with their written index. It asks the ch
 `read_spread` of `repo-meta:<id>`, as `split::fetch` does, but uncached, so a key answered twice is seen. It answers
 the counts and the next key. A driver pages each member to each table's end. It is not yet run in a bed: `f276bed`
 splits nothing on its own, and running it there needs the split steps driven through to `MetaDropped`.
+
+## Calibration row, first try (2026-12-06, graft-m7cal, branch `bf62-client` at `721e810f`, the lead's GO)
+
+**Stopped in its users step before any load; $0.01 on the prefix meter, torn down by the chain.** The chain ran
+`prep` to `seed` (22:55:58 to 23:18:23Z) and then `cal`, whose first part joins the load's users.
+
+- **Where it stopped.** `users.mjs` made 284 users and joined 270 of 900 in 7 minutes, 24 at once. At 23:25:38Z its
+  check of `cal-u218`'s permission got 503, "the repository's tier rows did not answer; retry (repo:196608: every
+  member asked shed the read: overloaded)", after its 8 retries. The step failed, and the chain tore down.
+- **The 503s.** The edge's Workers Logs show 961 of them from 23:17 to 23:24Z, 84 to 120 a minute, all on
+  the users step's own reads and writes:
+  - 261 `GET /user/repository_invitations`;
+  - 260 `GET collaborators/{u}/permission`;
+  - 180 `PATCH /user/repository_invitations/{id}`;
+  - 26 `PUT collaborators/{u}`.
+  The sites logged no `sync slow` line and no `StepDown`.
+  - Each join reads the repository's access rows three times, as owner and as invitee. At 24 joins at once that is
+    more full reads than the members answer, so they shed. This is the shedding `shed-retry-2s` meant [inference: the
+    reads' counts per member were not logged].
+- **The meter counted it.** Every resource was under the prefix: the scripts `graft-m7cal-edge`, `-hooksink`, `-ops`,
+  `-site-a`, `-site-b`, `-site-c` and `-tools-edge`, three container applications, and the buckets
+  `graft-m7cal-site-{a,b,c}-packs`. The prefix read $0.00 to $0.01 from 22:55:58Z through the teardown, since no load
+  ran. Run 12's prefix read $0.06 for its install-to-seed steps.
+- **Teardown read-back:** `{"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}`.
+
+**The fix ($0).**
+- `users.mjs` runs 8 joins at once, not 24.
+- It waits out a 503's `Retry-After`, for up to about 4 minutes, as a client is meant to.
+- It checks `write` on a sample of about 20 users one at a time, after the joins, not on every join.
+- `run7.sh` runs the users as their own `users` step, with its own `step_max` (90 minutes), so a slow seed is not
+  inside the load's time.
+- Each join's three reads are seed work, not BF-62's load: the load itself reads as each user, which the client sends
+  at the plan's rate.
