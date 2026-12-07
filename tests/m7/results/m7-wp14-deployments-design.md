@@ -598,3 +598,57 @@ The row passes when `chain` exits 0. That means:
 
 Any other outcome is a fail, and it is recorded with its logs. A drive failure that the local bed did not show goes to
 `decisions/OPEN-QUESTIONS.md` under F328 before any rerun.
+
+## Piece 2 hosted on graft-m4a (2026-12-07, 18:23 to 18:37Z, $0.06): PASS
+
+The lead's GO of 2026-12-07, after B0-02's SAML row freed graft-m4a. The row was `PIECE=2 bash tests/envbed/m4a.sh
+chain`, run as an orb service with a $2.00 stop from `site`'s start. TREE was main `658f009b`. It was built before
+any step:
+- the site with `worker-build --release --features test-faults` ("build exit 0");
+- the web client with `VITE_MOCK_API=false npx vite build`;
+- `jitconfig`;
+- the GHES 3.22 descriptions at their pinned sha256.
+
+envbed passed 43 of 43 at $0 on TREE's own site and edge builds just before the row (validate.py 17 REST and 5
+webhook payloads, 0 failed). The raw logs are in `tests/m7/raw/bf86-m4a-p2/`, with the site days' logs in
+`tests/am3/raw/fork-bf86m4a2-*`.
+
+| Step | When | Read-back |
+| --- | --- | --- |
+| `state` | 18:23Z | Sites `6c114d70` / `c98de7aa` / `945f97b9` (the SAML row's, main `304049d2`), edge `23fcaede` (59 formats), ops `ac4cd9a5`, crons `[]`; none of the three flags set |
+| `site` | 18:23 to 18:26Z | Every live flag, `--insights` and the live shard image `7efb8455` kept; `GRAFTYARD_PUSH_TRIGGER=1` and `GRAFTYARD_ENVIRONMENTS=1` added. Sites a `6b1f1056`, b `16136908`, c `90de7640`; `readers.py` recorded `658f009b` |
+| `edge` | 18:26 to 18:28Z | `readers.py check` ok for 32.61, 21.16 and 32.63 on every site (32.63's reader `dbee69d8`). Edge `e7e973d9`, 59 → 62 formats; the plain-text diff is `FORMATS_ENABLED` alone; `edgever` exit 0 |
+| `site2` | 18:28 to 18:29Z | `GRAFTYARD_DEPLOYMENTS=1` added, the rest kept: sites a `5b4e0bea`, b `ebfc467e`, c `f81286d7`. Site a reads `DEPLOYMENTS=1 ENVIRONMENTS=1 PUSH_TRIGGER=1` |
+| `drive` | 18:29 to 18:33Z | **43 of 43 PASS**, then `validate.py`: **17 REST replies and 5 webhook payloads, 0 failed**. Details are below |
+| `edge-back` | 18:34Z | Edge `16a7aea7`, 59 formats, equal to the row's before; every plain binding equal to the row's before |
+| `site-back` | 18:35 to 18:36Z | Sites a `0f44332f`, b `fccd3d00`, c `937cdd5b` from `658f009b`, forward as planned. Site a's `GRAFTYARD_*` flags equal the row's before; none of the three flags is set on a, b or c (read again after the chain) |
+| `teardown` | 18:36Z | The 2 shard containers of net 9175040 (`m7dh2/app`) torn down (200, 200); the sweep found none running. Read again after the chain: `graft-m4a-site-{a,b,c}-gitshard` all `{"active":0,"starting":0}` |
+| `cost` | 18:36Z | **$0.06** on the graft-m4a prefix from 18:23:25Z (spend reads: $0.01 at the edge, $0.03 during the drive, $0.05 before site-back) |
+
+The drive's piece-2 checks on Cloudflare:
+- **The real runner.** An unmodified actions/runner 2.338.2 listened for 63 s and was not offered the waiting job.
+  After the team reviewer's approval it ran the job (`Running job: deploy` at 18:32:25Z, `Succeeded` at 18:32:36Z;
+  19 s after the approval).
+- **Each job's deployment.** Run 1's job has one `production` deployment by `github-actions[bot]`, reading waiting,
+  queued, in_progress, success. The rejected run's and the deleted environment's deployments read waiting, failure,
+  and `production` stays 404 after the failure status. A job naming `staging` created it with no rules and a queued
+  deployment at its commit.
+- **The 7 routes.**
+  - A failing required context is 409 "Conflict: Commit status checks failed for main."
+  - `[]` is 201.
+  - GET one deployment is 200.
+  - A reader's create is refused, and an unknown ref is 422.
+  - A status is 201, and GET one status is 200.
+  - Deleting the active deployment among others is 422; an inactive one is 204, then 404.
+- **Both webhooks.** The hook recorded `deployment.created` twice and `deployment_status.created` three times. All 5
+  payloads, read back through the deliveries endpoint, validate.
+- **`gh api`** against the workers.dev host lists the same 4 deployment ids and the `staging` statuses as REST.
+
+**F328:** no new entry. Nothing in the row differed from the local bed, and F328's recorded gaps (`auto_merge`, job
+statuses' empty `environment_url`, deployment_review webhooks) are unchanged.
+
+**F332's hosted check: skipped, as the GO said.** The row enables neither Authz 0x12.25 nor 32.62 (the edge's
+formats during the row were the live 59 plus 32.61, 21.16 and 32.63), and it creates no fork.
+
+**State left:** the sites are on `658f009b` with the flags as before the row, and the edge is on its before formats.
+`m7dh2/app`'s chains hold 32.63 entries, which main reads. Release `current` was not touched.

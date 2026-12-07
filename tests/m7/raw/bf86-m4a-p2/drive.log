@@ -1,0 +1,54 @@
+2026-12-07T18:29:24Z
+658f009b6
+2026-12-07T18:29:25Z graft-m4a since site $0.01 (stop $2.00)
+seeded m7d with m7da (admin), m7dr and m7dw
+PASS m7da creates m7d/app {"status":201}
+PASS m7da creates team Release Managers {"status":201,"slug":"release-managers"}
+PASS m7dr joins the team, which gets read on m7d/app {"membership":200,"grant":204}
+PASS m7dw writes on m7d/app through team Developers {"team":201,"membership":200,"grant":204}
+PASS a writer's PUT /environments is 404 (admin only) {"status":404}
+PASS a branch policy is 422 (F257's row) {"status":422,"message":"Deployment branch policies are not supported on this server; send deployment_branch_policy: null."}
+PASS PUT /environments/production: 200 with a required_reviewers rule naming the team {"status":200,"rules":[{"id":18546689,"node_id":"GA_kwDOAIwAAM4BGwAB","prevent_self_review":false,"reviewers":[{"reviewer":{"description":null,"html_url":"https://graft-m4a-edge.<sub>.workers.dev/orgs/m7dh2/teams/release-managers","id":9175041,"members_url":"https://graft-m4a-edge.<sub>.workers.dev/api/v3/teams/9175041/members{/member}","name":"Release Managers","node_id":"
+PASS a reader lists one environment {"status":200,"total":1}
+PASS a repository runner registers {"status":201,"runner":9306112}
+PASS the listening runner is not offered the waiting job in 60 s {"status":"waiting","waited_s":63}
+PASS a push queues one push run {"sha":"025f9795c7640ef693074c18cd4dba5626171e15","id":9306113}
+PASS the run and its deploy job read waiting {"run":"waiting","jobs":[["deploy","waiting"]]}
+PASS pending_deployments lists production for the reviewer, who may approve {"status":200,"body":"[{\"current_user_can_approve\":true,\"environment\":{\"html_url\":\"https://graft-m4a-edge.<sub>.workers.dev/m7dh2/app/deployments/activity_log?environments_filter=production\",\"id\":9273344,\"name\":\"production\",\"node_id\":\"EN_kwDOAIwAAM4AjYAA\",\"url\":\"https://graft-m4a-edge.<sub>.worker"}
+PASS the writer, not a reviewer, may not approve {"can":false}
+PASS the writer's approval is 422 {"status":422,"message":"You are not a required reviewer of one of these environments"}
+PASS the admin's bypass is 422 (can_admins_bypass false) {"status":422}
+PASS the job still waits after both refusals {"status":"waiting"}
+PASS the team reviewer's approval is 200 {"status":200,"body":[]}
+PASS after the approval the runner runs the job to success {"job":["completed","success"],"after_s":19}
+PASS approvals lists m7dr's approval of production {"body":"[{\"comment\":\"m7drh2 approved\",\"environments\":[{\"html_url\":\"https://graft-m4a-edge.<sub>.workers.dev/m7dh2/app/deployments/activity_log?environments_filter=production\",\"id\":9273344,\"name\":\"production\",\"node_id\":\"EN_kwDOAIwAAM4AjYAA\",\"url\":\"https://graft-m4a-edge.<sub>.workers."}
+PASS a second approval finds nothing waiting (422) {"status":422}
+PASS a rejection fails the job and the run {"review":200,"job":["completed","failure"],"run":["completed","failure"]}
+PASS deleting the environment fails the job waiting on it {"before":"waiting","delete":204,"after":["completed","failure"]}
+PASS the deleted environment is 404 {"status":404}
+PASS a hook on deployment and deployment_status {"status":201}
+PASS run 1's job has one production deployment reading waiting, queued, in_progress, success {"n":1,"env":"production","creator":"github-actions[bot]","states":["waiting","queued","in_progress","success"]}
+PASS run 2's job has one production deployment reading waiting, failure {"n":1,"env":"production","creator":"github-actions[bot]","states":["waiting","failure"]}
+PASS run 3's job has one production deployment reading waiting, failure {"n":1,"env":"production","creator":"github-actions[bot]","states":["waiting","failure"]}
+PASS the jobs' deployments are github-actions[bot]'s {"creators":["github-actions[bot]","github-actions[bot]","github-actions[bot]"]}
+PASS the deleted environment stays deleted after its job's failure status {"status":404}
+PASS a job naming staging creates it with no rules, and a queued deployment at its commit {"env":200,"rules":[],"deployments":1,"sha":true,"states":["queued"]}
+PASS a failing required context is 409 {"status":409,"message":"Conflict: Commit status checks failed for main."}
+PASS required_contexts [] is 201 {"status":201,"env":"qa","creator":"m7dwh2"}
+PASS GET one deployment {"status":200}
+PASS a reader's create is refused {"status":403}
+PASS an unknown ref is 422 {"status":422,"message":"No ref found"}
+PASS a status is 201 {"status":201,"state":"success"}
+PASS GET one status {"status":200}
+PASS deleting the active deployment among others is 422 {"status":422}
+PASS an inactive one deletes (204) and then reads 404 {"delete":204,"get":404}
+PASS the hook gets deployment.created and deployment_status.created {"deliveries":["deployment_status.created","deployment_status.created","deployment.created","deployment_status.created","deployment.created","ping.null"]}
+PASS each deployment delivery's payload is kept for validate.py {"deployment-status-created":3,"deployment-created":2}
+PASS gh api lists the same deployments and statuses {"gh":[[true,""],[true,""]],"ids":[9240587,9240584,9240581,9240576],"rest":[9240587,9240584,9240581,9240576]}
+PASSED: 0 of 43 checks failed
+drive exit 0
+2026-12-07 18:32:25Z: Running job: deploy
+2026-12-07 18:32:36Z: Job deploy completed with result: Succeeded
+0 GraphQL replies, 17 REST replies, 0 LFS replies, and 5 webhook payloads checked, 0 failed
+validate exit 0
+2026-12-07T18:33:36Z

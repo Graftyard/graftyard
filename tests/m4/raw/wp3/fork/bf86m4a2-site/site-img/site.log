@@ -1,0 +1,26 @@
+2026-12-07T18:23:48Z
+658f009b6
+6
+1
+2026-12-07T18:23:48Z
+658f009b6
+before {"script":"graft-m4a-site-a","created_on":"2026-12-07T04:01:31.598078Z","versions":["6c114d70 100"]}
+before {"script":"graft-m4a-site-b","created_on":"2026-12-07T04:01:40.816926Z","versions":["c98de7aa 100"]}
+before {"script":"graft-m4a-site-c","created_on":"2026-12-07T04:01:50.555903Z","versions":["945f97b9 100"]}
+deploy exit 0
+Current Version ID: e3bcb142-f97b-4be7-93b8-8f21bbe9b024
+Current Version ID: fd87f330-084c-4375-b09a-315be3c309ba
+Current Version ID: 6308e432-e210-47bf-884d-28d19ab0b258
+Current Version ID: 6b1f1056-01cd-40b0-9bb4-a48b1d2e0741
+Current Version ID: 16136908-e4ff-46b8-9ff6-d620349016c4
+Current Version ID: 90de7640-fb04-4fde-b3ff-f5c4b35fd0d7
+recorded 658f009b6 for graft-m4a-site-a, graft-m4a-site-b, graft-m4a-site-c
+{"graft-m4a-site-a":[]}
+after {"script":"graft-m4a-site-a","created_on":"2026-12-07T18:24:34.206193Z","versions":["6b1f1056 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_PUSH_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+{"graft-m4a-site-b":[]}
+jq: invalid JSON text passed to --argjson
+Use jq --help for help with command-line options,
+or see the jq manpage, or online docs at https://jqlang.org
+after {"script":"graft-m4a-site-b","created_on":"2026-12-07T18:24:45.009497Z","versions":["16136908 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_PUSH_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+{"graft-m4a-site-c":[]}
+after {"script":"graft-m4a-site-c","created_on":"2026-12-07T18:24:55.407573Z","versions":["90de7640 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_PUSH_TRIGGER=1","GRAFTYARD_REUSABLE=1"]

@@ -1,0 +1,27 @@
+2026-12-07T18:27:56Z
+658f009b6
+row since 2026-12-07T18:27:56Z: graft-m4a $0, graft-agents-m4a- $0, graft-runners $0, total $0 (stop $3.50)
+kept as live: --var GRAFTYARD_AGENT_CI=1 --var GRAFTYARD_ARTIFACTS_V4=1 --var GRAFTYARD_ENVIRONMENTS=1 --var GRAFTYARD_REPO_AUDIT=1 --var GRAFTYARD_REUSABLE=1 --var GRAFTYARD_SECRETS_BRANCH=1 --var GRAFTYARD_SECRETS_WAIT=1 --var GRAFTYARD_DEPLOYMENTS=1; insights: on (--insights, --edge-origin https://<sub>)
+2026-12-07T18:28:02Z
+658f009b6
+6
+1
+2026-12-07T18:28:02Z
+658f009b6
+before {"script":"graft-m4a-site-a","created_on":"2026-12-07T18:24:34.206193Z","versions":["6b1f1056 100"]}
+before {"script":"graft-m4a-site-b","created_on":"2026-12-07T18:24:45.009497Z","versions":["16136908 100"]}
+before {"script":"graft-m4a-site-c","created_on":"2026-12-07T18:24:55.407573Z","versions":["90de7640 100"]}
+deploy exit 0
+Current Version ID: be3fdae6-946f-415e-9579-3922b12950b4
+Current Version ID: fe03a03f-2320-4d74-afaa-89f5e062cb0d
+Current Version ID: 96a0f20b-271e-4191-85cf-68f9d832a7e9
+Current Version ID: 5b4e0bea-0d9c-460e-91fc-028a18769237
+Current Version ID: ebfc467e-5c13-452e-9c96-3e070ba26171
+Current Version ID: f81286d7-bcec-407d-8937-18b8882ac71c
+recorded 658f009b6 for graft-m4a-site-a, graft-m4a-site-b, graft-m4a-site-c
+{"graft-m4a-site-a":[]}
+after {"script":"graft-m4a-site-a","created_on":"2026-12-07T18:28:45.014932Z","versions":["5b4e0bea 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_PUSH_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+{"graft-m4a-site-b":[]}
+after {"script":"graft-m4a-site-b","created_on":"2026-12-07T18:28:55.039207Z","versions":["ebfc467e 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_PUSH_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+{"graft-m4a-site-c":[]}
+after {"script":"graft-m4a-site-c","created_on":"2026-12-07T18:29:04.610245Z","versions":["f81286d7 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_PUSH_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
