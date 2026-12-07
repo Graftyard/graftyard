@@ -20,6 +20,9 @@ import { kindOf, shedReason, stepAt, stepsMs, usersFor } from "./plan.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 const TAIL_MS = 130_000;
+/** `/start`'s begins at once, and the tries of each [guess: well under the account's subrequest limits, and a refusal
+ *  that clears within a few seconds]. */
+const START_PAR = 24, START_TRIES = 5;
 
 class Run {
   constructor(obj, spec) {
@@ -196,8 +199,21 @@ export default {
     try {
       switch (url.pathname) {
         case "/start": {
+          // Each client's `begin` alone, START_PAR at once, each tried START_TRIES times on a fresh stub: the F334 row's
+          // four `/start`s each failed on one of 240 begins at once ("internal error", the rest canceled), and one
+          // refusal failed them all (`tests/m7/results/m7-wp4-bf62.md`, "F334 reproduction, first try").
           const { spec } = await req.json();
-          await all(spec.n, (i) => stub(spec.run, i).begin({ ...spec, i }));
+          const failed = [];
+          let next = 0;
+          await all(Math.min(START_PAR, spec.n), async () => {
+            for (let i = next++; i < spec.n; i = next++) {
+              for (let k = 0; ; k++) {
+                try { await stub(spec.run, i).begin({ ...spec, i }); break; }
+                catch (e) { if (k + 1 >= START_TRIES) { failed.push([i, String(e).slice(0, 120)]); break; } await sleep(500 * (k + 1)); }
+              }
+            }
+          });
+          if (failed.length) return json({ error: `${failed.length} of ${spec.n} clients did not start`, failed: failed.slice(0, 5) }, 500);
           return json({ started: spec.n });
         }
         case "/progress": {
