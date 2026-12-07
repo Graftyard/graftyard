@@ -223,7 +223,11 @@ f310) node tests/m7/wp4/f310.mjs 3 >"$L/f310.log" 2>&1; e=$?; tail -n 14 "$L/f31
 logs)
   # Every script's Workers Logs since the row started (LOG_FROM), before anything is deleted.
   mkdir -p "$L/logs"; to=$(date -u +%FT%TZ); from=${LOG_FROM:-$(cat "$K/start.iso" 2>/dev/null || date -u -d "-45 min" +%FT%TZ)}
-  for s in edge site-a site-b site-c; do timeout 600 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/$s.jsonl" & done; wait
+  for s in edge site-a site-b site-c; do timeout 600 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/$s.jsonl" & done
+  # The shards' /validate events alone, 10 s at a time, so the cap of 2,000 a query keeps every one (`valsteps.py`).
+  for s in site-a site-b site-c; do
+    timeout 900 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/validate-$s.jsonl" 10000 /validate &
+  done; wait
   ;;
 down)
   # Logs, the last spend read (the prefix meter drops deleted applications), then deploy/install/README.md's order:
