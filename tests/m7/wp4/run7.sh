@@ -179,14 +179,16 @@ cal)
   # BF-62's calibration (`tests/m7/results/m7-wp4-bf62.md`, "Calibration row"; the lead's GO, 2026-12-06): the Worker
   # load client (`tests/m7/wp4/load/`) as `$P-load`, with the `users` step's users, then BF-62's mix at
   # CAL_STEPS. The client stops its load at CAL_STOP_LOAD dollars of the prefix; the chain's STOP still holds.
-  node tests/m7/wp4/load/drive.mjs deploy "$P" "$K" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
+  # One directory for both: deploy writes load.token there and run reads it (the rerun's cal died on two).
+  D=$K/row
+  node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
   main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-bf62cal" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
   [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
   LOAD=https://$P-load.$SUB.workers.dev EDGE=$GRAFT_EDGE REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json \
     N=${CAL_N:-300} STEPS=${CAL_STEPS:-50:45,100:45,200:45,300:45} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
     STOP_LOAD=${CAL_STOP_LOAD:-6} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
-    node tests/m7/wp4/load/drive.mjs run "$K/row" >"$L/cal.log" 2>&1; e=$?
-  grep -E '"(step|refused|summary)"' "$K/row/cal.jsonl" | scrub | cut -c1-2500; exit $e
+    node tests/m7/wp4/load/drive.mjs run "$D" >"$L/cal.log" 2>&1; e=$?
+  grep -E '"(step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;
 f310) node tests/m7/wp4/f310.mjs 3 >"$L/f310.log" 2>&1; e=$?; tail -n 14 "$L/f310.log" | scrub | cut -c1-160; exit $e ;;
 logs)

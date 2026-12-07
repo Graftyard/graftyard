@@ -2325,3 +2325,135 @@ after its `users` step, and at each load step's end.
 by step, call, status and reason (`plan.mjs` `shedReason`: `shed`, `tierOff`, `unanswered`, `noLeader`, `warming`,
 `admission`, `timeout`, `other`). `drive.mjs` prints a `refused` line per step: 503s and 429s, the 503s a second, and
 each voter's sheds by gate in the step.
+
+## Calibration row, rerun (2026-12-07, graft-m7cal, branch `bf62-client` at `6efd6c9c`, the lead's GO)
+
+**The users step passed; `cal` stopped in 10 s on a harness bug before any load. $2.09 on the prefix meter at
+`cal`'s start, torn down by the chain** (`tests/m7/raw/bf62-cal2/`: `marks.log`, `spend.log`, `down.txt`,
+`shedby-manual.jsonl`).
+
+- **Steps.** `prep` to `seed` ran 01:43:20 to 01:55:16Z. `users` joined all 900 users in 2,616 s (01:55:16 to
+  02:38:57Z, 8 at once, about 25 every 65 to 85 s). `cal` began at 02:38:57Z and exited 1 at 02:39:07Z.
+- **Why `cal` stopped.** `run7.sh` ran `drive.mjs deploy "$P" "$K"`, which wrote `load.token` to `$K`, and then
+  `drive.mjs run "$K/row"`, which reads `$K/row/load.token`: ENOENT. The load Worker was deployed and its bucket
+  made; no command was sent. Fixed: both now take one directory (`run7.sh`, `cal`). The bed (`load/bed.sh`) passes
+  one directory to both, so `cal.test.mjs` could not see it.
+- **Spend.** The prefix read $0.00 through `seed`, then rose about $0.10 every 2 minutes during `users`, to $2.09 at
+  02:38:57Z: about **$2.32 per 1,000 joined users** [measured, prefix meter], almost all Durable Object rows (the
+  window's account meter: do_rows $1.67, do_duration $0.54, do_requests $0.31, containers $0.19).
+- **Teardown read-back:** `{"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}`. A check of
+  the account's container applications and scripts after it found none named `graft-m7cal-*`.
+- **Sheds during `users`** [measured, voters' `/stats?summary=1` every minute]: site 0 (leader) shed 0 reads; sites 1
+  and 2 (followers) shed 269 and 245, every one by the `rebuild` gate; no other gate fired; the term stayed 2. The
+  why is in "Trace (b)" below. The chain's own before and after reads (`shedby.jsonl`) read null: the chain ran a
+  copy of `run7.sh` taken before the `/stats` fix.
+- **Per-step 503 table:** none; no load step ran.
+
+**A third row** (not run; needs the lead's GO). The same chain from `prep`, with the fix.
+- With `CAL_USERS` 600, `users` would cost about $1.40. Each of the 300 clients then has 2 users, 30 writes a minute
+  each at the 300/s step, under the client's refusal at 50.
+- `cal`'s four 45 s steps send at most 29,250 commands, about $5.50 at run 7's $189 a million.
+- Install and teardown add about $0.30.
+- That totals about $7.20 under `STOP=8`. With 900 users it would be about $7.90, too near the stop.
+
+## Trace (b): why the followers shed the seed's reads ($0, 2026-12-07)
+
+**Which gate, on which member** [measured, the rerun's voters' `/stats?summary=1` during its `users` step, 02:05 to
+02:20Z, `tests/m7/raw/bf62-cal2/shedby-manual.jsonl`; the counts below are 02:20Z's, mid-step, and the step ended at 269 and 245]:
+
+| Site | Role | `rows:index` reads | Shed, all by `rebuild` | Other gates | Dumps refused (`leaderRefused`) |
+|---|---|---|---|---|---|
+| 0 | leader | 7 | 0 | 0 | 7 |
+| 1 | follower | 954 | 134 | 0 | 0 |
+| 2 | follower | 870 | 121 | 0 | 0 |
+
+No `late`, `forgot`, `unanswered`, `readsMax`, `answerBytes` or `heavyReads` shed on any member, and the term did not
+change. So the seed's sheds are not followers behind `FOLLOWER_WAIT`, and not a cap.
+
+**Why** [inference from code, consistent with the counts]:
+- The join's three reads are whole-tier dumps. `GET /user/repository_invitations` and its `PATCH` read through
+  `api::read_for_invitee`, and `GET collaborators/{u}/permission` and `PUT collaborators/{u}` through `read_found`
+  with `Rows::All`, because `collab::repo_route` is not among the tails `rest_serves` or `rest_write_serves` names. Each
+  is `{"rows": true}`, which `leader_never_serves` keeps off the leader.
+- A voting follower rebuilds a repository's dump at most once per `DUMP_EVERY_MS` (1 s, `family::dump_wait`). A dump
+  read whose rebuild is not due, and whose cached dump does not cover its floor, answers `ReadBody::Shed`. Only a
+  learner's or a narrow read waits for the rebuild (`member::waits_for_rebuild`); a voter's dump is shed, counted as
+  `shed_by[3]`, `rebuild`. Each join writes, so the floor moves past the cached dump about every join.
+- A follower also streams at most `FOLLOWER_DUMPS` (1) dump at once (F310); a second one answers `notLeader`. When
+  both followers declined that way and the leader declined as it always does, the edge's verdict is `TierOff`. That
+  is the first try's 235 `tierOff` 503s; the 492 plain "shed" ones are the `rebuild` gate on both followers.
+- With 8 joins at once and 3 dumps a join, both followers see about one dump read every 0.1 to 0.2 s against one
+  rebuild a second each, so about 1 in 7 sheds (255 of 1,824 here) and the edge retries within `SHED_RETRY_FOR` (2 s).
+
+**What this means for BF-62.** The load's own commands are narrow (`Rows::Write`, `Rows::Command`, `Rows::Merge`, or
+`rest_narrow`), so this gate does not touch them; it touches the collaborator and invitation routes, which BF-62's mix
+does not send. Options, none built, the lead's call:
+- Give `collab::repo_route`'s reads the access rows alone (`{"rows": {"access": true}}`), as `rest_command` does for
+  a check run. Its replies render from the directory's access rows; the `permission` route also reads the login. It
+  would end the dump for every join.
+- Let a voter's dump wait for its rebuild, as a learner's does. That trades the shed for up to 1 s on a thread that
+  answers AppendEntries, which is why `DUMP_EVERY_MS` exists (`family::DUMP_EVERY_MS`, lm1-memory).
+- Keep it: the seed waits out `Retry-After` and finishes (the rerun's seed is at the rate the table below shows).
+
+The insights 503s of "BF-62 after the verdict", 2, are a different mechanism: they came with `sync slow` lines and
+`StepDown`, so a follower behind. Trace (b)'s other question, why a fresh member's syncs take 2 s, is still open.
+
+## Trace: why `make_room` takes 0.5 to 1.5 s a piece ($0, 2026-12-07)
+
+**Why each piece pays it** [inference from code]: `catchup::apply_page` asks `ShardIo::make_room` when the run's room
+budget is 0 or short, and then keeps `ROOM_EVERY` (256 MiB) of budget for the run's later pieces (`catchup-lag`). The
+budget lives in the `Run`, and `Jobs::start` (`workers/site/src/shard.rs`) makes a new `Run::default()` for each run. Run 8's pieces before
+the warming window were each a whole run (1 to 6 entries, `behind false`, `merge-warming.txt`), so each started with
+no budget and called `make_room` once: the budget saved nothing.
+
+**Why one call is slow** [measured locally, inference for the hosted shard]: `ShardHost::make_room` is a `GET /repos`
+to the container, whose `handleRepos` walks every file of every network's bare repository twice (`dirBytes` on the
+repository and on `objects/pack`), then evicts. With no eviction, the walk is the cost. In a scratch Go test against
+`handleRepos` on this orb (4 vCPU, deleted after):
+
+| Repository | Idle | 16 busy goroutines on 4 vCPU |
+|---|---|---|
+| 1,500 pack files | 5 to 8 ms | not run |
+| 12,000 pack files and 5,000 loose refs | 53 to 69 ms | 493 to 559 ms |
+| 30,000 pack files | 121 to 134 ms | not run |
+
+During run 8's window that shard ran many validates at once (5 to 16.7 s each), so its vCPUs were busy. The walk
+grows with the files on the disk and slows about ninefold under that contention, which fits 0.5 to 1.1 s
+[inference: the hosted shard's file count and CPU at 05:35Z were not read].
+
+**Options**, none built, the lead's call:
+- Keep the room budget per network across runs (beside `RUNS`), so a shard walks the disk once per 256 MiB written,
+  not once per run. Smallest change; the budget then covers its purpose.
+- Have the container keep each repository's size as it writes (ingest, repack, evict) instead of walking it.
+- Measure first: the f276bed with BF-62's git mix, reading `/repos`'s time and the pack count per piece.
+
+## `halfcheck` in a local bed ($0, 2026-12-07)
+
+The whole-table check run over a real split, on the site's own build (test-faults, `bf62-client`) in local workerd.
+- **The bed:** tests/coldwrite's three site scripts and one edge, BF-62's 70 formats, `GRAFTYARD_SPLIT_KEEP=1` on each
+  site, and f276bed's `site.mjs` and `seedrows.mjs`. The scratch driver was deleted after the run.
+- **Before the split:** `seedrows.mjs` put 20,000 comment rows of 1,800 bytes on each member, about 62 MB, with equal
+  digests. One issue and three comments then went through the edge.
+- **The split:** `splitAt` was the smallest member less 1 MB, then `force` on the leader. `MetaSplit` committed at
+  index 15, the seed at 15, `MetaDropped` within 2 minutes, and the slim ended at 5.4 minutes. After the seed, an
+  issue and a comment went through the edge.
+- **The check:** `/bench_seed {"halfcheck": {table, after, n: 2000}}` paged each `SLIM_KEEP` table to its end on
+  every member. Every page passed.
+
+| Member | Table | Pages | Rows | Slimmed | Filled | Missing | Twice | Differ | Kept | Time |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0, leader | comment | 11 | 20,004 | 20,003 | 20,003 | 0 | 0 | 0 | 0 | 10.8 s |
+| 0, leader | issue | 1 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0.7 s |
+| 1, follower | comment | 11 | 20,004 | 20,003 | 20,003 | 0 | 0 | 0 | 0 | 9.8 s |
+| 1, follower | issue | 1 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0.2 s |
+| 2, follower | comment | 11 | 20,004 | 20,003 | 20,003 | 0 | 0 | 0 | 0 | 9.8 s |
+| 2, follower | issue | 1 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0.2 s |
+
+`review`, `release` and `agent_task_meta` held no rows. The comment and the issue written after the seed are the
+row in each table that is not slimmed: the slim left them, as it must. Each planted fault is counted in the native
+case, not here.
+
+**What it costs on the full row** [inference]: about 1 s per 2,000-row page here, so BF-62's seeded comments, about
+230,000 rows at 422 MB, are about 2 minutes a member, inside G12's 60 s only if the pages run in parallel per table
+range. G12's 60 s bounds when a moved row reads the same from the child, not how long the check takes, so the
+check runs after the slim and its time is not the gate's.
