@@ -115,6 +115,12 @@ async fn sign_in(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
         return respond(c, Reply::error(422, "login and password", DOC));
     };
     let wrong = || Reply::error(401, "Incorrect username or password.", DOC);
+    // M7-WP14: an install that signs in with LDAP checks the password against its directory (`crate::ldap`).
+    match crate::ldap::config(c).await {
+        Ok(Some(cfg)) => return respond(c, crate::ldap::sign_in(c, &cfg, login.trim(), password).await?),
+        Ok(None) => {}
+        Err(e) => return respond(c, unavailable(&e)),
+    }
     let Some((account, graftyard_identity::AccountKind::User)) =
         crate::ident::account_of(c, login.trim()).await.map_err(Error::RustError)?
     else {

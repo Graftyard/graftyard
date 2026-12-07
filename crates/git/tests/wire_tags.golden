@@ -269,6 +269,8 @@ id::IdentityOp 23 AdminAudit 1702016101610161
 # M7-WP6: an import's GPG key, the operator's (0x14.8).
 id::IdentityOp 24 ImportGpg 1801610161
 id::IdentityOp 25 SamlSignIn 191a303030303030303030303030303030303030303030303030303102010101010101010101010101010101010101010101010101010101010101010100
+# M7-WP14: an LDAP sign-in, the edge's (0x14.11).
+id::IdentityOp 26 LdapSignIn 1a1a3030303030303030303030303030303030303030303030303031020101010101010101010101010101010101010101010101010101010101010101
 id::NamesEvent 0 LoginClaimed 0001610200
 id::NamesEvent 1 Account 01020001
 id::NamesEvent 2 FormerName 02016102
@@ -541,6 +543,8 @@ id::InstanceAuth 1 Saml 010161016100
 id::InstanceAuth 2 Oidc 020161016100
 id::InstanceAuth 3 Ldap 0301610161
 id::InstanceAuth 4 SamlWith 04016101610000
+# M7-WP14: an LDAP config (Authz 0x12.26).
+id::InstanceAuth 5 LdapWith 0501610100016100000161
 id::SignInMethod 0 Password 00
 id::SignInMethod 1 Saml 01
 id::SignInMethod 2 Oidc 02
@@ -555,6 +559,10 @@ id::TokenKind 2 OAuth 02
 id::TokenKind 3 UserToServer 03
 id::TokenKind 4 Installation 04
 id::TokenKind 5 Refresh 05
+# M7-WP14: inside `InstanceAuth::LdapWith`.
+id::LdapEncryption 0 Plain 00
+id::LdapEncryption 1 Ldaps 01
+id::LdapEncryption 2 StartTls 02
 id::WriteScope 0 Read 00
 id::WriteScope 1 Write 01
 id::WriteScope 2 WriteApproveMerge 02

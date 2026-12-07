@@ -71,6 +71,7 @@ mod hosted;
 mod ident;
 mod import;
 mod keys;
+mod ldap;
 mod lifeboat;
 mod mail;
 mod manifest;

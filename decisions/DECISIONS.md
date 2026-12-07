@@ -15224,3 +15224,20 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 - **A Tokens format for bit 39:** a release that must refuse to store `scim:enterprise` on members that cannot name it; then gate `ScopeSet::parse` on it.
 - **Each first-cut gap** in F335, by its condition there.
 - **The hard deprovision's data removal:** a data-retention ask, as an `Identity` op that removes emails, keys and the avatar.
+
+### `ldap-client`: instance LDAP signs in through Graftyard's own BER client over `connect()`, binds the account to its entry's DN, and keeps the search password wrapped, 2026-12-07
+
+**Status.** Built on `m7-ldap` at $0: Authz 0x12.26 (`LdapWith`, beside SCIM's ops, the lead's ruling) and Identity 0x14.11 (`LdapSignIn`, the lead's ruling), plant469, F335 (5). The plant number is the next free one, taken provisionally. The edge now calls an outside system on a request path, so `ldap directory` has its rows in `design/DESIGN.md`, "Failure modes" and "Deployment modes". Its hosted row is BF-86's LDAP clause, after the operator's choice of directory and the lead's GO.
+
+**Decision.** The design is `design/SHARED.md`, "Instance LDAP". `graftyard_identity::ldap` writes and reads RFC 4511's BER itself, with no I/O, and the edge carries its bytes over `worker::Socket` within `LDAP_WITHIN_S`. The filter is a BER `equalityMatch`, never RFC 4515's string form, so no escaping exists to get wrong. The search user's password is a `Wrapped` that `graft-ops` seals and opens, as hook secrets are. `LdapSignIn` binds the account to the hash of the entry's DN, as `SamlSignIn` binds the `NameID`.
+
+**Why.** `ldap3` and the other Rust clients need tokio's runtime and do not build for wasm32; the sign-in needs four message types. A BER filter has no string to inject into. Binding the DN keeps a second directory entry whose uid normalizes to a held login out, which GHES does by its "Another user already owns the account".
+
+**What it beat.** A string filter with RFC 4515 escaping (an escaping bug is an injection; GLAuth 2.5.5 reads `*` in an equality value as a pattern anyway, which the uid check after the search covers, and fails a value holding `)(` with operationsError even from ldap3's escaped string filter); the password in the clear on the chain (F57's shape); an LDAP proxy container (a new failure domain and a container's cost for four messages).
+
+**Evidence.** [measured, native, $0] `crates/identity/tests/ldap.rs`: the requests equal ldap3 2.9.1's encoder byte for byte, GLAuth 2.5.5's replies parse, every refusal, an injection-shaped login is one value, 20,000 fuzzed replies never panic or sign in, `LdapSignIn` on real members with a fresh follower's replay, and LDAP refused with SCIM on. plant469's mutants all fail it. [measured, local workerd, $0] `tests/ldapbed/run.sh`, 30 of 30: the edge's own wasm against GLAuth 2.5.5 over LDAPS, StartTLS and plain LDAP, a mute directory cut off at 10.2 s, and the bootstrap link with the directory down (see BUILD-PLAN, M7-WP14).
+
+**Flip.**
+- **A real directory reads the equality value differently:** the uid check after the search already refuses a widened match; a directory that folds case differently from ASCII would need its own rule.
+- **Each first-cut gap** in F335 (5), by its condition there.
+- **A Rust LDAP client that builds for wasm32 without a runtime:** replace the codec with it if it is smaller to keep.

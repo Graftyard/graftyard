@@ -68,6 +68,9 @@ pub const IDENTITY_FORMAT_V9: Format = Format { family: 0x14, version: 9 };
 /// its IdP subject on first use and may end its session at the assertion's `SessionNotOnOrAfter` (`SessionRows`). Sent
 /// only once `FormatsEnable` enabled it.
 pub const IDENTITY_FORMAT_V10: Format = Format { family: 0x14, version: 10 };
+/// M7-WP14 (`design/SHARED.md`, "Instance LDAP"): `IdentityOp::LdapSignIn`, an LDAP sign-in that binds the account
+/// to its directory entry's DN on first use. Sent only once `FormatsEnable` enabled it.
+pub const IDENTITY_FORMAT_V11: Format = Format { family: 0x14, version: 11 };
 
 /// The audit log keeps this many entries in the fold; the archive keeps them all [guess].
 pub const AUDIT_KEEP: usize = 1_000;
@@ -987,6 +990,16 @@ pub enum IdentityOp {
         subject: Digest,
         until: Option<Timestamp>,
     },
+    // ---- format 0x14.11 (M7-WP14) ----
+    /// An LDAP sign-in the edge completed (`crate::ldap`): the directory found one entry and bound as it with the
+    /// password. `SignIn`'s rule for `SignInMethod::Ldap`, then the entry's DN (`crate::ldap::subject_digest`) under
+    /// the install's org, bound on the first LDAP sign-in and `OtherSubject` for another DN later, as `SamlSignIn`
+    /// (`design/SHARED.md`, "Instance LDAP").
+    LdapSignIn {
+        id: WebSessionId,
+        install: AccountId,
+        subject: Digest,
+    },
 }
 
 /// The longest action and reason an `AdminAudit` line carries [guess: an action name and a sentence].
@@ -1203,6 +1216,12 @@ impl Record for IdentityCmd {
                 e.0.extend_from_slice(&subject.0);
                 e.option(until.as_ref(), |e, t| enc::at(e, *t));
             }
+            IdentityOp::LdapSignIn { id, install, subject } => {
+                e.u8(40);
+                e.u128(id.0.0);
+                enc::account(&mut e, *install);
+                e.0.extend_from_slice(&subject.0);
+            }
         }
     }
 }
@@ -1236,7 +1255,8 @@ impl IdentityCmd {
             (
                 IdentityOp::SignIn { install, .. }
                 | IdentityOp::UseFactor { install, .. }
-                | IdentityOp::SamlSignIn { install, .. },
+                | IdentityOp::SamlSignIn { install, .. }
+                | IdentityOp::LdapSignIn { install, .. },
                 Some(a),
             ) => {
                 smallvec![ChainId::Authz(*install), ChainId::Names(account_shard(a))]
@@ -1327,6 +1347,7 @@ impl Command for IdentityCmd {
             IdentityOp::AdminAudit { .. } => IDENTITY_FORMAT_V9,
             IdentityOp::ImportGpg { .. } => IDENTITY_FORMAT_V8,
             IdentityOp::SamlSignIn { .. } => IDENTITY_FORMAT_V10,
+            IdentityOp::LdapSignIn { .. } => IDENTITY_FORMAT_V11,
             _ => IDENTITY_FORMAT,
         }
     }
@@ -1442,6 +1463,30 @@ impl Command for IdentityCmd {
                     if let Some(t) = until {
                         evs.push(IdentityEvent::SessionUntil { id: *id, until: *t });
                     }
+                }
+                Ok((evs, IdentityOut::Done))
+            }
+            IdentityOp::LdapSignIn { id, install, subject } => {
+                // Only the edge, after the directory bound as the user's entry, signs in by LDAP.
+                if !self.cred.is_operator() {
+                    return Err(IdentityErr::Forbidden);
+                }
+                sign_in_allowed(account, SignInMethod::Ldap, *install, deps)?;
+                // A second factor is never skipped: `UseFactor` finishes password sign-ins only, so an account with
+                // one does not sign in by LDAP yet (`decisions/OPEN-QUESTIONS.md`, F335).
+                if f.factors().enabled() {
+                    return Err(IdentityErr::NeedFactor);
+                }
+                let org = OrgId(*install);
+                let mut evs = SmallVec::new();
+                match f.sso.get(&org) {
+                    // One DN per account, as one `NameID` per account in SAML.
+                    Some(held) if held != subject => return Err(IdentityErr::OtherSubject),
+                    Some(_) => {}
+                    None => evs.push(IdentityEvent::Sso(SsoEvent::Linked { org, subject: *subject })),
+                }
+                if !f.sessions.contains_key(id) {
+                    evs.push(IdentityEvent::Session(SessionEvent::Started { id: *id, method: SignInMethod::Ldap }));
                 }
                 Ok((evs, IdentityOut::Done))
             }

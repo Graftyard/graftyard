@@ -2572,6 +2572,11 @@ impl AuthzCmd {
                 if !is_install_account(owner) {
                     return Err(AuthzErr::NotInstall);
                 }
+                // GHES's SCIM "cannot mix" with LDAP. Only 0x12.26's `LdapWith` is refused, so no committed entry
+                // meets this.
+                if matches!(a, InstanceAuth::LdapWith(_)) && s.scim().on {
+                    return Err(AuthzErr::ScimNeedsSaml);
+                }
                 // A site admin: an admin of the install's own org. The operator and finishers name no account.
                 if !actor.is_some_and(|u| s.is_admin(u)) {
                     return Err(AuthzErr::Forbidden);
@@ -3298,6 +3303,7 @@ impl Command for AuthzCmd {
             AuthzOp::ReserveTransferResident { .. } | AuthzOp::CreateDetachedFork { .. } => AUTHZ_FORMAT_V22,
             AuthzOp::SetTenantAppKey { .. } => AUTHZ_FORMAT_V23,
             AuthzOp::SetInstanceAuth(InstanceAuth::SamlWith { .. }) => AUTHZ_FORMAT_V24,
+            AuthzOp::SetInstanceAuth(InstanceAuth::LdapWith(_)) => AUTHZ_FORMAT_V26,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::SetCodeMode { .. } => AUTHZ_FORMAT_V17,

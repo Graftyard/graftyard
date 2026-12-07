@@ -35,6 +35,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 smallvec.workspace = true
+# `AsyncRead` and `AsyncWrite`, which `worker::Socket` implements (`crate::ldap`); the same tokio the worker crate
+# links, with no runtime.
+tokio = { version = "1", default-features = false }
 url = "2"
 wasm-bindgen = "0.2"
 wasm-streams = "0.7"
