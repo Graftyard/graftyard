@@ -176,9 +176,13 @@ plan-wait)
   for i in $(seq 20); do
     out=$(cd "$K/dst" && "$G" restore plan --cutoff "$(cat "$L/cutoff")" --bucket "$P-vault" --out "$L/plan.json" 2>&1 | tail -1)
     echo "$out" | log plan
-    [ -n "$prev" ] && [ "$out" = "$prev" ] && break
+    # Only a plan that read: an error repeated ("the bucket has no state/vault" before the vault's first pull) is not
+    # a stable plan. graft-m7f's first rerun took two such errors for one and tore its source down with an empty vault.
+    case $out in read\ *) ;; *) prev=""; sleep 60; continue ;; esac
+    [ -n "$prev" ] && [ "$out" = "$prev" ] && exit 0
     prev=$out; sleep 60
   done
+  mark "plan-wait: no stable plan in 20 reads"; exit 1
   ;;
 src-down)
   echo "source's last read: $(spend)" | log spend
