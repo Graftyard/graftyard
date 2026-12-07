@@ -368,6 +368,13 @@ pub const QUEUED: &str = "x-graft-queued";
 /// F334: the sender's own transactions not yet seen confirmed as its fetch was issued, and the oldest one's age in
 /// ms, as `n,ms` (`Host::unconfirmed_txs`): the writes the output gate holds that fetch behind.
 pub const GATE: &str = "x-graft-gate";
+/// F334: on a test install, the ms the sender's zero timer took before `SENT` was read (`Host::call_peer`). Workers'
+/// clock moves only at I/O, so without it `SENT` is the sender's last I/O; the timer's wait also holds the turns queued
+/// ahead of it.
+pub const TURN: &str = "x-graft-turn";
+/// F334: the sender's other member and registry calls waiting for their response as this one left
+/// (`graftyard_lookup::ring::open_calls`), as `binding,ring`.
+pub const OPEN: &str = "x-graft-open";
 
 /// F334: an input that waited CALL_DEADLINE or more (`Host::reached_step`), and how many slow inputs the lines
 /// since the last one left unnamed.
@@ -375,9 +382,11 @@ pub(crate) fn slow_input_line(do_name: &str, route: &str, w: &InputWait, unnamed
     let sender = match (w.queued, w.gate) {
         (None, None) => String::new(),
         (q, g) => format!(
-            " (sender: queued {}ms before its fetch, gate {})",
+            " (sender: queued {}ms before its fetch, gate {}{}{})",
             q.map_or("?".into(), |q| q.to_string()),
-            g.map_or("?".into(), |(n, ms)| format!("{n} tx, oldest {ms}ms"))
+            g.map_or("?".into(), |(n, ms)| format!("{n} tx, oldest {ms}ms")),
+            w.turn.map_or(String::new(), |t| format!(", turn {t}ms")),
+            w.open.map_or(String::new(), |(b, r)| format!(", open {b}+{r}")),
         ),
     };
     format!(
@@ -388,24 +397,41 @@ pub(crate) fn slow_input_line(do_name: &str, route: &str, w: &InputWait, unnamed
 
 /// F334: one input's waits (`Host::reached_step`). `transit` is the sender's fetch to this handler's start, which holds
 /// the sender's output gate, the network and this member's input gate; `queued` the sender's wait from queuing the
-/// call to issuing that fetch; `gate` the sender's unconfirmed transactions then and the oldest one's age (`GATE`).
+/// call to its zero timer (`TURN`) or, without one, its fetch; `gate` the sender's unconfirmed transactions then and the
+/// oldest one's age (`GATE`); `turn` that timer's wait; `open` the sender's other calls then awaiting a response
+/// (`OPEN`).
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct InputWait {
     pub transit: u64,
     pub to_step: u64,
     pub queued: Option<u64>,
     pub gate: Option<(u32, u64)>,
+    pub turn: Option<u64>,
+    pub open: Option<(u32, u32)>,
+}
+
+/// The sender's headers on a member call, as `get` reads them.
+#[derive(Clone, Copy, Default)]
+pub struct Sender<'a> {
+    pub sent: Option<u64>,
+    pub queued: Option<u64>,
+    pub gate: Option<&'a str>,
+    pub turn: Option<u64>,
+    pub open: Option<&'a str>,
 }
 
 impl InputWait {
-    /// The sender's headers on a member call: `SENT`, `QUEUED` and `GATE`, as `get` reads them.
-    pub fn of(arrived: u64, sent: Option<u64>, queued: Option<u64>, gate: Option<&str>) -> InputWait {
-        let gate = gate.and_then(|g| g.split_once(',')).and_then(|(n, ms)| Some((n.parse().ok()?, ms.parse().ok()?)));
+    pub fn of(arrived: u64, h: Sender) -> InputWait {
+        fn pair<A: std::str::FromStr, B: std::str::FromStr>(v: Option<&str>) -> Option<(A, B)> {
+            v.and_then(|g| g.split_once(',')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+        }
         InputWait {
-            transit: sent.map_or(0, |s| arrived.saturating_sub(s)),
+            transit: h.sent.map_or(0, |s| arrived.saturating_sub(s)),
             to_step: 0,
-            queued: sent.zip(queued).map(|(s, q)| s.saturating_sub(q)),
-            gate,
+            queued: h.sent.zip(h.queued).map(|(s, q)| s.saturating_sub(h.turn.unwrap_or(0)).saturating_sub(q)),
+            gate: pair(h.gate),
+            turn: h.turn,
+            open: pair(h.open),
         }
     }
 }
@@ -615,9 +641,9 @@ pub struct Stats {
     /// body's arrival, then decode, step, and the output gate (B0-02's per-KB append cost, `tests/m0/results`).
     pub raft_in: VecDeque<[u64; 4]>,
     /// F334, per route: the latest INPUT_WAIT inputs' `[transit, to_step, sender queued, sender gate txs, sender gate
-    /// oldest]` in ms (`Host::reached_step`; the sender's columns 0 when it sent none), and how many since the last reset
-    /// waited CALL_DEADLINE or more on transit or to step.
-    pub input_wait: BTreeMap<&'static str, (VecDeque<[u32; 5]>, u32)>,
+    /// oldest, sender turn, sender open calls]` in ms or counts (`Host::reached_step`; the sender's columns 0 when it
+    /// sent none), and how many since the last reset waited CALL_DEADLINE or more on transit or to step.
+    pub input_wait: BTreeMap<&'static str, (VecDeque<[u32; 7]>, u32)>,
     /// When the last `slow input` line was logged, and the slow inputs since then that it did not name.
     slow_input_log: (u64, u32),
     /// F334: the runs and rows written of each statement in this member's input transactions (`flush`) this boot,
@@ -675,7 +701,16 @@ impl Stats {
         }
         let c = |v: u64| v.min(u64::from(u32::MAX)) as u32;
         let (gn, gms) = w.gate.unwrap_or_default();
-        xs.push_back([c(w.transit), c(w.to_step), c(w.queued.unwrap_or(0)), gn, c(gms)]);
+        let (ob, or) = w.open.unwrap_or_default();
+        xs.push_back([
+            c(w.transit),
+            c(w.to_step),
+            c(w.queued.unwrap_or(0)),
+            gn,
+            c(gms),
+            c(w.turn.unwrap_or(0)),
+            ob + or,
+        ]);
         *n += u32::from(slow);
         if !slow {
             return None;
@@ -4077,12 +4112,22 @@ impl<F: Family> Host<F> {
             });
         }
         let h = Headers::new();
+        // F334, test installs: a zero timer before the clock is read, so `SENT` is the time the fetch leaves and not the
+        // isolate's last I/O (`TURN`). Product builds keep the sends' timing as it was.
+        #[cfg(feature = "test-faults")]
+        {
+            let before = now_ms();
+            Delay::from(Duration::ZERO).await;
+            let _ = h.set(TURN, &now_ms().saturating_sub(before).to_string());
+        }
         let _ = h.set(crate::clock::STAMP, &self.now().to_string());
         // F334: this isolate's own clock as the call leaves, so the callee reads the call's transit
-        // (`Host::reached_step`).
+        // (`Host::reached_step`), and its other calls still awaiting a response.
         let sent = now_ms();
         let _ = h.set(SENT, &sent.to_string());
         let _ = h.set(QUEUED, &queued.to_string());
+        let (ob, or) = graftyard_lookup::ring::open_calls();
+        let _ = h.set(OPEN, &format!("{ob},{or}"));
         let (txs, oldest) = self.unconfirmed_txs(sent);
         let _ = h.set(GATE, &format!("{txs},{oldest}"));
         #[cfg(feature = "test-faults")]
@@ -5408,14 +5453,41 @@ mod tests {
             super::fail_line("repo:196608#1#f2", "deferred", "Error: SQLITE_FULL", 187.04),
             "member repo:196608#1#f2 storage write failed (deferred, wasm 187.0MB): Error: SQLITE_FULL"
         );
-        // A member's call names its sender's queue wait and output gate (the headers as sent), an edge's only its stamp.
-        let w = super::InputWait::of(20_412, Some(18_000), Some(17_350), Some("3,2100"));
-        assert_eq!(w, super::InputWait { transit: 2_412, to_step: 0, queued: Some(650), gate: Some((3, 2_100)) });
-        let edge = super::InputWait::of(20_412, Some(18_000), None, None);
-        assert_eq!((edge.queued, edge.gate), (None, None));
-        assert_eq!(super::InputWait::of(5, None, Some(1), Some("x")).transit, 0);
+        // A member's call names its sender's queue wait, output gate, zero-timer turn and open calls (the headers as
+        // sent); an edge's only its stamp. The queue wait ends where the turn began, not at `SENT`.
+        let h = super::Sender {
+            sent: Some(18_000),
+            queued: Some(17_350),
+            gate: Some("3,2100"),
+            turn: Some(400),
+            open: Some("5,2"),
+        };
+        let w = super::InputWait::of(20_412, h);
+        assert_eq!(
+            w,
+            super::InputWait {
+                transit: 2_412,
+                to_step: 0,
+                queued: Some(250),
+                gate: Some((3, 2_100)),
+                turn: Some(400),
+                open: Some((5, 2)),
+            }
+        );
+        let edge = super::InputWait::of(20_412, super::Sender { sent: Some(18_000), ..Default::default() });
+        assert_eq!((edge.queued, edge.gate, edge.turn, edge.open), (None, None, None, None));
+        let old = super::InputWait::of(20_412, super::Sender { turn: None, open: None, ..h });
+        assert_eq!(old.queued, Some(650), "a sender with no turn: queued runs to SENT");
+        let bad = super::Sender { sent: None, queued: Some(1), gate: Some("x"), open: Some("1"), ..Default::default() };
+        assert_eq!(super::InputWait::of(5, bad).transit, 0);
+        assert_eq!(super::InputWait::of(5, bad).open, None);
         assert_eq!(
             super::slow_input_line("repo:196608#1#f1", "raft", &super::InputWait { to_step: 3, ..w }, 7),
+            "member repo:196608#1#f1 slow input raft: transit 2412ms (sender: queued 250ms before its fetch, gate 3 tx, \
+             oldest 2100ms, turn 400ms, open 5+2), to step 3ms; 7 more since last"
+        );
+        assert_eq!(
+            super::slow_input_line("repo:196608#1#f1", "raft", &super::InputWait { to_step: 3, ..old }, 7),
             "member repo:196608#1#f1 slow input raft: transit 2412ms (sender: queued 650ms before its fetch, gate 3 tx, \
              oldest 2100ms), to step 3ms; 7 more since last"
         );
@@ -5436,7 +5508,12 @@ mod tests {
         assert_eq!(s.input_wait["commit"].1, 1);
         assert_eq!(
             Vec::from(s.input_wait["raft"].0.clone()),
-            [[999, 999, 0, 0, 0], [1_000, 0, 0, 0, 0], [2_412, 0, 650, 3, 2_100], [30, 1_000, 0, 0, 0]]
+            [
+                [999, 999, 0, 0, 0, 0, 0],
+                [1_000, 0, 0, 0, 0, 0, 0],
+                [2_412, 0, 250, 3, 2_100, 400, 7],
+                [30, 1_000, 0, 0, 0, 0, 0]
+            ]
         );
         // F174: a storage write of SLOW_WRITE_MS or more names its group, the write, its ms and what it carried; one
         // a millisecond under logs nothing.

@@ -29,6 +29,7 @@ pub enum Link {
 
 impl Link {
     pub async fn fetch_with_request(&self, req: Request) -> Result<Response> {
+        let _open = Open::new(self);
         match self {
             Link::Stub(s) => s.fetch_with_request(req).await,
             Link::Ring { env, host, target } => ring_call(env, host, target, req).await,
@@ -36,10 +37,48 @@ impl Link {
     }
 
     pub async fn fetch_with_str(&self, url: &str) -> Result<Response> {
+        let _open = Open::new(self);
         match self {
             Link::Stub(s) => s.fetch_with_str(url).await,
             Link::Ring { env, host, target } => ring_call(env, host, target, Request::new(url, Method::Get)?).await,
         }
+    }
+}
+
+thread_local! {
+    /// F334: this isolate's `Link` calls waiting for their response, to an object's binding and as ring HTTPS fetches.
+    static OPEN: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// F334: this isolate's `Link` calls whose response has not arrived: `(binding, ring)`. A ring call is an HTTPS
+/// `fetch()`, which the runtime holds once six wait for headers (`developers.cloudflare.com/workers/platform/limits`,
+/// "Simultaneous open connections"); local workerd held no binding call so (`tests/m7/results/m7-wp4-bf62.md`, "F334
+/// remainder split").
+pub fn open_calls() -> (u32, u32) {
+    OPEN.with(|o| o.get())
+}
+
+/// Counts one `Link` call open until it is dropped, when its response arrived or the call was abandoned.
+struct Open(bool);
+
+impl Open {
+    fn new(link: &Link) -> Open {
+        let ring = matches!(link, Link::Ring { .. });
+        OPEN.with(|o| {
+            let (b, r) = o.get();
+            o.set(if ring { (b, r + 1) } else { (b + 1, r) });
+        });
+        Open(ring)
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        let ring = self.0;
+        OPEN.with(|o| {
+            let (b, r) = o.get();
+            o.set(if ring { (b, r.saturating_sub(1)) } else { (b.saturating_sub(1), r) });
+        });
     }
 }
 

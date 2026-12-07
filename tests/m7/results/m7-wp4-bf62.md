@@ -3093,3 +3093,71 @@ inputs, `mem 16.9MB` four seconds before its reset) and `merge_queue` 6,097 ms.
 **Cost** [measured]:
 - The last read before teardown was $3.0: $0.83 before the load, $0.82 for the load, 11,740 commands.
 - The read-back after teardown was empty on both tries, and the first try cost $0.
+
+## F334 remainder split ($0, 2026-12-07, branch `f334-split`, the lead's rulings 1 and 2)
+
+**Suspect (a), the six-connection queue, does not hold member calls in local workerd** [measured, workerd
+1.20261023.1 under wrangler dev; the bed was a scratch Worker of two Durable Object classes and a local HTTP server that
+answers after 1 s]:
+- The caller object issued 12 or 14 plain `fetch()` calls at once. The first 7 ended at 1.01 s and the rest at 2.02 s,
+  so the runtime held the calls past six [measured]. The six of the limit plus one more ran together, which is close
+  to the documented limit (`developers.cloudflare.com/workers/platform/limits`, "Simultaneous open connections").
+- 24 stub fetches to 24 objects of a bound class, each answering after 1 s, all ended between 1.005 and 1.049 s;
+  24 to one object ended between 1.003 and 1.046 s. With 8 plain fetches and 4 stub fetches mixed, only the eleventh
+  plain-or-stub call waited: 11 ended at 1.0 s and one at 2.0 s.
+- So a stub fetch does not wait behind six others, and stub fetches do not push a plain fetch into the queue unless
+  six plain ones already wait. graft-m7cal's sites link by binding (`SiteLink::Binding`, `sites.json`), so every
+  member call there is a stub fetch.
+- Only the ring link (`SiteLink::Https`) and the `insights`, `hookseq` and `search` outbound calls use plain
+  `fetch()`; none of them run on a member's append path. On this evidence (a) does not explain the remainder unless
+  Cloudflare's runtime counts stub fetches where local workerd does not [unverified on Cloudflare].
+
+**Row (3)'s callee logs already split part of it** [measured, every `/raft` event of `repo:196608`'s followers in the
+row's saved Workers Logs, 3,249 events]:
+- Each event carries its request's headers and wall time. Its timestamp less its wall less `x-graft-sent` is the
+  sender's `SENT` to the callee's handler start, in the callee's clock.
+- Before the load, at idle and through `users`, that was p50 130 ms, p90 187 ms (3,225 calls).
+- Through the load the saved logs hold only 24 of the followers' `/raft` events, because Workers Logs keeps 2,000 a
+  minute and the `/read`, `/commit` and `/suspect` events filled it. Those 24 read -717 to 2,211 ms, p50 815 ms. A
+  negative value cannot be network time; it is a sender clock behind the callee's, which is what a `SENT` frozen at
+  the sender's last I/O reads [inference].
+- `x-graft-queued` equals `x-graft-sent` on all 25,926 member `/raft` calls in the logs: no await separates the
+  queuing from the stamp, so `queued` was 0 by construction, and the sender's clock did not move between them.
+
+**What this branch adds**, on test installs, to split the rest on the next row:
+- `x-graft-turn`: before reading `SENT`, `call_peer` awaits a zero timer and sends its wait. The clock then reads a
+  fresh I/O time, so `SENT` is when the fetch left, and `turn` is the turns queued ahead of it. `queued` now ends
+  where the turn began.
+- `x-graft-open`, as `binding,ring`: the sender's other member and registry calls whose response had not arrived as
+  this one left (`graftyard_lookup::ring::open_calls`, every `Link` call in the isolate).
+- `/stats` `inputWait` adds `senderTurn` and `senderOpen`. The `slow input` line reads, for example,
+  `transit 2412ms (sender: queued 250ms before its fetch, gate 3 tx, oldest 2100ms, turn 400ms, open 5+2)`.
+- Product builds send `open` but take no zero timer, so the send timing of a product build does not change.
+
+How the next row reads them:
+- A large `turn` with a small transit: the sender's own turn queue held the send, and the old `SENT` hid it.
+- A large transit with a small `turn` and `open` under 6: the network or the callee's input gate.
+- A large transit with `open` at 6 or more: the connection queue after all.
+
+**Site c's reset at wasm 70.7 MB is part of F334, not a separate question** [measured, unless marked]:
+- **Timing.** Site c became leader of term 7 at about 17:35:56Z, during the churn, and was reset at 17:35:59Z with
+  "Durable Object's isolate exceeded its memory limit and was reset". It is the same shape as the fourth row's site b,
+  which was reset twice while leading, at term 6.
+- **Wasm memory.** The alarm line just before it shows wasm memory going from 56.8 to 70.7 MB during the 6.5 s `load`
+  step, while the member stepped 2,211 inputs. The counted bytes (call bodies, read answers, learner holds, the log)
+  were 0.9 MB at the step's end, 16.9 MB at the `split` step's end before it, and no `mem high` line was logged.
+- **Open requests.** From the object's Workers Logs events (start = timestamp less wall), it held up to 978 open
+  requests at 17:35:48Z: 396 `/commit`, 357 `/read`, 174 `/outcome_by_request` and 41 `/suspect`. Before the reset it
+  still held 283 `/commit` (17:35:55Z) and 339 requests in all (17:35:58Z). 101 `/commit` handlers ended `canceled`
+  after 6 to 10 s, and the 41 requests open at the reset ended `aborted`.
+- **What held the memory** [inference]: 128 MB less 70.7 MB of wasm is JavaScript heap. Nothing measures it, but the
+  only thing that grew is the requests open against a member that had just taken the lead, since edges retry 503s
+  onto whichever member leads.
+- **Cause, so the same entry:** the churn's own backlog, at the member that becomes leader. This is part of F334, and
+  no F335 is taken.
+- **What would split it:** a count of the open handlers and their bytes in the `mem high` line.
+
+**The install retry** (the lead's ruling): run7.sh's `install` step tries once more, after 20 s, when the edge answers
+an empty 404. It retries on that answer only, and takes the CLI's "already installed" as success. A stub run of the
+loop took the retry on the 404 and passed on the second answer. The first-try 404 itself is in "F334 row (3)" above
+and is not chased further unless it recurs.
