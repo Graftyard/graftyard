@@ -270,7 +270,7 @@ down)
 chain)
   shift
   export CHAIN_SCRIPT=$root/tests/m7/wp7/f309.sh CHAIN_MAX=${CHAIN_MAX:-10800} STEP_DEFAULT=900
-  export STEP_LIMITS=${STEP_LIMITS:-"build=1800 apply=1800 plan-wait=1500 hold=3600 window=660 check=1800"}
+  export STEP_LIMITS=${STEP_LIMITS:-"build=1800 apply=1800 plan-wait=2700 hold=3600 window=660 check=1800"}
   [ -f "$L/cap" ] || echo 3 >"$L/cap"
   M7P_ROOT=$root bash tests/m7/wp7/m7p.sh chain "$@"
   ;;

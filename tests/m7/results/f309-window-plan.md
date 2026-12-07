@@ -240,7 +240,7 @@ before and after (all 8 lines logged in `clean`), and a sixth, `probe`:
 
 ## The 2026-12-07 starts, and the whole-chain drill
 
-Three starts on 2026-12-07 ended before `window-pre`. None sent a Spectrum request, and each tore down to an empty
+Four starts on 2026-12-07 ended before `window-pre`. None sent a Spectrum request, and each tore down to an empty
 read-back on both accounts [measured]:
 
 | Start | What stopped it | Spend |
@@ -248,6 +248,7 @@ read-back on both accounts [measured]:
 | 15:15Z, main a71cdcf05 | The source edge deployed with `FORMATS_ENABLED=""`: m7t.sh read `$L/formats.txt`, which earlier rows' state dirs held by hand and a fresh prefix did not. seed-a's repository create answered 503, "record format 32.13, which FormatsEnable has not enabled". Fixed: `tests/m7/wp7/formats.txt` | $0.05 |
 | 15:42Z, main 2ef6d6cf | `plan-wait` took two identical "the bucket has no state/vault" errors (the vault's first pull not yet done) for a stable plan at 15:56Z, and the chain went on to `src-down` with 0 objects in the vault. The operator of the row stopped the chain after it. Fixed: only a plan that read counts | $0.01 |
 | 17:01Z, main 444c1dc8 | The destination's `check.mjs` failed 3 of 14 at 17:42Z: m7ra/own's main was set B's `bbefa83d`, m7ra/after existed, and the clone held `b1.txt`. This orb's clock ran 65 s ahead of Cloudflare's (`date -u` 17:47:54 against the API's `Date` 17:46:49, three reads; `timedatectl`: not synchronized). The cutoff step waited on the orb clock for 17:20:00Z, so set B ran at about 17:19:12 to 17:19:37 by Cloudflare's time, before the cutoff, and was restored: the plan's newest row was 17:19:57.423. The restore was right by Cloudflare's clock. The chain went on to `ready` and `hold` because m7t.sh's `check` piped check.mjs into its log and lost its exit; the operator of the row set stop-after, and the lead chose to tear down at 17:49Z. Fixed: the cutoff on Cloudflare's clock, and `check` fails on check.mjs's exit | $0.12 |
+| 18:18Z, main 3db5ed99 | The cutoff ran on Cloudflare's clock ("cutoff 18:27:00Z (Cloudflare 18:26:44Z, orb 18:27:48Z, orb ahead by 64 s)") and set B landed after it, at about 18:27:14 Cloudflare. `plan-wait` then ran out of its 20 one-minute reads at 18:49Z: reads 1 to 18 answered "no state/vault", read 19 (about 18:46:15 Cloudflare) read 3 objects and read 20 read 7, the same plan but not yet two equal reads. Workers Logs, which outlive the scripts, say why: site A's first scheduled invocation was the `7,22,37,52` cron at 18:37:42 and its first `*/15` at 18:45:35, whose round wrote `export/000029944485/0000000000` (29 chains, 155 entries) at 18:45:44. Neither cron fired at 18:30 or earlier: the source's site day had deployed the triggers at about 18:23, and a new trigger takes up to 15 minutes to propagate, missing invocations until it has [doc, Cron Triggers; measured]. The third start shows the same: deployed about 17:14, first cron 17:23:45, first export round 17:30:51. So the source wrote nothing until its crons fired, and the vault pulled within a minute after. Fixed: `plan-wait` is bounded by time, 40 minutes (propagation plus a full `*/15` cycle, and margin), with its chain limit at 45, and logs the feed's state beside each read | $0.19 |
 
 So nothing that tears the source down may run against an empty vault, whatever `plan-wait` decides: m7p.sh's
 `src-down` refuses unless the vault bucket holds a `feed/` object and `$L/plan.json` has a chain past index 0. A row
@@ -289,6 +290,15 @@ scripts (main 444c1dc8) it fails as the row did: check.mjs fails 3 of 14 and the
 only the old cutoff step it fails at `check` (3 checks failed, teardown, no Spectrum request). With the new scripts it
 passes: the cutoff mark reads `orb ahead by 65 s`, set B lands at Cloudflare's cutoff plus 6 s, and every check
 passes [measured, $0, 2026-12-07].
+
+**The first export round.** A fresh source writes its first `export/` object only when a site A cron first fires,
+and a new install's crons take up to 15 minutes to propagate; the `*/15` round after that carries everything
+reported. So the vault's first pull lands up to about 30 minutes after the source's site day, which a 20-read
+`plan-wait` did not cover. `plan-wait` now waits up to 40 minutes (`PLAN_WAIT_MAX`), and beside each read
+`tests/m7/wp7/feeddiag.py` appends to `$L/feeddiag.jsonl` the source export bucket's `export/` count and newest key,
+the vault's `state/status` and `feed/` count, and site A's fired crons and last written round from Workers Logs, so a
+slow first pull records whether the source wrote nothing or the vault missed it before `src-down` deletes the
+bucket. WINDOW_AT is now the start plus 120 minutes, rounded up to the quarter hour on Cloudflare's clock.
 
 ## Prerequisites for the GO
 
