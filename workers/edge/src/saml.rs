@@ -246,7 +246,7 @@ async fn consume(
 }
 
 /// The account whose login this is: a user's, or a new user's signed up now. An org's login is 403.
-async fn account_for(c: &Ctx<'_>, login: &Login) -> std::result::Result<AccountId, Reply> {
+pub(crate) async fn account_for(c: &Ctx<'_>, login: &Login) -> std::result::Result<AccountId, Reply> {
     match crate::ident::account_of(c, login.as_str()).await {
         Ok(Some((a, AccountKind::User))) => return Ok(a),
         Ok(Some(_)) => return Err(Reply::error(403, "This identity's login belongs to an organization.", DOC)),

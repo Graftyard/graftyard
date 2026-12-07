@@ -13,9 +13,9 @@
 //!   re-reads `InstanceAuth`, so a switch back to Builtin refuses the sign-in even if this edge read the old value.
 //!   201 with the session id, as `POST /login/oauth/link` answers; the cookie and the page after it are not built.
 //! - `PUT /api/graftyard/v1/admin/instance-auth` with `{"type": "builtin"}` or `{"type": "oidc", "issuer", "client",
-//!   "secret"}`, or `{"type": "saml", ...}` (`crate::saml::config_of`), commits `SetInstanceAuth` under the caller's
-//!   stored token; the leader admits only a site admin, an admin of the install's own org. `GET` reads it, with the
-//!   secret and the certificate left out.
+//!   "secret"}`, `{"type": "saml", ...}` (`crate::saml::config_of`), or `{"type": "ldap", ...}`
+//!   (`crate::ldap::config_of`), commits `SetInstanceAuth` under the caller's stored token; the leader admits only a
+//!   site admin, an admin of the install's own org. `GET` reads it, with the secret and the certificate left out.
 //!
 //! The client secret is stored as `OidcConfig.secret`, which SHARED calls ciphertext; this install stores the bytes
 //! the admin sent, because no wrap key for it exists yet [inference] (see the results file's design notes).
@@ -193,6 +193,7 @@ pub async fn instance_auth(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
             }
             Ok(InstanceAuth::Builtin) => Reply::json(200, json!({ "type": "builtin" })),
             Ok(a) if a.saml().is_some() => Reply::json(200, crate::saml::config_json(&a).expect("a SAML config")),
+            Ok(InstanceAuth::LdapWith(l)) => Reply::json(200, crate::ldap::config_json(&l)),
             Ok(_) => Reply::json(200, json!({ "type": "other" })),
             Err(e) => crate::api::unavailable(&e),
         },
@@ -216,8 +217,15 @@ pub async fn instance_auth(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
                     Ok(a) => a,
                     Err(r) => return crate::agents::respond(c, r),
                 },
+                Some("ldap") => match crate::ldap::config_of(c, &b).await {
+                    Ok(a) => a,
+                    Err(r) => return crate::agents::respond(c, r),
+                },
                 _ => {
-                    return crate::agents::respond(c, Reply::error(422, "type is builtin, oidc, or saml", "graftyard"));
+                    return crate::agents::respond(
+                        c,
+                        Reply::error(422, "type is builtin, oidc, saml, or ldap", "graftyard"),
+                    );
                 }
             };
             let install = install_account();
@@ -229,6 +237,7 @@ pub async fn instance_auth(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
                         Reply::error(403, "Only a site admin sets the install's sign-in.", "graftyard")
                     }
                     Some("Unauthorized") => Reply::error(401, "Bad credentials", "rest"),
+                    Some("ScimNeedsSaml") => Reply::error(422, "SCIM is on: turn it off before LDAP.", "graftyard"),
                     Some(e) => crate::api::unavailable(&format!("the sign-in choice did not commit: {e}")),
                 },
                 Err(x) => x,

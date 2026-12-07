@@ -320,6 +320,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         id::IdentityDep, id::CredentialRefusal, id::CredentialRef, id::CredentialEvent, id::SessionEvent,
         id::SsoEvent, id::IdentityErr, id::LoginRow, id::NamesOut, id::TeamEvent, id::Invitee,
         id::InvitationGrant, id::InvitationEvent, id::InstanceAuth, id::SignInMethod, id::Family, id::TokenKind,
+        // M7-WP14: inside `InstanceAuth::LdapWith`.
+        id::LdapEncryption,
         id::WriteScope, id::RepoScope, id::CodeKind, id::TokensErr,
         git::agent::CiMode, git::agent::LeaseEnforce, git::agent::TrailerKey, git::agent::Source,
         git::agent::AgentRule, git::blob::ArchiveFormat, git::feed::LeaseChange, git::feed::PrAction,

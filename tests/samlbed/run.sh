@@ -11,6 +11,8 @@
 #   B=<dir> bash tests/samlbed/run.sh      # reuse builds already in <dir>/{site,edge}
 #   DRIVE=<cmd> bash tests/samlbed/run.sh  # run <cmd> <front url> <bed dir> on the bed instead of drive.mjs
 #   EXTRA_FORMATS=18.26 ...                 # more formats in FORMATS_ENABLED (tests/scimbed)
+#   EXTRA_PY=<file> ...                     # a Python file run on coldwrite's run.sh text `r` and the bed dir `b`
+#                                           # before it is written, to add scripts and bindings (tests/ldapbed)
 # Needs worker-build, tests/m0's wrangler, and /tmp/samlvenv (signxml; see tests/samlcorpus/gen.py). Builds share
 # CARGO_TARGET_DIR (default <repo>/target-eb, the main checkout's).
 set -uo pipefail
@@ -25,9 +27,9 @@ build() { (cd "$root/workers/$1" && worker-build --release --out-dir "$B/$1" --f
 [ -f "$B/site/index.js" ] || build site
 [ -f "$B/edge/index.js" ] || build edge
 ln -sfn "$B/site" "$B/out"
-python3 - "$cw" "$B" "$root" "${EXTRA_FORMATS:-}" <<'PY' || exit 1
+python3 - "$cw" "$B" "$root" "${EXTRA_FORMATS:-}" "${EXTRA_PY:-}" <<'PY' || exit 1
 import sys
-cw, b, root, extra = sys.argv[1:]
+cw, b, root, extra, extra_py = sys.argv[1:]
 def edit(text, old, new):
     assert text.count(old) == 1, f"not found once: {old!r}"
     return text.replace(old, new)
@@ -40,6 +42,8 @@ r = open(f"{cw}/run.sh").read()
 r = edit(r, '32.12,32.14,18.3"', '32.12,32.14,18.3,17.2,18.19,20.7,17.7,18.24,20.10,16.5' + (f',{extra}' if extra else '') + '"')
 r = edit(r, 'here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)', f"here={cw}; root={root}")
 r = edit(r, 'B=${B:-$(mktemp -d)}; cp "$here"/site.mjs "$here"/driver.mjs "$B/"', 'B=${B:-$(mktemp -d)}')
+if extra_py:
+    exec(open(extra_py).read())
 open(f"{b}/bed.sh", "w").write(r)
 PY
 rm -rf "$B/state" "$B/seed.json"

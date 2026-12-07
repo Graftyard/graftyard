@@ -2320,6 +2320,8 @@ impl Family for Identity {
             id::IDENTITY_FORMAT_V9,
             // M7-WP14's `SamlSignIn`, likewise.
             id::IDENTITY_FORMAT_V10,
+            // M7-WP14's `LdapSignIn`, likewise.
+            id::IDENTITY_FORMAT_V11,
         ]
     }
     /// A leader's alarm right after it applies entries runs the `Counts` consumer (`crate::activity`).

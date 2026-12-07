@@ -29,6 +29,7 @@ pub mod gpg;
 pub mod group_move;
 mod identity;
 mod ids;
+pub mod ldap;
 pub mod legacy;
 pub mod lifeboat;
 pub mod manifest;
@@ -70,9 +71,10 @@ pub use credential::{
 pub use identity::{
     ADMIN_AUDIT_MAX, AUDIT_KEEP, AccountCapture, AuditEvent, CredentialEvent, CredentialRef, GrantRow, IDENTITY_FORMAT,
     IDENTITY_FORMAT_V2, IDENTITY_FORMAT_V3, IDENTITY_FORMAT_V4, IDENTITY_FORMAT_V5, IDENTITY_FORMAT_V6,
-    IDENTITY_FORMAT_V7, IDENTITY_FORMAT_V8, IDENTITY_FORMAT_V9, IDENTITY_FORMAT_V10, IdentityCmd, IdentityErr,
-    IdentityEvent, IdentityFold, IdentityMore, IdentityOp, IdentityOut, IdentityScratch, McpGrant, McpRows, RecordAt,
-    SessionEvent, SsoEvent, ThreadId, ThreadRow, UserRecord, UserRows, WatchRow, admin_audit_line, key_fingerprint,
+    IDENTITY_FORMAT_V7, IDENTITY_FORMAT_V8, IDENTITY_FORMAT_V9, IDENTITY_FORMAT_V10, IDENTITY_FORMAT_V11, IdentityCmd,
+    IdentityErr, IdentityEvent, IdentityFold, IdentityMore, IdentityOp, IdentityOut, IdentityScratch, McpGrant,
+    McpRows, RecordAt, SessionEvent, SsoEvent, ThreadId, ThreadRow, UserRecord, UserRows, WatchRow, admin_audit_line,
+    key_fingerprint,
 };
 pub use ids::{IdBlock, IdCursor, IdsCmd, IdsErr, IdsEvent, IdsFold, IdsScratch};
 pub use manifest::{ManifestCode, ManifestRows};
@@ -83,7 +85,8 @@ pub use names::{
 };
 pub use org::{
     INVITATION_TTL, InstanceAuth, InvitationEvent, InvitationGrant, InvitationId, InvitationRow, Invitee, LdapConfig,
-    OidcConfig, OrgPolicy, SamlConfig, SignInMethod, TeamEvent, TeamId, TeamRow, is_install_account,
+    LdapEncryption, LdapWithConfig, OidcConfig, OrgPolicy, SamlConfig, SignInMethod, TeamEvent, TeamId, TeamRow,
+    is_install_account,
 };
 pub use placement::validate_record;
 pub use tokens::{

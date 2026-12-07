@@ -126,6 +126,31 @@ pub enum InstanceAuth {
         config: SamlConfig,
         username_attribute: Option<Box<str>>,
     },
+    /// M7-WP14, Authz format 0x12.26: GHES's LDAP sign-in (`design/SHARED.md`, "Instance LDAP";
+    /// `crate::ldap`). The edge writes it for every LDAP config it is sent; the bare `Ldap` stays readable.
+    LdapWith(Box<LdapWithConfig>),
+}
+
+/// How the edge reaches the directory [doc: GHES 3.22's "Using LDAP", Encryption].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LdapEncryption {
+    Plain,
+    Ldaps,
+    StartTls,
+}
+
+/// The directory a sign-in binds against. `bind_dn` is GHES's "Domain search user" (empty: an anonymous search
+/// bind), and `bind_password` its password wrapped by `graft-ops` under `SecretsWrapKey`, so no fold holds it in the
+/// clear. A sign-in searches each base for an entry whose `uid_attr` equals the login typed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LdapWithConfig {
+    pub host: Box<str>,
+    pub port: u16,
+    pub encryption: LdapEncryption,
+    pub bind_dn: Box<str>,
+    pub bind_password: Option<crate::sealed::Wrapped>,
+    pub bases: Vec<Box<str>>,
+    pub uid_attr: Box<str>,
 }
 
 /// [inference: SHARED names the config types only.]
@@ -169,7 +194,7 @@ impl InstanceAuth {
             InstanceAuth::Builtin => SignInMethod::Password,
             InstanceAuth::Saml(_) | InstanceAuth::SamlWith { .. } => SignInMethod::Saml,
             InstanceAuth::Oidc(_) => SignInMethod::Oidc,
-            InstanceAuth::Ldap(_) => SignInMethod::Ldap,
+            InstanceAuth::Ldap(_) | InstanceAuth::LdapWith(_) => SignInMethod::Ldap,
         }
     }
 
@@ -305,6 +330,23 @@ pub(crate) fn instance_auth(e: &mut Enc, a: &InstanceAuth) {
             e.str(&c.issuer);
             e.bytes(&c.certificate);
             e.option(username_attribute.as_ref(), |e, a| e.str(a));
+        }
+        InstanceAuth::LdapWith(c) => {
+            e.u8(5);
+            e.str(&c.host);
+            e.u16(c.port);
+            e.u8(c.encryption as u8);
+            e.str(&c.bind_dn);
+            e.option(c.bind_password.as_ref(), |e, w| {
+                e.u8(w.slot);
+                e.0.extend_from_slice(&w.nonce);
+                e.bytes(&w.ciphertext);
+            });
+            e.count(c.bases.len());
+            for b in &c.bases {
+                e.str(b);
+            }
+            e.str(&c.uid_attr);
         }
     }
 }
