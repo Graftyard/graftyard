@@ -2981,3 +2981,21 @@ The leader ran 32,221 commands (54 a join), 27,287 of them consumer-cursor commi
 55 a join.
 
 **Cost:** $0.21 on the prefix at the last read before teardown; the load's own window read $0.03 (6,630 commands).
+
+**The 100/s step's `git cache: warming` 503s.** 295 of its 333 503s were `merge` calls the git cache shard refused
+while warming (`cal.jsonl` `summary.errors`). They count against the row's answered rate as churn 503s do: of the
+97.1 commands a second sent, 80.6 were answered, and the warming refusals are most of the gap [measured].
+
+## F334 send-side instrumentation ($0, 2026-12-07, branch `f334-send`, the lead's ruling 1)
+
+To split the 2.7 s p50 leader-side transit, every member call now also sends:
+- `x-graft-queued`: when the sender queued the call (`Host::call`), so `x-graft-sent` minus it is the time the call
+  waited between being built and its fetch being issued (the encode and the task's turn);
+- `x-graft-gate`: the sender's transactions not yet seen confirmed as the fetch was issued, and the oldest one's age
+  (`Host::unconfirmed_txs`; a transaction is seen confirmed once a `sync()` that began after it ends). These are the
+  writes the output gate holds that fetch behind.
+
+The callee records both beside transit and to-step (`/stats` `inputWait`: `senderQueued`, `senderGateTxs`,
+`senderGateOldest`), and the `slow input` line names them: `transit 2412ms (sender: queued 650ms before its fetch,
+gate 3 tx, oldest 2100ms), to step 3ms`. Transit with a short queue wait and an empty gate is the network or the
+callee's input gate; transit that tracks the gate's oldest age is the output gate.

@@ -229,17 +229,19 @@ fn not_leader_reply(index: bool, nl: &raft::NotLeader, forgot: Option<SiteId>) -
 }
 
 /// F334's `/stats` `inputWait`: per route, the p50, p99 and max of the latest inputs' transit and wait to their first
-/// `step` (`Host::reached_step`), and how many since the last reset waited CALL_DEADLINE or more.
+/// `step`, and of what their senders said (`host::InputWait`), and how many since the last reset waited CALL_DEADLINE or
+/// more (`Host::reached_step`).
 fn input_wait_json(s: &host::Stats) -> Value {
     let by: serde_json::Map<String, Value> = s
         .input_wait
         .iter()
         .map(|(route, (xs, slow))| {
             let col = |i: usize| xs.iter().map(|x| x[i]).collect::<Vec<u32>>();
-            (
-                (*route).to_owned(),
-                json!({ "transit": percentiles(&col(0)), "toStep": percentiles(&col(1)), "slow": slow }),
-            )
+            let v = json!({
+                "transit": percentiles(&col(0)), "toStep": percentiles(&col(1)), "senderQueued": percentiles(&col(2)),
+                "senderGateTxs": percentiles(&col(3)), "senderGateOldest": percentiles(&col(4)), "slow": slow,
+            });
+            ((*route).to_owned(), v)
         })
         .collect();
     Value::Object(by)
@@ -1505,7 +1507,14 @@ impl<F: Family> Routes<F> {
         // F334: when this input's handler began, and its sender's clock as it left: a member's own (`host::SENT`), or
         // the edge's stamp (`Host::reached_step`).
         let arrived = now_ms();
-        let sent = req.headers().get(host::SENT).ok().flatten().or(stamp.clone()).and_then(|v| v.parse::<u64>().ok());
+        let header = |k: &str| req.headers().get(k).ok().flatten();
+        let sent = header(host::SENT).or(stamp.clone()).and_then(|v| v.parse::<u64>().ok());
+        let wait = host::InputWait::of(
+            arrived,
+            sent,
+            header(host::QUEUED).and_then(|v| v.parse().ok()),
+            header(host::GATE).as_deref(),
+        );
         self.host.stamped(stamp);
         // An edge's call for a client: the daily near check runs only after one (`near_due`).
         if req.headers().has(graftyard_lookup::CLIENT_CALL)? {
@@ -1601,7 +1610,7 @@ impl<F: Family> Routes<F> {
                     Delay::from(Duration::from_millis(ms)).await;
                 }
                 // No await runs between here and the call's first `step`.
-                self.host.reached_step("raft", arrived, sent);
+                self.host.reached_step("raft", arrived, wait);
                 let r = self.raft(&body, id).await;
                 self.host.stats.borrow_mut().raft_in(t0, body.len(), t1 - t0, now_ms() - t1);
                 #[cfg(feature = "test-faults")]
@@ -1651,7 +1660,7 @@ impl<F: Family> Routes<F> {
                 };
                 // Only `Family::admit` awaits between here and the command's `step`: a repository's issue command
                 // that names a blob confirms it first.
-                self.host.reached_step("commit", arrived, sent);
+                self.host.reached_step("commit", arrived, wait);
                 #[cfg(feature = "test-faults")]
                 let (rid, receipt) =
                     (body.rid.clone(), body.receipt.as_deref().and_then(crate::faults::Receipt::parse));
@@ -1676,7 +1685,7 @@ impl<F: Family> Routes<F> {
             // Several commands admitted as separate `commit` inputs in one turn, so they share an entry.
             (Method::Post, "/commit_many") => {
                 let body: CommitMany<F> = req.json().await?;
-                self.host.reached_step("commit_many", arrived, sent);
+                self.host.reached_step("commit_many", arrived, wait);
                 #[cfg(feature = "test-faults")]
                 if let Some(ms) = body.hold_deps_ms
                     && let Some(core) = self.host.core.borrow_mut().as_mut()

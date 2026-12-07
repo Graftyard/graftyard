@@ -362,11 +362,52 @@ pub(crate) fn slow_alarm_line(do_name: &str, do_id: &str, steps: &str) -> String
 
 /// F334: a member call's header naming its sender's own clock as it left, in ms (`Host::reached_step`).
 pub const SENT: &str = "x-graft-sent";
+/// F334: when the sender queued the call (`Host::call`), on its own clock; `SENT` minus this is the sender's wait
+/// between building the message and issuing its fetch.
+pub const QUEUED: &str = "x-graft-queued";
+/// F334: the sender's own transactions not yet seen confirmed as its fetch was issued, and the oldest one's age in
+/// ms, as `n,ms` (`Host::unconfirmed_txs`): the writes the output gate holds that fetch behind.
+pub const GATE: &str = "x-graft-gate";
 
 /// F334: an input that waited CALL_DEADLINE or more (`Host::reached_step`), and how many slow inputs the lines
 /// since the last one left unnamed.
-pub(crate) fn slow_input_line(do_name: &str, route: &str, transit: u64, to_step: u64, unnamed: u32) -> String {
-    format!("member {do_name} slow input {route}: transit {transit}ms, to step {to_step}ms; {unnamed} more since last")
+pub(crate) fn slow_input_line(do_name: &str, route: &str, w: &InputWait, unnamed: u32) -> String {
+    let sender = match (w.queued, w.gate) {
+        (None, None) => String::new(),
+        (q, g) => format!(
+            " (sender: queued {}ms before its fetch, gate {})",
+            q.map_or("?".into(), |q| q.to_string()),
+            g.map_or("?".into(), |(n, ms)| format!("{n} tx, oldest {ms}ms"))
+        ),
+    };
+    format!(
+        "member {do_name} slow input {route}: transit {}ms{sender}, to step {}ms; {unnamed} more since last",
+        w.transit, w.to_step
+    )
+}
+
+/// F334: one input's waits (`Host::reached_step`). `transit` is the sender's fetch to this handler's start, which holds
+/// the sender's output gate, the network and this member's input gate; `queued` the sender's wait from queuing the
+/// call to issuing that fetch; `gate` the sender's unconfirmed transactions then and the oldest one's age (`GATE`).
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct InputWait {
+    pub transit: u64,
+    pub to_step: u64,
+    pub queued: Option<u64>,
+    pub gate: Option<(u32, u64)>,
+}
+
+impl InputWait {
+    /// The sender's headers on a member call: `SENT`, `QUEUED` and `GATE`, as `get` reads them.
+    pub fn of(arrived: u64, sent: Option<u64>, queued: Option<u64>, gate: Option<&str>) -> InputWait {
+        let gate = gate.and_then(|g| g.split_once(',')).and_then(|(n, ms)| Some((n.parse().ok()?, ms.parse().ok()?)));
+        InputWait {
+            transit: sent.map_or(0, |s| arrived.saturating_sub(s)),
+            to_step: 0,
+            queued: sent.zip(queued).map(|(s, q)| s.saturating_sub(q)),
+            gate,
+        }
+    }
 }
 
 /// F334: a failed storage write's line (`Host::fail`). On BF-62's fourth calibration row site c reset twice on a
@@ -573,9 +614,10 @@ pub struct Stats {
     /// Follower: the last RAFT_IN `/raft` calls of 1 KB or more, each `[at, bytes, body ms, work ms]`: the request
     /// body's arrival, then decode, step, and the output gate (B0-02's per-KB append cost, `tests/m0/results`).
     pub raft_in: VecDeque<[u64; 4]>,
-    /// F334, per route: the latest INPUT_WAIT inputs' `[transit, to_step]` in ms (`Host::reached_step`), and how many
-    /// since the last reset waited CALL_DEADLINE or more on either.
-    pub input_wait: BTreeMap<&'static str, (VecDeque<[u32; 2]>, u32)>,
+    /// F334, per route: the latest INPUT_WAIT inputs' `[transit, to_step, sender queued, sender gate txs, sender gate
+    /// oldest]` in ms (`Host::reached_step`; the sender's columns 0 when it sent none), and how many since the last reset
+    /// waited CALL_DEADLINE or more on transit or to step.
+    pub input_wait: BTreeMap<&'static str, (VecDeque<[u32; 5]>, u32)>,
     /// When the last `slow input` line was logged, and the slow inputs since then that it did not name.
     slow_input_log: (u64, u32),
     /// F334: the runs and rows written of each statement in this member's input transactions (`flush`) this boot,
@@ -624,14 +666,16 @@ impl Stats {
     /// F334: records one input's `[transit, to_step]` under `route` (`Host::reached_step`). For an input that waited
     /// CALL_DEADLINE or more on either, answers the slow inputs since the last line, which this one's line names, unless
     /// a line went out less than CALL_DEADLINE before `now`.
-    fn input_waited(&mut self, route: &'static str, transit: u64, to_step: u64, now: u64) -> Option<u32> {
+    fn input_waited(&mut self, route: &'static str, w: &InputWait, now: u64) -> Option<u32> {
         let deadline = raft::CALL_DEADLINE.as_millis() as u64;
-        let slow = transit >= deadline || to_step >= deadline;
+        let slow = w.transit >= deadline || w.to_step >= deadline;
         let (xs, n) = self.input_wait.entry(route).or_default();
         if xs.len() >= INPUT_WAIT {
             xs.pop_front();
         }
-        xs.push_back([transit.min(u64::from(u32::MAX)) as u32, to_step.min(u64::from(u32::MAX)) as u32]);
+        let c = |v: u64| v.min(u64::from(u32::MAX)) as u32;
+        let (gn, gms) = w.gate.unwrap_or_default();
+        xs.push_back([c(w.transit), c(w.to_step), c(w.queued.unwrap_or(0)), gn, c(gms)]);
         *n += u32::from(slow);
         if !slow {
             return None;
@@ -1614,6 +1658,10 @@ pub struct Host<F: Family> {
     unconfirmed: RefCell<Vec<Unconfirmed>>,
     /// Syncs this boot has awaited, which names each one (`raft::ConfirmTimes::sync`).
     syncs: Cell<u64>,
+    /// F334: each transaction `flush` ran, numbered and timed, oldest first, until a `sync()` that began after it ends
+    /// (`unconfirmed_txs`); and the transactions run this boot, which numbers them.
+    txs: RefCell<VecDeque<(u64, u64)>>,
+    tx_seq: Cell<u64>,
     pub stats: RefCell<Stats>,
     /// The host's own record of its storage confirms, for each `Acked`'s evidence (`ack_json`): the log's last index
     /// once a transaction that appended was confirmed durable, and `now_ms()` then. A truncation caps every row.
@@ -2413,6 +2461,8 @@ impl<F: Family> Host<F> {
             flush_waiters: RefCell::new(Vec::new()),
             unconfirmed: RefCell::new(Vec::new()),
             syncs: Cell::new(0),
+            txs: RefCell::new(VecDeque::new()),
+            tx_seq: Cell::new(0),
             stats: RefCell::new(Stats::default()),
             synced: RefCell::new(VecDeque::new()),
             queued_last: Cell::new(None),
@@ -2763,17 +2813,23 @@ impl<F: Family> Host<F> {
         }
     }
 
-    /// F334: an input reached its first `step`. `arrived` is when its handler began, `sent` its sender's clock as it
-    /// left (a member's `SENT`, else an edge's clock stamp). Records `[transit, to_step]` under `route`, and logs a
-    /// `slow input` line, at most one a CALL_DEADLINE, once either is CALL_DEADLINE or more: a follower's suspect
-    /// report waits that long, so these are the inputs a stalled leader held.
-    pub fn reached_step(&self, route: &'static str, arrived: u64, sent: Option<u64>) {
+    /// F334: an input reached its first `step`. `arrived` is when its handler began; `w` holds what its sender's
+    /// headers said (`InputWait::of`). Records it under `route`, and logs a `slow input` line, at most one a
+    /// CALL_DEADLINE, once transit or the wait to step is CALL_DEADLINE or more: a follower's suspect report waits that
+    /// long, so these are the inputs a stalled leader held.
+    pub fn reached_step(&self, route: &'static str, arrived: u64, mut w: InputWait) {
         let now = now_ms();
-        let transit = sent.map_or(0, |s| arrived.saturating_sub(s));
-        let to_step = now.saturating_sub(arrived);
-        let Some(unnamed) = self.stats.borrow_mut().input_waited(route, transit, to_step, now) else { return };
+        w.to_step = now.saturating_sub(arrived);
+        let Some(unnamed) = self.stats.borrow_mut().input_waited(route, &w, now) else { return };
         let name = self.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.join.me.do_name.to_string()));
-        console_log!("{}", slow_input_line(&name.unwrap_or_default(), route, transit, to_step, unnamed));
+        console_log!("{}", slow_input_line(&name.unwrap_or_default(), route, &w, unnamed));
+    }
+
+    /// F334: this member's transactions not yet seen confirmed, and the oldest one's age at `now` (`GATE`). A
+    /// transaction is seen confirmed once a `sync()` that began after it ends (`flush`).
+    fn unconfirmed_txs(&self, now: u64) -> (u32, u64) {
+        let t = self.txs.borrow();
+        (t.len() as u32, t.front().map_or(0, |(_, at)| now.saturating_sub(*at)))
     }
 
     /// One input to the member: run it, make its writes durable, and return its reply and outputs, not yet released
@@ -3275,6 +3331,9 @@ impl<F: Family> Host<F> {
             s.big_tx.push((n_stmts, n_bytes, stmt_mix(&stmts)));
         }
         commit_tx(&self.state.storage(), stmts)?;
+        let seq = self.tx_seq.get() + 1;
+        self.tx_seq.set(seq);
+        self.txs.borrow_mut().push_back((seq, tx_at));
         {
             let mut s = self.stats.borrow_mut();
             for (q, n, rows) in crate::txn::last_written() {
@@ -3321,6 +3380,8 @@ impl<F: Family> Host<F> {
                     return;
                 }
                 let synced_at = now_ms();
+                // Every transaction that ran before this sync began, this one and those before, is durable now.
+                h.txs.borrow_mut().retain(|(n, _)| *n > seq);
                 let (name, leading) = h
                     .core
                     .try_borrow()
@@ -3812,7 +3873,7 @@ impl<F: Family> Host<F> {
                 h.trace(Trace::AppendIssued, call.to, round, last, issued.saturating_sub(queued));
             }
             let (late, r) = match answer(
-                h.call_peer(to, body, call.hop.get()),
+                h.call_peer(to, body, call.hop.get(), queued),
                 Delay::from(raft::CALL_DEADLINE),
                 Delay::from(LATE_LIMIT),
                 missed,
@@ -3978,7 +4039,14 @@ impl<F: Family> Host<F> {
     }
 
     /// One member-to-member call, with no deadline (`answer` adds it), and the cause of its failure.
-    async fn call_peer(&self, to: SiteId, body: Vec<u8>, hop: u64) -> std::result::Result<Vec<Envelope<F>>, PeerErr> {
+    /// `queued` is when the call was queued (`Host::call`), sent as `QUEUED`.
+    async fn call_peer(
+        &self,
+        to: SiteId,
+        body: Vec<u8>,
+        hop: u64,
+        queued: u64,
+    ) -> std::result::Result<Vec<Envelope<F>>, PeerErr> {
         let (at, name) =
             self.peer_name(to).ok_or_else(|| PeerErr::new(CallFail::Peer, format!("no member at address {}", to.0)))?;
         let site = SiteEnv::read(&self.env).map_err(|x| PeerErr::new(CallFail::SiteEnv, x))?;
@@ -4014,6 +4082,9 @@ impl<F: Family> Host<F> {
         // (`Host::reached_step`).
         let sent = now_ms();
         let _ = h.set(SENT, &sent.to_string());
+        let _ = h.set(QUEUED, &queued.to_string());
+        let (txs, oldest) = self.unconfirmed_txs(sent);
+        let _ = h.set(GATE, &format!("{txs},{oldest}"));
         #[cfg(feature = "test-faults")]
         let (id, awaiting) = {
             let id = self.call_seq.get() + 1;
@@ -4072,7 +4143,7 @@ impl<F: Family> Host<F> {
                 return;
             }
             let at = now_ms();
-            let r = h.call_peer(to, body, hop).await;
+            let r = h.call_peer(to, body, hop, at).await;
             h.trace(Trace::Hedge, to.0, 0, u64::from(r.is_ok()), now_ms().saturating_sub(at));
             for e in r.unwrap_or_default() {
                 let from = e.from;
@@ -5337,21 +5408,36 @@ mod tests {
             super::fail_line("repo:196608#1#f2", "deferred", "Error: SQLITE_FULL", 187.04),
             "member repo:196608#1#f2 storage write failed (deferred, wasm 187.0MB): Error: SQLITE_FULL"
         );
+        // A member's call names its sender's queue wait and output gate (the headers as sent), an edge's only its stamp.
+        let w = super::InputWait::of(20_412, Some(18_000), Some(17_350), Some("3,2100"));
+        assert_eq!(w, super::InputWait { transit: 2_412, to_step: 0, queued: Some(650), gate: Some((3, 2_100)) });
+        let edge = super::InputWait::of(20_412, Some(18_000), None, None);
+        assert_eq!((edge.queued, edge.gate), (None, None));
+        assert_eq!(super::InputWait::of(5, None, Some(1), Some("x")).transit, 0);
         assert_eq!(
-            super::slow_input_line("repo:196608#1#f1", "raft", 2_412, 3, 7),
-            "member repo:196608#1#f1 slow input raft: transit 2412ms, to step 3ms; 7 more since last"
+            super::slow_input_line("repo:196608#1#f1", "raft", &super::InputWait { to_step: 3, ..w }, 7),
+            "member repo:196608#1#f1 slow input raft: transit 2412ms (sender: queued 650ms before its fetch, gate 3 tx, \
+             oldest 2100ms), to step 3ms; 7 more since last"
         );
-        // Each input counts under its route; a line goes out for an input of CALL_DEADLINE or more on either wait,
-        // at most one a CALL_DEADLINE, naming the slow inputs it skipped meanwhile.
+        assert_eq!(
+            super::slow_input_line("repo:1#1#f1", "commit", &super::InputWait { to_step: 1_200, ..edge }, 0),
+            "member repo:1#1#f1 slow input commit: transit 2412ms, to step 1200ms; 0 more since last"
+        );
+        // Each input counts under its route; a line goes out for an input of CALL_DEADLINE or more on transit or to
+        // step, at most one a CALL_DEADLINE, naming the slow inputs it skipped meanwhile.
+        let iw = |transit, to_step| super::InputWait { transit, to_step, ..Default::default() };
         let mut s = super::Stats::default();
-        assert_eq!(s.input_waited("raft", 999, 999, 10_000), None);
-        assert_eq!(s.input_waited("raft", 1_000, 0, 10_000), Some(0));
-        assert_eq!(s.input_waited("commit", 0, 2_500, 10_500), None);
-        assert_eq!(s.input_waited("raft", 1_400, 0, 10_999), None);
-        assert_eq!(s.input_waited("raft", 30, 1_000, 11_000), Some(2));
+        assert_eq!(s.input_waited("raft", &iw(999, 999), 10_000), None);
+        assert_eq!(s.input_waited("raft", &iw(1_000, 0), 10_000), Some(0));
+        assert_eq!(s.input_waited("commit", &iw(0, 2_500), 10_500), None);
+        assert_eq!(s.input_waited("raft", &w, 10_999), None);
+        assert_eq!(s.input_waited("raft", &iw(30, 1_000), 11_000), Some(2));
         assert_eq!(s.input_wait["raft"].1, 3);
         assert_eq!(s.input_wait["commit"].1, 1);
-        assert_eq!(Vec::from(s.input_wait["raft"].0.clone()), [[999, 999], [1_000, 0], [1_400, 0], [30, 1_000]]);
+        assert_eq!(
+            Vec::from(s.input_wait["raft"].0.clone()),
+            [[999, 999, 0, 0, 0], [1_000, 0, 0, 0, 0], [2_412, 0, 650, 3, 2_100], [30, 1_000, 0, 0, 0]]
+        );
         // F174: a storage write of SLOW_WRITE_MS or more names its group, the write, its ms and what it carried; one
         // a millisecond under logs nothing.
         assert_eq!(
