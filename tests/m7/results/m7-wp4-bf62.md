@@ -2910,3 +2910,37 @@ What the second calibration-sized row asked for, in the product's own logging (n
 
 `/stats` `memHigh` stays a test-install counter; the alarm line's `mem` is the same counted bytes, read at each step's
 end, in every build.
+
+## F334 reproduction, first try (2026-12-07, graft-m7cal, main `2bf22aea`, the lead's GO)
+
+**Stopped before any load, torn down clean.** The chain ran prep to users as planned: 600 users joined in 1,949 s.
+At `cal`, the load client's `/start` answered 500 `internal error` on all four tries (14:02:06 to 14:03:20Z), so no
+command was sent and no 50/s or 100/s step ran. The EXIT trap tore down; the read-back is empty (scripts, containers,
+buckets, queues, secrets, Durable Objects) [measured, `down.out`].
+
+**Why `/start` failed** [measured, Workers Logs of `graft-m7cal-load`]: `/start` sends all 240 clients' `begin` at
+once (`Promise.all`), and one refusal fails the whole `/start`. The four tries logged only 9, 8, 18 and 20 of their
+240 begins, of which 5, 8, 2 and 1 ended `canceled`; the fourth row's identical call (960 users) logged 267 begins,
+all `ok`. Why the begins failed on a fresh namespace is not settled [unverified: no error text beyond the reference].
+Fixed
+at $0: `/start` now begins the clients 24 at a time, tries each up to 5 times, and names any that never started
+(`cal.mjs`, `START_PAR`, `START_TRIES`); `cal.test.mjs` passes (6 of 6, with the workerd run).
+
+**What the users step showed** (the F334 lines, live during setup) [measured]:
+- **Rows per join** (`rowsBy`, `users-before` to `users-after`): the leader wrote 484,240 rows for 600 joins, 807 a
+  join; each follower about 254,000, 424 a join, about 1,650 a join over the group. The leader's input
+  transactions ran 32,990 request inserts for 600 joins, 55 commands a join. Of its rows, `c_consumer_cursor` took
+  55,886 (27,943 runs). By statement: request 98,970; `c__digest` and `m__digest` 65,826 each; `c_consumer_cursor`
+  55,886; `c__fold`, `c__named`, `m__fold`, `m__named` and `raft_state` 32,913 each; `log` 14,283. So most of a
+  join's commands are not the join's own. That about 47 a join are consumer-cursor commits from the leader's alarm
+  work is an [inference] from the cursor rows; the users step's cost question is now read against it.
+- **Alarm steps:** 2 lines on the leader `repo:196608`, both with inputs flowing: `snap 4536ms [awaits 20 awaited
+  4536ms longest 711ms end 0ms inputs 52 rows 44]` and `load 856ms [awaits 10 ... inputs 14]`. No step held the
+  member at this load.
+- **Slow inputs:** 17 `/raft` inputs with transit 1.0 to 12.2 s and to-step 0 to 51 ms, on system chains and the
+  repository's followers; one `tokens:680` leader logged `sync slow: 4664ms` and both its followers then logged
+  transit 3.8 s. So a late append here waited before the follower's handler, never inside it.
+- **Write failures:** none.
+
+**Cost:** $0.23 on the prefix's meter at its last read during the row (14:07Z; do_rows $0.17, containers $0.09,
+do_duration $0.06). The account's whole window from 13:10Z was $0.93, other threads' installs included.
