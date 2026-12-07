@@ -74,6 +74,7 @@ test("the load's steps fit under its stop with the spend already on the meter", 
 test("shed reasons read as the edge words them", () => {
   assert.equal(shedReason("the repository's tier rows did not answer; retry (repo:196608: every member asked shed the read: overloaded)"), "shed");
   assert.equal(shedReason("the repository's tier rows did not answer; retry (repo:196608: every member declined a read the leader never serves: overloaded (tierOff))"), "tierOff");
+  assert.equal(shedReason("the repository's tier rows did not answer; retry (repo:196608: the leader answered no member's read index: overloaded (unanswered))"), "unanswered");
   assert.equal(shedReason("the merge's git cache is warming; retry"), "warming");
   assert.equal(shedReason(undefined), "other");
 });
@@ -157,6 +158,7 @@ test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 h
   }
   // No token reached R2.
   assert.ok(!JSON.stringify(chunks).includes("secret"));
-  await post("/forget", { run: "rt", n });
+  assert.equal((await post("/forget", { run: "rt", n })).chunks, keys.length);
   assert.ok((await post("/progress", { run: "rt", n })).every((p) => p.state === "idle"));
+  assert.deepEqual((await (await w.fetch("/list?prefix=runs/rt/", { headers: H })).json()).keys, [], "forget leaves no chunk");
 });

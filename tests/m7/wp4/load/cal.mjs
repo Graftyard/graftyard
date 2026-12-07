@@ -202,7 +202,19 @@ export default {
           return json(await all(n, (i) => stub(run, i).progress().catch((e) => ({ i, state: `unreachable ${String(e).slice(0, 80)}` }))));
         }
         case "/stop": { const { run, n } = await req.json(); await all(n, (i) => stub(run, i).stop().catch(() => undefined)); return json({ stopped: n }); }
-        case "/forget": { const { run, n } = await req.json(); await all(n, (i) => stub(run, i).forget().catch(() => undefined)); return json({ forgot: n }); }
+        case "/forget": {
+          // Each client's state and its run's chunks, which the driver has collected by now: the third calibration row's
+          // teardown, emptying 2,000-odd chunks one DELETE at a time, ran out its 600 s and left the bucket.
+          const { run, n } = await req.json();
+          await all(n, (i) => stub(run, i).forget().catch(() => undefined));
+          let cursor, gone = 0;
+          do {
+            const l = await env.BUCKET.list({ prefix: `runs/${run}/`, cursor, limit: 1000 });
+            if (l.objects.length) { await env.BUCKET.delete(l.objects.map((o) => o.key)); gone += l.objects.length; }
+            cursor = l.truncated ? l.cursor : undefined;
+          } while (cursor);
+          return json({ forgot: n, chunks: gone });
+        }
         case "/list": {
           const prefix = url.searchParams.get("prefix") ?? "";
           if (!prefix.startsWith("runs/")) return json({ error: "runs/ keys only" }, 400);

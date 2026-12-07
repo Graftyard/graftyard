@@ -61,8 +61,9 @@ export function fitSteps(steps, spent, stop, usdPerM) {
 export function shedReason(message) {
   const m = String(message ?? "");
   if (/declined a read the leader never serves/.test(m)) return "tierOff";
+  // F173's `unanswered` names OVERLOADED too (`graftyard_lookup::unanswered_why`), so it is read before `shed`.
+  if (/unanswered|answered no (member's )?read/i.test(m)) return "unanswered";
   if (/shed the read: overloaded|overloaded/.test(m)) return "shed";
-  if (/unanswered|answered no read/i.test(m)) return "unanswered";
   if (/no leader|has no leader/i.test(m)) return "noLeader";
   if (/warming/.test(m)) return "warming";
   if (/rate limit|admission|retry after/i.test(m)) return "admission";

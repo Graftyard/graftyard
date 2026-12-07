@@ -2457,3 +2457,90 @@ case, not here.
 230,000 rows at 422 MB, are about 2 minutes a member, inside G12's 60 s only if the pages run in parallel per table
 range. G12's 60 s bounds when a moved row reads the same from the child, not how long the check takes, so the
 check runs after the slim and its time is not the gate's.
+
+## Calibration row, third try (2026-12-07, graft-m7cal, branch `bf62-client` at `fda1fdb1`, the lead's GO)
+
+**The row ran all four steps and tore down clean. About $3.7 for the row, under the $7 load stop and the $8 STOP.**
+The install answered BF-62's mix at about 95 commands a second at most: the 200/s and 300/s steps were held by the
+client's in-flight cap, not sent (`tests/m7/raw/bf62-cal3/`: `cal.jsonl`, `cal-samples.json.gz`, `marks.log`,
+`spend.log`, `down.txt`).
+
+- **Steps.** `prep` to `seed` ran 03:14:51 to 03:26:40Z. `users` joined 720 users in 2,120 s. `cal` started at
+  04:02:04Z, the load ran 04:02:48 to 04:06:33Z, and `down` started at 04:18:58Z.
+- **Fit.** The prefix read $0.68 before the load. The four steps at $189 a million came to $4.68, so the projection was
+  $5.36 under $7, and no step was dropped.
+- **Settings.** 240 clients, 3 users each (48.8 writes a minute per user at 300/s), at most 12 commands in flight a
+  client. The leader stayed at site 0 at term 2 for the whole load.
+
+**Per step** [measured; each command counted at its first answer, never retried; a command is placed in the step it
+started in]:
+
+| Step | Offered/s | Sent/s | 2xx/s | Skipped at the cap | Calls | 503 | Of them `unanswered` | Of them `shed` | 429 | Timeouts (0) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 50/s × 45 s | 50.2 | 50.2 | 46.4 | 0 | 3,520 | 3 | 3 | 0 | 0 | 0 |
+| 100/s × 45 s | 87.2 | 87.2 | 76.5 | 1 | 6,258 | 250 | 205 | 45 | 0 | 173 |
+| 200/s × 45 s | 174.2 | 94.7 | 94.7 | 3,580 | 5,935 | 0 | 0 | 0 | 0 | 0 |
+| 300/s × 30 s | 292.1 | 22.3 | 22.3 | 8,094 | 820 | 0 | 0 | 0 | 0 | 0 |
+
+- **Which calls got 503.** In step 1: comment 102, tree 46, ref 37, commit 27, release 17, patch 14, pr 6, issue 1.
+  In step 0, 3 pr. `unanswered` is "the leader answered no member's read index" (F173). `shed` is "every member asked
+  shed the read".
+- **A labelling bug, now fixed.** The client's `refused` table put all 253 under `shed`, because `shedReason` tested
+  for `overloaded`, which both messages name, before `unanswered`. The split above is from each call's error message.
+- **Members' gates** (`shedBy` differences at each step's end, read up to 10 s late). Followers 1 and 2 shed 312 and
+  322 by `unanswered` by step 2's end, then 1,225 and 1,291 by `unanswered` plus 23 and 49 by `readsMax` by step 3's.
+  The leader shed nothing. No `rebuild` sheds: F333's gate does not touch the load.
+- **Where it saturates: the branch steps' git data calls.** Median `ref` was 2.9 s at 50/s, 11.9 s at 100/s, 71 s at
+  200/s and 100 s at 300/s; `tree` reached 99 s at 200/s. 173 `PATCH` refs timed out at the client's 120 s. Comments
+  and releases stayed at 2 to 4 s at 50/s and 200/s, and about 10 s at 100/s. At the 2-minute tail cut 1,680 commands
+  were still in flight. So the limit is the git data path, not the members' writes [inference: no shard trace was
+  read in this row].
+- **Mix artifacts, not install refusals:** 136 PR opens answered 422 "Validation Failed", and 89 merges answered 409
+  "Base branch was modified". Both are in the client's own branch steps. Not traced.
+
+**Cost.**
+
+| Part | $ | Basis |
+|---|---|---|
+| Install to seed | about 0.00 | prefix meter through `seed` |
+| 720 users | 0.67 | prefix at `cal`'s start: about $0.93 per 1,000 users (the rerun's 900 cost $2.09: its sheds and retries) |
+| The load | about 2.8 to 3.0 | prefix $0.68 → $3.45 at 04:20:05Z, the last read before the teardown removed the names; the account meter grew $0.21 more by 04:33Z, an upper bound on the rest |
+| **Row** | **about 3.7** | |
+
+- **$ per 1,000 commands.** About $0.22 to $0.25: $2.77 over 12,795 commands sent (11,115 recorded and 1,680 cut at
+  the tail) or over the 11,115 recorded. That is $217 to $249 a million, against run 7's $189.
+- **Per step** (`stepUsd`, each step's own meter window): $0.155, $0.107, $0.054 and $0.030 per 1,000. These are not
+  comparable across steps. The work a step started posted to the meter after its window (the meter rose from $0.81
+  at 04:06Z to $3.45 at 04:20Z), and the upper steps finished less of their work in their windows. Only the whole
+  load's figure is used below.
+
+**The firmer full-row cost.** The plan ("1. The full-size row: plan and cost") priced the load at 300/s for about
+1.3 h. This row says the mix is answered at about 95/s, so the load is counted in commands:
+- The leader's 0.5 GB of growth to `SPLIT_AT` is about 250,000 commands: 44 minutes at 95/s, not 14.
+- Holding the load through the restore to `MetaDropped` plus 5 minutes is about 55 minutes more.
+- That is about 565,000 commands. At $217 to $249 a million, about $123 to $141.
+
+| Phase | Low | High |
+|---|---|---|
+| Install, site day, seed tooling, about 720 users | $2 | $2 |
+| Seed to 7.0 GB a member | $10 | $22 |
+| Load, about 565,000 commands at 95/s | $123 | $141 |
+| Child restore | $30 | $39 |
+| Slim | $7 | $10 |
+| Idle while it slims | $6 | $7 |
+| `MetaHalf` check and teardown | $1 | $1 |
+| **Total** | **about $180** | **about $220** |
+
+This replaces "about $140 to $345". Two caveats [inference]:
+- 95/s was measured on a fresh member of a few MB. A 7 GB member may answer slower.
+- The full row cannot offer 300/s and have it answered with this mix on this design. Whether BF-62's 300/s still
+  stands is the lead's and the operator's call.
+
+**Teardown.**
+- The first `down` failed: emptying the load's bucket, about 2,000 sample chunks one `DELETE` at a time, ran out its
+  600 s.
+- The chain's trap ran `down` again, which emptied the 296 left, deleted the bucket, and read back
+  `{"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}`. A check of the account after it
+  found no container application or script named `graft-m7cal-*`.
+- Fixed at $0: the client's `/forget`, which the driver calls once it has collected a run, now deletes that run's
+  chunks too (`cal.test.mjs` checks the bucket is empty after it).
