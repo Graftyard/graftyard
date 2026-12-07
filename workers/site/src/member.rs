@@ -239,7 +239,8 @@ fn input_wait_json(s: &host::Stats) -> Value {
             let col = |i: usize| xs.iter().map(|x| x[i]).collect::<Vec<u32>>();
             let v = json!({
                 "transit": percentiles(&col(0)), "toStep": percentiles(&col(1)), "senderQueued": percentiles(&col(2)),
-                "senderGateTxs": percentiles(&col(3)), "senderGateOldest": percentiles(&col(4)), "slow": slow,
+                "senderGateTxs": percentiles(&col(3)), "senderGateOldest": percentiles(&col(4)),
+                "senderTurn": percentiles(&col(5)), "senderOpen": percentiles(&col(6)), "slow": slow,
             });
             ((*route).to_owned(), v)
         })
@@ -1509,11 +1510,16 @@ impl<F: Family> Routes<F> {
         let arrived = now_ms();
         let header = |k: &str| req.headers().get(k).ok().flatten();
         let sent = header(host::SENT).or(stamp.clone()).and_then(|v| v.parse::<u64>().ok());
+        let (gate, open) = (header(host::GATE), header(host::OPEN));
         let wait = host::InputWait::of(
             arrived,
-            sent,
-            header(host::QUEUED).and_then(|v| v.parse().ok()),
-            header(host::GATE).as_deref(),
+            host::Sender {
+                sent,
+                queued: header(host::QUEUED).and_then(|v| v.parse().ok()),
+                gate: gate.as_deref(),
+                turn: header(host::TURN).and_then(|v| v.parse().ok()),
+                open: open.as_deref(),
+            },
         );
         self.host.stamped(stamp);
         // An edge's call for a client: the daily near check runs only after one (`near_due`).

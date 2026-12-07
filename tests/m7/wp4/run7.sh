@@ -134,10 +134,17 @@ install)
   # stopped once the genesis committed.
   (cd tests/m0 && wrangler secret put BED_TOKEN --name "$P-edge" <"$K/bed.token") >/dev/null 2>&1 || { echo "BED_TOKEN not set"; exit 1; }
   sleep 15
-  "$G" --config "$K/install.toml" install --genesis "$K/genesis.signed" --edge "$GRAFT_EDGE" >"$L/install.log" 2>&1 & pid=$!
-  for _ in $(seq 120); do grep -q "^installed:" "$L/install.log" && break; kill -0 $pid 2>/dev/null || break; sleep 5; done
-  killtree $pid; wait $pid 2>/dev/null
-  head -n 1 "$L/install.log" | scrub; grep -q "^installed:" "$L/install.log"
+  # F334 row (3)'s first try: the genesis POST answered an empty 404 that the edge never logged, and the same commit
+  # installed at once on the next try. One more try on that answer only; the edge takes a repeated genesis as its own
+  # (`graftyard install` reads a 409 with this digest as installed).
+  for try in 1 2; do
+    "$G" --config "$K/install.toml" install --genesis "$K/genesis.signed" --edge "$GRAFT_EDGE" >"$L/install.log" 2>&1 & pid=$!
+    for _ in $(seq 120); do grep -qE "^(already )?installed" "$L/install.log" && break; kill -0 $pid 2>/dev/null || break; sleep 5; done
+    killtree $pid; wait $pid 2>/dev/null
+    [ $try = 1 ] && grep -q "refused by the edge: HTTP 404 : $" "$L/install.log" || break
+    echo "install: empty 404 from the edge; one more try in 20 s"; sleep 20
+  done
+  head -n 1 "$L/install.log" | scrub; grep -qE "^(already )?installed" "$L/install.log"
   ;;
 apps)
   out=$(node tests/m7/wp4/bed.mjs "$GRAFT_EDGE" "$K/bed.token" file "$K/apps/apps-claims.request.json" 2>&1); e=$?; echo "$out" | cut -c1-200
