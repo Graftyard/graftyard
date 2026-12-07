@@ -1,0 +1,15 @@
+2026-12-07T16:20:06Z MARK chain: prep
+2026-12-07T16:20:14Z MARK chain: build
+2026-12-07T16:21:26Z MARK chain: push
+2026-12-07T16:21:33Z MARK chain: init
+2026-12-07T16:21:39Z MARK chain: sites
+2026-12-07T16:23:10Z MARK chain: appsinit
+2026-12-07T16:23:26Z MARK chain: siteday
+2026-12-07T16:24:58Z MARK chain: genesis
+2026-12-07T16:25:35Z MARK chain: install
+2026-12-07T16:26:00Z MARK chain: install exit 1
+2026-12-07T16:26:00Z MARK chain: exit 1, tearing down
+2026-12-07T16:26:00Z MARK down: start
+2026-12-07T16:27:33Z MARK down: done
+2026-12-07T16:27:33Z MARK chain: teardown exit 0
+2026-12-07T16:27:33Z MARK chain: stopping orb service m7f334c

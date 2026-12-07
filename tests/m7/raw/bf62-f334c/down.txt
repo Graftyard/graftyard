@@ -1,0 +1,2 @@
+last read before teardown: $3.0
+read-back graft-m7cal: {"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}
