@@ -240,7 +240,8 @@ fn input_wait_json(s: &host::Stats) -> Value {
             let v = json!({
                 "transit": percentiles(&col(0)), "toStep": percentiles(&col(1)), "senderQueued": percentiles(&col(2)),
                 "senderGateTxs": percentiles(&col(3)), "senderGateOldest": percentiles(&col(4)),
-                "senderTurn": percentiles(&col(5)), "senderOpen": percentiles(&col(6)), "slow": slow,
+                "senderTurn": percentiles(&col(5)), "senderOpen": percentiles(&col(6)),
+                "senderInbound": percentiles(&col(7)), "hereOpen": percentiles(&col(8)), "slow": slow,
             });
             ((*route).to_owned(), v)
         })
@@ -1491,7 +1492,7 @@ impl<F: Family> Routes<F> {
         let (entered, entry_lag) = (now_ms(), self.host.loop_lag());
         // F74's inbound trace: every request, numbered as it reaches the handler, held open until the handler ends.
         #[cfg(feature = "test-faults")]
-        let (_open, arrival) = {
+        let (_open, arrival, here) = {
             let header = |k: &str| req.headers().get(k).ok().flatten().and_then(|v| v.parse::<u64>().ok());
             let from = header("x-graft-from").and_then(|v| u8::try_from(v).ok()).unwrap_or(255);
             let (index, open, guard) = self.host.inbound_log.enter(url.path());
@@ -1504,7 +1505,7 @@ impl<F: Family> Routes<F> {
             if let Some(by) = header(graftyard_lookup::SENT_BY) {
                 self.host.trace_at(entered, Trace::SentBy, from, index / 64, by / 16, by % 16);
             }
-            (guard, index / 64)
+            (guard, index / 64, open)
         };
         // Every request this object takes, by route: B0-18's leader load.
         *self.host.stats.borrow_mut().inbound.entry(url.path().to_owned()).or_insert(0) += 1;
@@ -1516,7 +1517,8 @@ impl<F: Family> Routes<F> {
         let header = |k: &str| req.headers().get(k).ok().flatten();
         let sent = header(host::SENT).or(stamp.clone()).and_then(|v| v.parse::<u64>().ok());
         let (gate, open) = (header(host::GATE), header(host::OPEN));
-        let wait = host::InputWait::of(
+        #[cfg_attr(not(feature = "test-faults"), allow(unused_mut))]
+        let mut wait = host::InputWait::of(
             arrived,
             host::Sender {
                 sent,
@@ -1524,8 +1526,15 @@ impl<F: Family> Routes<F> {
                 gate: gate.as_deref(),
                 turn: header(host::TURN).and_then(|v| v.parse().ok()),
                 open: open.as_deref(),
+                inbound: header(host::INBOUND).and_then(|v| v.parse().ok()),
             },
         );
+        // F334: this member's own open handlers as this one began, so a slow input tells the callee's backlog from its
+        // sender's (`INBOUND`).
+        #[cfg(feature = "test-faults")]
+        {
+            wait.here = Some(here.min(u64::from(u32::MAX)) as u32);
+        }
         self.host.stamped(stamp);
         // An edge's call for a client: the daily near check runs only after one (`near_due`).
         if req.headers().has(graftyard_lookup::CLIENT_CALL)? {
