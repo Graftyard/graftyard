@@ -16,6 +16,7 @@ mod import;
 mod leave;
 mod lifeboat;
 mod oidc;
+mod orphans;
 mod placement;
 mod release;
 mod restore;
@@ -106,6 +107,11 @@ enum Cmd {
         /// The restore's cutoff: ms since the epoch, or an RFC 3339 UTC time such as 2026-12-03T09:00:00Z.
         #[arg(long, requires = "restore_from")]
         cutoff: Option<String>,
+    },
+    /// A network's packs against its chains' logs (`cli/src/orphans.rs`, F329).
+    Packs {
+        #[command(subcommand)]
+        cmd: PacksCmd,
     },
     /// A whole-install restore from the vault (`cli/src/restore.rs`).
     Restore {
@@ -220,6 +226,31 @@ enum Cmd {
         /// The edge's base URL (default: https://<zone>).
         #[arg(long)]
         edge: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PacksCmd {
+    /// Lists each network's unmarked packs that no committed entry of its chains names and that are past
+    /// LOOKUP_SETTLED, with counts and bytes per bucket. Reads each chain's whole log through the export entries route
+    /// and lists every site bucket through the Cloudflare API (CLOUDFLARE_API_TOKEN). Refuses a network whose logs it
+    /// cannot read whole. Writes nothing unless --delete, which deletes them over R2's S3 API (SITE_S3_URL,
+    /// SITE_S3_KEY_ID, SITE_S3_SECRET).
+    Orphans {
+        /// Network ids, such as 131394.
+        #[arg(required = true)]
+        networks: Vec<i64>,
+        /// The install's edge, such as https://git.example.com.
+        #[arg(long)]
+        edge: String,
+        /// A file holding an install-scoped export token (`graftyard vault token --scope install`).
+        #[arg(long)]
+        token: PathBuf,
+        /// Delete what the plan names. Without it, a dry run.
+        #[arg(long)]
+        delete: bool,
+        #[arg(long, default_value = "orphans.json")]
+        out: PathBuf,
     },
 }
 
@@ -1168,6 +1199,9 @@ fn run(cli: Cli) -> Res<()> {
                     restore,
                 },
             )
+        }
+        Cmd::Packs { cmd: PacksCmd::Orphans { networks, edge, token, delete, out } } => {
+            orphans::run(config, orphans::Args { networks: &networks, edge: &edge, token: &token, delete, out: &out })
         }
         Cmd::Restore { cmd: RestoreCmd::Plan { cutoff, bucket, dir, out } } => {
             let src = match dir {

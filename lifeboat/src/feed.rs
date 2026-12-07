@@ -91,6 +91,11 @@ impl S3 {
         self.sign("HEAD", Some(key), &[], &[], EMPTY_SHA256, now_ms)
     }
 
+    /// A signed `DELETE` of `key` (`graftyard packs orphans --delete`).
+    pub fn delete(&self, key: &str, now_ms: u64) -> Signed {
+        self.sign("DELETE", Some(key), &[], &[], EMPTY_SHA256, now_ms)
+    }
+
     /// SigV4 of one request: `host`, `x-amz-content-sha256` (the payload's SHA-256), `x-amz-date`, and `headers`, all
     /// signed, in name order.
     fn sign(

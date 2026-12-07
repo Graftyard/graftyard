@@ -15017,6 +15017,20 @@ plant362 mutants 56 (no member is covered) and 57 (an unmarked root read covers 
 
 **Flip.** If `decide` ever accepts a stored pack older than `PACK_COMMIT_WINDOW`, or `request` rows are kept longer, raise `LOOKUP_SETTLED` with them.
 
+### `orphan-packs`: an operator command deletes a network's unmarked packs no whole log names, past `LOOKUP_SETTLED`, 2026-12-07
+
+**Status.** The operator's choice (a) for F329 (`FRAME.md`, "Operator decision, 2026-12-06, BF-62's full row, G12, F309's time, Okta and F329"), built at $0 on branch `m7-f329-orphans`. Nothing hosted is deleted until the lead's GO.
+
+**Decision.** `graftyard packs orphans <network>...` reads every chain the network's packs name (the root's, plus each chain an object's metadata names) from index 1 through the export entries route, lists `pack/<n>/` and `committed/pack/<n>/` in every site bucket, and deletes a pack's `.pack` and `.idx` from every bucket only when all of these hold (`crates/git/src/orphans.rs`, `plan`): no bucket holds its marker; no row of any of those logs names it, by `stored_packs` or a roll's or GC run's `consumed`; its `PackId` time is `LOOKUP_SETTLED` old; every log's last row is `PACK_COMMIT_WINDOW` plus `ORPHAN_AFTER` past it; and its `.pack` names its chain and request. A network whose logs are not whole refuses whole: a missing read, rows that do not run 1 to the read's end, a row out of place or a repository row that does not decode, a key that is not a pack, index or marker, or a marker past a read's end. Without `--delete` it writes nothing and prints counts and bytes per bucket. No replay rule applies: no format, `decide` or fold changes, and no request path calls it.
+
+**Why.** Past `REQUEST_RETENTION` a missing `request` row proves nothing, so the sweeper keeps and alarms these packs forever (`sweep-settled`). Only the log proves a pack never committed. F329's own proof was wrong: it read `/_bed/log`, a test-faults route that stops at 4 MiB, and took 188 entries of a 1,419-entry log for the whole.
+
+**What it beat.** (1) Deleting the five networks' packs by hand once each log was checked: the operator chose the command, and the hand check is how F329 went wrong. (2) Reading the log through `/_bed/log`: test-faults only, and cut at 4 MiB without saying so. (3) Judging "whole" by a commit index the edge reports: the entries route reports none, but it links on until a page reaches its member's commit and answers 410 on a gap, so a read that follows every link is whole to that member's commit; a member behind its group is caught by the marker and window rules.
+
+**Evidence.** `crates/git/tests/orphans.rs`: of a marked pack, an unmarked pack a later entry names, an unmarked pack a roll consumed, an unnamed pack 1 ms short of `LOOKUP_SETTLED` and an unnamed settled one, only the last goes, from all three buckets, `.pack` and `.idx`; the young one goes a millisecond later. A read cut short of its commit, one from index 2, a garbled row, a missing chain, a fork chain with no read, and a read behind a marker each refuse the network; a read that ends inside the pack's commit window keeps it. plant362 mutants 58 to 63 are each caught. `cli/src/orphans.rs`'s tests: a read follows `Link` to the last page and a failed page is no log; `--delete` sends the `.pack` before its `.idx` in each bucket.
+
+**Flip.** If `decide` ever accepts a stored pack older than `PACK_COMMIT_WINDOW`, or the sweeper learns to prove a settled pack unnamed itself, retire the command or widen its window with them.
+
 ### `spread-leaderless-end`: a spread pass ends at the first member that knows no leader at the known term, 2026-12-06
 
 **Status.** The lead's GO for F302's fix 1 (T-01a17bda, 2026-12-06), built at $0 on branch `f302-spread`. Edge only (`graftyard_lookup`). No format version, R number, repository change, new class or new account.

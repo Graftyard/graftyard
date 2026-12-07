@@ -43,6 +43,7 @@ pub mod migration;
 pub mod migrations;
 pub mod network;
 pub mod orgslots;
+pub mod orphans;
 pub mod outbound;
 pub mod pack;
 pub mod pack_idx;

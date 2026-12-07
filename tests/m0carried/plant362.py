@@ -18,6 +18,8 @@ read-after-`Seen` checks, the per-member move guard and the held packs run `netw
 first read keys by its owner's `ForkPending` network) the edge's forks test; F229 line 6's (a rescue the catch-up
 completed is reported in `Report::rescued`) the catch-up tests; F229 run 5b's (`gc-member-covered`: a member's kept
 pack that a kept root read's network run consumed counts as marked, and only a marked root read covers) the catch-up
+tests; F329's orphan command (`crates/git/src/orphans.rs`: a whole log, `LOOKUP_SETTLED`, a roll's consumed packs, a
+read behind a marker, a pack without its metadata, and a log that ends inside a pack's commit window) the orphans
 tests; the sweeper's wait for the
 confirming run its test; the rescue on a catch-up's missed base the catch-up tests; and the container's rescue (a
 424 on a base in neither, and its side directory deleted) the Go test. Run from the repository root:
@@ -60,6 +62,8 @@ GOMAIN = 'containers/git/server/main.go'
 FORKS = 'workers/edge/src/forks.rs'
 PENDNET = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', 'a_pending_forks_first_read_keys_by']
 COVERED = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'catchup', 'member_keep']
+O = 'crates/git/src/orphans.rs'
+ORPHANS = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'orphans']
 MUTANTS = [
     ("a window hook commits in an entry below its format", G,
      '            if format.is_none_or(|f| f < REPO_FORMAT_GC_GUARD) {', '            if format.is_none() {', GC),
@@ -217,6 +221,19 @@ MUTANTS = [
     ("a root read whose keep is unmarked covers its members anyway", C,
      'let roots: Vec<crate::gc::GcRead> = gc.values().filter(|g| all_marked(g)).cloned().collect();',
      'let roots: Vec<crate::gc::GcRead> = gc.values().cloned().collect();', COVERED),
+    ("a log read cut short of its commit counts as whole", O,
+     '    if log.rows.len() as u64 != log.commit.0 {', '    if log.rows.len() as u64 > log.commit.0 {', ORPHANS),
+    ("an unnamed pack inside LOOKUP_SETTLED goes", O,
+     '        if now.0.saturating_sub(id.time().0) < LOOKUP_SETTLED {', '        if false {', ORPHANS),
+    ("a pack a roll consumed counts as unnamed", O,
+     '                RepoEvent::Compacted(c) => out.extend(c.consumed.iter().copied()),',
+     '                RepoEvent::Compacted(_) => {}', ORPHANS),
+    ("a read behind a marker the buckets hold is taken", O,
+     '                && m.index > log.commit\n', '                && false\n', ORPHANS),
+    ("a pack without its metadata goes", O,
+     '            p.no_meta += 1;\n            continue;\n', '            p.no_meta += 1;\n', ORPHANS),
+    ("a log that ends inside a pack's commit window counts as past it", O,
+     '        if last_at < id.time().0.saturating_add(window) {', '        if false {', ORPHANS),
 ]
 
 if __name__ == '__main__':
