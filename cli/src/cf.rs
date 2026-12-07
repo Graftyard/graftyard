@@ -396,6 +396,42 @@ impl Cf {
             .map(|_| ())
     }
 
+    /// Every object under `prefix` in `bucket`, with its size and custom metadata, a 1,000-object page at a
+    /// time (`graftyard packs orphans`). S3's `ListObjectsV2` carries no custom metadata; this listing does.
+    pub fn list_objects(&self, bucket: &str, prefix: &str) -> Res<Vec<graftyard_git::ObjectInfo>> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut q = format!(
+                "/r2/buckets/{bucket}/objects?per_page=1000&prefix={}",
+                graftyard_lifeboat::feed::uri_encode(prefix, false)
+            );
+            if let Some(c) = &cursor {
+                q.push_str(&format!("&cursor={}", graftyard_lifeboat::feed::uri_encode(c, false)));
+            }
+            let v = self.call("GET", &q, &[], None)?;
+            for o in v["result"].as_array().ok_or_else(|| format!("GET {q}: no result list"))? {
+                let key = o["key"].as_str().ok_or_else(|| format!("GET {q}: an object with no key"))?;
+                let meta = o["custom_metadata"]
+                    .as_object()
+                    .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
+                    .unwrap_or_default();
+                out.push(graftyard_git::ObjectInfo {
+                    key: key.into(),
+                    size: o["size"].as_u64().unwrap_or(0),
+                    uploaded: graftyard_types::Timestamp(0),
+                    sha256: None,
+                    meta,
+                });
+            }
+            match (v["result_info"]["is_truncated"].as_bool(), v["result_info"]["cursor"].as_str()) {
+                (Some(true), Some(c)) if !c.is_empty() => cursor = Some(c.into()),
+                (Some(true), _) => return Err(format!("GET {q}: truncated with no cursor")),
+                _ => return Ok(out),
+            }
+        }
+    }
+
     /// The bucket's object-lock rules, or an empty list when it has none.
     pub fn bucket_lock(&self, bucket: &str) -> Res<Vec<Value>> {
         let v = self.call("GET", &format!("/r2/buckets/{bucket}/lock"), &[], None)?;
