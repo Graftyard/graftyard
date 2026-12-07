@@ -95,6 +95,7 @@ setup() { # $1 case: fresh state dirs, the app on graft-m3f's edge, the seed's k
   echo "{\"app\": $APP, \"fail_back\": ${2:-0}}" >"$STATE"
   touch "$K/src/seed/keep.key" "$K/src/seed/late.key"
   echo "{\"repos\":{\"own\":{\"full\":\"m7ra/own\",\"heads\":[\"fec436f8\",\"$HEAD_SHA\",\"91819d0e\"]}}}" >"$K/src/seed/seed.json"
+  echo "PASS m7ra/own takes a push after the restore: main $HEAD_SHA (pushed $HEAD_SHA)" >"$L/check.log"
 }
 f() { (cd "$R" && bash tests/m7/wp7/f309.sh "$@"); }
 origin() { curl -s "$GRAFTYARD_CF_API/zones/z/spectrum/apps" | jq -r '.result[0].origin_worker_id // "none"'; }

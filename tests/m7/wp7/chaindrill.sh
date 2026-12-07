@@ -13,10 +13,15 @@
 #           request;
 #   late    WINDOW_AT 150 s after the chain starts, with hold's configured limit 5 s (STEP_LIMITS): the chain must
 #           size hold's limit from WINDOW_AT and open the window no earlier than WINDOW_AT, as graft-m7f's fifth
-#           start's 3600 s limit would have killed a hold for a window 88 minutes away;
+#           start's 3600 s limit would have killed a hold for a window 88 minutes away; its check.log has no push
+#           line, so w1 and w3 expect the destination's main read over HTTPS before the PUT;
+#   w2fail  the destination accepts the removed key: w2 fails after w0's PUT, the window reverts, and `down` runs
+#           window-post's probes and control before the teardown;
 #   skew    this orb's clock 65 s ahead of Cloudflare's (the stub's Date header, SKEW=65), as graft-m7f's on
 #           2026-12-07: the cutoff must be taken and waited for on Cloudflare's clock, or set B lands before the
 #           cutoff by Cloudflare's time and the stub's check.mjs fails as the real one did (3 of 14).
+# The stub check.mjs pushes to m7ra/own after the restore, as the real one does, so w1 and w3 must expect the
+# destination's main after that push, not set A's (graft-m7f's sixth start stopped at w1 on set A's head).
 # Each case must end with the app's origin as recorded and no POST or DELETE of an app. Prints each case's marks,
 # then PASS or FAIL. About 4 minutes (each `cutoff` waits for the next whole minute).
 #   bash tests/m7/wp7/chaindrill.sh       (G= the graftyard binary; default target/release/graftyard)
@@ -95,7 +100,12 @@ PY
     fi ;;
   *check.mjs)
     c=$(date -u -d "$(cat "$L/cutoff")" +%s); b=$(cat "$S/setb.cf")
-    [ "$b" -ge "$c" ] && { echo "every check passed (set B at Cloudflare $(date -u -d "@$b" +%T), cutoff $(cat "$L/cutoff"))"; exit 0; }
+    # The real check.mjs pushes to m7ra/own after the restore, so the destination's main moves past set A's.
+    if [ "$b" -ge "$c" ]; then
+      h=$(date +%s%N | sha1sum | cut -c1-40); echo "$h" >"$S/dst.head"
+      [ -n "${NO_PUSH_LINE:-}" ] || echo "$(date -u +%FT%T.000Z) PASS m7ra/own takes a push after the restore: main $h (pushed $h)"
+      echo "every check passed (set B at Cloudflare $(date -u -d "@$b" +%T), cutoff $(cat "$L/cutoff"))"; exit 0
+    fi
     echo "FAIL m7ra/own main is set B's: set B at Cloudflare $(date -u -d "@$b" +%T), before the cutoff $(cat "$L/cutoff")"; echo "3 checks failed"; exit 1 ;;
   *) echo "node (drill): $*" ;;
 esac
@@ -141,6 +151,10 @@ class H(BaseHTTPRequestHandler):
             fp = json.loads(raw)["read"]["sshKey"]; who = json.load(open(S + "/fps.json")).get(fp)
             v = {"sshKey": {"account": 7310001}} if who == "keep" else {"sshKey": None, "sshRemoved": True} if who == "late" else None
             return self.out(200, {"value": v})
+        if p == "/edge/m7ra/own.git/info/refs":
+            h = open(S + "/dst.head").read().strip()
+            b = f"001e# service=git-upload-pack\n0000{h} HEAD\0side-band-64k\n{h} refs/heads/main\n0000".encode()
+            self.send_response(200); self.send_header("content-length", str(len(b))); self.end_headers(); return self.wfile.write(b)
         if p == "/edge/api/graftyard/v1/meta/ssh":
             return self.out(200, {"slots": {"a": [{"fingerprint": "SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU"}]}})
         if re.fullmatch(r"/accounts/[^/]+/workers/subdomain", p): return ok({"subdomain": "drill"})
@@ -167,7 +181,7 @@ EOF
 cat >"$D/bin/clone" <<'EOF'
 #!/usr/bin/env bash
 o=$(curl -s "$GRAFTYARD_CF_API/zones/z/spectrum/apps" | jq -r '.result[0].origin_worker_id // "none"')
-[ "$(basename "$1")" = keep.key ] && [ "$o" = tag-dst ] && { mkdir -p "$3"; echo "$HEAD_SHA" >"$3/HEAD"; exit 0; }
+[ "$o" = tag-dst ] && { [ "$(basename "$1")" = keep.key ] || [ -n "${LATE_OK:-}" ]; } && { mkdir -p "$3"; cat "$S/dst.head" >"$3/HEAD"; exit 0; }
 echo "git@ssh.graftyard.dev: Permission denied (publickey)."; exit 128
 EOF
 printf '#!/usr/bin/env bash\n(cd "$ROOT" && exec setsid bash -c "$1") >"$L/watchdog.out" 2>&1 </dev/null & echo $! >"$L/wd.pid"\necho "watchdog started"\n' >"$D/bin/wdstart"
@@ -190,7 +204,7 @@ STEPS="push ssh-prep src src-genesis vault seed-a cutoff seed-b s3 plan-wait src
 fail=0
 run() { # $1 case, $2 PLAN, $3 VAULT_FEED; a clean state dir (set by `fresh`) and a fresh stub
   mkdir -p "$L"; echo drilltag >"$L/image.tag"
-  rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json}; echo "{\"app\": $APP}" >"$S/state.json"
+  rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head}; echo "{\"app\": $APP}" >"$S/state.json"
   (cd "$R" && PLAN=$2 VAULT_FEED=$3 timeout 900 bash tests/m7/wp7/f309.sh chain $STEPS >"$D/$1.chain.out" 2>&1); echo $?
 }
 fresh() { export L=$D/$1 K=$D/k-$1 CANARY_DIR=$D/c-$1; }
@@ -211,7 +225,7 @@ check() { # $1 case, $2 chain exit wanted (0 or nonzero), $3 marks that must app
 fresh clean; rc=$(run clean clean 1)
 [ "$(grep -c '"vault"' "$L/feeddiag.jsonl" 2>/dev/null)" -ge 3 ] && echo "  feeddiag: $(wc -l <"$L/feeddiag.jsonl") lines, last $(tail -1 "$L/feeddiag.jsonl" | cut -c1-160)" \
   || { echo "  clean: plan-wait wrote no feeddiag line per read"; fail=1; }
-check clean 0 "src-down: the vault holds 1 feed/ objects, the plan reaches index 7|w0: PUT|w1: keep clone ok|w2: late key refused twice|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|window-post: probe ok|chain: done" "" "$rc"
+check clean 0 "src-down: the vault holds 1 feed/ objects, the plan reaches index 7|w0: PUT|w1: keep clone ok|from check.log|w2: late key refused twice|w3: keep clone ok, head|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|window-post: probe ok|chain: done" "" "$rc"
 cmp -s <(tr -d '\n' <"$S/formats.seen") <(tr -d '\n' <"$src/tests/m7/wp7/formats.txt") \
   && echo "  edge FORMATS_ENABLED: the committed list ($(tr ',' '\n' <"$S/formats.seen" | grep -c .) formats)" || { echo "  edge FORMATS_ENABLED is not the committed list"; fail=1; }
 [ "$(grep -c '^PUT' "$S/reqs")" = 2 ] || { echo "  clean: want exactly 2 PUTs"; fail=1; }
@@ -225,12 +239,17 @@ check nopull 1 "plan-wait: no stable plan in 25 s|chain: exit 1, tearing down" "
 [ -s "$S/reqs" ] && grep -q '^PUT' "$S/reqs" && { echo "  nopull: a PUT was sent"; fail=1; }
 
 fresh late; at=$(date -u -d "@$(( $(date +%s) + 150 ))" +%FT%TZ)
-rc=$(WINDOW_AT=$at STEP_LIMITS="hold=5" run late clean 1)
-check late 0 "hold: until $at|hold: released|w0: PUT|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|chain: done" "ran past" "$rc"
+rc=$(WINDOW_AT=$at STEP_LIMITS="hold=5" NO_PUSH_LINE=1 run late clean 1)
+check late 0 "hold: until $at|hold: released|w0: PUT|from HTTPS|w3: keep clone ok, head|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|chain: done" "ran past" "$rc"
 w0=$(grep -m1 'MARK w0: PUT' "$L/marks.log" | cut -c1-20)
 if [ -z "$w0" ]; then echo "  late: no window"; fail=1
 elif [ "$(date -u -d "$w0" +%s)" -ge "$(date -u -d "$at" +%s)" ]; then echo "  late: w0 at $w0, WINDOW_AT $at"
 else echo "  late: the window opened at $w0, before WINDOW_AT $at"; fail=1; fi
+
+# The destination accepts the removed key: w2 fails after w0, the chain ends, and `down` runs window-post's probes
+# before the teardown, as graft-m7f's sixth start had to by hand.
+fresh w2fail; rc=$(LATE_OK=1 run w2fail clean 1)
+check w2fail 1 "w1: keep clone ok|w2: late key not refused|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|chain: exit 5, tearing down|down: the window failed after w0; window-post first|window-post: probe ok|window-post: control refused" "w3: keep clone ok" "$rc"
 
 # The stub's API restarts with its Date header 65 s behind this orb's clock.
 kill "$SRV"; wait "$SRV" 2>/dev/null; SKEW=65 python3 "$D/api.py" >"$D/port" 2>"$D/api.err" & SRV=$!
