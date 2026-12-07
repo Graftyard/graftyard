@@ -1,0 +1,13 @@
+2026-12-07T18:33:39Z
+658f009b6
+before {"script":"graft-m4a-edge","created_on":"2026-12-07T18:27:46.046622Z","versions":["e7e973d9 100"]}; edge from TREE 658f009b6
+deploy exit 0
+Current Version ID: 16a7aea7-f21e-4b7e-88a3-d4f1b75891bf
+binding diff (plain text):
+<   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,3
+>   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,3
+after {"script":"graft-m4a-edge","created_on":"2026-12-07T18:34:16.542709Z","versions":["16a7aea7 100"]}, FORMATS_ENABLED 59
+edge: graft-m4a-edge serves 16a7aea7 at 100% (rev [INFO]: 🌀  Compiling to Wasm...), as ~/workspace/repo/tests/m7/raw/bf86-m4a-p2/edge-back.deploy.raw deployed
+edgever exit 0
+every plain binding equals the row's before
+2026-12-07T18:34:19Z
