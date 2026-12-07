@@ -238,7 +238,11 @@ logs)
   # The shards' /validate events alone, 10 s at a time, so the cap of 2,000 a query keeps every one (`valsteps.py`).
   for s in site-a site-b site-c; do
     timeout 900 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/validate-$s.jsonl" 10000 /validate &
-  done; wait
+  done
+  # Durable Object usage by class and minute, and the costliest objects (F334's row (5)): the account's metrics drop a
+  # namespace's rows once `down` deletes it.
+  timeout 300 python3 tests/m7/wp4/docost.py "$from" "$to" "$P-" "$L/docost.jsonl" >"$L/docost.txt" 2>&1 &
+  wait
   ;;
 down)
   # Logs, the last spend read (the prefix meter drops deleted applications), then deploy/install/README.md's order:

@@ -3225,3 +3225,72 @@ is not logged [unverified].
 
 **Next, at $0:** each member call also carries its sender's open inbound handlers (for example `x-graft-inbound`),
 so the slow-input line can test the leader's inbound backlog against transit call by call.
+
+## F334 row (5): the leader's inbound backlog against transit (2026-12-07, graft-m7cal, branch `f334-inbound`, the lead's GO)
+
+960 users, `CAL_STEPS=50:45,100:90`, standard-4, STOP 6, CAL_STOP_LOAD 5, torn down on exit. The build is main
+`5cfde584` plus `f334-inbound`:
+- each member call carries `x-graft-inbound`, the sender's own open handlers as it left;
+- the slow-input line ends with the callee's own open handlers (`N open here`);
+- `/stats` `inputWait` adds `senderInbound` and `hereOpen`;
+- `run7.sh logs` saves Durable Object usage by class and minute before the teardown (`tests/m7/wp4/docost.py`).
+
+Raw: `tests/m7/raw/bf62-f334e/`. It holds the same files as row (4), plus `docost.jsonl` and `docost.txt`. Every time
+below is Cloudflare's (the orb ran 63 s ahead), and t is seconds from the first load sample at 23:20:14Z: 50/s from
+t 0, 100/s from t 45 to t 135.
+
+**Terms** [measured, `summary.terms` 2 to 7, the poll]:
+- Site a led term 2 until about t 110.
+- After that, terms 3 to 7 came about one every 10 s: sites b, c, a, c, and then b.
+- Site a, leading term 5, was reset at 23:22:49Z (t 155) with "exceeded its memory limit". Its wasm memory had reached
+  116.9 MB at 23:21:49Z, and its `open high` lines peaked at 1,400 (`/outcome` 817, `/commit` 583) at 23:21:38Z.
+- One "storage write failed" followed at 23:22:54Z.
+
+**Before the churn, transit follows the leader's inbound backlog** [measured]:
+- **The poll.** It covers every follower `/raft` input over 22 windows of 10 s in term 2. Follower transit p50 rose
+  from 90 ms, with the leader at 3 open handlers, to 2,869 ms with the leader at 1,226. The correlation of transit
+  p50 with `senderInbound` p50 is 0.91, and with the follower's own open handlers 0.86.
+- **The slow-input lines** in the 100/s step before the churn (t 45 to 103, 83 lines, all of them 1 s or more). Transit
+  p50 by the sender's inbound handlers: 200 to 600 handlers 1,416 ms; 600 to 1,000 handlers 2,503 ms; 1,000 and more
+  2,852 ms. Over those lines, turn, gate oldest and open calls correlate with transit at 0.19, 0.06 and 0.18.
+- **The followers' saved `/raft` events**, which carry every header (no 1 s floor):
+  - At idle: 3,564 calls, transit p50 97 ms, inbound 0 to 2.
+  - In the 100/s step before the churn: only 7 calls, because Workers Logs keeps 2,000 events a minute and that step
+    filled it. Those 7 read inbound 600 to 971 and transit 1.8 to 2.7 s.
+- **What this does not show** [unverified]: whether the backlog itself delays the sends, or whether both follow one
+  saturated isolate. The leader held up to 1,400 open handlers, and an isolate that runs that many handlers also runs
+  its sends late.
+
+**In the churn, the backlog does not explain transit** [measured, t 103 to 135, 67 slow-input lines plus 91 skipped]:
+- Transit's correlation with inbound is -0.12, with turn -0.06, and with gate oldest -0.06. Calls sent with fewer
+  than 200 inbound handlers still had transit p50 3,065 ms.
+- The new leader of term 4 (site c, t 123 to 125) logged 9 sends with only 15 to 28 inbound handlers each. Their turn
+  was 1.7 to 2.9 s and their transit 2.6 to 4.0 s, and turn plus transit was 5.3 to 5.5 s on every one of them. The
+  sender held 368 to 390 unconfirmed transactions, the oldest 1.7 s old.
+- So all 9 sends were queued during one stall of about 5 s and arrived together [inference]. Whether the output gate
+  behind that leader's storage confirms or something else in its isolate held them is not split [unverified].
+
+**503s** [measured]:
+- 50/s: none.
+- 100/s: 2,573 in all. By reason: 1,414 unanswered, 348 no leader, 310 shed, 500 other (226 of the other are
+  `no outcome: ... missed`), and 1 tierOff. No `merge` warming this time.
+- The 100/s rate: sent 83.3/s, answered 50.1/s, 1,396 skipped.
+- Follower sheds: site 1 19 unanswered; site 2 97 unanswered and 79 late.
+
+**The `users` step's cost is not an extra; row (3)'s meter lagged** [measured, unless marked]:
+- **What `users` cost in every 960-user row:** try4b $2.16, row (4) $2.30, row (5) $2.21. A 900-user try cost $2.09.
+- **Row (3)'s $0.75 was a lag.** Its meter read $0.09 at 17:30Z, two minutes before its load. It then rose to $2.87
+  by 17:38Z, while its load cost $0.82. So about $1.3 of the `users` step arrived on the meter after the load had
+  begun [inference: the account's analytics reported late].
+- **What `users` buys** (row (5), 22:33 to 23:19Z, `docost.jsonl`, priced as `acctcost.py` prices it): $2.40 in
+  Durable Objects.
+  - Rows written: 1.57 M, $1.57. Duration $0.52, requests $0.30, reads $0.006.
+  - By class: Member $2.18 (site b $0.91, site a $0.75, site c $0.52), Registry $0.21.
+  - The rows come from about 4,000 small Member objects, at 1 to 100 rows each per 10 minutes (the users' own groups).
+    The chain's three voters wrote 39k of 357k in the first 10 minutes. The rate held at $0.05 to $0.06 a minute for
+    all 46 minutes.
+- So a row of this shape costs $3.6 to $3.8, not about $3: about $2.2 for `users` and $1.1 for the load.
+
+**Cost** [measured]:
+- $3.62 at the last read before teardown; $2.27 before the load; the load $1.13 for 9,742 commands.
+- The read-back after teardown is empty.
