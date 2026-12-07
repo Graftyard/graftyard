@@ -36,10 +36,12 @@
 #                 started and edge-back has not passed, then teardown, each whatever the one before answered
 #
 # Needs ~/.env (CLOUDFLARE_*, CF_*), ~/.graft-m4a (m3/m3-tokens.txt's admin line is the site admin), TREE (default
-# /tmp/samltree, a worktree at main), BUILD_LOG (TREE's `worker-build --release --features test-faults` site build log
-# ending "build exit 0"), WEB (the web build's client directory), the Okta row file $W/okta-row.json (0600, never
-# printed; `saml.spec.mjs`'s SAML_IDP shape: sso_url, issuer, certificate_pem, embed_link, users), tests/m7/wp14's
-# node_modules (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci`) and /tmp/ghes's pinned descriptions and venv.
+# ~/saml/tree, a worktree at main; the row keeps everything under ~/saml, which an orb restart keeps and /tmp does
+# not), BUILD_LOG (TREE's `worker-build --release --features test-faults` site build log ending "build exit 0"), WEB
+# (the web build's client directory), the Okta row file $W/okta-row.json (0600, never printed; `saml.spec.mjs`'s
+# SAML_IDP shape: sso_url, issuer, certificate_pem, embed_link, users), tests/m7/wp14's node_modules
+# (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci`) and GHES (~/saml/ghes: crates/api/gh/README.md's pinned descriptions
+# and venv). `okta.py` writes the Okta row file; `preflight.mjs` signs each user in at Okta once first.
 #
 # DRILL=1 proves the chain's teardown at $0: logs under /tmp/samldrill, every step but chain and down only prints its
 # name (DRILL_FAIL=<step> exits 1 there, DRILL_HANG=<step> sleeps past its limit), and the spend is the number in
@@ -49,7 +51,7 @@ STEP=${1:?step}
 REPO=${SAML_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$REPO"
 set -a; . "$HOME/.env"; set +a
 source tests/am1/lf13/env-m4a.sh
-export TREE=${TREE:-/tmp/samltree} BUILD_LOG=${BUILD_LOG:-$HOME/saml/site-build.log} WEB=${WEB:-/tmp/samlweb}
+export TREE=${TREE:-$HOME/saml/tree} BUILD_LOG=${BUILD_LOG:-$HOME/saml/site-build.log} WEB=${WEB:-$HOME/saml/web} GHES=${GHES:-$HOME/saml/ghes}
 O=$REPO/tests/m7/raw/wp14-saml-m4a
 [ -n "${DRILL:-}" ] && O=/tmp/samldrill
 mkdir -p "$O"
@@ -203,7 +205,7 @@ restore-auth)
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 validate)
   { n=$(ls "$S/replies" 2>/dev/null | wc -l); echo "replies: $n"
-    /tmp/ghes/.venv/bin/python crates/api/gh/validate.py /tmp/ghes/ghes-3.22.json /tmp/ghes/schema.docs-enterprise.graphql "$S/replies"
+    "$GHES/.venv/bin/python" crates/api/gh/validate.py "$GHES/ghes-3.22.json" "$GHES/schema.docs-enterprise.graphql" "$S/replies"
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 edge-back)
   { [ -s "$O/formats.before" ] || { echo "no formats.before"; exit 3; }
