@@ -42,6 +42,18 @@ export const perUserPerMin = (rate, users, writes) => (rate * writes * 60) / use
  *  step 5 (ref, tree, commit, `PATCH` ref, PR) plus a merge on 15 of every 20, release 1. 1.95. */
 export const WRITES_PER_COMMAND = 0.7 * 1 + 0.15 * 6 + 0.05 * 5 + 0.1 * 1;
 
+/** The steps a load may run under its stop (the lead's GO for the third calibration row, 2026-12-07): `spent` is the
+ *  prefix meter's total since the row's start, users and install included, and each kept step adds its commands at
+ *  `usdPerM` dollars a million (run 7's $189). Steps are dropped from the top, the last and fastest, until `spent` plus
+ *  the kept steps comes in under `stop`. */
+export function fitSteps(steps, spent, stop, usdPerM) {
+  const cost = ([rate, seconds]) => (rate * seconds * usdPerM) / 1e6;
+  const kept = [...steps], dropped = [];
+  const projected = () => spent + kept.reduce((s, x) => s + cost(x), 0);
+  while (kept.length && projected() >= stop) dropped.unshift(kept.pop());
+  return { kept, dropped, projected: +projected().toFixed(2) };
+}
+
 /** The reason a 5xx or 429 names, as the edge words it (`api::read_failed`, `graftyard_lookup`): `shed` (every member
  *  shed the read: `overloaded`), `tierOff` (every member declined a read the leader never serves), `unanswered` (the
  *  leader answered no read index), `noLeader`, `warming` (the git cache), `admission` (a 429 or the leader's `full`),

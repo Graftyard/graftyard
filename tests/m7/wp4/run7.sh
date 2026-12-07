@@ -26,6 +26,10 @@ G=$root/target/release/graftyard
 STOP=${STOP:-9.5}; CHECK_S=${CHECK_S:-120}; ROW_MAX=${ROW_MAX:-21600}
 SUB=$CF_WORKERS_SUBDOMAIN
 export GRAFT_EDGE=https://$P-edge.$SUB.workers.dev GRAFT_TOOLS_EDGE=https://$P-tools-edge.$SUB.workers.dev
+# STUB_HOST: one local origin for the edge, the tools edge and the load client, so `cal` runs its own command line at $0
+# against a stand-in (`tests/m7/wp4/load/stub.sh`).
+[ -n "${STUB_HOST:-}" ] && export GRAFT_EDGE=$STUB_HOST/edge GRAFT_TOOLS_EDGE=$STUB_HOST/tools
+LOAD_URL=${STUB_HOST:-https://$P-load.$SUB.workers.dev}
 export SINK=https://$P-hooksink.$SUB.workers.dev
 CF=https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID
 api() { local p=$1; shift; curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$CF$p" "$@"; }
@@ -171,22 +175,24 @@ users)
     }' "$1" >>"$K/row/shedby.jsonl" 2>>"$L/shedby.log" || true; }
   shedby users-before
   trap 'shedby users-after' EXIT
-  PAR=${CAL_PAR:-8} node tests/m7/wp4/load/users.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$(jq -r .name "$K/row/seed.json")" "$K/row/m7w.pat" "${CAL_USERS:-900}" >"$L/users.log" 2>&1 ||
+  PAR=${CAL_PAR:-8} node tests/m7/wp4/load/users.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$(jq -r .name "$K/row/seed.json")" "$K/row/m7w.pat" "${CAL_USERS:-720}" >"$L/users.log" 2>&1 ||
     { tail -n 5 "$L/users.log" | scrub; exit 1; }
   tail -n 1 "$L/users.log"
   ;;
 cal)
   # BF-62's calibration (`tests/m7/results/m7-wp4-bf62.md`, "Calibration row"; the lead's GO, 2026-12-06): the Worker
   # load client (`tests/m7/wp4/load/`) as `$P-load`, with the `users` step's users, then BF-62's mix at
-  # CAL_STEPS. The client stops its load at CAL_STOP_LOAD dollars of the prefix; the chain's STOP still holds.
+  # CAL_STEPS. Its stop, CAL_STOP_LOAD dollars, is on the prefix's total since the row's start: before the load it drops
+  # steps from the top that would not fit (`plan.mjs` `fitSteps`), and during it stops the load there. The chain's STOP
+  # still holds. 720 users over 240 clients keep each user at 48.75 writes a minute at 300/s, under DEMOTE_PER_MIN.
   # One directory for both: deploy writes load.token there and run reads it (the rerun's cal died on two).
   D=$K/row
   node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
   main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-bf62cal" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
   [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
-  LOAD=https://$P-load.$SUB.workers.dev EDGE=$GRAFT_EDGE REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json \
-    N=${CAL_N:-300} STEPS=${CAL_STEPS:-50:45,100:45,200:45,300:45} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
-    STOP_LOAD=${CAL_STOP_LOAD:-6} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
+  LOAD=$LOAD_URL EDGE=$GRAFT_EDGE REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json \
+    N=${CAL_N:-240} STEPS=${CAL_STEPS:-50:45,100:45,200:45,300:30} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
+    STOP_LOAD=${CAL_STOP_LOAD:-7} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
     node tests/m7/wp4/load/drive.mjs run "$D" >"$L/cal.log" 2>&1; e=$?
   grep -E '"(step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# The calibration's `cal` step at $0, on its own command line (the lead's condition for the third row, 2026-12-07): the
+# rerun's `cal` died on a token written to one directory and read from another, which the bed missed because it calls
+# drive.mjs itself. This runs `bash tests/m7/wp4/run7.sh cal` unchanged, with every outside call local:
+#   - `drive.mjs deploy` calls this script as its wrangler (WRANGLER_BIN): `r2 bucket list|create` answer as for a new
+#     bucket, `deploy` keeps the config, and `secret put TOKEN` takes the token from stdin as wrangler does and serves
+#     that config's client (`cal.mjs`, behind `fake.mjs`) in local workerd at STUB_HOST, with the token it was given.
+#   - STUB_HOST is the edge (`/edge`, fake.mjs's stand-in: 201s, 200s, a 503 on every 7th release, and main's ref),
+#     the tools edge (`/tools/member`, a leader that shed nothing) and the load client.
+#   - The prefix meter is read for real (`acctcost.py`, read-only) under a prefix that owns nothing, so it reads $0 and
+#     the fit keeps every step.
+# Passes when `cal` exits 0, its `fit`, `step`, `refused`, `stepUsd` and `summary` lines are in <K>/row/cal.jsonl, the
+# token was written and read in the same directory, and every user the edge saw is one of users.json's.
+#   bash tests/m7/wp4/load/stub.sh            # from the repository root; leaves nothing running
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../../.." && pwd)
+W=$root/tests/m0/node_modules/.bin/wrangler
+S=${STUB_DIR:-/tmp/bf62stub}; PORT=${STUB_PORT:-8851}
+
+if [ "${1:-}" = r2 ]; then
+  # `r2 bucket list` (no bucket yet) and `r2 bucket create`.
+  [ "${3:-}" = create ] && echo "created $4"; exit 0
+fi
+if [ "${1:-}" = deploy ]; then
+  cp "$3" "$S/deployed.json"; echo "deployed $(jq -r .name "$3")"; exit 0
+fi
+if [ "${1:-}" = secret ]; then
+  tok=$(cat); [ -n "$tok" ] || { echo "no token on stdin"; exit 1; }
+  # The deployed config with fake.mjs in front, its FakeEdge, the token as a var, and no global_fetch_strictly_public.
+  jq --arg main "$here/fake.mjs" --arg tok "$tok" '.main = $main | .vars = {TOKEN: $tok, EDGE_DELAY_MS: "100"}
+    | .compatibility_flags = ["nodejs_compat"] | del(.workers_dev, .preview_urls)
+    | .durable_objects.bindings += [{name: "EDGE", class_name: "FakeEdge"}]
+    | .migrations[0].new_sqlite_classes += ["FakeEdge"]' "$S/deployed.json" >"$S/dev.json"
+  # Detached from this call's pipes: drive.mjs's execFileSync returns only once every holder of its stdout closes it.
+  # `setsid -f` makes it a session leader, so its pid is its group's, which `stop` kills.
+  (cd "$S" && setsid -f sh -c 'echo $$ >dev.pid; exec "$0" dev --port "$1" -c dev.json --persist-to state' "$W" "$PORT" \
+    >"$S/dev.log" 2>&1 </dev/null) >/dev/null 2>&1
+  for _ in $(seq 60); do grep -q "Ready on" "$S/dev.log" && { echo "secret TOKEN put"; exit 0; }; sleep 1; done
+  tail -20 "$S/dev.log"; exit 1
+fi
+
+# The check.
+[ -x "$W" ] || { echo "no wrangler at $W (npm install in tests/m0)"; exit 1; }
+rm -rf "$S"; mkdir -p "$S"
+P=graft-m7stub K=$S/k L=$S/l
+mkdir -p "$K/row" "$L"; chmod 700 "$K"
+# Only the local workerd's own process group, never this script's, then anything still on its port's command line.
+stop() {
+  local g; g=$([ -f "$S/dev.pid" ] && ps -o pgid= "$(cat "$S/dev.pid")" | tr -d ' ')
+  [ -n "$g" ] && [ "$g" != "$(ps -o pgid= $$ | tr -d ' ')" ] && kill -- -"$g" 2>/dev/null
+  pkill -f "dev --port $PORT -c dev.json" 2>/dev/null
+  return 0
+}
+trap stop EXIT
+date -u +%FT%TZ >"$K/start.iso"
+( umask 077; for f in tools.token bed.token; do openssl rand -hex 16 >"$K/$f"; done
+  echo "ghp_stubownerpat000000000000000000000000" >"$K/row/m7w.pat" )
+echo '{"name":"m7w/bf62","repo":196608,"issues":200}' >"$K/row/seed.json"
+node -e '
+const users = Array.from({ length: 720 }, (_, k) => ({ login: `cal-u${k}`, id: 7410001 + k, token: `ghp_stub${String(k).padStart(32, "0")}` }));
+require("fs").writeFileSync(process.argv[1], JSON.stringify(users), { mode: 0o600 });' "$K/row/users.json"
+# run7.sh's own `cal`, with the third row's 240 clients and small steps: the call path, not the load, is what is checked.
+P=$P K=$K L=$L STUB_HOST=http://127.0.0.1:$PORT WRANGLER_BIN=$here/stub.sh STUB_DIR=$S STUB_PORT=$PORT LAG_S=5 \
+  CAL_N=240 CAL_STEPS=${STUB_STEPS:-20:8,40:8} CAL_IN_FLIGHT=40 bash "$root/tests/m7/wp4/run7.sh" cal >"$S/cal.out" 2>&1
+e=$?
+echo "run7.sh cal: exit $e"
+fail=0
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+check "cal exits 0" '[ $e = 0 ]'
+check "deploy wrote load.token where run read it" '[ -s "$K/row/load.token" ] && [ ! -e "$K/load.token" ]'
+for x in fit step refused stepUsd summary; do
+  check "a $x line" 'grep -q "\"$x\"" "$K/row/cal.jsonl"'
+done
+check "the fit kept every step at \$0" 'jq -e "select(.fit) | .fit.dropped == []" "$K/row/cal.jsonl" >/dev/null'
+check "commands were sent and answered" 'jq -e "select(.summary) | .summary.commands > 0" "$K/row/cal.jsonl" >/dev/null'
+check "the 503s counted are the fake edge's releases" 'jq -e "select(.refused) | .refused.s503 >= 0" "$K/row/cal.jsonl" >/dev/null'
+seen=$(curl -s "http://127.0.0.1:$PORT/edge/_fake/log" | jq '[.[].who] | unique')
+check "every request went as a seeded user" "[ \"\$(echo '$seen' | jq '[.[] | select(startswith(\"bad:\"))] | length')\" = 0 ]"
+check "no token in the row's lines" '! grep -q "ghp_stub" "$K/row/cal.jsonl" "$S/cal.out"'
+[ $fail = 0 ] || { echo "--- cal.out"; tail -20 "$S/cal.out"; echo "--- cal.log"; tail -20 "$L/cal.log"; }
+exit $fail

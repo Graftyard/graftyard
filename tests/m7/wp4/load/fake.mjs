@@ -23,6 +23,7 @@ export class FakeEdge extends DurableObject {
     await sleep(Number(this.env.EDGE_DELAY_MS ?? 20));
     const p = url.pathname, n = ++this.n;
     const sha = (n * 2654435761 % 2 ** 32).toString(16).padStart(40, "0");
+    if (req.method === "GET" && p.endsWith("/git/ref/heads/main")) return Response.json({ ref: "refs/heads/main", object: { sha: "a".repeat(40), type: "commit" } });
     if (req.method === "POST" && p.endsWith("/comments")) return Response.json({ id: n }, { status: 201 });
     if (req.method === "POST" && p.endsWith("/issues")) return Response.json({ number: 1000 + n }, { status: 201 });
     if (req.method === "POST" && /\/git\/(refs|trees|commits)$/.test(p)) return Response.json({ sha }, { status: 201 });
@@ -38,6 +39,8 @@ export class FakeEdge extends DurableObject {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    // stub.sh's tools edge: every member answers as a leader at term 1 that shed nothing, so the driver's watch runs.
+    if (url.pathname === "/tools/member") return Response.json({ status: 200, v: { role: "leader", term: 1, shedReads: 0, shedBy: { rebuild: 0 } } });
     if (url.pathname.startsWith("/edge/")) {
       const u = new URL(req.url); u.pathname = u.pathname.slice(5);
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();

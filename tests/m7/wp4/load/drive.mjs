@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, perUserPerMin, refusedTable, stepAt, stepsMs, summarize } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize } from "./plan.mjs";
 
 const here = dirname(new URL(import.meta.url).pathname);
 const root = join(here, "../../../..");
@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (cmd === "deploy") {
   const [prefix, out] = args;
-  const name = `${prefix}-load`, W = join(root, "tests/m0/node_modules/.bin/wrangler");
+  const name = `${prefix}-load`, W = process.env.WRANGLER_BIN ?? join(root, "tests/m0/node_modules/.bin/wrangler");
   mkdirSync(join(here, ".gen"), { recursive: true });
   const cfgPath = join(here, ".gen", `${name}.json`);
   writeFileSync(cfgPath, JSON.stringify({ ...config({ name }), main: join(here, "cal.mjs") }, null, 1));
@@ -42,7 +42,7 @@ const [out] = args;
 const env = process.env;
 const LOAD = env.LOAD, TOKEN = readFileSync(join(out, "load.token"), "utf8").trim();
 const users = JSON.parse(readFileSync(env.USERS, "utf8")).filter((u) => u.joined !== false).map(({ login, token }) => ({ login, token }));
-const steps = (env.STEPS ?? "50:45,100:45,200:45,300:60").split(",").map((s) => s.split(":").map(Number));
+const planned = (env.STEPS ?? "50:45,100:45,200:45,300:60").split(",").map((s) => s.split(":").map(Number));
 const n = Number(env.N ?? 200), STOP_LOAD = Number(env.STOP_LOAD ?? 7);
 const OUT = join(out, "cal.jsonl");
 const secrets = [TOKEN, ...users.map((u) => u.token)];
@@ -51,6 +51,27 @@ const ev = (v) => {
   if (secrets.some((s) => line.includes(s))) throw new Error("a secret reached a log line");
   appendFileSync(OUT, line + "\n"); console.log(line.slice(0, 600));
 };
+// The prefix's spend since the row's start, or null when the read failed; with `to`, over [from, to) only.
+const spend = (from = undefined, to = undefined) => {
+  if (!env.P) return null;
+  try {
+    from ??= readFileSync(join(env.M7W4, "start.iso"), "utf8").trim();
+    const o = execFileSync("python3", [join(root, "tests/fanout/acctcost.py"), from, ...(to ? [to] : [])],
+      { env: { ...env, PREFIX: `${env.P}-` }, encoding: "utf8", timeout: 110_000 });
+    return JSON.parse(o.split("\n")[0]).prefix_usd;
+  } catch { return null; }
+};
+// The load stop is on the prefix meter's total since the row's start, users and install included: a step runs only if
+// the spend now plus the kept steps' commands at USD_PER_M (run 7's $189 a million) comes in under STOP_LOAD; steps
+// are dropped from the top (the lead's condition for the third calibration row, 2026-12-07). A meter that cannot be
+// read starts no load. A run with no prefix (P unset: a local bed, or the $0 call-path check) has no meter and skips it.
+const spend0 = spend();
+const fit = !env.P ? { kept: planned, dropped: [], projected: null }
+  : spend0 === null ? null : fitSteps(planned, spend0, STOP_LOAD, Number(env.USD_PER_M ?? 189));
+if (!fit) throw new Error("the prefix meter could not be read; no load");
+const steps = fit.kept;
+ev({ fit: { spend0, stopLoad: STOP_LOAD, planned, kept: steps, dropped: fit.dropped, projected: fit.projected } });
+if (!steps.length) throw new Error(`no step fits under $${STOP_LOAD} from $${spend0}`);
 // DEMOTE_PER_MIN: every user stays Human only under 60 writes a minute at the top step's rate, in the client with the
 // fewest users (each client sends rate / n over its own users).
 const top = Math.max(...steps.map(([r]) => r)), fewest = Math.floor(users.length / n);
@@ -67,14 +88,6 @@ async function call(path, body, timeout = 120_000) {
     } catch (e) { if (i >= 3) throw e; await sleep(2000 * (i + 1)); }
   }
 }
-const spend = () => {
-  if (!env.P) return null;
-  try {
-    const o = execFileSync("python3", [join(root, "tests/fanout/acctcost.py"), readFileSync(join(env.M7W4, "start.iso"), "utf8").trim()],
-      { env: { ...env, PREFIX: `${env.P}-` }, encoding: "utf8", timeout: 110_000 });
-    return JSON.parse(o.split("\n")[0]).prefix_usd;
-  } catch { return null; }
-};
 // Each voter's role, term and per-gate shed counts (`shedBy`, by `host::SHED_GATES`), so a step's sheds name their
 // gate and member.
 const voters = async () => {
@@ -94,8 +107,6 @@ const shedSince = (now, was) => now?.shedBy && was?.shedBy
 const run = `cal${Date.now().toString(36)}`, t0 = Date.now() + 30_000;
 const spec = { run, n, t0, steps, edge: env.EDGE, repo: env.REPO, main: env.MAIN, users, issues: Number(env.ISSUES ?? 196),
   firstIssue: Number(env.FIRST_ISSUE ?? 4), issueCap: Number(env.ISSUE_CAP ?? 1), mix: env.MIX ?? "bf62", maxInFlight: Number(env.MAX_IN_FLIGHT ?? 12) };
-// The prefix's spend before the load and after it prices a command at this mix (`summary.usdPerCommand`).
-const spend0 = spend();
 ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.toFixed(1), maxInFlight: spec.maxInFlight, spend: spend0 } });
 await call("/start", { spec }, 300_000);
 const end = t0 + stepsMs(steps);
@@ -146,8 +157,20 @@ for (const row of table) ev({ step: row });
 for (const row of refusedTable(sums, steps)) ev({ refused: { ...row, gates: gates[row.step] } });
 // The meter lags by minutes: the last read waits LAG_S (300) after the load's end.
 await sleep(Number(env.LAG_S ?? 300) * 1000);
+// Each step's own window on the meter, read after the lag: its dollars a thousand commands. The meter's rows are
+// timed by when the work ran, at a granularity of about a minute [unverified], so a 45 s step's window can take some
+// of its neighbours'; the whole load's window, from t0 to the load's end plus one minute, is the firmer figure.
+const iso = (ms) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.000Z$/, "Z");
+let at = t0;
+for (const [k, [rate, seconds]] of steps.entries()) {
+  const usd = spend(iso(at), iso(at + seconds * 1000)), c = samples.filter((s) => s[1].startsWith("cmd:") && s[4] === k).length;
+  ev({ stepUsd: { step: k, rate, seconds, commands: c, usd, usdPer1000: usd !== null && c ? +((usd * 1000) / c).toFixed(4) : null } });
+  at += seconds * 1000;
+}
+const loadUsd = spend(iso(t0), iso(at + 60_000));
 const spend1 = spend(), cmds = samples.filter((s) => s[1].startsWith("cmd:")).length;
-ev({ summary: { run, clients: sums.length, of: n, stopped, terms: [...terms], spend0, spend1, commands: cmds,
+ev({ summary: { run, clients: sums.length, of: n, stopped, terms: [...terms], spend0, spend1, loadUsd, commands: cmds,
+  usdPer1000: loadUsd !== null && cmds ? +((loadUsd * 1000) / cmds).toFixed(4) : null,
   usdPerCommand: spend0 !== null && spend1 !== null && cmds ? +((spend1 - spend0) / cmds).toExponential(3) : null, cutAtTail: sums.reduce((s, x) => s + (x.cutAtTail ?? 0), 0),
   maxLagMs: Math.max(0, ...sums.map((s) => s.lagMs?.max ?? 0)), maxSlotWaitMs: Math.max(0, ...sums.map((s) => s.slotWaits?.max ?? 0)),
   errors: Object.fromEntries(Object.entries(errors).sort((a, b) => b[1] - a[1]).slice(0, 25)) } });

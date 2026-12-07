@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, kindOf, perUserPerMin, refusedTable, shedReason, stepAt, summarize, usersFor } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, fitSteps, kindOf, perUserPerMin, refusedTable, shedReason, stepAt, summarize, usersFor } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -58,6 +58,17 @@ test("steps and users split as the driver relies on", () => {
   assert.ok(Math.max(...all.map((u) => u.length)) - Math.min(...all.map((u) => u.length)) <= 1);
   // 300 a second over 300 users at 1.95 writes a command is 117 a minute each: past DEMOTE_PER_MIN. 600 users is 58.5.
   assert.ok(perUserPerMin(300, 300, WRITES_PER_COMMAND) > 60 && perUserPerMin(300, 600, WRITES_PER_COMMAND) < 60);
+});
+
+test("the load's steps fit under its stop with the spend already on the meter", () => {
+  // The third row's plan at $189 a million: $0.425, $0.851, $1.701 and $1.701, $4.678 in all.
+  const plan = [[50, 45], [100, 45], [200, 45], [300, 30]];
+  assert.deepEqual(fitSteps(plan, 1.8, 7, 189), { kept: plan, dropped: [], projected: 6.48 });
+  // $2.40 after users: all four would reach $7.08, so the 300/s step goes, though it is not the costliest.
+  assert.deepEqual(fitSteps(plan, 2.4, 7, 189), { kept: plan.slice(0, 3), dropped: [[300, 30]], projected: 5.38 });
+  // At the stop exactly, a step does not run.
+  assert.deepEqual(fitSteps([[100, 10]], 6.811, 7, 189).kept, []);
+  assert.deepEqual(fitSteps(plan, 6.9, 7, 189), { kept: [], dropped: plan, projected: 6.9 });
 });
 
 test("shed reasons read as the edge words them", () => {
