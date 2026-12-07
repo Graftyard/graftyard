@@ -251,6 +251,10 @@ enum PacksCmd {
         delete: bool,
         #[arg(long, default_value = "orphans.json")]
         out: PathBuf,
+        /// An earlier report (--out) of these networks, such as the dry run's: a network whose plan now would delete
+        /// more in any bucket, or sees fewer marked packs, stops the command before it deletes anything there.
+        #[arg(long)]
+        expect: Option<PathBuf>,
     },
 }
 
@@ -1200,9 +1204,17 @@ fn run(cli: Cli) -> Res<()> {
                 },
             )
         }
-        Cmd::Packs { cmd: PacksCmd::Orphans { networks, edge, token, delete, out } } => {
-            orphans::run(config, orphans::Args { networks: &networks, edge: &edge, token: &token, delete, out: &out })
-        }
+        Cmd::Packs { cmd: PacksCmd::Orphans { networks, edge, token, delete, out, expect } } => orphans::run(
+            config,
+            orphans::Args {
+                networks: &networks,
+                edge: &edge,
+                token: &token,
+                delete,
+                out: &out,
+                expect: expect.as_deref(),
+            },
+        ),
         Cmd::Restore { cmd: RestoreCmd::Plan { cutoff, bucket, dir, out } } => {
             let src = match dir {
                 Some(d) => restore::Source::Dir(d),

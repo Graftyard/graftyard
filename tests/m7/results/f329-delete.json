@@ -1,0 +1,520 @@
+{
+  "attempt_131394_1": {
+    "deleted": 1083,
+    "stopped": "site a, a TLS connect failure on one DELETE (os error 11); nothing else failed",
+    "verify": {
+      "at": 1796616206189,
+      "delete": false,
+      "networks": [
+        {
+          "by_bucket": {
+            "graft-m2b-site-a-packs": {
+              "bytes": 318826775,
+              "objects": 2079,
+              "packs": 2079
+            },
+            "graft-m2b-site-b-packs": {
+              "bytes": 454509525,
+              "objects": 3145,
+              "packs": 3145
+            },
+            "graft-m2b-site-c-packs": {
+              "bytes": 456786752,
+              "objects": 3153,
+              "packs": 3153
+            }
+          },
+          "delete": {
+            "bytes": 1230123052,
+            "objects": 8377,
+            "packs": 3162
+          },
+          "marked": 1236,
+          "named": 1236,
+          "named_unmarked": 0,
+          "network": 131394,
+          "no_meta": 0,
+          "open_window": 0,
+          "rows": {
+            "repo:131394": 1425
+          },
+          "young": 0
+        }
+      ],
+      "refused": []
+    }
+  },
+  "dry_131410": {
+    "at": 1796615772337,
+    "delete": false,
+    "networks": [
+      {
+        "by_bucket": {
+          "graft-m2b-site-a-packs": {
+            "bytes": 301259429,
+            "objects": 878,
+            "packs": 878
+          },
+          "graft-m2b-site-b-packs": {
+            "bytes": 298204183,
+            "objects": 807,
+            "packs": 807
+          },
+          "graft-m2b-site-c-packs": {
+            "bytes": 300552715,
+            "objects": 864,
+            "packs": 864
+          }
+        },
+        "delete": {
+          "bytes": 900016327,
+          "objects": 2549,
+          "packs": 879
+        },
+        "marked": 4156,
+        "named": 4156,
+        "named_unmarked": 0,
+        "network": 131410,
+        "no_meta": 0,
+        "open_window": 0,
+        "rows": {
+          "repo:131410": 2792
+        },
+        "young": 0
+      }
+    ],
+    "refused": []
+  },
+  "networks": [
+    {
+      "delete_run": {
+        "at": 1796618197986,
+        "delete": true,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 318826775,
+                "objects": 2079,
+                "packs": 2079
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 454509525,
+                "objects": 3145,
+                "packs": 3145
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 456786752,
+                "objects": 3153,
+                "packs": 3153
+              }
+            },
+            "delete": {
+              "bytes": 1230123052,
+              "objects": 8377,
+              "packs": 3162
+            },
+            "deleted": 8377,
+            "marked": 1236,
+            "named": 1236,
+            "named_unmarked": 0,
+            "network": 131394,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131394": 1425
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      },
+      "network": 131394,
+      "verify_run": {
+        "at": 1796618229400,
+        "delete": false,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              }
+            },
+            "delete": {
+              "bytes": 0,
+              "objects": 0,
+              "packs": 0
+            },
+            "marked": 1236,
+            "named": 1236,
+            "named_unmarked": 0,
+            "network": 131394,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131394": 1425
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      }
+    },
+    {
+      "delete_run": {
+        "at": 1796619365630,
+        "delete": true,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 736016410,
+                "objects": 1558,
+                "packs": 1558
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 735360157,
+                "objects": 1541,
+                "packs": 1541
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 735194141,
+                "objects": 1542,
+                "packs": 1542
+              }
+            },
+            "delete": {
+              "bytes": 2206570708,
+              "objects": 4641,
+              "packs": 1559
+            },
+            "deleted": 4641,
+            "marked": 4332,
+            "named": 4332,
+            "named_unmarked": 0,
+            "network": 131396,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131396": 2661
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      },
+      "network": 131396,
+      "verify_run": {
+        "at": 1796619515644,
+        "delete": false,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              }
+            },
+            "delete": {
+              "bytes": 0,
+              "objects": 0,
+              "packs": 0
+            },
+            "marked": 4332,
+            "named": 4332,
+            "named_unmarked": 0,
+            "network": 131396,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131396": 2663
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      }
+    },
+    {
+      "delete_run": {
+        "at": 1796620886440,
+        "delete": true,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 595438116,
+                "objects": 2094,
+                "packs": 2094
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 589116027,
+                "objects": 1943,
+                "packs": 1943
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 593655270,
+                "objects": 2051,
+                "packs": 2051
+              }
+            },
+            "delete": {
+              "bytes": 1778209413,
+              "objects": 6088,
+              "packs": 2094
+            },
+            "deleted": 6088,
+            "marked": 2951,
+            "named": 2951,
+            "named_unmarked": 0,
+            "network": 131406,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131406": 2583
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      },
+      "network": 131406,
+      "verify_run": {
+        "at": 1796620977646,
+        "delete": false,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              }
+            },
+            "delete": {
+              "bytes": 0,
+              "objects": 0,
+              "packs": 0
+            },
+            "marked": 2951,
+            "named": 2951,
+            "named_unmarked": 0,
+            "network": 131406,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131406": 2583
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      }
+    },
+    {
+      "delete_run": {
+        "at": 1796621779885,
+        "delete": true,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 694959628,
+                "objects": 1094,
+                "packs": 1093
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 694131052,
+                "objects": 1077,
+                "packs": 1076
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 693303121,
+                "objects": 1054,
+                "packs": 1053
+              }
+            },
+            "delete": {
+              "bytes": 2082393801,
+              "objects": 3225,
+              "packs": 1094
+            },
+            "deleted": 3225,
+            "marked": 2572,
+            "named": 2572,
+            "named_unmarked": 0,
+            "network": 131408,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131408": 2811
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      },
+      "network": 131408,
+      "verify_run": {
+        "at": 1796621889148,
+        "delete": false,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              }
+            },
+            "delete": {
+              "bytes": 0,
+              "objects": 0,
+              "packs": 0
+            },
+            "marked": 2572,
+            "named": 2572,
+            "named_unmarked": 0,
+            "network": 131408,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131408": 2811
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      }
+    },
+    {
+      "delete_run": {
+        "at": 1796622563832,
+        "delete": true,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 301259429,
+                "objects": 878,
+                "packs": 878
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 298204183,
+                "objects": 807,
+                "packs": 807
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 300552715,
+                "objects": 864,
+                "packs": 864
+              }
+            },
+            "delete": {
+              "bytes": 900016327,
+              "objects": 2549,
+              "packs": 879
+            },
+            "deleted": 2549,
+            "marked": 4156,
+            "named": 4156,
+            "named_unmarked": 0,
+            "network": 131410,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131410": 2796
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      },
+      "network": 131410,
+      "verify_run": {
+        "at": 1796622689075,
+        "delete": false,
+        "networks": [
+          {
+            "by_bucket": {
+              "graft-m2b-site-a-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-b-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              },
+              "graft-m2b-site-c-packs": {
+                "bytes": 0,
+                "objects": 0,
+                "packs": 0
+              }
+            },
+            "delete": {
+              "bytes": 0,
+              "objects": 0,
+              "packs": 0
+            },
+            "marked": 4156,
+            "named": 4156,
+            "named_unmarked": 0,
+            "network": 131410,
+            "no_meta": 0,
+            "open_window": 0,
+            "rows": {
+              "repo:131410": 2796
+            },
+            "young": 0
+          }
+        ],
+        "refused": []
+      }
+    }
+  ]
+}
