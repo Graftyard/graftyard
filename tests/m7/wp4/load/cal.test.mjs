@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, fitSteps, kindOf, perUserPerMin, refusedTable, shedReason, stepAt, summarize, usersFor } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, fitSteps, kindOf, perUserPerMin, refusedTable, shedReason, stepAt, summarize, usersFor, writesPerCommand } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -35,6 +35,7 @@ test("the mix is row.mjs one(i)'s", () => {
   // steps with a merge, as row.mjs's `else if (r < 90)` makes them.
   assert.deepEqual(count(100), { comment: 7000, issue: 100, "branch+merge": 1400, branch: 500, release: 1000 });
   assert.ok(Math.abs(WRITES_PER_COMMAND - 1.95) < 1e-9);
+  assert.ok(Math.abs(writesPerCommand(true) - 2.1) < 1e-9 && writesPerCommand(false) === WRITES_PER_COMMAND);
   // The client's order (`cal.mjs`: steps of 37 through the 100): any 60 consecutive commands hold 10 to 14 of the 20 (12 on average)
   // branch steps, where in order (step 1) some 60 hold all 20, and every 100 hold the whole mix.
   for (const [step, lo, hi] of [[37, 10, 14], [1, 0, 20]]) {
@@ -108,7 +109,7 @@ test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 h
   const users = Array.from({ length: 40 }, (_, k) => ({ login: `u${k}`, token: `ghp_secrettest${String(k).padStart(4, "0")}` }));
   const n = 4, steps = [[10, 6], [20, 6]], t0 = Date.now() + 3_000;
   await post("/start", { spec: { run: "rt", n, t0, steps, edge: `http://${w.address}:${w.port}/edge`, repo: "o/r", main: "a".repeat(40),
-    users, issues: 50, firstIssue: 4, issueCap: 5, maxInFlight: 40 } });
+    users, issues: 50, firstIssue: 4, issueCap: 5, maxInFlight: 40, deleteMerged: true } });
   let ps;
   for (let k = 0; k < 90; k++) {
     await new Promise((r) => setTimeout(r, 1_000));
@@ -142,6 +143,11 @@ test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 h
   assert.ok(opened > 0 && opened <= n * 5 && opened === samples.filter((s) => s[1] === "issue").length, `issues ${opened}`);
   const order = log.filter((e) => /\/git\/|\/pulls$/.test(e.path)).map((e) => `${e.method} ${e.path.replace(/.*\/repos\/o\/r/, "").replace(/heads\/.*/, "heads/b")}`);
   assert.equal(order[0], "POST /git/refs");
+  // Each merged branch step deletes its head branch, after its merge and only then (`deleteMerged`).
+  const merges = log.filter((e) => e.method === "PUT" && e.path.endsWith("/merge")).length;
+  const deletes = log.filter((e) => e.method === "DELETE" && /\/git\/refs\/heads\/load\//.test(e.path));
+  assert.ok(merges > 0 && deletes.length === merges, `merges ${merges}, deletes ${deletes.length}`);
+  assert.equal(samples.filter((s) => s[1] === "unref").length, merges);
   // The table's 503 count is the edge's.
   const edge503 = log.filter((e) => e.path.endsWith("/releases")).length;
   assert.equal(samples.filter((s) => s[1] === "release").length, edge503);

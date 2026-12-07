@@ -30,6 +30,7 @@ export class FakeEdge extends DurableObject {
     if (req.method === "PATCH" && p.includes("/git/refs/heads/")) return Response.json({ object: { sha } });
     if (req.method === "POST" && p.endsWith("/pulls")) return Response.json({ number: 5000 + n }, { status: 201 });
     if (req.method === "PUT" && p.endsWith("/merge")) return Response.json({ merged: true });
+    if (req.method === "DELETE" && p.includes("/git/refs/heads/")) return new Response(null, { status: 204 });
     // Every 7th release is a 503, so the table's 503 count is checked against the edge's.
     if (req.method === "POST" && p.endsWith("/releases")) return n % 7 ? Response.json({ id: n }, { status: 201 }) : Response.json({ message: "the repository's tier rows did not answer; retry (repo:1: every member asked shed the read: overloaded)" }, { status: 503 });
     return Response.json({ message: "Not Found" }, { status: 404 });

@@ -779,6 +779,79 @@ func snapshot(net, rp, refns string, forks []string, env []string) (refSnap, err
 	return s, nil
 }
 
+// snapshotNamed is snapshot for a detail-only validate (a REST ref write): it reads only each update's ref and HEAD,
+// the refs its answer reads, so an update's new commits are those its new tip reaches and no old tip and not HEAD
+// reaches, as design/DESIGN.md defines them (Shape, `GitCacheShard::validate`). Its fast-forward, merge base and paths
+// read those refs alone either way (a fork-mode base, `basehead`, `details` reads itself). `behind` stays conservative:
+// a new commit no named ref reaches holds the write for a catch-up, as one no ref reached did. Reading every ref made
+// each ref write's cost linear in the network's refs: 10 a second on one CPU at 10,000 refs (decisions/DECISIONS.md,
+// "`named-refs`").
+func snapshotNamed(net, rp, refns string, forks []string, us []update, env []string) (refSnap, error) {
+	prefix := ""
+	if refns != "" {
+		prefix = "refs/namespaces/" + refns + "/"
+	}
+	// Each name read, by its full name, and its key in refs (the prefix stripped).
+	names := map[string]string{}
+	for _, u := range us {
+		// A root write's view hides the forks' namespaces, as snapshot does.
+		if prefix == "" && inForks(u.Ref, forks) {
+			continue
+		}
+		names[prefix+u.Ref] = u.Ref
+	}
+	if prefix != "" {
+		names[prefix+"HEAD"] = "HEAD"
+	}
+	args := []string{"for-each-ref", "--format=%(objectname) %(refname)"}
+	for name := range names {
+		args = append(args, name)
+	}
+	rl := refsLock(net)
+	rl.RLock()
+	var out, head []byte
+	var err error
+	// With no name, for-each-ref would list every ref.
+	if len(names) > 0 {
+		out, err = git(rp, env, nil, args...)
+	}
+	if err == nil && prefix == "" {
+		// Unborn or missing, HEAD prints nothing, as it is absent from snapshot's listing.
+		head, _ = git(rp, env, nil, "rev-parse", "-q", "--verify", "HEAD")
+	}
+	rl.RUnlock()
+	if err != nil {
+		return refSnap{}, err
+	}
+	s := refSnap{refs: map[string]string{}}
+	var b strings.Builder
+	b.WriteString("--not\n")
+	seen := map[string]bool{}
+	cut := func(oid string) {
+		if !seen[oid] {
+			seen[oid] = true
+			b.WriteString(oid + "\n")
+		}
+	}
+	if h := strings.TrimSpace(string(head)); hexRe.MatchString(h) {
+		s.refs["HEAD"] = h
+		cut(h)
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		// A pattern also lists the refs below it (refs/heads/a lists refs/heads/a/b): only the exact name counts.
+		f := strings.Fields(l)
+		if len(f) != 2 {
+			continue
+		}
+		if key, ok := names[f[1]]; ok {
+			s.refs[key] = f[0]
+			cut(f[0])
+		}
+	}
+	s.tail = b.String()
+	return s, nil
+}
+
 // not is rev-list's stdin tail that excludes everything the snapshot's refs reach, as `--not --all` does for the
 // refs as they are when git reads them.
 func (s refSnap) not() string { return s.tail }
@@ -1252,7 +1325,16 @@ func handleValidate(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	snap, err := snapshot(net, rp, refns, forks, validateEnv)
+	// Only the refs the answer reads (`named-refs`): a detail-only validate (a REST ref write) its updates' refs and
+	// HEAD (`snapshotNamed`); a pack with no tips and no updates (a `rest:git` object write) none; any other every ref,
+	// which its connectivity check needs.
+	var snap refSnap
+	switch {
+	case n == 0 && len(updates) > 0:
+		snap, err = snapshotNamed(net, rp, refns, forks, updates, validateEnv)
+	case len(tips) > 0 || len(updates) > 0:
+		snap, err = snapshot(net, rp, refns, forks, validateEnv)
+	}
 	if err != nil {
 		fail(w, 500, "%v", err)
 		return
