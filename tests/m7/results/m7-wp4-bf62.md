@@ -3161,3 +3161,67 @@ How the next row reads them:
 an empty 404. It retries on that answer only, and takes the CLI's "already installed" as success. A stub run of the
 loop took the retry on the 404 and passed on the second answer. The first-try 404 itself is in "F334 row (3)" above
 and is not chased further unless it recurs.
+
+## F334 row (4): turn, gate and open split at 100/s (2026-12-07, graft-m7cal, branch `f334-row4`, the lead's GO)
+
+960 users, `CAL_STEPS=50:45,100:90`, standard-4, STOP 8, CAL_STOP_LOAD 7, torn down on exit. The build is main
+`48b44b99` plus `f334-row4`: the slow-input line at most once a 100 ms per member with a count of the lines it
+skipped, and an `open high N` line with the open handlers by route at 200 and each 200 more. Raw:
+`tests/m7/raw/bf62-f334d/` (`cal.jsonl`, the samples, `shedby.jsonl`, `spend.log`, `marks.log`, the read-back in
+`down.txt`, every `repo:196608` line in `lines.jsonl`, and `poll.jsonl.gz`: each voter's role, term and raft
+`inputWait` every 10 s). Every time is Cloudflare's (the orb ran about 63 s ahead): 50/s 20:25:45Z, 100/s 20:26:30Z
+to 20:28:00Z.
+
+**Terms** [measured, `summary.terms` 2, 3, 4, all in the 100/s step]:
+- Site a stepped down on commit errors at 20:27:18Z.
+- Site b led term 3 and stepped down on commit errors at 20:27:32Z and 20:27:44Z.
+- Site a led term 4 from about 20:27:55Z.
+
+**Transit split** [measured, the followers' slow-input lines of 1 s or more]. Total is `turn` plus transit (the old
+transit); rest is transit less the gate's oldest unconfirmed transaction, floored at 0. Values are p50/p90/max in ms;
+each correlation is against total.
+
+| Window | Lines (skipped) | Total | Turn | Gate oldest | Open binding | Rest |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100/s calm, 20:26:30 to 20:27:20Z | 81 (39) | 3168/3760/4388 (0.89 transit) | 112/1139/2164 (0.69) | 685/2001/2558 (0.44) | 185/536/1088 (0.37) | 1808/3477/4022 (0.41) |
+| 100/s churn, 20:27:20 to 20:28:00Z | 119 (159) | 1997/4292/12444 (0.97 transit) | 0/0/2214 (0.31) | 1726/8334/10586 (-0.02) | 528/1188/2040 (0.16) | 342/2430/12232 (0.65) |
+| Tail, after 20:28:00Z | 84 | 1554/3378/4252 | 0/244/1112 (0.64) | 299/1632/2390 (0.46) | | 1186/2882/3877 (0.74) |
+
+- `open` ring was 0 on every line; the sites link by binding.
+- At 50/s only 2 lines reached 1 s; the poll read follower transit p50 336 to 633 ms and turn 0.
+- Where one call reached both followers (61 pairs), their transits differed by p50 111 ms, p90 190 ms, max 236 ms.
+
+**Neither open nor the gate tracks transit** [measured, 100/s]:
+- Transit p50 by open binding calls: 0 to 100 open 2842 ms, 100 to 300 2582 ms, 300 to 600 2907 ms, 600 and more
+  2489 ms. Binding calls reached 2,040 open, far past six, with transit flat; this matches "F334 remainder split":
+  stub fetches are not held by the six-connection limit, now on Cloudflare too.
+- Transit p50 by gate oldest: 0 to 500 ms 2812 ms, 500 to 2000 ms 2842 ms, 2000 ms and more 2410 ms.
+- So in the churn neither turn, gate nor open tracks transit; the rest does (0.65).
+
+**Where the rest sits** [inference, not yet measured]: the delay is after the fetch is issued, on the leader's side,
+since both followers see the same transit within about 0.1 s. The candidate is the leader's own backlog of open
+inbound handlers. Site a's `open high` lines read 600 at 20:26:41Z, 1,400 at 20:26:54Z (`/outcome` 780, `/commit` 580,
+`/outcome_by_request` 31, `/raft` 8) and 800 at 20:27:14Z [measured]; whether transit follows that count call by call
+is not logged [unverified].
+
+**503s** [measured, `summary.errors` and `shedby.jsonl`]:
+- 50/s: none.
+- 100/s: 941 in all: 440 unanswered, 295 shed, 206 `merge` "the git cache: warming".
+- The 100/s rate: sent 83.6/s, answered 64.5/s, 1,363 skipped.
+- Follower sheds: site 1 216 unanswered, site 2 283 unanswered.
+
+**Resets** [measured]: none. No "storage write failed" and no "exceeded its memory limit" line in the load window.
+- Followers logged `open high 200: /read 200` repeatedly.
+- Site b, as the new leader, logged `/commit 289, /read 111` at 20:27:24Z; site a logged `/commit 399` at 20:27:48Z.
+- Alarm slow lines reached 8154 ms; `sync` slow lines were 1745 ms (1,500 statements) at 20:26:46Z and two of 1000 ms.
+
+**Cost** [measured, `spend.log`, `down.txt`]:
+- $3.77 at the last read before teardown; $2.32 before the load; the load $1.12 for 9,763 commands.
+- The read-back after teardown is empty, and no graft-m7cal script remains.
+- The `users` step cost about $2.3, against $0.75 in row (3); the spend jumped between 20:03 and 20:12Z (do_rows
+  $0.35 to $1.37). `repo:196608`'s rows written during `users` match row (3) (leader 832k against 810k), so the extra
+  is not that chain [measured]. What wrote the rest is not known: the saved logs keep 2,000 events a minute
+  [unverified].
+
+**Next, at $0:** each member call also carries its sender's open inbound handlers (for example `x-graft-inbound`),
+so the slow-input line can test the leader's inbound backlog against transit call by call.
