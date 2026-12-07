@@ -51,7 +51,11 @@ install_side() { # $1: src|dst
     done || return 1
   done
   sites_json "$1"
-  local fmts; fmts=$(cat "$L/formats.txt")
+  # The edge's FORMATS_ENABLED: $L/formats.txt if the row put one there, else the list every M7-WP7 row ran with
+  # (tests/m7/wp7/formats.txt). Never empty: graft-m7f's first source deployed with FORMATS_ENABLED="" because
+  # $L/formats.txt was missing, and seed-a's repository create answered 503 (32.13 not enabled).
+  local fmts; fmts=$(cat "$L/formats.txt" 2>/dev/null || cat tests/m7/wp7/formats.txt)
+  [ -n "$fmts" ] || { echo "no FORMATS_ENABLED list"; return 1; }
   for try in 1 2; do  # a first deploy can upload and then read the new worker back as 10007; the second converges
     node tests/m1/integ/deploy-edge.mjs "$d/sites.json" "$P-$1-edge" --test-faults --anchor "$d/install.toml" --var "FORMATS_ENABLED=$fmts" --ssh-off ${2:+--export-bucket "$2"} && break
     [ $try = 2 ] && return 1; sleep 20
