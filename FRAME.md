@@ -564,3 +564,11 @@ The third calibration row (`tests/m7/results/m7-wp4-bf62.md`, "Calibration row, 
 
 - **The full row waits.** WP4 traces why `ref` and `tree` calls reach 70 to 100 s above about 95 commands a second, at $0, and brings the ceiling's cause, the lever that moves it most, and its cost.
 - **Then the lead brings the operator the full-row decision** with that trace: its cost, and whether the row can reach 300 commands a second. BF-62's 300 commands a second stays as written until then.
+
+### Operator decision, 2026-12-07, F309's window moves to the same afternoon
+
+> "Yes, run F309 today with the window at 11:45 Arizona"
+
+F309's two morning starts on 2026-12-07 stopped before the window, with production untouched: the source edge first deployed without its format list, and then plan-wait took two "no state/vault" errors for a stable plan (`tests/m7/results/f309-window-plan.md`, "The 2026-12-07 starts, and the whole-chain drill"). Both are fixed, and src-down now refuses an empty vault. The plan says the window's hour does not matter, because graft-m3f's SSH traffic shows no daily pattern.
+
+- **F309's window: 2026-12-07 at 18:45Z (11:45 Arizona)**, from main with the fixes, on the same plan and stops: $3, at most 10 minutes, and the automatic revert. If the pair has not reached hold by 18:45Z, the row tears down and does not open late.
