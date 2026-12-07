@@ -35,7 +35,7 @@ use crate::{
     AUTHZ_FORMAT, AUTHZ_FORMAT_V2, AUTHZ_FORMAT_V3, AUTHZ_FORMAT_V4, AUTHZ_FORMAT_V11, AUTHZ_FORMAT_V12,
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
-    AUTHZ_FORMAT_V25,
+    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -82,11 +82,15 @@ pub struct PendingFork {
     pub network: graftyard_types::NetworkId,
 }
 
-/// F324: pending forks by repository, a trailing part of the owner's tenant-key rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// F324: pending forks by repository, a trailing part of the owner's tenant-key rows, then M7-WP14's SCIM rows
+/// (format 0x12.26, `crate::scim`) as a trailing part, so a fold that never held one keeps 0x12.25's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PendingForks {
     pub forks: BTreeMap<RepoId, PendingFork>,
+    pub more: crate::scim::ScimRows,
 }
+
+tail_serde!(PendingForks { forks: BTreeMap<RepoId, PendingFork>, } more: crate::scim::ScimRows);
 
 /// Wire tags: postcard stores and sends the variants by position, JSON by name (`crates/git/tests/wire_tags.golden`).
 /// Add a variant only at the end: never insert, remove, reorder, or rename one.
@@ -264,6 +268,20 @@ pub enum AuthzEvent {
     ForkPending {
         repo: RepoId,
         row: Option<PendingFork>,
+    },
+    // ---- M7-WP14's SCIM, format 26, on the install's own chain only (`crate::scim`) ----
+    /// GHES's "Enable SCIM configuration" site setting.
+    Scim {
+        on: bool,
+    },
+    /// A provisioned user's row, or `None` when a hard deprovision drops it.
+    ScimUser {
+        account: AccountId,
+        row: Option<crate::scim::ScimUser>,
+    },
+    /// A hard deprovision: `account` is never provisioned again.
+    ScimDeleted {
+        account: AccountId,
     },
 }
 
@@ -501,6 +519,18 @@ impl Record for AuthzEvent {
             AuthzEvent::ForkPending { repo, row } => {
                 e.u8(29);
                 graftyard_fold::canon::write(e.0, &(repo, row));
+            }
+            AuthzEvent::Scim { on } => {
+                e.u8(30);
+                e.u8(u8::from(*on));
+            }
+            AuthzEvent::ScimUser { account, row } => {
+                e.u8(31);
+                graftyard_fold::canon::write(e.0, &(account, row));
+            }
+            AuthzEvent::ScimDeleted { account } => {
+                e.u8(32);
+                enc::account(&mut e, *account);
             }
         }
     }
@@ -760,6 +790,16 @@ impl ActionsRows {
             AuthzEvent::ForkPending { repo, row: None } => {
                 self.more.more.more.more.more.more.more.more.forks.remove(repo);
             }
+            AuthzEvent::Scim { on } => self.more.more.more.more.more.more.more.more.more.on = *on,
+            AuthzEvent::ScimUser { account, row: Some(r) } => {
+                self.more.more.more.more.more.more.more.more.more.users.insert(*account, r.clone());
+            }
+            AuthzEvent::ScimUser { account, row: None } => {
+                self.more.more.more.more.more.more.more.more.more.users.remove(account);
+            }
+            AuthzEvent::ScimDeleted { account } => {
+                self.more.more.more.more.more.more.more.more.more.deleted.insert(*account);
+            }
             _ => {}
         }
     }
@@ -978,6 +1018,8 @@ pub trait AuthzRead {
     fn tenant_key(&self, app: AppId) -> Option<&apps::AppKey>;
     /// F324: the fork's pending row, from its commit point until its chain is created.
     fn pending_fork(&self, repo: RepoId) -> Option<&PendingFork>;
+    /// M7-WP14: the install's SCIM rows (`crate::scim`); empty on any other chain.
+    fn scim(&self) -> &crate::scim::ScimRows;
     /// The enterprise an org belongs to, whose own `Authz` chain is a third dependency.
     fn enterprise(&self) -> Option<AccountId> {
         self.org().enterprise
@@ -1076,6 +1118,9 @@ impl AuthzRead for AuthzFold {
     }
     fn pending_fork(&self, repo: RepoId) -> Option<&PendingFork> {
         self.legacy().more.more.forks.get(&repo)
+    }
+    fn scim(&self) -> &crate::scim::ScimRows {
+        &self.legacy().more.more.more
     }
 }
 
@@ -1180,7 +1225,10 @@ where
         | AuthzEvent::ManifestCode { .. }
         | AuthzEvent::Legacy(_)
         | AuthzEvent::TenantAppKey { .. }
-        | AuthzEvent::ForkPending { .. } => {}
+        | AuthzEvent::ForkPending { .. }
+        | AuthzEvent::Scim { .. }
+        | AuthzEvent::ScimUser { .. }
+        | AuthzEvent::ScimDeleted { .. } => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
         AuthzEvent::Team(TeamEvent::Created { team, .. }) => t.ids.apply_assigned(team.0),
         AuthzEvent::Invitation(InvitationEvent::Sent { id, .. }) => t.ids.apply_assigned(id.0),
@@ -1277,6 +1325,9 @@ impl AuthzRead for AuthzScratch<'_> {
     fn pending_fork(&self, repo: RepoId) -> Option<&PendingFork> {
         self.actions.more.more.more.more.more.more.more.more.forks.get(&repo)
     }
+    fn scim(&self) -> &crate::scim::ScimRows {
+        &self.actions.more.more.more.more.more.more.more.more.more
+    }
 }
 
 /// Whether a new `Live` or `Reserved` entry for `repo` may take a key holding `prev`. `Reserved`, `Live`, and
@@ -1370,6 +1421,9 @@ impl Scratch for AuthzScratch<'_> {
                 | AuthzEvent::Legacy(_)
                 | AuthzEvent::TenantAppKey { .. }
                 | AuthzEvent::ForkPending { .. }
+                | AuthzEvent::Scim { .. }
+                | AuthzEvent::ScimUser { .. }
+                | AuthzEvent::ScimDeleted { .. }
         ) {
             self.actions.to_mut().write(ev);
         }
@@ -1428,6 +1482,19 @@ impl Scratch for AuthzScratch<'_> {
             }
             AuthzEvent::InstanceAuth(_) if !self.fold.owner.is_some_and(is_install_account) => {
                 Err("InstanceAuth off the install's own chain".into())
+            }
+            AuthzEvent::Scim { .. } | AuthzEvent::ScimUser { .. } | AuthzEvent::ScimDeleted { .. }
+                if !self.fold.owner.is_some_and(is_install_account) =>
+            {
+                Err("SCIM rows off the install's own chain".into())
+            }
+            AuthzEvent::ScimUser { account, row: Some(_) } if self.scim().deleted.contains(account) => {
+                Err(format!("{account:?} was hard-deprovisioned and is never provisioned again").into())
+            }
+            AuthzEvent::ScimUser { account, row: Some(r) }
+                if self.scim().external_holder(&r.profile.external_id, *account).is_some() =>
+            {
+                Err(format!("{account:?}'s externalId is held by another account").into())
             }
             AuthzEvent::Legacy(r) if self.actions.more.more.more.more.more.more.get(r.kind, &r.url).is_some() => {
                 Err(format!("{:?} {} has a legacy_id row", r.kind, r.url).into())
@@ -1857,6 +1924,22 @@ pub enum AuthzOp {
     ForkDone {
         repo: RepoId,
     },
+    // ---- M7-WP14's SCIM, format 26: a site admin's, on the install's own chain (`crate::scim`) ----
+    /// GHES's "Enable SCIM configuration". On needs a SAML `InstanceAuth` (`ScimNeedsSaml`); the same value writes
+    /// nothing.
+    SetScim {
+        on: bool,
+    },
+    /// One provisioned user's row: a `POST`, `PUT` or `PATCH` to `/scim/v2/enterprises/{e}/Users`. The same profile
+    /// writes nothing.
+    ScimPut {
+        account: AccountId,
+        profile: crate::scim::ScimProfile,
+    },
+    /// A `DELETE`: the row dropped and the account never provisioned again. A second one writes nothing.
+    ScimHardDelete {
+        account: AccountId,
+    },
 }
 
 /// `SetActionsSubstitution.pin_map` in a text format: `null` keeps, a digest approves, and `"withdraw"` withdraws.
@@ -1947,6 +2030,14 @@ pub enum AuthzErr {
     /// 422: the transfer or fork would cross a residency boundary (design/SHARED.md, Public service concerns,
     /// Residency).
     Residency,
+    /// A SCIM write while the install's SCIM setting is off (M7-WP14).
+    ScimOff,
+    /// 409 `uniqueness`: another account's row holds the `externalId`.
+    ScimTaken,
+    /// The account was hard-deprovisioned, so it is never provisioned again.
+    ScimGone,
+    /// SCIM turned on while the install does not sign in with SAML (GHES: SCIM "cannot mix" with LDAP or CAS).
+    ScimNeedsSaml,
 }
 
 impl Record for AuthzCmd {
@@ -2223,6 +2314,18 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
             e.u8(54);
             enc::repo(&mut e, *repo);
         }
+        AuthzOp::SetScim { on } => {
+            e.u8(55);
+            e.u8(u8::from(*on));
+        }
+        AuthzOp::ScimPut { account, profile } => {
+            e.u8(56);
+            graftyard_fold::canon::write(e.0, &(account, profile));
+        }
+        AuthzOp::ScimHardDelete { account } => {
+            e.u8(57);
+            enc::account(&mut e, *account);
+        }
     }
 }
 
@@ -2475,9 +2578,71 @@ impl AuthzCmd {
                 }
                 one(AuthzEvent::InstanceAuth(a.clone()), AuthzOut::Done)
             })(),
+            AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => {
+                self.decide_scim(s, actor)
+            }
             _ => return None,
         };
         Some(r)
+    }
+
+    /// M7-WP14's SCIM ops (`crate::scim`): a site admin's, on the install's own chain. Nothing here reads another
+    /// group, and no entry before 0x12.26 holds one of these ops, so the refusals bind no committed history.
+    fn decide_scim(&self, s: &AuthzScratch<'_>, actor: Option<UserId>) -> Decided {
+        let owner = s.owner().ok_or(AuthzErr::NotOpened)?;
+        if !is_install_account(owner) {
+            return Err(AuthzErr::NotInstall);
+        }
+        if !actor.is_some_and(|u| s.is_admin(u)) {
+            return Err(AuthzErr::Forbidden);
+        }
+        let rows = s.scim();
+        let none = || Ok((SmallVec::new(), AuthzOut::Done));
+        let ev = match &self.op {
+            AuthzOp::SetScim { on } => {
+                if *on && s.instance_auth().saml().is_none() {
+                    return Err(AuthzErr::ScimNeedsSaml);
+                }
+                if rows.on == *on {
+                    return none();
+                }
+                AuthzEvent::Scim { on: *on }
+            }
+            _ if !rows.on => return Err(AuthzErr::ScimOff),
+            AuthzOp::ScimPut { account, profile } => {
+                if !profile.fits() {
+                    return Err(AuthzErr::BadRecord);
+                }
+                if rows.deleted.contains(account) {
+                    return Err(AuthzErr::ScimGone);
+                }
+                if rows.external_holder(&profile.external_id, *account).is_some() {
+                    return Err(AuthzErr::ScimTaken);
+                }
+                let was = rows.users.get(account);
+                if was.is_some_and(|u| u.profile == *profile) {
+                    return none();
+                }
+                let created = was.map_or(s.at, |u| u.created);
+                let row = crate::scim::ScimUser { profile: profile.clone(), created, modified: s.at };
+                AuthzEvent::ScimUser { account: *account, row: Some(row) }
+            }
+            AuthzOp::ScimHardDelete { account } => {
+                if rows.deleted.contains(account) {
+                    return none();
+                }
+                if !rows.users.contains_key(account) {
+                    return Err(AuthzErr::NoRecord);
+                }
+                let evs = smallvec![
+                    AuthzEvent::ScimUser { account: *account, row: None },
+                    AuthzEvent::ScimDeleted { account: *account },
+                ];
+                return Ok((evs, AuthzOut::Done));
+            }
+            _ => unreachable!("only SCIM ops"),
+        };
+        Ok((smallvec![ev], AuthzOut::Done))
     }
 
     fn decide_op(
@@ -2662,7 +2827,12 @@ impl AuthzCmd {
                 }
                 Ok((smallvec![AuthzEvent::OAuthApp { client: *client, record: None }], AuthzOut::Done))
             }
-            AuthzOp::Accept { .. } | AuthzOp::Decline { .. } | AuthzOp::SetInstanceAuth(_) => {
+            AuthzOp::Accept { .. }
+            | AuthzOp::Decline { .. }
+            | AuthzOp::SetInstanceAuth(_)
+            | AuthzOp::SetScim { .. }
+            | AuthzOp::ScimPut { .. }
+            | AuthzOp::ScimHardDelete { .. } => {
                 unreachable!("decide_m3's")
             }
             AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
@@ -3129,6 +3299,7 @@ impl Command for AuthzCmd {
             AuthzOp::SetTenantAppKey { .. } => AUTHZ_FORMAT_V23,
             AuthzOp::SetInstanceAuth(InstanceAuth::SamlWith { .. }) => AUTHZ_FORMAT_V24,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
+            AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::SetCodeMode { .. } => AUTHZ_FORMAT_V17,
             AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
                 AUTHZ_FORMAT_V18

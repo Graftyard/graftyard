@@ -230,6 +230,11 @@ pub fn classic_need(method: &Method, segs: &[&str]) -> Option<Need> {
         }
         // A write to a repository: `public_repo` or `repo`; a private one also needs `repo` to be seen at all.
         (_, ["repos", _, _, ..]) if !read => need(&["public_repo", "repo"], "rest/repos/repos"),
+        // M7-WP14: SCIM's setup user's scope, or `admin:enterprise` as GHES also takes [doc: GHES 3.22, "Configuring
+        // SCIM provisioning to manage users"].
+        (_, ["scim", "v2", "enterprises", ..]) => {
+            need(&["scim:enterprise", "admin:enterprise"], "rest/enterprise-admin/scim")
+        }
         _ => None,
     }
 }
@@ -274,7 +279,9 @@ mod tests {
     /// The table against GHES 3.22's own sentences for the routes BF-88 sends, and what a narrower token may still do.
     #[test]
     fn each_route_asks_what_ghes_documents() {
-        let cases: [(Method, &str, Option<&[&str]>); 13] = [
+        let cases: [(Method, &str, Option<&[&str]>); 15] = [
+            (Method::Get, "scim/v2/enterprises/e/Users", Some(&["scim:enterprise", "admin:enterprise"])),
+            (Method::Delete, "scim/v2/enterprises/e/Users/9", Some(&["scim:enterprise", "admin:enterprise"])),
             (Method::Delete, "repos/o/r", Some(&["delete_repo"])),
             (Method::Get, "repos/o/r", None),
             (Method::Post, "repos/o/r/issues", Some(&["public_repo", "repo"])),
@@ -299,6 +306,11 @@ mod tests {
             ScopeSet::parse(["admin:org"]).allows(classic_need(&Method::Get, &segs("orgs/o/teams")).unwrap().scopes)
         );
         assert!(!ScopeSet::parse(["repo"]).allows(classic_need(&Method::Delete, &segs("repos/o/r")).unwrap().scopes));
+        let scim = classic_need(&Method::Post, &segs("scim/v2/enterprises/e/Users")).unwrap().scopes;
+        assert!(
+            ScopeSet::parse(["scim:enterprise"]).allows(scim) && ScopeSet::parse(["admin:enterprise"]).allows(scim)
+        );
+        assert!(!ScopeSet::parse(["site_admin", "admin:org"]).allows(scim));
         assert!(ScopeSet::parse(["public_repo"]).allows(create_need(false, "d").scopes));
         assert!(!ScopeSet::parse(["public_repo"]).allows(create_need(true, "d").scopes));
     }

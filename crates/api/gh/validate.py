@@ -8,7 +8,8 @@ a resolver that returns the reply's own values, so graphql-core checks every val
 membership, and list shape, and every selected field's presence; any extra key in the reply fails too.
 
 REST: each `<case>.rest.json` holds a method, an OpenAPI path, a status, and a body, checked with jsonschema against
-that operation's response schema in `ghes-3.22.json`, with OpenAPI 3.0's `nullable` honored. The status must be one
+that operation's response schema in `ghes-3.22.json` (`application/json`, else `application/scim+json`), with OpenAPI
+3.0's `nullable` honored. The status must be one
 the operation documents; a response the description gives no JSON body (a 204, a 302) is checked for an empty body
 and, for a 302, a `location` header. A response whose JSON schema is a string (raw content) is skipped.
 
@@ -103,7 +104,8 @@ spec['components']['schemas']['pull-request-simple']['properties']['labels']['it
 
 def deref(node, seen=()):
     if isinstance(node, dict):
-        if '$ref' in node:
+        # A string `$ref` is a reference; SCIM's `groups` items also have a property named `$ref`, whose value is a schema.
+        if isinstance(node.get('$ref'), str):
             name = node['$ref']
             parts = name.lstrip('#/').split('/')
             t = spec
@@ -135,7 +137,8 @@ for f in sorted(glob.glob(os.path.join(replies, '*.rest.json'))):
         continue
     if '$ref' in resp:
         resp = deref(resp)
-    content = resp.get('content', {}).get('application/json')
+    # SCIM's 200s and 201s are described as `application/scim+json` only.
+    content = resp.get('content', {}).get('application/json') or resp.get('content', {}).get('application/scim+json')
     if content is None:
         if case.get('body') is not None:
             fails.append((f, 'rest', 'a body where the description has none'))

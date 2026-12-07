@@ -138,10 +138,11 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Option<
     if path != METADATA && path != SSO && path != ACS {
         return Ok(None);
     }
-    let auth = match crate::ident::authz_of(c, install_account()).await {
-        Ok(a) => a.map(|a| a.instance_auth()).unwrap_or_default(),
+    let fold = match crate::ident::authz_of(c, install_account()).await {
+        Ok(a) => a,
         Err(e) => return respond(c, crate::api::unavailable(&e)),
     };
+    let auth = fold.as_ref().map(|a| a.instance_auth()).unwrap_or_default();
     let Some((cfg, username_attribute)) = auth.saml() else {
         return respond(c, Reply::error(404, "This install does not sign in with SAML.", DOC));
     };
@@ -181,7 +182,7 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Option<
                 Ok(i) => i,
                 Err(e) => return respond(c, refused(e)),
             };
-            respond(c, consume(c, &id).await?)
+            respond(c, consume(c, &id, fold.as_ref()).await?)
         }
         _ => respond(c, Reply::error(405, "Method Not Allowed", DOC)),
     }
@@ -193,10 +194,29 @@ fn refused(e: SamlError) -> Reply {
 
 /// After the response verified: the account for its login (signed up when none holds it), the replay row, then
 /// `SamlSignIn`. 200 with the session cookie and a page that moves within the host.
-async fn consume(c: &Ctx<'_>, id: &graftyard_identity::saml::SamlIdentity) -> Result<Reply> {
-    let account = match account_for(c, &id.login).await {
-        Ok(a) => a,
-        Err(x) => return Ok(x),
+/// With SCIM on (`crate::scim::saml_refusal`), only a user SCIM provisioned and active signs in, and no login is
+/// signed up here.
+async fn consume(
+    c: &Ctx<'_>,
+    id: &graftyard_identity::saml::SamlIdentity,
+    install: Option<&graftyard_identity::AuthzFold>,
+) -> Result<Reply> {
+    let scim_on = install.is_some_and(|f| f.scim().on);
+    let account = if scim_on {
+        let held = match crate::ident::account_of(c, id.login.as_str()).await {
+            Ok(Some((a, AccountKind::User))) => Some(a),
+            Ok(_) => None,
+            Err(e) => return Ok(crate::api::unavailable(&e)),
+        };
+        match (crate::scim::saml_refusal(install, held), held) {
+            (None, Some(a)) => a,
+            (why, _) => return Ok(Reply::error(403, why.unwrap_or("not provisioned"), DOC)),
+        }
+    } else {
+        match account_for(c, &id.login).await {
+            Ok(a) => a,
+            Err(x) => return Ok(x),
+        }
     };
     let hash = replay_hash(&id.issuer, &id.assertion_id);
     let put = json!({ "cred": crate::mail::OPERATOR, "op": { "PutCode": {

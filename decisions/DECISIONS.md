@@ -15207,3 +15207,20 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 **Flip.**
 - If an agent's REST ref write records `Provenance` for a commit that an earlier push or write already recorded, and a reader counts it twice (insights, the activity feed), read every ref again for an agent's write only. The `--not` cost then binds only agents, which the edge already caps.
 - If a hosted row shows writes held for a catch-up (`missingBase` on a detail-only validate) more often than before, cut the tips of the branches the shard's last catch-up applied as well.
+
+### `scim`: enterprise SCIM keeps one row per provisioned account on the install's own `Authz` chain, and `scim:enterprise` is `ScopeSet` bit 39 with no Tokens format, 2026-12-07
+
+**Status.** Built on `m7-scim` at $0 with the lead's rulings of 2026-12-07 (T-01a17bda): Authz 0x12.26 (`AUTHZ_FORMAT_V26`), no Tokens format, F335 and plant468. No new chain, Durable Object class, account or outside dependency, so no new failure domain: the IdP calls the edge, never the reverse. Its hosted row is BF-86's SCIM clause, after the lead's GO.
+
+**Decision.** The design is `design/SHARED.md`, "SCIM". `AuthzOp::SetScim`, `ScimPut` and `ScimHardDelete` write `AuthzEvent::Scim`, `ScimUser` and `ScimDeleted` on `Authz(Genesis.account)`; the rows are `PendingForks`' trailing part (`graftyard_identity::scim::ScimRows`), so a fold that never held one keeps 0x12.25's bytes. `decide` takes them only from a site admin, refuses a write while SCIM is off (`ScimOff`), an `externalId` another account holds (`ScimTaken`), any row for an account hard-deprovisioned before (`ScimGone`), and SCIM turned on without SAML (`ScimNeedsSaml`). A follower's `check` refuses SCIM events off the install's chain, a row for a hard-deprovisioned account, and a taken `externalId`. No entry before 0x12.26 holds one of these, so none of the refusals binds committed history (`crates/identity/tests/scim.rs`, `committed_scim_history_verifies_on_a_fresh_follower`). The edge carries out the rest of each deprovision with steps that already exist: `finish::put_account` for the suspension and `TokensOp::Revoke` for each listed token. `scim:enterprise` is `ScopeSet::NAMES[39]`, below `NAMED` (bit 40), with no Tokens format: an older release decodes the same `u64`, and its own `NAMES` has no bit 39, so it never names or grants that scope; such a token is refused SCIM by an older edge only because that edge serves no SCIM route.
+
+**Why.** GHES keeps SCIM install-wide behind one site setting; the install's `Authz` chain already holds `InstanceAuth`, its site admins, and the fold every admin route reads fresh, so one read answers a list and checks the caller. Suspension through the `Account` row stops every credential on the next request with no new rule in `authenticate`.
+
+**What it beat.** A row on each user's `Identity` chain (a list would read every account's chain); a new `Scim` chain (a new failure domain for a few rows per user); a Tokens format for bit 39 (an older member stores and decodes the bit unchanged, so a format would only stop an older release from storing a scope it cannot act on).
+
+**Evidence.** [measured, native, $0] `crates/identity/tests/scim.rs` (6 tests: the setting's SAML prerequisite and site admin, provision, deactivate, reactivate and hard delete, a duplicate `externalId`, a fresh follower's replay, a follower's `check` on each refusal, the fold's bytes, bit 39), `crates/api/src/scim.rs` (filters in both quotes, Okta's and Entra ID's `PATCH` shapes), the edge's `scim` unit tests (SAML with SCIM on, the 403 on a managed user), plant468 (9 of 9 caught), and [measured, local workerd, $0] `tests/scimbed/run.sh`, 33 of 33, with its 15 kept replies valid against `ghes-3.22.json` (validate.py exit 0).
+
+**Flip.**
+- **A Tokens format for bit 39:** a release that must refuse to store `scim:enterprise` on members that cannot name it; then gate `ScopeSet::parse` on it.
+- **Each first-cut gap** in F335, by its condition there.
+- **The hard deprovision's data removal:** a data-retention ask, as an `Identity` op that removes emails, keys and the avatar.

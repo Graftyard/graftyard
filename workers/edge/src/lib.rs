@@ -87,6 +87,7 @@ mod repos;
 mod restore;
 mod rules;
 mod saml;
+mod scim;
 mod secrets;
 mod signin;
 mod ssh;
@@ -5911,6 +5912,9 @@ async fn serve(
     }
     if path == oidc::INSTANCE_AUTH_PATH {
         return oidc::instance_auth(&c, &mut req).await;
+    }
+    if path == scim::SETTING_PATH {
+        return scim::setting(&c, &mut req).await;
     }
     if let Some(r) = Box::pin(export::route(&c, &mut req, &path)).await? {
         return Ok(r);

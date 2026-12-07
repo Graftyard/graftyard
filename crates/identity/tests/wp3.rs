@@ -1081,7 +1081,7 @@ fn a_fold_with_no_pending_fork_keeps_its_bytes() {
     let with = codec::to_bytes(&fold);
     assert_eq!(codec::from_bytes::<AuthzFold>(&with).unwrap(), fold);
     assert_eq!(&with[..without.len()], without, "the pending tail follows 0x12.23's bytes");
-    let tails = PendingForks { forks: [(repo, row)].into_iter().collect() };
+    let tails = PendingForks { forks: [(repo, row)].into_iter().collect(), more: Default::default() };
     assert_eq!(with.len(), without.len() + codec::to_bytes(&tails).len(), "one marker and the row's codec payload");
 
     let mut old_only = AuthzFold::new(owner);
