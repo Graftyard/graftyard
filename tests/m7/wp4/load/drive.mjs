@@ -79,9 +79,12 @@ const spend = () => {
 // gate and member.
 const voters = async () => {
   if (!env.CHAIN || !env.GRAFT_TOOLS_EDGE) return null;
-  const { statuses } = await import("../lib.mjs");
-  return (await statuses(env.CHAIN)).map((s) => ({ site: s.site, role: s.role ?? s.error?.slice(0, 30) ?? null, term: s.term ?? null,
-    shedBy: s.shedBy ?? null, shedReads: s.shedReads ?? null }));
+  const { statuses, voter } = await import("../lib.mjs");
+  // `/status` has role and term; the shed counts are `/stats?summary=1`'s, which no read resets.
+  return Promise.all((await statuses(env.CHAIN)).map(async (s) => {
+    const st = (await voter(env.CHAIN, s.site, "/stats?summary=1", undefined, 15_000).catch(() => ({ v: {} }))).v ?? {};
+    return { site: s.site, role: s.role ?? s.error?.slice(0, 30) ?? null, term: s.term ?? null, shedBy: st.shedBy ?? null, shedReads: st.shedReads ?? null };
+  }));
 };
 // One voter's `shedBy` since an earlier read of it.
 const shedSince = (now, was) => now?.shedBy && was?.shedBy
