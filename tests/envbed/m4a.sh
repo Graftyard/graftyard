@@ -69,7 +69,9 @@ L="$O/$STEP$( [ "$N" -gt 0 ] && echo "-$((N + 1))" ).log"
 log() { { date -u +%FT%TZ; git rev-parse --short HEAD; cat; date -u +%FT%TZ; } | scrub >"$L"; cat "$L"; }
 mark() { echo "$(date -u +%FT%TZ) $*" | tee -a "$O/marks.log"; }
 deployment() { api "$B/workers/scripts/$1/deployments" | jq -c --arg n "$1" '.result.deployments[0] | {script: $n, created_on, versions: [.versions[]? | "\(.version_id[0:8]) \(.percentage)"]}'; }
-flags() { live_settings graft-m4a-site-a 2>/dev/null | jq -r '[.result.bindings[] | select(.type == "plain_text" and (.name | test("^GRAFTYARD_"))) | "\(.name)=\(.text)"] | sort | .[]'; }
+# Every binding snapshot this script reads or keeps goes through `scrub`, so a kept `site-flags.before` or
+# `*.edge-*.json` never holds the account id or the workers subdomain, and before and after compare alike.
+flags() { live_settings graft-m4a-site-a 2>/dev/null | jq -r '[.result.bindings[] | select(.type == "plain_text" and (.name | test("^GRAFTYARD_"))) | "\(.name)=\(.text)"] | sort | .[]' | scrub; }
 # graft-m4a's prefix since `site`, in dollars: five tries, else `unknown` (m7p.sh's rule: an unreadable read stops).
 cost() {
   [ -n "${DRILL:-}" ] && { echo "${DRILL_COST:-0}"; return; }
@@ -88,7 +90,7 @@ edge_day() {  # edge_day <formats>: the live edge with FORMATS_ENABLED set, ever
   LIVE_SETTINGS_OK=1 live_guard graft-m4a-edge
   local before fmt=$1 rsp lim art
   before=$(live_settings graft-m4a-edge | jq -c '[.result.bindings[] | select(.type == "plain_text") | {(.name): .text}] | add')
-  echo "$before" | jq -S . >"$O/$STEP.edge-before.json"
+  echo "$before" | jq -S . | scrub >"$O/$STEP.edge-before.json"
   rsp=$(echo "$before" | jq -r .RUN_SERVICE_PUBLIC); lim=$(echo "$before" | jq -r .GRAFTYARD_CACHE_LIMIT)
   art=$(echo "$before" | jq -r '.GRAFTYARD_ARTIFACTS // empty')
   echo "before $(deployment graft-m4a-edge); edge from TREE $(git -C "$TREE" rev-parse --short HEAD)"
@@ -99,7 +101,7 @@ edge_day() {  # edge_day <formats>: the live edge with FORMATS_ENABLED set, ever
       --web /tmp/bf71web --var "FORMATS_ENABLED=$fmt" --var "RUN_SERVICE_PUBLIC=$rsp" --var "GRAFTYARD_CACHE_LIMIT=$lim" \
       ${art:+--var GRAFTYARD_ARTIFACTS=$art} --var "HOST=$WD" >"$O/$STEP.deploy.raw" 2>&1); local rc=$?; echo "deploy exit $rc"
   grep -E "Current Version|rror" "$O/$STEP.deploy.raw" | tail -4
-  live_settings graft-m4a-edge | jq -c '[.result.bindings[] | select(.type == "plain_text") | {(.name): .text}] | add' | jq -S . >"$O/$STEP.edge-after.json"
+  live_settings graft-m4a-edge | jq -c '[.result.bindings[] | select(.type == "plain_text") | {(.name): .text}] | add' | jq -S . | scrub >"$O/$STEP.edge-after.json"
   echo "binding diff (plain text):"; diff "$O/$STEP.edge-before.json" "$O/$STEP.edge-after.json" | grep '^[<>]' | grep -v GRAFTYARD_SITES | cut -c1-120
   echo "after $(deployment graft-m4a-edge), FORMATS_ENABLED $(jq -r .FORMATS_ENABLED "$O/$STEP.edge-after.json" | tr ',' '\n' | wc -l)"
   (cd "$TREE" && python3 tests/fanout/edgever.py "$O/$STEP.deploy.raw" graft-m4a-edge); local ev=$?; echo "edgever exit $ev"
