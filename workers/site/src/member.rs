@@ -236,7 +236,10 @@ fn input_wait_json(s: &host::Stats) -> Value {
         .iter()
         .map(|(route, (xs, slow))| {
             let col = |i: usize| xs.iter().map(|x| x[i]).collect::<Vec<u32>>();
-            ((*route).to_owned(), json!({ "transit": percentiles(&col(0)), "toStep": percentiles(&col(1)), "slow": slow }))
+            (
+                (*route).to_owned(),
+                json!({ "transit": percentiles(&col(0)), "toStep": percentiles(&col(1)), "slow": slow }),
+            )
         })
         .collect();
     Value::Object(by)
