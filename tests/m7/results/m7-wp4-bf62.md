@@ -2544,3 +2544,97 @@ This replaces "about $140 to $345". Two caveats [inference]:
   found no container application or script named `graft-m7cal-*`.
 - Fixed at $0: the client's `/forget`, which the driver calls once it has collected a run, now deletes that run's
   chunks too (`cal.test.mjs` checks the bucket is empty after it).
+
+## Git data trace: where the calibration row's ~95/s comes from ($0, 2026-12-07, the operator's choice (a))
+
+**Answer.** The mix's limit is one container: the git cache shard that every git data write tries first, site b's
+for network 196608, on `standard-2` (1 vCPU, 4 validate slots). The third row set no `SHARD_INSTANCE`, unlike every
+B0 row. That container took git data writes (ref, tree, commit, `PATCH` ref) at about 11 to 27 a second. Each write
+is one `/validate`, and each validate grows slower with the network's refs, which the load adds and never deletes.
+Past about 20 writes a second its queue grew without bound: a human validate waits for a slot with no deadline.
+"About 95/s" is not a steady rate. It is the client's 2,880 in-flight slots filling with branch steps that waited
+70 to 100 s each, while comments and releases ran in the slots left. What the mix holds steady on this install lies
+between 50/s (step 0: 46.4/s answered, `ref` p50 2.9 s) and 100/s (step 1, already diverging) [inference]. Raws:
+`tests/m7/raw/bf62-trace/` (`gittrace.txt` from `tests/m7/wp4/gittrace.py`, over the row's saved Workers Logs, which
+stop at 2,000 events a minute a script; `shardcap.jsonl` from `tests/m7/wp4/shardcap.py`).
+
+**Where a git data write waits** [measured, Workers Logs]:
+- Every validate in the load was network 196608's. Site b's shard got the first tries (`wait=15`), site c's the
+  second (`wait=60`) and site a's (the leader's site) only a few third tries.
+- Shard `/validate` wall p50 on b went from 52 ms (minute 1) to 24 s, 94 s, 96 s and 103 s. On c, the hedge's second
+  tries were nearly all `canceled`: b had answered first.
+- The wait is in the container, not in catch-up. 155 of b's 200s came after more than 60 s on a call with
+  `wait=15&next=1`, and a catch-up wait answers `warming` once `wait` runs out. Every slow write reported
+  `v_lock_wait` 0. The shard object's own CPU stayed at 60 to 150 ms a minute, and the edge's at 25 to 80 ms a call.
+- The 42 edge lines kept for writes over 20 s all read `validate_tries` 3, `validate_hedge` 1. Their `v_walk` (ref
+  writes) was p50 268 ms, max 473 ms, against 18 to 48 ms in the load's first minute. Their `v_index` (tree and
+  commit) was p50 14 ms. So the container's own work per call grew about tenfold, and the rest of each 60 to 100 s
+  was the admission queue.
+- `/objects` (the object writes behind `POST git/trees` and `git/commits`) stayed at 0.2 to 3 s, and catch-up pieces
+  stayed at 0.1 to 2 s with 1 to 47 entries. Neither limited the load.
+- The load created 2,227 branches in 4.5 min (`gittrace.txt`, part 1). The mix makes 20% branch steps once each
+  client's one issue is open (`plan.mjs` `kindOf`), and none is ever deleted.
+
+**Why each validate grows.** A REST ref write's validate is detail only: `behind` and `details`
+(`containers/git/server/main.go`) run `rev-list` with every ref the network holds on stdin as `--not`. Its cost is
+linear in the ref count, and a commit-graph makes it cheaper. The commit-graph is written only after a repack. A
+repack starts only through `maintBegin`, which holds it while the container's CPU p99 is over `fanoutUp` (0.75), for
+up to `cpuDeferMax` (12 min). So under load the graph never caught up with the new refs [inference from code; the
+row logged no container stderr]. The container's own server, run natively on this orb (`shardcap.py`; ops/s alone,
+best of 4 or 8 in flight) [measured, orb CPU, not a Containers vCPU]:
+
+| CPUs | Refs | Commit-graph | Ref write validate/s | Tree or commit validate/s |
+|---|---|---|---|---|
+| 1 | 0 | no | 127 | 172 |
+| 1 | 1,500 | no / yes | 47 / 87 | 127 / 124 |
+| 1 | 3,000 | no / yes | 29 / 62 | 103 / 99 |
+| 1 | 10,000 | no | 10 | 48 |
+| 4 | 3,000 | no / yes | 97 / 192 | 159 / 242 |
+| 4 | 10,000 | no / yes | 35 / 94 | 163 / 164 |
+| 4 | 30,000 | yes | 35 | 72 |
+
+A catch-up's `POST /refs` of one ref ran at 21 to 24 a second whatever the concurrency: the additive writers
+exclude one another. Each piece applies all of its refs in one call, so this did not bind.
+
+**Which cap binds.**
+- **The container's validate CPU binds.** It is 1 vCPU with `validateSlots` 4, and each call's cost rises with refs.
+- **The client's `IN_FLIGHT` does not.** It is the symptom: 12 × 240 slots held branch steps that waited on the
+  container.
+- **F315's merge cap does not.** Merges ran at 0.1 to 0.2 a second.
+- **Durable Object serialization does not.** The shard object spent tens of ms of CPU a minute and never waited on
+  `jobs.turn`.
+
+**More shards or a higher k.** `fanout_k` stayed 1: one `/fanout` call at the load's start, and k steps only after
+`FANOUT_UP_FOR` (180 s) over 0.75. A pool shard takes only a push with a pack trailer, so ref writes, half the git
+data writes and the dearer half, stay on the first shard whatever k is. A higher k would move tree and commit
+validates only, and each pool shard ingests every pack and holds the same refs [inference]. More sites do not help:
+the hedge already starts every site's shard after 1 s, and the home answers first.
+
+**The lever, its cost, and 300/s.**
+- **First: `SHARD_INSTANCE=standard-4`,** journey 9's tier size, which every B0 row ran on. It is a site day variable,
+  with no code. Locally, 4 CPUs give 3.4 times one CPU's ref write validates at 3,000 refs (97 against 29). Cost:
+  Containers bill vCPU on use, so the same work costs about the same, and memory goes from 6 to 12 GiB:
+  `cf.containers.memory` × 6 GiB × 3,600 s ≈ $0.054 more an hour a running first shard. That is about $0.6 more for
+  the full row's three first shards over 3.5 h, against the $180 to $220 above [inference: arithmetic on
+  `research/prices.json`].
+- **Second, at $0 in code: keep the commit-graph current under load.** Write it with `--split` on its own schedule,
+  not behind the repack's CPU hold. Locally it doubles ref write validates at 1,500 to 10,000 refs (47 → 87, 29 → 62,
+  35 → 94). Not built.
+- **Neither reaches 300/s on the full row with this mix** [inference]. At 300/s, 20% branch steps are 60 a second:
+  about 120 ref write validates and 120 tree or commit validates a second on one container, before catch-up and
+  `/objects`. With 4 CPUs and the graph, that is about 1.1 of the container at 3,000 refs (120/192 + 120/242) and
+  about 2.0 at 10,000. The full row's 44 minutes of load create about 160,000 branches at 60 a second, where a ref
+  write validate runs at about 35 a second or fewer.
+- **What would reach 300/s.** The ref count has to stop growing, or a ref write's validate has to stop scaling with
+  it. The first is a mix change for the lead and the operator: delete each branch step's ref after its merge or close,
+  as a GHES flow does. That would keep refs near the branch steps in flight, about 1,000 [inference]. The second is a
+  container design change: a narrower `--not` set for a detail-only ref write. Neither is built.
+
+**B0-33 and m3fmA.** This ceiling did not limit them, so nothing they measured needs fixing again [inference from
+their recorded setup]:
+- Both ran `SHARD_INSTANCE=standard-4` (graft-m2b's site days, `tests/am1/results/b029-m2b.md`;
+  graft-m3f's, `tests/am1/results/lm1-rows-m3f.md`).
+- Their validates were agent pushes, which have no hedge and a 2 s slot bound, on networks of about 500 agent refs.
+  B0-33 h1A's quick validates had `v_walk` p50 65 ms (`tests/am1/results/g40-slot.md`), against 268 ms here.
+- What their rows recorded as their limits were other causes: G39's catch-up rate, at 11.8 to 18 packs a second, and
+  the leader host (A44).
