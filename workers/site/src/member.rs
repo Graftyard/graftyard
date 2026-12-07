@@ -1495,6 +1495,11 @@ impl<F: Family> Routes<F> {
             let header = |k: &str| req.headers().get(k).ok().flatten().and_then(|v| v.parse::<u64>().ok());
             let from = header("x-graft-from").and_then(|v| u8::try_from(v).ok()).unwrap_or(255);
             let (index, open, guard) = self.host.inbound_log.enter(url.path());
+            if let Some(line) = self.host.inbound_log.high() {
+                let name =
+                    self.host.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.join.me.do_name.to_string()));
+                console_log!("member {} {line}", name.unwrap_or_default());
+            }
             self.host.trace_at(entered, Trace::Entered, from, header("x-graft-call").unwrap_or(0), index, open);
             if let Some(by) = header(graftyard_lookup::SENT_BY) {
                 self.host.trace_at(entered, Trace::SentBy, from, index / 64, by / 16, by % 16);
