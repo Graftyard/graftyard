@@ -115,7 +115,8 @@ appsinit)
   ;;
 siteday)
   timeout 900 node workers/site/deploy.mjs "$K/sites.json" --skip-build --anchor "$K/install.toml" --image "$(cat "$K/image")" --ssh-off --test-faults \
-    --insights "$(store)/$P-INSIGHTS_APP_KEY_A" --edge-origin "$GRAFT_EDGE" --var GRAFTYARD_SPLIT_KEEP=1 --var GRAFTYARD_LAST_PUSH=1 >"$L/siteday.log" 2>&1; e=$?
+    --insights "$(store)/$P-INSIGHTS_APP_KEY_A" --edge-origin "$GRAFT_EDGE" --var GRAFTYARD_SPLIT_KEEP=1 --var GRAFTYARD_LAST_PUSH=1 \
+    ${SHARD_INSTANCE:+--var "SHARD_INSTANCE=$SHARD_INSTANCE"} >"$L/siteday.log" 2>&1; e=$?
   tail -n 3 "$L/siteday.log" | scrub | cut -c1-250; exit $e
   ;;
 genesis)
@@ -175,7 +176,7 @@ users)
     }' "$1" >>"$K/row/shedby.jsonl" 2>>"$L/shedby.log" || true; }
   shedby users-before
   trap 'shedby users-after' EXIT
-  PAR=${CAL_PAR:-8} node tests/m7/wp4/load/users.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$(jq -r .name "$K/row/seed.json")" "$K/row/m7w.pat" "${CAL_USERS:-720}" >"$L/users.log" 2>&1 ||
+  PAR=${CAL_PAR:-8} node tests/m7/wp4/load/users.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$(jq -r .name "$K/row/seed.json")" "$K/row/m7w.pat" "${CAL_USERS:-960}" >"$L/users.log" 2>&1 ||
     { tail -n 5 "$L/users.log" | scrub; exit 1; }
   tail -n 1 "$L/users.log"
   ;;
@@ -184,7 +185,8 @@ cal)
   # load client (`tests/m7/wp4/load/`) as `$P-load`, with the `users` step's users, then BF-62's mix at
   # CAL_STEPS. Its stop, CAL_STOP_LOAD dollars, is on the prefix's total since the row's start: before the load it drops
   # steps from the top that would not fit (`plan.mjs` `fitSteps`), and during it stops the load there. The chain's STOP
-  # still holds. 720 users over 240 clients keep each user at 48.75 writes a minute at 300/s, under DEMOTE_PER_MIN.
+  # still holds. 960 users over 240 clients keep each user at 39.4 writes a minute at 300/s with deleteMerged's 2.10 writes
+  # a command, under the driver's 50 and DEMOTE_PER_MIN's 60; 720 (52.5 a minute) is refused before any load.
   # One directory for both: deploy writes load.token there and run reads it (the rerun's cal died on two).
   D=$K/row
   node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
