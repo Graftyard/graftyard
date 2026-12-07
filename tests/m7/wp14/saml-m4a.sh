@@ -30,7 +30,9 @@
 #                 an edit to it changes no step. It stops at the first that fails. The row cap is the number in $O/cap
 #                 (else $0.50), read before each step and every CHECK_EVERY (120) s inside one, so `echo 1 >$O/cap`
 #                 raises it for a running chain; past it the step is killed, and an unreadable spend stops the chain.
-#                 Any non-zero exit (a step, a step past its time, the cap, a signal) runs `down` from the EXIT trap.
+#                 END_BY (an ISO time) is the row's hard end: past it the step is killed (teardown and cost
+#                 excepted) and the chain exits 9. Any non-zero exit (a step, a step past its time, the cap, END_BY,
+#                 a signal) runs `down` from the EXIT trap.
 #                 A chain started again after one that never ended runs `down` only.
 #   down          restore-auth if `auth.changed` exists and restore-auth has not passed, then edge-back if the edge day
 #                 started and edge-back has not passed, then teardown, each whatever the one before answered
@@ -171,7 +173,8 @@ lf10)
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 seed)
   { spend || exit 3
-    node tests/m7/wp14/seed.mjs "https://$WD" "$W/bed.token" "$S" alice
+    admin_files || exit 3
+    SAML_ADMIN_TOKEN_FILE="$S/admin.token" node tests/m7/wp14/seed.mjs "https://$WD" "$W/bed.token" "$S" alice
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 drive)
   { spend || exit 3
@@ -255,6 +258,9 @@ chain)
       [ "$sp" = unknown ] && { mark "chain: spend unreadable before $s"; exit 6; }
       over "$sp" "$cap" && { mark "chain: \$$sp before $s, past the \$$cap cap"; exit 3; }
     fi
+    if [ -n "${END_BY:-}" ] && [ "$(date +%s)" -ge "$(date -u -d "$END_BY" +%s)" ] && [ "$s" != teardown ] && [ "$s" != cost ]; then
+      mark "chain: $END_BY passed before $s"; exit 9
+    fi
     mark "chain: $s"; bash "$run" "$s" >"$O/$s.out" 2>&1 & pid=$!; t0=$(date +%s); t=$t0
     while kill -0 $pid 2>/dev/null; do
       sleep "${DRILL_SLEEP:-10}"
@@ -264,6 +270,9 @@ chain)
         if [ "$sp" = unknown ] || over "$sp" "$cap"; then mark "chain: \$$sp during $s (cap \$$cap), killed"; killtree $pid; wait $pid; exit 3; fi
       fi
       [ $(( $(date +%s) - t0 )) -ge $max ] && { mark "chain: $s ran past $max s, killed"; killtree $pid; wait $pid; exit 7; }
+      if [ -n "${END_BY:-}" ] && [ "$(date +%s)" -ge "$(date -u -d "$END_BY" +%s)" ] && [ "$s" != teardown ] && [ "$s" != cost ]; then
+        mark "chain: $END_BY passed during $s, killed"; killtree $pid; wait $pid; exit 9
+      fi
     done
     wait $pid; rc=$?; echo "$s $rc" >>"$O/results"; mark "chain: $s exit $rc"
     [ $rc = 0 ] || exit $rc
