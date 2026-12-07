@@ -555,3 +555,12 @@ The lead brought the operator five open calls (this thread, 2026-12-06).
 - **F309's window: Monday 2026-12-07, row from 15:00Z, window at about 16:00Z (09:00 Arizona).** The optional `~/.graft-m3f` copy is skipped, so the window's checks are the credential-free probe (`tests/m7/results/f309-window-plan.md`, option (3)).
 - **Okta Integrator Free org approved** as a new outside account at $0: `integrator-9129834.okta.com`, signed up by the operator. Its API token is the project secret `OKTA_API_TOKEN`. It is used only for BF-86's SAML row (`tests/m7/results/m7-wp14-saml-row-plan.md`); the edge never calls Okta.
 - **F329, option (a).** Build an operator command that checks a network's packs against its chain's log and deletes the packs no entry names, past `LOOKUP_SETTLED`. Running it on graft-m2b's five B0-33 networks follows the command's own tests and the lead's GO.
+
+### Operator decision, 2026-12-07, BF-62's full row waits for the git data trace
+
+> "(a) Wait for the trace, then bring me the full-row decision"
+
+The third calibration row (`tests/m7/results/m7-wp4-bf62.md`, "Calibration row, third try") put the full row at about $180 to $220, and found the install answers BF-62's mix at about 95 commands a second, held by the branch steps' git data calls. The lead offered three options: wait for a $0 trace of that ceiling, run the full row now at the reachable rate, or lower BF-62's 300 commands a second.
+
+- **The full row waits.** WP4 traces why `ref` and `tree` calls reach 70 to 100 s above about 95 commands a second, at $0, and brings the ceiling's cause, the lever that moves it most, and its cost.
+- **Then the lead brings the operator the full-row decision** with that trace: its cost, and whether the row can reach 300 commands a second. BF-62's 300 commands a second stays as written until then.
