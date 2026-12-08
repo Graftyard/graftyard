@@ -3524,7 +3524,49 @@ its `work` lines) [measured]:
   415 calls or 245 harness commands a second.
 - 300 harness commands a second (about 510 calls) needs about 1.4 ms a call. Below that, the request path itself
   bounds it: a client `/commit` invocation with no member work in it averages 0.6 ms, 0.88 ms a call.
-- The estimate rests on this row's 2.40 ms a call. Row (6) read 4.04 ms, with client `/commit` at 2.29 ms a call
-  against 1.39. At row (6)'s cost every figure above falls by 40%. Between the two builds the site and raft code
-  differ only by the work lines and the knob, and the edge by the shed answer for a ref write (`149417bd`). The two
-  rows' difference is not explained [unverified].
+- These figures are a fast host's. Row (6)'s host is the typical one, and the ceilings redone for it are in "F334 rows
+  (6) and (7)" below.
+
+## F334 rows (6) and (7): row (7)'s 1.8 times was its host, amplified by the bound (2026-12-08, $0, the lead's ask)
+
+**Answer.** Row (7)'s leader ran on a host about 25% faster per invocation, and the inbound bound turned that CPU gap
+into a 1.8 times drain gap. Row (6) is the typical row: its leader's host is at the median of ten installs, and row
+(7)'s is the fastest of them [measured; "typical" is an inference from ten installs]. Both rows ran the same code, on
+the same site, at the same offered load, and `drain.py` reads both the same way. The work lines only add CPU in row
+(7). At 50/s, where neither leader shed, both answered about 72 calls a second. Row (6)'s leader spent 3.75 ms of CPU
+a call and row (7)'s 2.82, 1.33 times less on every route [measured]. At 100/s the slower leader drained less in the
+step's first seconds, so the bound's limit (two seconds of the drain) sat at its floor of 256 and shed. A shed command
+stops the harness's chained calls, and the drain fell further. Row (7)'s leader reached a drain of 212 by its first
+sample, so its limit rose to 425 to 640 and it shed a third as much.
+
+**Each check the lead named** [measured unless marked]:
+
+| Check | Row (6) | Row (7) | Reads as |
+| --- | --- | --- | --- |
+| Leader placement | site a (`enam`), one object, one script version, no reset | site a (`enam`), one object, one script version, one isolate (its `work` numbers run 1 to 20,813 without a restart), no reset | Same site. The colo is in neither row's data: GraphQL drops a deleted namespace's rows. The rerun records it (`abpoll.mjs`, `colos`) |
+| Host speed: site a's members' mean CPU per invocation over `users` (the same workload), against the median of ten installs (`tests/m7/raw/bf62-f334g/hostspeed.tsv`; median of `/ping`, `/read`, `/raft`, alarm and `/join`) | index 0.96 (`/read` 4.88 ms, `/join` 36.7) | index 0.78 (`/read` 3.33, `/join` 29.2), the fastest of ten; the next is 0.82 | Row (7)'s site a ran about 22% faster per invocation. Row (7)'s sites b and c ran 1.5 and 1.05 times row (6)'s CPU, so this is the host, not the build |
+| Leader CPU per answered call at 50/s (no sheds in either) | 3.75 ms (271 ms a second for 72.3 calls) | 2.82 ms (201 for 71.3) | 1.33 times on every route: `/raft` 1.61 against 1.12 ms, client `/commit` 1.86 against 1.27, alarm 2.70 against 1.97 |
+| Command mix sent, a second | 50/s: comment 35.0, branch 5.4, release 5.0, issue 4.6. 100/s: 69.1, 19.3, 9.9, 0.4 | 50/s: 35.1, 5.4, 5.1, 4.6. 100/s: 69.0, 19.4, 9.8, 0.4 | The same. Client reads at the leader: 5.6 and 6.2 a second at 50/s, 2.4 and 4.6 at 100/s |
+| Sheds | leader 29,085; clients 3,838 503s, 3,824 of 8,871 commands (43%) | leader 9,808; clients 720 (8%) | 3 times as many in row (6) |
+| The bound at its first sample in 100/s | open 279, limit 256, drain 114 | open 252, limit 425, drain 212 | Row (7) never sat at the floor; its limit followed a drain 1.4 to 1.9 times row (6)'s |
+| Work moved off the leader | alarm 0.14 ms a call at 100/s, `/outcome` 0.46 | alarm 0.05, `/outcome` 0.31 | None: the same routes ran on the leader. Row (6)'s 4.04 ms also carries 3.9 sheds a call, under 2% of its CPU |
+| `drain.py` | 03:51:13, then 03:51:58 to 03:53:28Z; offset 63 s | 09:52:05, then 09:52:50 to 09:54:20Z; offset 61.7 s (`abpoll.mjs`'s `Date` read) | The same reading: answered calls from the load's samples (2xx and 4xx), CPU from `doev.py`'s pull, both on Cloudflare's clock. Row (7)'s poll rows without a voter are skipped, which changes nothing in row (6) |
+
+- Harness commands answered at 100/s: 56.0 a second in row (6), 89.9 in row (7), 1.6 times. Answered calls rose more
+  (83.1 against 151.8) because a shed command stops its chain: a `branch` shed at `ref` sends no `tree`, `commit`,
+  `patch`, `pr` or `merge`.
+- The rest of the gap after host speed is the bound's feedback [inference]. The limit is two seconds of the drain over
+  the ten seconds before, so a leader that answers less in the ramp's first seconds holds a lower limit, sheds more,
+  and answers less. Row (6)'s limit sat at 256 to 348 for most of the step; row (7)'s at 425 to 640.
+- Neither leader was short of billed CPU (0.34 and 0.36 of a core at 100/s). A faster host also shortens unbilled
+  turns and waits, which this data cannot split [unverified].
+
+**What follows** [inference]:
+- A typical leader's CPU per call at 100/s is row (7)'s 2.40 ms times 1.25 to 1.33, about 3.0 to 3.2 ms. At 70% of
+  the thread, that caps one leader at about 225 calls a second today (about 130 harness commands), about 255 (150)
+  after lever 1, and about 320 (190) after lever 2. These are ceilings: neither leader was CPU-bound, and the drain
+  stopped first at the cycle and the bound.
+- 300 harness commands a second (about 510 calls) needs about 1.4 ms a call on a typical host. The bare request path
+  alone is about 1.15 ms there.
+- On a typical host, the bound's floor and hold decide how hard a slow start sheds. The A/B step reads the hold
+  against that baseline.
