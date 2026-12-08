@@ -2010,6 +2010,8 @@ LM-4 enables it only if it serves 2026-07-28.
 
 The predictor rows are L0-05 and L0-06.
 
+**State (2026-12-08): AM4 is closed.** The operator closed it on 8 December (`FRAME.md`, "Operator decision, 2026-12-08, AM4 closed and BM-7's self-hosted row"). Every LM-4 clause passed hosted: L0-05 and L0-06 (`tests/am4/results/am4-wp1.md`), A5 and LF-11 (`tests/am4/results/am4-wp2.md`, rerun r2), A6 with `graftyard_provenance` on the commit read (rerun r3, 17 of 17 and 12 of 12), LF-17 through a child group split, and Code Mode on `graft-mcp`'s own 2026-07-28 lane (`tests/am4/results/lf18.md`; `decisions/DECISIONS.md`, "`codemode-own-lane`"). Code Mode stays off until an org turns it on, and adopts `openApiMcpServer()` only if Cloudflare ships it on SDK v2 (A7).
+
 ## Milestone 7: breadth and modes
 
 Built: BYOC and self-hosted through Terraform and Wrangler, account-separated sites, managed front and cell accounts, `RateCounter` rate limits, `Solo` and workerd for evaluation with the `LeaveEvaluation` move to `Tri`, child groups for oversized metadata (`RepoMeta` chains the parent leader seeds in band), and import from GHES as `Imported` entries with the plan preflight.
@@ -2031,6 +2033,8 @@ Built: BYOC and self-hosted through Terraform and Wrangler, account-separated si
 A self-hosted smoke on the test account passed on 2026-12-03 (`tests/m7/results/m7-wp1-smoke.md`). It ran Terraform, `init`, `sites add` finding the buckets, genesis with no vendor key, install, `vault init` with the runner account standing in as the vault account, and `seal`, after which every deploy tool refused the install. Spend was $1.21, and the teardown was clean. BM-7's full install still waits for a real third account (the operator's decision). The rate rules' numbers are a guess (`decisions/OPEN-QUESTIONS.md`, F238).
 
 **Acceptance.** No gate row of its own. It carries BM-7's self-hosted install.
+
+**BM-7's "passes the gates of Milestones 1 to 6" (the operator, 2026-12-08, option A; `FRAME.md`, "Operator decision, 2026-12-08, AM4 closed and BM-7's self-hosted row").** The BM-1 to BM-6 passes on the test installs count, and one self-hosted row adds what they did not exercise: Terraform, `seal`, a `graft-ops` release roll, a `FormatsEnable` and a send of that format, then short journeys (git, a pull request through `gh`, a revocation, one Actions job). About $3 to $5 with an $8 stop, after F247's fix (`tests/m7/results/m7-bm7-audit.md`). "Into new accounts" is a new install in the same account.
 
 ### M7-WP2. Account-separated sites
 

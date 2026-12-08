@@ -9,7 +9,7 @@
 // bf85.md, m7-wp3-bf66.md, bf84-rerun.md, m7-wp6-bf65.md, m7-wp7-restore.md, m7-wp7-restore-time.md, bf86-caps.md,
 // m7-wp3-managed-row.md, m7-wp3-front-content-row.md, m7-wp7-lifeboat-restore.md, m7-wp4-bf62.md, m7-wp5-bf64.md, f280-residency-hosted.md, f280-residency-rerun.md, m7-wp14-deployments-design.md, m7-wp7-l010.md, m7-wp7-l010-m7r2.md, tests/am3/results/fork-hosted-plan.md
 // and lf19.md. The plan wins wherever this file is shorter or older.
-export const asOf = '6 December 2026';
+export const asOf = '8 December 2026';
 const row = (id: string) => ` <span class="rid">${id}</span>`;
 
 export type State = 'done' | 'now' | 'next';
@@ -187,7 +187,7 @@ const plan: Milestone[] = [
     ],
   },
   {
-    id: 'am4', code: 'AM4', name: 'Insights, the predictor and Code Mode', state: 'now', when: 'Under way since 3 December',
+    id: 'am4', code: 'AM4', name: 'Insights, the predictor and Code Mode', state: 'done', when: 'Closed 8 December',
     lead: 'Conflict prediction between agents\' branches before a pull request exists, insights behind an agents page, and Code Mode behind an org switch.',
     groups: [
       { title: 'Passed on a hosted test install', items: [
@@ -200,6 +200,7 @@ const plan: Milestone[] = [
         'Session logs and provenance: an agent\'s session log with its verdict step, each changed line naming the session that wrote it, a provenance check run, and the commit read by an agent carrying the same pull request, sessions and sources, which a plain GHES client never sees' + row('LM-4 A6'),
       ] },
     ],
+    after: 'Every LM-4 line passed on a hosted test install. Code Mode stays off until an org turns it on.',
   },
   {
     id: 'm7', code: 'M7', name: 'Breadth and modes', state: 'now', when: 'Under way since 3 December',
