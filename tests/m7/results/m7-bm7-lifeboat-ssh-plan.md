@@ -1,0 +1,80 @@
+# BM-7 clause 4: the SSH clone on a lifeboat-export restore, the plan
+
+Status: **a plan at $0, for the operator's call and the lead's GO.** BM-7's clause 4 is "afterwards a developer's PAT
+and SSH key, a user-owned repository and an org name work, and a PAT revoked after the cutoff fails". It has passed on
+both restores except for the SSH clone (`tests/m7/results/m7-bm7-audit.md`, clause 4). F309's seventh window, today at
+18:45Z, judges the SSH clone on a **vault** restore. This plan judges it on a **lifeboat-export** restore. It is needed
+only if the operator reads clause 4 as applying to both restores (the audit's "What would close BM-7", item 4).
+
+## What this adds, and what it doesn't
+
+Both restores end in the same `restore apply`, one from the vault bucket and one from a directory (`--dir`). The
+removed key's `Tokens` row is the same row on both. On graft-m7b the lifeboat restore already showed `late` off
+`GET /user/keys` (`m7-wp7-lifeboat-restore.md`, "Checks"). So this row adds one thing: a clone through
+`ssh.graftyard.dev` with the kept key on an install restored from a lifeboat export, and the removed key refused
+there. If F309's window passes today, the remaining risk is that the lifeboat path loses something only an SSH session
+reads. I expect that to be small [inference]. That is why this plan is optional.
+
+## The pair: m7b's flow cut down, plus F309's window
+
+| Part | graft-m7b (2026-12-04) | This row |
+| --- | --- | --- |
+| Prefix | `graft-m7b` | `graft-m7l`: no references in the repository, and no script under it on the install account [measured, 2026-12-08] |
+| Source | three sites, edge, site day, export bucket, SSH off; `install` with the precreate (F306, $1.73) | the same, but the genesis is `release post` with **no precreate**, as `f309.sh src-genesis` does |
+| Lifeboat | `m7b.sh boat` and `up`: orb services, a local CA, an R2 read token on the source's export bucket | the same |
+| Writes | set A with `big` (6 inline pushes), cutoff, set B | set A with `BIG_PUSHES=0`, cutoff, set B: `late` PAT revoked, `late` SSH key removed, a push to `own`, `after` created |
+| Loss and export | source cut off and torn down; `lifeboat export` to disk | the same |
+| Destination | `restore apply --dir`, 4,106 chains, 37 min | `SSH_DST=1` (graft-m3f's Secrets Store host keys, read only, and its public host keys, as in `m7t.sh`), and `restore apply --dir --no-tokens`: only the chains the source wrote |
+| Checks | `check.mjs`, `compare.py --entries` | the same, then `ready`: the `late` key's `Tokens` row reads `sshRemoved: true`, and `keep` names `m7ra` |
+| Window | none | F309's window steps unchanged: `hold`, `window-pre`, `window` (w0 to w4), `window-post`, with the watchdog service and the Amp schedule |
+
+**The driver:** a new `tests/m7/wp7/f309b.sh` with `m7b.sh`'s steps through `export`, then `f309.sh`'s `dst` with
+`apply` on the export directory, `check`, `ready`, `hold`, the window steps and `down`. It adds a `src-genesis` with no
+precreate. No product code changes. **The $0 drill first:** `f309drill.sh` and `chaindrill.sh` with the new driver's
+seams, including the `w2fail` case, before any GO.
+
+## Cost and stops
+
+| Part | Estimate | Basis |
+| --- | --- | --- |
+| Source, about 50 minutes up (three shards, the lifeboat's catch-up, set A and B) | $0.3 to $0.5 | graft-m7b's source was $2.09, $1.73 of it the precreate [measured]; this row has none |
+| Lifeboat | $0 on Cloudflare | graft-m7b: R2 reads only, inside the source's figure |
+| Destination, about 45 minutes with three shards and three SSH fronts, `--no-tokens` apply | $0.3 to $0.6 | F309's estimate and its sixth start, $0.29 for the whole pair [measured] |
+| **Row** | **about $0.6 to $1.1** | [inference] |
+
+The lead's figure of about $4.1 is graft-m7b's whole row with the precreate and a 4,106-chain apply. Neither is needed
+for the SSH line, as F309's pair showed, so this plan estimates about a quarter of that. If the operator wants the full
+m7b shape (precreate, full apply), the row is about $4.1 to $4.5, and the stop below moves to $8.
+
+**Stops:**
+- **The row:** $3 on `graft-m7l` plus the vault account (as F309's), with `down` on any non-zero exit.
+- **The window:** it opens only while the row reads under $2, as in F309.
+- **Wall clock:** 3 hours from the source's `init`.
+- **The window itself:** 10 minutes, with the watchdog at 12 and the schedule at 17, as in F309.
+
+## The window: tomorrow, 2026-12-09, at 16:00Z (09:00 Arizona)
+
+F309's seventh window today runs at 18:45Z, inside graft-m3f's reserved 16:45 to 19:30Z. This window must not overlap
+that reservation. I propose **2026-12-09 at 16:00Z**:
+
+- The row starts about 13:00Z, so the pair reaches `hold` by about 15:00Z with an hour of margin. F309's cron and
+  propagation waits took 15 to 40 minutes on earlier starts.
+- 16:00Z is 45 minutes clear of 16:45Z, in case graft-m3f keeps the same slot tomorrow.
+- It falls in Arizona working hours, so the lead and Ben can be reached. The window ruling asks for that.
+- Like F309's, it does not open late. If the pair hasn't reached `hold` by 16:00Z, the row tears down.
+
+The operator sets the window (`FRAME.md`, the F309 rulings). An alternative is 14:00Z, with the row starting at 11:00Z.
+
+**Before it runs:**
+- F309's seventh window has passed. If it failed, its fix comes first, and this row waits.
+- No other thread runs an SSH row, an SSH probe, or a graft-m3f deploy in the window.
+- Today's spend for the install account is counted by hand. A torn-down prefix drops out of `acctcost.py`'s read.
+
+## Decisions for the operator and the lead
+
+1. **Is this row needed?** Clause 4 read as one restore is met once F309's window passes. Read as both restores, it
+   needs this row.
+2. **The shape:** the cut-down pair (about $0.6 to $1.1, $3 stop), recommended; or m7b's full shape (about $4.1, $8
+   stop).
+3. **The window:** 2026-12-09 at 16:00Z, or another slot clear of 16:45 to 19:30Z.
+4. **GO** once 1 to 3 are settled and the $0 drill passes.
