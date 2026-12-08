@@ -222,6 +222,11 @@ pub struct VaultState {
     /// written again under `STRIPPED` once every one of them is gone at the install a window ago (`strip_object`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub strip: BTreeMap<String, Vec<(ChainId, Index, Gc)>>,
+    /// F241: each repository chain that owes a backfill, the `feed/` objects holding its later rows, in feed order. They
+    /// are absorbed once the backfill is done, so a chain's `GcEvent::Start` and `Windows` below its first carry are
+    /// always absorbed before the entries above it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deferred: BTreeMap<ChainId, Vec<String>>,
 }
 
 impl VaultState {
@@ -555,16 +560,42 @@ pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>], held: &str)
 }
 
 /// Takes one checked feed object into the state: a chain first carried past index 1 owes its earlier entries, then
-/// its rows are absorbed and the cursors move.
+/// its rows are absorbed and the cursors move. A repository chain that owes a backfill absorbs its rows only once the
+/// backfill is done (`absorb_deferred`), since `absorb` reads a chain's GC state from its entries in order (F241).
 fn take_object(st: &mut VaultState, o: &ExportObject) {
     let held = feed_key(o.batch.position());
     for (chain, first, rows) in &o.entries {
         if st.feed.cursors.get(*chain) == Index(0) && first.0 > 1 && !st.backfill.contains_key(chain) {
             st.backfill.insert(*chain, Backfill { next: Index(1), until: *first });
         }
-        absorb(st, *chain, rows, &held);
+        if st.backfill.contains_key(chain) && matches!(chain, ChainId::Repo(_) | ChainId::RepoMeta(_)) {
+            st.deferred.entry(*chain).or_default().push(held.clone());
+        } else {
+            absorb(st, *chain, rows, &held);
+        }
     }
     st.feed.advance(&o.batch);
+}
+
+/// Absorbs the rows `take_object` deferred for `chain` while its backfill was owed, from the vault's own `feed/`
+/// objects (or their `STRIPPED` copies, whose rows of a chain not yet tracked are whole). Returns the bytes read.
+async fn absorb_deferred<H: Host>(h: &H, st: &mut VaultState, chain: ChainId) -> Result<u64, String> {
+    let mut read = 0;
+    for key in st.deferred.remove(&chain).unwrap_or_default() {
+        let body = match h.read(&key).await? {
+            Some(b) => b,
+            None => h
+                .read(&format!("{STRIPPED}{key}"))
+                .await?
+                .ok_or_else(|| format!("{key}, deferred for {chain}, is gone"))?,
+        };
+        read += body.len() as u64;
+        let o = export::decode_object(&body).map_err(|e| format!("{key}: {e}"))?;
+        for (_, _, rows) in o.entries.iter().filter(|(c, ..)| *c == chain) {
+            absorb(st, chain, rows, &key);
+        }
+    }
+    Ok(read)
 }
 
 /// A GC candidate's next step at `now`: probe it, delete it, or nothing yet.
@@ -895,14 +926,18 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
                 r.backfilled += rows.len();
                 if to.0 + 1 >= b.until.0 {
                     st.backfill.remove(&chain);
+                    absorb_deferred(h, &mut st, chain).await?;
                 } else {
                     st.backfill.insert(chain, Backfill { next: Index(to.0 + 1), until: b.until });
                 }
             }
             // Archived and dropped before the vault reached them: the newest snapshot below the carry stands in.
+            // Its GC state below the carry is then unknown: its later rows are absorbed without it, so its inline
+            // entries are kept whole.
             Got::Status(410) => {
                 st.backfill.remove(&chain);
                 st.copies.insert(Copy::Snapshot { chain, at: Index(b.until.0 - 1) });
+                absorb_deferred(h, &mut st, chain).await?;
             }
             Got::Status(401) => return Err(refused(&path, 401)),
             // Retried on the next pass.

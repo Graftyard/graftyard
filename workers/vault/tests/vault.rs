@@ -1344,3 +1344,75 @@ fn a_collected_inline_entry_leaves_its_vault_object_a_restore_window_after_the_i
     assert_eq!(whole.rows, inst.borrow().logs[&r1][..7].to_vec());
     assert_eq!(v.refused_deletes.get(), 0, "the original was deleted only once its lock ran out");
 }
+
+/// F241, BF-87's own case: the feed first carries a chain from entry 17, above its `GcEvent::Windows` (12) and `Start`
+/// (13), so the vault owes entries 1 to 16 and the feed hands it 17 to 31 first. The chain's inline entries 20 to 29,
+/// which a run covered, are still tracked and stripped a window after the install's 410 for them, and a test-faults
+/// vault still takes the chain's windows.
+#[test]
+fn a_chain_first_carried_past_its_gc_start_still_strips_its_inline_entries() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let r1 = repo(1);
+    let p = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let s = |n: u128| stored(p(n), format!("PACK {n}").as_bytes());
+    let w = graftyard_git::gc::Windows {
+        cruft_keep_ms: 600_000,
+        ref_log_keep_ms: 1_200_000,
+        consumed_keep_ms: 300_000,
+        every_ms: 120_000,
+    };
+    let run_at = T0 + 60_000;
+    {
+        let mut i = inst.borrow_mut();
+        for n in [10, 20] {
+            i.packs.insert(p(n), (NetworkId(DbId(1)), format!("PACK {n}").into_bytes()));
+        }
+        for n in 1..=31u64 {
+            let row = match n {
+                12 => entry_in(REPO_FORMAT_GC_GUARD, n, T0, vec![RepoEvent::Gc(GcEvent::Windows(w))]),
+                13 => entry_in(graftyard_git::gc::REPO_FORMAT_GC, n, T0, vec![RepoEvent::Gc(GcEvent::Start)]),
+                20..=29 => entry(n, T0, vec![push(n, Some(PackRef::Inline(format!("PACK inline {n}").into_bytes())))]),
+                30 => entry(n, T0, vec![RepoEvent::Promoted(Promoted { from: Index(1), to: Index(29), pack: s(10) })]),
+                31 => entry_in(REPO_FORMAT_GC_GUARD, n, run_at, vec![collect(vec![p(10)], s(20))]),
+                _ => entry(n, T0, vec![push(n, None)]),
+            };
+            i.add(r1, row);
+        }
+        // Entries below 17 were archived before the feed carried the chain; the entries endpoint still serves them.
+        i.first.insert(r1, (17, true));
+        i.feed(run_at);
+    }
+    v.now.set(run_at + 1_000);
+    v.drain();
+    let feed = v.keys("feed/");
+    assert_eq!((feed.len(), v.keys("entries/").len()), (1, 1));
+    let st = v.state();
+    assert!(st.backfill.is_empty() && st.deferred.is_empty(), "{:?} {:?}", st.backfill, st.deferred);
+    let tracked: Vec<u64> = st.strip.get(&feed[0]).map_or(Vec::new(), |e| e.iter().map(|(_, i, _)| i.0).collect());
+    assert_eq!(tracked, (20..=29).collect::<Vec<_>>(), "the covered inline entries are tracked in the feed object");
+    assert_eq!(st.windows.contains_key(&r1), cfg!(feature = "test-faults"));
+
+    // The install deletes the inline keys a day after the run's keep; the vault strips them a window after that.
+    let gc_day = run_at + CONSUMED_KEEP + DAY;
+    let mut stripped_at = None;
+    for day in 0..(CONSUMED_KEEP / DAY + LOCK_DAYS + 4) {
+        let t = run_at + 60_000 + day * DAY;
+        if t >= gc_day {
+            inst.borrow_mut().inline_gone.extend((20..=29).map(|n| (r1, n)));
+        }
+        v.now.set(t);
+        v.run();
+        if stripped_at.is_none() && !v.keys("stripped/").is_empty() {
+            stripped_at = Some(t);
+        }
+    }
+    assert!(stripped_at.is_some(), "the feed object was written again without the collected inline packs");
+    let cut = export::decode_object(&v.bucket.borrow()[&format!("stripped/{}", feed[0])].0).unwrap();
+    let (_, first, rows) = cut.entries.iter().find(|(c, ..)| *c == r1).unwrap();
+    let stripped: Vec<u64> = (0..rows.len() as u64)
+        .filter(|n| rows[*n as usize][0] == graftyard_vault::STRIPPED_ROW)
+        .map(|n| first.0 + n)
+        .collect();
+    assert_eq!(stripped, (20..=29).collect::<Vec<_>>());
+}
