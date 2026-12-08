@@ -2454,6 +2454,8 @@ Added by the lead (T-01a17bda, 2026-12-03) for `decisions/OPEN-QUESTIONS.md`, F2
 
 **Left:** GraphQL mutations by a classic token are not scope-checked (F265), and routes outside the table ask nothing of one, as before.
 
+**Gate (2026-12-08): BF-88 met as written** (the lead's question; F265). The row is a local-bed row ("the edge's own wasm in workerd with native members"), and `tests/scopebed` ran every clause of it on 2026-12-04: the four tokens and the pre-format token against each call, `X-OAuth-Scopes` for each, and six replies valid against GHES 3.22, 0 failures (`tests/m7/results/m7-wp16-bf88.md`). No hosted check was run: graft-m4a's edge does not enable Tokens 0x11.6 (its 59 formats carry 17.2 and 17.4), so a hosted read needs an edge day for code the bed already served from the same wasm. The open items above stay in F265.
+
 **Acceptance.**
 
 | Row | Measurement | Pass | Fail |
