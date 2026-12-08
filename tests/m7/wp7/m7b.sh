@@ -205,9 +205,17 @@ PY
     printf 'subjectAltName=DNS:%s\n' $BOAT >"$K/san.ext"
     openssl x509 -req -in "$K/tls.csr" -CA "$K/ca.pem" -CAkey "$K/ca.key" -CAcreateserial -days 4 -extfile "$K/san.ext" -out "$K/tls.pem" 2>/dev/null
   fi
-  "$G" lifeboat bundle --dir "$K/boat" --builds "$LB" --release "$(printf '%064d' 0 | tr 0 7)" --listen 127.0.0.1:$LP \
-    --tls-key "$K/tls.key" --tls-chain "$K/tls.pem" --blob http://127.0.0.1:$BP --admin 127.0.0.1:$AP \
-    --state "$K/boat/state" --workerd "$WD" --out "$K/boat/config.capnp" 2>&1 | log boat
+  # The bundle reads export-state with the boat token minted above; R2 answers a new token 401 for a while (graft-m7l
+  # start 2: 401 about 15 s after the mint), so a 401 waits and retries, and any other failure stops.
+  for try in 1 2 3 4 5 6 7 8; do
+    "$G" lifeboat bundle --dir "$K/boat" --builds "$LB" --release "$(printf '%064d' 0 | tr 0 7)" --listen 127.0.0.1:$LP \
+      --tls-key "$K/tls.key" --tls-chain "$K/tls.pem" --blob http://127.0.0.1:$BP --admin 127.0.0.1:$AP \
+      --state "$K/boat/state" --workerd "$WD" --out "$K/boat/config.capnp" >"$K/bundle.out" 2>&1 && st=0 || st=$?
+    log boat <"$K/bundle.out"
+    [ $st = 0 ] && break
+    { grep -q 'status code 401' "$K/bundle.out" && [ $try -lt 8 ]; } || exit 1
+    sleep "${BUNDLE_RETRY_SLEEP:-15}"
+  done
   ;;
 up)
   # graft-blob and the bundle's start.sh (which raises the open-file limit) as orb services. The lead's stop: not
