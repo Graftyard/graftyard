@@ -116,6 +116,11 @@ version with the deployed version's settings. `graftyard seal` refuses unless ev
 Feature flags that default to off (Actions triggers and caches, activity, App hooks, audit, GC and others) are not
 checked: each turns on with its format, and F337 records that a sealed install has no way to turn one on yet.
 
+The seal does not check these options either, because each is the operator's choice. Each one is still final once
+sealed, so choose at install: the pager's `PAGES`, `TRAFFIC` and `PAGER_DEST` bindings, `graft-ops`'s `slots` for
+`Rotate`, the web assets (`--web`), a Business or Enterprise zone's `PLAN` and `EDGE_CAP_BYTES`, and the shard
+container's `SHARD_INSTANCE` (OPEN-QUESTIONS F337 (c)).
+
 ## Importing from GHES
 
 `graftyard import ghes <archive>` writes the import's request files stage by stage (`cli/src/import.rs`;

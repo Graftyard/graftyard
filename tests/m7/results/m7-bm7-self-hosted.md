@@ -4,8 +4,10 @@ A self-hosted install went from Terraform through `graftyard seal`. After the se
 release onto every script, `FormatsEnable 20.2` reached the edge with no deploy, and the HTTPS and `gh` journeys
 passed. The Actions job did not run: the sites had no run-service key, and nothing can add a binding after the seal
 (F337). Row 2 bound it and failed on the sites' host. The seal now refuses an install missing anything a sealed install
-can never gain (`decisions/DECISIONS.md`, "`seal-actions-bindings`"), and the job reruns on row 3 ("Actions rerun",
-below). Spend: $2.79 for row 1 and $1.85 for row 2 on the `graft-m7h` prefix, under the day's $8 stop.
+can never gain (`decisions/DECISIONS.md`, "`seal-actions-bindings`"). On row 3 the seal passed first time and one
+Actions job ended `Success` on an unmodified runner ("Actions rerun", below). Spend: $2.79 for row 1, $1.85 for row 2
+and $1.61 for row 3 on the `graft-m7h` prefix, $6.25 of the day's $8 stop. Row 1's roll used `GATE=pass` and 60 s
+dwells, so a sealed install still cannot roll (R47, `tests/m7/results/m7-r47-sealed-plan.md`).
 
 This is the row `tests/m7/results/m7-bm7-self-hosted-plan.md` planned, under the lead's GO of 2026-12-08 (T-01a17bda).
 It covers the gaps that `tests/m7/results/m7-bm7-audit.md`, "1b" and "1c", found in BM-7's self-hosted clause.
@@ -191,6 +193,22 @@ was the same install as row 1 with no roll.
 Row 2 spend was $1.85, read before its teardown. The lead ruled the host gap part of F337 and asked for the audit above
 before row 3.
 
-### Row 3
+### Row 3: the Actions job ran on a correctly sealed install
 
-Not run yet: it starts from main plus the full seal check, with a $3 stop for the row and $8 for the day.
+Row 3 ran from 22:51:54Z (logs in `tests/m7/raw/bm7sh-3/`), with every script built from 94c6c7133, main with the full
+seal check. It was the same install with no roll, under a $3 stop for the row and $8 for the day. This time `sites`
+deployed the sites with `GRAFTYARD_HOST` and `--run-key` from the start, and the edge got `RUN_SERVICE_PUBLIC`.
+`graft-ops`'s executor file set no gate or dwells and named the read token and wrap key slot A.
+
+| Step | Time | Result |
+| --- | --- | --- |
+| `tf` | 22:52Z | 1 imported, 13 added (entrypoint `d3a73aa2`) |
+| `init`, `sites` | 22:52 to 22:55Z | All three sites joined on the first try. A read-back of sites a and c showed `GRAFTYARD_HOST` = `git-m7h.graftyard.dev` and `RUN_SERVICE_KEY` bound |
+| `genesis` | 22:55 to 23:15Z | Index 3, all 3,072 `Tokens` and 1,024 `Names` groups on the first pass |
+| `ops`, `front`, `vault` | 23:15 to 23:21Z | Deploy and read tokens and wrap key A in the store. `git-m7h.graftyard.dev` answered 200 |
+| `seal` | 23:20:54Z | **Sealed on the first try.** Every deploy tool and `sites add` refused, and no script got a new version |
+| `seed` | 23:22Z | As row 1 |
+| `actions` | 23:23:15 to 23:24:04Z | **Passed.** Registration 201, dispatch 201, and `First job` ended `Success` 29 s after dispatch, on an unmodified runner |
+| `revoke`, `teardown` | 23:25 to 23:28Z | Deploy token 401 after revoke. Read token revoked, 13 destroyed, empty read-back for scripts, containers, buckets, queues, Workflows, secrets and tokens, and no ratelimit entrypoint |
+
+Row 3 spend was $1.61, read before its teardown. The day was $6.25 of its $8 stop over the three rows.
