@@ -480,6 +480,7 @@ Under that direction the orchestrator settled how graft-m6a's BF-50 rows read "L
   - M7-WP14 (BF-86): SAML, SCIM, LDAP, and managed users; residency rules for forks and transfers; per-tenant caps and per-agent-token rate limits; and the T1 surfaces `rest:deployments` with environment approvals, the container registry, `rest:markdown`, reaction writes, and ARC.
   - AM3-WP6 (LF-19): the agent-layer items. These are GraphQL agent assignment, agent App key rotation, the agent audit fields, test-before-push, per-org agent concurrency caps, the agent ruleset template, the provenance and agent media-type fields, vendor agents (A2) on real code, and the `ControllerPointer` hold.
   - M7-WP3 builds the managed agents account per cell, and M7-WP5 builds the evaluation install's agent parts.
+  - M7-WP17: repository repair (`RestoredTo`, `ResetTo`), placed by the lead (T-01a17bda) on 2026-12-08 under this decision as a design item the plan missed. `design/SHARED.md`, "Repository repair, tombstones, and retention", specifies both and no package built them: B0-28 passed on M0-WP8's prototype only, and BF-63's hosted half waits on `ResetTo` (`decisions/OPEN-QUESTIONS.md`, F269).
 - **No milestone reopens.** M1 to M5 stay closed; their leftovers are now M7 and AM3 work. AM3 and M7 now gate on these rows. Each hosted row keeps the standing caps: $10 a row and $40 an install per UTC day.
 
 ## Four Cloudflare questions still carry the run's defaults

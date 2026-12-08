@@ -15593,3 +15593,24 @@ index.
 **Flip.**
 - **A reseed's restore outlasts what a split may wait.** If dropping and restoring the child's tier takes the parent's split longer than the reset leaves room for, retire and recreate the child under a generation instead.
 - **The repair package keeps the reset's index below the old seed.** If `ResetTo` ever reuses indices rather than appending, the next seed could fall at or below the child's, and the reseed rule needs the split's own index instead.
+
+### `reset-keeps-bookkeeping`: `ResetTo` refolds only content tables, 2026-12-08
+
+**Status.** The lead's ruling (T-01a17bda, 2026-12-08), on the repair package M7-WP17 (`build/BUILD-PLAN.md`; `decisions/OPEN-QUESTIONS.md`, F269). It narrows SHARED's "the whole fold becomes its state at `to`" before anything built `ResetTo`.
+
+**Decision.** `ResetTo { to }` makes the content tables of both tiers their state at `to`: refs, issues, pull requests, comments, reviews, labels, settings, and every other table a client reads as repository content. The bookkeeping stays as it stands at the reset entry:
+- the id and number counters, `ids`, `counter` and `milestone_last`;
+- the `archived`, `snapshot`, `promoted`, `promoted_log` and `compacted` rows;
+- every `gc_*` and `ref_log` row;
+- the consumer and hook cursors.
+
+**Why.**
+- **GHES never hands out an id or number twice.** A refold of `counter` and `ids` to `to` gives the next issue, comment or pull request the number or id of an object a client already saw, and a client that cached it shows the wrong object. BF-63's test showed it: after a whole-fold reset the next comment took the undone comment's id, and a stale split child held "written after t" under it (`crates/git/tests/split.rs`, `bf63_a_split_after_a_reset_below_the_split_reseeds_the_child_and_completes`; `child-reseed`).
+- **Archive and GC decisions already ran in R2.** A refold of `archived`, `compacted` or `gc_*` to `to` would name archives and packs as current that the install already rewrote or deleted, and a later GC would plan against them.
+- **Events are not resent.** Cursors that move back to `to` would deliver every event between `to` and the reset again; consumers and hooks see the reset as one change instead (SHARED, "Event fan-out").
+
+**What it beat.** The literal whole-fold reset, SHARED's earlier line. It is simpler to state but breaks the first two points on every reset, and no GHES behavior asks for it.
+
+**Evidence.** [inference, from the BF-63 native test above] No hosted reset has run; the M7-WP17 gate rows (B0-28 on Rust, BF-63's hosted half) measure it.
+
+**Flip.** A table in the bookkeeping list turns out to hold content a client reads back (for example, a cursor a client sees as a position). Move it to the content side and record why.

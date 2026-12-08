@@ -2471,11 +2471,28 @@ Added by the lead (T-01a17bda, 2026-12-03) for `decisions/OPEN-QUESTIONS.md`, F2
 | --- | --- | --- | --- |
 | BF-88 | On a local bed (the edge's own wasm in workerd with native members): a `ghp_` with `read:org` only, one with `public_repo`, one with `repo`, and a site admin's impersonation token asked with `read:user`, each sent to a private repository read and write, an org read and write, a key add, a workflow push and a repository delete; then a token stored before the format, and `GET /user`'s `X-OAuth-Scopes` for each | Each call within the token's scopes works; each outside them is 403 with `X-Accepted-OAuth-Scopes` naming what it needs, as GHES 3.22 answers; the old token keeps `repo`'s reach; `X-OAuth-Scopes` names the stored scopes; every reply validates against GHES 3.22 | A call outside a token's scopes that works, a call within them refused, a pre-format token that loses access, or a scopes header that differs from the stored scopes |
 
+### M7-WP17. Repository repair (`RestoredTo`, `ResetTo`)
+
+Added by the lead (T-01a17bda, 2026-12-08) under `FRAME.md`, "Operator decision, 2026-12-03, the plan's gaps get homes": `design/SHARED.md`, "Repository repair, tombstones, and retention", specifies both repairs, and no package built them in Rust. B0-28 passed on M0-WP8's TypeScript prototype only, and BF-63's hosted half waits on `ResetTo` (`decisions/OPEN-QUESTIONS.md`, F269).
+
+**Build.** At $0, code, native tests and local beds; no hosted run without the lead's GO on a costed plan.
+- `RestoredTo` first: a committed `RepoRestore` held in the `Release` fold, `graft-ops` sending one command per named repository keyed by the `Release` entry, the repository leader's time-to-index lookup over the live log and the archives, its targets from `ref_log` and their reachability walked on the git cache shard before commit, and `decide` against the `Release` dep. `graftyard release` signs the request.
+- `ResetTo` second, its design brought to the lead before it is built (the async load on apply, and whether Raft pauses for it): the content tables of both tiers at `to`, the bookkeeping kept (`decisions/DECISIONS.md`, "`reset-keeps-bookkeeping`").
+
+**Depends on.** M7-WP12 (`ref_log`, GC), M7-WP4 (`child-reseed`).
+
+**Acceptance.**
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| B0-28 on Rust | B0-28 as written (`M0-WP8`), rerun on the product's own builds in a local bed: GC windows shortened through the test-faults hook, a branch deleted and another force-pushed, both restored with `graftyard release` through `graft-ops` | Both refs return to their targets at `to`, every object they reach is readable, and archives are named by committed `Archived` records in two buckets | The restore is refused, any object is missing, or a follower truncates past a range with no committed `Archived` |
+| BF-63 | As in M7-WP4: `RepoReset` to a t before the split and to a t after it, on a split repository | Both tiers' content equals a refold at t, the bookkeeping is unchanged, and the next split completes | Any tier differs, an id or number is reissued, or the split stalls |
+
 ### M7-WP8. Milestone 7 gate
 
 **Build.** Nothing new.
 
-**Depends on.** M7-WP1, M7-WP3, M7-WP4, M7-WP5, M7-WP6, M7-WP7, M7-WP9 to M7-WP16, and M7-WP2 if B0-17 passed.
+**Depends on.** M7-WP1, M7-WP3, M7-WP4, M7-WP5, M7-WP6, M7-WP7, M7-WP9 to M7-WP17, and M7-WP2 if B0-17 passed.
 
 **Acceptance.**
 
@@ -2500,8 +2517,8 @@ It also carries L0-10 from LM-3 (AM3-WP5; `decisions/DECISIONS.md`, "`l010-at-bm
 | AM3 | AM3-WP1 to AM3-WP6, and AM3-WP2a | 7 |
 | M6 | M6-WP1 to M6-WP4 | 4 |
 | AM4 | AM4-WP1 to AM4-WP4 | 4 |
-| M7 | M7-WP1 to M7-WP16 | 16 |
-| Total | | 90 |
+| M7 | M7-WP1 to M7-WP17 | 17 |
+| Total | | 91 |
 
 ## Coverage table
 
@@ -2618,7 +2635,7 @@ Every gate row in `design/DESIGN.md`, "Build order from zero", and `design/AGENT
 | BF-60 | DESIGN, after the final pass (M4) | Hosted-runner cap with overlapping `graft-runners` sweeps | M4-WP4 |
 | BF-61 | DESIGN, after the final pass (M4) | Live log through `LogRelay`, then the relay killed | M4-WP5 |
 | BF-62 | DESIGN, after the final pass (M7) | Metadata split under 300 commands/s | M7-WP4 |
-| BF-63 | DESIGN, after the final pass (M7) | `RepoReset` before and after a split | M7-WP4 |
+| BF-63 | DESIGN, after the final pass (M7) | `RepoReset` before and after a split | M7-WP4, M7-WP17 (its hosted half) |
 | BF-64 | DESIGN, after the final pass (M7) | `LeaveEvaluation` under load, and a vendor-signed one | M7-WP5 |
 | BF-65 | DESIGN, after the final pass (M7) | GHES archive import fires nothing and keeps numbers | M7-WP6 |
 | BF-66 | DESIGN, after the final pass (M7) | `RateCounter` error bound with 20 isolates and a killed counter | M7-WP3 |
