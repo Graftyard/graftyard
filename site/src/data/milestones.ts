@@ -233,6 +233,7 @@ const plan: Milestone[] = [
         'Paging on a managed cell: a front paged an owner\'s labels as octokit.paginate does, and pages 2 and 3 were served by the owner\'s own cell, which refused every call the front did not sign' + row('BF-9'),
         'A container registry: Docker pushed a 504 MB image in 60 s, and after deleting it locally pulled it back in 12 s byte for byte; a second push sent nothing, and a token without the packages scope was refused. The OCI conformance pull and push tests passed 49 of 49 on the local test bed' + row('BF-86'),
         'Leaving single-site evaluation mode under write load: every system group and owner moved to three sites, all 12,320 registry rows name the new sites, 18,251 of 18,251 acknowledged writes read back, and a vendor-signed move and a return to one site were refused' + row('BF-64'),
+        'No failed write during the move to three sites: 13,907 of 13,907 writes answered through every step of the 59-minute move, each matched to the install\'s own request log, with writes arriving steadily throughout' + row('BM-7'),
       ] },
       { title: 'Passed on a local test bed', items: [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
@@ -240,7 +241,6 @@ const plan: Milestone[] = [
       { title: 'Still to pass', items: [
         'The metadata split at full size and 300 commands/s, with every moved row checked rather than a sample of 100, and merges that do not wait out a warming git cache' + row('BF-62'),
         'A fast first write after the metadata group sits idle: 2.7 to 4.2 s on the last two runs against a 2 s line, down from 5.4 s' + row('BF-62'),
-        'Writes during the move out of single-site evaluation mode: the one push of 16,581 that failed never reached the install, but a test-harness bug sent no writes for the 2 minutes the name records moved, so the move is being rerun with the harness fixed' + row('BM-7'),
         'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
         'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),
         'S/MIME-signed commits, set aside for now' + row('BF-83'),
