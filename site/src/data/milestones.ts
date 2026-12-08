@@ -244,6 +244,8 @@ const plan: Milestone[] = [
         'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
         'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),
         'S/MIME-signed commits: built, trusting the public roots plus roots a site admin adds, with the certificate\'s address matched to the committer\'s; passed on a local test bed, and the hosted run is next' + row('BF-83'),
+        'A self-hosted install doing real work after it is sealed: turning on a new record format, then git, a pull request, a token revocation and an Actions job. A sealed install cannot turn on a new format yet, and that fix is being built' + row('BM-7'),
+        'Cloning over SSH from an install restored from the vault' + row('BM-7'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
     ],
