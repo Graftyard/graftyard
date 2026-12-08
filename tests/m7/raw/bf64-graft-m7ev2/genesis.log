@@ -1,0 +1,22 @@
+2026-12-08T06:14:43Z
+adf9b8eab
+spend: graft-m7ev2 $0 since 2026-12-08T06:11:43Z (stop $10)
+  graftyard-drain-0: public 4aead27e20f752c11f59846ec132bf6466fde17a7860d313a8724e0b8e106532; --offline-keys: the private half is discarded
+  graftyard-executor-0: public a9828fa21e36b92340e61ecefa1ec2e23703e64221338d2e9d7236ac287071c3; --offline-keys: the private half is discarded
+wrote unsigned genesis ~/.graft-m7ev2/genesis.unsigned (447 bytes): install 01M9A4GDFA09M8A533XR85FZNT, 1 sites, system chains Solo on [0]
+not created: graft-front, the edge, graft-ops, and the Workflows script (no M1 bundle exists for them); each must bind every site when it is built
+Tokens: Solo on [0], home 0
+Ids: Solo on [0], home 0
+signed: wrote ~/.graft-m7ev2/genesis.signed (543 bytes), digest b2039f2f143dc3fe78643a3e21d4d6f77bd95a4580af338efb8eae3e17110e70
+Deployed graft-m7ev2-edge triggers (0.45 sec)
+Current Version ID: e317e8fa-3893-4a1f-a8d5-56784de66890
+edge exit 0
+✨ Success! Uploaded secret BED_TOKEN
+meta 200; wrong bed token 404
+install start 2026-12-08T06:18:52Z
+installed: the Release group committed genesis b2039f2f143dc3fe78643a3e21d4d6f77bd95a4580af338efb8eae3e17110e70 at index 3
+created all 3072 Tokens shard groups
+created all 1024 Names shard groups
+install exit 0 2026-12-08T06:24:02Z
+spend: graft-m7ev2 $0 since 2026-12-08T06:11:43Z (stop $10)
+2026-12-08T06:24:03Z

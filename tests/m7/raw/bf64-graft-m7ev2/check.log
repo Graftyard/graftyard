@@ -1,0 +1,31 @@
+2026-12-08T07:52:45Z
+adf9b8eab
+Service bf64-writer stopped.
+writes: 18252, acked 18251
+{"acked":18251,"comments":17738,"pushes":513,"found":18251,"lost":[]}
+verify exit 0
+{"count":9,"current":null,"evaluation":false,"sites":[0,1,2],"placements":{"Ids":{"generation":2,"home":0,"moving_from":null,"name":"Tri","sites":[0,1,2]},"Names":{"generation":2,"home":0,"moving_from":null,"name":"Tri","sites":[0,1,2]},"Release":{"generation":2,"home":0,"moving_from":null,"name":"Tri","sites":[0,1,2]},"Tokens":{"generation":2,"home":0,"moving_from":null,"name":"Tri","sites":[0,1,2]}}}
+[{"index":2,"at":1796711443444,"kind":"Intent","sigs":["ff388f"],"entry":"LeaveEvaluation(LeaveEvaluation { sites: [Site { id: SiteId("},{"index":3,"at":1796712063191,"kind":"IntentStep","sigs":["dd00e1"],"entry":"step 0"},{"index":4,"at":1796712363600,"kind":"IntentStep","sigs":["dd00e1"],"entry":"step 1"},{"index":5,"at":1796712963222,"kind":"IntentStep","sigs":["dd00e1"],"entry":"step 2"},{"index":6,"at":1796714162364,"kind":"IntentStep","sigs":["dd00e1"],"entry":"step 3"},{"index":7,"at":1796716261408,"kind":"IntentStep","sigs":["dd00e1"],"entry":"step 4"},{"index":8,"at":1796716263171,"kind":"IntentDone","sigs":["dd00e1"],"entry":"IntentDone id 01M9A5HTH6D2J62TNKDH0VWTM1"}]
+counted window: 2026-12-08T06:30:43Z to 2026-12-08T07:51:03Z
+{"writes":16581,"acked":16580,"failed":1,"by_kind":{"comment":16110,"push":471},"failures":[{"at":1796712900256,"done":1796713022192,"kind":"push","repo":"bf64u/r3","n":178,"ok":false,"tip":"127885dbb9f1719486c28f852120b9edb3108834","ms":121936,"err":""}]}
+step-3 window (not counted): 2026-12-08T06:25:45Z to 2026-12-08T06:29:25Z
+{"writes":918,"failed":0,"statuses":null}
+{"owner":"1","record":{"name":"Tri","sites":[0,1,2],"home":0,"generation":2,"moving_from":null}}
+{"owner":"7640001","record":{"name":"Tri","sites":[0,1,2],"home":0,"generation":2,"moving_from":null}}
+{"owner":"7640002","record":{"name":"Tri","sites":[0,1,2],"home":0,"generation":2,"moving_from":null}}
+{"owner":"7640003","record":{"name":"Tri","sites":[0,1,2],"home":0,"generation":2,"moving_from":null}}
+{"chains":4107,"by_sites":{"[0,1,2]":4107},"not_three":[]}
+{"rows":12320,"rows_not_three":[]}
+{"chain":"release","index":12,"voters":["0:release#1#f0","1:release#2#f1","2:release#3#f2"],"home":0}
+{"chain":"authz:1","index":13,"voters":["0:authz:1#1#f0","1:authz:1#2#f1","2:authz:1#3#f2"],"home":0}
+{"chain":"authz:7640003","index":14,"voters":["0:authz:7640003#1#f0","1:authz:7640003#2#f1","2:authz:7640003#3#f2"],"home":0}
+{"chain":"authz:7640001","index":15,"voters":["0:authz:7640001#1#f0","1:authz:7640001#2#f1","2:authz:7640001#3#f2"],"home":0}
+{"chain":"ids","index":16,"voters":["0:ids#1#f0","1:ids#2#f1","2:ids#3#f2"],"home":0}
+{"chain":"authz:7640002","index":15,"voters":["0:authz:7640002#1#f0","1:authz:7640002#2#f1","2:authz:7640002#3#f2"],"home":0}
+{"chain":"repo:327680","index":5327,"voters":["0:repo:327680#1#f0","1:repo:327680#2#f1","2:repo:327680#3#f2"],"home":0}
+{"chain":"repo:196608","index":4819,"voters":["0:repo:196608#1#f0","1:repo:196608#2#f1","2:repo:196608#3#f2"],"home":0}
+{"chain":"repo:65536","index":4916,"voters":["0:repo:65536#1#f0","1:repo:65536#2#f1","2:repo:65536#3#f2"],"home":0}
+placement set solo: graftyard: refused: a Solo placement needs the install's signed evaluation flag
+a second LeaveEvaluation, customer-signed: {"message":"LeaveEvaluation needs the evaluation flag","refusal":"Rejected","status":422}
+spend: graft-m7ev2 $3.63 since 2026-12-08T06:11:43Z (stop $10)
+2026-12-08T07:58:51Z
