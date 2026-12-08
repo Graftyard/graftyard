@@ -242,9 +242,10 @@ const plan: Milestone[] = [
       { title: 'Still to pass', items: [
         'The metadata split at full size under 50 commands/s of real API traffic, with every moved row checked rather than a sample of 100, and merges that do not wait out a warming git cache. It runs once the other M7 rows pass' + row('BF-62'),
         'A fast first write after the metadata group sits idle: 2.7 to 4.2 s on the last two runs against a 2 s line, down from 5.4 s' + row('BF-62'),
-        'Resetting a repository across a metadata split: the data comes back right at any point in time, and a reset to before the split now lets the next split finish, on a local test bed; the hosted run waits on the repository reset command' + row('BF-63'),
+        'Resetting a repository across a metadata split: the data comes back right at any point in time, and a reset to before the split now lets the next split finish. The repository reset command is built and reset a repository on both sides of a split on a local test bed; the hosted run is next' + row('BF-63'),
+        'Restoring and resetting one repository on a hosted test install, every member left with the same data' + row('BF-89'),
         'Old objects from small pushes deleted after the retention window: gone from the live log and the archive on a hosted test install, with every other row unchanged; the vault\'s half is next, after two vault fixes' + row('BF-87'),
-        'A self-hosted install doing real work after it is sealed: turning on a new record format, then git, a pull request, a token revocation and an Actions job. The fix that lets a sealed install turn on a new format is in, and the row runs today' + row('BM-7'),
+        'A self-hosted install doing real work after it is sealed: every deploy tool refused, an upgrade rolled through, a new record format turned on, git, a pull request and token revocation all passed. The Actions job is running again: an install sealed without the runner key could not add it later, so sealing now refuses without it' + row('BM-7'),
         'Cloning over SSH from an install restored from the vault' + row('BM-7'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
