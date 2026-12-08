@@ -2449,7 +2449,9 @@ Added by the lead (T-01a17bda, 2026-12-03) for `decisions/OPEN-QUESTIONS.md`, F2
 
 **Built (2026-12-08), the inline half (F230), code, native tests and local beds at $0, not deployed** (branch `m7-wp15`; `decisions/DECISIONS.md`, "`inline-gc`"). On a site whose `GRAFTYARD_INLINE_GC` a site day set, a chain with GC on archives at its cruft keep in `ARCHIVE_FORMAT` 2: each row is the entry's digest, its inline packs' references and the row without their bytes, which go first under `inline/{chain}/{index}-{slot}` in two buckets. Folds take the framed digest, and the edge's entries endpoint puts the packs back, answering 410 `INLINE_GONE` once one is gone. The sweeper deletes an inline key by a covered pushed pack's rule and pages a stray one. The vault writes an object holding covered inline entries again under the locked `stripped/` a restore window after the install's 410 for each, then deletes the original; a restore starts such a chain from a snapshot past them. plant371.
 
-**Left:** BF-87's costed plan for the lead, then the hosted row.
+**BF-87 hosted (2026-12-08, `tests/m7/results/bf87.md`): install side PASS, vault side FAIL (F241, F242).** On graft-m2b, 100 inline objects force-pushed away were archived stripped, kept under their `inline/` keys in two buckets and served byte for byte inside the windows, then deleted from every bucket by the sweep after the windows; the entries endpoint answered 410 `INLINE_GONE` and fetches `not our ref`, and the leader's digests at every archive's end never moved. The fold audit's refold of the chain was not read before the $2 stop. The vault hit `exceededCpu` on every invocation (F242) and never tracked the chain's inline entries (F241).
+
+**Left:** F241 and F242 at $0 with vaultbed and a plant each, then the vault-only rerun (`tests/m7/results/bf87-vault-rerun-plan.md`) on the lead's GO.
 
 **Acceptance.**
 
