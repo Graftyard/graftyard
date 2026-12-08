@@ -287,8 +287,9 @@ down)
   tail -14 "$L/teardown.log"
   ;;
 chain)
+  # CHAIN_SCRIPT: another driver whose steps the chain runs with this one's hold sizing and limits (f309b.sh).
   shift
-  export CHAIN_SCRIPT=$root/tests/m7/wp7/f309.sh CHAIN_MAX=${CHAIN_MAX:-10800} STEP_DEFAULT=900
+  export CHAIN_SCRIPT=${CHAIN_SCRIPT:-$root/tests/m7/wp7/f309.sh} CHAIN_MAX=${CHAIN_MAX:-10800} STEP_DEFAULT=900
   export STEP_LIMITS=${STEP_LIMITS:-"build=1800 apply=1800 plan-wait=2700 hold=3600 window=660 check=1800"}
   # hold's limit follows WINDOW_AT: the time from now until it, plus 900 s, and never less than the configured one.
   # graft-m7f's fifth start (2026-12-07) reached hold at 19:47Z for a 21:15Z window under a fixed 3600 s limit, which
