@@ -2991,6 +2991,7 @@ pub async fn commit_hedged(
     let mut why = if target.is_some() { "cached" } else { "lookup" };
     let mut prev: Option<Target> = None;
     let mut tries = 0u32;
+    let mut sheds = 0u32;
     let mut term = 0;
     let mut last = String::from("no member answered");
     while now_ms() < end {
@@ -3110,6 +3111,16 @@ pub async fn commit_hedged(
             last = format!("{}: not leader", t.do_name);
             continue;
         }
+        // `inbound-bound`: the member shed the send before reading it, so nothing was admitted under this request id.
+        // The same member is sent the same body again after its `retryAfterMs`, with no `suspect`.
+        if let Some(wait) = commit_shed(&v, &mut sheds, &t.do_name) {
+            note(json!({ "shed": t.site.0 }));
+            let wait = wait.map_err(|e| Err(format!("{chain}: {e}")))?;
+            last = format!("{}: {OVERLOADED}", t.do_name);
+            why = "same";
+            Delay::from(wait).await;
+            continue;
+        }
         if let Some(e) = v.get("error") {
             return Err(Ok(e.clone()));
         }
@@ -3156,6 +3167,20 @@ pub async fn commit_hedged(
         }
     }
     Err(Err(format!("{chain}: no outcome: {last}")))
+}
+
+/// `inbound-bound`: a member's answer to a `/commit` send that it shed before its handler (`overloaded_reply`), as a
+/// shed read is taken (`Answer::Overloaded`): `None` for any other answer; else the wait before the same member is
+/// sent the same body again, counting `sheds`, or past OVERLOAD_TRIES the error naming OVERLOADED, which the edge
+/// answers in the shapes it gives a shed read (429 for an Agent write, `ng` for an Agent push, else 503 with
+/// `Retry-After: 1`). `name` is the member's object name, for the error.
+pub fn commit_shed(v: &Value, sheds: &mut u32, name: &str) -> Option<std::result::Result<Duration, String>> {
+    let Answer::Overloaded(ms) = classify(Some((200, v)), false) else { return None };
+    *sheds += 1;
+    if *sheds > OVERLOAD_TRIES {
+        return Some(Err(format!("{name}: {OVERLOADED} {ms} ms")));
+    }
+    Some(Ok(Duration::from_millis(ms.clamp(50, 2_000))))
 }
 
 /// Whether a member's 200 answer is one of the shapes `keys` names (`{"done": ..}`, `{"admitted": ..}`, ..). Any
@@ -3974,6 +3999,34 @@ mod tests {
         let after_ask = COMMIT_RECEIPT.as_millis() as u64 + 400;
         let (r, _, _) = run_receipt(Some((after_ask, Some((503, Value::Null)))), vec![unknown; 8], 300, |_| true);
         assert_eq!(r, Receipt::Missed { report: true });
+    }
+
+    /// `inbound-bound`: a member that shed a `/commit` send before its handler answers the shed read's 200, which
+    /// `commit_hedged` takes as `Overloaded`: the same member and body again after its `retryAfterMs`, OVERLOAD_TRIES
+    /// times, then an error naming OVERLOADED (which the edge answers 429, `ng` or 503 `Retry-After: 1`). An edge
+    /// built before it read the answer as unreadable (`readable`), so the client saw 503 `Retry-After: 5`. A `done`,
+    /// an `admitted` ticket, `busy` alone and an `error` are not sheds; `leaderUnanswered` is never a `/commit` answer.
+    #[test]
+    fn a_shed_commit_is_sent_again_to_the_same_member_then_named_overloaded() {
+        let shed = overloaded_reply(250);
+        assert!(!readable(&shed, &["done", "admitted"]), "what an older edge did with it");
+        let mut n = 0;
+        for _ in 0..OVERLOAD_TRIES {
+            assert_eq!(commit_shed(&shed, &mut n, "repo:9#1#f0"), Some(Ok(Duration::from_millis(250))));
+        }
+        let e = commit_shed(&shed, &mut n, "repo:9#1#f0").unwrap().unwrap_err();
+        assert!(e.contains(OVERLOADED) && e.contains("repo:9#1#f0"), "{e}");
+        assert_eq!(commit_shed(&overloaded_reply(9_000), &mut 0, "m"), Some(Ok(Duration::from_secs(2))), "capped");
+        for v in [
+            json!({ "done": { "ok": 1 }, "meta": { "term": 2 } }),
+            json!({ "admitted": { "seq": 3 } }),
+            json!({ "busy": true }),
+            json!({ "error": { "stale": { "until": 9 } } }),
+        ] {
+            let mut n = 0;
+            assert_eq!(commit_shed(&v, &mut n, "m"), None, "{v}");
+            assert_eq!(n, 0);
+        }
     }
 
     /// The leader-sync A/B's arm B (`Hooks::lean`): a lean send carries `hold_ms` and makes no `/outcome_by_request`

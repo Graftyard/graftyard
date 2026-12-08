@@ -95,7 +95,7 @@ pub(crate) async fn commit_as(
     let done = match r {
         Ok(d) => d,
         Err(Ok(e)) => return Err(unavailable(&format!("the owner's members refused the call: {e}"))),
-        Err(Err(e)) => return Err(unavailable(&e)),
+        Err(Err(e)) => return Err(crate::api::commit_failed(&e, None)),
     };
     if let Some(r) = done.get("refused") {
         let err = r["err"].as_str().unwrap_or("");

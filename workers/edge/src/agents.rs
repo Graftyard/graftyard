@@ -223,6 +223,9 @@ async fn commit(
     let done = match r {
         Ok(d) => d,
         Err(Ok(e)) => return Ok(Some(unavailable(&format!("the owner's members refused the call: {e}")))),
+        Err(Err(e)) if e.contains(graftyard_lookup::OVERLOADED) => {
+            return Ok(Some(unavailable(&e).with("retry-after", "1")));
+        }
         Err(Err(e)) => return Ok(Some(unavailable(&e))),
     };
     if let Some(r) = done.get("refused") {

@@ -2651,10 +2651,11 @@ fn commit_result(
 }
 
 /// A push whose commit gave no outcome in time: 503 with `Retry-After`, before any byte of a git result, as a group
-/// with no leader is, so git prints the HTTP error and the push can be sent again.
+/// with no leader is, so git prints the HTTP error and the push can be sent again. One whose leader kept shedding the
+/// send (`inbound-bound`, its reason naming `graftyard_lookup::OVERLOADED`) says 1 s, as a shed read does.
 fn no_outcome(rid: RequestId, why: &str) -> Result<Response> {
     let h = headers(rid)?;
-    h.set("retry-after", NO_OUTCOME_RETRY_AFTER)?;
+    h.set("retry-after", if why.contains(graftyard_lookup::OVERLOADED) { "1" } else { NO_OUTCOME_RETRY_AFTER })?;
     h.set("content-type", "text/plain; charset=utf-8")?;
     Ok(Response::ok(format!("the push's commit gave no outcome ({why}); retry\n"))?.with_status(503).with_headers(h))
 }
@@ -3597,7 +3598,13 @@ async fn receive_pack_body(
             refuse(Refusal::updates_too_large(t.len, t.max, rp.updates.len()))
         }
         Err(CommitFail::Wire(CallErrorWire::Stage(_))) => text(c.rid, 503, "the pack could not be staged; retry\n"),
-        Err(CommitFail::NoOutcome(e)) => no_outcome(c.rid, &e),
+        // `inbound-bound`: a leader that kept shedding the send refuses an Agent push as a shed gate read does.
+        Err(CommitFail::NoOutcome(e)) => {
+            match gate_ng(admit.is_some_and(|a| a.class == graftyard_git::group::ClassWire::Agent), &e) {
+                Some(r) => refuse(r),
+                None => no_outcome(c.rid, &e),
+            }
+        }
     }
 }
 
@@ -5004,6 +5011,32 @@ async fn bed(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Response> {
             out.push(json!({ "site": s.id.0, "probe": r.unwrap_or_else(|e| json!({ "error": e.to_string() })) }));
         }
         return Response::from_json(&json!({ "now": now().0, "sites": out }));
+    }
+    // `inbound-bound`'s edge-first read-back (`tests/m7/wp4/run7.sh` `edgecheck`): this build's own reading of a member's
+    // shed `/commit` answer, as `commit_hedged` takes it, and the replies it ends in once the member keeps shedding.
+    if path == "/_bed/commit_shed" {
+        let shed = graftyard_lookup::overloaded_reply(250);
+        let mut n = 0;
+        let waits: Vec<Option<u64>> = (0..5)
+            .map(|_| match graftyard_lookup::commit_shed(&shed, &mut n, "bed") {
+                Some(Ok(d)) => Some(d.as_millis() as u64),
+                _ => None,
+            })
+            .collect();
+        let e = match graftyard_lookup::commit_shed(&shed, &mut 9, "bed") {
+            Some(Err(e)) => e,
+            _ => String::new(),
+        };
+        let shape = |r: graftyard_wire::Reply| json!([r.status, r.header("retry-after")]);
+        let agent = Some(graftyard_git::group::ClassWire::Agent);
+        return Response::from_json(&json!({
+            "waits": waits,
+            "error": e,
+            "human": shape(api::commit_failed(&e, None)),
+            "agent": shape(api::commit_failed(&e, agent)),
+            "push": gate_ng(true, &e).map(|r| r.reason),
+            "done": graftyard_lookup::commit_shed(&json!({ "done": {} }), &mut 0, "bed").is_none(),
+        }));
     }
     // F298: a push-capped key's byte windows as its counter holds them, with each edge isolate's bytes:
     // `?account=<id>` or `?network=<id>`.
