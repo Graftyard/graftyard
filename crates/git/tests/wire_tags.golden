@@ -167,6 +167,8 @@ id::AuthzEvent 29 ForkPending 1d0200
 id::AuthzEvent 30 Scim 1e00
 id::AuthzEvent 31 ScimUser 1f0200
 id::AuthzEvent 32 ScimDeleted 2002
+# M7-WP14's container registry (Authz 0x12.27).
+id::AuthzEvent 33 Package 21000161010101010101010101010101010101010101010101010101010101010101010100
 id::AuthzOp 0 Open 000000
 id::AuthzOp 1 SetMember 010200
 id::AuthzOp 2 SetGrant 02020200
@@ -227,6 +229,9 @@ id::AuthzOp 54 ForkDone 3602
 id::AuthzOp 55 SetScim 3700
 id::AuthzOp 56 ScimPut 3802016101610000000000
 id::AuthzOp 57 ScimHardDelete 3902
+# M7-WP14's container registry (Authz 0x12.27).
+id::AuthzOp 58 PutPackageManifest 3a01610101010101010101010101010101010101010101010101010101010101010101016101000100
+id::AuthzOp 59 DeletePackageManifest 3b01610101010101010101010101010101010101010101010101010101010101010101
 id::IdentityEvent 0 Created 0001610001
 id::IdentityEvent 1 Credential 0100000101010101010101010101010101010101010101010101010101010101010101000161
 id::IdentityEvent 2 Sso 0200020101010101010101010101010101010101010101010101010101010101010101
@@ -472,6 +477,7 @@ id::AuthzErr 25 ScimOff 19
 id::AuthzErr 26 ScimTaken 1a
 id::AuthzErr 27 ScimGone 1b
 id::AuthzErr 28 ScimNeedsSaml 1c
+id::AuthzErr 29 TagMoved 1d00
 id::IdentityOut 0 Done 00
 id::IdentityOut 1 Grant 010201610001000000
 id::IdentityDep 0 Names 00000000000000010100000000000000000101
@@ -1122,3 +1128,6 @@ git::deployments::DeploymentState 5 Queued 05
 git::deployments::DeploymentState 6 InProgress 06
 git::deployments::DeploymentState 7 Waiting 07
 git::run_checks::RunChecksErr 0 NeedIdBlock 00
+# M7-WP14's container registry (Authz 0x12.27): inside AuthzEvent::Package.
+id::packages::PackageEvent 0 Manifest 000161010101010101010101010101010101010101010101010101010101010101010100
+id::packages::PackageEvent 1 Tag 010161016100

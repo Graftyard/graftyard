@@ -1,9 +1,9 @@
-# M7-WP14: BF-86's container registry clause, the plan (nothing built)
+# M7-WP14: BF-86's container registry clause, the plan
 
-Status: **plan for the lead's GO, 2026-12-08.** BF-86's last clause: "`docker push` and `pull` of a 500 MB image ... The
+Status: **GO for the $0 build given 2026-12-08, with the rulings below; built on `m7-registry-build` and passing locally (`m7-wp14-registry-bed.md`). The hosted row waits on a second GO.** BF-86's last clause: "`docker push` and `pull` of a 500 MB image ... The
 image round-trips byte for byte" (`build/BUILD-PLAN.md`, M7-WP14).
 
-## What the design says, and what is built
+## What the design said before the build
 
 - `design/SHARED.md`, "Surfaces, tiers, and oracles", `packages-container` (T1): `docker login HOST && docker push
   HOST/o/img:tag && docker pull`, "OCI distribution over blob-store blobs, manifests by digest, tags as conditional

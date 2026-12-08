@@ -610,14 +610,17 @@ fn a_repository_id_is_never_reused_across_blocks() {
 
 /// F325: `saml` and `sso` are refused to a new claim, in any case, but a claim committed before this release replays on
 /// a follower and keeps its account: `check` keeps `RESERVED`'s committed list, and only `decide` adds `RESERVED_NEW`.
+/// M7-WP14's container registry reserves `v2` on the same terms under 0x10.6.
 #[test]
 fn a_login_claimed_before_the_saml_routes_keeps_replaying_and_a_new_claim_is_refused() {
-    use graftyard_identity::RESERVED_NEW;
-    for r in RESERVED_NEW {
+    use graftyard_identity::{NAMES_FORMAT_V5, NAMES_FORMAT_V6, RESERVED_NEW, RESERVED_REGISTRY};
+    let lists =
+        RESERVED_NEW.iter().map(|r| (r, NAMES_FORMAT_V5)).chain(RESERVED_REGISTRY.iter().map(|r| (r, NAMES_FORMAT_V6)));
+    for (r, format) in lists {
         for spelling in [r.to_string(), r.to_ascii_uppercase()] {
             let mut f = shard_for(&spelling, 1);
-            // Its own format, 0x10.5, the activation point: a member that does not read it never decides it.
-            assert_eq!(graftyard_raft::Command::format(&claim(&spelling)), graftyard_identity::NAMES_FORMAT_V5);
+            // Its own format, the activation point: a member that does not read it never decides it.
+            assert_eq!(graftyard_raft::Command::format(&claim(&spelling)), format);
             assert_eq!(entry(&mut f, &[claim(&spelling)], &[]), [Err(NamesErr::Reserved)], "{spelling}");
         }
         // A holder from before: its committed claim passes a follower's check and applies.
@@ -632,4 +635,5 @@ fn a_login_claimed_before_the_saml_routes_keeps_replaying_and_a_new_claim_is_ref
     }
     // Every other claim keeps format 1, so its entries are what an older release reads.
     assert_eq!(graftyard_raft::Command::format(&claim("samlx")), graftyard_identity::NAMES_FORMAT);
+    assert_eq!(graftyard_raft::Command::format(&claim("v3")), graftyard_identity::NAMES_FORMAT);
 }

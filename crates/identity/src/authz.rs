@@ -35,7 +35,7 @@ use crate::{
     AUTHZ_FORMAT, AUTHZ_FORMAT_V2, AUTHZ_FORMAT_V3, AUTHZ_FORMAT_V4, AUTHZ_FORMAT_V11, AUTHZ_FORMAT_V12,
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
-    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26,
+    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -283,6 +283,9 @@ pub enum AuthzEvent {
     ScimDeleted {
         account: AccountId,
     },
+    // ---- M7-WP14's container registry, format 27 (`crate::packages`) ----
+    /// A package's manifest or tag row.
+    Package(crate::packages::PackageEvent),
 }
 
 /// An account's tombstone (`AuthzEvent::Deleted`).
@@ -531,6 +534,10 @@ impl Record for AuthzEvent {
             AuthzEvent::ScimDeleted { account } => {
                 e.u8(32);
                 enc::account(&mut e, *account);
+            }
+            AuthzEvent::Package(p) => {
+                e.u8(33);
+                graftyard_fold::canon::write(e.0, p);
             }
         }
     }
@@ -800,6 +807,7 @@ impl ActionsRows {
             AuthzEvent::ScimDeleted { account } => {
                 self.more.more.more.more.more.more.more.more.more.deleted.insert(*account);
             }
+            AuthzEvent::Package(p) => self.more.more.more.more.more.more.more.more.more.more.write(p),
             _ => {}
         }
     }
@@ -1020,6 +1028,10 @@ pub trait AuthzRead {
     fn pending_fork(&self, repo: RepoId) -> Option<&PendingFork>;
     /// M7-WP14: the install's SCIM rows (`crate::scim`); empty on any other chain.
     fn scim(&self) -> &crate::scim::ScimRows;
+    /// M7-WP14: the owner's container registry rows (`crate::packages`).
+    fn packages(&self) -> &crate::packages::PackageRows {
+        &self.scim().more
+    }
     /// The enterprise an org belongs to, whose own `Authz` chain is a third dependency.
     fn enterprise(&self) -> Option<AccountId> {
         self.org().enterprise
@@ -1046,6 +1058,31 @@ pub trait AuthzRead {
         match self.opened() {
             Some(AccountKind::User) => self.owner() == Some(user.0),
             Some(_) => self.role(user) == Some(OrgRole::Admin),
+            None => false,
+        }
+    }
+
+    /// Whether `user` may read the owner's container packages, GHES's default for a package not linked to a
+    /// repository: the user itself, or any member of an org (M7-WP14).
+    fn may_pull_packages(&self, user: UserId) -> bool {
+        match self.opened() {
+            Some(AccountKind::User) => self.owner() == Some(user.0),
+            Some(_) => self.tombstone().is_none() && self.role(user).is_some(),
+            None => false,
+        }
+    }
+
+    /// Whether `user` may push them: the user itself, or an org's admin, or a member while the org's base permission is
+    /// write or above (M7-WP14).
+    fn may_push_packages(&self, user: UserId) -> bool {
+        match self.opened() {
+            Some(AccountKind::User) => self.owner() == Some(user.0),
+            Some(_) => {
+                self.tombstone().is_none()
+                    && (self.role(user) == Some(OrgRole::Admin)
+                        || (self.role(user).is_some()
+                            && self.base_permission().is_some_and(|p| p >= RepoPermission::Write)))
+            }
             None => false,
         }
     }
@@ -1228,7 +1265,8 @@ where
         | AuthzEvent::ForkPending { .. }
         | AuthzEvent::Scim { .. }
         | AuthzEvent::ScimUser { .. }
-        | AuthzEvent::ScimDeleted { .. } => {}
+        | AuthzEvent::ScimDeleted { .. }
+        | AuthzEvent::Package(_) => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
         AuthzEvent::Team(TeamEvent::Created { team, .. }) => t.ids.apply_assigned(team.0),
         AuthzEvent::Invitation(InvitationEvent::Sent { id, .. }) => t.ids.apply_assigned(id.0),
@@ -1424,6 +1462,7 @@ impl Scratch for AuthzScratch<'_> {
                 | AuthzEvent::Scim { .. }
                 | AuthzEvent::ScimUser { .. }
                 | AuthzEvent::ScimDeleted { .. }
+                | AuthzEvent::Package(_)
         ) {
             self.actions.to_mut().write(ev);
         }
@@ -1491,6 +1530,7 @@ impl Scratch for AuthzScratch<'_> {
             AuthzEvent::ScimUser { account, row: Some(_) } if self.scim().deleted.contains(account) => {
                 Err(format!("{account:?} was hard-deprovisioned and is never provisioned again").into())
             }
+            AuthzEvent::Package(p) if let Some(why) = self.packages().refusal(p) => Err(why.into()),
             AuthzEvent::ScimUser { account, row: Some(r) }
                 if self.scim().external_holder(&r.profile.external_id, *account).is_some() =>
             {
@@ -1940,6 +1980,21 @@ pub enum AuthzOp {
     ScimHardDelete {
         account: AccountId,
     },
+    // ---- M7-WP14's container registry, format 27 (`crate::packages`) ----
+    /// A manifest pushed to `name` by digest, and with `tag` pointed at it. `expect` is the digest the edge read for
+    /// the tag (`None`: no tag); a tag that names another one now is `TagMoved`. The same manifest and tag write
+    /// nothing.
+    PutPackageManifest {
+        name: crate::packages::PackageName,
+        digest: Digest,
+        row: crate::packages::ManifestRow,
+        tag: Option<(crate::packages::Tag, Option<Digest>)>,
+    },
+    /// A manifest deleted from `name`, with every tag naming it. One that is not there is `NoRecord`.
+    DeletePackageManifest {
+        name: crate::packages::PackageName,
+        digest: Digest,
+    },
 }
 
 /// `SetActionsSubstitution.pin_map` in a text format: `null` keeps, a digest approves, and `"withdraw"` withdraws.
@@ -2038,6 +2093,10 @@ pub enum AuthzErr {
     ScimGone,
     /// SCIM turned on while the install does not sign in with SAML (GHES: SCIM "cannot mix" with LDAP or CAS).
     ScimNeedsSaml,
+    /// 409: a tag push conditional on a digest the tag no longer names (M7-WP14's container registry).
+    TagMoved {
+        now: Option<Digest>,
+    },
 }
 
 impl Record for AuthzCmd {
@@ -2326,6 +2385,14 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
             e.u8(57);
             enc::account(&mut e, *account);
         }
+        AuthzOp::PutPackageManifest { name, digest, row, tag } => {
+            e.u8(58);
+            graftyard_fold::canon::write(e.0, &(name, digest, row, tag));
+        }
+        AuthzOp::DeletePackageManifest { name, digest } => {
+            e.u8(59);
+            graftyard_fold::canon::write(e.0, &(name, digest));
+        }
     }
 }
 
@@ -2586,6 +2653,7 @@ impl AuthzCmd {
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => {
                 self.decide_scim(s, actor)
             }
+            AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => self.decide_package(s, actor),
             _ => return None,
         };
         Some(r)
@@ -2648,6 +2716,65 @@ impl AuthzCmd {
             _ => unreachable!("only SCIM ops"),
         };
         Ok((smallvec![ev], AuthzOut::Done))
+    }
+
+    /// M7-WP14's registry ops (`crate::packages`): a push by anyone who may write the owner's packages, which the edge
+    /// checked against this fold's own rows (the user itself, or an org member with write), checked again here so a
+    /// stale read never commits. Nothing here reads another group, and no entry before 0x12.27 holds one of these ops,
+    /// so the refusals bind no committed history.
+    fn decide_package(&self, s: &AuthzScratch<'_>, actor: Option<UserId>) -> Decided {
+        use crate::packages::PackageEvent;
+        if !actor.is_some_and(|u| s.may_push_packages(u)) {
+            return Err(AuthzErr::Forbidden);
+        }
+        let rows = s.packages();
+        match &self.op {
+            AuthzOp::PutPackageManifest { name, digest, row, tag } => {
+                if !row.fits() {
+                    return Err(AuthzErr::BadRecord);
+                }
+                let pkg = rows.package(name);
+                let mut evs = SmallVec::new();
+                if pkg
+                    .and_then(|p| p.manifests.get(digest))
+                    .is_none_or(|m| (&m.media_type, m.bytes, &m.blobs) != (&row.media_type, row.bytes, &row.blobs))
+                {
+                    evs.push(AuthzEvent::Package(PackageEvent::Manifest {
+                        name: name.clone(),
+                        digest: *digest,
+                        row: Some(row.clone()),
+                    }));
+                }
+                if let Some((t, expect)) = tag {
+                    let now = pkg.and_then(|p| p.tags.get(t)).copied();
+                    if now != Some(*digest) {
+                        if now != *expect {
+                            return Err(AuthzErr::TagMoved { now });
+                        }
+                        evs.push(AuthzEvent::Package(PackageEvent::Tag {
+                            name: name.clone(),
+                            tag: t.clone(),
+                            digest: Some(*digest),
+                        }));
+                    }
+                }
+                Ok((evs, AuthzOut::Done))
+            }
+            AuthzOp::DeletePackageManifest { name, digest } => {
+                if rows.package(name).and_then(|p| p.manifests.get(digest)).is_none() {
+                    return Err(AuthzErr::NoRecord);
+                }
+                Ok((
+                    smallvec![AuthzEvent::Package(PackageEvent::Manifest {
+                        name: name.clone(),
+                        digest: *digest,
+                        row: None
+                    })],
+                    AuthzOut::Done,
+                ))
+            }
+            _ => unreachable!("only registry ops"),
+        }
     }
 
     fn decide_op(
@@ -2837,7 +2964,9 @@ impl AuthzCmd {
             | AuthzOp::SetInstanceAuth(_)
             | AuthzOp::SetScim { .. }
             | AuthzOp::ScimPut { .. }
-            | AuthzOp::ScimHardDelete { .. } => {
+            | AuthzOp::ScimHardDelete { .. }
+            | AuthzOp::PutPackageManifest { .. }
+            | AuthzOp::DeletePackageManifest { .. } => {
                 unreachable!("decide_m3's")
             }
             AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
@@ -3306,6 +3435,7 @@ impl Command for AuthzCmd {
             AuthzOp::SetInstanceAuth(InstanceAuth::LdapWith(_)) => AUTHZ_FORMAT_V26,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
+            AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,
             AuthzOp::SetCodeMode { .. } => AUTHZ_FORMAT_V17,
             AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
                 AUTHZ_FORMAT_V18
