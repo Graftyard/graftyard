@@ -15,8 +15,8 @@ use graftyard_raft::{EntryBody, Fold, Format, LogEntry, PREV_ZERO, Term, digest}
 use graftyard_types::{AccountId, DbId, Index, RepoId, Tier, Timestamp};
 use serde_json::Value;
 
-/// The newest repository format: M7-WP17's `RestoredTo` (`graftyard_git::repair::REPO_FORMAT_RESTORE`, 32.65,
-/// `RestoredTo` tag 61), after BF-63's child reseed (`graftyard_git::split::REPO_FORMAT_RESEED`, 32.64), which adds
+/// The newest repository format: M7-WP17's reset (`graftyard_git::repair::REPO_FORMAT_RESET`, 32.66, `Reset` tag 62),
+/// after M7-WP17's `RestoredTo` (`graftyard_git::repair::REPO_FORMAT_RESTORE`, 32.65, `RestoredTo` tag 61), after BF-63's child reseed (`graftyard_git::split::REPO_FORMAT_RESEED`, 32.64), which adds
 /// no tag, after M7-WP14's deployments, piece 2 (`graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS`,
 /// 32.63, `Deployment` tag 60), after F324's pending fork's first touch
 /// (`graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST`, 32.62), which adds no tag, after M7-WP14's deployments (`graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS`,
@@ -34,7 +34,7 @@ use serde_json::Value;
 /// (`graftyard_git::repo::REPO_FORMAT_SITE_ADMIN`, tag 53) and M7-WP12's object GC
 /// (`graftyard_git::gc::REPO_FORMAT_GC`, tag 52). Each takes main's newest plus one when it merges, so this,
 /// `first_version` and the golden rows move with it. 32.40 and 32.42 were retired unused.
-const NEWEST: u16 = graftyard_git::repair::REPO_FORMAT_RESTORE.version;
+const NEWEST: u16 = graftyard_git::repair::REPO_FORMAT_RESET.version;
 
 /// The first format version a kind can be committed at, by wire tag: the version that introduced it
 /// (`crate::repo::RepoEvent`'s comments). Tags 0 to 26, Milestones 1 and 2, from version 1.
@@ -66,6 +66,7 @@ fn first_version(tag: usize) -> u16 {
         59 => graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS.version,
         60 => graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS.version,
         61 => graftyard_git::repair::REPO_FORMAT_RESTORE.version,
+        62 => graftyard_git::repair::REPO_FORMAT_RESET.version,
         _ => panic!("RepoEvent tag {tag}: name the format version that introduced it in first_version"),
     }
 }

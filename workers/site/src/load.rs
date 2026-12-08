@@ -103,12 +103,23 @@ type Read_ = (Entry, Option<Digest>);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 enum Kind {
-    Install { from: SiteId, install: Box<InstallSnapshot> },
-    Audit { deep: bool },
+    Install {
+        from: SiteId,
+        install: Box<InstallSnapshot>,
+    },
+    Audit {
+        deep: bool,
+    },
+    /// M7-WP17: a reset's prepare (`crate::repair`): both tiers refolded at `to` into the tables named for `entry` and
+    /// `to` (`crate::tier::reset_prefix`), loaded as an install loads.
+    Reset {
+        entry: u64,
+        to: u64,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Job {
+pub(crate) struct Job {
     kind: Kind,
     chain: ChainId,
     through: u64,
@@ -153,6 +164,28 @@ struct Job {
 impl Job {
     fn install(&self) -> bool {
         matches!(self.kind, Kind::Install { .. })
+    }
+
+    fn audit(&self) -> bool {
+        matches!(self.kind, Kind::Audit { .. })
+    }
+
+    /// The reset this job prepares, if it is a reset's.
+    pub(crate) fn reset(&self) -> Option<(u64, Index)> {
+        match self.kind {
+            Kind::Reset { entry, to } => Some((entry, Index(to))),
+            _ => None,
+        }
+    }
+
+    /// What a failed or finished job leaves to drop: the install's scratch tables, the audit's staged rows, or the
+    /// reset's prepared tables.
+    fn kind_name(&self) -> &'static str {
+        match self.kind {
+            Kind::Install { .. } => "install",
+            Kind::Audit { .. } => "fold audit",
+            Kind::Reset { .. } => "reset prepare",
+        }
     }
 }
 
@@ -205,10 +238,14 @@ fn clear_audit(sql: &SqlStorage) -> Result<()> {
     Ok(())
 }
 
-/// Ends a job: its row goes, with an install's scratch tables or an audit's staged rows.
-fn end_job(sql: &SqlStorage, install: bool) -> Result<()> {
+/// Ends a job: its row goes, with an install's scratch tables, an audit's staged rows, or a reset's prepared tables.
+fn end_job(sql: &SqlStorage, job: &Job) -> Result<()> {
     sql.exec("DELETE FROM load_job", None)?;
-    if install { reset_scratch(sql, false) } else { clear_audit(sql) }
+    match job.kind {
+        Kind::Install { .. } => reset_scratch(sql, false),
+        Kind::Audit { .. } => clear_audit(sql),
+        Kind::Reset { entry, to } => crate::repair::drop_prepared(sql, entry, Index(to)),
+    }
 }
 
 /// Drops an install's scratch tables, made again empty when `fresh`.
@@ -313,7 +350,7 @@ pub fn want(h: &Rc<Host<Repo>>, w: InstallWanted) {
     let running = load_job(&sql).ok().flatten();
     let same = running.as_ref().is_some_and(|j| match &j.kind {
         Kind::Install { install, .. } => install.source == w.install.source,
-        Kind::Audit { .. } => false,
+        Kind::Audit { .. } | Kind::Reset { .. } => false,
     });
     // The newest request for the same source, from any term, is the one the finished load answers (`finish_install`).
     let newest = || -> Result<()> {
@@ -409,7 +446,7 @@ fn next_job(running: Option<Job>, new: Job) -> Next {
         // cannot answer.
         let round = |j: &Job| match &j.kind {
             Kind::Install { from, install } => Some((*from, install.term, install.boot)),
-            Kind::Audit { .. } => None,
+            Kind::Audit { .. } | Kind::Reset { .. } => None,
         };
         return if round(&old) == round(&new) {
             Next::Ignore
@@ -516,8 +553,13 @@ fn audit_job(h: &Rc<Host<Repo>>, deep: bool) -> Result<Job> {
     let mut tiers = Vec::new();
     let mut checks = Vec::new();
     for t in 0..2 {
-        let snaps: Vec<_> =
-            git::tiers::snapshots(&*f.core, tier_of(t)).into_iter().filter(|(to, _, _)| *to <= through).collect();
+        // A refold never replays a reset's `To` (`graftyard_git::repair::crosses_reset`), so a deep one starts at the
+        // first snapshot at or after the newest.
+        let floor = git::repair::last_reset(&*f.core).unwrap_or(Index(0));
+        let snaps: Vec<_> = git::tiers::snapshots(&*f.core, tier_of(t))
+            .into_iter()
+            .filter(|(to, _, _)| *to <= through && *to >= floor)
+            .collect();
         let start = if deep && t == 0 { snaps.first() } else { snaps.last() };
         if deep && t == 0 {
             checks = snaps.iter().skip(1).map(|(to, _, a)| (to.0, a.digest)).collect();
@@ -530,6 +572,35 @@ fn audit_job(h: &Rc<Host<Repo>>, deep: bool) -> Result<Job> {
     let mut job = new_job(Kind::Audit { deep }, c.join.chain, through.0, tiers, archives, next);
     job.checks = checks;
     Ok(job)
+}
+
+/// A reset's prepare (`crate::repair`): each tier from its newest committed snapshot at or below `to`, then the stored
+/// log and archives through `to`, as an audit job reads them.
+pub(crate) fn reset_job(h: &Rc<Host<Repo>>, entry: u64, to: Index) -> Result<Job> {
+    let core = h.core.borrow();
+    let c = core.as_ref().ok_or_else(|| err("not joined"))?;
+    let f = &c.m.group_fold().fold;
+    let mut tiers = Vec::new();
+    for t in 0..2 {
+        let snap = git::tiers::snapshots(&*f.core, tier_of(t)).into_iter().rfind(|(at, _, _)| *at <= to);
+        tiers.push(tier_load(snap.map(|(_, _, a)| a.key.to_string()))?);
+    }
+    let tiers: [TierLoad; 2] = tiers.try_into().map_err(|_| err("two tiers"))?;
+    let next = tiers[0].to.min(tiers[1].to) + 1;
+    let archives = stored_archives(&h.state.storage().sql(), next)?;
+    Ok(new_job(Kind::Reset { entry, to: to.0 }, c.join.chain, to.0, tiers, archives, next))
+}
+
+/// The running load job, if any.
+pub(crate) fn running(sql: &SqlStorage) -> Option<Job> {
+    load_job(sql).ok().flatten()
+}
+
+/// Starts `job` now.
+pub(crate) fn start(h: &Rc<Host<Repo>>, job: &Job) -> Result<()> {
+    save_job(h, job)?;
+    h.arm_in(BUSY_MS);
+    Ok(())
 }
 
 /// After restore: the stored install source goes back to the member, and a job left running resumes.
@@ -558,7 +629,7 @@ pub fn restored(h: &Rc<Host<Repo>>) {
 /// still runs. Any others were left by an object reset between an audit's last batch and its end, or by a failed
 /// clear, and no job will read them.
 fn keeps_audit_rows(job: Option<&Job>) -> bool {
-    job.is_some_and(|j| !j.install())
+    job.is_some_and(Job::audit)
 }
 
 pub async fn on_alarm(h: &Rc<Host<Repo>>) {
@@ -570,7 +641,9 @@ pub async fn on_alarm(h: &Rc<Host<Repo>>) {
         Err(e) => return note(h, format!("load job unreadable: {e}")),
     };
     let install = job.install();
-    if !install && !job.paged {
+    // An install and a reset's prepare load tables, and a failed batch of either is tried again.
+    let tables = !job.audit();
+    if job.audit() && !job.paged {
         note(h, "fold audit from an older release dropped: its scratch tables go, and the next run refolds".into());
         let _ = sql.exec("DELETE FROM load_job", None);
         let _ = reset_scratch(&sql, false);
@@ -579,9 +652,10 @@ pub async fn on_alarm(h: &Rc<Host<Repo>>) {
     let loaded = job.tiers.iter().all(|t| t.restored) && job.next > job.through;
     if job.tries >= BATCH_TRIES {
         let e = format!("{} batches began without committing: the isolate died under them", job.tries);
-        note(h, format!("{} abandoned: {e}", if install { "install" } else { "fold audit" }));
+        note(h, format!("{} abandoned: {e}", job.kind_name()));
         let _ = report(h, &json!({ "error": e, "job": job_json(&job), "at": now_ms() }));
-        let _ = end_job(&sql, install);
+        crate::repair::prepare_failed(&sql, &job, &e);
+        let _ = end_job(&sql, &job);
         return;
     }
     // Counted before the batch and cleared by its commit, so a batch that kills its isolate is seen by the next.
@@ -590,29 +664,31 @@ pub async fn on_alarm(h: &Rc<Host<Repo>>) {
     if let Err(e) = save_job(h, &marked) {
         return note(h, format!("load job not saved: {e}"));
     }
-    if !install {
+    if job.audit() {
         let from = job.next.saturating_sub(1);
         let to = job.through.min(from + BATCH_ROWS);
         let name = h.core.borrow().as_ref().map(|c| c.join.me.do_name.to_string()).unwrap_or_default();
         crate::alarm_steps::note_scan(&sql, &name, "load", from, to, None);
     }
+    let ended = job.clone();
     match batch(h, &sql, job).await {
         // A load that only waits for the leader's next request tries again at its pace.
         Ok(true) if loaded => h.arm_in(raft::CALL_DEADLINE.as_millis() as i64),
         Ok(true) => h.arm_in(BUSY_MS),
         Ok(false) => {}
-        Err(e) if retry_batch(install, marked.tries) => {
+        Err(e) if retry_batch(tables, marked.tries) => {
             h.full(&e.to_string());
             note(h, format!("install batch failed ({} of {BATCH_TRIES}), retrying: {e}", marked.tries));
             h.arm_in(RETRY_MS);
         }
         Err(e) => {
             h.full(&e.to_string());
-            note(h, format!("{} failed: {e}", if install { "install" } else { "fold audit" }));
+            note(h, format!("{} failed: {e}", ended.kind_name()));
             if !install {
                 let _ = report(h, &json!({ "error": e.to_string(), "at": now_ms() }));
             }
-            let _ = end_job(&sql, install);
+            crate::repair::prepare_failed(&sql, &ended, &e.to_string());
+            let _ = end_job(&sql, &ended);
         }
     }
 }
@@ -629,10 +705,34 @@ fn report(h: &Rc<Host<Repo>>, v: &Value) -> Result<()> {
 async fn batch(h: &Rc<Host<Repo>>, sql: &SqlStorage, mut job: Job) -> Result<bool> {
     let t0 = now_ms();
     if !job.prepared {
-        if job.install() {
-            reset_scratch(sql, true)?;
-        } else {
-            clear_audit(sql)?;
+        match job.kind {
+            Kind::Install { .. } => reset_scratch(sql, true)?,
+            Kind::Audit { .. } => clear_audit(sql)?,
+            Kind::Reset { entry, to } => {
+                // The room check, on every reset (`decisions/DECISIONS.md`, "`reset-to`"): the member's SQLite, which
+                // counts any prepared tables it still holds, and the snapshots it loads, as an audit stages them. A
+                // refusal ends the job and never drops a tier.
+                for tl in job.tiers.iter_mut() {
+                    if let (Some(key), None) = (tl.key.clone(), tl.site) {
+                        let (s, size) = find(&h.env, &key).await?;
+                        (tl.site, tl.size) = (Some(s), size);
+                    }
+                }
+                let need: u64 = job.tiers.iter().map(|t| t.size).sum();
+                let db = crate::split::db_bytes(h).max(0.0) as u64;
+                let split_at = crate::split::split_at(job.chain);
+                if !stage_fits(db, need, split_at) {
+                    note(
+                        h,
+                        format!("reset {entry} refused: {need} bytes of snapshot on {db} bytes, SPLIT_AT {split_at}"),
+                    );
+                    crate::repair::prepare_refused(sql, entry, Index(to), "Room")?;
+                    end_job(sql, &job)?;
+                    return Ok(false);
+                }
+                crate::repair::drop_prepared(sql, entry, Index(to))?;
+                crate::tier::tiers_in(sql, crate::tier::reset_prefix(entry, Index(to)), true)?;
+            }
         }
         job.prepared = true;
         let applied = h.core.borrow().as_ref().map_or(u64::MAX, |c| c.m.state().applied.0);
@@ -667,10 +767,13 @@ async fn batch(h: &Rc<Host<Repo>>, sql: &SqlStorage, mut job: Job) -> Result<boo
     let more = |bytes: u64, job: &Job| {
         now_ms() - t0 < BATCH_MS && bytes < BATCH_BYTES && job.rows + job.entries - rows0 < BATCH_ROWS
     };
-    if !job.install() {
+    if job.audit() {
         return audit_batch(h, sql, job, &tiers, t0, more).await;
     }
-    let (mut core, mut meta) = crate::tier::scratch_tiers(sql, true)?;
+    let (mut core, mut meta) = match job.reset() {
+        Some((entry, to)) => crate::tier::tiers_in(sql, crate::tier::reset_prefix(entry, to), true)?,
+        None => crate::tier::scratch_tiers(sql, true)?,
+    };
     for t in 0..2 {
         while !job.tiers[t].restored && more(bytes, &job) {
             let store = if t == 0 { &mut core } else { &mut meta };
@@ -688,7 +791,9 @@ async fn batch(h: &Rc<Host<Repo>>, sql: &SqlStorage, mut job: Job) -> Result<boo
             for e in es {
                 let mut stores = [(Tier::Core, &mut core as &mut dyn Store), (Tier::Metadata, &mut meta)];
                 apply_one(&tiers, &mut job, &mut stores, &e)?;
-                install_requests(&e.0, &mut stmts);
+                if job.install() {
+                    install_requests(&e.0, &mut stmts);
+                }
             }
             Delay::from(std::time::Duration::ZERO).await;
         }
@@ -705,6 +810,15 @@ async fn batch(h: &Rc<Host<Repo>>, sql: &SqlStorage, mut job: Job) -> Result<boo
     }
     match job.kind.clone() {
         Kind::Install { from, install } => finish_install(h, sql, &job, &core, &meta, from, *install),
+        Kind::Reset { entry, to } => {
+            crate::repair::prepared(h, sql, entry, Index(to), &core, &meta)?;
+            sql.exec("DELETE FROM load_job", None)?;
+            let mut v = job_json(&job);
+            v["kind"] = json!("reset");
+            v["at"] = json!(now_ms());
+            report(h, &v)?;
+            Ok(false)
+        }
         Kind::Audit { .. } => Err(err("an audit job in the install path")),
     }
 }
@@ -994,6 +1108,11 @@ fn apply_one(
     (e, digest): &Read_,
 ) -> Result<()> {
     let digest = digest.unwrap_or_else(|| raft::digest(e));
+    // A refold cannot swap a reset's content in (`graftyard_git::repair::crosses_reset`): the load waits for the
+    // snapshot a `To` makes due, which a later source or run starts from.
+    if git::repair::crosses_reset(e) {
+        return Err(err(format!("a reset in the replay at {:?}: waits for the post-reset snapshot", e.index)));
+    }
     if e.index.0 != job.next {
         return Err(err(format!("entry {:?} where {} was next", e.index, job.next)));
     }
@@ -1353,8 +1472,8 @@ pub fn audit_route(h: &Rc<Host<Repo>>, body: &Value) -> Result<Value> {
         h.core.borrow().as_ref().is_none_or(|c| moved(i, c.m.log_base().index, c.m.log()))
     });
     let force = body["force"].as_bool().unwrap_or(false);
-    if body["cancel"].as_bool().unwrap_or(false) && job.as_ref().is_some_and(|j| !j.install()) {
-        end_job(&sql, false)?;
+    if let Some(j) = job.as_ref().filter(|j| j.audit() && body["cancel"].as_bool().unwrap_or(false)) {
+        end_job(&sql, j)?;
     }
     let job = load_job(&sql)?;
     // The leader refolds, so the cron's lookup follows `notLeader` to it; any member answers a read or a cancel.
@@ -1378,7 +1497,7 @@ pub fn audit_route(h: &Rc<Host<Repo>>, body: &Value) -> Result<Value> {
         "deleted": deleted,
         "seen": seen,
         "last": last.map(|(_, v)| v),
-        "running": load_job(&sql)?.map(|j| { let mut v = job_json(&j); v["kind"] = json!(if j.install() { "install" } else { "audit" }); v }),
+        "running": load_job(&sql)?.map(|j| { let mut v = job_json(&j); v["kind"] = json!(match j.kind { Kind::Install { .. } => "install", Kind::Audit { .. } => "audit", Kind::Reset { .. } => "reset" }); v }),
         "started": started,
         "isolateMemMb": wasm_mem_mb(),
     }))
@@ -1548,7 +1667,7 @@ mod tests {
             Kind::Install { from, install } => {
                 assert_eq!((from.0, install.term.0, install.source.through.0), (1, 2, 200_984), "the newer round")
             }
-            Kind::Audit { .. } => panic!(),
+            Kind::Audit { .. } | Kind::Reset { .. } => panic!(),
         }
     }
 

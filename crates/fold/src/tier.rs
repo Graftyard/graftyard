@@ -370,6 +370,78 @@ pub fn refold_digest(store: &dyn Store, schema: &Schema) -> Digest {
     digest_of(&TierDigest { tier: schema.tier, applied: m.applied, term: m.term, last: m.last }, &sum)
 }
 
+/// The sum mod 2^256 of every row's hash over `tables`, read in pages as `refold_digest` reads them.
+pub fn tables_sum<'a>(store: &dyn Store, tables: impl IntoIterator<Item = &'a str>) -> [u8; 32] {
+    let mut sum = [0u8; 32];
+    for t in tables {
+        let mut from: Key = Vec::new();
+        let mut first = true;
+        loop {
+            let batch = store.scan(t, &from, 512);
+            let n = batch.len();
+            for (k, row) in batch {
+                if !first && k == from {
+                    continue;
+                }
+                add(&mut sum, &row_hash(t, &k, &row));
+                from = k;
+            }
+            first = false;
+            if n < 512 {
+                break;
+            }
+        }
+    }
+    sum
+}
+
+/// The tables of `schema` a reset replaces: every one not in `keep` (`decisions/DECISIONS.md`, "`reset-to`").
+pub fn content_tables(schema: &Schema, keep: &[&str]) -> Vec<&'static str> {
+    schema.tables.iter().map(|t| t.name).filter(|n| !keep.contains(n)).collect()
+}
+
+/// M7-WP17's reset: a tier's content at its `applied`, the digest every member that prepared it reports and the
+/// `To` entry carries, and the row-hash sum of its content tables. The digest leaves out the bookkeeping tables, which
+/// a reset keeps as each member holds them.
+pub fn content_digest(store: &dyn Store, schema: &Schema, keep: &[&str]) -> (Digest, [u8; 32]) {
+    let sum = tables_sum(store, content_tables(schema, keep));
+    let m = meta(store);
+    let mut h = Sha256::new();
+    h.update(b"graftyard/reset/1");
+    h.update(canon::to_vec(&(schema.tier, m.applied)));
+    h.update(sum);
+    (Digest(h.finalize().into()), sum)
+}
+
+/// M7-WP17's reset swap, in `apply` of the `To` entry, after the entry's own writes: `store`'s content tables become
+/// `from`'s (a tier prepared at the reset's `to`, whose content sum is `content`), and its bookkeeping tables, its
+/// `applied`, term and last digest stay. The tier's sum becomes its kept tables' plus `content`, and the digest ring's
+/// row for `applied` is written again. A snapshot running on the tier is abandoned first: its undo copies name rows the
+/// swap replaced, and a reset makes a new snapshot due anyway.
+pub fn reset_content(
+    store: &mut dyn crate::store::TierStore,
+    schema: &Schema,
+    keep: &[&str],
+    from: &dyn crate::store::TierStore,
+    content: [u8; 32],
+) {
+    if meta(store).snap.is_some() {
+        crate::snapshot::end_snapshot(store, schema);
+    }
+    store.replace_tables(&content_tables(schema, keep), from);
+    let mut m = meta(store);
+    let mut sum = tables_sum(store, keep.iter().copied());
+    add(&mut sum, &content);
+    m.sum = sum;
+    save_meta(store, &m);
+    let d = digest_of(&TierDigest { tier: schema.tier, applied: m.applied, term: m.term, last: m.last }, &m.sum);
+    store.put(
+        DIGESTS,
+        vec![Val::Int(m.applied.0 as i64)],
+        Stored { written: m.applied, cols: vec![Val::Blob(d.0.to_vec().into())] },
+    );
+}
+
 pub(crate) fn row_hash(table: &str, key: &[Val], row: &Stored) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(canon::to_vec(&(table, key, row.written.0, &row.cols)));

@@ -437,8 +437,11 @@ pub fn webhooks(core: &dyn Read, repo: RepoId, e: &LogEntry<RepoEvent>) -> Vec<W
     for ev in evs {
         match ev {
             RepoEvent::Refs { .. } if fork => {}
-            RepoEvent::Refs { .. } | RepoEvent::RestoredTo(_) => {
-                // A restore's moves send what a push of them would, with no pusher (`crate::repair`).
+            RepoEvent::Refs { .. }
+            | RepoEvent::RestoredTo(_)
+            | RepoEvent::Reset(crate::repair::ResetEvent::To { .. }) => {
+                // A restore's or a reset's moves send what a push of them would, with no pusher (`crate::repair`). A
+                // reset sends nothing for its issues, pull requests or comments: GHES has no such event.
                 let actor = match ev {
                     RepoEvent::Refs { actor, .. } => actor,
                     _ => &None,

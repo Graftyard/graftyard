@@ -109,8 +109,18 @@ pub fn memo_isolate_bytes() -> usize {
     MEMO_TOTAL.with(std::cell::Cell::get)
 }
 
-/// How a sealed row is indexed for search: the statements that bring the FTS5 tables in line with it.
-pub type Fts = fn(table: &str, key: &Key, row: Option<&Stored>) -> Vec<Stmt>;
+/// How a sealed row is indexed for search: the statements that bring the FTS5 tables under the tier's prefix in line
+/// with it.
+pub type Fts = fn(pre: &str, table: &str, key: &Key, row: Option<&Stored>) -> Vec<Stmt>;
+
+/// M7-WP17's reset swap on a handle (`TierStore::replace_tables`): content tables replaced by the prepared tables under
+/// `pre`. Until the input's transaction runs, reads of those tables go to the prepared ones; `seal` emits the renames
+/// once, ahead of the input's rows, and `flushed` ends the redirect.
+struct Swap {
+    pre: &'static str,
+    tables: BTreeSet<String>,
+    sealed: bool,
+}
 
 struct Inner {
     sql: SqlStorage,
@@ -140,6 +150,8 @@ struct Inner {
     named: NamedKeep,
     /// The read memo (`Memo`). Reads borrow `Inner` shared, so it has its own cell.
     memo: RefCell<Memo>,
+    /// Reset swaps whose transaction has not run (`Swap`).
+    swaps: Vec<Swap>,
     /// Test installs and the leaderprof bed: whether reads use the memo (`set_memo`).
     #[cfg(feature = "test-faults")]
     memo_on: bool,
@@ -405,13 +417,18 @@ pub fn drop_live(table: &str) -> Vec<&'static str> {
 
 /// Drops a load's scratch tables of a tier, one statement each.
 pub fn drop_scratch(schema: &Schema) -> Vec<String> {
+    drop_in(schema, SCRATCH)
+}
+
+/// Drops a tier's tables under `pre`, one statement each.
+pub fn drop_in(schema: &Schema, pre: &str) -> Vec<String> {
     let mut out: Vec<String> = tables(schema)
         .into_iter()
-        .map(|(name, _)| format!("DROP TABLE IF EXISTS \"{}\"", sql_name_in(SCRATCH, schema.tier, &name)))
+        .map(|(name, _)| format!("DROP TABLE IF EXISTS \"{}\"", sql_name_in(pre, schema.tier, &name)))
         .collect();
-    out.push(format!("DROP TABLE IF EXISTS \"{}\"", named_table(SCRATCH, schema.tier)));
+    out.push(format!("DROP TABLE IF EXISTS \"{}\"", named_table(pre, schema.tier)));
     if schema.tier == Tier::Metadata {
-        let (issue, comment) = fts_names(SCRATCH);
+        let (issue, comment) = fts_names(pre);
         out.push(format!("DROP TABLE IF EXISTS {issue}"));
         out.push(format!("DROP TABLE IF EXISTS {comment}"));
     }
@@ -438,6 +455,34 @@ pub fn swap_in(schema: &Schema) -> Vec<&'static str> {
         out.push(leak(format!("DROP TABLE IF EXISTS \"{live}\"")));
         out.push(leak(format!("ALTER TABLE \"{scratch}\" RENAME TO \"{live}\"")));
     }
+    out
+}
+
+/// The prefix of the tables a member prepares for the reset `entry` to `to` (`crate::repair`): both are in the name, so
+/// a swap never takes another reset's tables (`decisions/DECISIONS.md`, "`reset-to`").
+pub fn reset_prefix(entry: u64, to: Index) -> &'static str {
+    leak(format!("r{entry}_{}_", to.0))
+}
+
+/// A reset swap's statements, in the `To`'s transaction: each content table of the tier (`tables`) dropped and replaced
+/// by its prepared twin under `pre`, with the metadata tier's FTS5 tables, then every other prepared table of the tier
+/// dropped. `live` is the handle's own prefix (`""`), `all` every table the tier holds.
+fn swap_stmts(tier: Tier, live: &str, pre: &str, tables: &BTreeSet<String>, all: &[String]) -> Vec<&'static str> {
+    let mut pairs: Vec<(String, String)> =
+        tables.iter().map(|t| (sql_name_in(live, tier, t), sql_name_in(pre, tier, t))).collect();
+    if tier == Tier::Metadata {
+        let (l, p) = (fts_names(live), fts_names(pre));
+        pairs.extend([(l.0, p.0), (l.1, p.1)]);
+    }
+    let mut out = Vec::new();
+    for (l, p) in pairs {
+        out.push(leak(format!("DROP TABLE IF EXISTS \"{l}\"")));
+        out.push(leak(format!("ALTER TABLE \"{p}\" RENAME TO \"{l}\"")));
+    }
+    for t in all.iter().filter(|t| !tables.contains(*t)) {
+        out.push(leak(format!("DROP TABLE IF EXISTS \"{}\"", sql_name_in(pre, tier, t))));
+    }
+    out.push(leak(format!("DROP TABLE IF EXISTS \"{}\"", named_table(pre, tier))));
     out
 }
 
@@ -556,6 +601,7 @@ impl TierSql {
             held_unloaded: false,
             named: NamedKeep::default(),
             memo: RefCell::new(Memo::fresh()),
+            swaps: Vec::new(),
             #[cfg(feature = "test-faults")]
             memo_on: true,
             #[cfg(feature = "test-faults")]
@@ -651,6 +697,13 @@ impl TierSql {
     /// The buffered writes as statements for the input's transaction. They stay readable until `flushed`.
     pub fn seal(&self, stmts: &mut Vec<Stmt>) {
         let mut inner = self.0.borrow_mut();
+        let tier = inner.tier;
+        let prefix = inner.prefix;
+        let all: Vec<String> = inner.arity.keys().cloned().collect();
+        for sw in inner.swaps.iter_mut().filter(|w| !w.sealed) {
+            sw.sealed = true;
+            stmts.extend(swap_stmts(tier, prefix, sw.pre, &sw.tables, &all).into_iter().map(|q| (q, vec![])));
+        }
         let open = std::mem::take(&mut inner.open);
         let t = named_table(inner.prefix, inner.tier);
         inner.named.seal(&t, stmts);
@@ -660,7 +713,7 @@ impl TierSql {
         for ((table, key), row) in &open {
             stmts.push(inner.write_stmt(table, key, row.as_ref()));
             if let Some(f) = inner.fts {
-                stmts.extend(f(table, key, row.as_ref()));
+                stmts.extend(f(inner.prefix, table, key, row.as_ref()));
             }
         }
         inner.sealed.push(open);
@@ -706,6 +759,7 @@ impl TierSql {
     pub fn flushed(&self) {
         let mut i = self.0.borrow_mut();
         i.sealed.clear();
+        i.swaps.retain(|w| !w.sealed);
         *i.memo.borrow_mut() = Memo::fresh();
     }
 
@@ -758,12 +812,14 @@ impl Inner {
     }
 
     fn name(&self, table: &str) -> String {
-        sql_name_in(self.prefix, self.tier, table)
+        let pre = self.swaps.iter().rev().find(|w| w.tables.contains(table)).map_or(self.prefix, |w| w.pre);
+        sql_name_in(pre, self.tier, table)
     }
 
+    /// A write goes to the handle's own table: a reset swap's renames run ahead of every row in the transaction.
     fn write_stmt(&self, table: &str, key: &Key, row: Option<&Stored>) -> Stmt {
         let n = self.arity(table);
-        let t = self.name(table);
+        let t = sql_name_in(self.prefix, self.tier, table);
         let mut args: Vec<SqlStorageValue> = key.iter().map(to_sql).collect();
         match row {
             Some(r) => {
@@ -1119,6 +1175,20 @@ impl TierStore for TierSql {
     fn loaded(&self) -> bool {
         self.0.borrow().loaded
     }
+    /// A reset's swap (`Swap`): the tables' buffered rows go, their reads move to `from`'s tables, and the named
+    /// accounts are built again from the swapped rows. `from` is a prepared tier (`crate::repair`).
+    fn replace_tables(&mut self, tables: &[&str], from: &dyn TierStore) {
+        let pre = handle(from).0.borrow().prefix;
+        let mut i = self.0.borrow_mut();
+        let set: BTreeSet<String> = tables.iter().map(|t| t.to_string()).collect();
+        i.open.retain(|(t, _), _| !set.contains(t));
+        for b in &mut i.sealed {
+            b.retain(|(t, _), _| !set.contains(t));
+        }
+        *i.memo.borrow_mut() = Memo::fresh();
+        i.named = NamedKeep { dirty: true, ..NamedKeep::default() };
+        i.swaps.push(Swap { pre, tables: set, sealed: false });
+    }
 }
 
 /// The handle behind a tier of a fold built over `TierSql`.
@@ -1134,29 +1204,27 @@ pub fn repo_tiers(sql: &SqlStorage) -> (TierSql, TierSql) {
         }
     }
     let core = TierSql::new(sql.clone(), &graftyard_git::tiers::CORE, None);
-    let meta = TierSql::new(sql.clone(), &graftyard_git::tiers::METADATA, Some(search));
+    let meta = TierSql::new(sql.clone(), &graftyard_git::tiers::METADATA, Some(search_in));
     (core, meta)
 }
 
 /// A load's scratch tiers (`SCRATCH`), created if missing; with `fts`, the metadata tier's search rows go to its
 /// scratch FTS5 tables, as an install needs and an audit does not.
 pub fn scratch_tiers(sql: &SqlStorage, fts: bool) -> worker::Result<(TierSql, TierSql)> {
+    tiers_in(sql, SCRATCH, fts)
+}
+
+/// A tier pair under `pre`, created if missing: a load's scratch tiers, or a reset's prepared ones
+/// (`reset_prefix`).
+pub fn tiers_in(sql: &SqlStorage, pre: &'static str, fts: bool) -> worker::Result<(TierSql, TierSql)> {
     for schema in [graftyard_git::tiers::CORE, graftyard_git::tiers::METADATA] {
-        for q in ddl(&schema, SCRATCH) {
+        for q in ddl(&schema, pre) {
             sql.exec(&q, None)?;
         }
     }
-    let core = TierSql::new_in(sql.clone(), &graftyard_git::tiers::CORE, None, SCRATCH);
-    let meta = TierSql::new_in(sql.clone(), &graftyard_git::tiers::METADATA, fts.then_some(search_scratch), SCRATCH);
+    let core = TierSql::new_in(sql.clone(), &graftyard_git::tiers::CORE, None, pre);
+    let meta = TierSql::new_in(sql.clone(), &graftyard_git::tiers::METADATA, fts.then_some(search_in), pre);
     Ok((core, meta))
-}
-
-fn search(table: &str, key: &Key, row: Option<&Stored>) -> Vec<Stmt> {
-    search_in("", table, key, row)
-}
-
-fn search_scratch(table: &str, key: &Key, row: Option<&Stored>) -> Vec<Stmt> {
-    search_in(SCRATCH, table, key, row)
 }
 
 /// The FTS5 rows for a metadata row: an issue's or pull request's title and body under its number, a comment's body
@@ -1411,5 +1479,61 @@ mod tests {
         let t = named_table("", Tier::Metadata);
         disk.0.execute(&format!("UPDATE \"{t}\" SET k = -99 WHERE k = -1"), []).unwrap();
         assert!(!Member::boot(i.rows.clone(), &disk, i.applied).keep.index().current(i.applied));
+    }
+
+    /// M7-WP17's swap in a real SQLite, in the order the `To`'s transaction runs it: the prepared content tables under
+    /// the reset's prefix become the member's, with the metadata tier's search tables; the kept tables stay the
+    /// member's; and no table under the prefix is left. Another reset's prepared tables are untouched.
+    #[test]
+    fn a_reset_swap_takes_its_own_prepared_tables_and_leaves_none() {
+        use std::collections::BTreeSet;
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let meta = graftyard_git::tiers::METADATA;
+        let (mine, other) =
+            (super::reset_prefix(5, graftyard_types::Index(40)), super::reset_prefix(6, graftyard_types::Index(40)));
+        assert_ne!(mine, other, "the entry is in the name");
+        assert_ne!(super::reset_prefix(5, graftyard_types::Index(41)), mine, "so is `to`");
+        for pre in ["", mine, other] {
+            for q in ddl(&meta, pre) {
+                db.execute(&q, []).unwrap();
+            }
+        }
+        let issue = |pre: &str| super::sql_name_in(pre, Tier::Metadata, "issue");
+        let ids = |pre: &str| super::sql_name_in(pre, Tier::Metadata, "ids");
+        let put = |t: &str, k: i64| {
+            db.execute(&format!("INSERT INTO \"{t}\" (k0, written, v) VALUES (?, 1, x'00')"), [k]).unwrap();
+        };
+        put(&issue(""), 1);
+        put(&issue(""), 2);
+        put(&issue(mine), 1);
+        put(&issue(other), 3);
+        let ids_live: i64 = db.query_row(&format!("SELECT count(*) FROM \"{}\"", ids("")), [], |r| r.get(0)).unwrap();
+        db.execute(&format!("INSERT INTO {}m_issue_fts (rowid, title, body) VALUES (2, 'undone', '')", ""), [])
+            .unwrap();
+        let content: BTreeSet<String> = graftyard_fold::content_tables(&meta, graftyard_git::repair::KEEP_META)
+            .iter()
+            .map(|t| t.to_string())
+            .collect();
+        let all: Vec<String> = super::tables(&meta).into_iter().map(|(t, _)| t).collect();
+        for q in super::swap_stmts(Tier::Metadata, "", mine, &content, &all) {
+            db.execute(q, []).unwrap();
+        }
+        let keys = |t: &str| -> Vec<i64> {
+            let mut st = db.prepare(&format!("SELECT k0 FROM \"{t}\" ORDER BY k0")).unwrap();
+            st.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        assert_eq!(keys(&issue("")), [1], "the prepared content is the member's");
+        let n: i64 = db.query_row(&format!("SELECT count(*) FROM \"{}\"", ids("")), [], |r| r.get(0)).unwrap();
+        assert_eq!(n, ids_live, "a kept table is the member's own");
+        let fts: i64 = db
+            .query_row("SELECT count(*) FROM m_issue_fts WHERE m_issue_fts MATCH 'undone'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fts, 0, "search is the prepared tier's");
+        let left: Vec<String> = {
+            let mut st = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE ?").unwrap();
+            st.query_map([format!("{mine}%")], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(keys(&issue(other)), [3], "another reset's tables stay");
     }
 }

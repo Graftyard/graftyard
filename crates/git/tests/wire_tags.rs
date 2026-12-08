@@ -392,6 +392,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         id::smime::SmimeEvent,
         // M7-WP17 (`REPO_FORMAT_RESTORE`): a restore's refusal, which a member answers `graft-ops`.
         git::repair::RestoreErr,
+        // M7-WP17 (`REPO_FORMAT_RESET`): inside `RepoEvent::Reset`.
+        git::repair::ResetEvent,
     }
 }
 

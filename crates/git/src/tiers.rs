@@ -103,7 +103,7 @@ pub fn tier_of(e: &RepoEvent) -> TierSet {
         RepoEvent::Imported(_) => both,
         RepoEvent::Attachment(_) => TierSet::METADATA,
         RepoEvent::Deployment(_) => TierSet::METADATA,
-        RepoEvent::RestoredTo(_) => TierSet::CORE,
+        RepoEvent::RestoredTo(_) | RepoEvent::Reset(_) => TierSet::CORE,
     }
 }
 
@@ -202,6 +202,9 @@ pub const CORE: Schema = Schema {
         // M7-WP17, `crate::repair::REPO_FORMAT_RESTORE`: each `Release` entry a `RestoredTo` carried out, by its number,
         // kept for good so a retry of it changes nothing.
         t("restored", &["entry"]),
+        // M7-WP17, `crate::repair::REPO_FORMAT_RESET`: each `Release` entry a reset prepared, and done, by its number
+        // (`crate::repair::ResetRow`), kept for good.
+        t("reset", &["entry"]),
         // M7-WP13, 32.46: each site admin's unlock (`SiteUnlock`), and every site-admin action by time, admin and action
         // (`RepoEvent::SiteAdmin`).
         t("site_unlock", &["admin"]),
@@ -398,6 +401,14 @@ pub fn get_rec<T: DeserializeOwned>(r: &(impl Read + ?Sized), table: &str, key: 
     match r.get(table, key)?.first() {
         Some(Val::Blob(b)) => Some(postcard::from_bytes(b).expect("a fold row this release wrote")),
         _ => panic!("row {table} has no record"),
+    }
+}
+
+/// A row's record from its columns, as `get_rec` reads it; `None` for a row with none.
+pub(crate) fn rec<T: DeserializeOwned>(cols: &[Val]) -> Option<T> {
+    match cols.first() {
+        Some(Val::Blob(b)) => Some(postcard::from_bytes(b).expect("a fold row this release wrote")),
+        _ => None,
     }
 }
 
@@ -962,6 +973,7 @@ impl RepoTiers {
             RepoEvent::Compacted(c) => put_rec(w, "compacted", vec![Val::Int(c.from.0 as i64)], c),
             RepoEvent::Gc(g) => crate::gc::write(w, g, at, format),
             RepoEvent::RestoredTo(r) => crate::repair::write(w, r, at, self),
+            RepoEvent::Reset(r) => crate::repair::write_reset(w, r, at, self),
             RepoEvent::Archived(a) => match &a.key {
                 crate::key::R2Key::Snapshot { tier, to, .. } => snapshot_committed(w, *tier, *to, a),
                 _ => put_rec(w, "archived", Vec::new(), a),

@@ -30,7 +30,7 @@ fn row(at: Timestamp, refs: &[&str], repos: &[RepoId]) -> ReleaseRows {
         reason: "undo a bad force-push".into(),
         committed: at,
     };
-    ReleaseRows { restores: [(ENTRY, r)].into() }
+    ReleaseRows { restores: [(ENTRY, r)].into(), ..Default::default() }
 }
 
 /// The leader's command, read as the site's leader reads it: `to` from the time, the targets from the fold.
@@ -311,4 +311,297 @@ fn verify_takes_a_restore_only_in_its_format_and_once() {
     let again = RestoredTo { updates: vec![up("refs/heads/main", Some(oid(1)), Some(oid(3)))], ..ev };
     let r = s.check(&RepoEvent::RestoredTo(again));
     assert!(r.is_err_and(|e| e.contains("was restored")), "a second restore of one entry");
+}
+
+// ---- M7-WP17's second half: `ResetTo` (`decisions/DECISIONS.md`, "`reset-to`") ----
+
+use graftyard_git::issue_ops::IssueOp;
+use graftyard_git::issues::{CommentTarget, IssueNumber};
+use graftyard_git::repair::{Prepared, REPO_FORMAT_RESET, ResetCmd, ResetEvent, reset_row, reset_targets};
+use graftyard_release::RepoResetRow;
+
+const RESET: u64 = 57;
+
+fn reset_rows(at: Timestamp, repo: RepoId) -> ReleaseRows {
+    let r = RepoResetRow { repo, at, reason: "undo a bad import".into(), committed: at };
+    ReleaseRows { resets: [(RESET, r)].into(), ..Default::default() }
+}
+
+fn open_issue(w: &mut World, title: &str) -> IssueNumber {
+    let o = w.commit(issue(
+        user(OWNER),
+        IssueOp::OpenIssue {
+            title: title.into(),
+            body: "b".into(),
+            labels: Default::default(),
+            assignees: Default::default(),
+        },
+    ));
+    IssueNumber(number(&o))
+}
+
+fn comment(w: &mut World, n: IssueNumber, body: &str) {
+    let o = w.commit(issue(
+        user(OWNER),
+        IssueOp::Comment { on: CommentTarget::Issue(n), body: body.into(), reply_to: None },
+    ));
+    o.unwrap();
+}
+
+/// Both tiers refolded to `to` from the leader's log, as a member's prepare job refolds them from a snapshot.
+fn refold(w: &World, to: Index) -> RepoFold {
+    let l = w.repo.leader();
+    let mut f = graftyard_raft::GroupFold::new(RepoFold::new(REPO, AccountId(DbId(OWNER))));
+    for e in w.repo.members[l.0 as usize].log().iter().take_while(|e| e.index <= to) {
+        f.apply(e);
+    }
+    f.fold
+}
+
+/// Fills the prepared slot of `sites`' members, in the member and on its disk, with content refolded to `to`.
+fn prepare(w: &mut World, sites: &[usize], entry: u64, to: Index) -> Prepared {
+    let r = refold(w, to);
+    let p = Prepared::new(entry, to, r.core.clone(), r.meta.clone());
+    for &s in sites {
+        *w.repo.members[s].group_fold().fold.prepared.borrow_mut() = Some(p.clone());
+        *w.repo.disks[s].fold.fold.prepared.borrow_mut() = Some(p.clone());
+    }
+    p
+}
+
+/// GC on, an issue with a comment, t taken, then another issue, a comment on the first, and `main` force-pushed.
+fn reset_history(w: &mut World) -> (Timestamp, Index, IssueNumber, IssueNumber) {
+    w.record_in(REPO_FORMAT_GC, vec![RepoEvent::Gc(GcEvent::Start)]);
+    let kept = open_issue(w, "kept");
+    comment(w, kept, "before t");
+    w.set("refs/heads/feature", oid(20));
+    w.now = Timestamp(w.now.0 + DAY);
+    let (t, to) = (w.now, applied(w));
+    w.now = Timestamp(w.now.0 + DAY);
+    let gone = open_issue(w, "undone");
+    comment(w, kept, "after t");
+    w.set("refs/heads/main", oid(2));
+    w.set("refs/heads/other", oid(30));
+    (t, to, kept, gone)
+}
+
+fn reset_go(w: &mut World, to: Index) -> RepoOutcome {
+    let c = reset_cmd(w, to);
+    w.commit(RepoCmd::Reset(c))
+}
+
+fn reset_cmd(w: &mut World, to: Index) -> ResetCmd {
+    let f = w.fold();
+    let targets = reset_targets(&*f.core, to).unwrap();
+    ResetCmd { entry: RESET, to, targets, walked: applied(w), missing: Vec::new() }
+}
+
+fn to_event(w: &mut World, p: &Prepared) -> RepoEvent {
+    let f = w.fold();
+    RepoEvent::Reset(ResetEvent::To { entry: RESET, to: p.to, digests: p.digests, updates: p.updates(&f.core) })
+}
+
+/// A reset's `To` makes both tiers' content what a refold at `to` holds and keeps every bookkeeping row as it stood:
+/// the refs and the issue opened after `to` go, the comment after `to` goes, and the issue and comment numbers go on
+/// from where they were, so the next issue does not take the undone one's number. The moves send `push`, `create` and
+/// `delete` webhooks and nothing for the issues.
+#[test]
+fn a_reset_swaps_both_tiers_content_to_a_refold_at_to_and_keeps_the_bookkeeping() {
+    let mut w = World::new();
+    let (t, to, kept, gone) = reset_history(&mut w);
+    w.ident.release = Some(reset_rows(t, REPO));
+    assert_eq!(reset_go(&mut w, to), Ok(RepoOut::Reset(Some(to))));
+    let prepared_at = applied(&w);
+    let before = w.fold();
+    let counter_before: Option<Vec<graftyard_fold::Val>> = graftyard_fold::Read::get(&*before.core, "counter", &[]);
+    let p = prepare(&mut w, &[0, 1, 2], RESET, to);
+    let ev = to_event(&mut w, &p);
+    let RepoEvent::Reset(ResetEvent::To { updates, .. }) = &ev else { unreachable!() };
+    assert_eq!(
+        updates.iter().map(|u| (u.name.display(), u.new)).collect::<Vec<_>>(),
+        vec![("refs/heads/main".into(), Some(oid(1))), ("refs/heads/other".into(), None)]
+    );
+    w.record_in(REPO_FORMAT_RESET, vec![ev]);
+    let done = applied(&w);
+
+    let f = w.fold();
+    let at_to = refold(&w, to);
+    for (tier, keep, live, then) in [
+        (graftyard_types::Tier::Core, graftyard_git::repair::KEEP_CORE, &f.core, &at_to.core),
+        (graftyard_types::Tier::Metadata, graftyard_git::repair::KEEP_META, &f.meta, &at_to.meta),
+    ] {
+        let schema = if tier == graftyard_types::Tier::Core { tiers::CORE } else { tiers::METADATA };
+        for t in graftyard_fold::content_tables(&schema, keep) {
+            assert_eq!(
+                graftyard_fold::Read::prefix(&**live, t, &[]),
+                graftyard_fold::Read::prefix(&**then, t, &[]),
+                "{t}"
+            );
+        }
+        // The tier's kept sum stays its rows' sum: a refold of the live rows gives the digest `apply` keeps.
+        assert_eq!(graftyard_fold::refold_digest(&**live, &schema), graftyard_fold::fold_digest(&**live, tier));
+        assert_eq!(graftyard_fold::digest_at(&**live, done), Some(graftyard_fold::fold_digest(&**live, tier)));
+    }
+    assert_eq!(w.get("refs/heads/main"), Some(oid(1)));
+    assert_eq!(w.get("refs/heads/other"), None);
+    assert_eq!(w.get("refs/heads/feature"), Some(oid(20)));
+    assert!(graftyard_fold::Read::get(&*f.meta, "issue", &[tiers::n_key(gone)]).is_none(), "the undone issue goes");
+    assert!(graftyard_fold::Read::get(&*f.meta, "issue", &[tiers::n_key(kept)]).is_some());
+    assert_eq!(
+        graftyard_fold::Read::get(&*f.core, "counter", &[]),
+        counter_before,
+        "the issue counter stays past the undone issue"
+    );
+    assert_eq!(reset_row(&*f.core, RESET).and_then(|r| r.done), Some(done));
+    assert!(done > prepared_at);
+    // The next issue takes a new number, not the undone one's.
+    let next = open_issue(&mut w, "after the reset");
+    assert!(next.0 > gone.0, "{next:?} after {gone:?}");
+    // The `To` sends a push per moved branch, a delete for `other`, and nothing for its issues.
+    let l = w.repo.leader();
+    let e = w.repo.members[l.0 as usize].log().iter().find(|e| e.index == done).unwrap().clone();
+    let hooks = graftyard_git::hooks::webhooks(&f.core, REPO, &e);
+    let names: Vec<_> = hooks.iter().map(|h| (h.event, h.action)).collect();
+    assert_eq!(names, vec![("push", None), ("push", None), ("delete", None)], "{hooks:?}");
+    // Search rebuilds the repository's documents.
+    let info = graftyard_git::search::RepoInfo::of(REPO, &*f.core).unwrap();
+    assert!(matches!(
+        graftyard_git::search::docs_for(info, &*f.meta, std::slice::from_ref(&e))[..],
+        [graftyard_git::search::DocOp::Repo]
+    ));
+    // A second `Prepare` for the same entry is refused as done, and the chain verifies on a fresh follower.
+    let o = reset_go(&mut w, to);
+    assert_eq!(o, Err(RepoErr::Restore(RestoreErr::Done(done))));
+}
+
+/// The lead's condition: a voter whose prepared content is missing, or prepared for another entry, refuses the `To`
+/// and swaps nothing, while the leader and the third voter commit it. Once its own prepare is ready, the leader's
+/// retry applies it, and every member then holds the same tiers.
+#[test]
+fn a_voter_without_this_reset_s_content_refuses_the_to_and_catches_up_once_prepared() {
+    for other_entry in [false, true] {
+        let mut w = World::new();
+        let (t, to, _, _) = reset_history(&mut w);
+        w.ident.release = Some(reset_rows(t, REPO));
+        reset_go(&mut w, to).unwrap();
+        let l = w.repo.leader().0 as usize;
+        let (ready, behind) = ((l + 1) % 3, (l + 2) % 3);
+        let p = prepare(&mut w, &[l, ready], RESET, to);
+        if other_entry {
+            prepare(&mut w, &[behind], RESET + 1, to);
+        }
+        let ev = to_event(&mut w, &p);
+        w.record_in(REPO_FORMAT_RESET, vec![ev]);
+        let done = w.repo.members[l].state().commit;
+        let refused: Vec<_> = w
+            .repo
+            .behind
+            .iter()
+            .filter_map(|a| match a {
+                graftyard_raft::Alarm::Refused { site, .. } => Some(site.0 as usize),
+                _ => None,
+            })
+            .collect();
+        assert!(refused.contains(&behind) && !refused.contains(&ready), "{:?}", w.repo.behind);
+        assert!(w.repo.members[behind].state().applied < done, "the behind voter swapped nothing");
+        let core = |w: &World, i: usize| {
+            graftyard_fold::fold_digest(&*w.repo.members[i].group_fold().fold.core, graftyard_types::Tier::Core)
+        };
+        assert_eq!(core(&w, l), core(&w, ready));
+        // Its prepare finishes; the leader's next try (cannot_follow's retry) carries the `To` to it.
+        prepare(&mut w, &[behind], RESET, to);
+        for _ in 0..5 {
+            w.now = Timestamp(w.now.0 + 6_000);
+            let now = w.now;
+            for s in SITES {
+                w.repo.on(s, now, |m, t| m.tick(t));
+            }
+            w.repo.deliver(w.now);
+        }
+        assert!(w.repo.members[behind].state().applied >= done, "other_entry {other_entry}");
+        assert_eq!(core(&w, l), core(&w, behind));
+        let meta = |w: &World, i: usize| {
+            graftyard_fold::fold_digest(&*w.repo.members[i].group_fold().fold.meta, graftyard_types::Tier::Metadata)
+        };
+        assert_eq!(meta(&w, l), meta(&w, behind));
+    }
+}
+
+/// `decide`'s refusals for a reset, and `verify`'s format rule.
+#[test]
+fn a_reset_is_refused_for_each_case_decide_must() {
+    let mut w = World::new();
+    let (t, to, _, _) = reset_history(&mut w);
+    let c = reset_cmd(&mut w, to);
+    let go = |w: &mut World, c: &ResetCmd| w.commit(RepoCmd::Reset(c.clone()));
+    w.ident.release = Some(ReleaseRows::default());
+    assert_eq!(go(&mut w, &c), Err(RepoErr::Restore(RestoreErr::NoEntry(RESET))));
+    w.ident.release = Some(reset_rows(t, RepoId(DbId(99))));
+    assert_eq!(go(&mut w, &c), Err(RepoErr::Restore(RestoreErr::NotNamed)));
+    w.ident.release = Some(reset_rows(Timestamp(w.now.0 + DAY), REPO));
+    assert_eq!(go(&mut w, &c), Err(RepoErr::Restore(RestoreErr::Window)));
+    w.ident.release = Some(reset_rows(t, REPO));
+    let mut forged = c.clone();
+    forged.targets[0].1 = Some(oid(77));
+    assert_eq!(go(&mut w, &forged), Err(RepoErr::Restore(RestoreErr::Targets)));
+    let mut lost = c.clone();
+    lost.missing = vec![oid(5)];
+    assert_eq!(go(&mut w, &lost), Err(RepoErr::Restore(RestoreErr::Missing(1))));
+    let mut ahead = c.clone();
+    ahead.to = Index(applied(&w).0 + 5);
+    assert_eq!(go(&mut w, &ahead), Err(RepoErr::Restore(RestoreErr::Index)));
+    assert_eq!(go(&mut w, &c), Ok(RepoOut::Reset(Some(to))));
+    // Another entry's reset waits while this one is prepared and has not lapsed.
+    let mut rows = reset_rows(t, REPO);
+    let r = rows.resets[&RESET].clone();
+    rows.resets.insert(RESET + 1, r);
+    w.ident.release = Some(rows);
+    let second = ResetCmd { entry: RESET + 1, ..reset_cmd(&mut w, to) };
+    assert_eq!(go(&mut w, &second), Err(RepoErr::Restore(RestoreErr::Pending(RESET))));
+    // `RESET_TRY` after its `Prepare`, the first lapsed, and the other entry's reset goes ahead.
+    w.now = Timestamp(w.now.0 + graftyard_git::repair::RESET_TRY);
+    assert_eq!(go(&mut w, &second), Ok(RepoOut::Reset(Some(to))));
+    // `verify` takes a reset only in 32.66.
+    let f = w.fold();
+    let ev = RepoEvent::Reset(ResetEvent::Prepare { entry: RESET + 2, to, reason: "r".into() });
+    let check = |format| {
+        let mut s = f.scratch_at(w.now, graftyard_raft::TierSet::CORE);
+        s.set_format(format);
+        s.check(&ev)
+    };
+    assert!(check(REPO_FORMAT_RESTORE).is_err());
+    assert!(check(REPO_FORMAT_RESET).is_ok());
+    let gate = graftyard_release::ops::RESET_FORMAT;
+    assert_eq!((gate.family, gate.version), (REPO_FORMAT_RESET.family, REPO_FORMAT_RESET.version), "graft-ops' gate");
+}
+
+/// A `To` whose prepared content differs (another `to`, or other digests) is refused on every member, so the leader's
+/// own `record` refuses it and nothing commits.
+#[test]
+fn a_to_with_other_content_or_another_to_is_refused_by_the_leader() {
+    let mut w = World::new();
+    let (t, to, _, _) = reset_history(&mut w);
+    w.ident.release = Some(reset_rows(t, REPO));
+    reset_go(&mut w, to).unwrap();
+    let p = prepare(&mut w, &[0, 1, 2], RESET, to);
+    let f = w.fold();
+    let mut s = f.scratch_at(w.now, graftyard_raft::TierSet::CORE);
+    s.set_format(REPO_FORMAT_RESET);
+    let base = ResetEvent::To { entry: RESET, to, digests: p.digests, updates: p.updates(&f.core) };
+    assert!(s.check(&RepoEvent::Reset(base.clone())).is_ok());
+    let ResetEvent::To { updates, .. } = &base else { unreachable!() };
+    let other_to = ResetEvent::To { entry: RESET, to: Index(to.0 - 1), digests: p.digests, updates: updates.clone() };
+    assert!(s.check(&RepoEvent::Reset(other_to)).is_err());
+    let other_digests =
+        ResetEvent::To { entry: RESET, to, digests: [p.digests[1], p.digests[0]], updates: updates.clone() };
+    assert!(s.check(&RepoEvent::Reset(other_digests)).unwrap_err().contains(graftyard_git::repair::PREPARE_MISSING));
+    let fewer = ResetEvent::To { entry: RESET, to, digests: p.digests, updates: updates[1..].to_vec() };
+    assert!(s.check(&RepoEvent::Reset(fewer)).is_err());
+    // Content this member prepared for the entry at another `to`, sent with its digests under the row's `to`.
+    let q = prepare(&mut w, &[0, 1, 2], RESET, Index(to.0 - 1));
+    let f = w.fold();
+    let mut s = f.scratch_at(w.now, graftyard_raft::TierSet::CORE);
+    s.set_format(REPO_FORMAT_RESET);
+    let elsewhere = ResetEvent::To { entry: RESET, to, digests: q.digests, updates: q.updates(&f.core) };
+    assert!(s.check(&RepoEvent::Reset(elsewhere)).unwrap_err().contains(graftyard_git::repair::PREPARE_MISSING));
 }

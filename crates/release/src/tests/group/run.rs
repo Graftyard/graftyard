@@ -48,6 +48,9 @@ struct Fake {
     /// What each repository's leader answers a restore (`Exec::restore`), and every ask, in order.
     repairs: BTreeMap<graftyard_types::RepoId, ops::Restored>,
     asked: Vec<(u64, graftyard_types::RepoId)>,
+    /// What each repository's leader answers a reset (`Exec::reset`), and every ask, in order.
+    resets: BTreeMap<graftyard_types::RepoId, ops::Reset>,
+    reset_asked: Vec<(u64, graftyard_types::RepoId)>,
 }
 
 impl Fake {
@@ -83,6 +86,8 @@ impl Fake {
             wrap_var: 0,
             repairs: BTreeMap::new(),
             asked: Vec::new(),
+            resets: BTreeMap::new(),
+            reset_asked: Vec::new(),
         }
     }
 
@@ -263,6 +268,11 @@ impl Exec for Fake {
     async fn restore(&mut self, entry: u64, _row: &crate::RestoreRow, repo: graftyard_types::RepoId) -> ops::Restored {
         self.asked.push((entry, repo));
         self.repairs.get(&repo).cloned().unwrap_or(ops::Restored::Failed("no answer".into()))
+    }
+
+    async fn reset(&mut self, entry: u64, row: &crate::RepoResetRow) -> ops::Reset {
+        self.reset_asked.push((entry, row.repo));
+        self.resets.get(&row.repo).cloned().unwrap_or(ops::Reset::Failed("no answer".into()))
     }
 }
 
@@ -1077,6 +1087,48 @@ fn graft_ops_asks_each_named_repository_to_restore_until_repair_try() {
     f.g.at = Timestamp(committed.0 + ops::REPAIR_TRY);
     block_on(ops::run(&mut f, Dwell::default()));
     assert!(f.asked.is_empty());
+}
+
+/// M7-WP17: each run asks the repository of every committed `RepoReset` once, logs a done one as `Ran::Reset`, pages a
+/// refusal no later try changes (once an hour, as every executor page) and neither one the next try may pass nor a
+/// reset still preparing, and stops asking `REPAIR_TRY` after the commit (`decisions/DECISIONS.md`, "`reset-to`").
+#[test]
+fn graft_ops_asks_each_reset_repository_until_repair_try() {
+    use graftyard_types::{DbId, Index, RepoId};
+    let mut f = Fake::new(G::new());
+    let (a, b, c, d) = (RepoId(DbId(5)), RepoId(DbId(6)), RepoId(DbId(7)), RepoId(DbId(8)));
+    let mut n = Vec::new();
+    for repo in [a, b, c, d] {
+        let e = f.g.entry(ReleaseEntry::RepoReset { repo, at: T0, reason: "r".into() }, &[&CUSTOMER]);
+        f.g.ok(e);
+        n.push(f.g.f.count);
+    }
+    let committed = f.g.at;
+    f.resets.insert(a, ops::Reset::Done(Index(12)));
+    f.resets.insert(b, ops::Reset::Refused { why: "Pruned".into(), pages: true });
+    f.resets.insert(c, ops::Reset::Refused { why: "Pending(3)".into(), pages: false });
+    f.resets.insert(d, ops::Reset::Preparing("9".into()));
+    // No repository is asked before `FormatsEnable` enabled 32.66: a leader of an older release cannot commit one.
+    block_on(ops::run(&mut f, Dwell::default()));
+    assert!(f.reset_asked.is_empty());
+    f.g.f.enabled.insert(ops::RESET_FORMAT);
+    let log = block_on(ops::run(&mut f, Dwell::default()));
+    assert_eq!(f.reset_asked, vec![(n[0], a), (n[1], b), (n[2], c), (n[3], d)]);
+    assert!(f.asked.is_empty(), "a reset is not a restore");
+    assert!(log.contains(&Ran::Reset { entry: n[0], repo: a, to: Index(12) }));
+    assert_eq!(f.pages.iter().filter(|p| p.contains("RepoReset")).count(), 1, "{:?}", f.pages);
+    assert!(f.pages.iter().any(|p| p.contains("repo:6")));
+    assert!(log.iter().any(|r| matches!(r, Ran::Error(e) if e.contains("repo:8") && e.contains("preparing"))));
+    // The next run asks again and does not page again within the hour.
+    f.reset_asked.clear();
+    block_on(ops::run(&mut f, Dwell::default()));
+    assert_eq!(f.reset_asked.len(), 4);
+    assert_eq!(f.pages.iter().filter(|p| p.contains("RepoReset")).count(), 1);
+    // Past REPAIR_TRY, no run asks.
+    f.reset_asked.clear();
+    f.g.at = Timestamp(committed.0 + ops::REPAIR_TRY);
+    block_on(ops::run(&mut f, Dwell::default()));
+    assert!(f.reset_asked.is_empty());
 }
 
 /// The executor pages a cause that lasts once, then hourly (`status::REPEAT_MS`), not on every 5-minute run: a site an

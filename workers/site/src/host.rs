@@ -337,6 +337,13 @@ pub(crate) fn alarm_line(do_name: &str, do_id: &str, a: &graftyard_raft::Alarm) 
 pub(crate) fn alarm_page(do_name: &str, a: &graftyard_raft::Alarm) -> Option<(String, String)> {
     let group = do_name.split('#').next().unwrap_or(do_name);
     match a {
+        // M7-WP17: a follower whose reset content is not prepared yet is behind, not broken; it applies the `To` once
+        // its prepare is ready (`decisions/DECISIONS.md`, "`reset-to`").
+        graftyard_raft::Alarm::Refused { refusal, .. }
+            if refusal.reason.starts_with(graftyard_git::repair::PREPARE_MISSING) =>
+        {
+            None
+        }
         graftyard_raft::Alarm::Refused { site, refusal } => Some((
             format!("refused {group} {}", site.0),
             format!(

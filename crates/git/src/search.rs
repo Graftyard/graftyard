@@ -312,7 +312,11 @@ pub fn docs_for(info: RepoInfo, meta: &(impl Read + ?Sized), es: &[LogEntry<Repo
             RepoEvent::Comment(CommentEvent::Edited { id, .. } | CommentEvent::Deleted { id, .. }) => {
                 comment_issue(meta, *id)
             }
-            RepoEvent::Settings(_) | RepoEvent::Deleted { .. } => {
+            // M7-WP17: a reset's `To` puts every issue back as it was at `to`, so the repository's documents are
+            // rebuilt from the fold, as a settings change rebuilds them (`decisions/DECISIONS.md`, "`reset-to`").
+            RepoEvent::Settings(_)
+            | RepoEvent::Deleted { .. }
+            | RepoEvent::Reset(crate::repair::ResetEvent::To { .. }) => {
                 repo = true;
                 None
             }

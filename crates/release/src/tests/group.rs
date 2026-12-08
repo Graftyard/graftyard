@@ -1357,6 +1357,41 @@ fn a_committed_restore_is_kept_by_its_entry_number_for_repair_keep() {
     assert_eq!(g.f.rows().restores.keys().copied().collect::<Vec<_>>(), vec![second]);
 }
 
+/// M7-WP17: a committed `RepoReset` is kept by its signed-entry number, carried by the dep read beside the restores,
+/// and dropped by the first entry past `REPAIR_KEEP` from its commit (`decisions/DECISIONS.md`, "`reset-to`").
+#[test]
+fn a_committed_reset_is_kept_by_its_entry_number_for_repair_keep() {
+    let mut g = G::new();
+    let reset = |repo: i64| ReleaseEntry::RepoReset { repo: RepoId(DbId(repo)), at: T0, reason: "r".into() };
+    let b = g.entry(reset(5), &[&CUSTOMER]);
+    g.ok(b);
+    let first = g.f.count;
+    let restore = ReleaseEntry::RepoRestore {
+        repos: vec![RepoId(DbId(6))],
+        refs: vec!["refs/heads/main".into()],
+        at: T0,
+        reason: "r".into(),
+    };
+    let b = g.entry(restore, &[&CUSTOMER]);
+    g.ok(b);
+    let b = g.entry(reset(7), &[&CUSTOMER]);
+    g.ok(b);
+    let second = g.f.count;
+    let rows = g.f.rows();
+    assert_eq!(rows.resets.keys().copied().collect::<Vec<_>>(), vec![first, second]);
+    assert_eq!(rows.restores.keys().copied().collect::<Vec<_>>(), vec![first + 1], "a restore is not a reset");
+    assert_eq!(rows.resets[&first].repo, RepoId(DbId(5)));
+    assert_eq!(rows.resets[&first].at, T0);
+    assert_eq!(&*rows.resets[&first].reason, "r");
+    assert_eq!(rows.resets[&second].repo, RepoId(DbId(7)));
+    assert_eq!(rows.resets, g.f.resets);
+    // Past REPAIR_KEEP from the first's commit, the next entry drops it and keeps the later one.
+    g.at = Timestamp(rows.resets[&first].committed.0 + crate::REPAIR_KEEP - 60_000);
+    let b = g.entry(ReleaseEntry::StaleMode { scope: Scope::Install, until: Timestamp(g.at.0 + HOUR) }, &[&CUSTOMER]);
+    g.ok(b);
+    assert_eq!(g.f.rows().resets.keys().copied().collect::<Vec<_>>(), vec![second]);
+}
+
 // ---- graft-ops, the executor (M5-WP3) ----
 
 mod agents;

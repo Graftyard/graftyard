@@ -19,6 +19,12 @@
 //!   genesis nor the install day claims one. It writes the login's `ClaimLogin` as an org for the install account,
 //!   then `SetAccountLogin`, as one request file that `graftyard import send` signs and commits through the import
 //!   route, in order, so the second reads the committed claim.
+//! - `admin repo-reset` and `admin repo-restore` (M7-WP17) build a customer-signed `RepoReset` or `RepoRestore` from
+//!   `install.toml` as `release entry` does, sign it with `--key` as `graftyard sign` does, and post it as `release post`
+//!   does, in one step (`decisions/DECISIONS.md`, "`restored-to`" and "`reset-to`"). Without `--prev` the first post is
+//!   bound to no `prev`, which the group refuses with a 409 naming its last digest, so the tool learns the digest from
+//!   that answer; with `--prev` or without, a 409 rebinds the entry to the digest it names, signs it again and posts it
+//!   once more. `graft-ops` then carries the entry out on each repository it names.
 
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -33,7 +39,8 @@ use graftyard_types::{AccountId, ChainId, CredentialShard, DbId, Timestamp, Toke
 use serde_json::{Value, json};
 
 use crate::apps::Planned;
-use crate::config::{Res, now, random};
+use crate::config::{InstallToml, Res, now, random, read_private_key};
+use crate::genesis::{Answer, post_entry};
 
 /// The link's text: 32 characters of Crockford base32 from 160 random bits.
 fn link_secret() -> String {
@@ -96,6 +103,111 @@ pub fn undelete(target: &str, reason: &str, edge: &str, token_file: &Path) -> Re
         }
         Err(e) => Err(format!("POST {url}: {e}")),
     }
+}
+
+/// What `admin repo-reset` and `admin repo-restore` post: the entry's kind and repositories as given, before
+/// `resolve_repo` turns each `owner/name` into an id.
+pub enum RepoAsk<'a> {
+    Reset { repo: &'a str },
+    Restore { repos: &'a [String], refs: &'a [String] },
+}
+
+/// The arguments `admin repo-reset` and `admin repo-restore` share.
+pub struct RepoAskArgs<'a> {
+    pub ask: RepoAsk<'a>,
+    /// Epoch ms or an RFC 3339 UTC time (`restore::parse_cutoff`).
+    pub to: &'a str,
+    pub reason: &'a str,
+    /// The customer's private key.
+    pub key: &'a Path,
+    pub prev: Option<&'a str>,
+    /// The edge's origin; `https://{zone}` from `install.toml` when absent, as `release post`.
+    pub edge: Option<&'a str>,
+    /// A file holding a token that may read the named repositories, for `owner/name` lookups.
+    pub token_file: Option<&'a Path>,
+}
+
+/// A repository named by its numeric id, or `owner/name` through the edge's `GET /api/v3/repos/{owner}/{name}`,
+/// whose `id` it reads. The token goes in the `Authorization` header only and is never printed.
+pub fn resolve_repo(edge: &str, token: Option<&str>, repo: &str) -> Res<graftyard_types::RepoId> {
+    if let Ok(id) = repo.parse::<i64>() {
+        return Ok(graftyard_types::RepoId(DbId(id)));
+    }
+    let Some((owner, name)) = repo.split_once('/').filter(|(o, n)| !o.is_empty() && !n.is_empty()) else {
+        return Err(format!("{repo}: give a repository id or owner/name"));
+    };
+    let url = format!("{}/api/v3/repos/{owner}/{name}", edge.trim_end_matches('/'));
+    let mut req = ureq::get(&url).set("accept", "application/json").set("user-agent", "graftyard-cli");
+    if let Some(t) = token {
+        req = req.set("authorization", &format!("token {t}"));
+    }
+    let v: Value = match req.call() {
+        Ok(r) => r.into_json().map_err(|e| format!("GET {url}: {e}"))?,
+        Err(ureq::Error::Status(s, _)) => return Err(format!("GET {url}: {s}")),
+        Err(e) => return Err(format!("GET {url}: {e}")),
+    };
+    v["id"].as_i64().map(|i| graftyard_types::RepoId(DbId(i))).ok_or_else(|| format!("GET {url}: no id in {v}"))
+}
+
+/// The body `admin repo-reset` or `admin repo-restore` posts, from its arguments: `resolve` turns each repository
+/// argument into an id (`resolve_repo` on the CLI, a stub in tests), and `to` is epoch ms or an RFC 3339 UTC time.
+pub fn repo_entry(
+    ask: &RepoAsk<'_>,
+    to: &str,
+    reason: &str,
+    resolve: impl Fn(&str) -> Res<graftyard_types::RepoId>,
+) -> Res<graftyard_release::ReleaseEntry> {
+    use graftyard_release::ReleaseEntry;
+    let at = crate::restore::parse_cutoff(to)?;
+    let reason: Box<str> = reason.into();
+    Ok(match ask {
+        RepoAsk::Reset { repo } => ReleaseEntry::RepoReset { repo: resolve(repo)?, at, reason },
+        RepoAsk::Restore { repos, refs } => ReleaseEntry::RepoRestore {
+            repos: repos.iter().map(|r| resolve(r)).collect::<Res<_>>()?,
+            refs: refs.iter().map(|r| Box::from(r.as_str())).collect(),
+            at,
+            reason,
+        },
+    })
+}
+
+/// `body` bound to `prev` on `install`'s `Release` group and signed by the customer key's `seed` alone, as `graftyard
+/// sign` signs: a rebind after a 409 is the same call with the digest the 409 named.
+pub fn signed_repo_entry(
+    install: graftyard_release::InstallId,
+    prev: Option<graftyard_types::Digest>,
+    body: graftyard_release::ReleaseEntry,
+    seed: &[u8; 32],
+) -> graftyard_release::SignedEntry {
+    let bound = graftyard_release::Bound { install, group: ChainId::Release, prev, parent: None };
+    let mut e = graftyard_release::SignedEntry::unsigned(bound, body);
+    e.sign(seed);
+    e
+}
+
+/// `graftyard admin repo-reset` and `admin repo-restore`: resolve, build, sign, post, and on a 409 rebind to the
+/// digest it names, sign and post once more. Prints the last answer as `release post` does.
+pub fn repo_ask(config: &Path, a: &RepoAskArgs<'_>) -> Res<()> {
+    let t = InstallToml::load(config)?;
+    let install = t.anchor()?.install;
+    let seed = read_private_key(a.key)?;
+    let edge = a.edge.map(String::from).unwrap_or_else(|| format!("https://{}", t.zone));
+    let token = a
+        .token_file
+        .map(|f| std::fs::read_to_string(f).map(|s| s.trim().to_string()).map_err(|e| format!("{}: {e}", f.display())))
+        .transpose()?;
+    let body = repo_entry(&a.ask, a.to, a.reason, |r| resolve_repo(&edge, token.as_deref(), r))?;
+    let prev = a
+        .prev
+        .map(|p| graftyard_types::Digest::parse_hex(p).ok_or_else(|| format!("--prev {p:?} is not 64 hex digits")))
+        .transpose()?;
+    let mut answer = post_entry(&edge, &signed_repo_entry(install, prev, body.clone(), &seed).encode())?;
+    if let Answer::Stale { prev, .. } = &answer {
+        let d = graftyard_types::Digest::parse_hex(prev).ok_or_else(|| format!("the 409 named prev {prev:?}"))?;
+        answer = post_entry(&edge, &signed_repo_entry(install, Some(d), body, &seed).encode())?;
+    }
+    println!("{}", crate::release::answer_line(&answer));
+    Ok(())
 }
 
 fn write_request(path: &Path, v: &Value) -> Res<()> {
@@ -417,6 +529,103 @@ mod tests {
         };
         decide(&mut f, &publish1).unwrap();
         decide(&mut f, &cmd.unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// M7-WP17: `admin repo-reset` and `admin repo-restore` build their entry from the arguments, an RFC 3339 `--to`
+    /// read as epoch ms, and sign it with the customer key alone: the signed bytes decode to the same body, bound to
+    /// `prev`, and the customer key's signature verifies over them.
+    #[test]
+    fn repo_reset_and_repo_restore_entries_carry_their_arguments_and_the_customer_signature() {
+        use graftyard_release::{ReleaseEntry, SignedEntry, public_key};
+        use graftyard_types::RepoId;
+        const CUSTOMER: [u8; 32] = [7; 32];
+        let install = graftyard_release::InstallId(graftyard_types::Ulid::new(Timestamp(1), [1; 10]));
+        let prev = graftyard_types::Digest([4; 32]);
+        let resolve = |r: &str| match r {
+            "acme/app" => Ok(RepoId(DbId(42))),
+            r => r.parse().map(|i| RepoId(DbId(i))).map_err(|_| r.to_string()),
+        };
+        let at = Timestamp(1_796_734_800_000);
+        assert_eq!(crate::restore::parse_cutoff("2026-12-08T13:00:00Z").unwrap(), at);
+        let reset =
+            repo_entry(&RepoAsk::Reset { repo: "acme/app" }, "2026-12-08T13:00:00Z", "bad push", resolve).unwrap();
+        assert_eq!(reset, ReleaseEntry::RepoReset { repo: RepoId(DbId(42)), at, reason: "bad push".into() });
+        let repos = ["7".to_string(), "acme/app".to_string()];
+        let refs = ["refs/heads/main".to_string(), "refs/tags/v1".to_string()];
+        let restore =
+            repo_entry(&RepoAsk::Restore { repos: &repos, refs: &refs }, "1796734800000", "r", resolve).unwrap();
+        assert_eq!(
+            restore,
+            ReleaseEntry::RepoRestore {
+                repos: vec![RepoId(DbId(7)), RepoId(DbId(42))],
+                refs: vec!["refs/heads/main".into(), "refs/tags/v1".into()],
+                at,
+                reason: "r".into(),
+            }
+        );
+        assert!(repo_entry(&RepoAsk::Reset { repo: "x" }, "yesterday", "r", resolve).is_err());
+        for body in [reset, restore] {
+            let bytes = signed_repo_entry(install, Some(prev), body.clone(), &CUSTOMER).encode();
+            let e = SignedEntry::decode(&bytes).unwrap();
+            assert_eq!(e.body, body);
+            assert_eq!(
+                (e.bound.install, e.bound.group, e.bound.prev, e.bound.parent),
+                (install, ChainId::Release, Some(prev), None)
+            );
+            assert_eq!(e.sigs.len(), 1);
+            assert_eq!(e.sigs[0].0, public_key(&CUSTOMER), "the customer key signs it");
+            e.verify(&public_key(&CUSTOMER)).unwrap();
+        }
+    }
+
+    /// `admin repo-reset` with no `--prev`: it reads `owner/name`'s id under the token, posts bound to no `prev`, takes
+    /// the digest the 409 names, and posts once more bound to it.
+    #[test]
+    fn repo_reset_without_prev_rebinds_to_the_409_s_digest_and_posts_once_more() {
+        use crate::genesis::tests::{install_toml, key_file, scratch, serve};
+        use graftyard_release::{ReleaseEntry, SignedEntry};
+        let dir = scratch();
+        let customer = [7u8; 32];
+        let config = install_toml(&dir, &customer);
+        let key = key_file(&dir, "customer.key", &customer, false);
+        let token = dir.join("token");
+        std::fs::write(&token, "gyt_secret\n").unwrap();
+        let last = graftyard_types::Digest([9; 32]);
+        let (url, seen) = serve(3, move |s| {
+            if s.line.starts_with("GET ") {
+                return (200, json!({ "id": 42 }).to_string());
+            }
+            let e = SignedEntry::decode(&s.body).unwrap();
+            match e.bound.prev {
+                Some(p) if p == last => (201, json!({ "index": 12, "digest": e.digest().hex() }).to_string()),
+                _ => (409, json!({ "message": "stale prev", "prev": last.hex(), "index": 11 }).to_string()),
+            }
+        });
+        let a = RepoAskArgs {
+            ask: RepoAsk::Reset { repo: "acme/app" },
+            to: "1796734800000",
+            reason: "bad push",
+            key: &key,
+            prev: None,
+            edge: Some(&url),
+            token_file: Some(&token),
+        };
+        repo_ask(&config, &a).unwrap();
+        let get = seen.recv().unwrap();
+        assert_eq!(get.line, "GET /api/v3/repos/acme/app HTTP/1.1");
+        assert!(get.headers.contains(&("authorization".into(), "token gyt_secret".into())));
+        let first = SignedEntry::decode(&seen.recv().unwrap().body).unwrap();
+        assert_eq!(first.bound.prev, None);
+        let second = SignedEntry::decode(&seen.recv().unwrap().body).unwrap();
+        assert_eq!(second.bound.prev, Some(last));
+        assert_eq!(
+            second.body,
+            ReleaseEntry::RepoReset {
+                repo: graftyard_types::RepoId(DbId(42)),
+                at: Timestamp(1_796_734_800_000),
+                reason: "bad push".into()
+            }
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
