@@ -29,7 +29,8 @@
 #   leave     `leave-evaluation` with the customer key, posted; the intent's commit starts the counted window
 #   watch     the view each minute until IntentDone, with the spend; at $9 before IntentDone the writer and graft-ops'
 #             cron stop and the row records a partial
-#   check     the writer stopped and every acked write read back; the window's failed writes; the view (flag clear,
+#   check     the writer stopped and every acked write read back; the window's failed writes, judged by the edge's
+#             Workers Logs (`edgelog.py`: none that reached the edge, no 5 s gap, each kept trace); the view (flag clear,
 #             every record `Tri`, no `moving_from`); each owner's record; every registry row on sites 0 to 2; the
 #             seeded groups' configs; `placement set <owner> solo` and a second `LeaveEvaluation` refused
 #   teardown  shard sweep, then M7-WP1's order: queue consumers, scripts, container applications, buckets, queues,
@@ -59,7 +60,8 @@ source "$ROOT/tests/fanout/live.sh"
 # The anchor relview checks the view against, once `init` wrote install.toml.
 anchor() { F=$(grep -E '^(install|customer_key) ' "$W/install.toml" | sed -E 's/.*= *"([^"]*)"/\1/'); }
 [ -s "$W/install.toml" ] && anchor
-O=$ROOT/tests/m7/raw/bf64$( [ "$INSTALL" = graft-m7ev ] || echo "-$INSTALL"); mkdir -p "$O"
+# BF64_RAW names the raw folder of a second run on the same install name (BM-7's retest: bf64-graft-m7ev2-bm7).
+O=$ROOT/tests/m7/raw/${BF64_RAW:-bf64$( [ "$INSTALL" = graft-m7ev ] || echo "-$INSTALL")}; mkdir -p "$O"
 K=$W/bf64; mkdir -p "$K"; chmod 700 "$K"
 C="--config $W/install.toml"
 WF=$INSTALL-workflows
@@ -276,6 +278,20 @@ check)
     from=$(echo "$v" | jq '[.entries[] | select(.entry | startswith("LeaveEvaluation"))][-1].at')
     to=$(echo "$v" | jq '[.entries[] | select(.entry | startswith("IntentDone"))][-1].at')
     echo "counted window: $(date -u -d @$((from / 1000)) +%FT%TZ) to $(date -u -d @$((to / 1000)) +%FT%TZ)"
+    # BM-7's move clause (F246): each write judged by the edge's own Workers Logs, joined on its `x-bf64-write` id.
+    # Logs land within about a minute; `check` runs after the writer stops, so the window is complete.
+    echo "$v" >"$K/view-after.json"
+    python3 tests/m7/hosted/edgelog.py fetch "$INSTALL-edge" "$(date -u -d @$((from / 1000 - 5)) +%FT%TZ)" \
+      "$(date -u -d @$((to / 1000 + 5)) +%FT%TZ)" "$K/edge-events.jsonl"
+    python3 tests/m7/hosted/edgelog.py judge "$K/writes.jsonl" "$K/edge-events.jsonl" "$K/view-after.json" "$K/trace" \
+      | tee "$O/edgelog.json" | jq -c '{pass, writes, acked, failed, failed_reached_edge: [.failed_reached_edge[].wid],
+        never_reached_edge: [.never_reached_edge[].wid], acked_without_event: .acked_without_event.count,
+        idle_over_5s: [.idle_over_5s[].ms], starts_gap_over_5s: [.starts_gap_over_5s[] | {ms, open}], steps}'
+    echo "edgelog exit ${PIPESTATUS[0]}"
+    # A kept trace names the proxy's and Cloudflare's addresses: scrubbed of IPs before it joins the raw logs.
+    for f in "$K"/trace/*.log; do
+      [ -e "$f" ] && scrub <"$f" | sed -E 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/<ip>/g; s/[0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7}:[0-9a-f]{1,4}/<ip>/g' >"$O/trace-$(basename "$f")"
+    done
     jq -sc --argjson a "$from" --argjson b "$to" '[.[] | select(.at >= $a and .at <= $b)] |
       {writes: length, acked: map(select(.ok)) | length, failed: map(select(.ok | not)) | length,
        by_kind: group_by(.kind) | map({(.[0].kind): length}) | add, failures: map(select(.ok | not)) | .[0:10]}' "$K/writes.jsonl"
