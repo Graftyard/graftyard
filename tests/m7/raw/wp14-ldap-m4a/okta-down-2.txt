@@ -1,0 +1,5 @@
+LDAP Interface app 0oa1apqbtb4DrBuse698: policy rst1ao2pwlcHwRwcE698 "Any two factors"
+  rule "Catch-all Rule" priority 99: people null, ALLOW 2FA
+FAIL deactivate policy: 400 Api validation failed: Policy ['You cannot deactivate a policy of type ACCESS_POLICY.']
+policy graftyard-ldap password: deleted
+org users not deprovisioned: 4; row users left: none

@@ -1,0 +1,9 @@
+2026-12-08T04:01:48Z
+71987e40a
+replies: 18
+Traceback (most recent call last):
+  File "~/workspace/repo/crates/api/gh/validate.py", line 133, in <module>
+    op = spec['paths'][case['path']][case['method'].lower()]
+         ~~~~~~~~~~~~~^^^^^^^^^^^^^^
+KeyError: '/users/scimrow1'
+2026-12-08T04:01:50Z

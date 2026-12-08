@@ -1,0 +1,32 @@
+2026-12-08T03:40:15Z
+4559dd046
+2026-12-08T03:40:17Z graft-m4a since site $0.0 (cap $1.00)
+17.7 graft-m4a-site-a build 2b97a6de0: reader 0fa1da416 ok
+17.7 graft-m4a-site-b build 2b97a6de0: reader 0fa1da416 ok
+17.7 graft-m4a-site-c build 2b97a6de0: reader 0fa1da416 ok
+18.24 graft-m4a-site-a build 2b97a6de0: reader 0fa1da416 ok
+18.24 graft-m4a-site-b build 2b97a6de0: reader 0fa1da416 ok
+18.24 graft-m4a-site-c build 2b97a6de0: reader 0fa1da416 ok
+20.10 graft-m4a-site-a build 2b97a6de0: reader 0fa1da416 ok
+20.10 graft-m4a-site-b build 2b97a6de0: reader 0fa1da416 ok
+20.10 graft-m4a-site-c build 2b97a6de0: reader 0fa1da416 ok
+16.5 graft-m4a-site-a build 2b97a6de0: reader 0fa1da416 ok
+16.5 graft-m4a-site-b build 2b97a6de0: reader 0fa1da416 ok
+16.5 graft-m4a-site-c build 2b97a6de0: reader 0fa1da416 ok
+18.26 graft-m4a-site-a build 2b97a6de0: reader e8fb1ae5f ok
+18.26 graft-m4a-site-b build 2b97a6de0: reader e8fb1ae5f ok
+18.26 graft-m4a-site-c build 2b97a6de0: reader e8fb1ae5f ok
+20.9 graft-m4a-site-a build 2b97a6de0: reader 1d754b3b1 ok
+20.9 graft-m4a-site-b build 2b97a6de0: reader 1d754b3b1 ok
+20.9 graft-m4a-site-c build 2b97a6de0: reader 1d754b3b1 ok
+readers ok
+before {"script":"graft-m4a-edge","created_on":"2026-12-08T03:33:59.553Z","versions":["cb37384f 100"]}; edge from TREE 2b97a6de0
+deploy exit 0
+Current Version ID: 653be2a4-4672-4cd3-8572-9dd2d39b1d3b
+binding diff (plain text):
+<   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,3
+>   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,3
+after {"script":"graft-m4a-edge","created_on":"2026-12-08T03:42:19.754712Z","versions":["653be2a4 100"]}, FORMATS_ENABLED 65
+edge: graft-m4a-edge serves 653be2a4 at 100% (rev [INFO]: 🌀  Compiling to Wasm...), as ~/workspace/repo/tests/m7/raw/wp14-scim-m4a/edge.deploy.raw deployed
+edgever exit 0
+2026-12-08T03:42:21Z

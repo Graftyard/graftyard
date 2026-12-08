@@ -1,0 +1,20 @@
+2026-12-08T04:05:11Z chain: row cap $1.00
+2026-12-08T04:05:13Z chain: state
+2026-12-08T04:05:23Z chain: state exit 0
+2026-12-08T04:05:26Z chain: preflight
+2026-12-08T04:05:36Z chain: preflight exit 0
+2026-12-08T04:05:37Z chain: site
+2026-12-08T04:06:27Z chain: site exit 0
+2026-12-08T04:06:28Z chain: edge
+2026-12-08T04:07:58Z chain: edge exit 0
+2026-12-08T04:07:59Z chain: seed
+2026-12-08T04:08:29Z chain: seed exit 0
+2026-12-08T04:08:31Z chain: drive
+2026-12-08T04:10:21Z chain: drive exit 1
+2026-12-08T04:10:21Z chain: exit 1, tearing down
+2026-12-08T04:10:32Z down: restore-auth exit 0
+2026-12-08T04:10:48Z down: edge-back exit 1
+2026-12-08T04:10:53Z down: okta-down exit 0
+2026-12-08T04:10:55Z down: pat exit 0
+2026-12-08T04:11:16Z down: teardown exit 0
+2026-12-08T04:11:17Z chain: down exit 1

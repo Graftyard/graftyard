@@ -1,0 +1,21 @@
+2026-12-08T04:08:31Z
+f0cb1c9c2
+2026-12-08T04:08:32Z graft-m4a since site $0.01 (cap $1.00)
+ok   PUT instance-auth (ldaps 636): 204 (1774 ms)
+ok   L1 GET instance-auth: 200 ldap integrator-9129834.ldap.okta.com:636 ldaps, bind_password_set true, password field false
+ok   L2 ldaprow1's first sign-in: 200 (12919 ms), session true; GET /user 200 ldaprow1 id 9568256; /users/ldaprow1 before 404, after 200
+ok   L3 ldaprow1 again: 200 (2727 ms), same account true
+ok   L4 ldaprow1, wrong password (its one): 401 "Incorrect username or password." (2031 ms)
+ok   L5 ldaprow2, suspended in Okta: 401 "Incorrect username or password." (2115 ms); /users/ldaprow2 404
+ok   L6 ldaprow1@example.net (another DN, login ldaprow1): 403 "Another user already owns the account." (2810 ms)
+ok   L7 nobody@example.com: 401 "Incorrect username or password." (1664 ms)
+ok   PUT instance-auth (starttls 389): 204 (648 ms)
+ok   L8 ldaprow1 over StartTLS on 389: 200 (3675 ms)
+ok   PUT instance-auth (ldaps 636 to 13.248.212.212): 204 (429 ms)
+ok   L9 LDAPS to 13.248.212.212, a name the certificate does not carry: 503 "The LDAP directory did not complete the sign-in." (540 ms)
+ok   PUT instance-auth (wrong search password (the search user's one)): 204 (637 ms)
+ok   L10 a refused search bind: 503 "The LDAP directory did not complete the sign-in." (1178 ms)
+ok   PUT instance-auth (ldaps 636 again): 204 (523 ms)
+FAIL L10 suspended by the site admin: PUT 404, sign-in 200; unsuspended: DELETE 404, sign-in 200
+1 FAILED
+2026-12-08T04:10:16Z

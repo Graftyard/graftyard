@@ -1,0 +1,15 @@
+2026-12-08T04:05:37Z
+f0cb1c9c2
+2026-12-08T04:05:38Z graft-m4a since site $0.0 (cap $1.00)
+16.5 graft-m4a-site-a build 2b97a6de0: reader 0fa1da416 ok
+16.5 graft-m4a-site-b build 2b97a6de0: reader 0fa1da416 ok
+16.5 graft-m4a-site-c build 2b97a6de0: reader 0fa1da416 ok
+18.26 graft-m4a-site-a build 2b97a6de0: reader e8fb1ae5f ok
+18.26 graft-m4a-site-b build 2b97a6de0: reader e8fb1ae5f ok
+18.26 graft-m4a-site-c build 2b97a6de0: reader e8fb1ae5f ok
+20.11 graft-m4a-site-a build 2b97a6de0: reader 3b6ce8756 ok
+20.11 graft-m4a-site-b build 2b97a6de0: reader 3b6ce8756 ok
+20.11 graft-m4a-site-c build 2b97a6de0: reader 3b6ce8756 ok
+readers ok
+every site reads 16.5,18.26,20.11: no site day
+2026-12-08T04:06:20Z

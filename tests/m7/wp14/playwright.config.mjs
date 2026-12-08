@@ -10,7 +10,8 @@ const args = process.env.SAML_HOST_RULES
 export default defineConfig({
   testDir: ".",
   outputDir: `${process.env.SAML_DIR ?? "/tmp"}/test-results`,
-  testMatch: /saml\.spec\.mjs/,
+  // SPEC=scim runs BF-86's SCIM row (`scim.spec.mjs`); the default is the SAML row's.
+  testMatch: process.env.SPEC === "scim" ? /scim\.spec\.mjs/ : /saml\.spec\.mjs/,
   timeout: 180_000,
   expect: { timeout: 30_000 },
   workers: 1,
