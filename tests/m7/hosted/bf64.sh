@@ -42,9 +42,10 @@ set -uo pipefail
 PH=${1:?phase}
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 cd "$ROOT"
-export W=$HOME/.graft-m7ev
+# BF64_INSTALL names a rerun's install (M7-WP5, "Rerun plan, after F252"); unset, it is graft-m7ev.
+INSTALL=${BF64_INSTALL:-graft-m7ev}
+export W=$HOME/.$INSTALL
 mkdir -p "$W" && chmod 700 "$W"
-INSTALL=graft-m7ev
 export EDGE=https://$INSTALL-edge.${CF_WORKERS_SUBDOMAIN:?}.workers.dev
 export BENCH=https://$INSTALL-bench.${CF_WORKERS_SUBDOMAIN}.workers.dev
 CFAPI0="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID:?}"
@@ -58,7 +59,7 @@ source "$ROOT/tests/fanout/live.sh"
 # The anchor relview checks the view against, once `init` wrote install.toml.
 anchor() { F=$(grep -E '^(install|customer_key) ' "$W/install.toml" | sed -E 's/.*= *"([^"]*)"/\1/'); }
 [ -s "$W/install.toml" ] && anchor
-O=$ROOT/tests/m7/raw/bf64; mkdir -p "$O"
+O=$ROOT/tests/m7/raw/bf64$( [ "$INSTALL" = graft-m7ev ] || echo "-$INSTALL"); mkdir -p "$O"
 K=$W/bf64; mkdir -p "$K"; chmod 700 "$K"
 C="--config $W/install.toml"
 WF=$INSTALL-workflows
@@ -69,7 +70,7 @@ spent() { PREFIX=$INSTALL python3 "$ROOT/tests/fanout/acctcost.py" "$1" "$(date 
 # stops [limit]: prints the row's spend; fails once it reaches the limit (default $10).
 stops() {
   local row; row=$(spent "$(cat "$O/start.iso")")
-  echo "spend: graft-m7ev \$${row:-?} since $(cat "$O/start.iso") (stop \$${1:-10})"
+  echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$${1:-10})"
   python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) else 0)" "${row:-0}" "${1:-10}"
 }
 names() { api "/workers/scripts?per_page=1000" | jq -c --arg p "$INSTALL" '[.result[].id | select(startswith($p))]'; }
@@ -164,7 +165,7 @@ image)
   } 2>&1 | logto ;;
 init)
   { stops || exit 1
-    [ -s "$W/install.toml" ] || "$G" $C init --account "$CLOUDFLARE_ACCOUNT_ID" --zone git-m7ev.example \
+    [ -s "$W/install.toml" ] || "$G" $C init --account "$CLOUDFLARE_ACCOUNT_ID" --zone "git-${INSTALL#graft-}.example" \
       --customer-key "$W/customer.pub" --evaluation
     grep -E '^(install|evaluation) ' "$W/install.toml"; anchor
     "$G" $C sites add --script "$INSTALL-site-a" --region enam --bundle workers/site/build --image "$(cat "$K/image")" 2>&1 | tail -8
@@ -297,6 +298,8 @@ check)
     jq -c 'group_by(.chain) | map(max_by(.generation)) | {chains: length,
       by_sites: (group_by(.sites | sort | tostring) | map({(.[0].sites | sort | tostring): length}) | add),
       not_three: map(select((.sites | length) != 3) | .chain) | .[0:20]}' "$K/rows-after.json"
+    # Each voter writes its own row (F252), so every row is judged, not only the newest per chain.
+    jq -c '{rows: length, rows_not_three: map(select((.sites | sort) != [0, 1, 2]) | {chain, site, sites}) | .[0:20]}' "$K/rows-after.json"
     chains=$(jq -c --slurpfile s "$K/seed.json" '(($s[0].repos | [.[] | "repo:\(.id)"]) + ["release", "ids"] +
       ($s[0].owners | [.[] | "authz:\(.)"]) + ["authz:1"]) as $want | group_by(.chain) | map(max_by(.generation)) |
       map(select(.chain as $c | $want | index($c))) | map({chain, site, do_name})' "$K/rows-after.json")

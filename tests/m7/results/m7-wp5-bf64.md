@@ -150,3 +150,25 @@ target's sites in the `Grow` and `Swap` arms, or rewrite each voter's row when i
 reads to the last one. It also asked the bench for configs with each chain's first `sites` entry as its site. That was
 site 0 for every row, given the stale rows above, so every config came back null. It now passes each row's own `site`.
 The figures above come from the corrected queries.
+
+## Rerun plan, after F252 (needs the lead's GO)
+
+graft-m7ev passed every clause except "every group's registry row names sites 0 to 2". F252 (`ba46de60`, 2026-12-04;
+`decisions/DECISIONS.md`, "`registry-row-sync`") closes it: each voter rewrites its own row on every config it
+applies and deletes the rows of the voters that config drops. Native tests and solobed prove it at $0, but no hosted
+move has run on it yet, and graft-m7ev is gone.
+
+- **Install.** A fresh evaluation install, `graft-m7ev2`, on the same test account graft-m7ev used, so no new
+  Cloudflare account. It runs the same shape and phases as graft-m7ev, from `start` to `spend`, and is built from
+  origin/main at the GO. It touches no existing install.
+- **Driver.** `tests/m7/hosted/bf64.sh` with `BF64_INSTALL=graft-m7ev2`. The install name sets the key folder
+  `~/.graft-m7ev2`, the raw folder `tests/m7/raw/bf64-graft-m7ev2/` and the zone `git-m7ev2.example`. Unset, it keeps
+  graft-m7ev's names.
+- **Pass.** graft-m7ev's terms, unchanged. The registry clause is judged on `check`'s `rows_not_three`: rows on sites
+  0 to 2 that do not name all three sites. It must be empty, not just the newest row per chain, because each voter
+  writes its own row.
+- **Cost.** About $2.50. graft-m7ev spent $2.45 at `IntentDone` and $2.49 at teardown, about 1h20m of three sites
+  under the writer. Stops stay at $10 on the `graft-m7ev2` prefix and $9 before `IntentDone`, both from $0 at `start`.
+- **Time.** About 1h40m, from `start` to a 15-minute idle `spend` read after teardown. graft-m7ev ran 00:16:57 to
+  01:53:22.
+- **Teardown.** M7-WP1's order, as before. The read-back must find nothing named `graft-m7ev2`.

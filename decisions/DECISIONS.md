@@ -15319,3 +15319,66 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 - **Transit does not fall:** if the row after the build holds the leader's open client handlers under the limit and follower transit still passes `CALL_DEADLINE` at p50, the backlog was not what delayed the sends. The bound then stays for memory, and the transit claim is withdrawn.
 - **The bound refuses a load the leader could serve:** if a row shows more than 1% of calls refused while the leader's wasm memory stays under 80 MB and its transit under 500 ms, raise INBOUND_PER's denominator (INBOUND_MAX up) or INBOUND_HOLD.
 - **A reset with the bound holding:** if a member is reset on the memory limit with its client handlers at or under the limit, the handler cost is above INBOUND_PER. Measure it with `openbytes` and lower INBOUND_MAX.
+
+### `registry-row-sync`: each voter rewrites its own `MemberRegistry` row on every config it applies, and deletes the rows of the voters that config drops, 2026-12-04
+
+**Status.** Built at $0 by the lead's ruling (b) and merged as `ba46de60` (F252, 2026-12-04). This record was written
+on 2026-12-08, when the lead asked for BF-64's stale rows to be fixed and the fix turned out to be on main already. Its
+hosted proof is BF-64's rerun.
+
+**Decision.** After every Raft step, a voter whose committed config is not the one it last wrote its row for writes
+`graftyard_identity::group_move::row_sync`'s rows (`workers/site/src/host.rs`, `sync_row`):
+- **Its own row, on its own site.** The row names every site the config holds a voter on: the newest half's voters in
+  slot order, then any site only a `Joint`'s old half holds.
+- **A delete for each dropped voter.** For each voter the previous config named and this one does not, a delete on
+  that voter's site, applied only while the row still names that voter.
+
+The config it last wrote for is kept in `me` (`row_synced`), so the same config writes nothing again. A member that only
+a `Joint`'s old half holds, or a `Degraded` config's lost member, writes nothing. A learner and a lifeboat write no
+row. A repeated `/join` from a member that already holds a config writes that config's sites, not its joined record's.
+
+**Why.** BF-64 on graft-m7ev left 4,106 of 4,107 moved chains' newest rows at `sites: [0]`
+(`tests/m7/results/m7-wp5-bf64.md`, "Registry rows keep `sites: [0]`"). `Routes::join` writes a new member's row from
+`Join::record`, and `/move`'s `Grow` and `Swap` arms pass the chain's old record. `MemberRegistry`'s doc already said a
+member "rewrites it on each config change", but nothing did. So every reader that takes a row as the record read a
+moved chain as `Solo` on site 0: `registry_record`, `export_feed`'s swept rows, `fold_audit`'s homed rows, and the
+owner-placement move's enumeration by `sites`.
+
+**What it beat.**
+- **Joining with the target's sites in `Grow` and `Swap`.** This fixes only the joiner's row. The members a move keeps
+  (the `Solo` member that `Grow` keeps) would still name the old sites. A member a `Swap` drops would keep its row on a
+  site the group left. A `Leave`, a `Home` move, a `Degrade` or a `Restore` would leave rows stale too.
+- **Writing rows from the leader only.** The leader's site is one of three, and each row lives on its own voter's site.
+  The leader would have to write across sites on every config change and redo it after a leader change. A voter writing
+  its own row after it applies the config needs no cross-site write except the deletes.
+- **A periodic sweep that rewrites rows from each group's config.** A sweep would leave rows wrong between runs, and it
+  costs a config read per chain per run on every site.
+
+**Evidence.**
+- `crates/identity/tests/group_move.rs`, on real members, applying `row_sync` after every step as the site host does.
+  Each test below fails with the sync removed:
+  - `a_solo_group_grown_to_tri_leaves_every_voters_row_naming_all_three_sites`: every voter's row names [0, 1, 2],
+    including the `Solo` member's.
+  - `a_swap_that_drops_a_site_leaves_no_row_naming_it`.
+  - `a_tri_move_onto_three_other_sites_leaves_rows_only_there` (added 2026-12-08): three swaps leave rows only on sites
+    3 to 5. Each names the three new sites, all in the same order. It also fails with the dropped voters' deletes
+    removed.
+  - `a_row_sync_is_the_same_for_the_same_config_and_silent_for_a_dropped_member`.
+- `tests/m0carried/plant420.py`: 3 of 3 caught.
+- solobed, on the site script's own build in local workerd: after `Solo` to `Tri`, each site's row names sites
+  [0, 1, 2], and the same build with the sync removed leaves all three at [0], as on graft-m7ev
+  (`tests/m7/results/m7-wp5-solobed.md`).
+
+**Readers.**
+- **`registry_record`** reads the first row any site holds. That row now names the config's sites.
+- **`export_feed`'s swept rows and `fold_audit`'s homed rows** take the site a row names first as the chain's sweeper
+  or home. Every voter's row names the same list, so exactly one site picks the chain. For a moved group that site is
+  the first voter in slot order, not necessarily the owner's `home`, as `sweep-quiet` already records for the sweeper ("Reading the home from the registry row's first site").
+- **`replace_candidates`** still reads every row, whatever its `sites`, because a row written before its voter applied
+  the newest config names the old sites. Neither reader file changed, so exportbed was not needed.
+
+**Flip.**
+- **A row stays stale hosted:** a hosted move that leaves a voter's newest row naming sites its committed config does
+  not hold, one step after the voter applied that config.
+- **A dropped row comes back:** a registry that holds a row for a member no committed config names, outside a move or
+  `ReplaceMember` in progress.
