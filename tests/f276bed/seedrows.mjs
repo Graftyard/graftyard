@@ -1,4 +1,5 @@
-// F276 bed: tests/m7/wp4/seedrows.mjs against the local bed's `/m` (one raw member call), same batches and rows.
+// F276 bed: tests/m7/wp4/seedrows.mjs against the local bed's `/m` (one raw member call to each site's current
+// voter), same batches and rows.
 //   node seedrows.mjs <front> <chain> [TARGET]
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
@@ -7,11 +8,32 @@ const TARGET = Number(T ?? 422_000_000);
 const BATCH = 10_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(`${new Date().toISOString()} ${m}`);
-async function member(s, path, body) {
-  const r = await fetch(`${F}/m?site=${s}&chain=${chain}&path=${path}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(300_000) });
+// Each site's current voter: the group's near check may have placed one again (`repo:<r>#3#f2`), as on graft-m7w4
+// (tests/m7/wp4/lib.mjs, `voters`). The newest committed config any first-generation member reports names them.
+const raw = async (s, path, body, name) => {
+  const r = await fetch(`${F}/m?site=${s}&chain=${chain}&path=${path}${name ? `&name=${encodeURIComponent(name)}` : ""}`,
+    { method: body === undefined ? "GET" : "POST", body: body === undefined ? undefined : JSON.stringify(body), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(300_000) });
   const t = await r.text();
   if (!r.ok) throw new Error(`${r.status} ${t.slice(0, 200)}`);
   return JSON.parse(t);
+};
+// Read once no placement runs (`placingSince`), so the names are the ones the rows go to.
+let names = {};
+for (let i = 0; i < 120; i++) {
+  const sts = await Promise.all([0, 1, 2].map((s) => raw(s, "/status").catch(() => null)));
+  const newest = sts.filter((v) => v?.config?.config?.normal?.voters).sort((a, b) => b.config.index - a.config.index)[0];
+  names = Object.fromEntries((newest?.config.config.normal.voters ?? []).map((v) => [v.site, v.do_name]));
+  if (Object.keys(names).length === 3 && !sts.some((v) => v?.placingSince)) break;
+  await sleep(1000);
+}
+log(`voters ${JSON.stringify(names)}`);
+const member = (s, path, body) => raw(s, path, body, names[s]);
+// A snapshot job already running when `hold` lands is held too, and every batch on that member is then refused
+// ("a snapshot is running"): wait until no voter runs one.
+for (let i = 0; i < 120; i++) {
+  const f = await Promise.all([0, 1, 2].map((s) => member(s, "/fold", {})));
+  if (f.every((v) => v.core?.running == null && v.metadata?.running == null)) break;
+  await sleep(1000);
 }
 const file = (s) => `seedrows.${s}`;
 const lines = (s) => (existsSync(file(s)) ? readFileSync(file(s), "utf8").trim().split("\n").filter(Boolean).map((l) => l.split(" ")) : []);

@@ -1,6 +1,8 @@
 // F276 bed's site entry (`run.sh`): tests/coldwrite/site.mjs (the site script's own build, member calls held CALL_MS,
-// `/mk`) plus `/m?site=S&chain=C&path=P`, one raw call to member `C#1#fS`, and `/f276throw?n=N`, which arms the import
-// `glue.mjs` INJECT names to throw N times in this script's isolate (site 0's: the front sends both to SITE0).
+// `/mk`) plus `/m?site=S&chain=C&path=P[&name=N]`, one raw call to member `C#1#fS` (or object N), and `/f276throw?n=N`, which arms the import
+// `glue.mjs` INJECT names to throw N times in this script's isolate (site 0's: the front sends both to SITE0). A
+// member's `/ping` waits PING_MS when set (`anchor.sh` sets 40, as tests/sourcebed does, so a join's round-trip
+// measure passes MIN_PAIR_RTT); coldwrite's configs set 0.
 import site, * as classes from "./out/index.js";
 
 export const { Registry, GitShard, HookSequencer, Inbox, LogRelay, RunnerBroker, SearchShard } = classes;
@@ -14,9 +16,11 @@ export class Member extends classes.Member {
     this.cwName = state.id.name ?? "?";
     this.cwSite = env.SITE_ID;
     this.cwMs = Number(env.CALL_MS ?? 0);
+    this.cwPing = Number(env.PING_MS ?? 0);
   }
   async fetch(req) {
     const path = new URL(req.url).pathname;
+    if (path === "/ping" && Number(this.cwPing) > 0) await sleep(Number(this.cwPing));
     if (RAFT.has(path) || req.headers.get("x-cw-direct") === "1") return super.fetch(req);
     const t0 = Date.now();
     if (this.cwMs > 0) await sleep(this.cwMs);
@@ -62,9 +66,9 @@ export default class extends site {
       return new Response(`was ${was}\n`);
     }
     if (url.pathname === "/m") {
-      // F276 bed: one raw call to member `chain#1#f<site>`.
+      // F276 bed: one raw call to member `chain#1#f<site>`, or to the object `name` (a voter placed again since).
       const s = url.searchParams.get("site"), chain = url.searchParams.get("chain");
-      const stub = this.env[`MEMBER_${s}`].getByName(`${chain}#1#f${s}`);
+      const stub = this.env[`MEMBER_${s}`].getByName(url.searchParams.get("name") ?? `${chain}#1#f${s}`);
       const body = req.method === "POST" ? await req.text() : undefined;
       return stub.fetch(`https://member${url.searchParams.get("path")}`, { method: req.method, headers: { "x-cw-direct": "1" }, body });
     }
