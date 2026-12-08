@@ -951,6 +951,9 @@ impl Family for Repo {
             // BF-63: a child's reseed, which only a child leader of this release records itself, after a reset below its
             // split (`crate::split`).
             git::split::REPO_FORMAT_RESEED,
+            // M7-WP17: a `RestoredTo`, which only a leader of this release commits, for a committed `RepoRestore`
+            // (`crate::repair`).
+            git::repair::REPO_FORMAT_RESTORE,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).
@@ -1179,9 +1182,19 @@ impl Family for Repo {
     }
     fn route_paths() -> &'static [&'static str] {
         #[cfg(feature = "test-faults")]
-        return &["/snapshot_commit", "/fold", "/bench_seed", "/feed", "/fanout", "/prsync", "/activity", "/split"];
+        return &[
+            "/snapshot_commit",
+            "/fold",
+            "/bench_seed",
+            "/feed",
+            "/fanout",
+            "/prsync",
+            "/activity",
+            "/split",
+            "/repair",
+        ];
         #[cfg(not(feature = "test-faults"))]
-        &["/snapshot_commit", "/fold", "/feed", "/fanout", "/prsync", "/activity", "/split"]
+        &["/snapshot_commit", "/fold", "/feed", "/fanout", "/prsync", "/activity", "/split", "/repair"]
     }
     /// `/snapshot_commit`, the leader's half of a snapshot (`crate::snap::commit`); `/fold`, each tier's digests (at
     /// `at`), the fold audit's log replay (`replay`), a paged refold of one tier's rows (`refold`), and the snapshot
@@ -1194,6 +1207,8 @@ impl Family for Repo {
         match path {
             "/feed" => Some(crate::feed::route(host, body).await),
             "/split" => Some(crate::split::route(host, body).await),
+            // M7-WP17: `graft-ops`'s ask to carry out a committed `RepoRestore` here (`crate::repair`).
+            "/repair" => Some(crate::repair::route(host, body).await),
             // M4-WP2: a shard rebuild's documents and an `Inbox` rebuild's notices (`crate::activity::route`).
             "/activity" => Some(crate::activity::route(host, &body).await),
             "/fanout" => Some(crate::fanout::report(host, body).await),
@@ -1394,6 +1409,7 @@ impl Family for Repo {
             git::repo::RepoOut::SiteAdmin => json!({ "SiteAdmin": true }),
             git::repo::RepoOut::Import(o) => json!({ "Import": o }),
             git::repo::RepoOut::Gc => json!({ "Gc": true }),
+            git::repo::RepoOut::Restore(to) => json!({ "Restore": to.map(|i| i.0) }),
             git::repo::RepoOut::Issue(o) => {
                 let m0 = crate::split::mark();
                 // `leader-render`: a first send's render carries no owner `Authz`; the entry's dependency fills it.
@@ -1467,6 +1483,8 @@ impl Family for Repo {
             RepoErr::Gc(e) => json!({ "err": format!("{e:?}"), "gc": e, "status": 409 }),
             // Never answered: the lease loop re-sends it (`needs_block`).
             RepoErr::RunChecks(e) => json!({ "err": format!("{e:?}"), "status": 503 }),
+            // M7-WP17: `graft-ops` reads the refusal (`crate::repair`).
+            RepoErr::Restore(e) => json!({ "err": format!("{e:?}"), "restore": e, "status": 409 }),
             RepoErr::Issue { err, render } => {
                 let reply = serde_json::from_value::<graftyard_api::hosted::Render>(render.clone())
                     .map(|r| graftyard_api::hosted::render_err(&r, err))
@@ -1901,6 +1919,8 @@ fn identity_dep(chain: ChainId, bytes: &[u8]) -> Result<IdentityDep, String> {
         // F229's network GC run: the network chain's `fold_bytes` is its `NetworkFold`, whose fields `NetworkRows`
         // copies. Without this arm every such run was refused `NotRead` (F229 rerun, after `record_for` was fixed).
         ChainId::Network(_) => Ok(IdentityDep::Network(codec::from_bytes(bytes).map_err(e)?)),
+        // M7-WP17: a `RestoredTo` reads the `Release` group's committed restores (its `fold_bytes`).
+        ChainId::Release => Ok(IdentityDep::Release(codec::from_bytes(bytes).map_err(e)?)),
         other => Err(format!("{other} is not an identity dependency")),
     }
 }
@@ -2589,6 +2609,7 @@ mod tests {
             D::Authz(f) => super::Authz::fold_bytes(&f),
             D::Names(f) => Names::fold_bytes(&f),
             D::Tokens(f) => super::Tokens::fold_bytes(&f),
+            D::Release(r) => super::codec::to_bytes(&r),
         };
         Repo::dep(c, &bytes).unwrap_or_else(|e| panic!("{c}: the site's dep decode refused: {e}"))
     }
@@ -2620,6 +2641,34 @@ mod tests {
         let o = w.commit(cmd);
         assert!(matches!(o, Ok(RepoOut::Gc)), "the confirming run: {o:?}");
         assert_eq!(gc::confirmed(&*w.fold().core), Some(e));
+    }
+
+    /// M7-WP17: a `RestoredTo` decided on the `Release` group's rows as they cross the site (`Release::fold_bytes`
+    /// then `Repo::dep`), and its command crossing `/commit`'s JSON, commits and returns the ref.
+    #[test]
+    fn a_restore_commits_through_the_site_s_codecs() {
+        use crate::git_common::*;
+        use graftyard_git::repair::{RestoreCmd, targets_at};
+        let mut w = World::new();
+        w.ident.wire = Some(site_wire);
+        w.record_in(graftyard_git::gc::REPO_FORMAT_GC, vec![RepoEvent::Gc(graftyard_git::gc::GcEvent::Start)]);
+        let to = w.repo.members[w.repo.leader().0 as usize].state().applied;
+        let t = w.now;
+        w.now = Timestamp(t.0 + 60_000);
+        w.set("refs/heads/main", oid(2));
+        let row = graftyard_release::RestoreRow {
+            repos: vec![REPO],
+            refs: vec!["refs/heads/main".into()],
+            at: t,
+            reason: "r".into(),
+            committed: w.now,
+        };
+        w.ident.release = Some(graftyard_release::ReleaseRows { restores: [(3, row)].into() });
+        let targets = targets_at(&*w.fold().core, &[name("refs/heads/main")], to).unwrap();
+        let c = RepoCmd::Restore(RestoreCmd { entry: 3, to, targets, walked: to, missing: Vec::new() });
+        let c: RepoCmd = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+        assert_eq!(w.commit(c), Ok(RepoOut::Restore(Some(to))));
+        assert_eq!(w.get("refs/heads/main"), Some(oid(1)));
     }
 
     /// Repository formats the site deliberately does not read, each with why. Every other `REPO_FORMAT_*` constant in

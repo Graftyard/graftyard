@@ -57,6 +57,7 @@ pub mod purge;
 pub mod queue;
 pub mod queue_consumer;
 pub mod refs;
+pub mod repair;
 pub mod repo;
 pub mod run_checks;
 pub mod search;

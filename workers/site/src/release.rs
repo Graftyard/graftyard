@@ -373,8 +373,10 @@ impl Family for Release {
         }
         v
     }
-    fn fold_bytes(_fold: &ReleaseState) -> Vec<u8> {
-        Vec::new()
+    /// A repository's `RestoredTo` reads the committed restores only (`graftyard_release::ReleaseRows`), never the
+    /// keys or intents (`decisions/DECISIONS.md`, "`restored-to`").
+    fn fold_bytes(fold: &ReleaseState) -> Vec<u8> {
+        raft::codec::to_bytes(&fold.fold.rows())
     }
     fn dep(chain: ChainId, _bytes: &[u8]) -> Result<(), String> {
         Err(format!("the Release group reads no dependency ({chain})"))

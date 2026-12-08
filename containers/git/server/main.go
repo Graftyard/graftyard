@@ -92,6 +92,10 @@
 //	                                 {"connected","ms","refs","repack_wait_ms","error" (only when not connected)}, 200
 //	                                 either way.
 //	                                 A rehydrate's backstop after it loaded packs without index-pack
+//	POST /reach?net=N                body: one target object id per line. git rev-list --objects --missing=print
+//	                                 --not --all from the held targets, under the lock shared: {"missing" (sorted
+//	                                 targets not here and reached objects not here),"reached","ms"}. The repository
+//	                                 leader's walk before it commits a `RestoredTo`
 //	PUT  /refs?net=N[&start=1][&done=1]  body: "<oid> <ref>" lines of the whole ref set, in pages: start=1 on the
 //	                                 first page deletes every ref it does not list, done=1 on the last sets HEAD;
 //	                                 neither is one page that is the whole set. Refs naming objects not here are
@@ -2561,6 +2565,81 @@ func connectedWalk(net, rp, objects string) (map[string]any, error) {
 	return out, nil
 }
 
+// handleReach is the walk the repository leader's restore runs before it commits a `RestoredTo`
+// (`decisions/DECISIONS.md`, "`restored-to`"): the body names the restore's target objects, one per line, and the
+// answer lists every target the disk lacks and every object a held target reaches that is not on the disk. The walk
+// stops at what the disk's refs reach (`--not --all`): a connected disk already holds everything its refs reach, so
+// only the targets' new history is walked. "reached" counts the objects that walk listed.
+func handleReach(w http.ResponseWriter, r *http.Request) {
+	net, rp, ok := netParam(w, r, true)
+	if !ok {
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		fail(w, 400, "%v", err)
+		return
+	}
+	var targets []string
+	for _, l := range strings.Split(string(body), "\n") {
+		if l = strings.TrimSpace(l); l == "" {
+			continue
+		}
+		if len(l) != 40 || !hexRe.MatchString(l) {
+			fail(w, 400, "bad object id %q", l)
+			return
+		}
+		targets = append(targets, l)
+	}
+	l := lock(net)
+	l.RLock()
+	defer l.RUnlock()
+	// A repack deletes the packs it rolled up as it ends, so the walk waits for it, as connectedWalk does.
+	repacking.Lock()
+	defer repacking.Unlock()
+	t0 := time.Now()
+	missing, held, reached := map[string]bool{}, []string{}, 0
+	if len(targets) > 0 {
+		have, err := git(rp, []string{derivedEnv}, strings.NewReader(strings.Join(targets, "\n")+"\n"), "cat-file",
+			"--batch-check=%(objectname)")
+		if err != nil {
+			fail(w, 500, "%v", err)
+			return
+		}
+		for _, l := range strings.Split(strings.TrimSpace(string(have)), "\n") {
+			if oid, ok := strings.CutSuffix(l, " missing"); ok {
+				missing[oid] = true
+			} else if l != "" {
+				held = append(held, l)
+			}
+		}
+	}
+	if len(held) > 0 {
+		walk, err := git(rp, []string{derivedEnv}, strings.NewReader(strings.Join(held, "\n")+"\n"), "rev-list",
+			"--objects", "--missing=print", "--stdin", "--not", "--all")
+		if err != nil {
+			fail(w, 500, "%v", err)
+			return
+		}
+		for _, l := range strings.Split(strings.TrimSpace(string(walk)), "\n") {
+			f := strings.Fields(l)
+			switch {
+			case len(f) == 0:
+			case strings.HasPrefix(f[0], "?"):
+				missing[f[0][1:]] = true
+			default:
+				reached++
+			}
+		}
+	}
+	list := []string{}
+	for oid := range missing {
+		list = append(list, oid)
+	}
+	sort.Strings(list)
+	jsonOut(w, map[string]any{"missing": list, "reached": reached, "ms": time.Since(t0).Milliseconds()})
+}
+
 // handleIngestBatch is /ingest for many packs in one call: a catch-up's or rehydrate's run of inline packs from one
 // log page. Hosted, a rehydrate's tail cost 66 to 72 ms a pack, about 10 ms of it index-pack and most of the rest one
 // object-to-container round trip per pack (tests/am1/results/hot-shards-2.md). The body is, per pack, a line
@@ -4226,6 +4305,7 @@ func mux() *http.ServeMux {
 	m.HandleFunc("PUT /spool-idx", handleSpoolIdx)
 	m.HandleFunc("GET /idx", handleIdx)
 	m.HandleFunc("POST /connected", handleConnected)
+	m.HandleFunc("POST /reach", handleReach)
 	m.HandleFunc("/refs", handleRefs)
 	m.HandleFunc("/promote", handlePromote)
 	m.HandleFunc("POST /roll", handleRoll)

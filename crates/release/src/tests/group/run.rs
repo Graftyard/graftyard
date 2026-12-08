@@ -45,6 +45,9 @@ struct Fake {
     account: ops::Account,
     /// What `wrap_var` answers: the host's `SECRETS_WRAP_KEY_CURRENT`.
     wrap_var: u8,
+    /// What each repository's leader answers a restore (`Exec::restore`), and every ask, in order.
+    repairs: BTreeMap<graftyard_types::RepoId, ops::Restored>,
+    asked: Vec<(u64, graftyard_types::RepoId)>,
 }
 
 impl Fake {
@@ -78,6 +81,8 @@ impl Fake {
             health: BTreeMap::new(),
             account: ops::Account::Install,
             wrap_var: 0,
+            repairs: BTreeMap::new(),
+            asked: Vec::new(),
         }
     }
 
@@ -253,6 +258,11 @@ impl Exec for Fake {
         }
         self.moves.entry(instance.to_string()).or_insert(ops::MoveRun::Running);
         Ok(())
+    }
+
+    async fn restore(&mut self, entry: u64, _row: &crate::RestoreRow, repo: graftyard_types::RepoId) -> ops::Restored {
+        self.asked.push((entry, repo));
+        self.repairs.get(&repo).cloned().unwrap_or(ops::Restored::Failed("no answer".into()))
     }
 }
 
@@ -1025,6 +1035,48 @@ fn a_lifeboat_silent_for_seven_days_pages_and_a_decoder_or_removal_clears_it() {
     f.g.ok(b);
     assert!(f.g.f.lifeboat_seen.is_empty());
     assert_eq!(run(&mut f), 0, "a removed lifeboat never pages");
+}
+
+/// M7-WP17: each run asks every repository a committed `RepoRestore` names, logs a done one, pages a refusal no later
+/// walk changes (once an hour, as every executor page) and not one the next walk may pass, and stops asking
+/// `REPAIR_TRY` after the commit.
+#[test]
+fn graft_ops_asks_each_named_repository_to_restore_until_repair_try() {
+    use graftyard_types::{DbId, Index, RepoId};
+    let mut f = Fake::new(G::new());
+    let (a, b, c) = (RepoId(DbId(5)), RepoId(DbId(6)), RepoId(DbId(7)));
+    let body = ReleaseEntry::RepoRestore {
+        repos: vec![a, b, c],
+        refs: vec!["refs/heads/main".into()],
+        at: T0,
+        reason: "r".into(),
+    };
+    let e = f.g.entry(body, &[&CUSTOMER]);
+    f.g.ok(e);
+    let n = f.g.f.count;
+    let committed = f.g.at;
+    f.repairs.insert(a, ops::Restored::Done(Index(12)));
+    f.repairs.insert(b, ops::Restored::Refused { why: "Pruned".into(), pages: true });
+    f.repairs.insert(c, ops::Restored::Refused { why: "GcBehind".into(), pages: false });
+    // No repository is asked before `FormatsEnable` enabled 32.65: a leader of an older release cannot commit one.
+    block_on(ops::run(&mut f, Dwell::default()));
+    assert!(f.asked.is_empty());
+    f.g.f.enabled.insert(ops::RESTORE_FORMAT);
+    let log = block_on(ops::run(&mut f, Dwell::default()));
+    assert_eq!(f.asked, vec![(n, a), (n, b), (n, c)]);
+    assert!(log.contains(&Ran::Restored { entry: n, repo: a, to: Index(12) }));
+    assert_eq!(f.pages.iter().filter(|p| p.contains("RepoRestore")).count(), 1, "{:?}", f.pages);
+    assert!(f.pages.iter().any(|p| p.contains("repo:6")));
+    // The next run asks again and does not page again within the hour.
+    f.asked.clear();
+    block_on(ops::run(&mut f, Dwell::default()));
+    assert_eq!(f.asked.len(), 3);
+    assert_eq!(f.pages.iter().filter(|p| p.contains("RepoRestore")).count(), 1);
+    // Past REPAIR_TRY, no run asks.
+    f.asked.clear();
+    f.g.at = Timestamp(committed.0 + ops::REPAIR_TRY);
+    block_on(ops::run(&mut f, Dwell::default()));
+    assert!(f.asked.is_empty());
 }
 
 /// The executor pages a cause that lasts once, then hourly (`status::REPEAT_MS`), not on every 5-minute run: a site an

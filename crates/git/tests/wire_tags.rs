@@ -390,6 +390,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         id::packages::PackageEvent,
         // F227's S/MIME roots (Authz 0x12.28): inside `AuthzEvent::SmimeRoot`.
         id::smime::SmimeEvent,
+        // M7-WP17 (`REPO_FORMAT_RESTORE`): a restore's refusal, which a member answers `graft-ops`.
+        git::repair::RestoreErr,
     }
 }
 

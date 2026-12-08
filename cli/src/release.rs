@@ -240,6 +240,21 @@ fn body(v: &Value, t: &InstallToml, keys: &Value) -> Res<ReleaseEntry> {
         "ControllerPointer" => ReleaseEntry::ControllerPointer { pin: release_id(b, "pin")? },
         "SiteLost" => ReleaseEntry::SiteLost { site: site(b, "site")? },
         "FormatsEnable" => ReleaseEntry::FormatsEnable { format: format(str_field(b, "format")?)? },
+        // `graftyard admin repo-restore` (M7-WP17): `{"RepoRestore": {"repos": [id, ..], "refs": ["refs/heads/x", ..],
+        // "at": epoch ms, "reason": ".."}}`, customer-signed. `graft-ops` turns it into a `RestoredTo` on each repository.
+        "RepoRestore" => {
+            let list = |k: &str| field(b, k)?.as_array().ok_or_else(|| format!("{k} is a list"));
+            let repos = list("repos")?
+                .iter()
+                .map(|r| r.as_i64().map(|i| RepoId(DbId(i))).ok_or_else(|| format!("repo {r}")))
+                .collect::<Res<Vec<_>>>()?;
+            let refs = list("refs")?
+                .iter()
+                .map(|r| r.as_str().map(Box::from).ok_or_else(|| format!("ref {r}")))
+                .collect::<Res<Vec<_>>>()?;
+            let at = Timestamp(field(b, "at")?.as_u64().ok_or("at is epoch ms")?);
+            ReleaseEntry::RepoRestore { repos, refs, at, reason: str_field(b, "reason")?.into() }
+        }
         // `{"StaleMode": {"scope": "Install" | {"Owner": id} | {"Repo": id}, "until_s": seconds from now}}`, or an
         // absolute `"until"` in epoch ms.
         "StaleMode" => {

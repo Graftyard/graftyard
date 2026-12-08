@@ -891,6 +891,68 @@ impl Exec for Live<'_> {
         console_log!("graft-ops LeaveEvaluation step {instance} started: {spec:?}");
         Ok(())
     }
+
+    /// M7-WP17: the repository's owner from its `RepoOwner` row, the owner's record, and `/repair` on the repository's
+    /// leader (`workers/site/src/repair.rs`), which walks, commits and answers.
+    async fn restore(
+        &mut self,
+        entry: u64,
+        row: &graftyard_release::RestoreRow,
+        repo: graftyard_types::RepoId,
+    ) -> ops::Restored {
+        match self.restore_on(entry, row, repo).await {
+            Ok(r) => r,
+            Err(e) => ops::Restored::Failed(e.into()),
+        }
+    }
+}
+
+impl Live<'_> {
+    async fn restore_on(
+        &self,
+        entry: u64,
+        row: &graftyard_release::RestoreRow,
+        repo: graftyard_types::RepoId,
+    ) -> std::result::Result<ops::Restored, String> {
+        let b = self.bindings();
+        let names = ChainId::Names(graftyard_identity::name_shard(&graftyard_identity::NameKey::Repo(repo)));
+        let record = graftyard_lookup::system_record(&b, &self.anchor, names).await?;
+        let q = json!({ "q": { "repoOwner": repo.0.0 } }).to_string();
+        let (v, _, _) = graftyard_lookup::call_opt(&b, names, &record, "/read", q.as_bytes())
+            .await?
+            .ok_or_else(|| format!("{names} holds no group"))?;
+        let owner: graftyard_types::AccountId = serde_json::from_value(v["value"]["repoOwner"].clone())
+            .map_err(|_| format!("repo:{} has no RepoOwner row", repo.0.0))?;
+        let names = ChainId::Names(graftyard_identity::account_shard(owner));
+        let record = graftyard_lookup::system_record(&b, &self.anchor, names).await?;
+        let q = json!({ "q": { "placement": owner.0.0 } }).to_string();
+        let (v, _, _) = graftyard_lookup::call_opt(&b, names, &record, "/read", q.as_bytes())
+            .await?
+            .ok_or_else(|| format!("{names} holds no group"))?;
+        let placement: graftyard_types::PlacementRecord = serde_json::from_value(v["value"]["placement"].clone())
+            .map_err(|e| format!("the owner's placement: {e}"))?;
+        let body = json!({
+            "entry": entry, "refs": row.refs, "at": row.at.0, "committed": row.committed.0,
+        });
+        let (v, _) = graftyard_lookup::call(&b, ChainId::Repo(repo), &placement, "/repair", &body).await?;
+        Ok(restored(&v))
+    }
+}
+
+/// A `/repair` answer as `graft-ops` reads it. A refusal that no later walk changes pages: the entry or its refs do
+/// not match, its time is outside the window, or the objects are gone.
+fn restored(v: &Value) -> ops::Restored {
+    if let Some(i) = v.get("done").and_then(Value::as_u64) {
+        return ops::Restored::Done(graftyard_types::Index(i));
+    }
+    if let Some(e) = v.get("refused") {
+        let pages = !matches!(
+            e.as_str().or_else(|| e.as_object().and_then(|o| o.keys().next()).map(String::as_str)),
+            Some("NotRead" | "GcBehind")
+        );
+        return ops::Restored::Refused { why: e.to_string().into(), pages };
+    }
+    ops::Restored::Failed(v.to_string().into())
 }
 
 /// The first release in the `RELEASES` bucket that the group holds no `ReleaseUploaded` for: `release.json`, its

@@ -1291,7 +1291,10 @@ impl DurableObject for GitShard {
         // rehydrate of a hot group's tail outlasts the push (`tests/am1/results/b0-30.md`, "Why it crossed"), and the
         // first shard validates the push itself. Either way the catch-up goes on in the background.
         // `/catchup` too: the edge's probe before a streamed pack (`validate_streamed`) asks it with `next=1`.
-        if matches!(path.as_str(), "/validate" | "/info-refs" | "/upload-pack" | "/promote" | "/catchup" | "/gc") {
+        if matches!(
+            path.as_str(),
+            "/validate" | "/info-refs" | "/upload-pack" | "/promote" | "/catchup" | "/gc" | "/reach"
+        ) {
             let follows = q(&url, "next").is_some();
             let rehydrating = follows && host.rehydrating(net).await;
             let pool_cold = path == "/validate" && q(&url, "pool").is_some() && !host.warm(net).await.unwrap_or(false);
@@ -1827,6 +1830,28 @@ impl DurableObject for GitShard {
                     Some(r) => Ok(r),
                     None => Response::empty().map(|r| r.with_status(204)),
                 }
+            }
+            // A restore's walk (`graftyard_git::repair`, the leader's `/repair`): after a catch-up, so the disk holds every
+            // pack the chain committed, the container's `/reach` over the targets in the body, with this disk's cursor
+            // on the network's root chain (`walked`, GC's guard, as `/validate`'s `x-graft-walked`).
+            "/reach" => {
+                if let Err(r) = caught_up().await {
+                    return r;
+                }
+                let walked = cursor_at(&(obj.clone(), net.0.0), ChainId::Repo(net.root())).unwrap_or(0);
+                let targets: Vec<graftyard_git::refs::ObjectId> = req
+                    .text()
+                    .await?
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(|l| {
+                        graftyard_git::refs::ObjectId::parse_hex(l.trim().as_bytes())
+                            .ok_or_else(|| Error::RustError(format!("oid {l}")))
+                    })
+                    .collect::<Result<_>>()?;
+                let mut v = host.reach(net, &targets).await.map_err(se)?;
+                v["walked"] = json!(walked);
+                Response::from_json(&v)
             }
             "/fsck" => Response::from_json(&host.fsck(net).await.map_err(se)?),
             // The `.idx` of a pack this shard's `/validate` kept aside, for the archive's promotion to store with it.

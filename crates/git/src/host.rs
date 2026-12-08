@@ -1296,6 +1296,18 @@ impl ShardHost<'_> {
         Ok(r.json::<Out>().await.unwrap_or_default().lock_wait_ms)
     }
 
+    /// A restore's walk (`crate::repair`, the container's `/reach`): the targets, one hex id a line, and the answer's
+    /// `missing` (targets the disk lacks and objects their closure reaches that it lacks) and `reached`.
+    pub async fn reach(
+        &self,
+        network: NetworkId,
+        targets: &[crate::refs::ObjectId],
+    ) -> Result<serde_json::Value, StoreError> {
+        let body: String = targets.iter().map(|o| format!("{}\n", o.hex())).collect();
+        let mut r = self.ok(Method::Post, &format!("/reach?net={}", network.0.0), Some(body.into_bytes())).await?;
+        r.json().await.map_err(worker_err)
+    }
+
     pub async fn fsck(&self, network: NetworkId) -> Result<serde_json::Value, StoreError> {
         let mut r = self.ok(Method::Post, &format!("/fsck?net={}", network.0.0), None).await?;
         r.json().await.map_err(worker_err)

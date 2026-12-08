@@ -246,6 +246,39 @@ pub struct ReleaseFold {
     /// Each rotated secret's active slot and the time its `Rotate`'s switch step committed; a secret missing here
     /// reads slot 0 (`slot`).
     pub slots: BTreeMap<SecretName, (u8, Timestamp)>,
+    /// Each `RepoRestore` committed in the last `REPAIR_KEEP`, by its signed-entry number (`count` once it applied),
+    /// which keys the `RestoredTo` command on each named repository (`decisions/DECISIONS.md`, "`restored-to`"). A
+    /// fold field only, rebuilt from the log as `lifeboat_seen` is, so it adds no record format.
+    pub restores: BTreeMap<u64, RestoreRow>,
+}
+
+/// How long the fold keeps a committed `RepoRestore` for `graft-ops` and the repositories' `decide` [guess]: a week,
+/// far past `REPAIR_TRY`, so a restore `graft-ops` sent late still finds its row.
+pub const REPAIR_KEEP: u64 = 7 * 24 * 3_600_000;
+
+/// One committed `RepoRestore`, as the `Release` group's dep read answers it to a repository's `decide`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RestoreRow {
+    pub repos: Vec<graftyard_types::RepoId>,
+    pub refs: Vec<Box<str>>,
+    /// The time to restore to.
+    pub at: Timestamp,
+    pub reason: Box<str>,
+    /// The time of the entry that committed it.
+    pub committed: Timestamp,
+}
+
+/// What the `Release` group's dep read answers: the restores the fold keeps, and nothing else of the fold.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReleaseRows {
+    pub restores: BTreeMap<u64, RestoreRow>,
+}
+
+impl ReleaseFold {
+    /// The `Release` group's dep read (`ReleaseRows`).
+    pub fn rows(&self) -> ReleaseRows {
+        ReleaseRows { restores: self.restores.clone() }
+    }
 }
 
 /// The one event an accepted entry commits: the entry's canonical stored bytes, so every member applies and digests
@@ -870,6 +903,7 @@ impl ReleaseFold {
         let digest = ev.digest();
         self.last = Some(digest);
         self.count += 1;
+        self.restores.retain(|_, r| at.0.saturating_sub(r.committed.0) < REPAIR_KEEP);
         let signer = entry.sigs.first().map(|(k, _)| *k);
         match entry.body {
             ReleaseEntry::Genesis(g) => {
@@ -1075,7 +1109,11 @@ impl ReleaseFold {
                 self.lifeboat_seen.insert(host.clone(), at);
                 self.lifeboat_release.insert(host, release);
             }
-            ReleaseEntry::RepoRestore { .. } | ReleaseEntry::RepoReset { .. } => {}
+            ReleaseEntry::RepoRestore { repos, refs, at: to, reason } => {
+                let row = RestoreRow { repos, refs, at: to, reason, committed: at };
+                self.restores.insert(self.count, row);
+            }
+            ReleaseEntry::RepoReset { .. } => {}
             ReleaseEntry::FormatsEnable { format } => {
                 self.enabled.insert(format);
             }

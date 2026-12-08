@@ -103,6 +103,7 @@ pub fn tier_of(e: &RepoEvent) -> TierSet {
         RepoEvent::Imported(_) => both,
         RepoEvent::Attachment(_) => TierSet::METADATA,
         RepoEvent::Deployment(_) => TierSet::METADATA,
+        RepoEvent::RestoredTo(_) => TierSet::CORE,
     }
 }
 
@@ -198,6 +199,9 @@ pub const CORE: Schema = Schema {
         // Each kept `Collect` for the sweeper and a rehydrate (`crate::gc::GcRun`), pruned to the newest past
         // `CONSUMED_KEEP` and those after it.
         t("gc_runs", &["index"]),
+        // M7-WP17, `crate::repair::REPO_FORMAT_RESTORE`: each `Release` entry a `RestoredTo` carried out, by its number,
+        // kept for good so a retry of it changes nothing.
+        t("restored", &["entry"]),
         // M7-WP13, 32.46: each site admin's unlock (`SiteUnlock`), and every site-admin action by time, admin and action
         // (`RepoEvent::SiteAdmin`).
         t("site_unlock", &["admin"]),
@@ -895,7 +899,7 @@ fn set_ref(w: &mut dyn Rows, at: Timestamp, name: &RefName, new: Option<ObjectId
 
 impl RepoTiers {
     /// One ref update, and every open pull request whose head is that ref follows it.
-    fn write_ref(&self, w: &mut dyn Rows, at: Timestamp, u: &crate::refs::RefUpdate) {
+    pub(crate) fn write_ref(&self, w: &mut dyn Rows, at: Timestamp, u: &crate::refs::RefUpdate) {
         set_ref(w, at, &u.name, u.new);
         let Some(new) = u.new else { return };
         if let Some(n) = pull_ref(&u.name) {
@@ -957,6 +961,7 @@ impl RepoTiers {
             }
             RepoEvent::Compacted(c) => put_rec(w, "compacted", vec![Val::Int(c.from.0 as i64)], c),
             RepoEvent::Gc(g) => crate::gc::write(w, g, at, format),
+            RepoEvent::RestoredTo(r) => crate::repair::write(w, r, at, self),
             RepoEvent::Archived(a) => match &a.key {
                 crate::key::R2Key::Snapshot { tier, to, .. } => snapshot_committed(w, *tier, *to, a),
                 _ => put_rec(w, "archived", Vec::new(), a),

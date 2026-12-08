@@ -147,6 +147,9 @@ pub struct Ident {
     pub bases: Vec<graftyard_identity::BaseRows>,
     /// Network chains' member lists a root's GC run reads (`IdentityDep::Network`, F229).
     pub networks: Vec<graftyard_identity::NetworkRows>,
+    /// The `Release` group's committed restores a `RestoredTo` reads (`IdentityDep::Release`, M7-WP17); `None` reads
+    /// as a `Release` group that did not answer.
+    pub release: Option<graftyard_identity::ReleaseRows>,
     /// What a dep crosses on its way to `decide`: none here; the site's test routes each dep through its own
     /// `fold_bytes` and `Family::dep` (`workers/site/src/family.rs`), as its host's `read_deps` does.
     pub wire: Option<fn(ChainId, IdentityDep) -> IdentityDep>,
@@ -189,7 +192,7 @@ impl Ident {
             let row = InstallationRow { app: a, repos: c.repos.clone(), permissions: everything() };
             owner.apply(&AuthzEvent::Installation { id: c.installation, row: Some(row), not_before: Timestamp(0) });
         }
-        Ident { names, tokens, owner, bases: Vec::new(), networks: Vec::new(), wire: None }
+        Ident { names, tokens, owner, bases: Vec::new(), networks: Vec::new(), release: None, wire: None }
     }
 
     pub fn dep(&self, c: ChainId, install: &AuthzFold) -> IdentityDep {
@@ -228,6 +231,7 @@ impl Ident {
                     .cloned()
                     .unwrap_or(graftyard_identity::NetworkRows { network: Some(n), forks: Default::default() }),
             ),
+            ChainId::Release => IdentityDep::Release(self.release.clone().unwrap_or_default()),
             other => panic!("unexpected dep {other}"),
         }
     }
@@ -396,6 +400,7 @@ pub fn repo_reads() -> Vec<Format> {
         graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST,
         graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS,
         graftyard_git::split::REPO_FORMAT_RESEED,
+        graftyard_git::repair::REPO_FORMAT_RESTORE,
     ]
 }
 
@@ -588,7 +593,9 @@ impl World {
         self.repo.on(l, now, |m, t| m.record(t, rid, format, events)).unwrap();
         self.settle();
         assert!(
-            self.repo.resolutions.iter().any(|r| matches!(r, Resolution::Recorded { id, result: Ok(_) } if *id == rid))
+            self.repo.resolutions.iter().any(|r| matches!(r, Resolution::Recorded { id, result: Ok(_) } if *id == rid)),
+            "{:?}",
+            self.repo.resolutions.iter().rev().find(|r| matches!(r, Resolution::Recorded { id, .. } if *id == rid))
         );
     }
 

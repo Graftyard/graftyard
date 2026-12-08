@@ -221,9 +221,13 @@ pub enum RepoEvent {
     /// Core tier. A repository or environment secret or variable ("Actions", Secrets and variables). `None` deletes it.
     ActionsSecret { scope: SecretScope, name: ActionsName, record: Option<SecretRecord>, actor: Actor },
     ActionsVariable { scope: SecretScope, name: ActionsName, record: Option<VariableRecord>, actor: Actor },
-    /// Graft 2: the named refs return to their targets at `to`; every other ref and the metadata tier stay.
-    RestoredTo { to: Index, refs: Vec<RefName>, actor: Actor, reason: Box<str> },
-    /// A separate admin intent: the whole fold becomes its state at `to`; entries between stay as history.
+    /// Graft 2: the named refs return to their targets at `to`; every other ref and the metadata tier stay. Core,
+    /// repository 32.65 (tag 61). `entry` is the `Release` entry's number, which names the customer who signed it, and
+    /// `updates` holds each named ref that moved, with its value before as `expect` (`decisions/DECISIONS.md`,
+    /// "`restored-to`").
+    RestoredTo { entry: u64, to: Index, updates: Vec<RefUpdate>, reason: Box<str> },
+    /// A separate admin intent: the content tables become their state at `to`, and the bookkeeping (ids, numbers,
+    /// archives, GC, cursors) stays as it stands; entries between stay as history.
     ResetTo { to: Index, actor: Actor, reason: Box<str> },
     /// Core, repository 32.13 (tag 33): written by `InitRepo`, or by `Audit`'s `Lifecycle::Init` (32.17), with the first `Settings`; its entry's `at` is
     /// `created_at`. `updated_at` and `pushed_at` render as that time until something records them [inference].
@@ -1029,10 +1033,10 @@ For messages, rule 2 means a caller sends a new command, message kind, or field 
 
 **Repair from the chain** (`history/arena/round4/SYNTHESIS.md`, graft 2).
 
-- `graftyard admin repo-restore <repos> --refs <refs> --to <t>` appends one `RestoredTo { to, refs }` entry to each named repository chain, at the last index whose `at` is at or before `t`. The leader reads the targets from the chain's `ref_log` and walks their closure over the live and cruft packs before `commit`, as it reads `deps`. The command carries the targets and the pack-set index it walked, and `decide` refuses if the fold's `ref_log` disagrees, anything was missing, or a `Compacted` committed after that index, because `decide` is pure and cannot read R2 (`design/DESIGN.md`, Shape, the `Command` trait; `tests/m0/results/m0-wp8.md`).
+- `graftyard admin repo-restore <repos> --refs <refs> --to <t>` appends one `RestoredTo { to, refs }` entry to each named repository chain, at the last index whose `at` is at or before `t`. The leader reads the targets from the chain's `ref_log` and walks their closure over the live and cruft packs before `commit`, as it reads `deps`. The command carries the targets and the shard cursor its walk read, and `decide` refuses if the fold's `ref_log` disagrees, anything was missing, or a GC `Collect` that expired objects committed after that cursor, because `decide` is pure and cannot read R2 (`design/DESIGN.md`, Shape, the `Command` trait; `tests/m0/results/m0-wp8.md`). A `Compacted` drops no object, so it needs no guard here (`decisions/DECISIONS.md`, "`restored-to`").
 - `apply` returns those refs to their targets at `to` and leaves every other ref and the metadata tier alone. The `Refs`-shaped difference emits `push` events.
 - Any `to` within the last 35 days restores. A restore needs no downtime for other repositories.
-- `graftyard admin repo-reset <repo> --to <t>` is the separate whole-fold reset. Its `ResetTo { to }` entry makes both tiers their state at `to`, by loading the newest snapshot at or below `to` and replaying to it. Entries between stay in the chain as history.
+- `graftyard admin repo-reset <repo> --to <t>` is the separate content reset. Its `ResetTo { to }` entry makes the content tables of both tiers their state at `to`, by loading the newest snapshot at or below `to` and replaying to it. Entries between stay in the chain as history. The repository's bookkeeping stays as it stands at the reset, not at `to`: the id and number counters (`ids`, `counter`, `milestone_last`), the `archived`, `snapshot`, `promoted`, `promoted_log` and `compacted` rows, every `gc_*` and `ref_log` row, and the consumer and hook cursors. A refold of those would hand out again an id or number a client already saw for another object, which GHES never does, reopen archive and GC decisions already carried out in R2, and send events again (`decisions/DECISIONS.md`, "`reset-keeps-bookkeeping`").
 - Both start as customer-signed `Release` entries, `RepoRestore` and `RepoReset`, not intents, so the vendor cannot sign them. `design/DESIGN.md` turns each into an idempotent command keyed by the `Release` index ("Shape", Release group, and "Install operations"). In managed, a restore is a support action under the cell's customer key.
 - `ref_log` keeps each ref value 35 days past its replacement as GC roots, each tier keeps a snapshot at or below every index in the window, and the vault keeps packs 35 days past GC (`design/DESIGN.md`, "Shape", Packs).
 

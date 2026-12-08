@@ -209,8 +209,8 @@ pub fn ref_log(core: &(impl Read + ?Sized), name: &RefName) -> Vec<(Index, Optio
     v
 }
 
-/// The newest index `ref_log` pruned for `name`, 0 when none: a restore to an index at or below it cannot know the
-/// ref's value and refuses.
+/// The newest index `ref_log` pruned for `name`, 0 when none: a restore to an index below it cannot know the ref's
+/// value and refuses (`crate::repair::targets_at`).
 pub fn ref_log_pruned(core: &(impl Read + ?Sized), name: &RefName) -> Index {
     get_rec(core, "ref_log_pruned", &[ref_key(name)]).unwrap_or_default()
 }
