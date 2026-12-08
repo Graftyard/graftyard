@@ -948,6 +948,9 @@ impl Family for Repo {
             // M7-WP4, LF-17: a `MetaSlim` that keeps the parent's `provenance` and `path_set` rows, which only a leader of
             // this release records itself, on a site whose `GRAFTYARD_SPLIT_KEEP` a site day set (`crate::split`).
             git::split::REPO_FORMAT_SPLIT_KEEP,
+            // BF-63: a child's reseed, which only a child leader of this release records itself, after a reset below its
+            // split (`crate::split`).
+            git::split::REPO_FORMAT_RESEED,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).

@@ -42,8 +42,9 @@ const CACHE_BYTES: usize = 32 << 20;
 /// Child rows one fetch asks for at most [guess]: about 2 MB of comment rows.
 const FETCH_MAX: usize = 1_000;
 
-/// Child rows by repository, table, and key, `None` for a key the child does not hold, and their bytes in all.
-type Cache = (usize, HashMap<(RepoId, String, Vec<Val>), Option<Vec<Val>>>);
+/// Child rows by repository, the parent's seed index, table, and key, `None` for a key the child does not hold, and
+/// their bytes in all. A row is kept by seed: a later split's child holds other rows under the same keys (BF-63).
+type Cache = (usize, HashMap<(RepoId, Index, String, Vec<Val>), Option<Vec<Val>>>);
 
 thread_local! {
     static RUNNING: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
@@ -78,18 +79,25 @@ pub fn slimming(fold: &git::repo::RepoFold) -> bool {
     !fold.child && git::split::slim_cursor(&fold.meta).is_some_and(|c| !c.done)
 }
 
-/// A child's metadata tier is loaded once its restore wrote the tier's meta row.
+/// A child's metadata tier is loaded once its restore of the seed it holds wrote the tier's meta row, which stands at
+/// the seed's index. A tier restored from an earlier seed, before a reseed (BF-63), is not.
 pub fn child_loaded(fold: &git::repo::RepoFold) -> bool {
-    graftyard_fold::meta(&*fold.meta).applied > Index(0)
+    let applied = graftyard_fold::meta(&*fold.meta).applied;
+    applied > Index(0) && SplitState::of(&*fold.core).seed.is_none_or(|(at, _)| at == applied)
 }
 
 // ---- fills ----
 
-fn cached(repo: RepoId, table: &str, key: &[Val]) -> Option<Option<Vec<Val>>> {
-    CACHE.with(|c| c.borrow().1.get(&(repo, table.to_owned(), key.to_vec())).cloned())
+/// The seed index of `fold`'s split, which keys its cached child rows; 0 before a seed.
+fn seed_of(fold: &git::repo::RepoFold) -> Index {
+    SplitState::of(&*fold.core).seed.map_or(Index(0), |(at, _)| at)
 }
 
-fn keep(repo: RepoId, table: String, key: Vec<Val>, row: Option<Vec<Val>>) {
+fn cached(repo: RepoId, seed: Index, table: &str, key: &[Val]) -> Option<Option<Vec<Val>>> {
+    CACHE.with(|c| c.borrow().1.get(&(repo, seed, table.to_owned(), key.to_vec())).cloned())
+}
+
+fn keep(repo: RepoId, seed: Index, table: String, key: Vec<Val>, row: Option<Vec<Val>>) {
     let n = row.as_ref().map_or(0, |r| format!("{r:?}").len()) + 64;
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
@@ -97,17 +105,17 @@ fn keep(repo: RepoId, table: String, key: Vec<Val>, row: Option<Vec<Val>>) {
             *c = (0, HashMap::new());
         }
         c.0 += n;
-        c.1.insert((repo, table, key), row);
+        c.1.insert((repo, seed, table, key), row);
     });
 }
 
 /// Fills the slimmed metadata rows of `rows` from the cache, and counts each row it lacks in `MISSED`.
-pub fn fill_rows(repo: RepoId, rows: &mut [(String, graftyard_fold::Key, Vec<Val>)]) {
+pub fn fill_rows(repo: RepoId, seed: Index, rows: &mut [(String, graftyard_fold::Key, Vec<Val>)]) {
     for (t, k, cols) in rows.iter_mut() {
         if !git::split::slimmed(t, cols) {
             continue;
         }
-        match cached(repo, t, k) {
+        match cached(repo, seed, t, k) {
             Some(c) => *cols = git::split::fill(t, cols, c.as_deref()),
             None => MISSED.with(|m| m.borrow_mut().push((repo, t.clone(), k.clone()))),
         }
@@ -118,7 +126,7 @@ pub fn fill_rows(repo: RepoId, rows: &mut [(String, graftyard_fold::Key, Vec<Val
 /// is never served).
 pub fn fill_answer(fold: &git::repo::RepoFold, t: &mut graftyard_api::hosted::TierRows) {
     if let (Some(repo), Some(meta), true) = (fold.repo, t.meta.as_mut(), t.complete && dropped(fold)) {
-        fill_rows(repo, meta);
+        fill_rows(repo, seed_of(fold), meta);
     }
 }
 
@@ -126,7 +134,8 @@ pub fn fill_answer(fold: &git::repo::RepoFold, t: &mut graftyard_api::hosted::Ti
 pub fn with_filled<T>(fold: &git::repo::RepoFold, f: impl FnOnce(&dyn Read) -> T) -> T {
     let Some(repo) = fold.repo.filter(|_| dropped(fold)) else { return f(&fold.meta) };
     let missed = RefCell::new(Vec::new());
-    let child = |t: &str, k: &[Val]| cached(repo, t, k);
+    let seed = seed_of(fold);
+    let child = |t: &str, k: &[Val]| cached(repo, seed, t, k);
     let r = f(&git::split::Filled { meta: &fold.meta, child: &child, missed: &missed });
     MISSED.with(|m| m.borrow_mut().extend(missed.into_inner().into_iter().map(|(t, k)| (repo, t, k))));
     r
@@ -145,10 +154,10 @@ pub fn since(m0: usize) -> Option<Value> {
     (!m.is_empty()).then(|| json!({ "missedChild": m }))
 }
 
-/// Test only: the child's row of `table` at `key` held in this isolate, as `fetch` holds it.
+/// Test only: the child's row of `table` at `key` held in this isolate for `fold`'s seed, as `fetch` holds it.
 #[cfg(test)]
-pub fn keep_for_test(repo: RepoId, table: &str, key: Vec<Val>, row: Option<Vec<Val>>) {
-    keep(repo, table.into(), key, row)
+pub fn keep_for_test(fold: &git::repo::RepoFold, table: &str, key: Vec<Val>, row: Option<Vec<Val>>) {
+    keep(fold.repo.expect("a repository"), seed_of(fold), table.into(), key, row)
 }
 
 #[cfg(test)]
@@ -165,7 +174,14 @@ pub fn is_miss(v: &Value) -> bool {
 pub async fn fetch(h: &Rc<Host<Repo>>, missed: &Value) -> std::result::Result<(), String> {
     let want: Vec<(RepoId, String, Vec<Val>)> =
         serde_json::from_value(missed["missedChild"].clone()).map_err(|e| e.to_string())?;
-    let record = h.core.borrow().as_ref().map(|c| c.join.record.clone()).ok_or("not joined")?;
+    // The rows are kept under the seed the parent stands at when it asks: the child serves rows only once its tier
+    // holds the seed its log names (`child_rows`), and the parent fills only after `MetaDropped` at that seed.
+    let (record, seed) = h
+        .core
+        .borrow()
+        .as_ref()
+        .map(|c| (c.join.record.clone(), seed_of(&c.m.group_fold().fold)))
+        .ok_or("not joined")?;
     let site = SiteEnv::read(&h.env).map_err(|e| e.to_string())?;
     let b = graftyard_lookup::Bindings { env: &h.env, sites: &site.sites };
     let mut by: HashMap<RepoId, Vec<(String, Vec<Val>)>> = HashMap::new();
@@ -185,7 +201,7 @@ pub async fn fetch(h: &Rc<Host<Repo>>, missed: &Value) -> std::result::Result<()
             let got: Vec<(String, Vec<Val>, Option<Vec<Val>>)> =
                 serde_json::from_value(v["value"].clone()).map_err(|e| format!("child rows: {e}: {v}"))?;
             for (t, k, row) in got {
-                keep(repo, t, k, row);
+                keep(repo, seed, t, k, row);
             }
         }
     }
@@ -211,7 +227,8 @@ pub fn child_rows(fold: &git::repo::RepoFold, keys: &Value) -> Value {
 
 /// The child's answer to `{"split": true}`, which the parent's leader reads.
 pub fn child_view(fold: &git::repo::RepoFold) -> Value {
-    json!(ChildView { seeded: SplitState::of(&*fold.core).seed.is_some(), loaded: fold.child && child_loaded(fold) })
+    let seed = SplitState::of(&*fold.core).seed.map(|(at, _)| at);
+    json!(ChildView { seeded: seed.is_some(), loaded: fold.child && child_loaded(fold), seed })
 }
 
 // ---- recording ----
@@ -233,11 +250,13 @@ impl From<NotRecorded> for String {
 
 /// The format a split entry is recorded in: a `MetaSlim` in `REPO_FORMAT_SPLIT_KEEP`, which keeps the parent's
 /// `provenance` and `path_set` rows (LF-17), only where a site day set `GRAFTYARD_SPLIT_KEEP` once `FormatsEnable`
-/// enabled it; every other entry, and every entry before that, in 32.20 as before.
-fn slim_format(env: &Env, ev: &git::repo::RepoEvent) -> graftyard_raft::Format {
+/// enabled it; a child's second `MetaSeed` (`reseed`, BF-63) in `REPO_FORMAT_RESEED`; every other entry, and every
+/// entry before that, in 32.20 as before.
+fn entry_format(env: &Env, ev: &git::repo::RepoEvent, reseed: bool) -> graftyard_raft::Format {
     let keep = env.var("GRAFTYARD_SPLIT_KEEP").is_ok_and(|v| v.to_string() == "1");
     match ev {
         git::repo::RepoEvent::Split(SplitEntry::MetaSlim) if keep => git::split::REPO_FORMAT_SPLIT_KEEP,
+        git::repo::RepoEvent::Split(SplitEntry::MetaSeed { .. }) if reseed => git::split::REPO_FORMAT_RESEED,
         _ => git::split::REPO_FORMAT_SPLIT,
     }
 }
@@ -251,12 +270,16 @@ async fn record_as(h: &Rc<Host<Repo>>, x: SplitEntry) -> std::result::Result<Ind
     let other = |s: String| NotRecorded::Other(s);
     use graftyard_raft::{Fold as _, Scratch as _};
     let ev = git::repo::RepoEvent::Split(x);
-    {
+    let format = {
         let core = h.core.borrow();
         let c = core.as_ref().ok_or_else(|| other("not joined".into()))?;
-        c.m.group_fold().fold.scratch().check(&ev).map_err(|e| other(format!("refused: {e}")))?;
-    }
-    let format = slim_format(&h.env, &ev);
+        let f = &c.m.group_fold().fold;
+        let format = entry_format(&h.env, &ev, f.child && SplitState::of(&*f.core).seed.is_some());
+        let mut s = f.scratch();
+        s.set_format(format);
+        s.check(&ev).map_err(|e| other(format!("refused: {e}")))?;
+        format
+    };
     let rid = graftyard_lookup::request_id();
     let rx = h.wait_recorded(rid);
     match h.input(|m, t| m.record(t, rid, format, vec![ev])).map_err(|e| other(e.to_string()))? {
@@ -278,7 +301,9 @@ async fn record_as(h: &Rc<Host<Repo>>, x: SplitEntry) -> std::result::Result<Ind
     }
 }
 
-/// `/split` on a child's leader: `{"seed": MetaSeed}` from the parent. A seed already recorded answers `seeded`.
+/// `/split` on a child's leader: `{"seed": MetaSeed}` from the parent. A seed already recorded answers `seeded`; a later
+/// seed than the one the child holds, a split after a reset below the one it was seeded for (BF-63), is recorded as a
+/// reseed.
 pub async fn route(h: &Rc<Host<Repo>>, body: Value) -> Result<Value> {
     let x: SplitEntry = serde_json::from_value(body["seed"].clone())?;
     let already = {
@@ -290,7 +315,9 @@ pub async fn route(h: &Rc<Host<Repo>>, body: Value) -> Result<Value> {
         }
         SplitState::of(&*f.core).seed
     };
-    if let (Some((at, key)), SplitEntry::MetaSeed { at: a, key: k }) = (already, &x) {
+    if let (Some((at, key)), SplitEntry::MetaSeed { at: a, key: k }) = (already, &x)
+        && *a <= at
+    {
         return Ok(json!({ "seeded": at == *a && key == *k }));
     }
     // A follower answers `{"error": {"notLeader": ..}}`, which the lookup follows to the leader.
@@ -551,6 +578,10 @@ struct Job {
     restore: Option<RestoreCursor>,
     rows: u64,
     began_ms: u64,
+    /// The tier's own tables still to drop, one a batch, before the restore starts: the rows of an earlier seed, or of
+    /// a restore of one cut short, after a reseed (BF-63). `Restore::begin` takes only an empty tier.
+    #[serde(default)]
+    drop: Vec<String>,
 }
 
 fn load_job(sql: &SqlStorage) -> Result<Option<Job>> {
@@ -581,7 +612,7 @@ async fn restore(h: &Rc<Host<Repo>>) -> Result<bool> {
     let key = seed.1.to_string();
     let mut job = match load_job(&sql)? {
         Some(j) if j.key == key => j,
-        _ => Job {
+        other => Job {
             key: key.clone(),
             at: seed.0.0,
             site: None,
@@ -590,8 +621,25 @@ async fn restore(h: &Rc<Host<Repo>>) -> Result<bool> {
             restore: None,
             rows: 0,
             began_ms: now_ms(),
+            drop: if other.is_some() || graftyard_fold::meta(&live).applied > Index(0) {
+                crate::tier::live_tables(&git::tiers::METADATA)
+            } else {
+                Vec::new()
+            },
         },
     };
+    // One of the tier's own tables a batch, dropped and made again empty, with the job that names the rest.
+    if let Some(t) = job.drop.pop() {
+        live.set_loaded(false);
+        let mut stmts: Vec<crate::family::Stmt> = crate::tier::drop_live(&t).into_iter().map(|q| (q, vec![])).collect();
+        stmts.push((
+            "INSERT OR REPLACE INTO split_job (id, row) VALUES (1, ?)",
+            vec![serde_json::to_string(&job)?.into()],
+        ));
+        crate::host::commit_tx(&h.state.storage(), stmts).map_err(err)?;
+        live.flushed();
+        return Ok(true);
+    }
     if job.site.is_none() {
         let (s, size) = crate::load::find(&h.env, &key).await?;
         (job.site, job.size) = (Some(s), size);
@@ -814,9 +862,9 @@ mod tests {
         // The child holds rows 1 and 2 (row 3 it never had), and parent row 2 is not filled from another key.
         for (k, b) in [(1, "text 1"), (2, "text 2")] {
             let (key, cols) = row(k, b);
-            super::keep(REPO, "comment".into(), key, Some(cols));
+            super::keep(REPO, Index(1), "comment".into(), key, Some(cols));
         }
-        super::keep(REPO, "comment".into(), vec![Val::Int(3)], None);
+        super::keep(REPO, Index(1), "comment".into(), vec![Val::Int(3)], None);
         let v = Repo::read_json(&f, &q);
         assert!(v.get("missedChild").is_none(), "{v}");
         let rows = graftyard_api::hosted::TierRows::from_value(&v).unwrap();
@@ -827,6 +875,18 @@ mod tests {
         let plain =
             graftyard_api::hosted::TierRows::from_value(&Repo::read_json(&f, &json!({ "rows": true }))).unwrap();
         assert_eq!(body(&plain, 2).as_deref(), Some("text 2"));
+        // Rows held for another seed, an earlier split's before a reset below it (BF-63), fill nothing.
+        super::CACHE.with(|c| *c.borrow_mut() = (0, Default::default()));
+        crate::family::forget_dumps();
+        let (key, cols) = row(2, "an earlier timeline's text");
+        super::keep(REPO, Index(9), "comment".into(), key, Some(cols));
+        let miss = Repo::read_json(&f, &q);
+        let two = json!([REPO, "comment", [Val::Int(2)]]);
+        assert!(
+            miss["missedChild"].as_array().is_some_and(|m| m.contains(&two)),
+            "another seed's rows are not this split's: {miss}"
+        );
+        assert!(crate::split::take_missed_for_test().is_empty());
         super::CACHE.with(|c| *c.borrow_mut() = (0, Default::default()));
     }
 
@@ -883,6 +943,36 @@ mod tests {
         }
         r.finish(&mut *c.meta).unwrap();
         assert!(super::child_loaded(&c));
+        // A reseed (BF-63): the child's log names a later seed than its tier holds, so it is not loaded and answers no
+        // row until it restored that one, and it tells the parent which seed it holds.
+        let mut re = c.clone();
+        let key = |to| graftyard_git::key::R2Key::Snapshot {
+            chain: ChainId::Repo(REPO),
+            tier: Tier::Metadata,
+            from: Index(0),
+            to,
+            digest: graftyard_types::Digest([1; 32]),
+        };
+        for (i, at, format) in [(1, 1, REPO_FORMAT_SPLIT), (2, 5, graftyard_git::split::REPO_FORMAT_RESEED)] {
+            re.apply_entry(&LogEntry {
+                term: graftyard_raft::Term(1),
+                index: Index(i),
+                prev: if i == 1 { PREV_ZERO } else { graftyard_fold::meta(&*re.core).last },
+                format,
+                tiers: TierSet::CORE,
+                at: Timestamp(i),
+                requests: SmallVec::new(),
+                extend: None,
+                body: EntryBody::Events(vec![RepoEvent::Split(SplitEntry::MetaSeed {
+                    at: Index(at),
+                    key: key(Index(at)),
+                })]),
+            });
+            assert_eq!(super::child_loaded(&re), at == 1, "seed {at}");
+            let v: graftyard_git::split::ChildView = serde_json::from_value(super::child_view(&re)).unwrap();
+            assert_eq!((v.seeded, v.loaded, v.seed), (true, at == 1, Some(Index(at))));
+        }
+        assert!(Repo::read_json(&re, &q).get("error").is_some(), "a reseeded child serves no earlier seed's rows");
         let v = Repo::read_json(&c, &q);
         let got: Vec<(String, Vec<Val>, Option<Vec<Val>>)> = serde_json::from_value(v).unwrap();
         assert_eq!(got.len(), 2, "only the slimmed tables are served");

@@ -1048,7 +1048,9 @@ impl Scratch for RepoScratch<'_> {
                 let prev: Option<Archived> = get_rec(&self.core, "archived", &[]);
                 return check_archived(self.base.repo, prev.as_ref(), promoted.as_ref(), a);
             }
-            RepoEvent::Split(x) => return crate::split::check(&self.core, self.base.repo, self.base.child, x),
+            RepoEvent::Split(x) => {
+                return crate::split::check(&self.core, self.base.repo, self.base.child, self.format, x);
+            }
             // A network never changes, and the edge keeps what it learned at any age (`crate::tiers::fork`), so a
             // second `Genesis` may repeat the fork's network but never name another.
             RepoEvent::Genesis { network, .. } => {

@@ -31,6 +31,12 @@ pub const REPO_FORMAT_SPLIT: Format = Format { family: 0x20, version: 20 };
 /// this release records it, on a site whose `GRAFTYARD_SPLIT_KEEP` a site day set once `FormatsEnable` enabled it.
 /// Versions follow merge order (`format-order`): main's newest plus one when it merges.
 pub const REPO_FORMAT_SPLIT_KEEP: Format = Format { family: 0x20, version: 54 };
+/// BF-63 (`decisions/OPEN-QUESTIONS.md`, F269): a child's `MetaSeed` that takes a later split's seed in place of the
+/// one it holds, after a reset below `MetaSplit` left the parent unsplit and it split again. The child's members drop
+/// the earlier seed's tier and restore the later one. Only a child leader of this release records it, and only for a
+/// reseed; every first seed stays 32.20, so committed child logs verify unchanged. Versions follow merge order
+/// (`format-order`): main's newest plus one when it merges.
+pub const REPO_FORMAT_RESEED: Format = Format { family: 0x20, version: 64 };
 /// The tables a `REPO_FORMAT_SPLIT_KEEP` slim walks: the five whose text the child holds.
 pub const SLIM_KEEP: usize = 5;
 /// Member SQLite no member of a repository's groups passes (`design/DESIGN.md`, `CHILD_GROUP_AT`).
@@ -147,12 +153,14 @@ pub fn slim_snapshot_due(core: &(impl Read + ?Sized), meta: &(impl Store + ?Size
 }
 
 /// `verify`'s rule for a split event over the group's core tier: each step once, in order, on the right group, and
-/// `child` is whether the group is the child (`RepoFold::child`), `repo` its repository.
+/// `child` is whether the group is the child (`RepoFold::child`), `repo` its repository, `format` the entry's. A child
+/// takes a second seed only in `REPO_FORMAT_RESEED` and only a later one.
 /// It reads only the core tier as committed, so a leader's own record never meets a refusal it could not foresee.
 pub(crate) fn check(
     core: &(impl Read + ?Sized),
     repo: Option<graftyard_types::RepoId>,
     child: bool,
+    format: Option<Format>,
     s: &SplitEntry,
 ) -> Result<(), Box<str>> {
     let st = SplitState::of(core);
@@ -167,7 +175,11 @@ pub(crate) fn check(
             Ok(())
         }
         SplitEntry::MetaSeed { at, key: k } => {
-            if st.seed.is_some() || (!child && st.child.is_none()) {
+            // A child's reseed (BF-63): a later split's seed, in its own format.
+            let reseed = child
+                && format.is_some_and(|f| f >= REPO_FORMAT_RESEED)
+                && st.seed.as_ref().is_some_and(|(p, _)| p < at);
+            if (st.seed.is_some() && !reseed) || (!child && st.child.is_none()) {
                 return Err("a seed comes once, after the split".into());
             }
             match k {
@@ -204,6 +216,10 @@ pub struct ChildView {
     pub seeded: bool,
     /// The child leader's metadata tier holds the seed's snapshot and serves reads.
     pub loaded: bool,
+    /// The index the child's committed `MetaSeed` names. A child of a release before `REPO_FORMAT_RESEED` answers none,
+    /// and its seed is taken as the parent's.
+    #[serde(default)]
+    pub seed: Option<Index>,
 }
 
 /// What the parent leader's alarm does next.
@@ -292,7 +308,9 @@ pub fn plan(
     if st.dropped {
         return if slim_cursor(meta).is_some_and(|c| !c.done) { SplitStep::Slim } else { SplitStep::Idle };
     }
-    match child.filter(|c| c.seeded) {
+    // A child holding another seed, an earlier split's before a reset below it (BF-63), is not this split's: it is
+    // seeded again, and nothing drops against the rows it holds.
+    match child.filter(|c| c.seeded && c.seed.is_none_or(|s| s == at)) {
         None => SplitStep::Child { at, key },
         Some(c) if c.loaded => SplitStep::Drop { seed: at },
         Some(_) => SplitStep::Idle,

@@ -588,7 +588,7 @@ fn split_parent(w: &mut World, slim: Format) -> graftyard_types::Index {
     use graftyard_types::{Index, Tier};
     let step = |w: &mut World| {
         let f = leader_fold(w);
-        plan(&*f.core, &f.meta, 8 << 30, 7 << 30, Some(&ChildView { seeded: true, loaded: true }))
+        plan(&*f.core, &f.meta, 8 << 30, 7 << 30, Some(&ChildView { seeded: true, loaded: true, seed: None }))
     };
     let split = graftyard_git::split::REPO_FORMAT_SPLIT;
     w.record_in(split, vec![RepoEvent::Split(SplitEntry::MetaSplit { child: ChainId::RepoMeta(REPO) })]);

@@ -395,6 +395,7 @@ pub fn repo_reads() -> Vec<Format> {
         graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS,
         graftyard_git::lifecycle::REPO_FORMAT_FORK_FIRST,
         graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS,
+        graftyard_git::split::REPO_FORMAT_RESEED,
     ]
 }
 

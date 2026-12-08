@@ -1770,7 +1770,7 @@ mod split_tests {
         let mut child = row.clone();
         child.body = "steps to reproduce".into();
         let cols = vec![Val::Blob(postcard::to_allocvec(&child).unwrap().into())];
-        crate::split::keep_for_test(REPO, "issue", vec![Val::Int(1)], Some(cols));
+        crate::split::keep_for_test(&f, "issue", vec![Val::Int(1)], Some(cols));
         let (body, miss) = closed(&f, &log);
         assert_eq!(miss, None);
         let body = body.expect("an issues delivery");
