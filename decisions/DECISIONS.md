@@ -15849,3 +15849,41 @@ whose edge has one: every BF-65 check passes, and its 157 requests show no 500 a
 **Flip.**
 - **Prepares outlast `REPAIR_TRY`.** If a hosted reset of a large tier takes members more than a day to prepare, raise `REPAIR_TRY` for resets, or prepare a quorum first and let the rest install.
 - **A member that refuses a `To` stays behind too long.** If its prepare takes longer than the leader keeps the log, it installs from a post-reset snapshot instead. If that install outlasts its alarm budget, prepare on the leader and send the prepared tables, as an install sends snapshots.
+
+### `seal-actions-bindings`: a self-hosted seal refuses unless every site binds `RUN_SERVICE_KEY` and the edge `RUN_SERVICE_PUBLIC`, or the operator passes `--no-actions`, 2026-12-08
+
+**Status.** F337's fix at the seal, the lead's ruling of 2026-12-08 (T-01a17bda), built at $0 on branch `m7-bm7-sh`.
+No format version, R number, repository or wire change, new class or new account. Hosted: BM-7's second self-hosted
+row (`tests/m7/results/m7-bm7-self-hosted.md`, "Actions rerun").
+
+**Decision.**
+- **The check.** `graftyard seal` reads each script's bindings with the install's deploy token: every site in
+  `install.toml`, spares too, must bind `RUN_SERVICE_KEY`, and the edge the executor file names must bind
+  `RUN_SERVICE_PUBLIC`. Otherwise it refuses, names each script and missing binding, says nothing adds a binding after
+  the seal, and seals nothing.
+- **The opt-out.** `seal --no-actions` reads no binding and seals an install that will never run Actions.
+
+**Why.** After the seal, `graft-ops` uploads each version with the deployed version's bindings (`ops::upload_metadata`),
+and no intent adds one; `Rotate` only swaps slots a version already binds. graft-m7h was sealed without the run-service
+key, and its first runner registration answered 503 "Binding `RUN_SERVICE_KEY` is undefined" (OPEN-QUESTIONS F337). This
+is the case `m7-byoc`'s Flip names: "a binding `graft-ops` does not carry over". Refusing at the seal costs one read
+per script, and it is the last moment Wrangler may still add the binding.
+
+**What it beat.**
+- **An intent that adds a Secrets Store binding after the seal** (for example `AddBinding { script, binding, store,
+  secret }` as a site day or an edge roll). It is the general fix, but it needs a new `Release` entry, executor support
+  and a hosted roll. That is F337's flip.
+- **A warning instead of a refusal:** an operator who misses it gets an install that can never run Actions, found only
+  when the first runner registers.
+- **Making `--run-key` a required flag of `workers/site/deploy.mjs` on a mode install:** that misses the edge's
+  `RUN_SERVICE_PUBLIC`, and it is checked at each deploy, not once at the point of no return.
+
+**Evidence.** [measured, native, $0] `cli/src/genesis.rs`,
+`a_mode_install_keys_its_vendor_by_mode_and_seals_once_complete`: against a stub API, the seal reads every site, the spare
+too, and the edge. It refuses, naming `graft-site-1 has no RUN_SERVICE_KEY, graft-edge has no RUN_SERVICE_PUBLIC`, and
+leaves `sealed` false. It seals once every binding is there, and `--no-actions` seals without a read. [measured, hosted]
+graft-m7h's 503 (`tests/m7/raw/bm7sh/actions.log`).
+
+**Flip.** An intent that adds a binding or a secret to a script's next `graft-ops` upload exists; then the seal check
+goes, and an install turns Actions on after the seal. Or a second feature needs a binding only Wrangler can add (an SSH
+or OIDC store added after install); then it joins this check until that intent exists.
