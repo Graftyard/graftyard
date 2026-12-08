@@ -242,7 +242,7 @@ const plan: Milestone[] = [
         'Writes during the move out of single-site evaluation mode: the one push of 16,581 that failed never reached the install, but a test-harness bug sent no writes for the 2 minutes the name records moved, so the move is being rerun with the harness fixed' + row('BM-7'),
         'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
         'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),
-        'A container registry: docker push and pull of a 500 MB image as six layers under the upload limit; design agreed, being built' + row('BF-86'),
+        'A container registry: docker push and pull of a 500 MB image as six layers under the upload limit. Built, and on the local test bed real Docker round-tripped the image byte for byte and the OCI conformance pull and push tests passed 49 of 49; the hosted run is next' + row('BF-86'),
         'S/MIME-signed commits, set aside for now' + row('BF-83'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
