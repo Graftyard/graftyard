@@ -1,0 +1,8 @@
+2026-12-08T22:21:59Z MARK w0: PUT ssh.graftyard.dev -> graft-m7l-dst-edge
+2026-12-08T22:22:31Z MARK w1: keep clone ok in 31 s, head 13e6224a3638ddd177c23fe0c830d617175df2ea (the destination's main 13e6224a3638ddd177c23fe0c830d617175df2ea, from check.log)
+2026-12-08T22:22:31Z MARK w1: fsck --strict clean
+2026-12-08T22:22:42Z MARK w2: late key refused twice
+2026-12-08T22:22:49Z MARK w3: keep clone ok, head 13e6224a3638ddd177c23fe0c830d617175df2ea
+2026-12-08T22:22:50Z MARK reverted: ssh.graftyard.dev origin is graft-m3f-edge again
+2026-12-08T22:22:50Z MARK w4: window closed
+exit 0

@@ -1,0 +1,28 @@
+preflight: every input build writes is present
+2026-12-08T21:41:10Z MARK chain: row cap $3
+2026-12-08T21:41:10Z MARK chain: push
+2026-12-08T21:41:25Z MARK chain: ssh-prep
+2026-12-08T21:41:40Z MARK chain: src
+2026-12-08T21:44:40Z MARK chain: src-genesis
+2026-12-08T21:45:10Z MARK chain: boat
+2026-12-08T21:45:40Z MARK chain: up
+2026-12-08T21:45:55Z MARK chain: caught
+2026-12-08T22:01:09Z MARK chain: seed-a
+2026-12-08T22:03:54Z MARK chain: cutoff
+2026-12-08T22:05:09Z MARK chain: seed-b
+2026-12-08T22:05:54Z MARK chain: caught-b
+2026-12-08T22:06:54Z MARK chain: loss
+2026-12-08T22:09:09Z MARK chain: export
+2026-12-08T22:09:24Z MARK chain: s3
+2026-12-08T22:09:39Z MARK chain: dst
+2026-12-08T22:13:54Z MARK chain: apply
+2026-12-08T22:14:54Z MARK chain: check
+2026-12-08T22:16:09Z MARK chain: ready
+2026-12-08T22:16:24Z MARK chain: hold
+2026-12-08T22:21:43Z MARK chain: window-pre
+2026-12-08T22:21:58Z MARK chain: window
+2026-12-08T22:22:58Z MARK chain: window-post
+2026-12-08T22:23:13Z MARK chain: spend
+2026-12-08T22:23:28Z MARK chain: down
+2026-12-08T22:24:58Z MARK chain: done
+2026-12-08T22:24:58Z m7l-chain: chain exit 0

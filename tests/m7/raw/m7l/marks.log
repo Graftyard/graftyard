@@ -1,0 +1,62 @@
+2026-12-08T21:41:10Z MARK chain: row cap $3
+2026-12-08T21:41:10Z MARK chain: push
+2026-12-08T21:41:25Z MARK chain: ssh-prep
+2026-12-08T21:41:40Z MARK chain: src
+2026-12-08T21:44:40Z MARK chain: src-genesis
+2026-12-08T21:45:10Z MARK chain: boat
+2026-12-08T21:45:40Z MARK chain: up
+2026-12-08T21:45:44Z MARK boat up
+2026-12-08T21:45:55Z MARK chain: caught
+2026-12-08T22:00:57Z MARK boat caught up
+2026-12-08T22:01:09Z MARK chain: seed-a
+2026-12-08T22:03:54Z MARK chain: cutoff
+2026-12-08T22:03:56Z MARK cutoff 2026-12-08T22:05:00Z (Cloudflare 22:04:00Z, orb 22:03:56Z, orb ahead by -4 s)
+2026-12-08T22:05:03Z MARK cutoff passed: Cloudflare 22:05:07Z, orb 22:05:03Z
+2026-12-08T22:05:09Z MARK chain: seed-b
+2026-12-08T22:05:54Z MARK chain: caught-b
+2026-12-08T22:06:22Z MARK caught-b: 13 chains read from the source
+2026-12-08T22:06:43Z MARK caught-b
+2026-12-08T22:06:54Z MARK chain: loss
+2026-12-08T22:07:02Z MARK loss: edge and feed blocked
+2026-12-08T22:08:57Z MARK loss: source torn down
+2026-12-08T22:09:09Z MARK chain: export
+2026-12-08T22:09:11Z MARK E0
+2026-12-08T22:09:12Z MARK E1 56524 bytes
+2026-12-08T22:09:24Z MARK chain: s3
+2026-12-08T22:09:39Z MARK chain: dst
+2026-12-08T22:09:41Z MARK T0
+2026-12-08T22:13:37Z MARK T1 (sites, edge, site day and BED_TOKEN done)
+2026-12-08T22:13:37Z MARK T2
+2026-12-08T22:13:44Z MARK T3
+2026-12-08T22:13:54Z MARK chain: apply
+2026-12-08T22:13:58Z MARK apply run 1
+2026-12-08T22:14:53Z MARK apply done on run 1 (--no-tokens)
+2026-12-08T22:14:54Z MARK chain: check
+2026-12-08T22:14:57Z MARK T8-start
+2026-12-08T22:16:05Z MARK T8
+2026-12-08T22:16:09Z MARK chain: ready
+2026-12-08T22:16:12Z MARK ready: keep names m7ra, late removed, host keys match graft-m3f's
+2026-12-08T22:16:24Z MARK chain: hold
+2026-12-08T22:16:24Z MARK hold: window set to 2026-12-08T22:21:28Z (reached at Cloudflare 22:16:28Z, + 300 s)
+2026-12-08T22:16:25Z MARK hold: waiting for the zone's clearance (~/.cache/m7l/zone.ok)
+2026-12-08T22:17:26Z MARK hold: zone cleared: cleared 22:17:27Z CF: Spectrum ssh.graftyard.dev on graft-m3f-edge; WP3 tf.hold on from 22:16:58Z (no terraform); F309 reverted 21:33:16Z CF, route m7l's from 21:43:16Z CF
+2026-12-08T22:17:26Z MARK hold: until 2026-12-08T22:21:28Z (Cloudflare's clock)
+2026-12-08T22:21:30Z MARK hold: released at Cloudflare 22:21:34Z, orb 22:21:30Z
+2026-12-08T22:21:43Z MARK chain: window-pre
+2026-12-08T22:21:56Z MARK window-pre: ssh.graftyard.dev on graft-m3f-edge recorded, probe passed (4 checks)
+2026-12-08T22:21:58Z MARK chain: window
+2026-12-08T22:21:59Z MARK w0: PUT ssh.graftyard.dev -> graft-m7l-dst-edge
+2026-12-08T22:21:59Z MARK watchdog: armed for 22:33:58Z
+2026-12-08T22:22:31Z MARK w1: keep clone ok in 31 s, head 13e6224a3638ddd177c23fe0c830d617175df2ea (the destination's main 13e6224a3638ddd177c23fe0c830d617175df2ea, from check.log)
+2026-12-08T22:22:31Z MARK w1: fsck --strict clean
+2026-12-08T22:22:42Z MARK w2: late key refused twice
+2026-12-08T22:22:49Z MARK w3: keep clone ok, head 13e6224a3638ddd177c23fe0c830d617175df2ea
+2026-12-08T22:22:50Z MARK reverted: ssh.graftyard.dev origin is graft-m3f-edge again
+2026-12-08T22:22:50Z MARK w4: window closed
+2026-12-08T22:22:54Z MARK watchdog: window reverted, disarmed
+2026-12-08T22:22:58Z MARK chain: window-post
+2026-12-08T22:23:04Z MARK window-post: probe ok 6 s after the revert; production SSH is on graft-m3f-edge
+2026-12-08T22:23:06Z MARK window-post: control refused, watchdog stopped
+2026-12-08T22:23:13Z MARK chain: spend
+2026-12-08T22:23:28Z MARK chain: down
+2026-12-08T22:24:58Z MARK chain: done

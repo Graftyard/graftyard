@@ -1,0 +1,61 @@
+git#0#net:65536 200
+{"torn_down": 9, "codes": {"200": 9}}
+sweep: no shard container running
+{"consumer_deleted":true}
+{"consumer_deleted":true}
+{"consumer_deleted":true}
+{"script":"graft-m7l-src-edge","deleted":true,"errors":[]}
+{"script":"graft-m7l-src-site-a","deleted":true,"errors":[]}
+{"script":"graft-m7l-src-site-b","deleted":true,"errors":[]}
+{"script":"graft-m7l-src-site-c","deleted":true,"errors":[]}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+graft-m7l-src-export: {"emptied": 31, "refused": [], "left": 0}
+graft-m7l-src-export: {"bucket_delete": 200, "errors": []}
+graft-m7l-src-site-a-packs: {"emptied": 33, "refused": [], "left": 0}
+graft-m7l-src-site-a-packs: {"bucket_delete": 200, "errors": []}
+graft-m7l-src-site-b-packs: {"emptied": 21, "refused": [], "left": 0}
+graft-m7l-src-site-b-packs: {"bucket_delete": 200, "errors": []}
+graft-m7l-src-site-c-packs: {"emptied": 23, "refused": [], "left": 0}
+graft-m7l-src-site-c-packs: {"bucket_delete": 200, "errors": []}
+{"queue_deleted":true}
+{"queue_deleted":true}
+{"queue_deleted":true}
+read-back graft-m7l-src: scripts [] containers [] buckets [] queues [] 
+m7l hosts lines left: 0
+git#0#net:65536 200
+{"torn_down": 3, "codes": {"200": 3}}
+sweep: no shard container running
+{"consumer_deleted":true}
+{"consumer_deleted":true}
+{"consumer_deleted":true}
+{"script":"graft-m7l-dst-edge","deleted":true,"errors":[]}
+{"script":"graft-m7l-dst-site-a","deleted":true,"errors":[]}
+{"script":"graft-m7l-dst-site-b","deleted":true,"errors":[]}
+{"script":"graft-m7l-dst-site-c","deleted":true,"errors":[]}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+graft-m7l-dst-site-a-packs: {"emptied": 14, "refused": [], "left": 0}
+graft-m7l-dst-site-a-packs: {"bucket_delete": 200, "errors": []}
+graft-m7l-dst-site-b-packs: {"emptied": 7, "refused": [], "left": 0}
+graft-m7l-dst-site-b-packs: {"bucket_delete": 200, "errors": []}
+graft-m7l-dst-site-c-packs: {"emptied": 9, "refused": [], "left": 0}
+graft-m7l-dst-site-c-packs: {"bucket_delete": 200, "errors": []}
+{"queue_deleted":true}
+{"queue_deleted":true}
+{"queue_deleted":true}
+read-back graft-m7l-dst: scripts [] containers [] buckets [] queues [] 
+Service m7l-boat stopped.
+Service m7l-blob stopped.
+token btok deleted: True
+token stok deleted: True
+containers left: []
+scripts left: []
+buckets left: []
+queues left: []
+tokens left: []

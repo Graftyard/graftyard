@@ -1,0 +1,10 @@
+LifeboatAdd lifeboat.m7l.test key f6cf32e3c49178eaed5c46933306657c2659faf6662f888b619aeedd05a07f7f: {"digest":"eea779da9ad3290c49f1279ed4a49e310c13fe81c56e2effa467a534ad855560","index":5,"status":201}
+wrote ~/.graft-m7l/boat/lifeboat.json and ~/.graft-m7l/boat/lifeboat.key (0600)
+graftyard: export-state, for the open-file floor: https://<account>.r2.cloudflarestorage.com/graft-m7l-src-export/export-state: status code 401
+wrote ~/.graft-m7l/boat/config.capnp (0600) and ~/.graft-m7l/boat/start.sh: start the bundle with it, which raises the open-file limit to at least 65536 and runs only workerd 2026-10-23
+m7l-blob: started, port 32127
+m7l-boat: started, port 32655
+{"current_at": 0, "owed": 0, "unserved": 0, "packs": 0, "halted": [], "gone": [], "chains": 0}
+{"current_at": 1796767253002, "owed": 0, "unserved": 0, "packs": 0, "halted": [], "gone": [], "chains": 5}
+{"current_at": 1796767596178, "owed": 0, "unserved": 0, "packs": 2, "halted": [], "gone": [], "chains": 29}
+{"current_at": 1796767619058, "owed": 0, "unserved": 0, "packs": 3, "halted": [], "gone": [], "chains": 29}

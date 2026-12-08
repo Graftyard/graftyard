@@ -1,0 +1,6 @@
+2026-12-08T22:16:24Z MARK hold: window set to 2026-12-08T22:21:28Z (reached at Cloudflare 22:16:28Z, + 300 s)
+2026-12-08T22:16:25Z MARK hold: waiting for the zone's clearance (~/.cache/m7l/zone.ok)
+2026-12-08T22:17:26Z MARK hold: zone cleared: cleared 22:17:27Z CF: Spectrum ssh.graftyard.dev on graft-m3f-edge; WP3 tf.hold on from 22:16:58Z (no terraform); F309 reverted 21:33:16Z CF, route m7l's from 21:43:16Z CF
+2026-12-08T22:17:26Z MARK hold: until 2026-12-08T22:21:28Z (Cloudflare's clock)
+2026-12-08T22:21:30Z MARK hold: released at Cloudflare 22:21:34Z, orb 22:21:30Z
+exit 0

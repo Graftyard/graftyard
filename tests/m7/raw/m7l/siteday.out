@@ -1,0 +1,522 @@
+npm notice run npx
+npm notice run 'wrangler' queues create graft-m7l-dst-prsync-a
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+🌀 Creating queue 'graft-m7l-dst-prsync-a'
+✅ Created queue 'graft-m7l-dst-prsync-a'
+
+Configure your Worker to send messages to this queue:
+
+{
+  "queues": {
+    "producers": [
+      {
+        "queue": "graft-m7l-dst-prsync-a",
+        "binding": "graft_m7l_dst_prsync_a"
+      }
+    ]
+  }
+}
+Configure your Worker to consume messages from this queue:
+
+{
+  "queues": {
+    "consumers": [
+      {
+        "queue": "graft-m7l-dst-prsync-a"
+      }
+    ]
+  }
+}
+npm notice run npx
+npm notice run 'wrangler' queues create graft-m7l-dst-prsync-b
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+🌀 Creating queue 'graft-m7l-dst-prsync-b'
+✅ Created queue 'graft-m7l-dst-prsync-b'
+
+Configure your Worker to send messages to this queue:
+
+{
+  "queues": {
+    "producers": [
+      {
+        "queue": "graft-m7l-dst-prsync-b",
+        "binding": "graft_m7l_dst_prsync_b"
+      }
+    ]
+  }
+}
+Configure your Worker to consume messages from this queue:
+
+{
+  "queues": {
+    "consumers": [
+      {
+        "queue": "graft-m7l-dst-prsync-b"
+      }
+    ]
+  }
+}
+npm notice run npx
+npm notice run 'wrangler' queues create graft-m7l-dst-prsync-c
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+🌀 Creating queue 'graft-m7l-dst-prsync-c'
+✅ Created queue 'graft-m7l-dst-prsync-c'
+
+Configure your Worker to send messages to this queue:
+
+{
+  "queues": {
+    "producers": [
+      {
+        "queue": "graft-m7l-dst-prsync-c",
+        "binding": "graft_m7l_dst_prsync_c"
+      }
+    ]
+  }
+}
+Configure your Worker to consume messages from this queue:
+
+{
+  "queues": {
+    "consumers": [
+      {
+        "queue": "graft-m7l-dst-prsync-c"
+      }
+    ]
+  }
+}
+npm notice run npx
+npm notice run 'wrangler' deploy -c graft-m7l-dst-site-a.jsonc
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mYou are about to upload a Worker that was last updated via the script API.[0m
+
+  Edits that have been made via the script API will be overridden by your local code and config.
+
+
+├ Preparing git for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ git is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ Preparing ssh for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+├ ssh is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+Total Upload: 24780.23 KiB / gzip: 6862.09 KiB
+Worker Startup Time: 7 ms
+Your Worker has access to the following bindings:
+Binding                                                                           Resource                     
+env.MEMBER_0 (Member)                                                             Durable Object               
+env.MEMBER_1 (Member, defined in graft-m7l-dst-site-b)                            Durable Object               
+env.MEMBER_2 (Member, defined in graft-m7l-dst-site-c)                            Durable Object               
+env.REGISTRY_0 (Registry)                                                         Durable Object               
+env.REGISTRY_1 (Registry, defined in graft-m7l-dst-site-b)                        Durable Object               
+env.REGISTRY_2 (Registry, defined in graft-m7l-dst-site-c)                        Durable Object               
+env.SHARD_0 (GitShard)                                                            Durable Object               
+env.SHARD_1 (GitShard, defined in graft-m7l-dst-site-b)                           Durable Object               
+env.SHARD_2 (GitShard, defined in graft-m7l-dst-site-c)                           Durable Object               
+env.HOOKSEQ_0 (HookSequencer)                                                     Durable Object               
+env.SEARCH_0 (SearchShard)                                                        Durable Object               
+env.INBOX_0 (Inbox)                                                               Durable Object               
+env.LOGRELAY_0 (LogRelay)                                                         Durable Object               
+env.BROKER_0 (RunnerBroker)                                                       Durable Object               
+env.RATE_0 (RateCounter)                                                          Durable Object               
+env.SSHFRONT_0 (SshFront)                                                         Durable Object               
+env.PRSYNC (graft-m7l-dst-prsync-a)                                               Queue                        
+env.BUCKET_0 (graft-m7l-dst-site-a-packs)                                         R2 Bucket                    
+env.BUCKET_1 (graft-m7l-dst-site-b-packs)                                         R2 Bucket                    
+env.BUCKET_2 (graft-m7l-dst-site-c-packs)                                         R2 Bucket                    
+env.SSH_HOST_KEY_A (<store>/SSH_HOST_KEY_A)              Secrets Store Secret         
+env.SSH_HOST_KEY_B (<store>/SSH_HOST_KEY_B)              Secrets Store Secret         
+env.SITE (graft-m7l-dst-site-a)                                                   Worker                       
+env.EDGE (graft-m7l-dst-edge)                                                     Worker                       
+env.VERSION                                                                       Worker Version Metadata      
+env.SITE_ID ("0")                                                                 Environment Variable         
+env.GRAFTYARD_SITES ("[{"id":0,"script":"graft-m7l-dst-site...")                  Environment Variable         
+env.GRAFTYARD_INSTALL ("01M9BV94T99YAZHWGSSJ6Z9HT4")                              Environment Variable         
+env.GRAFTYARD_CUSTOMER_KEY ("945824fe5157a7c2bc82b1ffc51e160610b71...")           Environment Variable         
+env.SSH_KILL ("1")                                                                Environment Variable         
+
+The following containers are available:
+- GitShard (durable_object)
+- SshFront (durable_object)
+
+Uploaded graft-m7l-dst-site-a (7.01 sec)
+Deployed graft-m7l-dst-site-a triggers (4.71 sec)
+  schedule: */15 * * * *
+  schedule: 7,22,37,52 * * * *
+  Producer for graft-m7l-dst-prsync-a
+  Consumer for graft-m7l-dst-prsync-a
+Current Version ID: 3fa3e6a0-1447-450c-93b0-a4311290b536
+npm notice run npx
+npm notice run 'wrangler' deploy -c graft-m7l-dst-site-b.jsonc
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mYou are about to upload a Worker that was last updated via the script API.[0m
+
+  Edits that have been made via the script API will be overridden by your local code and config.
+
+
+├ Preparing git for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ git is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ Preparing ssh for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+├ ssh is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+Total Upload: 24780.23 KiB / gzip: 6862.09 KiB
+Worker Startup Time: 13 ms
+Your Worker has access to the following bindings:
+Binding                                                                           Resource                     
+env.MEMBER_1 (Member)                                                             Durable Object               
+env.MEMBER_0 (Member, defined in graft-m7l-dst-site-a)                            Durable Object               
+env.MEMBER_2 (Member, defined in graft-m7l-dst-site-c)                            Durable Object               
+env.REGISTRY_1 (Registry)                                                         Durable Object               
+env.REGISTRY_0 (Registry, defined in graft-m7l-dst-site-a)                        Durable Object               
+env.REGISTRY_2 (Registry, defined in graft-m7l-dst-site-c)                        Durable Object               
+env.SHARD_1 (GitShard)                                                            Durable Object               
+env.SHARD_0 (GitShard, defined in graft-m7l-dst-site-a)                           Durable Object               
+env.SHARD_2 (GitShard, defined in graft-m7l-dst-site-c)                           Durable Object               
+env.HOOKSEQ_1 (HookSequencer)                                                     Durable Object               
+env.SEARCH_1 (SearchShard)                                                        Durable Object               
+env.INBOX_1 (Inbox)                                                               Durable Object               
+env.LOGRELAY_1 (LogRelay)                                                         Durable Object               
+env.BROKER_1 (RunnerBroker)                                                       Durable Object               
+env.RATE_1 (RateCounter)                                                          Durable Object               
+env.SSHFRONT_1 (SshFront)                                                         Durable Object               
+env.PRSYNC (graft-m7l-dst-prsync-b)                                               Queue                        
+env.BUCKET_0 (graft-m7l-dst-site-a-packs)                                         R2 Bucket                    
+env.BUCKET_1 (graft-m7l-dst-site-b-packs)                                         R2 Bucket                    
+env.BUCKET_2 (graft-m7l-dst-site-c-packs)                                         R2 Bucket                    
+env.SSH_HOST_KEY_A (<store>/SSH_HOST_KEY_A)              Secrets Store Secret         
+env.SSH_HOST_KEY_B (<store>/SSH_HOST_KEY_B)              Secrets Store Secret         
+env.SITE (graft-m7l-dst-site-b)                                                   Worker                       
+env.EDGE (graft-m7l-dst-edge)                                                     Worker                       
+env.VERSION                                                                       Worker Version Metadata      
+env.SITE_ID ("1")                                                                 Environment Variable         
+env.GRAFTYARD_SITES ("[{"id":0,"script":"graft-m7l-dst-site...")                  Environment Variable         
+env.GRAFTYARD_INSTALL ("01M9BV94T99YAZHWGSSJ6Z9HT4")                              Environment Variable         
+env.GRAFTYARD_CUSTOMER_KEY ("945824fe5157a7c2bc82b1ffc51e160610b71...")           Environment Variable         
+env.SSH_KILL ("1")                                                                Environment Variable         
+
+The following containers are available:
+- GitShard (durable_object)
+- SshFront (durable_object)
+
+Uploaded graft-m7l-dst-site-b (6.73 sec)
+Deployed graft-m7l-dst-site-b triggers (1.46 sec)
+  schedule: */15 * * * *
+  schedule: 7,22,37,52 * * * *
+  Producer for graft-m7l-dst-prsync-b
+  Consumer for graft-m7l-dst-prsync-b
+Current Version ID: ec570cb2-a21c-4ff8-a5bf-551def2f4bca
+npm notice run npx
+npm notice run 'wrangler' deploy -c graft-m7l-dst-site-c.jsonc
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mYou are about to upload a Worker that was last updated via the script API.[0m
+
+  Edits that have been made via the script API will be overridden by your local code and config.
+
+
+├ Preparing git for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ git is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ Preparing ssh for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+├ ssh is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+Total Upload: 24780.23 KiB / gzip: 6862.09 KiB
+Worker Startup Time: 8 ms
+Your Worker has access to the following bindings:
+Binding                                                                           Resource                     
+env.MEMBER_2 (Member)                                                             Durable Object               
+env.MEMBER_0 (Member, defined in graft-m7l-dst-site-a)                            Durable Object               
+env.MEMBER_1 (Member, defined in graft-m7l-dst-site-b)                            Durable Object               
+env.REGISTRY_2 (Registry)                                                         Durable Object               
+env.REGISTRY_0 (Registry, defined in graft-m7l-dst-site-a)                        Durable Object               
+env.REGISTRY_1 (Registry, defined in graft-m7l-dst-site-b)                        Durable Object               
+env.SHARD_2 (GitShard)                                                            Durable Object               
+env.SHARD_0 (GitShard, defined in graft-m7l-dst-site-a)                           Durable Object               
+env.SHARD_1 (GitShard, defined in graft-m7l-dst-site-b)                           Durable Object               
+env.HOOKSEQ_2 (HookSequencer)                                                     Durable Object               
+env.SEARCH_2 (SearchShard)                                                        Durable Object               
+env.INBOX_2 (Inbox)                                                               Durable Object               
+env.LOGRELAY_2 (LogRelay)                                                         Durable Object               
+env.BROKER_2 (RunnerBroker)                                                       Durable Object               
+env.RATE_2 (RateCounter)                                                          Durable Object               
+env.SSHFRONT_2 (SshFront)                                                         Durable Object               
+env.PRSYNC (graft-m7l-dst-prsync-c)                                               Queue                        
+env.BUCKET_0 (graft-m7l-dst-site-a-packs)                                         R2 Bucket                    
+env.BUCKET_1 (graft-m7l-dst-site-b-packs)                                         R2 Bucket                    
+env.BUCKET_2 (graft-m7l-dst-site-c-packs)                                         R2 Bucket                    
+env.SSH_HOST_KEY_A (<store>/SSH_HOST_KEY_A)              Secrets Store Secret         
+env.SSH_HOST_KEY_B (<store>/SSH_HOST_KEY_B)              Secrets Store Secret         
+env.SITE (graft-m7l-dst-site-c)                                                   Worker                       
+env.EDGE (graft-m7l-dst-edge)                                                     Worker                       
+env.VERSION                                                                       Worker Version Metadata      
+env.SITE_ID ("2")                                                                 Environment Variable         
+env.GRAFTYARD_SITES ("[{"id":0,"script":"graft-m7l-dst-site...")                  Environment Variable         
+env.GRAFTYARD_INSTALL ("01M9BV94T99YAZHWGSSJ6Z9HT4")                              Environment Variable         
+env.GRAFTYARD_CUSTOMER_KEY ("945824fe5157a7c2bc82b1ffc51e160610b71...")           Environment Variable         
+env.SSH_KILL ("1")                                                                Environment Variable         
+
+The following containers are available:
+- GitShard (durable_object)
+- SshFront (durable_object)
+
+Uploaded graft-m7l-dst-site-c (6.14 sec)
+Deployed graft-m7l-dst-site-c triggers (1.82 sec)
+  schedule: */15 * * * *
+  schedule: 7,22,37,52 * * * *
+  Producer for graft-m7l-dst-prsync-c
+  Consumer for graft-m7l-dst-prsync-c
+Current Version ID: bf45be45-3ed6-4873-a78e-e458b4d27622
+npm notice run npx
+npm notice run 'wrangler' deploy -c graft-m7l-dst-site-a.jsonc
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+├ Preparing git for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ git is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ Preparing ssh for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+├ ssh is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+Total Upload: 24780.23 KiB / gzip: 6862.09 KiB
+Worker Startup Time: 11 ms
+Your Worker has access to the following bindings:
+Binding                                                                           Resource                     
+env.MEMBER_0 (Member)                                                             Durable Object               
+env.MEMBER_1 (Member, defined in graft-m7l-dst-site-b)                            Durable Object               
+env.MEMBER_2 (Member, defined in graft-m7l-dst-site-c)                            Durable Object               
+env.REGISTRY_0 (Registry)                                                         Durable Object               
+env.REGISTRY_1 (Registry, defined in graft-m7l-dst-site-b)                        Durable Object               
+env.REGISTRY_2 (Registry, defined in graft-m7l-dst-site-c)                        Durable Object               
+env.SHARD_0 (GitShard)                                                            Durable Object               
+env.SHARD_1 (GitShard, defined in graft-m7l-dst-site-b)                           Durable Object               
+env.SHARD_2 (GitShard, defined in graft-m7l-dst-site-c)                           Durable Object               
+env.HOOKSEQ_0 (HookSequencer)                                                     Durable Object               
+env.HOOKSEQ_1 (HookSequencer, defined in graft-m7l-dst-site-b)                    Durable Object               
+env.HOOKSEQ_2 (HookSequencer, defined in graft-m7l-dst-site-c)                    Durable Object               
+env.SEARCH_0 (SearchShard)                                                        Durable Object               
+env.SEARCH_1 (SearchShard, defined in graft-m7l-dst-site-b)                       Durable Object               
+env.SEARCH_2 (SearchShard, defined in graft-m7l-dst-site-c)                       Durable Object               
+env.INBOX_0 (Inbox)                                                               Durable Object               
+env.INBOX_1 (Inbox, defined in graft-m7l-dst-site-b)                              Durable Object               
+env.INBOX_2 (Inbox, defined in graft-m7l-dst-site-c)                              Durable Object               
+env.LOGRELAY_0 (LogRelay)                                                         Durable Object               
+env.LOGRELAY_1 (LogRelay, defined in graft-m7l-dst-site-b)                        Durable Object               
+env.LOGRELAY_2 (LogRelay, defined in graft-m7l-dst-site-c)                        Durable Object               
+env.BROKER_0 (RunnerBroker)                                                       Durable Object               
+env.BROKER_1 (RunnerBroker, defined in graft-m7l-dst-site-b)                      Durable Object               
+env.BROKER_2 (RunnerBroker, defined in graft-m7l-dst-site-c)                      Durable Object               
+env.RATE_0 (RateCounter)                                                          Durable Object               
+env.RATE_1 (RateCounter, defined in graft-m7l-dst-site-b)                         Durable Object               
+env.RATE_2 (RateCounter, defined in graft-m7l-dst-site-c)                         Durable Object               
+env.SSHFRONT_0 (SshFront)                                                         Durable Object               
+env.PRSYNC (inherited)                                                            Queue                        
+env.BUCKET_0 (graft-m7l-dst-site-a-packs)                                         R2 Bucket                    
+env.BUCKET_1 (graft-m7l-dst-site-b-packs)                                         R2 Bucket                    
+env.BUCKET_2 (graft-m7l-dst-site-c-packs)                                         R2 Bucket                    
+env.SSH_HOST_KEY_A (<store>/SSH_HOST_KEY_A)              Secrets Store Secret         
+env.SSH_HOST_KEY_B (<store>/SSH_HOST_KEY_B)              Secrets Store Secret         
+env.SITE (graft-m7l-dst-site-a)                                                   Worker                       
+env.EDGE (graft-m7l-dst-edge)                                                     Worker                       
+env.VERSION                                                                       Worker Version Metadata      
+env.SITE_ID ("0")                                                                 Environment Variable         
+env.GRAFTYARD_SITES ("[{"id":0,"script":"graft-m7l-dst-site...")                  Environment Variable         
+env.GRAFTYARD_INSTALL ("01M9BV94T99YAZHWGSSJ6Z9HT4")                              Environment Variable         
+env.GRAFTYARD_CUSTOMER_KEY ("945824fe5157a7c2bc82b1ffc51e160610b71...")           Environment Variable         
+env.SSH_KILL ("1")                                                                Environment Variable         
+
+The following containers are available:
+- GitShard (durable_object)
+- SshFront (durable_object)
+
+Uploaded graft-m7l-dst-site-a (5.73 sec)
+Deployed graft-m7l-dst-site-a triggers (1.31 sec)
+  schedule: */15 * * * *
+  schedule: 7,22,37,52 * * * *
+  Producer for graft-m7l-dst-prsync-a
+  Consumer for graft-m7l-dst-prsync-a
+Current Version ID: 9c0c25e3-06bd-401e-b068-ebc461543456
+npm notice run npx
+npm notice run 'wrangler' deploy -c graft-m7l-dst-site-b.jsonc
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+├ Preparing git for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ git is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ Preparing ssh for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+├ ssh is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+Total Upload: 24780.23 KiB / gzip: 6862.09 KiB
+Worker Startup Time: 11 ms
+Your Worker has access to the following bindings:
+Binding                                                                           Resource                     
+env.MEMBER_1 (Member)                                                             Durable Object               
+env.MEMBER_0 (Member, defined in graft-m7l-dst-site-a)                            Durable Object               
+env.MEMBER_2 (Member, defined in graft-m7l-dst-site-c)                            Durable Object               
+env.REGISTRY_1 (Registry)                                                         Durable Object               
+env.REGISTRY_0 (Registry, defined in graft-m7l-dst-site-a)                        Durable Object               
+env.REGISTRY_2 (Registry, defined in graft-m7l-dst-site-c)                        Durable Object               
+env.SHARD_1 (GitShard)                                                            Durable Object               
+env.SHARD_0 (GitShard, defined in graft-m7l-dst-site-a)                           Durable Object               
+env.SHARD_2 (GitShard, defined in graft-m7l-dst-site-c)                           Durable Object               
+env.HOOKSEQ_1 (HookSequencer)                                                     Durable Object               
+env.HOOKSEQ_0 (HookSequencer, defined in graft-m7l-dst-site-a)                    Durable Object               
+env.HOOKSEQ_2 (HookSequencer, defined in graft-m7l-dst-site-c)                    Durable Object               
+env.SEARCH_1 (SearchShard)                                                        Durable Object               
+env.SEARCH_0 (SearchShard, defined in graft-m7l-dst-site-a)                       Durable Object               
+env.SEARCH_2 (SearchShard, defined in graft-m7l-dst-site-c)                       Durable Object               
+env.INBOX_1 (Inbox)                                                               Durable Object               
+env.INBOX_0 (Inbox, defined in graft-m7l-dst-site-a)                              Durable Object               
+env.INBOX_2 (Inbox, defined in graft-m7l-dst-site-c)                              Durable Object               
+env.LOGRELAY_1 (LogRelay)                                                         Durable Object               
+env.LOGRELAY_0 (LogRelay, defined in graft-m7l-dst-site-a)                        Durable Object               
+env.LOGRELAY_2 (LogRelay, defined in graft-m7l-dst-site-c)                        Durable Object               
+env.BROKER_1 (RunnerBroker)                                                       Durable Object               
+env.BROKER_0 (RunnerBroker, defined in graft-m7l-dst-site-a)                      Durable Object               
+env.BROKER_2 (RunnerBroker, defined in graft-m7l-dst-site-c)                      Durable Object               
+env.RATE_1 (RateCounter)                                                          Durable Object               
+env.RATE_0 (RateCounter, defined in graft-m7l-dst-site-a)                         Durable Object               
+env.RATE_2 (RateCounter, defined in graft-m7l-dst-site-c)                         Durable Object               
+env.SSHFRONT_1 (SshFront)                                                         Durable Object               
+env.PRSYNC (inherited)                                                            Queue                        
+env.BUCKET_0 (graft-m7l-dst-site-a-packs)                                         R2 Bucket                    
+env.BUCKET_1 (graft-m7l-dst-site-b-packs)                                         R2 Bucket                    
+env.BUCKET_2 (graft-m7l-dst-site-c-packs)                                         R2 Bucket                    
+env.SSH_HOST_KEY_A (<store>/SSH_HOST_KEY_A)              Secrets Store Secret         
+env.SSH_HOST_KEY_B (<store>/SSH_HOST_KEY_B)              Secrets Store Secret         
+env.SITE (graft-m7l-dst-site-b)                                                   Worker                       
+env.EDGE (graft-m7l-dst-edge)                                                     Worker                       
+env.VERSION                                                                       Worker Version Metadata      
+env.SITE_ID ("1")                                                                 Environment Variable         
+env.GRAFTYARD_SITES ("[{"id":0,"script":"graft-m7l-dst-site...")                  Environment Variable         
+env.GRAFTYARD_INSTALL ("01M9BV94T99YAZHWGSSJ6Z9HT4")                              Environment Variable         
+env.GRAFTYARD_CUSTOMER_KEY ("945824fe5157a7c2bc82b1ffc51e160610b71...")           Environment Variable         
+env.SSH_KILL ("1")                                                                Environment Variable         
+
+The following containers are available:
+- GitShard (durable_object)
+- SshFront (durable_object)
+
+Uploaded graft-m7l-dst-site-b (6.20 sec)
+Deployed graft-m7l-dst-site-b triggers (1.18 sec)
+  schedule: */15 * * * *
+  schedule: 7,22,37,52 * * * *
+  Producer for graft-m7l-dst-prsync-b
+  Consumer for graft-m7l-dst-prsync-b
+Current Version ID: d2bb49cf-5e1d-432f-8d94-22d0a75089a7
+npm notice run npx
+npm notice run 'wrangler' deploy -c graft-m7l-dst-site-c.jsonc
+
+ ⛅️ wrangler 4.153.0 (update available 4.172.0)
+───────────────────────────────────────────────
+├ Preparing git for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ git is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-gitshard@sha256:249c234ed57de2089707700516e38209125606ca31472b9afb7daf66d1e85323
+│
+├ Preparing ssh for Cloudflare Containers
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+├ ssh is ready to run
+│   registry.cloudflare.com/<account>/graft-m7l-sshfront@sha256:ac05115b99c731ea0baf430aa7b5df73fb39a3535515da46bccd7bb105bb5980
+│
+Total Upload: 24780.23 KiB / gzip: 6862.09 KiB
+Worker Startup Time: 7 ms
+Your Worker has access to the following bindings:
+Binding                                                                           Resource                     
+env.MEMBER_2 (Member)                                                             Durable Object               
+env.MEMBER_0 (Member, defined in graft-m7l-dst-site-a)                            Durable Object               
+env.MEMBER_1 (Member, defined in graft-m7l-dst-site-b)                            Durable Object               
+env.REGISTRY_2 (Registry)                                                         Durable Object               
+env.REGISTRY_0 (Registry, defined in graft-m7l-dst-site-a)                        Durable Object               
+env.REGISTRY_1 (Registry, defined in graft-m7l-dst-site-b)                        Durable Object               
+env.SHARD_2 (GitShard)                                                            Durable Object               
+env.SHARD_0 (GitShard, defined in graft-m7l-dst-site-a)                           Durable Object               
+env.SHARD_1 (GitShard, defined in graft-m7l-dst-site-b)                           Durable Object               
+env.HOOKSEQ_2 (HookSequencer)                                                     Durable Object               
+env.HOOKSEQ_0 (HookSequencer, defined in graft-m7l-dst-site-a)                    Durable Object               
+env.HOOKSEQ_1 (HookSequencer, defined in graft-m7l-dst-site-b)                    Durable Object               
+env.SEARCH_2 (SearchShard)                                                        Durable Object               
+env.SEARCH_0 (SearchShard, defined in graft-m7l-dst-site-a)                       Durable Object               
+env.SEARCH_1 (SearchShard, defined in graft-m7l-dst-site-b)                       Durable Object               
+env.INBOX_2 (Inbox)                                                               Durable Object               
+env.INBOX_0 (Inbox, defined in graft-m7l-dst-site-a)                              Durable Object               
+env.INBOX_1 (Inbox, defined in graft-m7l-dst-site-b)                              Durable Object               
+env.LOGRELAY_2 (LogRelay)                                                         Durable Object               
+env.LOGRELAY_0 (LogRelay, defined in graft-m7l-dst-site-a)                        Durable Object               
+env.LOGRELAY_1 (LogRelay, defined in graft-m7l-dst-site-b)                        Durable Object               
+env.BROKER_2 (RunnerBroker)                                                       Durable Object               
+env.BROKER_0 (RunnerBroker, defined in graft-m7l-dst-site-a)                      Durable Object               
+env.BROKER_1 (RunnerBroker, defined in graft-m7l-dst-site-b)                      Durable Object               
+env.RATE_2 (RateCounter)                                                          Durable Object               
+env.RATE_0 (RateCounter, defined in graft-m7l-dst-site-a)                         Durable Object               
+env.RATE_1 (RateCounter, defined in graft-m7l-dst-site-b)                         Durable Object               
+env.SSHFRONT_2 (SshFront)                                                         Durable Object               
+env.PRSYNC (inherited)                                                            Queue                        
+env.BUCKET_0 (graft-m7l-dst-site-a-packs)                                         R2 Bucket                    
+env.BUCKET_1 (graft-m7l-dst-site-b-packs)                                         R2 Bucket                    
+env.BUCKET_2 (graft-m7l-dst-site-c-packs)                                         R2 Bucket                    
+env.SSH_HOST_KEY_A (<store>/SSH_HOST_KEY_A)              Secrets Store Secret         
+env.SSH_HOST_KEY_B (<store>/SSH_HOST_KEY_B)              Secrets Store Secret         
+env.SITE (graft-m7l-dst-site-c)                                                   Worker                       
+env.EDGE (graft-m7l-dst-edge)                                                     Worker                       
+env.VERSION                                                                       Worker Version Metadata      
+env.SITE_ID ("2")                                                                 Environment Variable         
+env.GRAFTYARD_SITES ("[{"id":0,"script":"graft-m7l-dst-site...")                  Environment Variable         
+env.GRAFTYARD_INSTALL ("01M9BV94T99YAZHWGSSJ6Z9HT4")                              Environment Variable         
+env.GRAFTYARD_CUSTOMER_KEY ("945824fe5157a7c2bc82b1ffc51e160610b71...")           Environment Variable         
+env.SSH_KILL ("1")                                                                Environment Variable         
+
+The following containers are available:
+- GitShard (durable_object)
+- SshFront (durable_object)
+
+Uploaded graft-m7l-dst-site-c (6.56 sec)
+Deployed graft-m7l-dst-site-c triggers (1.80 sec)
+  schedule: */15 * * * *
+  schedule: 7,22,37,52 * * * *
+  Producer for graft-m7l-dst-prsync-c
+  Consumer for graft-m7l-dst-prsync-c
+Current Version ID: 854f752a-0c67-4a25-bbc5-b7f19ded1f65

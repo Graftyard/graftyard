@@ -1,0 +1,27 @@
+2026-12-08T22:14:59.234Z PASS m7ra keep PAT: GET /user 200 login m7ra id 7310001
+2026-12-08T22:15:00.030Z PASS m7rb keep PAT: GET /user 200 login m7rb id 7310002
+2026-12-08T22:15:00.509Z PASS m7ra late PAT (revoked after the cutoff): GET /user 401
+2026-12-08T22:15:01.247Z PASS m7rb late PAT (never revoked): GET /user 200
+2026-12-08T22:15:02.337Z PASS GET /orgs/m7rorg: 200 id 7310010
+2026-12-08T22:15:03.270Z PASS m7ra's membership in m7rorg: 200 admin
+2026-12-08T22:15:03.663Z PASS m7ra's SSH keys: 200 [15992335412738]: keep 15992335412738 listed, late 275027902263188 not
+2026-12-08T22:15:07.209Z PASS GET /repos/m7ra/own: 200 id 65536
+2026-12-08T22:15:12.806Z PASS m7ra/own main over HTTPS: 449519785d744779f427e4a751914a4b51b042c1 (set A's 449519785d744779f427e4a751914a4b51b042c1)
+2026-12-08T22:15:15.993Z PASS GET /repos/m7rorg/orgrepo: 200 id 131072
+2026-12-08T22:15:36.618Z PASS m7rorg/orgrepo main over HTTPS: 97dd06e892017959e037fb7120a8751028d233b6 (set A's 97dd06e892017959e037fb7120a8751028d233b6)
+2026-12-08T22:15:37.543Z PASS m7ra/after (created after the cutoff): 404
+2026-12-08T22:15:40.863Z PASS m7ra/own clone, fsck --strict clean: files [README.md, a1.txt, a2.txt]
+2026-12-08T22:15:46.459Z PASS m7ra/own takes a push after the restore: main 13e6224a3638ddd177c23fe0c830d617175df2ea (pushed 13e6224a3638ddd177c23fe0c830d617175df2ea)
+every check passed
+export token jti 01M9BVM919M64CERVB9N9P60WW scope install holder "m7l-compare" exp 1796854546 (1 days): wrote export.token (mode 0600)
+0 of 25 read
+authz:1: index 3 served 6 byte-equal
+authz:7310001: index 6 served 9 byte-equal
+authz:7310002: index 3 served 6 byte-equal
+authz:7310010: index 7 served 10 byte-equal
+identity:7310001: index 9 served 11 byte-equal
+identity:7310002: index 7 served 8 byte-equal
+ids: index 6 served 9 byte-equal
+repo:131072: index 11 served 14 byte-equal
+repo:65536: index 10 served 12 byte-equal
+25 of 25 chains byte-equal to the vault through their plan index

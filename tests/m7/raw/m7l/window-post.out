@@ -1,0 +1,3 @@
+2026-12-08T22:23:04Z MARK window-post: probe ok 6 s after the revert; production SSH is on graft-m3f-edge
+2026-12-08T22:23:06Z MARK window-post: control refused, watchdog stopped
+exit 0

@@ -1,0 +1,18 @@
+2026-12-08T22:01:46.645Z m7ra = 7310001 with PATs keep and late
+2026-12-08T22:02:20.314Z m7rb = 7310002 with PATs keep and late
+2026-12-08T22:02:56.017Z repository m7ra/own = repo:65536 (201)
+2026-12-08T22:03:13.290Z repository m7rorg/orgrepo = repo:131072 (201)
+2026-12-08T22:03:19.579Z push m7ra/own a1.txt: a34b1e4bcbf65a8b692452b39e01bedb137acb11
+2026-12-08T22:03:24.314Z push m7ra/own a2.txt: 449519785d744779f427e4a751914a4b51b042c1
+2026-12-08T22:03:31.568Z push m7rorg/orgrepo a1.txt: 97dd06e892017959e037fb7120a8751028d233b6
+2026-12-08T22:03:37.739Z ssh key keep = 15992335412738 (201)
+2026-12-08T22:03:43.717Z ssh key late = 275027902263188 (201)
+2026-12-08T22:03:44.201Z GET /user as m7ra keep: 200
+2026-12-08T22:03:45.219Z GET /user as m7ra late: 200
+2026-12-08T22:03:46.565Z GET /user as m7rb keep: 200
+2026-12-08T22:03:47.832Z GET /user as m7rb late: 200
+2026-12-08T22:03:48.696Z GET /orgs/m7rorg: 200
+2026-12-08T22:05:16.870Z m7ra late PAT revoked: GET /user 401
+2026-12-08T22:05:19.771Z m7ra late SSH key removed: 204
+2026-12-08T22:05:26.501Z push m7ra/own b1.txt: bbb2958c93f8e10eaa88d908810d28ef00e166fb
+2026-12-08T22:05:43.739Z repository m7ra/after = repo:65537 (201)

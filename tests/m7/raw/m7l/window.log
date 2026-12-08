@@ -1,0 +1,20 @@
+keep: tokens:1988 {"sshKey":{"account":7310001,"repo":null},"sshRemoved":false,"token":null,"tokens":0}
+late: tokens:2099 {"sshKey":null,"sshRemoved":true,"token":null,"tokens":0}
+before: [{"id":"1c5b8da10a7347b2ad022e354d6f6595","created_on":"2026-11-20T07:16:08.525497Z","modified_on":"2026-12-08T21:33:16.78927Z","origin_worker_name":"graft-m3f-edge","origin_worker_status":"available","protocol":"tcp/22","dns":{"type":"CNAME","name":"ssh.graftyard.dev"},"traffic_type":"worker","origin_worker_id":"2b1732ace170464fa9a7146959da3fd5"}] (row $0.06)
+probe before: host key SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU (pinned)
+probe before: random key refused by sshd
+probe before: spectrum app as recorded (graft-m3f-edge)
+probe before: anonymous info/refs 200, HEAD 8b9f9ba3eb2c
+f309-watchdog: started, port 30270
+Manage with: amp orb service stop f309-watchdog | amp orb service restart f309-watchdog
+w0: Rewritten("1c5b8da10a7347b2ad022e354d6f6595")
+w1 not yet: git@ssh.graftyard.dev: Permission denied (publickey). fatal: Could not read from remote repository.  Please make sure you have the correct access rights and the repository exists. 
+w2.1 late: rc 128 git@ssh.graftyard.dev: Permission denied (publickey). fatal: Could not read from remote repository.  Please make sure you have the correct access rights and the repository exists. 
+w2.2 late: rc 128 git@ssh.graftyard.dev: Permission denied (publickey). fatal: Could not read from remote repository.  Please make sure you have the correct access rights and the repository exists. 
+revert try 1: Rewritten("1c5b8da10a7347b2ad022e354d6f6595")
+probe after: host key SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU (pinned)
+probe after: random key refused by sshd
+probe after: spectrum app as recorded (graft-m3f-edge)
+probe after: anonymous info/refs 200, HEAD 8b9f9ba3eb2c
+control: rc 128 git@ssh.graftyard.dev: Permission denied (publickey). fatal: Could not read from remote repository.  Please make sure you have the correct access rights and the repository exists. 
+Service f309-watchdog stopped.
