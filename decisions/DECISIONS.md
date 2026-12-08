@@ -15241,3 +15241,75 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 - **A real directory reads the equality value differently:** the uid check after the search already refuses a widened match; a directory that folds case differently from ASCII would need its own rule.
 - **Each first-cut gap** in F335 (5), by its condition there.
 - **A Rust LDAP client that builds for wasm32 without a runtime:** replace the codec with it if it is smaller to keep.
+
+### `inbound-bound`: a member admits a client's new call before its handler runs, at a bound sized for the 128 MB isolate, 2026-12-08
+
+**Status.** Design only, at $0, the lead's GO (T-01a17bda, 2026-12-08); not built. F334. The rule is in `design/DESIGN.md`, Shape, the write path (beside `COMMIT_HOLD`), and Failure modes, `chain groups`, noisy-tenant. No format version, R number, new class, store, or account.
+
+**Decision.**
+- **What is counted.** A member counts its handlers open for calls that carry the edge's client mark (`graftyard_lookup::CLIENT_CALL`, which an edge sets and a site script never does), on every route. The count starts before the body is read, and ends by any path, as `openbytes::held` already counts.
+- **What is refused.** While that count is at the limit, a new client `/commit`, `/commit_many` or `/read` gets the shed read's answer at once: a 200 `{"busy": true, "overloaded": {"retryAfterMs": 250}}` (`graftyard_lookup::overloaded_reply`). The member answers before it reads the body, so the command never reaches the queue or `decide`, and no `request` row or ticket exists for it.
+- **What is never refused** (they still count toward the limit, where they carry the client mark):
+  - `/raft` and `/campaign`: the group's own traffic. A refused append is a missed append, and a refused vote a lost election, which is the churn this is meant to stop.
+  - `/outcome` and `/outcome_by_request`: they finish a command the leader already admitted. Refused, the edge would send the command again, so refusing them adds load. Row (5)'s 1,400 open were 817 `/outcome` and 583 `/commit`, so counting them is what lets a backlog of held outcomes refuse new commands.
+  - `/suspect`: an edge's report must not be lost to the load that caused it.
+  - Every call without the client mark: member-to-member calls, consumers (`PrSync`, `MergeQueue`, the activity and export rounds) and site scripts. The merge queue's `Build` and `QueueMerge` go through `commit_as` from the site script, so a MergeQueue-class command is never refused here.
+  - Operator and export reads: `/status`, `/stats`, `/ping`, `/rtt`, `/trace`, `/view`, `/entries`, `/log_rows`.
+- **The limit.** `min(INBOUND_MAX, max(INBOUND_FLOOR, INBOUND_HOLD × drain))`:
+  - `drain` is the client calls the member answered a second over the last 10 s of its own clock (`edge-refusal`'s DRAIN_WINDOW).
+  - INBOUND_HOLD is 2 s, `COMMIT_RECEIPT`: past it the edge asks by request id anyway, so a call held longer buys nothing. This is Little's law: at the drain the member actually achieves, no client call is meant to stay open longer than the edge's own wait.
+  - INBOUND_FLOOR is 256 [guess, `READS_MAX`]. It covers a new term, which has no measured drain yet.
+  - INBOUND_MAX is 640 [inference], the memory bound below.
+- **What the edge does.** It takes the answer as it takes a shed read (`Answer::Overloaded`): no `suspect`, never a missed member, so the shed itself never starts an election. It asks the same member again after `retryAfterMs`, up to OVERLOAD_TRIES (4), under the same request id. Then it answers the shapes a shed already gets:
+  - an Agent-classed REST, GraphQL or agent-API write: 429 with `retry-after: 1` and GitHub's secondary-rate-limit text (`edge-shed-429`, `Reply::secondary_rate_limit`);
+  - an Agent push: `ng <ref> agent admission full, retry after 1s` (`gate_ng`);
+  - any other caller, Human or Bot: 503 with `Retry-After: 1` (`read_failed`), the shape the operator's 2026-11-23 refusal-shape line requires.
+  So no client sees a status or body it does not already get today, and nothing new reaches a GHES client.
+- **Order of shipping.** The edge half (taking a shed `/commit` answer as `Overloaded` in `commit_hedged`) ships before the site day that ships the member half. An edge built before this reads a shed `/commit` answer as unreadable and answers 503 with `Retry-After: 5` [inference, from `commit_hedged`'s `readable`].
+
+**Sizing against the 128 MB isolate.** `INBOUND_MAX = (128 MB − MEMBER_BASE) / INBOUND_PER = 640`, with MEMBER_BASE 64 MB and INBOUND_PER 100 KB.
+- **The cost of a handler**, from three readings that agree at 50 to 59 KB [inference; wasm memory is logged only at alarm lines, and nothing counts a handler's JavaScript heap]:
+  - lpB's leader climbed about 41 MiB from 16 to 753 open requests, at r 0.90 (`tests/am1/results/archive-memory.md`, "The per-invocation read").
+  - Row (5)'s leader went from 54.9 MB near 800 open (23:21:11–13Z) to 84.3 MB near 1,400 (23:21:38–46Z), about 50 KB a handler, then to 116.9 MB at 23:21:49Z, before its reset at 23:22:49Z.
+  - Row (3)'s new leader was reset at 978 open requests with 70.7 MB of wasm, which leaves about 57 MB of heap, about 59 KB a request.
+- **MEMBER_BASE.** A loaded member's first wasm lines read 33.6 to 54.9 MB on rows (3) to (5). 64 MB covers that, plus the counted parts that `ANSWER_BYTES_MAX` (16 MB) and the log already bound.
+- **INBOUND_PER** doubles the measured handler cost, because a handler's body and answer vary (a held `/commit` carries its command up to `COMMAND_MAX`, which `openbytes` counts as `bytes`).
+- **The headroom.** 640 handlers at the measured 55 KB are about 35 MB, so the member stays near 100 MB, under the 116.9 MB where row (5)'s leader went over and the 128 MB limit [inference]. 640 is also above B0-33's 576 held calls at once, where the leader held (`tests/m0/results/m0-wp9.md`, sixth pass), so B0-33's mix is not refused by memory alone.
+- **What would change it.** `openbytes`' `bytes` peak beside `open_high` on the next row, the counter `archive-memory.md` asked for, measures INBOUND_PER directly. If it reads over 100 KB a handler, INBOUND_MAX comes down by the same ratio.
+
+**What it does to BF-62's offered rate** [inference unless marked]:
+- At 50/s, row (5)'s leader sent with at most 125 open handlers and row (4)'s logged no `open high` line (under 200), and both rows answered every call: 0 503s at 50/s [measured]. Under INBOUND_FLOOR (256), no call is refused there.
+- At 100/s, row (5)'s leader answered about 50 commands/s (`okPerS` 50.1 [measured]), each a `/commit` and often an `/outcome`, beside the reads. So the drain was about 100 to 150 client calls/s, and the limit 256 to 300, against the 1,400 the leader held.
+- The calls above the limit are refused at once in the shapes above, instead of waiting until the leader is reset. Row (5) already answered 2,573 503s at 100/s, 348 of them "no leader" from the churn [measured]. The bound turns the leader's backlog into fast refusals, without the resets and elections that cost every queued command.
+- So the achieved rate at 100/s is about what the leader drains, about 50/s at this mix, and the offered rate above it is shed: about 30 to 35/s of 83/s sent would answer 429 or 503 at once.
+- BF-62's full row at 300/s needs a leader that drains about 300 commands/s. This bound does not raise the drain; it keeps the group in one term while it is exceeded. Whether 300/s is reachable is the calibration row's question, after this.
+
+**F334's churn-phase stall: a $0 plan to tell storage confirms from the isolate in one row.**
+- **The question.** In row (5) the new leader of term 4 held 9 sends through about 5 s with only 15 to 28 open handlers. Turn plus transit was 5.3 to 5.5 s on each, with 368 to 390 unconfirmed transactions, the oldest 1.7 s [measured]. Either the output gate held the sends behind `sync()` confirms (storage), or the isolate did not run the sends' turns (CPU, the event loop, or memory pressure).
+- **What already exists.** `Trace::Sync` and `ConfirmSplit` split each confirm into `gate`, `sync`, `turn` and `sync − turn` (storage alone), and `loop_lag` reads the ticker's lateness. But they live in the trace ring and `/stats`, which a churning leader rotates or does not answer, and none of them is joined to a send.
+- **What to add, test installs only, in the slow-input line's sender headers** (the same path as `x-graft-turn` and `x-graft-inbound`):
+  1. `x-graft-confirm`: the sender's last finished `sync()` as `ms,age`, its wall and how long ago it ended, and the age of the oldest `sync()` still pending.
+  2. `x-graft-lag`: the sender's `loop_lag()` at the send, and the largest lag of the last second.
+  3. `x-graft-cpu`: the CPU ms the sender's isolate spent since its last send. This needs a per-invocation reading; if the runtime offers none [unverified], the sender logs its own `performance.now()` steps between turns instead.
+- **How one row tells them apart.** On each stalled send:
+  - **Storage** if a `sync()` was pending for about the stall, its `sync − turn` is large, and the loop lag stays small.
+  - **The isolate** if no `sync()` is pending or the last one ended quickly, while the loop lag or CPU spans the stall.
+  - **Both** if both are large. The row then reports which started first.
+- **Where it is read.** The callee's slow-input line, so it survives a churning leader. Plus one `confirm slow` line from the sender when a `sync()` is pending past `CALL_DEADLINE`, naming its statements and bytes, as `sync slow` does.
+- **The row.** The same 960-user shape at 50:45 and 100:90, at STOP 6, run with the bound built or without it, as the lead rules: without it, the stall can be split on today's churn; with it, the row also tests the bound. Expected cost about $3.7 (row (5): $3.62). It needs the lead's GO.
+
+**Why.** F334, rows (3) to (5) (`tests/m7/results/m7-wp4-bf62.md`). A leader whose clients outrun it piles up open handlers until it is reset, and the next leader inherits the backlog. Row (5): before the first leader change, follower transit followed the leader's open handlers from 90 ms at 3 to 2.9 s at 1,226, at correlation 0.91; the leader reached 116.9 MB and was reset [measured]. No existing bound covers this: `READS_MAX` and `ANSWER_BYTES_MAX` cover reads in flight and their answers, `HEAVY_READS` whole-tier dumps, the admission queue the commands once admitted, and `edge-refusal` only Agent writes, on an advert the leader sends.
+
+**What it beat.**
+1. **An edge-side bound alone,** like `edge-refusal`'s advert: one edge isolate does not see the others' calls, and Human and Bot writes are not refused at the edge at all. The member is the only place that sees all of its open handlers.
+2. **Refusing past the handler,** in the admission queue (`Admit::Full`): the handler, its body and its answer already exist by then, and that memory is what reset the isolate.
+3. **Refusing `/outcome` too:** each refused outcome becomes a re-send of the command, so the bound would add load.
+4. **A fixed bound with no drain term:** 640 would hold a slow leader's calls up to 640 / 50 ≈ 13 s at row (5)'s drain, past every edge wait. The drain term holds them about 2 s.
+5. **A new 503 body or status for the refusal:** the existing shed shapes already carry `Retry-After`, and the operator's refusal-shape line reads them.
+
+**Evidence.** [measured] `tests/m7/results/m7-wp4-bf62.md`, "F334 row (3)", "F334 row (4)" and "F334 row (5)"; raw data in `tests/m7/raw/bf62-f334c/` to `bf62-f334e/`. [inference] The sizing above. Nothing is built yet.
+
+**Flip.**
+- **Transit does not fall:** if the row after the build holds the leader's open client handlers under the limit and follower transit still passes `CALL_DEADLINE` at p50, the backlog was not what delayed the sends. The bound then stays for memory, and the transit claim is withdrawn.
+- **The bound refuses a load the leader could serve:** if a row shows more than 1% of calls refused while the leader's wasm memory stays under 80 MB and its transit under 500 ms, raise INBOUND_PER's denominator (INBOUND_MAX up) or INBOUND_HOLD.
+- **A reset with the bound holding:** if a member is reset on the memory limit with its client handlers at or under the limit, the handler cost is above INBOUND_PER. Measure it with `openbytes` and lower INBOUND_MAX.
