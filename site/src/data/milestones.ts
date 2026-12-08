@@ -243,7 +243,7 @@ const plan: Milestone[] = [
         'A fast first write after the metadata group sits idle: 2.7 to 4.2 s on the last two runs against a 2 s line, down from 5.4 s' + row('BF-62'),
         'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
         'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),
-        'S/MIME-signed commits, set aside for now' + row('BF-83'),
+        'S/MIME-signed commits: built, trusting the public roots plus roots a site admin adds, with the certificate\'s address matched to the committer\'s; passed on a local test bed, and the hosted run is next' + row('BF-83'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
     ],
