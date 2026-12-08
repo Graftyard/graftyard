@@ -48,7 +48,8 @@ MUTANTS = [
     ("an Archived snapshot is not copied", LIB,
      '                        st.copies.insert(Copy::Snapshot { chain, at: to });', '', VAULT),
     ("a consumed pack is a GC candidate at once", LIB,
-     '                            after: Timestamp(e.at.0 + CONSUMED_KEEP),', '                            after: e.at,',
+     '                        st.candidate(chain, network, *id, Timestamp(e.at.0 + CONSUMED_KEEP));',
+     '                        st.candidate(chain, network, *id, e.at);',
      VAULT),
     # Copies.
     ("a corrupt copy stays owed forever", LIB,
@@ -63,7 +64,7 @@ MUTANTS = [
      "                out.push(SnapPart::End { ok: { let _ = sha; true } });", VAULT),
     # GC.
     ("a pack is deleted at the first 404", LIB,
-     '        Some(gone) if now.0 >= gone.0.saturating_add(restore_window_ms()) => GcStep::Delete,',
+     '        Some(gone) if now.0 >= gone.0.saturating_add(window) => GcStep::Delete,',
      '        Some(_) => GcStep::Delete,', VAULT),
     ("a 410 counts as GC", LIB,
      '        match (h.pack_status(network, id).await?, step) {',

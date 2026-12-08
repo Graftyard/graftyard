@@ -2433,6 +2433,10 @@ Added by the lead (T-01a17bda, 2026-12-03) for `decisions/OPEN-QUESTIONS.md`, F2
 
 **Depends on.** M7-WP12 (GC step 3, the push guard and the sweeper's deletion of consumed packs).
 
+**Built (2026-12-08), the vault rule (F232), code, native tests and vaultbed at $0, not deployed** (branch `m7-wp15`; `decisions/DECISIONS.md`, "`vault-gc-runs`"). A guarded run's consumed packs (a network run's members' too) and the pushed stored packs at or below the chain's last promotion join the vault's candidates at the run's time plus `CONSUMED_KEEP`, and at a chain's first run so do the vault's copies of the network's packs from before its GC `Start`, unless the network has forks. A test-faults vault (`--features test-faults`) takes a chain's `GcEvent::Windows` for its keep, probe interval and delay; a product vault never does. plant370.
+
+**Left:** the inline half (F230): the archive form without inline bytes, the inline keys and their sweeper rule, and the vault's rule for `feed/` and `entries/`. It needs an archive format version and a site variable from the lead, then BF-87's costed plan.
+
 **Acceptance.**
 
 | Row | Measurement | Pass | Fail |

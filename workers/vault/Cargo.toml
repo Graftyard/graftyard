@@ -11,6 +11,11 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Test installs only: the vault takes a chain's `GcEvent::Windows` (the test-faults GC window hook) for its own delays,
+# so BF-87 waits them out in minutes. A product vault never does.
+test-faults = []
+
 [dependencies]
 graftyard-fold = { path = "../../crates/fold" }
 graftyard-git = { path = "../../crates/git" }
