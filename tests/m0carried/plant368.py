@@ -3,7 +3,7 @@
 `InstallMode::check` and `check_side_account`; `workers/site/installguard.mjs`; F247's `Config::with_view` in
 `workers/edge/src/lib.rs`): a self-hosted genesis that names a
 vendor key, a vault account that is the install's own, a vault command that deploys to any account, a seal over an
-executor file that names another site script or a site without `RUN_SERVICE_KEY` (F337), a `sealed = true` outside `[mode]` that refuses a deploy, and a sealed
+executor file that names another site script or a script without what a sealed install can never gain (F337), a `sealed = true` outside `[mode]` that refuses a deploy, and a sealed
 install's edge that never sends a format its `Release` view enabled, or drops `FORMATS_ENABLED`'s. `sites
 add`'s find-only bucket path on a mode install has no mutant: no native test reaches the Cloudflare API it calls.
 Uses plant121's `run`. Run from the repository root:
@@ -32,12 +32,24 @@ MUTANTS = [
      '        Some(r) if r == given => Ok(()),\n', '        Some(_) => Ok(()),\n', CLI),
     ("seal takes an executor file that names another site script", GENESIS,
      '            (Some(got), Some(n)) if got != n => {\n', '            (Some(got), Some(n)) if got != n && false => {\n', CLI),
-    # F337 (`decisions/DECISIONS.md`, "`seal-actions-bindings`"): a seal over a site without the run-service key.
-    ("seal skips the spare's bindings", GENESIS,
-     '        let sites = t.sites.iter().map(|s| (s.script.as_str(), SITE_RUN_KEY));\n',
-     '        let sites = t.sites.iter().filter(|s| !s.spare).map(|s| (s.script.as_str(), SITE_RUN_KEY));\n', CLI),
+    # F337 (`decisions/DECISIONS.md`, "`seal-actions-bindings`"): a seal over a script that lacks what it can never gain.
+    ("seal skips the spare's settings", GENESIS,
+     '        read.extend(t.sites.iter().map(|s| (Role::Site, s.script.clone())));\n',
+     '        read.extend(t.sites.iter().filter(|s| !s.spare).map(|s| (Role::Site, s.script.clone())));\n', CLI),
     ("seal accepts a script without the Actions bindings", GENESIS,
-     '        if !missing.is_empty() {\n', '        if !missing.is_empty() && false {\n', CLI),
+     '                    Rule::Actions if actions && !bound(var) =>', '                    Rule::Actions if false =>', CLI),
+    ("seal accepts a host variable that names another host", GENESIS,
+     '                            Some(v) if v == host => {}\n', '                            Some(_) => {}\n', CLI),
+    ("seal accepts a script whose host variable is unset", GENESIS,
+     '                            None => wrong.push(format!("{script} has no {var} (the install\'s host {host}{theirs})")),\n',
+     '                            None => {}\n', CLI),
+    ("seal accepts a script without a binding it needs", GENESIS,
+     '                    Rule::Bound if !bound(var) =>', '                    Rule::Bound if false =>', CLI),
+    ("seal accepts graft-ops with a test-only override", GENESIS,
+     '                    Rule::Unset if bound(var) =>', '                    Rule::Unset if false =>', CLI),
+    ("seal accepts graft-ops without a read token", GENESIS,
+     '            if role == Role::Ops && !OPS_READ_TOKEN.iter().any(|n| bound(n)) {\n',
+     '            if false {\n', CLI),
     ("a sealed = true outside [mode] seals the install", GUARD,
      '    else if (table === "mode" && /^sealed', '    else if (/^sealed', NODE),
     # F247 (`decisions/DECISIONS.md`, "`edge-enabled-view`"): a sealed install's edge sends what its view enabled.

@@ -1,0 +1,13 @@
+2026-12-08T20:52:56Z
+27a38968a
+tree: product paths as origin/main db500271b; HEAD 27a38968a
+cli/ beyond origin/main:  2 files changed, 75 insertions(+), 7 deletions(-)
+STOP: a zone window is pending or open (tf.hold): no Terraform
+(the tf phase waits for the hold)
+VAULT account scripts named graft-m7h: []
+RUNNER account scripts named graft-m7h: []
+zone http_ratelimit before: {"entrypoint":"none","errors":[10003]}
+row start 2026-12-08T20:52:58Z
+spend: graft-m7h $0 since 2026-12-08T20:52:58Z (stop $5)
+day: graft-m7h $2.79 (first row $2.79 + this row) (stop $8)
+2026-12-08T20:52:59Z

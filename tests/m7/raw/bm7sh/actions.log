@@ -1,0 +1,8 @@
+2026-12-08T19:55:31Z
+781b4281c
+spend: graft-m7h $2.62 since 2026-12-08T17:36:56Z (stop $8)
+2026-12-08T19:55:38.392Z m7horg/app has .github/workflows/02-short.yml on actions-mxf4csqp
+2026-12-08T19:55:46.014Z register: 503
+FAIL register {"message":"\"Binding `RUN_SERVICE_KEY` is undefined.\"","source":"actions-run-service","statusCode":503}
+actions exit 1
+2026-12-08T19:55:46Z

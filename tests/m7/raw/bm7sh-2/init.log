@@ -1,0 +1,30 @@
+2026-12-08T21:18:33Z
+27a38968a
+spend: graft-m7h $0 since 2026-12-08T20:52:58Z (stop $5)
+day: graft-m7h $2.79 (first row $2.79 + this row) (stop $8)
+install 01M9BRBHRBFABAZ89AG9AM2VQW: wrote ~/.graft-m7h-2/install.toml (customer key 2ed7d9064b6ffe91549dddc6c6557d560e59398a0d5391f37ff44700bd74c47a); created nothing
+install = "01M9BRBHRBFABAZ89AG9AM2VQW"
+zone = "git-m7h.graftyard.dev"
+[mode]
+kind = "self-hosted"
+sealed = false
+  bucket graft-m7h-site-a-packs: location ENAM (Terraform's)
+  graft-m7h-site-a: created container application graft-m7h-site-a-gitshard
+  phase 1: deployed graft-m7h-site-a binding [graft-m7h-site-a]
+  phase 2: graft-m7h-site-a unchanged, no new version
+  latency check: fewer than three sites, so no pair is measured yet
+recorded site 0 graft-m7h-site-a (enam) bucket graft-m7h-site-a-packs
+  graft-m7h-site-b: created container application graft-m7h-site-b-gitshard
+  phase 1: deployed graft-m7h-site-b binding [graft-m7h-site-b]
+  phase 2: deployed graft-m7h-site-b binding [graft-m7h-site-a, graft-m7h-site-b]
+  latency check: fewer than three sites, so no pair is measured yet
+  phase 2: deployed graft-m7h-site-a binding [graft-m7h-site-a, graft-m7h-site-b]
+recorded site 1 graft-m7h-site-b (weur) bucket graft-m7h-site-b-packs
+  rtt 2 -> 1: 198 ms
+  phase 2: deployed graft-m7h-site-a binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c]
+  phase 2: deployed graft-m7h-site-b binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c]
+  rtt 0 -> 1: 86 ms
+  rtt 0 -> 2: 168 ms
+recorded site 2 graft-m7h-site-c (apac) bucket graft-m7h-site-c-packs
+sites.json: [{"id":0,"script":"graft-m7h-site-a","region":"enam"},{"id":1,"script":"graft-m7h-site-b","region":"weur"},{"id":2,"script":"graft-m7h-site-c","region":"apac"}]
+2026-12-08T21:19:47Z

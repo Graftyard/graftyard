@@ -1,0 +1,15 @@
+2026-12-08T19:54:27Z
+781b4281c
+spend: graft-m7h $2.61 since 2026-12-08T17:36:56Z (stop $8)
+PASS writer clones
+PASS writer pushes j2-mxf4bej1
+PASS gh pr create: #1 
+PASS gh pr merge refused before the review and the check: To use administrator privileges to immediately merge the pull request, add the `--admin` flag.
+PASS gh pr review --approve by the owner: 
+PASS POST /statuses ci success: 201
+PASS gh pr merge --merge succeeds (try 1)
+PASS gh pr view: MERGED
+PASS gh pr list --state merged shows #1
+PASS main is the merge commit (base, head): 3e3ff87b,54569259
+exit 0
+2026-12-08T19:54:54Z

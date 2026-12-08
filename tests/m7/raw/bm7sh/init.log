@@ -1,0 +1,30 @@
+2026-12-08T17:38:02Z
+781b4281c
+spend: graft-m7h $0 since 2026-12-08T17:36:56Z (stop $8)
+install 01M9BBQRFKRWQ1P0RTT97NF5A9: wrote ~/.graft-m7h/install.toml (customer key 56af82bd80c6e743049fd7ac64d8ec11d42430d0989b09120315e9e09e51596c); created nothing
+install = "01M9BBQRFKRWQ1P0RTT97NF5A9"
+zone = "git-m7h.graftyard.dev"
+[mode]
+kind = "self-hosted"
+sealed = false
+  bucket graft-m7h-site-a-packs: location ENAM (Terraform's)
+  graft-m7h-site-a: created container application graft-m7h-site-a-gitshard
+  phase 1: deployed graft-m7h-site-a binding [graft-m7h-site-a]
+  phase 2: graft-m7h-site-a unchanged, no new version
+  latency check: fewer than three sites, so no pair is measured yet
+recorded site 0 graft-m7h-site-a (enam) bucket graft-m7h-site-a-packs
+  graft-m7h-site-b: created container application graft-m7h-site-b-gitshard
+  phase 1: deployed graft-m7h-site-b binding [graft-m7h-site-b]
+  phase 2: deployed graft-m7h-site-b binding [graft-m7h-site-a, graft-m7h-site-b]
+  latency check: fewer than three sites, so no pair is measured yet
+  phase 2: deployed graft-m7h-site-a binding [graft-m7h-site-a, graft-m7h-site-b]
+recorded site 1 graft-m7h-site-b (weur) bucket graft-m7h-site-b-packs
+    window._cf_translation = {};
+    
+    
+  </script> 
+</body>
+</html>
+live_settings: graft-m7h-site-c has no deployment
+jq: error (at <stdin>:1): Cannot iterate over null (null)
+2026-12-08T17:39:09Z

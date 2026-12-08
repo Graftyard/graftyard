@@ -1,0 +1,13 @@
+2026-12-08T18:31:19Z
+781b4281c
+spend: graft-m7h $1.98 since 2026-12-08T17:36:56Z (stop $8)
+sealed: the deploy tools now refuse this install, and only graft-ops creates versions
+sealed = true
+site deploy: rc 1: this install is sealed (install
+edge deploy: rc 1: this install is sealed (install
+workflows deploy: rc 1: this install is sealed (install
+ops deploy: rc 1: this install is sealed (install
+front deploy: rc 1: this install is sealed (install
+sites add: rc 1: this install is sealed: a new site version ships only through graft-ops
+PASS: no script got a new version
+2026-12-08T18:32:13Z
