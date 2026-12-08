@@ -593,6 +593,32 @@ test("the owners' step does not end while an owner record is still Solo (F251)",
   assert.equal(records.get(7103156).name, "Solo");
 });
 
+test("the owners' step reads its Names shards six at a time, and a slow shard's owner still moves", async () => {
+  // graft-m7ev2 read its 1024 `Names` shards one at a time, about 1 s each, twice: 35 minutes for 4 owners. Here 18
+  // more shards with no owner sit beside ownersEnv's two, and names:24, which holds two owners, answers last.
+  const { env, records } = ownersEnv([]);
+  const rows = env.REGISTRY_0;
+  const extra = Array.from({ length: 18 }, (_, i) => ({ chain: `names:${900 + i}`, do_name: `names:${900 + i}#1#f0`, generation: 1, sites: [0] }));
+  env.REGISTRY_0 = ns(async (name, url, init) => {
+    const got = await (await rows.get(name).fetch(url, init)).json();
+    return ok(name === "registry#2" ? [...got, ...extra] : got);
+  });
+  const member = env.MEMBER_0;
+  let open = 0, most = 0;
+  env.MEMBER_0 = ns(async (name, url, init) => {
+    if (JSON.parse(init.body).q?.solo === undefined) return member.get(name).fetch(url, init);
+    open++; most = Math.max(most, open);
+    await new Promise((r) => setTimeout(r, name === "names:24#1#f0" ? 30 : 5));
+    open--;
+    return name.startsWith("names:9") ? ok({ value: { solo: [] } }) : member.get(name).fetch(url, init);
+  });
+  const event = { instanceId: "01JC0000000000000000000010-4", payload: { leave: { chain: null, from: 0, to: TRI } } };
+  assert.deepEqual(await coordinate(env, event, new Step()), { owners: 3, groups: 3 });
+  // Six at once: never one after another, and never more than the six connections an invocation keeps waiting.
+  assert.equal(most, 6);
+  for (const r of records.values()) assert.deepEqual([r.name, r.moving_from], ["Tri", null]);
+});
+
 test("a leave group asks /move with the target record and starts no expiry", async () => {
   const before = { normal: P([V(0)], 0) };
   const after = { normal: P([V(0), V(1, 2), V(2, 3)], 0) };

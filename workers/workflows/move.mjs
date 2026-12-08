@@ -43,6 +43,9 @@
 // Workflow instance ids: `^[a-zA-Z0-9_][a-zA-Z0-9-_]*$`, at most 100 characters
 // (https://developers.cloudflare.com/workflows/reference/limits/).
 export const BATCH = 100;
+// The `Names` shards the owners' step reads at once for `Solo` owners: Workers keep six connections waiting for headers
+// per invocation (`research/cloudflare.md`, Workers), so six fill them without queueing behind each other.
+export const SOLO_READS = 6;
 // How long a group instance waits between asks while a step is held or the group is between leaders [guess].
 export const ASK_EVERY = "5 seconds";
 // How many asks a group instance makes before it errors: a group stuck an hour pages through `graft-ops` [guess].
@@ -486,11 +489,17 @@ export async function leave(env, event, step) {
     const found = [];
     for (let i = 0; i < namesShards.length; i += BATCH) {
       const got = await step.do(`${label} ${i}`, STEP_RETRY, async () => {
+        // SOLO_READS shards at a time: graft-m7ev2 read 1024 one after another, about 1 s each, twice, so its owners'
+        // step took 35 minutes for 4 owners. Each read is one `onLeader` (up to six connections wait at once).
         const out = [];
-        for (const n of namesShards.slice(i, i + BATCH)) {
-          const r = await onLeader(env, named.get(n), "/read", { q: { solo: from } });
-          if (!Array.isArray(r.value?.solo)) throw new Error(`${n}: no solo owners in ${JSON.stringify(r).slice(0, 200)}`);
-          out.push(...r.value.solo);
+        const batch = namesShards.slice(i, i + BATCH);
+        for (let j = 0; j < batch.length; j += SOLO_READS) {
+          const reads = await Promise.all(batch.slice(j, j + SOLO_READS).map(async (n) => {
+            const r = await onLeader(env, named.get(n), "/read", { q: { solo: from } });
+            if (!Array.isArray(r.value?.solo)) throw new Error(`${n}: no solo owners in ${JSON.stringify(r).slice(0, 200)}`);
+            return r.value.solo;
+          }));
+          for (const s of reads) out.push(...s);
         }
         return out;
       });

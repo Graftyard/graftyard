@@ -217,3 +217,62 @@ secrets [] images 0`.
 The idle read from 08:02:10 to 08:17:10 is $0 on the prefix (`spend.log`). The account's $0.07 in that window belongs
 to other installs. As with graft-m7ev, `acctcost.py` prices the prefix at $0 after teardown, so the row's spend is the
 last read before teardown: $3.63. That is 1.46 times graft-m7ev's $2.49, which F251's owner scans explain.
+
+## BM-7 move retest (planned, needs the lead's GO)
+
+graft-m7ev2 cannot close BM-7's "A `Solo` group moves to `Tri` under load with no failed write". Its writer was blocked
+from 06:55:01 to 06:57:02, so the edge took no writer request in the two minutes before step 2 (`Names`) committed,
+and the step most likely to stall writes ran without load (the lead's ruling, 2026-12-08). One retest runs the same
+move with the writer fixed and every write judged at the edge.
+
+**What changed at $0.**
+- The writer: git runs as an awaited child process (F246). Every request a write sends carries `x-bf64-write: <id>`,
+  which the edge's Workers Logs keep. Each answer's `cf-ray` is logged. Each git call writes curl's trace
+  (`GIT_TRACE_CURL`; git redacts the token). An acknowledged write drops its trace and a failed one keeps it.
+- `tests/m7/hosted/edgelog.py`: `fetch` reads the edge's Workers Logs for the window; `judge` joins each write to its
+  edge requests by id. It exits 1 if any of these happens:
+  - a failed write that reached the edge;
+  - the edge goes more than 5 s with no writer request open (`idle`), meaning the move ran without load;
+  - an acknowledged write with no edge event, meaning the logs are incomplete.
+
+  A quiet of more than 5 s while requests stay open (`starts`, the install slow to answer) is flagged with those
+  requests, not failed. A failed write that never reached the edge is listed, excluded, and shown with its trace's
+  last lines. Per step, `judge` prints the writer's requests a minute, the longest gap, and the slowest request.
+- `bf64.sh check` runs both and copies any kept trace, scrubbed of IP addresses, into the raw logs.
+- The owners' step reads its `Names` shards six at a time (`SOLO_READS` in `workers/workflows/move.mjs`), not one at
+  a time. graft-m7ev2's step 4 spent about 32 of its 35 minutes on two serial scans of 1024 shards.
+
+**The judge on graft-m7ev2's own logs.** graft-m7ev2's 17,054 edge events, joined to its writes by order (it had no
+ids), give: push 178 never reached the edge; `idle` 122.8 s from 06:55:01, so the judge fails the run, as the lead
+ruled; one `starts` flag of 7.5 s at 07:34:36 with three comments open 11.7 to 14.1 s, which the old writer had timed
+as 12 to 14 s. Workers Logs stamp an event at its request's end, not its start: the 274 comments over 2.5 s were sent
+`wall` ms before their event within 0.4 s (median), so the judge reads each request as open from `t - wall` to `t`.
+
+**Install and terms.** `graft-m7ev2` again, on the same test account, built from origin/main at the GO, with
+`BF64_INSTALL=graft-m7ev2` and the same phases, writer rate (1.5 comments a second on each of three repositories, a
+push every 10 s), seed and sites (enam, then weur and apac). `BF64_RAW=bf64-graft-m7ev2-bm7` sends the raw logs to
+`tests/m7/raw/bf64-graft-m7ev2-bm7/`, so the first run's stay as they are. Its keys folder `~/.graft-m7ev2` is moved
+aside first, so `start` makes new keys and a new install.
+- Pass: `edgelog.py judge` passes over the counted window (`LeaveEvaluation`'s commit to `IntentDone`), and BF-64's
+  clauses still hold: records `Tri`, every registry row on [0, 1, 2], `verify` finds every acknowledged write, and the
+  refusals.
+- Reported, not judged: each step's requests a minute and slowest request, every `starts` flag, and every write that
+  never reached the edge with its trace.
+
+**Cost.** About $2.90, from graft-m7ev2's measured spend curve:
+
+| Phase | graft-m7ev2 | Retest |
+| --- | --- | --- |
+| Setup to `leave` | $0.14 | $0.14 |
+| Steps 0 to 2 (25 min) | $0.69 | $0.69 |
+| Step 3, `Tokens` (20 min) | $1.56 | $1.56 |
+| Step 4, owners | $1.17 (35 min) | about $0.40 (about 12 min: two scans at six wide, the records, a graft-ops tick) |
+| `check` | $0.07 | $0.07 |
+| **Total** | **$3.63** | **about $2.86** |
+
+Workers Logs add nothing: graft-m7ev2 logged about 2.5 million events, inside the plan's included 20 million a
+month. The rest is fixed by the move itself: 4,098 group moves, 3,072 of them `Tokens`.
+- Stops: $5 on the `graft-m7ev2` prefix from $0 at `start`, with a partial at $4.50 before `IntentDone` (the writer and
+  graft-ops' cron stop, and the row records a partial).
+- Teardown in M7-WP1's order, a read-back that nothing named `graft-m7ev2` is left, and a 15-minute idle read.
+- About 1h40m, starting with a 15-minute site build.
