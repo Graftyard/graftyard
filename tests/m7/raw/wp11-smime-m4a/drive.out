@@ -1,0 +1,24 @@
+2026-12-08T12:48:22Z
+0d07179da
+2026-12-08T12:48:23Z graft-m4a since site $0.01 (cap $1.00)
+{"certificates":"made","rootA_sha256":"8f9b2ed5ce36e733c605014016df3892ef0dd5422bf351fdb568067a23f87275"}
+{"case":"POST a leaf certificate","got":422,"want":422,"pass":true}
+{"case":"POST a root as a non-admin","got":403,"want":403,"pass":true}
+{"case":"POST root A","got":201,"want":201,"pass":true,"sha256":"8f9b2ed5ce36e733c605014016df3892ef0dd5422bf351fdb568067a23f87275"}
+{"case":"POST answers root A's sha256","got":"8f9b2ed5ce36e733c605014016df3892ef0dd5422bf351fdb568067a23f87275","want":"8f9b2ed5ce36e733c605014016df3892ef0dd5422bf351fdb568067a23f87275","pass":true}
+{"case":"GET after POST lists root A","got":true,"want":true,"pass":true,"listed":[{"sha256":"8f9b2ed5ce36e733c605014016df3892ef0dd5422bf351fdb568067a23f87275","name":"BF-83 SMIME rootA"}]}
+{"main":"created"}
+{"case":"protection on main, administrators included","got":200,"want":200,"pass":true}
+{"case":"required_signatures on","got":200,"want":200,"pass":true,"enabled":true}
+{"case":"signed by root A's leaf for the committer","got":200,"want":200,"pass":true,"pr":1,"head":"08b02aee7f61","signedLocally":true,"message":"Pull Request successfully merged"}
+{"case":"signed by root B's leaf, root B not installed","got":405,"want":405,"pass":true,"pr":2,"head":"955a73ec0d23","signedLocally":true,"message":"Commits must have verified signatures."}
+{"case":"signed by root A's leaf whose SAN is m7r1's","got":405,"want":405,"pass":true,"pr":3,"head":"6f587db37e5f","signedLocally":true,"message":"Commits must have verified signatures."}
+{"case":"unsigned","got":405,"want":405,"pass":true,"pr":4,"head":"59e34125e2c7","signedLocally":false,"message":"Commits must have verified signatures."}
+{"case":"DELETE root A","got":204,"want":204,"pass":true}
+{"case":"GET after DELETE omits root A","got":false,"want":false,"pass":true,"listed":0}
+{"case":"DELETE root A again","got":404,"want":404,"pass":true}
+{"case":"signed by root A's leaf after root A's removal","got":405,"want":405,"pass":true,"pr":5,"head":"3a2720f2224d","signedLocally":true,"message":"Commits must have verified signatures."}
+{"case":"required_signatures off","got":204,"want":204,"pass":true}
+{"case":"protection off main","got":204,"want":204,"pass":true}
+RESULT pass (17 of 17)
+2026-12-08T12:49:31Z

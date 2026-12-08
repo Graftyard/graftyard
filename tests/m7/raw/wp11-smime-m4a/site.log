@@ -1,0 +1,32 @@
+2026-12-08T12:40:34Z
+0d07179da
+2026-12-08T12:40:35Z graft-m4a since site $0 (cap $1.00)
+site day from TREE 0d07179da, every live flag kept, nothing added
+shard image (smime): sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
+row since 2026-12-08T12:40:37Z: graft-m4a $0, graft-agents-m4a- $0, graft-runners $0, total $0 (stop $3.50)
+kept as live: --var GRAFTYARD_AGENT_CI=1 --var GRAFTYARD_ARTIFACTS_V4=1 --var GRAFTYARD_REPO_AUDIT=1 --var GRAFTYARD_REUSABLE=1 --var GRAFTYARD_SECRETS_BRANCH=1 --var GRAFTYARD_SECRETS_WAIT=1; insights: on (--insights, --edge-origin https://<sub>)
+2026-12-08T12:40:43Z
+0d07179da
+6
+1
+2026-12-08T12:40:43Z
+0d07179da
+before {"script":"graft-m4a-site-a","created_on":"2026-12-08T10:29:53.058391Z","versions":["5a9e6672 100"]}
+before {"script":"graft-m4a-site-b","created_on":"2026-12-08T10:30:04.278218Z","versions":["ffb0e991 100"]}
+before {"script":"graft-m4a-site-c","created_on":"2026-12-08T10:30:19.917143Z","versions":["3ba58337 100"]}
+deploy exit 0
+Current Version ID: 7f99bdb2-82ff-48b0-bb8b-e5f6be70a05d
+Current Version ID: 3a1a1234-dd19-4a49-b1c5-00a72ca87b54
+Current Version ID: b1fcb793-23de-493a-aa92-4e5da5587c43
+Current Version ID: 5a85201c-e15a-4de2-833e-22e503f29615
+Current Version ID: b25cb410-f435-4bb2-86ce-7eb913e38401
+Current Version ID: 28acea6a-c960-46e3-900b-1b1f1d16fa91
+recorded 0d07179da for graft-m4a-site-a, graft-m4a-site-b, graft-m4a-site-c
+{"graft-m4a-site-a":[]}
+after {"script":"graft-m4a-site-a","created_on":"2026-12-08T12:41:38.472727Z","versions":["5a85201c 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+{"graft-m4a-site-b":[]}
+after {"script":"graft-m4a-site-b","created_on":"2026-12-08T12:41:47.388319Z","versions":["b25cb410 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+{"graft-m4a-site-c":[]}
+after {"script":"graft-m4a-site-c","created_on":"2026-12-08T12:41:56.230003Z","versions":["28acea6a 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+site a's flags equal the row's before
+2026-12-08T12:42:12Z
