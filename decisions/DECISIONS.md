@@ -15403,7 +15403,8 @@ owner-placement move's enumeration by `sites`.
 ### `leader-drain`: BF-62's leader drain is held by its round, not its CPU, and 300 commands a second needs per-command CPU cut about 2.5 times, 2026-12-08
 
 **Status.** Analysis at $0 from row (6)'s raw data, the lead's ask (T-01a17bda, 2026-12-08). Nothing is built. F334;
-`tests/m7/results/m7-wp4-bf62.md`, "F334 leader drain". No format version, R number, class, store or account.
+`tests/m7/results/m7-wp4-bf62.md`, "F334 leader drain". No format version, R number, class, store or account. Row (7)
+ran on the instruments (2026-12-08, "F334 row (7)"): the split is measured, and the A/B half did not run.
 
 **Decision.**
 - **Where the leader's time goes, per answered write call** (one member command, about 1.5 per harness command) [measured]:
@@ -15455,6 +15456,37 @@ owner-placement move's enumeration by `sites`.
      cut from 2 s to 0.5 s. If the held calls slow the round, the second step's open handlers and transit fall and its
      answered rate holds or rises. If transit stays, a third cause slows both.
   4. Expected cost about $4.7: row (6) was $3.99, and its 100/s step $0.69. Stop at $6. It needs the lead's GO.
+- **As built for that row** (the lead's GO, 2026-12-08; branch `f334-ab`, test installs only):
+  - `/stats?work=1` makes every member input log `work <n> <role> cmds <c> entries <e> applied <a> events <v> resolved
+    <r> stmts <s> bytes <b> msgs <m>` from `Host::step`, in the invocation that runs it, and every reply built logs
+    `work <n> render` (`Routes::done`). The work counts come from the input's own writes and outputs. `<n>` numbers
+    the isolate's lines, since Workers Logs stamps the lines of one invocation with one frozen clock.
+  - `/stats?hold=<ms>&floor=<n>` sets the inbound bound's hold and floor (`ClientBound::set_knob`), and `hold=off`
+    restores INBOUND_HOLD_MS and INBOUND_FLOOR; a reset object uses the constants. The floor is part of the knob
+    because at row (6)'s drain (about 150 client calls a second) half a second is 75 handlers, under INBOUND_FLOOR's
+    256: without it, 0.5 s would change nothing. The A/B step runs at hold 500 ms and floor 32.
+  - `tests/m7/wp4/abpoll.mjs` reads every voter's `/stats?summary=1&reset=1` every 10 s with the round's
+    percentiles, and sets `work=1` and the knob on each read, so a voter that reset is back on them within one read.
+  - The product build has none of it: the knob, its field and the lines are `#[cfg(feature = "test-faults")]`.
+- **What row (7) settled** (2026-12-08, $4.11, `tests/m7/results/m7-wp4-bf62.md`, "F334 row (7)"):
+  - The A/B half did not run. `fitSteps` projected $5.99 for three steps against CAL_STOP_LOAD 5.2 and dropped the hold
+    step, so the knob stayed off. Whether the held calls slow the round is still open. The load cost $114 a million
+    commands, not $189, so a rerun with USD_PER_M=120 keeps the three steps (projected $4.59) at the same stops,
+    about $4.9 in all. `abpoll.mjs` now reads the kept steps from `cal.jsonl`.
+  - The split, at 100/s, per answered call [measured]: rendering replies 0.45 to 0.51 ms each, 0.9 a call, 15 to 19%
+    of the leader's CPU; deciding 0.17 to 0.19 ms a command, 6%; resolving 6 to 7%; applying statements about 10%
+    [inference]. Request handling with no member work in it (admission, the hold, sheds, `/outcome` waits, `/raft`
+    replies) is about 60%. So lever 2's largest step is render, but it is under a fifth: no one step holds most of
+    the CPU.
+  - The same build drained 152 calls a second at 100/s (90 harness commands), against row (6)'s 83, at 2.40 ms a
+    call against 4.04. It shed 9,757 against 29,085. Why the two rows differ is not split [unverified].
+  - The commit wait is the leader's queue, not its round: `queueMs` p50 1.7 to 4.6 s of `commitMs` 3.2 to 4.8 s,
+    `roundMs` 390 to 480 ms, two batches held, and `deps:all` p50 1.0 to 1.7 s, its `names` and `tokens` reads at
+    DEP_HEDGE (1 s). The cycle tracks `deps:all` (r 0.88), which tracks the open handlers (r 0.94) [measured]. That
+    reads as `read-ahead`'s first flip, a cycle read-bound with two batches held [inference].
+  - The drain after levers 1 and 2 [inference]: at this row's 2.40 ms a call, about 170 harness commands a second
+    today; about 200 with the held calls gone (lever 1); about 245 with decide, apply and render halved as well
+    (lever 2). 300 needs about 1.4 ms a call, and the request path alone is 0.88. At row (6)'s cost, 40% less each.
 
 **Why.** The lead's BF-62 full-row decision needs where the leader's time goes, the lever that raises the drain most,
 and whether 300/s is reachable. Row (6) held term 2 at 100/s, so its leader's events cover a whole loaded step with no
@@ -15469,15 +15501,17 @@ churn.
 
 **Evidence.** [measured] `tests/m7/raw/bf62-f334f/leader-events.jsonl.gz`, `cal-samples.json.gz`, `poll.jsonl.gz`,
 `shedby.jsonl` and `docost.jsonl`, read by `tests/m7/wp4/drain.py`; row (5)'s `shedby.jsonl` in
-`tests/m7/raw/bf62-f334e/`. [inference] The ceilings, the levers' gains and the 300/s answer.
+`tests/m7/raw/bf62-f334e/`. Row (7): `tests/m7/raw/bf62-f334g/`, read by `drain.py` and `tests/m7/wp4/worksplit.py`.
+[inference] The ceilings, the levers' gains and the 300/s answer.
 
 **Flip.**
 - **The A/B row's second step keeps transit and the drain as they were:** the held calls are not what slows the round.
   Lever 1 then needs another cause before any fix.
 - **The per-input split puts most of lever 2 in one step** (decide, apply or render): that step is the first fix, and
-  the 300/s estimate is redone from its cost.
+  the 300/s estimate is redone from its cost. Not met by row (7): render is the largest, at 15 to 19%.
 - **A leader reaches about 175 calls a second** at under 70% CPU on this mix: the ceiling estimate was wrong, and lever
-  2's 2.5 times is redone.
+  2's 2.5 times is redone. Nearly met by row (7): 152 calls a second on a 10 s peak of 177 at 47% CPU, and the ceiling
+  is redone there from 2.40 ms a call. Which of rows (6) and (7) is typical is open.
 
 ### `vault-gc-runs`: the vault probes the packs a GC run replaced, at the run's time plus its keep, and only a test-faults vault takes a chain's shortened windows, 2026-12-08
 
