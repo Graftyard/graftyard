@@ -1,0 +1,6 @@
+2026-12-08T10:54:41Z
+881c20112
+revoked the write PAT; GET /user with it: 401
+revoked the readorg PAT; GET /user with it: 401
+revoked m3-admin's row PAT; GET /user with it: 401
+2026-12-08T10:54:47Z

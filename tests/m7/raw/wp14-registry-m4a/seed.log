@@ -1,0 +1,10 @@
+2026-12-08T10:35:55Z
+881c20112
+2026-12-08T10:35:56Z graft-m4a since site $0.01 (cap $1.00)
+install account 1 names itself ghe
+minted m3-admin's PAT (0600, not printed)
+GET /user with the PAT: 200 m3-admin site_admin true
+InstanceAuth now: {"type":"builtin"}
+SCIM setting now: {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","message":"this write needs record format 18.26, which FormatsEnable has not enabled on this install","status":"503"}
+SCIM is not off; stop and ask the lead
+2026-12-08T10:36:06Z

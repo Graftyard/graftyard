@@ -1,0 +1,12 @@
+2026-12-08T10:43:43Z
+881c20112
+2026-12-08T10:43:44Z graft-m4a since site $0.01 (cap $1.00)
+install account 1 names itself ghe
+minted m3-admin's PAT (0600, not printed)
+GET /user with the PAT: 200 m3-admin site_admin true
+InstanceAuth now: {"type":"builtin"}
+SCIM setting now: {"enabled":false}
+minted regrow1's write PAT (0600, not printed)
+minted regrow1's readorg PAT (0600, not printed)
+GET /user with the read:org PAT: 200 regrow1 X-OAuth-Scopes read:org
+2026-12-08T10:44:14Z

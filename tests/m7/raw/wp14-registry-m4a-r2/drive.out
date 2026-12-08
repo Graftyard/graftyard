@@ -1,0 +1,24 @@
+2026-12-08T10:44:24Z
+881c20112
+2026-12-08T10:44:25Z graft-m4a since site $0.01 (cap $1.00)
+R1 PASS GET /v2/ with no credential: 401 Basic realm="Graftyard"
+R2 PASS docker login: 0 https://docs.docker.com/go/credential-store/
+R3 FAIL push 6 layers of 83 MB (498 MB): exit 1 in 27 s, ting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+1c65baf41325: Waiting
+error from registry: This install takes at most 80 MB in one request, the limit of its Cloudflare plan's request body; a layer this size needs the Business or Enterprise plan
+
+R4 FAIL rmi then pull in 1 s: removed true, manifest digest equal, image id DIFFERS, 0 layers DIFFER
+R5 FAIL a second push: exit 1, 0 of 6 layers already exist
+R6 PASS a read:org token: 403 {"errors":[{"code":"DENIED","detail":null,"message":"This operation needs the read:packages scope"}]} X-Accepted-OAuth-Scopes read:packages
+digests the row put: 0
+3 FAILED
+2026-12-08T10:45:29Z
