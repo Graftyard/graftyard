@@ -151,24 +151,58 @@ reads to the last one. It also asked the bench for configs with each chain's fir
 site 0 for every row, given the stale rows above, so every config came back null. It now passes each row's own `site`.
 The figures above come from the corrected queries.
 
-## Rerun plan, after F252 (needs the lead's GO)
+## Rerun on graft-m7ev2, after F252
 
-graft-m7ev passed every clause except "every group's registry row names sites 0 to 2". F252 (`ba46de60`, 2026-12-04;
-`decisions/DECISIONS.md`, "`registry-row-sync`") closes it: each voter rewrites its own row on every config it
-applies and deletes the rows of the voters that config drops. Native tests and solobed prove it at $0, but no hosted
-move has run on it yet, and graft-m7ev is gone.
+The lead's GO (T-01a17bda, 2026-12-08) reran the row on a fresh evaluation install, `graft-m7ev2`, on the same test
+account, with graft-m7ev's terms. It added one clause: `check`'s `rows_not_three`, every registry row on sites 0 to
+2 that does not name all three, must be empty. The stops were $10 on the prefix, $9 before `IntentDone`, and a report
+at $4. The site, edge, CLI and image were built from main `adf9b8ea`, which has F252 (`decisions/DECISIONS.md`,
+"`registry-row-sync`"). The driver was `BF64_INSTALL=graft-m7ev2 bash tests/m7/hosted/bf64.sh <phase>`, with raw
+logs under `tests/m7/raw/bf64-graft-m7ev2/`.
 
-- **Install.** A fresh evaluation install, `graft-m7ev2`, on the same test account graft-m7ev used, so no new
-  Cloudflare account. It runs the same shape and phases as graft-m7ev, from `start` to `spend`, and is built from
-  origin/main at the GO. It touches no existing install.
-- **Driver.** `tests/m7/hosted/bf64.sh` with `BF64_INSTALL=graft-m7ev2`. The install name sets the key folder
-  `~/.graft-m7ev2`, the raw folder `tests/m7/raw/bf64-graft-m7ev2/` and the zone `git-m7ev2.example`. Unset, it keeps
-  graft-m7ev's names.
-- **Pass.** graft-m7ev's terms, unchanged. The registry clause is judged on `check`'s `rows_not_three`: rows on sites
-  0 to 2 that do not name all three sites. It must be empty, not just the newest row per chain, because each voter
-  writes its own row.
-- **Cost.** About $2.50. graft-m7ev spent $2.45 at `IntentDone` and $2.49 at teardown, about 1h20m of three sites
-  under the writer. Stops stay at $10 on the `graft-m7ev2` prefix and $9 before `IntentDone`, both from $0 at `start`.
-- **Time.** About 1h40m, from `start` to a 15-minute idle `spend` read after teardown. graft-m7ev ran 00:16:57 to
-  01:53:22.
-- **Teardown.** M7-WP1's order, as before. The read-back must find nothing named `graft-m7ev2`.
+BF-64 passes: every clause of its row in `build/BUILD-PLAN.md` (M7-WP5), plus graft-m7ev's registry clause. BM-7's
+"no failed write" clause, which this row carries, fails on one push of 16,581 writes in the counted window (F246). Spend was $3.63, teardown left nothing, and the idle read was $0.
+
+| Time (UTC) | What |
+| --- | --- |
+| 06:11:43 | row start, $0 on the prefix |
+| 06:14:30 | `init --evaluation` (install `01M9A4GDFA09M8A533XR85FZNT`), site a (enam) deployed |
+| 06:18:52 to 06:24:02 | `install`: genesis committed at index 3; all 3072 `Tokens` and all 1024 `Names` shards created on the first try |
+| 06:25:45 to 06:29:25 | `grow` (step 3, not counted). Site c's first `sites add` hit a Cloudflare HTML error page, as on graft-m7ev; the rerun converged and measured 0–1 96 ms and 0–2 137 ms, with no new version. 918 writes, none failed |
+| 06:30:33 | `vendor`: 422 `WrongSigner`, the view unchanged |
+| 06:30:43 | the customer's `LeaveEvaluation` (intent `01M9A5HTH6D2J62TNKDH0VWTM1`) committed at index 6 |
+| 06:41:03 / 06:46:03 / 06:56:03 | steps 0 (`Release`), 1 (`Ids`), 2 (`Names`) |
+| 07:16:02 | step 3 (`Tokens`) |
+| 07:51:01 | step 4 (owners: 4 owners, 8 groups) |
+| 07:51:03 | `IntentDone` |
+
+| Clause | Result |
+| --- | --- |
+| Every system chain's and owner's record `Tri` on [0, 1, 2], `moving_from` clear | Pass: `Release`, `Ids`, `Names`, `Tokens` and owners 1, 7640001, 7640002, 7640003 are each `Tri` on [0, 1, 2], generation 2, home 0 |
+| Every registry row names sites 0 to 2 (`not_three`, `rows_not_three`) | **Pass:** 12320 rows for 4107 chains, every one `[0, 1, 2]`; both lists empty |
+| Configs | The nine seeded chains each have voters `#1#f0`, `#2#f1`, `#3#f2` on sites 0, 1, 2, home 0 |
+| No acknowledged write lost | Pass: `verify` read back all 18,251 acknowledged writes (17,738 comments, 513 pushes) |
+| No failed write in the counted window (BM-7) | **Fail, 1 of 16,581:** push 178 to `bf64u/r3`, sent 06:55:00, killed by the writer's 120 s git timeout. Its commit is not on main, so it was not acknowledged and nothing was lost |
+| `placement set 7640001 solo` refused | Pass: "a Solo placement needs the install's signed evaluation flag" |
+| The vendor-signed `LeaveEvaluation` refused, and a second customer-signed one | Pass: 422 `WrongSigner`; 422 `Rejected` "LeaveEvaluation needs the evaluation flag" |
+
+**The one failed write.** Every write sent between 06:54:59 and 06:55:00 stalled for about 122 s. A comment on each of
+the three repositories took 122.4 s and was acknowledged; the push in flight hit git's 120 s timeout first. Each write
+before and after took under 6 s except three comments at 07:34:34, during step 4, which took 12 to 14 s and were acknowledged; comments' p99 over the whole run was 3.0 s. The stall fell about a minute before step 2
+(`Names`) committed, which is when that step's last shard groups cut over. Three repositories under three owners
+stalled together, so the shared dependency is likely a `Names` shard the request path reads [inference]. The install
+is gone, so F246 holds the question.
+
+**Step 4 took 35 minutes, not 5.** F251 (`73ed4f59`, after graft-m7ev) makes the owners' step scan every `Names`
+shard for `Solo` owners twice, before and after the moves: 22 batches of 100 at about 1m45s each. That accounts for
+most of the extra time and about $1.1 of the extra spend: $2.50 at 07:22 and $3.58 at `IntentDone`.
+
+**Spend and teardown.** $3.63 on the `graft-m7ev2` prefix at `check` (07:58:51), under the $4 report line, the $9
+partial line and the $10 stop. Teardown ran 07:59:37 to 08:02:10 in M7-WP1's order: 3 queue consumers, 7 scripts, 3
+container applications, 3 buckets (47, 9 and 28 objects emptied first), 3 queues, 3 Workflows, 3 store secrets, and the
+image `graft-m7ev2-gitshard:adf9b8eab`. Read-back: `scripts [] containers [] buckets [] queues [] workflows []
+secrets [] images 0`.
+
+The idle read from 08:02:10 to 08:17:10 is $0 on the prefix (`spend.log`). The account's $0.07 in that window belongs
+to other installs. As with graft-m7ev, `acctcost.py` prices the prefix at $0 after teardown, so the row's spend is the
+last read before teardown: $3.63. That is 1.46 times graft-m7ev's $2.49, which F251's owner scans explain.
