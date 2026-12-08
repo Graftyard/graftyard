@@ -2365,6 +2365,10 @@ async fn delete_ref(c: &Ctx<'_>, rd: &Read, who: &Principal, u: graftyard_git::r
         }
         Ok(PushOutcome::Refused(r)) => crate::agents::ref_refused(r.status, &r.err, "rest/git/refs"),
         Ok(PushOutcome::Full(f)) => Reply::secondary_rate_limit(f.retry_after_s),
+        // `inbound-bound`: a leader that kept shedding the write answers as a shed row read does.
+        Err(crate::CommitFail::NoOutcome(e)) if e.contains(graftyard_lookup::OVERLOADED) => {
+            commit_failed(&e, admit.map(|a| a.class))
+        }
         Ok(PushOutcome::NotLeader(_)) | Err(_) => unavailable("the repository's group has no leader; retry"),
     })
 }

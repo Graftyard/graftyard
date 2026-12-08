@@ -1,0 +1,14 @@
+graft-m7cal-site-a       Member           $1.274
+graft-m7cal-site-b       Member           $1.152
+graft-m7cal-site-c       Member           $0.797
+graft-m7cal-site-a       Registry         $0.151
+graft-m7cal-site-b       Registry         $0.075
+graft-m7cal-site-c       Registry         $0.064
+graft-m7cal-site-a       HookSequencer    $0.056
+graft-m7cal-load         Bf62Load         $0.051
+graft-m7cal-site-b       HookSequencer    $0.019
+graft-m7cal-hooksink     Log              $0.015
+graft-m7cal-site-a       GitShard         $0.004
+graft-m7cal-site-c       GitShard         $0.000
+graft-m7cal-site-b       GitShard         $0.000
+total $3.658 over 29 namespaces
