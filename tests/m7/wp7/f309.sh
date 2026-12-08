@@ -14,7 +14,7 @@
 # (720 s) after the PUT unless $L/reverted exists; an Amp schedule the operator of the row sets at +17 minutes; and
 # `down`, which reverts first. Every revert is the same PUT back to the origin recorded in $L/spectrum-before.json,
 # retried until a GET shows it. Nothing here DELETEs or POSTs a Spectrum app.
-# Test seams for tests/m7/wp7/f309drill.sh: GRAFTYARD_CF_API (the stub Cloudflare API, read by the CLI and by `zget`),
+# Test seams for tests/m7/wp7/f309drill.sh: GRAFTYARD_CF_API (the stub Cloudflare API, read by the CLI and by `cfget`),
 # GIT_CLONE (a stub clone), PROBE_KEYSCAN and PROBE_HTTP (stub host-key and info/refs reads), CANARY_DIR (where an
 # option (1) member PAT and canary key live), WATCHDOG_START and WATCHDOG_STOP (the watchdog service).
 set -uo pipefail
@@ -38,14 +38,31 @@ log() { tee -a "$L/$1.log" | ts >>"$L/all.log"; }
 mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
 # shellcheck source=tests/m7/wp7/cfclock.sh
 . "$root/tests/m7/wp7/cfclock.sh"
-zget() { curl -s -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$CF/zones/$CF_ZONE_ID$1"; }
-app() { zget /spectrum/apps | jq -c --arg h "$HOST" '[.result[]? | select(.dns.name == $h)]'; }
+# cfget <path>: one Cloudflare API read, retried: a read that times out or answers anything but success:true with a
+# result is tried again, APP_TRIES (3) reads APP_SLEEP (10 s) apart, each logged raw to window.log with curl's code
+# and time. Prints the body, or nothing and returns 2 after the last read. graft-m7f's ninth start (2026-12-08) read
+# the zone's apps as nothing at window-pre, after exactly curl's 30 s, and judged an unchanged app "not one app".
+cfget() {
+  local i r meta body n=${APP_TRIES:-3}
+  for i in $(seq "$n"); do
+    r=$(curl -s -m "${APP_MAX:-30}" -w '\n%{http_code} %{time_total}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$CF$1")
+    meta=${r##*$'\n'}; body=${r%$'\n'*}
+    echo "read $i/$n $1 at $(date -u +%TZ): http ${meta% *} in ${meta#* } s, $(printf %s "$body" | tr '\n' ' ' | head -c 300)" | log window
+    echo "$body" | jq -e '.success == true and .result != null' >/dev/null 2>&1 && { echo "$body"; return 0; }
+    [ "$i" -lt "$n" ] && sleep "${APP_SLEEP:-10}"
+  done
+  return 2
+}
+# app: $HOST's apps on the zone as a JSON array; nothing and 2 when the zone's apps are unreadable after cfget's reads.
+app() { local b; b=$(cfget "/zones/$CF_ZONE_ID/spectrum/apps") || return 2; echo "$b" | jq -c --arg h "$HOST" '[.result[] | select(.dns.name == $h)]'; }
 # The one app's config as the PUT writes it: what before and after must match.
 # Keys sorted, since the API need not answer them in the order the record holds (the drill's stub reorders `dns`).
 conf() { jq -cS '{id, protocol, dns, traffic_type, origin_worker_id}'; }
 # A script's workers.dev URL (EDGE_URL_BASE for the drill).
 edge_url() { echo "${EDGE_URL_BASE:-https://$1.${CF_WORKERS_SUBDOMAIN:?}.workers.dev}"; }
-spectrum() { "$G" ssh spectrum --account "$CLOUDFLARE_ACCOUNT_ID" --zone "$CF_ZONE_ID" --hostname "$HOST" --edge "$1"; }
+# The CLI's own GET and PUT have no read timeout, so a hung call is ended at SPECTRUM_MAX (120 s): in a revert that is
+# one failed try, and the loop tries again.
+spectrum() { timeout "${SPECTRUM_MAX:-120}" "$G" ssh spectrum --account "$CLOUDFLARE_ACCOUNT_ID" --zone "$CF_ZONE_ID" --hostname "$HOST" --edge "$1"; }
 m7p() { bash tests/m7/wp7/m7p.sh "$@"; }
 m7t() { bash tests/m7/wp7/m7t.sh "$@"; }
 sshc() { # $1 key, $2 known_hosts: stock OpenSSH, the slot-A host key pinned
@@ -76,7 +93,8 @@ probe() { # $1: before|after
   out=$(clone "$w/r" "$CANARY_REPO" "$w/c"); rc=$?
   [ $rc != 0 ] && echo "$out" | grep -q "Permission denied (publickey)" \
     && echo "probe $1: random key refused by sshd" || { echo "probe $1: random key: rc $rc $(echo "$out" | tr '\n' ' ' | cut -c1-160)"; ok=1; }
-  out=$(app | jq -c '.[0]' | conf); [ "$out" = "$(jq -c '.[0]' "$L/spectrum-before.json" | conf)" ] \
+  if a=$(app); then out=$(echo "$a" | jq -c '.[0]' | conf); else out="unreadable after ${APP_TRIES:-3} reads"; fi
+  [ "$out" = "$(jq -c '.[0]' "$L/spectrum-before.json" | conf)" ] \
     && echo "probe $1: spectrum app as recorded ($PROD)" || { echo "probe $1: spectrum app $out"; ok=1; }
   if [ -n "${PROBE_HTTP:-}" ]; then out=$("$PROBE_HTTP"); else
     out=$(curl -s -m 60 -w '\n%{http_code}' "$(edge_url "$PROD")/$CANARY_REPO.git/info/refs?service=git-upload-pack" | tr -d '\0' | head -c 65536); fi
@@ -96,7 +114,8 @@ revert() {
   want=$(jq -c '.[0]' "$L/spectrum-before.json" | conf) || { echo "revert: no spectrum-before.json"; return 1; }
   for i in $(seq "${REVERT_TRIES:-40}"); do
     echo "revert try $i: $(spectrum "$PROD" 2>&1 | tail -1)" | log window
-    got=$(app | jq -c '.[0]' | conf)
+    # An unreadable GET (cfget's reads all failed) is a try that did not confirm, not a revert that failed.
+    if a=$(app); then got=$(echo "$a" | jq -c '.[0]' | conf); else got="unreadable"; fi
     if [ "$got" = "$want" ]; then mark "reverted: $HOST origin is $PROD again"; touch "$L/reverted"; return 0; fi
     sleep "${REVERT_SLEEP:-15}"
   done
@@ -170,9 +189,13 @@ window-pre)
   m7p spend >/dev/null 2>&1; sp=$(grep -o 'row spend \$[0-9.]*' "$L/spend.log" | tail -1 | tr -dc '0-9.')
   python3 -c 'import sys; sys.exit(0 if sys.argv[1] and float(sys.argv[1]) < float(sys.argv[2]) else 1)' "$sp" "${WINDOW_UNDER:-2}" \
     || { mark "window-pre: row spend \$${sp:-unknown} is not under \$${WINDOW_UNDER:-2}; no window"; exit 1; }
-  rm -f "$L/spectrum-before.json"; a=$(app); echo "before: $a (row \$$sp)" | log window
-  tag=$(curl -s -m 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$CF/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts" |
-    jq -r --arg s "$PROD" '.result[] | select(.id == $s) | .tag')
+  # Unreadable after cfget's reads is its own exit (9), apart from an app that reads and is wrong (1).
+  rm -f "$L/spectrum-before.json"
+  a=$(app) || { mark "window-pre: $HOST's Spectrum apps unreadable after ${APP_TRIES:-3} reads (window.log); no window"; exit 9; }
+  echo "before: $a (row \$$sp)" | log window
+  tag=$(cfget "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts") \
+    || { mark "window-pre: $PROD's script tag unreadable after ${APP_TRIES:-3} reads (window.log); no window"; exit 9; }
+  tag=$(echo "$tag" | jq -r --arg s "$PROD" '.result[] | select(.id == $s) | .tag')
   echo "$a" | jq -e --arg t "$tag" 'length == 1 and .[0].protocol == "tcp/22" and .[0].traffic_type == "worker"
     and .[0].origin_worker_id == $t and $t != ""' >/dev/null || { mark "window-pre: $HOST is not one tcp/22 app on $PROD"; exit 1; }
   echo "$a" >"$L/spectrum-before.json"
@@ -184,7 +207,9 @@ window)
   # w0 to w4, capped at WIN_MAX; any exit reverts. The watchdog starts before the PUT.
   # Only a recorded app that is still there, under the recorded id: the PUT never becomes a create.
   id=$(jq -r 'if length == 1 then .[0].id else empty end' "$L/spectrum-before.json" 2>/dev/null)
-  [ -n "$id" ] && [ "$(app | jq -r '.[0].id // empty')" = "$id" ] || { mark "window: no recorded app $HOST; no PUT"; exit 1; }
+  [ -n "$id" ] || { mark "window: no recorded app $HOST; no PUT"; exit 1; }
+  a=$(app) || { mark "window: $HOST's Spectrum apps unreadable after ${APP_TRIES:-3} reads; no PUT"; exit 9; }
+  [ "$(echo "$a" | jq -r '.[0].id // empty')" = "$id" ] || { mark "window: no recorded app $HOST; no PUT"; exit 1; }
   # The head w1 and w3 expect: the destination's main, which check.mjs moves past set A's with its push after the
   # restore (graft-m7f's sixth start, 2026-12-07, cloned check's f21ccc0b at w1 and stopped, expecting set A's
   # 41fe16c4). From check.log; else read from the destination over HTTPS with the keep PAT, before the PUT. Neither:
@@ -294,7 +319,7 @@ down)
   bash "$0" canary-del
   [ -f "$L/src-last" ] || SRC_DOWN_FORCE=1 m7p src-down
   m7t down
-  echo "spectrum: $(app)" | log teardown
+  echo "spectrum: $(app || echo "unreadable after ${APP_TRIES:-3} reads")" | log teardown
   for a in "$CLOUDFLARE_ACCOUNT_ID:CLOUDFLARE_API_TOKEN" "$CLOUDFLARE_VAULT_ACCOUNT_ID:CLOUDFLARE_VAULT_API_TOKEN"; do
     t=${a#*:}; curl -s -H "Authorization: Bearer ${!t}" "$CF/accounts/${a%%:*}/tokens?per_page=100" |
       jq -c --arg p "$P" '{tokens_left: [.result[]?.name | select(startswith($p))]}' | log teardown

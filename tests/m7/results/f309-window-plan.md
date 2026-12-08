@@ -449,6 +449,30 @@ git and ssh line of w1 to w3, the probe and the control for real, unstubbed, aga
 All passed (`tests/m7/wp7/sshbed.sh`, which sources `sshc`, `clone` and w1's fsck lines from f309.sh itself). With
 main's `-q` line in place, the bed fails at w1's fsck with exit 4, as the row did [measured, $0].
 
+## The ninth start: no window, stopped at window-pre on an empty Spectrum read
+
+The ninth start (19:40:40Z Cloudflare, main abdc4e7e5, `HOLD_FOR=300`) passed all five pre-hold checks: set B landed
+after the 19:58:00Z cutoff with the orb 60 s ahead; check.mjs passed 14 of 14, with the destination's main
+`6ed33598` after its push; the formats were the committed list; seed-a's creates answered 201; and the vault held 2
+`feed/` objects, with the plan reaching index 12. The pair reached hold at 20:14:55Z Cloudflare, and WP3 cleared the
+zone at 20:16:49Z. Hold released at 20:19:59Z Cloudflare.
+
+`window-pre` then exited 1 at 20:21:46Z orb with "ssh.graftyard.dev is not one tcp/22 app on graft-m3f-edge", and the
+chain tore down: no PUT was sent, and the app's `modified_on` stayed 19:18:10Z. window.log's line was `before:  `, an
+empty value: `app()` printed nothing at all, where a missing app prints `[]`. So the zone's read itself returned no
+JSON. The step ran from 20:21:16Z to 20:21:46Z, exactly curl's 30 s limit, so a GET that timed out is the likely cause
+[inference: the read's body and code were not logged]. The same GET and the scripts read both answered correctly
+after the teardown. Row spend $0.07; the read-back was empty on both accounts [measured].
+
+**Fixed:** every Cloudflare read f309.sh makes of the zone's apps or the scripts' tags (`cfget`) is tried 3 times,
+10 s apart, until it answers `success: true` with a result, and each read is logged to window.log with curl's code and
+time. `app()` returns 2 when all three fail. `window-pre` and `window` mark "unreadable after 3 reads" and exit 9,
+apart from an app that reads and is wrong (exit 1); `probe` and `revert` count an unreadable read as a check or a try
+that did not confirm. The CLI's own Spectrum GET and PUT have no read timeout, so `spectrum` runs under a 120 s
+`timeout`, which a revert counts as one failed try. chaindrill's stub hangs the zone's app reads on request: `slowread`
+(two hang at window-pre, the window still opens and reverts), `unreadable` (three hang: exit 9, no PUT) and
+`slowrevert` (the revert's first two confirming reads hang, and it still confirms graft-m3f-edge).
+
 ## Prerequisites for the GO
 
 - **graft-m3f's `m3-member` PAT is optional** (option (1), above). The probe needs no graft-m3f credential.
