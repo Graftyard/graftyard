@@ -15648,8 +15648,8 @@ by hand on each edge day (F124) working unchanged.
 `f247_a_format_only_the_view_enabled_is_sent_once_the_view_loads`: a format only in the view is refused before load
 (the push goes in 32.1) and sent after (32.2), and a format only the variable lists stays. `tests/m0carried/plant368.py`
 #5 and #6 are caught. `bash tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` pass. Edgeboot's edge
-has no trust anchor, so `load_beside` runs there only in `bash tests/importbed/run.sh`, whose edge has one and reads its
-`Release` view; every BF-65 check passes.
+has no trust anchor, so `load_beside` never runs there. It runs on every request of `bash tests/importbed/run.sh`,
+whose edge has one: every BF-65 check passes, and its 157 requests show no 500 and no trap.
 
 **Flip.**
 - **A test install's variable lists a format its group never enabled, and a member cannot read it.** Then the variable
