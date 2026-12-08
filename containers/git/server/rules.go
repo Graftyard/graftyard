@@ -374,11 +374,11 @@ func signerEnv(dir, email string, k signerKeys, trust *smimeTrust) ([]string, er
 		if err := os.WriteFile(filepath.Join(gnupg, "trustlist.txt"), []byte(trust.list), 0o600); err != nil {
 			return nil, err
 		}
-		if trust.pem != "" {
-			if err := run(trust.pem, "gpgsm", "--batch", "--quiet", "--disable-crl-checks", "--import"); err != nil {
-				return nil, err
-			}
-		}
+		// The import's exit is not read: gpgsm 2.4.9 rejects three of alpine's bundle roots (P-384 keys self-signed
+		// with SHA-256, "a 256 bit hash is not valid for a 384 bit ECC key") and exits 2 though it imported every other
+		// certificate [measured, the container's own bundle]. A certificate it did not import can only fail a
+		// verification, never pass one.
+		run(trust.pem, "gpgsm", "--batch", "--quiet", "--disable-crl-checks", "--import")
 	}
 	allowed := filepath.Join(dir, "allowed")
 	var b strings.Builder
