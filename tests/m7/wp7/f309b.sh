@@ -12,6 +12,9 @@
 # `chain <steps...>` runs them under f309.sh's chain: `$L/cap` (default $3), the window only under WINDOW_UNDER ($2),
 # hold sized from WINDOW_AT, and `down` on any failure. END_BY (an ISO time) ends the chain then, in place of
 # CHAIN_MAX's 3 hours from its start; a WINDOW_AT the chain cannot reach 30 minutes before END_BY is refused at once.
+# WINDOW_AFTER_HOLD (seconds, with no WINDOW_AT) sets the window that long after the pair reaches `hold`. ZONE_OK (a
+# file path) holds the window until the operator creates it, once WP3 confirms no terraform runs on the zone; it is
+# removed at the chain's start, and a clearance not there by the window's time opens no window.
 # `down` reverts the app first, runs window-post when the window failed after its PUT, then m7b.sh's down (the
 # source if `loss` did not tear it down, the destination, the lifeboat's services, the R2 tokens).
 # Test seams: m7b.sh's and f309.sh's; the $0 drill is `DRIVER=f309b bash tests/m7/wp7/chaindrill.sh`.
@@ -39,14 +42,33 @@ src|boat|up|caught|seed-a|cutoff|seed-b|caught-b|loss|export|s3|dst|apply|check)
   m7b "$step"
   ;;
 hold)
+  # shellcheck source=tests/m7/wp7/cfclock.sh
+  . tests/m7/wp7/cfclock.sh
+  # WINDOW_AFTER_HOLD (seconds; the lead's ruling of 2026-12-08: "the pair's window at its hold + 5 minutes"): with no
+  # WINDOW_AT, the window is set when the pair reaches here, that long after it on Cloudflare's clock.
+  if [ -z "${WINDOW_AT:-}" ] && [ -n "${WINDOW_AFTER_HOLD:-}" ]; then
+    t=$(cf_now) || { mark "hold: Cloudflare's Date header unreadable; no window"; exit 1; }
+    WINDOW_AT=$(date -u -d "@$(( t + WINDOW_AFTER_HOLD ))" +%FT%TZ); export WINDOW_AT
+    echo "$WINDOW_AT" >"$L/window-at"; mark "hold: window set to $WINDOW_AT (reached at Cloudflare $(date -u -d "@$t" +%TZ), + $WINDOW_AFTER_HOLD s)"
+  fi
   # Never late (the lead's GO, 2026-12-08): a pair that reaches `hold` more than WINDOW_GRACE (60 s) after WINDOW_AT,
   # on Cloudflare's clock, opens no window and tears down. f309.sh's `hold` alone would open it at once.
   if [ -n "${WINDOW_AT:-}" ]; then
-    # shellcheck source=tests/m7/wp7/cfclock.sh
-    . tests/m7/wp7/cfclock.sh
     t=$(cf_now) || { mark "hold: Cloudflare's Date header unreadable; no window"; exit 1; }
     [ "$t" -le $(( $(date -u -d "$WINDOW_AT" +%s) + ${WINDOW_GRACE:-60} )) ] ||
       { mark "hold: reached at Cloudflare $(date -u -d "@$t" +%TZ), past WINDOW_AT $WINDOW_AT; no window"; exit 1; }
+  fi
+  # ZONE_OK (a file): the window opens only once it exists, which the row's operator creates when WP3 has answered
+  # that no terraform apply or destroy runs on the zone and holds them until the window is reported closed. Not there
+  # by WINDOW_AT + WINDOW_GRACE: no window, and the row tears down (never late).
+  if [ -n "${ZONE_OK:-}" ]; then
+    mark "hold: waiting for the zone's clearance ($ZONE_OK)"
+    dl=$(( $(date -u -d "${WINDOW_AT:?ZONE_OK needs a window time}" +%s) + ${WINDOW_GRACE:-60} ))
+    until [ -f "$ZONE_OK" ]; do
+      t=$(cf_now) && [ "$t" -gt "$dl" ] && { mark "hold: no zone clearance by $(date -u -d "@$dl" +%TZ); no window"; exit 1; }
+      sleep 5
+    done
+    mark "hold: zone cleared: $(head -c 200 "$ZONE_OK")"
   fi
   f309 hold
   ;;
@@ -61,6 +83,8 @@ down)
   ;;
 chain)
   shift
+  # A clearance is this run's only: one left from an earlier run never opens a window.
+  [ -z "${ZONE_OK:-}" ] || rm -f "$ZONE_OK"
   if [ -n "${END_BY:-}" ]; then CHAIN_MAX=$(( $(date -u -d "$END_BY" +%s) - $(date +%s) )) || exit 1; export CHAIN_MAX; fi
   export CHAIN_SCRIPT=$root/tests/m7/wp7/f309b.sh
   export STEP_LIMITS=${STEP_LIMITS:-"build=1800 caught=2100 caught-b=2100 apply=1800 check=1800 hold=3600 window=660"}

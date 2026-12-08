@@ -58,6 +58,8 @@ the destination. Where `up` ran, it starts and stops the lifeboat's services and
 | notcaught | the lifeboat never catches up: `caught` stops the row, and `down` tears the source down |
 | noseb | set B never reaches the lifeboat: `caught-b` stops the row before the loss |
 | endby | `END_BY` too close to `WINDOW_AT`: refused before any step |
+| afterhold | the window set 20 s after `hold`, opened only after the zone's clearance arrives 5 s into the wait |
+| nozone | no clearance (a stale one is removed at the start): no window, no PUT, teardown |
 | joinfail | the destination's site c add fails every time, as a join's 500 does: `dst` stops after 3 tries, with no genesis |
 | rttmiss | the first latency check leaves pair 1-2 unmeasured: one more `sites add` measures it, then one genesis, and the row runs on |
 | rttnever | pair 1-2 is never measured: `dst` stops after 2 more checks, with no genesis |
@@ -88,21 +90,22 @@ m7b shape (precreate, full apply), the row is about $4.1 to $4.5, and the stop b
 - **Wall clock:** 3 hours from the source's `init`.
 - **The window itself:** 10 minutes, with the watchdog at 12 and the schedule at 17, as in F309.
 
-## The window: tomorrow, 2026-12-09, at 16:00Z (09:00 Arizona)
+## The window: five minutes after the pair reaches `hold`
 
-F309's seventh window today runs at 18:45Z, inside graft-m3f's reserved 16:45 to 19:30Z. This window must not overlap
-that reservation. I propose **2026-12-09 at 16:00Z**:
+Ben's direction (2026-12-08): run as soon as possible, with no fixed time unless something needs one. So the row
+starts as soon as the lead reports that F309's eighth window passed w1 to w3. The window is set when the pair reaches
+`hold`, 5 minutes later on Cloudflare's clock (`WINDOW_AFTER_HOLD=300`), and not at the 16:00Z slot proposed earlier.
+The pair reaches `hold` about 1 to 1.5 hours after the start.
 
-- The row starts about 13:00Z, so the pair reaches `hold` by about 15:00Z with an hour of margin. F309's cron and
-  propagation waits took 15 to 40 minutes on earlier starts.
-- 16:00Z is 45 minutes clear of 16:45Z, in case graft-m3f keeps the same slot tomorrow.
-- It falls in Arizona working hours, so the lead and Ben can be reached. The window ruling asks for that.
-- Like F309's, it does not open late. If the pair hasn't reached `hold` by 16:00Z, the row tears down.
+Before the window opens, this thread asks WP3 (the BM-7 self-hosted row) to confirm that no `terraform apply` or
+`destroy` is running on the zone, and to hold any until this thread reports the window closed and reverted, the way
+WP7 does for F309. `hold` waits for that answer (the `ZONE_OK` file, written when WP3 answers). If the answer hasn't
+arrived 60 s after the window's time, no window opens and the row tears down, so the window never opens late.
 
-The operator sets the window (`FRAME.md`, the F309 rulings). An alternative is 14:00Z, with the row starting at 11:00Z.
+The row still stops at $3, the window opens only while the row reads under $2, and every revert layer stays.
 
 **Before it runs:**
-- F309's seventh window has passed. If it failed, its fix comes first, and this row waits.
+- F309's eighth window has passed w1 to w3 (the lead says so). If it failed, its fix comes first, and this row waits.
 - No other thread runs an SSH row, an SSH probe, or a graft-m3f deploy in the window.
 - Today's spend for the install account is counted by hand. A torn-down prefix drops out of `acctcost.py`'s read.
 
