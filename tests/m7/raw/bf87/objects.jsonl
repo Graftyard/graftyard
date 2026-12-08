@@ -1,0 +1,18 @@
+{"archive": "00000000000000000001-00000000000000000001", "format": 1, "bytes": 121, "b_same": true}
+{"archive": "00000000000000000002-00000000000000000005", "format": 2, "bytes": 848, "b_same": true}
+{"archive": "00000000000000000006-00000000000000000007", "format": 2, "bytes": 468, "b_same": true}
+{"archive": "00000000000000000008-00000000000000000016", "format": 2, "bytes": 1352, "b_same": true}
+{"archive": "00000000000000000017-00000000000000000029", "format": 2, "bytes": 2954, "b_same": true}
+{"archive": "00000000000000000030-00000000000000000031", "format": 2, "bytes": 432, "b_same": true}
+{"inline": "00000000000000000019-0", "bytes": 202, "a": true, "b": true}
+{"inline": "00000000000000000020-0", "bytes": 21131, "a": true, "b": true}
+{"inline": "00000000000000000021-0", "bytes": 21156, "a": true, "b": true}
+{"inline": "00000000000000000022-0", "bytes": 21121, "a": true, "b": true}
+{"inline": "00000000000000000023-0", "bytes": 21123, "a": true, "b": true}
+{"inline": "00000000000000000024-0", "bytes": 21126, "a": true, "b": true}
+{"inline": "00000000000000000025-0", "bytes": 21121, "a": true, "b": true}
+{"inline": "00000000000000000026-0", "bytes": 21126, "a": true, "b": true}
+{"inline": "00000000000000000027-0", "bytes": 21125, "a": true, "b": true}
+{"inline": "00000000000000000028-0", "bytes": 21125, "a": true, "b": true}
+{"inline": "00000000000000000029-0", "bytes": 21127, "a": true, "b": true}
+{"inline_keys": 11, "equal_to_the_log_in_a_and_b": 11}

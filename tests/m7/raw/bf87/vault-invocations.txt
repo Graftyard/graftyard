@@ -1,0 +1,19 @@
+Counter({'exceededCpu': 24, None: 8, 'exception': 6, 'ok': 3})
+13:50:31 None None None vault pass objects=0 backfilled=0 packs=0 snapshots=0 existed=0 missed=0 probes=0 deleted=0 stripped=0 at=- lag_ms=- chains=0 owed=0 gc=0 missed_total
+13:50:42 None None None vault pass objects=0 backfilled=0 packs=0 snapshots=0 existed=0 missed=0 probes=0 deleted=0 stripped=0 at=- lag_ms=- chains=0 owed=0 gc=0 missed_total
+13:52:11 None None None vault pass objects=1 backfilled=1 packs=24 snapshots=10 existed=6 missed=0 probes=0 deleted=0 stripped=0 at=29945630.0 lag_ms=52430 chains=11 owed=129
+13:52:11 None None None vault pass objects=0 backfilled=1 packs=6 snapshots=0 existed=34 missed=0 probes=0 deleted=0 stripped=0 at=29945630.0 lag_ms=89464 chains=11 owed=129 
+13:52:11 ok 206 42228 * * * * *
+13:53:13 None None None vault pass objects=2 backfilled=4 packs=37 snapshots=3 existed=0 missed=0 probes=0 deleted=0 stripped=0 at=29945631.1 lag_ms=71192 chains=13 owed=786 
+13:53:14 None None None vault pass objects=0 backfilled=4 packs=0 snapshots=0 existed=40 missed=0 probes=0 deleted=0 stripped=0 at=29945631.1 lag_ms=89593 chains=13 owed=786 
+13:53:15 ok 88 45896 * * * * *
+13:54:04 None None None vault pass objects=1 backfilled=42 packs=1 snapshots=3 existed=36 missed=0 probes=0 deleted=0 stripped=0 at=29945633.0 lag_ms=29611 chains=15 owed=256
+13:54:07 None None None vault pass objects=2 backfilled=2 packs=40 snapshots=0 existed=0 missed=0 probes=0 deleted=0 stripped=0 at=29945632.1 lag_ms=73404 chains=14 owed=2049
+13:54:08 ok 2654 218680 * * * * *
+13:56:41 exception 27486 132229 * * * * *
+14:01:38 exception 357 9032 * * * * *
+14:07:36 exception 11044 67244 * * * * *
+14:07:36 exception 1004 7663 * * * * *
+14:07:37 exception 17964 128147 * * * * *
+14:12:48 exception 1284 18988 * * * * *
+first exceededCpu 13:56:41 last 14:23:45
