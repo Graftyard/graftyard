@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha1"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,24 +22,32 @@ import (
 //     last line whose pattern matches it, as GHES's rule does, and the answer is those lines' owners, once per line. A
 //     pattern is a gitignore pattern, so `git check-ignore --no-index` decides whether one line matches a path.
 //   - Signed: every commit base..head carries a signature `git verify-commit` accepts against the keys the caller
-//     passed for that commit's committer address, and only those: GPG keys in a fresh keyring, SSH keys as allowed
-//     signers for that address, and S/MIME certificates in a fresh gpgsm keybox trusted as roots.
+//     passed for that commit's committer address, and only those: GPG keys in a fresh keyring and SSH keys as allowed
+//     signers for that address. An S/MIME signature counts for an address the caller marked `x509` when gpgsm
+//     verifies it to a root of the container's CA bundle or of the install's `roots` (F227, `design/SHARED.md`,
+//     "S/MIME roots"), and the signing certificate's subjectAltName names the committer address. No CRL is read.
 //
 // Nothing joins the repository.
 
 type rulesReq struct {
 	Base string `json:"base"`
 	Head string `json:"head"`
-	// Keys by committer address, lowercased: what the edge read of the verified accounts' GPG keys (armored), SSH keys
-	// (`ssh-ed25519 AAAA...`), and S/MIME certificates (PEM).
+	// Keys by committer address, lowercased: what the edge read of the verified accounts' GPG keys (armored) and SSH
+	// keys (`ssh-ed25519 AAAA...`), and whether an S/MIME signature may count for the address.
 	Keys map[string]signerKeys `json:"keys"`
+	// The install's custom S/MIME roots (PEM), trusted beside the CA bundle.
+	Roots []string `json:"roots"`
 }
 
 type signerKeys struct {
-	Gpg   []string `json:"gpg"`
-	Ssh   []string `json:"ssh"`
-	Smime []string `json:"smime"`
+	Gpg  []string `json:"gpg"`
+	Ssh  []string `json:"ssh"`
+	X509 bool     `json:"x509"`
 }
+
+// caBundle is the system's roots, Debian's ca-certificates as GHES's are (alpine's package installs the same Mozilla
+// set); a test points it elsewhere.
+var caBundle = "/etc/ssl/certs/ca-certificates.crt"
 
 type ownedLine struct {
 	Pattern string   `json:"pattern"`
@@ -84,7 +96,7 @@ func handleRules(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "%v", err)
 		return
 	}
-	unsigned, committers, err := firstUnsigned(rp, req.Base, req.Head, req.Keys)
+	unsigned, committers, err := firstUnsigned(rp, req.Base, req.Head, req.Keys, req.Roots)
 	if err != nil {
 		fail(w, 500, "%v", err)
 		return
@@ -194,7 +206,7 @@ func gitAllowExit(dir string, opts []string, stdin string, args ...string) ([]by
 
 // firstUnsigned is the first commit base..head that is not signed by a key passed for its committer's address, or
 // "" when every one is, and every committer address of base..head.
-func firstUnsigned(rp, base, head string, keys map[string]signerKeys) (string, []string, error) {
+func firstUnsigned(rp, base, head string, keys map[string]signerKeys, roots []string) (string, []string, error) {
 	list, err := git(rp, nil, nil, "rev-list", "--format=%H %ce", "--no-commit-header", head, "--not", base)
 	if err != nil {
 		return "", nil, err
@@ -205,6 +217,17 @@ func firstUnsigned(rp, base, head string, keys map[string]signerKeys) (string, [
 	}
 	defer os.RemoveAll(tmp)
 	envs := map[string][]string{}
+	var trust *smimeTrust
+	// gpgsm's trust check runs in a gpg-agent per home, which reads its trustlist; each is stopped with its home.
+	defer func() {
+		for e, env := range envs {
+			if env != nil && keys[e].X509 {
+				kill := exec.Command("gpgconf", "--kill", "all")
+				kill.Env = append(os.Environ(), env[1:]...)
+				kill.Run()
+			}
+		}
+	}()
 	committers := []string{}
 	unsigned := ""
 	for _, l := range strings.Split(strings.TrimSpace(string(list)), "\n") {
@@ -216,7 +239,12 @@ func firstUnsigned(rp, base, head string, keys map[string]signerKeys) (string, [
 		env, ok := envs[email]
 		if !ok {
 			committers = append(committers, email)
-			env, err = signerEnv(filepath.Join(tmp, fmt.Sprintf("s%d", len(envs))), email, keys[email])
+			if keys[email].X509 && trust == nil {
+				if trust, err = trustOf(roots); err != nil {
+					return "", nil, err
+				}
+			}
+			env, err = signerEnv(filepath.Join(tmp, fmt.Sprintf("s%d", len(envs))), email, keys[email], trust)
 			if err != nil {
 				return "", nil, err
 			}
@@ -225,19 +253,100 @@ func firstUnsigned(rp, base, head string, keys map[string]signerKeys) (string, [
 		if unsigned != "" {
 			continue
 		}
-		if env == nil {
-			unsigned = c
-		} else if _, err := git(rp, env[1:], nil, "-c", env[0], "verify-commit", c); err != nil {
+		if env == nil || !verified(rp, env, c, email) {
 			unsigned = c
 		}
 	}
 	return unsigned, committers, nil
 }
 
-// signerEnv builds a GPG home and an SSH allowed-signers file holding only `email`'s keys, and answers the git
-// config and environment `verify-commit` runs with, or nil when the address has no key at all.
-func signerEnv(dir, email string, k signerKeys) ([]string, error) {
-	if len(k.Gpg)+len(k.Ssh)+len(k.Smime) == 0 {
+// verified is whether `git verify-commit` accepts c under env, and for an S/MIME signature whether the signing
+// certificate's subjectAltName names `email`: GHES matches the committer address to the certificate as GPG matches
+// it to the key's identities, and a subject `emailAddress` does not count [inference: RFC 8550, 3; GHES 3.22's
+// docs name the address in the certificate, not the field].
+func verified(rp string, env []string, c, email string) bool {
+	cmd := exec.Command("git", "-c", env[0], "verify-commit", "--raw", c)
+	cmd.Dir = rp
+	cmd.Env = append(append(os.Environ(), ident...), env[1:]...)
+	var status bytes.Buffer
+	cmd.Stderr = &status
+	if cmd.Run() != nil {
+		return false
+	}
+	sig, err := git(rp, nil, nil, "cat-file", "commit", c)
+	if err != nil {
+		return false
+	}
+	if !bytes.Contains(sig, []byte("\ngpgsig -----BEGIN SIGNED MESSAGE-----")) {
+		return true
+	}
+	fpr := ""
+	for _, l := range strings.Split(status.String(), "\n") {
+		if f := strings.Fields(l); len(f) > 2 && f[0] == "[GNUPG:]" && f[1] == "VALIDSIG" {
+			fpr = f[2]
+		}
+	}
+	if fpr == "" {
+		return false
+	}
+	export := exec.Command("gpgsm", "--batch", "--export", fpr)
+	export.Env = append(os.Environ(), env[1:]...)
+	der, err := export.Output()
+	if err != nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return false
+	}
+	for _, a := range cert.EmailAddresses {
+		if strings.EqualFold(a, email) {
+			return true
+		}
+	}
+	return false
+}
+
+// smimeTrust is what every S/MIME signer's home imports: the bundle's and the install's roots as one PEM, and the
+// gpgsm trustlist naming each by its SHA-1 fingerprint.
+type smimeTrust struct {
+	pem, list string
+}
+
+// trustOf reads the CA bundle and appends `roots`. A root that does not parse is left out: `decide` admitted only CA
+// certificates, so none is expected.
+func trustOf(roots []string) (*smimeTrust, error) {
+	bundle, err := os.ReadFile(caBundle)
+	if err != nil {
+		return nil, fmt.Errorf("the CA bundle: %v", err)
+	}
+	var t smimeTrust
+	var p, l strings.Builder
+	rest := []byte(string(bundle) + "\n" + strings.Join(roots, "\n"))
+	for {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(b.Bytes); err != nil {
+			continue
+		}
+		pem.Encode(&p, b)
+		fmt.Fprintf(&l, "%X S relax\n", sha1.Sum(b.Bytes))
+	}
+	t.pem, t.list = p.String(), l.String()
+	return &t, nil
+}
+
+// signerEnv builds a GPG home and an SSH allowed-signers file holding only `email`'s keys, and for an `x509` address a
+// gpgsm keybox trusting `trust`'s roots, and answers the git config and environment `verify-commit` runs with, or nil
+// when the address may sign with nothing.
+func signerEnv(dir, email string, k signerKeys, trust *smimeTrust) ([]string, error) {
+	if len(k.Gpg)+len(k.Ssh) == 0 && !k.X509 {
 		return nil, nil
 	}
 	gnupg := filepath.Join(dir, "gnupg")
@@ -258,24 +367,18 @@ func signerEnv(dir, email string, k signerKeys) ([]string, error) {
 			return nil, err
 		}
 	}
-	for _, c := range k.Smime {
-		if err := run(c, "gpgsm", "--batch", "--quiet", "--disable-crl-checks", "--import"); err != nil {
+	if k.X509 {
+		if err := os.WriteFile(filepath.Join(gnupg, "gpgsm.conf"), []byte("disable-crl-checks\n"), 0o600); err != nil {
 			return nil, err
 		}
-		// The certificate is the signer's own: trust it as a root, so verification does not look past it.
-		fpr, err := smimeFingerprint(gnupg)
-		if err != nil {
+		if err := os.WriteFile(filepath.Join(gnupg, "trustlist.txt"), []byte(trust.list), 0o600); err != nil {
 			return nil, err
 		}
-		f, err := os.OpenFile(filepath.Join(gnupg, "trustlist.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			return nil, err
+		if trust.pem != "" {
+			if err := run(trust.pem, "gpgsm", "--batch", "--quiet", "--disable-crl-checks", "--import"); err != nil {
+				return nil, err
+			}
 		}
-		fmt.Fprintf(f, "%s S relax\n", fpr)
-		f.Close()
-	}
-	if len(k.Smime) > 0 {
-		os.WriteFile(filepath.Join(gnupg, "gpgsm.conf"), []byte("disable-crl-checks\n"), 0o600)
 	}
 	allowed := filepath.Join(dir, "allowed")
 	var b strings.Builder
@@ -287,25 +390,4 @@ func signerEnv(dir, email string, k signerKeys) ([]string, error) {
 	}
 	// The first element is the one `-c` git takes; the rest is the environment.
 	return []string{"gpg.ssh.allowedSignersFile=" + allowed, "GNUPGHOME=" + gnupg}, nil
-}
-
-// smimeFingerprint is the fingerprint of the last certificate in the keybox, the one just imported.
-func smimeFingerprint(gnupg string) (string, error) {
-	cmd := exec.Command("gpgsm", "--batch", "--with-colons", "--with-fingerprint", "--list-keys")
-	cmd.Env = append(os.Environ(), "GNUPGHOME="+gnupg)
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	var last string
-	for _, l := range strings.Split(string(out), "\n") {
-		f := strings.Split(l, ":")
-		if len(f) > 9 && f[0] == "fpr" {
-			last = f[9]
-		}
-	}
-	if last == "" {
-		return "", fmt.Errorf("no S/MIME certificate imported")
-	}
-	return last, nil
 }

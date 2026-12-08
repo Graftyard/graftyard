@@ -544,12 +544,18 @@ fn b64(s: &str) -> Option<Vec<u8>> {
 
 /// An `xs:dateTime` in UTC (`Z` or `+00:00`, optional fractional seconds, kept to the millisecond) as a `Timestamp`.
 fn time(s: &str) -> Result<Timestamp, SamlError> {
+    utc_ms(s).map(Timestamp).ok_or(SamlError::Time)
+}
+
+/// Milliseconds since the epoch of `YYYY-MM-DDTHH:MM:SS[.fff](Z|+00:00)`, or `None` (also `crate::smime`'s, for an
+/// X.509 time it writes in this form).
+pub(crate) fn utc_ms(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     let num = |r: core::ops::Range<usize>| -> Option<u64> {
         let d = b.get(r)?;
         d.iter().all(u8::is_ascii_digit).then(|| d.iter().fold(0, |a, c| a * 10 + u64::from(c - b'0')))
     };
-    let parsed = (|| {
+    (|| {
         if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
             return None;
         }
@@ -581,8 +587,7 @@ fn time(s: &str) -> Result<Timestamp, SamlError> {
         let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
         let days = era * 146_097 + doe - 719_468;
         Some(((days * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms)
-    })();
-    parsed.map(Timestamp).ok_or(SamlError::Time)
+    })()
 }
 
 /// Exclusive XML canonicalization without comments of the subtree at `apex`, leaving out the subtree `skip` (the

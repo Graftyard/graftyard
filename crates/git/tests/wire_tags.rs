@@ -388,6 +388,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         git::deployments::DeploymentEvent, git::deployments::DeploymentState, git::run_checks::RunChecksErr,
         // M7-WP14's container registry (Authz 0x12.27): inside `AuthzEvent::Package`.
         id::packages::PackageEvent,
+        // F227's S/MIME roots (Authz 0x12.28): inside `AuthzEvent::SmimeRoot`.
+        id::smime::SmimeEvent,
     }
 }
 

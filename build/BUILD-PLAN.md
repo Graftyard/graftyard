@@ -2301,6 +2301,8 @@ Added by the operator (`FRAME.md`, "Operator decision, 2026-12-03, the plan's ga
 - F266: a `POST /git/commits` with no `author` names the caller's verified address, not the noreply one. The noreply form stays for Apps and for users with no verified address.
 - M7-WP11 is done but S/MIME (F227).
 
+**F227, S/MIME roots (2026-12-08), at $0 on `m7-smime`:** GHES's trust store for S/MIME signatures (`design/SHARED.md`, "S/MIME roots"). The git cache's `/rules` trusts its container's `ca-certificates` bundle plus the install's custom roots, verifies through intermediates the signature carries, and requires the signing certificate's subjectAltName to be the committer address. The roots are rows on the install's `Authz` chain (0x12.28), written by a site admin through `/api/graftyard/v1/admin/smime-roots`; the edge marks every verified committer as allowed to sign with S/MIME once 0x12.28 is enabled. `crates/identity/tests/smime.rs` (each refusal, the follower check, the fold's bytes, committed history replayed on a fresh follower) and `TestRules` (the install's root through an intermediate, a bundle root, an untrusted root, a SAN naming another address, the address in another case) pass; plant385. BF-83's S/MIME case is the hosted row, after the lead's GO.
+
 ### M7-WP12. Operations: GC, crons, metrics, paging, and the readiness probe
 
 Added by the operator (`FRAME.md`, "Operator decision, 2026-12-03, the plan's gaps get homes"). `design/DESIGN.md`, "Stack" and "Failure modes", names each of these. The plan credited object GC to M1-WP1 without building it, and M3 and M5 closed with `graft-ops`'s Cloudflare API crons unbuilt (`workers/ops/src/lib.rs`).
