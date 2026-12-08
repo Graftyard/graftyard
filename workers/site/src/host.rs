@@ -4562,14 +4562,22 @@ impl<F: Family> Host<F> {
             // about 1.3 s of every merge (`tests/m2/results/m2-wp6.md`, "Merge latency").
             let began = now_ms();
             let joined = h.core.borrow().as_ref().map(|c| c.join.clone());
+            #[cfg(feature = "test-faults")]
+            let want_id = want.id;
+            #[cfg(feature = "test-faults")]
+            let k = &Cell::new(0u32);
             let one = |chain: graftyard_types::ChainId| {
                 let (env, hedges, install, joined) = (&h.env, &h.stats, &h.install_record, joined.as_ref());
+                #[cfg(feature = "test-faults")]
+                let k = k.replace(k.get() + 1);
                 async move {
                     let t0 = now_ms();
+                    let hedged = &Cell::new(graftyard_lookup::Hedged::First);
                     let q = &json!({ "q": { "dep": true } });
                     // `dep-hedge`: a read with no answer within its chain's delay (its p90 here, up to DEP_HEDGE) sends a second.
                     let read = |record: graftyard_types::PlacementRecord| async move {
                         let (r, how) = crate::lookup::call_hedged(env, chain, &record, "/read", q).await;
+                        hedged.set(how);
                         if how != graftyard_lookup::Hedged::First {
                             let mut s = hedges.borrow_mut();
                             s.dep_hedges[0] += 1;
@@ -4579,7 +4587,7 @@ impl<F: Family> Host<F> {
                     };
                     let got =
                         read_dep_under(joined, install, chain, read, || crate::release::record_for(env, chain)).await;
-                    match got {
+                    let (dep, row) = match &got {
                         Ok((v, _)) => {
                             let bytes = v.get("value").and_then(Value::as_str).and_then(unhex);
                             match bytes.map(|b| F::dep(chain, &b)) {
@@ -4592,7 +4600,33 @@ impl<F: Family> Host<F> {
                             }
                         }
                         Err(e) => (None, json!({ "chain": chain, "error": e })),
-                    }
+                    };
+                    // F334's single-entry trace (`tests/m7/wp4/entrytrace.py`), test installs: the `DepsWanted` this
+                    // read answers and `k`, its place in the batch's issue order; on this isolate's clock its
+                    // emission, the batch's reads' start, this read's start and its answer; how its hedge ended (0
+                    // first, 1 asked, 2 won); and `at`, the callee's own clock at its handler's start, its read's start
+                    // and its reply (`member::read_tail`). `each_at_once` issues the batch's posts in one turn, whose
+                    // clock does not move, so `posted` is that turn's time: no timer is taken to read a later one,
+                    // since one per read would queue each post behind the isolate's inputs and space the posts out.
+                    #[cfg(feature = "test-faults")]
+                    let row = {
+                        let mut row = row;
+                        let how = match hedged.get() {
+                            graftyard_lookup::Hedged::First => 0,
+                            graftyard_lookup::Hedged::Asked => 1,
+                            graftyard_lookup::Hedged::Won => 2,
+                        };
+                        row["want"] = json!(want_id);
+                        row["k"] = json!(k);
+                        row["emitted"] = json!(emitted);
+                        row["began"] = json!(began);
+                        row["posted"] = json!(t0);
+                        row["answered"] = json!(now_ms());
+                        row["hedge"] = json!(how);
+                        row["at"] = got.as_ref().ok().map_or(Value::Null, |(v, _)| v["at"].clone());
+                        row
+                    };
+                    (dep, row)
                 }
             };
             let (deps, reads): (Vec<_>, Vec<_>) = each_at_once(&want.chains, one).await.into_iter().unzip();

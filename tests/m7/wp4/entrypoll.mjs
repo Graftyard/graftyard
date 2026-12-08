@@ -1,0 +1,47 @@
+// F334's single-entry trace row (`tests/m7/results/m7-wp4-bf62.md`, "One leader's speed on BF-62's mix", step 1; the
+// lead's GO, 2026-12-08): from `cal`'s start to the row's end, every EVERY ms (5,000) each voter's new test-faults
+// `/deps_log` rows (each entry's dependency reads with their `DepsWanted` id, post, answer and the callee's clock) and
+// its `Cut` (29), `AppendQueued` (12) and `Applied` (4) trace rows, one JSON line per pull to OUT:
+// {t, site, role, term, deps: [...]} or {t, site, role, term, trace: [...]}. Read by `entrytrace.py`.
+//   M7W4=~/.graft-m7cal P=graft-m7cal GRAFT_TOOLS_EDGE=... node tests/m7/wp4/entrypoll.mjs OUT
+import { existsSync, readFileSync } from "node:fs";
+
+const out = process.argv[2];
+const EVERY = Number(process.env.EVERY ?? 5000);
+const marks = `${process.env.HOME}/.cache/${(process.env.P ?? "graft-m7cal").replace(/^graft-/, "")}/marks.log`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const done = () => existsSync(marks) && /chain: (down|done|exit)/.test(readFileSync(marks, "utf8"));
+const started = () => existsSync(marks) && /chain: cal/.test(readFileSync(marks, "utf8"));
+
+while (!started() || done()) {
+  if (done()) process.exit(0);
+  await sleep(10_000);
+}
+// The install's files exist only once `prep` and `seed` ran, so the shared helpers load now.
+const lib = await import(process.cwd() + "/tests/m7/wp4/lib.mjs");
+const chain = `repo:${lib.seed.repo}`;
+// Per site: the last `deps_log` row (`seq`) and trace time read. A voter whose isolate reset keeps its `deps_log`
+// (SQL) but starts a new ring, whose times are all later.
+const after = [0, 0, 0], since = [0, 0, 0];
+for (;;) {
+  const t = Date.now(), last = done();
+  const sts = await lib.statuses(chain).catch(() => []);
+  for (const s of sts) {
+    const head = { t, site: s.site, role: s.role ?? s.error?.slice(0, 40) ?? null, term: s.term ?? null };
+    for (let page = 0; page < 20; page++) {
+      const r = await lib.voter(chain, s.site, `/deps_log?after=${after[s.site]}&limit=50`, undefined, 30_000).catch((e) => ({ v: String(e).slice(0, 120) }));
+      if (!Array.isArray(r.v)) { lib.row(out, { ...head, depsError: r.v }); break; }
+      if (!r.v.length) break;
+      after[s.site] = r.v[r.v.length - 1].seq;
+      lib.row(out, { ...head, deps: r.v });
+      if (r.v.length < 50) break;
+    }
+    const r = await lib.voter(chain, s.site, `/trace?since=${since[s.site]}&kinds=4,12,29`, undefined, 30_000).catch((e) => ({ v: String(e).slice(0, 120) }));
+    if (Array.isArray(r.v)) {
+      if (r.v.length) since[s.site] = r.v[r.v.length - 1][0];
+      lib.row(out, { ...head, trace: r.v });
+    } else lib.row(out, { ...head, traceError: r.v });
+  }
+  if (last) break;
+  await sleep(Math.max(0, EVERY - (Date.now() - t)));
+}
