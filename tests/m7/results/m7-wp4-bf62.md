@@ -3445,3 +3445,86 @@ load's tail) [measured]:
 - That is a correlation. Both follow the offered load, so whether the held calls slow the sends, or a third cause slows
   both, this row does not settle. The loop lagged up to 3 s with CPU at a third of a core, so what holds the turns is
   not CPU that Workers bills.
+
+## F334 row (7): the work split, and a leader that drained 152 calls a second (2026-12-08, graft-m7cal, branch `f334-ab` `8ef60df3`, the lead's GO)
+
+**Answer.** The A/B half did not run. Before the load, `fitSteps` priced the three planned steps at USD_PER_M ($189 a
+million) and projected $5.99 against CAL_STOP_LOAD 5.2, so it kept `50:45,100:90` and dropped the hold step
+(`cal.jsonl`'s `fit`). The poll's knob stayed `hold=off` through the load, so whether the held calls slow the round is
+still open. The row did split the leader's CPU per call into its member work: at 100/s, rendering replies is about 20%,
+applying entries about 10%, deciding commands about 6%, and the rest, about 60%, is request handling with no member
+work in it [measured]. The same build drained 152 answered write calls a second at 100/s, against row (6)'s 83, on 364
+ms of CPU a second (2.40 ms a call) [measured]. Raw: `tests/m7/raw/bf62-f334g/`. Split: `tests/m7/wp4/drain.py` and
+`tests/m7/wp4/worksplit.py`.
+
+960 users, `CAL_STEPS=50:45,100:90,100:90` (kept `50:45,100:90`), standard-4, STOP 6, CAL_STOP_LOAD 5.2, torn down on
+exit. The build is main `fdbbac7f` plus `8ef60df3` (the work lines and the knob, test installs). The row's last read
+was $4.11 at 10:11:28Z, and teardown read back nothing left. The load cost $1.27, $114 a million commands. Times
+below are Cloudflare's, 61.7 s behind the orb's by the tools edge's `Date` header. By the load's samples, 50/s ran
+from 09:52:05Z and 100/s from 09:52:50 to 09:54:20Z. The group held term 2 and no voter reset.
+
+- `poll.jsonl.gz`: `abpoll.mjs`'s 10 s reads of every voter's `/stats?summary=1&reset=1`, with the round's
+  percentiles, its clock offset and its switch time;
+- `leader-events.jsonl.gz`: every Workers Logs invocation of the leader's object (site a) from 09:51:30 to
+  09:55:40Z, 50,249 events with none capped (`doev.py`, 500 ms windows), with its `work` and `webhooks cursor` lines;
+  request ids are replaced by numbers that keep the join;
+- the rest as in row (6), except `lines.jsonl`, which this row did not pull.
+
+**Where a call's CPU goes, by the member work its invocation did** (`worksplit.py`, which classes each invocation by
+its `work` lines) [measured]:
+
+| Class | 50/s: ms a call | Share | 100/s: ms a call | Share | Unit cost at 100/s |
+| --- | --- | --- | --- | --- | --- |
+| Client `/commit`, no member work (admit, hold, shed, reply) | 0.81 | 29% | 0.88 | 36% | 0.6 ms an invocation |
+| Apply (an entry, with its resolves and renders) | 0.50 | 18% | 0.37 | 16% | 35 ms an entry of 84 events |
+| Render only | 0.24 | 8% | 0.34 | 14% | 0.56 ms a reply |
+| `/outcome` waits, no member work | 0.02 | 1% | 0.31 | 13% | 0.35 ms an invocation |
+| Reads | 0.60 | 21% | 0.19 | 8% | |
+| `/raft`, no member work | 0.41 | 14% | 0.16 | 7% | |
+| Decide (an entry appended) | 0.15 | 5% | 0.10 | 4% | 0.18 ms a command, 130 an entry |
+| The consumers' alarm and the rest | 0.11 | 4% | 0.05 | 3% | |
+| All | 2.82 | | 2.40 | | |
+
+- A least-squares fit of each invocation's CPU on its route and its counts prices one reply rendered at 0.45 to 0.51
+  ms, wherever it ran, and one command decided at 0.17 to 0.19 ms. Renders are 0.9 a call, so rendering is 15 to 19%
+  of the leader's CPU, deciding 6%, and resolving tickets 6 to 7%. Applying the statements, the rest of an apply
+  invocation, is about 10% [inference: the apply class less its renders].
+- At 100/s, 41% of the CPU ran in invocations of 50 ms or more, the longest 238 ms. 79% of the render-only class's CPU
+  ran in them, as each held reply's render runs when its entry applies. None ran at 50/s.
+
+**The commit wait is the queue, and the queue follows the dependency reads** [measured unless marked]:
+- At 100/s the leader's `commitMs` p50 rose from 731 ms to 3.2 to 4.8 s. `queueMs` (admission to the append of the
+  entry carrying the command) was 75 to 96% of it, p50 1.7 to 4.6 s. `roundMs` (append to apply) rose only from 200
+  to 390 to 480 ms, and `confirmMs` stayed at 23 to 117 ms.
+- `heldAtAppend` read 2 from 09:53:14Z on, so the leader held two frozen batches behind the entry in flight.
+  `cycleMs` (append to append) rose from 235 to 420 to 736 ms.
+- `depsMs` `all` p50 rose from 130 to 295 ms at 50/s, then to 1.0 to 1.7 s at 100/s. Its `names` and `tokens` reads,
+  about one a command, reached p50 1,000 ms, which is DEP_HEDGE. `authz` stayed at 25 to 180 ms.
+- Over the 15 leader samples under load, the cycle tracks `deps:all` at r 0.88. `deps:all` tracks the leader's open
+  client handlers at r 0.94, so this row cannot say which drives which. A cycle that stays read-bound with two batches
+  held is `read-ahead`'s first flip (`decisions/DECISIONS.md`) [inference: the samples' p50s, not one entry's trace].
+- Follower transit p50 = 77 ms + 1.99 ms × the leader's open inbound handlers (r 0.83, 52 samples); row (6) read 102
+  ms + 4.74 ms.
+
+**The same build drained 1.8 times row (6)'s rate, and this row does not say why** [measured]:
+- 100/s: 151.8 answered write calls a second (89.9 harness commands), against row (6)'s 83.1 (56.0). 10 s windows
+  peaked at 176.6, on 470 ms of CPU a second. The leader shed 9,757 new commands against row (6)'s 29,085, and the
+  clients saw 720 503s against 3,838.
+- Offered calls at 100/s were 172 a second against row (6)'s 131, from the same driver and step. Answered and retried
+  calls both count, so fewer sheds mean fewer retries [inference]. What shed less is not split [unverified].
+- The leader's wasm peaked at 109.6 MB at 09:54:25Z, over the design's "near 100 MB", with no reset. Its open client
+  handlers peaked at 791 (`high`) against row (6)'s 832.
+
+**The drain after levers 1 and 2** [inference from the measured split]:
+- This row's 100/s calls are 1.69 a harness command (151.8 for 89.9). At 2.40 ms a call, 70% of the one thread
+  answers about 290 calls a second, about 170 harness commands.
+- Lever 1 (no held calls): the `/outcome` waits (0.31 ms, 13%) go. A held reply is still rendered when its entry
+  applies, so its render stays. About 2.1 ms a call: about 335 calls or 200 harness commands a second.
+- Lever 2 (decide, apply and render, 0.81 ms a call, 34%): halved on top of lever 1, about 1.7 ms a call, so about
+  415 calls or 245 harness commands a second.
+- 300 harness commands a second (about 510 calls) needs about 1.4 ms a call. Below that, the request path itself
+  bounds it: a client `/commit` invocation with no member work in it averages 0.6 ms, 0.88 ms a call.
+- The estimate rests on this row's 2.40 ms a call. Row (6) read 4.04 ms, with client `/commit` at 2.29 ms a call
+  against 1.39. At row (6)'s cost every figure above falls by 40%. Between the two builds the site and raft code
+  differ only by the work lines and the knob, and the edge by the shed answer for a ref write (`149417bd`). The two
+  rows' difference is not explained [unverified].

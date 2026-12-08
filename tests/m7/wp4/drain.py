@@ -55,7 +55,8 @@ def main(argv):
     cursor = sorted({(e["t"], int(m.group(1)), int(m.group(2)))
                      for e in lead if (m := re.search(r"cursor \d+ read (\d+) lag (\d+)ms", e.get("msg", "")))})
     samples = json.load(gzip.open(f"{raw}/cal-samples.json.gz"))
-    poll = [json.loads(x) for x in gzip.open(f"{raw}/poll.jsonl.gz", "rt")]
+    # `abpoll.mjs` also writes its clock offset and switch time, rows with no voter.
+    poll = [p for x in gzip.open(f"{raw}/poll.jsonl.gz", "rt") if "role" in (p := json.loads(x))]
     day = datetime.datetime.fromtimestamp(inv[0]["t"] / 1000, datetime.UTC).date().isoformat()
     lp = [p for p in poll if p["role"] == "leader"]
     for name, a, b in steps:
