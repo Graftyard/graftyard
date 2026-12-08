@@ -17,7 +17,9 @@
 //             verdicts delivered to it (`/_controller/box/{task}/status`) and read by its harness
 //   a6        A6, after `a5` (its seed file): X's hold released, its session log pushed with a `graftyard/verdict` step
 //             (`GET .../tasks/{id}/log`), `provenance.why` and `/provenance` of Y's line naming Y's session, the
-//             `graftyard/provenance` check run, and `/_graftyard/sessions/<id>` as JSON
+//             `graftyard/provenance` check run, `graftyard_provenance` on Y's commit under the agent media type equal
+//             to `/provenance`'s pull request, sessions and sources (none under the plain one), and
+//             `/_graftyard/sessions/<id>` as JSON
 //   teardown  the hold released, X cancelled, m3-ci unflagged, the repository deleted, graftyard-insights uninstalled
 //
 // Each line appends JSON rows to <out>/<line>.jsonl and prints `VERDICT <line> PASS|FAIL|INCOMPLETE <why>`. No token is
@@ -361,10 +363,24 @@ if (line === "install") {
   const prov = run(await checkRuns(s.yHead), "graftyard/provenance");
   ev({ provenance_run: prov && { title: prov.output?.title, summary: short(prov.output?.summary) } });
   check(!!prov && (prov.output?.summary ?? "").includes(s.Y), "the graftyard/provenance check run lists Y's session");
+  // A6 step 2 (AM3-WP6, `graftyard_api::trust::with_provenance`): Y's commit under the agent media type carries
+  // `/provenance`'s body for the commit without `commit` and `lines`, so the same pull request, sessions and sources.
   const c = await api("GET", `${V3}/commits/${s.yHead}`, admin, undefined, { accept: AGENT_MT });
-  ev({ commit_agent_mt: c.status, graftyard_provenance: c.body?.graftyard_provenance ?? null });
-  // No crate renders `graftyard_provenance` on a commit yet (rg, 2026-12-03); recorded, not judged.
-  if (!c.body?.graftyard_provenance) gap("GET .../commits/{sha} under the agent media type has no graftyard_provenance (not built)");
+  const gp = c.body?.graftyard_provenance ?? null;
+  ev({ commit_agent_mt: c.status, sha: c.body?.sha, graftyard_provenance: gp });
+  const ids = (v) => JSON.stringify((v?.sessions ?? []).map((x) => x.id));
+  check(c.status === 200 && c.body?.sha === s.yHead && !!gp && !("commit" in gp) && !("lines" in gp),
+    "GET .../commits/{Y} under the agent media type carries graftyard_provenance, without commit and lines");
+  check(gp?.pr?.number === s.n && JSON.stringify(gp?.pr) === JSON.stringify(p.body?.pr),
+    "graftyard_provenance names Y's pull request, the same as /provenance's", { pr: gp?.pr });
+  check((gp?.sessions ?? []).some((x) => x.id === s.Y) && ids(gp) === ids(p.body),
+    "graftyard_provenance names Y's session, the same sessions as /provenance's", { sessions: ids(gp) });
+  check((gp?.sources ?? []).some((x) => x.kind === "session" && x.id === s.Y && x.linked === true)
+    && JSON.stringify(gp?.sources) === JSON.stringify(p.body?.sources),
+    "graftyard_provenance's sources equal /provenance's, with Y's linked session");
+  const cp = await api("GET", `${V3}/commits/${s.yHead}`, admin);
+  ev({ commit_plain: cp.status, has_field: !!cp.body && "graftyard_provenance" in cp.body });
+  check(cp.status === 200 && !!cp.body && !("graftyard_provenance" in cp.body), "the plain GHES media type has no graftyard_provenance");
   const page = await fetch(`${EDGE}/${R}/_graftyard/sessions/${encodeURIComponent(s.X)}`, { headers: { authorization: `token ${admin}`, accept: "application/json", "user-agent": "graftyard-am4" } });
   const pj = await page.json().catch(() => null);
   ev({ session_page: page.status, schema: pj?.schema });
