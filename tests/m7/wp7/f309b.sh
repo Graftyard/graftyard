@@ -93,14 +93,17 @@ down)
   [ -f "$L/spectrum-before.json" ] && [ ! -f "$L/reverted" ] && f309 revert
   [ -f "$L/w0-sent" ] && [ ! -f "$L/post-ran" ] && { mark "down: the window failed after w0; window-post first"; f309 window-post; }
   f309 canary-del
-  m7b down
+  m7b down; rc=$?
   tail -12 "$L/teardown.log"
+  exit $rc
   ;;
 chain)
   shift
   # A clearance is this run's only: one left from an earlier run never opens a window.
   [ -z "${ZONE_OK:-}" ] || rm -f "$ZONE_OK"
   if [ -n "${END_BY:-}" ]; then CHAIN_MAX=$(( $(date -u -d "$END_BY" +%s) - $(date +%s) )) || exit 1; export CHAIN_MAX; fi
+  # A chain without `build` reads what an earlier build wrote: refused before any step when it is not all there.
+  [[ " $* " = *" build "* ]] || m7b preflight || exit 1
   export CHAIN_SCRIPT=$root/tests/m7/wp7/f309b.sh
   export STEP_LIMITS=${STEP_LIMITS:-"build=1800 caught=2100 caught-b=2100 apply=1800 check=1800 hold=3600 window=660"}
   f309 chain "$@"

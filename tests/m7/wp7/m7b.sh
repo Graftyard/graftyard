@@ -54,6 +54,20 @@ if len(ids) != 3 or miss:
 print("measured: " + ", ".join(f"{a}-{b} {got[frozenset((a, b))]} ms" for a, b in pairs))
 PY2
 }
+# A fresh install's site day (`workers/site/deploy.mjs`), once more after SITE_DAY_RETRY_SLEEP (20 s) when a deploy
+# failed on Cloudflare's 10013 or wrangler's "only partially updated" triggers; any other failure stops. graft-m7l's
+# fourth start (2026-12-08 21:13Z) stopped here: site b's queue consumer answered 10013 after its script and crons were
+# up. Only for install_side's bring-up, before genesis: the same script and config again changes nothing that ran. Never
+# on an install past genesis, where a site-script version ships only through a site day the operator runs.
+site_day() {
+  local try out=$L/siteday.out
+  for try in 1 2; do
+    node workers/site/deploy.mjs "$@" 2>&1 | tee "$out"; [ "${PIPESTATUS[0]}" = 0 ] && return 0
+    { [ $try = 1 ] && grep -qE 'code: 10013|only partially updated' "$out"; } || return 1
+    mark "site day: a deploy failed on 10013 or a partial trigger update; deploying again once"
+    sleep "${SITE_DAY_RETRY_SLEEP:-20}"
+  done
+}
 install_side() { # $1: src|dst
   local d=$K/$1
   [ -f "$d/customer.key" ] || { openssl genpkey -algorithm ed25519 -out "$d/customer.key" 2>/dev/null; openssl pkey -in "$d/customer.key" -pubout -out "$d/customer.pub" 2>/dev/null; }
@@ -89,11 +103,11 @@ install_side() { # $1: src|dst
   if [ "$1" = dst ] && [ -n "${SSH_DST:-}" ]; then
     # The SSH front on the destination, as m7t.sh deploys it: the site day binds the edge, then the edge again with
     # the public host keys. $STORE holds SSH_HOST_KEY_A and B, read only (R60).
-    node workers/site/deploy.mjs "$d/sites.json" --skip-build --test-faults --anchor "$d/install.toml" --image "$IMG" \
+    site_day "$d/sites.json" --skip-build --test-faults --anchor "$d/install.toml" --image "$IMG" \
       --ssh "$STORE" --ssh-image "$SIMG" --edge "$P-$1-edge" || return 1
     node tests/m1/integ/deploy-edge.mjs "$d/sites.json" "$P-$1-edge" --test-faults --anchor "$d/install.toml" --var "FORMATS_ENABLED=$fmts" --ssh "$K/hostkeys.json" || return 1
   else
-    node workers/site/deploy.mjs "$d/sites.json" --skip-build --test-faults --anchor "$d/install.toml" --image "$IMG" --ssh-off ${2:+--export-bucket "$2"} || return 1
+    site_day "$d/sites.json" --skip-build --test-faults --anchor "$d/install.toml" --image "$IMG" --ssh-off ${2:+--export-bucket "$2"} || return 1
   fi
   (cd tests/m0 && npx wrangler secret put BED_TOKEN --name "$P-$1-edge" <"$d/bed.token") || return 1
 }
@@ -130,7 +144,8 @@ src_down() {
   PREFIX=$P timeout 100 python3 tests/fanout/acctcost.py "$(cat "$L/start.iso")" 2>&1 | head -1 | tee -a "$L/spend.log" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["prefix_usd"])' >"$L/src-last.tmp" && mv "$L/src-last.tmp" "$L/src-last"
   echo "source's last read: \$$(cat "$L/src-last" 2>/dev/null || echo unknown)" | log spend
-  bash tests/m7/wp7/teardown.sh "$P-src" "$K/src/bed.token" "$(edge src)" 2>&1 | log teardown
+  bash tests/m7/wp7/teardown.sh "$P-src" "$K/src/bed.token" "$(edge src)" 2>&1 | log teardown && { rm -f "$L/src-left"; return 0; }
+  touch "$L/src-left"; mark "the source's teardown left resources (teardown.log); down tears it down again"; return 1
 }
 
 case "${1:-}" in
@@ -146,6 +161,22 @@ build)
   git rev-parse --short HEAD >"$L/image.tag"   # the tag `push` pushes, whatever HEAD is by then (m7t.sh's)
   sudo -n docker build -q -t "$P-gitshard:$(cat "$L/image.tag")" containers/git 2>&1 | log build || exit 1
   [ -z "${SSH_DST:-}" ] || sudo -n docker build -q -t "$P-sshfront:$(cat "$L/image.tag")" containers/ssh 2>&1 | log build || exit 1
+  ;;
+preflight)
+  # What `build` writes and later steps read, for a chain that starts after it: refuses, naming each missing input.
+  # graft-m7l's third start (2026-12-08 20:32Z) reached src-genesis without the release key pair, because its state
+  # dir was new and only `build` writes the pair. install.toml and customer.key are not here: `src` and `dst` write them.
+  miss=()
+  { [ -s "$K/release.key" ] && openssl pkey -in "$K/release.key" -pubout 2>/dev/null | cmp -s - "$K/release.pub"; } ||
+    miss+=("the release key pair $K/release.{key,pub} (missing or not a pair)")
+  [ -x "$G" ] || miss+=("the graftyard binary $G")
+  [ -x "$WD" ] || miss+=("workerd $WD")
+  [ -s "$L/image.tag" ] || miss+=("$L/image.tag (the tag push pushes)")
+  [ -s workers/site/build/index.js ] || miss+=("the source's site bundle workers/site/build")
+  for w in site edge lifeboat; do [ -s "$LB/$w/index.js" ] || miss+=("the lifeboat's $w build $LB/$w"); done
+  [ -x "$LB/graft-blob" ] || miss+=("$LB/graft-blob")
+  [ ${#miss[@]} = 0 ] || { printf 'preflight: missing %s\n' "${miss[@]}"; exit 1; }
+  echo "preflight: every input build writes is present"
   ;;
 push)
   date -u +%FT%TZ >"$L/start.iso"
@@ -296,8 +327,7 @@ loss)
   mark "loss: edge and feed blocked"
   admin /status >"$L/cursor-status.json"; boat_status | log boat
   hosts "$(edge_host src)" off; hosts "$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" off
-  src_down
-  mark "loss: source torn down"
+  src_down && mark "loss: source torn down" || mark "loss: the source is down but its teardown left resources"
   ;;
 export)
   mark E0
@@ -384,8 +414,12 @@ spend)
 down)
   sudo -n sed -i "/# $tag\$/d" "$HOSTS"; echo "$tag hosts lines left: $(grep -c "# $tag\$" "$HOSTS")" | log teardown
   # A row that ends before `loss` still has its source: torn down here, its last spend read first.
-  [ -f "$L/src-last" ] || src_down
-  bash tests/m7/wp7/teardown.sh "$P-dst" "$K/dst/bed.token" "$(edge dst)" 2>&1 | log teardown
+  rc=0
+  if [ ! -f "$L/src-last" ]; then src_down || rc=1
+  elif [ -f "$L/src-left" ]; then
+    bash tests/m7/wp7/teardown.sh "$P-src" "$K/src/bed.token" "$(edge src)" 2>&1 | log teardown && rm -f "$L/src-left" || rc=1
+  fi
+  bash tests/m7/wp7/teardown.sh "$P-dst" "$K/dst/bed.token" "$(edge dst)" 2>&1 | log teardown || rc=1
   for s in "$tag-boat" "$tag-blob"; do amp orb service stop "$s" 2>&1 | tail -1 | log teardown; done
   for f in btok stok; do
     id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["id"])' "$K/$f.json" 2>/dev/null) || continue
@@ -396,6 +430,10 @@ down)
   api "/r2/buckets?per_page=1000" | python3 -c 'import json,sys; print("buckets left:", [b["name"] for b in json.load(sys.stdin)["result"]["buckets"] if b["name"].startswith(sys.argv[1])])' "$P" | log teardown
   api "/queues?per_page=1000" | python3 -c 'import json,sys; print("queues left:", [q["queue_name"] for q in json.load(sys.stdin)["result"] if q["queue_name"].startswith(sys.argv[1])])' "$P" | log teardown
   api "/tokens?per_page=100" | python3 -c 'import json,sys; print("tokens left:", [t["name"] for t in json.load(sys.stdin)["result"] if t["name"].startswith(sys.argv[1])])' "$P" | log teardown
+  # Loud on a leak: anything of the prefix still listed (or a teardown that said so) fails `down`.
+  grep -q "left: \[['\"]" <(tail -6 "$L/teardown.log") && rc=1
+  [ $rc = 0 ] || mark "down: resources are left (teardown.log)"
+  exit $rc
   ;;
 *) echo "usage: m7b.sh build|push|src|src-install|boat|up|caught|seed-a|cutoff|seed-b|caught-b|loss|export|s3|dst|apply|check|spend|down"; exit 1 ;;
 esac
