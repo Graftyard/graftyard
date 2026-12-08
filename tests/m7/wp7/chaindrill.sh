@@ -43,7 +43,12 @@
 #   rttnever  the pair is never measured: dst stops after 2 more checks, no genesis;
 #   afterhold WINDOW_AFTER_HOLD 20 s and a zone clearance file written 5 s into hold's wait: the window opens after
 #             both, and reverts;
-#   nozone    no clearance (a stale one removed at the start): no window, no PUT, teardown.
+#   nozone    no clearance (a stale one removed at the start): no window, no PUT, teardown;
+#   nobuild   a new state dir without the release key pair `build` writes: preflight refuses before any step;
+#   siteday   the source's site day fails once on 10013 after uploading: deployed once more, the row runs on;
+#   siteday2  a site day fails on another error: no second deploy, the row stops before genesis;
+#   tdretry, tdleak   teardown.sh itself: a queue delete that fails twice is retried; one that always fails is named
+#             and the teardown exits 1.
 #   DRIVER=f309b bash tests/m7/wp7/chaindrill.sh       (G= the graftyard binary; default target/release/graftyard)
 set -uo pipefail
 src=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -170,6 +175,15 @@ PY
       echo "every check passed (set B at Cloudflare $(date -u -d "@$b" +%T), cutoff $(cat "$L/cutoff"))"; exit 0
     fi
     echo "FAIL m7ra/own main is set B's: set B at Cloudflare $(date -u -d "@$b" +%T), before the cutoff $(cat "$L/cutoff")"; echo "3 checks failed"; exit 1 ;;
+  *workers/site/deploy.mjs)
+    # DEPLOY_FAIL=10013: the first site day uploads its scripts and fails on a queue consumer's 10013, as graft-m7l's
+    # fourth start's did; DEPLOY_FAIL=other: every site day fails on another error.
+    n=$(( $(cat "$S/deploy.n" 2>/dev/null || echo 0) + 1 )); echo $n >"$S/deploy.n"
+    case "${DEPLOY_FAIL:-}" in
+      10013) [ $n = 1 ] && { echo 'Trigger configuration for "x-site-b" was only partially updated: [code: 10013]'; exit 1; } ;;
+      other) echo "Error: Command failed: wrangler deploy (code: 10021, a script validation error)"; exit 1 ;;
+    esac
+    echo "site day (drill): $*" ;;
   *) echo "node (drill): $*" ;;
 esac
 EOF
@@ -239,12 +253,28 @@ class H(BaseHTTPRequestHandler):
         if m:
             if m.group(1) == "graft-m3f-edge": return ok({"bindings": [{"name": "SSH_HOST_KEYS", "text": "[{\"slot\": \"A\"}]"}]})
             return ok({"bindings": [{"name": "GRAFTYARD_SITES", "text": "{\"sites\": []}"}]})
-        if re.fullmatch(r"/accounts/[^/]+/workers/scripts", p): return ok([{"id": k, "tag": v} for k, v in TAGS.items()])
+        if re.fullmatch(r"/accounts/[^/]+/workers/scripts", p):
+            # A prefix the stub teardown was called for is gone, as the real teardown deletes its scripts.
+            tc = S + "/teardown.calls"; gone = [l.split()[1] for l in open(tc)] if os.path.exists(tc) else []
+            return ok([{"id": k, "tag": v} for k, v in TAGS.items() if not any(k.startswith(g + "-") for g in gone)])
+        # $S/queues.json (teardown's cases): each queue's delete fails `fail` times first, always when -1.
+        if re.fullmatch(r"/accounts/[^/]+/queues", p):
+            qs = json.load(open(S + "/queues.json")) if os.path.exists(S + "/queues.json") else []
+            return ok([{"queue_id": q["id"], "queue_name": q["name"]} for q in qs])
+        if re.fullmatch(r"/accounts/[^/]+/queues/[^/]+/consumers", p): return ok([])
+        m = re.fullmatch(r"/accounts/[^/]+/queues/([^/]+)", p)
+        if m and self.command == "DELETE":
+            qs = json.load(open(S + "/queues.json")); q = next(x for x in qs if x["id"] == m.group(1))
+            open(S + "/qdel.calls", "a").write(q["name"] + "\n")
+            if q["fail"] != 0:
+                q["fail"] -= q["fail"] > 0; json.dump(qs, open(S + "/queues.json", "w"))
+                return self.out(500, {"success": False, "errors": [{"code": 10013, "message": "drill: an unknown error"}]})
+            json.dump([x for x in qs if x is not q], open(S + "/queues.json", "w")); return ok(None)
         if re.fullmatch(r"/accounts/[^/]+/secrets_store/stores", p): return ok([{"id": "store1"}])
         if re.fullmatch(r"/accounts/[^/]+/tokens(/[^/]+)?", p):
             return ok({"id": "tok1", "value": "v"} if self.command == "POST" else [] if self.command == "GET" else None)
         if re.fullmatch(r"/accounts/[^/]+/r2/buckets", p): return ok({"buckets": []})
-        if re.fullmatch(r"/accounts/[^/]+/(containers/applications|queues)", p): return ok([])
+        if re.fullmatch(r"/accounts/[^/]+/containers/applications", p): return ok([])
         if re.fullmatch(r"/zones/[^/]+/spectrum/apps", p) and self.command == "GET": return ok([st["app"]] if st["app"] else [])
         m = re.fullmatch(r"/zones/[^/]+/spectrum/apps/([^/]+)", p)
         if m and self.command == "PUT" and st["app"] and st["app"]["id"] == m.group(1):
@@ -277,7 +307,8 @@ export PATH=$D/bin:$PATH REAL_G GRAFTYARD_CF_API=$API G=$D/bin/graftyard EDGE_UR
   CF_ZONE_ID=z CF_WORKERS_SUBDOMAIN=drill P=graft-m7f GIT_CLONE=$D/bin/clone WATCHDOG_START=$D/bin/wdstart \
   WATCHDOG_STOP=$D/bin/wdstop PROBE_KEYSCAN=$D/bin/keyscan PROBE_HTTP=$D/bin/http REVERT_SLEEP=1 POST_MAX=20 \
   CHAIN_POLL=1 CHECK_EVERY=5 PLAN_SLEEP=1 PLAN_WAIT_MAX=25 HEAD_SHA=f32a5329a580b45f652cba58ac1ebe6a442b11cd \
-  BOAT_ADMIN_PORT=${API##*:} HOSTS_FILE=$D/hosts CAUGHT_SLEEP=1 CAUGHT_MAX=8 SITES_RETRY_SLEEP=1 SITES_PY=$D/sites.py
+  BOAT_ADMIN_PORT=${API##*:} HOSTS_FILE=$D/hosts CAUGHT_SLEEP=1 CAUGHT_MAX=8 SITES_RETRY_SLEEP=1 SITES_PY=$D/sites.py \
+  SITE_DAY_RETRY_SLEEP=1 TEARDOWN_RETRY_SLEEP=1
 APP='{"id":"app1","protocol":"tcp/22","dns":{"type":"CNAME","name":"ssh.graftyard.dev"},"traffic_type":"worker","origin_worker_id":"tag-prod","origin_worker_name":"graft-m3f-edge"}'
 STEPS="push ssh-prep src src-genesis vault seed-a cutoff seed-b s3 plan-wait src-down dst apply check ready hold window-pre window window-post spend down"
 fail=0
@@ -304,9 +335,19 @@ check() { # $1 case, $2 chain exit wanted (0 or nonzero), $3 marks that must app
 if [ "${DRIVER:-f309}" = f309b ]; then
   export P=graft-m7l
   STEPS="push ssh-prep src src-genesis boat up caught seed-a cutoff seed-b caught-b loss export s3 dst apply check ready hold window-pre window window-post spend down"
+  # What `build` would have written (f309b's chain runs m7b.sh's preflight before any step without it).
+  mkdir -p "$R/tests/m0/node_modules/.bin" "$R/workers/site/build"; echo drill >"$R/workers/site/build/index.js"
+  printf '#!/usr/bin/env bash\necho workerd-drill\n' >"$R/tests/m0/node_modules/.bin/workerd"; chmod +x "$R/tests/m0/node_modules/.bin/workerd"
+  built() { # the release key pair and the lifeboat builds under this case's $K and $L
+    mkdir -p "$K" "$L"; echo drilltag >"$L/image.tag"; for w in site edge lifeboat; do mkdir -p "$L/lifeboat/$w"; echo drill >"$L/lifeboat/$w/index.js"; done
+    cp "$R/tests/m0/node_modules/.bin/workerd" "$L/lifeboat/graft-blob"
+    [ -f "$K/release.key" ] || { openssl genpkey -algorithm ed25519 -out "$K/release.key" 2>/dev/null; openssl pkey -in "$K/release.key" -pubout -out "$K/release.pub" 2>/dev/null; }
+  }
   runb() { # $1 case, $2 boat mode
+    [ -n "${NOT_BUILT:-}" ] || built
     mkdir -p "$L"; echo drilltag >"$L/image.tag"; echo "$2" >"$S/boat"; : >"$D/hosts"
-    rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head,amp.calls,g.calls,rttmissed-*}; echo "{\"app\": $APP}" >"$S/state.json"
+    rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head,amp.calls,g.calls,rttmissed-*,deploy.n,queues.json,qdel.calls}
+    echo "{\"app\": $APP}" >"$S/state.json"
     (cd "$R" && PLAN=dir timeout 900 bash tests/m7/wp7/f309b.sh chain $STEPS >"$D/$1.chain.out" 2>&1); echo $?
   }
   # The lifeboat's services started at `up` and stopped at `down`, the hosts lines gone, and the source torn down by
@@ -404,7 +445,38 @@ if [ "${DRIVER:-f309}" = f309b ]; then
   check nozone 1 "hold: waiting for the zone's clearance|no zone clearance by|chain: exit 1, tearing down" "w0: PUT|window-pre:|zone cleared" "$rc"
   boat_ok nozone 1
 
-  fresh endby; mkdir -p "$L"
+  # siteday: the source's site day fails once on 10013 after uploading (graft-m7l's fourth start): one more deploy,
+  # and the row runs on; siteday2: a site day fails on another error: no second deploy, the row stops before genesis.
+  fresh siteday; rc=$(DEPLOY_FAIL=10013 runb siteday ok)
+  check siteday 0 "site day: a deploy failed on 10013|$win|chain: done" "" "$rc"
+  [ "$(cat "$S/deploy.n")" = 3 ] && echo "  siteday: 3 site days (source twice, destination once)" || { echo "  siteday: $(cat "$S/deploy.n") site days"; fail=1; }
+  fresh siteday2; rc=$(DEPLOY_FAIL=other runb siteday2 ok)
+  check siteday2 1 "chain: exit 1, tearing down" "site day: a deploy failed|w0: PUT|loss:" "$rc"
+  [ "$(cat "$S/deploy.n")" = 1 ] && echo "  siteday2: 1 site day, no retry" || { echo "  siteday2: $(cat "$S/deploy.n") site days"; fail=1; }
+
+  # teardown.sh itself (not the chain's stub) against the stub API: a queue whose delete fails twice is deleted on a
+  # retry and the read-back passes; one whose delete always fails is named and the teardown exits 1, where graft-m7l's
+  # fourth start left prsync-c and exited 0.
+  tdrun() { (cd "$R" && timeout 120 bash "$src/tests/m7/wp7/teardown.sh" graft-m7l-src "$D/none.token" "$API/edge" 2>&1); }
+  rm -f "$S"/{teardown.calls,qdel.calls}
+  echo '[{"id": "q1", "name": "graft-m7l-src-prsync-a", "fail": 0}, {"id": "q2", "name": "graft-m7l-src-prsync-c", "fail": 2}]' >"$S/queues.json"
+  out=$(tdrun); rc=$?
+  if [ $rc = 0 ] && [ "$(grep -c prsync-c "$S/qdel.calls")" = 3 ] && grep -q 'queues \[\]' <<<"$out"; then echo "== tdretry: prsync-c deleted on its third try, read-back empty -> ok"
+  else echo "== tdretry: rc $rc, $(grep -c prsync-c "$S/qdel.calls") deletes: $(tail -3 <<<"$out") -> FAIL"; fail=1; fi
+  rm -f "$S/qdel.calls"; echo '[{"id": "q2", "name": "graft-m7l-src-prsync-c", "fail": -1}]' >"$S/queues.json"
+  out=$(tdrun); rc=$?
+  if [ $rc != 0 ] && [ "$(grep -c prsync-c "$S/qdel.calls")" = 4 ] && grep -q 'LEFT after the teardown of graft-m7l-src' <<<"$out" \
+    && grep -q 'queues \["graft-m7l-src-prsync-c"\]' <<<"$out"; then echo "== tdleak: 4 deletes, prsync-c named, exit $rc -> ok"
+  else echo "== tdleak: rc $rc, $(grep -c prsync-c "$S/qdel.calls") deletes: $(tail -3 <<<"$out") -> FAIL"; fail=1; fi
+  rm -f "$S"/{queues.json,qdel.calls}
+
+  # nobuild: a new state dir with no release key pair (graft-m7l's third start, 2026-12-08): refused before any step.
+  fresh nobuild; rc=$(NOT_BUILT=1 runb nobuild ok)
+  if [ "$rc" != 0 ] && grep -q "preflight: missing the release key pair" "$D/nobuild.chain.out" && [ ! -s "$L/marks.log" ] \
+    && [ ! -s "$S/g.calls" ]; then echo "== nobuild: refused before any step -> ok"
+  else echo "== nobuild: rc $rc, $(head -3 "$D/nobuild.chain.out") -> FAIL"; fail=1; fi
+
+  fresh endby; built
   out=$(cd "$R" && END_BY=$(date -u -d "@$(( $(date +%s) + 1000 ))" +%FT%TZ) WINDOW_AT=$(date -u -d "@$(( $(date +%s) + 600 ))" +%FT%TZ) \
     timeout 60 bash tests/m7/wp7/f309b.sh chain $STEPS 2>&1); rc=$?
   if [ $rc != 0 ] && echo "$out" | grep -q "is past CHAIN_MAX" && [ ! -s "$L/marks.log" ]; then echo "== endby: refused before any step ($out) -> ok"
