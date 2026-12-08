@@ -49,16 +49,20 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    misplaced bucket. To fix one, change the site's entry in Terraform. Write `sites.json` from a site's
    `GRAFTYARD_SITES` variable, as `tests/m1/integ/throwaway.sh` does.
 4. **Site scripts with the feed.** Run `node workers/site/deploy.mjs sites.json --anchor install.toml --image <image>
-   --export-bucket <export bucket> --ops <graft-ops>`, adding `--ssh`, `--oidc` and `--run-key` as the install
-   uses them. Terraform already created the buckets, queues and the `expire7` rule, so the deploy tool finds them.
+   --export-bucket <export bucket> --ops <graft-ops> --var GRAFTYARD_HOST=<host> --run-key <store id>/<run-service
+   key>`, adding `--ssh` and `--oidc` as the install uses them. Terraform already created the buckets, queues and the
+   `expire7` rule, so the deploy tool finds them. `--ops` binds once `graft-ops` exists, so this runs again after
+   step 6. Every variable and binding here is final once sealed; see "What the seal checks".
 5. **Genesis.**
 
    ```
    graftyard genesis --out genesis.unsigned --release-key release.pub     # BYOC adds --vendor-key vendor.pub
    graftyard sign genesis.unsigned --out genesis.signed --key customer.key
-   node tests/m1/integ/deploy-edge.mjs sites.json <edge> --anchor install.toml
+   node tests/m1/integ/deploy-edge.mjs sites.json <edge> --anchor install.toml --var HOST=<host>
    graftyard install --genesis genesis.signed --edge https://<host>
-   node tests/m1/integ/deploy-edge.mjs sites.json <edge> --anchor install.toml --genesis-signed genesis.signed
+   node tests/m1/integ/deploy-edge.mjs sites.json <edge> --anchor install.toml --genesis-signed genesis.signed \
+     --var HOST=<host> --var RUN_SERVICE_PUBLIC=<run-service public key, hex> --export-bucket <export bucket> \
+     --ops <graft-ops>      # once graft-ops exists (step 6)
    ```
 
    A self-hosted genesis names no vendor key (`Keys { vendor: None }`), and `genesis` refuses `--vendor-key`. A
@@ -66,9 +70,12 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    kept.
 6. **`graft-front`, `graft-ops` and Workflows.**
    - `node workers/workflows/deploy.mjs <workflows> sites.json --anchor install.toml`.
-   - `node workers/ops/deploy.mjs <graft-ops> <store id> MintWrapKey ... --executor executor.json`. Write the deploy
-     and read tokens into the store first, with Wrangler, value on stdin. The executor file's `scripts` names every
-     site as `site/<id>`, plus `edge`, `front`, `ops` and `workflows`. `releases` is the Terraform release bucket.
+   - `node workers/ops/deploy.mjs <graft-ops> <store id> <MintWrapKey> <SecretsWrapKey slot A> --executor
+     executor.json`. Write the deploy and read tokens, the executor and drain keys and the wrap key's slot A into
+     the store first, with Wrangler, value on stdin. The executor file's `scripts` names every site as `site/<id>`,
+     plus `edge`, `front`, `ops` and `workflows`; `workflows` also names the Workflows script on its own, so it binds;
+     `drain_key` and `read_token` (or `slots`) name their secrets; `releases` is the Terraform release bucket. It sets
+     no `gate`, `step_dwell_ms` or `first_day_ms`: those are test-install overrides, and the seal refuses them.
    - `node workers/front/deploy.mjs sites.json <graft-front> --edge <edge> --anchor install.toml [--mcp <graft-mcp>
      --mcp-host mcp.<host>]`, with no `--domain`.
    - Set `front_script` (and `mcp_script`) in the tfvars and apply again. Terraform then creates the host's and
@@ -84,10 +91,30 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    - `graftyard admin bootstrap` for the first site admin.
 8. **`graftyard seal --executor executor.json`.** It refuses before the genesis commits. It also refuses unless the
    executor file names every site's script, as install.toml records them, plus the edge, front, ops and workflows
-   scripts. It reads every site's and the edge's bindings and refuses unless each site binds `RUN_SERVICE_KEY`
-   (`deploy.mjs --run-key`) and the edge `RUN_SERVICE_PUBLIC`, since nothing adds a binding after the seal (F337). Pass
-   `--no-actions` for an install that will never run Actions. After sealing, `workers/*/deploy.mjs` and
-   `deploy-edge.mjs` refuse this install's `--anchor`, and so does `sites add`.
+   scripts. Then it reads every site's, the edge's and `graft-ops`' settings and refuses, naming each gap, unless each
+   holds what "What the seal checks" lists. Pass `--no-actions` for an install that will never run Actions. After
+   sealing, `workers/*/deploy.mjs` and `deploy-edge.mjs` refuse this install's `--anchor`, and so does `sites add`.
+
+### What the seal checks
+
+Nothing adds or changes a binding or a variable after the seal (OPEN-QUESTIONS F337): `graft-ops` uploads each new
+version with the deployed version's settings. `graftyard seal` refuses unless every one of these holds
+(`cli/src/genesis.rs`, `SEALED_NEEDS`):
+
+| Script | Needs | Why its default is wrong |
+| --- | --- | --- |
+| Every site, spares too | `GRAFTYARD_HOST` = install.toml's host | Unset, it is `graftyard.dev`: the Actions OAuth audience, run-service URLs, webhook payloads and emails name it |
+| Every site | `OPS` (`--ops`) | Hook secrets unwrap through `graft-ops`; without it no webhook is signed |
+| Every site | `RUN_SERVICE_KEY` (`--run-key`), unless `--no-actions` | Actions runner and job tokens are signed with it |
+| Edge | `HOST` = install.toml's host | `deploy-edge.mjs` sets the `workers.dev` name, so routes, SAML, the OIDC issuer and runner URLs name the wrong host |
+| Edge | `OPS` (`--ops`) | Installation-token minting, hook-secret wraps, LDAP and Actions secrets |
+| Edge | `EXPORT` (`--export-bucket`) | The vault pulls the change feed through it |
+| Edge | `RUN_SERVICE_PUBLIC`, unless `--no-actions` | Runner tokens are verified with it |
+| `graft-ops` | `WORKFLOWS`, `DRAIN_KEY`, `SECRETS_WRAP_KEY_A`, `READ_TOKEN` (or its slots) | Member replacement, site-day drains, `/wrap` and `/unwrap`, and the daily jobs |
+| `graft-ops` | No `GATE`, `STEP_DWELL_MS` or `FIRST_DAY_MS` | Test-install overrides that product builds read: `GATE=pass` passes every gate for good |
+
+Feature flags that default to off (Actions triggers and caches, activity, App hooks, audit, GC and others) are not
+checked: each turns on with its format, and F337 records that a sealed install has no way to turn one on yet.
 
 ## Importing from GHES
 

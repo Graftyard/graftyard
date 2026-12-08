@@ -1,0 +1,13 @@
+2026-12-08T20:47:21Z
+27a38968a
+{"script":"graft-m7h-site-a","version":"31ab83b7","percentage":100,"tag":"1-ecb6b749dc53"}
+{"script":"graft-m7h-site-b","version":"ecd7b074","percentage":100,"tag":"1-ecb6b749dc53"}
+{"script":"graft-m7h-site-c","version":"73fccf0c","percentage":100,"tag":"1-ecb6b749dc53"}
+{"script":"graft-m7h-workflows","version":"37dfd74e","percentage":100,"tag":"1-ecb6b749dc53"}
+{"script":"graft-m7h-edge","version":"d58a87bd","percentage":100,"tag":"1-ecb6b749dc53"}
+{"script":"graft-m7h-ops","version":"5ab0e811","percentage":100,"tag":"1-ecb6b749dc53"}
+{"script":"graft-m7h-front","version":"17f77b14","percentage":100,"tag":""}
+{"count":56,"current":null,"drained":[],"site_release":{"0":"ecb6b749","1":"ecb6b749","2":"ecb6b749"},"uploads":["ecb6b749"],"enabled":1,"sealed":null}
+edge FORMATS_ENABLED has 20.2: 0
+spend: graft-m7h $2.79 since 2026-12-08T17:36:56Z (stop $8)
+2026-12-08T20:47:28Z

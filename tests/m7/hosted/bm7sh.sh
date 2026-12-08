@@ -60,6 +60,13 @@ HOSTNAME_=git-m7h.$ZONE
 # BM7SH_ROW=2 is the second row (F337's Actions rerun, the lead's ruling of 2026-12-08): the same prefix and host after
 # the first row's teardown, with its own state under ~/.graft-m7h-2 and logs under tests/m7/raw/bm7sh-2.
 ROW=${BM7SH_ROW:-}
+# Row 3 (F337's second case, the lead's ruling): the sites also carry the install's host, which the Actions OAuth
+# audience, run-service URLs, webhook payloads and emails name (`GRAFTYARD_HOST`), and every variable F337's audit
+# found a wrong default for. Rows 1 and 2 ran without them.
+# graft-ops also gets what the seal now requires of it: a read token and the wrap key's slot A, and no GATE or dwell
+# overrides (the row runs no roll).
+SITEVARS=""; R3=""
+[ "${ROW:-1}" -ge 3 ] && { SITEVARS="--var GRAFTYARD_HOST=git-m7h.graftyard.dev"; R3=1; }
 export W=$HOME/.$INSTALL${ROW:+-$ROW}
 mkdir -p "$W" && chmod 700 "$W"
 export EDGE=https://$INSTALL-edge.${CF_WORKERS_SUBDOMAIN:?}.workers.dev
@@ -96,7 +103,10 @@ STOP=8; [ -n "$ROW" ] && STOP=5
 stops() {
   local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
-  if [ -n "$ROW" ]; then day=$(spent "$(cat "$O1/start.iso")"); echo "day: $INSTALL \$${day:-?} since $(cat "$O1/start.iso") (stop \$8)"; fi
+  # The first row's scripts are gone, and the prefix's spend no longer counts them: the day is that row's final
+  # figure, read before its teardown, plus this row's.
+  if [ -n "$ROW" ]; then day=$(python3 -c "print(round(float('$(cat "$O1/final.usd")') + float('${row:-0}' or 0), 2))")
+    echo "day: $INSTALL \$$day (first row \$$(cat "$O1/final.usd") + this row) (stop \$8)"; fi
   python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) or float(sys.argv[3] or 0) >= 8 else 0)" \
     "${row:-0}" "$STOP" "${day:-0}"
 }
@@ -156,6 +166,10 @@ exec_json() {
     sites: $sites, anchor: $anchor, scripts: $scripts, deploy_token: "\($p)-deploy-token", executor_key: "\($p)-executor-key",
     drain_key: "\($p)-drain-key", workflows: "\($p)-workflows", releases: $r, gate: "pass", test_faults: true,
     cron: "* * * * *", step_dwell_ms: 60000, first_day_ms: 60000}' >"$K/exec.json"
+  if [ -n "$R3" ]; then
+    jq --arg p "$INSTALL" 'del(.gate, .step_dwell_ms, .first_day_ms) | .read_token = "\($p)-read-token"' "$K/exec.json" >"$K/exec.json.new" &&
+      mv "$K/exec.json.new" "$K/exec.json"
+  fi
 }
 pub_hex() { python3 - "$1" <<'PY'
 import sys
@@ -176,7 +190,8 @@ start)
       && echo "tree: product paths as origin/main $(git rev-parse --short origin/main); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from origin/main"; exit 1; }
     [ -n "$ROW" ] && echo "cli/ beyond origin/main: $(git diff --shortstat origin/main -- cli)"
-    zone_ok || exit 1
+    # The hold only blocks Terraform: `tf` checks it again, so the phases before it run during another thread's window.
+    zone_ok || echo "(the tf phase waits for the hold)"
     [ "$(names)" = "[]" ] || { echo "STOP: scripts named $INSTALL exist: $(names)"; exit 1; }
     for a in VAULT RUNNER; do
       id=CLOUDFLARE_${a}_ACCOUNT_ID; tk=CLOUDFLARE_${a}_API_TOKEN
@@ -255,7 +270,8 @@ sites)
   { stops || exit 1
     # graft-ops does not exist yet: --ops binds it once it does (`ops` reruns this with OPS_BOUND=1).
     node workers/site/deploy.mjs "$W/sites.json" --skip-build --test-faults --anchor "$W/install.toml" --image "$(cat "$K/image")" \
-      --ssh-off --export-bucket "$EXPORT" ${OPS_BOUND:+--ops "$OPS"} ${RUNKEY:+--run-key "$STORE/$INSTALL-run-service-key"} 2>&1 |
+      --ssh-off --export-bucket "$EXPORT" ${OPS_BOUND:+--ops "$OPS"} ${RUNKEY:+--run-key "$STORE/$INSTALL-run-service-key"} \
+      ${SITEVARS:+$SITEVARS} 2>&1 |
       grep -E "Current Version|Deployed|rror|exit|sealed" | tail -12
     echo "site day exit ${PIPESTATUS[0]}"
     for s in a b c; do dep "$INSTALL-site-$s"; done
@@ -294,10 +310,19 @@ ops)
     [ -s "$K/$DEPLOY_NAME.json" ] || mint $DEPLOY_NAME $SCRIPTS_WRITE $CONTAINERS_WRITE $SECRETS_WRITE
     ( umask 077; jq -c '{value: .result.value}' "$K/$DEPLOY_NAME.json" >"$K/deploy-token.value" )
     put_secret "$INSTALL-deploy-token" "$K/deploy-token.value"; shred -u "$K/deploy-token.value"
+    if [ -n "$R3" ]; then
+      # The read token (Analytics Read and R2 Read: the daily jobs' location and SQL reads) and SecretsWrapKey's slot A,
+      # a fresh `WrapKeySlot` naming slot 0, both into the store.
+      [ -s "$K/$INSTALL-read.json" ] || mint "$INSTALL-read" b89a480218d04ceb98b4fe57ca29dc1f b4992e1108244f5d8bfbd5744320c2e1
+      ( umask 077; jq -c '{value: .result.value}' "$K/$INSTALL-read.json" >"$K/read-token.value" )
+      put_secret "$INSTALL-read-token" "$K/read-token.value"; shred -u "$K/read-token.value"
+      ( umask 077; python3 -c 'import json, os; print(json.dumps({"value": json.dumps({"slot": 0, "key": os.urandom(32).hex()})}))' >"$K/wrap-a.value" )
+      put_secret "$INSTALL-wrap-key-a" "$K/wrap-a.value"; shred -u "$K/wrap-a.value"
+    fi
     exec_json; jq -c '{scripts, releases, gate, cron, test_faults}' "$K/exec.json"
     node workers/workflows/deploy.mjs "$WF" "$W/sites.json" --anchor "$W/install.toml" 2>&1 | grep -E "Current Version|rror" | tail -2
     CARGO_TARGET_DIR=$HOME/.cache/bm7/ops-target node workers/ops/deploy.mjs "$OPS" "$STORE" "$INSTALL-executor-key" \
-      --executor "$K/exec.json" 2>&1 | grep -E "Current Version|rror" | tail -3
+      ${R3:+"$INSTALL-wrap-key-a"} --executor "$K/exec.json" 2>&1 | grep -E "Current Version|rror" | tail -3
     echo "ops cron $(api "/workers/scripts/$OPS/schedules" | jq -c '[.result.schedules[]?.cron]')"
     node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml" 2>&1 |
       grep -E "Current Version|rror" | tail -2
@@ -487,10 +512,11 @@ teardown)
       api "/workflows/$w" -X DELETE | jq -c --arg w "$w" '{workflow: $w, deleted: .success}'
     done
     bash tests/m7/wp7/teardown.sh vault "$VAULT" "$VAULT" 2>&1 | tail -4
-    for n in deploy-token executor-key drain-key run-service-key; do
+    for n in deploy-token executor-key drain-key run-service-key read-token wrap-key-a; do
       id=$(secret_id "$INSTALL-$n"); [ -n "$id" ] && api "/secrets_store/stores/$STORE/secrets/$id" -X DELETE | jq -c --arg n "$n" '{secret: $n, deleted: .success}'
     done
     [ -s "$K/$DEPLOY_NAME.json" ] && { revoke $DEPLOY_NAME; shred -u "$K/$DEPLOY_NAME.json"; }
+    [ -s "$K/$INSTALL-read.json" ] && { revoke "$INSTALL-read"; shred -u "$K/$INSTALL-read.json"; }
     sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx --prefix tests/m0 wrangler containers images delete "$INSTALL-gitshard:$(cat "$K/image.tag")" 2>&1 | tail -1
     sleep 10
     echo "read-back: scripts $(names) containers $(api /containers/applications | jq -c --arg p "$INSTALL" '[.result[] | select(.name | startswith($p)) | .name]')" \

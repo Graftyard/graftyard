@@ -1,0 +1,10 @@
+2026-12-08T18:24:59Z
+781b4281c
+spend: graft-m7h $? since 2026-12-08T17:36:56Z (stop $8)
+Terraform has been successfully initialized!
+  # cloudflare_workers_custom_domain.host["git-m7h.graftyard.dev"] will be created
+Plan: 1 to add, 0 to change, 0 to destroy.
+Apply complete! Resources: 1 added, 0 changed, 0 destroyed.
+{"graft-m7h-site-a":{"location":"ENAM","name":"graft-m7h-site-a-packs"},"graft-m7h-site-b":{"location":"WEUR","name":"graft-m7h-site-b-packs"},"graft-m7h-site-c":{"location":"APAC","name":"graft-m7h-site-c-packs"}}
+zone http_ratelimit now: {"entrypoint":"3f29270a","rules":["graftyard_release","graftyard_login"]}
+2026-12-08T18:27:11Z

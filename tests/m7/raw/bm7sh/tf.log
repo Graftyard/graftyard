@@ -1,0 +1,27 @@
+2026-12-08T17:37:42Z
+781b4281c
+spend: graft-m7h $0 since 2026-12-08T17:36:56Z (stop $8)
+- Installed cloudflare/cloudflare v5.30.0 (self-signed, key ID C76001609EE3B136)
+Terraform has been successfully initialized!
+cloudflare_zone.install: Preparing import... [id=<zone-id>]
+  # cloudflare_queue.prsync["graft-m7h-site-a"] will be created
+  # cloudflare_queue.prsync["graft-m7h-site-b"] will be created
+  # cloudflare_queue.prsync["graft-m7h-site-c"] will be created
+  # cloudflare_r2_bucket.export will be created
+  # cloudflare_r2_bucket.releases will be created
+  # cloudflare_r2_bucket.site["graft-m7h-site-a"] will be created
+  # cloudflare_r2_bucket.site["graft-m7h-site-b"] will be created
+  # cloudflare_r2_bucket.site["graft-m7h-site-c"] will be created
+  # cloudflare_r2_bucket_lifecycle.export will be created
+  # cloudflare_r2_bucket_lifecycle.site["graft-m7h-site-a"] will be created
+  # cloudflare_r2_bucket_lifecycle.site["graft-m7h-site-b"] will be created
+  # cloudflare_r2_bucket_lifecycle.site["graft-m7h-site-c"] will be created
+  # cloudflare_ruleset.rate will be created
+  # cloudflare_zone.install will be imported
+Plan: 1 to import, 13 to add, 0 to change, 0 to destroy.
+cloudflare_zone.install: Importing... [id=<zone-id>]
+cloudflare_zone.install: Import complete [id=<zone-id>]
+Apply complete! Resources: 1 imported, 13 added, 0 changed, 0 destroyed.
+{"graft-m7h-site-a":{"location":"ENAM","name":"graft-m7h-site-a-packs"},"graft-m7h-site-b":{"location":"WEUR","name":"graft-m7h-site-b-packs"},"graft-m7h-site-c":{"location":"APAC","name":"graft-m7h-site-c-packs"}}
+zone http_ratelimit now: {"entrypoint":"3f29270a","rules":["graftyard_release","graftyard_login"]}
+2026-12-08T17:37:55Z

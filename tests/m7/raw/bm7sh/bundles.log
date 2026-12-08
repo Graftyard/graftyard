@@ -1,0 +1,6 @@
+2026-12-08T18:32:20Z
+781b4281c
+spend: graft-m7h $2.03 since 2026-12-08T17:36:56Z (stop $8)
+r1 ecb6b749dc53f8caaad04b575ea760211c4a31618130d5f0e8d337e1119e4884 signed and verified: ["edge/index.js","edge/index_bg.wasm","edge/marker.js","formats.txt","ops/index.js","ops/index_bg.wasm","ops/marker.js","site/index.js","site/index_bg.wasm","site/marker.js","workflows/entry.js","workflows/marker.js","workflows/move.mjs"]
+formats.txt: 55 formats, 20.2 included
+2026-12-08T18:32:22Z

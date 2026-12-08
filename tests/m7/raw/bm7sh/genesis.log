@@ -1,0 +1,25 @@
+2026-12-08T17:45:05Z
+781b4281c
+spend: graft-m7h $0 since 2026-12-08T17:36:56Z (stop $8)
+  graftyard-drain-0: public e6fad3649e64005860c2760baf1710444fcccec6e98c86fdcca96a77bb5b5c31; --offline-keys: the private half is discarded
+  graftyard-executor-0: public 06792999df7ae475eecc02cd25116d3852d85357a9b1c2c468b054768fa6e0f4; --offline-keys: the private half is discarded
+wrote unsigned genesis ~/.graft-m7h/genesis.unsigned (615 bytes): install 01M9BBQRFKRWQ1P0RTT97NF5A9, 3 sites, system chains Tri on [0, 1, 2]
+not created: graft-front, the edge, graft-ops, and the Workflows script (no M1 bundle exists for them); each must bind every site when it is built
+Tokens: Tri on [0, 1, 2], home 0
+Ids: Tri on [0, 1, 2], home 0
+signed: wrote ~/.graft-m7h/genesis.signed (711 bytes), digest 44cb2b21a2a042a0fbb563457f49f2d1e2e433e00ac08c4e1f2c41e4e4988c6c
+Deployed graft-m7h-edge triggers (0.67 sec)
+Current Version ID: e0a37a4e-ba2d-4aaa-b18e-47e34afd4cb6
+edge exit 0
+✨ Success! Uploaded secret BED_TOKEN
+meta 503
+install start 2026-12-08T17:46:03Z
+installed: the Release group committed genesis 44cb2b21a2a042a0fbb563457f49f2d1e2e433e00ac08c4e1f2c41e4e4988c6c at index 3
+created all 1024 Names shard groups
+graftyard: installed, but 6 of 192 Tokens shard ranges did not start (from 2704: HTTP 503 {"created":15,"failed":[{"error":"tokens:2717: created, but no member leads","shard":2717}],"from":2704,"to":2720}; from 2800: HTTP 503 {"created":15,"failed":[{"error":"tokens:2809: 0 of 3 joined ([Some((409, Object {\"refused\": String(\"claim unanswered\")})), Some((409, Object {\"refused\": String(\"claim unanswered\")})), Some((409, Object {\"refused\": String(\"claim unanswered\")}))]); tokens:2809: no group","shard":2809}],"from":2800,"to":2816}; from 2896: HTTP 503 {"created":14,"failed":[{"error":"tokens:2899: created, but no member leads","shard":2899},{"error":"tokens:2904: created, but no member leads","shard":2904}],"from":2896,"to":2912}; from 2944: HTTP 503 {"created":15,"failed":[{"error":"tokens:2955: created, but no member leads","shard":2955}],"from":2944,"to":2960}; from 3008: HTTP 503 {"created":15,"failed":[{"error":"tokens:3018: created, but no member leads","shard":3018}],"from":3008,"to":3024}); run install again
+install exit 1 2026-12-08T18:06:28Z
+Deployed graft-m7h-edge triggers (1.21 sec)
+Current Version ID: 9b1e5135-fd98-47fe-94db-50c2c52e57c3
+edge exit 0
+spend: graft-m7h $1.6 since 2026-12-08T17:36:56Z (stop $8)
+2026-12-08T18:07:05Z

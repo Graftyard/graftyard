@@ -1,0 +1,14 @@
+2026-12-08T19:55:04Z
+781b4281c
+spend: graft-m7h $2.62 since 2026-12-08T17:36:56Z (stop $8)
+PASS m7hw's late PAT clones
+PASS the late PAT pushes before its revocation: 0 
+PASS DELETE /applications/{gh}/token on the late PAT: 204
+PASS the revoked PAT's push is refused: 128 fatal: Authentication failed for 'https://git-m7h.graftyard.dev/m7horg/app.git/'
+PASS the revoked PAT answers 401 on GET /user
+PASS m7hw's kept PAT clones
+PASS DELETE /orgs/m7horg/memberships/m7hw: 204
+PASS a removed member's push with a live PAT is refused: 128 fatal: repository 'https://git-m7h.graftyard.dev/m7horg/app.git/' not found
+PASS the kept PAT still authenticates (GET /user 200)
+exit 0
+2026-12-08T19:55:24Z

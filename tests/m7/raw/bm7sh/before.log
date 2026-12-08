@@ -1,0 +1,6 @@
+2026-12-08T18:56:36Z
+781b4281c
+spend: graft-m7h $2.04 since 2026-12-08T17:36:56Z (stop $8)
+PASS before FormatsEnable 20.2: POST /user/keys 503 SSH keys need record format 20.2, which FormatsEnable has not enabled
+exit 0
+2026-12-08T18:56:39Z

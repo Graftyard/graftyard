@@ -1,0 +1,7 @@
+2026-12-08T19:53:24Z
+781b4281c
+spend: graft-m7h $2.61 since 2026-12-08T17:36:56Z (stop $8)
+{"count":40,"current":{"intent":"SiteDay { target: Workflows, release: ReleaseId([236, 182, 183, 73, 220, 83, 248, 202, 170, 208, 75, 87, 94, 167, 96, 33, 28, 74, 49, 97, 129, 48, 213, 240, 232, 211, 55, 225, 17, 158, 72, 132]) }","next":0,"since":1796759508430,"state":"Running { step: 0 }"},"drained":[],"site_release":{"0":"ecb6b749","1":"ecb6b749","2":"ecb6b749"},"uploads":["ecb6b749"],"enabled":0,"sealed":null}
+formats-enable-20.2: {"digest":"fa1ef7055f402b2cd108eeda2e6c8473e3e4ee8da1a03c820dfe59677a2b9993","index":57,"status":201} 
+{"count":41,"enabled":1}
+2026-12-08T19:53:28Z

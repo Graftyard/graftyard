@@ -1,0 +1,3 @@
+already installed: the Release group holds this genesis (44cb2b21a2a042a0fbb563457f49f2d1e2e433e00ac08c4e1f2c41e4e4988c6c) and is at index 4
+created all 1024 Names shard groups
+graftyard: installed, but 3 of 192 Tokens shard ranges did not start (from 2448: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/tokens?from=2448&count=16: Connection Failed: tls connection init failed: Resource temporarily unavailable (os error 11); from 2464: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/tokens?from=2464&count=16: Con

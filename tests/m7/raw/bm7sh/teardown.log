@@ -1,0 +1,44 @@
+2026-12-08T20:47:53Z
+27a38968a
+{"ops_schedules":[]}
+git#0#net:65536 200
+{"torn_down": 3, "codes": {"200": 3}}
+sweep: no shard container running
+shardkill deleted: True
+{"consumer_delete":true}
+{"consumer_delete":true}
+{"consumer_delete":true}
+{"script":"graft-m7h-bench","deleted":true,"errors":[]}
+{"script":"graft-m7h-edge","deleted":true,"errors":[]}
+{"script":"graft-m7h-front","deleted":true,"errors":[]}
+{"script":"graft-m7h-ops","deleted":true,"errors":[]}
+{"script":"graft-m7h-site-a","deleted":true,"errors":[]}
+{"script":"graft-m7h-site-b","deleted":true,"errors":[]}
+{"script":"graft-m7h-site-c","deleted":true,"errors":[]}
+{"script":"graft-m7h-workflows","deleted":true,"errors":[]}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+graft-m7h-export: {"emptied": 144, "refused": [], "left": 0}
+graft-m7h-releases: {"emptied": 15, "refused": [], "left": 0}
+graft-m7h-site-a-packs: {"emptied": 15, "refused": [], "left": 0}
+graft-m7h-site-b-packs: {"emptied": 6, "refused": [], "left": 0}
+graft-m7h-site-c-packs: {"emptied": 7, "refused": [], "left": 0}
+Successfully removed 1 resource instance(s).
+Destroy complete! Resources: 13 destroyed.
+{"workflow":"graft-m7h-workflows-movecoordinator","deleted":true}
+{"workflow":"graft-m7h-workflows-movegroup","deleted":true}
+{"workflow":"graft-m7h-workflows-moveexpire","deleted":true}
+{"emptied": 148, "refused": [], "left": 0}
+{"bucket_delete": 200, "errors": []}
+{"vault_bucket_left":[]}
+{"vault_script_left":[]}
+{"secret":"deploy-token","deleted":true}
+{"secret":"executor-key","deleted":true}
+{"secret":"drain-key","deleted":true}
+Deleted graft-m7h-gitshard:781b4281c (sha256:4e76566a7313fcc898345fe6f07841e530827474ba9582a0ae95d29503a3d1bd)
+read-back: scripts [] containers [] buckets [] queues [] workflows [] secrets [] tokens []
+custom domains on the host: []
+zone http_ratelimit after: {"entrypoint":"none","errors":[10003]} (want none)
+spend: graft-m7h $0.4 since 2026-12-08T17:36:56Z (stop $8)
+2026-12-08T20:51:49Z

@@ -1,0 +1,10 @@
+2026-12-08T19:53:33Z
+781b4281c
+spend: graft-m7h $2.61 since 2026-12-08T17:36:56Z (stop $8)
+edge FORMATS_ENABLED has 20.2: 0 (want 0)
+FAIL after FormatsEnable 20.2: POST /user/keys 503 SSH keys need record format 20.2, which FormatsEnable has not enabled
+FAIL GET /user/keys lists it: 200
+PASS after FormatsEnable 20.2: POST /user/keys 201 
+PASS GET /user/keys lists it: 200
+after: passed on try 2
+2026-12-08T19:53:53Z
