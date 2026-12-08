@@ -72,7 +72,22 @@ hold)
   fi
   f309 hold
   ;;
-src-genesis|ready|window-pre|window|window-post|revert|canary|canary-del) f309 "$step" ;;
+src-genesis)
+  # f309.sh's `release post`, then the genesis digest recorded in install.toml as `install` records it:
+  # `lifeboat init` (`boat`) refuses a genesis install.toml does not name. graft-m7l's first start (2026-12-08
+  # 19:11Z) stopped there; tests/lifeboatbed/run.sh records it the same way.
+  f309 src-genesis || exit $?
+  python3 - "$K/src/install.toml" "$(sha256sum "$K/src/genesis.signed" | cut -c1-64)" <<'PY' || exit 1
+import re, sys
+p, d = sys.argv[1], sys.argv[2]
+t = re.sub(r'(?m)^genesis = ".*"\n', "", open(p).read())
+i = t.find("\n[[")
+t = t + f'genesis = "{d}"\n' if i < 0 else t[:i] + f'\ngenesis = "{d}"' + t[i:]
+open(p, "w").write(t)
+print(f"install.toml: genesis = {d}")
+PY
+  ;;
+ready|window-pre|window|window-post|revert|canary|canary-del) f309 "$step" ;;
 watchdog) f309 watchdog "${2:?deadline}" ;;
 down)
   [ -f "$L/spectrum-before.json" ] && [ ! -f "$L/reverted" ] && f309 revert

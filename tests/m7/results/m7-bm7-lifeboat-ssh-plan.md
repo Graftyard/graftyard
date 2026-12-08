@@ -64,6 +64,23 @@ the destination. Where `up` ran, it starts and stops the lifeboat's services and
 | rttmiss | the first latency check leaves pair 1-2 unmeasured: one more `sites add` measures it, then one genesis, and the row runs on |
 | rttnever | pair 1-2 is never measured: `dst` stops after 2 more checks, with no genesis |
 
+**The real commands the drill stubs** run at $0 in `tests/m7/wp7/f309baudit.sh`. It uses a kept lifeboatbed
+(`KEEP=1 B=<dir> bash tests/lifeboatbed/run.sh`), the release CLI and the row's own lifeboat builds, and runs each
+command with m7b.sh's and f309b.sh's arguments, in the chain's order:
+
+- `src-genesis`: `release post`, then f309b's own lines that record the genesis digest in install.toml.
+- `boat`: `lifeboat init`, refused before the record and accepted after it; openssl for the local CA; `lifeboat
+  bundle` without `--git`.
+- `up`: start.sh under workerd and graft-blob, and the `/status` fields that `caught` reads.
+- `caught`: m7b's own predicate.
+- `export`: `lifeboat export`, and `restore plan --dir` with the cutoff as an ISO time and with a cursor in ms.
+- `dst`: `genesis --restore-from lifeboat:<host> --cutoff`, `sign`, and `restore plan`.
+- `apply`: that `restore apply` takes every argument m7b passes.
+
+graft-m7l's first start (2026-12-08, 19:11Z) stopped at `boat`: `lifeboat init` refused a genesis that install.toml
+didn't name, which the drill's stub had accepted. f309b's `src-genesis` now records the digest, as `install` does, and
+the stub refuses an unnamed genesis as the real command does.
+
 **Site bring-up guard.** F309's seventh start (2026-12-08, 17:19Z) reached genesis after a site join answered 500 and
 a pairwise round trip was lost, and genesis refused. `m7b.sh` had the same weakness. Its `sites add` loop took its
 status from the last `sleep`, so a site whose add failed three times still passed, and nothing checked the readings
