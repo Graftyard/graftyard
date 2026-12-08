@@ -197,9 +197,7 @@ const plan: Milestone[] = [
         'The insights App with both keys in the install account and none in an agents account' + row('LF-11'),
         'Overlap verdicts on a seeded repository: a check run on the second agent\'s head 3.1 s after its push, before any pull request, agent and overlap labels, and the verdict on a path-filtered feed poll' + row('LM-4 A5'),
         'Verdicts kept through a metadata child group split under load: the overlap check run reached the new head, and the verdict held' + row('LF-17'),
-      ] },
-      { title: 'Still to pass', items: [
-        'Provenance on the commit read, the last clause of the session-log line' + row('LM-4 A6'),
+        'Session logs and provenance: an agent\'s session log with its verdict step, each changed line naming the session that wrote it, a provenance check run, and the commit read by an agent carrying the same pull request, sessions and sources, which a plain GHES client never sees' + row('LM-4 A6'),
       ] },
     ],
   },
