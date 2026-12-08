@@ -100,6 +100,11 @@ case "$1 ${2:-}" in
     touch "$S/pulled"; echo '{"chains": {"tokens:1": {"index": 4}, "repo:65536": {"index": 7}}}' >"$out"
     echo "read 3 objects; 2 chains to cutoff: 11 rows, 1 packs; wrote $out" ;;
   "release post") echo '{"digest":"d","index":3,"status":201}' ;;
+  "lifeboat init")
+    # As the real one: refused unless install.toml names the genesis it is given (`cli/src/lifeboat.rs`, `init`).
+    g=$(echo "$@" | grep -o -- '--genesis [^ ]*' | cut -d' ' -f2)
+    grep -qx "genesis = \"$(sha256sum "$g" | cut -c1-64)\"" install.toml || { echo "graftyard: $g is not the genesis install.toml names"; exit 1; }
+    echo "LifeboatAdd: {\"status\":201}" ;;
   "lifeboat export") out=$(echo "$@" | grep -o -- '--out [^ ]*' | cut -d' ' -f2); mkdir -p "$out/state"; echo drill >"$out/state/vault"; echo "exported 3 chains" ;;
   "genesis "*|"sign "*|"vault token") out=$(echo "$@" | grep -o -- '--out [^ ]*' | cut -d' ' -f2); echo drill >"$out"; echo "wrote $out" ;;
   *) echo "graftyard (drill): $*" ;;
