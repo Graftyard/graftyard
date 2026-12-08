@@ -1293,6 +1293,67 @@ fn activity_and_search_replies_render_ghes_objects() {
     keep_rest("search-issues-422", "/search/issues", bad.status, bad.value().clone());
 }
 
+/// M7-WP17's reset on the bed's real members: once a `To` back to `to` applies, the `Search` consumer rebuilds the
+/// repository's documents from the swapped fold, so an issue opened after `to` is gone from search and one opened
+/// before it is still found (`graftyard_git::search::docs_for`'s `DocOp::Repo` for the `To`).
+#[test]
+fn after_a_reset_search_drops_the_issue_opened_after_to_and_keeps_the_one_before() {
+    use graftyard_git::gc::{GcEvent, REPO_FORMAT_GC};
+    use graftyard_git::repair::{Prepared, REPO_FORMAT_RESET, ResetCmd, ResetEvent, reset_targets};
+    use graftyard_identity::{ReleaseRows, RepoResetRow};
+    const DAY: u64 = 86_400_000;
+    const ENTRY: u64 = 57;
+    fn record(b: &mut Bed, format: Format, events: Vec<RepoEvent>) -> graftyard_types::Index {
+        let (rid, now) = (b.rid(), b.now);
+        let (g, _) = b.repos.get_mut(&REPO).unwrap();
+        let l = g.leader();
+        g.on(l, now, |m, t| m.record(t, rid, format, events)).unwrap();
+        b.settle();
+        b.pass(ROUND_MS);
+        let (g, _) = &b.repos[&REPO];
+        assert!(g.resolutions.iter().any(|r| matches!(r, Resolution::Recorded { id, result: Ok(_) } if *id == rid)));
+        g.members[g.leader().0 as usize].state().applied
+    }
+    let mut b = Bed::new();
+    b.add_repo(REPO, OWNER, true);
+    record(&mut b, REPO_FORMAT_GC, vec![RepoEvent::Gc(GcEvent::Start)]);
+    let kept = number(b.issue(REPO, ALICE, open_issue("kumquat kept", "before t")));
+    b.now = Timestamp(b.now.0 + DAY);
+    let (g, _) = &b.repos[&REPO];
+    let (t, to) = (b.now, g.members[g.leader().0 as usize].state().applied);
+    b.now = Timestamp(b.now.0 + DAY);
+    let undone = number(b.issue(REPO, ALICE, open_issue("kumquat undone", "after t")));
+    until(&mut b, 60_000, &mut |b| b.shards.values().map(Shard::count).sum::<i64>() == 2).expect("both indexed");
+    let got = |b: &Bed| b.search("kumquat", &[], &[]).hits.iter().map(|h| h.number).collect::<BTreeSet<_>>();
+    assert_eq!(got(&b), BTreeSet::from([kept, undone]));
+
+    // The `Release` group's `RepoReset`, the leader's `Prepare`, every member's content refolded to `to`, the `To`.
+    let row = RepoResetRow { repo: REPO, at: t, reason: "undo".into(), committed: t };
+    b.ident.release = Some(ReleaseRows { resets: [(ENTRY, row)].into(), ..Default::default() });
+    let f = b.leader_fold(REPO);
+    let (g, _) = &b.repos[&REPO];
+    let walked = g.members[g.leader().0 as usize].state().applied;
+    let c = ResetCmd { entry: ENTRY, to, targets: reset_targets(&*f.core, to).unwrap(), walked, missing: Vec::new() };
+    assert_eq!(b.repo_cmd(REPO, RepoCmd::Reset(c)), RepoOut::Reset(Some(to)));
+    let (g, _) = b.repos.get_mut(&REPO).unwrap();
+    let mut at_to = graftyard_raft::GroupFold::new(RepoFold::new(REPO, acct(OWNER)));
+    for e in g.members[g.leader().0 as usize].log().iter().take_while(|e| e.index <= to) {
+        at_to.apply(e);
+    }
+    let p = Prepared::new(ENTRY, to, at_to.fold.core.clone(), at_to.fold.meta.clone());
+    for s in 0..SITES.len() {
+        *g.members[s].group_fold().fold.prepared.borrow_mut() = Some(p.clone());
+        *g.disks[s].fold.fold.prepared.borrow_mut() = Some(p.clone());
+    }
+    let f = b.leader_fold(REPO);
+    let ev = ResetEvent::To { entry: ENTRY, to, digests: p.digests, updates: p.updates(&f.core) };
+    let done = record(&mut b, REPO_FORMAT_RESET, vec![RepoEvent::Reset(ev)]);
+
+    until(&mut b, 60_000, &mut |b| tiers::consumer_cursor(&*b.follower_fold(REPO).core, Consumer::Search) >= done)
+        .expect("Search read past the To");
+    assert_eq!(got(&b), BTreeSet::from([kept]), "the issue opened after `to` is gone, the one before stays");
+}
+
 /// An install with no `eu` site (`graft-m4a`): EU shards bind on the `weur` and `eeur` sites, each generation on the
 /// next, while one that has `eu` sites keeps them there; and a shard's name parses back to itself.
 #[test]

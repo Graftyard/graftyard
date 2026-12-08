@@ -17,8 +17,8 @@ MEMO = ['bash', 'tests/leaderprof/memo.sh']
 
 MUTANTS = [
     ('`flushed` keeps the memo (a snapshot writer\'s own statements are then hidden)', TIER,
-     '        i.sealed.clear();\n        *i.memo.borrow_mut() = Memo::fresh();\n',
-     '        i.sealed.clear();\n'),
+     '        i.swaps.retain(|w| !w.sealed);\n        *i.memo.borrow_mut() = Memo::fresh();\n',
+     '        i.swaps.retain(|w| !w.sealed);\n'),
     ('`clear` keeps the memo', TIER,
      '        *inner.memo.borrow_mut() = Memo::fresh();\n        inner.open.retain',
      '        inner.open.retain'),

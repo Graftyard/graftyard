@@ -885,6 +885,57 @@ enum AdminCmd {
         #[arg(long)]
         token_file: PathBuf,
     },
+    /// Resets a repository's content to its state at `--to` (M7-WP17, `decisions/DECISIONS.md`, "`reset-to`"): builds a
+    /// customer-signed `RepoReset`, signs it with `--key` and posts it; `graft-ops` carries it out. Without `--prev`, or
+    /// on a 409, it rebinds to the digest the 409 names and posts once more.
+    RepoReset {
+        /// A repository id, or `owner/name` read through the edge's `GET /api/v3/repos/{owner}/{name}`.
+        repo: String,
+        /// The time to reset to: ms since the epoch, or an RFC 3339 UTC time such as 2026-12-08T13:00:00Z.
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        reason: String,
+        /// The customer's Ed25519 private key: a 64-hex-character seed or a PEM PRIVATE KEY.
+        #[arg(long)]
+        key: PathBuf,
+        /// The digest of the `Release` group's last entry; a 409 names it when absent.
+        #[arg(long)]
+        prev: Option<String>,
+        /// The edge's origin; `https://<zone>` from install.toml when absent.
+        #[arg(long)]
+        edge: Option<String>,
+        /// A file holding a token that may read the repository, for an `owner/name` lookup.
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+    },
+    /// Restores refs of one or more repositories to their values at `--to` (M7-WP17, `decisions/DECISIONS.md`,
+    /// "`restored-to`"): builds a customer-signed `RepoRestore`, signs it with `--key` and posts it, as `repo-reset`.
+    RepoRestore {
+        /// Repository ids, or `owner/name`s read through the edge's `GET /api/v3/repos/{owner}/{name}`.
+        #[arg(required = true)]
+        repos: Vec<String>,
+        /// A ref to restore, such as refs/heads/main; repeat for more.
+        #[arg(long = "refs", num_args = 1.., required = true)]
+        refs: Vec<String>,
+        /// The time to restore to: ms since the epoch, or an RFC 3339 UTC time such as 2026-12-08T13:00:00Z.
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        reason: String,
+        /// The customer's Ed25519 private key: a 64-hex-character seed or a PEM PRIVATE KEY.
+        #[arg(long)]
+        key: PathBuf,
+        /// The digest of the `Release` group's last entry; a 409 names it when absent.
+        #[arg(long)]
+        prev: Option<String>,
+        /// The edge's origin; `https://<zone>` from install.toml when absent.
+        #[arg(long)]
+        edge: Option<String>,
+        /// A file holding a token that may read the repositories, for `owner/name` lookups.
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1486,6 +1537,36 @@ fn run(cli: Cli) -> Res<()> {
         Cmd::Admin { cmd: AdminCmd::NameInstall { login, out } } => admin::name_install(&login, &out),
         Cmd::Admin { cmd: AdminCmd::Undelete { target, reason, edge, token_file } } => {
             admin::undelete(&target, &reason, &edge, &token_file)
+        }
+        Cmd::Admin { cmd: AdminCmd::RepoReset { repo, to, reason, key, prev, edge, token_file } } => {
+            let ask = admin::RepoAsk::Reset { repo: &repo };
+            admin::repo_ask(
+                config,
+                &admin::RepoAskArgs {
+                    ask,
+                    to: &to,
+                    reason: &reason,
+                    key: &key,
+                    prev: prev.as_deref(),
+                    edge: edge.as_deref(),
+                    token_file: token_file.as_deref(),
+                },
+            )
+        }
+        Cmd::Admin { cmd: AdminCmd::RepoRestore { repos, refs, to, reason, key, prev, edge, token_file } } => {
+            let ask = admin::RepoAsk::Restore { repos: &repos, refs: &refs };
+            admin::repo_ask(
+                config,
+                &admin::RepoAskArgs {
+                    ask,
+                    to: &to,
+                    reason: &reason,
+                    key: &key,
+                    prev: prev.as_deref(),
+                    edge: edge.as_deref(),
+                    token_file: token_file.as_deref(),
+                },
+            )
         }
         Cmd::Apps { cmd: AppsCmd::Init { host, app_ids, store, secret_prefix, mcp_origin, out } } => {
             match (host, app_ids) {

@@ -905,9 +905,43 @@ impl Exec for Live<'_> {
             Err(e) => ops::Restored::Failed(e.into()),
         }
     }
+
+    /// M7-WP17: the repository's placement as `restore` finds it, and `/repo_reset` on the repository's leader
+    /// (`workers/site/src/repair.rs`), which commits the `Prepare`, gathers the voters' prepared content and records
+    /// the `To` (`decisions/DECISIONS.md`, "`reset-to`").
+    async fn reset(&mut self, entry: u64, row: &graftyard_release::RepoResetRow) -> ops::Reset {
+        match self.reset_on(entry, row).await {
+            Ok(r) => r,
+            Err(e) => ops::Reset::Failed(e.into()),
+        }
+    }
 }
 
 impl Live<'_> {
+    /// The placement of `repo`'s group: its owner from the `RepoOwner` row of the repository's names shard, then the
+    /// owner's `placement` row on the owner's account shard.
+    async fn placement_of(
+        &self,
+        b: &Bindings<'_>,
+        repo: graftyard_types::RepoId,
+    ) -> std::result::Result<graftyard_types::PlacementRecord, String> {
+        let names = ChainId::Names(graftyard_identity::name_shard(&graftyard_identity::NameKey::Repo(repo)));
+        let record = graftyard_lookup::system_record(b, &self.anchor, names).await?;
+        let q = json!({ "q": { "repoOwner": repo.0.0 } }).to_string();
+        let (v, _, _) = graftyard_lookup::call_opt(b, names, &record, "/read", q.as_bytes())
+            .await?
+            .ok_or_else(|| format!("{names} holds no group"))?;
+        let owner: graftyard_types::AccountId = serde_json::from_value(v["value"]["repoOwner"].clone())
+            .map_err(|_| format!("repo:{} has no RepoOwner row", repo.0.0))?;
+        let names = ChainId::Names(graftyard_identity::account_shard(owner));
+        let record = graftyard_lookup::system_record(b, &self.anchor, names).await?;
+        let q = json!({ "q": { "placement": owner.0.0 } }).to_string();
+        let (v, _, _) = graftyard_lookup::call_opt(b, names, &record, "/read", q.as_bytes())
+            .await?
+            .ok_or_else(|| format!("{names} holds no group"))?;
+        serde_json::from_value(v["value"]["placement"].clone()).map_err(|e| format!("the owner's placement: {e}"))
+    }
+
     async fn restore_on(
         &self,
         entry: u64,
@@ -915,28 +949,32 @@ impl Live<'_> {
         repo: graftyard_types::RepoId,
     ) -> std::result::Result<ops::Restored, String> {
         let b = self.bindings();
-        let names = ChainId::Names(graftyard_identity::name_shard(&graftyard_identity::NameKey::Repo(repo)));
-        let record = graftyard_lookup::system_record(&b, &self.anchor, names).await?;
-        let q = json!({ "q": { "repoOwner": repo.0.0 } }).to_string();
-        let (v, _, _) = graftyard_lookup::call_opt(&b, names, &record, "/read", q.as_bytes())
-            .await?
-            .ok_or_else(|| format!("{names} holds no group"))?;
-        let owner: graftyard_types::AccountId = serde_json::from_value(v["value"]["repoOwner"].clone())
-            .map_err(|_| format!("repo:{} has no RepoOwner row", repo.0.0))?;
-        let names = ChainId::Names(graftyard_identity::account_shard(owner));
-        let record = graftyard_lookup::system_record(&b, &self.anchor, names).await?;
-        let q = json!({ "q": { "placement": owner.0.0 } }).to_string();
-        let (v, _, _) = graftyard_lookup::call_opt(&b, names, &record, "/read", q.as_bytes())
-            .await?
-            .ok_or_else(|| format!("{names} holds no group"))?;
-        let placement: graftyard_types::PlacementRecord = serde_json::from_value(v["value"]["placement"].clone())
-            .map_err(|e| format!("the owner's placement: {e}"))?;
+        let placement = self.placement_of(&b, repo).await?;
         let body = json!({
             "entry": entry, "refs": row.refs, "at": row.at.0, "committed": row.committed.0,
         });
         let (v, _) = graftyard_lookup::call(&b, ChainId::Repo(repo), &placement, "/repair", &body).await?;
         Ok(restored(&v))
     }
+
+    async fn reset_on(
+        &self,
+        entry: u64,
+        row: &graftyard_release::RepoResetRow,
+    ) -> std::result::Result<ops::Reset, String> {
+        let b = self.bindings();
+        let placement = self.placement_of(&b, row.repo).await?;
+        let body = json!({
+            "entry": entry, "repo": row.repo.0.0, "at": row.at.0, "committed": row.committed.0,
+        });
+        let (v, _) = graftyard_lookup::call(&b, ChainId::Repo(row.repo), &placement, "/repo_reset", &body).await?;
+        Ok(reset(&v))
+    }
+}
+
+/// The variant a `refused` answer names: the string itself, or the one key of an object such as `{"Pending": 3}`.
+fn refusal(e: &Value) -> Option<&str> {
+    e.as_str().or_else(|| e.as_object().and_then(|o| o.keys().next()).map(String::as_str))
 }
 
 /// A `/repair` answer as `graft-ops` reads it. A refusal that no later walk changes pages: the entry or its refs do
@@ -946,13 +984,27 @@ fn restored(v: &Value) -> ops::Restored {
         return ops::Restored::Done(graftyard_types::Index(i));
     }
     if let Some(e) = v.get("refused") {
-        let pages = !matches!(
-            e.as_str().or_else(|| e.as_object().and_then(|o| o.keys().next()).map(String::as_str)),
-            Some("NotRead" | "GcBehind")
-        );
+        let pages = !matches!(refusal(e), Some("NotRead" | "GcBehind"));
         return ops::Restored::Refused { why: e.to_string().into(), pages };
     }
     ops::Restored::Failed(v.to_string().into())
+}
+
+/// A `/repo_reset` answer as `graft-ops` reads it. A refusal pages unless a later try can pass it: the `Release` dep not
+/// yet read, a shard walk behind gc, or another entry's reset still pending on the repository. `Room` pages, since a
+/// voter never drops a tier to make room (`decisions/DECISIONS.md`, "`reset-to`").
+fn reset(v: &Value) -> ops::Reset {
+    if let Some(i) = v.get("done").and_then(Value::as_u64) {
+        return ops::Reset::Done(graftyard_types::Index(i));
+    }
+    if let Some(p) = v.get("preparing") {
+        return ops::Reset::Preparing(p.to_string().into());
+    }
+    if let Some(e) = v.get("refused") {
+        let pages = !matches!(refusal(e), Some("NotRead" | "GcBehind" | "Pending"));
+        return ops::Reset::Refused { why: e.to_string().into(), pages };
+    }
+    ops::Reset::Failed(v.to_string().into())
 }
 
 /// The first release in the `RELEASES` bucket that the group holds no `ReleaseUploaded` for: `release.json`, its

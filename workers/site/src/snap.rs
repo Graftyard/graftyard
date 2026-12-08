@@ -84,6 +84,8 @@ pub const SCHEMA: &[&str] = &[
     // `crate::live`: the running live-row check, and the last one that ended with each tier's verdict.
     "CREATE TABLE IF NOT EXISTS live_run (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS live_last (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)",
+    // `crate::repair`: the reset this member prepares (M7-WP17).
+    crate::repair::RESET_PREP,
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -466,7 +468,10 @@ fn begin(
     let due = || -> Result<bool> {
         // A split parent's slim pass just ended, or its split waits for a seed: the metadata tier is snapshotted at
         // once (`slim_snapshot_due`, `seed_snapshot_due`).
+        // A reset's `To` applied above the tier's last snapshot: no refold may replay it, so a snapshot after it is
+        // due at once (`graftyard_git::repair::reset_snapshot_due`).
         if snapshot_due(last, m.applied, m.at, 0)
+            || git::repair::reset_snapshot_due(core, last.map_or(Index(0), |l| l.0))
             || (t == Tier::Metadata
                 && (git::split::slim_snapshot_due(core, &*store) || git::split::seed_snapshot_due(core)))
         {

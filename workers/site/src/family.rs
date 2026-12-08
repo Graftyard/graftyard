@@ -823,6 +823,8 @@ fn repo_read(fold: &git::repo::RepoFold, q: &Value) -> Value {
         return json!({
             "named": named.iter().map(|d| d.hex()).collect::<Vec<_>>(),
             "started": git::gc::start(&*fold.core).is_some(),
+            // GC's `Start` index and time: a reset's `to` at or after it reads `ref_log` (`graftyard_git::repair`).
+            "startedAt": git::gc::start(&*fold.core).map(|s| json!({ "index": s.index.0, "at": s.at.0 })),
             "keepMs": git::gc::windows(&*fold.core).ref_log_keep_ms,
         });
     }
@@ -954,6 +956,9 @@ impl Family for Repo {
             // M7-WP17: a `RestoredTo`, which only a leader of this release commits, for a committed `RepoRestore`
             // (`crate::repair`).
             git::repair::REPO_FORMAT_RESTORE,
+            // M7-WP17: a reset's `Prepare`, which only a leader of this release commits for a committed `RepoReset`,
+            // and its `To`, which only such a leader records (`crate::repair`).
+            git::repair::REPO_FORMAT_RESET,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).
@@ -1155,6 +1160,7 @@ impl Family for Repo {
         let gauge = || host.gauge();
         steps.run("split", crate::split::on_alarm(host), &gauge).await;
         steps.run("load", crate::load::on_alarm(host), &gauge).await;
+        steps.run("reset", crate::repair::on_alarm(host), &gauge).await;
         steps.run("prsync", crate::prsync::on_alarm(host), &gauge).await;
         steps.run("merge_queue", crate::merge_queue::on_alarm(host), &gauge).await;
         steps.run("hookseq", crate::hookseq::on_alarm(host), &gauge).await;
@@ -1192,9 +1198,22 @@ impl Family for Repo {
             "/activity",
             "/split",
             "/repair",
+            "/repo_reset",
+            "/reset_prep",
         ];
         #[cfg(not(feature = "test-faults"))]
-        &["/snapshot_commit", "/fold", "/feed", "/fanout", "/prsync", "/activity", "/split", "/repair"]
+        &[
+            "/snapshot_commit",
+            "/fold",
+            "/feed",
+            "/fanout",
+            "/prsync",
+            "/activity",
+            "/split",
+            "/repair",
+            "/repo_reset",
+            "/reset_prep",
+        ]
     }
     /// `/snapshot_commit`, the leader's half of a snapshot (`crate::snap::commit`); `/fold`, each tier's digests (at
     /// `at`), the fold audit's log replay (`replay`), a paged refold of one tier's rows (`refold`), and the snapshot
@@ -1209,6 +1228,9 @@ impl Family for Repo {
             "/split" => Some(crate::split::route(host, body).await),
             // M7-WP17: `graft-ops`'s ask to carry out a committed `RepoRestore` here (`crate::repair`).
             "/repair" => Some(crate::repair::route(host, body).await),
+            // M7-WP17's reset: `graft-ops`' ask on the leader, and each voter's readiness (`crate::repair`).
+            "/repo_reset" => Some(crate::repair::reset_route(host, body).await),
+            "/reset_prep" => Some(crate::repair::prep_route(host, &body)),
             // M4-WP2: a shard rebuild's documents and an `Inbox` rebuild's notices (`crate::activity::route`).
             "/activity" => Some(crate::activity::route(host, &body).await),
             "/fanout" => Some(crate::fanout::report(host, body).await),
@@ -1410,6 +1432,7 @@ impl Family for Repo {
             git::repo::RepoOut::Import(o) => json!({ "Import": o }),
             git::repo::RepoOut::Gc => json!({ "Gc": true }),
             git::repo::RepoOut::Restore(to) => json!({ "Restore": to.map(|i| i.0) }),
+            git::repo::RepoOut::Reset(to) => json!({ "Reset": to.map(|i| i.0) }),
             git::repo::RepoOut::Issue(o) => {
                 let m0 = crate::split::mark();
                 // `leader-render`: a first send's render carries no owner `Authz`; the entry's dependency fills it.
@@ -1690,6 +1713,7 @@ impl Family for Repo {
     }
     fn restored(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::load::restored(host);
+        crate::repair::restored(host);
         crate::feed::restored(host);
         crate::split::restored(host);
     }
@@ -2663,12 +2687,35 @@ mod tests {
             reason: "r".into(),
             committed: w.now,
         };
-        w.ident.release = Some(graftyard_release::ReleaseRows { restores: [(3, row)].into() });
+        w.ident.release = Some(graftyard_release::ReleaseRows { restores: [(3, row)].into(), ..Default::default() });
         let targets = targets_at(&*w.fold().core, &[name("refs/heads/main")], to).unwrap();
         let c = RepoCmd::Restore(RestoreCmd { entry: 3, to, targets, walked: to, missing: Vec::new() });
         let c: RepoCmd = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
         assert_eq!(w.commit(c), Ok(RepoOut::Restore(Some(to))));
         assert_eq!(w.get("refs/heads/main"), Some(oid(1)));
+    }
+
+    /// M7-WP17: a reset's `Prepare` commits through the site's codecs: the command from its JSON, and the `Release`
+    /// dep's `resets`, decoded as a member decodes them (`identity_dep`).
+    #[test]
+    fn a_reset_prepare_commits_through_the_site_s_codecs() {
+        use crate::git_common::*;
+        use graftyard_git::repair::{ResetCmd, reset_row, reset_targets};
+        let mut w = World::new();
+        w.ident.wire = Some(site_wire);
+        w.record_in(graftyard_git::gc::REPO_FORMAT_GC, vec![RepoEvent::Gc(graftyard_git::gc::GcEvent::Start)]);
+        let to = w.repo.members[w.repo.leader().0 as usize].state().applied;
+        let t = w.now;
+        w.now = Timestamp(t.0 + 60_000);
+        w.set("refs/heads/main", oid(2));
+        let row = graftyard_release::RepoResetRow { repo: REPO, at: t, reason: "r".into(), committed: w.now };
+        w.ident.release = Some(graftyard_release::ReleaseRows { resets: [(4, row)].into(), ..Default::default() });
+        let targets = reset_targets(&*w.fold().core, to).unwrap();
+        let c = RepoCmd::Reset(ResetCmd { entry: 4, to, targets, walked: to, missing: Vec::new() });
+        let c: RepoCmd = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+        assert_eq!(w.commit(c), Ok(RepoOut::Reset(Some(to))));
+        assert_eq!(reset_row(&*w.fold().core, 4).map(|r| (r.to, r.done)), Some((to, None)));
+        assert_eq!(w.get("refs/heads/main"), Some(oid(2)), "a Prepare moves no ref");
     }
 
     /// Repository formats the site deliberately does not read, each with why. Every other `REPO_FORMAT_*` constant in

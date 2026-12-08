@@ -245,6 +245,8 @@ pub struct Group<C: Command> {
     pub inbox: Vec<Envelope<Ev<C>>>,
     pub resolutions: Vec<Resolution<C>>,
     pub deps: Vec<(SiteId, graftyard_raft::DepsWanted)>,
+    /// Refusals of a reset's `To` by a member that has not prepared it (`graftyard_git::repair::PREPARE_MISSING`).
+    pub behind: Vec<graftyard_raft::Alarm>,
 }
 
 impl<C: Command> Group<C> {
@@ -255,6 +257,7 @@ impl<C: Command> Group<C> {
             inbox: Vec::new(),
             resolutions: Vec::new(),
             deps: Vec::new(),
+            behind: Vec::new(),
         };
         for (i, s) in SITES.iter().enumerate() {
             let (m, ready) =
@@ -288,6 +291,14 @@ impl<C: Command> Group<C> {
                     graftyard_raft::Alarm::TransferStarted { .. } | graftyard_raft::Alarm::TransferAbandoned { .. }
                 )
             });
+            // M7-WP17: a member that has not prepared a reset refuses its `To` and falls behind; the host logs it,
+            // not pages it (`graftyard_git::repair::PREPARE_MISSING`). Kept for the test that plants it.
+            let (behind, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut out.alarms).into_iter().partition(|a| {
+                matches!(a, graftyard_raft::Alarm::Refused { refusal, .. }
+                    if refusal.reason.contains(graftyard_git::repair::PREPARE_MISSING))
+            });
+            self.behind.extend(behind);
+            out.alarms = rest;
             assert!(out.alarms.is_empty(), "alarm on {s:?}: {:?}", out.alarms);
             self.deps.extend(out.deps.drain(..).map(|d| (s, d)));
             let Some(ack) = out.self_ack.take() else { break };
@@ -401,6 +412,7 @@ pub fn repo_reads() -> Vec<Format> {
         graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS,
         graftyard_git::split::REPO_FORMAT_RESEED,
         graftyard_git::repair::REPO_FORMAT_RESTORE,
+        graftyard_git::repair::REPO_FORMAT_RESET,
     ]
 }
 

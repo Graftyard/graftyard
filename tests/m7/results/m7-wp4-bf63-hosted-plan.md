@@ -34,8 +34,10 @@ one Durable Object id, so they don't see a new install. The row runs `tests/m7/w
 steps, then `down`. That chain holds both days:
 
 - **The site day** is the chain's `siteday`, a test-faults site build from the row's main, with
-  `GRAFTYARD_SPLIT_KEEP=1` as BF-62's rows set it. The sites must read 32.64 and the reset's format before the edge
-  sends either.
+  `GRAFTYARD_SPLIT_KEEP=1` as BF-62's rows set it, and `GRAFTYARD_GC=1` and `GRAFTYARD_ROLLUP=1`: a reset reads each
+  ref's value at `to` from `ref_log`, which starts at GC's `Start`, so without them the leader refuses `NoLog`, which
+  pages (`tests/f276bed/BF63.md`). The sites must read 32.64 and the reset's format (32.66) before the edge sends
+  either.
 - **The edge day** is the chain's `genesis` and `ops` deploys, with `FORMATS_ENABLED` from
   `~/.graft-m7cal/formats.txt`. That is `tests/m7/wp4/formats.txt` (71 formats, 32.54 among them) plus **32.64** and
   the reset's repository format.
@@ -50,14 +52,14 @@ helpers (`lib.mjs`: `voter`, `leaderOf`, `api`) and writes one line each to `<ro
 
 | Step | What | Pass |
 | --- | --- | --- |
-| `t0` | Comments and an issue edit, then record `t_below` (an entry's `at`) and each voter's `{"q": {"tiers": true}}` (both tiers' `applied` and `fold_digest`). Then more comments and one edit that the reset below must undo | the digests at `t_below` are saved |
+| `t0` | Wait until GC's `Start` has committed on the chain. Comments and an issue opened, then record `t_below` (an entry's `at`). Then more comments and an issue that the reset below must undo | `Start`'s index is at or below `t_below`'s entry |
 | `split1` | `splitAt` = dbBytes − 1 MB on every member, then light load: 5 commands/s of comments and issue opens until `Idle` | `MetaSplit`, `MetaSeed`, `MetaDropped` and `MetaSlim` commit; no metadata write answers 503; the child `repo-meta:<id>` answers `seeded: true, loaded: true` |
-| `t1` | A few writes after the slim, then record `t_above` (above the seed) and every voter's digests there | saved |
-| `reset-below` | `graftyard admin repo-reset m7w/bf62 --to t_below`, signed with the row's customer key | the `RepoReset` commits in `Release`, and `ResetTo` commits on the chain |
-| `check-below` | Every voter's tiers read back (`tiers`), and a deep fold audit (`/bench_seed {"audit"}`, a refold from the oldest core snapshot) | core and metadata `fold_digest` on all three voters equal the digests saved at `t_below`, and equal the audit's refold; no split rows (`SplitState` default); the undone comment reads 404 and the kept one reads its old text |
+| `t1` | A few writes after the slim, then record `t_above` (above the seed) | saved |
+| `reset-below` | The driver first checks that GC's `Start` is at or below `to` and stops if not; then `graftyard admin repo-reset m7w/bf62 --to t_below`, signed with the row's customer key, and `graft-ops` runs | the `RepoReset` commits in `Release`, the `Prepare` and then the `To` commit on the chain, and every voter's `/reset_prep` answers `ready` with the same two content digests |
+| `check-below` | Every voter's prepared content digests (`/reset_prep`), and the fold audit's refold (`/bench_seed {"audit"}`, which starts from the snapshot written after the `To`: no refold replays a `To`) | the three voters' content digests are equal (the content at `to`); the audit's refold matches every voter with no alarm; no split rows (`SplitState` default); the undone comment reads 404 and the kept one reads its old text. A voter's `fold_digest` is not compared with one saved at `t_below`: after a `To` it covers the kept bookkeeping, `applied` and the term (`decisions/DECISIONS.md`, "`reset-to`") |
 | `split2` | Writes past `t_below`, then `splitAt` again under the same light load until `Idle` | the parent waits on the child (`SplitStep::Child`) and never records `MetaDropped` against the old seed; the child records a **32.64 `MetaSeed`**, drops its old tier and restores the new seed; the split reaches `Idle`; 100 sampled rows filled from the child equal the parent's text after the reset (none of the undone timeline) |
-| `reset-above` | A new `t_above2` after `split2`'s `MetaSeed`, writes, then `repo-reset --to t_above2` | `ResetTo` commits |
-| `check-above` | `tiers` and the audit, as `check-below` | both tiers equal the digests saved at `t_above2`; the parent's seed is the child's; no third seed; the child keeps its tier |
+| `reset-above` | A new `t_above2` after `split2`'s `MetaSeed`, writes, then `repo-reset --to t_above2`, with the same `Start` check | the `To` commits, every voter ready with equal digests |
+| `check-above` | As `check-below` | equal content digests and the audit's refold matching every voter, as `check-below`; the parent's seed is the child's; no third seed; the child keeps its tier |
 | `logs` | Each chain's whole log verified entry by entry on a fresh member by `graftyard_raft::verify`, through the `ChainLog` read the fold audit uses | every entry of the parent and the child verifies in its own format |
 
 The light load is `run7.sh cal`'s client (`load/drive.mjs`) with `CAL_STEPS=5:<seconds>` (rate:seconds), under 2% of BF-62's 300 commands/s. The row

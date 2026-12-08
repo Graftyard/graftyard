@@ -558,6 +558,11 @@ pub enum RepoEvent {
     /// Core. SHARED's `RestoredTo`: a customer-signed `RepoRestore` returned the named refs to their values at `to`
     /// (`crate::repair`). Its updates are a push's, so every reader of a push's ref moves reads them.
     RestoredTo(crate::repair::RestoredTo),
+    // M7-WP17, format `crate::repair::REPO_FORMAT_RESET`: tag `crate::repair::RESET_TAG`.
+    /// Core. SHARED's `ResetTo`: a customer-signed `RepoReset`'s `Prepare`, then the `To` that swaps the content
+    /// tables of both tiers to their state at `to` (`crate::repair`; `decisions/DECISIONS.md`, "`reset-to`"). A `To`'s
+    /// updates are a push's.
+    Reset(crate::repair::ResetEvent),
 }
 
 impl RepoEvent {
@@ -571,6 +576,7 @@ impl RepoEvent {
             RepoEvent::Merged { base, also, .. } => std::iter::once(base).chain(also).collect(),
             RepoEvent::Queue(q) => q.refs().iter().collect(),
             RepoEvent::RestoredTo(r) => r.updates.iter().collect(),
+            RepoEvent::Reset(crate::repair::ResetEvent::To { updates, .. }) => updates.iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -610,7 +616,7 @@ pub const REFS_PAGE_MAX: usize = 10_000;
 /// The tiers are stores the fold owns: `MemStore` in tests, and in a site member handles on its SQLite tables, which
 /// clone as handles on the same tables (`graftyard_fold::TierStore`). Until the metadata tier is `loaded`, the fold
 /// applies the core tier alone, and a core request never waits for the metadata tier.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RepoFold {
     pub repo: Option<RepoId>,
     pub owner: Option<AccountId>,
@@ -618,6 +624,23 @@ pub struct RepoFold {
     pub meta: Box<dyn TierStore>,
     /// The repository's metadata child group (`ChainId::RepoMeta`, `crate::split`), not the repository's own chain.
     pub child: bool,
+    /// M7-WP17: this member's content prepared for a reset, which a `ResetEvent::To` swaps in (`crate::repair`). Not
+    /// compared.
+    pub prepared: crate::repair::PreparedSlot,
+}
+
+/// A clone copies the prepared slot: a host's fold and its stored replica each take their own at the `To`.
+impl Clone for RepoFold {
+    fn clone(&self) -> RepoFold {
+        RepoFold {
+            repo: self.repo,
+            owner: self.owner,
+            core: self.core.clone(),
+            meta: self.meta.clone(),
+            child: self.child,
+            prepared: std::cell::RefCell::new(self.prepared.borrow().clone()),
+        }
+    }
 }
 
 impl Default for RepoFold {
@@ -628,6 +651,7 @@ impl Default for RepoFold {
             core: Box::new(MemStore::of(crate::tiers::CORE)),
             meta: Box::new(MemStore::of(crate::tiers::METADATA)),
             child: false,
+            prepared: Default::default(),
         }
     }
 }
@@ -654,7 +678,7 @@ impl RepoFold {
         core: Box<dyn TierStore>,
         meta: Box<dyn TierStore>,
     ) -> RepoFold {
-        RepoFold { repo, owner, core, meta, child: false }
+        RepoFold { repo, owner, core, meta, child: false, prepared: Default::default() }
     }
 
     /// The tiers' chain-specific half. A fold with no repository (the CLI's latency probe) uses repository 0.
@@ -1050,6 +1074,10 @@ impl Scratch for RepoScratch<'_> {
                 crate::repair::check(&self.core, r, self.format)?;
                 ev.updates()
             }
+            RepoEvent::Reset(r) => {
+                crate::repair::check_reset(self.base, &self.core, r, self.at, self.format)?;
+                ev.updates()
+            }
             RepoEvent::Promoted(p) => return check_promoted(promoted.as_ref(), p),
             RepoEvent::Compacted(c) => return check_compacted(&self.core, c),
             RepoEvent::Gc(g) => return crate::gc::check(&self.core, g, self.at, self.format, &gc_packs(&self.core)),
@@ -1120,6 +1148,7 @@ impl Fold for RepoFold {
     fn apply_entry(&mut self, e: &LogEntry<RepoEvent>) {
         self.apply_core(e);
         self.apply_meta(e);
+        crate::repair::swap_after(self, e);
     }
 
     fn tiers(ev: &RepoEvent) -> TierSet {
@@ -2506,6 +2535,7 @@ impl Record for RepoEvent {
             }
             RepoEvent::Deployment(d) => return tagged(out, crate::deployments::DEPLOYMENT_TAG, d),
             RepoEvent::RestoredTo(r) => return tagged(out, crate::repair::RESTORED_TAG, r),
+            RepoEvent::Reset(r) => return tagged(out, crate::repair::RESET_TAG, r),
         };
         e.u8(0);
         e.u128(push.0.0);
@@ -2752,6 +2782,9 @@ pub enum RepoCmd {
     /// M7-WP17's `RestoredTo` (`crate::repair`), `{"restore": ..}`, format `crate::repair::REPO_FORMAT_RESTORE`: only a
     /// leader of this release sends it, for a committed `RepoRestore`.
     Restore(crate::repair::RestoreCmd),
+    /// M7-WP17's reset (`crate::repair::ResetCmd`), `{"reset": ..}`, format `crate::repair::REPO_FORMAT_RESET`: only a
+    /// leader of that release sends one, for a committed `RepoReset` that `graft-ops` asked it to carry out.
+    Reset(crate::repair::ResetCmd),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2772,6 +2805,8 @@ pub enum RepoOut {
     Gc,
     /// A restore committed, or one of the same entry had (`None` from a replay that found no `RestoredTo`).
     Restore(Option<Index>),
+    /// A reset's `Prepare` committed, or one of the same entry had: its `to`.
+    Reset(Option<Index>),
 }
 
 /// An issue command's refusal carries its render request too, so the member renders the client's error reply.
@@ -2804,7 +2839,8 @@ impl crate::smart::PushOutOf for RepoOut {
             | RepoOut::SiteAdmin
             | RepoOut::Import(_)
             | RepoOut::Gc
-            | RepoOut::Restore(_) => None,
+            | RepoOut::Restore(_)
+            | RepoOut::Reset(_) => None,
         }
     }
 }
@@ -2827,6 +2863,7 @@ impl Serialize for RepoCmd {
             Import(&'a crate::import::ImportCmd),
             Gc(&'a crate::gc::GcCmd),
             Restore(&'a crate::repair::RestoreCmd),
+            Reset(&'a crate::repair::ResetCmd),
         }
         match self {
             RepoCmd::Push(p) => p.serialize(s),
@@ -2843,6 +2880,7 @@ impl Serialize for RepoCmd {
             RepoCmd::Import(c) => Tagged::Import(c).serialize(s),
             RepoCmd::Gc(c) => Tagged::Gc(c).serialize(s),
             RepoCmd::Restore(c) => Tagged::Restore(c).serialize(s),
+            RepoCmd::Reset(c) => Tagged::Reset(c).serialize(s),
         }
     }
 }
@@ -2881,6 +2919,8 @@ impl<'de> Deserialize<'de> for RepoCmd {
             serde_json::from_value(c).map(RepoCmd::Gc).map_err(D::Error::custom)
         } else if let Some(c) = one("restore") {
             serde_json::from_value(c).map(RepoCmd::Restore).map_err(D::Error::custom)
+        } else if let Some(c) = one("reset") {
+            serde_json::from_value(c).map(RepoCmd::Reset).map_err(D::Error::custom)
         } else {
             Err(D::Error::custom("not a repository command"))
         }
@@ -2904,6 +2944,7 @@ impl Record for RepoCmd {
             RepoCmd::Import(c) => c.encode(out),
             RepoCmd::Gc(c) => c.encode(out),
             RepoCmd::Restore(c) => c.encode(out),
+            RepoCmd::Reset(c) => c.encode(out),
         }
     }
 }
@@ -2951,6 +2992,7 @@ impl Command for RepoCmd {
             RepoCmd::Import(c) => c.format(),
             RepoCmd::Gc(_) => crate::gc::REPO_FORMAT_GC_NETWORK,
             RepoCmd::Restore(_) => crate::repair::REPO_FORMAT_RESTORE,
+            RepoCmd::Reset(_) => crate::repair::REPO_FORMAT_RESET,
         }
     }
     fn tiers(&self) -> TierSet {
@@ -2969,6 +3011,7 @@ impl Command for RepoCmd {
             RepoCmd::Import(c) => c.tiers(),
             RepoCmd::Gc(_) => TierSet::CORE,
             RepoCmd::Restore(c) => c.tiers(),
+            RepoCmd::Reset(_) => TierSet::CORE,
         }
     }
     /// A Graftyard-run create reads its user's committed writes: a demoted actor may not create one.
@@ -2992,6 +3035,7 @@ impl Command for RepoCmd {
             RepoCmd::Import(c) => c.deps(fold),
             RepoCmd::Gc(c) => c.deps(fold),
             RepoCmd::Restore(c) => c.deps(fold),
+            RepoCmd::Reset(c) => c.deps(fold),
         }
     }
     fn decide(
@@ -3041,6 +3085,7 @@ impl Command for RepoCmd {
             RepoCmd::Restore(c) => {
                 c.decide(s, deps).map(|e| (e, RepoOut::Restore(Some(c.to)))).map_err(RepoErr::Restore)
             }
+            RepoCmd::Reset(c) => c.decide(s, deps).map(|e| (e, RepoOut::Reset(Some(c.to)))).map_err(RepoErr::Restore),
         }
     }
     fn replay(&self, events: &[RepoEvent]) -> RepoOut {
@@ -3061,6 +3106,7 @@ impl Command for RepoCmd {
             RepoCmd::Import(c) => RepoOut::Import(c.replay(events)),
             RepoCmd::Gc(_) => RepoOut::Gc,
             RepoCmd::Restore(c) => RepoOut::Restore(c.replay(events)),
+            RepoCmd::Reset(c) => RepoOut::Reset(c.replay(events)),
         }
     }
     /// An issue command without its `render`, the reply the leader renders from its `&Acked`, which no event stores:

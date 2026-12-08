@@ -16,7 +16,10 @@
 //! parent for the `sign` that pre-signed it, and `{"StaleMode": {"scope": {"Repo": 7}, "until_s": 600}}`. An intent may
 //! be `{"Rotate": {"secret": "DeployToken", "slot": 1}}` (M5-WP6). `{"FormatsEnable": {"format": "17.5", "release_key":
 //! "<private key path>"}}` carries the release-signing key's half over `formats_enable_message`, so `sign` with the
-//! customer key adds the other.
+//! customer key adds the other. `{"RepoRestore": {"repos": [7], "refs": ["refs/heads/main"], "at": <epoch ms>,
+//! "reason": ".."}}` and `{"RepoReset": {"repo": 7, "at": <epoch ms>, "reason": ".."}}` (M7-WP17) are what `graftyard
+//! admin repo-restore` and `admin repo-reset` build, sign and post in one step (`decisions/DECISIONS.md`,
+//! "`restored-to`" and "`reset-to`").
 
 use std::fs;
 use std::path::Path;
@@ -255,6 +258,14 @@ fn body(v: &Value, t: &InstallToml, keys: &Value) -> Res<ReleaseEntry> {
             let at = Timestamp(field(b, "at")?.as_u64().ok_or("at is epoch ms")?);
             ReleaseEntry::RepoRestore { repos, refs, at, reason: str_field(b, "reason")?.into() }
         }
+        // `graftyard admin repo-reset` (M7-WP17): `{"RepoReset": {"repo": id, "at": epoch ms, "reason": ".."}}`,
+        // customer-signed. `graft-ops` asks the repository's leader to reset its content to `at`
+        // (`decisions/DECISIONS.md`, "`reset-to`").
+        "RepoReset" => ReleaseEntry::RepoReset {
+            repo: RepoId(DbId(field(b, "repo")?.as_i64().ok_or("repo is a repository id")?)),
+            at: Timestamp(field(b, "at")?.as_u64().ok_or("at is epoch ms")?),
+            reason: str_field(b, "reason")?.into(),
+        },
         // `{"StaleMode": {"scope": "Install" | {"Owner": id} | {"Repo": id}, "until_s": seconds from now}}`, or an
         // absolute `"until"` in epoch ms.
         "StaleMode" => {
@@ -384,16 +395,19 @@ pub fn post(config: &Path, input: &Path, edge: Option<&str>) -> Res<()> {
     let t = InstallToml::load(config)?;
     let bytes = fs::read(input).map_err(|e| format!("{}: {e}", input.display()))?;
     let edge = edge.map(String::from).unwrap_or_else(|| format!("https://{}", t.zone));
-    let a = post_entry(&edge, &bytes)?;
-    let line = match &a {
+    println!("{}", answer_line(&post_entry(&edge, &bytes)?));
+    Ok(())
+}
+
+/// The edge's answer to a posted entry as the one JSON line `release post` prints.
+pub fn answer_line(a: &Answer) -> Value {
+    match a {
         Answer::Created { index, digest } => serde_json::json!({ "status": 201, "index": index, "digest": digest }),
         Answer::Stale { prev, index } => serde_json::json!({ "status": 409, "prev": prev, "index": index }),
         Answer::Refused { status, message, refusal } => {
             serde_json::json!({ "status": status, "refusal": refusal, "message": message })
         }
-    };
-    println!("{line}");
-    Ok(())
+    }
 }
 
 /// The group's committed entries from a file of `/view` answers (`{"count", "entries": [[hex, at], ...]}`, one answer

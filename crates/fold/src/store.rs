@@ -90,6 +90,28 @@ pub trait TierStore: Store + std::fmt::Debug {
     fn loaded(&self) -> bool {
         true
     }
+    /// M7-WP17's reset (`crate::reset_content`): each of `tables` becomes `from`'s copy, every row with the `written` it
+    /// had there. By default a clear and a copy, row by row; a host with real tables renames them instead.
+    fn replace_tables(&mut self, tables: &[&str], from: &dyn TierStore) {
+        for t in tables {
+            self.clear(t);
+            let mut after: Option<Key> = None;
+            loop {
+                let rows = from.scan(t, after.as_deref().unwrap_or(&[]), 512);
+                let n = rows.len();
+                for (k, row) in rows {
+                    if after.as_ref() == Some(&k) {
+                        continue;
+                    }
+                    after = Some(k.clone());
+                    self.put(t, k, row);
+                }
+                if n < 512 {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// A boxed tier is a store, so `&Box<dyn TierStore>` reads as `&dyn Read`.

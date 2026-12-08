@@ -73,7 +73,8 @@
     {"Attachment": {"id": 903, "n": 1, "comment": null, "name": "shot.png", "content_type": "image/png", "blob": {"oid": "@d:0b", "bytes": 10, "sites": 7}, "uploader": 5}},
     {"Environment": {"name": "production", "record": {"id": 904, "rules": {"reviewers": [{"User": 5}, {"Team": 3}], "prevent_self_review": true, "wait_timer": 10, "can_admins_bypass": false}, "created": 1000, "updated": 1000}, "actor": 5}},
     {"Deployment": {"Created": {"id": 905, "sha": "@oid:aa", "ref": "main", "task": "deploy", "environment": "production", "original_environment": "production", "description": null, "payload": "{\"k\":1}", "transient": false, "production": true, "creator": 5, "run": 41, "job": 42, "created": 1000, "updated": 1000}}},
-    {"RestoredTo": {"entry": 41, "to": 3, "updates": [{"name": "@ref:refs/heads/main", "expect": "@oid:aa", "new": "@oid:cc"}, {"name": "@ref:refs/heads/feature", "expect": "@oid:bb", "new": null}], "reason": "undo"}}
+    {"RestoredTo": {"entry": 41, "to": 3, "updates": [{"name": "@ref:refs/heads/main", "expect": "@oid:aa", "new": "@oid:cc"}, {"name": "@ref:refs/heads/feature", "expect": "@oid:bb", "new": null}], "reason": "undo"}},
+    {"Reset": {"Prepare": {"entry": 42, "to": 1, "reason": "reset"}}}
   ],
   "variants": [
     {"kind": "Gc.Windows", "first": 53, "event": {"Gc": {"Windows": {"cruft_keep_ms": 60000, "ref_log_keep_ms": 120000, "consumed_keep_ms": 30000, "every_ms": 60000}}}},

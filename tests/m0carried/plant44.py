@@ -41,7 +41,7 @@ MUTANTS = [
     ("an audit's end that keeps its staged pages", LOAD,
      '    stmts.extend(fold::AUDIT_CLEAR.iter().map(|q| (*q, vec![])));\n', '', SITE),
     ('a restore that keeps staged pages with no audit running', LOAD,
-     '    job.is_some_and(|j| !j.install())\n', '    job.is_none_or(|j| !j.install())\n', SITE),
+     '    job.is_some_and(Job::audit)\n', '    job.is_none_or(Job::audit)\n', SITE),
 ]
 
 

@@ -105,6 +105,36 @@ pub fn restores_due(fold: &ReleaseFold, now: Timestamp) -> Vec<(u64, crate::Rest
         .collect()
 }
 
+/// The repository format that carries `ResetTo`, `graftyard_git::repair::REPO_FORMAT_RESET` (this crate cannot name
+/// git's). `graft-ops` asks no repository to reset before `FormatsEnable` enabled it.
+pub const RESET_FORMAT: Format = Format { family: 0x20, version: 66 };
+
+/// Each committed `RepoReset`, with the entry's number, for the resets committed in the last `REPAIR_TRY`, oldest
+/// first; none before `RESET_FORMAT` is enabled (`decisions/DECISIONS.md`, "`reset-to`").
+pub fn resets_due(fold: &ReleaseFold, now: Timestamp) -> Vec<(u64, crate::RepoResetRow)> {
+    if !fold.enabled.contains(&RESET_FORMAT) {
+        return Vec::new();
+    }
+    fold.resets
+        .iter()
+        .filter(|(_, r)| now.0.saturating_sub(r.committed.0) < REPAIR_TRY)
+        .map(|(n, r)| (*n, r.clone()))
+        .collect()
+}
+
+/// What a repository leader answered `graft-ops`' ask to reset (`Exec::reset`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reset {
+    /// The reset's `To` committed at this index, now or before.
+    Done(Index),
+    /// The reset's `Prepare` committed and the voters are still preparing its content: the next run asks again.
+    Preparing(Box<str>),
+    /// `decide` or a voter refused it; `pages` when no later try can succeed.
+    Refused { why: Box<str>, pages: bool },
+    /// No answer, or a walk that failed: the next run asks again.
+    Failed(Box<str>),
+}
+
 /// What a repository leader answered `graft-ops`' ask to restore (`Exec::restore`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Restored {
@@ -1355,6 +1385,11 @@ pub trait Exec {
     async fn restore(&mut self, _entry: u64, _row: &crate::RestoreRow, _repo: graftyard_types::RepoId) -> Restored {
         Restored::Failed("this host restores no repository".into())
     }
+    /// Asks the leader of the repository a `RepoReset` names to carry out the one numbered `entry` (the site's
+    /// `/repo_reset`). A host that cannot reach repositories answers `Failed`.
+    async fn reset(&mut self, _entry: u64, _row: &crate::RepoResetRow) -> Reset {
+        Reset::Failed("this host resets no repository".into())
+    }
 }
 
 /// What a run did, one line per action.
@@ -1382,6 +1417,12 @@ pub enum Ran {
     Moving(IntentId),
     /// A `RepoRestore`'s `RestoredTo` committed on a repository, now or before, at this index.
     Restored {
+        entry: u64,
+        repo: graftyard_types::RepoId,
+        to: Index,
+    },
+    /// A `RepoReset`'s `To` committed on its repository, now or before, at this index.
+    Reset {
         entry: u64,
         repo: graftyard_types::RepoId,
         to: Index,
@@ -1424,6 +1465,25 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
                     }
                     Restored::Refused { why, .. } | Restored::Failed(why) => {
                         log.push(Ran::Error(format!("RepoRestore {n} on repo:{}: {why}", repo.0.0).into()));
+                    }
+                }
+            }
+            // The same for each committed `RepoReset` (`decisions/DECISIONS.md`, "`reset-to`"): its leader commits the
+            // `Prepare`, then answers `Preparing` until a majority of voters prepared the content, then records the
+            // `To`. A done reset answers its index again at once.
+            for (n, row) in resets_due(&fold, e.now()) {
+                let repo = row.repo;
+                match e.reset(n, &row).await {
+                    Reset::Done(i) => log.push(Ran::Reset { entry: n, repo, to: i }),
+                    Reset::Refused { why, pages: true } => {
+                        let why = format!("RepoReset {n} on repo:{}: refused, {why}", repo.0.0);
+                        page(e, &format!("RepoReset {n} {}", repo.0.0), why.into(), &mut log);
+                    }
+                    Reset::Preparing(why) => {
+                        log.push(Ran::Error(format!("RepoReset {n} on repo:{}: preparing {why}", repo.0.0).into()));
+                    }
+                    Reset::Refused { why, .. } | Reset::Failed(why) => {
+                        log.push(Ran::Error(format!("RepoReset {n} on repo:{}: {why}", repo.0.0).into()));
                     }
                 }
             }

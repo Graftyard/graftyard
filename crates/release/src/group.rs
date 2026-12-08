@@ -250,6 +250,10 @@ pub struct ReleaseFold {
     /// which keys the `RestoredTo` command on each named repository (`decisions/DECISIONS.md`, "`restored-to`"). A
     /// fold field only, rebuilt from the log as `lifeboat_seen` is, so it adds no record format.
     pub restores: BTreeMap<u64, RestoreRow>,
+    /// Each `RepoReset` committed in the last `REPAIR_KEEP`, by its signed-entry number, which keys the reset's
+    /// `Prepare` and `To` on the named repository (`decisions/DECISIONS.md`, "`reset-to`"). A fold field only, as
+    /// `restores` is, so it adds no record format.
+    pub resets: BTreeMap<u64, RepoResetRow>,
 }
 
 /// How long the fold keeps a committed `RepoRestore` for `graft-ops` and the repositories' `decide` [guess]: a week,
@@ -268,16 +272,32 @@ pub struct RestoreRow {
     pub committed: Timestamp,
 }
 
-/// What the `Release` group's dep read answers: the restores the fold keeps, and nothing else of the fold.
+/// One committed `RepoReset`, as the `Release` group's dep read answers it to a repository's `decide`
+/// (`decisions/DECISIONS.md`, "`reset-to`").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RepoResetRow {
+    pub repo: graftyard_types::RepoId,
+    /// The time to reset the repository's content to.
+    pub at: Timestamp,
+    pub reason: Box<str>,
+    /// The time of the entry that committed it.
+    pub committed: Timestamp,
+}
+
+/// What the `Release` group's dep read answers: the restores and resets the fold keeps, and nothing else of the fold.
+/// Sites exchange it with postcard, so a field is only ever appended. Only a `RestoreCmd`'s or `ResetCmd`'s `decide`
+/// reads it, and a member of another release that cannot decode it answers `NotRead`, which `graft-ops` asks again
+/// after the site day (`resets` was appended before 32.65 shipped to any install).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReleaseRows {
     pub restores: BTreeMap<u64, RestoreRow>,
+    pub resets: BTreeMap<u64, RepoResetRow>,
 }
 
 impl ReleaseFold {
     /// The `Release` group's dep read (`ReleaseRows`).
     pub fn rows(&self) -> ReleaseRows {
-        ReleaseRows { restores: self.restores.clone() }
+        ReleaseRows { restores: self.restores.clone(), resets: self.resets.clone() }
     }
 }
 
@@ -904,6 +924,7 @@ impl ReleaseFold {
         self.last = Some(digest);
         self.count += 1;
         self.restores.retain(|_, r| at.0.saturating_sub(r.committed.0) < REPAIR_KEEP);
+        self.resets.retain(|_, r| at.0.saturating_sub(r.committed.0) < REPAIR_KEEP);
         let signer = entry.sigs.first().map(|(k, _)| *k);
         match entry.body {
             ReleaseEntry::Genesis(g) => {
@@ -1113,7 +1134,9 @@ impl ReleaseFold {
                 let row = RestoreRow { repos, refs, at: to, reason, committed: at };
                 self.restores.insert(self.count, row);
             }
-            ReleaseEntry::RepoReset { .. } => {}
+            ReleaseEntry::RepoReset { repo, at: to, reason } => {
+                self.resets.insert(self.count, RepoResetRow { repo, at: to, reason, committed: at });
+            }
             ReleaseEntry::FormatsEnable { format } => {
                 self.enabled.insert(format);
             }
