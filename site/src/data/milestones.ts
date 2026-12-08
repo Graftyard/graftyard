@@ -242,9 +242,9 @@ const plan: Milestone[] = [
       { title: 'Still to pass', items: [
         'The metadata split at full size under 50 commands/s of real API traffic, with every moved row checked rather than a sample of 100, and merges that do not wait out a warming git cache. It runs once the other M7 rows pass' + row('BF-62'),
         'A fast first write after the metadata group sits idle: 2.7 to 4.2 s on the last two runs against a 2 s line, down from 5.4 s' + row('BF-62'),
-        'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
-        'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),
-        'A self-hosted install doing real work after it is sealed: turning on a new record format, then git, a pull request, a token revocation and an Actions job. A sealed install cannot turn on a new format yet, and that fix is being built' + row('BM-7'),
+        'Resetting a repository across a metadata split: the data comes back right at any point in time, and a reset to before the split now lets the next split finish, on a local test bed; the hosted run waits on the repository reset command' + row('BF-63'),
+        'Old objects from small pushes deleted after the retention window: gone from the live log and the archive on a hosted test install, with every other row unchanged; the vault\'s half is next, after two vault fixes' + row('BF-87'),
+        'A self-hosted install doing real work after it is sealed: turning on a new record format, then git, a pull request, a token revocation and an Actions job. The fix that lets a sealed install turn on a new format is in, and the row runs today' + row('BM-7'),
         'Cloning over SSH from an install restored from the vault' + row('BM-7'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
