@@ -3732,3 +3732,60 @@ times and gains are guesses from this data. Gains are harness commands answered 
 - 150 a second needs (ii) and (i). 200 needs (iii) as well, and no step reaches 300 [inference].
 - None of these changes a GHES response, a format version or an invariant. (ii-a) and (ii-b) keep one `fresh` read
   per chain per batch, asked after the batch's commands were admitted.
+
+## F334 single-entry trace: the reads wait on the leader's way out, not at the shards (2026-12-08, graft-m7cal, main `550a529e`, the lead's GO)
+
+**Answer.** The 8.7 ms a read is spent between the leader issuing a read and its shard leader starting on it. Every
+batch's reads leave `read_deps` in one turn (91 of 91 batches under load). Yet a batch's first read reaches its callee
+p50 1.75 s after that turn, against 31 ms idle, and the rest follow one about every 12 ms. The shard leaders then answer
+in p50 0 ms from handler start to reply [measured]. So plan (ii-b), "the shard leaders are slow", is ruled out. The
+time is on the leader's side. But (ii-a) as written, "issue a batch's reads at once", is already what the code does,
+so that fix would change nothing. The reads queue in the leader isolate's outbound path under its inbound load, the
+same path whose `/raft` transit grows with its open handlers ("F334 leader drain") [inference: this row does not
+time the sends below `stub.fetch`].
+
+**The row.** A fresh graft-m7cal from main `550a529e` (`f334-trace`'s lines), row (8)'s chain and shape (960 users,
+standard-4, `CAL_STEPS=50:45,100:90`, CAL_STOP_LOAD 5.8, STOP 9.5). It cost $3.14 at the last read before teardown
+(load $0.70) and was torn down on exit at 20:42:42Z with an empty read-back. `tests/m7/wp4/entrypoll.mjs` pulled
+every voter's `/deps_log` and `Cut`, `AppendQueued` and `Applied` rows every 5 s: 2,256 traced entries, 2,207 of
+them from term 2's leader on site a, and no failed pull. Raw: `tests/m7/raw/bf62-f334i/` (`entry.jsonl.gz`, the 10 s
+`/stats` poll `abpoll.jsonl.gz`, `cal-lines.jsonl`, `marks.log`), read by `tests/m7/wp4/entrytrace.py`.
+- At 50/s the clients got 44.8 answers a second with 120 503s. At 100/s they got 10.1 a second with 7,610 503s
+  (5,504 shed), and the group churned from term 2 to term 10, as row (3) did. This row was sized to trace reads, so
+  the 100/s step adds only 20 term-2 entries.
+
+**One batch's reads, by phase** [measured; "first arrival" is the callee's clock less the leader's, two machines'
+`Date.now()`, and it is 31 ms idle, so their skew is small].
+
+| | Idle, before load | 50/s | 100/s |
+| --- | --- | --- | --- |
+| Entries traced | 325 | 69 | 20 |
+| Reads a batch, p50 (max) | 3 (3) | 69 (349) | 107 (240) |
+| First read reaches its callee, after the issuing turn, p50 | 31 ms | 1,752 ms | 1,728 ms |
+| First to last arrival, p50 | 9 ms | 771 ms | 1,503 ms |
+| Between arrivals in a batch, p50 | | 11.6 ms | |
+| Callee handler start to reply, p50 of each batch's slowest | 0 ms | 127 ms | 148 ms |
+| Issue to the batch's last answer (`deps:all`), p50 | | 945 ms | 1,950 ms |
+| Reads hedged (second request won) | 4% (0%) | 28% (13%) | 42% (25%) |
+
+- **Against the batch's reads** (all 2,256 traced batches, `entrytrace.py`'s fits): arrival spread grows 17.1 ms a
+  read (r 0.79), answer spread 19.1 ms (r 0.78), issue to last answer 19.8 ms (r 0.74). Callee time grows 0.06 ms a
+  read (r 0.08), and the leader's own time from the ask to its posts is 0 at every size.
+- **The callees are idle.** Each read goes to its own `Names` or `Tokens` shard. Across all of one 50/s window's
+  batches, a median of 3 reads were open at any callee at once, and never more than 20.
+- **The arrivals follow issue order loosely.** A read's arrival offset grows about 14 ms with each place in the
+  issue order over the first 40. 38% of adjacent pairs arrive out of order.
+- **Hedges add to the queue they wait in.** Under load, 28 to 42% of reads sent a second request after their chain's
+  delay, into the same leader's way out.
+
+**What it means for the plan** [inference]. The ceiling of about 123 write calls a second stands, and its cause moves.
+No change to how `read_deps` issues its reads can shorten a wait that starts after it issues them. A change on the
+shard side cannot either. What can help is the leader isolate sending fewer requests, or not carrying its inbound
+load. Candidates in order of cost:
+- Holding back a dependency read's hedge while the leader's way out is backed up. Its second request joins the same
+  queue as its first. This is $0 and cuts a fifth to a third of the reads under load. Its effect on the cycle is a
+  guess.
+- Fewer reads a command. Today each actor's `Names` and `Tokens` shards are read for every command, and "read once
+  per entry through `fresh`" rules out caching them across entries.
+- Plan (iii), the per-group front object that takes the client handlers off the leader isolate, which is what this
+  queue follows.
