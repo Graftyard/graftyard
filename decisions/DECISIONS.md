@@ -15479,14 +15479,50 @@ ran on the instruments (2026-12-08, "F334 row (7)"): the split is measured, and 
     replies) is about 60%. So lever 2's largest step is render, but it is under a fifth: no one step holds most of
     the CPU.
   - The same build drained 152 calls a second at 100/s (90 harness commands), against row (6)'s 83, at 2.40 ms a
-    call against 4.04. It shed 9,757 against 29,085. Why the two rows differ is not split [unverified].
+    call against 4.04. It shed 9,808 against 29,085. That was its host, amplified by the bound (the next bullet).
   - The commit wait is the leader's queue, not its round: `queueMs` p50 1.7 to 4.6 s of `commitMs` 3.2 to 4.8 s,
     `roundMs` 390 to 480 ms, two batches held, and `deps:all` p50 1.0 to 1.7 s, its `names` and `tokens` reads at
     DEP_HEDGE (1 s). The cycle tracks `deps:all` (r 0.88), which tracks the open handlers (r 0.94) [measured]. That
     reads as `read-ahead`'s first flip, a cycle read-bound with two batches held [inference].
   - The drain after levers 1 and 2 [inference]: at this row's 2.40 ms a call, about 170 harness commands a second
     today; about 200 with the held calls gone (lever 1); about 245 with decide, apply and render halved as well
-    (lever 2). 300 needs about 1.4 ms a call, and the request path alone is 0.88. At row (6)'s cost, 40% less each.
+    (lever 2). 300 needs about 1.4 ms a call, and the request path alone is 0.88. These are a fast host's figures.
+- **Row (6) is the typical row; row (7)'s 1.8 times was its host, amplified by the bound** (2026-12-08, $0,
+  `tests/m7/results/m7-wp4-bf62.md`, "F334 rows (6) and (7)"):
+  - Same code, site (site a, `enam`), offered mix and `drain.py` reading; one object and one isolate each, no reset;
+    no work moved off either leader [measured].
+  - Row (7)'s site a ran about 22% faster per invocation over `users`, the same workload: an index of 0.78 against
+    the median of ten installs, the fastest of them, where row (6)'s is 0.96. At 50/s, with no sheds in either, row
+    (7)'s leader spent 2.82 ms of CPU a call against 3.75, 1.33 times less on every route [measured].
+  - At 100/s the slower leader's drain sat lower in the ramp, so the bound's limit (two seconds of the drain) sat at
+    its 256 floor, and it shed 43% of commands against 8%. A shed command stops the harness's chained calls, so
+    answered calls fell further: 1.6 times the harness commands, 1.8 times the calls [measured; the feedback is an
+    inference].
+  - The ceilings on a typical host [inference]: about 3.0 to 3.2 ms a call at 100/s, so about 130 harness commands a
+    second today at 70% of the thread, about 150 after lever 1, and about 190 after lever 2. 300 (about 510 calls)
+    needs about 1.4 ms a call, and the bare request path is about 1.15 ms there. This replaces the 175 and 2.5 times
+    above, which mixed row (6)'s CPU with an unshed drain.
+- **Row (8): the hold sheds, it does not shorten the round** (2026-12-08, $5.52, `tests/m7/results/m7-wp4-bf62.md`,
+  "F334 row (8)"; `tests/m7/raw/bf62-f334h/`, read by `tests/m7/wp4/abstep.py`):
+  - At 100/s with hold 0.5 s and floor 32, the round (170 ms), `deps:all` (290 ms) and follower transit (224 ms) fell
+    back to their 50/s values, and the answered harness commands fell from 77.8 to 27.6 a second, with 73% of
+    commands answered 503 against 22% [measured]. The open calls are the drain times the commit time, so a hold under
+    the commit time only sheds [inference].
+  - The control step (hold 2 s, `work` lines off) drained 77.9 a second, with the round at 334 ms, `deps:all` 875 ms
+    and transit 1,571 ms: the round and the reads follow the admitted load, and the work lines cost nothing
+    measurable [measured].
+  - So lever 1 is not the hold. The first limit is the read-bound cycle: at 100/s the leader appends 1.6 to 1.8
+    entries a second, each waiting `deps:all` p50 0.9 to 1.0 s against a round of 330 to 380 ms (`read-ahead`'s
+    first flip) [inference].
+  - The typical drain [inference from rows (6) to (8)]: answered harness commands at 100/s follow the host-speed
+    index (56 at 0.97, 78 at 0.87, 90 at 0.79), so a median host drains about 50 to 60 a second of this mix. At 50/s
+    all three answered 49.7 to 50.2 with no 503.
+- **BF-62's 300 a second** [inference; `tests/m7/results/m7-wp4-bf62.md`, "BF-62's 300 commands a second"]: B0-02's
+  573 a second was bench commands with no `deps`, render or REST edge; this mix is read-bound at about a tenth of
+  that. Several leaders per group is rejected (one entry in flight). A deciding metadata child is a format change that
+  helps only after the split. The proposal to the lead is BF-62 at 50 a second offered of this mix (about 1.8 times
+  the 27.6 load model), its other lines kept, with a one-row cap exception for the full row (about $96 to $124). The
+  gate is the operator's to change.
 
 **Why.** The lead's BF-62 full-row decision needs where the leader's time goes, the lever that raises the drain most,
 and whether 300/s is reachable. Row (6) held term 2 at 100/s, so its leader's events cover a whole loaded step with no
@@ -15502,16 +15538,20 @@ churn.
 **Evidence.** [measured] `tests/m7/raw/bf62-f334f/leader-events.jsonl.gz`, `cal-samples.json.gz`, `poll.jsonl.gz`,
 `shedby.jsonl` and `docost.jsonl`, read by `tests/m7/wp4/drain.py`; row (5)'s `shedby.jsonl` in
 `tests/m7/raw/bf62-f334e/`. Row (7): `tests/m7/raw/bf62-f334g/`, read by `drain.py` and `tests/m7/wp4/worksplit.py`.
+Host speed: `tests/m7/raw/bf62-f334g/hostspeed.tsv`, each Member route's mean CPU over `users` in ten installs, from
+their `run7.sh logs` (the whole-run logs are not committed).
 [inference] The ceilings, the levers' gains and the 300/s answer.
 
 **Flip.**
 - **The A/B row's second step keeps transit and the drain as they were:** the held calls are not what slows the round.
-  Lever 1 then needs another cause before any fix.
+  Lever 1 then needs another cause before any fix. Met by row (8), in its other form: the hold cut transit only by
+  cutting the drain, and the control step's round followed the admitted load. Lever 1's next candidate is the
+  dependency reads (`read-ahead`).
 - **The per-input split puts most of lever 2 in one step** (decide, apply or render): that step is the first fix, and
   the 300/s estimate is redone from its cost. Not met by row (7): render is the largest, at 15 to 19%.
 - **A leader reaches about 175 calls a second** at under 70% CPU on this mix: the ceiling estimate was wrong, and lever
-  2's 2.5 times is redone. Nearly met by row (7): 152 calls a second on a 10 s peak of 177 at 47% CPU, and the ceiling
-  is redone there from 2.40 ms a call. Which of rows (6) and (7) is typical is open.
+  2's 2.5 times is redone. Met only on row (7)'s fast host: 152 calls a second, a 10 s peak of 177 at 47% CPU. Row (6)
+  is typical, and the ceilings are redone from it ("Row (6) is the typical row").
 
 ### `vault-gc-runs`: the vault probes the packs a GC run replaced, at the run's time plus its keep, and only a test-faults vault takes a chain's shortened windows, 2026-12-08
 
