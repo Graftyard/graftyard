@@ -405,6 +405,50 @@ between sites 0 and 1.
   runs BM-7's self-hosted row on the same zone, answers that no terraform is in progress. chaindrill's **holdfor**
   case checks both.
 
+## The eighth start: a window, stopped at w1 on our own fsck flag
+
+The eighth start (18:28:21Z Cloudflare, main 89eb97dd6, `HOLD_FOR=300`, WP3's clearance at 19:13:48Z) passed all
+five pre-hold checks:
+
+- the cutoff was 18:54:00Z, with the orb 60 s ahead, and set B landed at 18:54:21Z Cloudflare;
+- check.mjs passed 14 of 14, and the destination's main after its push was `608a6913`;
+- the destination's formats were the committed list (74);
+- seed-a's creates answered 201;
+- the vault held 1 `feed/` object, and the plan reached index 12.
+
+The bring-up guard worked. The destination's latency check retried two joins that failed and measured all three
+pairs (114, 174 and 231 ms). `plan-wait` took 7.7 minutes. The pair reached hold at 19:12:01Z Cloudflare. The window
+ran, in orb time (about 60 s ahead of Cloudflare's):
+
+- **19:18:38, w0:** the PUT.
+- **19:19:09, w1:** the kept key cloned m7ra/own through `ssh.graftyard.dev` from the destination in 29 s, with head
+  `608a6913`, the destination's main.
+- **The stop:** f309.sh then ran `git fsck --strict -q`. This orb's git 2.56 refuses `-q` with "unknown switch `q'"
+  (exit 129), so the step exited 4. The flag dates from the window driver's first commit. No earlier window reached it
+  with a real clone, and both drills stub the clone, so neither ever ran it.
+- **19:19:10, reverted:** 32 s after w0, on the first try. `down` ran window-post: the probe passed 8 s after the
+  revert, and the control was refused.
+
+Row spend: $0.10. The read-back was empty on both accounts, and the app was back on graft-m3f-edge [measured]. w2 and
+w3 did not run.
+
+**Fixed:** w1's fsck runs without `-q`, and its output goes to window.log. m7p.sh's spectrum-step fsck line loses
+`-q` too. chaindrill's stub destination is now a real git repository, so w1 runs a real `fsck --strict` in every
+case, and `clean` requires the "w1: fsck --strict clean" mark. A new $0 bed, `tests/m7/wp7/sshbed.sh`, then ran every
+git and ssh line of w1 to w3, the probe and the control for real, unstubbed, against a local sshd with this orb's git
+2.56.0 and OpenSSH 10.6p1:
+
+- the keyscan and host-key fingerprint;
+- the keep clone;
+- `rev-parse`;
+- `fsck --strict`;
+- the late key's and a random key's "Permission denied (publickey)";
+- the second keep clone;
+- a wrong pinned host key, which is refused.
+
+All passed (`tests/m7/wp7/sshbed.sh`, which sources `sshc`, `clone` and w1's fsck lines from f309.sh itself). With
+main's `-q` line in place, the bed fails at w1's fsck with exit 4, as the row did [measured, $0].
+
 ## Prerequisites for the GO
 
 - **graft-m3f's `m3-member` PAT is optional** (option (1), above). The probe needs no graft-m3f credential.

@@ -157,7 +157,10 @@ PY
     c=$(date -u -d "$(cat "$L/cutoff")" +%s); b=$(cat "$S/setb.cf")
     # The real check.mjs pushes to m7ra/own after the restore, so the destination's main moves past set A's.
     if [ "$b" -ge "$c" ]; then
-      h=$(date +%s%N | sha1sum | cut -c1-40); echo "$h" >"$S/dst.head"
+      # The destination's main after the push: a real commit, so w1's clone is a real repository and its fsck runs.
+      rm -rf "$S/dstrepo"; git init -q "$S/dstrepo"; date +%s%N >"$S/dstrepo/a1.txt"; git -C "$S/dstrepo" add a1.txt
+      git -C "$S/dstrepo" -c user.name=drill -c user.email=drill@example.invalid commit -q -m push
+      h=$(git -C "$S/dstrepo" rev-parse HEAD); echo "$h" >"$S/dst.head"
       [ -n "${NO_PUSH_LINE:-}" ] || echo "$(date -u +%FT%T.000Z) PASS m7ra/own takes a push after the restore: main $h (pushed $h)"
       echo "every check passed (set B at Cloudflare $(date -u -d "@$b" +%T), cutoff $(cat "$L/cutoff"))"; exit 0
     fi
@@ -250,7 +253,7 @@ EOF
 cat >"$D/bin/clone" <<'EOF'
 #!/usr/bin/env bash
 o=$(curl -s "$GRAFTYARD_CF_API/zones/z/spectrum/apps" | jq -r '.result[0].origin_worker_id // "none"')
-[ "$o" = tag-dst ] && { [ "$(basename "$1")" = keep.key ] || [ -n "${LATE_OK:-}" ]; } && { mkdir -p "$3"; cat "$S/dst.head" >"$3/HEAD"; exit 0; }
+[ "$o" = tag-dst ] && { [ "$(basename "$1")" = keep.key ] || [ -n "${LATE_OK:-}" ]; } && { git clone -q "$S/dstrepo" "$3" 2>&1; exit; }
 echo "git@ssh.graftyard.dev: Permission denied (publickey)."; exit 128
 EOF
 printf '#!/usr/bin/env bash\n(cd "$ROOT" && exec setsid bash -c "$1") >"$L/watchdog.out" 2>&1 </dev/null & echo $! >"$L/wd.pid"\necho "watchdog started"\n' >"$D/bin/wdstart"
@@ -409,7 +412,7 @@ fi
 fresh clean; rc=$(run clean clean 1)
 [ "$(grep -c '"vault"' "$L/feeddiag.jsonl" 2>/dev/null)" -ge 3 ] && echo "  feeddiag: $(wc -l <"$L/feeddiag.jsonl") lines, last $(tail -1 "$L/feeddiag.jsonl" | cut -c1-160)" \
   || { echo "  clean: plan-wait wrote no feeddiag line per read"; fail=1; }
-check clean 0 "src-down: the vault holds 1 feed/ objects, the plan reaches index 7|w0: PUT|w1: keep clone ok|from check.log|w2: late key refused twice|w3: keep clone ok, head|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|window-post: probe ok|chain: done" "" "$rc"
+check clean 0 "src-down: the vault holds 1 feed/ objects, the plan reaches index 7|w0: PUT|w1: keep clone ok|w1: fsck --strict clean|from check.log|w2: late key refused twice|w3: keep clone ok, head|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|window-post: probe ok|chain: done" "" "$rc"
 cmp -s <(tr -d '\n' <"$S/formats.seen") <(tr -d '\n' <"$src/tests/m7/wp7/formats.txt") \
   && echo "  edge FORMATS_ENABLED: the committed list ($(tr ',' '\n' <"$S/formats.seen" | grep -c .) formats)" || { echo "  edge FORMATS_ENABLED is not the committed list"; fail=1; }
 [ "$(grep -c '^PUT' "$S/reqs")" = 2 ] || { echo "  clean: want exactly 2 PUTs"; fail=1; }
