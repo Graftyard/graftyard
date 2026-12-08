@@ -1,0 +1,21 @@
+2026-12-08T06:34:58Z
+adf9b8eab
+graft-m4a today $1.06 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0; the row $0.19 (stop $1)
+kill-row init exit 0
+kill-row register exit 0
+kill-row keys exit 0
+kill-row infra exit 0
+rotate graftyard-agent exit 0
+PutApp (graftyard-agent): ok
+rotate graftyard-workspace exit 0
+PutApp (graftyard-workspace): ok
+kill-row taskbox exit 0
+kill-row controller exit 0
+kill-row front exit 0
+kill-row FRONTB taskbox exit 0
+kill-row controller exit 0
+kill-row probe-deploy exit 0
+kill-row install exit 0
+kill-row hook exit 0
+{"AGENT_APP_KEY":["graft-agents-m4a-AGENTS_APP_KEY_A","graft-agents-m4a-AGENTS_APP_KEY_B"],"WORKSPACE_APP_KEY":["graft-agents-m4a-WORKSPACE_APP_KEY_A","graft-agents-m4a-WORKSPACE_APP_KEY_B"]}
+["python3","/harness.py","graft-m4a-edge.<sub>.workers.dev","m3org/a5-r3","2","180","pkg/auth/session.go"]

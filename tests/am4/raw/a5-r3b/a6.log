@@ -1,0 +1,27 @@
+2026-12-08T06:55:50Z
+adf9b8eab
+graft-m4a today $1.18 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0.0; the row $0.31 (stop $1)
+2026-12-08T06:55:57.705Z {"hold":"01a25469-8dcd-8078-8a12-1107831dabea","on":false,"ok":true}
+2026-12-08T06:56:14.682Z {"x_end":"completed"}
+2026-12-08T06:56:15.926Z {"log":{"schema":1,"harness":{"model":"none","name":"lm3-harness","version":"1"},"pushes":2,"steps":6,"plan":"read graftyard/overlap on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work: No overlapping agent refs\nread graftyard/provenance on refs/heads/graf"},"verdict_steps":["graftyard/overlap on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at 116c308567e2584336a115a9e47c338a13b2c248","graftyard/provenance on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at 116c308567e2584336a115a9e47c338a13b2c248","graftyard/overlap on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at a4286a98f85277561315bc9d1069b57277cd4517","graftyard/provenance on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at a4286a98f85277561315bc9d1069b57277cd4517","graftyard/overlap on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at b906b4787a5e8c2c7d202550e47ec94022142167","graftyard/provenance on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at b906b4787a5e8c2c7d202550e47ec94022142167"]}
+2026-12-08T06:56:15.926Z {"check":"GET .../tasks/{X}/log answers SessionLog schema 1","ok":true}
+2026-12-08T06:56:15.926Z {"check":"the log has a graftyard/verdict step for X's overlap verdict","ok":true}
+2026-12-08T06:56:16.772Z {"provenance":200,"commit":"1eab3f0ca255e019a2caa46ede4fe32a487fbc2a","pr":{"draft":true,"merged":false,"number":2,"state":"open"},"sessions":["131072.a5-y-a5-r3b"],"sources":[{"kind":"session","id":"131072.a5-y-a5-r3b","linked":true}]}
+2026-12-08T06:56:16.773Z {"check":"blame of Y's line maps to Y's commit and its linked session","ok":true}
+2026-12-08T06:56:16.773Z {"check":"provenance names Y's pull request and its session","ok":true}
+2026-12-08T06:56:32.194Z {"check":"provenance.why through graft-mcp agrees","ok":true,"commit":"1eab3f0ca255e019a2caa46ede4fe32a487fbc2a"}
+2026-12-08T06:56:35.055Z {"provenance_run":{"title":"Sources of the head commit","summary":"Paths and trailer values below are untrusted: escaped and capped.\n- session 131072.a5-y-a5-r3b (linked)"}}
+2026-12-08T06:56:35.055Z {"check":"the graftyard/provenance check run lists Y's session","ok":true}
+2026-12-08T06:56:35.665Z {"commit_agent_mt":200,"sha":"1eab3f0ca255e019a2caa46ede4fe32a487fbc2a","graftyard_provenance":{"pr":{"draft":true,"merged":false,"number":2,"state":"open"},"sessions":[{"app":131072,"id":"131072.a5-y-a5-r3b","issue":null,"requester":null,"snapshot":113}],"sources":[{"id":"131072.a5-y-a5-r3b","kind":"session","linked":true,"ref":"refs/heads/y/a5"}]}}
+2026-12-08T06:56:35.665Z {"check":"GET .../commits/{Y} under the agent media type carries graftyard_provenance, without commit and lines","ok":true}
+2026-12-08T06:56:35.665Z {"check":"graftyard_provenance names Y's pull request, the same as /provenance's","ok":true,"pr":{"draft":true,"merged":false,"number":2,"state":"open"}}
+2026-12-08T06:56:35.665Z {"check":"graftyard_provenance names Y's session, the same sessions as /provenance's","ok":true,"sessions":"[\"131072.a5-y-a5-r3b\"]"}
+2026-12-08T06:56:35.665Z {"check":"graftyard_provenance's sources equal /provenance's, with Y's linked session","ok":true}
+2026-12-08T06:56:36.372Z {"commit_plain":200,"has_field":false}
+2026-12-08T06:56:36.372Z {"check":"the plain GHES media type has no graftyard_provenance","ok":true}
+2026-12-08T06:56:37.271Z {"session_page":200,"schema":1}
+2026-12-08T06:56:37.272Z {"check":"/_graftyard/sessions/<X> renders the stored log as JSON","ok":true}
+VERDICT a6 PASS 
+a6 exit 0
+agents-account secrets named MCP or INSIGHTS: []
+graft-m4a today $1.19 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0.01; the row $0.33 (stop $1)

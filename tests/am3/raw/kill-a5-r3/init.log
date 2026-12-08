@@ -1,0 +1,12 @@
+2026-12-08T06:05:38Z
+392ea2136
+  graft-agents-m4a-AGENTS_APP_KEY_A: written to Secrets Store store <runner-store> (<runner-store>); no copy kept
+  graft-agents-m4a-WORKSPACE_APP_KEY_A: written to Secrets Store store <runner-store> (<runner-store>); no copy kept
+  graft-agents-m4a-AGENTS_WEBHOOK_SECRET_A: written to Secrets Store store <runner-store>
+  graft-agents-m4a-AGENTS_EXECUTOR_KEY: written to Secrets Store store <runner-store>; no copy kept
+wrote ~/.graft-m4a/kill/agents/agents.json (public keys only)
+agents executor public key: 281d5ed07e37246b6e15f6d1a0b22b57046c0f6841b106feeca80fb983c30db2
+the customer adds it as Keys.agents_executor with a signed Keys entry: `graftyard release entry` with {"Keys": {"agents_executor": "281d5ed07e37246b6e15f6d1a0b22b57046c0f6841b106feeca80fb983c30db2"}} and --keys <latest genesis or Keys entry>, then `graftyard sign` with the customer key and `graftyard release post`
+no operator route yet (R14): send the two ClaimSlug requests in ~/.graft-m4a/kill/agents/agents-claims.request.json, then run `graftyard agents init --app-ids <graftyard-agent id>,<graftyard-workspace id> --out ~/.graft-m4a/kill/agents`
+{"replace":"AGENTS_WEBHOOK_SECRET_A","ok":true}
+{"host":"graft-m4a-edge.<sub>.workers.dev","secret_prefix":"graft-agents-m4a-","apps":["graftyard-agent","graftyard-workspace"],"agents_executor":"281d5ed07e37246b6e15f6d1a0b22b57046c0f6841b106feeca80fb983c30db2"}

@@ -63,3 +63,28 @@ The `a5` line ran first, since the agents half was new; it carries every A5 clau
 **LM-4's A5 passes.** The `y` line, run after `a5` in this rerun, read FAIL: it opened a second pull request for Y's ref (422, "already exists") and then watched a pull request numbered `null`. Read directly after it, #2 carried `agent:m3-ci` and `overlap:1`, and `graftyard_overlaps` listed X with `conflict`. The driver now reuses the seed's pull request. Its feed check read 410 from `cursor=0`, the designed ring restart.
 
 Teardown at 19:59Z: hold released, X cancelled, `m3-ci` unflagged, `m3org/a5-r2` deleted, `graftyard-insights` uninstalled, the MCP Workers and three secrets deleted, the agents container app deleted with 0 running, no TaskBox namespaces, the `--shardkill` sweep exit 0 and a second sweep at 20:03Z with no shard container running. The consumer stays on with `graft-m4a-INSIGHTS_APP_KEY_A`. graft-m4a's day total read $5.71 at 20:02Z and at 20:04Z.
+
+## Rerun r3 (2026-12-08, $0.34)
+
+A5 and A6 again, so A6 is judged whole now that AM3-WP6 serves `graftyard_provenance` on the commit read (`27c5b3c5`; the `a6` judge from `a4c2c276`). This ran on the lead's GO: a $1 stop counted from graft-m4a's day total at the start ($0.87), with no site or edge day, since the live sites (`288549a4` / `8ec44f50` / `a96f4012`) and edge (`625db7a4`) already carry 32.48 and the field. Driver: `tests/am4/hosted/a5-row.sh <tag> <step>` from main `adf9b8ea`, through apps, agents, repo, install, a5, a6 and teardown. Raw rows are in `tests/am4/raw/a5-r3/` (attempt 1, the `-try1` files) and `tests/am4/raw/a5-r3b/` (attempt 2), with `tests/am3/raw/kill-a5-r3{,b}/`.
+
+**Attempt 1 failed on the agents half's key slots.** X never pushed: the controller refused every git call with "no WORKSPACE App key bound for slot WORKSPACE_APP_KEY_1". Since LF-19 (2026-12-04) the Release view holds `AgentsAppKey` and `WorkspaceAppKey` at slot 1, and the kill row bound slot A only. `a5-row.sh agents` now takes `SLOTS=1`, which works as fork-row.sh's `agents2` does: after `infra` it runs `graftyard agents rotate` for both Apps, commits both PutApps, and binds every script to slots A and B, with `hook` still last. Attempt 1 also ran from a branch without `a4c2c276`. It was torn down clean. Attempt 2's first try on tag r3 got 422 creating `m3org/a5-r3`, because attempt 1's delete keeps the name `Deleted` for 90 days (`design/SHARED.md`, `rest:repos`). It was torn down before any task ran and rerun as tag r3b.
+
+| Clause | r3b |
+| --- | --- |
+| Agents half with slots A and B: both rotate PutApps ok, a new Keys entry | **pass** |
+| X runs and pushes `pkg/auth/session.go` on its work branch; Y's Shared acquire lists X's lease | **pass** |
+| The neutral `graftyard/overlap` run on Y's head before any pull request, `external_id` Y's ref, listing X | **pass**, 3.2 s |
+| `/overlaps`, `coordination.overlaps` through `graft-mcp`, `graftyard_overlaps` (X with `conflict`, #1); none under the plain media type | **pass** |
+| The feed's `verdict` for Y: `conflict`, `files: [pkg/auth/session.go]`, the same as `/overlaps'` | **pass** |
+| Y's pull request carries `agent:m3-ci` and `overlap:1`, the cluster's lowest pull request | **pass** |
+| X's new head gets its own overlap run; X's harness reads the verdict naming Y at `/verdicts` (F146) | **pass** |
+| A6: `GET .../tasks/{X}/log`, schema 1, with a `graftyard/verdict` step for X's verdict | **pass** |
+| A6: blame and `/provenance` of Y's line name Y's commit, pull request #2 and session `131072.a5-y-a5-r3b`; `provenance.why` agrees | **pass** |
+| A6: the `graftyard/provenance` check run lists Y's session | **pass** |
+| A6: `graftyard_provenance` on `GET .../commits/{Y}` under the agent media type: the same pull request, sessions and sources as `/provenance'`, without `commit` and `lines`; none under the plain media type | **pass** |
+| A6: `/_graftyard/sessions/<X>` renders the stored log | **pass** |
+
+`VERDICT a5 PASS` (17 of 17 checks) and `VERDICT a6 PASS` (12 of 12). **LM-4's A5 and A6 pass whole**, which closes AM4-WP2's hosted rows. A47 is settled.
+
+Teardown at 06:56Z: hold released, X cancelled (409, already finished), `m3-ci` unflagged, `m3org/a5-r3b` deleted, `graftyard-insights` uninstalled, the MCP Workers and three secrets deleted, the agents container app deleted with 0 running, no TaskBox namespaces, no `graft-agents-m4a-` secret or bucket left, and the `--shardkill` sweep exit 0 with no shard container running. The consumer stays on with `graft-m4a-INSIGHTS_APP_KEY_A`. graft-m4a's day total read $1.21 (row $0.34; the `graft-agents-m4a-` prefix rounds to $0).

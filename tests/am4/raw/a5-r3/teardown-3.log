@@ -1,0 +1,31 @@
+2026-12-08T06:38:15Z
+adf9b8eab
+2026-12-08T06:38:57.974Z {"cancel":"01a25446-466a-8dd3-8383-5f568d26ba82","status":404}
+2026-12-08T06:38:59.485Z {"unflag":204}
+2026-12-08T06:38:59.837Z {"delete":"m3org/a5-r3","status":404}
+2026-12-08T06:39:00.236Z {"uninstalled":7190006}
+a5 teardown exit 0
+Successfully deleted graft-m4a-mcp
+Successfully deleted graft-m4a-mcp-aux
+the insights consumer stays on (install-m4a.md records it)
+{"delete":"graft-m4a-MCP_APP_KEY_A","ok":true}
+{"delete":"graft-m4a-MCP_CLIENT_SECRET_A","ok":true}
+{"delete":"graft-m4a-MCP_SEAL_KEY_A","ok":true}
+runner buckets: []
+jq: error (at <stdin>:0): Cannot index array with string ("status")
+jq: error (at <stdin>:0): Cannot index array with string ("status")
+agents container applications: [{"app":"graft-agents-m4a-controller-taskbox","running":0}]
+{"delete_app":true,"errors":[]}
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+agents apps after: []
+kill-row teardown exit 0
+box namespaces after: []
+shardkill deployed: https://graft-m4a-shardkill.<sub>.workers.dev
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+shardkill deleted: True
+sweep exit 0
+{"script":"graft-m4a-mcp","created_on":null,"versions":[]}
+{"script":"graft-m4a-mcp-aux","created_on":null,"versions":[]}
+graft-m4a today $1.07 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0; the row $0.2 (stop $1)

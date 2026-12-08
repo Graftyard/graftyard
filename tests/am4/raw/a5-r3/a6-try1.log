@@ -1,0 +1,8 @@
+2026-12-08T06:21:04Z
+392ea2136
+graft-m4a today $1.0 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0.01; the row $0.14 (stop $1)
+2026-12-08T06:21:13.371Z {"hold":"01a25446-466a-8dd3-8383-5f568d26ba82","on":false,"ok":true}
+Terminated                 A5_REGISTER=$A/apps/apps-register.request.json A5_APPS=$A/app-ids node tests/am4/hosted/a5.mjs "$STEP" "$O" "a5-$TAG" "$K/ctrl.token" "$FRONT_URL"
+a6 exit 143
+agents-account secrets named MCP or INSIGHTS: []
+graft-m4a today $1.01 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0.01; the row $0.15 (stop $1)
