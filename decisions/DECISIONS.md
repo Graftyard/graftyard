@@ -15675,3 +15675,49 @@ that followers and `prev` depend on.
   prices: then archive at 14 days only the entries that carry an inline pack.
 - A vault object that never strips because one entry in it is never covered (a chain whose GC stopped): then the vault
   writes a generation per due set under `stripped/` and reads the newest.
+
+### `edge-enabled-view`: the edge sends the union of `FORMATS_ENABLED` and its `Release` view's enabled formats, and only the variable's before the view loads, 2026-12-08
+
+**Status.** F247's fix, built at $0 on branch `m7-f247` with the lead's ruling of 2026-12-08 (T-01a17bda) on what the
+edge sends before its view loads. No format version, R number, repository or wire change, new class or new account.
+plant368 gained two mutants. Not hosted: BM-7's self-hosted row (`tests/m7/results/m7-bm7-self-hosted-plan.md`)
+enables a format after the seal and sends it.
+
+**Decision.**
+- **The union.** Each request's and each email's `Config` takes `FORMATS_ENABLED` and adds every format in the
+  isolate's `Release` view's `enabled` set (`Config::with_view` in `workers/edge/src/lib.rs`). Every route that asks
+  `cfg.enabled` reads the union, so no route changes.
+- **Before the view loads,** the view holds no entry and adds nothing, so the edge sends what the variable lists, as
+  before this change. No request waits on the view for this: `graftyard_lookup::view::load_beside` starts the refresh
+  `ensure` would start, beside the request, and a later `ensure` in the same isolate waits on that refresh within its
+  own bound. A waited refresh whose task outlived ABANDON_MS is detached there, as `ensure` detaches one past its bound.
+- **No refusal and no new wire.** A `FormatsEnable` commits only once every component that reads chains reports a
+  release that reads it (SHARED rule 3, `check_reported`). So a format in the view is safe to send on every member.
+  The view only ever moves forward.
+
+**Why.** After `graftyard seal`, `graft-ops` uploads every version with the deployed version's variables
+(`ops::upload_metadata`, R57), and no deploy tool may touch the install. So `FORMATS_ENABLED` never changes, and a
+committed `FormatsEnable` never reached the edge (OPEN-QUESTIONS F247; `tests/m7/results/m7-bm7-audit.md`, "1c and
+F247"). The variable was a valid enabled set when its version deployed. The union keeps the test installs that set it
+by hand on each edge day (F124) working unchanged.
+
+**What it beat.**
+- **The view alone:** a cold isolate would send only base formats until its view loads, and a test install whose group
+  never enabled a format the variable lists (graft-m4a's Actions formats, F124) would stop sending it.
+- **Waiting on the view before every request:** every request would carry a member round on a cold isolate (COPY_MS
+  to VIEW_CALL_MS). The variable already gives a safe set.
+- **`graft-ops` rewriting `FORMATS_ENABLED` on its next edge upload after a `FormatsEnable`:** a format would then
+  reach the edge only after an `EdgeRoll`, a whole roll for one variable.
+
+**Evidence.** [measured, native, $0] `workers/edge/src/lib.rs`,
+`f247_a_format_only_the_view_enabled_is_sent_once_the_view_loads`: a format only in the view is refused before load
+(the push goes in 32.1) and sent after (32.2), and a format only the variable lists stays. `tests/m0carried/plant368.py`
+#5 and #6 are caught. `bash tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` pass. Edgeboot's edge
+has no trust anchor, so `load_beside` never runs there. It runs on every request of `bash tests/importbed/run.sh`,
+whose edge has one: every BF-65 check passes, and its 157 requests show no 500 and no trap.
+
+**Flip.**
+- **A test install's variable lists a format its group never enabled, and a member cannot read it.** Then the variable
+  is no longer a valid enabled set, and the edge takes the view alone, with the variable only as the cold fallback.
+- **A cold isolate's first requests need a format only the view holds,** for example a customer-visible route that
+  answers 503 until the view loads. Then those routes wait on `ensure` as the release endpoint does.

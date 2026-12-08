@@ -125,7 +125,8 @@ struct Config {
     cap: u64,
     host: String,
     /// The formats `FormatsEnable` has enabled. A command is sent in its newest enabled format, never one the
-    /// `Release` group has not enabled, so an edge on N+1 talks format k to leaders on N.
+    /// `Release` group has not enabled, so an edge on N+1 talks format k to leaders on N. `FORMATS_ENABLED`, a valid
+    /// enabled set when the version deployed, plus the isolate's `Release` view's (`with_view`, F247).
     enabled: Vec<Format>,
     /// Test fault for BF-16: send every push in this format whatever is enabled. Read only with `test-faults`.
     force_format: Option<Format>,
@@ -173,6 +174,18 @@ impl Config {
             force_site: None,
             part: var("PART_BYTES").and_then(|v| v.parse().ok()).unwrap_or(PART_SIZE),
         })
+    }
+
+    /// F247 (`decisions/DECISIONS.md`, "`edge-enabled-view`"): `FORMATS_ENABLED` plus every format `view` has
+    /// enabled. Before the isolate's view loads it holds none, so the edge sends what the variable lists, as before; a
+    /// sealed install, whose variable no deploy can change, sends a format once its `FormatsEnable` reaches the view.
+    fn with_view(&mut self, view: &graftyard_release::view::Replica) {
+        for f in &view.fold.enabled {
+            let f = Format { family: f.family, version: f.version };
+            if !self.enabled.contains(&f) {
+                self.enabled.push(f);
+            }
+        }
     }
 
     /// The format a push is sent in: format 2 carries the client's agent, and is used only once enabled. A forced format
@@ -5552,7 +5565,7 @@ fn colo_id(req: &Request) -> u32 {
 async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
     graftyard_lookup::abort::install();
     let rid = RequestId(Ulid::new(now(), rand10()));
-    let cfg = Config::read(&env)?;
+    let mut cfg = Config::read(&env)?;
     let url = req.url()?;
     let sites: SiteTable = serde_json::from_str(&env.var("GRAFTYARD_SITES")?.to_string())?;
     let anchor = match (env.var("GRAFTYARD_INSTALL"), env.var("GRAFTYARD_CUSTOMER_KEY")) {
@@ -5581,6 +5594,12 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
     graftyard_lookup::set_client();
     // A spread read's learner refresh runs after the reply, not inside the read (`cold-write`, B).
     graftyard_lookup::defer_refreshes();
+    // F247: the formats this request may send are `FORMATS_ENABLED` plus what the isolate's `Release` view has
+    // enabled. The view's refresh starts beside the request and never holds it; until it loads, the variable alone.
+    if let Some(a) = &anchor {
+        graftyard_lookup::view::load_beside(&env, &sites, a, Some(&ctx));
+    }
+    graftyard_lookup::view::with(|v| cfg.with_view(v));
     // The version this request ran, from the version metadata binding, for `graft-front`'s mismatch check. Only a
     // request that asks for it (`graft-front` sends `FRONT_HEADER`) gets the header, and `graft-front` takes it off
     // the client's response, so no client response changes.
@@ -5644,7 +5663,7 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
 #[event(email)]
 async fn email(message: ForwardableEmailMessage, env: Env, ctx: Context) -> Result<()> {
     graftyard_lookup::abort::install();
-    let cfg = Config::read(&env)?;
+    let mut cfg = Config::read(&env)?;
     let sites: SiteTable = serde_json::from_str(&env.var("GRAFTYARD_SITES")?.to_string())?;
     let anchor = match (env.var("GRAFTYARD_INSTALL"), env.var("GRAFTYARD_CUSTOMER_KEY")) {
         (Ok(i), Ok(k)) => Anchor::from_vars(&i.to_string(), &k.to_string()).ok(),
@@ -5662,6 +5681,11 @@ async fn email(message: ForwardableEmailMessage, env: Env, ctx: Context) -> Resu
         return Ok(());
     }
     let raw = message.raw_bytes().await?;
+    // F247: as for a request, the variable's formats plus the view's.
+    if let Some(a) = &anchor {
+        graftyard_lookup::view::load_beside(&env, &sites, a, Some(&ctx));
+    }
+    graftyard_lookup::view::with(|v| cfg.with_view(v));
     let c = Ctx::background(&env, &ctx, &cfg, &sites, anchor, 0, None, false);
     mail::inbound(&c, &message.to(), &raw).await.map_err(Error::RustError)
 }
@@ -7607,5 +7631,35 @@ mod tests {
         assert_eq!(aimed.push_format(Some(SiteId(2))), graftyard_git::repo::REPO_FORMAT_V2);
         assert_eq!(aimed.push_format(None), graftyard_git::repo::REPO_FORMAT_V2);
         assert_eq!(c(None).push_format(Some(SiteId(2))), test, "unaimed, BF-16 forces every push");
+    }
+
+    /// F247: a format only the `Release` view enabled, as on a sealed install whose `FORMATS_ENABLED` no deploy can
+    /// change, is not sent before the isolate's view loads and is sent after; a format only the variable lists stays.
+    #[test]
+    fn f247_a_format_only_the_view_enabled_is_sent_once_the_view_loads() {
+        use graftyard_git::repo::{REPO_FORMAT_V1, REPO_FORMAT_V2};
+        let only_var = graftyard_actions::shard::ACTIONS_FORMAT_CACHE;
+        let cfg = || super::Config {
+            plan: super::Plan::Pro,
+            ssh_option: false,
+            cap: 1,
+            host: String::new(),
+            enabled: vec![REPO_FORMAT_V1, only_var],
+            force_format: None,
+            force_site: None,
+            part: 1,
+        };
+        let mut view = graftyard_release::view::Replica::default();
+        let mut before = cfg();
+        before.with_view(&view);
+        assert_eq!(before.push_format(None), REPO_FORMAT_V1, "before the view loads, the variable alone");
+        assert!(!before.enabled.contains(&REPO_FORMAT_V2));
+        let rf = |f: graftyard_raft::Format| graftyard_release::Format { family: f.family, version: f.version };
+        view.fold.enabled.extend([rf(REPO_FORMAT_V1), rf(REPO_FORMAT_V2)]);
+        let mut after = cfg();
+        after.with_view(&view);
+        assert_eq!(after.push_format(None), REPO_FORMAT_V2, "the view's FormatsEnable is sent");
+        assert!(after.enabled.contains(&only_var), "a format only the variable lists stays enabled");
+        assert_eq!(after.enabled.iter().filter(|f| **f == REPO_FORMAT_V1).count(), 1, "the union, no duplicates");
     }
 }
