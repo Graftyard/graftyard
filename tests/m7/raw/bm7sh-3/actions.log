@@ -1,0 +1,14 @@
+2026-12-08T23:23:15Z
+94c6c7133
+spend: graft-m7h $1.59 since 2026-12-08T22:51:54Z (stop $3)
+day: graft-m7h $6.23 (earlier rows $4.64 + this row) (stop $8)
+2026-12-08T23:23:23.286Z m7horg/app has .github/workflows/02-short.yml on actions-mxfbryug
+2026-12-08T23:23:32.812Z register: 201
+2026-12-08T23:23:32.820Z runner 196608 started
+2026-12-08T23:23:34.649Z dispatch: 201 {"jobs":1,"run":196609,"shard":"actions:7370010.14"}
+2026-12-08T23:23:37.108Z {"status":"InProgress","jobs":[{"name":"First job","state":"Assigned"}]}
+2026-12-08T23:23:44.436Z {"status":"InProgress","jobs":[{"name":"First job","state":"InProgress"}]}
+2026-12-08T23:24:04.116Z {"status":{"Completed":"Success"},"jobs":[{"name":"First job","state":"Completed","c":"Success"}]}
+PASS one Actions job on an unmodified runner: First job=Success in 29 s
+actions exit 0
+2026-12-08T23:24:04Z

@@ -99,14 +99,19 @@ scrub2() { sed -e "s/${CLOUDFLARE_VAULT_ACCOUNT_ID:-NOVAULT}/<vault-account>/g" 
   -e "s/${CF_RUNNER_WORKERS_SUBDOMAIN:-NORUNNERSUB}/<runner-subdomain>/g" -E -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g'; }
 spent() { PREFIX=$INSTALL python3 "$ROOT/tests/fanout/acctcost.py" "$1" "$(date -u +%FT%TZ)" 2>/dev/null | head -1 | jq -r .prefix_usd; }
 # The first row stops at $8; the second at $5 for itself and $8 for the prefix's day from the first row's start.
-STOP=8; [ -n "$ROW" ] && STOP=5
+STOP=8; [ -n "$ROW" ] && STOP=5; [ "${ROW:-1}" -ge 3 ] && STOP=3
 stops() {
   local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
   # The first row's scripts are gone, and the prefix's spend no longer counts them: the day is that row's final
   # figure, read before its teardown, plus this row's.
-  if [ -n "$ROW" ]; then day=$(python3 -c "print(round(float('$(cat "$O1/final.usd")') + float('${row:-0}' or 0), 2))")
-    echo "day: $INSTALL \$$day (first row \$$(cat "$O1/final.usd") + this row) (stop \$8)"; fi
+  # Every earlier row's final figure (tests/m7/raw/bm7sh*/final.usd) plus this row's.
+  if [ -n "$ROW" ]; then
+    local before; before=$(cat "$ROOT"/tests/m7/raw/bm7sh{,-[0-9]}/final.usd 2>/dev/null | grep -v "^$" | grep -vx "" |
+      python3 -c "import sys; print(round(sum(float(x) for x in sys.stdin.read().split()), 2))")
+    [ -s "$O/final.usd" ] && before=$(python3 -c "print(round($before - float(open('$O/final.usd').read()), 2))")
+    day=$(python3 -c "print(round($before + float('${row:-0}' or 0), 2))")
+    echo "day: $INSTALL \$$day (earlier rows \$$before + this row) (stop \$8)"; fi
   python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) or float(sys.argv[3] or 0) >= 8 else 0)" \
     "${row:-0}" "$STOP" "${day:-0}"
 }
@@ -155,7 +160,7 @@ sites_json() {
 edge_deploy() {
   node tests/m1/integ/deploy-edge.mjs "$W/sites.json" "$INSTALL-edge" --test-faults --anchor "$W/install.toml" \
     --ssh-off --export-bucket "$EXPORT" --var "FORMATS_ENABLED=$FORMATS" --var "HOST=$HOSTNAME_" \
-    ${RUNKEY:+--var "RUN_SERVICE_PUBLIC=$(pub_hex "$K/run.seed")"} "$@" 2>&1 |
+    ${RUNKEY:+--var "RUN_SERVICE_PUBLIC=$(pub_hex "$K/run.seed")"} ${R3:+--var "RUN_SERVICE_PUBLIC=$(pub_hex "$K/run.seed")"} "$@" 2>&1 |
     grep -E "Current Version|Deployed|rror|sealed" | tail -4
   echo "edge exit ${PIPESTATUS[0]}"
 }
@@ -218,6 +223,11 @@ keys)
       [ -s "$K/$k.seed" ] || (umask 077; python3 -c 'import os; print(os.urandom(32).hex())' >"$K/$k.seed")
       echo "$k: $(pub_hex "$K/$k.seed" | cut -c1-12)…"
     done
+    if [ -n "$R3" ]; then
+      [ -s "$K/run.seed" ] || (umask 077; python3 -c 'import os; print(os.urandom(32).hex())' >"$K/run.seed")
+      (umask 077; jq -Rc '{value: (. | gsub("\\s"; ""))}' "$K/run.seed" >"$K/run.value"); put_secret "$INSTALL-run-service-key" "$K/run.value"
+      shred -u "$K/run.value"; echo "run-service public: $(pub_hex "$K/run.seed" | cut -c1-12)…"
+    fi
     for t in bed bf50; do
       [ -s "$W/$t.token" ] || (umask 077; python3 -c 'import secrets; print(secrets.token_hex(24), end="")' >"$W/$t.token")
     done
@@ -271,6 +281,7 @@ sites)
     # graft-ops does not exist yet: --ops binds it once it does (`ops` reruns this with OPS_BOUND=1).
     node workers/site/deploy.mjs "$W/sites.json" --skip-build --test-faults --anchor "$W/install.toml" --image "$(cat "$K/image")" \
       --ssh-off --export-bucket "$EXPORT" ${OPS_BOUND:+--ops "$OPS"} ${RUNKEY:+--run-key "$STORE/$INSTALL-run-service-key"} \
+      ${R3:+--run-key "$STORE/$INSTALL-run-service-key"} \
       ${SITEVARS:+$SITEVARS} 2>&1 |
       grep -E "Current Version|Deployed|rror|exit|sealed" | tail -12
     echo "site day exit ${PIPESTATUS[0]}"
