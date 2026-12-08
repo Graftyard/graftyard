@@ -33,6 +33,61 @@ reads. I expect that to be small [inference]. That is why this plan is optional.
 precreate. No product code changes. **The $0 drill first:** `f309drill.sh` and `chaindrill.sh` with the new driver's
 seams, including the `w2fail` case, before any GO.
 
+## The driver and its $0 drill
+
+`tests/m7/wp7/f309b.sh` runs the pair's steps through `m7b.sh`, each after `m7p.sh`'s row gate, and the window's
+steps through `f309.sh`, under `f309.sh`'s chain. `m7b.sh` now takes `P`, and with `SSH_DST=1` and `NO_TOKENS=1` it
+deploys the destination with the SSH front and applies with `--no-tokens`, as `m7t.sh` does. `caught` waits for at
+least `CAUGHT_CHAINS` chains (1 here, since a source with no precreate has no fixed count), and for a settled pass
+after `up`. `check` now fails the step when `check.mjs` fails, which `m7t.sh` already did. `loss` reads the source's
+last spend into `src-last`, so the row's spend keeps it once the source is torn down. If the row ends before `loss`,
+`down` tears the source down. f309b's `hold` refuses a window more than 60 s past `WINDOW_AT`, so the window never
+opens late, and `END_BY` ends the chain at a set time.
+
+`DRIVER=f309b bash tests/m7/wp7/chaindrill.sh` runs the whole chain, `push` to `down`, against stubs: the Cloudflare
+API and edge, the lifeboat's admin (`/status`, `/pass`), and the export endpoint. It makes no Cloudflare call. Every
+case ends with the app's origin as recorded, sends no POST or DELETE of an app, and tears down the source once and
+the destination. Where `up` ran, it starts and stops the lifeboat's services and leaves no hosts line:
+
+| Case | What it checks |
+| --- | --- |
+| clean | the lifeboat catches up and holds set B's 7 chains; loss, export, `--no-tokens` apply, check and ready; one PUT out and one back; `chain: done` |
+| wait | `WINDOW_AT` 200 s out: `hold` waits, and w0 comes after `WINDOW_AT` |
+| toolate | the pair reaches `hold` past `WINDOW_AT`: no window, no PUT, teardown |
+| w2fail | the destination accepts the removed key: the app reverts, and `down` runs window-post's probes and control before teardown |
+| notcaught | the lifeboat never catches up: `caught` stops the row, and `down` tears the source down |
+| noseb | set B never reaches the lifeboat: `caught-b` stops the row before the loss |
+| endby | `END_BY` too close to `WINDOW_AT`: refused before any step |
+| afterhold | the window set 20 s after `hold`, opened only after the zone's clearance arrives 5 s into the wait |
+| nozone | no clearance (a stale one is removed at the start): no window, no PUT, teardown |
+| joinfail | the destination's site c add fails every time, as a join's 500 does: `dst` stops after 3 tries, with no genesis |
+| rttmiss | the first latency check leaves pair 1-2 unmeasured: one more `sites add` measures it, then one genesis, and the row runs on |
+| rttnever | pair 1-2 is never measured: `dst` stops after 2 more checks, with no genesis |
+
+**The real commands the drill stubs** run at $0 in `tests/m7/wp7/f309baudit.sh`. It uses a kept lifeboatbed
+(`KEEP=1 B=<dir> bash tests/lifeboatbed/run.sh`), the release CLI and the row's own lifeboat builds, and runs each
+command with m7b.sh's and f309b.sh's arguments, in the chain's order:
+
+- `src-genesis`: `release post`, then f309b's own lines that record the genesis digest in install.toml.
+- `boat`: `lifeboat init`, refused before the record and accepted after it; openssl for the local CA; `lifeboat
+  bundle` without `--git`.
+- `up`: start.sh under workerd and graft-blob, and the `/status` fields that `caught` reads.
+- `caught`: m7b's own predicate.
+- `export`: `lifeboat export`, and `restore plan --dir` with the cutoff as an ISO time and with a cursor in ms.
+- `dst`: `genesis --restore-from lifeboat:<host> --cutoff`, `sign`, and `restore plan`.
+- `apply`: that `restore apply` takes every argument m7b passes.
+
+graft-m7l's first start (2026-12-08, 19:11Z) stopped at `boat`: `lifeboat init` refused a genesis that install.toml
+didn't name, which the drill's stub had accepted. f309b's `src-genesis` now records the digest, as `install` does, and
+the stub refuses an unnamed genesis as the real command does.
+
+**Site bring-up guard.** F309's seventh start (2026-12-08, 17:19Z) reached genesis after a site join answered 500 and
+a pairwise round trip was lost, and genesis refused. `m7b.sh` had the same weakness. Its `sites add` loop took its
+status from the last `sleep`, so a site whose add failed three times still passed, and nothing checked the readings
+before genesis. Each site's add must now exit 0 within 3 tries, and an add exits non-zero on any join that doesn't
+answer 200. All three pairs must have a reading in `install.toml` before genesis. If one is missing, `sites add` runs
+again, at most twice, and measures every pair still missing.
+
 ## Cost and stops
 
 | Part | Estimate | Basis |
@@ -52,21 +107,22 @@ m7b shape (precreate, full apply), the row is about $4.1 to $4.5, and the stop b
 - **Wall clock:** 3 hours from the source's `init`.
 - **The window itself:** 10 minutes, with the watchdog at 12 and the schedule at 17, as in F309.
 
-## The window: tomorrow, 2026-12-09, at 16:00Z (09:00 Arizona)
+## The window: five minutes after the pair reaches `hold`
 
-F309's seventh window today runs at 18:45Z, inside graft-m3f's reserved 16:45 to 19:30Z. This window must not overlap
-that reservation. I propose **2026-12-09 at 16:00Z**:
+Ben's direction (2026-12-08): run as soon as possible, with no fixed time unless something needs one. So the row
+starts as soon as the lead reports that F309's eighth window passed w1 to w3. The window is set when the pair reaches
+`hold`, 5 minutes later on Cloudflare's clock (`WINDOW_AFTER_HOLD=300`), and not at the 16:00Z slot proposed earlier.
+The pair reaches `hold` about 1 to 1.5 hours after the start.
 
-- The row starts about 13:00Z, so the pair reaches `hold` by about 15:00Z with an hour of margin. F309's cron and
-  propagation waits took 15 to 40 minutes on earlier starts.
-- 16:00Z is 45 minutes clear of 16:45Z, in case graft-m3f keeps the same slot tomorrow.
-- It falls in Arizona working hours, so the lead and Ben can be reached. The window ruling asks for that.
-- Like F309's, it does not open late. If the pair hasn't reached `hold` by 16:00Z, the row tears down.
+Before the window opens, this thread asks WP3 (the BM-7 self-hosted row) to confirm that no `terraform apply` or
+`destroy` is running on the zone, and to hold any until this thread reports the window closed and reverted, the way
+WP7 does for F309. `hold` waits for that answer (the `ZONE_OK` file, written when WP3 answers). If the answer hasn't
+arrived 60 s after the window's time, no window opens and the row tears down, so the window never opens late.
 
-The operator sets the window (`FRAME.md`, the F309 rulings). An alternative is 14:00Z, with the row starting at 11:00Z.
+The row still stops at $3, the window opens only while the row reads under $2, and every revert layer stays.
 
 **Before it runs:**
-- F309's seventh window has passed. If it failed, its fix comes first, and this row waits.
+- F309's eighth window has passed w1 to w3 (the lead says so). If it failed, its fix comes first, and this row waits.
 - No other thread runs an SSH row, an SSH probe, or a graft-m3f deploy in the window.
 - Today's spend for the install account is counted by hand. A torn-down prefix drops out of `acctcost.py`'s read.
 

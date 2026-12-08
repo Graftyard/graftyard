@@ -1,0 +1,52 @@
+2026-12-08T13:30:27Z
+be26f4030
+graft-m2b today $0.6, vault account today $0; the row $0.0 (stop $2); now 13:30 (hard stop 16:15)
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+sha256:b85bf915c058b7d7e6e418c424401440ab4b3662c2721f08801dbbd1dae0b356
+npm notice run npx
+npm notice run 'wrangler' containers push graft-m1-site-gitshard-git:bf87
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mProxy environment variables detected. We'll use your proxy for fetch requests.[0m
+
+
+
+ ⛅️ wrangler 4.153.0
+────────────────────
+
+WARNING! Your credentials are stored unencrypted in '/root/.docker/config.json'.
+Configure a credential helper to remove this warning. See
+https://docs.docker.com/go/credential-store/
+
+Login Succeeded
+The push refers to repository [registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git]
+b873963984ec: Waiting
+1d828e60bb11: Waiting
+159b4ff4824d: Waiting
+710f3da1112f: Waiting
+159b4ff4824d: Layer already exists
+710f3da1112f: Waiting
+36809cf86cb9: Waiting
+b873963984ec: Waiting
+1d828e60bb11: Layer already exists
+b873963984ec: Waiting
+710f3da1112f: Waiting
+36809cf86cb9: Waiting
+b873963984ec: Waiting
+710f3da1112f: Waiting
+36809cf86cb9: Waiting
+b873963984ec: Waiting
+710f3da1112f: Layer already exists
+36809cf86cb9: Waiting
+b873963984ec: Waiting
+36809cf86cb9: Waiting
+b873963984ec: Waiting
+36809cf86cb9: Waiting
+36809cf86cb9: Pushed
+b873963984ec: Pushed
+bf87: digest: sha256:b85bf915c058b7d7e6e418c424401440ab4b3662c2721f08801dbbd1dae0b356 size: 1411
+Pushed image: registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git:bf87
+push exit 0
+registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:b85bf915c058b7d7e6e418c424401440ab4b3662c2721f08801dbbd1dae0b356
+graft-m2b today $0.6, vault account today $0; the row $0.0 (stop $2); now 13:31 (hard stop 16:15)

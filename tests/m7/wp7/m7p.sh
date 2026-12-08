@@ -204,7 +204,7 @@ spectrum)
       echo "clone (kept key) not yet: $(echo "$out" | tr '\n' ' ' | cut -c1-300)" | log spectrum; sleep 20
     done
     if [ -n "$ok" ]; then
-      echo "clone (kept key): ok, head $(git -C "$w/c" rev-parse HEAD), fsck $(git -C "$w/c" fsck --strict -q 2>&1 && echo clean)" | log spectrum
+      echo "clone (kept key): ok, head $(git -C "$w/c" rev-parse HEAD), fsck $(git -C "$w/c" fsck --strict >/dev/null 2>&1 && echo clean || echo FAILED)" | log spectrum
       echo "source's own heads: $(jq -c '.repos.own.heads' "$K/src/seed/seed.json")" | log spectrum
       rm -rf "$w/r"
       out=$(GIT_SSH_COMMAND="$late" GIT_TERMINAL_PROMPT=0 timeout 120 git clone -q "ssh://git@$HOSTNAME_SSH:$PORT/$repo.git" "$w/r" 2>&1)
@@ -219,6 +219,7 @@ spectrum)
   echo "apps after: $(spectrum_apps)" | log spectrum
   mark "spectrum try end"
   ;;
+gate) rowgate "${2:-gate}" ;;   # the row gate alone, for a driver's own steps (f309b.sh)
 spend) echo "row spend \$$(spend) (install prefix + source's last read + vault prefix)" | log spend; tail -2 "$L/spend.log" ;;
 down)
   "$G" ssh spectrum --account "$CLOUDFLARE_ACCOUNT_ID" --zone "$CF_ZONE_ID" --hostname "$HOSTNAME_SSH" \

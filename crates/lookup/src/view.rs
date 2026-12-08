@@ -120,6 +120,27 @@ pub async fn refresh_now(b: &Bindings<'_>, anchor: &Anchor) {
     }
 }
 
+/// Starts the refresh `ensure` would start for this request and returns without waiting (F247, the edge's enabled
+/// formats): a cold or idle isolate's refresh is started as a waited one, so a later `ensure` in this isolate waits on
+/// it within its own bound exactly as it would have waited on its own, and a due one runs beside as `refresh_beside`.
+/// No request waits here, so a waited refresh still running ABANDON_MS after it started (its task cancelled with the
+/// request that started it) is detached, as `ensure` detaches one past its bound, and the next call starts another.
+pub fn load_beside(env: &Env, sites: &SiteTable, anchor: &Anchor, ctx: Option<&Context>) {
+    let now = now_ms();
+    match VIEW.with(|v| v.borrow().fresh.need(now)) {
+        Need::Use => {}
+        Need::Refresh => refresh_beside(env, sites, anchor, ctx, false),
+        Need::Wait => match VIEW.with(|v| v.borrow().fresh.running) {
+            Some((r, _)) if now >= r + ABANDON_MS => VIEW.with(|v| v.borrow_mut().fresh.detach()),
+            Some(_) => {}
+            None => {
+                VIEW.with(|v| v.borrow_mut().fresh.start(now, true));
+                beside(env, sites, anchor, ctx, now, true);
+            }
+        },
+    }
+}
+
 /// Starts a refresh beside the request when one is due, and never waits: under `ctx.wait_until` in a Worker, whose
 /// tasks left running after the response may be cancelled, or as a local task in a Durable Object. `cold` also starts
 /// one where `ensure` would wait (a member, whose requests never wait on the view).

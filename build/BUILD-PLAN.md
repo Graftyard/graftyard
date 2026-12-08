@@ -2109,9 +2109,11 @@ It also builds managed mode's agents account per cell with per-tenant App keys (
 | Row | Measurement | Pass | Fail |
 | --- | --- | --- | --- |
 | BF-9 | A monorepo member reaching `CHILD_GROUP_AT`, and `octokit.paginate` over `/repositories/{id}` links on a managed cell | The metadata tier moves to a child group with zero `SQLITE_FULL`; page 2 is served by the right cell | Any `SQLITE_FULL`, or a page routed to the wrong cell |
-| BF-62 | Monorepo member reaches `CHILD_GROUP_AT` under 300 commands/s with comments, PR opens, merges and releases with tags | Zero `SQLITE_FULL`. No metadata write gets 503. Every both-tier entry has its `MetaHalf` within 60 s, with zero lost or doubled. A comment on #n is never delivered before #n opened, 100 of 100. Pre-split feed cursors continue with no 410 | Any `SQLITE_FULL`, any metadata 503, a lost or doubled half, an out-of-order delivery, or a 410 |
+| BF-62 | Monorepo member reaches `CHILD_GROUP_AT` under 50 commands/s offered of BF-62's mix (comments, PR opens, merges and releases with tags, each through the REST edge), about 1.8 times journey 9's 27.6 | Zero `SQLITE_FULL`. No metadata write gets 503. Every both-tier entry has its `MetaHalf` within 60 s, with zero lost or doubled. A comment on #n is never delivered before #n opened, 100 of 100. Pre-split feed cursors continue with no 410 | Any `SQLITE_FULL`, any metadata 503, a lost or doubled half, an out-of-order delivery, or a 410 |
 | BF-63 | `RepoReset` to a t before the split and to a t after it, on a split repository | Both tiers equal a refold at t | Any tier differs |
 | LF-17 | Split the metadata tier of a repository that has live `InsightVerdict` rows | Feed cursors keep working, verdict rows and `Verdict` events stay on `Repo(r)`, and the check runs and labels reach `RepoMeta(r)` | Any lost verdict, event, check run or label |
+
+**BF-62's rate (the operator, 2026-12-08; `FRAME.md`, "Operator decision, 2026-12-08, BF-62 at 50 commands a second").** BF-62 gates the metadata split at 50 commands a second offered of its own mix, not 300. One leader answers this mix at about 50 to 60 a second on a typical host, read-bound on each call's `fresh` reads (`tests/m7/results/m7-wp4-bf62.md`, "BF-62's 300 commands a second"; `decisions/DECISIONS.md`, "`leader-drain`"). B0-02's 300 a second stays the commit path's throughput gate. The full-size row (about $96 to $124, over the $40 install day) waits until every other M7 row has passed, then comes back to the operator for its one-row cap.
 
 When BF-9 and BF-62 pass, fleets of A1's size on one repository may be enabled (LM-1) [inference: BF-62 is the split under load that LM-1 waits for]. LF-17 gates AM4 but needs child groups, so it runs here.
 
@@ -2447,7 +2449,9 @@ Added by the lead (T-01a17bda, 2026-12-03) for `decisions/OPEN-QUESTIONS.md`, F2
 
 **Built (2026-12-08), the inline half (F230), code, native tests and local beds at $0, not deployed** (branch `m7-wp15`; `decisions/DECISIONS.md`, "`inline-gc`"). On a site whose `GRAFTYARD_INLINE_GC` a site day set, a chain with GC on archives at its cruft keep in `ARCHIVE_FORMAT` 2: each row is the entry's digest, its inline packs' references and the row without their bytes, which go first under `inline/{chain}/{index}-{slot}` in two buckets. Folds take the framed digest, and the edge's entries endpoint puts the packs back, answering 410 `INLINE_GONE` once one is gone. The sweeper deletes an inline key by a covered pushed pack's rule and pages a stray one. The vault writes an object holding covered inline entries again under the locked `stripped/` a restore window after the install's 410 for each, then deletes the original; a restore starts such a chain from a snapshot past them. plant371.
 
-**Left:** BF-87's costed plan for the lead, then the hosted row.
+**BF-87 hosted (2026-12-08, `tests/m7/results/bf87.md`): install side PASS, vault side FAIL (F241, F242).** On graft-m2b, 100 inline objects force-pushed away were archived stripped, kept under their `inline/` keys in two buckets and served byte for byte inside the windows, then deleted from every bucket by the sweep after the windows; the entries endpoint answered 410 `INLINE_GONE` and fetches `not our ref`, and the leader's digests at every archive's end never moved. The fold audit's refold of the chain was not read before the $2 stop. The vault hit `exceededCpu` on every invocation (F242) and never tracked the chain's inline entries (F241).
+
+**Left:** F241 and F242 at $0 with vaultbed and a plant each, then the vault-only rerun (`tests/m7/results/bf87-vault-rerun-plan.md`) on the lead's GO.
 
 **Acceptance.**
 
@@ -2645,7 +2649,7 @@ Every gate row in `design/DESIGN.md`, "Build order from zero", and `design/AGENT
 | BF-59 | DESIGN, after the final pass (M4) | Repository, environment, and org secrets across both key rotations | M4-WP3 |
 | BF-60 | DESIGN, after the final pass (M4) | Hosted-runner cap with overlapping `graft-runners` sweeps | M4-WP4 |
 | BF-61 | DESIGN, after the final pass (M4) | Live log through `LogRelay`, then the relay killed | M4-WP5 |
-| BF-62 | DESIGN, after the final pass (M7) | Metadata split under 300 commands/s | M7-WP4 |
+| BF-62 | DESIGN, after the final pass (M7) | Metadata split under 50 commands/s of BF-62's mix (the operator, 2026-12-08) | M7-WP4 |
 | BF-63 | DESIGN, after the final pass (M7) | `RepoReset` before and after a split | M7-WP4, M7-WP17 (its hosted half) |
 | BF-64 | DESIGN, after the final pass (M7) | `LeaveEvaluation` under load, and a vendor-signed one | M7-WP5 |
 | BF-65 | DESIGN, after the final pass (M7) | GHES archive import fires nothing and keeps numbers | M7-WP6 |

@@ -597,3 +597,21 @@ F309's sixth start opened its window at 22:00Z on 2026-12-07 and reverted cleanl
 
 - **AM4 is closed.** Every LM-4 clause has passed on a hosted test install (`build/BUILD-PLAN.md`, AM4-WP4, "State (2026-12-08)"): both predictor rows, A5 and A6 on a seeded repository, LF-11, LF-17 and LF-18. Code Mode stays off until an org turns it on.
 - **BM-7's "passes the gates of Milestones 1 to 6" takes option (A).** The BM-1 to BM-6 passes on the test installs count, and one self-hosted row on a sealed install adds a release roll, a new format and short journeys, at about $3 to $5 with an $8 stop, once F247 is fixed (`tests/m7/results/m7-bm7-audit.md`). Rerunning every gate on a self-hosted install, about $25 or more over three days, is not run.
+
+### Operator decision, 2026-12-08, BF-62 at 50 commands a second
+
+> "Gate it at 50/s, but hold the full row until M7's other rows pass"
+
+WP4's row (8) and its analysis (`tests/m7/results/m7-wp4-bf62.md`, "F334 row (8)" and "BF-62's 300 commands a second") showed that one leader answers BF-62's mix at about 50 to 60 commands a second on a typical host, held by each call's reads through `fresh`, so 300 a second is not reachable on this design for this mix. B0-02's 573 a second was bench commands with nothing to read.
+
+- **BF-62's rate is 50 commands a second offered of its mix,** about 1.8 times journey 9's 27.6 (`design/DESIGN.md`, "Build order from zero", Milestone 7's rows; `build/BUILD-PLAN.md`, M7-WP4). Its other five lines stand. B0-02's 300 a second stays the commit path's throughput gate.
+- **The full-size row waits** until every other M7 row has passed. It costs about $96 to $124, over the $40 install day, so the lead then brings the operator its one-row cap (about a $130 stop on one install).
+
+### Operator decision, 2026-12-08, F309's eighth window and no waiting on the clock
+
+> "you have my ok but you shouldn't wait if it's not dependent on time for whatever reason. do everything as soon as possible as you can"
+
+F309's seventh start failed in the destination's bring-up on 2026-12-08: a site join answered 500, a round-trip pair went unmeasured, and genesis refused. It tore down at $0.08 with no window opened and Spectrum untouched (`tests/m7/results/f309-window-plan.md`). The driver loops let a failed `sites add` through. The guard is on main for `m7b.sh` and goes into `m7t.sh` next.
+
+- **F309's eighth window opens as soon as the pair reaches hold**, from a main with the guard, on the same plan and stops: $3, at most 10 minutes, the automatic revert, and no window while over $2. The lifeboat-restore SSH pair follows as soon as F309 passes.
+- **No work waits on a clock time unless something needs one,** such as a platform cadence, a UTC-day budget, or two rows that share the zone. Rows that share the zone coordinate directly instead of taking fixed slots.

@@ -76,6 +76,11 @@ if (!fit) throw new Error("the prefix meter could not be read; no load");
 const steps = fit.kept;
 ev({ fit: { spend0, stopLoad: STOP_LOAD, planned, kept: steps, dropped: fit.dropped, projected: fit.projected } });
 if (!steps.length) throw new Error(`no step fits under $${STOP_LOAD} from $${spend0}`);
+// CAL_ALL_STEPS: a row whose later steps are the measurement (F334's A/B row lost its hold step so) fails here, before
+// any load, rather than running without them.
+if (env.CAL_ALL_STEPS && fit.dropped.length) {
+  throw new Error(`CAL_ALL_STEPS: ${JSON.stringify(fit.dropped)} would not fit under $${STOP_LOAD} (projected $${fit.projected})`);
+}
 // DEMOTE_PER_MIN: every user stays Human only under 60 writes a minute at the top step's rate, in the client with the
 // fewest users (each client sends rate / n over its own users).
 const top = Math.max(...steps.map(([r]) => r)), fewest = Math.floor(users.length / n);

@@ -148,12 +148,21 @@ ready)
 hold)
   # The window does not open before the slot the lead holds graft-m3f's other SSH rows for: wait until WINDOW_AT
   # (an ISO time, such as 2026-12-07T16:00:00Z); unset, no wait. The chain's spend checks run during the wait.
-  [ -n "${WINDOW_AT:-}" ] || exit 0
+  # HOLD_FOR=<s> in place of WINDOW_AT (the operator's ruling, 2026-12-08: the eighth window as soon as the pair is
+  # ready): WINDOW_AT is the time the pair reaches hold, on Cloudflare's clock, plus HOLD_FOR. HOLD_GO=<file>: then
+  # wait until <file> exists too, written by the operator of the row once the zone's other row (WP3's terraform)
+  # answers that nothing is in progress. The step's own limit ends a hold that never gets it.
+  [ -n "${WINDOW_AT:-}" ] || [ -n "${HOLD_FOR:-}" ] || exit 0
   # On Cloudflare's clock, as the operator's slot is wall time and this orb's clock can run ahead (cfclock.sh); an
   # unreadable Date header waits and reads again, so the window never opens early on the orb's clock.
-  at=$(date -u -d "$WINDOW_AT" +%s) || exit 1; mark "hold: until $WINDOW_AT (Cloudflare's clock)"
+  if [ -z "${WINDOW_AT:-}" ]; then
+    until t=$(cf_now); do sleep 5; done
+    WINDOW_AT=$(date -u -d "@$(( t + HOLD_FOR ))" +%FT%TZ); mark "hold: reached at Cloudflare $(date -u -d "@$t" +%TZ); WINDOW_AT is $HOLD_FOR s on"
+  fi
+  at=$(date -u -d "$WINDOW_AT" +%s) || exit 1; mark "hold: until $WINDOW_AT (Cloudflare's clock)${HOLD_GO:+, and $HOLD_GO}"
   while :; do t=$(cf_now) && [ "$t" -ge "$at" ] && break; sleep 10; done
-  mark "hold: released at Cloudflare $(date -u -d "@$t" +%TZ), orb $(date -u +%TZ)"
+  [ -z "${HOLD_GO:-}" ] || { [ -f "$HOLD_GO" ] || mark "hold: waiting for $HOLD_GO"; until [ -f "$HOLD_GO" ]; do sleep 5; done; }
+  mark "hold: released at Cloudflare $(date -u -d "@$(cf_now || echo "$t")" +%TZ), orb $(date -u +%TZ)"
   ;;
 window-pre)
   # Production untouched. The app recorded and checked, the host key pinned, the canary through graft-m3f.
@@ -207,7 +216,13 @@ window)
   got=$(git -C "$w/k" rev-parse HEAD 2>/dev/null || cat "$w/k/HEAD" 2>/dev/null)
   mark "w1: keep clone ok in $(( $(date +%s) - t0 )) s, head $got (the destination's main $head, from $from)"
   [ "$got" = "$head" ] || { mark "w1: head is not the destination's main"; exit 4; }
-  [ -n "${GIT_CLONE:-}" ] || git -C "$w/k" fsck --strict -q || { mark "w1: fsck failed"; exit 4; }
+  # fsck's own output goes to window.log, and there is no -q: git 2.56 refuses `fsck -q` (exit 129), which stopped
+  # graft-m7f's eighth window at w1 on a clone that was right (2026-12-08). A drill's stub clone that is no repository
+  # skips it; chaindrill's is a real clone, so it runs there as here.
+  if [ -z "${GIT_CLONE:-}" ] || [ -d "$w/k/.git" ]; then
+    git -C "$w/k" fsck --strict 2>&1 | log window; [ "${PIPESTATUS[0]}" = 0 ] || { mark "w1: fsck failed (window.log)"; exit 4; }
+    mark "w1: fsck --strict clean"
+  fi
   for i in 1 2; do
     rm -rf "$w/l"; out=$(clone "$s/late.key" "$repo" "$w/l"); rc=$?
     echo "w2.$i late: rc $rc $(echo "$out" | tr '\n' ' ' | cut -c1-200)" | log window
@@ -287,8 +302,9 @@ down)
   tail -14 "$L/teardown.log"
   ;;
 chain)
+  # CHAIN_SCRIPT: another driver whose steps the chain runs with this one's hold sizing and limits (f309b.sh).
   shift
-  export CHAIN_SCRIPT=$root/tests/m7/wp7/f309.sh CHAIN_MAX=${CHAIN_MAX:-10800} STEP_DEFAULT=900
+  export CHAIN_SCRIPT=${CHAIN_SCRIPT:-$root/tests/m7/wp7/f309.sh} CHAIN_MAX=${CHAIN_MAX:-10800} STEP_DEFAULT=900
   export STEP_LIMITS=${STEP_LIMITS:-"build=1800 apply=1800 plan-wait=2700 hold=3600 window=660 check=1800"}
   # hold's limit follows WINDOW_AT: the time from now until it, plus 900 s, and never less than the configured one.
   # graft-m7f's fifth start (2026-12-07) reached hold at 19:47Z for a 21:15Z window under a fixed 3600 s limit, which

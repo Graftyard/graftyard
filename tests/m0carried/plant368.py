@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """M7-WP1, a customer install's mode rules dropped (`cli/src/genesis.rs`, `genesis` and `seal`; `cli/src/config.rs`,
-`InstallMode::check` and `check_side_account`; `workers/site/installguard.mjs`): a self-hosted genesis that names a
+`InstallMode::check` and `check_side_account`; `workers/site/installguard.mjs`; F247's `Config::with_view` in
+`workers/edge/src/lib.rs`): a self-hosted genesis that names a
 vendor key, a vault account that is the install's own, a vault command that deploys to any account, a seal over an
-executor file that names another site script, and a `sealed = true` outside `[mode]` that refuses a deploy. `sites
+executor file that names another site script, a `sealed = true` outside `[mode]` that refuses a deploy, and a sealed
+install's edge that never sends a format its `Release` view enabled, or drops `FORMATS_ENABLED`'s. `sites
 add`'s find-only bucket path on a mode install has no mutant: no native test reaches the Cloudflare API it calls.
 Uses plant121's `run`. Run from the repository root:
 
@@ -19,6 +21,8 @@ CONFIG = 'cli/src/config.rs'
 GUARD = 'workers/site/installguard.mjs'
 CLI = ['cargo', 'test', '-q', '-p', 'graftyard']
 NODE = ['node', '--test', 'workers/site/tests/installguard.test.mjs']
+EDGE = 'workers/edge/src/lib.rs'
+EDGE_T = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', '--', 'f247_']
 MUTANTS = [
     ("a self-hosted genesis names the vendor key it was given", GENESIS,
      '        (Some(Mode::SelfHosted), Some(_)) => {\n', '        (Some(Mode::SelfHosted), Some(_)) if false => {\n', CLI),
@@ -30,6 +34,15 @@ MUTANTS = [
      '            (Some(got), Some(n)) if got != n => {\n', '            (Some(got), Some(n)) if got != n && false => {\n', CLI),
     ("a sealed = true outside [mode] seals the install", GUARD,
      '    else if (table === "mode" && /^sealed', '    else if (/^sealed', NODE),
+    # F247 (`decisions/DECISIONS.md`, "`edge-enabled-view`"): a sealed install's edge sends what its view enabled.
+    # Applying `with_view` in `fetch` and `email` has no mutant: no native test reaches either handler; edgeboot
+    # serves the build.
+    ("the edge ignores the formats its Release view enabled", EDGE,
+     '        for f in &view.fold.enabled {\n', '        for f in view.fold.enabled.iter().take(0) {\n', EDGE_T),
+    ("the view's enabled set replaces FORMATS_ENABLED instead of joining it", EDGE,
+     '    fn with_view(&mut self, view: &graftyard_release::view::Replica) {\n',
+     '    fn with_view(&mut self, view: &graftyard_release::view::Replica) {\n        self.enabled.clear();\n',
+     EDGE_T),
 ]
 
 if __name__ == '__main__':

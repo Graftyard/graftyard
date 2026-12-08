@@ -40,9 +40,31 @@ const lib = await import(process.cwd() + "/tests/m7/wp4/lib.mjs");
 const chain = `repo:${lib.seed.repo}`, cal = `${lib.ROW}/cal.jsonl`;
 const off = await offset();
 lib.row(out, { t: Date.now(), offsetMs: Math.round(off) });
-let switchAt = null;
+
+// Where the busiest Durable Objects ran in the last five minutes, from the account's GraphQL analytics, which drop a
+// namespace's rows once teardown deletes it: `doev.py`'s object ids name the voters among them.
+async function colos() {
+  const q = `query($a:String!,$f:Time!,$t:Time!){viewer{accounts(filter:{accountTag:$a}){p:durableObjectsPeriodicGroups(
+    limit:2000,filter:{datetime_geq:$f,datetime_leq:$t}){dimensions{objectId coloCode} sum{cpuTime}}}}}`;
+  const now = Date.now();
+  const r = await fetch("https://api.cloudflare.com/client/v4/graphql", { method: "POST",
+    headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ query: q, variables: { a: process.env.CLOUDFLARE_ACCOUNT_ID,
+      f: new Date(now - 300_000).toISOString(), t: new Date(now).toISOString() } }) }).then((x) => x.json());
+  const by = new Map();
+  for (const g of r.data?.viewer?.accounts?.[0]?.p ?? []) {
+    const k = `${g.dimensions.objectId} ${g.dimensions.coloCode}`;
+    by.set(k, (by.get(k) ?? 0) + g.sum.cpuTime / 1e6);
+  }
+  return [...by].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, s]) => [...k.split(" "), +s.toFixed(1)]);
+}
+let switchAt = null, controlAt = Infinity, lastColos = 0;
 for (;;) {
   const t = Date.now();
+  if (t - lastColos >= 60_000) {
+    lastColos = t;
+    lib.row(out, { t, colos: await colos().catch((e) => String(e).slice(0, 120)) });
+  }
   if (switchAt === null && existsSync(cal)) {
     const start = readFileSync(cal, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.start);
     // The steps the load kept: `fitSteps` drops from the top what CAL_STOP_LOAD would not cover (row (7) lost its
@@ -50,14 +72,19 @@ for (;;) {
     const steps = start?.start.steps ?? [];
     if (start && steps.length >= 3) {
       // The clients start each step on their own clock (Cloudflare's), at t0 plus the earlier steps' seconds.
-      switchAt = Date.parse(start.at) + 30_000 + (steps[0][1] + steps[1][1]) * 1000 + off;
-      lib.row(out, { t, switchAt });
+      // A fourth step is the control: the hold back off and the `work` lines off, so it reads the second step's
+      // drain on this install with no instrument running.
+      const at = (k) => Date.parse(start.at) + 30_000 + steps.slice(0, k).reduce((s, x) => s + x[1], 0) * 1000 + off;
+      switchAt = at(2);
+      controlAt = steps.length >= 4 ? at(3) : Infinity;
+      lib.row(out, { t, switchAt, controlAt });
     }
   }
-  const knob = switchAt !== null && t >= switchAt ? `hold=${HOLD_MS}&floor=${FLOOR}` : "hold=off";
+  const knob = t >= controlAt ? "work=0&hold=off"
+    : `work=1&${switchAt !== null && t >= switchAt ? `hold=${HOLD_MS}&floor=${FLOOR}` : "hold=off"}`;
   const sts = await lib.statuses(chain).catch(() => []);
   for (const s of sts) {
-    const st = (await lib.voter(chain, s.site, `/stats?summary=1&reset=1&work=1&${knob}`, undefined, 15_000).catch(() => ({ v: {} }))).v ?? {};
+    const st = (await lib.voter(chain, s.site, `/stats?summary=1&reset=1&${knob}`, undefined, 15_000).catch(() => ({ v: {} }))).v ?? {};
     lib.row(out, { t, knob, site: s.site, role: s.role ?? s.error?.slice(0, 40) ?? null, term: s.term ?? null,
       ...Object.fromEntries(KEEP.map((k) => [k, st[k] ?? null])) });
   }

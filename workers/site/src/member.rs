@@ -300,6 +300,14 @@ fn pcts(v: &mut [u32]) -> Value {
     json!({ "n": v.len(), "p50": at(0.5), "p99": at(0.99), "max": v.last() })
 }
 
+/// The bytes after a granted read's `value` (`Routes::reply_read`): its index, `stages`, then `meta`, closing the
+/// object. A test install also sends `at`, the member's clock at its handler's start, its read's start and its reply,
+/// which a leader's dependency read keeps (F334's single-entry trace, `Host::read_deps`); a product build sends none.
+fn read_tail(index: u64, stages: [u32; 2], at: Option<[u64; 3]>, meta: &Value) -> Vec<u8> {
+    let at = at.map_or(String::new(), |[h, r, a]| format!(r#","at":[{h},{r},{a}]"#));
+    format!(r#","index":{index}{at},"stages":[{},{}],"meta":{meta}}}"#, stages[0], stages[1]).into_bytes()
+}
+
 /// `pcts` of each of a read's stages (`host::Stats::read_stages`): `grant`, `waited`, and `total`, and how many waited.
 fn read_stage_pcts(rows: &[[u32; 3]]) -> Value {
     let col = |i: usize| rows.iter().map(|r| r[i]).collect::<Vec<_>>();
@@ -1753,7 +1761,7 @@ impl<F: Family> Routes<F> {
                     let code = crate::host::read_query_code(&body);
                     self.host.trace(Trace::ReadQuery, 0, arrival, code, u64::from(index));
                 }
-                self.ready_or(|| self.read(body)).await
+                self.ready_or(|| self.read(body, arrived)).await
             }
             (Method::Post, "/campaign") => self.ready_or(|| async { self.verdict(None) }).await,
             (Method::Post, "/suspect") => {
@@ -2004,14 +2012,25 @@ impl<F: Family> Routes<F> {
             }
             // narrow-reads-3's trace saver (`tests/nr3/tsave.mjs`): the `Stats::trace` rows after `since` (ms), as one
             // array and no `Value` tree, so a run keeps a member's rows from before its isolate resets.
+            // `kinds` (`4,12,29`) keeps only those `Trace` kinds, so a poll under load reads a few rows of a full ring.
             (Method::Get, "/trace") => {
                 let since: u64 = crate::registry::query(&url, "since").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                let kinds: Option<Vec<u64>> = crate::registry::query(&url, "kinds")
+                    .ok()
+                    .map(|k| k.split(',').filter_map(|x| x.parse().ok()).collect());
                 let s = self.host.stats.borrow();
-                let rows: Vec<&[u64; 6]> = s.trace.iter().filter(|r| r[0] > since).collect();
+                let rows: Vec<&[u64; 6]> = s
+                    .trace
+                    .iter()
+                    .filter(|r| r[0] > since && kinds.as_ref().is_none_or(|k| k.contains(&r[1])))
+                    .collect();
                 Response::from_json(&rows)
             }
             (Method::Get, "/faults") => self.faults(crate::registry::query(&url, "rid").ok()),
-            (Method::Get, "/deps_log") => self.deps_log(),
+            (Method::Get, "/deps_log") => {
+                let num = |k: &str| crate::registry::query(&url, k).ok().and_then(|v| v.parse::<u64>().ok());
+                self.deps_log(num("after").unwrap_or(0), num("limit").unwrap_or(u64::from(u32::MAX)))
+            }
             (Method::Get, "/isolate") => Response::from_json(&crate::faults::isolate_json(&self.host.env)),
             // The election trace (`host::Elect`): rows `[at, kind, term, peer, index, extra]` with `at` past `since`,
             // and this isolate's clock.
@@ -2270,12 +2289,13 @@ impl<F: Family> Routes<F> {
         index: u64,
         held: (InFlight, Option<InFlight>),
         stages: [u32; 2],
+        started: (u64, u64),
     ) -> Result<Response> {
         if self.host.fold_lost() {
             return Response::error("member reset: fold storage lost", 503);
         }
-        let tail =
-            format!(r#","index":{index},"stages":[{},{}],"meta":{}}}"#, stages[0], stages[1], self.meta()).into_bytes();
+        let at = cfg!(feature = "test-faults").then(|| [started.0, started.1, now_ms()]);
+        let tail = read_tail(index, stages, at, &self.meta());
         let headers = Headers::new();
         headers.set("content-type", "application/json")?;
         let counted = host::Answers::hold(&self.host.answers, &value);
@@ -2628,7 +2648,8 @@ impl<F: Family> Routes<F> {
 
     /// A `fresh` read: `{"key": k}` for the register, `{"q": {...}}` for a family's query (`Family::read_json`), or
     /// `{"q": {"dep": true}}` for the whole fold, which another group's dependency read decodes.
-    async fn read(&self, body: Value) -> Result<Response> {
+    /// `arrived` is when this request's handler began, which a test install's answer carries (`read_tail`).
+    async fn read(&self, body: Value, arrived: u64) -> Result<Response> {
         let q = match body.get("q") {
             Some(q) => q.clone(),
             None => {
@@ -2716,6 +2737,8 @@ impl<F: Family> Routes<F> {
         let (wait, late) = read_wait(index);
         // One deadline for the read and each child refetch after it.
         let until = now_ms() + wait.as_millis() as u64;
+        // Test installs: the handler's start and the read's, which the answer carries (`read_tail`).
+        let started = (arrived, now_ms());
         let mut fetched = 0;
         loop {
             let t0 = now_ms();
@@ -2781,7 +2804,9 @@ impl<F: Family> Routes<F> {
                     }
                     continue;
                 }
-                Some(Ok(Ok((host::ReadBody::Json(value), index)))) => self.reply_read(value, index.0, held, stages),
+                Some(Ok(Ok((host::ReadBody::Json(value), index)))) => {
+                    self.reply_read(value, index.0, held, stages, started)
+                }
                 Some(Ok(Ok((host::ReadBody::Shed(..), _)))) => unreachable!("a shed answer is waited out above"),
                 Some(Ok(Err(nl))) => {
                     let v = not_leader_reply(index, &nl, forgot());
@@ -4296,17 +4321,20 @@ impl<F: Family> Routes<F> {
         }))
     }
 
-    /// Every dependency read this member's leaders made: when, and each chain's read index or error.
+    /// Every dependency read this member's leaders made: when, and each chain's read index or error. `after` and
+    /// `limit` page it by row (`seq`), so a long row's log is read a page at a time.
     #[cfg(feature = "test-faults")]
-    fn deps_log(&self) -> Result<Response> {
+    fn deps_log(&self, after: u64, limit: u64) -> Result<Response> {
         let sql = self.host.state.storage().sql();
-        let rows = host::rows(&sql, "SELECT idx, at, reads FROM deps_log ORDER BY seq", vec![])?
+        let q = "SELECT seq, idx, at, reads FROM deps_log WHERE seq > ? ORDER BY seq LIMIT ?";
+        let rows = host::rows(&sql, q, vec![host::i(after), host::i(limit.min(i64::MAX as u64))])?
             .iter()
             .map(|r| {
                 Ok(json!({
-                    "index": host::int(&r[0])?,
-                    "at": host::int(&r[1])?,
-                    "reads": serde_json::from_str::<Value>(host::text(&r[2])?)?,
+                    "seq": host::int(&r[0])?,
+                    "index": host::int(&r[1])?,
+                    "at": host::int(&r[2])?,
+                    "reads": serde_json::from_str::<Value>(host::text(&r[3])?)?,
                 }))
             })
             .collect::<Result<Vec<_>>>()?;
@@ -4422,6 +4450,23 @@ async fn repo_owner_row(env: &Env, repo: graftyard_types::RepoId) -> std::result
 
 #[cfg(test)]
 mod tests {
+    /// F334's single-entry trace: a product read's answer keeps its bytes, and a test install's adds `at` and still
+    /// parses with the same `index`, `stages` (which the edge's `member_stages` reads) and `meta`.
+    #[test]
+    fn a_reads_tail_adds_at_only_on_a_test_install() {
+        use super::read_tail;
+        let meta = serde_json::json!({ "leader": 2 });
+        let product = read_tail(7, [3, 4], None, &meta);
+        assert_eq!(product, br#","index":7,"stages":[3,4],"meta":{"leader":2}}"#.to_vec());
+        let mut body = br#"{"value":"00""#.to_vec();
+        body.extend(read_tail(7, [3, 4], Some([100, 105, 140]), &meta));
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({ "value": "00", "index": 7, "at": [100, 105, 140], "stages": [3, 4], "meta": meta })
+        );
+    }
+
     /// R67: the move's warm ask is a start, not a client's request. The shard reads it as `Caller::Start` (`caller`
     /// over the URL's path and `warm`), starts a stopped container for it, does not count it as a request, and sets
     /// `PROMOTE_LAPSE` on a shard no client has read in `WARM_FOR`, so it stops 10 minutes after the move, not a day.

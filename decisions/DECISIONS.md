@@ -15405,6 +15405,8 @@ owner-placement move's enumeration by `sites`.
 **Status.** Analysis at $0 from row (6)'s raw data, the lead's ask (T-01a17bda, 2026-12-08). Nothing is built. F334;
 `tests/m7/results/m7-wp4-bf62.md`, "F334 leader drain". No format version, R number, class, store or account. Row (7)
 ran on the instruments (2026-12-08, "F334 row (7)"): the split is measured, and the A/B half did not run.
+The operator gated BF-62 at 50 commands a second of its mix on 2026-12-08 (`FRAME.md`, "Operator decision, 2026-12-08,
+BF-62 at 50 commands a second"), so the levers below are speed work, not BF-62's gate.
 
 **Decision.**
 - **Where the leader's time goes, per answered write call** (one member command, about 1.5 per harness command) [measured]:
@@ -15479,14 +15481,57 @@ ran on the instruments (2026-12-08, "F334 row (7)"): the split is measured, and 
     replies) is about 60%. So lever 2's largest step is render, but it is under a fifth: no one step holds most of
     the CPU.
   - The same build drained 152 calls a second at 100/s (90 harness commands), against row (6)'s 83, at 2.40 ms a
-    call against 4.04. It shed 9,757 against 29,085. Why the two rows differ is not split [unverified].
+    call against 4.04. It shed 9,808 against 29,085. That was its host, amplified by the bound (the next bullet).
   - The commit wait is the leader's queue, not its round: `queueMs` p50 1.7 to 4.6 s of `commitMs` 3.2 to 4.8 s,
     `roundMs` 390 to 480 ms, two batches held, and `deps:all` p50 1.0 to 1.7 s, its `names` and `tokens` reads at
     DEP_HEDGE (1 s). The cycle tracks `deps:all` (r 0.88), which tracks the open handlers (r 0.94) [measured]. That
     reads as `read-ahead`'s first flip, a cycle read-bound with two batches held [inference].
   - The drain after levers 1 and 2 [inference]: at this row's 2.40 ms a call, about 170 harness commands a second
     today; about 200 with the held calls gone (lever 1); about 245 with decide, apply and render halved as well
-    (lever 2). 300 needs about 1.4 ms a call, and the request path alone is 0.88. At row (6)'s cost, 40% less each.
+    (lever 2). 300 needs about 1.4 ms a call, and the request path alone is 0.88. These are a fast host's figures.
+- **Row (6) is the typical row; row (7)'s 1.8 times was its host, amplified by the bound** (2026-12-08, $0,
+  `tests/m7/results/m7-wp4-bf62.md`, "F334 rows (6) and (7)"):
+  - Same code, site (site a, `enam`), offered mix and `drain.py` reading; one object and one isolate each, no reset;
+    no work moved off either leader [measured].
+  - Row (7)'s site a ran about 22% faster per invocation over `users`, the same workload: an index of 0.78 against
+    the median of ten installs, the fastest of them, where row (6)'s is 0.96. At 50/s, with no sheds in either, row
+    (7)'s leader spent 2.82 ms of CPU a call against 3.75, 1.33 times less on every route [measured].
+  - At 100/s the slower leader's drain sat lower in the ramp, so the bound's limit (two seconds of the drain) sat at
+    its 256 floor, and it shed 43% of commands against 8%. A shed command stops the harness's chained calls, so
+    answered calls fell further: 1.6 times the harness commands, 1.8 times the calls [measured; the feedback is an
+    inference].
+  - The ceilings on a typical host [inference]: about 3.0 to 3.2 ms a call at 100/s, so about 130 harness commands a
+    second today at 70% of the thread, about 150 after lever 1, and about 190 after lever 2. 300 (about 510 calls)
+    needs about 1.4 ms a call, and the bare request path is about 1.15 ms there. This replaces the 175 and 2.5 times
+    above, which mixed row (6)'s CPU with an unshed drain.
+- **Row (8): the hold sheds, it does not shorten the round** (2026-12-08, $5.52, `tests/m7/results/m7-wp4-bf62.md`,
+  "F334 row (8)"; `tests/m7/raw/bf62-f334h/`, read by `tests/m7/wp4/abstep.py`):
+  - At 100/s with hold 0.5 s and floor 32, the round (170 ms), `deps:all` (290 ms) and follower transit (224 ms) fell
+    back to their 50/s values, and the answered harness commands fell from 77.8 to 27.6 a second, with 73% of
+    commands answered 503 against 22% [measured]. The open calls are the drain times the commit time, so a hold under
+    the commit time only sheds [inference].
+  - The control step (hold 2 s, `work` lines off) drained 77.9 a second, with the round at 334 ms, `deps:all` 875 ms
+    and transit 1,571 ms: the round and the reads follow the admitted load, and the work lines cost nothing
+    measurable [measured].
+  - So lever 1 is not the hold. The first limit is the read-bound cycle: at 100/s the leader appends 1.6 to 1.8
+    entries a second, each waiting `deps:all` p50 0.9 to 1.0 s against a round of 330 to 380 ms (`read-ahead`'s
+    first flip) [inference].
+  - The typical drain [inference from rows (6) to (8)]: answered harness commands at 100/s follow the host-speed
+    index (56 at 0.97, 78 at 0.87, 90 at 0.79), so a median host drains about 50 to 60 a second of this mix. At 50/s
+    all three answered 49.7 to 50.2 with no 503.
+- **BF-62's 300 a second** [inference; `tests/m7/results/m7-wp4-bf62.md`, "BF-62's 300 commands a second"]: B0-02's
+  573 a second was bench commands with no `deps`, render or REST edge; this mix is read-bound at about a tenth of
+  that. Several leaders per group is rejected (one entry in flight). A deciding metadata child is a format change that
+  helps only after the split. The proposal to the lead is BF-62 at 50 a second offered of this mix (about 1.8 times
+  the 27.6 load model), its other lines kept, with a one-row cap exception for the full row (about $96 to $124). The
+  gate is the operator's to change.
+- **One leader's speed plan** (2026-12-08, $0, `tests/m7/results/m7-wp4-bf62.md`, "One leader's speed on BF-62's
+  mix"; `tests/m7/raw/bf62-f334h/dep-reads.jsonl.gz`, read by `tests/m7/wp4/depreads.py`): the callees' own logs of
+  68,497 dependency reads show about two reads a command (each actor its own `Names` and `Tokens` shard), read time
+  growing 8.7 ms a read (r 0.91), and read-ahead at its cap of three batches at 100/s [measured]. That caps the leader
+  near 123 write calls a second, below its CPU ceiling [inference]. The plan: a single-entry trace row first (where the
+  8.7 ms goes), then the read fix it points to, then lever 2, then a per-group front object for 200/s. `crates/raft`
+  (READ_AHEAD) waits for the lead's reading.
 
 **Why.** The lead's BF-62 full-row decision needs where the leader's time goes, the lever that raises the drain most,
 and whether 300/s is reachable. Row (6) held term 2 at 100/s, so its leader's events cover a whole loaded step with no
@@ -15502,16 +15547,20 @@ churn.
 **Evidence.** [measured] `tests/m7/raw/bf62-f334f/leader-events.jsonl.gz`, `cal-samples.json.gz`, `poll.jsonl.gz`,
 `shedby.jsonl` and `docost.jsonl`, read by `tests/m7/wp4/drain.py`; row (5)'s `shedby.jsonl` in
 `tests/m7/raw/bf62-f334e/`. Row (7): `tests/m7/raw/bf62-f334g/`, read by `drain.py` and `tests/m7/wp4/worksplit.py`.
+Host speed: `tests/m7/raw/bf62-f334g/hostspeed.tsv`, each Member route's mean CPU over `users` in ten installs, from
+their `run7.sh logs` (the whole-run logs are not committed).
 [inference] The ceilings, the levers' gains and the 300/s answer.
 
 **Flip.**
 - **The A/B row's second step keeps transit and the drain as they were:** the held calls are not what slows the round.
-  Lever 1 then needs another cause before any fix.
+  Lever 1 then needs another cause before any fix. Met by row (8), in its other form: the hold cut transit only by
+  cutting the drain, and the control step's round followed the admitted load. Lever 1's next candidate is the
+  dependency reads (`read-ahead`).
 - **The per-input split puts most of lever 2 in one step** (decide, apply or render): that step is the first fix, and
   the 300/s estimate is redone from its cost. Not met by row (7): render is the largest, at 15 to 19%.
 - **A leader reaches about 175 calls a second** at under 70% CPU on this mix: the ceiling estimate was wrong, and lever
-  2's 2.5 times is redone. Nearly met by row (7): 152 calls a second on a 10 s peak of 177 at 47% CPU, and the ceiling
-  is redone there from 2.40 ms a call. Which of rows (6) and (7) is typical is open.
+  2's 2.5 times is redone. Met only on row (7)'s fast host: 152 calls a second, a 10 s peak of 177 at 47% CPU. Row (6)
+  is typical, and the ceilings are redone from it ("Row (6) is the typical row").
 
 ### `vault-gc-runs`: the vault probes the packs a GC run replaced, at the run's time plus its keep, and only a test-faults vault takes a chain's shortened windows, 2026-12-08
 
@@ -15675,6 +15724,52 @@ that followers and `prev` depend on.
   prices: then archive at 14 days only the entries that carry an inline pack.
 - A vault object that never strips because one entry in it is never covered (a chain whose GC stopped): then the vault
   writes a generation per due set under `stripped/` and reads the newest.
+
+### `edge-enabled-view`: the edge sends the union of `FORMATS_ENABLED` and its `Release` view's enabled formats, and only the variable's before the view loads, 2026-12-08
+
+**Status.** F247's fix, built at $0 on branch `m7-f247` with the lead's ruling of 2026-12-08 (T-01a17bda) on what the
+edge sends before its view loads. No format version, R number, repository or wire change, new class or new account.
+plant368 gained two mutants. Not hosted: BM-7's self-hosted row (`tests/m7/results/m7-bm7-self-hosted-plan.md`)
+enables a format after the seal and sends it.
+
+**Decision.**
+- **The union.** Each request's and each email's `Config` takes `FORMATS_ENABLED` and adds every format in the
+  isolate's `Release` view's `enabled` set (`Config::with_view` in `workers/edge/src/lib.rs`). Every route that asks
+  `cfg.enabled` reads the union, so no route changes.
+- **Before the view loads,** the view holds no entry and adds nothing, so the edge sends what the variable lists, as
+  before this change. No request waits on the view for this: `graftyard_lookup::view::load_beside` starts the refresh
+  `ensure` would start, beside the request, and a later `ensure` in the same isolate waits on that refresh within its
+  own bound. A waited refresh whose task outlived ABANDON_MS is detached there, as `ensure` detaches one past its bound.
+- **No refusal and no new wire.** A `FormatsEnable` commits only once every component that reads chains reports a
+  release that reads it (SHARED rule 3, `check_reported`). So a format in the view is safe to send on every member.
+  The view only ever moves forward.
+
+**Why.** After `graftyard seal`, `graft-ops` uploads every version with the deployed version's variables
+(`ops::upload_metadata`, R57), and no deploy tool may touch the install. So `FORMATS_ENABLED` never changes, and a
+committed `FormatsEnable` never reached the edge (OPEN-QUESTIONS F247; `tests/m7/results/m7-bm7-audit.md`, "1c and
+F247"). The variable was a valid enabled set when its version deployed. The union keeps the test installs that set it
+by hand on each edge day (F124) working unchanged.
+
+**What it beat.**
+- **The view alone:** a cold isolate would send only base formats until its view loads, and a test install whose group
+  never enabled a format the variable lists (graft-m4a's Actions formats, F124) would stop sending it.
+- **Waiting on the view before every request:** every request would carry a member round on a cold isolate (COPY_MS
+  to VIEW_CALL_MS). The variable already gives a safe set.
+- **`graft-ops` rewriting `FORMATS_ENABLED` on its next edge upload after a `FormatsEnable`:** a format would then
+  reach the edge only after an `EdgeRoll`, a whole roll for one variable.
+
+**Evidence.** [measured, native, $0] `workers/edge/src/lib.rs`,
+`f247_a_format_only_the_view_enabled_is_sent_once_the_view_loads`: a format only in the view is refused before load
+(the push goes in 32.1) and sent after (32.2), and a format only the variable lists stays. `tests/m0carried/plant368.py`
+#5 and #6 are caught. `bash tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` pass. Edgeboot's edge
+has no trust anchor, so `load_beside` never runs there. It runs on every request of `bash tests/importbed/run.sh`,
+whose edge has one: every BF-65 check passes, and its 157 requests show no 500 and no trap.
+
+**Flip.**
+- **A test install's variable lists a format its group never enabled, and a member cannot read it.** Then the variable
+  is no longer a valid enabled set, and the edge takes the view alone, with the variable only as the cold fallback.
+- **A cold isolate's first requests need a format only the view holds,** for example a customer-visible route that
+  answers 503 until the view loads. Then those routes wait on `ensure` as the release endpoint does.
 
 ### `reset-keeps-bookkeeping`: `ResetTo` refolds only content tables, 2026-12-08
 
