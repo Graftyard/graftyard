@@ -15244,7 +15244,7 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 
 ### `inbound-bound`: a member admits a client's new call before its handler runs, at a bound sized for the 128 MB isolate, 2026-12-08
 
-**Status.** Built at $0, the lead's GO (T-01a17bda, 2026-12-08), branch `f334-bound-build`; the row after it waits for the lead's review. F334. The rule is in `design/DESIGN.md`, Shape, the write path (beside `COMMIT_HOLD`), and Failure modes, `chain groups`, noisy-tenant. No format version, R number, new class, store, or account.
+**Status.** Built at $0, the lead's GO (T-01a17bda, 2026-12-08), main `ccffe43b`. Row (6) ran on it (2026-12-08, `tests/m7/results/m7-wp4-bf62.md`, "F334 row (6)"): no term change and no reset at 100/s, the leader's wasm at most 94.9 MB, and the first flip met, since follower transit stayed past `CALL_DEADLINE` at p50 with the leader shedding. The bound stays for memory and the transit claim is withdrawn. F334. The rule is in `design/DESIGN.md`, Shape, the write path (beside `COMMIT_HOLD`), and Failure modes, `chain groups`, noisy-tenant. No format version, R number, new class, store, or account.
 
 **Decision.**
 - **What is counted.** A member counts its handlers open for calls that carry the edge's client mark (`graftyard_lookup::CLIENT_CALL`, which an edge sets and a site script never does), on every route. The count starts before the body is read, and ends by any path, as `openbytes::held` already counts.

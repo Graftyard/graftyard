@@ -656,6 +656,65 @@ async fn restore(h: &Rc<Host<Repo>>) -> Result<bool> {
     Ok(!ended)
 }
 
+/// Test installs: one page of `MetaHalf`'s whole-table check on a parent member (`/bench_seed {"halfcheck": {"table",
+/// "after", "n"}}`; `tests/m7/results/m7-wp4-bf62.md`, "BF-62 after the verdict", plan 4). Reads up to `n` (2,000)
+/// rows of a `SLIM_KEEP` table after key `after` from this member's own metadata tier with each row's written index,
+/// asks the child for the slimmed keys through the fill path every read uses (`read_spread` of `repo-meta:<id>`, as
+/// `fetch` sends it, but uncached, so a twice-answered key is seen), and counts them with
+/// `graftyard_git::split::check_page`. Answers the counts, the page's last key for the next call (null at the table's
+/// end), the seed index, and whether the slim pass is done. Reads only: no entry, no cache change.
+#[cfg(feature = "test-faults")]
+pub async fn halfcheck(h: &Rc<Host<Repo>>, b: &Value) -> Result<Value> {
+    let table = b["table"].as_str().ok_or_else(|| err("halfcheck: table"))?;
+    let table = *git::split::SLIM_TABLES[..git::split::SLIM_KEEP]
+        .iter()
+        .find(|t| **t == table)
+        .ok_or_else(|| err("halfcheck: a SLIM_KEEP table"))?;
+    let after: Vec<Val> = serde_json::from_value(b["after"].clone()).unwrap_or_default();
+    let n = b["n"].as_u64().unwrap_or(2_000).clamp(1, 5_000) as usize;
+    let (repo, seed, done, page, record) = {
+        let core = h.core.borrow();
+        let c = core.as_ref().ok_or_else(|| err("not joined"))?;
+        let f = &c.m.group_fold().fold;
+        let repo = f.repo.filter(|_| !f.child).ok_or_else(|| err("halfcheck: not a parent"))?;
+        let st = SplitState::of(&*f.core);
+        let (seed, _) = st.seed.ok_or_else(|| err("halfcheck: no seed"))?;
+        if !st.dropped {
+            return Err(err("halfcheck: not dropped yet"));
+        }
+        let done = git::split::slim_cursor(&f.meta).is_some_and(|c| c.done);
+        let page: Vec<(Vec<Val>, Index, Vec<Val>)> = graftyard_fold::Store::scan(&*f.meta, table, &after, n + 1)
+            .into_iter()
+            .filter(|(k, _)| after.is_empty() || *k != after)
+            .take(n)
+            .map(|(k, s)| (k, s.written, s.cols))
+            .collect();
+        (repo, seed, done, page, c.join.record.clone())
+    };
+    let keys: Vec<(String, Vec<Val>)> = page
+        .iter()
+        .filter(|(_, _, c)| git::split::slimmed(table, c))
+        .map(|(k, _, _)| (table.to_owned(), k.clone()))
+        .collect();
+    let site = SiteEnv::read(&h.env)?;
+    let bind = graftyard_lookup::Bindings { env: &h.env, sites: &site.sites };
+    let mut answers: Vec<(Vec<Val>, Option<Vec<Val>>)> = Vec::new();
+    for chunk in keys.chunks(FETCH_MAX) {
+        let q = json!({ "q": { "rows": { "child": chunk } } });
+        let v = graftyard_lookup::read_spread(&bind, ChainId::RepoMeta(repo), &record, &q)
+            .await
+            .map_err(Error::RustError)?
+            .ok_or_else(|| err("halfcheck: the child has no leader"))?
+            .0;
+        let got: Vec<(String, Vec<Val>, Option<Vec<Val>>)> =
+            serde_json::from_value(v["value"].clone()).map_err(|e| err(format!("halfcheck: child rows: {e}: {v}")))?;
+        answers.extend(got.into_iter().map(|(_, k, r)| (k, r)));
+    }
+    let count = git::split::check_page(table, &page, &answers, seed, done);
+    let last = page.last().filter(|_| page.len() == n).map(|(k, _, _)| k.clone());
+    Ok(json!({ "table": table, "count": count, "pass": count.pass(), "next": last, "seed": seed.0, "done": done }))
+}
+
 #[cfg(test)]
 mod tests {
     use graftyard_fold::Val;
@@ -832,63 +891,4 @@ mod tests {
         assert!(Repo::read_json(&parent(), &q).get("error").is_some());
         assert!(crate::family::follower_query(&q, true) && !crate::family::follower_query(&q, false));
     }
-}
-
-/// Test installs: one page of `MetaHalf`'s whole-table check on a parent member (`/bench_seed {"halfcheck": {"table",
-/// "after", "n"}}`; `tests/m7/results/m7-wp4-bf62.md`, "BF-62 after the verdict", plan 4). Reads up to `n` (2,000)
-/// rows of a `SLIM_KEEP` table after key `after` from this member's own metadata tier with each row's written index,
-/// asks the child for the slimmed keys through the fill path every read uses (`read_spread` of `repo-meta:<id>`, as
-/// `fetch` sends it, but uncached, so a twice-answered key is seen), and counts them with
-/// `graftyard_git::split::check_page`. Answers the counts, the page's last key for the next call (null at the table's
-/// end), the seed index, and whether the slim pass is done. Reads only: no entry, no cache change.
-#[cfg(feature = "test-faults")]
-pub async fn halfcheck(h: &Rc<Host<Repo>>, b: &Value) -> Result<Value> {
-    let table = b["table"].as_str().ok_or_else(|| err("halfcheck: table"))?;
-    let table = *git::split::SLIM_TABLES[..git::split::SLIM_KEEP]
-        .iter()
-        .find(|t| **t == table)
-        .ok_or_else(|| err("halfcheck: a SLIM_KEEP table"))?;
-    let after: Vec<Val> = serde_json::from_value(b["after"].clone()).unwrap_or_default();
-    let n = b["n"].as_u64().unwrap_or(2_000).clamp(1, 5_000) as usize;
-    let (repo, seed, done, page, record) = {
-        let core = h.core.borrow();
-        let c = core.as_ref().ok_or_else(|| err("not joined"))?;
-        let f = &c.m.group_fold().fold;
-        let repo = f.repo.filter(|_| !f.child).ok_or_else(|| err("halfcheck: not a parent"))?;
-        let st = SplitState::of(&*f.core);
-        let (seed, _) = st.seed.ok_or_else(|| err("halfcheck: no seed"))?;
-        if !st.dropped {
-            return Err(err("halfcheck: not dropped yet"));
-        }
-        let done = git::split::slim_cursor(&f.meta).is_some_and(|c| c.done);
-        let page: Vec<(Vec<Val>, Index, Vec<Val>)> = graftyard_fold::Store::scan(&*f.meta, table, &after, n + 1)
-            .into_iter()
-            .filter(|(k, _)| after.is_empty() || *k != after)
-            .take(n)
-            .map(|(k, s)| (k, s.written, s.cols))
-            .collect();
-        (repo, seed, done, page, c.join.record.clone())
-    };
-    let keys: Vec<(String, Vec<Val>)> = page
-        .iter()
-        .filter(|(_, _, c)| git::split::slimmed(table, c))
-        .map(|(k, _, _)| (table.to_owned(), k.clone()))
-        .collect();
-    let site = SiteEnv::read(&h.env)?;
-    let bind = graftyard_lookup::Bindings { env: &h.env, sites: &site.sites };
-    let mut answers: Vec<(Vec<Val>, Option<Vec<Val>>)> = Vec::new();
-    for chunk in keys.chunks(FETCH_MAX) {
-        let q = json!({ "q": { "rows": { "child": chunk } } });
-        let v = graftyard_lookup::read_spread(&bind, ChainId::RepoMeta(repo), &record, &q)
-            .await
-            .map_err(Error::RustError)?
-            .ok_or_else(|| err("halfcheck: the child has no leader"))?
-            .0;
-        let got: Vec<(String, Vec<Val>, Option<Vec<Val>>)> =
-            serde_json::from_value(v["value"].clone()).map_err(|e| err(format!("halfcheck: child rows: {e}: {v}")))?;
-        answers.extend(got.into_iter().map(|(_, k, r)| (k, r)));
-    }
-    let count = git::split::check_page(table, &page, &answers, seed, done);
-    let last = page.last().filter(|_| page.len() == n).map(|(k, _, _)| k.clone());
-    Ok(json!({ "table": table, "count": count, "pass": count.pass(), "next": last, "seed": seed.0, "done": done }))
 }

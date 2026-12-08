@@ -3294,3 +3294,87 @@ t 0, 100/s from t 45 to t 135.
 **Cost** [measured]:
 - $3.62 at the last read before teardown; $2.27 before the load; the load $1.13 for 9,742 commands.
 - The read-back after teardown is empty.
+
+## F334 row (6): the inbound bound at 100/s (2026-12-08, graft-m7cal, main `ccffe43b` plus `8a116544`, the lead's GO)
+
+960 users, `CAL_STEPS=50:45,100:90`, standard-4, STOP 6, CAL_STOP_LOAD 5, torn down on exit. The build is main
+`ccffe43b` (`inbound-bound` built, `decisions/DECISIONS.md`) plus `8a116544`, which only moves a test-faults function
+above a test module. run7's edge-first check passed twice on the deployed edge, inside `install` and after `ops`.
+Raw: `tests/m7/raw/bf62-f334f/`:
+- `poll.jsonl.gz`: each voter's `/stats?summary=1` every 10 s, with `clientBound` and wasm;
+- `lines.jsonl`: the sites' log lines from 03:51:30 to 03:55:30Z, read by message, so the 2,000 events a minute that
+  capped `run7.sh logs` did not drop them;
+- the rest as in row (5).
+
+Every time below is Cloudflare's. The load ran 50/s from 03:52:04Z and 100/s from 03:52:49 to 03:54:19Z.
+
+**The group held term 2 through both steps, and no member reset** [measured]:
+- The poll and the load's `watch` read term 2 on every sample. The summary's `terms` is `[2]`.
+- No `exceeded`, `storage write failed` or memory reset in any site's log. Site b's `aborted` outcomes are the
+  users' own groups' `/retire`s before the load. Rows (3) to (5) changed term 5 to 9 times at this rate.
+
+**The bound held the leader's new commands to its limit, but not its open handlers; the peak wasm was 94.9 MB** [measured]:
+- The leader (site a) shed from 03:52:04Z, at the first second of 50/s, by its first `inbound shed` line: 264 client
+  handlers at limit 256. That was the burst of 240 clients starting together. It did not shed again until 100/s.
+- At 100/s the limit followed the drain from 256 to 592 (drain 103 to 296 client calls a second). At each 10 s sample
+  the open client handlers read 212 to 611, at most 23 over the limit (279 at 256, 611 at 592, 356 at 333).
+- The bound caps what it admits, not what is open. `/outcome`, `/outcome_by_request` and `/raft` count but are never
+  refused, and the limit falls as the drain falls, so the open count passes it. The 10 s peaks (`high`) read 288 to
+  832, and 832 (03:53:58Z) is over INBOUND_MAX (640). So INBOUND_MAX does not bound the leader's memory by itself
+  [measured: peak 832 against 640]. It held memory on this row; a slower drain could leave more open.
+- The `open high` lines peaked at 800 (`/outcome` 401, `/commit` 398), against row (5)'s 1,400. `/outcome` is not
+  refused, and at 03:52:12Z it was 293 of 400 open.
+- Wasm: the leader 94.9 MB at 03:54:18Z, the followers 38.2 and 39.8 MB. Row (5)'s leader reached 116.9 MB and was
+  reset. 94.9 MB is under the design's "near 100 MB" with 832 client handlers at the peak, about 68 KB a handler over
+  the followers' 38 MB [inference], inside the design's 100 KB.
+- The followers never reached their limit (open at most 121, limit 256) and shed nothing.
+
+**Sheds against what the clients saw** [measured]:
+- The leader's `clientBound.shed` counter: 29,085 in all, every one at site a. Its log lines name 26,579 (64 of 65
+  lines are `/commit`, 1 `/read`). The rest fell between the last line and the step's end.
+- The clients saw, at 100/s: 3,838 503s and no 429 (11,778 calls). By text:
+  - 3,126 "the group's leader shed the command; retry" (`api::commit_failed`, `Retry-After: 1`);
+  - 684 "the repository's group has no leader; retry";
+  - 33 shed tier reads.
+- At 50/s, 5 503s, all shed tier reads, none from the bound.
+- **The "no leader" 503s are the bound's too, under the wrong text** [measured: the edge's log for each names a
+  `git/refs` POST or PATCH; the term never changed]. `agents::write_ref` and `api::delete_ref` answered every
+  `CommitFail` but a refusal as "no leader", Retry-After 5, so a ref write's exhausted shed fell through. Fixed on
+  `f334-bound-row`: both now answer `commit_failed`'s shapes.
+- So about 3,810 of the 3,838 503s were the bound's, each after four resends to the same leader. No client was an
+  Agent, so none got 429.
+- 29,085 sheds for about 3,810 client 503s is about 7.6 sheds per failed write: the 4 resends, and each successful
+  write after one to three sheds [inference].
+- Offered 98.7/s, answered 53.6/s. Row (5) answered 50.1/s with 2,573 503s and 1,396 skipped; this row skipped none.
+- 3,838 503s in 90 s is 4.3% of the calls at 100/s, so the design's second flip (more than 1% refused while the
+  leader stays under 80 MB and 500 ms of transit) does not apply: its wasm was over 80 MB and its transit over 1 s.
+
+**Follower transit did not fall: the design's first flip is met** [measured]:
+- The flip: "if the row after the build holds the leader's open client handlers under the limit and follower transit
+  still passes `CALL_DEADLINE` at p50, the backlog was not what delayed the sends".
+- At 50/s, follower transit p50 was 369 to 495 ms.
+- At 100/s it was 1,330 to 2,985 ms on every 10 s sample after 03:53:08Z, with the leader under its limit. It fell
+  to 501 to 623 ms within 10 s of the load's end.
+- Transit p50 against the leader's client-handler peak, over 15 samples: correlation 0.92. So transit follows the
+  leader's load. With the bound shedding, it stays past `CALL_DEADLINE` at 212 to 611 client handlers open. Row (5)
+  read 2.9 s at 1,226.
+- The slow-input lines (197 from both followers, all at 1 s or more; transit p50 1,943 ms, max 4,012 ms) correlate
+  with the sender's `inbound` at 0.56, its worst loop lag at 0.56, its zero-timer turn at 0.41, its gate's oldest
+  transaction at 0.24, and its oldest pending `sync()` at -0.03.
+
+**No churn-phase stall recurred, but the split already reads the slow sends** [measured]:
+- With no term change there was no new-leader stall to split.
+- **Storage:** only 10 of 197 slow sends had a `sync()` pending as they left, at most 1,281 ms. The last finished
+  `sync()` took 47 ms at p50 (max 1,182 ms). The leader logged two `confirm slow` lines (03:52:55 and 03:53:12Z, the
+  second 1,564 statements, 74,303 B) and one `sync slow` of 1,182 ms.
+- **The isolate:** 50 of 197 slow sends left with the leader's worst loop lag of the last second at 500 ms or more, up
+  to 3,077 ms. The worst transit (3.9 to 4.0 s, both followers, 03:53:20Z) left at a lag of 674 ms with 0 ticks in the
+  ms since the last send. The leader's alarm logged `family` steps of 1.4 to 4.7 s from 03:52:20 to 03:53:09Z; the
+  second reproduction read such steps as queue time behind other turns, not alarm work.
+- So the leader's slow sends read as a busy isolate, not storage. Its loop lags and goes ticks without waking, while
+  its confirms stay quick [inference from the headers; `x-graft-cpu` counts ticker wakes, not CPU].
+
+**Cost** [measured]:
+- $3.99 at the last read before teardown (04:11:49Z): $2.22 before the load, the load $0.99 for 11,129 commands.
+- Durable Objects by class (`docost.txt`): $3.66, Member $3.22.
+- The read-back after teardown is empty.

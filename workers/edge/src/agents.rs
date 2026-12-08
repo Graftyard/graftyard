@@ -845,6 +845,10 @@ pub(crate) async fn write_ref(
         }
         Ok(PushOutcome::Refused(x)) => ref_refused(x.status, &x.err, doc),
         Ok(PushOutcome::Full(f)) => Reply::secondary_rate_limit(f.retry_after_s),
+        // `inbound-bound`: a leader that kept shedding the write answers as a shed row read does.
+        Err(crate::CommitFail::NoOutcome(e)) if e.contains(graftyard_lookup::OVERLOADED) => {
+            crate::api::commit_failed(&e, admit.map(|a| a.class))
+        }
         Ok(PushOutcome::NotLeader(_)) | Err(_) => unavailable("the repository's group has no leader; retry"),
     })
 }
