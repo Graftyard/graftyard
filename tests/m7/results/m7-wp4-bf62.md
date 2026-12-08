@@ -3866,3 +3866,46 @@ earlier entry, would be a cache, which that rule forbids and BF-2, BF-15 and BF-
 not a build: for example, a `Tokens` shard that pushes revocations to the leaders that read it, so a leader may decide
 on a row it read within one revocation window. That is an operator decision, since it changes the revocation bound
 `design/SHARED.md` states for writes ("refused at once").
+
+## F334 hedge-hold row: hedges fall to under 1%, the reads' wait does not (2026-12-08, graft-m7cal, branch `f334-hedge-hold` `a8c886bf`, the lead's GO)
+
+**Answer.** The hold works as designed and leaves the read time where it was. Hedged reads fell from 27.6% to 0.3% at
+50/s and from 42.4% to 0.1% at 100/s, at most one an entry [measured]. The first read of a batch still reached its
+shard leader p50 1.56 s after issue at 50/s (the trace: 1.75 s), and `deps:all` stayed at p50 0.90 s (0.95 s). So the
+second requests were not what held the reads up; the leader's way out holds them with or without them [inference]. The
+hold is kept for the calls it saves, about 1,500 a minute at 50/s, under its flip line (`decisions/DECISIONS.md`,
+"`dep-hedge-hold`"). The group held term 2 through both steps this time (the trace row churned to term 10), which
+may be the hold or this host [unverified: one row each].
+
+**The row.** A fresh graft-m7cal from `a8c886bf` (main `19189d71` plus the hold), the trace row's shape (960 users,
+standard-4, `CAL_STEPS=50:45,100:90`, CAL_STOP_LOAD 4.0, STOP 4.5). It cost $3.22 at the last read before teardown
+(load $0.74) and was torn down on exit at 22:50:48Z with an empty read-back. `entrypoll.mjs` and `abpoll.mjs` ran
+beside it. Raw: `tests/m7/raw/bf62-f334i/` (the trace) and `tests/m7/raw/bf62-f334j/` (this row).
+
+**Against the trace row, term 2's leader** [measured; read by `tests/m7/wp4/entrytrace.py` and the polls].
+
+| | Trace, 50/s | Hold, 50/s | Trace, 100/s | Hold, 100/s |
+| --- | --- | --- | --- | --- |
+| Entries traced (terms) | 69 (2) | 53 (2) | 22 (2 to 7) | 51 (2) |
+| Reads an entry, p50 | 69 | 76 | 92 | 133 |
+| Reads hedged (second won) | 1,529 of 5,536, 27.6% (730) | 14 of 4,798, 0.3% (4) | 924 of 2,178, 42.4% (548) | 8 of 6,370, 0.1% (2) |
+| Hedges an entry, p50 / p90 / max | 0 / 83 / 183 | 0 / 1 / 1 | 3 / 157 / 181 | 0 / 1 / 1 |
+| First read reaches its callee, after issue, p50 | 1,752 ms | 1,556 ms | 1,906 ms | 1,612 ms |
+| First to last arrival, p50 (a read) | 771 ms (12.3) | 716 ms (11.8) | 1,384 ms (12.0) | 2,165 ms (19.5) |
+| Issue to last answer (`deps:all`), p50 | 945 ms | 900 ms | 2,497 ms | 2,100 ms |
+| Slowest callee in a batch, p50 | 127 ms | 126 ms | 147 ms | 163 ms |
+| Append to append, p50 | 479 ms | 400 ms | 1,658 ms | 745 ms |
+| Clients answered a second (503s) | 44.8 (120) | 42.5 (318) | 10.1 (7,610) | 27.6 (6,356) |
+
+- **One hedge per backlog, as expected.** The oldest overdue read of a burst has no earlier overdue read and hedges, so
+  an entry sends at most one second request: never more than one in 104 entries.
+- **The read wait is unchanged per read.** At 50/s the first arrival, the spread per read and `deps:all` are within
+  about 10% of the trace's. At 100/s the entries are larger (133 reads against 92), and `deps:all` grows with them as
+  before.
+- **The cycle at 100/s held.** Term 2 led all 90 s at 5 to 9 entries per 10 s and 279 to 572 commands per 10 s,
+  against the trace's 1 to 5 entries and a churn after 20 s. Term 3 began 12 s after the load ended. The 503s at 100/s
+  are the inbound bound's shed (6,307 of 6,356), as in rows (6) to (8).
+
+**What it means** [inference]. The hold removes the leader's own duplicate calls and nothing else. The wait before a
+read reaches its shard is set by the leader isolate's outbound path and its inbound load, so plan (iii), the
+per-group front, remains the change that can move it. Plan (b) needs the revocation-bound decision.
