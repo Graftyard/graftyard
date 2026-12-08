@@ -99,6 +99,10 @@ async function mark() { await sleep(1500); const t = Date.now(); await sleep(150
 // entry done. Between runs every voter's `/reset_prep` is read, and its ready digests kept, before the `To` swaps
 // them in (after it, the member drops its prepared tables and answers `not started`).
 async function reset(name, to) {
+  // GC's `Start` at or before `to`, or the leader refuses `NoLog`, which pages: checked before anything is posted.
+  const start = (await member(0, "/read", { q: { blobsNamed: [] } }))?.value?.startedAt;
+  out({ step: name, gcStart: start, to });
+  must(start && start.at <= to, `GC's Start (${JSON.stringify(start)}) is not at or before ${to}: the reset would refuse NoLog`);
   const before = await releaseCount();
   const cli = execFileSync("cargo", ["run", "-q", "-p", "graftyard", "--", "--config", `${B}/k/install.toml`, "admin", "repo-reset",
     `${seed.login}/${seed.repo}`, "--to", String(to), "--reason", `bf63 ${name}`, "--key", `${B}/k/customer.key`, "--edge", F,

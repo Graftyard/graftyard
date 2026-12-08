@@ -823,6 +823,8 @@ fn repo_read(fold: &git::repo::RepoFold, q: &Value) -> Value {
         return json!({
             "named": named.iter().map(|d| d.hex()).collect::<Vec<_>>(),
             "started": git::gc::start(&*fold.core).is_some(),
+            // GC's `Start` index and time: a reset's `to` at or after it reads `ref_log` (`graftyard_git::repair`).
+            "startedAt": git::gc::start(&*fold.core).map(|s| json!({ "index": s.index.0, "at": s.at.0 })),
             "keepMs": git::gc::windows(&*fold.core).ref_log_keep_ms,
         });
     }

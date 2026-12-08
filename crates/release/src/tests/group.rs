@@ -1392,6 +1392,44 @@ fn a_committed_reset_is_kept_by_its_entry_number_for_repair_keep() {
     assert_eq!(g.f.rows().resets.keys().copied().collect::<Vec<_>>(), vec![second]);
 }
 
+/// M7-WP17 (AGENTS.md, a new arm on committed history): a view replica replays a history holding `RepoRestore` and
+/// `RepoReset` entries through `Replica::extend`, in pages, and reaches the group's own fold, the `resets` rows the new
+/// `apply` arm keeps among it; a history without one (`pinned`) replays to the same fold as before. `check` gained no
+/// refusal for `RepoReset` (its empty-reason refusal was on main), so nothing committed is refused.
+#[test]
+fn a_replica_replays_committed_restores_and_resets_to_the_groups_fold() {
+    let mut g = pinned();
+    let reset = |repo: i64| ReleaseEntry::RepoReset { repo: RepoId(DbId(repo)), at: T0, reason: "r".into() };
+    let b = g.entry(reset(5), &[&CUSTOMER]);
+    g.ok(b);
+    let restore = ReleaseEntry::RepoRestore {
+        repos: vec![RepoId(DbId(6))],
+        refs: vec!["refs/heads/main".into()],
+        at: T0,
+        reason: "r".into(),
+    };
+    let b = g.entry(restore, &[&CUSTOMER]);
+    g.ok(b);
+    let b = g.entry(reset(7), &[&CUSTOMER]);
+    g.ok(b);
+    let n = g.log.len();
+    let mut r = Replica::default();
+    let mut at = 0;
+    while at < n {
+        let to = (at + 3).min(n);
+        assert_eq!(r.extend(&g.a, at as u64, &page(&g, at, to)).unwrap(), (to - at) as u64);
+        at = to;
+    }
+    assert_eq!(r.fold, g.f);
+    assert_eq!(r.fold.rows().resets.len(), 2);
+    assert_eq!(r.fold.rows().restores.len(), 1);
+    let before = pinned();
+    let mut r = Replica::default();
+    r.extend(&before.a, 0, &page(&before, 0, before.log.len())).unwrap();
+    assert_eq!(r.fold, before.f);
+    assert!(r.fold.resets.is_empty());
+}
+
 // ---- graft-ops, the executor (M5-WP3) ----
 
 mod agents;

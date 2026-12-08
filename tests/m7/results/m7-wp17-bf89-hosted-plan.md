@@ -1,6 +1,6 @@
 # BF-89, `RestoredTo` and `ResetTo` hosted: the plan
 
-Status: **a plan at $0; nothing is spent until the lead's GO.** Both repairs are built natively on branch `m7-wp17`
+Status: **a plan at $0; GO given (below), nothing spent yet.** Both repairs are built natively on branch `m7-wp17`
 (`decisions/DECISIONS.md`, "`restored-to`" and "`reset-to`"). This row runs them on a real install, through the real
 path: customer-signed `Release` entries made by `graftyard admin repo-restore` and `graftyard admin repo-reset`, then
 `graft-ops` turning each into the repository leader's `/repair` or `/repo_reset`, with no test-faults stand-in for
@@ -27,12 +27,14 @@ either repair.
 
 ## Where
 
-A fresh `graft-m7cal` install from `tests/m7/wp4/run7.sh`'s chain (`prep build push init sites appsinit siteday genesis
-install apps tools mint ops seed`), as the BF-63 plan uses (`tests/m7/results/m7-wp4-bf63-hosted-plan.md`), with
-`~/.graft-m7cal/formats.txt` holding 32.65 and 32.66 beside WP4's list, and a `FormatsEnable` for each in `Release`.
-The two rows can share the install: BF-63's split and resets run first, BF-89's after, or BF-89 alone. Run the same
-steps first in `tests/f276bed` at $0 (`tests/f276bed/BF63.md`), so the hosted row only adds real R2, alarms and
-Durable Object limits.
+The lead's ruling (2026-12-08): one row with BF-63, on **graft-m7q** (idle), not graft-m7cal, which is WP4's. A fresh
+install from `tests/m7/wp4/run7.sh`'s chain (`prep build push init sites appsinit siteday genesis install apps tools
+mint ops seed`) under the `graft-m7q` prefix, as the BF-63 plan's steps (`tests/m7/results/m7-wp4-bf63-hosted-plan.md`)
+run first and BF-89's after. The site day sets `GRAFTYARD_GC=1`, `GRAFTYARD_ROLLUP=1` and `GRAFTYARD_SPLIT_KEEP=1`;
+`formats.txt` holds 32.64 to 32.66 beside WP4's list, with a `FormatsEnable` for each in `Release`. Before every reset
+the driver checks that GC's `Start` is at or below `to`. If the site day touches the zone, check WP3's `tf.hold` first.
+It starts once the leaderless-after-`To` finding is fixed and `m7-wp17` is merged; the same steps pass first in
+`tests/f276bed` at $0 (`tests/f276bed/BF63.md`) with no campaign workaround.
 
 ## Cost and stop
 
@@ -43,10 +45,10 @@ Durable Object limits.
 | Load: a few hundred commands | under $0.10 | $0.10 per 1,000 commands, row (8) [measured] |
 | **Row alone** | **about $2 to $3** | [inference]; shared with BF-63 it adds about $0.5 to $1 |
 
-**Stop: $5** on the `graft-m7cal` prefix (`STOP=5`), with `down` on any non-zero exit, a step past its limit, or 3
-hours of wall clock.
+**Stop: $6** for the combined BF-63 and BF-89 row on the `graft-m7q` prefix (`STOP=6`), with `down` on any non-zero
+exit, a step past its limit, or 4 hours of wall clock.
 
-## Decisions for the lead
+## Status
 
-1. GO for BF-89 at the estimate and stop above, after the f276bed run passes.
-2. Run it with BF-63 on one install (cheaper) or alone (simpler to read)?
+GO (the lead, 2026-12-08), combined with BF-63 on graft-m7q at a $6 stop, once the leaderless-after-`To` finding is
+fixed and the branch is merged.
