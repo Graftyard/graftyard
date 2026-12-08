@@ -3671,3 +3671,64 @@ text is the operator's to change.
   on one install, started around 20:00Z so that most of it falls in one UTC day.
 - (c) and (d) differ only in margin. (d) is the rate all three rows ran with no refusal, and the rate the full-row
   plan already uses.
+
+## One leader's speed on BF-62's mix: the read trace and the plan ($0, 2026-12-08, the lead's ask after the operator's 50/s ruling)
+
+**Answer.** The read-bound-cycle inference is half right. Read-ahead works: at 100/s it holds its cap of three
+batches, so in 9 of 13 polls the round is at least a third of the batch's reads, and the cycle runs at about 1.4
+times the round [measured]. What read-ahead cannot fix is that a batch's reads cost about 8.7 ms each, one after
+another, and a batch makes about two reads per command [measured]. So the read time grows with the entry. Dividing
+it by three caps one leader near 3 / (1.4 × 2 × 8.7 ms), about 123 write calls a second [inference]. Row (8)'s
+leader drained 116 to 133 at 100/s, near it. If the 8.7 ms is the leader's own time, it scales with host speed: about
+10 ms on a median host (row (8)'s index is 0.87), a ceiling near 105 calls, about where a typical host's 85 to 100
+calls (50 to 60 harness commands) sit, and well under its CPU ceiling of about 225 [inference]. Where the 8.7 ms
+goes, the leader's isolate or the callees, is not settled by logs that exist. The first step of the plan below
+settles it with one row. Raw: `tests/m7/raw/bf62-f334h/dep-reads.jsonl.gz`, read by `tests/m7/wp4/depreads.py`.
+
+**What was traced** [measured unless marked]. Row (8)'s leader isolate sent 68,497 dependency reads in the five
+minutes of load (12:51:20 to 12:56:20Z) to 1,422 distinct `Names` and `Tokens` shard leaders, as their own Workers
+Logs record them. Each read carries the leader isolate's `x-graft-sent-by` and its clock at the post
+(`x-graft-clock`), so the reads of one `DepsWanted` share a stamp (p50 30 reads, up to 710).
+- **Two reads a command.** Each harness actor is a distinct user, so each command names its own `Names` and `Tokens`
+  shard, and a batch dedupes only within itself. Over the 28 leader polls, reads per batch divided by commands per
+  entry is p50 1.97 (1.7 to 2.6).
+- **The read time follows the read count.** `deps:all` p50 = −70 + 8.7 ms × the batch's reads (r 0.91, 28 polls).
+  At the callees, one batch's reads begin 23 + 7.4 ms × reads after its first (r 0.79, 751 batches). A batch of 140
+  reads begins its last read about 1 s after its first.
+- **The first read leaves late, and later under load.** A batch's first read reaches its callee 341 + 4.6 ms × the
+  leader's open client handlers after the stamp (r 0.75): about 0.5 s at 50/s, 3 s at hold 2 s. The callees' own
+  timing does not follow the leader's load (r 0.13). So the delay is on the leader's side [inference: the stamp is
+  `Date.now()`, which a busy turn freezes, so part of it may be clock, not wait].
+- **Read-ahead is at its cap.** At 100/s (13 polls), held at append is 2 behind the batch being decided (READ_AHEAD
+  3), and `deps:all` / round is p50 2.7. The cycle is 1.4 times max(round, deps / 3) (r 0.93 against both), so
+  read-ahead keeps the cycle at the round's scale. It cannot stop the reads from growing with the entry: a slower
+  cycle makes larger entries, which make more reads.
+- **A callee's wall is not its answer time.** Its `wallTimeMs` runs past its reply: the followers' `/raft`
+  invocations log p50 3.1 s of wall for rounds of p50 170 ms. So this trace times when reads start, not when they
+  answer. About 6% of reads overlap an earlier read on the same object, which is about the hedge's share.
+
+**Why READ_AHEAD 3 does not help more** [inference]. It divides a batch's read time by three, and that is exactly
+the 3 in the ceiling above. It does not change the 8.7 ms per read or the two reads per command, and the batch, and
+so its reads, grows as the cycle slows. At 50/s the reads fit inside the round (deps / round 1.6, one batch held),
+so it was never the limit there.
+
+**The plan, in order.** Each hosted step is a calibration row on graft-m7cal: row (8)'s shape, $5 to $6 at
+50:45,100:90, about $6 to $7 with 150 and 200/s steps added. Each row needs the lead's GO and stops at $10. Agent
+times and gains are guesses from this data. Gains are harness commands answered a second on a typical host (index
+1.0) at 100, 150 and 200 offered. Today that is about 55, then fewer: above 100/s the bound sheds more.
+
+| Step | What | Agent time | Rows | 100/s | 150/s | 200/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1. The single-entry trace | Test installs: `read_deps` stamps each post after a zero timer and logs each read's chain, post and answer time with its `DepsWanted` id; the poll pulls `/deps_log` and the trace ring's `Cut` rows. One entry's timeline: cut, ask, each read out and back, decide, append, commit. It decides whether the 8.7 ms is the leader issuing reads or the shard leaders answering them. `workers/site` and `crates/lookup` only | 0.5 to 1 day | 1, $5 to $6 | (none) | (none) | (none) |
+| (ii-a) The read fix, if the leader serializes its posts | Issue a batch's reads at once, and answer each on arrival | 1 to 3 days | 1, $6 to $7 | 85 to 100 | 110 to 130 | 120 to 130 (CPU) |
+| (ii-b) The read fix, if the shard leaders are slow | Keep a read's callee answering from its lease: a lapsed lease costs a round on an idle shard group. Or read through the shard's member on the repository leader's site | 1 to 2 weeks | 1 to 2, $6 to $13 | 80 to 95 | 100 to 120 | 110 to 125 |
+| (ii-c) READ_AHEAD 3 to 6 (`crates/raft`, after the lead reads this) | Doubles the read ceiling and freezes commands a round or two sooner. With the 2,000-seed simulator sweep | 1 to 2 days | 1, $6 to $7 | 70 to 85 | 80 to 100 | 80 to 100 |
+| (i) Lever 2 | Decide, apply and render, about 36% of the leader's CPU at 100/s, cut about half: render from the `Acked` events at the edge or once per entry, and apply's 48 ms an entry | 1.5 to 2 weeks | 2, $12 to $14 | 55 to 65 | 55 to 65 | 55 to 65 |
+| (i) + (ii) | The CPU ceiling about 160, with the reads out of the way | (sum) | (sum) | 95 to 100 | 130 to 145 | 150 to 160 |
+| (iii) The isolate itself | The round (115 + 1.0 ms × open handlers, r 0.75), the reads' late start and follower transit (143 + 4.3 ms × open) all grow with what the leader isolate holds open. Hold `/outcome` waits and client admission in a per-group front object, so the leader isolate steps raft and decides only. Not a format change; a new Durable Object class, with its failure rows | 4 to 6 weeks | 3 to 4, $20 to $25 | 100 | 140 to 150 | 170 to 190 (with (i) and (ii)) |
+
+- (i) alone buys about nothing at these rates. CPU is not today's limit, and cutting it 15 to 20% does not move the
+  read ceiling [inference]. It matters only once (ii) lifts the reads.
+- 150 a second needs (ii) and (i). 200 needs (iii) as well, and no step reaches 300 [inference].
+- None of these changes a GHES response, a format version or an invariant. (ii-a) and (ii-b) keep one `fresh` read
+  per chain per batch, asked after the batch's commands were admitted.

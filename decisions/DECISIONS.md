@@ -15525,6 +15525,13 @@ BF-62 at 50 commands a second"), so the levers below are speed work, not BF-62's
   helps only after the split. The proposal to the lead is BF-62 at 50 a second offered of this mix (about 1.8 times
   the 27.6 load model), its other lines kept, with a one-row cap exception for the full row (about $96 to $124). The
   gate is the operator's to change.
+- **One leader's speed plan** (2026-12-08, $0, `tests/m7/results/m7-wp4-bf62.md`, "One leader's speed on BF-62's
+  mix"; `tests/m7/raw/bf62-f334h/dep-reads.jsonl.gz`, read by `tests/m7/wp4/depreads.py`): the callees' own logs of
+  68,497 dependency reads show about two reads a command (each actor its own `Names` and `Tokens` shard), read time
+  growing 8.7 ms a read (r 0.91), and read-ahead at its cap of three batches at 100/s [measured]. That caps the leader
+  near 123 write calls a second, below its CPU ceiling [inference]. The plan: a single-entry trace row first (where the
+  8.7 ms goes), then the read fix it points to, then lever 2, then a per-group front object for 200/s. `crates/raft`
+  (READ_AHEAD) waits for the lead's reading.
 
 **Why.** The lead's BF-62 full-row decision needs where the leader's time goes, the lever that raises the drain most,
 and whether 300/s is reachable. Row (6) held term 2 at 100/s, so its leader's events cover a whole loaded step with no
