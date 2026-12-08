@@ -90,6 +90,8 @@ pub struct BucketView {
     pub markers: Vec<ObjectInfo>,
     /// Under `R2Key::upload_prefix`, with the upload id as the object's `upload` metadata.
     pub uploads: Vec<ObjectInfo>,
+    /// Under `R2Key::inline_prefix` of each chain whose GC the sweep read (M7-WP15, F230).
+    pub inline: Vec<ObjectInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +145,13 @@ pub enum Alarm {
     GcUnmarked {
         chain: ChainId,
     },
+    /// An inline pack's key (`R2Key::Inline`) that names no archived entry `ORPHAN_AFTER` after its upload, or a key
+    /// under `inline/` that is not one: an archive writer that put it never recorded its range. Kept; it pages, since
+    /// GC never deletes it.
+    InlineStray {
+        site: SiteId,
+        key: String,
+    },
 }
 
 impl Alarm {
@@ -160,6 +169,9 @@ impl Alarm {
                 (format!("sweep bad {} {id}", at.0), format!("site {}'s copy of pack {id} fails its marker", at.0))
             }
             Alarm::MarkerConflict { id } => (format!("sweep conflict {id}"), format!("markers for pack {id} disagree")),
+            Alarm::InlineStray { site: at, key } => {
+                (format!("sweep inline {} {key}", at.0), format!("site {}'s {key} names no archived entry", at.0))
+            }
             _ => return None,
         };
         Some((key, format!("PAGE site {} sweep: network {}: {what}", site.0, network.0.0)))
@@ -374,6 +386,28 @@ pub fn decide(
             }
         }
     }
+    // M7-WP15 (F230): an archived entry's inline pack goes as a stored pack that entry named would, by the chain's
+    // GC; one above the chain's last archive is an archive in flight until `ORPHAN_AFTER`, then a stray that pages.
+    for v in views {
+        for o in &v.inline {
+            let Ok(R2Key::Inline { chain, index, .. }) = o.key.parse::<R2Key>() else {
+                plan.alarms.push(Alarm::InlineStray { site: v.site, key: o.key.clone() });
+                continue;
+            };
+            let Some(g) = gc.get(&chain) else { continue };
+            if index > g.archived {
+                if now.0.saturating_sub(o.uploaded.0) >= ms(ORPHAN_AFTER) {
+                    plan.alarms.push(Alarm::InlineStray { site: v.site, key: o.key.clone() });
+                }
+            } else if g.inline_deletable(index, now) {
+                if ready(g) {
+                    plan.actions.push(Action::Delete { site: v.site, key: o.key.clone() });
+                } else {
+                    unmarked.insert(chain);
+                }
+            }
+        }
+    }
     plan.alarms.extend(unmarked.into_iter().map(|chain| Alarm::GcUnmarked { chain }));
     plan.actions.sort_by_key(phase);
     plan
@@ -427,7 +461,13 @@ pub fn refill_parts(
         // The spare's own listing counts, so a refill that ran before copies nothing twice.
         let mut views: Vec<BucketView> = views.iter().filter(|v| v.site != lost).cloned().collect();
         if !views.iter().any(|v| v.site == spare) {
-            views.push(BucketView { site: spare, packs: Vec::new(), markers: Vec::new(), uploads: Vec::new() });
+            views.push(BucketView {
+                site: spare,
+                packs: Vec::new(),
+                markers: Vec::new(),
+                uploads: Vec::new(),
+                inline: Vec::new(),
+            });
         }
         let copies = |id: PackId| {
             let key = R2Key::Pack { network: *network, id }.to_string();
@@ -480,6 +520,7 @@ pub async fn refill_run<B: Bucket, R: RequestSource>(
                 packs: b.list(&R2Key::pack_prefix(*n)).await?,
                 markers: b.list(&R2Key::marker_prefix(*n)).await?,
                 uploads: Vec::new(),
+                inline: Vec::new(),
             });
         }
         // The network root owner's record alone (F320): a fork chain's owner may be placed elsewhere.
@@ -739,6 +780,7 @@ async fn sweep_metered<B: Bucket, R: RequestSource>(
             packs: list(b, R2Key::pack_prefix(network)).await?,
             markers: list(b, R2Key::marker_prefix(network)).await?,
             uploads: list(b, R2Key::upload_prefix(network)).await?,
+            inline: Vec::new(),
         });
     }
     let lookups: BTreeMap<(ChainId, RequestId), Lookup> = stream::iter(lookups_needed(network, &views, now))
@@ -765,6 +807,12 @@ async fn sweep_metered<B: Bucket, R: RequestSource>(
         }
         if let Some(g) = requests.gc(chain).await {
             gc.insert(chain, g);
+        }
+    }
+    // M7-WP15 (F230): each repository chain whose GC was read, its inline packs in every bucket.
+    for chain in gc.keys().filter(|c| matches!(c, ChainId::Repo(_))) {
+        for (v, (_, b)) in views.iter_mut().zip(buckets) {
+            v.inline.extend(list(b, R2Key::inline_prefix(*chain)).await?);
         }
     }
     // Read before an unknown owner record clears `gc`: the next visit is due whatever this one may delete.
@@ -1361,6 +1409,7 @@ mod tests {
                     packs: block_on(b.list(&R2Key::pack_prefix(net))).unwrap(),
                     markers: block_on(b.list(&R2Key::marker_prefix(net))).unwrap(),
                     uploads: Vec::new(),
+                    inline: Vec::new(),
                 })
                 .collect()
         };
@@ -1498,13 +1547,32 @@ mod tests {
             keep: vec![live_ref],
             windows: Windows { consumed_keep_ms: keep_ms, ..Windows::DEFAULT },
             expired: None,
+            archived: Index(25),
             ..GcRead::default()
         };
+        // M7-WP15 (F230): inline packs an archive through 25 put, at entries 7 and 20 (under the run's cover), 21 (above
+        // it), and 26 (above the archive: in flight, then a stray); and a key under `inline/` that is not one.
+        let inline = |index: u64, slot: u32| R2Key::Inline { chain: CHAIN, index: Index(index), slot };
+        let odd = format!("{}junk", R2Key::inline_prefix(CHAIN));
+        for b in &bed.b {
+            for k in [inline(7, 0), inline(20, 1), inline(21, 0), inline(26, 0)] {
+                b.plant(&k.to_string(), b"PACK", Timestamp(T0), &[]);
+            }
+            b.plant(&odd, b"x", Timestamp(T0), &[]);
+        }
+        let held = |k: &R2Key| (0..3).filter(|s| bed.has(*s, k)).count();
         let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(g), None);
         let gone = |id: PackId| (0..3).all(|s| !bed.has(s, &pack_key(id)) && !bed.has(s, &mark_key(id)));
         let kept = |id: PackId| (0..3).all(|s| bed.has(s, &pack_key(id)) && bed.has(s, &mark_key(id)));
-        bed.run(&rows, T0 + keep_ms - 1);
+        let r = bed.run(&rows, T0 + keep_ms - 1);
         assert!(kept(promoted) && kept(pushed), "inside the keep");
+        assert_eq!(held(&inline(7, 0)) + held(&inline(20, 1)), 6, "inline packs inside the keep stay");
+        let strays: Vec<&Alarm> = r.plan.alarms.iter().filter(|a| matches!(a, Alarm::InlineStray { .. })).collect();
+        assert_eq!(
+            strays.len(),
+            3,
+            "the key that is no inline pack pages in each bucket, the young one not yet: {strays:?}"
+        );
         // The live pack's marker is missing everywhere: the replaced packs wait, and the sweep alarms.
         for b in &bed.b {
             block_on(b.delete(&[mark_key(live).to_string()])).unwrap();
@@ -1523,8 +1591,19 @@ mod tests {
         assert!(gone(promoted) && gone(pushed), "the consumed promotion and the covered push go");
         assert!(!bed.has(0, &R2Key::Idx { network: NET, id: promoted }), "with its idx");
         assert!(kept(live) && kept(later), "the kept pack and a push above the run's cover stay");
-        // Nothing is left to do, and no orphan rule brings anything back.
-        assert!(bed.run(&rows, T0 + 100 * H).plan.actions.is_empty());
+        assert_eq!((held(&inline(7, 0)), held(&inline(20, 1))), (0, 0), "inline packs the run covered go with them");
+        assert_eq!(
+            (held(&inline(21, 0)), held(&inline(26, 0))),
+            (3, 3),
+            "above the cover, and above the archive, stay"
+        );
+        // Nothing is left to do, and no orphan rule brings anything back; the inline key past `ORPHAN_AFTER` above the
+        // archive now pages too.
+        let r = bed.run(&rows, T0 + 100 * H);
+        assert!(r.plan.actions.is_empty());
+        let late = Alarm::InlineStray { site: SiteId(0), key: inline(26, 0).to_string() };
+        assert!(r.plan.alarms.contains(&late), "{:?}", r.plan.alarms);
+        assert!(late.page(SiteId(0), NET).is_some(), "an inline stray pages");
     }
 
     /// F229 (`decisions/DECISIONS.md`, "`network-gc`"): a fork's pack that the root's expiring network run consumed
@@ -1572,6 +1651,7 @@ mod tests {
             expired: Some(Index(30)),
             network: vec![expiring.clone()],
             confirmed: None,
+            archived: Index(0),
         };
         let kept = |id: PackId| (0..3).all(|s| bed.has(s, &pack_key(id)) && bed.has(s, &mark_key(id)));
         let gone = |id: PackId| (0..3).all(|s| !bed.has(s, &pack_key(id)) && !bed.has(s, &mark_key(id)));
@@ -1586,6 +1666,7 @@ mod tests {
             expired: Some(Index(30)),
             network: vec![expiring, confirming],
             confirmed: Some(Index(30)),
+            archived: Index(0),
         };
         let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(confirmed), None);
         bed.run(&rows, T0 + keep_ms);

@@ -75,6 +75,8 @@ struct Bed {
     gc_calls: RefCell<Vec<graftyard_git::gc::RunInputs>>,
     /// A ref moves between the run's read and its `Collect`, once.
     gc_race: std::cell::Cell<bool>,
+    /// The site's `GRAFTYARD_INLINE_GC` (M7-WP15, F230).
+    inline_gc: bool,
 }
 
 fn row(e: &LogEntry<RepoEvent>) -> Vec<u8> {
@@ -109,6 +111,7 @@ impl Bed {
             gc: None,
             gc_calls: Default::default(),
             gc_race: Default::default(),
+            inline_gc: false,
         }
     }
 
@@ -175,6 +178,10 @@ const TWICE_THE_ROW_MB_S: f64 = 2.0 * 2.48e3 / (86_400.0 / 18.0);
 impl ArchiveHost for Bed {
     fn rollup(&self) -> bool {
         log_archive::rollup_enabled(self.rollup)
+    }
+
+    fn inline_gc(&self) -> bool {
+        self.inline_gc
     }
 
     fn view(&self) -> Option<View> {
@@ -1539,4 +1546,88 @@ fn the_leader_promotes_the_tail_then_collects_and_a_raced_run_is_read_again() {
     let (_, _, at) = graftyard_git::gc::last(&*fold(&b).core).unwrap();
     b.wall.set(at.0 + graftyard_git::gc::GC_EVERY_MS);
     assert_eq!(step(&b).unwrap(), Step::Idle, "a quiet chain is not repacked again");
+}
+
+/// M7-WP15 (F230): on a chain with GC on, a site with `GRAFTYARD_INLINE_GC` keeps entries `CRUFT_KEEP`, not `LOG_KEEP`,
+/// and archives them stripped: each inline pack create-only under its own key in two buckets, the object's rows framed
+/// with each entry's digest. Every row reads back byte for byte with its packs put back, and a fold rebuilt from
+/// genesis through the stripped rows reaches the member's digests; with a pack gone the row is past retention. A
+/// chain without GC, and a site without the variable, archive as before.
+#[test]
+fn a_gc_chain_archives_at_the_cruft_keep_without_its_inline_packs_and_refolds_the_same() {
+    use graftyard_git::inline::{StrippedRow, archived_entry, restore};
+    let day = 86_400_000u64;
+    let run = |b: &mut Bed, gc: bool, inline_gc: bool| -> Vec<String> {
+        b.gc = gc.then_some("1");
+        b.inline_gc = inline_gc;
+        snapshot(b);
+        let cap = 1_000 * CAP;
+        let step =
+            |b: &Bed| block_on(log_archive::step(b, &mut b.run.borrow_mut(), cap, CAP, log_archive::PROMOTE_MAX));
+        if gc {
+            assert!(matches!(step(b).unwrap(), Step::GcStarted { .. }));
+        }
+        for k in 1..=6u32 {
+            push_inline(b, k, 200 + k as usize);
+        }
+        // 20 days on: past `CRUFT_KEEP` (14), inside `LOG_KEEP` (30).
+        let later = graftyard_types::Timestamp(b.w.borrow().now.0 + 20 * day);
+        b.w.borrow_mut().now = later;
+        snapshot(b);
+        let mut keys = Vec::new();
+        for _ in 0..12 {
+            match step(b).unwrap() {
+                Step::Archived { keys: k, .. } => keys.extend(k),
+                Step::Idle => break,
+                _ => {}
+            }
+        }
+        keys
+    };
+    // No GC, or no variable: nothing is due before 30 days.
+    assert!(run(&mut Bed::new(), false, true).is_empty(), "LOG_KEEP on a chain without GC");
+    assert!(run(&mut Bed::new(), true, false).is_empty(), "LOG_KEEP on a site without GRAFTYARD_INLINE_GC");
+
+    let mut b = Bed::new();
+    let keys = run(&mut b, true, true);
+    assert!(!keys.is_empty(), "a GC chain archives at its cruft keep");
+    let chain = ChainId::Repo(REPO);
+    let held = |k: &R2Key| b.buckets.iter().filter(|x| block_on(x.head(&k.to_string())).unwrap().is_some()).count();
+    let stored = b.w.borrow().repo.disks[0].log.clone();
+    let mut inline = 0;
+    let mut tiers = graftyard_git::repo::RepoFold::new(REPO, AccountId(DbId(OWNER)));
+    for k in &keys {
+        let o = block_on(b.buckets[1].get(k)).unwrap().unwrap();
+        assert_eq!(check_archive_header(&o), Ok(graftyard_fold::ARCHIVE_FORMAT_STRIPPED));
+        let (rows, _, _) = decode_archive_some(&o[ARCHIVE_HEADER..]);
+        for r in rows {
+            let s = StrippedRow::decode(r).unwrap();
+            let (e, d) = archived_entry(graftyard_fold::ARCHIVE_FORMAT_STRIPPED, r).unwrap();
+            let want = stored.iter().find(|x| x.index == e.index).unwrap();
+            assert_eq!(d, Some(graftyard_raft::digest(want)), "entry {}: the framed digest", e.index.0);
+            let get = |slot| {
+                let key = R2Key::Inline { chain, index: e.index, slot };
+                assert_eq!(held(&key), 2, "{key} in two buckets");
+                block_on(b.buckets[0].get(&key.to_string())).unwrap()
+            };
+            inline += s.refs.len();
+            assert_eq!(restore(&s, get).unwrap(), Some(row(want)), "entry {} reads back byte for byte", e.index.0);
+            if let Some(r0) = s.refs.first() {
+                assert_eq!(restore(&s, |slot| (slot != r0.slot).then(Vec::new)).unwrap(), None, "a pack GC deleted");
+            }
+            // The fold from genesis: each stripped entry under its framed digest.
+            let t = tiers.tiers();
+            graftyard_fold::apply_with(&t, &mut *tiers.core, Tier::Core, &e, d.unwrap()).unwrap();
+        }
+    }
+    assert_eq!(inline, 6, "every inline push went out under its own key");
+    let w = b.w.borrow();
+    let member = &w.repo.members[0].group_fold().fold;
+    let at = graftyard_fold::meta(&*tiers.core).applied;
+    assert!(at.0 > 1 && at <= graftyard_fold::meta(&*member.core).applied, "{at:?}");
+    assert_eq!(
+        Some(graftyard_fold::fold_digest(&*tiers.core, Tier::Core)),
+        graftyard_fold::digest_at(&*member.core, at),
+        "the refold through stripped rows has the member's core digest at {at:?}"
+    );
 }

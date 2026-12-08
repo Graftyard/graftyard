@@ -43,6 +43,13 @@ pub const BATCHES_PAGE_BYTES: usize = 8 << 20;
 /// The most entry bytes one `ExportObject` holds (always one entry) [guess]: a round past it trims its later chains'
 /// ranges and writes the rest in the next rounds, so the consumer and every reader hold one bounded object.
 pub const OBJECT_BYTES_MAX: usize = 8 << 20;
+/// The words of the entries endpoint's 410 for an archived entry whose inline pack GC deleted (M7-WP15, F230): the
+/// vault reads them as the install's GC (`graftyard_vault`, `inline_status`), and any other 410 as a loss.
+pub const INLINE_GONE: &str = "held an inline pack past retention (GC)";
+
+/// Why `ArchiveRows::restore_rows` cannot serve a stripped object's rows: `Ok`, an answer (410 for a pack GC
+/// deleted); `Err`, bytes that fail their check, an outage.
+pub type RestoreError = Result<ExportError, String>;
 /// The export bucket's lifecycle rule [guess]: an object older than this is gone, so a cursor before the oldest
 /// object is a range past retention.
 pub const EXPORT_RETENTION_MS: u64 = 7 * 24 * 3600 * 1000;
@@ -664,12 +671,48 @@ pub struct ArchiveRows {
     header: bool,
     buf: Vec<u8>,
     bytes: usize,
+    /// The object's archive format, once its header is read: in `ARCHIVE_FORMAT_STRIPPED` each row is a
+    /// `crate::inline::StrippedRow`, which `restore_rows` turns back into the stored row.
+    pub format: u16,
     pub rows: Vec<(Index, Vec<u8>)>,
 }
 
 impl ArchiveRows {
     pub fn new(first: Index, from: Index, to: Index, limit: u64) -> ArchiveRows {
-        ArchiveRows { at: first, from, to, limit, header: false, buf: Vec::new(), bytes: 0, rows: Vec::new() }
+        ArchiveRows {
+            at: first,
+            from,
+            to,
+            limit,
+            header: false,
+            buf: Vec::new(),
+            bytes: 0,
+            format: graftyard_fold::ARCHIVE_FORMAT,
+            rows: Vec::new(),
+        }
+    }
+
+    /// The rows as the members stored them (M7-WP15, F230): a stripped object's rows with each inline pack `get`
+    /// answers for its key put back, and checked against the entry's digest. A pack GC deleted makes the range past
+    /// retention, 410, as an archived range dropped from every member is; one that is not its reference's bytes is an
+    /// error, never served.
+    pub fn restore_rows(
+        self,
+        chain: ChainId,
+        mut get: impl FnMut(&R2Key) -> Option<Vec<u8>>,
+    ) -> Result<Vec<(Index, Vec<u8>)>, RestoreError> {
+        if self.format != graftyard_fold::ARCHIVE_FORMAT_STRIPPED {
+            return Ok(self.rows);
+        }
+        let mut out = Vec::with_capacity(self.rows.len());
+        for (index, row) in self.rows {
+            let bad = |e: String| Err(format!("{chain} entry {}: {e}", index.0));
+            let s = crate::inline::StrippedRow::decode(&row).map_err(bad)?;
+            let row = crate::inline::restore(&s, |slot| get(&R2Key::Inline { chain, index, slot })).map_err(bad)?;
+            let row = row.ok_or_else(|| Ok(ExportError::Gone(format!("entry {} {INLINE_GONE}", index.0))))?;
+            out.push((index, row));
+        }
+        Ok(out)
     }
 
     /// Takes the next chunk of the object. `Ok(true)` once the page is full or the range is past `to`, so the caller
@@ -680,7 +723,7 @@ impl ArchiveRows {
             if self.buf.len() < graftyard_fold::ARCHIVE_HEADER {
                 return Ok(false);
             }
-            graftyard_fold::check_archive_header(&self.buf).map_err(|e| e.to_string())?;
+            self.format = graftyard_fold::check_archive_header(&self.buf).map_err(|e| e.to_string())?;
             self.buf.drain(..graftyard_fold::ARCHIVE_HEADER);
             self.header = true;
         }

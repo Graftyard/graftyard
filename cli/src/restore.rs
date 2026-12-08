@@ -69,8 +69,9 @@ const S3_TRIES: usize = 3;
 /// stays well inside an isolate's 128 MB and the zone's 100 MB request body [inference from `research/cloudflare.md`].
 pub const PAGE_BYTES: usize = 4 << 20;
 
-/// The prefixes the planner reads: the feed objects and entry pages hold the rows; only the snapshot keys are needed.
-const READ: [&str; 2] = ["feed/", "entries/"];
+/// The prefixes the planner reads: the feed objects, entry pages and their stripped copies hold the rows; only the
+/// snapshot keys are needed.
+const READ: [&str; 3] = ["feed/", "entries/", graftyard_vault::STRIPPED];
 const KEYS_ONLY: &str = "snapshot/";
 const LIST_MAX: usize = 1000;
 

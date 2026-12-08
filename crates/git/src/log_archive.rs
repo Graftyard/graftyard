@@ -8,7 +8,9 @@
 //! `verify` refuses an `Archived` past the last `Promoted` (`crate::repo`, `check_archived`), so every range is
 //! promoted first, even one whose entries name no pack: its promotion is an empty pack.
 
-use graftyard_fold::{archive_due_walk, archive_header, encode_archive_row};
+use graftyard_fold::{
+    ARCHIVE_FORMAT_STRIPPED, archive_due_keep, archive_header, archive_header_of, encode_archive_row,
+};
 use graftyard_raft::{Format, LogEntry, codec};
 use graftyard_types::{ChainId, Digest, Index, RepoId, RequestId, Timestamp, Ulid};
 use sha2::{Digest as _, Sha256};
@@ -204,6 +206,22 @@ pub fn due(
     target: u64,
     range_max: u64,
 ) -> Result<Option<Due>, String> {
+    let keep = graftyard_fold::LOG_KEEP.as_millis() as u64;
+    due_keep(total, rows, now, snapshotted, committed, target, range_max, keep)
+}
+
+/// `due` with entries kept `keep_ms` (`View::keep_ms`).
+#[allow(clippy::too_many_arguments)]
+fn due_keep(
+    total: u64,
+    rows: impl IntoIterator<Item = (Index, Vec<u8>)>,
+    now: Timestamp,
+    snapshotted: bool,
+    committed: Index,
+    target: u64,
+    range_max: u64,
+    keep_ms: u64,
+) -> Result<Option<Due>, String> {
     let mut kept: Vec<(Index, Timestamp, Vec<u8>)> = Vec::new();
     let mut fail: Option<String> = None;
     let walk = rows.into_iter().map_while(|(i, row)| {
@@ -229,7 +247,7 @@ pub fn due(
             }
         }
     });
-    let range = archive_due_walk(total, walk, now, snapshotted, committed, target, range_max);
+    let range = archive_due_keep(total, walk, now, snapshotted, committed, target, range_max, keep_ms);
     if let Some(f) = fail {
         return Err(f);
     }
@@ -287,18 +305,40 @@ pub fn promotion_sums(entries: &[LogEntry<RepoEvent>]) -> Vec<Digest> {
 
 /// The archive object of `rows`, which must be a contiguous range, and the `Archived` that names it.
 pub fn archive_object(chain: ChainId, rows: &[(Index, Timestamp, Vec<u8>)]) -> Result<(Vec<u8>, Archived), String> {
+    Ok(archive_object_in(chain, rows, false)?.0)
+}
+
+/// An inline pack an archive object stores outside itself (`crate::inline`): its key and bytes.
+pub type InlinePut = (R2Key, Vec<u8>);
+/// An archive object's bytes and its `Archived`.
+pub type ArchiveObject = (Vec<u8>, Archived);
+
+/// `archive_object`, and with `stripped` in `ARCHIVE_FORMAT_STRIPPED`: each row without its inline packs, which come
+/// back as the puts the object needs first.
+pub fn archive_object_in(
+    chain: ChainId,
+    rows: &[(Index, Timestamp, Vec<u8>)],
+    stripped: bool,
+) -> Result<(ArchiveObject, Vec<InlinePut>), String> {
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return Err("an empty range".into()) };
     if rows.windows(2).any(|w| w[1].0.0 != w[0].0.0 + 1) {
         return Err("the rows are not contiguous".into());
     }
-    let mut buf = archive_header();
-    for (_, _, row) in rows {
-        encode_archive_row(row, &mut buf);
+    let mut puts = Vec::new();
+    let mut buf = if stripped { archive_header_of(ARCHIVE_FORMAT_STRIPPED) } else { archive_header() };
+    for (index, _, row) in rows {
+        if !stripped {
+            encode_archive_row(row, &mut buf);
+            continue;
+        }
+        let (s, packs) = crate::inline::strip(row).map_err(|e| format!("row {}: {e}", index.0))?;
+        encode_archive_row(&s.encode(), &mut buf);
+        puts.extend(packs.into_iter().map(|(slot, b)| (R2Key::Inline { chain, index: *index, slot }, b)));
     }
     let digest = Digest(Sha256::digest(&buf).into());
     let (from, to) = (first.0, last.0);
     let key = R2Key::Archive { chain, from, to, digest };
-    Ok((buf, Archived { key, from, to, from_at: first.1, to_at: last.1, digest }))
+    Ok(((buf, Archived { key, from, to, from_at: first.1, to_at: last.1, digest }), puts))
 }
 
 fn request(parts: &[&[u8]]) -> RequestId {
@@ -365,6 +405,20 @@ pub struct View {
     /// The pack bytes the entries above the last `Promoted`'s `to` name, inline and stored (`pack_bytes_above`): what a
     /// rehydrate indexes on top of the promotions.
     pub unpromoted: u64,
+    /// The chain's cruft keep (`crate::gc::Windows::cruft_keep_ms`) once its GC started, else `None`. On a site that
+    /// archives inline packs under their own keys (`ArchiveHost::inline_gc`) such a chain keeps entries that long, not
+    /// `LOG_KEEP`, and archives them stripped (M7-WP15, F230).
+    pub gc_keep_ms: Option<u64>,
+}
+
+impl View {
+    /// How long this chain's entries stay in the live log, and whether its archives are stripped.
+    fn keep(&self, inline_gc: bool) -> (u64, bool) {
+        match self.gc_keep_ms.filter(|_| inline_gc) {
+            Some(k) => (k, true),
+            None => (graftyard_fold::LOG_KEEP.as_millis() as u64, false),
+        }
+    }
 }
 
 /// The pack bytes the entries of `rows` name, inline and stored, counted until past `stop_past`: promote-ahead's
@@ -484,6 +538,7 @@ impl View {
             archived_to: fold.archived().map_or(Index(0), |a| a.to),
             total,
             unpromoted,
+            gc_keep_ms: crate::gc::start(&*fold.core).map(|_| crate::gc::windows(&*fold.core).cruft_keep_ms),
         }
     }
 }
@@ -560,6 +615,12 @@ pub trait ArchiveHost {
     fn view(&self) -> Option<View>;
     /// Whether this site may roll (`rollup_enabled`).
     fn rollup(&self) -> bool;
+    /// Whether this site archives a chain with GC on stripped, its inline packs under their own keys
+    /// (`GRAFTYARD_INLINE_GC`, `crate::inline`), once a site day set it after every reader of
+    /// `ARCHIVE_FORMAT_STRIPPED` shipped.
+    fn inline_gc(&self) -> bool {
+        false
+    }
     /// The stored rows above `after`, in index order, read lazily.
     fn rows(&self, after: Index) -> Result<Rows<'_>, String>;
     /// The packs under these checksums as one complete pack, validated and placed with its `.idx`, which names the
@@ -856,7 +917,8 @@ async fn step_in<H: ArchiveHost>(
 ) -> Result<Step, String> {
     let Some(v) = h.view() else { return Ok(Step::Idle) };
     let target = run.target(v.total, max_bytes);
-    let d = due(v.total, h.rows(v.archived_to)?, v.now, v.snapshotted, v.commit, target, range_max)?;
+    let (keep, _) = v.keep(h.inline_gc());
+    let d = due_keep(v.total, h.rows(v.archived_to)?, v.now, v.snapshotted, v.commit, target, range_max, keep)?;
     let done = Index(v.promoted.as_ref().map_or(0, |p| p.to.0));
     if let Some(d) = d.as_ref()
         && d.from.0 != v.archived_to.0 + 1
@@ -960,14 +1022,23 @@ async fn promote<H: ArchiveHost>(
 /// range is read, so memory holds one range of rows, and one entry records them all.
 async fn archive<H: ArchiveHost>(h: &H, v: &View, first: Due, target: u64, range_max: u64) -> Result<Step, String> {
     let (mut total, mut d, mut done, mut reached) = (v.total, Some(first), Vec::new(), false);
+    let (keep, stripped) = v.keep(h.inline_gc());
     while let Some(Due { from, to, rows }) = d.take() {
         // The whole due range, not only the part the last promotion covers.
         let due_to = to;
         let Next::Archive { to, .. } = next(v.promoted.as_ref(), from, to) else { break };
         let rows: Vec<_> = rows.into_iter().filter(|(i, _, _)| *i <= to).collect();
         total = total.saturating_sub(rows.iter().map(|(_, _, r)| r.len() as u64).sum());
-        let (object, a) = archive_object(v.chain, &rows)?;
+        let ((object, a), inline) = archive_object_in(v.chain, &rows, stripped)?;
         drop(rows);
+        // Each inline pack before the object that names it, in two buckets as the object: a reader of the object finds
+        // every one, until GC deletes it.
+        for (k, b) in inline {
+            let k = k.to_string();
+            if h.put(&k, &b, Digest(Sha256::digest(&b).into())).await? < h.copies().count() {
+                return Err(format!("inline pack {k} is in too few buckets"));
+            }
+        }
         let key = a.key.to_string();
         let held = h.put(&key, &object, a.digest).await?;
         if held < h.copies().count() {
@@ -977,7 +1048,7 @@ async fn archive<H: ArchiveHost>(h: &H, v: &View, first: Due, target: u64, range
         // Against the run's target: once its first piece took the log under the cap, the cap would be the target
         // again and nothing past it due, so at the row's own rate every step carried one object (B0-30's resume at
         // day 1.82, 17:26Z to 17:29Z: 125 entries a minute archived against 129 applied).
-        let more = due(total, h.rows(to)?, v.now, v.snapshotted, v.commit, target, range_max)?;
+        let more = due_keep(total, h.rows(to)?, v.now, v.snapshotted, v.commit, target, range_max, keep)?;
         reached = to == due_to && more.is_none();
         if done.len() < ARCHIVE_PIECES {
             d = more;

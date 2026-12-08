@@ -4,7 +4,12 @@
 
 /// The first bytes of every archive object, then a format version.
 const MAGIC: &[u8; 8] = b"gyfarch\0";
-const ARCHIVE_FORMAT: u16 = 1;
+/// Each row as the member stores it.
+pub const ARCHIVE_FORMAT: u16 = 1;
+/// M7-WP15 (F230, the lead's ruling of 2026-12-08): each row framed with the entry's digest and stored without its
+/// inline packs' bytes, which live under their own keys until GC deletes them (`graftyard_git::log_archive`,
+/// `StrippedRow`). Written only on a site whose `GRAFTYARD_INLINE_GC` a site day set.
+pub const ARCHIVE_FORMAT_STRIPPED: u16 = 2;
 /// The header's length: where the first entry starts.
 pub const ARCHIVE_HEADER: usize = 10;
 
@@ -17,18 +22,23 @@ pub enum ArchiveError {
 }
 
 pub fn archive_header() -> Vec<u8> {
+    archive_header_of(ARCHIVE_FORMAT)
+}
+
+/// The header of an archive object in `format`.
+pub fn archive_header_of(format: u16) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
-    out.extend_from_slice(&ARCHIVE_FORMAT.to_be_bytes());
+    out.extend_from_slice(&format.to_be_bytes());
     out
 }
 
-/// Checks an archive object's first `ARCHIVE_HEADER` bytes.
-pub fn check_archive_header(b: &[u8]) -> Result<(), ArchiveError> {
+/// Checks an archive object's first `ARCHIVE_HEADER` bytes: its format.
+pub fn check_archive_header(b: &[u8]) -> Result<u16, ArchiveError> {
     if b.len() < ARCHIVE_HEADER || &b[..8] != MAGIC {
         return Err(ArchiveError::Magic);
     }
     match u16::from_be_bytes([b[8], b[9]]) {
-        ARCHIVE_FORMAT => Ok(()),
+        v @ (ARCHIVE_FORMAT | ARCHIVE_FORMAT_STRIPPED) => Ok(v),
         v => Err(ArchiveError::Format(v)),
     }
 }
@@ -72,7 +82,9 @@ mod tests {
         for r in [&b"one"[..], b"", b"three!"] {
             encode_archive_row(r, &mut b);
         }
-        check_archive_header(&b).unwrap();
+        assert_eq!(check_archive_header(&b), Ok(ARCHIVE_FORMAT));
+        assert_eq!(check_archive_header(&archive_header_of(ARCHIVE_FORMAT_STRIPPED)), Ok(ARCHIVE_FORMAT_STRIPPED));
+        assert_eq!(check_archive_header(&archive_header_of(3)), Err(ArchiveError::Format(3)));
         assert_eq!(check_archive_header(b"gyfsnap\0\0\x01"), Err(ArchiveError::Magic));
         let body = &b[ARCHIVE_HEADER..];
         let (rows, used, need) = decode_archive_some(body);

@@ -690,8 +690,9 @@ pub fn export(admin: &str, blob: &str, out: &Path) -> Res<(usize, usize, usize)>
         for r in &rows {
             ex::frame(&mut page, r);
         }
-        put(&graftyard_vault::entries_key(chain, graftyard_types::Index(1), graftyard_types::Index(top)), &page)?;
-        graftyard_vault::absorb(&mut st, chain, &rows);
+        let key = graftyard_vault::entries_key(chain, graftyard_types::Index(1), graftyard_types::Index(top));
+        put(&key, &page)?;
+        graftyard_vault::absorb(&mut st, chain, &rows, &key);
         chains += 1;
         rows_out += rows.len();
     }

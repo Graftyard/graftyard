@@ -69,6 +69,8 @@ struct Install {
     packs: BTreeMap<PackId, (NetworkId, Vec<u8>)>,
     /// Packs marked committed whose bytes are in no bucket: 410.
     lost: BTreeSet<PackId>,
+    /// Entries whose inline packs the install's GC deleted: the entries endpoint answers 410 `INLINE_GONE` (F230).
+    inline_gone: BTreeSet<(ChainId, u64)>,
 }
 
 impl Install {
@@ -283,6 +285,19 @@ impl Host for Vault<'_> {
             return Ok(410);
         }
         Ok(self.serve(&format!("packs/{id}?network={}", network.0.0)).map_or_else(|s| s, |_| 200))
+    }
+    async fn inline_status(&self, chain: ChainId, index: Index) -> Result<(u16, bool), String> {
+        self.probes.borrow_mut().push(format!("{chain}#{}", index.0));
+        match self.inst.borrow().inline_gone.contains(&(chain, index.0)) {
+            true => Ok((410, true)),
+            false => Ok((
+                self.serve(&format!("chains/{chain}/entries?from={}&limit=1", index.0)).map_or_else(|s| s, |_| 200),
+                false,
+            )),
+        }
+    }
+    async fn read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.bucket.borrow().get(key).map(|(b, ..)| b.clone()))
     }
     async fn put_create(&self, key: &str, body: &[u8], sha256: &Digest) -> Result<bool, String> {
         let mut b = self.bucket.borrow_mut();
@@ -892,7 +907,7 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
     let (ba, bb) = (b"PACK a".to_vec(), b"PACK b".to_vec());
     let own = NetworkId::of_root(RepoId(DbId(FORK)));
     let mut st = VaultState::default();
-    graftyard_vault::absorb(&mut st, repo(FORK), &[entry(3, T0, vec![push(3, Some(stored(b, &bb)))])]);
+    graftyard_vault::absorb(&mut st, repo(FORK), &[entry(3, T0, vec![push(3, Some(stored(b, &bb)))])], "feed/x");
     let owed = |st: &VaultState| st.copies.iter().cloned().collect::<Vec<_>>();
     let pack = |network, id, bytes: &[u8]| graftyard_vault::Copy::Pack {
         network,
@@ -905,7 +920,12 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
         graftyard_vault::pack_key(own, b),
         graftyard_vault::Gc { after: Timestamp(T0), probed: None, gone: None, window: None },
     );
-    graftyard_vault::absorb(&mut st, repo(FORK), &[genesis(T0), entry(2, T0, vec![push(2, Some(stored(a, &ba)))])]);
+    graftyard_vault::absorb(
+        &mut st,
+        repo(FORK),
+        &[genesis(T0), entry(2, T0, vec![push(2, Some(stored(a, &ba)))])],
+        "feed/x",
+    );
     assert_eq!(owed(&st), vec![pack(NET3, a, &ba), pack(NET3, b, &bb)]);
     assert_eq!(st.gc.keys().cloned().collect::<Vec<_>>(), vec![graftyard_vault::pack_key(NET3, b)]);
     assert_eq!(st.networks, BTreeMap::from([(RepoId(DbId(FORK)), NET3)]));
@@ -914,7 +934,7 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
     let inst = RefCell::new(Install::default());
     let v = Vault::new(&inst);
     let mut st = VaultState::default();
-    graftyard_vault::absorb(&mut st, repo(FORK), &[entry(3, T0, vec![push(3, Some(stored(b, &bb)))])]);
+    graftyard_vault::absorb(&mut st, repo(FORK), &[entry(3, T0, vec![push(3, Some(stored(b, &bb)))])], "feed/x");
     st.backfill.insert(repo(FORK), graftyard_vault::Backfill { next: Index(1), until: Index(3) });
     v.bucket.borrow_mut().insert("state/vault".into(), (st.encode(), T0, None));
     v.now.set(T0 + 30_000);
@@ -929,7 +949,7 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
 fn a_root_chain_s_state_is_written_as_before_forks() {
     let id = PackId(Ulid(1));
     let mut st = VaultState::default();
-    graftyard_vault::absorb(&mut st, repo(1), &[entry(1, T0, vec![push(1, Some(stored(id, b"PACK")))])]);
+    graftyard_vault::absorb(&mut st, repo(1), &[entry(1, T0, vec![push(1, Some(stored(id, b"PACK")))])], "feed/x");
     assert!(st.networks.is_empty());
     let json = String::from_utf8(st.encode()).unwrap();
     assert_eq!(
@@ -1089,12 +1109,13 @@ fn a_gc_run_s_replaced_packs_join_the_candidates_at_its_keep() {
         entry(5, T0, vec![push(4, Some(s(3)))]),
         entry_in(graftyard_git::gc::REPO_FORMAT_GC, 6, run_at, vec![collect(vec![p(10)], s(20))]),
     ];
-    graftyard_vault::absorb(&mut st, repo(1), &rows);
+    graftyard_vault::absorb(&mut st, repo(1), &rows, "feed/x");
     assert!(st.gc.is_empty(), "a 32.45 run deletes nothing at the install: {:?}", st.gc);
     graftyard_vault::absorb(
         &mut st,
         repo(1),
         &[entry_in(REPO_FORMAT_GC_GUARD, 7, run_at, vec![collect(vec![p(10)], s(20))])],
+        "feed/x",
     );
     let after = Timestamp(run_at + CONSUMED_KEEP);
     let candidates: BTreeMap<String, Timestamp> = st.gc.iter().map(|(k, g)| (k.clone(), g.after)).collect();
@@ -1125,6 +1146,7 @@ fn a_gc_run_s_replaced_packs_join_the_candidates_at_its_keep() {
             entry(8, later, vec![promoted(4, 7, 11)]),
             entry_in(REPO_FORMAT_GC_GUARD, 9, later, vec![collect(vec![p(11), p(20)], s(21))]),
         ],
+        "feed/x",
     );
     let after2 = Timestamp(later + CONSUMED_KEEP);
     let candidates: BTreeMap<String, Timestamp> = st.gc.iter().map(|(k, g)| (k.clone(), g.after)).collect();
@@ -1162,6 +1184,7 @@ fn only_a_test_faults_vault_takes_a_chain_s_shortened_windows() {
             entry_in(REPO_FORMAT_GC_GUARD, 1, T0, vec![RepoEvent::Gc(GcEvent::Windows(w))]),
             entry_in(REPO_FORMAT_GC_GUARD, 2, T0, vec![collect(vec![p(10)], s(20))]),
         ],
+        "feed/x",
     );
     let g = &st.gc[&graftyard_vault::pack_key(NetworkId(DbId(1)), p(10))];
     let gone = |t: u64| graftyard_vault::Gc { gone: Some(Timestamp(t)), probed: Some(Timestamp(t)), ..g.clone() };
@@ -1179,4 +1202,145 @@ fn only_a_test_faults_vault_takes_a_chain_s_shortened_windows() {
         assert_eq!(gc_step(&gone(T0), Timestamp(T0 + LOCK_DAYS * DAY - 1)), GcStep::Wait);
         assert!(st.windows.is_empty());
     }
+}
+
+/// F230: an entry whose inline pack a guarded GC run covered stays whole in the vault object that holds it until the
+/// entries endpoint has answered 410 `INLINE_GONE` for it for a restore window; then the object is written again under
+/// `stripped/` with only that entry stripped, and the original deleted. A restore takes the chain from a snapshot past
+/// the stripped entry, and is stuck without one; while the original is still held, it takes the whole rows.
+#[test]
+fn a_collected_inline_entry_leaves_its_vault_object_a_restore_window_after_the_install_s_gc() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let (r1, ids) = (repo(1), ChainId::Identity(AccountId(DbId(7100002))));
+    let p = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let s = |n: u128| stored(p(n), format!("PACK {n}").as_bytes());
+    let inline = |b: &[u8]| Some(PackRef::Inline(b.to_vec()));
+    let run_at = T0 + 60_000;
+    {
+        let mut i = inst.borrow_mut();
+        for n in [10, 20] {
+            i.packs.insert(p(n), (NetworkId(DbId(1)), format!("PACK {n}").into_bytes()));
+        }
+        i.add(r1, entry_in(graftyard_git::gc::REPO_FORMAT_GC, 1, T0, vec![RepoEvent::Gc(GcEvent::Start)]));
+        i.add(r1, entry(2, T0, vec![push(2, inline(b"PACK collected"))]));
+        i.add(r1, entry(3, T0, vec![RepoEvent::Promoted(Promoted { from: Index(1), to: Index(2), pack: s(10) })]));
+        // Entry 4's inline pack is above the promotion: the run does not cover it, so the install keeps it.
+        i.add(r1, entry(4, T0, vec![push(4, inline(b"PACK kept"))]));
+        i.add(r1, entry_in(REPO_FORMAT_GC_GUARD, 5, run_at, vec![collect(vec![p(10)], s(20))]));
+        i.add(ids, entry(1, T0, Vec::new()));
+        i.feed(run_at);
+    }
+    v.now.set(run_at + 1_000);
+    v.drain();
+    let feed = v.keys("feed/");
+    assert_eq!(feed.len(), 1);
+    let original = v.bucket.borrow()[&feed[0]].0.clone();
+    let st = v.state();
+    assert_eq!(st.strip.keys().collect::<Vec<_>>(), vec![&feed[0]], "{:?}", st.strip);
+    assert_eq!(st.inlined[&r1], vec![(Index(4), feed[0].clone())], "entry 4 waits for a later run");
+
+    // The install archives and drops entries below 6, so the entries endpoint answers a plain 410 for them, which is
+    // no GC; it deletes entry 2's inline key a day after the run's keep, and the vault probes daily from the keep.
+    inst.borrow_mut().first.insert(r1, (6, false));
+    let gc_day = run_at + CONSUMED_KEEP + DAY;
+    let (mut gone_at, mut stripped_at) = (None, None);
+    let keep_waits = || v.state().strip.contains_key(&feed[0]);
+    // Entry 4 holds the object back until a later run covers it, so the original stays.
+    for day in 0..(CONSUMED_KEEP / DAY + 2 + LOCK_DAYS + 2) {
+        let t = run_at + 60_000 + day * DAY;
+        if t >= gc_day {
+            inst.borrow_mut().inline_gone.insert((r1, 2));
+        }
+        v.now.set(t);
+        v.run();
+        gone_at = gone_at.or(v.state().strip.get(&feed[0]).and_then(|e| e[0].2.gone));
+    }
+    assert!(gone_at.is_some_and(|g| g.0 >= gc_day && g.0 < gc_day + DAY), "{gone_at:?}");
+    assert!(keep_waits() && v.keys("stripped/").is_empty(), "an object with an uncovered inline entry stays whole");
+    assert_eq!(v.bucket.borrow()[&feed[0]].0, original);
+
+    // A later run covers entry 4; the install deletes its key a day after that run's keep.
+    let later = v.now.get() + DAY;
+    {
+        let mut i = inst.borrow_mut();
+        i.packs.insert(p(11), (NetworkId(DbId(1)), b"PACK 11".to_vec()));
+        i.packs.insert(p(21), (NetworkId(DbId(1)), b"PACK 21".to_vec()));
+        let s11 = stored(p(11), b"PACK 11");
+        i.add(r1, entry(6, later, vec![RepoEvent::Promoted(Promoted { from: Index(3), to: Index(5), pack: s11 })]));
+        i.add(r1, entry_in(REPO_FORMAT_GC_GUARD, 7, later, vec![collect(vec![p(11)], stored(p(21), b"PACK 21"))]));
+        i.feed(later);
+    }
+    v.now.set(later + 1_000);
+    v.drain();
+    assert!(v.state().inlined[&r1].is_empty());
+    // Entry 4 is gone from a day after the keep, served again on the day its window ends (a restore at the install put
+    // it back), and gone for good from the day after: the probe after the window finds it served, and the clock starts
+    // over at the next 410.
+    let gc4 = later + CONSUMED_KEEP + DAY;
+    let back = gc4 + LOCK_DAYS * DAY;
+    for day in 0..(CONSUMED_KEEP / DAY + 2 + 2 * LOCK_DAYS + 4) {
+        let t = later + 60_000 + day * DAY;
+        if t >= gc4 && !(back..back + DAY).contains(&t) {
+            inst.borrow_mut().inline_gone.insert((r1, 4));
+        } else {
+            inst.borrow_mut().inline_gone.remove(&(r1, 4));
+        }
+        v.now.set(t);
+        v.run();
+        if stripped_at.is_none() && !v.keys("stripped/").is_empty() {
+            stripped_at = Some(t);
+        }
+    }
+    let stripped_at = stripped_at.expect("the object was written again");
+    let again = back + DAY;
+    assert!(stripped_at >= again + LOCK_DAYS * DAY, "a window after the 410 that held, not the first: {stripped_at}");
+    assert!(stripped_at < again + (LOCK_DAYS + 2) * DAY, "{stripped_at}");
+    assert!(v.keys("feed/").len() == 1 && !v.keys("feed/").contains(&feed[0]), "the original is deleted");
+    assert!(!keep_waits());
+
+    // Only entries 2 and 4 are stripped, each to its digest and references; every other row is byte for byte.
+    let cut = export::decode_object(&v.bucket.borrow()[&format!("stripped/{}", feed[0])].0).unwrap();
+    let whole = export::decode_object(&original).unwrap();
+    assert_eq!(cut.batch, whole.batch);
+    for ((c, first, rows), (_, _, was)) in cut.entries.iter().zip(&whole.entries) {
+        for (n, (row, was)) in rows.iter().zip(was).enumerate() {
+            let i = first.0 + n as u64;
+            if *c == r1 && (i == 2 || i == 4) {
+                assert_eq!(row[0], graftyard_vault::STRIPPED_ROW);
+                let sr = graftyard_git::inline::StrippedRow::decode(&row[1..]).unwrap();
+                assert_eq!(sr.refs.len(), 1);
+                let back = graftyard_git::inline::restore(&sr, |_| {
+                    Some(if i == 2 { b"PACK collected".to_vec() } else { b"PACK kept".to_vec() })
+                });
+                assert_eq!(back.unwrap().as_deref(), Some(&was[..]), "the reference names the bytes it held");
+            } else {
+                assert_eq!(row, was, "{c} entry {i}");
+            }
+        }
+    }
+
+    // A restore: stuck without a snapshot past entry 4, from one at entry 5 with one, and the same while the vault
+    // still holds the original beside its stripped copy.
+    let mut objects: BTreeMap<String, Vec<u8>> =
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
+    let cutoff = Timestamp(later);
+    let plan = |o: &BTreeMap<String, Vec<u8>>| graftyard_vault::restore::plan(o, &BTreeMap::new(), cutoff).unwrap();
+    let stuck = plan(&objects).chains[&r1].stuck.clone().unwrap_or_default();
+    assert!(stuck.contains("entry 4 lost its inline packs"), "{stuck}");
+    assert_eq!(plan(&objects).chains[&ids].stuck, None, "another chain in the object restores as before");
+    let snap =
+        |to| R2Key::Snapshot { chain: r1, tier: Tier::Core, from: Index(0), to: Index(to), digest: Digest([4; 32]) };
+    objects.insert(snap(3).to_string(), Vec::new());
+    assert!(plan(&objects).chains[&r1].stuck.is_some(), "a snapshot below a stripped entry does not do");
+    objects.insert(snap(5).to_string(), Vec::new());
+    let one = plan(&objects).chains[&r1].clone();
+    assert_eq!((one.first, one.index(), one.stuck.as_deref()), (Index(6), Index(7), None));
+    assert_eq!(one.rows, inst.borrow().logs[&r1][5..7].to_vec());
+    // While the original is still beside its stripped copy, its whole rows win: the chain restores from entry 1.
+    objects.insert(feed[0].clone(), original);
+    let whole = plan(&objects).chains[&r1].clone();
+    assert_eq!((whole.first, whole.index(), whole.stuck.as_deref()), (Index(1), Index(7), None));
+    assert_eq!(whole.rows, inst.borrow().logs[&r1][..7].to_vec());
+    assert_eq!(v.refused_deletes.get(), 0, "the original was deleted only once its lock ran out");
 }

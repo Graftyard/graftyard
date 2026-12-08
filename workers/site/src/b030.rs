@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use graftyard_fold::{ARCHIVE_HEADER, check_archive_header, decode_archive_some};
 use graftyard_git as git;
-use graftyard_raft::{self as raft, codec};
+use graftyard_raft as raft;
 use graftyard_types::{Digest, SiteId};
 use serde_json::{Value, json};
 use sha2::Digest as _;
@@ -112,13 +112,21 @@ async fn get(h: &Rc<Host<Repo>>, s: SiteId, key: &str) -> Result<Vec<u8>> {
 }
 
 /// The entries of an archive object, after its header.
-fn entries(b: &[u8]) -> std::result::Result<Vec<Entry>, String> {
-    check_archive_header(b).map_err(|e| e.to_string())?;
+/// Each entry of an archive object and its digest: the entry's own, or the one a stripped row is framed with
+/// (`git::inline`).
+fn entries(b: &[u8]) -> std::result::Result<Vec<(Entry, Digest)>, String> {
+    let format = check_archive_header(b).map_err(|e| e.to_string())?;
     let (rs, used, _) = decode_archive_some(&b[ARCHIVE_HEADER..]);
     if ARCHIVE_HEADER + used != b.len() {
         return Err(format!("{} trailing bytes", b.len() - ARCHIVE_HEADER - used));
     }
-    rs.into_iter().map(|r| codec::from_bytes::<Entry>(r).map_err(|e| e.to_string())).collect()
+    rs.into_iter()
+        .map(|r| {
+            let (e, d) = git::inline::archived_entry(format, r)?;
+            let d = d.unwrap_or_else(|| raft::digest(&e));
+            Ok((e, d))
+        })
+        .collect()
 }
 
 async fn verify(h: &Rc<Host<Repo>>, key: &str) -> Result<Value> {
@@ -146,26 +154,26 @@ async fn verify(h: &Rc<Host<Repo>>, key: &str) -> Result<Value> {
             Err(e) => why.push(e),
             Ok(es) => {
                 n = es.len();
-                let mut prev: Option<&Entry> = None;
-                for (k, e) in es.iter().enumerate() {
+                let mut prev: Option<(&Entry, Digest)> = None;
+                for (k, (e, d)) in es.iter().enumerate() {
                     if e.index.0 != from.0 + k as u64 {
                         why.push(format!("entry {k} is index {}, not {}", e.index.0, from.0 + k as u64));
                         break;
                     }
                     match prev {
                         None => first_prev = Some(e.prev),
-                        Some(p) if raft::digest(p) != e.prev => {
+                        Some((p, pd)) if pd != e.prev => {
                             why.push(format!("entry {}'s prev is not the digest of {}", e.index.0, p.index.0));
                             break;
                         }
                         Some(_) => {}
                     }
-                    prev = Some(e);
+                    prev = Some((e, *d));
                 }
-                if es.last().map(|e| e.index) != Some(to) {
-                    why.push(format!("the object ends at {:?}, the key at {}", es.last().map(|e| e.index.0), to.0));
+                if es.last().map(|e| e.0.index) != Some(to) {
+                    why.push(format!("the object ends at {:?}, the key at {}", es.last().map(|e| e.0.index.0), to.0));
                 }
-                last = es.last().map(raft::digest);
+                last = es.last().map(|e| e.1);
             }
         }
         copies.push(json!({
@@ -188,10 +196,10 @@ async fn at(h: &Rc<Host<Repo>>, t: u64) -> Result<Value> {
     let key = text(&r[2])?.to_owned();
     let s = sites(h)?[0];
     let es = entries(&get(h, s, &key).await?).map_err(err)?;
-    match es.iter().rev().find(|e| e.at.0 <= t) {
-        Some(e) => Ok(json!({
-            "at": t, "key": key, "index": e.index.0, "entryAt": e.at.0, "digest": raft::digest(e).hex(),
-            "nextAt": es.iter().find(|x| x.index.0 == e.index.0 + 1).map(|x| x.at.0),
+    match es.iter().rev().find(|(e, _)| e.at.0 <= t) {
+        Some((e, d)) => Ok(json!({
+            "at": t, "key": key, "index": e.index.0, "entryAt": e.at.0, "digest": d.hex(),
+            "nextAt": es.iter().find(|(x, _)| x.index.0 == e.index.0 + 1).map(|(x, _)| x.at.0),
         })),
         None => Ok(json!({ "at": t, "key": key, "index": int(&r[0])? - 1, "why": "before this range's first entry" })),
     }
