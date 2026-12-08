@@ -34,7 +34,10 @@
 #   w2fail    the destination accepts the removed key: as above, `down` runs window-post first;
 #   notcaught the lifeboat never catches up: `caught` stops the row, and `down` still tears the source down;
 #   noseb     set B's chains never reach the lifeboat: `caught-b` stops the row before the loss;
-#   endby     END_BY 1000 s away and WINDOW_AT 600 s away: refused before any step.
+#   endby     END_BY 1000 s away and WINDOW_AT 600 s away: refused before any step;
+#   joinfail  the destination's site c add fails every time (a join's 500): dst stops after 3 tries, no genesis;
+#   rttmiss   the first latency check leaves a pair unmeasured: one more `sites add` measures it, the row runs on;
+#   rttnever  the pair is never measured: dst stops after 2 more checks, no genesis.
 #   DRIVER=f309b bash tests/m7/wp7/chaindrill.sh       (G= the graftyard binary; default target/release/graftyard)
 set -uo pipefail
 src=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -68,7 +71,15 @@ printf '#!/usr/bin/env bash\necho "teardown $*" >>"$S/teardown.calls"; echo "{\\
 cat >"$D/bin/graftyard" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-}" = --config ] && shift 2
+echo "$PWD $*" >>"$S/g.calls"
 case "$1 ${2:-}" in
+  "sites add")
+    # One site recorded in install.toml; once three are, each pair still missing measured, as `missing_pairs` does.
+    # SITE_FAIL=<side>-<letter> fails that site's add every time (a join's 500); RTT_MISS=<side> leaves pair 1-2
+    # unmeasured at the first measuring add on that side, RTT_MISS=<side>-always at every one.
+    sc=$(echo "$@" | grep -o -- '--script [^ ]*' | cut -d' ' -f2); side=${sc%-site-*}; side=${side##*-}
+    case ",${SITE_FAIL:-}," in *",$side-${sc##*-},"*) echo "graftyard: refused: join on site 2: HTTP 500: internal error"; exit 1 ;; esac
+    python3 "$SITES_PY" "$sc" "$side" "${RTT_MISS:-}" "$S" ;;
   "ssh spectrum") exec "$REAL_G" "$@" ;;
   "restore plan")
     out=$(echo "$@" | grep -o -- '--out [^ ]*' | cut -d' ' -f2)
@@ -87,6 +98,30 @@ case "$1 ${2:-}" in
   "genesis "*|"sign "*|"vault token") out=$(echo "$@" | grep -o -- '--out [^ ]*' | cut -d' ' -f2); echo drill >"$out"; echo "wrote $out" ;;
   *) echo "graftyard (drill): $*" ;;
 esac
+EOF
+# The stub `sites add`'s install.toml (the fields `measured` in m7b.sh reads), kept as JSON beside it.
+cat >"$D/sites.py" <<'EOF'
+import json, os, sys
+sc, side, miss, S = sys.argv[1:]
+st = json.load(open("install.json")) if os.path.exists("install.json") else {"sites": [], "rtt": []}
+if sc not in [x["script"] for x in st["sites"]]:
+    st["sites"].append({"id": len(st["sites"]), "script": sc})
+if len(st["sites"]) == 3:
+    skip = miss == f"{side}-always" or (miss == side and not os.path.exists(f"{S}/rttmissed-{side}"))
+    if skip:
+        open(f"{S}/rttmissed-{side}", "w").close()
+    have = {(r["from"], r["peer"]) for r in st["rtt"]}
+    for a, b in ((0, 1), (0, 2), (1, 2)):
+        if (a, b) not in have and not (skip and (a, b) == (1, 2)):
+            st["rtt"].append({"from": a, "peer": b, "median_ms": 90 + a + b, "at": 1})
+            print(f"  rtt {a} -> {b}: {90 + a + b} ms")
+json.dump(st, open("install.json", "w"))
+with open("install.toml", "w") as f:
+    for x in st["sites"]:
+        f.write(f'[[sites]]\nid = {x["id"]}\nscript = "{x["script"]}"\n')
+    for r in st["rtt"]:
+        f.write(f'[[rtt]]\nfrom = {r["from"]}\npeer = {r["peer"]}\nmedian_ms = {r["median_ms"]}\nat = 1\n')
+print(f"recorded site {sc}")
 EOF
 # node: seed.mjs writes the seed's keys and heads (set A refuses a repository create, as the edge does, unless the
 # edge was deployed with 32.13); deploy-edge.mjs records FORMATS_ENABLED; the rest succeed.
@@ -228,7 +263,7 @@ export PATH=$D/bin:$PATH REAL_G GRAFTYARD_CF_API=$API G=$D/bin/graftyard EDGE_UR
   CF_ZONE_ID=z CF_WORKERS_SUBDOMAIN=drill P=graft-m7f GIT_CLONE=$D/bin/clone WATCHDOG_START=$D/bin/wdstart \
   WATCHDOG_STOP=$D/bin/wdstop PROBE_KEYSCAN=$D/bin/keyscan PROBE_HTTP=$D/bin/http REVERT_SLEEP=1 POST_MAX=20 \
   CHAIN_POLL=1 CHECK_EVERY=5 PLAN_SLEEP=1 PLAN_WAIT_MAX=25 HEAD_SHA=f32a5329a580b45f652cba58ac1ebe6a442b11cd \
-  BOAT_ADMIN_PORT=${API##*:} HOSTS_FILE=$D/hosts CAUGHT_SLEEP=1 CAUGHT_MAX=8
+  BOAT_ADMIN_PORT=${API##*:} HOSTS_FILE=$D/hosts CAUGHT_SLEEP=1 CAUGHT_MAX=8 SITES_RETRY_SLEEP=1 SITES_PY=$D/sites.py
 APP='{"id":"app1","protocol":"tcp/22","dns":{"type":"CNAME","name":"ssh.graftyard.dev"},"traffic_type":"worker","origin_worker_id":"tag-prod","origin_worker_name":"graft-m3f-edge"}'
 STEPS="push ssh-prep src src-genesis vault seed-a cutoff seed-b s3 plan-wait src-down dst apply check ready hold window-pre window window-post spend down"
 fail=0
@@ -257,7 +292,7 @@ if [ "${DRIVER:-f309}" = f309b ]; then
   STEPS="push ssh-prep src src-genesis boat up caught seed-a cutoff seed-b caught-b loss export s3 dst apply check ready hold window-pre window window-post spend down"
   runb() { # $1 case, $2 boat mode
     mkdir -p "$L"; echo drilltag >"$L/image.tag"; echo "$2" >"$S/boat"; : >"$D/hosts"
-    rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head,amp.calls}; echo "{\"app\": $APP}" >"$S/state.json"
+    rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head,amp.calls,g.calls,rttmissed-*}; echo "{\"app\": $APP}" >"$S/state.json"
     (cd "$R" && PLAN=dir timeout 900 bash tests/m7/wp7/f309b.sh chain $STEPS >"$D/$1.chain.out" 2>&1); echo $?
   }
   # The lifeboat's services started at `up` and stopped at `down`, the hosts lines gone, and the source torn down by
@@ -311,6 +346,28 @@ if [ "${DRIVER:-f309}" = f309b ]; then
   fresh noseb; rc=$(runb noseb noseb)
   check noseb 1 "STOP: set B is not on the lifeboat|chain: exit 3, tearing down" "loss: edge and feed blocked|w0: PUT" "$rc"
   boat_ok noseb 1
+
+  # The destination's bring-up (F309's seventh start, 2026-12-08: a join's 500 and a pair unmeasured reached genesis).
+  # joinfail: site c's add fails every time; the row stops at dst after 3 tries, no destination genesis.
+  dg() { grep -c "/k-$1/dst genesis" "$S/g.calls"; }
+  tries() { grep -c "sites add --script graft-m7l-dst-site-c" "$S/g.calls"; }
+  fresh joinfail; rc=$(SITE_FAIL=dst-c runb joinfail ok)
+  check joinfail 1 "dst: sites add graft-m7l-dst-site-c failed 3 times; no genesis|chain: exit 1, tearing down" "MARK T2|w0: PUT" "$rc"
+  boat_ok joinfail 1
+  [ "$(tries)" = 3 ] && [ "$(dg joinfail)" = 0 ] && echo "  joinfail: 3 tries of site c, no destination genesis" \
+    || { echo "  joinfail: $(tries) tries of site c, $(dg joinfail) geneses"; fail=1; }
+  # rttmiss: the first latency check leaves pair 1-2 unmeasured; one more `sites add` measures it and the row runs on.
+  fresh rttmiss; rc=$(RTT_MISS=dst runb rttmiss ok)
+  check rttmiss 0 "MARK T2|w0: PUT|chain: done" "unmeasured" "$rc"
+  boat_ok rttmiss 1
+  grep -q "measured: 0-1 91 ms, 0-2 92 ms, 1-2 93 ms" "$L/dst.log" && [ "$(tries)" = 2 ] && [ "$(dg rttmiss)" = 1 ] \
+    && echo "  rttmiss: pair 1-2 measured by a second add of site c, then one genesis" \
+    || { echo "  rttmiss: $(grep measured: "$L/dst.log" | tail -1), $(tries) adds of site c, $(dg rttmiss) geneses"; fail=1; }
+  # rttnever: pair 1-2 never measured: the row stops after two more checks, no destination genesis.
+  fresh rttnever; rc=$(RTT_MISS=dst-always runb rttnever ok)
+  check rttnever 1 "dst: a site pair is still unmeasured after 2 more latency checks; no genesis|chain: exit 1, tearing down" "MARK T2|w0: PUT" "$rc"
+  boat_ok rttnever 1
+  [ "$(tries)" = 3 ] && [ "$(dg rttnever)" = 0 ] || { echo "  rttnever: $(tries) adds of site c, $(dg rttnever) geneses"; fail=1; }
 
   fresh endby; mkdir -p "$L"
   out=$(cd "$R" && END_BY=$(date -u -d "@$(( $(date +%s) + 1000 ))" +%FT%TZ) WINDOW_AT=$(date -u -d "@$(( $(date +%s) + 600 ))" +%FT%TZ) \

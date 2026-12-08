@@ -14,7 +14,7 @@
 # builds the sshfront image and deploys the destination with the SSH front ($SIMG, $STORE and $K/hostkeys.json, as
 # m7t.sh); NO_TOKENS=1 applies with --no-tokens; CAUGHT_CHAINS (4096) is how many chains `caught` waits for, 1 for a
 # source with no precreate. Test seams for tests/m7/wp7/chaindrill.sh: EDGE_URL_BASE (every edge's URL), HOSTS_FILE
-# (the hosts file `loss` writes), BOAT_ADMIN_PORT, CAUGHT_SLEEP and CAUGHT_MAX.
+# (the hosts file `loss` writes), BOAT_ADMIN_PORT, CAUGHT_SLEEP, CAUGHT_MAX and SITES_RETRY_SLEEP.
 set -uo pipefail
 root=${M7P_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
 P=${P:-graft-m7b}; tag=${P#graft-}; L=${L:-$HOME/.cache/$tag}; K=${K:-$HOME/.$P}
@@ -39,16 +39,44 @@ gate() { # $1: dollars; exits 3 past it
   local s; s=$(spend); echo "spend $s" | ts | tee -a "$L/spend.log"
   python3 -c 'import json,sys; sys.exit(3 if json.loads(sys.argv[1])["prefix_usd"] > float(sys.argv[2]) else 0)' "$s" "$1"
 }
+# measured <install.toml>: three sites, and a round-trip reading for each of their three pairs (either direction), as
+# genesis's placement check needs. Prints the readings, or what is missing, and fails then.
+measured() {
+  python3 - "$1" <<'PY2'
+import sys, tomllib
+t = tomllib.load(open(sys.argv[1], "rb"))
+ids = sorted(s["id"] for s in t.get("sites", []))
+got = {frozenset((r["from"], r["peer"])): r["median_ms"] for r in t.get("rtt", [])}
+pairs = [(a, b) for i, a in enumerate(ids) for b in ids[i + 1:]]
+miss = [f"{a}-{b}" for a, b in pairs if frozenset((a, b)) not in got]
+if len(ids) != 3 or miss:
+    sys.exit(f"measured: {len(ids)} sites, unmeasured pairs {miss}")
+print("measured: " + ", ".join(f"{a}-{b} {got[frozenset((a, b))]} ms" for a, b in pairs))
+PY2
+}
 install_side() { # $1: src|dst
   local d=$K/$1
   [ -f "$d/customer.key" ] || { openssl genpkey -algorithm ed25519 -out "$d/customer.key" 2>/dev/null; openssl pkey -in "$d/customer.key" -pubout -out "$d/customer.pub" 2>/dev/null; }
   [ -f "$d/bed.token" ] || { python3 -c 'import secrets;print(secrets.token_hex(24))' >"$d/bed.token"; chmod 600 "$d/bed.token"; }
   (cd "$d" && "$G" --config install.toml init --account "$CLOUDFLARE_ACCOUNT_ID" --zone "git-$tag-$1.example" --customer-key customer.pub) || return 1
+  # Each site's `sites add` until it exits 0, at most 3 tries: its latency check's joins answered 200 (a join that
+  # answers otherwise fails the add). Before this guard the loop's status was its last `sleep`'s, so a site that failed
+  # all three passed; F309's seventh start (2026-12-08 17:19Z) reached genesis with a join's 500 and a pair missing.
+  local s try ok
   for s in a:enam b:weur c:apac; do
+    ok=""
     for try in 1 2 3; do
-      (cd "$d" && "$G" --config install.toml sites add --script "$P-$1-site-${s%%:*}" --region "${s#*:}" --bundle "$root/workers/site/build" --image "$IMG") && break
-      sleep 65   # R2's same-name recreation wait (10073) after a rolled-back add
-    done || return 1
+      (cd "$d" && "$G" --config install.toml sites add --script "$P-$1-site-${s%%:*}" --region "${s#*:}" --bundle "$root/workers/site/build" --image "$IMG") && { ok=1; break; }
+      [ $try = 3 ] || sleep "${SITES_RETRY_SLEEP:-65}"   # R2's same-name recreation wait (10073) after a rolled-back add
+    done
+    [ -n "$ok" ] || { mark "$1: sites add $P-$1-site-${s%%:*} failed 3 times; no genesis"; return 1; }
+  done
+  # All three pairs measured before genesis, which refuses an unmeasured pair: a `sites add` again measures every
+  # pair still missing (`missing_pairs`), at most twice more.
+  for try in 1 2 3; do
+    measured "$d/install.toml" && break
+    [ $try = 3 ] && { mark "$1: a site pair is still unmeasured after 2 more latency checks; no genesis"; return 1; }
+    (cd "$d" && "$G" --config install.toml sites add --script "$P-$1-site-c" --region apac --bundle "$root/workers/site/build" --image "$IMG")
   done
   sites_json "$1"
   # $L/formats.txt if the row put one there, else the committed list (m7t.sh's, after graft-m7f's empty one).
