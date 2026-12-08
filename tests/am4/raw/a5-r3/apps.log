@@ -1,0 +1,34 @@
+2026-12-08T06:03:51Z
+392ea2136
+graft-m4a today $0.87 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0; the row $0.0 (stop $1)
+  graft-m4a-MCP_APP_KEY_A: written to Secrets Store store <install-store> (<install-store>); no copy kept
+  graft-m4a-MCP_CLIENT_SECRET_A: written to Secrets Store store <install-store>
+  graft-m4a-INSIGHTS_APP_KEY_A: written to Secrets Store store <install-store> (<install-store>); no copy kept
+  graft-m4a-MCP_SEAL_KEY_A: written to Secrets Store store <install-store>
+wrote ~/.graft-m4a/a5-r3/apps/apps.json (public keys and the client secret's hash only)
+no operator route yet (R14): send the two ClaimSlug requests in ~/.graft-m4a/a5-r3/apps/apps-claims.request.json, then run `graftyard apps init --app-ids <graftyard-mcp id>,<graftyard-insights id> --out ~/.graft-m4a/a5-r3/apps`
+apps init exit 0
+2026-12-08T06:04:05.805Z ClaimSlug (graftyard-mcp) on names:915: Taken
+graftyard-mcp 3670016
+2026-12-08T06:04:07.511Z ClaimSlug (graftyard-insights) on names:619: Taken
+graftyard-insights 3735552
+graftyard-mcp 3670016 graftyard-insights 3735552
+wrote 7 commands to ~/.graft-m4a/a5-r3/apps/apps-register.request.json: graftyard-mcp is App 3670016, graftyard-insights App 3735552
+2026-12-08T06:04:10.912Z PutApp (graftyard-mcp) on authz:1: ok
+2026-12-08T06:04:12.566Z RegisterApp (graftyard-mcp) on names:689: ok
+2026-12-08T06:04:14.198Z RegisterClient (graftyard-mcp) on names:371: ok
+2026-12-08T06:04:14.646Z PutAgentApp (graftyard-mcp) on authz:1: ok
+2026-12-08T06:04:15.215Z PutApp (graftyard-insights) on authz:1: ok
+2026-12-08T06:04:17.279Z RegisterApp (graftyard-insights) on names:347: ok
+2026-12-08T06:04:19.023Z RegisterClient (graftyard-insights) on names:545: ok
+{"app":3670016,"slug":"graftyard-mcp","callbacks":["https://graft-m4a-mcp.<sub>.workers.dev/callback"],"client_secrets":1}
+{"app":3735552,"slug":"graftyard-insights","callbacks":[],"client_secrets":0}
+install-account secrets: ["graft-m4a-INSIGHTS_APP_KEY_A","graft-m4a-MCP_APP_KEY_A","graft-m4a-MCP_CLIENT_SECRET_A","graft-m4a-MCP_SEAL_KEY_A"]
+agents-account secrets named MCP or INSIGHTS: []
+Current Version ID: 538f927a-3ba6-48f3-9987-5f8860d8650a
+   Compiling thiserror v2.0.21
+Current Version ID: 951b0452-4d03-4226-84d3-192d2ba81bf3
+{"script":"graft-m4a-mcp","created_on":"2026-12-08T06:05:26.730015Z","versions":["951b0452 100"]}
+{"script":"graft-m4a-mcp-aux","created_on":"2026-12-08T06:04:26.616357Z","versions":["538f927a 100"]}
+prm 200
+cimd 200

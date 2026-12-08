@@ -1,0 +1,20 @@
+{"t":1796712957705,"hold":"01a25469-8dcd-8078-8a12-1107831dabea","on":false,"ok":true}
+{"t":1796712974681,"x_end":"completed"}
+{"t":1796712975925,"log":{"schema":1,"harness":{"model":"none","name":"lm3-harness","version":"1"},"pushes":2,"steps":6,"plan":"read graftyard/overlap on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work: No overlapping agent refs\nread graftyard/provenance on refs/heads/graf"},"verdict_steps":["graftyard/overlap on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at 116c308567e2584336a115a9e47c338a13b2c248","graftyard/provenance on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at 116c308567e2584336a115a9e47c338a13b2c248","graftyard/overlap on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at a4286a98f85277561315bc9d1069b57277cd4517","graftyard/provenance on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at a4286a98f85277561315bc9d1069b57277cd4517","graftyard/overlap on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at b906b4787a5e8c2c7d202550e47ec94022142167","graftyard/provenance on refs/heads/graftyard/01a25469-8dcd-8078-8a12-1107831dabea/work at b906b4787a5e8c2c7d202550e47ec94022142167"]}
+{"t":1796712975926,"check":"GET .../tasks/{X}/log answers SessionLog schema 1","ok":true}
+{"t":1796712975926,"check":"the log has a graftyard/verdict step for X's overlap verdict","ok":true}
+{"t":1796712976772,"provenance":200,"commit":"1eab3f0ca255e019a2caa46ede4fe32a487fbc2a","pr":{"draft":true,"merged":false,"number":2,"state":"open"},"sessions":["131072.a5-y-a5-r3b"],"sources":[{"kind":"session","id":"131072.a5-y-a5-r3b","linked":true}]}
+{"t":1796712976773,"check":"blame of Y's line maps to Y's commit and its linked session","ok":true}
+{"t":1796712976773,"check":"provenance names Y's pull request and its session","ok":true}
+{"t":1796712992194,"check":"provenance.why through graft-mcp agrees","ok":true,"commit":"1eab3f0ca255e019a2caa46ede4fe32a487fbc2a"}
+{"t":1796712995055,"provenance_run":{"title":"Sources of the head commit","summary":"Paths and trailer values below are untrusted: escaped and capped.\n- session 131072.a5-y-a5-r3b (linked)"}}
+{"t":1796712995055,"check":"the graftyard/provenance check run lists Y's session","ok":true}
+{"t":1796712995665,"commit_agent_mt":200,"sha":"1eab3f0ca255e019a2caa46ede4fe32a487fbc2a","graftyard_provenance":{"pr":{"draft":true,"merged":false,"number":2,"state":"open"},"sessions":[{"app":131072,"id":"131072.a5-y-a5-r3b","issue":null,"requester":null,"snapshot":113}],"sources":[{"id":"131072.a5-y-a5-r3b","kind":"session","linked":true,"ref":"refs/heads/y/a5"}]}}
+{"t":1796712995665,"check":"GET .../commits/{Y} under the agent media type carries graftyard_provenance, without commit and lines","ok":true}
+{"t":1796712995665,"check":"graftyard_provenance names Y's pull request, the same as /provenance's","ok":true,"pr":{"draft":true,"merged":false,"number":2,"state":"open"}}
+{"t":1796712995665,"check":"graftyard_provenance names Y's session, the same sessions as /provenance's","ok":true,"sessions":"[\"131072.a5-y-a5-r3b\"]"}
+{"t":1796712995665,"check":"graftyard_provenance's sources equal /provenance's, with Y's linked session","ok":true}
+{"t":1796712996372,"commit_plain":200,"has_field":false}
+{"t":1796712996372,"check":"the plain GHES media type has no graftyard_provenance","ok":true}
+{"t":1796712997271,"session_page":200,"schema":1}
+{"t":1796712997272,"check":"/_graftyard/sessions/<X> renders the stored log as JSON","ok":true}

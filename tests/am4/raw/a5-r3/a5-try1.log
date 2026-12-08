@@ -1,0 +1,40 @@
+2026-12-08T06:10:15Z
+392ea2136
+graft-m4a today $0.88 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0; the row $0.01 (stop $1)
+2026-12-08T06:10:22.031Z {"x_create":201,"id":"01a25446-466a-8dd3-8383-5f568d26ba82"}
+2026-12-08T06:10:25.913Z {"hold":"01a25446-466a-8dd3-8383-5f568d26ba82","on":true,"ok":true}
+2026-12-08T06:10:53.263Z {"check":"X runs","ok":true}
+2026-12-08T06:16:56.679Z {"timeout":"X's first push","ms":360000}
+2026-12-08T06:16:56.680Z {"check":"X's push of pkg/auth/session.go is on its work branch","ok":false,"head":null}
+2026-12-08T06:16:57.572Z {"x_leases":[{"paths":["**"],"mode":"shared"}]}
+2026-12-08T06:16:58.382Z {"flag":200,"kind":"third_party","confine":"refs/heads/y/**"}
+2026-12-08T06:17:04.340Z {"y_create":201,"id":"131072.a5-y-a5-r3"}
+2026-12-08T06:17:06.001Z {"y_ghs":422}
+2026-12-08T06:17:08.629Z {"y_lease":201,"overlaps":[{"paths":["**"],"mode":"shared"}]}
+2026-12-08T06:17:08.630Z {"check":"Y's Shared acquire answer lists X's lease","ok":true}
+2026-12-08T06:17:15.922Z {"y_push":true,"head":"374a22a0dc9e1a513f5de768e93439c4bafad4cc"}
+2026-12-08T06:17:15.922Z {"check":"Y's push under refs/heads/y/** is accepted","ok":true}
+2026-12-08T06:17:19.131Z {"overlap_run":{"conclusion":"neutral","external_id":"refs/heads/y/a5","title":"1 overlapping ref(s), worst path_overlap","summary":"Paths and trailer values below are untrusted: escaped and capped.\n- refs/heads/graftyard/01a25446-466a-8dd3-8383-5f568d26ba82/work: path_overlap"},"ms":3209}
+2026-12-08T06:17:19.131Z {"check":"a neutral graftyard/overlap check run on Y's head before any pull request","ok":true,"ms":3209}
+2026-12-08T06:17:19.131Z {"check":"the check run names Y's ref in external_id","ok":true,"external_id":"refs/heads/y/a5"}
+2026-12-08T06:17:19.131Z {"check":"the overlap check lists X's ref","ok":true,"summary":"Paths and trailer values below are untrusted: escaped and capped.\n- refs/heads/graftyard/01a25446-466a-8dd3-8383-5f568d26ba82/work: path_overlap"}
+2026-12-08T06:17:19.131Z {"check":"the check run lands within 30 s of Y's push (Build order target)","ok":true,"ms":3209}
+2026-12-08T06:17:19.132Z {"incomplete":"the overlap verdict is not conflict: 1 overlapping ref(s), worst path_overlap"}
+2026-12-08T06:17:19.450Z {"overlaps":200,"x":{"verdict":"path_overlap","shared_paths":["**"],"last_push":"fb83cc57a83eeae947b9d392c39a9ae9d25d95ef"}}
+2026-12-08T06:17:19.450Z {"check":"/overlaps of Y lists X with the shared path and a verdict","ok":false}
+2026-12-08T06:17:37.750Z {"check":"coordination.overlaps through graft-mcp equals the edge's answer","ok":true,"status":200,"verdict":"path_overlap"}
+2026-12-08T06:17:41.483Z {"feed_verdict":{"ref":"refs/heads/y/a5","type":"verdict","verdict":"path_overlap"}}
+2026-12-08T06:17:41.483Z {"check":"the feed carries Y's verdict, the same as /overlaps'","ok":true}
+2026-12-08T06:17:44.243Z {"y_pr":200,"n":2}
+2026-12-08T06:20:47.335Z {"timeout":"Y's labels","ms":180000}
+2026-12-08T06:20:48.234Z {"labels":null,"x_pr":1}
+2026-12-08T06:20:48.234Z {"check":"Y's pull request carries agent:<app> and overlap:<cluster>","ok":false,"labels":null}
+2026-12-08T06:20:48.910Z {"graftyard_overlaps":{"same_issue":[],"with":[{"pr_number":null,"ref":"refs/heads/graftyard/01a25446-466a-8dd3-8383-5f568d26ba82/work","verdict":"path_overlap"}]}}
+2026-12-08T06:20:48.910Z {"check":"graftyard_overlaps under the agent media type lists X","ok":true}
+2026-12-08T06:20:49.423Z {"check":"the plain GHES media type has no graftyard_overlaps","ok":true}
+2026-12-08T06:20:50.098Z {"x_head2":"fb83cc57a83eeae947b9d392c39a9ae9d25d95ef","x_overlap":{"external_id":"refs/heads/graftyard/01a25446-466a-8dd3-8383-5f568d26ba82/work","title":"No overlapping agent refs"}}
+2026-12-08T06:20:50.098Z {"check":"X's new head has its own overlap check run, external_id X's ref","ok":true}
+Terminated                 A5_REGISTER=$A/apps/apps-register.request.json A5_APPS=$A/app-ids node tests/am4/hosted/a5.mjs "$STEP" "$O" "a5-$TAG" "$K/ctrl.token" "$FRONT_URL"
+a5 exit 143
+agents-account secrets named MCP or INSIGHTS: []
+graft-m4a today $0.99 (row start $0.87); graft-agents-m4a- since 2026-12-08T06:03:52Z $0.01; the row $0.13 (stop $1)

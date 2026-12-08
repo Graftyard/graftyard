@@ -169,8 +169,29 @@ edge)
     spend
   } 2>&1 | log ;;
 agents)
+  # SLOTS=1 (r3): the Release view holds AgentsAppKey and WorkspaceAppKey at slot 1 since LF-19 (2026-12-04), so a
+  # controller bound to slot A alone refuses every git call ("no WORKSPACE App key bound for slot WORKSPACE_APP_KEY_1").
+  # As fork-row.sh's `agents2`: slot B of both Apps staged and both rotate PutApps committed after `infra`, and
+  # every script bound to slots A and B; `hook` stays last, since a PutApp clears graftyard-agent's webhook.
   { stopped && { echo "not run: past the stop"; exit 3; }
-    for s in init register keys infra taskbox controller front FRONTB probe-deploy install hook; do
+    P=graft-agents-m4a
+    TB_SLOTS="{\"AGENT_APP_KEY\": [\"$P-AGENTS_APP_KEY_A\", \"$P-AGENTS_APP_KEY_B\"], \"WORKSPACE_APP_KEY\": [\"$P-WORKSPACE_APP_KEY_A\", \"$P-WORKSPACE_APP_KEY_B\"]}"
+    [ "${SLOTS:-0}" = 1 ] && export TB_EXTRA="{\"slots\": $TB_SLOTS}" FRONT_SLOTS=$P-AGENTS_APP_KEY_A,$P-AGENTS_APP_KEY_B
+    for s in init register keys infra ROTATE taskbox controller front FRONTB probe-deploy install hook; do
+      if [ $s = ROTATE ]; then
+        [ "${SLOTS:-0}" = 1 ] || continue
+        read -r app ws <"$K/app-ids"
+        for a in graftyard-agent:$app graftyard-workspace:$ws; do
+          rm -f "$K/agents/agents-rotate-${a%%:*}.request.json"
+          CLOUDFLARE_ACCOUNT_ID=$CLOUDFLARE_RUNNER_ACCOUNT_ID CLOUDFLARE_API_TOKEN=$CLOUDFLARE_RUNNER_API_TOKEN \
+            "$G" --config "$W/install.toml" agents rotate --app "${a%%:*}" --app-id "${a##*:}" \
+            --account "$CLOUDFLARE_RUNNER_ACCOUNT_ID" --out "$K/agents" >/dev/null 2>&1; e=$?
+          echo "rotate ${a%%:*} exit $e"; [ $e -eq 0 ] || break 2
+          node -e "import('./tests/am1/hosted/lib.mjs').then(async ({must}) => { const [r] = JSON.parse(require('fs').readFileSync('$K/agents/agents-rotate-${a%%:*}.request.json')); const o = await must(r.chain, r.cmd); console.log('PutApp (${a%%:*}): ' + (o?.ok ? 'ok' : 'refused')); })" ||
+            { echo "PutApp ${a%%:*} failed"; e=1; break 2; }
+        done
+        continue
+      fi
       if [ $s = FRONTB ]; then
         HARNESS_REPO=m3org/a5-$TAG HARNESS_PUSHES=2 HARNESS_INTERVAL=180 HARNESS_FILE=pkg/auth/session.go FRONTB=1 \
           bash tests/am3/hosted/kill-row.sh "a5-$TAG" taskbox >/dev/null 2>&1
@@ -180,6 +201,7 @@ agents)
         bash tests/am3/hosted/kill-row.sh "a5-$TAG" $s >/dev/null 2>&1; e=$?
       echo "kill-row $s exit $e"; [ $e -eq 0 ] || break
     done
+    jq -c '.slots' "$K/taskbox.json"
     jq -c '.harness' "$K/taskbox.json"
   } 2>&1 | log ;;
 repo | install | a5 | y | feed | a6)
