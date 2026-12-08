@@ -1,0 +1,7 @@
+2026-12-08T04:30:29Z
+24bab951c
+PUT builtin: 204
+GET instance-auth: {"type":"builtin"}
+InstanceAuth equals the row's before
+alice's password sign-in: 200; ldaprow1's LDAP sign-in: 401
+2026-12-08T04:30:38Z

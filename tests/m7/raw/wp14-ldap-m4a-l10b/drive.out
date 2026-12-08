@@ -1,0 +1,9 @@
+2026-12-08T04:29:57Z
+24bab951c
+2026-12-08T04:29:58Z graft-m4a since site $0.0 (cap $0.25)
+ok   PUT instance-auth (ldaps 636): 204 (2564 ms)
+ok   L1 GET instance-auth: 200 ldap integrator-9129834.ldap.okta.com:636 ldaps, bind_password_set true, password field false
+ok   ldaprow1 signs in before the suspension: 200 (5761 ms)
+ok   L10 suspended by the site admin: PUT 204, sign-in 401; unsuspended: DELETE 204, sign-in 200
+all passed
+2026-12-08T04:30:24Z

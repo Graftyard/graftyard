@@ -1,0 +1,8 @@
+2026-12-08T04:32:14Z
+24bab951c
+shardkill deployed: https://graft-m4a-shardkill.<sub>.workers.dev
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+shardkill deleted: True
+sweep exit 0
+2026-12-08T04:32:34Z

@@ -1,0 +1,10 @@
+2026-12-08T04:29:37Z
+24bab951c
+2026-12-08T04:29:37Z graft-m4a since site $0.0 (cap $0.25)
+install account 1 names itself ghe
+minted m3-admin's PAT (0600, not printed)
+GET /user with the PAT: 200 m3-admin site_admin true
+InstanceAuth now: {"type":"builtin"}
+SCIM setting now: {"enabled":false}
+seeded alice = 7870001 (a web password, no SAML link)
+2026-12-08T04:29:56Z
