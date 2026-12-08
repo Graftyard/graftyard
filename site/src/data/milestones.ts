@@ -236,6 +236,7 @@ const plan: Milestone[] = [
         'Leaving single-site evaluation mode under write load: every system group and owner moved to three sites, all 12,320 registry rows name the new sites, 18,251 of 18,251 acknowledged writes read back, and a vendor-signed move and a return to one site were refused' + row('BF-64'),
         'No failed write during the move to three sites: 13,907 of 13,907 writes answered through every step of the 59-minute move, each matched to the install\'s own request log, with writes arriving steadily throughout' + row('BM-7'),
         'Cloning over SSH from an install restored from the vault: with ssh.graftyard.dev pointed at the restored install, a kept key cloned the restored repository at its latest commit and the copy checked clean, a key added after the cutoff was refused, and the route returned to production in 39 s' + row('BM-7'),
+        'Cloning over SSH from an install restored from a lifeboat export after its source was torn down: 25 of 25 chains byte for byte, a kept key cloned at the latest commit and checked clean, a key removed after the cutoff was refused, and the route returned to production in 51 s' + row('BM-7'),
       ] },
       { title: 'Passed on a local test bed', items: [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
