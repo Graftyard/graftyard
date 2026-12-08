@@ -204,6 +204,23 @@ for (const u of MAPPED) {
 writeFileSync(join(OUT, "accounts.json"), JSON.stringify(Object.fromEntries(MAPPED.map((u) => [u.login, u.id]))));
 console.log("mapped accounts m7yc and m7yw seeded");
 
+// F335 (6): `graftyard admin name-install` names the install account `ghe` through the same route, and a second send
+// joins. Asked as `GHE`, the user's login is the account's recorded login, so `ghe` shows that SetAccountLogin committed.
+if (!existsSync(join(OUT, "import", "name-install.json"))) {
+  mkdirSync(join(OUT, "import"), { recursive: true });
+  const r = spawnSync(CLI, ["admin", "name-install", "--login", "ghe", "--out", join(OUT, "import", "name-install.json")],
+    { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`graftyard admin name-install: ${r.stdout}${r.stderr}`);
+}
+const named = await send("name-install.json");
+const namedAgain = await send("name-install.json");
+const ghe = await api("GET", "/users/GHE", "m7yc");
+check("admin name-install names the install account ghe, and a second send joins it",
+  JSON.stringify(named.outs) === JSON.stringify([{ Account: INSTALL }, "Done"])
+  && JSON.stringify(namedAgain.index) === JSON.stringify(named.index)
+  && ghe.status === 200 && ghe.body?.id === INSTALL && ghe.body?.login === "ghe" && ghe.body?.type === "Organization",
+  { outs: named.outs, index: named.index, again: namedAgain.index, status: ghe.status, login: ghe.body?.login });
+
 // ---- 2. Claims, then the accounts stage
 const A = ["--accounts", join(OUT, "accounts.json")];
 if (!existsSync(join(OUT, "claimed.json"))) {

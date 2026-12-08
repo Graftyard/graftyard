@@ -861,6 +861,15 @@ enum AdminCmd {
         #[arg(long, default_value = "bootstrap.request.json")]
         out: PathBuf,
     },
+    /// Writes the install account's login claim (as an org) and its `SetAccountLogin`, which SCIM's `{enterprise}`
+    /// names; send the file with `graftyard import send`.
+    NameInstall {
+        /// The install account's login, such as `ghe`.
+        #[arg(long)]
+        login: String,
+        #[arg(long, default_value = "name-install.json")]
+        out: PathBuf,
+    },
     /// Restores a deleted repository (`owner/name`) or account (`login`) before its `retain_until`, as the site admin
     /// whose token is in `--token-file`: an audited API call that names the admin and the reason (M7-WP13).
     Undelete {
@@ -1474,6 +1483,7 @@ fn run(cli: Cli) -> Res<()> {
         Cmd::Admin { cmd: AdminCmd::Bootstrap { account, link_out, out } } => {
             admin::bootstrap(account, &link_out, &out)
         }
+        Cmd::Admin { cmd: AdminCmd::NameInstall { login, out } } => admin::name_install(&login, &out),
         Cmd::Admin { cmd: AdminCmd::Undelete { target, reason, edge, token_file } } => {
             admin::undelete(&target, &reason, &edge, &token_file)
         }

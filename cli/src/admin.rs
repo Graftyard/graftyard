@@ -15,6 +15,10 @@
 //!   the leader checks the admin and records them with the reason (M7-WP13).
 //! - `mint-key step` says what the rotation does next (`rotation_step`): wait, switch the secret with the customer's
 //!   Wrangler login, or retire the old `kid`, whose `PutVerifyingKey { retired }` it plans.
+//! - `admin name-install` names the install account (F335 (6)): SCIM's `{enterprise}` is its login, and neither the
+//!   genesis nor the install day claims one. It writes the login's `ClaimLogin` as an org for the install account,
+//!   then `SetAccountLogin`, as one request file that `graftyard import send` signs and commits through the import
+//!   route, in order, so the second reads the committed claim.
 
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -22,11 +26,13 @@ use std::path::Path;
 
 use graftyard_identity::stateless::{KeyEpoch, RotationStep, SigningSecret, rotation_step};
 use graftyard_identity::{
-    CodeKind, Ed25519Public, Kid, SIGN_IN_LINK_TTL, ScopeSet, TokensCmd, TokensOp, code_hash, shard_of_hash,
+    AccountKind, CodeKind, Ed25519Public, Kid, Login, NamesOp, SIGN_IN_LINK_TTL, ScopeSet, TokensCmd, TokensOp,
+    code_hash, install_account, shard_of_hash,
 };
 use graftyard_types::{AccountId, ChainId, CredentialShard, DbId, Timestamp, TokenShard};
 use serde_json::{Value, json};
 
+use crate::apps::Planned;
 use crate::config::{Res, now, random};
 
 /// The link's text: 32 characters of Crockford base32 from 160 random bits.
@@ -137,6 +143,34 @@ pub fn bootstrap(account: i64, link_out: &Path, out: &Path) -> Res<()> {
     Ok(())
 }
 
+/// The install account's login claim, as an org, then its `SetAccountLogin`, each on the shard its leader checks.
+pub fn name_install_requests(login: &str) -> Res<Vec<Value>> {
+    let login = Login::parse(login).map_err(|e| format!("{login}: {e}"))?;
+    if login.key().is_reserved() {
+        return Err(format!("{}: a reserved login, which the leader refuses", login.as_str()));
+    }
+    let account = install_account();
+    let claim = NamesOp::ClaimLogin { login: login.clone(), kind: AccountKind::Org, account: Some(account) };
+    let set = NamesOp::SetAccountLogin { account, login: login.clone() };
+    let note = "Send in order with `graftyard import send`: SetAccountLogin reads the committed claim. A claim the \
+                install account already holds answers Taken by account 1, and the record then changes nothing.";
+    Ok(vec![
+        Planned::names(claim).request(&format!("ClaimLogin ({}, the install account)", login.as_str()), note),
+        Planned::names(set).request("SetAccountLogin (the install account)", note),
+    ])
+}
+
+pub fn name_install(login: &str, out: &Path) -> Res<()> {
+    crate::apps::write_requests(out, &name_install_requests(login)?)?;
+    println!(
+        "wrote the install account's ClaimLogin and SetAccountLogin for {login} to {}; send it with `graftyard import \
+         send {} --key <customer key>`",
+        out.display(),
+        out.display()
+    );
+    Ok(())
+}
+
 pub fn rotate(kid: u32, secret_out: &Path, out: &Path) -> Res<()> {
     let kid = Kid(kid);
     let seed = SigningSecret(random::<32>());
@@ -233,6 +267,79 @@ mod tests {
             fold.apply(e);
         }
         Ok(evs.into_vec())
+    }
+
+    /// Commits each `Names` request in order on its own shard's fold, the claim's shard read as the leader reads a dep.
+    fn commit_names(
+        folds: &mut std::collections::BTreeMap<graftyard_types::NameShard, NamesFold>,
+        reqs: &[Value],
+    ) -> Vec<Result<graftyard_identity::NamesOut, graftyard_identity::NamesErr>> {
+        let mut outs = Vec::new();
+        for r in reqs {
+            let cmd: graftyard_identity::NamesCmd = serde_json::from_value(r["cmd"].clone()).unwrap();
+            let shard = cmd.shard().unwrap();
+            assert_eq!(r["chain"], json!(ChainId::Names(shard)), "on the shard its leader checks");
+            assert!(cmd.cred.is_operator());
+            folds.entry(shard).or_insert_with(|| NamesFold::new(shard));
+            let deps: Vec<(ChainId, IdentityDep)> = cmd
+                .deps(&folds[&shard])
+                .into_iter()
+                .map(|c| {
+                    let ChainId::Names(s) = c else { panic!("{c}") };
+                    (c, IdentityDep::Names(folds.entry(s).or_insert_with(|| NamesFold::new(s)).clone()))
+                })
+                .collect();
+            let fold = folds.get_mut(&shard).unwrap();
+            let s = fold.scratch();
+            let done = cmd.decide(&s, &deps);
+            drop(s);
+            outs.push(done.map(|(evs, out)| {
+                evs.iter().for_each(|e| fold.apply(e));
+                out
+            }));
+        }
+        outs
+    }
+
+    /// F335 (6): the file names the install account under the login, once; a rerun changes nothing, and a login
+    /// another account holds is refused at both steps.
+    #[test]
+    fn name_install_claims_the_login_for_the_install_account_then_records_it() {
+        use graftyard_identity::{NamesErr, NamesOut, NamesRead as _};
+        let install = install_account();
+        let reqs = name_install_requests("ghe").unwrap();
+        let ops: Vec<&str> = reqs.iter().map(|r| r["op"].as_str().unwrap()).collect();
+        assert_eq!(ops, ["ClaimLogin (ghe, the install account)", "SetAccountLogin (the install account)"]);
+        let mut folds = std::collections::BTreeMap::new();
+        let outs = commit_names(&mut folds, &reqs);
+        assert_eq!(outs, [Ok(NamesOut::Account(install)), Ok(NamesOut::Done)]);
+        let login = |folds: &std::collections::BTreeMap<_, NamesFold>| {
+            folds[&account_shard(install)].account_login(install).map(|l| l.as_str().to_owned())
+        };
+        assert_eq!(login(&folds).as_deref(), Some("ghe"));
+        let key = Login::parse("GHE").unwrap().key();
+        let claimed =
+            folds[&graftyard_identity::name_shard(&graftyard_identity::NameKey::Login(key.clone()))].login(&key);
+        assert_eq!(claimed, Some(graftyard_identity::LoginRow::Claimed { account: install, kind: AccountKind::Org }));
+
+        // A rerun: the claim answers Taken by the install account itself, and the record commits no event.
+        let before = folds.clone();
+        let again = commit_names(&mut folds, &reqs);
+        assert_eq!(again, [Err(NamesErr::Taken { by: install }), Ok(NamesOut::Done)]);
+        assert_eq!(folds, before);
+
+        // A login another account holds: Taken by it, and the record is NotHolder, so the install keeps no login.
+        let mut folds = std::collections::BTreeMap::new();
+        let other = AccountId(DbId(7_100_009));
+        let held =
+            NamesOp::ClaimLogin { login: Login::parse("acme").unwrap(), kind: AccountKind::Org, account: Some(other) };
+        commit_names(&mut folds, &[Planned::names(held).request("ClaimLogin (acme)", "")]);
+        let outs = commit_names(&mut folds, &name_install_requests("acme").unwrap());
+        assert_eq!(outs, [Err(NamesErr::Taken { by: other }), Err(NamesErr::NotHolder)]);
+        assert_eq!(login(&folds), None);
+
+        assert!(name_install_requests("api").unwrap_err().contains("reserved"));
+        assert!(name_install_requests("-ghe").is_err());
     }
 
     #[test]
