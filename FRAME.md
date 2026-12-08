@@ -580,3 +580,12 @@ F309's two morning starts on 2026-12-07 stopped before the window, with producti
 F309's third start passed the vault's first pull, but its destination failed `check.mjs`. The orb's clock ran about 65 s ahead of Cloudflare's, and `m7t.sh`'s cutoff step waits on the orb clock, so set B's writes landed before the cutoff by Cloudflare's clock and the restore rightly kept them. The product was correct. The row tore down with no window, and production was untouched.
 
 - **A fourth start runs on 2026-12-07 once the cutoff step reads Cloudflare's clock** and the whole-chain drill passes a skewed-clock case. The window is the start plus about 105 minutes, no later than 22:00Z (15:00 Arizona), on the same plan and stops. Otherwise the lead re-slots.
+
+### Operator decision, 2026-12-07, F309's seventh window and BF-86's LDAP directory
+
+> "Yes, 11:45 Arizona tomorrow for the F309 window, and go with (A) for LDAP"
+
+F309's sixth start opened its window at 22:00Z on 2026-12-07 and reverted cleanly after 28 s, but stopped at w1 on a stale head check in `f309.sh`, so the removed key's refusal (w2) and the second keep clone (w3) did not run (`tests/m7/results/f309-window-plan.md`, "The sixth start: a window, stopped at w1"). The fix is on main. BF-86's LDAP sign-in is built and passes locally against GLAuth; its hosted row needed a directory reachable from Workers' `connect()`.
+
+- **F309's seventh window: 2026-12-08 at 18:45Z (11:45 Arizona)**, from main with the w1 fix, on the same plan and stops: $3, at most 10 minutes, and the automatic revert. The whole SSH line (w1, w2 and w3) runs in that one window. If the pair has not reached hold by 18:45Z, the row tears down and does not open late.
+- **BF-86's LDAP row uses option (A): Okta's LDAP Interface** on the approved org `integrator-9129834.okta.com` (`integrator-9129834.ldap.okta.com`, LDAPS on 636). The org now serves BF-86's SAML, SCIM and LDAP rows, still at $0. If the Integrator Free plan does not offer the LDAP Interface, the row stops and comes back to the operator; a paid Okta plan is a new cost and needs the operator's approval.
