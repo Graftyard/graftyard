@@ -15821,3 +15821,19 @@ whose edge has one: every BF-65 check passes, and its 157 requests show no 500 a
 **Flip.**
 - **A restore refused for a pack-set race repeats.** If a hosted B0-28 run sees `GcBehind` refuse a restore more than once a day, move the walk after a GC hold.
 - **`REPAIR_TRY` misses a restore.** If an outage longer than a day keeps a repository's leader from answering, raise `REPAIR_TRY` or keep each restore until every named repository answers.
+
+### `dep-hedge-hold`: a dependency read's hedge waits while the isolate's earlier reads are overdue too, 2026-12-08
+
+**Status.** Built at $0 on branch `f334-hedge-hold`, the lead's ruling after F334's single-entry trace. A `crates/lookup` change, linked by the site and the edge; only the site's dependency reads (`call_hedged`) use it. It ships on the next site day.
+
+**Decision.** `dep_read` (`crates/lookup/src/lib.rs`) keeps each dependency read it has not finished in a per-isolate table (`DEP_OPEN`), with its start and the time its hedge is due. When a read's hedge delay (`dep_hedge_after`) passes, it sends the second request only if no other read in the table began no later than it and is past its own due time (`dep_hedge_held`). Otherwise it looks again after another delay. The table entry goes when the read ends or is dropped.
+
+**Why.** The trace on graft-m7cal (`tests/m7/results/m7-wp4-bf62.md`, "F334 single-entry trace") found that a batch's reads leave `read_deps` in one turn and reach their shard leaders p50 1.75 s later at 50/s (31 ms idle), and the shard leaders answer in p50 0 ms. The wait is on the leader's way out, and 28% of reads at 50/s and 42% at 100/s sent a second request into the same queue [measured]. Reads that are overdue together say that queue is backed up, and a second request cannot get past it [inference]. F83's case, one read held at its callee while the isolate's other reads were served at once, is a lone overdue read, which still hedges at its delay.
+
+**What it beat.**
+- **No hedge above a fixed count of open reads.** Under load the leader always has many reads open, most of them inside their delay, so a count says nothing about whether they are late.
+- **Removing the hedge.** F83's lone held read stalled a group 5.2 s (`dep-hedge`).
+
+**Evidence.** `a_burst_of_overdue_dependency_reads_holds_its_hedges_and_a_lone_slow_read_still_hedges` (`crates/lookup/src/lib.rs`): five reads all answered at 1.75 s send no second request; of five, the one left after the rest answered hedges at its next look; a lone read held 4 s hedges at its delay; a read beside another still in its delay hedges at its delay. `tests/m0carried/plant35.py` mutants 5 to 9 (no hold, a hold that never looks again, any open read holds, a read holds itself, an ended read stays open): 10 of 10 caught with the old mutants. The calibration row in the same shape as the trace (50 and 100/s) judges it on cycle time and hedge share.
+
+**Flip.** The row's hedge share falls and `deps:all` or the cycle does not, so the second requests cost nothing the queue noticed: keep it only if it cuts the leader's calls. Or a hosted F83 case where a held read waited behind overdue reads that were not its isolate's backlog: hold only on reads to other chains.

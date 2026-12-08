@@ -16,8 +16,8 @@ TEST = ['cargo', 'test', '-q', '-p', 'graftyard-lookup', '--', 'dependency_read'
 
 MUTANTS = [
     ('as on main: every chain waits DEP_HEDGE', LOOKUP,
-     '    let got = hedge(read(), delay(dep_hedge_after(chain)), &read).await;',
-     '    let got = hedge(read(), delay(DEP_HEDGE), &read).await;', TEST),
+     '    let wait = dep_hedge_after(chain);',
+     '    let wait = DEP_HEDGE;\n    let _ = dep_hedge_after(chain);', TEST),
     ('a fixed 150 ms for every chain', LOOKUP,
      '        let Some(times) = m.get(&chain).filter(|t| t.len() >= DEP_HEDGE_MIN) else { return DEP_HEDGE };',
      '        let Some(times) = m.get(&chain).filter(|t| t.len() >= DEP_HEDGE_MIN) else { return DEP_HEDGE };\n        let _ = times;\n        return Duration::from_millis(150);', TEST),
