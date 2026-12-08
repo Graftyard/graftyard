@@ -65,7 +65,7 @@ async function scim(method, tail, body) {
   return r;
 }
 const keep = (name, method, path, r) => writeFileSync(join(REPLIES, `scim_${name}.rest.json`),
-  JSON.stringify({ method, path: path.slice("/api/v3".length), status: r.status, body: r.json ?? r.text }));
+  JSON.stringify({ method, path: path.slice("/api/v3".length).replace(/^\/users\/[^/]+$/, "/users/{username}"), status: r.status, body: r.json ?? r.text }));
 const byName = (login) => scim("GET", `/Users?filter=${encodeURIComponent(`userName eq "${login}"`)}`);
 /// Polls `f` every 10 s until `done` holds or `ms` passes; the last answer either way.
 async function until(f, done, ms = 180_000) {

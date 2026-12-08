@@ -271,7 +271,7 @@ chain)
   trap 'exit 143' TERM HUP INT
   trap 'rc=$?; if [ $rc != 0 ]; then mark "chain: exit $rc, tearing down"; bash "$run" down; mark "chain: down exit $?"; fi; touch "$O/chain.ended"' EXIT
   cap=$(row_cap); mark "chain: row cap \$$cap"
-  for s in state site edge seed okta config scimseed provisioning drive restore-auth validate edge-back okta-down pat teardown traps cost; do
+  for s in state site edge seed okta config scimseed provisioning drive scimseed-down restore-auth validate edge-back okta-down pat teardown traps cost; do
     case $s in site) max=1500 ;; edge | edge-back) max=2400 ;; drive) max=2400 ;; provisioning) max=${PROV_MAX:-7800} ;; *) max=600 ;; esac
     max=${DRILL_MAX:-$max}
     if [ "$s" != teardown ] && [ "$s" != cost ]; then

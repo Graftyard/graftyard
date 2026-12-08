@@ -82,7 +82,11 @@ if (OP_ === "up") {
   const E = `${EDGE}/api/v3/scim/v2/enterprises/ghe/Users`;
   const h = { authorization: `token ${pat}`, accept: "application/scim+json", "content-type": "application/scim+json",
     "user-agent": "graftyard-scim-row" };
-  const find = async () => (await (await fetch(`${E}?filter=${encodeURIComponent('userName eq "scimseed"')}`, { headers: h })).json())?.Resources?.[0];
+  const find = async () => {
+    const r = await fetch(`${E}?filter=${encodeURIComponent('userName eq "scimseed"')}`, { headers: h });
+    if (r.status !== 200) throw new Error(`the scimseed lookup answered ${r.status}: SCIM must be on and the PAT live`);
+    return (await r.json())?.Resources?.[0];
+  };
   if (OP_ === "scimseed") {
     const r = await fetch(E, { method: "POST", headers: h, body: JSON.stringify({ schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
       externalId: "graftyard-scimseed", userName: "scimseed", active: true, name: { givenName: "scim", familyName: "seed" },
