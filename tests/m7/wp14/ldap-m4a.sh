@@ -43,7 +43,7 @@ mkdir -p "$O"
 W=$HOME/.graft-m4a; S=$W/ldap; mkdir -p "$S"; chmod 700 "$S"
 WD=graft-m4a-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
 B="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
-ADD=16.5,18.26,20.11
+ADD=16.5,18.26,20.11,20.9
 SCIMSET=https://$WD/api/graftyard/v1/admin/scim
 ROWF=$W/ldap-row.json
 OKTA="python3 $REPO/tests/m7/wp14/okta_ldap.py"

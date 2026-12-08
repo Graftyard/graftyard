@@ -1,0 +1,30 @@
+2026-12-08T03:38:32Z chain: row cap $1.00
+2026-12-08T03:38:33Z chain: state
+2026-12-08T03:38:43Z chain: state exit 0
+2026-12-08T03:38:44Z chain: site
+2026-12-08T03:40:14Z chain: site exit 0
+2026-12-08T03:40:15Z chain: edge
+2026-12-08T03:42:27Z chain: edge exit 0
+2026-12-08T03:42:28Z chain: seed
+2026-12-08T03:42:58Z chain: seed exit 0
+2026-12-08T03:42:59Z chain: okta
+2026-12-08T03:43:09Z chain: okta exit 0
+2026-12-08T03:43:11Z chain: config
+2026-12-08T03:43:21Z chain: config exit 0
+2026-12-08T03:43:23Z chain: scimseed
+2026-12-08T03:43:43Z chain: scimseed exit 0
+2026-12-08T03:43:44Z chain: provisioning
+2026-12-08T03:59:02Z chain: provisioning exit 0
+2026-12-08T03:59:04Z chain: drive
+2026-12-08T04:01:36Z chain: drive exit 0
+2026-12-08T04:01:37Z chain: restore-auth
+2026-12-08T04:01:47Z chain: restore-auth exit 0
+2026-12-08T04:01:48Z chain: validate
+2026-12-08T04:01:58Z chain: validate exit 1
+2026-12-08T04:01:58Z chain: exit 1, tearing down
+2026-12-08T04:01:59Z down: scimseed-down exit 0
+2026-12-08T04:02:43Z down: edge-back exit 0
+2026-12-08T04:02:48Z down: okta-down exit 0
+2026-12-08T04:02:50Z down: pat exit 0
+2026-12-08T04:03:11Z down: teardown exit 0
+2026-12-08T04:03:12Z chain: down exit 0

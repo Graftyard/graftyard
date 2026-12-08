@@ -1,0 +1,21 @@
+2026-12-08T03:43:44Z
+4559dd046
+waiting for ~/workspace/repo/tests/m7/raw/wp14-scim-m4a/provisioning.on (Ben's console step); Okta's /features every minute
+03:43:44 provisioning: off (400 ['Provisioning is not supported.'])
+03:44:44 provisioning: off (400 ['Provisioning is not supported.'])
+03:45:45 provisioning: off (400 ['Provisioning is not supported.'])
+03:46:46 provisioning: off (400 ['Provisioning is not supported.'])
+03:47:47 provisioning: off (400 ['Provisioning is not supported.'])
+03:48:48 provisioning: off (400 ['Provisioning is not supported.'])
+03:49:49 provisioning: off (400 ['Provisioning is not supported.'])
+03:50:49 provisioning: off (400 ['Provisioning is not supported.'])
+03:51:50 provisioning: off (400 ['Provisioning is not supported.'])
+03:52:51 provisioning: off (400 ['Provisioning is not supported.'])
+03:53:52 provisioning: off (400 ['Provisioning is not supported.'])
+03:54:52 provisioning: off (400 ['Provisioning is not supported.'])
+03:55:53 provisioning: off (400 ['Provisioning is not supported.'])
+03:56:54 provisioning: off (400 ['Provisioning is not supported.'])
+03:57:55 provisioning: off (400 ['Provisioning is not supported.'])
+marker: 2026-12-08T03:58:37Z Ben: connected (connector test passed with /api/v3); app features PUSH_NEW_USERS PUSH_PROFILE_UPDATES PUSH_USER_DEACTIVATION REACTIVATE_USERS, no PUSH_PASSWORD_UPDATES; /features answers 400
+03:58:56 provisioning: off (400 ['Provisioning is not supported.'])
+2026-12-08T03:58:56Z

@@ -1,0 +1,22 @@
+2026-12-08T00:54:30Z chain: row cap $1.00
+2026-12-08T00:54:32Z chain: state
+2026-12-08T00:54:42Z chain: state exit 0
+2026-12-08T00:54:43Z chain: site
+2026-12-08T00:56:24Z chain: site exit 0
+2026-12-08T00:56:25Z chain: edge
+2026-12-08T01:02:09Z chain: edge exit 0
+2026-12-08T01:02:11Z chain: seed
+2026-12-08T01:02:41Z chain: seed exit 0
+2026-12-08T01:02:42Z chain: okta
+2026-12-08T01:02:52Z chain: okta exit 0
+2026-12-08T01:02:54Z chain: config
+2026-12-08T01:03:04Z chain: config exit 0
+2026-12-08T01:03:05Z chain: provisioning
+2026-12-08T03:33:07Z chain: provisioning ran past 9000 s, killed
+2026-12-08T03:33:07Z chain: exit 7, tearing down
+2026-12-08T03:33:21Z down: restore-auth exit 0
+2026-12-08T03:34:01Z down: edge-back exit 0
+2026-12-08T03:34:06Z down: okta-down exit 0
+2026-12-08T03:34:10Z down: pat exit 0
+2026-12-08T03:34:31Z down: teardown exit 0
+2026-12-08T03:34:32Z chain: down exit 0

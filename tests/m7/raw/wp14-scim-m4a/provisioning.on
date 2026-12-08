@@ -1,0 +1,1 @@
+2026-12-08T03:58:37Z Ben: connected (connector test passed with /api/v3); app features PUSH_NEW_USERS PUSH_PROFILE_UPDATES PUSH_USER_DEACTIVATION REACTIVATE_USERS, no PUSH_PASSWORD_UPDATES; /features answers 400

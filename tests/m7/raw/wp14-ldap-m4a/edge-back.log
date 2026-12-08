@@ -1,0 +1,12 @@
+2026-12-08T04:10:32Z
+f0cb1c9c2
+before {"script":"graft-m4a-edge","created_on":"2026-12-08T04:07:50.841775Z","versions":["8ad88878 100"]}; edge from TREE 2b97a6de0
+deploy exit 1
+    throw new Error(`cannot list Spectrum apps to check that this deploy keeps SSH on (${e.message}); pass --ssh, or --ssh-off to turn SSH off`);
+Error: cannot list Spectrum apps to check that this deploy keeps SSH on (fetch failed); pass --ssh, or --ssh-off to turn SSH off
+binding diff (plain text):
+after {"script":"graft-m4a-edge","created_on":"2026-12-08T04:07:50.841775Z","versions":["8ad88878 100"]}, FORMATS_ENABLED 62
+edge: ~/workspace/repo/tests/m7/raw/wp14-ldap-m4a/edge-back.deploy.raw names no deployed version (rev throw new Error(`cannot list Spectrum apps to check that this deploy keeps SSH on (${e.message}); pass --ssh, or --ssh-off to turn SSH off`);); the site day's edge deploy did not finish
+edgever exit 3
+plain bindings DIFFER from the row's before
+2026-12-08T04:10:48Z

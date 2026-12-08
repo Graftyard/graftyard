@@ -191,6 +191,17 @@ def preflight(out):
 
 
 def down(out):
+    # The app back on its policy from before (the org's "Any two factors"), then the row's policy deleted.
+    app = ldap_app()
+    if app and os.path.exists(out + ".policy"):
+        before = open(out + ".policy").read().strip()
+        must("app policy back", call("PUT", f"/api/v1/apps/{app['id']}/policies/{before}"))
+        readback()
+        os.remove(out + ".policy")
+    pol = policy_named(PNAME)
+    if pol:
+        must("delete policy", call("DELETE", f"/api/v1/policies/{pol['id']}"), 200, 204, 404)
+        print(f"policy {PNAME}: deleted")
     for name, login in USERS.items():
         u = find(login)
         if u:  # the first DELETE deactivates, the second deletes

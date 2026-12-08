@@ -1,0 +1,9 @@
+2026-12-08T03:33:07Z
+0bea85434
+PUT scim off: 200
+PUT builtin: 204
+GET scim: {"enabled":false}
+GET instance-auth: {"type":"builtin"}
+SCIM off and InstanceAuth equals the row's before
+alice's password sign-in: 200
+2026-12-08T03:33:21Z

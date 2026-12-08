@@ -1,0 +1,69 @@
+2026-12-08T03:59:04Z
+71987e40a
+2026-12-08T03:59:05Z graft-m4a since site $0.04 (cap $1.00)
+npm notice run npx
+npm notice run 'playwright' test -g S[3-9] --reporter=line
+
+Running 7 tests using 1 worker
+
+[1/7] scim.spec.mjs:165:1 › S3 Okta's push creates scimrow1
+scim.spec.mjs:165:1 › S3 Okta's push creates scimrow1
+     scimrow1 assigned to graftyard-scim
+
+ok   after 27 s: filter userName eq "scimrow1" totalResults 1, active true, externalId set
+
+ok   GET /users/scimrow1: 200 id 9437184 (SCIM id 9437184)
+
+[2/7] scim.spec.mjs:177:1 › S4 scimrow1 signs in through Okta
+scim.spec.mjs:177:1 › S4 scimrow1 signs in through Okta
+ok   the consume for scimrow1: 200, session cookie true
+
+ok   GET /user with the session: 200 scimrow1
+
+ok   scimrow1's PAT: 200 scimrow1
+
+[3/7] scim.spec.mjs:190:1 › S5 no JIT: an assertion naming a login SCIM never provisioned
+scim.spec.mjs:190:1 › S5 no JIT: an assertion naming a login SCIM never provisioned
+     scimrow2 assigned to graftyard-scim
+
+ok   the consume for scimrow2 (username scimjit): 403 "This user is not provisioned by SCIM on this install.", session false
+
+ok   GET /users/scimjit: 404
+
+[4/7] scim.spec.mjs:201:1 › S6 a family name changed in Okta reaches the row
+scim.spec.mjs:201:1 › S6 a family name changed in Okta reaches the row
+     scimrow1's family name now Renamed20916
+
+ok   after 12 s: GET /Users/9437184 familyName Renamed20916 (want Renamed20916)
+
+[5/7] scim.spec.mjs:208:1 › S7 unassigned in Okta: deprovisioned here
+scim.spec.mjs:208:1 › S7 unassigned in Okta: deprovisioned here
+     held a response for scimrow1: true
+
+     scimrow1 unassigned from graftyard-scim
+
+ok   after 12 s: GET /Users/9437184 active false
+
+ok   scimrow1's PAT 401, session 401
+
+ok   the held response after the deprovision: 403 "This user is not provisioned by SCIM on this install."
+
+[6/7] scim.spec.mjs:229:1 › S8 reassigned: active again and signs in
+scim.spec.mjs:229:1 › S8 reassigned: active again and signs in
+     scimrow1 assigned to graftyard-scim
+
+ok   after 11 s: GET /Users/9437184 active true
+
+ok   scimrow1's PAT 200; the consume 200; GET /user 200 scimrow1
+
+[7/7] scim.spec.mjs:241:1 › S9 hard deprovision with the setup PAT
+scim.spec.mjs:241:1 › S9 hard deprovision with the setup PAT
+     scimrow1 unassigned from graftyard-scim
+
+ok   DELETE /Users/9437184: 204; GET then 404
+
+ok   POST scimrow1 again: 409 "This user was permanently deprovisioned and cannot be provisioned again"; scimrow1's PAT 401
+
+  7 passed (2.4m)
+playwright exit 0
+2026-12-08T04:01:30Z

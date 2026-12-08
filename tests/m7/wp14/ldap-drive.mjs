@@ -32,7 +32,7 @@ async function http(method, path, { body, pat, cookie } = {}) {
 }
 const say = (r) => `${r.status}${r.json?.message ? ` "${r.json.message}"` : ""} (${r.ms} ms)`;
 const keep = (name, method, path, r) => writeFileSync(join(REPLIES, `ldap_${name}.rest.json`),
-  JSON.stringify({ method, path: path.slice("/api/v3".length), status: r.status, body: r.json ?? r.text }));
+  JSON.stringify({ method, path: path.slice("/api/v3".length).replace(/^\/users\/[^/]+$/, "/users/{username}"), status: r.status, body: r.json ?? r.text }));
 const session = (r) => r.cookies.map((c) => c.split(";")[0]).find((c) => c.startsWith("__Host-gy_session=") && !c.endsWith("="));
 const signIn = (who, password = U[who].password) => http("POST", "/_t/ui/login/session", { body: { login: U[who].login, password } });
 

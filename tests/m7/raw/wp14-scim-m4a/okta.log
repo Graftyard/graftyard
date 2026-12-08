@@ -1,0 +1,11 @@
+2026-12-08T03:42:59Z
+4559dd046
+2026-12-08T03:43:00Z graft-m4a since site $0.01 (cap $1.00)
+org users not deprovisioned: 8; this row adds 2
+user scimrow1: created 00u1apvui5wNtziq3698 ACTIVE
+user scimrow2: created 00u1apvquhoz1DUs7698 ACTIVE
+group graftyard-scim: 00g1apvrusmy8TaVp698, 2 members
+app graftyard-scim: created 0oa1apvqqq2HE0r97698 ACTIVE
+metadata: issuer http://www.okta.com/exk1apvqqq1NtK1bq698, sso https://integrator-9129834.okta.com/app/integrator-9129834_graftyardscim_2/exk1apvqqq1NtK1bq698/sso/saml, certificate DER SHA-256 1bb5deb37124fc7c27ed3025192371b5d29530480fde8ad9962fad743e2ec2e0
+provisioning: off (400 ['Provisioning is not supported.'])
+2026-12-08T03:43:06Z

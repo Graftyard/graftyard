@@ -1,0 +1,25 @@
+2026-12-08T03:43:11Z
+4559dd046
+2026-12-08T03:43:12Z graft-m4a since site $0.01 (cap $1.00)
+npm notice run npx
+npm notice run 'playwright' test -g S1 --reporter=line
+
+Running 1 test using 1 worker
+
+[1/1] scim.spec.mjs:144:1 › S1 config: SAML on graftyard-scim, then SCIM on
+scim.spec.mjs:144:1 › S1 config: SAML on graftyard-scim, then SCIM on
+ok   PUT instance-auth (saml, graftyard-scim): 204
+
+ok   GET instance-auth: 200 saml, issuer =, certificate_sha256 =
+
+ok   PUT admin/scim on: 200; GET 200 enabled true
+
+ok   GET .../ghe/Users: 200, totalResults 0
+
+ok   filter userName eq "scimrow1" before Okta: 200 totalResults 0
+
+ok   no token: 401
+
+  1 passed (7.1s)
+playwright exit 0
+2026-12-08T03:43:20Z

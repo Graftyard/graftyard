@@ -1,0 +1,23 @@
+2026-12-08T04:06:28Z
+f0cb1c9c2
+2026-12-08T04:06:29Z graft-m4a since site $0.0 (cap $1.00)
+16.5 graft-m4a-site-a build 2b97a6de0: reader 0fa1da416 ok
+16.5 graft-m4a-site-b build 2b97a6de0: reader 0fa1da416 ok
+16.5 graft-m4a-site-c build 2b97a6de0: reader 0fa1da416 ok
+18.26 graft-m4a-site-a build 2b97a6de0: reader e8fb1ae5f ok
+18.26 graft-m4a-site-b build 2b97a6de0: reader e8fb1ae5f ok
+18.26 graft-m4a-site-c build 2b97a6de0: reader e8fb1ae5f ok
+20.11 graft-m4a-site-a build 2b97a6de0: reader 3b6ce8756 ok
+20.11 graft-m4a-site-b build 2b97a6de0: reader 3b6ce8756 ok
+20.11 graft-m4a-site-c build 2b97a6de0: reader 3b6ce8756 ok
+readers ok
+before {"script":"graft-m4a-edge","created_on":"2026-12-08T04:02:42.252327Z","versions":["0272ede9 100"]}; edge from TREE 2b97a6de0
+deploy exit 0
+Current Version ID: 8ad88878-3c01-4e96-8d1c-103927af3128
+binding diff (plain text):
+<   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,3
+>   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,3
+after {"script":"graft-m4a-edge","created_on":"2026-12-08T04:07:50.841775Z","versions":["8ad88878 100"]}, FORMATS_ENABLED 62
+edge: graft-m4a-edge serves 8ad88878 at 100% (rev [INFO]: 🌀  Compiling to Wasm...), as ~/workspace/repo/tests/m7/raw/wp14-ldap-m4a/edge.deploy.raw deployed
+edgever exit 0
+2026-12-08T04:07:52Z
