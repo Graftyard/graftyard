@@ -421,6 +421,7 @@ fn a_reset_swaps_both_tiers_content_to_a_refold_at_to_and_keeps_the_bookkeeping(
         updates.iter().map(|u| (u.name.display(), u.new)).collect::<Vec<_>>(),
         vec![("refs/heads/main".into(), Some(oid(1))), ("refs/heads/other".into(), None)]
     );
+    assert!(!graftyard_git::repair::reset_snapshot_owed(&*w.fold().core), "no reset done yet");
     w.record_in(REPO_FORMAT_RESET, vec![ev]);
     let done = applied(&w);
 
@@ -472,6 +473,20 @@ fn a_reset_swaps_both_tiers_content_to_a_refold_at_to_and_keeps_the_bookkeeping(
     // A second `Prepare` for the same entry is refused as done, and the chain verifies on a fresh follower.
     let o = reset_go(&mut w, to);
     assert_eq!(o, Err(RepoErr::Restore(RestoreErr::Done(done))));
+    // The `To` owes a snapshot of each tier past it, which only a leader names a writer for (`Repo::needs_leader`);
+    // a core snapshot alone leaves the metadata one owed.
+    assert!(graftyard_git::repair::reset_snapshot_owed(&*w.fold().core));
+    let snap = |w: &mut World, tier| {
+        let (to, at) = (applied(w), w.now);
+        let digest = Digest([tier as u8 + 1; 32]);
+        let key = graftyard_git::R2Key::Snapshot { chain: ChainId::Repo(REPO), tier, from: Index(0), to, digest };
+        let a = graftyard_git::Archived { key, from: Index(0), to, from_at: at, to_at: at, digest };
+        w.record(vec![RepoEvent::Archived(a)]);
+    };
+    snap(&mut w, graftyard_types::Tier::Core);
+    assert!(graftyard_git::repair::reset_snapshot_owed(&*w.fold().core), "the metadata tier's is still owed");
+    snap(&mut w, graftyard_types::Tier::Metadata);
+    assert!(!graftyard_git::repair::reset_snapshot_owed(&*w.fold().core));
 }
 
 /// The lead's condition: a voter whose prepared content is missing, or prepared for another entry, refuses the `To`
