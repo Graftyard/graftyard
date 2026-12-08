@@ -15922,3 +15922,19 @@ self-hosted install; then it joins `SEALED_NEEDS` until that intent exists.
 **Row (2026-12-08, graft-m7cal, `a8c886bf`, $3.22, `tests/m7/results/m7-wp4-bf62.md`, "F334 hedge-hold row").** Hedged reads fell from 27.6% to 0.3% at 50/s and from 42.4% to 0.1% at 100/s, at most one an entry; `deps:all` (900 against 945 ms at 50/s) and the first read's arrival after issue (1.56 against 1.75 s) did not move [measured]. That meets the first flip's condition, and its rule keeps the hold for the calls it saves (about 1,500 a minute at 50/s).
 
 **Flip.** The row's hedge share falls and `deps:all` or the cycle does not, so the second requests cost nothing the queue noticed: keep it only if it cuts the leader's calls. Or a hosted F83 case where a held read waited behind overdue reads that were not its isolate's backlog: hold only on reads to other chains.
+
+### `vault-backfill-first`: a repository chain's later feed rows wait until its backfill ends, 2026-12-08
+
+**Status.** F241 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's task of 2026-12-08 (T-01a17bda). No format: `VaultState.deferred` is a new field of the vault's own unlocked `state/vault`, absent when empty, so a vault before it reads the state as before.
+
+**Decision.** When the feed first carries a repository chain (`Repo` or `RepoMeta`) past index 1, the vault owes it a backfill, and every later `feed/` object's rows of that chain are recorded by key in `VaultState.deferred` instead of absorbed. When the backfill reaches the feed's first index, the vault reads those objects again (`feed/`, or `stripped/` once rewritten) and absorbs the chain's rows in feed order. When the range answers 410 and a snapshot stands in, the deferred rows are absorbed then, with no GC state below the snapshot, so the chain's later inline entries stay whole. Every other chain absorbs at once, as before.
+
+**Why.** `absorb` reads a chain's GC state (`GcEvent::Windows`, `Start`) from its entries in order and creates the chain's inline-tracking row only on a `Start` it has seen. On BF-87's hosted row the feed carried `repo:65560` from 17, past its `Windows` (12) and `Start` (13), so 17 to 39 were absorbed first and inline entries 20 to 29 were never tracked or stripped.
+
+**What it beat.**
+- **Read the chain's GC state from the install before absorbing.** A new endpoint and a second read path, where the vault already reads the same entries in its backfill.
+- **Track every inline entry from its first sight.** Without `Start` the vault cannot tell which runs cover which entries, and strips by a run's coverage (`inline-gc`).
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_chain_first_carried_past_its_gc_start_still_strips_its_inline_entries`: the feed carries the chain from 17, the backfill of 1 to 16 runs after, and entries 20 to 29 are tracked and stripped a window after the install's 410; it fails without the deferral (`tracked` empty).
+
+**Flip.** If a deferred chain's later objects grow past what one pass can read again (a backfill owed for days on a busy repository), absorb its rows from the backfill's own reads instead and keep only the keys' count.
