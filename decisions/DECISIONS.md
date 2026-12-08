@@ -15319,3 +15319,82 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 - **Transit does not fall:** if the row after the build holds the leader's open client handlers under the limit and follower transit still passes `CALL_DEADLINE` at p50, the backlog was not what delayed the sends. The bound then stays for memory, and the transit claim is withdrawn.
 - **The bound refuses a load the leader could serve:** if a row shows more than 1% of calls refused while the leader's wasm memory stays under 80 MB and its transit under 500 ms, raise INBOUND_PER's denominator (INBOUND_MAX up) or INBOUND_HOLD.
 - **A reset with the bound holding:** if a member is reset on the memory limit with its client handlers at or under the limit, the handler cost is above INBOUND_PER. Measure it with `openbytes` and lower INBOUND_MAX.
+
+### `leader-drain`: BF-62's leader drain is held by its round, not its CPU, and 300 commands a second needs per-command CPU cut about 2.5 times, 2026-12-08
+
+**Status.** Analysis at $0 from row (6)'s raw data, the lead's ask (T-01a17bda, 2026-12-08). Nothing is built. F334;
+`tests/m7/results/m7-wp4-bf62.md`, "F334 leader drain". No format version, R number, class, store or account.
+
+**Decision.**
+- **Where the leader's time goes, per answered write call** (one member command, about 1.5 per harness command) [measured]:
+  - 50/s: 72 calls a second answered (all that were offered), 271 ms of CPU a second, 3.75 ms a call: client
+    `/commit` 48%, `/raft` 26%, reads 20%, the consumers' alarm 4%, `/outcome` 2%.
+  - 100/s: 83 calls a second answered of about 131 offered, 336 ms of CPU a second, 4.04 ms a call: client `/commit`
+    57% (sheds under 2%), `/raft` 19%, `/outcome` and `/outcome_by_request` 11%, reads 6%, the alarm 3%.
+  - The leader's mean open handlers rose from about 52 to about 380, 227 of them `/outcome`s, while entries fell from
+    4.6 a second to 1 to 2, each with more commands.
+- **What limits the drain now: the round, not CPU** [inference]. The leader used a third of a core, and its CPU per
+  call rose 8% when the offered load doubled, while the answered rate rose 15%. Follower transit follows the leader's
+  open handlers, 102 ms + 4.74 ms each, r 0.97 over 600 samples, and not its output gate (r 0.10) [measured]. Row
+  (6)'s `sync()`s were p50 47 ms, so storage is not the limit [measured].
+- **The levers, ranked by how far each raises the drain** [inference; the CPU figures are measured]:
+  1. **The round under load.** Today's limit. If the round stopped growing with the held calls, the drain could rise
+     until CPU binds: at 4.04 ms a call and 70% of the one thread a Durable Object runs on, about 175 calls a second,
+     about 2.1 times today's 83 (about 115 harness commands a second). The cause is not settled (below).
+  2. **CPU per command** (decide, apply and render inside the `/commit` and `/raft` inputs, 3.1 ms of the 4.04 at
+     100/s). It sets the ceiling. At 3.75 to 4.04 ms a call, one leader at 100% CPU answers at most 250 to 265 calls
+     a second. Halving it doubles that ceiling. Existing data does not split it by step.
+  3. **The outcome fan-out.** 11% of CPU at 100/s, and it is the round's held calls, so it falls with lever 1. On its
+     own, about 10%.
+  4. **(c) Batched consumer-cursor commits: 2 to 5% of the drain.** The leader's consumers commit through an input in
+     their own isolate, not a fetch, so no route shows them. In `users` the leader took 0.85 cursor commands an entry
+     (43,907 for 51,880, `shedby.jsonl`); at 1.1 to 4.6 entries a second under load that is about 1 to 4 cursor
+     commands a second, 2 to 5% of 72 to 83 calls. Batched into one command an entry for all consumers, the drain
+     gains at most that. Its larger value is the `users` step, where cursor commands were 84% of the leader's commands
+     (row (5) 83%). The chain's three voters billed 612,317 rows over all of row (6), about $0.61, so (c) saves at most
+     about $0.5 of the $2.2 that `users` costs a row; the rest is the users' own 4,000 groups (row (5), "What `users`
+     buys").
+  5. **Fewer `sync()`s per command.** About nothing: storage is not the limit.
+- **300 commands a second per group (BF-62)** is not reachable on this build at this mix by one group's leader
+  [inference]:
+  - 300 harness commands are about 450 calls a second. At 3.75 to 4.04 ms each, that is 1.7 to 1.8 s of CPU a second,
+    more than the one thread.
+  - It needs both levers: the round fixed (lever 1), and CPU per call cut to about 1.55 ms (lever 2, 2.4 to 2.6
+    times) for 450 calls in 70% of the thread.
+  - The git cache's validate limit is separate and also applies ("Git data trace").
+  - With lever 1 alone, about 115 harness commands a second.
+- **What the next row reads**, if the lead wants lever 1's cause and lever 2's split before choosing a fix:
+  1. At $0, test installs only: one log line per member input with its request id, giving the commands it decided,
+     the entries it applied, the replies it rendered, and the rows it wrote. Workers Logs joins each line to its
+     invocation's `cpuTimeMs`, so a regression over the row gives decide, apply and render in ms each. Workers moves
+     no clock inside a turn [doc], so the isolate cannot time these itself. Also a `/stats` knob for `INBOUND_HOLD`.
+  2. The poll keeps `/stats?summary=1`'s `commitMs`, `queueSlotMs`, `queuePostMs`, `roundMs`, `cycleMs`,
+     `confirmSplit`, `applyMs` and `depsMs` every 10 s, beside what it keeps now. `doev.py` pulls all three voters
+     after teardown.
+  3. The row is row (6)'s shape (960 users, 50:45 then 100:90), plus a second 100/s step of 90 s with `INBOUND_HOLD`
+     cut from 2 s to 0.5 s. If the held calls slow the round, the second step's open handlers and transit fall and its
+     answered rate holds or rises. If transit stays, a third cause slows both.
+  4. Expected cost about $4.7: row (6) was $3.99, and its 100/s step $0.69. Stop at $6. It needs the lead's GO.
+
+**Why.** The lead's BF-62 full-row decision needs where the leader's time goes, the lever that raises the drain most,
+and whether 300/s is reachable. Row (6) held term 2 at 100/s, so its leader's events cover a whole loaded step with no
+churn.
+
+**What it beat.**
+1. **Reading the drain as CPU.** The first pull kept one event per `$metadata.id`, which is not unique per event, and
+   kept 5,501 of 44,916 invocations. On those it read 229 ms of CPU a second and 5.0 ms a command. The full pull
+   matches a Workers Logs `sum` (35,841 ms of CPU both ways) [measured].
+2. **Leading with (c).** It is 2 to 5% of the leader's commands under load. Its larger saving is rows in `users`.
+3. **Another row before this analysis.** The route split, open handlers and entry rate were all in row (6)'s logs.
+
+**Evidence.** [measured] `tests/m7/raw/bf62-f334f/leader-events.jsonl.gz`, `cal-samples.json.gz`, `poll.jsonl.gz`,
+`shedby.jsonl` and `docost.jsonl`, read by `tests/m7/wp4/drain.py`; row (5)'s `shedby.jsonl` in
+`tests/m7/raw/bf62-f334e/`. [inference] The ceilings, the levers' gains and the 300/s answer.
+
+**Flip.**
+- **The A/B row's second step keeps transit and the drain as they were:** the held calls are not what slows the round.
+  Lever 1 then needs another cause before any fix.
+- **The per-input split puts most of lever 2 in one step** (decide, apply or render): that step is the first fix, and
+  the 300/s estimate is redone from its cost.
+- **A leader reaches about 175 calls a second** at under 70% CPU on this mix: the ceiling estimate was wrong, and lever
+  2's 2.5 times is redone.

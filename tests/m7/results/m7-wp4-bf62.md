@@ -3306,7 +3306,8 @@ Raw: `tests/m7/raw/bf62-f334f/`:
   capped `run7.sh logs` did not drop them;
 - the rest as in row (5).
 
-Every time below is Cloudflare's. The load ran 50/s from 03:52:04Z and 100/s from 03:52:49 to 03:54:19Z.
+Every time below is Cloudflare's, about 63 s behind the orb's (the poll's and `watch`'s). By the load's own samples,
+50/s ran from 03:51:13Z and 100/s from 03:51:58 to 03:53:43Z.
 
 **The group held term 2 through both steps, and no member reset** [measured]:
 - The poll and the load's `watch` read term 2 on every sample. The summary's `terms` is `[2]`.
@@ -3314,17 +3315,17 @@ Every time below is Cloudflare's. The load ran 50/s from 03:52:04Z and 100/s fro
   users' own groups' `/retire`s before the load. Rows (3) to (5) changed term 5 to 9 times at this rate.
 
 **The bound held the leader's new commands to its limit, but not its open handlers; the peak wasm was 94.9 MB** [measured]:
-- The leader (site a) shed from 03:52:04Z, at the first second of 50/s, by its first `inbound shed` line: 264 client
-  handlers at limit 256. That was the burst of 240 clients starting together. It did not shed again until 100/s.
+- The leader (site a) shed from 03:52:04Z, 6 s into 100/s, by its first `inbound shed` line: 264 client handlers at
+  limit 256. It shed nothing at 50/s.
 - At 100/s the limit followed the drain from 256 to 592 (drain 103 to 296 client calls a second). At each 10 s sample
   the open client handlers read 212 to 611, at most 23 over the limit (279 at 256, 611 at 592, 356 at 333).
 - The bound caps what it admits, not what is open. `/outcome`, `/outcome_by_request` and `/raft` count but are never
   refused, and the limit falls as the drain falls, so the open count passes it. The 10 s peaks (`high`) read 288 to
-  832, and 832 (03:53:58Z) is over INBOUND_MAX (640). So INBOUND_MAX does not bound the leader's memory by itself
+  832, and 832 (03:52:55Z) is over INBOUND_MAX (640). So INBOUND_MAX does not bound the leader's memory by itself
   [measured: peak 832 against 640]. It held memory on this row; a slower drain could leave more open.
 - The `open high` lines peaked at 800 (`/outcome` 401, `/commit` 398), against row (5)'s 1,400. `/outcome` is not
   refused, and at 03:52:12Z it was 293 of 400 open.
-- Wasm: the leader 94.9 MB at 03:54:18Z, the followers 38.2 and 39.8 MB. Row (5)'s leader reached 116.9 MB and was
+- Wasm: the leader 94.9 MB at 03:53:15Z, the followers 38.2 and 39.8 MB. Row (5)'s leader reached 116.9 MB and was
   reset. 94.9 MB is under the design's "near 100 MB" with 832 client handlers at the peak, about 68 KB a handler over
   the followers' 38 MB [inference], inside the design's 100 KB.
 - The followers never reached their limit (open at most 121, limit 256) and shed nothing.
@@ -3353,7 +3354,7 @@ Every time below is Cloudflare's. The load ran 50/s from 03:52:04Z and 100/s fro
 - The flip: "if the row after the build holds the leader's open client handlers under the limit and follower transit
   still passes `CALL_DEADLINE` at p50, the backlog was not what delayed the sends".
 - At 50/s, follower transit p50 was 369 to 495 ms.
-- At 100/s it was 1,330 to 2,985 ms on every 10 s sample after 03:53:08Z, with the leader under its limit. It fell
+- At 100/s it was 1,330 to 2,985 ms on every 10 s sample after 03:52:05Z, with the leader under its limit. It fell
   to 501 to 623 ms within 10 s of the load's end.
 - Transit p50 against the leader's client-handler peak, over 15 samples: correlation 0.92. So transit follows the
   leader's load. With the bound shedding, it stays past `CALL_DEADLINE` at 212 to 611 client handlers open. Row (5)
@@ -3378,3 +3379,69 @@ Every time below is Cloudflare's. The load ran 50/s from 03:52:04Z and 100/s fro
 - $3.99 at the last read before teardown (04:11:49Z): $2.22 before the load, the load $0.99 for 11,129 commands.
 - Durable Objects by class (`docost.txt`): $3.66, Member $3.22.
 - The read-back after teardown is empty.
+
+## F334 leader drain: where the leader's time goes per command (row (6), $0, 2026-12-08, the lead's ask)
+
+**Answer.** The row (6) leader drained 72 answered write calls a second at 50/s and 83 at 100/s, so doubling the
+offered load added 15%. It was not short of CPU: 271 and 336 ms of CPU a second, about a third of one core. The extra
+load went into calls held open. The leader's mean open client handlers rose from about 50 to about 380, and follower
+transit rose with them, at 102 ms + 4.7 ms per open handler (r 0.97). Entries fell from about 4.6 a second to 1 to 2,
+each carrying more commands [measured]. So the drain at 100/s is set by the round, which grows with what the leader
+holds open, not by work per command [inference]. Raw: `tests/m7/raw/bf62-f334f/leader-events.jsonl.gz` (every
+Workers Logs invocation of the leader's object from 03:50:50 to 03:54:00Z, with its `webhooks cursor` lines, pulled by
+`tests/m7/wp4/doev.py` after teardown). Split: `tests/m7/wp4/drain.py`.
+
+**Workers Logs kept every invocation; the first pull deduplicated them away** [measured]:
+- `doev.py` first kept one event per `$metadata.id`, which is not unique per event, and kept 5,501 of the leader's
+  44,916 invocations from 03:51:58 to 03:53:43Z. Keyed by request id, event type and timestamp, the pull matches a
+  Workers Logs `sum` over the same window: 35,841 ms of CPU both ways.
+- Against the member's own counters, the events hold 32,004 client `/commit`s for 36,423 admitted or shed, and 3,187
+  `/raft`s for 3,071, within the 10 s poll windows' alignment.
+- Workers Logs keeps each invocation's `cpuTimeMs` and `wallTimeMs`, readable after teardown. Nothing in the isolate
+  reads CPU (`decisions/DECISIONS.md`, "`inbound-bound`", As built).
+
+**By route, per answered write call** (`drain.py`; 50/s from 03:51:13Z, 100/s from 03:51:58 to 03:53:28Z, before the
+load's tail) [measured]:
+
+| Route | 50/s: CPU ms a call | Share | Mean open | 100/s: CPU ms a call | Share | Mean open |
+| --- | --- | --- | --- | --- | --- | --- |
+| client `/commit` (admitted and shed) | 1.79 | 48% | 49 | 2.29 | 57% | 147 |
+| `/raft` (follower replies) | 0.97 | 26% | 1 | 0.78 | 19% | 3 |
+| `/outcome`, `/outcome_by_request` | 0.07 | 2% | 0 | 0.46 | 11% | 227 |
+| reads (`/read`, `/entries`) | 0.75 | 20% | 1 | 0.28 | 6% | 0 |
+| alarm (the consumers) | 0.14 | 4% | 1 | 0.14 | 3% | 1 |
+| member `/commit` (other site scripts) | 0.01 | 0% | 0 | 0.04 | 1% | 0 |
+| all | 3.75 | | about 52 | 4.04 | | about 380 |
+
+- Answered write calls: 72.3 a second at 50/s (49.2 harness commands), 83.1 at 100/s (56.0). Each call is one member
+  command, about 1.5 a harness command.
+- A shed `/commit` cost 0.02 ms of CPU, so 3.9 sheds per answered call at 100/s added under 2% of the leader's CPU.
+- `/outcome` calls rose from 0.05 to 1.08 per answered call. They are commands held past `COMMIT_HOLD`, so they follow
+  the round.
+- The leader's CPU per second: p50 288 and p90 381 ms at 50/s; p50 324 and p90 591 ms at 100/s, at most 928 ms.
+  Invocations of 50 ms or more carried 5% of it at 50/s and 55% at 100/s, the longest 656 ms (a client `/commit`).
+- The hook cursor's read index moved 4.6 entries a second at 50/s, and 1.1 at 100/s while its lag grew from 2.3 to
+  21.9 s, so 1.1 is a floor. A follower's `/raft` inputs fell from 4.3 to 5.0 a second to 0.9 to 2.0 in six of nine
+  10 s samples at 100/s.
+
+**By step, what the data settles and what it does not**:
+- **Append and confirm** are not the limit: the last finished `sync()` was p50 47 ms, and 10 of 197 slow sends had one
+  pending ("F334 row (6)").
+- **The outcome fan-out** is the held calls: 11% of CPU and 60% of the open handlers at 100/s, almost none at 50/s.
+- **Consumer cursor commits** are not a route: the leader's consumers commit through `activity::commit_here` and
+  `hookseq::commit_cursor`, an input in its own isolate, so their CPU falls in whatever invocation runs them. In
+  `users` the leader took 0.85 cursor commands an entry (43,907 for 51,880 entries, `shedby.jsonl`). At that ratio,
+  1.1 to 4.6 entries a second is about 1 to 4 cursor commands a second, 2 to 5% of the commands at 72 to 83 calls a
+  second [inference]. The alarm that runs the consumers is 3 to 4% of CPU [measured].
+- **Reads served** are 6% of CPU at 100/s.
+- **Decide** runs inside the `/commit` and `/raft` inputs that cut an entry. No per-step timing was polled, so decide,
+  render and apply are not split from each other [unverified].
+
+**What limits the drain** [inference unless marked]:
+- Not CPU: a third of a core, and the CPU per call rose 8% when the offered load doubled.
+- The round: entries a second fell by half or more while commands an entry rose, and the answered rate barely moved.
+- The round follows the open handlers: transit = 102 ms + 4.74 ms × the leader's open inbound handlers, r 0.97 over
+  600 follower samples; against the output gate's oldest transaction, r 0.10 [measured].
+- That is a correlation. Both follow the offered load, so whether the held calls slow the sends, or a third cause slows
+  both, this row does not settle. The loop lagged up to 3 s with CPU at a third of a core, so what holds the turns is
+  not CPU that Workers bills.
