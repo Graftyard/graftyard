@@ -1,5 +1,5 @@
 // BF-86's SCIM row (tests/m7/results/m7-wp14-scim-row-plan.md, S1 and S3 to S9; the chain runs S10, the restore):
-// Okta's own provisioning engine against the deployed edge's `/scim/v2/enterprises/ghe/Users`, and Okta SAML sign-in
+// Okta's own provisioning engine against the deployed edge's `/api/v3/scim/v2/enterprises/ghe/Users`, and Okta SAML sign-in
 // with SCIM on, in Chromium. `-g S1` is the config (before Okta's provisioning is turned on in the console); `-g
 // "S[3-9]"` the cases after it. Env:
 //   SCIM_EDGE              https://<edge host>

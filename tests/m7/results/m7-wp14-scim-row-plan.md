@@ -10,7 +10,7 @@ decision, and it makes no Okta LDAP call.
 
 BF-86's SCIM clause: "SSO and SCIM create and remove the managed user". Okta's own provisioning engine, not our replay
 of its calls, creates, deactivates, reactivates and updates a user through the deployed edge's
-`/scim/v2/enterprises/{e}/Users`, and that user signs in by Okta SAML with SCIM on (no JIT). The local bed already
+`/api/v3/scim/v2/enterprises/{e}/Users`, and that user signs in by Okta SAML with SCIM on (no JIT). The local bed already
 covers the refusals; the new evidence is that **the requests Okta itself sends** (its filter, `POST`, `PATCH` and `PUT`
 shapes and its paging) are answered as Okta expects on Cloudflare.
 
@@ -33,7 +33,8 @@ A new `tests/m7/wp14/okta_scim.py <edge host> <out json>`:
 2. A second SAML app `graftyard-scim`, the same settings as `graftyard-row` (ACS and audience on the edge's host,
    NameID the username prefix, response and assertion signed RSA-SHA256, `username` = `user.nickName`) and the same
    password-only sign-on policy.
-3. Provisioning on that app: SCIM 2.0, base URL `https://<edge host>/scim/v2/enterprises/<install login>`, unique
+3. Provisioning on that app: SCIM 2.0, base URL `https://<edge host>/api/v3/scim/v2/enterprises/<install login>` (GHES's REST
+   prefix; without `/api/v3` the edge answers 404), unique
    identifier `userName`, header auth with the site admin's `scim:enterprise` PAT; To App: create users, update user
    attributes, deactivate users.
 

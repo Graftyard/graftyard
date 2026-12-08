@@ -75,9 +75,9 @@ if (OP_ === "up") {
   if (me.status !== 200 || b?.id !== ADMIN || b?.site_admin !== true) throw new Error(`GET /user with the PAT: ${me.status} ${b?.login} site_admin ${b?.site_admin}`);
   console.log(`GET /user with the PAT: ${me.status} ${b.login} site_admin ${b.site_admin}`);
 } else if (OP_ === "scimseed" || OP_ === "scimseed-down") {
-  // Okta's "Test Connector Configuration" reads `GET /Users?startIndex=1&count=1` and fails ("No results for users
-  // returned") on an empty list, and its Integration does not save while the test fails (F335). One throwaway SCIM
-  // user, `scimseed`, makes the list non-empty; `scimseed-down` deletes it (204) and reads it back 404.
+  // One throwaway SCIM user, `scimseed`, so Okta's "Test Connector Configuration" (`GET /Users?startIndex=1&count=2`)
+  // lists a user; `scimseed-down` deletes it (204) and reads it back 404. The row's first connector test failed on the
+  // base URL it was given (no `/api/v3`, so 404), not on an empty list.
   const pat = readFileSync(TOKEN, "utf8").trim();
   const E = `${EDGE}/api/v3/scim/v2/enterprises/ghe/Users`;
   const h = { authorization: `token ${pat}`, accept: "application/scim+json", "content-type": "application/scim+json",

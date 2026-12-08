@@ -19,9 +19,9 @@
 #   okta          `okta_scim.py up`: scimrow1, scimrow2, the group and the app `graftyard-scim`, nothing assigned
 #   config        S1 (`scim.spec.mjs -g S1`): InstanceAuth SamlWith on graftyard-scim, SCIM on, an empty list;
 #                 `auth.changed` marked first
-#   scimseed      `scim-seed.mjs scimseed`: one throwaway SCIM user, so Okta's connector test (`GET
-#                 /Users?startIndex=1&count=1`) lists a result; it fails on an empty list and the Integration then does
-#                 not save (F335). `down` deletes it (`scimseed-down`) before SCIM goes off
+#   scimseed      `scim-seed.mjs scimseed`: one throwaway SCIM user listed by `GET /Users?startIndex=1&count=1`, so
+#                 Okta's connector test finds one; harmless, and `down` deletes it (`scimseed-down`) before SCIM goes
+#                 off. (The first attempt's failed test was the base URL missing `/api/v3`, not the empty list.)
 #   provisioning  waits for $O/provisioning.on, the marker Ben's console step (Okta's API cannot turn provisioning on
 #                 for a custom app) is answered with; logs what Okta's `/features` says every minute
 #   drive         S3 to S9 (`scim.spec.mjs -g "S[3-9]"`) against Okta's own provisioning
