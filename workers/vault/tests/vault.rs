@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use futures_executor::block_on;
 use graftyard_git::export::{self, ChangeBatch, ExportObject, ExportSource, FeedPosition, FeedState, Route, StoredLog};
+use graftyard_git::gc::{Collect, GcEvent, REPO_FORMAT_GC_GUARD};
 use graftyard_git::pack::{Archived, Compacted, PackId, PackRef, Promoted};
 use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent};
 use graftyard_git::{CONSUMED_KEEP, R2Key};
@@ -902,7 +903,7 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
     assert_eq!(owed(&st), vec![pack(own, b, &bb)], "a root, as far as the vault knows");
     st.gc.insert(
         graftyard_vault::pack_key(own, b),
-        graftyard_vault::Gc { after: Timestamp(T0), probed: None, gone: None },
+        graftyard_vault::Gc { after: Timestamp(T0), probed: None, gone: None, window: None },
     );
     graftyard_vault::absorb(&mut st, repo(FORK), &[genesis(T0), entry(2, T0, vec![push(2, Some(stored(a, &ba)))])]);
     assert_eq!(owed(&st), vec![pack(NET3, a, &ba), pack(NET3, b, &bb)]);
@@ -1046,4 +1047,136 @@ fn only_a_pass_that_left_feed_pages_unread_says_it_trails_the_feed() {
     let caught_up = v.run();
     assert!(!caught_up.feed_left, "{caught_up:?}");
     assert_eq!(kept_from_1(&v, &[])[&ChainId::Release].len(), objects + 1);
+}
+
+fn entry_in(format: graftyard_raft::Format, i: u64, at: u64, events: Vec<RepoEvent>) -> Vec<u8> {
+    let row = entry(i, at, events);
+    let mut e: LogEntry<RepoEvent> = codec::from_bytes(&row).unwrap();
+    e.format = format;
+    codec::to_bytes(&e)
+}
+
+fn collect(consumed: Vec<PackId>, live: PackRef) -> RepoEvent {
+    RepoEvent::Gc(GcEvent::Collect(Box::new(Collect {
+        read_at: Index(1),
+        moves: 0,
+        consumed,
+        live,
+        cruft: None,
+        expire: Vec::new(),
+    })))
+}
+
+/// F232: a GC run's replaced packs join the candidates at its time plus `CONSUMED_KEEP`, as the sweeper deletes them:
+/// its consumed packs, and the pushed stored packs at or below the chain's last promotion when it committed. A pushed
+/// pack above that promotion waits for the run after the next promotion; the run's own live pack never joins, nor does
+/// anything of a 32.45 `Collect`, which writes no `gc_runs` row for the sweeper to delete by.
+#[test]
+fn a_gc_run_s_replaced_packs_join_the_candidates_at_its_keep() {
+    let p = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let s = |n: u128| stored(p(n), format!("PACK {n}").as_bytes());
+    let key = |n: u128| graftyard_vault::pack_key(NetworkId(DbId(1)), p(n));
+    let promoted = |from, to, n| RepoEvent::Promoted(Promoted { from: Index(from), to: Index(to), pack: s(n) });
+    let run_at = T0 + DAY;
+    let mut st = VaultState::default();
+    let start = RepoEvent::Gc(GcEvent::Start);
+    let old = PackId(Ulid((u128::from(T0 - DAY) << 80) | 1));
+    let rows = vec![
+        entry(1, T0, vec![push(1, Some(stored(old, b"PACK 0")))]),
+        entry_in(graftyard_git::gc::REPO_FORMAT_GC, 2, T0, vec![start]),
+        entry(3, T0, vec![push(2, Some(s(2))), push(3, Some(PackRef::Inline(b"PACK".to_vec())))]),
+        entry(4, T0, vec![promoted(1, 3, 10)]),
+        entry(5, T0, vec![push(4, Some(s(3)))]),
+        entry_in(graftyard_git::gc::REPO_FORMAT_GC, 6, run_at, vec![collect(vec![p(10)], s(20))]),
+    ];
+    graftyard_vault::absorb(&mut st, repo(1), &rows);
+    assert!(st.gc.is_empty(), "a 32.45 run deletes nothing at the install: {:?}", st.gc);
+    graftyard_vault::absorb(
+        &mut st,
+        repo(1),
+        &[entry_in(REPO_FORMAT_GC_GUARD, 7, run_at, vec![collect(vec![p(10)], s(20))])],
+    );
+    let after = Timestamp(run_at + CONSUMED_KEEP);
+    let candidates: BTreeMap<String, Timestamp> = st.gc.iter().map(|(k, g)| (k.clone(), g.after)).collect();
+    // Pack 1 was pushed before the chain's `Start`, so `absorb` did not track it: a pass lists it (`older`).
+    assert_eq!(candidates, BTreeMap::from([(key(2), after), (key(10), after)]));
+    assert_eq!(st.older, BTreeMap::from([(repo(1), (Timestamp(T0), after))]));
+    // A pass lists the vault's own copies of the network's packs and adds those older than `Start`.
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    // Pack 3, pushed after `Start` above the promotion, is not the first run's: it waits for the next.
+    for (id, b) in [(old, &b"PACK 0"[..]), (p(2), b"PACK 2"), (p(3), b"PACK 3")] {
+        v.bucket.borrow_mut().insert(graftyard_vault::pack_key(NetworkId(DbId(1)), id), (b.to_vec(), T0, None));
+    }
+    v.bucket.borrow_mut().insert("state/vault".into(), (st.encode(), T0, None));
+    v.now.set(run_at + 60_000);
+    v.run();
+    st = v.state();
+    let older = graftyard_vault::pack_key(NetworkId(DbId(1)), old);
+    assert_eq!(st.gc.get(&older).map(|g| g.after), Some(after), "the pre-Start push joins at the first run's keep");
+    assert!(st.older.is_empty());
+
+    // The next promotion covers pack 3's entry; the run after it replaces pack 3 and the first run's live pack.
+    let later = run_at + 2 * DAY;
+    graftyard_vault::absorb(
+        &mut st,
+        repo(1),
+        &[
+            entry(8, later, vec![promoted(4, 7, 11)]),
+            entry_in(REPO_FORMAT_GC_GUARD, 9, later, vec![collect(vec![p(11), p(20)], s(21))]),
+        ],
+    );
+    let after2 = Timestamp(later + CONSUMED_KEEP);
+    let candidates: BTreeMap<String, Timestamp> = st.gc.iter().map(|(k, g)| (k.clone(), g.after)).collect();
+    let want = BTreeMap::from([
+        (graftyard_vault::pack_key(NetworkId(DbId(1)), old), after),
+        (key(2), after),
+        (key(10), after),
+        (key(3), after2),
+        (key(11), after2),
+        (key(20), after2),
+    ]);
+    assert_eq!(candidates, want);
+    assert_eq!(st.pushed, BTreeMap::from([(repo(1), Vec::new())]), "every pushed pack was covered");
+    assert_eq!(VaultState::decode(&st.encode()).unwrap(), st);
+}
+
+/// A chain's `GcEvent::Windows` shortens the vault's own delays only in a test-faults vault (BF-87): the candidate's
+/// keep, its probe interval and its delay past the install's deletion. A product vault keeps `RESTORE_WINDOW` and
+/// `CONSUMED_KEEP` whatever the install's log says.
+#[test]
+fn only_a_test_faults_vault_takes_a_chain_s_shortened_windows() {
+    let p = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let s = |n: u128| stored(p(n), format!("PACK {n}").as_bytes());
+    let w = graftyard_git::gc::Windows {
+        cruft_keep_ms: 600_000,
+        ref_log_keep_ms: 1_200_000,
+        consumed_keep_ms: 300_000,
+        every_ms: 120_000,
+    };
+    let mut st = VaultState::default();
+    graftyard_vault::absorb(
+        &mut st,
+        repo(1),
+        &[
+            entry_in(REPO_FORMAT_GC_GUARD, 1, T0, vec![RepoEvent::Gc(GcEvent::Windows(w))]),
+            entry_in(REPO_FORMAT_GC_GUARD, 2, T0, vec![collect(vec![p(10)], s(20))]),
+        ],
+    );
+    let g = &st.gc[&graftyard_vault::pack_key(NetworkId(DbId(1)), p(10))];
+    let gone = |t: u64| graftyard_vault::Gc { gone: Some(Timestamp(t)), probed: Some(Timestamp(t)), ..g.clone() };
+    use graftyard_vault::{GcStep, gc_step};
+    if cfg!(feature = "test-faults") {
+        assert_eq!((g.after, g.window), (Timestamp(T0 + 300_000), Some(1_200_000)));
+        assert_eq!(gc_step(&gone(T0), Timestamp(T0 + 1_199_999)), GcStep::Wait);
+        assert_eq!(gc_step(&gone(T0), Timestamp(T0 + 1_200_000)), GcStep::Delete);
+        let probed = graftyard_vault::Gc { probed: Some(Timestamp(T0 + 300_000)), ..g.clone() };
+        // A day's probe interval in 35 days, scaled to 20 minutes: 34,285 ms.
+        assert_eq!(gc_step(&probed, Timestamp(T0 + 300_000 + 34_284)), GcStep::Wait);
+        assert_eq!(gc_step(&probed, Timestamp(T0 + 300_000 + 34_285)), GcStep::Probe);
+    } else {
+        assert_eq!((g.after, g.window), (Timestamp(T0 + CONSUMED_KEEP), None));
+        assert_eq!(gc_step(&gone(T0), Timestamp(T0 + LOCK_DAYS * DAY - 1)), GcStep::Wait);
+        assert!(st.windows.is_empty());
+    }
 }

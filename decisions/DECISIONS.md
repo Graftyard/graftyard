@@ -15461,3 +15461,53 @@ churn.
   the 300/s estimate is redone from its cost.
 - **A leader reaches about 175 calls a second** at under 70% CPU on this mix: the ceiling estimate was wrong, and lever
   2's 2.5 times is redone.
+
+### `vault-gc-runs`: the vault probes the packs a GC run replaced, at the run's time plus its keep, and only a test-faults vault takes a chain's shortened windows, 2026-12-08
+
+**Status.** Built at $0 (M7-WP15, F232; `workers/vault/src/lib.rs`). No format version, R number, class, store or account.
+
+**Decision.**
+- **Candidates.** `absorb` adds, at a guarded run's time plus `CONSUMED_KEEP`, what the install's sweeper deletes by
+  that run (`GcRead::deletable`): a `Collect`'s `consumed`, a network run's own and its members' `consumed`, and each
+  stored pack a push named on the chain at or below the chain's last promotion when the run committed (`GcRun::covered`).
+  The vault tracks those pushed packs from the chain's `GcEvent::Start`, so a chain without GC keeps no rows. A pushed
+  pack above the promotion waits for a later run.
+- **Packs from before `Start`.** The chain's first guarded run replaced them all, because a run promotes until no pack
+  is left above the last promotion. The pass after it lists the vault's own `pack/<network>/` and adds each pack whose
+  id is older than `Start`. A network with forks is skipped, because its prefix holds other chains' packs.
+- **A 32.45 `Collect` adds nothing.** It writes no `gc_runs` row, so the sweeper deletes nothing by it.
+- **The delete rule is unchanged.** A candidate is probed at most daily from its time and deleted only `RESTORE_WINDOW`
+  after the first 404. A pack the install still serves is probed again, never deleted, so a wrong candidate costs
+  probes and never a copy.
+- **Windows.** A vault built with `test-faults` keeps each chain's `GcEvent::Windows` and uses its
+  `consumed_keep_ms` for the keep and its `ref_log_keep_ms` (the restore window) for the delay after the 404, with the
+  daily probe scaled the same way. A product vault ignores them, because its delay protects the copy from whoever
+  controls the install, whose log could carry one.
+
+**Why.** F232: the sweeper has deleted these packs since M7-WP12's step 2b, but the vault never probed them, so it
+kept them indefinitely, past SHARED's retention row. The vault cannot read the install's fold, so it rebuilds
+`covered` from the entries it already decodes: `Promoted` gives the promotion's `to`, and each push entry gives its
+index.
+
+**What it beat.**
+- **Probing every stored pack the chain ever named:** this costs one probe a day per pack for the install's whole
+  life, whatever GC did.
+- **Reading the `Committed` markers' indexes over the export endpoint:** this needs a new route, and the entry index
+  is already in the row the vault decodes.
+- **Honouring `Windows` in every vault:** an install's log would then shorten the vault's 35-day delay.
+
+**Evidence.**
+- `a_gc_run_s_replaced_packs_join_the_candidates_at_its_keep` (`workers/vault/tests/vault.rs`): two runs. The first
+  replaces a push at the promotion, its consumed promotion and, in a pass, a pack from before `Start`. A push above
+  the promotion waits for the second run, which also replaces the first run's live pack. A 32.45 `Collect` adds
+  nothing.
+- `only_a_test_faults_vault_takes_a_chain_s_shortened_windows`, in both builds.
+- `tests/m0carried/plant370.py` catches 5 of 5 mutants: every push covered, a 32.45 run counted, every listed pack
+  taken, the keep dropped, and a product vault taking the windows. plant88's two vault GC mutants still catch.
+- `tests/vaultbed/run.sh`.
+
+**Flip.**
+- A vault that finds many candidates still served at their keep: then the rule reads more than the sweeper
+  deletes, and the vault reads the `Committed` marker's index for each pack.
+- Network GC on a forked network that leaves member packs from before `Start` in the vault for good: then the vault
+  lists the network's packs against each member's `Start`.

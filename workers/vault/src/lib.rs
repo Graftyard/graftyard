@@ -19,16 +19,20 @@
 //!   (`PackCheck`); every snapshot an `Archived` names is copied from `snapshots?at=` and each object checked against
 //!   its frame's SHA-256 before it exists (`SnapshotReader`), so a bad copy is never locked in.
 //! - **GC.** The vault deletes a pack no sooner than `RESTORE_WINDOW` after the install's GC deletes it. The install
-//!   deletes a stored pack only after a roll consumed it (`Compacted.consumed`, after `CONSUMED_KEEP`) or a purge of
-//!   its deleted repository (after `retain_until`), so only those packs are probed, at most daily, and a pack is
-//!   deleted only `RESTORE_WINDOW` after the install first answered 404 for it. A 410 (marked and in no bucket) is a
-//!   loss at the install, never a deletion.
+//!   deletes a stored pack only after a roll consumed it (`Compacted.consumed`, after `CONSUMED_KEEP`), a GC run
+//!   replaced it (a `Collect`'s or a network run's `consumed`, and the pushed packs at or below the chain's last
+//!   promotion when the run committed, after the run's `consumed_keep_ms`; F232), or a purge of its deleted
+//!   repository (after `retain_until`), so only those packs are probed, at most daily, and a pack is deleted only
+//!   `RESTORE_WINDOW` after the install first answered 404 for it. A 410 (marked and in no bucket) is a loss at the
+//!   install, never a deletion. A candidate the install still serves is never deleted, so a run the vault reads
+//!   wrongly costs probes, never a copy.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use graftyard_git::export::{self, ExportObject, FeedPosition, FeedState};
-use graftyard_git::pack::PackId;
-use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent, stored_packs};
+use graftyard_git::gc::{Collect, GcEvent, REPO_FORMAT_GC_GUARD, Windows};
+use graftyard_git::pack::{PackId, PackRef};
+use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent, packs_of, stored_packs};
 use graftyard_git::{CONSUMED_KEEP, R2Key};
 use graftyard_raft::{EntryBody, Format, LogEntry, Term, codec};
 use graftyard_types::{ChainId, Digest, Index, NetworkId, RepoId, Timestamp};
@@ -140,12 +144,21 @@ pub struct Backfill {
 }
 
 /// A pack the install's GC may delete: probed from `after`, and deletable `RESTORE_WINDOW` after `gone`, the first
-/// probe that found it gone.
+/// probe that found it gone. `window` is a shorter delay than `RESTORE_WINDOW`, the `ref_log_keep_ms` of its chain's
+/// `GcEvent::Windows`, which only a vault built with `test-faults` honours (`honours_windows`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gc {
     pub after: Timestamp,
     pub probed: Option<Timestamp>,
     pub gone: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u64>,
+}
+
+/// Whether this vault takes a chain's `GcEvent::Windows` (the test-faults window hook, BF-87) for its delays. A
+/// product vault never does: its delay protects the copy from whoever controls the install, whose log could carry one.
+pub const fn honours_windows() -> bool {
+    cfg!(feature = "test-faults")
 }
 
 /// `state/vault`.
@@ -170,6 +183,26 @@ pub struct VaultState {
     /// id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub networks: BTreeMap<RepoId, NetworkId>,
+    /// F232: each chain with GC on (`GcEvent::Start`), its stored pushed packs and the index of the entry that named
+    /// them, until a GC run covers them (`GcRun::covered`); and each chain's last promotion's `to`, which a run covers
+    /// up to. One row per stored push (over `INLINE_MAX`) since the chain's last `Collect`, so a chain without GC
+    /// keeps none. A pack pushed before its chain's `Start` is never a candidate: the vault keeps it, as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pushed: BTreeMap<ChainId, Vec<(Index, PackId)>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub promoted: BTreeMap<ChainId, Index>,
+    /// A chain's `GcEvent::Start` time until its first guarded run, and then that run's keep (`older`). That run
+    /// replaced every stored pack the chain had before `Start`, since a run promotes until no pack is left above the
+    /// last promotion, so a pass lists the network's packs the vault holds whose ids are older than `Start` and adds
+    /// them at the keep. Not in a network with forks, whose prefix holds other chains' packs. A pack the install
+    /// still serves is only probed again, never deleted.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub started: BTreeMap<ChainId, Timestamp>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub older: BTreeMap<ChainId, (Timestamp, Timestamp)>,
+    /// Each chain's `GcEvent::Windows`, kept only by a vault that `honours_windows`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub windows: BTreeMap<ChainId, Windows>,
 }
 
 impl VaultState {
@@ -210,6 +243,34 @@ impl VaultState {
             if let Some(g) = self.gc.remove(&k) {
                 self.gc.entry(pack_key(network, id)).or_insert(g);
             }
+        }
+    }
+
+    /// Pack `id` of `network` joins the GC candidates, probed from `after`, with `chain`'s shortened window if it has
+    /// one. A pack already a candidate keeps its row.
+    fn candidate(&mut self, chain: ChainId, network: NetworkId, id: PackId, after: Timestamp) {
+        let window = self.windows.get(&chain).map(|w| w.ref_log_keep_ms);
+        self.gc.entry(pack_key(network, id)).or_insert(Gc { after, probed: None, gone: None, window });
+    }
+
+    /// A GC run committed at `at` on `chain` (F232): the sweeper deletes what it replaced `consumed_keep_ms` after it,
+    /// its consumed packs (with a network run's `members`' packs) and every pushed stored pack whose entry is at or
+    /// below the chain's last promotion, which the run's packs or the promotions it left hold
+    /// (`graftyard_git::gc::GcRead::deletable`). A pushed pack above the promotion waits for a later run.
+    fn collected(&mut self, chain: ChainId, network: NetworkId, c: &Collect, members: &[PackId], at: Timestamp) {
+        let keep_ms = self.windows.get(&chain).copied().unwrap_or(Windows::DEFAULT).consumed_keep_ms;
+        let after = Timestamp(at.0.saturating_add(keep_ms));
+        if let Some(start) = self.started.remove(&chain) {
+            self.older.insert(chain, (start, after));
+        }
+        let covered = self.promoted.get(&chain).copied().unwrap_or(Index(0));
+        let pushed = std::mem::take(self.pushed.entry(chain).or_default());
+        let (gone, left): (Vec<_>, Vec<_>) = pushed.into_iter().partition(|(i, _)| *i <= covered);
+        self.pushed.insert(chain, left);
+        let ids: Vec<PackId> =
+            c.consumed.iter().chain(members).copied().chain(gone.into_iter().map(|(_, id)| id)).collect();
+        for id in ids {
+            self.candidate(chain, network, id, after);
         }
     }
 
@@ -403,6 +464,33 @@ pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>]) {
             st.copies.insert(Copy::Pack { network, id, checksum, bytes });
         }
         for ev in events {
+            if let Some(rows) = st.pushed.get_mut(&chain) {
+                let pushed = packs_of(std::slice::from_ref(ev));
+                rows.extend(pushed.iter().filter_map(PackRef::stored_id).map(|id| (e.index, id)));
+            }
+            match ev {
+                RepoEvent::Gc(GcEvent::Start) => {
+                    st.pushed.entry(chain).or_default();
+                    st.started.entry(chain).or_insert(e.at);
+                }
+                RepoEvent::Promoted(p) => {
+                    let to = st.promoted.entry(chain).or_default();
+                    *to = (*to).max(p.to);
+                }
+                RepoEvent::Gc(GcEvent::Windows(x)) if honours_windows() => {
+                    st.windows.insert(chain, *x);
+                }
+                RepoEvent::Gc(GcEvent::Collect(c)) if e.format >= REPO_FORMAT_GC_GUARD => {
+                    st.collected(chain, network, c, &[], e.at);
+                }
+                RepoEvent::Gc(GcEvent::Network(n)) if e.format >= REPO_FORMAT_GC_GUARD => {
+                    let members: Vec<PackId> = n.members.iter().flat_map(|m| m.consumed.iter().copied()).collect();
+                    st.collected(chain, network, &n.collect, &members, e.at);
+                }
+                _ => {}
+            }
+        }
+        for ev in events {
             match ev {
                 RepoEvent::Archived(a) => {
                     if let R2Key::Snapshot { to, .. } = a.key {
@@ -411,11 +499,7 @@ pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>]) {
                 }
                 RepoEvent::Compacted(c) => {
                     for id in &c.consumed {
-                        st.gc.entry(pack_key(network, *id)).or_insert(Gc {
-                            after: Timestamp(e.at.0 + CONSUMED_KEEP),
-                            probed: None,
-                            gone: None,
-                        });
+                        st.candidate(chain, network, *id, Timestamp(e.at.0 + CONSUMED_KEEP));
                     }
                 }
                 RepoEvent::Deleted { retain_until, .. } => {
@@ -447,12 +531,16 @@ pub enum GcStep {
     Delete,
 }
 
+/// A candidate's delay past the install's deletion is `RESTORE_WINDOW`, or its chain's shortened window, never longer;
+/// its probes come `PROBE_EVERY_MS` apart, or as much shorter as its window is (a day in 35).
 pub fn gc_step(g: &Gc, now: Timestamp) -> GcStep {
+    let window = g.window.map_or(restore_window_ms(), |w| w.min(restore_window_ms()));
+    let every = PROBE_EVERY_MS.saturating_mul(window) / restore_window_ms();
     match g.gone {
-        Some(gone) if now.0 >= gone.0.saturating_add(restore_window_ms()) => GcStep::Delete,
+        Some(gone) if now.0 >= gone.0.saturating_add(window) => GcStep::Delete,
         Some(_) => GcStep::Wait,
         None if now < g.after => GcStep::Wait,
-        None if g.probed.is_some_and(|p| now.0.saturating_sub(p.0) < PROBE_EVERY_MS) => GcStep::Wait,
+        None if g.probed.is_some_and(|p| now.0.saturating_sub(p.0) < every) => GcStep::Wait,
         None => GcStep::Probe,
     }
 }
@@ -781,11 +869,26 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
         if !st.networks.contains_key(&repo) {
             for key in h.list(&R2Key::pack_prefix(NetworkId::of_root(repo))).await? {
                 if key.ends_with(".pack") {
-                    st.gc.entry(key).or_insert(Gc { after: until, probed: None, gone: None });
+                    st.gc.entry(key).or_insert(Gc { after: until, probed: None, gone: None, window: None });
                 }
             }
         }
         st.deleted.remove(&chain);
+    }
+    // F232: the packs a chain's first guarded GC run replaced from before its `Start`, by their ids' time.
+    let older: Vec<(ChainId, (Timestamp, Timestamp))> = st.older.iter().map(|(c, t)| (*c, *t)).collect();
+    for (chain, (start, after)) in older {
+        let network = st.network_of(chain).expect("a repository chain");
+        // A network with forks holds other chains' packs, which this run did not replace: left, as before F232.
+        let forked = st.networks.values().any(|n| *n == network);
+        for key in if forked { Vec::new() } else { h.list(&R2Key::pack_prefix(network)).await? } {
+            if let Ok(R2Key::Pack { id, .. }) = key.parse::<R2Key>()
+                && id.time() < start
+            {
+                st.candidate(chain, network, id, after);
+            }
+        }
+        st.older.remove(&chain);
     }
     let candidates: Vec<(String, Gc)> = st.gc.iter().map(|(k, g)| (k.clone(), g.clone())).collect();
     for (key, g) in candidates {
@@ -909,7 +1012,7 @@ mod tests {
     #[test]
     fn gc_deletes_only_a_restore_window_after_the_install_did() {
         let day = 86_400_000;
-        let g = Gc { after: Timestamp(10 * day), probed: None, gone: None };
+        let g = Gc { after: Timestamp(10 * day), probed: None, gone: None, window: None };
         assert_eq!(gc_step(&g, Timestamp(10 * day - 1)), GcStep::Wait);
         assert_eq!(gc_step(&g, Timestamp(10 * day)), GcStep::Probe);
         let probed = Gc { probed: Some(Timestamp(10 * day)), ..g.clone() };
