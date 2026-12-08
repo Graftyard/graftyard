@@ -74,6 +74,31 @@ if (OP_ === "up") {
   const b = await me.json().catch(() => null);
   if (me.status !== 200 || b?.id !== ADMIN || b?.site_admin !== true) throw new Error(`GET /user with the PAT: ${me.status} ${b?.login} site_admin ${b?.site_admin}`);
   console.log(`GET /user with the PAT: ${me.status} ${b.login} site_admin ${b.site_admin}`);
+} else if (OP_ === "scimseed" || OP_ === "scimseed-down") {
+  // Okta's "Test Connector Configuration" reads `GET /Users?startIndex=1&count=1` and fails ("No results for users
+  // returned") on an empty list, and its Integration does not save while the test fails (F335). One throwaway SCIM
+  // user, `scimseed`, makes the list non-empty; `scimseed-down` deletes it (204) and reads it back 404.
+  const pat = readFileSync(TOKEN, "utf8").trim();
+  const E = `${EDGE}/api/v3/scim/v2/enterprises/ghe/Users`;
+  const h = { authorization: `token ${pat}`, accept: "application/scim+json", "content-type": "application/scim+json",
+    "user-agent": "graftyard-scim-row" };
+  const find = async () => (await (await fetch(`${E}?filter=${encodeURIComponent('userName eq "scimseed"')}`, { headers: h })).json())?.Resources?.[0];
+  if (OP_ === "scimseed") {
+    const r = await fetch(E, { method: "POST", headers: h, body: JSON.stringify({ schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+      externalId: "graftyard-scimseed", userName: "scimseed", active: true, name: { givenName: "scim", familyName: "seed" },
+      emails: [{ value: "scimseed@example.com", type: "work", primary: true }] }) });
+    console.log(`POST scimseed: ${r.status}${r.status === 409 ? " (kept from an earlier seed)" : ""}`);
+    const one = await (await fetch(`${E}?startIndex=1&count=1`, { headers: h })).json();
+    console.log(`GET /Users?startIndex=1&count=1: totalResults ${one.totalResults}, Resources ${one.Resources?.length}, first ${one.Resources?.[0]?.userName}`);
+    if (![201, 409].includes(r.status) || !(one.Resources?.length === 1) || !(await find())) process.exit(1);
+  } else {
+    const u = await find();
+    if (!u) { console.log("no scimseed"); process.exit(0); }
+    const d = await fetch(`${E}/${u.id}`, { method: "DELETE", headers: h });
+    const g = await fetch(`${E}/${u.id}`, { headers: h });
+    console.log(`DELETE scimseed (${u.id}): ${d.status}; GET then ${g.status}`);
+    if (d.status !== 204 || g.status !== 404) process.exit(1);
+  }
 } else if (OP_ === "down") {
   if (!existsSync(TOKEN)) { console.log("no PAT to revoke"); process.exit(0); }
   const text = readFileSync(TOKEN, "utf8").trim(), h = hashOf(text);

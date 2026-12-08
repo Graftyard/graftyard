@@ -19,13 +19,17 @@
 #   okta          `okta_scim.py up`: scimrow1, scimrow2, the group and the app `graftyard-scim`, nothing assigned
 #   config        S1 (`scim.spec.mjs -g S1`): InstanceAuth SamlWith on graftyard-scim, SCIM on, an empty list;
 #                 `auth.changed` marked first
+#   scimseed      `scim-seed.mjs scimseed`: one throwaway SCIM user, so Okta's connector test (`GET
+#                 /Users?startIndex=1&count=1`) lists a result; it fails on an empty list and the Integration then does
+#                 not save (F335). `down` deletes it (`scimseed-down`) before SCIM goes off
 #   provisioning  waits for $O/provisioning.on, the marker Ben's console step (Okta's API cannot turn provisioning on
 #                 for a custom app) is answered with; logs what Okta's `/features` says every minute
 #   drive         S3 to S9 (`scim.spec.mjs -g "S[3-9]"`) against Okta's own provisioning
 #   restore-auth  S10: SCIM off, `PUT {"type":"builtin"}`, each read back; alice's password signs in (200)
 #   validate      validate.py over the row's replies
 #   edge-back     edge day from TREE with $O/formats.before; every plain binding read back equal to the row's before
-#   okta-down     `okta_scim.py down`: the app, both users and the group deleted, read back
+#   okta-down     `okta_scim.py down` with KEEP_APP=1: both users and the group deleted, the app kept (its console
+#                 provisioning setting, the lead's ruling of 2026-12-08), read back
 #   pat           `scim-seed.mjs down`: m3-admin's row PAT revoked, then 401 with it
 #   teardown      every shard container stopped (teardown.py --sweep --shardkill); fails while one runs
 #   traps         wasm traps in graft-m4a's edge and sites' Workers Logs since `site` (`traps.py`)
@@ -143,6 +147,7 @@ state)
 site)
   { [ -s "$O/cost.from" ] || date -u +%s >"$O/cost.from"
     spend || exit 3
+    python3 tests/m4/wp3/readers.py check m4a "$ADD" && { echo "every site reads $ADD: no site day"; exit 0; }
     [ -s "$O/site-flags.before" ] || flags >"$O/site-flags.before"
     echo "site day from TREE $(git -C "$TREE" rev-parse --short HEAD), every live flag kept, nothing added"
     site_day || exit 1
@@ -183,6 +188,11 @@ config | drive)
       OKTA_SCIM="$OKTA {op} $WD $IDPF" npx playwright test -g "$g" --reporter=line); rc=$?; echo "playwright exit $rc"
     exit $rc
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
+scimseed)
+  { spend || exit 3
+    node tests/m7/wp14/scim-seed.mjs scimseed "https://$WD" "$W/bed.token" "$S"
+  } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
+scimseed-down) { node tests/m7/wp14/scim-seed.mjs scimseed-down "https://$WD" "$W/bed.token" "$S"; } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 provisioning)
   { echo "waiting for $O/provisioning.on (Ben's console step); Okta's /features every minute"
     while [ ! -f "$O/provisioning.on" ]; do
@@ -225,7 +235,7 @@ edge-back)
       && echo "every plain binding equals the row's before" || { echo "plain bindings DIFFER from the row's before"; rc=1; }; }
     exit $rc
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
-okta-down) { $OKTA down "$WD" "$IDPF"; } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
+okta-down) { KEEP_APP=1 $OKTA down "$WD" "$IDPF"; } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 pat) { node tests/m7/wp14/scim-seed.mjs down "https://$WD" "$W/bed.token" "$S"; rm -f "$S/admin.hdr" "$S/scimrow1.token"; } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 teardown)
   { python3 tests/fanout/teardown.py --sweep --shardkill 2>&1 | tail -6; echo "sweep exit ${PIPESTATUS[0]}"; } 2>&1 | log
@@ -241,6 +251,7 @@ down)
     grep -qx "$1 0" "$O/results" 2>/dev/null && return
     bash "$0" "$1" >"$O/down-$1.out" 2>&1; r=$?; echo "$1 $r" >>"$O/results"; mark "down: $1 exit $r"; [ $rc = 0 ] && rc=$r
   }
+  [ -f "$O/auth.changed" ] && [ -s "$S/admin.token" ] && part scimseed-down
   [ -f "$O/auth.changed" ] && part restore-auth
   [ -f "$O/edge.started" ] && part edge-back
   [ -s "$IDPF" ] && part okta-down
@@ -260,8 +271,8 @@ chain)
   trap 'exit 143' TERM HUP INT
   trap 'rc=$?; if [ $rc != 0 ]; then mark "chain: exit $rc, tearing down"; bash "$run" down; mark "chain: down exit $?"; fi; touch "$O/chain.ended"' EXIT
   cap=$(row_cap); mark "chain: row cap \$$cap"
-  for s in state site edge seed okta config provisioning drive restore-auth validate edge-back okta-down pat teardown traps cost; do
-    case $s in site) max=1500 ;; edge | edge-back) max=2400 ;; drive) max=2400 ;; provisioning) max=9000 ;; *) max=600 ;; esac
+  for s in state site edge seed okta config scimseed provisioning drive restore-auth validate edge-back okta-down pat teardown traps cost; do
+    case $s in site) max=1500 ;; edge | edge-back) max=2400 ;; drive) max=2400 ;; provisioning) max=${PROV_MAX:-7800} ;; *) max=600 ;; esac
     max=${DRILL_MAX:-$max}
     if [ "$s" != teardown ] && [ "$s" != cost ]; then
       c=$(row_cap); [ "$c" = "$cap" ] || { mark "chain: row cap now \$$c (was \$$cap)"; cap=$c; }
@@ -289,5 +300,5 @@ chain)
     [ $rc = 0 ] || exit $rc
   done
   mark "chain: done"; exit 0 ;;
-*) sed -n '2,44p' "$0"; exit 2 ;;
+*) sed -n '2,47p' "$0"; exit 2 ;;
 esac

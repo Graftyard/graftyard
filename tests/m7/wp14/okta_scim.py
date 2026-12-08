@@ -10,7 +10,7 @@ the org the operator approved for BF-86. Idempotent: every object is found by na
   answers 400 "Provisioning is not supported" to `/features`), so `up` ends by checking whether it is on and printing
   the console values when it is not. Refuses before creating anything when 2 more users would pass the org's cap.
 - `assign` / `unassign` [user]: scimrow1 (or the user named) assigned to the app, or removed (S3, S5, S7, S8). `rename`: scimrow1's family name
-  set to a new value (S6). `down`: the app deactivated and deleted, both users deactivated and deleted, the group
+  set to a new value (S6). `down`: the app deactivated and deleted (kept with KEEP_APP=1), both users deactivated and deleted, the group
   deleted, then the active count read back.
 
 Writes <out> (0600): `saml.spec.mjs`'s SAML_IDP shape (sso_url, issuer, certificate_pem, users) plus app_id. Prints
@@ -149,7 +149,9 @@ def main():
         must("rename", call("POST", f"/api/v1/users/{u1['id']}", {"profile": p}))
         print(f"scimrow1's family name now {sys.argv[4]}")
     elif op == "down":
-        if app:
+        if app and os.environ.get("KEEP_APP") == "1":
+            print(f"app {NAME}: kept {app['id']} (KEEP_APP)")
+        elif app:
             must("deactivate app", call("POST", f"/api/v1/apps/{app['id']}/lifecycle/deactivate"), 200, 204)
             must("delete app", call("DELETE", f"/api/v1/apps/{app['id']}"), 200, 204, 404)
             print(f"app {NAME}: deleted")
@@ -165,8 +167,9 @@ def main():
             print(f"group {NAME}: deleted")
         live = [u for u in must("users", call("GET", "/api/v1/users?limit=200")) if u["status"] != "DEPROVISIONED"]
         left = [x for x in USERS if user(x)]
+        kept = os.environ.get("KEEP_APP") == "1"
         print(f"org users not deprovisioned: {len(live)}; row users left: {left or 'none'}; app left: {bool(app_of())}")
-        if left or app_of():
+        if left or (app_of() and not kept):
             sys.exit(1)
     else:
         sys.exit(f"unknown op {op}")
