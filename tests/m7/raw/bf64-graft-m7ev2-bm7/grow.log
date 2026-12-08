@@ -1,0 +1,51 @@
+2026-12-08T10:02:03Z
+af9cf4ae9
+spend: graft-m7ev2 $0.1 since 2026-12-08T09:49:08Z (stop $5)
+grow start 2026-12-08T10:02:04Z
+  graft-m7ev2-site-b: created container application graft-m7ev2-site-b-gitshard
+  phase 1: deployed graft-m7ev2-site-b binding [graft-m7ev2-site-b]
+  phase 2: deployed graft-m7ev2-site-b binding [graft-m7ev2-site-a, graft-m7ev2-site-b]
+  latency check: fewer than three sites, so no pair is measured yet
+  graft-m7ev2-site-a binds the new sites on its next site day, before the LeaveEvaluation
+recorded site 1 graft-m7ev2-site-b (weur) bucket graft-m7ev2-site-b-packs
+     <script>
+    window._cf_translation = {};
+    
+    
+  </script> 
+</body>
+</html>
+the new sites are recorded and some existing sites may bind them: rerun the same command, which converges
+sites.json: [{"id":0,"script":"graft-m7ev2-site-a","region":"enam"},{"id":1,"script":"graft-m7ev2-site-b","region":"weur"},{"id":2,"script":"graft-m7ev2-site-c","region":"apac"}]
+site day start 2026-12-08T10:02:55Z
+Deployed graft-m7ev2-site-a triggers (1.60 sec)
+Current Version ID: 6ada172e-9c76-4fc8-ad6f-357ea03b7783
+Deployed graft-m7ev2-site-b triggers (1.54 sec)
+Current Version ID: 03b2eb62-9951-44a8-8bff-39a3da841bf8
+Deployed graft-m7ev2-site-c triggers (1.20 sec)
+Current Version ID: 9a8a7d8e-b94d-4337-be25-2347ed6dca6c
+Deployed graft-m7ev2-site-a triggers (1.45 sec)
+Current Version ID: 0ce774df-5248-4995-a6e8-33a36dc005b1
+Deployed graft-m7ev2-site-b triggers (1.21 sec)
+Current Version ID: e8b0bfd2-a35f-47c4-941d-19a0c4bf15aa
+Deployed graft-m7ev2-site-c triggers (1.23 sec)
+Current Version ID: 501e06d5-823c-40b3-afee-5461250e7853
+site day exit 0
+Deployed graft-m7ev2-edge triggers (0.53 sec)
+Current Version ID: d2f551ea-6e9b-4d4f-901e-ce012a3cb302
+edge exit 0
+Current Version ID: 9dfc2de8-88e7-47a2-ab66-acc90dbbe220
+✨ Success! Uploaded secret TOKEN
+{"scripts":{"site/0":"graft-m7ev2-site-a","site/1":"graft-m7ev2-site-b","site/2":"graft-m7ev2-site-c","edge":"graft-m7ev2-edge","ops":"graft-m7ev2-ops","workflows":"graft-m7ev2-workflows"},"gate":"pass","cron":"* * * * *","test_faults":true}
+Current Version ID: b02f7119-7005-4ea3-a6de-a6a79c38c90f
+Current Version ID: e1a6fd62-a69d-455a-92c6-d9b7ed06c247
+ops exit 0; cron ["* * * * *"]
+grow end 2026-12-08T10:05:12Z
+{"script":"graft-m7ev2-site-a","created_on":"2026-12-08T10:03:40.032944Z","versions":["0ce774df 100"]}
+{"script":"graft-m7ev2-site-b","created_on":"2026-12-08T10:03:48.995182Z","versions":["e8b0bfd2 100"]}
+{"script":"graft-m7ev2-site-c","created_on":"2026-12-08T10:03:57.86386Z","versions":["501e06d5 100"]}
+{"script":"graft-m7ev2-edge","created_on":"2026-12-08T10:04:31.591166Z","versions":["d2f551ea 100"]}
+[[rtt]]	median_ms = 228
+[[rtt]]	median_ms = 264
+{"count":2,"current":null,"evaluation":true,"sites":[0],"placements":{"Ids":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Names":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Release":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Tokens":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]}}}
+2026-12-08T10:05:16Z

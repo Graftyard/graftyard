@@ -218,7 +218,7 @@ The idle read from 08:02:10 to 08:17:10 is $0 on the prefix (`spend.log`). The a
 to other installs. As with graft-m7ev, `acctcost.py` prices the prefix at $0 after teardown, so the row's spend is the
 last read before teardown: $3.63. That is 1.46 times graft-m7ev's $2.49, which F251's owner scans explain.
 
-## BM-7 move retest (planned, needs the lead's GO)
+## BM-7 move retest on graft-m7ev2
 
 graft-m7ev2 cannot close BM-7's "A `Solo` group moves to `Tri` under load with no failed write". Its writer was blocked
 from 06:55:01 to 06:57:02, so the edge took no writer request in the two minutes before step 2 (`Names`) committed,
@@ -248,31 +248,65 @@ ruled; one `starts` flag of 7.5 s at 07:34:36 with three comments open 11.7 to 1
 as 12 to 14 s. Workers Logs stamp an event at its request's end, not its start: the 274 comments over 2.5 s were sent
 `wall` ms before their event within 0.4 s (median), so the judge reads each request as open from `t - wall` to `t`.
 
-**Install and terms.** `graft-m7ev2` again, on the same test account, built from origin/main at the GO, with
-`BF64_INSTALL=graft-m7ev2` and the same phases, writer rate (1.5 comments a second on each of three repositories, a
-push every 10 s), seed and sites (enam, then weur and apac). `BF64_RAW=bf64-graft-m7ev2-bm7` sends the raw logs to
-`tests/m7/raw/bf64-graft-m7ev2-bm7/`, so the first run's stay as they are. Its keys folder `~/.graft-m7ev2` is moved
-aside first, so `start` makes new keys and a new install.
-- Pass: `edgelog.py judge` passes over the counted window (`LeaveEvaluation`'s commit to `IntentDone`), and BF-64's
-  clauses still hold: records `Tri`, every registry row on [0, 1, 2], `verify` finds every acknowledged write, and the
-  refusals.
-- Reported, not judged: each step's requests a minute and slowest request, every `starts` flag, and every write that
-  never reached the edge with its trace.
+**The run (2026-12-08, the lead's GO).** A fresh `graft-m7ev2` on the same test account, built from main `af9cf4ae`,
+with `BF64_INSTALL=graft-m7ev2 BF64_RAW=bf64-graft-m7ev2-bm7 BF64_STOP=5 BF64_PARTIAL=4.5` and graft-m7ev2's phases,
+seed, sites and writer rate. Raw logs are under `tests/m7/raw/bf64-graft-m7ev2-bm7/`, with the judge's whole output
+in `edgelog.json`. As in the earlier runs, site c's first `sites add` got a Cloudflare error page, and running it
+again converged with no new version. `ops` read the bench before it answered and was run again (`ops-2.log`).
 
-**Cost.** About $2.90, from graft-m7ev2's measured spend curve:
+**BM-7's move clause passes.** `edgelog.py judge` passes over the counted window, 10:06:11 (`LeaveEvaluation`, index
+2) to 11:05:09 (`IntentDone`, index 8):
 
-| Phase | graft-m7ev2 | Retest |
-| --- | --- | --- |
-| Setup to `leave` | $0.14 | $0.14 |
-| Steps 0 to 2 (25 min) | $0.69 | $0.69 |
-| Step 3, `Tokens` (20 min) | $1.56 | $1.56 |
-| Step 4, owners | $1.17 (35 min) | about $0.40 (about 12 min: two scans at six wide, the records, a graft-ops tick) |
-| `check` | $0.07 | $0.07 |
-| **Total** | **$3.63** | **about $2.86** |
+| Judged | Result |
+| --- | --- |
+| Writes in the window | 13,907 (13,553 comments, 354 pushes), all acknowledged |
+| Failed writes that reached the edge | 0 |
+| Writes that never reached the edge | 0 |
+| Acknowledged writes with no edge event | 0, of 14,303 edge events, each carrying its write's id |
+| Over 5 s with no writer request open at the edge (`idle`) | none |
+| Over 5 s with no new request while some stayed open (`starts`, flagged) | one: 5.25 s from 10:58:28, below |
 
-Workers Logs add nothing: graft-m7ev2 logged about 2.5 million events, inside the plan's included 20 million a
-month. The rest is fixed by the move itself: 4,098 group moves, 3,072 of them `Tokens`.
-- Stops: $5 on the `graft-m7ev2` prefix from $0 at `start`, with a partial at $4.50 before `IntentDone` (the writer and
-  graft-ops' cron stop, and the row records a partial).
-- Teardown in M7-WP1's order, a read-back that nothing named `graft-m7ev2` is left, and a 15-minute idle read.
-- About 1h40m, starting with a 15-minute site build.
+Each step under load, from the edge's events (requests start to start):
+
+| After | Minutes | Writer requests a minute | Longest gap | Slowest request |
+| --- | --- | --- | --- | --- |
+| `LeaveEvaluation` (step 0, `Release`, runs) | 13.9 | 221 | 1.4 s | 3.0 s |
+| step 0 (step 1, `Ids`) | 4.9 | 208 | 0.9 s | 2.2 s |
+| step 1 (step 2, `Names`) | 10.0 | 199 | 1.1 s | 2.0 s |
+| step 2 (step 3, `Tokens`) | 20.0 | 273 | 1.0 s | 1.9 s |
+| step 3 (step 4, owners) | 9.9 | 268 | 5.3 s | 14.6 s |
+
+The step graft-m7ev2 left without load, step 2 (`Names`), ran at 199 requests a minute with no gap over 1.1 s and no
+request over 2.0 s.
+
+**The one flag** is during step 4, about 7 minutes before `IntentDone`, while the owners' records were written. From
+10:58:22.6 to 10:58:23.7, one comment on each repository started and took 10.9, 12.7 and 14.6 s, all answered 201. A
+push's `receive-pack` started at 10:58:28.3 took 7.2 s. Every other request in the minute took under 3.3 s. Three
+owners slowed at once, so this is likely the owners' `MovePlacement` writes on their `Names` shards [inference].
+graft-m7ev2's first run showed the same thing at 07:34:36, during its step 4 (11.7 to 14.1 s). No write failed and the
+writer kept sending, so it is reported here, not judged.
+
+**BF-64's clauses hold:**
+- the view and all four owners' records end `Tri` on [0, 1, 2], generation 2, `moving_from` null;
+- all 12,320 registry rows of 4,107 chains name [0, 1, 2] (`rows_not_three` empty);
+- the nine seeded chains have voters on sites 0, 1 and 2;
+- `verify` read back all 15,921 acknowledged writes;
+- the vendor-signed `LeaveEvaluation` answered 422 `WrongSigner`;
+- `placement set solo` was refused, and a second `LeaveEvaluation` answered 422 `Rejected`.
+
+Step 3 (`grow`, not counted) had 864 writes and none failed.
+
+**Timing.** Steps committed at 10:20:07, 10:25:06, 10:35:08 and 10:55:09; step 4 and `IntentDone` at 11:05:07 and
+11:05:09. Step 4 took 10 minutes, against graft-m7ev2's 35: each scan of 1024 `Names` shards took about 3 minutes
+(17 s per 100) instead of about 18.
+
+**Spend: $3.68** on the prefix at `check` (11:14), under the $5 stop and the $4.50 partial line. That is $0.82 more
+than the plan's $2.86, which priced step 4 at graft-m7ev2's average rate. Almost all of the difference is in step 4:
+the meter rose from $2.59 at 10:58 to $3.44 at 11:04. graft-m7ev2 showed the same jump ($2.73 to $3.19 in three
+minutes, 07:35 to 07:38), so it comes from the step's work, not the scan's length [inference].
+
+**Teardown** ran 11:14:33 to 11:16:43 in M7-WP1's order. Read-back: `scripts [] containers [] buckets [] queues []
+workflows [] secrets [] images 0`.
+
+The idle read from 11:16:43 to 11:31:43 is $0 on the prefix (`spend.log`). The account's $0.06 in that window belongs
+to other installs (graft-m3f, graft-m4a).

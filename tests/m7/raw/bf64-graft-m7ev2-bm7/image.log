@@ -1,0 +1,12 @@
+2026-12-08T09:49:21Z
+af9cf4ae9
+spend: graft-m7ev2 $0 since 2026-12-08T09:49:08Z (stop $5)
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+sha256:8cafc817ca8cd835819fcb52a683628079b65a4e33799aae03bbec1d0cd804b9
+af9cf4ae9: digest: sha256:8cafc817ca8cd835819fcb52a683628079b65a4e33799aae03bbec1d0cd804b9 size: 1411
+Pushed image: registry.cloudflare.com/<install-account>/graft-m7ev2-gitshard:af9cf4ae9
+image sha256:8cafc817ca8cd835819fcb52a683628079b65a4e33799aae03bbec1d0cd804b9 from af9cf4ae9
+2026-12-08T09:49:26Z

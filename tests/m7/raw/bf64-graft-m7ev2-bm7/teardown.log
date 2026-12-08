@@ -1,0 +1,43 @@
+2026-12-08T11:14:33Z
+af9cf4ae9
+Error: Service bf64-writer is not running.
+writes: 15921, acked 15921
+{"ops_schedules":[]}
+git#0#net:327680 200
+git#0#net:196608 200
+git#0#net:65536 200
+{"torn_down": 3, "codes": {"200": 3}}
+sweep: no shard container running
+shardkill deleted: True
+{"consumer_delete":true}
+{"consumer_delete":true}
+{"consumer_delete":true}
+{"script":"graft-m7ev2-bench","deleted":true,"errors":[]}
+{"script":"graft-m7ev2-edge","deleted":true,"errors":[]}
+{"script":"graft-m7ev2-ops","deleted":true,"errors":[]}
+{"script":"graft-m7ev2-site-a","deleted":true,"errors":[]}
+{"script":"graft-m7ev2-site-b","deleted":true,"errors":[]}
+{"script":"graft-m7ev2-site-c","deleted":true,"errors":[]}
+{"script":"graft-m7ev2-workflows","deleted":true,"errors":[]}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"emptied": 31, "refused": [], "left": 0}
+{"bucket_delete": 200, "errors": []}
+{"emptied": 9, "refused": [], "left": 0}
+{"bucket_delete": 200, "errors": []}
+{"emptied": 14, "refused": [], "left": 0}
+{"bucket_delete": 200, "errors": []}
+{"queue_deleted":true}
+{"queue_deleted":true}
+{"queue_deleted":true}
+{"workflow":"graft-m7ev2-workflows-movegroup","deleted":true,"errors":[]}
+{"workflow":"graft-m7ev2-workflows-moveexpire","deleted":true,"errors":[]}
+{"workflow":"graft-m7ev2-workflows-movecoordinator","deleted":true,"errors":[]}
+{"secret":"deploy-token","deleted":true}
+{"secret":"executor-key","deleted":true}
+{"secret":"drain-key","deleted":true}
+Deleted graft-m7ev2-gitshard:af9cf4ae9 (sha256:8cafc817ca8cd835819fcb52a683628079b65a4e33799aae03bbec1d0cd804b9)
+read-back: scripts [] containers [] buckets [] queues [] workflows [] secrets [] images 0
+spend: graft-m7ev2 $0.36 since 2026-12-08T09:49:08Z (stop $5)
+2026-12-08T11:16:43Z

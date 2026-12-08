@@ -1,0 +1,20 @@
+2026-12-08T09:49:20Z
+af9cf4ae9
+customer: ab9cc52a205d…
+release: d5dce1932a91…
+vendor: 6f7dfe1a324a…
+executor: 019199b401a1…
+drain: 9e4ad6b0f453…
+-rw------- bed.token
+drwx------ bf50
+-rw------- bf50.token
+drwx------ bf64
+-rw------- customer.key
+-rw-r--r-- customer.pub
+-rw------- release.key
+-rw-r--r-- release.pub
+-rw------- vendor.key
+-rw-r--r-- vendor.pub
+-rw------- drain.seed
+-rw------- executor.seed
+2026-12-08T09:49:21Z
