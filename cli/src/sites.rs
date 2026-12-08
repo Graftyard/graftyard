@@ -536,6 +536,14 @@ fn missing_pairs(t: &InstallToml, measurer_ok: impl Fn(&Site, &Site) -> bool) ->
     out
 }
 
+/// A failed latency-check join is tried again, `JOIN_TRIES` times in all and `JOIN_WAIT` apart, each time by a member
+/// of a new generation. A site's new version reaches its members a few seconds after the upload [inference]: on
+/// graft-m7f's 2026-12-08 destination, site 0's member answered `unknown site SiteId(2)` (HTTP 500) to a join 9 s after
+/// its version that binds site 2 was uploaded, and the 0-1 pair went unmeasured (`tests/m7/results/f309-window-plan.md`,
+/// the seventh start).
+const JOIN_TRIES: u32 = 4;
+const JOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 15 });
+
 /// Measures `pairs` (measuring side first), two peers per join, and records the rows. Returns the pairs that read
 /// under `MIN_PAIR_RTT` twice, the second time from members of a new generation.
 /// `join(from, a, b, generation)` joins a member of `generation` on `from` with peers `a` and `b` and returns its rows.
@@ -561,8 +569,21 @@ fn measure(
             // A record needs three distinct sites: pad a lone peer with any other site, which is measured too.
             let b = chunk.get(1).copied().or_else(|| sites.iter().map(|s| s.id).find(|s| *s != from && *s != a));
             let Some(b) = b else { return Err("a latency check needs three sites".into()) };
-            *generation += 1;
-            for row in join(from, a, b, *generation)? {
+            let mut tries = 1;
+            let rows = loop {
+                *generation += 1;
+                match join(from, a, b, *generation) {
+                    Ok(rows) => break rows,
+                    Err(e) if tries < JOIN_TRIES => {
+                        let e: String = e.chars().take(120).collect();
+                        println!("  {e}; joining again in {} s with a new member generation", JOIN_WAIT.as_secs());
+                        std::thread::sleep(JOIN_WAIT);
+                        tries += 1;
+                    }
+                    Err(e) => return Err(format!("{e} (tried {JOIN_TRIES} times)")),
+                }
+            };
+            for row in rows {
                 println!("  rtt {} -> {}: {} ms", row.from.0, row.peer.0, row.median_ms);
                 t.put_rtt(row);
             }
@@ -933,6 +954,36 @@ mod tests {
         let mut g = 0;
         assert_eq!(measure(&mut t, &join, &pairs, &mut g).unwrap(), vec![]);
         assert!(t.rtt.iter().all(|r| r.median_ms == 150), "{:?}", t.rtt);
+    }
+
+    /// A join that fails while a site's new version propagates is tried again by a new member, and the pair is
+    /// recorded; one that never answers fails the check after `JOIN_TRIES`, naming the site, so no genesis is signed
+    /// over an unmeasured pair.
+    #[test]
+    fn a_failed_join_is_tried_again_and_one_that_never_answers_fails_the_check() {
+        let three =
+            || install(vec![site(0, Region::Enam, false), site(1, Region::Weur, false), site(2, Region::Apac, false)]);
+        let tried = std::cell::Cell::new(0);
+        let flaky = |from: SiteId, a: SiteId, b: SiteId, g: u32| -> Res<Vec<RttRow>> {
+            tried.set(tried.get() + 1);
+            if tried.get() < 3 {
+                return Err(format!("join on site {}: HTTP 500: unknown site SiteId(2)", from.0));
+            }
+            Ok([a, b].iter().map(|&p| RttRow { from, peer: p, median_ms: 90 + g as u16 % 2, at: now() }).collect())
+        };
+        let mut t = three();
+        let pairs = vec![(SiteId(0), SiteId(1))];
+        let mut g = 0;
+        assert_eq!(measure(&mut t, &flaky, &pairs, &mut g).unwrap(), vec![]);
+        assert_eq!((tried.get(), g), (3, 3), "each try is a new member generation");
+        assert!(reading(&t, SiteId(0), SiteId(1)).is_some());
+        let down = |from: SiteId, _: SiteId, _: SiteId, _: u32| -> Res<Vec<RttRow>> {
+            Err(format!("join on site {}: HTTP 500", from.0))
+        };
+        let mut t = three();
+        let e = measure(&mut t, &down, &pairs, &mut g).unwrap_err();
+        assert!(e.contains("join on site 0") && e.contains(&format!("tried {JOIN_TRIES} times")), "{e}");
+        assert!(reading(&t, SiteId(0), SiteId(1)).is_none());
     }
 
     #[test]
