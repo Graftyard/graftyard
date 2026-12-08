@@ -984,7 +984,9 @@ pub(crate) mod tests {
             let (cf, rx) = api(change);
             let e = seal(&config, &exec, Some(&cf), actions).unwrap_err();
             assert!(e.starts_with(&format!("{want}: nothing adds")), "{want}\n{e}");
-            assert_eq!(rx.try_iter().count(), 6, "the edge, four sites (the spare too) and graft-ops are read");
+            // The stub records a request after it answers, so the last record can trail `seal`'s return.
+            let read = (0..6).filter(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok()).count();
+            assert_eq!(read, 6, "the edge, four sites (the spare too) and graft-ops are read");
             assert!(!InstallToml::load(&config).unwrap().mode.unwrap().sealed);
         }
         // `--no-actions` seals an install with no run-service bindings; slotted read tokens count as bound.
