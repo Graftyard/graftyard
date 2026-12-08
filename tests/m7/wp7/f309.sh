@@ -216,7 +216,13 @@ window)
   got=$(git -C "$w/k" rev-parse HEAD 2>/dev/null || cat "$w/k/HEAD" 2>/dev/null)
   mark "w1: keep clone ok in $(( $(date +%s) - t0 )) s, head $got (the destination's main $head, from $from)"
   [ "$got" = "$head" ] || { mark "w1: head is not the destination's main"; exit 4; }
-  [ -n "${GIT_CLONE:-}" ] || git -C "$w/k" fsck --strict -q || { mark "w1: fsck failed"; exit 4; }
+  # fsck's own output goes to window.log, and there is no -q: git 2.56 refuses `fsck -q` (exit 129), which stopped
+  # graft-m7f's eighth window at w1 on a clone that was right (2026-12-08). A drill's stub clone that is no repository
+  # skips it; chaindrill's is a real clone, so it runs there as here.
+  if [ -z "${GIT_CLONE:-}" ] || [ -d "$w/k/.git" ]; then
+    git -C "$w/k" fsck --strict 2>&1 | log window; [ "${PIPESTATUS[0]}" = 0 ] || { mark "w1: fsck failed (window.log)"; exit 4; }
+    mark "w1: fsck --strict clean"
+  fi
   for i in 1 2; do
     rm -rf "$w/l"; out=$(clone "$s/late.key" "$repo" "$w/l"); rc=$?
     echo "w2.$i late: rc $rc $(echo "$out" | tr '\n' ' ' | cut -c1-200)" | log window
