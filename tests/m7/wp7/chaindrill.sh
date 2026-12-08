@@ -21,6 +21,8 @@
 #           2026-12-07: the cutoff must be taken and waited for on Cloudflare's clock, or set B lands before the
 #           cutoff by Cloudflare's time and the stub's check.mjs fails as the real one did (3 of 14);
 #   holdfor no WINDOW_AT: the window opens HOLD_FOR after the pair reaches hold, and only once HOLD_GO's file exists;
+#   slowread, unreadable, slowrevert   Spectrum reads that time out: at window-pre twice (the window still opens), three
+#           times (exit 9, no PUT), and in the revert (it still confirms);
 #   joinfail, rttmiss, rttnever   the destination's bring-up through m7t.sh, as DRIVER=f309b's cases of those names
 #           run it through m7b.sh (below): graft-m7f's seventh start (2026-12-08) reached genesis after a join's 500.
 # The stub check.mjs pushes to m7ra/own after the restore, as the real one does, so w1 and w3 must expect the
@@ -245,7 +247,13 @@ class H(BaseHTTPRequestHandler):
             return ok({"id": "tok1", "value": "v"} if self.command == "POST" else [] if self.command == "GET" else None)
         if re.fullmatch(r"/accounts/[^/]+/r2/buckets", p): return ok({"buckets": []})
         if re.fullmatch(r"/accounts/[^/]+/(containers/applications|queues)", p): return ok([])
-        if re.fullmatch(r"/zones/[^/]+/spectrum/apps", p) and self.command == "GET": return ok([st["app"]] if st["app"] else [])
+        if re.fullmatch(r"/zones/[^/]+/spectrum/apps", p) and self.command == "GET":
+            # $S/hang holds N: the next N reads of the zone's apps answer nothing for HANG_S, past the reader's timeout.
+            n = int(open(S + "/hang").read() or 0) if os.path.exists(S + "/hang") else 0
+            if n > 0:
+                open(S + "/hang", "w").write(str(n - 1)); open(S + "/reqs", "a").write("HUNG GET\n")
+                time.sleep(float(os.environ.get("HANG_S", "5"))); return
+            return ok([st["app"]] if st["app"] else [])
         m = re.fullmatch(r"/zones/[^/]+/spectrum/apps/([^/]+)", p)
         if m and self.command == "PUT" and st["app"] and st["app"]["id"] == m.group(1):
             body = json.loads(raw); a = st["app"]; a.update({k: body[k] for k in ("protocol", "dns", "traffic_type", "origin_worker_id")})
@@ -276,14 +284,14 @@ export PATH=$D/bin:$PATH REAL_G GRAFTYARD_CF_API=$API G=$D/bin/graftyard EDGE_UR
   CLOUDFLARE_ACCOUNT_ID=acct CLOUDFLARE_API_TOKEN=x CLOUDFLARE_VAULT_ACCOUNT_ID=vault CLOUDFLARE_VAULT_API_TOKEN=x \
   CF_ZONE_ID=z CF_WORKERS_SUBDOMAIN=drill P=graft-m7f GIT_CLONE=$D/bin/clone WATCHDOG_START=$D/bin/wdstart \
   WATCHDOG_STOP=$D/bin/wdstop PROBE_KEYSCAN=$D/bin/keyscan PROBE_HTTP=$D/bin/http REVERT_SLEEP=1 POST_MAX=20 \
-  CHAIN_POLL=1 CHECK_EVERY=5 PLAN_SLEEP=1 PLAN_WAIT_MAX=25 HEAD_SHA=f32a5329a580b45f652cba58ac1ebe6a442b11cd \
+  CHAIN_POLL=1 CHECK_EVERY=5 APP_MAX=2 APP_SLEEP=1 PLAN_SLEEP=1 PLAN_WAIT_MAX=25 HEAD_SHA=f32a5329a580b45f652cba58ac1ebe6a442b11cd \
   BOAT_ADMIN_PORT=${API##*:} HOSTS_FILE=$D/hosts CAUGHT_SLEEP=1 CAUGHT_MAX=8 SITES_RETRY_SLEEP=1 SITES_PY=$D/sites.py
 APP='{"id":"app1","protocol":"tcp/22","dns":{"type":"CNAME","name":"ssh.graftyard.dev"},"traffic_type":"worker","origin_worker_id":"tag-prod","origin_worker_name":"graft-m3f-edge"}'
 STEPS="push ssh-prep src src-genesis vault seed-a cutoff seed-b s3 plan-wait src-down dst apply check ready hold window-pre window window-post spend down"
 fail=0
 run() { # $1 case, $2 PLAN, $3 VAULT_FEED; a clean state dir (set by `fresh`) and a fresh stub
   mkdir -p "$L"; echo drilltag >"$L/image.tag"
-  rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head,g.calls,rttmissed-*}; echo "{\"app\": $APP}" >"$S/state.json"
+  rm -f "$S"/{hang,plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head,g.calls,rttmissed-*}; echo "{\"app\": $APP}" >"$S/state.json"
   (cd "$R" && PLAN=$2 VAULT_FEED=$3 timeout 900 bash tests/m7/wp7/f309.sh chain $STEPS >"$D/$1.chain.out" 2>&1); echo $?
 }
 fresh() { export L=$D/$1 K=$D/k-$1 CANARY_DIR=$D/c-$1; }
@@ -470,6 +478,27 @@ grep -q "measured: 0-1 91 ms, 0-2 92 ms, 1-2 93 ms" "$L/dst.log" && [ "$(tries)"
 fresh rttnever; rc=$(RTT_MISS=dst-always run rttnever clean 1)
 check rttnever 1 "dst: a site pair is still unmeasured after 2 more latency checks; no genesis|chain: exit 1, tearing down" "MARK T1|w0: PUT" "$rc"
 [ "$(tries)" = 3 ] && [ "$(dg rttnever)" = 0 ] || { echo "  rttnever: $(tries) adds of site c, $(dg rttnever) geneses"; fail=1; }
+
+# Spectrum reads that time out (graft-m7f's ninth start, 2026-12-08: window-pre's one read of the zone's apps came back
+# empty after curl's 30 s and stopped the row). hang(): once <mark> appears, the stub's next <n> reads of the zone's
+# apps hang past APP_MAX. slowread: window-pre's first two reads hang, the third reads, and the window opens and
+# reverts; unreadable: all three hang, window-pre exits 9 and no PUT is sent; slowrevert: the revert's first two
+# confirming reads hang, and it still confirms graft-m3f-edge.
+hang() { ( for _ in $(seq 3000); do grep -qF -- "$1" "$L/marks.log" 2>/dev/null && break; sleep 0.1; done; echo "$2" >"$S/hang" ) & }
+hung() { grep -c "^HUNG GET" "$S/reqs" 2>/dev/null; }
+fresh slowread; hang "MARK chain: window-pre" 2; rc=$(run slowread clean 1)
+check slowread 0 "window-pre: ssh.graftyard.dev on graft-m3f-edge recorded|w0: PUT|w3: keep clone ok, head|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|chain: done" "unreadable" "$rc"
+grep -q "read 1/3 /zones/z/spectrum/apps .*: http 000 " "$L/window.log" && grep -q "read 3/3 /zones/z/spectrum/apps .*: http 200 " "$L/window.log" \
+  && [ "$(hung)" = 2 ] && echo "  slowread: 2 reads timed out (http 000), the third read the app" \
+  || { echo "  slowread: $(hung) hung reads; $(grep -c '^read ' "$L/window.log" 2>/dev/null) reads logged"; fail=1; }
+fresh unreadable; hang "MARK chain: window-pre" 3; rc=$(run unreadable clean 1)
+check unreadable 1 "window-pre: ssh.graftyard.dev's Spectrum apps unreadable after 3 reads (window.log); no window|chain: window-pre exit 9|chain: exit 9, tearing down" "w0: PUT|not one tcp/22 app" "$rc"
+grep -q '^PUT' "$S/reqs" && { echo "  unreadable: a PUT was sent"; fail=1; }
+[ "$(hung)" = 3 ] && [ "$(grep -c "http 000 " "$L/window.log")" = 3 ] && echo "  unreadable: 3 reads timed out and logged, no PUT" \
+  || { echo "  unreadable: $(hung) hung reads, $(grep -c "http 000 " "$L/window.log" 2>/dev/null) logged"; fail=1; }
+fresh slowrevert; hang "MARK w3: keep clone ok" 2; rc=$(run slowrevert clean 1)
+check slowrevert 0 "w3: keep clone ok, head|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|w4: window closed|window-post: control refused|chain: done" "REVERT FAILED" "$rc"
+[ "$(hung)" = 2 ] && echo "  slowrevert: the revert's reads hung twice, it confirmed graft-m3f-edge" || { echo "  slowrevert: $(hung) hung reads"; fail=1; }
 
 # The stub's API restarts with its Date header 65 s behind this orb's clock.
 kill "$SRV"; wait "$SRV" 2>/dev/null; SKEW=65 python3 "$D/api.py" >"$D/port" 2>"$D/api.err" & SRV=$!
