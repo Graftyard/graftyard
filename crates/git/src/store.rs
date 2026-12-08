@@ -48,7 +48,7 @@ pub enum PutOutcome {
 }
 
 impl PutOutcome {
-    fn holds(&self) -> bool {
+    pub fn holds(&self) -> bool {
         matches!(self, PutOutcome::Created | PutOutcome::ExistedSame)
     }
 }

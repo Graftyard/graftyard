@@ -25,7 +25,7 @@ use crate::credential::{CredentialRefusal, IdentityDep, Own, check_credential, c
 use crate::enc;
 use crate::ids::{IdBlock, IdCursor};
 use crate::overlay::{Overlay, SetOverlay, Table};
-use crate::{NAMES_FORMAT, NAMES_FORMAT_V2, NAMES_FORMAT_V3, NAMES_FORMAT_V4, NAMES_FORMAT_V5};
+use crate::{NAMES_FORMAT, NAMES_FORMAT_V2, NAMES_FORMAT_V3, NAMES_FORMAT_V4, NAMES_FORMAT_V5, NAMES_FORMAT_V6};
 
 pub const NAME_SHARDS: u16 = 1024;
 
@@ -60,6 +60,11 @@ pub const RESERVED: &[&str] = &[
 /// does not refuse them, so a login an install already holds keeps replaying on every follower and keeps its account
 /// (F325). The routes shadow such a login.
 pub const RESERVED_NEW: &[&str] = &["saml", "sso"];
+
+/// M7-WP14's container registry, `/v2/` on the install host (`design/SHARED.md`, "Container registry"): reserved for
+/// new claims only, on `RESERVED_NEW`'s terms, under its own format 0x10.6 (`crate::NAMES_FORMAT_V6`) so a member that
+/// does not read it never decides one. GHES reserves `v2` for Docker without subdomain isolation.
+pub const RESERVED_REGISTRY: &[&str] = &["v2"];
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
@@ -163,9 +168,10 @@ impl LoginKey {
         &self.0
     }
 
-    /// Whether a new claim of the key is refused: a first path segment the host serves, `RESERVED` or `RESERVED_NEW`.
+    /// Whether a new claim of the key is refused: a first path segment the host serves, `RESERVED`, `RESERVED_NEW` or
+    /// `RESERVED_REGISTRY`.
     pub fn is_reserved(&self) -> bool {
-        RESERVED.contains(&&*self.0) || RESERVED_NEW.contains(&&*self.0)
+        RESERVED.contains(&&*self.0) || RESERVED_NEW.contains(&&*self.0) || RESERVED_REGISTRY.contains(&&*self.0)
     }
 
     /// Whether a follower refuses a committed claim of the key: `RESERVED` only, the list every committed history
@@ -1597,6 +1603,7 @@ impl Command for NamesCmd {
     fn format(&self) -> Format {
         match &self.op {
             NamesOp::ClaimLogin { login, .. } if RESERVED_NEW.contains(&login.key().as_str()) => NAMES_FORMAT_V5,
+            NamesOp::ClaimLogin { login, .. } if RESERVED_REGISTRY.contains(&login.key().as_str()) => NAMES_FORMAT_V6,
             NamesOp::ClaimLogin { .. }
             | NamesOp::ReleaseLogin { .. }
             | NamesOp::PutAccount { .. }

@@ -42,6 +42,7 @@ pub mod merge_call;
 pub mod migration;
 pub mod migrations;
 pub mod network;
+pub mod oci;
 pub mod orgslots;
 pub mod orphans;
 pub mod outbound;

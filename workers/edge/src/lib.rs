@@ -83,6 +83,7 @@ mod probe;
 mod purge;
 mod rate;
 mod rcache;
+mod registry;
 mod release;
 mod repos;
 mod restore;
@@ -6035,6 +6036,10 @@ async fn serve(
     }
     // REST, GraphQL, LFS, uploads, and codeload (`api`); git smart HTTP below.
     let authority = url.host_str().unwrap_or_default().to_owned();
+    // M7-WP14's container registry, `/v2/` on the host and on `containers.<host>`: only once Authz 0x12.27 is enabled.
+    if registry::served(&c) && registry::ours(&cfg.host, &authority, &path) {
+        return registry::serve(&c, &mut req, path.strip_prefix("/v2").unwrap_or("")).await;
+    }
     let host = graftyard_wire::Host::new(&cfg.host, false).ok();
     let endpoint = host.as_ref().and_then(|h| h.endpoint(&authority, &path));
     // A session page on the base (`api::session_page`), before the web app's shell: no GHES repository route starts

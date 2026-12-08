@@ -184,6 +184,7 @@ pub enum Owed {
 
 /// A fold the planner reads, as the site's `dep` read answers it.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // one per dep read, built once and dropped with the plan
 pub enum AuditRead {
     Names(NamesFold),
     Tokens(TokensFold),

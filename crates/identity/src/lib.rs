@@ -37,6 +37,7 @@ mod names;
 pub mod oidc;
 mod org;
 mod overlay;
+pub mod packages;
 pub mod password;
 mod placement;
 pub mod saml;
@@ -81,7 +82,7 @@ pub use manifest::{ManifestCode, ManifestRows};
 pub use names::{
     AccountRow, ClientRoute, CursorPart, ForkRows, Login, LoginKey, LoginRow, NAME_SHARDS, NameError, NameKey,
     NamesCmd, NamesErr, NamesEvent, NamesFold, NamesMore, NamesOp, NamesOut, NamesRead, NamesScratch, RESERVED,
-    RESERVED_NEW, RepoName, RepoNameKey, Shortcode, SlugRow, account_shard, name_shard,
+    RESERVED_NEW, RESERVED_REGISTRY, RepoName, RepoNameKey, Shortcode, SlugRow, account_shard, name_shard,
 };
 pub use org::{
     INVITATION_TTL, InstanceAuth, InvitationEvent, InvitationGrant, InvitationId, InvitationRow, Invitee, LdapConfig,
@@ -173,6 +174,10 @@ pub const AUTHZ_FORMAT_V25: Format = Format { family: 0x12, version: 25 };
 /// M7-WP14's SCIM (`crate::scim`; `design/SHARED.md`, "SCIM"): `AuthzOp::SetScim`, `ScimPut` and `ScimHardDelete`
 /// on the install's own chain, and their events. Read and enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V26: Format = Format { family: 0x12, version: 26 };
+/// M7-WP14's container registry (`crate::packages`; `design/SHARED.md`, "Container registry"):
+/// `AuthzOp::PutPackageManifest` and `DeletePackageManifest` on the owner's chain, and `AuthzEvent::Package`. Read and
+/// enabled on the same terms as version 2.
+pub const AUTHZ_FORMAT_V27: Format = Format { family: 0x12, version: 27 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };
@@ -184,6 +189,10 @@ pub const NAMES_FORMAT_V4: Format = Format { family: 0x10, version: 4 };
 /// member that does not read this format answers such a claim `Unsupported`, so none commits on the old rule once the
 /// edge sends it. Read on the same terms as version 2.
 pub const NAMES_FORMAT_V5: Format = Format { family: 0x10, version: 5 };
+/// M7-WP14's container registry: a `ClaimLogin` of `v2`, which `decide` refuses `Reserved` because `/v2/` is the
+/// registry's on the install host (`names::RESERVED_REGISTRY`). The same terms as version 5: a claim committed before
+/// it is format 1 and replays, and a member that does not read this format answers a new one `Unsupported`.
+pub const NAMES_FORMAT_V6: Format = Format { family: 0x10, version: 6 };
 pub const TOKENS_FORMAT_V3: Format = Format { family: 0x11, version: 3 };
 /// AM2-WP1: `StoreWith` of a `ghu_` from `token/scoped`, which may carry `repos` and an MCP grant's `grant` and
 /// `write` (`TokenFields::fits_at`). Read and enabled on the same terms as version 2.

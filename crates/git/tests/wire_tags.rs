@@ -386,6 +386,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         // M7-WP14's deployments, piece 2 (`REPO_FORMAT_DEPLOYMENTS`): inside `RepoEvent::Deployment`, and
         // `RunChecksCmd`'s refusal.
         git::deployments::DeploymentEvent, git::deployments::DeploymentState, git::run_checks::RunChecksErr,
+        // M7-WP14's container registry (Authz 0x12.27): inside `AuthzEvent::Package`.
+        id::packages::PackageEvent,
     }
 }
 

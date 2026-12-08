@@ -47,6 +47,7 @@ impl World {
                     NAMES_FORMAT_V3,
                     NAMES_FORMAT_V4,
                     graftyard_identity::NAMES_FORMAT_V5,
+                    graftyard_identity::NAMES_FORMAT_V6,
                 ],
                 NamesFold::new(shard),
             );
@@ -102,6 +103,7 @@ impl World {
                     graftyard_identity::AUTHZ_FORMAT_V24,
                     graftyard_identity::AUTHZ_FORMAT_V25,
                     graftyard_identity::AUTHZ_FORMAT_V26,
+                    graftyard_identity::AUTHZ_FORMAT_V27,
                 ],
                 AuthzFold::new(owner),
             );

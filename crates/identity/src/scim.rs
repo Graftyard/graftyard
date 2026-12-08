@@ -67,13 +67,22 @@ pub struct ScimUser {
     pub modified: Timestamp,
 }
 
-/// The install's SCIM rows: the site setting, each provisioned user by account, and the accounts hard-deprovisioned.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The install's SCIM rows: the site setting, each provisioned user by account, and the accounts hard-deprovisioned;
+/// then M7-WP14's container registry rows (format 0x12.27, `crate::packages`) as a trailing part, so a fold that never
+/// held one keeps 0x12.26's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScimRows {
     pub on: bool,
     pub users: BTreeMap<AccountId, ScimUser>,
     pub deleted: BTreeSet<AccountId>,
+    pub more: crate::packages::PackageRows,
 }
+
+crate::compat::tail_serde!(ScimRows {
+    on: bool,
+    users: BTreeMap<AccountId, ScimUser>,
+    deleted: BTreeSet<AccountId>,
+} more: crate::packages::PackageRows);
 
 impl ScimRows {
     /// The account another row holds `external_id` for, other than `except`.

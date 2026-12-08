@@ -28,7 +28,7 @@ postcard.workspace = true
 graftyard-release = { path = "../release" }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
+sha2 = { workspace = true, features = ["compress"] }
 smallvec.workspace = true
 thiserror.workspace = true
 worker = { workspace = true, optional = true }
