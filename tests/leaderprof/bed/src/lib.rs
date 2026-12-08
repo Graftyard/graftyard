@@ -290,6 +290,10 @@ fn push_body(k: u64, pack: graftyard_git::pack::PackRef) -> Vec<u8> {
         protected: Vec::new(),
         changed: Vec::new(),
         leases: false,
+        test_format: false,
+        base_owner: None,
+        audit: None,
+        walked: None,
     };
     serde_json::to_vec(&json!({ "rid": ulid(k), "cmd": RepoCmd::Push(push),
         "admit": { "class": "Agent", "actor": 9223372036854775811u64, "push": true, "inline": 0, "placement_ok": true } }))
@@ -1420,7 +1424,7 @@ impl Renders {
         ];
         let mut by = BTreeMap::new();
         for (k, what) in whats {
-            let r = Render { host: "graftyard.example".into(), isolation: false, dir: dir.clone(), what };
+            let r = Render { host: "graftyard.example".into(), isolation: false, dir: dir.clone(), what, doc: None };
             by.insert(k, serde_json::to_value(&r)?);
         }
         Ok(Renders { by })

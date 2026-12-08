@@ -1717,8 +1717,16 @@ impl Family for Repo {
         crate::feed::restored(host);
         crate::split::restored(host);
     }
+    /// A done reset's snapshot is leader-only work too: its writer is named by the leader (`crate::snap`'s `begin`),
+    /// and every refold waits for it (BF-63's bed: three voters restored after a `To` stayed leaderless with it owed).
     fn needs_leader(host: &std::rc::Rc<crate::host::Host<Self>>) -> bool {
-        crate::split::leader_due(host) || crate::archive::leader_due(host) || crate::email::leader_due(host)
+        crate::split::leader_due(host)
+            || crate::archive::leader_due(host)
+            || crate::email::leader_due(host)
+            || host.core.borrow().as_ref().is_some_and(|c| {
+                let f = &c.m.group_fold().fold;
+                !f.child && git::repair::reset_snapshot_owed(&*f.core)
+            })
     }
     async fn fetch_missed(host: &std::rc::Rc<crate::host::Host<Self>>, missed: &Value) -> Result<(), String> {
         crate::split::fetch(host, missed).await

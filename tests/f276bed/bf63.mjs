@@ -28,9 +28,17 @@ const out = (v) => {
   console.log(line);
 };
 
-async function raw(s, path, body, chain, name) {
-  const r = await fetch(`${F}/m?site=${s}&chain=${encodeURIComponent(chain)}&path=${path}${name ? `&name=${encodeURIComponent(name)}` : ""}`,
-    { method: body === undefined ? "GET" : "POST", body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+// One retry on a closed socket: the CLI's `execFileSync` blocks this process for its cargo build, and the front
+// closes the idle keep-alive socket meanwhile, so the next fetch writes into it (EPIPE) or reads its close.
+async function raw(s, path, body, chain, name, again = true) {
+  let r;
+  try {
+    r = await fetch(`${F}/m?site=${s}&chain=${encodeURIComponent(chain)}&path=${path}${name ? `&name=${encodeURIComponent(name)}` : ""}`,
+      { method: body === undefined ? "GET" : "POST", body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+  } catch (e) {
+    if (again && ["EPIPE", "UND_ERR_SOCKET"].includes(e.cause?.code)) return raw(s, path, body, chain, name, false);
+    throw e;
+  }
   const t = await r.text();
   try { return JSON.parse(t); } catch { return { status: r.status, text: t.slice(0, 300) }; }
 }
@@ -139,24 +147,12 @@ async function reset(name, to) {
   return { entry, to: st.to[name], done, digests: digests[0] };
 }
 
-// A leader, by the home voter's `/campaign` (the election `graftyard_lookup` starts on a client call), when none
-// leads: a voter restored while the group was quiet comes back a follower with no alarm armed, and a group with no
-// leader writes no post-reset snapshot, for which every refold waits (seen in this bed's second run).
-async function lead() {
-  for (let i = 0; i < 30; i++) {
-    const sts = await Promise.all([0, 1, 2].map((s) => member(s, "/status")));
-    if (sts.some((v) => v?.role === "leader")) return sts.findIndex((v) => v.role === "leader");
-    await member(0, "/campaign", {});
-    await sleep(1000);
-  }
-  return -1;
-}
-
-// The fold audit's refold on the leader, once its post-reset snapshot is in: its report at or past `index`.
+// The fold audit's refold, once the post-reset snapshot is in: its report at or past `index`. Nothing here elects a
+// leader: a group whose voters all restored after the `To` elects one itself while that snapshot is owed
+// (`Repo::needs_leader`, `graftyard_git::repair::reset_snapshot_owed`).
 async function audit(index) {
-  const leader = await lead();
   for (let i = 0; i < 90; i++) {
-    const f = await member(Math.max(leader, 0), "/fold", {});
+    const f = await member(0, "/fold", {});
     if ([f.core, f.metadata].every((t) => t?.snapshots?.some((s) => s.to >= index))) break;
     await sleep(2000);
   }

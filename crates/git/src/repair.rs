@@ -605,3 +605,12 @@ pub fn last_reset(core: &(impl Read + ?Sized)) -> Option<Index> {
 pub fn reset_snapshot_due(core: &(impl Read + ?Sized), newest: Index) -> bool {
     last_reset(core).is_some_and(|d| d > newest)
 }
+
+/// Whether either tier still owes the snapshot a done reset makes due. The writer is named by the leader, so this is
+/// leader-only work: a group whose members all restored after the `To` elects a leader for it (`workers/site`,
+/// `Repo::needs_leader`), else no refold can start until a client writes.
+pub fn reset_snapshot_owed(core: &(impl Read + ?Sized)) -> bool {
+    [Tier::Core, Tier::Metadata]
+        .into_iter()
+        .any(|t| reset_snapshot_due(core, crate::tiers::snapshots(core, t).last().map_or(Index(0), |(to, _, _)| *to)))
+}
