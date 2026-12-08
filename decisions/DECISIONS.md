@@ -15511,3 +15511,34 @@ index.
   deletes, and the vault reads the `Committed` marker's index for each pack.
 - Network GC on a forked network that leaves member packs from before `Start` in the vault for good: then the vault
   lists the network's packs against each member's `Start`.
+
+### `child-reseed`: after a reset below `MetaSplit`, the next split reseeds the child it has, 2026-12-08
+
+**Status.** BF-63's command half (`decisions/OPEN-QUESTIONS.md`, F269), the lead's task of 2026-12-08 (T-01a17bda), built at $0 on branch `m7-bf63`. Repository format 32.64 (`graftyard_git::split::REPO_FORMAT_RESEED`), main's newest plus one when it merges (`format-order`). It amends `split-keep`'s "A reset below the split retires the child" before anything built that retire.
+
+**Decision.**
+- **The parent waits on a child whose seed is not its own.** `ChildView` carries the index of the child's committed `MetaSeed` (`seed`, serde default none). `plan` answers `Child` until the child is seeded at the parent's own seed, so a parent never records `MetaDropped` against a child that holds an earlier seed. A child of an earlier release answers no `seed`, which is taken as the parent's, as before.
+- **The child takes a later seed as a reseed.** `check` lets a child, and only a child, record a second `MetaSeed` when the entry is 32.64 and its `at` is above the seed it holds. A 32.20 `MetaSeed` still comes once, and a parent still takes one seed in any format. The child's `/split` route records a later seed than the one it holds instead of answering `seeded: false`, in 32.64 (`entry_format`); the leader checks it in the format it records.
+- **Each child member drops the earlier tier and restores the later one.** `child_loaded` holds only when the tier's `applied` is the seed the core names, so a reseeded member serves no row of the earlier seed. The restore job, finding a tier or a job for another key, drops the tier's own tables one a batch (as an installing parent does, `crate::tier::drop_live`) and then restores the new seed (`Restore::begin` needs an empty tier).
+- **A member keeps child rows by seed.** The fill cache is keyed by repository, the parent's seed index, table and key, so a member whose isolate held the earlier child's rows fills nothing from them.
+- **The parent side needs nothing new.** A reset to a t below `MetaSplit` already refolds the parent to its whole tier with no split rows (`bf63_a_refold_at_any_t_across_a_split_equals_both_tiers_at_t`), so the next split runs from `Split` as on any parent. The new seed is above every index before the reset, because the reset entry itself is later.
+
+**Why.** On main the child refuses the next split's `MetaSeed` ("a seed comes once, after the split"), its route answers `seeded: false`, and the split loops on `SplitStep::Child`. Worse, a child already restored answers `seeded: true, loaded: true` for the earlier seed, so a parent that read it could record `MetaDropped` and slim rows the child holds other text for: the reset gave the undone comment's id out again, and the stale child holds "written after t" under it (`bf63_a_split_after_a_reset_below_the_split_reseeds_the_child_and_completes`).
+
+**What it beat.**
+- **Retire `repo-meta:<id>` on the reset (the earlier design line).** A retired member refuses every `/join` forever (`retire-sticks`), so the next split would need a new chain identity: a generation in `MetaSplit` or a new `ChainId` variant, both new wire shapes, plus the retire's Cloudflare-side deletes on the repair path. The reseed keeps the one child and adds one format.
+- **A new `SplitEntry::MetaReseed` variant.** A new tag for what is the same event with a laxer rule; the format already says which rule an entry follows (as `split-keep` chose).
+- **Let the child accept any later seed in every format.** Committed child logs are all 32.20 with one seed, so no replay changes, but a member of an earlier release would verify a reseed it then mishandles (its `child_loaded` counts the old tier as loaded). The format keeps such members from reading the entry at all.
+
+**Evidence.** [measured, native, $0] `crates/git/tests/split.rs`:
+- `bf63_a_split_after_a_reset_below_the_split_reseeds_the_child_and_completes`: a split, a reset to a t before an edit and a comment (both tiers equal a refold at t, no split rows), a second split. The parent seeds the child again rather than drop against the stale view; the child refuses the reseed in 32.20 and an earlier seed, takes the later one once in 32.64, and every log (parent before and after, child) verifies on a fresh member entry by entry in its own format. Once the child restored the later seed the split drops, slims and goes idle, and reads fill the reset's text. It fails on main at "no drop against the old seed".
+- `bf63_a_reset_above_the_seed_keeps_the_child`: after every entry from `MetaSeed` on, the parent's seed is the child's and the plan never seeds again.
+- `workers/site/src/split.rs` tests: a reseeded child is not loaded, answers its seed, and serves no row of the earlier seed; a member's cached rows for another seed fill nothing.
+- `crates/git/tests/fold_corpus.golden`: the 32.64 rows, every earlier row unchanged.
+- `tests/m0carried/plant470.py`: 6 of 6 mutants caught.
+
+**Activation.** No refusal was added: 32.20's rule is unchanged, so committed history replays as before. A 32.64 entry exists only after a reset below a split, which needs `ResetTo` (F269), and the repair package records it only once every member of the install reads 32.64. A child restore that drops its tier is the same drop an installing parent makes.
+
+**Flip.**
+- **A reseed's restore outlasts what a split may wait.** If dropping and restoring the child's tier takes the parent's split longer than the reset leaves room for, retire and recreate the child under a generation instead.
+- **The repair package keeps the reset's index below the old seed.** If `ResetTo` ever reuses indices rather than appending, the next seed could fall at or below the child's, and the reseed rule needs the split's own index instead.

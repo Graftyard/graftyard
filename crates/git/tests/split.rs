@@ -234,11 +234,11 @@ fn split(p: &mut Parent) -> (MemStore, Index) {
     p.record(RepoEvent::Split(SplitEntry::MetaSeed { at, key: k.clone() })).unwrap();
     assert_eq!(p.step(None), SplitStep::Child { at, key: k });
     let child = restore(&frames, at);
-    assert_eq!(p.step(Some(&ChildView { seeded: true, loaded: false })), SplitStep::Idle);
-    assert_eq!(p.step(Some(&ChildView { seeded: true, loaded: true })), SplitStep::Drop { seed: at });
+    assert_eq!(p.step(Some(&ChildView { seeded: true, loaded: false, seed: None })), SplitStep::Idle);
+    assert_eq!(p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })), SplitStep::Drop { seed: at });
     p.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: at })).unwrap();
     let mut slims = 0;
-    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+    while p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })) == SplitStep::Slim {
         p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
         slims += 1;
         assert!(slims < 10_000);
@@ -302,7 +302,7 @@ fn split_with(p: &mut Parent, between: impl FnOnce(&mut Parent)) -> (MemStore, I
     between(p);
     let child = restore(&frames, at);
     p.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: at })).unwrap();
-    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+    while p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })) == SplitStep::Slim {
         p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
     }
     (child, at)
@@ -363,7 +363,7 @@ fn members_agree_through_the_slim_pass_and_it_ends() {
         assert_eq!(fold_digest(&**a, t), fold_digest(&**b, t));
         assert_eq!(fold_digest(&**a, t), refold_digest(&**a, &s));
     }
-    assert_eq!(p.step(Some(&ChildView { seeded: true, loaded: true })), SplitStep::Idle, "one pass only");
+    assert_eq!(p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })), SplitStep::Idle, "one pass only");
 }
 
 /// The followers' `verify` refuses each step out of order, twice, on the wrong group, or naming the wrong snapshot.
@@ -509,7 +509,7 @@ fn a_slim_entry_stops_at_its_bytes_and_the_next_takes_the_rest() {
     let first = ids.iter().filter(|id| &*body(&p, id) == SLIMMED).count();
     assert!(first > 0 && first < ids.len(), "the first entry slimmed {first} of {}", ids.len());
     let mut slims = 1;
-    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+    while p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })) == SplitStep::Slim {
         p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
         slims += 1;
         assert!(slims < 100);
@@ -588,9 +588,13 @@ fn the_slimmed_tier_is_snapshotted_once_its_pass_ends() {
     p.record(RepoEvent::Split(SplitEntry::MetaSeed { at, key })).unwrap();
     p.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: at })).unwrap();
     p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
-    assert_eq!(p.step(Some(&ChildView { seeded: true, loaded: true })), SplitStep::Slim, "the pass runs on");
+    assert_eq!(
+        p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })),
+        SplitStep::Slim,
+        "the pass runs on"
+    );
     assert!(!due(&p), "mid-pass: the tier is still being slimmed");
-    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+    while p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })) == SplitStep::Slim {
         p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
     }
     assert!(due(&p), "the pass ended after the newest snapshot ({whole})");
@@ -665,7 +669,7 @@ fn a_refold_of_a_split_parent_s_metadata_tier_matches_its_members() {
     }
     graftyard_fold::end_snapshot(&mut *p.fold.meta, &METADATA);
     snaps.push(("mid-pass", mid, f));
-    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+    while p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })) == SplitStep::Slim {
         p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
     }
     let (_, f) = p.snapshot();
@@ -819,7 +823,7 @@ fn bf63_a_refold_at_any_t_across_a_split_equals_both_tiers_at_t() {
     step(&mut p, &mut at, &mut |p| {
         p.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: s })).unwrap();
     });
-    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+    while p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })) == SplitStep::Slim {
         step(&mut p, &mut at, &mut |p| {
             p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
         });
@@ -881,7 +885,7 @@ fn a_seed_covers_every_row_written_before_the_split() {
     p.record(RepoEvent::Split(SplitEntry::MetaSeed { at, key: k })).unwrap();
     let child = restore(&frames, at);
     p.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: at })).unwrap();
-    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+    while p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })) == SplitStep::Slim {
         p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
     }
     for (i, id) in late.iter().enumerate() {
@@ -930,7 +934,7 @@ fn a_committed_seed_older_than_its_split_still_verifies_and_replays() {
     p.record(RepoEvent::Split(SplitEntry::MetaSplit { child: ChainId::RepoMeta(REPO) })).unwrap();
     p.record(RepoEvent::Split(SplitEntry::MetaSeed { at: to, key: old })).expect("an old seed still verifies");
     p.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: to })).unwrap();
-    while p.step(Some(&ChildView { seeded: true, loaded: true })) == SplitStep::Slim {
+    while p.step(Some(&ChildView { seeded: true, loaded: true, seed: None })) == SplitStep::Slim {
         p.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
     }
     let mut replay = RepoFold::new(REPO, AccountId(DbId(OWNER)));
@@ -1080,4 +1084,171 @@ fn the_whole_table_check_counts_every_moved_row_and_each_planted_fault() {
     let kept = half(&q, &ask("comment"), "comment", seed, 100);
     assert_eq!((kept.kept, kept.filled, kept.missing), (1, moved - 1, 1));
     assert!(!kept.pass() && !late.pass() && !differ.pass() && !twice.pass() && !missing.pass());
+}
+
+/// A member's `verify` of every event of `log` on a fresh fold, each entry checked in its own format and then applied,
+/// as a follower verifies entry k+1 after it applied k. `child` marks the fold as the metadata child.
+fn verify_log(log: &[LogEntry<RepoEvent>], child: bool) -> Result<(), Box<str>> {
+    let mut f = RepoFold::new(REPO, AccountId(DbId(OWNER)));
+    f.child = child;
+    for e in log {
+        if let EntryBody::Events(evs) = &e.body {
+            let mut s = f.scratch_at(e.at, e.tiers);
+            s.set_format(e.format);
+            for ev in evs {
+                s.check(ev).map_err(|w| format!("entry {}: {w}", e.index.0))?;
+                s.apply(ev);
+            }
+        }
+        f.apply_entry(e);
+    }
+    Ok(())
+}
+
+impl Parent {
+    /// `record` in `format`, as a leader that checks with the format it records in (`Scratch::set_format`).
+    fn record_in(&mut self, format: Format, ev: RepoEvent) -> Result<Index, Box<str>> {
+        let tag = tier_of(&ev);
+        let mut s = self.fold.scratch_at(self.now, tag);
+        s.set_format(format);
+        s.check(&ev)?;
+        drop(s);
+        Ok(self.entry(EntryBody::Events(vec![ev]), tag, format).index)
+    }
+}
+
+/// BF-63 (`decisions/OPEN-QUESTIONS.md`, F269; `decisions/DECISIONS.md`, "`child-reseed`"): a reset to a t below
+/// `MetaSplit` leaves the parent with no split rows while `repo-meta:<id>` holds the earlier seed. The next split's
+/// parent waits on that child rather than drop against rows of a timeline the reset undid, the child takes the later
+/// seed as a reseed, and once it restored that seed the split completes and every read fills the reset's text.
+///
+/// The reset is modelled as `ResetTo` states it (`design/SHARED.md`, "Repair from the chain"): both tiers become a
+/// refold of the log through t, at the reset's own index, with the entries between kept as history (here `Noop`s).
+#[test]
+fn bf63_a_split_after_a_reset_below_the_split_reseeds_the_child_and_completes() {
+    let mut p = Parent::new();
+    let n = p.open_issue("body before");
+    let kept = p.comment(n, "written before t");
+    let t = p.log.len();
+    // After t and before the first split: an edit and a comment the reset undoes, both inside the first seed.
+    p.commit(IssueOp::EditComment { id: kept, body: "edited after t".into() }).unwrap();
+    let undone = p.comment(n, "written after t");
+    let (old_child, seed1) = split(&mut p);
+    let child_seed = |p: &Parent| {
+        let st = graftyard_git::split::SplitState::of(&*p.fold.core);
+        st.seed.expect("seeded")
+    };
+    let (_, key1) = child_seed(&p);
+    // The child group as it stands after the first split: its tier the first seed's, its log one `MetaSeed`.
+    let mut c = Parent::new();
+    c.fold.child = true;
+    c.fold.meta = Box::new(old_child);
+    c.record(RepoEvent::Split(SplitEntry::MetaSeed { at: seed1, key: key1.clone() })).unwrap();
+
+    // The reset below `MetaSplit`: both tiers a refold through t, at the next index.
+    let mut r = Parent::new();
+    r.log.clear();
+    r.fold = RepoFold::new(REPO, AccountId(DbId(OWNER)));
+    for e in &p.log[..t] {
+        r.fold.apply_entry(e);
+        r.log.push(e.clone());
+    }
+    let at_t = (fold_digest(&*r.fold.core, Tier::Core), fold_digest(&*r.fold.meta, Tier::Metadata));
+    while r.log.len() < p.log.len() {
+        r.entry(EntryBody::Noop, TierSet::CORE.union(TierSet::METADATA), Format { family: 0x20, version: 1 });
+    }
+    let mut refold = RepoFold::new(REPO, AccountId(DbId(OWNER)));
+    for e in &p.log[..t] {
+        refold.apply_entry(e);
+    }
+    assert_eq!(
+        at_t,
+        (fold_digest(&*refold.core, Tier::Core), fold_digest(&*refold.meta, Tier::Metadata)),
+        "both tiers at t"
+    );
+    assert_eq!(graftyard_git::split::SplitState::of(&*r.fold.core), Default::default(), "no split rows below it");
+    assert_eq!(&*r.row::<CommentRow>("comment", &[int(kept.0.0)]).unwrap().body, "written before t");
+    assert!(r.row::<CommentRow>("comment", &[int(undone.0.0)]).is_none());
+
+    // The second split.
+    let after = r.comment(n, "written after the reset");
+    assert_eq!(r.step(None), SplitStep::Split);
+    r.record(RepoEvent::Split(SplitEntry::MetaSplit { child: ChainId::RepoMeta(REPO) })).unwrap();
+    let (key2, frames2) = r.snapshot();
+    let SplitStep::Seed { at: seed2, key: k } = r.step(None) else { panic!("{:?}", r.step(None)) };
+    assert_eq!(k, key2);
+    assert!(seed2 > seed1, "a later split's seed is later: {seed2:?} after {seed1:?}");
+    r.record(RepoEvent::Split(SplitEntry::MetaSeed { at: seed2, key: key2.clone() })).unwrap();
+    // The child still answers seeded and loaded, for the earlier seed: the parent seeds it again and drops nothing.
+    let stale = ChildView { seeded: true, loaded: true, seed: Some(seed1) };
+    assert_eq!(r.step(Some(&stale)), SplitStep::Child { at: seed2, key: key2.clone() }, "no drop against the old seed");
+
+    // The child takes the later seed only as a reseed, in its format, and never an earlier or the same one.
+    let reseed = RepoEvent::Split(SplitEntry::MetaSeed { at: seed2, key: key2.clone() });
+    let resplit = graftyard_git::split::REPO_FORMAT_RESEED;
+    assert!(c.record(reseed.clone()).is_err(), "a 32.20 child takes one seed, as committed children did");
+    assert!(c.record_in(resplit, RepoEvent::Split(SplitEntry::MetaSeed { at: seed1, key: key1.clone() })).is_err());
+    c.record_in(resplit, reseed.clone()).unwrap();
+    assert!(c.record_in(resplit, reseed).is_err(), "one reseed for a seed");
+    assert_eq!(child_seed(&c), (seed2, key2.clone()));
+    // A parent never takes it, in any format.
+    assert!(r.record_in(resplit, RepoEvent::Split(SplitEntry::MetaSeed { at: seed2, key: key2 })).is_err());
+    // Every member of the child verifies its log: the first seed in 32.20, the reseed in 32.64.
+    verify_log(&c.log, true).unwrap();
+    verify_log(&p.log, false).unwrap();
+    verify_log(&r.log, false).unwrap();
+
+    // Each child member drops the earlier seed's tier and restores the later one; until then it is not loaded.
+    let reseeded = ChildView { seeded: true, loaded: false, seed: Some(seed2) };
+    assert_eq!(r.step(Some(&reseeded)), SplitStep::Idle);
+    let child = restore(&frames2, seed2);
+    let loaded = ChildView { seeded: true, loaded: true, seed: Some(seed2) };
+    assert_eq!(r.step(Some(&loaded)), SplitStep::Drop { seed: seed2 });
+    r.record(RepoEvent::Split(SplitEntry::MetaDropped { seed: seed2 })).unwrap();
+    while r.step(Some(&loaded)) == SplitStep::Slim {
+        r.record(RepoEvent::Split(SplitEntry::MetaSlim)).unwrap();
+    }
+    assert_eq!(r.step(Some(&loaded)), SplitStep::Idle, "the split completed");
+    // A parent never takes a second seed, in any format, even at a later committed snapshot.
+    let (key3, _) = r.snapshot();
+    let R2Key::Snapshot { to: at3, .. } = key3.clone() else { panic!() };
+    assert!(r.record_in(resplit, RepoEvent::Split(SplitEntry::MetaSeed { at: at3, key: key3 })).is_err());
+    assert_eq!(&*r.row::<CommentRow>("comment", &[int(kept.0.0)]).unwrap().body, SLIMMED);
+    // Every read fills the reset's text, which the old child does not hold.
+    let meta = &r.fold.meta;
+    assert_eq!(&*filled::<CommentRow>(meta, &child, "comment", &[int(kept.0.0)]).unwrap().body, "written before t");
+    assert_eq!(
+        &*filled::<CommentRow>(meta, &child, "comment", &[int(after.0.0)]).unwrap().body,
+        "written after the reset"
+    );
+    // The reset gave the undone comment's id out again: the earlier seed's child holds other text under that key, which a
+    // drop against it would have served.
+    assert_eq!(after, undone);
+    let stale_row: CommentRow = get_rec(&*c.fold.meta, "comment", &[int(undone.0.0)]).unwrap();
+    assert_eq!(&*stale_row.body, "written after t");
+    let issue: IssueRow = filled(meta, &child, "issue", &[n_key(n)]).unwrap();
+    assert_eq!((&*issue.body, issue.comments), ("body before", 2));
+    verify_log(&r.log, false).unwrap();
+}
+
+/// BF-63, above the split (`design/DESIGN.md`, Shape, validation row 7): a reset to a t at or after `MetaSeed` keeps
+/// the parent's seed, which is the child's, so the parent goes on against the child it has and reseeds nothing; both
+/// tiers equal a refold at t (`bf63_a_refold_at_any_t_across_a_split_equals_both_tiers_at_t` checks every t).
+#[test]
+fn bf63_a_reset_above_the_seed_keeps_the_child() {
+    let mut p = Parent::new();
+    let n = p.open_issue("b");
+    p.comment(n, "before");
+    let (_, seed) = split(&mut p);
+    p.comment(n, "after");
+    let mut r = RepoFold::new(REPO, AccountId(DbId(OWNER)));
+    for (i, e) in p.log.iter().enumerate() {
+        r.apply_entry(e);
+        let st = graftyard_git::split::SplitState::of(&*r.core);
+        let Some((at, _)) = st.seed else { continue };
+        assert_eq!(at, seed, "entry {i}");
+        let view = ChildView { seeded: true, loaded: true, seed: Some(seed) };
+        let step = plan(&*r.core, &r.meta, 8 << 30, 7 << 30, Some(&view));
+        assert!(!matches!(step, SplitStep::Child { .. } | SplitStep::Seed { .. }), "entry {i}: {step:?}");
+    }
 }
