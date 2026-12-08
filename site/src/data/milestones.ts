@@ -231,6 +231,7 @@ const plan: Milestone[] = [
         'SCIM from a real Okta org: Okta\'s own provisioning created a user in 27 s, who then signed in by SAML; a rename arrived in 12 s; unassigning suspended the user and cut off their token and session; reassigning restored them; an unassigned user got no account' + row('BF-86'),
         'LDAP sign-in against Okta\'s LDAP Interface: an account created on first sign-in, wrong passwords, unknown and suspended users refused alike, StartTLS and LDAPS, a certificate-name mismatch refused, and a site admin\'s suspension honoured' + row('BF-86'),
         'Paging on a managed cell: a front paged an owner\'s labels as octokit.paginate does, and pages 2 and 3 were served by the owner\'s own cell, which refused every call the front did not sign' + row('BF-9'),
+        'Leaving single-site evaluation mode under write load: every system group and owner moved to three sites, all 12,320 registry rows name the new sites, 18,251 of 18,251 acknowledged writes read back, and a vendor-signed move and a return to one site were refused' + row('BF-64'),
       ] },
       { title: 'Passed on a local test bed', items: [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
@@ -238,7 +239,7 @@ const plan: Milestone[] = [
       { title: 'Still to pass', items: [
         'The metadata split at full size and 300 commands/s, with every moved row checked rather than a sample of 100, and merges that do not wait out a warming git cache' + row('BF-62'),
         'A fast first write after the metadata group sits idle: 2.7 to 4.2 s on the last two runs against a 2 s line, down from 5.4 s' + row('BF-62'),
-        'Leaving single-site evaluation mode: the moves, writes and vendor refusal passed hosted; member registry rows still name the old site' + row('BF-64'),
+        'Writes during the move out of single-site evaluation mode: one push of 16,581 timed out when every write stalled for about 2 minutes together; nothing acknowledged was lost, and the cause is being traced' + row('BM-7'),
         'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
         'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),
         'A container registry: docker push and pull of a 500 MB image as six layers under the upload limit; design agreed, being built' + row('BF-86'),
