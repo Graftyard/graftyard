@@ -15405,6 +15405,8 @@ owner-placement move's enumeration by `sites`.
 **Status.** Analysis at $0 from row (6)'s raw data, the lead's ask (T-01a17bda, 2026-12-08). Nothing is built. F334;
 `tests/m7/results/m7-wp4-bf62.md`, "F334 leader drain". No format version, R number, class, store or account. Row (7)
 ran on the instruments (2026-12-08, "F334 row (7)"): the split is measured, and the A/B half did not run.
+The operator gated BF-62 at 50 commands a second of its mix on 2026-12-08 (`FRAME.md`, "Operator decision, 2026-12-08,
+BF-62 at 50 commands a second"), so the levers below are speed work, not BF-62's gate.
 
 **Decision.**
 - **Where the leader's time goes, per answered write call** (one member command, about 1.5 per harness command) [measured]:

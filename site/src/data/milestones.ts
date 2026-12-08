@@ -240,7 +240,7 @@ const plan: Milestone[] = [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
       ] },
       { title: 'Still to pass', items: [
-        'The metadata split at full size and 300 commands/s, with every moved row checked rather than a sample of 100, and merges that do not wait out a warming git cache' + row('BF-62'),
+        'The metadata split at full size under 50 commands/s of real API traffic, with every moved row checked rather than a sample of 100, and merges that do not wait out a warming git cache. It runs once the other M7 rows pass' + row('BF-62'),
         'A fast first write after the metadata group sits idle: 2.7 to 4.2 s on the last two runs against a 2 s line, down from 5.4 s' + row('BF-62'),
         'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
         'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),

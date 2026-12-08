@@ -597,3 +597,12 @@ F309's sixth start opened its window at 22:00Z on 2026-12-07 and reverted cleanl
 
 - **AM4 is closed.** Every LM-4 clause has passed on a hosted test install (`build/BUILD-PLAN.md`, AM4-WP4, "State (2026-12-08)"): both predictor rows, A5 and A6 on a seeded repository, LF-11, LF-17 and LF-18. Code Mode stays off until an org turns it on.
 - **BM-7's "passes the gates of Milestones 1 to 6" takes option (A).** The BM-1 to BM-6 passes on the test installs count, and one self-hosted row on a sealed install adds a release roll, a new format and short journeys, at about $3 to $5 with an $8 stop, once F247 is fixed (`tests/m7/results/m7-bm7-audit.md`). Rerunning every gate on a self-hosted install, about $25 or more over three days, is not run.
+
+### Operator decision, 2026-12-08, BF-62 at 50 commands a second
+
+> "Gate it at 50/s, but hold the full row until M7's other rows pass"
+
+WP4's row (8) and its analysis (`tests/m7/results/m7-wp4-bf62.md`, "F334 row (8)" and "BF-62's 300 commands a second") showed that one leader answers BF-62's mix at about 50 to 60 commands a second on a typical host, held by each call's reads through `fresh`, so 300 a second is not reachable on this design for this mix. B0-02's 573 a second was bench commands with nothing to read.
+
+- **BF-62's rate is 50 commands a second offered of its mix,** about 1.8 times journey 9's 27.6 (`design/DESIGN.md`, "Build order from zero", Milestone 7's rows; `build/BUILD-PLAN.md`, M7-WP4). Its other five lines stand. B0-02's 300 a second stays the commit path's throughput gate.
+- **The full-size row waits** until every other M7 row has passed. It costs about $96 to $124, over the $40 install day, so the lead then brings the operator its one-row cap (about a $130 stop on one install).
