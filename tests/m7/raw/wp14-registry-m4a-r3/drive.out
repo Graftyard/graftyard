@@ -1,0 +1,12 @@
+2026-12-08T10:51:48Z
+881c20112
+2026-12-08T10:51:49Z graft-m4a since site $0.0 (cap $1.00)
+R1 PASS GET /v2/ with no credential: 401 Basic realm="Graftyard"
+R2 PASS docker login: 0 https://docs.docker.com/go/credential-store/
+R3 PASS push 7 layers of 72 MB (504 MB): exit 0 in 60 s, sha256:e0da6bd9a5dc6c2f50c66fd412a93e403860c05099ebc1eaac4845eb00c80a5f
+R4 PASS rmi then pull in 12 s: removed true, manifest digest equal, image id equal, 7 layers equal byte for byte
+R5 PASS a second push: exit 0, 7 of 7 layers already exist
+R6 PASS a read:org token: 403 {"errors":[{"code":"DENIED","detail":null,"message":"This operation needs the read:packages scope"}]} X-Accepted-OAuth-Scopes read:packages
+digests the row put: 9
+all passed
+2026-12-08T10:53:47Z
