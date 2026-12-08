@@ -157,4 +157,5 @@ def main():
     print(f"embed link: {embed}")
 
 
-main()
+if __name__ == "__main__":  # okta_scim.py imports call, must and password
+    main()
