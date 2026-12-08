@@ -3,8 +3,8 @@
 //! on a request path, and nothing calls the Cloudflare API.
 //!
 //! - **`/all_rows`** on each registry shard: every row, whatever its `sites`. The coordinator unions them across the
-//!   surviving sites and shards (`graftyard_types::replace_candidates`), because a row keeps the record its member
-//!   joined under and a group that moved onto the lost site later names it nowhere.
+//!   surviving sites and shards (`graftyard_types::replace_candidates`), because a row names a group's sites only as
+//!   of the last config its voter applied (F252), so a group that moved onto the lost site may name it nowhere yet.
 //! - **`/refill`** on the object `refill`: one budgeted pass of `graftyard_git::refill_run` from the surviving buckets
 //!   into the spare's, single-copy packs first, resumable by network.
 //! - **The drained-site probe** on the object `site_health`. A replaced site holds no members, so nothing calls it and

@@ -856,6 +856,25 @@ fn a_swap_that_drops_a_site_leaves_no_row_naming_it() {
     assert!(g.rows.values().all(|r| !r.sites.contains(&SiteId(2))), "{:?}", g.rows);
 }
 
+/// F252: a `Tri` move onto three other sites swaps every voter out, one `Swap` at a time. Each new voter's row names
+/// the final sites, and no row is left for the chain on any site the group left: each dropped member's row goes even
+/// though the voters that delete it joined after earlier swaps.
+#[test]
+fn a_tri_move_onto_three_other_sites_leaves_rows_only_there() {
+    let mut g = G::new();
+    g.write(1);
+    g.move_to(&record([3, 4, 5], 3), next_step);
+    assert_eq!(voters(&g.cfg()), vec![3, 4, 5]);
+    // The rows name the voters' sites in slot order (`row_sync`), which a swap that reuses the dropped member's slot
+    // leaves different from the target record's order; every voter's row names the same list, so the one site that
+    // reads itself first (the export sweep, the fold audit) is the same for all three.
+    let GroupConfig::Normal(p) = g.cfg() else { panic!() };
+    let mut by_slot: Vec<&graftyard_types::Member> = p.voters().iter().collect();
+    by_slot.sort_by_key(|m| m.slot);
+    let order: Vec<u8> = by_slot.iter().map(|m| m.site.0).collect();
+    g.assert_rows(&[3, 4, 5], &order);
+}
+
 /// F252: the writes for one config change are the same each time a voter applies it, and a member the config keeps
 /// only in a `Joint`'s old half writes nothing, so a dropped member that applies the `Joint` again puts no row back.
 #[test]

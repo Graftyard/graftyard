@@ -87,9 +87,10 @@ pub fn no_row_anywhere(reads: &[RowRead]) -> bool {
 
 /// `ReplaceMember`'s groups (`design/DESIGN.md`, "Install operations", Site loss): one row per chain, the highest
 /// generation, from every row the surviving sites' registries hold. Every row counts, not only those whose `sites` name
-/// the lost site: a row keeps the record its member joined under and no config change rewrites it, so a group that
-/// moved onto the lost site after its rows were written names it nowhere. The caller asks each chain's committed config
-/// and replaces only the groups that still hold a voter there (`graftyard_identity::group_move::holds`).
+/// the lost site: a voter rewrites its row only once it applies a config (F252, `group_move::row_sync`), so a row
+/// written before that config, or by a member that never applied it before the site was lost, names a group's old
+/// sites. The caller asks each chain's committed config and replaces only the groups that still hold a voter there
+/// (`graftyard_identity::group_move::holds`).
 pub fn replace_candidates<'a>(rows: impl IntoIterator<Item = &'a RegistryRow>) -> Vec<RegistryRow> {
     let mut by: std::collections::BTreeMap<ChainId, &RegistryRow> = std::collections::BTreeMap::new();
     for r in rows {
