@@ -1,0 +1,13 @@
+2026-12-08T12:47:11Z
+0d07179da
+2026-12-08T12:47:12Z graft-m4a since site $0.01 (cap $1.00)
+install account 1 names itself ghe
+minted m3-admin's PAT (0600, not printed)
+GET /user with the PAT: 200 m3-admin site_admin true
+InstanceAuth now: {"type":"builtin"}
+SCIM setting now: {"enabled":false}
+m7o = 7300001, m7o@bf83.example verified
+m7r1 = 7300002, m7r1@bf83.example verified
+m7r2 = 7300003, m7r2@bf83.example verified
+seeded m7o/bf83 (repo 9764864)
+2026-12-08T12:48:20Z

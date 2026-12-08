@@ -1,0 +1,24 @@
+2026-12-08T12:40:09Z chain: row cap $1.00
+2026-12-08T12:40:12Z chain: state
+2026-12-08T12:40:22Z chain: state exit 0
+2026-12-08T12:40:23Z chain: image
+2026-12-08T12:40:33Z chain: image exit 0
+2026-12-08T12:40:34Z chain: site
+2026-12-08T12:42:14Z chain: site exit 0
+2026-12-08T12:42:15Z chain: edge
+2026-12-08T12:47:10Z chain: edge exit 0
+2026-12-08T12:47:11Z chain: seed
+2026-12-08T12:48:21Z chain: seed exit 0
+2026-12-08T12:48:22Z chain: drive
+2026-12-08T12:49:32Z chain: drive exit 0
+2026-12-08T12:49:34Z chain: edge-back
+2026-12-08T12:50:14Z chain: edge-back exit 0
+2026-12-08T12:50:16Z chain: pat
+2026-12-08T12:50:36Z chain: pat exit 0
+2026-12-08T12:50:36Z chain: teardown
+2026-12-08T12:51:16Z chain: teardown exit 0
+2026-12-08T12:51:17Z chain: traps
+2026-12-08T12:51:37Z chain: traps exit 0
+2026-12-08T12:51:37Z chain: cost
+2026-12-08T12:51:47Z chain: cost exit 0
+2026-12-08T12:51:47Z chain: done

@@ -1,6 +1,6 @@
 # F227: BF-83's S/MIME case, the plan
 
-Status: **built at $0 on `m7-smime` with the lead's ruling (a) of 2026-12-08; the hosted row waits on a GO.** BF-83's
+Status: **built at $0 on `m7-smime` with the lead's ruling (a) of 2026-12-08; the hosted row passed on graft-m4a the same day (`m7-wp11-smime-row.md`, $0.04).** BF-83's
 signature clause, "unsigned then signed commits under GPG, SSH, and S/MIME", ran GPG and SSH on graft-m7r
 (`m7-wp11-bf83.md`) and left S/MIME as F227. graft-m7r is gone, so the row runs on graft-m4a.
 
