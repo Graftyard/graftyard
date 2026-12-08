@@ -46,7 +46,10 @@ The script will be `tests/m7/hosted/bm7sh.sh`, one phase per call, logging throu
    - Deploy `graft-front`, then run `terraform apply` again with `front_script`, which creates the custom domain.
 7. **`vault`.** Run `graftyard vault init` in the vault account with an install-scoped export token, so the feed has a
    puller.
-8. **`seal`.** Run `graftyard seal --executor executor.json`. Then check that every `deploy.mjs`, `deploy-edge.mjs` and
+8. **`seal`.** Run `graftyard seal --executor executor.json`. Since F337 (`decisions/DECISIONS.md`,
+   "`seal-actions-bindings`"), it refuses unless every site binds `RUN_SERVICE_KEY` (`deploy.mjs --run-key`) and the
+   edge `RUN_SERVICE_PUBLIC`, or `--no-actions` is passed. The first row (graft-m7h) predates the check, so it sealed
+   without the key and its Actions job could not run; the second row deploys both. Then check that every `deploy.mjs`, `deploy-edge.mjs` and
    `sites add` refuses the install, and that no script has a new version.
 9. **`bundles` and `roll`.**
    - Build R1 from the same tree: site, edge, ops and workflows, with `formats.txt` set to the edge's list plus 20.2, signed by the release key.

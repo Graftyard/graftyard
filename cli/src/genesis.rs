@@ -433,12 +433,18 @@ pub fn precreate_all(edge: &str, bytes: &[u8]) -> Res<()> {
     Ok(())
 }
 
+/// The bindings Actions needs and nothing adds after the seal (F337): every site's `RUN_SERVICE_KEY` and the edge's
+/// `RUN_SERVICE_PUBLIC`. `graft-ops` uploads a new version with the live version's bindings, and no intent adds one.
+const SITE_RUN_KEY: &str = "RUN_SERVICE_KEY";
+const EDGE_RUN_PUBLIC: &str = "RUN_SERVICE_PUBLIC";
+
 /// `graftyard seal`: ends a mode install's Wrangler phase. Wrangler created every script once; from here only
 /// `graft-ops` creates versions, each through a signed intent, and the deploy tools refuse a sealed install
 /// (`workers/site/installguard.mjs`). Refuses before the genesis committed, and unless `graft-ops`' executor file
 /// names every site's script and the edge, front, ops and workflows scripts, so no script is left that only Wrangler
-/// could ever change.
-pub fn seal(config: &Path, executor: &Path) -> Res<()> {
+/// could ever change. With `actions` (the install account's API) it also refuses unless every site carries
+/// `RUN_SERVICE_KEY` and the edge `RUN_SERVICE_PUBLIC` (F337); `None` is `seal --no-actions`, an install without Actions.
+pub fn seal(config: &Path, executor: &Path, actions: Option<&Cf>) -> Res<()> {
     let mut t = InstallToml::load(config)?;
     if t.mode.is_none() {
         return Err("a test install has no mode to seal: `graftyard init --mode` writes one".into());
@@ -461,6 +467,24 @@ pub fn seal(config: &Path, executor: &Path) -> Res<()> {
                 return Err(format!("the executor file names {got} for {key}, but install.toml has {n}"));
             }
             _ => {}
+        }
+    }
+    if let Some(cf) = actions {
+        // Every site in install.toml, spares too: a spare that replaces a member keeps its own version's bindings.
+        let sites = t.sites.iter().map(|s| (s.script.as_str(), SITE_RUN_KEY));
+        let edge = scripts["edge"].as_str().map(|s| (s, EDGE_RUN_PUBLIC));
+        let mut missing = Vec::new();
+        for (script, binding) in sites.chain(edge) {
+            if !cf.bindings(script)?.iter().any(|b| b["name"] == binding) {
+                missing.push(format!("{script} has no {binding}"));
+            }
+        }
+        if !missing.is_empty() {
+            return Err(format!(
+                "{}: nothing adds a binding after the seal, so this install could never run Actions (F337). Deploy \
+                 the sites with --run-key and the edge with RUN_SERVICE_PUBLIC, or pass --no-actions",
+                missing.join(", ")
+            ));
         }
     }
     t.mode.as_mut().expect("checked above").sealed = true;
@@ -759,19 +783,55 @@ pub(crate) mod tests {
             fs::write(&exec, serde_json::json!({ "scripts": s }).to_string()).unwrap();
         };
         write(&scripts);
-        assert!(seal(&config, &exec).is_err_and(|e| e.contains("no committed genesis")));
+        assert!(seal(&config, &exec, None).is_err_and(|e| e.contains("no committed genesis")));
         let mut t = InstallToml::load(&config).unwrap();
         t.genesis = Some("00".repeat(32));
         t.save(&config).unwrap();
-        assert!(seal(&config, &exec).is_err_and(|e| e.contains("names no workflows script")));
+        assert!(seal(&config, &exec, None).is_err_and(|e| e.contains("names no workflows script")));
         scripts.insert("workflows".into(), Value::from("graft-workflows"));
         scripts.insert("site/3".into(), Value::from("graft-site-x"));
         write(&scripts);
-        assert!(seal(&config, &exec).is_err_and(|e| e.contains("install.toml has graft-site-3")));
+        assert!(seal(&config, &exec, None).is_err_and(|e| e.contains("install.toml has graft-site-3")));
         scripts.insert("site/3".into(), Value::from("graft-site-3"));
         write(&scripts);
         assert!(!InstallToml::load(&config).unwrap().mode.unwrap().sealed);
-        seal(&config, &exec).unwrap();
+
+        // F337: the bindings Actions needs. site 1 lacks RUN_SERVICE_KEY and the edge RUN_SERVICE_PUBLIC (it has the
+        // site's name, which does not count); the refusal names both and seals nothing. With every binding, it seals.
+        let api = |have: fn(&str) -> &'static [&'static str]| {
+            let (url, rx) = serve(5, move |seen| {
+                let script = seen.line.split('/').nth(5).unwrap_or_default().to_string();
+                let b: Vec<Value> = have(&script).iter().map(|n| serde_json::json!({ "name": n })).collect();
+                (200, serde_json::json!({ "success": true, "result": { "bindings": b } }).to_string())
+            });
+            (Cf::with(&url, "acct", "t"), rx)
+        };
+        let partial: fn(&str) -> &'static [&'static str] = |s| match s {
+            "graft-site-1" => &["MEMBER_0"],
+            "graft-edge" => &["RUN_SERVICE_KEY"],
+            _ => &["RUN_SERVICE_KEY"],
+        };
+        let (cf, rx) = api(partial);
+        let e = seal(&config, &exec, Some(&cf)).unwrap_err();
+        let read: Vec<String> = rx.try_iter().map(|s| s.line.split(' ').nth(1).unwrap_or_default().into()).collect();
+        let want: Vec<String> = ["site-0", "site-1", "site-2", "site-3", "edge"]
+            .map(|s| format!("/accounts/acct/workers/scripts/graft-{s}/settings"))
+            .into();
+        assert_eq!(read, want, "every site, the spare too, and the edge");
+        assert!(e.starts_with("graft-site-1 has no RUN_SERVICE_KEY, graft-edge has no RUN_SERVICE_PUBLIC:"), "{e}");
+        assert!(e.contains("--no-actions"), "{e}");
+        assert!(!InstallToml::load(&config).unwrap().mode.unwrap().sealed);
+        let all: fn(&str) -> &'static [&'static str] = |s| match s {
+            "graft-edge" => &["RUN_SERVICE_PUBLIC"],
+            _ => &["RUN_SERVICE_KEY"],
+        };
+        seal(&config, &exec, Some(&api(all).0)).unwrap();
+        assert!(InstallToml::load(&config).unwrap().mode.unwrap().sealed);
+        // `--no-actions` reads no binding.
+        let mut t = InstallToml::load(&config).unwrap();
+        t.mode.as_mut().unwrap().sealed = false;
+        t.save(&config).unwrap();
+        seal(&config, &exec, None).unwrap();
         assert!(InstallToml::load(&config).unwrap().mode.unwrap().sealed);
         fs::remove_dir_all(&dir).unwrap();
     }

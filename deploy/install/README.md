@@ -84,8 +84,10 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    - `graftyard admin bootstrap` for the first site admin.
 8. **`graftyard seal --executor executor.json`.** It refuses before the genesis commits. It also refuses unless the
    executor file names every site's script, as install.toml records them, plus the edge, front, ops and workflows
-   scripts. After sealing, `workers/*/deploy.mjs` and `deploy-edge.mjs` refuse this install's `--anchor`, and so
-   does `sites add`.
+   scripts. It reads every site's and the edge's bindings and refuses unless each site binds `RUN_SERVICE_KEY`
+   (`deploy.mjs --run-key`) and the edge `RUN_SERVICE_PUBLIC`, since nothing adds a binding after the seal (F337). Pass
+   `--no-actions` for an install that will never run Actions. After sealing, `workers/*/deploy.mjs` and
+   `deploy-edge.mjs` refuse this install's `--anchor`, and so does `sites add`.
 
 ## Importing from GHES
 

@@ -75,6 +75,10 @@ enum Cmd {
         /// `graft-ops`' executor file (`workers/ops/deploy.mjs --executor`), whose `scripts` name every script.
         #[arg(long)]
         executor: PathBuf,
+        /// Seal an install that will never run Actions. Without it, seal refuses unless every site carries
+        /// `RUN_SERVICE_KEY` and the edge `RUN_SERVICE_PUBLIC`, since no intent adds a binding after the seal (F337).
+        #[arg(long)]
+        no_actions: bool,
     },
     Sites {
         #[command(subcommand)]
@@ -1113,7 +1117,11 @@ fn run(cli: Cli) -> Res<()> {
             };
             init(config, account, zone, &customer_key, evaluation, mode)
         }
-        Cmd::Seal { executor } => genesis::seal(config, &executor),
+        Cmd::Seal { executor, no_actions } => {
+            let cf =
+                if no_actions { None } else { Some(cf::Cf::from_env(&config::InstallToml::load(config)?.account)?) };
+            genesis::seal(config, &executor, cf.as_ref())
+        }
         Cmd::Alerts { cmd: AlertsCmd::Init { dest, store } } => {
             let t = config::InstallToml::load(config)?;
             let text = match dest.strip_prefix('@') {

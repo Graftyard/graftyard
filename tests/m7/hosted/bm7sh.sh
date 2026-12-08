@@ -24,6 +24,8 @@
 #              graft-ops (test-faults, every-minute cron, GATE=pass, 60 s dwells, the release bucket), graft-front;
 #              `terraform apply` with front_script, so the host is graft-front's custom domain
 #   vault      `vault init` in the vault account with an install-scoped export token
+#   runkey     the second row only (BM7SH_ROW=2, F337): the run-service key into the store, the sites again with
+#              --run-key and the edge with RUN_SERVICE_PUBLIC; run `seal` once before it, which must refuse
 #   seal       `seal --executor`; then every deploy tool and `sites add` must refuse, with no new version
 #   bundles    R1 from this tree's builds: site/, edge/, ops/, workflows/, and formats.txt = the edge's list plus 20.2
 #   put        R1 into the release bucket
@@ -55,11 +57,16 @@ cd "$ROOT"
 INSTALL=graft-m7h
 ZONE=graftyard.dev
 HOSTNAME_=git-m7h.$ZONE
-export W=$HOME/.$INSTALL
+# BM7SH_ROW=2 is the second row (F337's Actions rerun, the lead's ruling of 2026-12-08): the same prefix and host after
+# the first row's teardown, with its own state under ~/.graft-m7h-2 and logs under tests/m7/raw/bm7sh-2.
+ROW=${BM7SH_ROW:-}
+export W=$HOME/.$INSTALL${ROW:+-$ROW}
 mkdir -p "$W" && chmod 700 "$W"
 export EDGE=https://$INSTALL-edge.${CF_WORKERS_SUBDOMAIN:?}.workers.dev
 export BENCH=https://$INSTALL-bench.${CF_WORKERS_SUBDOMAIN}.workers.dev
 HOST_URL=https://$HOSTNAME_
+# The orb's egress proxy answers 502 for graftyard.dev hosts; the install's host is reached directly.
+export NO_PROXY=${NO_PROXY:+$NO_PROXY,}$HOSTNAME_ no_proxy=${no_proxy:+$no_proxy,}$HOSTNAME_
 CFAPI0="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID:?}"
 export CF_SECRETS_STORE_ID=${CF_SECRETS_STORE_ID:-$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   "$CFAPI0/secrets_store/stores" | jq -r '.result[0].id')}
@@ -70,7 +77,8 @@ source "$ROOT/tests/m6/hosted/bf50.sh" 2>/dev/null
 source "$ROOT/tests/fanout/live.sh"
 anchor() { F=$(grep -E '^(install|customer_key) ' "$W/install.toml" | sed -E 's/.*= *"([^"]*)"/\1/'); }
 [ -s "$W/install.toml" ] && anchor
-O=$ROOT/tests/m7/raw/bm7sh; mkdir -p "$O"
+O=$ROOT/tests/m7/raw/bm7sh${ROW:+-$ROW}; mkdir -p "$O"
+O1=$ROOT/tests/m7/raw/bm7sh
 K=$W/row; mkdir -p "$K"; chmod 700 "$K"
 B=$W/bundles; mkdir -p "$B"; chmod 700 "$B"
 C="--config $W/install.toml"
@@ -83,11 +91,14 @@ logto() { { date -u +%FT%TZ; git rev-parse --short HEAD; cat; date -u +%FT%TZ; }
 scrub2() { sed -e "s/${CLOUDFLARE_VAULT_ACCOUNT_ID:-NOVAULT}/<vault-account>/g" -e "s/${CLOUDFLARE_RUNNER_ACCOUNT_ID:-NORUNNER}/<runner-account>/g" \
   -e "s/${CF_RUNNER_WORKERS_SUBDOMAIN:-NORUNNERSUB}/<runner-subdomain>/g" -E -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g'; }
 spent() { PREFIX=$INSTALL python3 "$ROOT/tests/fanout/acctcost.py" "$1" "$(date -u +%FT%TZ)" 2>/dev/null | head -1 | jq -r .prefix_usd; }
-STOP=8
+# The first row stops at $8; the second at $5 for itself and $8 for the prefix's day from the first row's start.
+STOP=8; [ -n "$ROW" ] && STOP=5
 stops() {
-  local row; row=$(spent "$(cat "$O/start.iso")")
+  local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
-  python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) else 0)" "${row:-0}" "$STOP"
+  if [ -n "$ROW" ]; then day=$(spent "$(cat "$O1/start.iso")"); echo "day: $INSTALL \$${day:-?} since $(cat "$O1/start.iso") (stop \$8)"; fi
+  python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) or float(sys.argv[3] or 0) >= 8 else 0)" \
+    "${row:-0}" "$STOP" "${day:-0}"
 }
 names() { api "/workers/scripts?per_page=1000" | jq -c --arg p "$INSTALL" '[.result[].id | select(startswith($p))]'; }
 summary() { view 0 | jq -c '{count, current, drained, site_release, uploads, enabled, sealed: .keys.vendor}'; }
@@ -108,6 +119,9 @@ tf() { (cd "$TFD" && TF_DATA_DIR=$W/tfdata terraform "$@"); }
 # was cancelled (BM7SH_NO_WINDOW=1: the lead cancelled it at 17:19Z on 2026-12-08, its destination failed bring-up).
 zone_ok() {
   local now; now=$(date -u +%s)
+  # F309's eighth window (WP7): ~/.graft-m7h/tf.hold exists while it is open, and no Terraform step runs.
+  # One hold for both rows: ~/.graft-m7h/tf.hold, set while another thread's window on the zone is pending or open.
+  [ -e "$HOME/.$INSTALL/tf.hold" ] && { echo "STOP: a zone window is pending or open (tf.hold): no Terraform"; return 1; }
   [ "${BM7SH_NO_WINDOW:-}" = 1 ] && return 0
   if [ "$now" -ge "$(date -u -d 2026-12-08T16:30:00Z +%s)" ] && [ "$now" -lt "$(date -u -d 2026-12-08T19:45:00Z +%s)" ]; then
     echo "STOP: F309's zone window (16:30Z to 19:45Z): no Terraform now"; return 1
@@ -130,7 +144,8 @@ sites_json() {
 }
 edge_deploy() {
   node tests/m1/integ/deploy-edge.mjs "$W/sites.json" "$INSTALL-edge" --test-faults --anchor "$W/install.toml" \
-    --ssh-off --export-bucket "$EXPORT" --var "FORMATS_ENABLED=$FORMATS" --var "HOST=$HOSTNAME_" "$@" 2>&1 |
+    --ssh-off --export-bucket "$EXPORT" --var "FORMATS_ENABLED=$FORMATS" --var "HOST=$HOSTNAME_" \
+    ${RUNKEY:+--var "RUN_SERVICE_PUBLIC=$(pub_hex "$K/run.seed")"} "$@" 2>&1 |
     grep -E "Current Version|Deployed|rror|sealed" | tail -4
   echo "edge exit ${PIPESTATUS[0]}"
 }
@@ -157,9 +172,10 @@ case $PH in
 start)
   { git fetch -q origin
     git merge-base --is-ancestor e3799d366 HEAD || { echo "STOP: HEAD lacks main e3799d36 (F247 and RestoredTo)"; exit 1; }
-    git diff --quiet origin/main -- workers crates containers cli Cargo.lock \
+    git diff --quiet origin/main -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as origin/main $(git rev-parse --short origin/main); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from origin/main"; exit 1; }
+    [ -n "$ROW" ] && echo "cli/ beyond origin/main: $(git diff --shortstat origin/main -- cli)"
     zone_ok || exit 1
     [ "$(names)" = "[]" ] || { echo "STOP: scripts named $INSTALL exist: $(names)"; exit 1; }
     for a in VAULT RUNNER; do
@@ -217,7 +233,7 @@ sites = [
   { script = "$INSTALL-site-c", region = "apac" },
 ]
 EOF
-    [ -s "$O/front.applied" ] && echo "front_script   = \"$FRONT\"" >>"$TFD/m7h.auto.tfvars" )
+    [ -e "$W/front.applied" ] && echo "front_script   = \"$FRONT\"" >>"$TFD/m7h.auto.tfvars" )
     tf init -no-color -input=false 2>&1 | grep -E "Terraform has been|rror|Installed" | tail -3
     tf plan -no-color -input=false -out="$W/plan.out" 2>&1 | grep -E "^Plan:|import|rror|will be (created|destroyed|updated)" | tail -30
     tf apply -no-color -input=false "$W/plan.out" 2>&1 | grep -E "Apply complete|rror|Import" | tail -5
@@ -239,7 +255,8 @@ sites)
   { stops || exit 1
     # graft-ops does not exist yet: --ops binds it once it does (`ops` reruns this with OPS_BOUND=1).
     node workers/site/deploy.mjs "$W/sites.json" --skip-build --test-faults --anchor "$W/install.toml" --image "$(cat "$K/image")" \
-      --ssh-off --export-bucket "$EXPORT" ${OPS_BOUND:+--ops "$OPS"} 2>&1 | grep -E "Current Version|Deployed|rror|exit|sealed" | tail -12
+      --ssh-off --export-bucket "$EXPORT" ${OPS_BOUND:+--ops "$OPS"} ${RUNKEY:+--run-key "$STORE/$INSTALL-run-service-key"} 2>&1 |
+      grep -E "Current Version|Deployed|rror|exit|sealed" | tail -12
     echo "site day exit ${PIPESTATUS[0]}"
     for s in a b c; do dep "$INSTALL-site-$s"; done
   } 2>&1 | logto ;;
@@ -293,7 +310,7 @@ ops)
 front)
   # The custom domain: Terraform again, with front_script (outside F309's window).
   { stops || exit 1; zone_ok || exit 1
-    touch "$O/front.applied"
+    touch "$W/front.applied"
     bash "$0" tf | tail -12
     sleep 30
     echo "GET $HOST_URL/api/v3/meta: $(curl -s -o /dev/null -w '%{http_code}' "$HOST_URL/api/v3/meta")"
@@ -314,11 +331,27 @@ PY
     "$G" $C vault init --account "$CLOUDFLARE_VAULT_ACCOUNT_ID" --key "$W/customer.key" --release "$R" \
       --release-key "$W/release.pub" --bucket "$VAULT" --script "$VAULT" --edge "$EDGE" --days 2 2>&1 | tail -8
   } 2>&1 | logto ;;
+runkey)
+  # F337 on the second row: the run-service key into the store, then the sites with `--run-key` and the edge with
+  # RUN_SERVICE_PUBLIC, as `ops` last deployed them (OPS_BOUND, --ops), so `seal` finds the Actions bindings.
+  { stops || exit 1
+    [ -s "$K/run.seed" ] || (umask 077; python3 -c 'import os; print(os.urandom(32).hex())' >"$K/run.seed")
+    echo "run-service public: $(pub_hex "$K/run.seed" | cut -c1-12)…"
+    (umask 077; jq -Rc '{value: (. | gsub("\\s"; ""))}' "$K/run.seed" >"$K/run.value"); put_secret "$INSTALL-run-service-key" "$K/run.value"
+    shred -u "$K/run.value"
+    OPS_BOUND=1 RUNKEY=1 bash "$0" sites | tail -6
+    RUNKEY=1 edge_deploy --genesis-signed "$W/genesis.signed" --ops "$OPS"
+    for s in $(jq -r '.[].script' "$W/sites.json") "$INSTALL-edge"; do
+      echo "$s: $(live_settings "$s" | jq -c '[.result.bindings[].name | select(startswith("RUN_SERVICE"))]')"
+    done
+  } 2>&1 | logto ;;
 seal)
   { stops || exit 1
     for s in $(jq -r '.[].script' "$W/sites.json") "$INSTALL-edge" "$WF" "$OPS" "$FRONT"; do dep "$s"; done >"$K/before-seal.jsonl"
     "$G" $C seal --executor "$K/exec.json" 2>&1 | tail -3
     grep -E '^sealed' "$W/install.toml"
+    # Unsealed (F337's refusal), the deploy tools below would deploy: they run only on a sealed install.
+    grep -qE '^sealed *= *true' "$W/install.toml" || { echo "not sealed: no deploy tool runs"; exit 0; }
     t() { "$@" >"$K/refuse.out" 2>&1; local rc=$?; echo "rc $rc: $(grep -oE 'this install is sealed[^.]*' "$K/refuse.out" | head -1)"; }
     echo "site deploy: $(t node workers/site/deploy.mjs "$W/sites.json" --skip-build --test-faults --anchor "$W/install.toml" --image "$(cat "$K/image")")"
     echo "edge deploy: $(t node tests/m1/integ/deploy-edge.mjs "$W/sites.json" "$INSTALL-edge" --test-faults --anchor "$W/install.toml")"
@@ -454,7 +487,7 @@ teardown)
       api "/workflows/$w" -X DELETE | jq -c --arg w "$w" '{workflow: $w, deleted: .success}'
     done
     bash tests/m7/wp7/teardown.sh vault "$VAULT" "$VAULT" 2>&1 | tail -4
-    for n in deploy-token executor-key drain-key; do
+    for n in deploy-token executor-key drain-key run-service-key; do
       id=$(secret_id "$INSTALL-$n"); [ -n "$id" ] && api "/secrets_store/stores/$STORE/secrets/$id" -X DELETE | jq -c --arg n "$n" '{secret: $n, deleted: .success}'
     done
     [ -s "$K/$DEPLOY_NAME.json" ] && { revoke $DEPLOY_NAME; shred -u "$K/$DEPLOY_NAME.json"; }
