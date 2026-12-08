@@ -239,7 +239,7 @@ const plan: Milestone[] = [
       { title: 'Still to pass', items: [
         'The metadata split at full size and 300 commands/s, with every moved row checked rather than a sample of 100, and merges that do not wait out a warming git cache' + row('BF-62'),
         'A fast first write after the metadata group sits idle: 2.7 to 4.2 s on the last two runs against a 2 s line, down from 5.4 s' + row('BF-62'),
-        'Writes during the move out of single-site evaluation mode: one push of 16,581 timed out when every write stalled for about 2 minutes together; nothing acknowledged was lost, and the cause is being traced' + row('BM-7'),
+        'Writes during the move out of single-site evaluation mode: the one push of 16,581 that failed never reached the install, but a test-harness bug sent no writes for the 2 minutes the name records moved, so the move is being rerun with the harness fixed' + row('BM-7'),
         'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
         'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),
         'A container registry: docker push and pull of a 500 MB image as six layers under the upload limit; design agreed, being built' + row('BF-86'),
