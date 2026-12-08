@@ -58,6 +58,16 @@ the destination. Where `up` ran, it starts and stops the lifeboat's services and
 | notcaught | the lifeboat never catches up: `caught` stops the row, and `down` tears the source down |
 | noseb | set B never reaches the lifeboat: `caught-b` stops the row before the loss |
 | endby | `END_BY` too close to `WINDOW_AT`: refused before any step |
+| joinfail | the destination's site c add fails every time, as a join's 500 does: `dst` stops after 3 tries, with no genesis |
+| rttmiss | the first latency check leaves pair 1-2 unmeasured: one more `sites add` measures it, then one genesis, and the row runs on |
+| rttnever | pair 1-2 is never measured: `dst` stops after 2 more checks, with no genesis |
+
+**Site bring-up guard.** F309's seventh start (2026-12-08, 17:19Z) reached genesis after a site join answered 500 and
+a pairwise round trip was lost, and genesis refused. `m7b.sh` had the same weakness. Its `sites add` loop took its
+status from the last `sleep`, so a site whose add failed three times still passed, and nothing checked the readings
+before genesis. Each site's add must now exit 0 within 3 tries, and an add exits non-zero on any join that doesn't
+answer 200. All three pairs must have a reading in `install.toml` before genesis. If one is missing, `sites add` runs
+again, at most twice, and measures every pair still missing.
 
 ## Cost and stops
 
