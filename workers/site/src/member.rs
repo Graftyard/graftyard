@@ -1858,6 +1858,19 @@ impl<F: Family> Routes<F> {
                 if let Ok(a) = crate::registry::query(&url, "arrival") {
                     self.host.arrivals_mem.borrow_mut().set_mem(a == "mem");
                 }
+                // F334's `leader-drain` A/B row: `hold=<ms>` (and `floor=<n>`, else INBOUND_FLOOR) set the inbound
+                // bound's hold until `hold=off` or the object resets; `work=1` or `work=0` turns the per-input `work`
+                // lines on or off (`Host::work_lines`).
+                #[cfg(feature = "test-faults")]
+                if let Ok(h) = crate::registry::query(&url, "hold") {
+                    let floor = crate::registry::query(&url, "floor").ok().and_then(|f| f.parse().ok());
+                    let knob = h.parse::<u64>().ok().map(|h| (h, floor.unwrap_or(crate::openbytes::INBOUND_FLOOR)));
+                    self.host.client_bound.set_knob(knob);
+                }
+                #[cfg(feature = "test-faults")]
+                if let Ok(w) = crate::registry::query(&url, "work") {
+                    self.host.work_lines.set(w == "1");
+                }
                 // `entry=max`, `entry=soft`, or `entry=<bytes>`: where the leader stops filling an entry
                 // (`Host::entry_soft`).
                 #[cfg(feature = "test-faults")]
@@ -2596,6 +2609,11 @@ impl<F: Family> Routes<F> {
     /// `Host::reply_json`, rendered again after reading the metadata child's rows a reply missed (`crate::split`):
     /// the fold it renders over is at or after the output's index either way.
     async fn done(&self, o: &host::Outcome<F>) -> Value {
+        // F334's `leader-drain` row: one `render` line per reply built, in the invocation that builds it.
+        #[cfg(feature = "test-faults")]
+        if self.host.work_lines.get() {
+            console_log!("work {} render", host::work_seq());
+        }
         let mut v = self.host.reply_json(o);
         for _ in 0..3 {
             let Some(missed) = v.pointer("/ok/out/missedChild").filter(|m| !m.is_null()).cloned() else { break };

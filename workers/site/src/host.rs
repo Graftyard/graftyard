@@ -1095,6 +1095,53 @@ fn cut_row(n: &raft::CutNote) -> (u8, u64, u64, u64) {
     (peer, taken, left, ms)
 }
 
+/// Test installs: this isolate's next `work` line number, so two lines of one invocation, which Workers Logs stamps
+/// with the same frozen clock, stay two lines.
+#[cfg(feature = "test-faults")]
+pub fn work_seq() -> u64 {
+    thread_local!(static SEQ: Cell<u64> = const { Cell::new(0) });
+    SEQ.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    })
+}
+
+/// Test installs, F334's `leader-drain` row: one input's work as a log line, which Workers Logs files under the
+/// invocation that ran it, beside that invocation's `cpuTimeMs`. `appended` is the commands in the entries this input
+/// appended and the entries (a leader's are its own `decide`s, a follower's are what it verified); then the entries and
+/// events applied, the replies resolved, the statements and their bytes, and the member messages sent.
+#[cfg(feature = "test-faults")]
+fn work_line<C: raft::Command>(
+    m: &raft::Member<C>,
+    appended: &(usize, usize),
+    (from, to): (Index, Index),
+    stmts: &[Stmt],
+    out: &Out<C>,
+) -> String {
+    let applied = to.0.saturating_sub(from.0);
+    let events: usize = (from.0 + 1..=to.0)
+        .filter_map(|x| m.entry_at(Index(x)))
+        .map(|e| match &e.body {
+            EntryBody::Events(evs) => evs.len(),
+            _ => 0,
+        })
+        .sum();
+    let (n, b) = stmt_bytes(stmts);
+    let role = match m.role() {
+        Role::Leader => "l",
+        Role::Follower => "f",
+        Role::Candidate => "c",
+    };
+    format!(
+        "work {} {role} cmds {} entries {} applied {applied} events {events} resolved {} stmts {n} bytes {b} msgs {}",
+        work_seq(),
+        appended.0,
+        appended.1,
+        out.resolutions.len(),
+        out.early.len() + out.messages.len(),
+    )
+}
+
 /// One step's work, as `Trace::Work`'s columns: (`peer`, `batch`, `index`, `ms`). Each column stays under 2^53, so the
 /// JS number the trace passes through holds it exactly; counts saturate at their field's width.
 #[cfg(any(test, feature = "test-faults"))]
@@ -1831,6 +1878,11 @@ pub struct Host<F: Family> {
     /// ENTRY_SOFT again.
     #[cfg(feature = "test-faults")]
     pub entry_soft: Cell<usize>,
+    /// Test installs, F334's `leader-drain` row (`/stats?work=1`): every input logs a `work` line of what it did
+    /// (`work_line`) and every reply a `render` line, each in the invocation that runs it, so Workers Logs joins
+    /// them to that invocation's `cpuTimeMs`. A reset object logs none.
+    #[cfg(feature = "test-faults")]
+    pub work_lines: Cell<bool>,
     /// Test installs (F67): until this time (epoch ms) every answer to this member's AppendEntries is lost after the
     /// follower ran it, so its appends still renew the followers' promises while it commits nothing: the
     /// simulator's `HalfHung` on one member (`/sever` with `half`).
@@ -2665,6 +2717,8 @@ impl<F: Family> Host<F> {
             #[cfg(feature = "test-faults")]
             entry_soft: Cell::new(raft::ENTRY_SOFT),
             #[cfg(feature = "test-faults")]
+            work_lines: Cell::new(false),
+            #[cfg(feature = "test-faults")]
             half_hung_until: Cell::new(0),
             #[cfg(feature = "test-faults")]
             hop: Cell::new(2),
@@ -3068,6 +3122,13 @@ impl<F: Family> Host<F> {
                 _ => {}
             }
         }
+        // F334's `work` line: the commands this input decided (a leader's new entries' requests) and the entries it
+        // appended, read before `persist` takes the writes.
+        #[cfg(feature = "test-faults")]
+        let ready_writes_summary = ready.writes.iter().fold((0usize, 0usize), |(d, n), w| match w {
+            Write::Append(e) => (d + e.requests.len(), n + 1),
+            _ => (d, n),
+        });
         let mut store = SqlStore::<F> {
             m: &core.m,
             fold: &core.m.group_fold().fold,
@@ -3120,6 +3181,12 @@ impl<F: Family> Host<F> {
                     work_row(appends, append_bytes, stmt_bytes(&stmts), n_applied, events, out.resolutions.len());
                 self.trace(Trace::Work, peer, batch, index, ms);
             }
+        }
+        #[cfg(feature = "test-faults")]
+        if self.work_lines.get()
+            && (ready_writes_summary.1 > 0 || applied > applied0 || !out.resolutions.is_empty() || !stmts.is_empty())
+        {
+            console_log!("{}", work_line(&core.m, &ready_writes_summary, (applied0, applied), &stmts, &out));
         }
         if let Some(b) = store.installed {
             self.queued_last.set(Some(b.index.0));

@@ -116,8 +116,13 @@ const SHED_LOG_MS: u64 = 1_000;
 /// The client handlers a member may hold open at `drain` client calls answered a second: `min(INBOUND_MAX,
 /// max(INBOUND_FLOOR, INBOUND_HOLD × drain))`.
 pub fn inbound_limit(drain: f64) -> u32 {
-    let held = (drain * INBOUND_HOLD_MS as f64 / 1_000.0).min(f64::from(INBOUND_MAX)) as u32;
-    held.clamp(INBOUND_FLOOR, INBOUND_MAX)
+    limit_at(drain, INBOUND_HOLD_MS, INBOUND_FLOOR)
+}
+
+/// `inbound_limit` at another hold and floor: test installs' `/stats?hold=&floor=` (F334's `leader-drain` A/B row).
+fn limit_at(drain: f64, hold_ms: u64, floor: u32) -> u32 {
+    let held = (drain * hold_ms as f64 / 1_000.0).min(f64::from(INBOUND_MAX)) as u32;
+    held.clamp(floor.min(INBOUND_MAX), INBOUND_MAX)
 }
 
 /// `inbound-bound`: a member's handlers open for calls with the edge's client mark (`graftyard_lookup::CLIENT_CALL`),
@@ -131,9 +136,28 @@ pub struct ClientBound {
     shed: Cell<u32>,
     /// When the last `inbound shed` line went out, and the sheds since it.
     logged: Cell<(u64, u32)>,
+    /// Test installs: the hold in ms and the floor that replace INBOUND_HOLD_MS and INBOUND_FLOOR (`set_knob`). A
+    /// reset object uses the constants again.
+    #[cfg(feature = "test-faults")]
+    knob: Cell<Option<(u64, u32)>>,
 }
 
 impl ClientBound {
+    /// Test installs, F334's `leader-drain` A/B row: the bound's hold and floor from now, or the constants with `None`.
+    #[cfg(feature = "test-faults")]
+    pub fn set_knob(&self, knob: Option<(u64, u32)>) {
+        self.knob.set(knob);
+    }
+
+    /// The bound at `now`: `inbound_limit` of the drain, at a test install's knob when one is set.
+    fn limit(&self, now: u64) -> u32 {
+        #[cfg(feature = "test-faults")]
+        if let Some((hold, floor)) = self.knob.get() {
+            return limit_at(self.drain(now), hold, floor);
+        }
+        inbound_limit(self.drain(now))
+    }
+
     /// Client calls answered a second over the last DRAIN_SECS whole seconds before `now`'s.
     pub fn drain(&self, now: u64) -> f64 {
         let sec = now / 1_000;
@@ -153,8 +177,14 @@ impl ClientBound {
 
     /// One sample: client handlers open now and at most, the bound at `now`, and the calls shed so far.
     pub fn sample(&self, now: u64) -> serde_json::Value {
-        serde_json::json!({ "open": self.open.get(), "high": self.high.get(), "limit": inbound_limit(self.drain(now)),
-            "drain": self.drain(now), "shed": self.shed.get() })
+        #[allow(unused_mut)]
+        let mut v = serde_json::json!({ "open": self.open.get(), "high": self.high.get(), "limit": self.limit(now),
+            "drain": self.drain(now), "shed": self.shed.get() });
+        #[cfg(feature = "test-faults")]
+        if let Some((hold, floor)) = self.knob.get() {
+            v["knob"] = serde_json::json!({ "holdMs": hold, "floor": floor });
+        }
+        v
     }
 
     /// `/stats?reset=1`: the peak starts again from what is open now.
@@ -165,7 +195,7 @@ impl ClientBound {
     /// A client call to `path` at `now`: counted until the returned hold drops, or `Err` with the line to log, if any,
     /// when it is a new command or read and the member holds the bound's worth of client handlers already.
     fn enter(this: &Rc<ClientBound>, path: &str, now: u64) -> Result<ClientOpen, Option<String>> {
-        let limit = inbound_limit(this.drain(now));
+        let limit = this.limit(now);
         if this.open.get() >= limit && SHED_ROUTES.contains(&path) {
             this.shed.set(this.shed.get() + 1);
             let (at, since) = this.logged.get();
@@ -289,6 +319,10 @@ mod tests {
         assert_eq!(inbound_limit(319.5), 639);
         assert_eq!(inbound_limit(320.0), INBOUND_MAX);
         assert_eq!(inbound_limit(5_000.0), INBOUND_MAX, "memory caps it whatever the drain");
+        // The `leader-drain` A/B knob: half a second of row (6)'s drain binds only under a lower floor.
+        assert_eq!(limit_at(150.0, 500, INBOUND_FLOOR), INBOUND_FLOOR);
+        assert_eq!(limit_at(150.0, 500, 64), 75);
+        assert_eq!(limit_at(5_000.0, 500, 2_000), INBOUND_MAX, "no knob lifts the memory cap");
         // The drain is the client calls answered over the ten whole seconds before this one: not the current second's,
         // not older ones.
         let b = ClientBound::default();

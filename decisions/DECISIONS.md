@@ -15438,6 +15438,18 @@ owner-placement move's enumeration by `sites`.
      cut from 2 s to 0.5 s. If the held calls slow the round, the second step's open handlers and transit fall and its
      answered rate holds or rises. If transit stays, a third cause slows both.
   4. Expected cost about $4.7: row (6) was $3.99, and its 100/s step $0.69. Stop at $6. It needs the lead's GO.
+- **As built for that row** (the lead's GO, 2026-12-08; branch `f334-ab`, test installs only):
+  - `/stats?work=1` makes every member input log `work <n> <role> cmds <c> entries <e> applied <a> events <v> resolved
+    <r> stmts <s> bytes <b> msgs <m>` from `Host::step`, in the invocation that runs it, and every reply built logs
+    `work <n> render` (`Routes::done`). The work counts come from the input's own writes and outputs. `<n>` numbers
+    the isolate's lines, since Workers Logs stamps the lines of one invocation with one frozen clock.
+  - `/stats?hold=<ms>&floor=<n>` sets the inbound bound's hold and floor (`ClientBound::set_knob`), and `hold=off`
+    restores INBOUND_HOLD_MS and INBOUND_FLOOR; a reset object uses the constants. The floor is part of the knob
+    because at row (6)'s drain (about 150 client calls a second) half a second is 75 handlers, under INBOUND_FLOOR's
+    256: without it, 0.5 s would change nothing. The A/B step runs at hold 500 ms and floor 32.
+  - `tests/m7/wp4/abpoll.mjs` reads every voter's `/stats?summary=1&reset=1` every 10 s with the round's
+    percentiles, and sets `work=1` and the knob on each read, so a voter that reset is back on them within one read.
+  - The product build has none of it: the knob, its field and the lines are `#[cfg(feature = "test-faults")]`.
 
 **Why.** The lead's BF-62 full-row decision needs where the leader's time goes, the lever that raises the drain most,
 and whether 300/s is reachable. Row (6) held term 2 at 100/s, so its leader's events cover a whole loaded step with no
