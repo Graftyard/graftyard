@@ -1,0 +1,13 @@
+2026-12-08T09:59:31Z
+af9cf4ae9
+spend: graft-m7ev2 $0.0 since 2026-12-08T09:49:08Z (stop $5)
+Current Version ID: 047f5259-d541-426c-9a22-c354aaf9a703
+✨ Success! Uploaded secret TOKEN
+{"count":1,"evaluation":true,"sites":[0],"placements":{"Ids":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Names":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Release":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Tokens":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]}},"keys":{"generation":0,"executor":"24303346b27a","drain":"f7c455b1af11"}}
+jq: parse error: Invalid numeric literal at line 1, column 6
+graftyard: ~/.graft-m7ev2/bf64/keys.entry: not a graftyard/release/1 entry
+{"create":"graft-m7ev2-executor-key","ok":true,"errors":[]}
+{"create":"graft-m7ev2-drain-key","ok":true,"errors":[]}
+{"create":"graft-m7ev2-deploy-token","ok":true,"errors":[]}
+jq: parse error: Invalid numeric literal at line 1, column 6
+2026-12-08T09:59:59Z

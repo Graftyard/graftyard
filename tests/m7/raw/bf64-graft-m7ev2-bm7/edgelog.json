@@ -1,0 +1,107 @@
+{
+ "window": [
+  1796724371019,
+  1796727909994
+ ],
+ "writes": 13907,
+ "acked": 13907,
+ "failed": 0,
+ "failed_reached_edge": [],
+ "never_reached_edge": [],
+ "acked_without_event": {
+  "count": 0,
+  "first": []
+ },
+ "idle_over_5s": [],
+ "starts_gap_over_5s": [
+  {
+   "from": 1796727508298,
+   "to": 1796727513549,
+   "ms": 5251,
+   "open": [
+    {
+     "wid": "push-347",
+     "path": "/bf64u/r3.git/info/refs",
+     "wall": 1317
+    },
+    {
+     "wid": "c-bf64b-r2-4458",
+     "path": "/api/v3/repos/bf64b/r2/issues/1/comments",
+     "wall": 10872
+    },
+    {
+     "wid": "push-347",
+     "path": "/bf64u/r3.git/git-receive-pack",
+     "wall": 7238
+    },
+    {
+     "wid": "c-bf64u-r3-4456",
+     "path": "/api/v3/repos/bf64u/r3/issues/1/comments",
+     "wall": 12659
+    },
+    {
+     "wid": "c-bf64a-r1-4456",
+     "path": "/api/v3/repos/bf64a/r1/issues/1/comments",
+     "wall": 14603
+    }
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "after": "intent",
+   "ms": 836361,
+   "requests": 3084,
+   "per_min": 221.2,
+   "max_gap_ms": 1420,
+   "slowest_wall_ms": 2984,
+   "minutes": 13
+  },
+  {
+   "after": "step 0",
+   "ms": 298693,
+   "requests": 1035,
+   "per_min": 207.9,
+   "max_gap_ms": 885,
+   "slowest_wall_ms": 2196,
+   "minutes": 4
+  },
+  {
+   "after": "step 1",
+   "ms": 601944,
+   "requests": 1996,
+   "per_min": 199.0,
+   "max_gap_ms": 1059,
+   "slowest_wall_ms": 2004,
+   "minutes": 10
+  },
+  {
+   "after": "step 2",
+   "ms": 1201112,
+   "requests": 5468,
+   "per_min": 273.1,
+   "max_gap_ms": 972,
+   "slowest_wall_ms": 1912,
+   "minutes": 20
+  },
+  {
+   "after": "step 3",
+   "ms": 598832,
+   "requests": 2671,
+   "per_min": 267.6,
+   "max_gap_ms": 5251,
+   "slowest_wall_ms": 14603,
+   "minutes": 9
+  },
+  {
+   "after": "step 4",
+   "ms": 2033,
+   "requests": 7,
+   "per_min": 206.6,
+   "max_gap_ms": 468,
+   "slowest_wall_ms": 803,
+   "minutes": 1
+  }
+ ],
+ "pass": true
+}

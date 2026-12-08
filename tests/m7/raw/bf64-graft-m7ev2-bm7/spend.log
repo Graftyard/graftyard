@@ -1,0 +1,7 @@
+idle read, 15 minutes after teardown (acctcost.py 2026-12-08T11:16:43Z 2026-12-08T11:31:43Z, read at 11:32:08Z):
+{"from": "2026-12-08T11:16:43Z", "to": "2026-12-08T11:31:43Z", "containers": 0.03, "do_rows": 0.02, "do_duration": 0.0, "do_requests": 0.0, "workers": 0.0, "usd": 0.06, "prefix": "graft-m7ev2", "prefix_usd": 0}
+  graft-m3f-site-a-gitshard                $0.03
+  graft-m4a-site-b                         $0.01
+  graft-m4a-site-a                         $0.00
+  graft-m3f-site-a-sshfront                $0.00
+  graft-m4a-site-c                         $0.00
