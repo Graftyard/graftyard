@@ -356,6 +356,55 @@ so it exercises the HTTPS fallback. A sixth case, **w2fail**, has the destinatio
 the window reverts, and `down` runs window-post first. With main's f309.sh, clean, late, w2fail and skew fail at w1
 (chain exit 4), as the row did. With the fix, all six cases pass [measured, $0, 2026-12-07].
 
+## The seventh start: the destination's sites failed, no window
+
+The seventh start (16:45:03Z Cloudflare, main cbdbb79d, WINDOW_AT 18:45Z, `hold=7200`) ran from push to src-down
+as planned: the cutoff at 16:59:00Z with the orb 60 s ahead, `plan-wait` 5.5 minutes, and 2 `feed/` objects in the
+vault with the plan at index 10. It failed in `dst` at 17:19:05Z, before T2, so no destination genesis was signed,
+the row never reached `ready` or `hold`, and no Spectrum request was sent. The chain tore down: `down` exited 0, the
+read-back was empty on both accounts, the app stayed on graft-m3f-edge, and the row spent $0.08 [measured].
+
+The destination's `sites add` for site c (apac) failed three times:
+
+- **17:11:16Z:** the latency probe's first join on site 2 answered the platform's 404 (a new workers.dev route), and the
+  add rolled site c back.
+- **17:13:18Z:** the join on site 2 answered 500, "Worker threw exception" on the probe (Ray a66d64cdbc4b2a95), and the
+  add rolled site c back again. The probe and site c's own logs hold no event for it, so its cause is unknown.
+- **17:15:24Z:** the third add measured 2→0 (139 ms) and 2→1 (224 ms) and deployed sites a and b with the new
+  binding. Site 0's join for the 0–1 pair answered 500 (Ray a66d67e57a6ee551) 9 s after site a's new version, so the
+  add exited 1 with site c recorded and 0–1 unmeasured.
+
+Site a's Workers Logs show the cause of that 500: at 17:14:24 its member's `POST /join` threw `unknown site
+SiteId(2)`. The member was still running site a's version from before site c existed. The source showed the same
+thing at 16:48:00, when site 0's first join threw `unknown site SiteId(2)` and its rerun passed at 16:49:28
+[measured: Workers Logs]. So this is our bug, not a platform fault: `sites add` joins right after it uploads the
+version that binds the new site, and nothing retried the join. The platform's propagation of a new version is the
+transient that it does not wait for [inference]. The probe's first 404 and 500 for site c are unexplained [unverified].
+
+The row then went on with only two of three pairs. m7t.sh's retry loop around `sites add` returned the status of
+its last `sleep`, which was 0, so three failed adds counted as success. The edge, the site day, and BED_TOKEN all
+deployed (T1), and the genesis refused the system chains' `Tri` placement because it had no round-trip measurement
+between sites 0 and 1.
+
+**Fixed (branch `m7-f309-bringup`):**
+
+- `sites add` tries a failed latency join again, `JOIN_TRIES` (4) times in all and 15 s apart, each time with a new
+  member generation, and then fails, naming the site and the try count. This is the cause the logs show: a member
+  that still runs the version from before the new site.
+- m7t.sh's `install_side` takes WP14's guard from m7b.sh (main da5b722b). Each site's `sites add` must exit 0 within
+  3 tries, and an add fails on any join that does not answer 200. `install.toml` must hold a reading for each of the
+  three pairs (0–1, 0–2, 1–2) before anything else deploys. Otherwise `sites add` runs again, at most twice, to
+  measure what is missing, then `dst` stops before T1 and before any genesis, with a mark naming why.
+- chaindrill.sh's f309 driver runs WP14's three cases through m7t.sh. In **joinfail**, site c's add fails every time,
+  and `dst` stops after 3 tries with no genesis. In **rttmiss**, pair 1–2 is unmeasured after the first check, and one
+  more add measures it, so the window runs. In **rttnever**, the pair is never measured, and `dst` stops after 2 more
+  checks with no genesis.
+- At the operator's word (2026-12-08), the eighth window has no fixed slot. `hold` takes `HOLD_FOR=300` in place of
+  WINDOW_AT, so WINDOW_AT becomes the time the pair reaches hold on Cloudflare's clock plus 5 minutes. With
+  `HOLD_GO=<file>`, the window also waits for that file. The operator of the row writes it once WP3's thread, which
+  runs BM-7's self-hosted row on the same zone, answers that no terraform is in progress. chaindrill's **holdfor**
+  case checks both.
+
 ## Prerequisites for the GO
 
 - **graft-m3f's `m3-member` PAT is optional** (option (1), above). The probe needs no graft-m3f credential.

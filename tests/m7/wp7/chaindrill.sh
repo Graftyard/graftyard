@@ -19,7 +19,10 @@
 #           window-post's probes and control before the teardown;
 #   skew    this orb's clock 65 s ahead of Cloudflare's (the stub's Date header, SKEW=65), as graft-m7f's on
 #           2026-12-07: the cutoff must be taken and waited for on Cloudflare's clock, or set B lands before the
-#           cutoff by Cloudflare's time and the stub's check.mjs fails as the real one did (3 of 14).
+#           cutoff by Cloudflare's time and the stub's check.mjs fails as the real one did (3 of 14);
+#   holdfor no WINDOW_AT: the window opens HOLD_FOR after the pair reaches hold, and only once HOLD_GO's file exists;
+#   joinfail, rttmiss, rttnever   the destination's bring-up through m7t.sh, as DRIVER=f309b's cases of those names
+#           run it through m7b.sh (below): graft-m7f's seventh start (2026-12-08) reached genesis after a join's 500.
 # The stub check.mjs pushes to m7ra/own after the restore, as the real one does, so w1 and w3 must expect the
 # destination's main after that push, not set A's (graft-m7f's sixth start stopped at w1 on set A's head).
 # Each case must end with the app's origin as recorded and no POST or DELETE of an app. Prints each case's marks,
@@ -269,7 +272,7 @@ STEPS="push ssh-prep src src-genesis vault seed-a cutoff seed-b s3 plan-wait src
 fail=0
 run() { # $1 case, $2 PLAN, $3 VAULT_FEED; a clean state dir (set by `fresh`) and a fresh stub
   mkdir -p "$L"; echo drilltag >"$L/image.tag"
-  rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head}; echo "{\"app\": $APP}" >"$S/state.json"
+  rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head,g.calls,rttmissed-*}; echo "{\"app\": $APP}" >"$S/state.json"
   (cd "$R" && PLAN=$2 VAULT_FEED=$3 timeout 900 bash tests/m7/wp7/f309.sh chain $STEPS >"$D/$1.chain.out" 2>&1); echo $?
 }
 fresh() { export L=$D/$1 K=$D/k-$1 CANARY_DIR=$D/c-$1; }
@@ -407,6 +410,34 @@ else echo "  late: the window opened at $w0, before WINDOW_AT $at"; fail=1; fi
 # before the teardown, as graft-m7f's sixth start had to by hand.
 fresh w2fail; rc=$(LATE_OK=1 run w2fail clean 1)
 check w2fail 1 "w1: keep clone ok|w2: late key not refused|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|chain: exit 5, tearing down|down: the window failed after w0; window-post first|window-post: probe ok|window-post: control refused" "w3: keep clone ok" "$rc"
+
+# holdfor: no WINDOW_AT; the window opens HOLD_FOR (20 s) after the pair reaches hold by Cloudflare's clock, and not
+# before HOLD_GO's file exists, written 40 s after hold is reached (the zone's other row's answer).
+fresh holdfor; go=$D/holdfor.go
+( until grep -q "MARK hold: reached" "$L/marks.log" 2>/dev/null; do sleep 1; done; sleep 40; date -u +%s >"$go" ) & GOW=$!
+rc=$(HOLD_FOR=20 HOLD_GO=$go run holdfor clean 1); kill "$GOW" 2>/dev/null
+check holdfor 0 "hold: reached at Cloudflare|hold: waiting for $go|hold: released|w0: PUT|w3: keep clone ok, head|chain: done" "" "$rc"
+w0=$(grep -m1 'MARK w0: PUT' "$L/marks.log" | cut -c1-20)
+[ -n "$w0" ] && [ -f "$go" ] && [ "$(date -u -d "$w0" +%s)" -ge "$(cat "$go")" ] && echo "  holdfor: w0 at $w0, after the go file" \
+  || { echo "  holdfor: the window opened before the go file (w0 ${w0:-none})"; fail=1; }
+
+# The destination's bring-up through m7t.sh (F309's seventh start, 2026-12-08), as DRIVER=f309b's cases run it through
+# m7b.sh: joinfail, site c's add fails every time, dst stops after 3 tries with no genesis; rttmiss, the first latency
+# check leaves pair 1-2 unmeasured and one more `sites add` measures it; rttnever, it never is, and dst stops after 2 more.
+dg() { grep -c "/k-$1/dst genesis" "$S/g.calls"; }
+tries() { grep -c "sites add --script graft-m7f-dst-site-c" "$S/g.calls"; }
+fresh joinfail; rc=$(SITE_FAIL=dst-c run joinfail clean 1)
+check joinfail 1 "dst: sites add graft-m7f-dst-site-c failed 3 times; no genesis|chain: exit 1, tearing down" "MARK T1|w0: PUT" "$rc"
+[ "$(tries)" = 3 ] && [ "$(dg joinfail)" = 0 ] && echo "  joinfail: 3 tries of site c, no destination genesis" \
+  || { echo "  joinfail: $(tries) tries of site c, $(dg joinfail) geneses"; fail=1; }
+fresh rttmiss; rc=$(RTT_MISS=dst run rttmiss clean 1)
+check rttmiss 0 "T2|w0: PUT|chain: done" "unmeasured" "$rc"
+grep -q "measured: 0-1 91 ms, 0-2 92 ms, 1-2 93 ms" "$L/dst.log" && [ "$(tries)" = 2 ] && [ "$(dg rttmiss)" = 1 ] \
+  && echo "  rttmiss: pair 1-2 measured by a second add of site c, then one genesis" \
+  || { echo "  rttmiss: $(grep measured: "$L/dst.log" | tail -1), $(tries) adds of site c, $(dg rttmiss) geneses"; fail=1; }
+fresh rttnever; rc=$(RTT_MISS=dst-always run rttnever clean 1)
+check rttnever 1 "dst: a site pair is still unmeasured after 2 more latency checks; no genesis|chain: exit 1, tearing down" "MARK T1|w0: PUT" "$rc"
+[ "$(tries)" = 3 ] && [ "$(dg rttnever)" = 0 ] || { echo "  rttnever: $(tries) adds of site c, $(dg rttnever) geneses"; fail=1; }
 
 # The stub's API restarts with its Date header 65 s behind this orb's clock.
 kill "$SRV"; wait "$SRV" 2>/dev/null; SKEW=65 python3 "$D/api.py" >"$D/port" 2>"$D/api.err" & SRV=$!
