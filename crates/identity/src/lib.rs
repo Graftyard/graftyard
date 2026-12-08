@@ -69,6 +69,8 @@ pub use credential::{
     Actor, BaseRows, Credential, CredentialRefusal, IdentityDep, NetworkRows, OrgId, Own, Principal, UserId,
     WebSessionId, check_credential, credential_chains,
 };
+/// What a `Release` dep carries (`IdentityDep::Release`), for crates that read deps without linking the release crate.
+pub use graftyard_release::ReleaseRows;
 pub use identity::{
     ADMIN_AUDIT_MAX, AUDIT_KEEP, AccountCapture, AuditEvent, CredentialEvent, CredentialRef, GrantRow, IDENTITY_FORMAT,
     IDENTITY_FORMAT_V2, IDENTITY_FORMAT_V3, IDENTITY_FORMAT_V4, IDENTITY_FORMAT_V5, IDENTITY_FORMAT_V6,

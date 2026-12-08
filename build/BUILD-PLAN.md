@@ -2477,6 +2477,7 @@ Added by the lead (T-01a17bda, 2026-12-08) under `FRAME.md`, "Operator decision,
 
 **Build.** At $0, code, native tests and local beds; no hosted run without the lead's GO on a costed plan.
 - `RestoredTo` first: a committed `RepoRestore` held in the `Release` fold, `graft-ops` sending one command per named repository keyed by the `Release` entry, the repository leader's time-to-index lookup over the live log and the archives, its targets from `ref_log` and their reachability walked on the git cache shard before commit, and `decide` against the `Release` dep. `graftyard release` signs the request.
+  **Built at $0 (2026-12-08, branch `m7-wp17`, `decisions/DECISIONS.md`, "`restored-to`"):** repository format 32.65, `RepoEvent::RestoredTo` tag 61, `IdentityDep::Release` tag 5, the shard's `/reach` walk and the leader's `/repair` route; natively a restore commits, sends its webhooks and refuses each case SHARED names, and 12 of 12 plants are caught. B0-28 on Rust is not yet run.
 - `ResetTo` second, its design brought to the lead before it is built (the async load on apply, and whether Raft pauses for it): the content tables of both tiers at `to`, the bookkeeping kept (`decisions/DECISIONS.md`, "`reset-keeps-bookkeeping`").
 
 **Depends on.** M7-WP12 (`ref_log`, GC), M7-WP4 (`child-reseed`).

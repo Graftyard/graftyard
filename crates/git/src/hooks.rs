@@ -437,7 +437,13 @@ pub fn webhooks(core: &dyn Read, repo: RepoId, e: &LogEntry<RepoEvent>) -> Vec<W
     for ev in evs {
         match ev {
             RepoEvent::Refs { .. } if fork => {}
-            RepoEvent::Refs { actor, updates, .. } => {
+            RepoEvent::Refs { .. } | RepoEvent::RestoredTo(_) => {
+                // A restore's moves send what a push of them would, with no pusher (`crate::repair`).
+                let actor = match ev {
+                    RepoEvent::Refs { actor, .. } => actor,
+                    _ => &None,
+                };
+                let updates = ev.updates();
                 for u in updates.iter().filter(|u| tag_or_branch(&u.name) && !is_queue_ref(&u.name)) {
                     let before = u.expect.unwrap_or(ObjectId::ZERO);
                     let after = u.new.unwrap_or(ObjectId::ZERO);

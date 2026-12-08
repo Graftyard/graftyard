@@ -1327,6 +1327,36 @@ fn the_edge_prechecks_signers_against_its_cached_keys() {
     assert_eq!(r.precheck(&k), Ok(()));
 }
 
+/// M7-WP17 (`decisions/DECISIONS.md`, "`restored-to`"): a committed `RepoRestore` is kept by its signed-entry number,
+/// which keys each repository's `RestoredTo`, until `REPAIR_KEEP` past its commit; the dep read answers only those rows.
+#[test]
+fn a_committed_restore_is_kept_by_its_entry_number_for_repair_keep() {
+    let mut g = G::new();
+    let restore = |repo: i64| ReleaseEntry::RepoRestore {
+        repos: vec![RepoId(DbId(repo))],
+        refs: vec!["refs/heads/main".into()],
+        at: T0,
+        reason: "r".into(),
+    };
+    let b = g.entry(restore(5), &[&CUSTOMER]);
+    g.ok(b);
+    let first = g.f.count;
+    let b = g.entry(ReleaseEntry::RepoReset { repo: RepoId(DbId(6)), at: T0, reason: "r".into() }, &[&CUSTOMER]);
+    g.ok(b);
+    let b = g.entry(restore(7), &[&CUSTOMER]);
+    g.ok(b);
+    let second = g.f.count;
+    let rows = g.f.rows().restores;
+    assert_eq!(rows.keys().copied().collect::<Vec<_>>(), vec![first, second]);
+    assert_eq!(rows[&first].repos, vec![RepoId(DbId(5))]);
+    assert_eq!(rows[&second].repos, vec![RepoId(DbId(7))]);
+    // Past REPAIR_KEEP from the first's commit, the next entry drops it and keeps the later one.
+    g.at = Timestamp(rows[&first].committed.0 + crate::REPAIR_KEEP - 60_000);
+    let b = g.entry(ReleaseEntry::StaleMode { scope: Scope::Install, until: Timestamp(g.at.0 + HOUR) }, &[&CUSTOMER]);
+    g.ok(b);
+    assert_eq!(g.f.rows().restores.keys().copied().collect::<Vec<_>>(), vec![second]);
+}
+
 // ---- graft-ops, the executor (M5-WP3) ----
 
 mod agents;

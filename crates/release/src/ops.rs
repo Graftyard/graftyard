@@ -29,7 +29,7 @@
 
 use std::collections::BTreeMap;
 
-use graftyard_types::{ReleaseId, SiteId, Timestamp};
+use graftyard_types::{Index, ReleaseId, SiteId, Timestamp};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -82,6 +82,39 @@ impl Default for Dwell {
 /// (`design/DESIGN.md`, "Install operations", Lifeboat: "an alarm fires when a registered lifeboat has sent no
 /// `LifeboatDecoder` for 7 days").
 pub const LIFEBOAT_SILENT: u64 = 7 * 24 * 3_600_000;
+
+/// How long `graft-ops` keeps asking the named repositories to carry out a committed `RepoRestore` [guess]: a day,
+/// well past a leader election or a shard's catch-up, and inside `REPAIR_KEEP` (`decisions/DECISIONS.md`,
+/// "`restored-to`").
+pub const REPAIR_TRY: u64 = 24 * 3_600_000;
+
+/// The repository format that carries `RestoredTo`, `graftyard_git::repair::REPO_FORMAT_RESTORE` (this crate cannot
+/// name git's). `graft-ops` asks no repository to restore before `FormatsEnable` enabled it.
+pub const RESTORE_FORMAT: Format = Format { family: 0x20, version: 65 };
+
+/// Each repository a committed `RepoRestore` names, with the entry's number and row, for the restores committed in
+/// the last `REPAIR_TRY`, oldest first; none before `RESTORE_FORMAT` is enabled.
+pub fn restores_due(fold: &ReleaseFold, now: Timestamp) -> Vec<(u64, crate::RestoreRow, graftyard_types::RepoId)> {
+    if !fold.enabled.contains(&RESTORE_FORMAT) {
+        return Vec::new();
+    }
+    fold.restores
+        .iter()
+        .filter(|(_, r)| now.0.saturating_sub(r.committed.0) < REPAIR_TRY)
+        .flat_map(|(n, r)| r.repos.iter().map(move |repo| (*n, r.clone(), *repo)))
+        .collect()
+}
+
+/// What a repository leader answered `graft-ops`' ask to restore (`Exec::restore`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Restored {
+    /// The restore committed at this index, now or before.
+    Done(Index),
+    /// `decide` refused it; `pages` when no later try can succeed.
+    Refused { why: Box<str>, pages: bool },
+    /// No answer, or a walk that failed: the next run asks again.
+    Failed(Box<str>),
+}
 
 /// The registered lifeboats heard from neither by their `LifeboatAdd` nor by a `LifeboatDecoder` for more than
 /// `silent` ms at `now`, by host. A removed lifeboat is not registered, so it never pages.
@@ -1317,6 +1350,11 @@ pub trait Exec {
     async fn start_move(&mut self, intent: IntentId, spec: MoveSpec) -> Result<(), String>;
     /// Creates a `LeaveEvaluation` step's Workflow instance named `instance`; one that exists is left as it is.
     async fn start_leave(&mut self, instance: &str, spec: &LeaveSpec) -> Result<(), String>;
+    /// Asks `repo`'s leader to carry out the `RepoRestore` numbered `entry` (the site's `/repair`). A host that cannot
+    /// reach repositories answers `Failed`.
+    async fn restore(&mut self, _entry: u64, _row: &crate::RestoreRow, _repo: graftyard_types::RepoId) -> Restored {
+        Restored::Failed("this host restores no repository".into())
+    }
 }
 
 /// What a run did, one line per action.
@@ -1342,6 +1380,12 @@ pub enum Ran {
     Error(Box<str>),
     /// A move's coordinator Workflow was started for this intent.
     Moving(IntentId),
+    /// A `RepoRestore`'s `RestoredTo` committed on a repository, now or before, at this index.
+    Restored {
+        entry: u64,
+        repo: graftyard_types::RepoId,
+        to: Index,
+    },
 }
 
 /// Most actions one run takes; the next cron run goes on from the group.
@@ -1368,6 +1412,20 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
             for h in silent_lifeboats(&fold, e.now(), dwell.lifeboat_silent) {
                 let why = format!("lifeboat {h} has sent no LifeboatDecoder for {} ms", dwell.lifeboat_silent);
                 page(e, &format!("lifeboat {h} silent"), why.into(), &mut log);
+            }
+            // M7-WP17: each committed `RepoRestore`, on each repository it names, until it is done there. A done
+            // restore answers its index again at once, so asking every run costs one read on each repository.
+            for (n, row, repo) in restores_due(&fold, e.now()) {
+                match e.restore(n, &row, repo).await {
+                    Restored::Done(i) => log.push(Ran::Restored { entry: n, repo, to: i }),
+                    Restored::Refused { why, pages: true } => {
+                        let why = format!("RepoRestore {n} on repo:{}: refused, {why}", repo.0.0);
+                        page(e, &format!("RepoRestore {n} {}", repo.0.0), why.into(), &mut log);
+                    }
+                    Restored::Refused { why, .. } | Restored::Failed(why) => {
+                        log.push(Ran::Error(format!("RepoRestore {n} on repo:{}: {why}", repo.0.0).into()));
+                    }
+                }
             }
         }
         if uploads {

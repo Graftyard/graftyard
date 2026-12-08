@@ -388,6 +388,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         git::deployments::DeploymentEvent, git::deployments::DeploymentState, git::run_checks::RunChecksErr,
         // M7-WP14's container registry (Authz 0x12.27): inside `AuthzEvent::Package`.
         id::packages::PackageEvent,
+        // M7-WP17 (`REPO_FORMAT_RESTORE`): a restore's refusal, which a member answers `graft-ops`.
+        git::repair::RestoreErr,
     }
 }
 

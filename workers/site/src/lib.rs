@@ -54,6 +54,7 @@ mod rate;
 mod register;
 mod registry;
 mod release;
+mod repair;
 mod replace;
 mod repo_audit;
 mod retire;

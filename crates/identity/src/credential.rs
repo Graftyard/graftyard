@@ -135,6 +135,9 @@ pub enum IdentityDep {
     /// A network chain's member list (`ChainId::Network`), which F229's network GC run checks against the members it
     /// read (`graftyard_git::gc::GcCmd`): read through `fresh` as every dep is. Only the forks' ids.
     Network(NetworkRows),
+    /// The `Release` group's committed `RepoRestore` rows (`ChainId::Release`), which a `RestoredTo`'s `decide` checks
+    /// its entry against (`decisions/DECISIONS.md`, "`restored-to`").
+    Release(graftyard_release::ReleaseRows),
 }
 
 /// What a network chain's dep read answers: its root and each fork with the repository it was forked from.

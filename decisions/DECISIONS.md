@@ -15614,3 +15614,33 @@ index.
 **Evidence.** [inference, from the BF-63 native test above] No hosted reset has run; the M7-WP17 gate rows (B0-28 on Rust, BF-63's hosted half) measure it.
 
 **Flip.** A table in the bookkeeping list turns out to hold content a client reads back (for example, a cursor a client sees as a position). Move it to the content side and record why.
+
+### `restored-to`: a committed `RepoRestore` becomes one idempotent `RestoredTo` per repository, decided on a `Release` dep, 2026-12-08
+
+**Status.** M7-WP17's first half (`build/BUILD-PLAN.md`), the lead's task of 2026-12-08 (T-01a17bda), built at $0. Repository format 32.65 (`graftyard_git::repair::REPO_FORMAT_RESTORE`), `RepoEvent::RestoredTo` tag 61, `IdentityDep::Release` tag 5, main's newest plus one when it merges (`format-order`).
+
+**Decision.**
+- **The `Release` fold keeps each committed `RepoRestore` by its signed-entry number** (`ReleaseFold::count` after it applies) for `REPAIR_KEEP`, 7 days [guess]. A fold field only, rebuilt from the log as `lifeboat_seen` is, so it adds no record format. The `Release` group's dep read answers those rows (`ReleaseRows`), and nothing else.
+- **`graft-ops` asks each named repository's leader to restore**, on the install's `graft-ops` only, once a run for every restore committed in the last `REPAIR_TRY`, 1 day [guess]. A repository that answers done is done; one that refuses for good (pruned, unreachable, outside the window) pages.
+- **The repository leader does the reads `decide` cannot** (`/repair`): `to`, the last index whose `at` is at or before t, from the archive objects and then the stored log; each ref's target at `to` from `ref_log`; and the targets' closure on its network's shard (`/reach`: the targets the disk lacks, and the objects their closure reaches that it lacks, walked against the disk's refs), with the shard's cursor after it caught up. It commits `RepoCmd::Restore` (`{"restore": ..}`) under a request id made from the entry's number, so a retry joins the first.
+- **`decide` is pure.** It reads the `Release` dep and refuses when the row is missing or does not name the repository and exactly these refs, when this entry's restore already committed (the `restored` row, kept for good, so a retry past `REQUEST_RETENTION` changes nothing), when t is outside the chain's `ref_log` window, when `to` is not below the entry or GC's `Start` came after it, when a named ref's `ref_log` was pruned past `to`, when the targets it computes again from the fold are not the ones walked, when the walk found anything missing, and when a `Collect` that expired objects committed after the walk's cursor (the push guard, `Push::walked`, and on a fork `gc::fork_guard`).
+- **`apply` moves only the named refs**, each that differs from its target, as `RefUpdate`s with the current value as `expect`, so `verify` checks them as it checks a push, a shard's catch-up applies them (`RepoEvent::ref_changes`), and the `Webhooks` consumer sends `push`, `create` and `delete` for them. Every other ref and the metadata tier stay.
+
+**Why.** DESIGN keys the command by the `Release` index and puts `ChainId::Release` in its deps, so `decide` sees the customer-signed entry, not a claim of one. Carrying the signed bytes instead would need the customer key inside `decide`, which only the `Release` fold holds. The `restored` row makes the request id's idempotency last past the 48 hours a `request` row is kept.
+
+**The guard is the push's, not "a `Compacted` after the walk".** SHARED named `Compacted`, after M0-WP8's prototype, where compaction and GC were one step. Here a roll drops no object (`roll-up`, "A roll drops no object"), and only a `Collect` with `expire` deletes any (`object-gc`). A restore walked on a disk behind such a run may name an object the run expired, as a push may, so it takes the push's guard. SHARED's line now says so.
+
+**What it beat.**
+- **The command carries the signed `RepoRestore` and `decide` checks its signature.** `decide` would need the customer key, which lives in the `Release` fold, so it needs the dep anyway.
+- **Walk every object of every target's history** (`rev-list --objects` with no `--not`). Minutes on a large network; the objects the disk's refs reach are already there, because the disk is connected (`/connected`), so `/reach` walks only what they do not.
+- **`graft-ops` walks and commits itself.** It cannot reach the shards or the repository's log, and the leader already holds both.
+
+**The event carries the entry and the moves, not `refs` and an actor.** SHARED's first shape was `RestoredTo { to, refs, actor, reason }`. The built one is `{ entry, to, updates, reason }`: `entry` names the signed `Release` entry, which names its customer signer, so an actor would repeat it; and `updates` carries each move with its value before as `expect`, so `verify`, a shard's catch-up and the webhooks read it as a push's, where `refs` would make each of them recompute the targets from `ref_log`. SHARED's listing now says so.
+
+**Evidence.** [measured, native, $0] `crates/git/tests/repair.rs` (5 tests: the restore and its webhooks, each refusal, targets below GC's `Start` and pruned, the GC guard, and `verify`'s format and once rules); `crates/release/src/tests/group.rs`, `a_committed_restore_is_kept_by_its_entry_number_for_repair_keep`, and `crates/release/src/tests/group/run.rs`, `graft_ops_asks_each_named_repository_to_restore_until_repair_try` (no ask before 32.65 is enabled); `workers/site/src/family.rs`, `a_restore_commits_through_the_site_s_codecs`; `containers/git/server/reach_test.go`; `crates/git/tests/fold_corpus.golden`'s 32.65 rows; and `tests/m0carried/plant471.py`, 12 of 12 plants caught.
+
+**Activation.** The refusals are all new: no committed entry holds a `RepoCmd::Restore` or `RestoredTo`, and a 32.65 entry exists only once `FormatsEnable` enabled it, after every member reads it.
+
+**Flip.**
+- **A restore refused for a pack-set race repeats.** If a hosted B0-28 run sees `GcBehind` refuse a restore more than once a day, move the walk after a GC hold.
+- **`REPAIR_TRY` misses a restore.** If an outage longer than a day keeps a repository's leader from answering, raise `REPAIR_TRY` or keep each restore until every named repository answers.
