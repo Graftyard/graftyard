@@ -79,6 +79,8 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
      <edge>` (optional; Enterprise or the Spectrum add-on).
    - `graftyard vault init --account <vault account> ...` with `CLOUDFLARE_VAULT_API_TOKEN`.
    - `graftyard runners init --account <runner account> ...` with `CLOUDFLARE_RUNNER_API_TOKEN`.
+   - `graftyard admin name-install --login <login>`, then `graftyard import send name-install.json --key <customer
+     key>`: the install account's login, which SCIM's `{enterprise}` names.
    - `graftyard admin bootstrap` for the first site admin.
 8. **`graftyard seal --executor executor.json`.** It refuses before the genesis commits. It also refuses unless the
    executor file names every site's script, as install.toml records them, plus the edge, front, ops and workflows
