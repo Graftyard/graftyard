@@ -261,6 +261,21 @@ impl Host for Live {
         Ok(self.fetch(&format!("packs/{id}?network={}", network.0.0)).await?.status_code())
     }
 
+    async fn inline_status(&self, chain: ChainId, index: Index) -> std::result::Result<(u16, bool), String> {
+        let mut r = self.fetch(&format!("chains/{chain}/entries?from={}&limit=1", index.0)).await?;
+        let status = r.status_code();
+        let gc = status == 410 && r.text().await.map_err(err)?.contains(graftyard_git::export::INLINE_GONE);
+        Ok((status, gc))
+    }
+
+    async fn read(&self, key: &str) -> std::result::Result<Option<Vec<u8>>, String> {
+        let Some(o) = self.bucket.get(key).execute().await.map_err(err)? else { return Ok(None) };
+        match o.body() {
+            Some(b) => Ok(Some(b.bytes().await.map_err(err)?)),
+            None => Ok(Some(Vec::new())),
+        }
+    }
+
     async fn put_create(&self, key: &str, body: &[u8], sha256: &Digest) -> std::result::Result<bool, String> {
         let meta: std::collections::HashMap<String, String> =
             [("sha256".to_string(), sha256.hex())].into_iter().collect();

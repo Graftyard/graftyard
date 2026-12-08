@@ -88,7 +88,18 @@ struct Arch {
     key: String,
     site: Option<u8>,
     size: u64,
+    /// The object's archive format, from its header once read (`fold::ARCHIVE_FORMAT_STRIPPED`: rows framed with
+    /// their digests).
+    #[serde(default = "archive_format")]
+    format: u16,
 }
+
+fn archive_format() -> u16 {
+    fold::ARCHIVE_FORMAT
+}
+
+/// An entry read for the load, and its digest when it is not the entry's own (an archive's stripped row).
+type Read_ = (Entry, Option<Digest>);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 enum Kind {
@@ -351,9 +362,14 @@ fn install_job(chain: ChainId, w: &InstallWanted) -> Result<Job> {
         .archives
         .iter()
         .map(|k| match k.parse::<git::R2Key>() {
-            Ok(git::R2Key::Archive { from, to, .. }) => {
-                Ok(Arch { from: from.0, to: to.0, key: k.to_string(), site: None, size: 0 })
-            }
+            Ok(git::R2Key::Archive { from, to, .. }) => Ok(Arch {
+                from: from.0,
+                to: to.0,
+                key: k.to_string(),
+                site: None,
+                size: 0,
+                format: fold::ARCHIVE_FORMAT,
+            }),
             _ => Err(err(format!("{k} is not an archive key"))),
         })
         .collect::<Result<Vec<_>>>()?;
@@ -477,7 +493,14 @@ fn stored_archives(sql: &SqlStorage, from: u64) -> Result<Vec<Arch>> {
     rows(sql, "SELECT from_idx, to_idx, key FROM archive_keys WHERE to_idx >= ? ORDER BY from_idx", vec![i(from)])?
         .iter()
         .map(|r| {
-            Ok(Arch { from: int(&r[0])? as u64, to: int(&r[1])? as u64, key: text(&r[2])?.into(), site: None, size: 0 })
+            Ok(Arch {
+                from: int(&r[0])? as u64,
+                to: int(&r[1])? as u64,
+                key: text(&r[2])?.into(),
+                site: None,
+                size: 0,
+                format: fold::ARCHIVE_FORMAT,
+            })
         })
         .collect()
 }
@@ -665,7 +688,7 @@ async fn batch(h: &Rc<Host<Repo>>, sql: &SqlStorage, mut job: Job) -> Result<boo
             for e in es {
                 let mut stores = [(Tier::Core, &mut core as &mut dyn Store), (Tier::Metadata, &mut meta)];
                 apply_one(&tiers, &mut job, &mut stores, &e)?;
-                install_requests(&e, &mut stmts);
+                install_requests(&e.0, &mut stmts);
             }
             Delay::from(std::time::Duration::ZERO).await;
         }
@@ -908,8 +931,9 @@ fn restore_frames(job: &mut Job, t: usize, store: &mut dyn Store, frames: &[Snap
 }
 
 /// The next entries from `job.next`: from the stored log while it holds them (an audit), else from the archives. The
-/// entries and the bytes read.
-async fn next_entries(h: &Rc<Host<Repo>>, sql: &SqlStorage, job: &mut Job) -> Result<(Vec<Entry>, u64)> {
+/// entries, each with its digest when an archive stored it without its inline packs (`git::inline`), and the bytes
+/// read.
+async fn next_entries(h: &Rc<Host<Repo>>, sql: &SqlStorage, job: &mut Job) -> Result<(Vec<Read_>, u64)> {
     let mut out = Vec::new();
     let mut bytes = 0u64;
     if !job.install() {
@@ -923,7 +947,7 @@ async fn next_entries(h: &Rc<Host<Repo>>, sql: &SqlStorage, job: &mut Job) -> Re
             }
             let b = blob(&r[1])?;
             bytes += b.len() as u64;
-            out.push(codec::from_bytes::<Entry>(b).map_err(|e| err(e.to_string()))?);
+            out.push((codec::from_bytes::<Entry>(b).map_err(|e| err(e.to_string()))?, None));
         }
         if !out.is_empty() {
             return Ok((out, bytes));
@@ -947,16 +971,16 @@ async fn next_entries(h: &Rc<Host<Repo>>, sql: &SqlStorage, job: &mut Job) -> Re
     let start = if job.arch_off == 0 { ARCHIVE_HEADER } else { 0 };
     let b = read_whole(&h.env, a.site.expect("found"), &a.key, job.arch_off, a.size, start).await?;
     if start > 0 {
-        check_archive_header(&b).map_err(|e| err(format!("{}: {e}", a.key)))?;
+        a.format = check_archive_header(&b).map_err(|e| err(format!("{}: {e}", a.key)))?;
     }
     let (rows, used, _) = decode_archive_some(&b[start..]);
     if rows.is_empty() {
         return Err(err(format!("{}: no whole entry at byte {}", a.key, job.arch_off)));
     }
     for r in rows {
-        let e: Entry = codec::from_bytes(r).map_err(|e| err(e.to_string()))?;
+        let (e, d) = git::inline::archived_entry(a.format, r).map_err(|e| err(format!("{}: {e}", a.key)))?;
         if e.index.0 >= job.next {
-            out.push(e);
+            out.push((e, d));
         }
     }
     job.arch_off += (start + used) as u64;
@@ -967,15 +991,17 @@ fn apply_one(
     tiers: &git::tiers::RepoTiers,
     job: &mut Job,
     stores: &mut [(Tier, &mut dyn Store); 2],
-    e: &Entry,
+    (e, digest): &Read_,
 ) -> Result<()> {
+    let digest = digest.unwrap_or_else(|| raft::digest(e));
     if e.index.0 != job.next {
         return Err(err(format!("entry {:?} where {} was next", e.index, job.next)));
     }
     for (t, store) in stores.iter_mut() {
         let applied = fold::try_meta(&**store).map_err(|x| err(x.to_string()))?.applied;
         if e.index.0 == applied.0 + 1 {
-            fold::apply(tiers, &mut **store, *t, e).map_err(|x| err(format!("{t:?} tier at {:?}: {x}", e.index)))?;
+            fold::apply_with(tiers, &mut **store, *t, e, digest)
+                .map_err(|x| err(format!("{t:?} tier at {:?}: {x}", e.index)))?;
         } else if e.index > applied {
             return Err(err(format!("{t:?} tier at {applied:?} cannot apply {:?}", e.index)));
         }
@@ -1381,7 +1407,14 @@ mod tests {
     const CHAIN: ChainId = ChainId::Repo(RepoId(DbId(1048590)));
 
     fn arch(from: u64, to: u64) -> Arch {
-        Arch { from, to, key: format!("archive/{from}-{to}"), site: None, size: 0 }
+        Arch {
+            from,
+            to,
+            key: format!("archive/{from}-{to}"),
+            site: None,
+            size: 0,
+            format: graftyard_fold::ARCHIVE_FORMAT,
+        }
     }
 
     /// An install job as `install_job` builds it from a source: the snapshot keys, `through`, and its archives.

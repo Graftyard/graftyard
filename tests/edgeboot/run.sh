@@ -142,6 +142,17 @@ for r in "GET /api/v3/orgs/o/migrations" "POST /api/v3/orgs/o/migrations" "GET /
   echo "$m $p: $c $(head -c 100 "$B/body" | tr -d '\n')"
   [ "$c" = 404 ] || { echo "  FAIL: want 404 while GRAFTYARD_MIGRATIONS is unset"; ok=0; }
 done
+# F227's S/MIME roots route: 503 naming the format while Authz 0x12.28 is not enabled, and 404 for a path under it that
+# names no digest, never a 500 or a trap.
+for r in "GET /api/graftyard/v1/admin/smime-roots 503" "POST /api/graftyard/v1/admin/smime-roots 503" \
+  "DELETE /api/graftyard/v1/admin/smime-roots/$(printf 'ab%.0s' {1..32}) 503" \
+  "GET /api/graftyard/v1/admin/smime-roots/x 404"; do
+  m=${r%% *}; p=${r#* }; want=${p##* }; p=${p% *}
+  c=$(curl -s -m 30 -X $m -o "$B/body" -w '%{http_code}' -H 'host: edgeboot.example' -H 'accept: application/json' \
+    "http://127.0.0.1:$P$p")
+  echo "$m $p: $c $(head -c 100 "$B/body" | tr -d '\n')"
+  [ "$c" = "$want" ] || { echo "  FAIL: want $want before 0x12.28"; ok=0; }
+done
 # BF-85's retention hook: a product edge refuses `x-graft-test-retain-ms` with 400 before any read, so a driver pointed
 # at it never deletes for 90 days by mistake; a test-faults edge takes it with the bed token and goes on (401 here, no
 # token for the delete itself).

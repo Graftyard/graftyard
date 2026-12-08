@@ -590,3 +590,10 @@ F309's sixth start opened its window at 22:00Z on 2026-12-07 and reverted cleanl
 
 - **F309's seventh window: 2026-12-08 at 18:45Z (11:45 Arizona)**, from main with the w1 fix, on the same plan and stops: $3, at most 10 minutes, and the automatic revert. The whole SSH line (w1, w2 and w3) runs in that one window. If the pair has not reached hold by 18:45Z, the row tears down and does not open late.
 - **BF-86's LDAP row uses option (A): Okta's LDAP Interface** on the approved org `integrator-9129834.okta.com` (`integrator-9129834.ldap.okta.com`, LDAPS on 636). The org now serves BF-86's SAML, SCIM and LDAP rows, still at $0. If the Integrator Free plan does not offer the LDAP Interface, the row stops and comes back to the operator; a paid Okta plan is a new cost and needs the operator's approval.
+
+### Operator decision, 2026-12-08, AM4 closed and BM-7's self-hosted row
+
+> "1, a. 2 yes close."
+
+- **AM4 is closed.** Every LM-4 clause has passed on a hosted test install (`build/BUILD-PLAN.md`, AM4-WP4, "State (2026-12-08)"): both predictor rows, A5 and A6 on a seeded repository, LF-11, LF-17 and LF-18. Code Mode stays off until an org turns it on.
+- **BM-7's "passes the gates of Milestones 1 to 6" takes option (A).** The BM-1 to BM-6 passes on the test installs count, and one self-hosted row on a sealed install adds a release roll, a new format and short journeys, at about $3 to $5 with an $8 stop, once F247 is fixed (`tests/m7/results/m7-bm7-audit.md`). Rerunning every gate on a self-hosted install, about $25 or more over three days, is not run.

@@ -43,6 +43,7 @@ mod placement;
 pub mod saml;
 pub mod scim;
 pub mod sealed;
+pub mod smime;
 pub mod stateless;
 pub mod tenant;
 mod tokens;
@@ -180,6 +181,10 @@ pub const AUTHZ_FORMAT_V26: Format = Format { family: 0x12, version: 26 };
 /// `AuthzOp::PutPackageManifest` and `DeletePackageManifest` on the owner's chain, and `AuthzEvent::Package`. Read and
 /// enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V27: Format = Format { family: 0x12, version: 27 };
+/// F227's S/MIME roots (`crate::smime`; `design/SHARED.md`, "S/MIME roots"): `AuthzOp::AddSmimeRoot` and
+/// `RemoveSmimeRoot` on the install's own chain, and `AuthzEvent::SmimeRoot`. Read and enabled on the same terms as
+/// version 2.
+pub const AUTHZ_FORMAT_V28: Format = Format { family: 0x12, version: 28 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };

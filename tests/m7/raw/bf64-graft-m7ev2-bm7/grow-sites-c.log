@@ -1,0 +1,6 @@
+  graft-m7ev2-site-c is already site 2: converging its script and bindings
+  graft-m7ev2-site-a binds the new sites on its next site day, before the LeaveEvaluation
+  graft-m7ev2-site-b binds the new sites on its next site day, before the LeaveEvaluation
+  graft-m7ev2-site-c binds the new sites on its next site day, before the LeaveEvaluation
+  rtt 0 -> 1: 103 ms
+  rtt 0 -> 2: 138 ms

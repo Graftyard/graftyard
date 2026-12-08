@@ -2010,6 +2010,8 @@ LM-4 enables it only if it serves 2026-07-28.
 
 The predictor rows are L0-05 and L0-06.
 
+**State (2026-12-08): AM4 is closed.** The operator closed it on 8 December (`FRAME.md`, "Operator decision, 2026-12-08, AM4 closed and BM-7's self-hosted row"). Every LM-4 clause passed hosted: L0-05 and L0-06 (`tests/am4/results/am4-wp1.md`), A5 and LF-11 (`tests/am4/results/am4-wp2.md`, rerun r2), A6 with `graftyard_provenance` on the commit read (rerun r3, 17 of 17 and 12 of 12), LF-17 through a child group split, and Code Mode on `graft-mcp`'s own 2026-07-28 lane (`tests/am4/results/lf18.md`; `decisions/DECISIONS.md`, "`codemode-own-lane`"). Code Mode stays off until an org turns it on, and adopts `openApiMcpServer()` only if Cloudflare ships it on SDK v2 (A7).
+
 ## Milestone 7: breadth and modes
 
 Built: BYOC and self-hosted through Terraform and Wrangler, account-separated sites, managed front and cell accounts, `RateCounter` rate limits, `Solo` and workerd for evaluation with the `LeaveEvaluation` move to `Tri`, child groups for oversized metadata (`RepoMeta` chains the parent leader seeds in band), and import from GHES as `Imported` entries with the plan preflight.
@@ -2031,6 +2033,8 @@ Built: BYOC and self-hosted through Terraform and Wrangler, account-separated si
 A self-hosted smoke on the test account passed on 2026-12-03 (`tests/m7/results/m7-wp1-smoke.md`). It ran Terraform, `init`, `sites add` finding the buckets, genesis with no vendor key, install, `vault init` with the runner account standing in as the vault account, and `seal`, after which every deploy tool refused the install. Spend was $1.21, and the teardown was clean. BM-7's full install still waits for a real third account (the operator's decision). The rate rules' numbers are a guess (`decisions/OPEN-QUESTIONS.md`, F238).
 
 **Acceptance.** No gate row of its own. It carries BM-7's self-hosted install.
+
+**BM-7's "passes the gates of Milestones 1 to 6" (the operator, 2026-12-08, option A; `FRAME.md`, "Operator decision, 2026-12-08, AM4 closed and BM-7's self-hosted row").** The BM-1 to BM-6 passes on the test installs count, and one self-hosted row adds what they did not exercise: Terraform, `seal`, a `graft-ops` release roll, a `FormatsEnable` and a send of that format, then short journeys (git, a pull request through `gh`, a revocation, one Actions job). About $3 to $5 with an $8 stop, after F247's fix (`tests/m7/results/m7-bm7-audit.md`). "Into new accounts" is a new install in the same account.
 
 ### M7-WP2. Account-separated sites
 
@@ -2301,6 +2305,8 @@ Added by the operator (`FRAME.md`, "Operator decision, 2026-12-03, the plan's ga
 - F266: a `POST /git/commits` with no `author` names the caller's verified address, not the noreply one. The noreply form stays for Apps and for users with no verified address.
 - M7-WP11 is done but S/MIME (F227).
 
+**F227, S/MIME roots (2026-12-08), at $0 on `m7-smime`:** GHES's trust store for S/MIME signatures (`design/SHARED.md`, "S/MIME roots"). The git cache's `/rules` trusts its container's `ca-certificates` bundle plus the install's custom roots, verifies through intermediates the signature carries, and requires the signing certificate's subjectAltName to be the committer address. The roots are rows on the install's `Authz` chain (0x12.28), written by a site admin through `/api/graftyard/v1/admin/smime-roots`; the edge marks every verified committer as allowed to sign with S/MIME once 0x12.28 is enabled. `crates/identity/tests/smime.rs` (each refusal, the follower check, the fold's bytes, committed history replayed on a fresh follower) and `TestRules` (the install's root through an intermediate, a bundle root, an untrusted root, a SAN naming another address, the address in another case) pass; plant385. **BF-83's S/MIME case passed hosted on graft-m4a (2026-12-08, `tests/m7/results/m7-wp11-smime-row.md`), $0.04, torn down:** the installed root's leaf merged (200); an uninstalled root's leaf, a leaf whose SAN names another address, and an unsigned commit were refused 405; after the root's `DELETE` a signed pull request was refused 405, the known deviation. The row found that gpgsm's import of the container's bundle exited 2 on three roots it rejects, failing `/rules` with a 500; fixed before the row (`8905c7cc`).
+
 ### M7-WP12. Operations: GC, crons, metrics, paging, and the readiness probe
 
 Added by the operator (`FRAME.md`, "Operator decision, 2026-12-03, the plan's gaps get homes"). `design/DESIGN.md`, "Stack" and "Failure modes", names each of these. The plan credited object GC to M1-WP1 without building it, and M3 and M5 closed with `graft-ops`'s Cloudflare API crons unbuilt (`workers/ops/src/lib.rs`).
@@ -2439,7 +2445,9 @@ Added by the lead (T-01a17bda, 2026-12-03) for `decisions/OPEN-QUESTIONS.md`, F2
 
 **Built (2026-12-08), the vault rule (F232), code, native tests and vaultbed at $0, not deployed** (branch `m7-wp15`; `decisions/DECISIONS.md`, "`vault-gc-runs`"). A guarded run's consumed packs (a network run's members' too) and the pushed stored packs at or below the chain's last promotion join the vault's candidates at the run's time plus `CONSUMED_KEEP`, and at a chain's first run so do the vault's copies of the network's packs from before its GC `Start`, unless the network has forks. A test-faults vault (`--features test-faults`) takes a chain's `GcEvent::Windows` for its keep, probe interval and delay; a product vault never does. plant370.
 
-**Left:** the inline half (F230): the archive form without inline bytes, the inline keys and their sweeper rule, and the vault's rule for `feed/` and `entries/`. It needs an archive format version and a site variable from the lead, then BF-87's costed plan.
+**Built (2026-12-08), the inline half (F230), code, native tests and local beds at $0, not deployed** (branch `m7-wp15`; `decisions/DECISIONS.md`, "`inline-gc`"). On a site whose `GRAFTYARD_INLINE_GC` a site day set, a chain with GC on archives at its cruft keep in `ARCHIVE_FORMAT` 2: each row is the entry's digest, its inline packs' references and the row without their bytes, which go first under `inline/{chain}/{index}-{slot}` in two buckets. Folds take the framed digest, and the edge's entries endpoint puts the packs back, answering 410 `INLINE_GONE` once one is gone. The sweeper deletes an inline key by a covered pushed pack's rule and pages a stray one. The vault writes an object holding covered inline entries again under the locked `stripped/` a restore window after the install's 410 for each, then deletes the original; a restore starts such a chain from a snapshot past them. plant371.
+
+**Left:** BF-87's costed plan for the lead, then the hosted row.
 
 **Acceptance.**
 

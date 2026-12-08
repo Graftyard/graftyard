@@ -35,7 +35,7 @@ use crate::{
     AUTHZ_FORMAT, AUTHZ_FORMAT_V2, AUTHZ_FORMAT_V3, AUTHZ_FORMAT_V4, AUTHZ_FORMAT_V11, AUTHZ_FORMAT_V12,
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
-    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27,
+    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -286,6 +286,9 @@ pub enum AuthzEvent {
     // ---- M7-WP14's container registry, format 27 (`crate::packages`) ----
     /// A package's manifest or tag row.
     Package(crate::packages::PackageEvent),
+    // ---- F227's S/MIME roots, format 28 (`crate::smime`) ----
+    /// A root added to or removed from the install's table.
+    SmimeRoot(crate::smime::SmimeEvent),
 }
 
 /// An account's tombstone (`AuthzEvent::Deleted`).
@@ -538,6 +541,10 @@ impl Record for AuthzEvent {
             AuthzEvent::Package(p) => {
                 e.u8(33);
                 graftyard_fold::canon::write(e.0, p);
+            }
+            AuthzEvent::SmimeRoot(r) => {
+                e.u8(34);
+                graftyard_fold::canon::write(e.0, r);
             }
         }
     }
@@ -808,6 +815,7 @@ impl ActionsRows {
                 self.more.more.more.more.more.more.more.more.more.deleted.insert(*account);
             }
             AuthzEvent::Package(p) => self.more.more.more.more.more.more.more.more.more.more.write(p),
+            AuthzEvent::SmimeRoot(r) => self.more.more.more.more.more.more.more.more.more.more.more.write(r),
             _ => {}
         }
     }
@@ -1031,6 +1039,10 @@ pub trait AuthzRead {
     /// M7-WP14: the owner's container registry rows (`crate::packages`).
     fn packages(&self) -> &crate::packages::PackageRows {
         &self.scim().more
+    }
+    /// F227: the install's S/MIME roots (`crate::smime`); empty on any other chain.
+    fn smime(&self) -> &crate::smime::SmimeRows {
+        &self.packages().more
     }
     /// The enterprise an org belongs to, whose own `Authz` chain is a third dependency.
     fn enterprise(&self) -> Option<AccountId> {
@@ -1266,7 +1278,8 @@ where
         | AuthzEvent::Scim { .. }
         | AuthzEvent::ScimUser { .. }
         | AuthzEvent::ScimDeleted { .. }
-        | AuthzEvent::Package(_) => {}
+        | AuthzEvent::Package(_)
+        | AuthzEvent::SmimeRoot(_) => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
         AuthzEvent::Team(TeamEvent::Created { team, .. }) => t.ids.apply_assigned(team.0),
         AuthzEvent::Invitation(InvitationEvent::Sent { id, .. }) => t.ids.apply_assigned(id.0),
@@ -1463,6 +1476,7 @@ impl Scratch for AuthzScratch<'_> {
                 | AuthzEvent::ScimUser { .. }
                 | AuthzEvent::ScimDeleted { .. }
                 | AuthzEvent::Package(_)
+                | AuthzEvent::SmimeRoot(_)
         ) {
             self.actions.to_mut().write(ev);
         }
@@ -1531,6 +1545,10 @@ impl Scratch for AuthzScratch<'_> {
                 Err(format!("{account:?} was hard-deprovisioned and is never provisioned again").into())
             }
             AuthzEvent::Package(p) if let Some(why) = self.packages().refusal(p) => Err(why.into()),
+            AuthzEvent::SmimeRoot(_) if !self.fold.owner.is_some_and(is_install_account) => {
+                Err("S/MIME roots off the install's own chain".into())
+            }
+            AuthzEvent::SmimeRoot(r) if let Some(why) = self.smime().refusal(r) => Err(why.into()),
             AuthzEvent::ScimUser { account, row: Some(r) }
                 if self.scim().external_holder(&r.profile.external_id, *account).is_some() =>
             {
@@ -1995,6 +2013,17 @@ pub enum AuthzOp {
         name: crate::packages::PackageName,
         digest: Digest,
     },
+    // ---- F227's S/MIME roots, format 28 (`crate::smime`) ----
+    /// A site admin installs one root certificate (its DER), as `ghe-ssl-ca-certificate-install -c`. Not a CA, already
+    /// expired, over `ROOT_MAX` bytes, or past `ROOTS_MAX` roots is `BadRecord`; a root already held writes nothing.
+    AddSmimeRoot {
+        der: Vec<u8>,
+    },
+    /// A site admin removes one root by its SHA-256, as `ghe-ssl-ca-certificate-install -r`; one not held is
+    /// `NoRecord`.
+    RemoveSmimeRoot {
+        sha256: Digest,
+    },
 }
 
 /// `SetActionsSubstitution.pin_map` in a text format: `null` keeps, a digest approves, and `"withdraw"` withdraws.
@@ -2393,6 +2422,14 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
             e.u8(59);
             graftyard_fold::canon::write(e.0, &(name, digest));
         }
+        AuthzOp::AddSmimeRoot { der } => {
+            e.u8(60);
+            graftyard_fold::canon::write(e.0, der);
+        }
+        AuthzOp::RemoveSmimeRoot { sha256 } => {
+            e.u8(61);
+            graftyard_fold::canon::write(e.0, sha256);
+        }
     }
 }
 
@@ -2654,6 +2691,7 @@ impl AuthzCmd {
                 self.decide_scim(s, actor)
             }
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => self.decide_package(s, actor),
+            AuthzOp::AddSmimeRoot { .. } | AuthzOp::RemoveSmimeRoot { .. } => self.decide_smime(s, actor),
             _ => return None,
         };
         Some(r)
@@ -2722,6 +2760,43 @@ impl AuthzCmd {
     /// checked against this fold's own rows (the user itself, or an org member with write), checked again here so a
     /// stale read never commits. Nothing here reads another group, and no entry before 0x12.27 holds one of these ops,
     /// so the refusals bind no committed history.
+    /// F227's roots: a site admin's, on the install's chain (`crate::smime`).
+    fn decide_smime(&self, s: &AuthzScratch<'_>, actor: Option<UserId>) -> Decided {
+        use crate::smime::{ROOTS_MAX, Root, SmimeEvent, SmimeRoot};
+        let owner = s.owner().ok_or(AuthzErr::NotOpened)?;
+        if !is_install_account(owner) {
+            return Err(AuthzErr::NotInstall);
+        }
+        if !actor.is_some_and(|u| s.is_admin(u)) {
+            return Err(AuthzErr::Forbidden);
+        }
+        let rows = s.smime();
+        let ev = match &self.op {
+            AuthzOp::AddSmimeRoot { der } => {
+                let r = Root::parse(der).ok_or(AuthzErr::BadRecord)?;
+                if r.not_after <= s.at {
+                    return Err(AuthzErr::BadRecord);
+                }
+                if rows.roots.contains_key(&r.sha256) {
+                    return Ok((SmallVec::new(), AuthzOut::Done));
+                }
+                if rows.roots.len() >= ROOTS_MAX {
+                    return Err(AuthzErr::BadRecord);
+                }
+                let root = SmimeRoot { der: der.clone(), name: r.name, not_after: r.not_after, added: s.at };
+                SmimeEvent::Added { sha256: r.sha256, root }
+            }
+            AuthzOp::RemoveSmimeRoot { sha256 } => {
+                if !rows.roots.contains_key(sha256) {
+                    return Err(AuthzErr::NoRecord);
+                }
+                SmimeEvent::Removed { sha256: *sha256 }
+            }
+            _ => unreachable!("only S/MIME root ops"),
+        };
+        Ok((smallvec![AuthzEvent::SmimeRoot(ev)], AuthzOut::Done))
+    }
+
     fn decide_package(&self, s: &AuthzScratch<'_>, actor: Option<UserId>) -> Decided {
         use crate::packages::PackageEvent;
         if !actor.is_some_and(|u| s.may_push_packages(u)) {
@@ -2966,7 +3041,9 @@ impl AuthzCmd {
             | AuthzOp::ScimPut { .. }
             | AuthzOp::ScimHardDelete { .. }
             | AuthzOp::PutPackageManifest { .. }
-            | AuthzOp::DeletePackageManifest { .. } => {
+            | AuthzOp::DeletePackageManifest { .. }
+            | AuthzOp::AddSmimeRoot { .. }
+            | AuthzOp::RemoveSmimeRoot { .. } => {
                 unreachable!("decide_m3's")
             }
             AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
@@ -3436,6 +3513,7 @@ impl Command for AuthzCmd {
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,
+            AuthzOp::AddSmimeRoot { .. } | AuthzOp::RemoveSmimeRoot { .. } => AUTHZ_FORMAT_V28,
             AuthzOp::SetCodeMode { .. } => AUTHZ_FORMAT_V17,
             AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
                 AUTHZ_FORMAT_V18

@@ -1,0 +1,12 @@
+2026-12-08T10:01:23Z
+af9cf4ae9
+spend: graft-m7ev2 $0.08 since 2026-12-08T09:49:08Z (stop $5)
+Current Version ID: 97ff3b00-945b-469c-b439-8a02586968e0
+✨ Success! Uploaded secret TOKEN
+{"count":1,"evaluation":true,"sites":[0],"placements":{"Ids":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Names":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Release":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Tokens":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]}},"keys":{"generation":0,"executor":"24303346b27a","drain":"f7c455b1af11"}}
+keys-1: {"digest":"8ceaa2ad50d041353df51870d59041721cbb787ffc4c29863d86660600343b12","index":4,"status":201} 
+{"patch":"graft-m7ev2-executor-key","ok":true,"errors":[]}
+{"patch":"graft-m7ev2-drain-key","ok":true,"errors":[]}
+{"patch":"graft-m7ev2-deploy-token","ok":true,"errors":[]}
+{"count":2,"current":null,"evaluation":true,"sites":[0],"placements":{"Ids":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Names":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Release":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]},"Tokens":{"generation":1,"home":0,"moving_from":null,"name":"Solo","sites":[0]}}}
+2026-12-08T10:01:55Z

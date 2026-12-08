@@ -297,6 +297,11 @@ impl ArchiveHost for SiteHost<'_> {
         log_archive::rollup_enabled(self.h.env.var("GRAFTYARD_ROLLUP").ok().map(|v| v.to_string()).as_deref())
     }
 
+    /// M7-WP15 (F230): set by a site day once every reader of a stripped archive shipped (`git::inline`).
+    fn inline_gc(&self) -> bool {
+        git::gc::enabled(self.h.env.var("GRAFTYARD_INLINE_GC").ok().map(|v| v.to_string()).as_deref())
+    }
+
     fn view(&self) -> Option<View> {
         let core = self.h.core.borrow();
         let c = core.as_ref().filter(|c| c.m.role() == Role::Leader)?;

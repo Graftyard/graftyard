@@ -128,11 +128,17 @@ pub struct Package {
     pub tags: BTreeMap<Tag, Digest>,
 }
 
-/// The owner's packages by name.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The owner's packages by name; then F227's S/MIME roots (format 0x12.28, `crate::smime`) as a trailing part, so a
+/// fold that never held one keeps 0x12.27's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PackageRows {
     pub packages: BTreeMap<PackageName, Package>,
+    pub more: crate::smime::SmimeRows,
 }
+
+crate::compat::tail_serde!(PackageRows {
+    packages: BTreeMap<PackageName, Package>,
+} more: crate::smime::SmimeRows);
 
 impl PackageRows {
     pub fn package(&self, name: &PackageName) -> Option<&Package> {

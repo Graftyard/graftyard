@@ -13164,7 +13164,7 @@ Path case and empty segments are ignored, so a path the router serves is never j
 - **No disk holds expired objects under a cursor past the run (step 3).** A rehydrate behind an expiring `Collect` whose kept packs are not all marked yet fails, since it would load the replaced packs and the expired objects in them; the leader marks them right after the `Collect` commits, so the next call rehydrates. A rehydrate whose refs pages were read past an expiring `Collect` it did not see in its heads read keeps no cursor and runs again.
 - **Blobs (step 2b).** The site's sweeper cron also lists each home repository's `blob/` objects and their markers, asks the leader which oids its metadata tier names (`blobsNamed`: an `lfs_object` row or a release asset), and keeps each marked, unnamed blob's first-unreferenced time in its `sweep` Registry object. A blob unnamed for the chain's `ref_log_keep_ms` (`RESTORE_WINDOW`) goes with its markers from every bucket; one named again loses its time, an unmarked one (an upload whose command never committed) is never dated, and a chain whose GC has not started, or an unloaded metadata tier, deletes nothing (`gc::blob_sweep`).
 - **Cached answers go with the run's packs (F290, the lead's ruling of 2026-12-04, built at $0).** A clone-cache or archive-cache entry is a function of the objects it holds, and its key names wants, not ref values, so after a force-push and an expiring `Collect` an unpinned clone matched one built before the run and was served the expired blob (BF-84, `tests/m7/results/bf84.md`). From the time the expiring `Collect`'s replaced packs may go (its `gc_runs` time plus `consumed_keep_ms`), for the `RUNS_KEPT - 1` keeps its row lives, the sweeper deletes every `clone/<network>/` and `archive-cache/<network>/` object uploaded before that time from every bucket (`GcRead::answers_cut`, `R2Key::answer_prefixes`). An object therefore leaves the caches in the sweep its packs go, never inside its window, and the next clone misses and is answered by a shard that has rehydrated. Not `compose/`: its builder's container steps from it, and a fold or rebase leaves it no unreachable object [inference]. Beat: a cache key that carries the newest expiring `Collect`'s index, which every edge would have to read before each lookup. Evidence: `an_expiring_run_takes_the_cached_answers_built_before_it_and_an_unpinned_clone_misses`, `tests/m0carried/plant362.py` mutants 20 to 23 [measured, native]; hosted on BF-84's rerun: the entries were gone 4.5 minutes after the cut, an unpinned clone then answered `not our ref`, and `compose/65541/` held none of the 1,003 doomed objects (`tests/m7/results/bf84-rerun.md`) [measured]. Flip: a hosted clone after the cut served an expired object, or `compose/` measured holding one.
-- **Retention for inline objects (M7-WP15, F230; the lead approved the plan 2026-12-03, not built).** An inline push's pack (under `INLINE_MAX`) lives in its entry, so in `archive/` and the vault. On a chain with GC on, entries archive at `CRUFT_KEEP` (14 days) of age, not `LOG_KEEP` (30 days): an object's unreachable time starts no earlier than its entry, so the entry is out of every member's log before the object's 14 days end, and GC never rewrites a live row that followers and `prev` depend on. That is SHARED's Retention row "30 days, 14 on a chain with GC on". At archive time each inline pack goes create-only under its own key in the network's pack prefix, and the archive row carries a reference (slot, SHA-256, length) and the entry's original digest, which the fold takes as `last` so every `prev` and fold digest is unchanged. The sweeper deletes an inline key under the rule for a covered stored pushed pack: its index lies in a `Collect`'s consumed range, that `Collect` is `CONSUMED_KEEP` old, and every shard is past it. The new archive and export forms wait for a site variable that a site day sets after the edge, the vault and the lifeboat read both. Archives written before it keep their bytes.
+- **Retention for inline objects (M7-WP15, F230; the lead approved the plan 2026-12-03; built at $0 on 2026-12-08 with chain-scoped keys, see "`inline-gc`").** An inline push's pack (under `INLINE_MAX`) lives in its entry, so in `archive/` and the vault. On a chain with GC on, entries archive at `CRUFT_KEEP` (14 days) of age, not `LOG_KEEP` (30 days): an object's unreachable time starts no earlier than its entry, so the entry is out of every member's log before the object's 14 days end, and GC never rewrites a live row that followers and `prev` depend on. That is SHARED's Retention row "30 days, 14 on a chain with GC on". At archive time each inline pack goes create-only under its own key in the network's pack prefix, and the archive row carries a reference (slot, SHA-256, length) and the entry's original digest, which the fold takes as `last` so every `prev` and fold digest is unchanged. The sweeper deletes an inline key under the rule for a covered stored pushed pack: its index lies in a `Collect`'s consumed range, that `Collect` is `CONSUMED_KEEP` old, and every shard is past it. The new archive and export forms wait for a site variable that a site day sets after the edge, the vault and the lifeboat read both. Archives written before it keep their bytes.
 
 **Why.** SHARED makes GC the only deleter of objects and requires both sides of the guard. Option B, which drops each shard's disk at an expiring run and rescues from expired packs, shrinks the push-side window but does not close it: a writer's crafted thin push validated on a stale disk could commit a ref to an object no pack holds. The lead ruled out B for that reason, and C because it leaves BF-84's object line with no path forward.
 
@@ -15593,6 +15593,88 @@ index.
 **Flip.**
 - **A reseed's restore outlasts what a split may wait.** If dropping and restoring the child's tier takes the parent's split longer than the reset leaves room for, retire and recreate the child under a generation instead.
 - **The repair package keeps the reset's index below the old seed.** If `ResetTo` ever reuses indices rather than appending, the next seed could fall at or below the child's, and the reseed rule needs the split's own index instead.
+
+### `smime-roots`: S/MIME signatures verify against the CA bundle plus a site admin's roots on the install's chain, and the certificate's subjectAltName must be the committer address, 2026-12-08
+
+**Status.** Built on `m7-smime` at $0 with the lead's ruling (a) of 2026-12-08 (T-01a17bda): Authz 0x12.28 (`AUTHZ_FORMAT_V28`), plant385, F227 kept open. No new chain, store, Durable Object class, account or outside dependency, so no new failure domain: the roots are rows on the install's `Authz` chain, which every site-admin route already reads, and the bundle ships in the git cache's image. Its hosted row, BF-83's S/MIME case, passed on graft-m4a on 2026-12-08 (`tests/m7/results/m7-wp11-smime-row.md`, $0.04).
+
+**Decision.** The design is `design/SHARED.md`, "S/MIME roots". `graftyard_identity::smime` holds the roots by the SHA-256 of their DER, as `PackageRows`' trailing part; `decide` takes a site admin's `AddSmimeRoot` only for a CA certificate of at most 8 KB that has not expired at the entry's time, up to 32 roots, and a follower checks every committed root again (a CA, keyed by its own digest, within the cap). The edge passes the roots as PEM with each `/rules` call that has a verified committer, marked `x509`, once 0x12.28 is enabled. The git cache builds a gpgsm home per committer that trusts the bundle and the roots (`trustlist.txt`, `S relax`, CRL checks off), runs `git verify-commit`, then reads the `VALIDSIG` certificate from gpgsm and requires an `rfc822Name` in its subjectAltName equal to the committer address, ignoring case.
+
+**Why.** GHES 3.22 verifies against Debian's `ca-certificates` plus roots from `ghe-ssl-ca-certificate-install` [doc], and no user uploads a certificate, so a site admin's table is the same surface. Checking the subjectAltName closes what trust alone leaves open: any certificate under a trusted root would otherwise sign as any verified committer. The old path trusted the certificate passed for an address as its own root, which needed per-user storage that no surface filled.
+
+**What it beat.** Per-user certificates in the `Identity` table (GHES has none, and a self-signed certificate as its own root is no trust at all); roots in the site config (every change a site day, against "Install operations", and no audit row); CRL or OCSP checks (an outside call per merge from the git cache, which GHES documents nothing of for commit signatures [inference]); a verification row written at push time (a new write on every push of a signed commit, kept for the hosted row's evidence instead).
+
+**Evidence.** [measured, native, $0] `crates/identity/tests/smime.rs` (7 tests: the parser against openssl's digest, name and `notAfter`, who may write, each refusal on both sides of the expiry boundary and at the 33rd root, a follower's `check`, the fold's bytes, and committed history replayed on a fresh follower); `containers/git/server/rules_test.go` `TestRules` with gpgsm 2.4.9 (root, intermediate and leaf from openssl: the install's root passes, a bundle root passes, an untrusted root, an unmarked address, and a SAN naming another address fail, a SAN or committer address in another case passes). Each of the SAN check, the bundle read and the case fold fails its case when removed. A spike found that a cached gpg-agent gave a false pass across homes, so each home's agent is killed with it. [measured, hosted, $0.04] BF-83's S/MIME case on graft-m4a: the installed root's leaf merged, an uninstalled root's, a wrong SAN's and an unsigned commit were refused, and a signed pull request was refused after the root's removal. Before it, the shard image showed that gpgsm 2.4.9 exits 2 importing the container's bundle (three P-384 roots self-signed with SHA-256 it rejects) though it imports the rest, so `/rules` ignores the import's exit (`8905c7cc`).
+
+**Flip.**
+- **A hosted BF-83 S/MIME case fails** on a client's real certificate chain (an intermediate the signature leaves out, a SAN in another form): fetch intermediates by AIA, or read the address from the subject too.
+- **An open pull request blocked by a removed root** matters to a customer: record the verification at push, as GHES does.
+- **A revoked certificate must stop verifying:** add a CRL check with a fetch budget, or a site admin's deny list by serial.
+
+### `inline-gc`: an archived entry's inline packs under their own keys, which GC deletes as a pushed pack, and the vault's stripped copies, 2026-12-08
+
+**Status.** Built at $0 (M7-WP15, F230), not deployed; BF-87 measures it hosted. The lead's rulings (T-01a17bda,
+2026-12-08): chain-scoped keys, `ARCHIVE_FORMAT` 2 behind the site variable `GRAFTYARD_INLINE_GC`, and the vault's
+stripped copy under a new locked prefix. No repository format, R number, class, store or account.
+
+**Decision.**
+- **Keep.** On a site whose `GRAFTYARD_INLINE_GC` a site day set, a chain with GC on archives entries at its
+  `cruft_keep_ms` (`CRUFT_KEEP`, 14 days) of age, not `LOG_KEEP`, so an entry is out of every member's log before GC may
+  delete the objects it carried (`graftyard_fold::archive_due_keep`).
+- **Archive form.** Such a chain's archive objects are `ARCHIVE_FORMAT_STRIPPED` (2). Each row is a
+  `graftyard_git::inline::StrippedRow`: the entry's digest, a reference (slot, SHA-256, length) to each non-empty inline
+  pack, and the entry with those bytes taken out. Each pack is put first, create-only in two buckets, under
+  `R2Key::Inline { chain, index, slot }`, `inline/{chain}/{index:020}-{slot}`. The key names the chain, not the
+  network, because DESIGN keeps a chain's inline packs on its owner's sites. A fold applies the stripped entry with the
+  framed digest as `last` (`graftyard_fold::apply_with`), so every `prev` and fold digest is the member's. A version 1
+  object still reads everywhere.
+- **Readers.** Load and the b030 check take the framed digest. The edge's entries endpoint puts each pack back from the
+  first two content buckets and checks the entry's digest (`ArchiveRows::restore_rows`). A deleted pack answers 410
+  with `export::INLINE_GONE`, and bytes that fail their reference answer unavailable, never served. The importer and
+  restore manifests take the rows the edge restored.
+- **Sweeper.** It deletes an `inline/` key when its index is at or below a guarded run's `covered`, the run is
+  `consumed_keep_ms` old and not held (`GcRead::inline_deletable`), the rule for a covered pushed pack. `inline` joins
+  purge-by-chain. A key that does not parse, or one above the chain's last archive older than `ORPHAN_AFTER`, pages
+  `Alarm::InlineStray`.
+- **Vault.** `absorb` tracks, from a chain's `GcEvent::Start`, each entry holding a non-empty inline pack and the vault
+  object that holds it. A guarded run that covers the entry starts its clock at the run's keep, as for a pack. Each is
+  probed with `chains/{c}/entries?from=i&limit=1`, and only a 410 naming `INLINE_GONE` counts as gone. Once every
+  tracked entry in an object has been gone for `RESTORE_WINDOW`, confirmed by a probe after the window, the vault puts
+  the object again under `stripped/` (locked 35 days like the others). Those entries become rows of `0xff` then their
+  `StrippedRow`, every other row and the frame layout stay byte for byte, and the vault then deletes the original,
+  whose lock ran out by then. An object with an entry no run has covered yet stays whole.
+- **Restore.** The planner reads `stripped/` beside `feed/` and `entries/`. A whole row beside its stripped copy wins.
+  A chain with a stripped entry at or below the cutoff starts from a snapshot at or past it, or is stuck.
+
+**Why.** F230: GC deleted stored packs and blobs, but an inline push's pack lived inside its entry in the write-once
+`archive/` objects and in the vault, so a force-pushed secret that arrived inline was never deleted, against SHARED's
+Retention row. Separate keys let the sweeper's existing rule reach those objects without rewriting an archive object
+that followers and `prev` depend on.
+
+**What it beat.**
+- **Re-archiving a range without its expired objects:** the archive would be rewritten under the members, and the
+  sweeper would need a second rule for when a range's rewrite is due.
+- **Keys under the network's pack prefix:** a fork owned by another account keeps its inline packs on its own sites, and
+  the sweeper would page each as a stray pack.
+- **A vault prefix per generation:** an object holds many chains whose entries come due at different times. Waiting for
+  every tracked entry in it writes each object again at most once.
+- **Deleting the vault's whole object:** it holds other chains' rows, and every other entry's row and digest are kept.
+
+**Evidence.**
+- `a_gc_chain_archives_at_the_cruft_keep_without_its_inline_packs_and_refolds_the_same` (`crates/git/tests/log_archive.rs`).
+- `packs_a_gc_run_replaced_go_after_the_keep_while_its_kept_packs_are_marked` (`crates/git/src/sweep.rs`), extended to
+  inline keys and the stray page.
+- `a_stripped_row_restores_byte_for_byte_and_names_each_pack` (`crates/git/src/inline.rs`).
+- `a_collected_inline_entry_leaves_its_vault_object_a_restore_window_after_the_install_s_gc`
+  (`workers/vault/tests/vault.rs`): an object waits for its uncovered entry, is written again only a window after the
+  install's 410, strips only the covered entries, and a restore takes the chain from a snapshot past them.
+- `tests/m0carried/plant371.py`.
+
+**Flip.**
+- BF-87 finds the 14-day archive age raises the archive's cost or the reads of `archive/` past what `scripts/cost.py`
+  prices: then archive at 14 days only the entries that carry an inline pack.
+- A vault object that never strips because one entry in it is never covered (a chain whose GC stopped): then the vault
+  writes a generation per due set under `stripped/` and reads the newest.
 
 ### `reset-keeps-bookkeeping`: `ResetTo` refolds only content tables, 2026-12-08
 

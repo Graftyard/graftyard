@@ -9,7 +9,7 @@
 // bf85.md, m7-wp3-bf66.md, bf84-rerun.md, m7-wp6-bf65.md, m7-wp7-restore.md, m7-wp7-restore-time.md, bf86-caps.md,
 // m7-wp3-managed-row.md, m7-wp3-front-content-row.md, m7-wp7-lifeboat-restore.md, m7-wp4-bf62.md, m7-wp5-bf64.md, f280-residency-hosted.md, f280-residency-rerun.md, m7-wp14-deployments-design.md, m7-wp7-l010.md, m7-wp7-l010-m7r2.md, tests/am3/results/fork-hosted-plan.md
 // and lf19.md. The plan wins wherever this file is shorter or older.
-export const asOf = '6 December 2026';
+export const asOf = '8 December 2026';
 const row = (id: string) => ` <span class="rid">${id}</span>`;
 
 export type State = 'done' | 'now' | 'next';
@@ -187,7 +187,7 @@ const plan: Milestone[] = [
     ],
   },
   {
-    id: 'am4', code: 'AM4', name: 'Insights, the predictor and Code Mode', state: 'now', when: 'Under way since 3 December',
+    id: 'am4', code: 'AM4', name: 'Insights, the predictor and Code Mode', state: 'done', when: 'Closed 8 December',
     lead: 'Conflict prediction between agents\' branches before a pull request exists, insights behind an agents page, and Code Mode behind an org switch.',
     groups: [
       { title: 'Passed on a hosted test install', items: [
@@ -200,6 +200,7 @@ const plan: Milestone[] = [
         'Session logs and provenance: an agent\'s session log with its verdict step, each changed line naming the session that wrote it, a provenance check run, and the commit read by an agent carrying the same pull request, sessions and sources, which a plain GHES client never sees' + row('LM-4 A6'),
       ] },
     ],
+    after: 'Every LM-4 line passed on a hosted test install. Code Mode stays off until an org turns it on.',
   },
   {
     id: 'm7', code: 'M7', name: 'Breadth and modes', state: 'now', when: 'Under way since 3 December',
@@ -210,7 +211,7 @@ const plan: Milestone[] = [
         'Email: notifications threaded within 2.4 s, 5 of 5 replies posted as comments, forged and unverified replies posted nothing, and mail held through a 10-minute sending outage arrived once each' + row('BF-80'),
         'Signup, verify and password reset links by email, each link good once' + row('BF-81'),
         '<code>gh auth login</code> through real sign-in pages, web and device flows, with TOTP, a security key or a recovery code, every replay refused, and an org\'s two-factor requirement' + row('BF-82'),
-        'Renovate opened its pull request through the git object API; raw file URLs; the CODEOWNERS, last-push and signed-commit merge rules with GPG and SSH keys' + row('BF-83'),
+        'Renovate opened its pull request through the git object API; raw file URLs; the CODEOWNERS, last-push and signed-commit merge rules with GPG, SSH and S/MIME keys, where an S/MIME commit merged only under a root a site admin had added and only when its certificate named the committer' + row('BF-83'),
         'An admin console with audited site-admin access, and undelete of a repository, a user and an org with their history; a repository and a user still came back on day 89 and were refused on day 91' + row('BF-85'),
         'API rate limits held across 14 edge isolates on one key, each refusal a 403 with retry-after, for 20 ms at the median' + row('BF-66'),
         'Operations: deleted objects unreadable with the clone cache included, a learner placed from traffic counts, SLO points queryable, pages and a bucket health probe' + row('BF-84'),
@@ -233,6 +234,7 @@ const plan: Milestone[] = [
         'Paging on a managed cell: a front paged an owner\'s labels as octokit.paginate does, and pages 2 and 3 were served by the owner\'s own cell, which refused every call the front did not sign' + row('BF-9'),
         'A container registry: Docker pushed a 504 MB image in 60 s, and after deleting it locally pulled it back in 12 s byte for byte; a second push sent nothing, and a token without the packages scope was refused. The OCI conformance pull and push tests passed 49 of 49 on the local test bed' + row('BF-86'),
         'Leaving single-site evaluation mode under write load: every system group and owner moved to three sites, all 12,320 registry rows name the new sites, 18,251 of 18,251 acknowledged writes read back, and a vendor-signed move and a return to one site were refused' + row('BF-64'),
+        'No failed write during the move to three sites: 13,907 of 13,907 writes answered through every step of the 59-minute move, each matched to the install\'s own request log, with writes arriving steadily throughout' + row('BM-7'),
       ] },
       { title: 'Passed on a local test bed', items: [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
@@ -240,10 +242,10 @@ const plan: Milestone[] = [
       { title: 'Still to pass', items: [
         'The metadata split at full size and 300 commands/s, with every moved row checked rather than a sample of 100, and merges that do not wait out a warming git cache' + row('BF-62'),
         'A fast first write after the metadata group sits idle: 2.7 to 4.2 s on the last two runs against a 2 s line, down from 5.4 s' + row('BF-62'),
-        'Writes during the move out of single-site evaluation mode: the one push of 16,581 that failed never reached the install, but a test-harness bug sent no writes for the 2 minutes the name records moved, so the move is being rerun with the harness fixed' + row('BM-7'),
         'Resetting a repository across a metadata split: the data comes back right at any point in time, but a reset to before the split leaves the next split stuck' + row('BF-63'),
         'Old objects from small pushes deleted after the retention window, from the archive and the vault as well as the live log' + row('BF-87'),
-        'S/MIME-signed commits, set aside for now' + row('BF-83'),
+        'A self-hosted install doing real work after it is sealed: turning on a new record format, then git, a pull request, a token revocation and an Actions job. A sealed install cannot turn on a new format yet, and that fix is being built' + row('BM-7'),
+        'Cloning over SSH from an install restored from the vault' + row('BM-7'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
     ],

@@ -27,6 +27,7 @@ pub mod import;
 pub mod inbox;
 pub mod ingest;
 pub mod init;
+pub mod inline;
 pub mod insights;
 pub mod issue_ops;
 pub mod issues;

@@ -1,0 +1,20 @@
+2026-12-08T09:49:27Z
+af9cf4ae9
+spend: graft-m7ev2 $0 since 2026-12-08T09:49:08Z (stop $5)
+install 01M9AGXR7EW6VZZXZSRJCMJF9N: wrote ~/.graft-m7ev2/install.toml (customer key ab9cc52a205dc05c6e5cf6e51ba8b5c5ee575657fb40d0d4dd51b698e62ed872); created nothing
+install = "01M9AGXR7EW6VZZXZSRJCMJF9N"
+evaluation = true
+  bucket graft-m7ev2-site-a-packs: location ENAM
+  graft-m7ev2-site-a: created container application graft-m7ev2-site-a-gitshard
+  phase 1: deployed graft-m7ev2-site-a binding [graft-m7ev2-site-a]
+  phase 2: graft-m7ev2-site-a unchanged, no new version
+  latency check: fewer than three sites, so no pair is measured yet
+recorded site 0 graft-m7ev2-site-a (enam) bucket graft-m7ev2-site-a-packs
+sites.json: [{"id":0,"script":"graft-m7ev2-site-a","region":"enam"}]
+Deployed graft-m7ev2-site-a triggers (1.23 sec)
+Current Version ID: 0ac7a160-7a96-4832-8de6-aa8a9cf3bfda
+Deployed graft-m7ev2-site-a triggers (1.22 sec)
+Current Version ID: 1d59e49c-4b35-4dad-bbcf-6f7aa2723ce1
+site day exit 0
+{"script":"graft-m7ev2-site-a","created_on":"2026-12-08T09:49:55.455257Z","versions":["1d59e49c 100"]}
+2026-12-08T09:49:58Z

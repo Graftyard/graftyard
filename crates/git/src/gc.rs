@@ -481,6 +481,9 @@ pub struct GcRead {
     pub network: Vec<(Index, NetworkRun)>,
     #[serde(default)]
     pub confirmed: Option<Index>,
+    /// The last archived range's `to` (M7-WP15, F230): an `R2Key::Inline` of the chain above it names no archive yet.
+    #[serde(default)]
+    pub archived: Index,
 }
 
 /// `None` before the first `Collect`.
@@ -496,6 +499,7 @@ pub fn read(core: &(impl Read + ?Sized)) -> Option<GcRead> {
         expired: expired_at(core),
         network: network_runs(core),
         confirmed: confirmed(core),
+        archived: get_rec::<crate::pack::Archived>(core, "archived", &[]).map_or(Index(0), |a| a.to),
     })
 }
 
@@ -513,6 +517,14 @@ impl GcRead {
     /// Whether a rehydrate that loads every `keep` pack leaves pack `id` out (`crate::catchup`).
     pub fn replaced(&self, id: PackId, marked: Index) -> bool {
         self.replacing(id, marked).next().is_some()
+    }
+
+    /// Whether the sweeper may delete the inline pack an archive put under `R2Key::Inline` for entry `index` (M7-WP15,
+    /// F230): as `deletable` for a stored pack that entry named, which no run keeps, so a run whose cover reaches the
+    /// entry and is `consumed_keep_ms` old.
+    pub fn inline_deletable(&self, index: Index, now: Timestamp) -> bool {
+        let keep_ms = self.windows.consumed_keep_ms;
+        self.runs.iter().any(|r| !self.held(r.index) && index <= r.covered && now.0 >= r.at.0.saturating_add(keep_ms))
     }
 
     /// Whether the sweeper may delete pack `id` at `now`: a run that replaced it is `consumed_keep_ms` old. No shard

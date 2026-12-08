@@ -19,7 +19,7 @@ T = ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'vault', 'a_gc_ru
 W = ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'vault', 'only_a_test_faults_vault']
 MUTANTS = [
     ("a run covers every pushed pack, above the promotion too", V,
-     'partition(|(i, _)| *i <= covered)', 'partition(|(i, _)| *i <= Index(u64::MAX))', T),
+     'pushed.into_iter().partition(|(i, _)| *i <= covered)', 'pushed.into_iter().partition(|(i, _)| *i <= Index(u64::MAX))', T),
     ("a 32.45 Collect adds candidates", V,
      'RepoEvent::Gc(GcEvent::Collect(c)) if e.format >= REPO_FORMAT_GC_GUARD =>',
      'RepoEvent::Gc(GcEvent::Collect(c)) =>', T),

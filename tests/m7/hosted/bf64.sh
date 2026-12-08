@@ -37,8 +37,8 @@
 #             Workflows, store secrets, the image; a read-back of everything named graft-m7ev
 #   spend     the prefix's spend since the row's start
 #
-# Stops, read on acctcost before each phase and in the watch loop: $10 on the graft-m7ev prefix from $0 (the lead's
-# GO, 2026-12-03), and $9 before IntentDone.
+# Stops, read on acctcost before each phase and in the watch loop: $10 on the install's prefix from $0 (the lead's
+# GO, 2026-12-03), and $9 before IntentDone; BF64_STOP and BF64_PARTIAL set others (BM-7's retest: $5 and $4.50).
 set -uo pipefail
 PH=${1:?phase}
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -69,11 +69,14 @@ N=$(ls "$O" | grep -c "^$PH\(-[0-9]*\)\?\.log$" || true)
 L="$O/$PH$( [ "$N" -gt 0 ] && echo "-$((N + 1))" ).log"
 logto() { { date -u +%FT%TZ; git rev-parse --short HEAD; cat; date -u +%FT%TZ; } | scrub >"$L"; cat "$L"; }
 spent() { PREFIX=$INSTALL python3 "$ROOT/tests/fanout/acctcost.py" "$1" "$(date -u +%FT%TZ)" 2>/dev/null | head -1 | jq -r .prefix_usd; }
-# stops [limit]: prints the row's spend; fails once it reaches the limit (default $10).
+# The row's stops: BF64_STOP on the prefix (default $10) and BF64_PARTIAL before IntentDone (default $9). The BM-7
+# retest's GO set $5 and $4.50.
+STOP=${BF64_STOP:-10}; PARTIAL=${BF64_PARTIAL:-9}
+# stops [limit]: prints the row's spend; fails once it reaches the limit (default STOP).
 stops() {
   local row; row=$(spent "$(cat "$O/start.iso")")
-  echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$${1:-10})"
-  python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) else 0)" "${row:-0}" "${1:-10}"
+  echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$${1:-$STOP})"
+  python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) else 0)" "${row:-0}" "${1:-$STOP}"
 }
 names() { api "/workers/scripts?per_page=1000" | jq -c --arg p "$INSTALL" '[.result[].id | select(startswith($p))]'; }
 summary() { view 0 | jq -c '{count, current, evaluation, sites, placements}'; }
@@ -258,8 +261,8 @@ watch)
   while true; do
     v=$(view 0 2>&1) || { say "view: $(echo "$v" | tail -1)"; sleep 60; continue; }
     if [ $((i % 3)) -eq 0 ]; then
-      s=$(stops 9); ok=$?; say "$s"
-      [ $ok -eq 0 ] || { say "STOP: \$9 before IntentDone: the writer and graft-ops' cron stop; a partial"
+      s=$(stops "$PARTIAL"); ok=$?; say "$s"
+      [ $ok -eq 0 ] || { say "STOP: \$$PARTIAL before IntentDone: the writer and graft-ops' cron stop; a partial"
         bash "$0" writer stop | tee -a "$WL"; cronoff | scrub | tee -a "$WL"; exit 1; }
     fi
     i=$((i + 1))
