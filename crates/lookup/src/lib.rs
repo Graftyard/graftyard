@@ -190,6 +190,9 @@ thread_local! {
     static ANSWER_MS: RefCell<HashMap<(SiteId, String), Timed>> = RefCell::new(HashMap::new());
     /// Per isolate: each chain's last DEP_HEDGE_SAMPLES dependency read times in ms, oldest first (`dep_hedge_after`).
     static DEP_MS: RefCell<HashMap<ChainId, Vec<u32>>> = RefCell::new(HashMap::new());
+    /// Per isolate: each dependency read not yet answered, by its own id, as (began, hedge due) in ms (`dep-hedge-hold`).
+    static DEP_OPEN: RefCell<HashMap<u64, (u64, u64)>> = RefCell::new(HashMap::new());
+    static DEP_IDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// The colo this isolate's `suspect` reports from `call_opt` carry; an edge sets it per request.
@@ -2267,7 +2270,7 @@ pub async fn call_hedged(
 }
 
 /// `call_hedged`'s rule over any read, sleep and clock: `read()` now, and `read()` again beside it after
-/// `dep_hedge_after(chain)`; an answer's time joins the chain's window.
+/// `dep_hedge_after(chain)`, unless the hedge is held (`dep_hedge_held`); an answer's time joins the chain's window.
 async fn dep_read<T, E, R, RF, D, DF>(
     chain: ChainId,
     read: R,
@@ -2281,11 +2284,55 @@ where
     DF: Future<Output = ()>,
 {
     let began = now();
-    let got = hedge(read(), delay(dep_hedge_after(chain)), &read).await;
+    let wait = dep_hedge_after(chain);
+    let open = DepOpen::new(began, began + wait.as_millis() as u64);
+    // A held hedge looks again after each further `wait`, so a read still unanswered once the backlog cleared hedges.
+    let after = async {
+        delay(wait).await;
+        while dep_hedge_held(open.0, now()) {
+            delay(wait).await;
+        }
+    };
+    let got = hedge(read(), after, &read).await;
+    drop(open);
     if got.0.is_ok() {
         dep_read_took(chain, now().saturating_sub(began));
     }
     got
+}
+
+/// One dependency read in `DEP_OPEN` until it ends or is dropped.
+struct DepOpen(u64);
+
+impl DepOpen {
+    fn new(began: u64, due: u64) -> DepOpen {
+        let id = DEP_IDS.with(|i| {
+            i.set(i.get() + 1);
+            i.get()
+        });
+        DEP_OPEN.with(|o| o.borrow_mut().insert(id, (began, due)));
+        DepOpen(id)
+    }
+}
+
+impl Drop for DepOpen {
+    fn drop(&mut self) {
+        DEP_OPEN.with(|o| o.borrow_mut().remove(&self.0));
+    }
+}
+
+/// `dep-hedge-hold`: whether read `id`'s hedge waits at `now`, because another dependency read in this isolate that
+/// began no later than it is still unanswered past its own hedge delay. Reads overdue together mean this isolate's
+/// own way out is backed up, and a second request joins the same queue: F334's trace found a batch's reads reaching
+/// their shard leaders p50 1.75 s after they were issued, which answered them in p50 0 ms, while 28 to 42% of reads
+/// hedged (`tests/m7/results/m7-wp4-bf62.md`, "F334 single-entry trace"). A lone slow read, whose callee is the slow
+/// one (F83), still hedges at its delay.
+fn dep_hedge_held(id: u64, now: u64) -> bool {
+    DEP_OPEN.with(|o| {
+        let o = o.borrow();
+        let Some(&(began, _)) = o.get(&id) else { return false };
+        o.iter().any(|(&k, &(b, due))| k != id && b <= began && due <= now)
+    })
 }
 
 /// `call_raw` with a JSON body.
@@ -6476,6 +6523,89 @@ mod tests {
             clock.set(clock.get() + 1);
         }
         panic!("the read never ended");
+    }
+
+    /// `dep_read`s started together, driven by hand on one clock: read `i` is of chain `ends[i].0`, and its request
+    /// `j` (in the order sent) ends `ends[i].1[j]` ms after it was sent. Returns each read's answer, how its hedge ended, and the clock when it ended.
+    type Ends = Vec<(u64, Result<u32, &'static str>)>;
+
+    fn run_dep_reads(ends: Vec<(ChainId, Ends)>) -> Vec<(Result<u32, &'static str>, Hedged, u64)> {
+        use futures_util::FutureExt;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct At(Rc<Cell<u64>>, u64);
+        impl Future for At {
+            type Output = ();
+            fn poll(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+                if self.0.get() >= self.1 { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+            }
+        }
+        let clock = Rc::new(Cell::new(0u64));
+        let mut reads: Vec<_> = ends
+            .into_iter()
+            .map(|(chain, ends)| {
+                let (c, sent) = (clock.clone(), Rc::new(Cell::new(0usize)));
+                let read = move || {
+                    let i = sent.get();
+                    sent.set(i + 1);
+                    let (c, (ms, r)) = (c.clone(), ends[i]);
+                    async move {
+                        let at = c.get() + ms;
+                        At(c, at).await;
+                        r
+                    }
+                };
+                let (c, n) = (clock.clone(), clock.clone());
+                let delay = move |d: Duration| At(c.clone(), c.get() + d.as_millis() as u64);
+                Some(Box::pin(dep_read(chain, read, delay, move || n.get())))
+            })
+            .collect();
+        let mut out = vec![None; reads.len()];
+        for _ in 0..20_000 {
+            for (i, f) in reads.iter_mut().enumerate() {
+                if let Some((r, how)) = f.as_mut().and_then(|f| f.as_mut().now_or_never()) {
+                    out[i] = Some((r, how, clock.get()));
+                    *f = None;
+                }
+            }
+            if out.iter().all(Option::is_some) {
+                return out.into_iter().flatten().collect();
+            }
+            clock.set(clock.get() + 1);
+        }
+        panic!("a read never ended");
+    }
+
+    /// `dep-hedge-hold`: F334's trace (BF-62 at 50 and 100/s) had a batch's reads reach their shard leaders p50 1.75 s
+    /// after the leader issued them, the shard leaders answering in p50 0 ms, and 28 to 42% of reads hedged into the
+    /// same backed-up way out. A burst of reads that are all unanswered past their delay sends no second request; the
+    /// last read left unanswered hedges at its next look once the others answered; and a lone slow read still hedges
+    /// at its delay (F83, above).
+    #[test]
+    fn a_burst_of_overdue_dependency_reads_holds_its_hedges_and_a_lone_slow_read_still_hedges() {
+        let h = DEP_HEDGE.as_millis() as u64;
+        let held = |ms: u64| (ChainId::Ids, vec![(ms, Ok(1)), (9, Ok(2))]);
+        // Five reads, each answered 1.75 s after it was sent: none hedges, as every other is overdue with it.
+        let got = run_dep_reads((0..5).map(|_| held(1_750)).collect());
+        assert_eq!(got, vec![(Ok(1), Hedged::First, 1_750); 5]);
+        // Four answer at 1.5 s; the fifth, held 4 s, is alone at its next look (2 s) and hedges then.
+        let mut ends: Vec<_> = (0..4).map(|_| held(1_500)).collect();
+        ends.push(held(4_000));
+        let got = run_dep_reads(ends);
+        assert_eq!(got[..4], vec![(Ok(1), Hedged::First, 1_500); 4]);
+        assert_eq!(got[4], (Ok(2), Hedged::Won, 2 * h + 9));
+        // A lone read held 4 s hedges at its delay, as without the hold; the burst's reads left nothing behind.
+        assert_eq!(run_dep_reads(vec![held(4_000)]), vec![(Ok(2), Hedged::Won, h + 9)]);
+        // A chain timed at 20 ms waits the floor (100 ms). Its read held 4 s, beside an untimed chain's read still
+        // within its 1 s delay (answered at 900 ms), hedges at 100: a read not yet overdue holds nothing.
+        let fast = ChainId::Names(graftyard_types::NameShard(902));
+        for _ in 0..DEP_HEDGE_MIN {
+            dep_read_took(fast, 20);
+        }
+        let floor = DEP_HEDGE_FLOOR.as_millis() as u64;
+        let got = run_dep_reads(vec![(fast, vec![(4_000, Ok(1)), (9, Ok(2))]), held(900)]);
+        assert_eq!(got, vec![(Ok(2), Hedged::Won, floor + 9), (Ok(1), Hedged::First, 900)]);
+        assert!(DEP_OPEN.with(|o| o.borrow().is_empty()));
     }
 
     /// `dep-hedge`: B0-31 m3fr12's opening stall had one `Authz` dependency read held 4.6 s before the leader's

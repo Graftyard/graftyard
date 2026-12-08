@@ -3789,3 +3789,80 @@ load. Candidates in order of cost:
   per entry through `fresh`" rules out caching them across entries.
 - Plan (iii), the per-group front object that takes the client handlers off the leader isolate, which is what this
   queue follows.
+
+## F334 next steps: the dependency-read hedge hold, the per-group front, and fewer reads a command ($0, 2026-12-08, the lead's rulings)
+
+**(a) is built** (`decisions/DECISIONS.md`, "`dep-hedge-hold`"; branch `f334-hedge-hold`): a dependency read's second
+request waits while another read the isolate sent no later is also past its own delay. Its calibration row, the trace
+row's shape, judges it on cycle time and hedge share at 50 and 100/s.
+
+### (c) The per-group front object: a plan
+
+**What it is.** A new Durable Object class, `GroupFront`, one per hot repository group per site, named from the
+group's chain and placed beside its leader's site. The edge sends a repository's client commands to the front, never
+to the leader. The front holds what today fills the leader's isolate: the client's open `/commit` and `/outcome`
+handlers, `inbound-bound`'s admission, the held `COMMIT_HOLD` waits, and the 2xx render. It forwards admitted commands to the
+leader in batches as member calls (`/commit_many`, which exists) and waits for each outcome by `RequestId`
+(`outcome_by_request`, which exists). The leader isolate keeps Raft, the cut, the dependency reads, `decide`, apply and
+its consumers' alarm. The trace says the leader's outbound queue follows its open client handlers. Row (6) measured
+follower transit at 102 ms + 4.74 ms an open handler (r 0.97), and this row's first dependency read left p50 1.75 s
+late. The front takes those handlers off the leader [inference: the queue follows what the isolate holds open, not
+its CPU].
+
+**Against the invariants** (AGENTS.md):
+- **One entry in flight** is unchanged. The front never appends or decides. The leader still admits, cuts and appends
+  one entry at a time, and a follower still verifies k+1 after it applies k.
+- **`decide` is pure on the fold, the entry's earlier commands and deps read once through `fresh`** is unchanged. The
+  front forwards commands whole, and the leader still reads each dependency after the batch's commands were admitted
+  at the leader. A front's own admission is not the leader's: a command counts as admitted when the leader takes it,
+  so a revocation acknowledged before that binds it, as now. A command the front holds for a while lengthens the time
+  before its read but cannot use an earlier read.
+- **`Acked` only inside `outcome`**: the front renders a 2xx only from an outcome the leader returned under the same
+  `RequestId`. It holds no `Acked` of its own, so the type rule moves across the call as `outcome_by_request` already
+  carries it for the edge.
+- **A command in flight at one leader**: the front sends each `RequestId` to one leader at a time and re-sends under the
+  same id after `NotLeader`, as the edge does now.
+- **GHES responses** do not change: the render moves, its bytes do not. The byte-diff rows run on it.
+
+**Failure-mode rows it adds** (`design/DESIGN.md`, "Failure modes", component `chain groups`, and "Deployment
+modes"):
+- *instance*: a front resets. Its open client calls fail, and the edge re-sends them under the same `RequestId`
+  through `outcome_by_request`, as for a leader reset. No command is lost: one admitted at the leader is answered
+  there, and one not yet sent is re-sent.
+- *data-center* and *region*: a front on a lost site. The edge falls back to the leader itself, which is today's
+  path, so a group whose front is gone runs as now.
+- *provider-wide*: as chain groups; the front adds no store.
+- *control-plane*: a new class is a migration on every site script, so it ships on site days like any class.
+- *bad-deploy*: a front of a bad release. Fronts are per site script, so one site's fronts fail, and the edge falls
+  back to the leader. A front that renders wrong bytes is the risk that matters, and the byte-diff rows catch it.
+- *bad-config*: a front placed far from its leader adds one cross-region hop to every command. Place it on the leader's
+  site, and move it when the leader moves.
+- *noisy-tenant*: the front now holds a hot group's client backlog, so its isolate, not the leader's, is reset on the
+  memory limit. `inbound-bound` moves to the front with its limits.
+- Deployment modes: the same class in all three; a workerd lifeboat runs it in-process.
+
+**Agent work** [guess]: 4 to 6 weeks, as plan (iii) estimated. About 1 week for the class, routing and fallback;
+2 weeks to move admission, the held waits and the render out of `Member` and keep `inbound-bound`'s shapes; 1 week for
+the design edits, the failure rows and the native and simulator tests (a front reset mid-batch, a leader change under
+a front, the edge falling back); and 1 to 2 weeks of local beds and two hosted rows.
+
+**The row that proves 200/s.** BF-62's mix on graft-m7cal at 50, 100, 150 and 200/s, 90 s each, 960 users,
+standard-4, (i) and (a) in, `CAL_ALL_STEPS=1`. It passes when term 2 holds through 200/s, clients get 200 commands a
+second at 95% or better with no 503 from the bound, and the leader's first dependency read leaves within 100 ms of its
+issue at every step (this row: 1.75 s at 50/s). 3 to 4 rows at $20 to $25 in all; the proving row alone about $8.
+
+### (b) Fewer `Names` or `Tokens` reads a command, inside the current rules
+
+Within the rules, (b) can drop duplicate reads inside one batch, and that is already done. It cannot drop a read
+because an earlier command in the entry carries the actor's rows. Each command's `deps()` names its actor's `Names`
+shard (the `Account` row) and its credential's `Tokens` shard (`credential_chains`), and `read_deps` reads each
+distinct chain once for the batch, so two commands by one actor already cost one read of each. BF-62's mix gives each
+command a distinct user, which is where its two reads a command come from. A command's own earlier commands in the
+entry do not hold those rows: the entry's earlier commands are repository commands, and the actor's token and account
+live on the `Tokens` and `Names` groups. The rule that makes the read bind ("read once per entry through `fresh`",
+`decisions/DECISIONS.md`, "`read-ahead`", What it beat) is what lets a revocation acknowledged before the read refuse
+the command (`design/SHARED.md`, Revocation; journey 4). Taking the rows from the edge's authentication, or from an
+earlier entry, would be a cache, which that rule forbids and BF-2, BF-15 and BF-27 test. So (b) needs a design change,
+not a build: for example, a `Tokens` shard that pushes revocations to the leaders that read it, so a leader may decide
+on a row it read within one revocation window. That is an operator decision, since it changes the revocation bound
+`design/SHARED.md` states for writes ("refused at once").

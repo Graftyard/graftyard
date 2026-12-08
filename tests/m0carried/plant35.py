@@ -13,14 +13,16 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 LOOKUP = 'crates/lookup/src/lib.rs'
 TEST = ['cargo', 'test', '-q', '-p', 'graftyard-lookup', '--', 'a_dependency_read_with_no_answer']
+# `dep-hedge-hold` (`decisions/DECISIONS.md`): the hedge held while this isolate's earlier reads are overdue too.
+HOLD = ['cargo', 'test', '-q', '-p', 'graftyard-lookup', '--', 'a_burst_of_overdue_dependency_reads']
 
 MUTANTS = [
     ('as on main: no second request', LOOKUP,
-     '    let got = hedge(read(), delay(dep_hedge_after(chain)), &read).await;',
-     '    let got = (read().await, Hedged::First);', TEST),
+     '    let got = hedge(read(), after, &read).await;',
+     '    drop(after);\n    let got = (read().await, Hedged::First);', TEST),
     ('the second request is sent at once', LOOKUP,
-     '    let got = hedge(read(), delay(dep_hedge_after(chain)), &read).await;',
-     '    let got = hedge(read(), delay(Duration::ZERO), &read).await;', TEST),
+     '    let wait = dep_hedge_after(chain);',
+     '    let wait = Duration::ZERO;\n    let _ = dep_hedge_after(chain);', TEST),
     ('the first\'s error ends the read while the second may answer', LOOKUP,
      '        Either::Left((Err(e), second)) => match second.await {\n            Ok(v) => (Ok(v), Hedged::Won),\n            Err(_) => (Err(e), Hedged::Asked),\n        },',
      '        Either::Left((Err(e), _)) => (Err(e), Hedged::Asked),', TEST),
@@ -30,6 +32,19 @@ MUTANTS = [
     ('the hedge waits for both answers', LOOKUP,
      '        Either::Right((Ok(v), _)) => (Ok(v), Hedged::Won),',
      '        Either::Right((Ok(v), first)) => {\n            let _ = first.await;\n            (Ok(v), Hedged::Won)\n        }', TEST),
+    ('as before the hold: every overdue read hedges', LOOKUP,
+     '        while dep_hedge_held(open.0, now()) {', '        while false && dep_hedge_held(open.0, now()) {', HOLD),
+    ('a held hedge never looks again', LOOKUP,
+     '        while dep_hedge_held(open.0, now()) {\n            delay(wait).await;\n        }',
+     '        if dep_hedge_held(open.0, now()) {\n            std::future::pending::<()>().await;\n        }', HOLD),
+    ('any open read holds, overdue or not', LOOKUP,
+     '        o.iter().any(|(&k, &(b, due))| k != id && b <= began && due <= now)',
+     '        o.iter().any(|(&k, &(b, _))| k != id && b <= began && now > 0)', HOLD),
+    ('a read holds its own hedge', LOOKUP,
+     '        o.iter().any(|(&k, &(b, due))| k != id && b <= began && due <= now)',
+     '        o.iter().any(|(&k, &(b, due))| k == id && b <= began && due <= now)', HOLD),
+    ('an ended read stays open', LOOKUP,
+     '        DEP_OPEN.with(|o| o.borrow_mut().remove(&self.0));', '        let _ = self.0;', HOLD),
 ]
 
 
