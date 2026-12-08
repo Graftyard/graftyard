@@ -1,0 +1,13 @@
+{"queue_deleted":true}
+{"queue_deleted":true}
+read-back graft-m7l-dst: scripts [] containers [] buckets [] queues [] 
+Service m7l-boat stopped.
+Service m7l-blob stopped.
+token btok deleted: True
+token stok deleted: True
+containers left: []
+scripts left: []
+buckets left: []
+queues left: []
+tokens left: []
+exit 0

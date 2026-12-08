@@ -1,0 +1,1 @@
+WP3 clearance for start 5 (T-01a23b8b, received 22:17:22Z orb): 0 terraform processes at 22:16:58Z; tf.hold on from 22:16:58Z until m7l reports the window closed and reverted, or never opened.

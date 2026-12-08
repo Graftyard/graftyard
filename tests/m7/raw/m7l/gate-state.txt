@@ -1,0 +1,1 @@
+start 5 hold 22:16:28Z CF; WINDOW_AT 22:21:28Z CF; Spectrum GET 22:16:55Z CF: ssh.graftyard.dev tcp/22 on graft-m3f-edge, modified 21:33:16Z; CF clock past 21:43:16Z. WP3 asked at 22:17Z; zone.ok waits for WP3.
