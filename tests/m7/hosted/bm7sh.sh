@@ -104,9 +104,11 @@ rid() { sha256sum "$1/release.json" | cut -c1-64; }
 # The Terraform working copy and state live under $W, outside the repository.
 TFD=$W/tf
 tf() { (cd "$TFD" && TF_DATA_DIR=$W/tfdata terraform "$@"); }
-# F309's window: no Terraform touches the zone from 16:30Z to 19:45Z on 2026-12-08 (the lead's GO).
+# F309's window: no Terraform touches the zone from 16:30Z to 19:45Z on 2026-12-08 (the lead's GO), unless the window
+# was cancelled (BM7SH_NO_WINDOW=1: the lead cancelled it at 17:19Z on 2026-12-08, its destination failed bring-up).
 zone_ok() {
   local now; now=$(date -u +%s)
+  [ "${BM7SH_NO_WINDOW:-}" = 1 ] && return 0
   if [ "$now" -ge "$(date -u -d 2026-12-08T16:30:00Z +%s)" ] && [ "$now" -lt "$(date -u -d 2026-12-08T19:45:00Z +%s)" ]; then
     echo "STOP: F309's zone window (16:30Z to 19:45Z): no Terraform now"; return 1
   fi
