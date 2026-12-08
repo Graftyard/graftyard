@@ -10,9 +10,14 @@
 # check (T8), spend, down. Needs the install account's token, the release key pair in $K/release.{key,pub}, $IMG (the
 # digest-pinned git shard image), $L/formats.txt (the edge's FORMATS_ENABLED, as `m7t.sh` took it), and $LB (the
 # lifeboat builds: site/ edge/ lifeboat/ graft-blob, which `build` writes).
+# P names the prefix (default graft-m7b). For tests/m7/wp7/f309b.sh (BM-7 clause 4's lifeboat SSH pair): SSH_DST=1
+# builds the sshfront image and deploys the destination with the SSH front ($SIMG, $STORE and $K/hostkeys.json, as
+# m7t.sh); NO_TOKENS=1 applies with --no-tokens; CAUGHT_CHAINS (4096) is how many chains `caught` waits for, 1 for a
+# source with no precreate. Test seams for tests/m7/wp7/chaindrill.sh: EDGE_URL_BASE (every edge's URL), HOSTS_FILE
+# (the hosts file `loss` writes), BOAT_ADMIN_PORT, CAUGHT_SLEEP and CAUGHT_MAX.
 set -uo pipefail
-root=$(cd "$(dirname "$0")/../../.." && pwd); cd "$root" || exit 1
-P=graft-m7b; L=${L:-$HOME/.cache/m7b}; K=${K:-$HOME/.graft-m7b}
+root=${M7P_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
+P=${P:-graft-m7b}; tag=${P#graft-}; L=${L:-$HOME/.cache/$tag}; K=${K:-$HOME/.$P}
 mkdir -p "$L" "$K/src" "$K/dst" "$K/boat" "$K/blob"; chmod 700 "$K" "$K/boat"
 G=${G:-$root/target/release/graftyard}
 ts() { awk '{ print strftime("%FT%TZ", systime(), 1), $0; fflush() }'; }
@@ -22,7 +27,8 @@ mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
 . "$root/tests/m7/wp7/cfclock.sh"
 api() { local p=$1; shift; curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID$p" "$@"; }
 sub() { api /workers/subdomain | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])'; }
-edge() { echo "https://$P-$1-edge.$(sub).workers.dev"; }
+edge() { echo "${EDGE_URL_BASE:-https://$P-$1-edge.$(sub).workers.dev}"; }
+edge_host() { edge "$1" | sed 's#^https\?://##; s#[:/].*##'; }
 sites_json() { # $1: src|dst
   api "/workers/scripts/$P-$1-site-a/settings" | python3 -c '
 import json,sys; b=json.load(sys.stdin)["result"]["bindings"]
@@ -37,7 +43,7 @@ install_side() { # $1: src|dst
   local d=$K/$1
   [ -f "$d/customer.key" ] || { openssl genpkey -algorithm ed25519 -out "$d/customer.key" 2>/dev/null; openssl pkey -in "$d/customer.key" -pubout -out "$d/customer.pub" 2>/dev/null; }
   [ -f "$d/bed.token" ] || { python3 -c 'import secrets;print(secrets.token_hex(24))' >"$d/bed.token"; chmod 600 "$d/bed.token"; }
-  (cd "$d" && "$G" --config install.toml init --account "$CLOUDFLARE_ACCOUNT_ID" --zone "git-m7b-$1.example" --customer-key customer.pub) || return 1
+  (cd "$d" && "$G" --config install.toml init --account "$CLOUDFLARE_ACCOUNT_ID" --zone "git-$tag-$1.example" --customer-key customer.pub) || return 1
   for s in a:enam b:weur c:apac; do
     for try in 1 2 3; do
       (cd "$d" && "$G" --config install.toml sites add --script "$P-$1-site-${s%%:*}" --region "${s#*:}" --bundle "$root/workers/site/build" --image "$IMG") && break
@@ -45,22 +51,34 @@ install_side() { # $1: src|dst
     done || return 1
   done
   sites_json "$1"
-  local fmts; fmts=$(cat "$L/formats.txt")
+  # $L/formats.txt if the row put one there, else the committed list (m7t.sh's, after graft-m7f's empty one).
+  local fmts; fmts=$(cat "$L/formats.txt" 2>/dev/null || cat tests/m7/wp7/formats.txt)
+  [ -n "$fmts" ] || { echo "no FORMATS_ENABLED list"; return 1; }
   for try in 1 2; do  # a first deploy can upload and then read the new worker back as 10007; the second converges
     node tests/m1/integ/deploy-edge.mjs "$d/sites.json" "$P-$1-edge" --test-faults --anchor "$d/install.toml" --var "FORMATS_ENABLED=$fmts" --ssh-off ${2:+--export-bucket "$2"} && break
     [ $try = 2 ] && return 1; sleep 20
   done
-  node workers/site/deploy.mjs "$d/sites.json" --skip-build --test-faults --anchor "$d/install.toml" --image "$IMG" --ssh-off ${2:+--export-bucket "$2"} || return 1
+  if [ "$1" = dst ] && [ -n "${SSH_DST:-}" ]; then
+    # The SSH front on the destination, as m7t.sh deploys it: the site day binds the edge, then the edge again with
+    # the public host keys. $STORE holds SSH_HOST_KEY_A and B, read only (R60).
+    node workers/site/deploy.mjs "$d/sites.json" --skip-build --test-faults --anchor "$d/install.toml" --image "$IMG" \
+      --ssh "$STORE" --ssh-image "$SIMG" --edge "$P-$1-edge" || return 1
+    node tests/m1/integ/deploy-edge.mjs "$d/sites.json" "$P-$1-edge" --test-faults --anchor "$d/install.toml" --var "FORMATS_ENABLED=$fmts" --ssh "$K/hostkeys.json" || return 1
+  else
+    node workers/site/deploy.mjs "$d/sites.json" --skip-build --test-faults --anchor "$d/install.toml" --image "$IMG" --ssh-off ${2:+--export-bucket "$2"} || return 1
+  fi
   (cd tests/m0 && npx wrangler secret put BED_TOKEN --name "$P-$1-edge" <"$d/bed.token") || return 1
 }
 
 LB=${LB:-$L/lifeboat}; WD=$root/tests/m0/node_modules/.bin/workerd
-BOAT=lifeboat.m7b.test; LP=8447; BP=8797; AP=8798
+BOAT=lifeboat.$tag.test; LP=8447; BP=8797; AP=${BOAT_ADMIN_PORT:-8798}
+HOSTS=${HOSTS_FILE:-/etc/hosts}
 admin() { curl -s --noproxy '*' -m 300 "http://127.0.0.1:$AP$1" "${@:2}"; }
 # hosts <name> on|off: <name> to loopback for this orb only, as bm6-lifeboat.sh does.
 hosts() {
-  if [ "$2" = on ]; then grep -q " $1 # m7b\$" /etc/hosts || printf '127.0.0.1 %s # m7b\n::1 %s # m7b\n' "$1" "$1" | sudo -n tee -a /etc/hosts >/dev/null
-  else sudo -n sed -i "/ $1 # m7b\$/d" /etc/hosts; fi
+  if [ "$2" = on ]; then grep -q " $1 # $tag\$" "$HOSTS" || printf '127.0.0.1 %s # %s\n::1 %s # %s\n' "$1" "$tag" "$1" "$tag" | sudo -n tee -a "$HOSTS" >/dev/null
+  else sudo -n sed -i "/ $1 # $tag\$/d" "$HOSTS"; fi
+  [ "$HOSTS" = /etc/hosts ] || return 0
   for _ in $(seq 30); do
     local lo; lo=$(getent ahosts "$1" | awk '$1 == "127.0.0.1" || $1 == "::1"' | wc -l)
     { [ "$2" = on ] && [ "$lo" -gt 0 ]; } || { [ "$2" = off ] && [ "$lo" = 0 ]; } && break; sleep 1
@@ -70,13 +88,22 @@ hosts() {
 caught() {
   local t0=$SECONDS
   while [ $((SECONDS - t0)) -lt "$2" ]; do
-    admin /pass -X POST -o /dev/null; sleep 20
+    admin /pass -X POST -o /dev/null; sleep "${CAUGHT_SLEEP:-20}"
     admin /status | python3 -c "import json,sys; s=json.load(sys.stdin); sys.exit(0 if ($1) else 1)" 2>/dev/null && return 0
   done
   return 1
 }
 boat_status() { admin /status | python3 -c 'import json,sys; s=json.load(sys.stdin)
 print(json.dumps({k: s.get(k) for k in ("current_at", "owed", "unserved", "packs", "halted", "gone")} | {"chains": len(s.get("held", {}))}))'; }
+
+# The source's last spend read into $L/src-last (dollars; m7p.sh's `spend` adds it once the prefix read drops the
+# source's scripts), then the source torn down.
+src_down() {
+  PREFIX=$P timeout 100 python3 tests/fanout/acctcost.py "$(cat "$L/start.iso")" 2>&1 | head -1 | tee -a "$L/spend.log" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["prefix_usd"])' >"$L/src-last.tmp" && mv "$L/src-last.tmp" "$L/src-last"
+  echo "source's last read: \$$(cat "$L/src-last" 2>/dev/null || echo unknown)" | log spend
+  bash tests/m7/wp7/teardown.sh "$P-src" "$K/src/bed.token" "$(edge src)" 2>&1 | log teardown
+}
 
 case "${1:-}" in
 build)
@@ -88,12 +115,16 @@ build)
   (cd workers/site && worker-build --release --features test-faults) >/dev/null 2>&1   # the source's bundle, again on top
   cp "${CARGO_TARGET_DIR:-$root/target}/release/graft-blob" "$LB/" || exit 1
   [ -f "$K/release.key" ] || { openssl genpkey -algorithm ed25519 -out "$K/release.key" 2>/dev/null; openssl pkey -in "$K/release.key" -pubout -out "$K/release.pub" 2>/dev/null; }
-  sudo -n docker build -q -t "$P-gitshard:$(git rev-parse --short HEAD)" containers/git 2>&1 | log build || exit 1
+  git rev-parse --short HEAD >"$L/image.tag"   # the tag `push` pushes, whatever HEAD is by then (m7t.sh's)
+  sudo -n docker build -q -t "$P-gitshard:$(cat "$L/image.tag")" containers/git 2>&1 | log build || exit 1
+  [ -z "${SSH_DST:-}" ] || sudo -n docker build -q -t "$P-sshfront:$(cat "$L/image.tag")" containers/ssh 2>&1 | log build || exit 1
   ;;
 push)
   date -u +%FT%TZ >"$L/start.iso"
-  (cd tests/m0 && sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx wrangler containers push "$P-gitshard:$(git rev-parse --short HEAD)") 2>&1 | log build
-  echo "set IMG to the digest-pinned registry name the push printed"
+  for c in gitshard ${SSH_DST:+sshfront}; do
+    (cd tests/m0 && sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx wrangler containers push "$P-$c:$(cat "$L/image.tag")") 2>&1 | log build
+  done
+  echo "set IMG (and SIMG for sshfront) to the digest-pinned registry names the push printed"
   ;;
 src)
   [ -f "$L/start.iso" ] || date -u +%FT%TZ >"$L/start.iso"
@@ -109,7 +140,7 @@ src-install)
   ip=$!
   while kill -0 $ip 2>/dev/null; do
     sleep 120
-    gate 2.5 || { mark "GATE: graft-m7b past \$2.5 before the precreate finished"; kill $ip; wait $ip; exit 3; }
+    gate 2.5 || { mark "GATE: $P past \$2.5 before the precreate finished"; kill $ip; wait $ip; exit 3; }
   done
   wait $ip; rc=$?
   mark "precreate-end exit $rc"
@@ -141,7 +172,7 @@ PY
   (cd "$d" && "$G" --config install.toml lifeboat init --host $BOAT --key customer.key --dir "$K/boat" --edge "$(edge src)" \
     --genesis genesis.signed) 2>&1 | log boat || exit 1
   if [ ! -s "$K/ca.pem" ]; then
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 4 -subj /CN=m7b-ca -keyout "$K/ca.key" -out "$K/ca.pem" 2>/dev/null
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 4 -subj /CN=$tag-ca -keyout "$K/ca.key" -out "$K/ca.pem" 2>/dev/null
     openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=$BOAT -keyout "$K/tls.key" -out "$K/tls.csr" 2>/dev/null
     printf 'subjectAltName=DNS:%s\n' $BOAT >"$K/san.ext"
     openssl x509 -req -in "$K/tls.csr" -CA "$K/ca.pem" -CAkey "$K/ca.key" -CAcreateserial -days 4 -extfile "$K/san.ext" -out "$K/tls.pem" 2>/dev/null
@@ -153,15 +184,18 @@ PY
 up)
   # graft-blob and the bundle's start.sh (which raises the open-file limit) as orb services. The lead's stop: not
   # caught up (nothing owed) 30 minutes after this, stop and report the puller's status.
-  amp orb service start m7b-blob --command "exec $LB/graft-blob --root $K/blob --listen 127.0.0.1:$BP" 2>&1 | head -1 | log boat
-  amp orb service start m7b-boat --command "cd $K/boat && WORKERD=$WD exec bash $K/boat/start.sh >>$L/workerd.log 2>&1" 2>&1 | head -1 | log boat
+  echo $(( $(date +%s) * 1000 )) >"$L/up.ms"
+  amp orb service start "$tag-blob" --command "exec $LB/graft-blob --root $K/blob --listen 127.0.0.1:$BP" 2>&1 | head -1 | log boat
+  amp orb service start "$tag-boat" --command "cd $K/boat && WORKERD=$WD exec bash $K/boat/start.sh >>$L/workerd.log 2>&1" 2>&1 | head -1 | log boat
   for _ in $(seq 60); do admin /status -o /dev/null && break; sleep 1; done
   mark "boat up"
   boat_status | log boat
   ;;
 caught)
-  # Every chain the source has is held and nothing owed, within 30 minutes of `up`.
-  caught "s['owed'] == 0 and len(s['held']) >= 4096" 1800 && { mark "boat caught up"; boat_status | log boat; } \
+  # Every chain the source has is held and nothing owed, within 30 minutes of `up`: at least CAUGHT_CHAINS chains
+  # (4096, the precreate's; 1 for a source with no precreate, whose chain count is not known ahead) and a pass that
+  # settled after `up` (`current_at`, the copy's current moment, on this orb's clock).
+  caught "s['owed'] == 0 and len(s['held']) >= ${CAUGHT_CHAINS:-4096} and s['current_at'] >= $(cat "$L/up.ms")" "${CAUGHT_MAX:-1800}" && { mark "boat caught up"; boat_status | log boat; } \
     || { mark "STOP: the lifeboat did not catch up in 30 minutes"; boat_status | log boat; exit 3; }
   ;;
 seed-a) node tests/m7/wp7/seed.mjs a "$(edge src)" "$K/src/bed.token" "$K/src/seed" 2>&1 | log seed ;;
@@ -174,7 +208,7 @@ caught-b)
   # Set B on the lifeboat before the loss (the plan's step 6): every chain seed.json names (users' `Authz`,
   # `Identity`, the org, the repositories, each PAT's and SSH key's `Tokens` shard) held by the lifeboat at least at the
   # index the source's export endpoint serves now, under an export token the source's customer key signs.
-  (cd "$K/src" && "$G" --config install.toml vault token --key customer.key --scope install --holder m7b-caught --days 1 \
+  (cd "$K/src" && "$G" --config install.toml vault token --key customer.key --scope install --holder $tag-caught --days 1 \
     --out export.token) >/dev/null || exit 1
   python3 - "$K/src/seed/seed.json" "$(edge src)" "$K/src/export.token" >"$L/setb-chains.json" <<'PY' || exit 1
 import json, sys, urllib.request
@@ -200,7 +234,7 @@ for c in sorted(chains):
     n, frm, last = 0, 1, 0
     while True:
         r = urllib.request.Request(f"{edge}/api/graftyard/v1/export/chains/{c}/entries?from={frm}",
-                                   headers={"authorization": f"Bearer {tok}", "user-agent": "graftyard-m7b"})
+                                   headers={"authorization": f"Bearer {tok}", "user-agent": "graftyard-lifeboat-row"})
         b = urllib.request.urlopen(r, timeout=60).read()
         k = 0
         while b:
@@ -215,19 +249,18 @@ for c in sorted(chains):
 print(json.dumps(out))
 PY
   mark "caught-b: $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$L/setb-chains.json") chains read from the source"
-  caught "all(s['held'].get(c, 0) >= n for c, n in json.load(open('$L/setb-chains.json')).items()) and s['owed'] == 0" 1800 \
+  caught "all(s['held'].get(c, 0) >= n for c, n in json.load(open('$L/setb-chains.json')).items()) and s['owed'] == 0" "${CAUGHT_MAX:-1800}" \
     && { mark "caught-b"; boat_status | log boat; } || { mark "STOP: set B is not on the lifeboat"; boat_status | log boat; exit 3; }
   ;;
 loss)
   # The Cloudflare-wide loss, for this orb: the source's edge and the R2 feed to loopback, the lifeboat's cursor read,
   # the source's last spend read, then the source torn down (its export bucket with it), so the lifeboat holds the only
   # copy. R2 is reachable again after: the destination's pack copy writes the new install's site buckets through it.
-  hosts "$(edge src | sed 's#https://##')" on; hosts "$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" on
+  hosts "$(edge_host src)" on; hosts "$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" on
   mark "loss: edge and feed blocked"
   admin /status >"$L/cursor-status.json"; boat_status | log boat
-  echo "source's last read: $(spend)" | log spend
-  hosts "$(edge src | sed 's#https://##')" off; hosts "$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" off
-  bash tests/m7/wp7/teardown.sh "$P-src" "$K/src/bed.token" "$(edge src)" 2>&1 | log teardown
+  hosts "$(edge_host src)" off; hosts "$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" off
+  src_down
   mark "loss: source torn down"
   ;;
 export)
@@ -291,33 +324,42 @@ apply)
   for run in 1 2 3 4; do
     mark "apply run $run"
     (cd "$d" && "$G" --config install.toml restore apply --genesis genesis.signed --key customer.key --dir "$L/export" \
-      --edge "$(edge dst)" --out restore-apply.json --mint-key mint.key) 2>&1 | ts | tee -a "$L/apply-$run.log" >>"$L/all.log"
+      --edge "$(edge dst)" --out restore-apply.json --mint-key mint.key ${NO_TOKENS:+--no-tokens}) 2>&1 | ts | tee -a "$L/apply-$run.log" >>"$L/all.log"
+    rc=${PIPESTATUS[0]}
+    # NO_TOKENS=1: only the chains the source wrote, no shard create after them, so a run is done when it exits 0.
+    if [ -n "${NO_TOKENS:-}" ]; then [ "$rc" = 0 ] && { mark "apply done on run $run (--no-tokens)"; exit 0; }; continue; fi
     grep -q "created all 1024 Names" "$L/apply-$run.log" && { mark "apply done on run $run"; break; }
   done
+  [ -z "${NO_TOKENS:-}" ] || { mark "apply: 4 runs, none exited 0"; exit 1; }
   ;;
 check)
   mark T8-start
   node tests/m7/wp7/check.mjs "$(edge dst)" "$K/src/seed" 2>&1 | log check
-  (cd "$K/dst" && "$G" --config install.toml vault token --key customer.key --scope install --holder m7b-compare --days 1 --out export.token) 2>&1 | log check
+  # check.mjs's exit decides the step, after compare.py has run (m7t.sh's fix: the pipe into `log` hid it).
+  crc=${PIPESTATUS[0]}
+  (cd "$K/dst" && "$G" --config install.toml vault token --key customer.key --scope install --holder $tag-compare --days 1 --out export.token) 2>&1 | log check
   python3 tests/m7/wp7/compare.py "$K/dst/plan.json" --entries "$L/export" "$(edge dst)" "$K/dst/export.token" 2>&1 | log check
   mark T8
+  [ "$crc" = 0 ] || { mark "check: check.mjs failed: $(grep -o "[0-9]* checks\? failed" "$L/check.log" | tail -1)"; exit 1; }
   ;;
 spend)
   gate 8; echo "exit $?"
   ;;
 down)
-  sudo -n sed -i '/# m7b$/d' /etc/hosts; echo "m7b hosts lines left: $(grep -c '# m7b' /etc/hosts)" | log teardown
+  sudo -n sed -i "/# $tag\$/d" "$HOSTS"; echo "$tag hosts lines left: $(grep -c "# $tag\$" "$HOSTS")" | log teardown
+  # A row that ends before `loss` still has its source: torn down here, its last spend read first.
+  [ -f "$L/src-last" ] || src_down
   bash tests/m7/wp7/teardown.sh "$P-dst" "$K/dst/bed.token" "$(edge dst)" 2>&1 | log teardown
-  for s in m7b-boat m7b-blob; do amp orb service stop $s 2>&1 | tail -1 | log teardown; done
+  for s in "$tag-boat" "$tag-blob"; do amp orb service stop "$s" 2>&1 | tail -1 | log teardown; done
   for f in btok stok; do
     id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["id"])' "$K/$f.json" 2>/dev/null) || continue
     api "/tokens/$id" -X DELETE | python3 -c "import json,sys; print('token $f deleted:', json.load(sys.stdin)['success'])" | log teardown
   done
-  api /containers/applications | python3 -c 'import json,sys; print("containers left:", [a["name"] for a in json.load(sys.stdin)["result"] if a["name"].startswith("graft-m7b")])' | log teardown
-  api /workers/scripts | python3 -c 'import json,sys; print("scripts left:", [s["id"] for s in json.load(sys.stdin)["result"] if s["id"].startswith("graft-m7b")])' | log teardown
-  api "/r2/buckets?per_page=1000" | python3 -c 'import json,sys; print("buckets left:", [b["name"] for b in json.load(sys.stdin)["result"]["buckets"] if b["name"].startswith("graft-m7b")])' | log teardown
-  api "/queues?per_page=1000" | python3 -c 'import json,sys; print("queues left:", [q["queue_name"] for q in json.load(sys.stdin)["result"] if q["queue_name"].startswith("graft-m7b")])' | log teardown
-  api "/tokens?per_page=100" | python3 -c 'import json,sys; print("tokens left:", [t["name"] for t in json.load(sys.stdin)["result"] if t["name"].startswith("graft-m7b")])' | log teardown
+  api /containers/applications | python3 -c 'import json,sys; print("containers left:", [a["name"] for a in json.load(sys.stdin)["result"] if a["name"].startswith(sys.argv[1])])' "$P" | log teardown
+  api /workers/scripts | python3 -c 'import json,sys; print("scripts left:", [s["id"] for s in json.load(sys.stdin)["result"] if s["id"].startswith(sys.argv[1])])' "$P" | log teardown
+  api "/r2/buckets?per_page=1000" | python3 -c 'import json,sys; print("buckets left:", [b["name"] for b in json.load(sys.stdin)["result"]["buckets"] if b["name"].startswith(sys.argv[1])])' "$P" | log teardown
+  api "/queues?per_page=1000" | python3 -c 'import json,sys; print("queues left:", [q["queue_name"] for q in json.load(sys.stdin)["result"] if q["queue_name"].startswith(sys.argv[1])])' "$P" | log teardown
+  api "/tokens?per_page=100" | python3 -c 'import json,sys; print("tokens left:", [t["name"] for t in json.load(sys.stdin)["result"] if t["name"].startswith(sys.argv[1])])' "$P" | log teardown
   ;;
 *) echo "usage: m7b.sh build|push|src|src-install|boat|up|caught|seed-a|cutoff|seed-b|caught-b|loss|export|s3|dst|apply|check|spend|down"; exit 1 ;;
 esac

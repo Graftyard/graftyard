@@ -219,6 +219,7 @@ spectrum)
   echo "apps after: $(spectrum_apps)" | log spectrum
   mark "spectrum try end"
   ;;
+gate) rowgate "${2:-gate}" ;;   # the row gate alone, for a driver's own steps (f309b.sh)
 spend) echo "row spend \$$(spend) (install prefix + source's last read + vault prefix)" | log spend; tail -2 "$L/spend.log" ;;
 down)
   "$G" ssh spectrum --account "$CLOUDFLARE_ACCOUNT_ID" --zone "$CF_ZONE_ID" --hostname "$HOSTNAME_SSH" \

@@ -33,6 +33,32 @@ reads. I expect that to be small [inference]. That is why this plan is optional.
 precreate. No product code changes. **The $0 drill first:** `f309drill.sh` and `chaindrill.sh` with the new driver's
 seams, including the `w2fail` case, before any GO.
 
+## The driver and its $0 drill
+
+`tests/m7/wp7/f309b.sh` runs the pair's steps through `m7b.sh`, each after `m7p.sh`'s row gate, and the window's
+steps through `f309.sh`, under `f309.sh`'s chain. `m7b.sh` now takes `P`, and with `SSH_DST=1` and `NO_TOKENS=1` it
+deploys the destination with the SSH front and applies with `--no-tokens`, as `m7t.sh` does. `caught` waits for at
+least `CAUGHT_CHAINS` chains (1 here, since a source with no precreate has no fixed count), and for a settled pass
+after `up`. `check` now fails the step when `check.mjs` fails, which `m7t.sh` already did. `loss` reads the source's
+last spend into `src-last`, so the row's spend keeps it once the source is torn down. If the row ends before `loss`,
+`down` tears the source down. f309b's `hold` refuses a window more than 60 s past `WINDOW_AT`, so the window never
+opens late, and `END_BY` ends the chain at a set time.
+
+`DRIVER=f309b bash tests/m7/wp7/chaindrill.sh` runs the whole chain, `push` to `down`, against stubs: the Cloudflare
+API and edge, the lifeboat's admin (`/status`, `/pass`), and the export endpoint. It makes no Cloudflare call. Every
+case ends with the app's origin as recorded, sends no POST or DELETE of an app, and tears down the source once and
+the destination. Where `up` ran, it starts and stops the lifeboat's services and leaves no hosts line:
+
+| Case | What it checks |
+| --- | --- |
+| clean | the lifeboat catches up and holds set B's 7 chains; loss, export, `--no-tokens` apply, check and ready; one PUT out and one back; `chain: done` |
+| wait | `WINDOW_AT` 200 s out: `hold` waits, and w0 comes after `WINDOW_AT` |
+| toolate | the pair reaches `hold` past `WINDOW_AT`: no window, no PUT, teardown |
+| w2fail | the destination accepts the removed key: the app reverts, and `down` runs window-post's probes and control before teardown |
+| notcaught | the lifeboat never catches up: `caught` stops the row, and `down` tears the source down |
+| noseb | set B never reaches the lifeboat: `caught-b` stops the row before the loss |
+| endby | `END_BY` too close to `WINDOW_AT`: refused before any step |
+
 ## Cost and stops
 
 | Part | Estimate | Basis |

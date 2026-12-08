@@ -24,7 +24,18 @@
 # destination's main after that push, not set A's (graft-m7f's sixth start stopped at w1 on set A's head).
 # Each case must end with the app's origin as recorded and no POST or DELETE of an app. Prints each case's marks,
 # then PASS or FAIL. About 4 minutes (each `cutoff` waits for the next whole minute).
-#   bash tests/m7/wp7/chaindrill.sh       (G= the graftyard binary; default target/release/graftyard)
+# DRIVER=f309b runs f309b.sh's chain instead (BM-7 clause 4's lifeboat SSH pair, graft-m7l): m7b.sh's lifeboat steps
+# against a stub lifeboat admin (/status, /pass) and the stub edge's export endpoint, then the same window. Cases:
+#   clean     the chain runs to `chain: done`: the lifeboat catches up, holds set B, the source is lost and torn
+#             down, the export restores, the window opens and reverts;
+#   wait      WINDOW_AT 200 s after the start: hold waits and the window opens no earlier than WINDOW_AT;
+#   toolate   WINDOW_AT 2 s after the start and WINDOW_GRACE 1 s, so the pair reaches `hold` past it: no window, and
+#             the chain tears down;
+#   w2fail    the destination accepts the removed key: as above, `down` runs window-post first;
+#   notcaught the lifeboat never catches up: `caught` stops the row, and `down` still tears the source down;
+#   noseb     set B's chains never reach the lifeboat: `caught-b` stops the row before the loss;
+#   endby     END_BY 1000 s away and WINDOW_AT 600 s away: refused before any step.
+#   DRIVER=f309b bash tests/m7/wp7/chaindrill.sh       (G= the graftyard binary; default target/release/graftyard)
 set -uo pipefail
 src=$(cd "$(dirname "$0")/../../.." && pwd)
 REAL_G=${G:-$src/target/release/graftyard}; [ -x "$REAL_G" ] || { echo "no graftyard binary at $REAL_G (cargo build --release -p graftyard)"; exit 1; }
@@ -33,7 +44,7 @@ D=$(mktemp -d); R=$D/root
 cleanup() { for f in "$D"/*/wd.pid; do [ -f "$f" ] && kill -- -"$(cat "$f")" 2>/dev/null; done; [ -n "${SRV:-}" ] && kill "$SRV" 2>/dev/null; rm -rf "$D"; }
 trap cleanup EXIT
 mkdir -p "$R/tests/m7/wp7" "$R/tests/fanout" "$R/tests/m5/vaulthosted" "$R/tests/m0" "$D/bin"
-cp "$src"/tests/m7/wp7/{f309,m7p,m7t}.sh "$src/tests/m7/wp7/formats.txt" "$R/tests/m7/wp7/"
+cp "$src"/tests/m7/wp7/{f309,f309b,m7b,m7p,m7t}.sh "$src/tests/m7/wp7/formats.txt" "$R/tests/m7/wp7/"
 [ -f "$src/tests/m7/wp7/cfclock.sh" ] && cp "$src/tests/m7/wp7/cfclock.sh" "$R/tests/m7/wp7/"
 [ -f "$src/tests/m7/wp7/feeddiag.py" ] && cp "$src/tests/m7/wp7/feeddiag.py" "$R/tests/m7/wp7/"
 cat >"$R/tests/fanout/acctcost.py" <<'EOF'
@@ -64,13 +75,16 @@ case "$1 ${2:-}" in
     n=$(cat "$S/plan.n" 2>/dev/null || echo 0); echo $((n + 1)) >"$S/plan.n"
     case $PLAN in
       nopull) echo "graftyard: the bucket has no state/vault: is it a vault bucket?"; exit 1 ;;
+      dir) touch "$S/pulled"; echo '{"chains": {"tokens:1": {"index": 4}, "repo:65536": {"index": 7}}}' >"$out"
+        echo "read 3 chains from the export; 2 chains to cutoff: 11 rows, 1 packs; wrote $out"; exit 0 ;;
       empty) touch "$S/pulled"; echo '{"chains": {}}' >"$out"; echo "read 1 objects; 0 chains to cutoff: 0 rows, 0 packs"; exit 0 ;;
     esac
     [ "$n" -lt 2 ] && { echo "graftyard: the bucket has no state/vault: is it a vault bucket?"; exit 1; }
     touch "$S/pulled"; echo '{"chains": {"tokens:1": {"index": 4}, "repo:65536": {"index": 7}}}' >"$out"
     echo "read 3 objects; 2 chains to cutoff: 11 rows, 1 packs; wrote $out" ;;
   "release post") echo '{"digest":"d","index":3,"status":201}' ;;
-  "genesis "*|"sign "*) out=$(echo "$@" | grep -o -- '--out [^ ]*' | cut -d' ' -f2); echo drill >"$out"; echo "wrote $out" ;;
+  "lifeboat export") out=$(echo "$@" | grep -o -- '--out [^ ]*' | cut -d' ' -f2); mkdir -p "$out/state"; echo drill >"$out/state/vault"; echo "exported 3 chains" ;;
+  "genesis "*|"sign "*|"vault token") out=$(echo "$@" | grep -o -- '--out [^ ]*' | cut -d' ' -f2); echo drill >"$out"; echo "wrote $out" ;;
   *) echo "graftyard (drill): $*" ;;
 esac
 EOF
@@ -91,7 +105,7 @@ d, out = sys.argv[1], sys.argv[2]
 fp = lambda k: hashlib.sha256(base64.b64decode(open(f"{d}/{k}.key.pub").read().split()[1])).hexdigest()
 json.dump({fp("keep"): "keep", fp("late"): "late"}, open(out, "w"))
 PY
-      echo "{\"repos\":{\"own\":{\"full\":\"m7ra/own\",\"heads\":[\"fec436f8\",\"$HEAD_SHA\"]}}}" >"$dir/seed.json"
+      echo "{\"users\":{\"m7ra\":{\"id\":7310001,\"keepShard\":5,\"lateShard\":9}},\"keys\":{\"keep\":1,\"late\":2},\"repos\":{\"own\":{\"id\":65536,\"full\":\"m7ra/own\",\"heads\":[\"fec436f8\",\"$HEAD_SHA\"]}}}" >"$dir/seed.json"
       echo "repository m7ra/own = repo:65536 (201)"
     else
       # Set B's writes carry Cloudflare's time, as committed rows do: the stub's Date header.
@@ -131,8 +145,11 @@ EOF
 cat >"$D/api.py" <<'EOF'
 import json, os, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-TAGS = {"graft-m3f-edge": "tag-prod", "graft-m7f-dst-edge": "tag-dst"}
+TAGS = {"graft-m3f-edge": "tag-prod", "graft-m7f-dst-edge": "tag-dst", "graft-m7l-dst-edge": "tag-dst"}
 import time
+# DRIVER=f309b: the chains the stub edge's export endpoint served, which the stub lifeboat then holds ($S/boat: ok,
+# never (owed forever), noseb (holds none of them)).
+SERVED = set()
 from email.utils import formatdate
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -147,6 +164,17 @@ class H(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if "/spectrum/" in p: open(S + "/reqs", "a").write(f"{self.command} {p}\n")
         ok = lambda r: self.out(200, {"success": True, "result": r})
+        m = re.fullmatch(r"/edge/api/graftyard/v1/export/chains/([^/]+)/entries", p)
+        if m:
+            # One row per chain (a 4-byte length, 100 bytes that are not a noop, 32 bytes), then none.
+            SERVED.add(m.group(1)); frm = int(self.path.split("from=")[1]) if "from=" in self.path else 1
+            b = (100).to_bytes(4, "big") + b"\x01" * 100 + b"\x00" * 32 if frm == 1 else b""
+            self.send_response(200); self.send_header("content-length", str(len(b))); self.end_headers(); return self.wfile.write(b)
+        if p in ("/status", "/pass"):
+            mode = open(S + "/boat").read().strip() if os.path.exists(S + "/boat") else "ok"
+            held = {"ids": 1, **({} if mode == "noseb" else {c: 1 for c in SERVED})}
+            return self.out(200, {"current_at": int(time.time() * 1000), "owed": 1 if mode == "never" else 0, "unserved": 0,
+                                  "packs": 1, "halted": [], "gone": [], "held": held})
         if p == "/edge/_bed/identity":
             fp = json.loads(raw)["read"]["sshKey"]; who = json.load(open(S + "/fps.json")).get(fp)
             v = {"sshKey": {"account": 7310001}} if who == "keep" else {"sshKey": None, "sshRemoved": True} if who == "late" else None
@@ -188,6 +216,7 @@ printf '#!/usr/bin/env bash\n(cd "$ROOT" && exec setsid bash -c "$1") >"$L/watch
 printf '#!/usr/bin/env bash\n[ -f "$L/wd.pid" ] && kill -- -"$(cat "$L/wd.pid")" 2>/dev/null; rm -f "$L/wd.pid"; echo "watchdog stopped"\n' >"$D/bin/wdstop"
 printf '#!/usr/bin/env bash\necho SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU\n' >"$D/bin/keyscan"
 printf '#!/usr/bin/env bash\nprintf "0000014c8b9f9ba3eb2c90a29508f3bc1a00be800fc5e642 HEAD multi_ack\\n0000\\n200"\n' >"$D/bin/http"
+printf '#!/usr/bin/env bash\necho "amp (drill): $*" >>"$S/amp.calls"; echo "amp (drill): $1 $2 $3 $4"\n' >"$D/bin/amp"
 chmod +x "$D/bin/"* "$R/tests/m7/wp7/teardown.sh"
 mkdir -p "$D/srv"; export S=$D/srv
 echo '{"app": null}' >"$S/state.json"
@@ -198,7 +227,8 @@ export PATH=$D/bin:$PATH REAL_G GRAFTYARD_CF_API=$API G=$D/bin/graftyard EDGE_UR
   CLOUDFLARE_ACCOUNT_ID=acct CLOUDFLARE_API_TOKEN=x CLOUDFLARE_VAULT_ACCOUNT_ID=vault CLOUDFLARE_VAULT_API_TOKEN=x \
   CF_ZONE_ID=z CF_WORKERS_SUBDOMAIN=drill P=graft-m7f GIT_CLONE=$D/bin/clone WATCHDOG_START=$D/bin/wdstart \
   WATCHDOG_STOP=$D/bin/wdstop PROBE_KEYSCAN=$D/bin/keyscan PROBE_HTTP=$D/bin/http REVERT_SLEEP=1 POST_MAX=20 \
-  CHAIN_POLL=1 CHECK_EVERY=5 PLAN_SLEEP=1 PLAN_WAIT_MAX=25 HEAD_SHA=f32a5329a580b45f652cba58ac1ebe6a442b11cd
+  CHAIN_POLL=1 CHECK_EVERY=5 PLAN_SLEEP=1 PLAN_WAIT_MAX=25 HEAD_SHA=f32a5329a580b45f652cba58ac1ebe6a442b11cd \
+  BOAT_ADMIN_PORT=${API##*:} HOSTS_FILE=$D/hosts CAUGHT_SLEEP=1 CAUGHT_MAX=8
 APP='{"id":"app1","protocol":"tcp/22","dns":{"type":"CNAME","name":"ssh.graftyard.dev"},"traffic_type":"worker","origin_worker_id":"tag-prod","origin_worker_name":"graft-m3f-edge"}'
 STEPS="push ssh-prep src src-genesis vault seed-a cutoff seed-b s3 plan-wait src-down dst apply check ready hold window-pre window window-post spend down"
 fail=0
@@ -216,11 +246,81 @@ check() { # $1 case, $2 chain exit wanted (0 or nonzero), $3 marks that must app
   if [ "$2" = 0 ]; then [ "$rc" = 0 ] || ok=0; else [ "$rc" != 0 ] || ok=0; fi
   IFS='|' read -ra need <<<"$3"; for n in "${need[@]}"; do grep -qF -- "$n" "$L/marks.log" || { echo "  missing mark: $n"; ok=0; }; done
   IFS='|' read -ra not <<<"${4:-}"; for n in "${not[@]}"; do [ -n "$n" ] && grep -qF -- "$n" "$L/marks.log" && { echo "  unexpected mark: $n"; ok=0; }; done
-  grep -q "teardown graft-m7f-src " "$S/teardown.calls" 2>/dev/null || { echo "  the source was not torn down"; ok=0; }
+  grep -q "teardown $P-src " "$S/teardown.calls" 2>/dev/null || { echo "  the source was not torn down"; ok=0; }
   echo "== $1: chain exit $rc, origin $(origin), Spectrum PUTs $(cat "$S/reqs" 2>/dev/null | grep -c '^PUT'), POST/DELETE $(cat "$S/reqs" 2>/dev/null | grep -cE '^(POST|DELETE)'), plan reads $(cat "$S/plan.n" 2>/dev/null || echo 0) -> $([ $ok = 1 ] && echo ok || echo FAIL)"
   sed 's/^[^ ]* MARK /  /' "$L/marks.log" | grep -v "^  chain: [a-z0-9-]*$"
   [ $ok = 1 ] || fail=1
 }
+
+if [ "${DRIVER:-f309}" = f309b ]; then
+  export P=graft-m7l
+  STEPS="push ssh-prep src src-genesis boat up caught seed-a cutoff seed-b caught-b loss export s3 dst apply check ready hold window-pre window window-post spend down"
+  runb() { # $1 case, $2 boat mode
+    mkdir -p "$L"; echo drilltag >"$L/image.tag"; echo "$2" >"$S/boat"; : >"$D/hosts"
+    rm -f "$S"/{plan.n,pulled,reqs,teardown.calls,formats.seen,fps.json,dst.head,amp.calls}; echo "{\"app\": $APP}" >"$S/state.json"
+    (cd "$R" && PLAN=dir timeout 900 bash tests/m7/wp7/f309b.sh chain $STEPS >"$D/$1.chain.out" 2>&1); echo $?
+  }
+  # The lifeboat's services started at `up` and stopped at `down`, the hosts lines gone, and the source torn down by
+  # `loss` (a src-last read) or, before it, by `down`.
+  boat_ok() { # $1 case, $2 whether `up` ran
+    if [ "$2" = 1 ]; then
+      grep -q "service start m7l-boat" "$S/amp.calls" && grep -q "service stop m7l-boat" "$S/amp.calls" && grep -q "service stop m7l-blob" "$S/amp.calls" \
+        || { echo "  $1: the lifeboat services were not started and stopped"; fail=1; }
+    fi
+    [ -s "$D/hosts" ] && { echo "  $1: hosts lines left: $(cat "$D/hosts")"; fail=1; }
+    [ -s "$L/src-last" ] || { echo "  $1: no src-last read before the source's teardown"; fail=1; }
+    [ "$(grep -c "teardown graft-m7l-src " "$S/teardown.calls")" = 1 ] || { echo "  $1: the source was torn down $(grep -c "teardown graft-m7l-src " "$S/teardown.calls") times"; fail=1; }
+    grep -q "teardown graft-m7l-dst " "$S/teardown.calls" || { echo "  $1: the destination was not torn down"; fail=1; }
+  }
+  win="w0: PUT|w1: keep clone ok|w2: late key refused twice|w3: keep clone ok, head|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|window-post: probe ok"
+
+  fresh clean; rc=$(runb clean ok)
+  check clean 0 "boat caught up|caught-b|loss: source torn down|apply done on run 1 (--no-tokens)|ready: keep names m7ra, late removed|$win|chain: done" "" "$rc"
+  boat_ok clean 1
+  [ "$(grep -c '^PUT' "$S/reqs")" = 2 ] || { echo "  clean: want exactly 2 PUTs"; fail=1; }
+  grep -q "with --no-tokens\|--no-tokens" "$L/apply-1.log" || { echo "  clean: apply ran without --no-tokens"; fail=1; }
+  python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); sys.exit(0 if {"authz:7310001","identity:7310001","tokens:5","tokens:9","repo:65536"} <= set(c) else 1)' "$L/setb-chains.json" \
+    && echo "  caught-b: $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$L/setb-chains.json") set-B chains read and held" \
+    || { echo "  clean: caught-b's set-B chains: $(cat "$L/setb-chains.json")"; fail=1; }
+  grep -q -- "--ssh store1" "$L/dst.log" 2>/dev/null || grep -q "deploy.mjs.*--ssh store1" "$L/all.log" \
+    || { echo "  clean: the destination's site day had no --ssh (stub node logs: $(grep -c 'deploy.mjs' "$L/all.log"))"; fail=1; }
+
+  fresh wait; at=$(date -u -d "@$(( $(date +%s) + 200 ))" +%FT%TZ)
+  rc=$(WINDOW_AT=$at STEP_LIMITS="hold=5" runb wait ok)
+  check wait 0 "hold: until $at|hold: released|$win|chain: done" "ran past" "$rc"
+  boat_ok wait 1
+  w0=$(grep -m1 'MARK w0: PUT' "$L/marks.log" | cut -c1-20)
+  if [ -z "$w0" ]; then echo "  wait: no window"; fail=1
+  elif [ "$(date -u -d "$w0" +%s)" -ge "$(date -u -d "$at" +%s)" ]; then echo "  wait: w0 at $w0, WINDOW_AT $at"
+  else echo "  wait: the window opened at $w0, before WINDOW_AT $at"; fail=1; fi
+
+  fresh toolate; at=$(date -u -d "@$(( $(date +%s) + 2 ))" +%FT%TZ)
+  rc=$(WINDOW_AT=$at WINDOW_GRACE=1 runb toolate ok)
+  check toolate 1 "past WINDOW_AT $at; no window|chain: exit 1, tearing down" "w0: PUT|window-pre:" "$rc"
+  boat_ok toolate 1
+  [ -s "$S/reqs" ] && grep -q '^PUT' "$S/reqs" && { echo "  toolate: a PUT was sent"; fail=1; }
+
+  fresh w2fail; rc=$(LATE_OK=1 runb w2fail ok)
+  check w2fail 1 "w1: keep clone ok|w2: late key not refused|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|chain: exit 5, tearing down|down: the window failed after w0; window-post first|window-post: probe ok|window-post: control refused" "w3: keep clone ok" "$rc"
+  boat_ok w2fail 1
+
+  fresh notcaught; rc=$(runb notcaught never)
+  check notcaught 1 "STOP: the lifeboat did not catch up|chain: exit 3, tearing down" "chain: seed-a|w0: PUT" "$rc"
+  boat_ok notcaught 1
+
+  fresh noseb; rc=$(runb noseb noseb)
+  check noseb 1 "STOP: set B is not on the lifeboat|chain: exit 3, tearing down" "loss: edge and feed blocked|w0: PUT" "$rc"
+  boat_ok noseb 1
+
+  fresh endby; mkdir -p "$L"
+  out=$(cd "$R" && END_BY=$(date -u -d "@$(( $(date +%s) + 1000 ))" +%FT%TZ) WINDOW_AT=$(date -u -d "@$(( $(date +%s) + 600 ))" +%FT%TZ) \
+    timeout 60 bash tests/m7/wp7/f309b.sh chain $STEPS 2>&1); rc=$?
+  if [ $rc != 0 ] && echo "$out" | grep -q "is past CHAIN_MAX" && [ ! -s "$L/marks.log" ]; then echo "== endby: refused before any step ($out) -> ok"
+  else echo "== endby: rc $rc, $out -> FAIL"; fail=1; fi
+
+  [ $fail = 0 ] && echo PASS || echo FAIL
+  exit $fail
+fi
 
 fresh clean; rc=$(run clean clean 1)
 [ "$(grep -c '"vault"' "$L/feeddiag.jsonl" 2>/dev/null)" -ge 3 ] && echo "  feeddiag: $(wc -l <"$L/feeddiag.jsonl") lines, last $(tail -1 "$L/feeddiag.jsonl" | cut -c1-160)" \
