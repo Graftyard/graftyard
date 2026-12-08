@@ -235,6 +235,7 @@ const plan: Milestone[] = [
         'A container registry: Docker pushed a 504 MB image in 60 s, and after deleting it locally pulled it back in 12 s byte for byte; a second push sent nothing, and a token without the packages scope was refused. The OCI conformance pull and push tests passed 49 of 49 on the local test bed' + row('BF-86'),
         'Leaving single-site evaluation mode under write load: every system group and owner moved to three sites, all 12,320 registry rows name the new sites, 18,251 of 18,251 acknowledged writes read back, and a vendor-signed move and a return to one site were refused' + row('BF-64'),
         'No failed write during the move to three sites: 13,907 of 13,907 writes answered through every step of the 59-minute move, each matched to the install\'s own request log, with writes arriving steadily throughout' + row('BM-7'),
+        'Cloning over SSH from an install restored from the vault: with ssh.graftyard.dev pointed at the restored install, a kept key cloned the restored repository at its latest commit and the copy checked clean, a key added after the cutoff was refused, and the route returned to production in 39 s' + row('BM-7'),
       ] },
       { title: 'Passed on a local test bed', items: [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
@@ -246,7 +247,6 @@ const plan: Milestone[] = [
         'Restoring and resetting one repository on a hosted test install, every member left with the same data' + row('BF-89'),
         'Old objects from small pushes deleted after the retention window: gone from the live log and the archive on a hosted test install, with every other row unchanged; the vault\'s half is next, after two vault fixes' + row('BF-87'),
         'A self-hosted install doing real work after it is sealed: every deploy tool refused, an upgrade rolled through, a new record format turned on, git, a pull request and token revocation all passed. The Actions job is running again: an install sealed without the runner key could not add it later, so sealing now refuses without it' + row('BM-7'),
-        'Cloning over SSH from an install restored from the vault' + row('BM-7'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
     ],
