@@ -108,8 +108,11 @@ func TestRules(t *testing.T) {
 	issue("samB", "rootB", "sam", "/CN=Sam B")
 	issue("samC", "rootC", "sam", "/CN=Sam C")
 	pemOf := func(n string) string { b, _ := os.ReadFile(filepath.Join(keys, n+".pem")); return string(b) }
+	// The container's bundle, as the server reads it, with root B appended: gpgsm rejects some of the system roots
+	// (alpine's and Debian's carry P-384 roots self-signed with SHA-256), and that must not fail the import.
+	system, _ := os.ReadFile(caBundle)
 	bundle := filepath.Join(keys, "bundle.crt")
-	os.WriteFile(bundle, []byte(pemOf("rootB")), 0o644)
+	os.WriteFile(bundle, append(system, []byte("\n"+pemOf("rootB"))...), 0o644)
 	defer func(b string) { caBundle = b }(caBundle)
 	caBundle = bundle
 	// The signer's home holds each leaf's key and the chain, and trusts every root, so gpgsm signs with any of them.
