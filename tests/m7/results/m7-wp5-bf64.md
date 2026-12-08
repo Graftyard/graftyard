@@ -161,7 +161,7 @@ at $4. The site, edge, CLI and image were built from main `adf9b8ea`, which has 
 logs under `tests/m7/raw/bf64-graft-m7ev2/`.
 
 BF-64 passes: every clause of its row in `build/BUILD-PLAN.md` (M7-WP5), plus graft-m7ev's registry clause. BM-7's
-"no failed write" clause, which this row carries, fails on one push of 16,581 writes in the counted window (F246). Spend was $3.63, teardown left nothing, and the idle read was $0.
+"no failed write" clause, which this row carries, fails on one push of 16,581 writes in the counted window, a push that never reached the edge (F246). Spend was $3.63, teardown left nothing, and the idle read was $0.
 
 | Time (UTC) | What |
 | --- | --- |
@@ -182,16 +182,27 @@ BF-64 passes: every clause of its row in `build/BUILD-PLAN.md` (M7-WP5), plus gr
 | Every registry row names sites 0 to 2 (`not_three`, `rows_not_three`) | **Pass:** 12320 rows for 4107 chains, every one `[0, 1, 2]`; both lists empty |
 | Configs | The nine seeded chains each have voters `#1#f0`, `#2#f1`, `#3#f2` on sites 0, 1, 2, home 0 |
 | No acknowledged write lost | Pass: `verify` read back all 18,251 acknowledged writes (17,738 comments, 513 pushes) |
-| No failed write in the counted window (BM-7) | **Fail, 1 of 16,581:** push 178 to `bf64u/r3`, sent 06:55:00, killed by the writer's 120 s git timeout. Its commit is not on main, so it was not acknowledged and nothing was lost |
+| No failed write in the counted window (BM-7) | **Fail, 1 of 16,581:** push 178 to `bf64u/r3`, sent 06:55:00, killed by the writer's 120 s git timeout. Its commit is not on main, so it was not acknowledged and nothing was lost. Its request never reached the edge (below) |
 | `placement set 7640001 solo` refused | Pass: "a Solo placement needs the install's signed evaluation flag" |
 | The vendor-signed `LeaveEvaluation` refused, and a second customer-signed one | Pass: 422 `WrongSigner`; 422 `Rejected` "LeaveEvaluation needs the evaluation flag" |
 
-**The one failed write.** Every write sent between 06:54:59 and 06:55:00 stalled for about 122 s. A comment on each of
-the three repositories took 122.4 s and was acknowledged; the push in flight hit git's 120 s timeout first. Each write
-before and after took under 6 s except three comments at 07:34:34, during step 4, which took 12 to 14 s and were acknowledged; comments' p99 over the whole run was 3.0 s. The stall fell about a minute before step 2
-(`Names`) committed, which is when that step's last shard groups cut over. Three repositories under three owners
-stalled together, so the shared dependency is likely a `Names` shard the request path reads [inference]. The install
-is gone, so F246 holds the question.
+**The one failed write.** Push 178, sent at 06:55:00.256, hit the writer's 120 s git timeout, and its commit is not on
+main. The three comments in flight measured 122.4 s, but that was the writer, not the install: it ran git with
+`execFileSync`, which blocks Node's event loop, so a comment whose answer arrived during a push was timed as long as the
+push. 476 of 514 pushes ended within 15 ms before some comment did (20 of 514 at a control offset of 5 s), and every
+write over 5 s in the run ends with a push except the three at 07:34:34. The writer now awaits git as a child process
+(F246).
+
+The edge's own records show the install was idle, not stalled (`tests/m7/raw/bf64-graft-m7ev2/f246-edge.log`). Its
+last requests before the gap were the three comments, which answered 201 within about 840 ms and ended by 06:55:01.0.
+It then served nothing until 06:57:02, when push 178's fetch-and-reset and push 179 arrived. Workers Analytics agrees:
+190 invocations in 06:54, 3 in 06:55, 0 in 06:56 and 193 in 06:57, and no edge request in the window took over 4.4 s.
+So push 178's `info/refs` never reached the edge: the two minutes passed between the orb's git and Cloudflare's front
+door, before any Graftyard code ran [measured: the edge's logs and analytics; inference: where git waited]. The sites'
+request counts fell to a few a second in the same gap, which is what an idle writer leaves.
+
+Under BF-64's rule (`build/BUILD-PLAN.md`, M7-WP5) the push is still a failed write. Its cause sits outside the
+product, though, and the writer would have retried it as push 179 at once with no lost data.
 
 **Step 4 took 35 minutes, not 5.** F251 (`73ed4f59`, after graft-m7ev) makes the owners' step scan every `Names`
 shard for `Solo` owners twice, before and after the moves: 22 batches of 100 at about 1m45s each. That accounts for
