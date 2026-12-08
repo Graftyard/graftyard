@@ -15244,7 +15244,7 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 
 ### `inbound-bound`: a member admits a client's new call before its handler runs, at a bound sized for the 128 MB isolate, 2026-12-08
 
-**Status.** Design only, at $0, the lead's GO (T-01a17bda, 2026-12-08); not built. F334. The rule is in `design/DESIGN.md`, Shape, the write path (beside `COMMIT_HOLD`), and Failure modes, `chain groups`, noisy-tenant. No format version, R number, new class, store, or account.
+**Status.** Built at $0, the lead's GO (T-01a17bda, 2026-12-08), branch `f334-bound-build`; the row after it waits for the lead's review. F334. The rule is in `design/DESIGN.md`, Shape, the write path (beside `COMMIT_HOLD`), and Failure modes, `chain groups`, noisy-tenant. No format version, R number, new class, store, or account.
 
 **Decision.**
 - **What is counted.** A member counts its handlers open for calls that carry the edge's client mark (`graftyard_lookup::CLIENT_CALL`, which an edge sets and a site script never does), on every route. The count starts before the body is read, and ends by any path, as `openbytes::held` already counts.
@@ -15307,7 +15307,13 @@ What was not true on main: a write's `resolve` read only `{"q": {"repo": name}}`
 4. **A fixed bound with no drain term:** 640 would hold a slow leader's calls up to 640 / 50 ≈ 13 s at row (5)'s drain, past every edge wait. The drain term holds them about 2 s.
 5. **A new 503 body or status for the refusal:** the existing shed shapes already carry `Retry-After`, and the operator's refusal-shape line reads them.
 
-**Evidence.** [measured] `tests/m7/results/m7-wp4-bf62.md`, "F334 row (3)", "F334 row (4)" and "F334 row (5)"; raw data in `tests/m7/raw/bf62-f334c/` to `bf62-f334e/`. [inference] The sizing above. Nothing is built yet.
+**Evidence.** [measured] `tests/m7/results/m7-wp4-bf62.md`, "F334 row (3)", "F334 row (4)" and "F334 row (5)"; raw data in `tests/m7/raw/bf62-f334c/` to `bf62-f334e/`. [inference] The sizing above.
+
+**As built** (branch `f334-bound-build`, $0):
+- **The member half** is `workers/site/src/openbytes.rs` (`ClientBound`, `inbound_limit`, `gated`), around every joined member's handler in `Member::fetch`, in product and test builds. The drain is the client calls the member answered in the ten whole seconds before the current one. A shed logs `inbound shed <route>: N client handlers open at limit L`, at most one a second, and `/stats` carries `clientBound` (open, high, limit, drain, shed). Native tests: the limit at the floor, the drain term and the cap; only a client's `/commit`, `/commit_many` and `/read` shed, the exempt routes counted, a call without the mark neither; a shed handler never polled, so no body read, input or `request` row.
+- **The edge half** is `graftyard_lookup::commit_shed` in `commit_hedged`: a shed send is sent again to the same member under the same request id after `retryAfterMs`, then the error names OVERLOADED. `api::commit_failed` turns it into 503 `Retry-After: 1`, or an Agent's 429 for issue and merge commands; an Agent push gets `gate_ng`'s `ng`, any other push 503 `Retry-After: 1` (`no_outcome`); `rest:git` objects and system commits (`commit_as`) the 503. A no-outcome without OVERLOADED keeps its reply byte for byte.
+- **Edge first** is `tests/m7/wp4/run7.sh` `edgecheck`: `install` and `ops` read the deployed edge's `/_bed/commit_shed` and stop the row unless it takes a shed `/commit` as `Overloaded`. The sites run the member half from `sites` on, but take no client call until `install`'s genesis, which runs after the check. edgeboot reads the same route on the edge's own wasm.
+- **The split** (test installs) is `x-graft-confirm` (`ms,age,pending`), `x-graft-lag` (`now,worst`) and `x-graft-cpu` (`ticks,ms`), read into the callee's slow-input line, and `confirm slow: pending Nms` from a `sync()` still pending at `CALL_DEADLINE`. Workers exposes no per-invocation CPU and moves its clocks only at I/O [doc, Workers "Performance and timers"], so `x-graft-cpu` is the ticker's wakes between two sends over the clock's ms between them: about one a TICK while the isolate runs its turns, fewer while it is stalled.
 
 **Flip.**
 - **Transit does not fall:** if the row after the build holds the leader's open client handlers under the limit and follower transit still passes `CALL_DEADLINE` at p50, the backlog was not what delayed the sends. The bound then stays for memory, and the transit claim is withdrawn.

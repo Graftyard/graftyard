@@ -163,7 +163,7 @@ pub async fn commit_system_as(
     if let Err(e) = graftyard_lookup::create(&b, chain, &record, &json!({})).await {
         return Err(crate::api::unavailable(&e));
     }
-    graftyard_lookup::commit_as(&b, chain, &record, rid, cmd).await.map_err(|e| crate::api::unavailable(&e))
+    graftyard_lookup::commit_as(&b, chain, &record, rid, cmd).await.map_err(|e| crate::api::commit_failed(&e, None))
 }
 
 /// Commits `cmd` on an owner's chain (`Authz` or `Identity`) under the owner's `Placement` record.
@@ -193,7 +193,7 @@ pub async fn commit_owner_as(
     if let Err(e) = graftyard_lookup::create(&b, chain, &record, &json!({})).await {
         return Err(crate::api::unavailable(&e));
     }
-    graftyard_lookup::commit_as(&b, chain, &record, rid, cmd).await.map_err(|e| crate::api::unavailable(&e))
+    graftyard_lookup::commit_as(&b, chain, &record, rid, cmd).await.map_err(|e| crate::api::commit_failed(&e, None))
 }
 
 /// GitHub's level name for an `Access`.

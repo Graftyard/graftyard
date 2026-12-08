@@ -933,6 +933,16 @@ fn shed_for(r: Reply, write: bool, class: Option<graftyard_git::group::ClassWire
     r
 }
 
+/// A command that gave no outcome (`commit_hedged`'s `Err(Err(_))`): one whose leader kept shedding the send before
+/// its handler (`inbound-bound`, its reason naming `graftyard_lookup::OVERLOADED`) answers as a shed row read does,
+/// 503 with `Retry-After: 1`, or for a writer of `class` Agent the 429 (`shed_for`); any other stays `unavailable`.
+pub(crate) fn commit_failed(e: &str, class: Option<graftyard_git::group::ClassWire>) -> Reply {
+    if !e.contains(graftyard_lookup::OVERLOADED) {
+        return unavailable(e);
+    }
+    shed_for(read_failed("the group's leader shed the command; retry", e), true, class)
+}
+
 /// `shed_for` with the writer's class read only when it can change the answer: a shed reply on a write. A plain user
 /// token's write is Human without a read (`crate::admission`, its actor only), so its 503 stays byte for byte.
 async fn shed_reply(c: &Ctx<'_>, who: Option<&Principal>, r: Reply) -> Reply {
@@ -1458,7 +1468,7 @@ async fn commit_issue_rid(
             Some(u) => unavailable(&format!("the repository's members do not read record format {u}")),
             None => unavailable(&format!("{e}")),
         },
-        Err(Err(e)) => unavailable(&e),
+        Err(Err(e)) => commit_failed(&e, admit.map(|a| a.class)),
     })
 }
 
@@ -2298,7 +2308,7 @@ async fn commit_merge(c: &Ctx<'_>, rd: &Read, cmd: MergeCmd, what: What) -> Resu
             Some(u) => unavailable(&format!("the repository's members do not read record format {u}")),
             None => unavailable(&format!("{e}")),
         },
-        Err(Err(e)) => unavailable(&e),
+        Err(Err(e)) => commit_failed(&e, admit.map(|a| a.class)),
     })
 }
 
@@ -4081,6 +4091,10 @@ async fn write_object(
         }
         Ok(Ok(PushOutcome::Refused(x))) => crate::agents::ref_refused(x.status, &x.err, doc),
         Ok(Ok(PushOutcome::Full(f))) => Reply::secondary_rate_limit(f.retry_after_s),
+        // `inbound-bound`: a leader that kept shedding the write answers as a shed row read does.
+        Ok(Err(crate::CommitFail::NoOutcome(e))) if e.contains(graftyard_lookup::OVERLOADED) => {
+            shed_reply(c, Some(who), commit_failed(&e, None)).await
+        }
         Ok(Ok(PushOutcome::NotLeader(_)) | Err(_)) => unavailable("the repository's group has no leader; retry"),
         Err(e) => unavailable(&format!("the object's pack: {e}")),
     })
@@ -4791,6 +4805,26 @@ mod tests {
             assert!(r.value()["message"].as_str().unwrap().contains("site release"), "{:?}", r.body);
         }
         assert!(super::parsed_rows(repo, &answer(packed.clone())).is_ok(), "a packed answer parses");
+    }
+
+    /// `inbound-bound`: a write whose leader kept shedding its command (`commit_hedged`'s error naming OVERLOADED) is
+    /// answered in a shed read's shapes: an Agent's 429 `retry-after: 1`, anyone else's 503 `Retry-After: 1`. Any other
+    /// write with no outcome keeps `unavailable`'s 503 `Retry-After: 5` byte for byte, whatever its class.
+    #[test]
+    fn a_write_its_leader_kept_shedding_gets_the_shed_shapes() {
+        use graftyard_git::group::ClassWire;
+        let shed = format!("repo:9: repo:9#1#f0: {} 250 ms", graftyard_lookup::OVERLOADED);
+        let r = super::commit_failed(&shed, Some(ClassWire::Agent));
+        assert_eq!(r, graftyard_wire::Reply::secondary_rate_limit(1));
+        for class in [None, Some(ClassWire::Human), Some(ClassWire::Bot)] {
+            let r = super::commit_failed(&shed, class);
+            assert_eq!((r.status, r.header("retry-after")), (503, Some("1")), "{class:?}");
+            assert!(r.value()["message"].as_str().unwrap().contains("shed the command"), "{:?}", r.body);
+        }
+        let missed = "repo:9: no outcome: repo:9#1#f0: missed";
+        for class in [None, Some(ClassWire::Agent)] {
+            assert_eq!(super::commit_failed(missed, class), super::unavailable(missed), "{class:?}");
+        }
     }
 
     /// A leader's `full` for an issue or merge command is GitHub's secondary rate limit, 429 with the leader's own

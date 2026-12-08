@@ -3,7 +3,7 @@
 # steps under a fresh prefix, then `row.mjs idle` (the stored feed ring across a 30-minute idle window) and
 # `row.mjs write` (the first write after it), F310's route map, and the teardown. One step per call:
 #   bash tests/m7/wp4/run7.sh <step>
-# In order: prep build push init sites appsinit siteday genesis install apps tools mint ops seed pre1 seedrows before
+# In order: prep build push init sites appsinit siteday genesis install (its edge-first check first) apps tools mint ops seed pre1 seedrows before
 # split after idle write f310 down, and `users` and `cal` (BF-62's calibration load). `chain <step> ...` runs them in order, as an
 # orb service:
 #   amp orb service start run7 --command 'bash tests/m7/wp4/run7.sh chain prep build ... f310 down'
@@ -42,6 +42,19 @@ tag() { cat "$K/tag" 2>/dev/null || echo none; }
 # A first Worker deploy can upload and then read the new Worker back as 10007 ("does not exist"); a second converges
 # (`tests/m7/wp7/m7b.sh`). Hit at `tools` in run 12 and at `ops` in the fourth calibration row's first start.
 twice() { "$@" && return 0; sleep 20; "$@"; }
+# `inbound-bound`'s edge-first read-back (`decisions/DECISIONS.md`): the deployed edge's own reading of a member's shed
+# `/commit` (`/_bed/commit_shed`): four waits of 250 ms on the same member, then 503 `Retry-After: 1`, an Agent write's
+# 429 and an Agent push's `ng`. The sites carry the member half from `sites` on, but serve no client call until
+# `install`'s genesis, which runs only after this passes; `ops` redeploys the edge and checks again.
+edgecheck() {
+  local v want='{"waits":[250,250,250,250,null],"human":[503,"1"],"agent":[429,"1"],"push":"agent admission full, retry after 1s","done":true}'
+  for _ in 1 2 3; do
+    v=$(curl -s -m 30 -H "x-bed-token: $(cat "$K/bed.token")" "$GRAFT_EDGE/_bed/commit_shed" | jq -cS 'del(.error)' 2>/dev/null)
+    [ "$v" = "$(echo "$want" | jq -cS .)" ] && { echo "edgecheck: the edge takes a shed /commit as overloaded"; return 0; }
+    sleep 10
+  done
+  echo "edgecheck: the edge does not take a shed /commit as overloaded: ${v:-no answer}"; return 1
+}
 
 # The prefix's spend in dollars, or `unknown` after five failed reads (a transient API error is not JSON).
 spend() {
@@ -134,6 +147,7 @@ install)
   # stopped once the genesis committed.
   (cd tests/m0 && wrangler secret put BED_TOKEN --name "$P-edge" <"$K/bed.token") >/dev/null 2>&1 || { echo "BED_TOKEN not set"; exit 1; }
   sleep 15
+  edgecheck || exit 1
   # F334 row (3)'s first try: the genesis POST answered an empty 404 that the edge never logged, and the same commit
   # installed at once on the next try. One more try on that answer only; the edge takes a repeated genesis as its own
   # (`graftyard install` reads a 409 with this digest as installed).
@@ -170,6 +184,7 @@ mint)
 ops)
   twice node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
   timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
+  edgecheck || exit 1
   echo "ops and the edge with --ops deployed"
   ;;
 seed) node tests/m7/wp4/seed.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$SINK" "$K/app-ids" "$K/apps/apps-register.request.json" >"$L/seed.log" 2>&1; e=$?; tail -n 2 "$L/seed.log" | scrub | cut -c1-250; exit $e ;;

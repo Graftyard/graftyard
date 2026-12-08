@@ -177,6 +177,15 @@ for auth in "" "Bearer not.a.jwt"; do
     [ "$c" = 401 ] || { echo "  FAIL: want 401"; ok=0; }
   done
 done
+# `inbound-bound`'s edge-first read-back on test builds, as `tests/m7/wp4/run7.sh` `edgecheck` reads it from the
+# deployed edge: a member's shed `/commit` is asked again four times at 250 ms, then answers a shed's shapes.
+if [ -z "${PRODUCT:-}" ]; then
+  # `inbound-bound`'s edge-first read-back, as `tests/m7/wp4/run7.sh` `edgecheck` reads it from the deployed edge.
+  want='{"agent":[429,"1"],"done":true,"human":[503,"1"],"push":"agent admission full, retry after 1s","waits":[250,250,250,250,null]}'
+  got=$(curl -s -m 30 -H 'x-bed-token: edgeboot-bed' "http://127.0.0.1:$P/_bed/commit_shed" | jq -cS 'del(.error)')
+  echo "commit_shed: $got"
+  [ "$got" = "$want" ] || { echo "  FAIL: the edge does not take a shed /commit as overloaded"; ok=0; }
+fi
 # actions-artifacts: a stored gzip body leaves the edge byte for byte with its Content-Length, through a front's
 # service binding, as a gzipped artifact file must reach `download-artifact`, which gunzips it once. With workerd's
 # default `encodeBody` the edge's answer was gzipped again: 307,964 B stored, 308,077 B chunked (`decisions/DECISIONS.md`,

@@ -378,6 +378,15 @@ pub const OPEN: &str = "x-graft-open";
 /// F334, test installs: the sender's own inbound handlers open as this call left (`Inbound`), so the callee can test
 /// a leader's inbound backlog against each call's transit.
 pub const INBOUND: &str = "x-graft-inbound";
+/// F334's churn-phase split, test installs: the sender's last finished `sync()` as `ms,age,pending`: its wall, how long
+/// ago it ended, and the age of the oldest `sync()` still pending, 0 for none (`Split::confirm`).
+pub const CONFIRM: &str = "x-graft-confirm";
+/// The sender's loop lag at the send and the worst of the last second, as `now,worst` (`Split::lag_worst`).
+pub const LAG: &str = "x-graft-lag";
+/// The sender's turns since its last send, as `wakes,ms`: its ticker's wakes and its clock's ms between the two sends.
+/// Workers exposes no per-invocation CPU time and its clocks move only at I/O [doc, Workers "Performance and timers"],
+/// so this stands in for it: about one wake a TICK while the isolate runs its turns, fewer while it does not.
+pub const CPU: &str = "x-graft-cpu";
 
 /// F334: an input that waited CALL_DEADLINE or more (`Host::reached_step`), and how many slow inputs the lines
 /// since the last one left unnamed.
@@ -392,6 +401,17 @@ pub(crate) fn slow_input_line(do_name: &str, route: &str, w: &InputWait, unnamed
             w.open.map_or(String::new(), |(b, r)| format!(", open {b}+{r}")),
             w.inbound.map_or(String::new(), |n| format!(", inbound {n}")),
         ),
+    };
+    let split = [
+        w.confirm.map(|(ms, age, p)| format!(", last sync {ms}ms ended {age}ms before, oldest pending {p}ms")),
+        w.lag.map(|(now, worst)| format!(", lag {now}ms worst {worst}ms")),
+        w.cpu.map(|(wakes, ms)| format!(", {wakes} ticks in {ms}ms")),
+    ];
+    let sender = match sender.strip_suffix(')') {
+        Some(s) if split.iter().any(Option::is_some) => {
+            format!("{s}{})", split.into_iter().flatten().collect::<String>())
+        }
+        _ => sender,
     };
     let here = w.here.map_or(String::new(), |n| format!(", {n} open here"));
     format!(
@@ -416,6 +436,10 @@ pub struct InputWait {
     pub open: Option<(u32, u32)>,
     pub inbound: Option<u32>,
     pub here: Option<u32>,
+    /// `CONFIRM`, `LAG` and `CPU`, test installs only.
+    pub confirm: Option<(u64, u64, u64)>,
+    pub lag: Option<(u64, u64)>,
+    pub cpu: Option<(u64, u64)>,
 }
 
 /// The sender's headers on a member call, as `get` reads them.
@@ -427,6 +451,9 @@ pub struct Sender<'a> {
     pub turn: Option<u64>,
     pub open: Option<&'a str>,
     pub inbound: Option<u32>,
+    pub confirm: Option<&'a str>,
+    pub lag: Option<&'a str>,
+    pub cpu: Option<&'a str>,
 }
 
 impl InputWait {
@@ -443,6 +470,12 @@ impl InputWait {
             open: pair(h.open),
             inbound: h.inbound,
             here: None,
+            confirm: h.confirm.and_then(|v| {
+                let mut x = v.splitn(3, ',').map(|n| n.parse().ok());
+                Some((x.next()??, x.next()??, x.next()??))
+            }),
+            lag: pair(h.lag),
+            cpu: pair(h.cpu),
         }
     }
 }
@@ -1730,6 +1763,8 @@ pub struct Host<F: Family> {
     /// The body bytes of requests this member is handling and of the answers they built, with their peaks
     /// (`crate::openbytes`, `/stats` `memSplit` `open`).
     pub open_bytes: Rc<crate::openbytes::OpenBytes>,
+    /// `inbound-bound`: the handlers open for client calls, the drain, and the bound (`crate::openbytes::gated`).
+    pub client_bound: Rc<crate::openbytes::ClientBound>,
     /// A restored voter's write hold, once read (`crate::lifeboat::restore_held`).
     pub restore_held: Cell<Option<bool>>,
     /// A restored voter's write gate, once read (`crate::lifeboat::restore_gated`).
@@ -1826,6 +1861,60 @@ pub struct Host<F: Family> {
     /// F74: the inbound trace's arrival numbers and open requests (`Trace::Entered`).
     #[cfg(feature = "test-faults")]
     pub inbound_log: Inbound,
+    /// F334's churn-phase split (`CONFIRM`, `LAG`, `CPU`).
+    #[cfg(feature = "test-faults")]
+    split: Rc<RefCell<Split>>,
+}
+
+/// F334's churn-phase split, test installs: what a member's sends carry of its storage confirms, its loop lag and
+/// its turns, so the callee's slow-input line tells a held output gate from a stalled isolate.
+#[cfg(any(test, feature = "test-faults"))]
+#[derive(Default)]
+pub struct Split {
+    /// The last `sync()` to end: its wall and when it ended.
+    last_sync: Option<(u64, u64)>,
+    /// Each `sync()` still pending, by its transaction's number: when it began.
+    pending: BTreeMap<u64, u64>,
+    /// The ticker's wake lateness over the last second, as `(at, lag)`.
+    lags: VecDeque<(u64, u64)>,
+    /// The ticker's wakes and the clock at the last send.
+    last_send: Option<(u64, u64)>,
+}
+
+#[cfg(any(test, feature = "test-faults"))]
+impl Split {
+    /// `CONFIRM` at `now`.
+    pub fn confirm(&self, now: u64) -> String {
+        let (ms, age) = self.last_sync.map_or((0, 0), |(ms, at)| (ms, now.saturating_sub(at)));
+        let pending = self.pending.values().min().map_or(0, |b| now.saturating_sub(*b));
+        format!("{ms},{age},{pending}")
+    }
+
+    /// A ticker wake `lag` ms late at `now`; wakes older than a second are dropped.
+    pub fn woke(&mut self, now: u64, lag: u64) {
+        self.lags.push_back((now, lag));
+        while self.lags.front().is_some_and(|(at, _)| now.saturating_sub(*at) > 1_000) {
+            self.lags.pop_front();
+        }
+    }
+
+    /// `LAG` at `now`, with `lag` the loop lag now.
+    pub fn lag_worst(&self, now: u64, lag: u64) -> String {
+        let worst = self.lags.iter().filter(|(at, _)| now.saturating_sub(*at) <= 1_000).map(|x| x.1).max();
+        format!("{lag},{}", worst.unwrap_or(0).max(lag))
+    }
+
+    /// `CPU` for a send at `now` after `wakes` ticker wakes so far: the wakes and ms since the last send.
+    pub fn sent(&mut self, now: u64, wakes: u64) -> String {
+        let (w, at) = self.last_send.replace((wakes, now)).unwrap_or((wakes, now));
+        format!("{},{}", wakes.saturating_sub(w), now.saturating_sub(at))
+    }
+}
+
+/// F334's `confirm slow` line: a `sync()` still pending CALL_DEADLINE after it began, with what it confirms.
+#[cfg(any(test, feature = "test-faults"))]
+pub(crate) fn confirm_slow_line(do_name: &str, do_id: &str, ms: u64, detail: &str) -> String {
+    format!("member {do_name} {do_id} confirm slow: pending {ms}ms; {detail}")
 }
 
 /// `n` bytes counted in a gauge for as long as this lives.
@@ -2541,6 +2630,7 @@ impl<F: Family> Host<F> {
             call_bytes: Rc::new(Cell::new(0)),
             answers: Rc::new(RefCell::new(Answers::default())),
             open_bytes: Rc::default(),
+            client_bound: Rc::default(),
             restore_held: Cell::new(None),
             restore_gate: Cell::new(None),
             #[cfg(feature = "test-faults")]
@@ -2589,6 +2679,8 @@ impl<F: Family> Host<F> {
             tick_wakes: Rc::new(Cell::new(0)),
             #[cfg(feature = "test-faults")]
             inbound_log: Inbound::default(),
+            #[cfg(feature = "test-faults")]
+            split: Rc::default(),
         });
         #[cfg(feature = "test-faults")]
         for q in crate::faults::SCHEMA {
@@ -2913,6 +3005,13 @@ impl<F: Family> Host<F> {
         let Some(unnamed) = self.stats.borrow_mut().input_waited(route, &w, now) else { return };
         let name = self.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.join.me.do_name.to_string()));
         console_log!("{}", slow_input_line(&name.unwrap_or_default(), route, &w, unnamed));
+    }
+
+    /// This member's object name and whether it leads, or empty and false before it joined.
+    fn name_leading(&self) -> (String, bool) {
+        (self.core.try_borrow().ok())
+            .and_then(|c| c.as_ref().map(|c| (c.join.me.do_name.to_string(), c.m.role() == Role::Leader)))
+            .unwrap_or_default()
     }
 
     /// F334: this member's transactions not yet seen confirmed, and the oldest one's age at `now` (`GATE`). A
@@ -3465,19 +3564,39 @@ impl<F: Family> Host<F> {
             // sync-trace: what ran in this isolate while the `sync()` was pending, and its loop lag either side.
             #[cfg(feature = "test-faults")]
             let at_begin = (h.tick_wakes.get(), h.inbound_log.entered(), h.loop_lag());
+            // F334's split: this `sync()` is pending until it ends, and named by a `confirm slow` line if it is still
+            // pending CALL_DEADLINE after it began.
+            #[cfg(feature = "test-faults")]
+            {
+                h.split.borrow_mut().pending.insert(seq, began);
+                let (split, w) = (h.split.clone(), Rc::downgrade(&h));
+                spawn_local(async move {
+                    Delay::from(raft::CALL_DEADLINE).await;
+                    let Some(h) = w.upgrade() else { return };
+                    if !split.borrow().pending.contains_key(&seq) {
+                        return;
+                    }
+                    let (name, leading) = h.name_leading();
+                    let detail = format!("{n_stmts} statements, {n_bytes} B, leader {leading}");
+                    let ms = now_ms().saturating_sub(began);
+                    console_log!("{}", confirm_slow_line(&name, &h.state.id().to_string(), ms, &detail));
+                });
+            }
             spawn_local(async move {
-                if h.state.storage().sync().await.is_err() || h.dying.get() {
+                let synced = h.state.storage().sync().await;
+                #[cfg(feature = "test-faults")]
+                {
+                    let mut s = h.split.borrow_mut();
+                    s.pending.remove(&seq);
+                    s.last_sync = synced.is_ok().then(|| (now_ms().saturating_sub(began), now_ms()));
+                }
+                if synced.is_err() || h.dying.get() {
                     return;
                 }
                 let synced_at = now_ms();
                 // Every transaction that ran before this sync began, this one and those before, is durable now.
                 h.txs.borrow_mut().retain(|(n, _)| *n > seq);
-                let (name, leading) = h
-                    .core
-                    .try_borrow()
-                    .ok()
-                    .and_then(|c| c.as_ref().map(|c| (c.join.me.do_name.to_string(), c.m.role() == Role::Leader)))
-                    .unwrap_or_default();
+                let (name, leading) = h.name_leading();
                 let detail = format!("{n_stmts} statements, {n_bytes} B, leader {leading}");
                 let wall = synced_at.saturating_sub(began);
                 if let Some(line) = slow_write_line(&name, &h.state.id().to_string(), "sync", wall, &detail) {
@@ -4175,6 +4294,11 @@ impl<F: Family> Host<F> {
             Delay::from(Duration::ZERO).await;
             let _ = h.set(TURN, &now_ms().saturating_sub(before).to_string());
             let _ = h.set(INBOUND, &self.inbound_log.open.get().to_string());
+            let now = now_ms();
+            let mut s = self.split.borrow_mut();
+            let _ = h.set(CONFIRM, &s.confirm(now));
+            let _ = h.set(LAG, &s.lag_worst(now, self.loop_lag()));
+            let _ = h.set(CPU, &s.sent(now, self.tick_wakes.get()));
         }
         let _ = h.set(crate::clock::STAMP, &self.now().to_string());
         // F334: this isolate's own clock as the call leaves, so the callee reads the call's transit
@@ -4523,7 +4647,7 @@ impl<F: Family> Host<F> {
         // that held it across one kept the whole reset member in the isolate's memory (F47).
         let w = Rc::downgrade(self);
         #[cfg(feature = "test-faults")]
-        let (tick_lag, tick_wakes) = (self.tick_lag.clone(), self.tick_wakes.clone());
+        let (tick_lag, tick_wakes, split) = (self.tick_lag.clone(), self.tick_wakes.clone(), self.split.clone());
         spawn_local(async move {
             #[cfg(feature = "test-faults")]
             let mut late = 0;
@@ -4538,6 +4662,7 @@ impl<F: Family> Host<F> {
                 {
                     late = lag;
                     tick_wakes.set(tick_wakes.get() + 1);
+                    split.borrow_mut().woke(now_ms(), lag);
                 }
                 if lag >= 20 {
                     h.trace(Trace::Lag, 0, 0, 0, lag);
@@ -5523,6 +5648,7 @@ mod tests {
             turn: Some(400),
             open: Some("5,2"),
             inbound: Some(1_400),
+            ..Default::default()
         };
         let w = super::InputWait::of(20_412, h);
         assert_eq!(
@@ -5535,7 +5661,7 @@ mod tests {
                 turn: Some(400),
                 open: Some((5, 2)),
                 inbound: Some(1_400),
-                here: None,
+                ..Default::default()
             }
         );
         let edge = super::InputWait::of(20_412, super::Sender { sent: Some(18_000), ..Default::default() });
@@ -5564,6 +5690,20 @@ mod tests {
             super::slow_input_line("repo:1#1#f1", "commit", &super::InputWait { to_step: 1_200, ..edge }, 0),
             "member repo:1#1#f1 slow input commit: transit 2412ms, to step 1200ms; 0 more since last"
         );
+        // F334's churn-phase split, as a test install's sender writes it: a held output gate (a `sync()` pending
+        // 4.9 s, a small lag) reads apart from a stalled isolate (no pending `sync()`, the lag and few ticks).
+        let split = super::Sender { confirm: Some("38,5100,4900"), lag: Some("12,40"), cpu: Some("9,1000"), ..h };
+        let gate = super::InputWait::of(20_412, split);
+        assert_eq!((gate.confirm, gate.lag, gate.cpu), (Some((38, 5_100, 4_900)), Some((12, 40)), Some((9, 1_000))));
+        assert_eq!(
+            super::slow_input_line("repo:1#1#f0", "raft", &super::InputWait { to_step: 3, ..gate }, 0),
+            "member repo:1#1#f0 slow input raft: transit 2412ms (sender: queued 250ms before its fetch, gate 3 tx, \
+             oldest 2100ms, turn 400ms, open 5+2, inbound 1400, last sync 38ms ended 5100ms before, oldest pending \
+             4900ms, lag 12ms worst 40ms, 9 ticks in 1000ms), to step 3ms; 0 more since last"
+        );
+        let torn = super::Sender { confirm: Some("38,5100"), lag: Some("x"), cpu: None, ..h };
+        let torn = super::InputWait::of(20_412, torn);
+        assert_eq!((torn.confirm, torn.lag, torn.cpu), (None, None, None), "a malformed header is left out");
         // Each input counts under its route; a line goes out for an input of CALL_DEADLINE or more on transit or to
         // step, at most one a SLOW_INPUT_LOG_MS, naming the slow inputs it skipped meanwhile.
         let iw = |transit, to_step| super::InputWait { transit, to_step, ..Default::default() };
@@ -5907,6 +6047,31 @@ mod tests {
     }
 
     /// An alarm whose invocation never ran (canceled) is re-armed once it is overdue, not left as the sooner one.
+    /// F334's split: `CONFIRM` names the last finished `sync()` and the oldest still pending, `LAG` the worst wake of
+    /// the last second, and `CPU` the ticks between two sends.
+    #[test]
+    fn the_split_headers_read_the_last_sync_the_oldest_pending_the_worst_lag_and_the_ticks() {
+        let mut s = super::Split::default();
+        assert_eq!(s.confirm(1_000), "0,0,0", "nothing synced or pending yet");
+        s.pending.insert(4, 1_000);
+        s.pending.insert(5, 1_300);
+        s.last_sync = Some((40, 900));
+        assert_eq!(s.confirm(3_000), "40,2100,2000", "the oldest pending began at 1,000");
+        s.pending.remove(&4);
+        assert_eq!(s.confirm(3_000), "40,2100,1700");
+        s.woke(1_000, 700);
+        s.woke(1_500, 30);
+        s.woke(2_100, 5);
+        assert_eq!(s.lag_worst(2_100, 0), "0,30", "the 700 ms wake is over a second old");
+        assert_eq!(s.lag_worst(2_100, 90), "90,90", "the lag now counts toward the worst");
+        assert_eq!(s.sent(5_000, 40), "0,0", "the first send has no last one");
+        assert_eq!(s.sent(6_000, 49), "9,1000");
+        assert_eq!(
+            super::confirm_slow_line("repo:1#1#f0", "ab12", 1_250, "31 statements, 18000 B, leader true"),
+            "member repo:1#1#f0 ab12 confirm slow: pending 1250ms; 31 statements, 18000 B, leader true"
+        );
+    }
+
     /// F74's loop lag: a stopped ticker reads 0; a running one reads the larger of its last wake's lateness and how
     /// overdue its pending tick is, so a stall shows while it lasts, not only after the tick that ends it.
     #[test]

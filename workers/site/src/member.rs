@@ -690,7 +690,14 @@ impl DurableObject for Member {
         };
         // Every request a joined member handles holds its body and its answer's bytes in `open_bytes` until it ends.
         let body = req.headers().get("content-length").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
-        each!(&h, x => crate::openbytes::held(&x.open_bytes, body, answer_len, Routes { host: x.clone() }.fetch(req, url)).await)
+        // `inbound-bound`: a client's new command or read past the bound is shed here, before its body is read.
+        let client = req.headers().has(graftyard_lookup::CLIENT_CALL).unwrap_or(false);
+        let path = url.path().to_owned();
+        each!(&h, x => {
+            let r = Routes { host: x.clone() };
+            let held = crate::openbytes::held(&x.open_bytes, body, answer_len, r.fetch(req, url));
+            crate::openbytes::gated(&x.client_bound, &path, client, |line| r.inbound_shed(line), held).await
+        })
     }
 
     async fn alarm(&self) -> Result<Response> {
@@ -1517,6 +1524,7 @@ impl<F: Family> Routes<F> {
         let header = |k: &str| req.headers().get(k).ok().flatten();
         let sent = header(host::SENT).or(stamp.clone()).and_then(|v| v.parse::<u64>().ok());
         let (gate, open) = (header(host::GATE), header(host::OPEN));
+        let (confirm, lag, cpu) = (header(host::CONFIRM), header(host::LAG), header(host::CPU));
         #[cfg_attr(not(feature = "test-faults"), allow(unused_mut))]
         let mut wait = host::InputWait::of(
             arrived,
@@ -1527,6 +1535,9 @@ impl<F: Family> Routes<F> {
                 turn: header(host::TURN).and_then(|v| v.parse().ok()),
                 open: open.as_deref(),
                 inbound: header(host::INBOUND).and_then(|v| v.parse().ok()),
+                confirm: confirm.as_deref(),
+                lag: lag.as_deref(),
+                cpu: cpu.as_deref(),
             },
         );
         // F334: this member's own open handlers as this one began, so a slow input tells the callee's backlog from its
@@ -2259,6 +2270,16 @@ impl<F: Family> Routes<F> {
         self.host.mark_mem();
         Ok(Response::from_stream(held_body(br#"{"value":"#.to_vec(), value, tail, (held, counted)))?
             .with_headers(headers))
+    }
+
+    /// `inbound-bound`: a client's new command or read shed before its handler (`crate::openbytes::gated`): the shed
+    /// read's answer, which the edge asks the same member again after, and the `inbound shed` line when one is due.
+    fn inbound_shed(&self, line: Option<String>) -> Result<Response> {
+        if let Some(line) = line {
+            let name = self.host.core.try_borrow().ok().and_then(|c| c.as_ref().map(|c| c.join.me.do_name.to_string()));
+            console_log!("member {} {line}", name.unwrap_or_default());
+        }
+        self.reply(graftyard_lookup::overloaded_reply(OVERLOAD_RETRY_MS))
     }
 
     fn reply(&self, mut v: Value) -> Result<Response> {
@@ -3064,6 +3085,8 @@ impl<F: Family> Routes<F> {
                 v["peers"] = json!(s.peers);
             }
             v["busyPages"] = json!(s.busy_pages);
+            // `inbound-bound`: client handlers open now and at most, the bound, its drain, and the calls shed.
+            v["clientBound"] = self.host.client_bound.sample(now_ms());
             v["export"] = self.export_json(s.export_reports);
             v["readsBy"] = json!(s.reads_by);
             v["removedReads"] = json!(s.removed_reads);
@@ -3088,6 +3111,7 @@ impl<F: Family> Routes<F> {
             if reset {
                 s.reset();
                 self.host.open_bytes.reset();
+                self.host.client_bound.reset();
             }
             return Response::from_json(&v);
         }
@@ -3135,6 +3159,7 @@ impl<F: Family> Routes<F> {
             "hops": s.hops,
         });
         v["shedBy"] = shed_by_json(&s.shed_by);
+        v["clientBound"] = self.host.client_bound.sample(now_ms());
         v["export"] = self.export_json(s.export_reports);
         v["removedReads"] = json!(s.removed_reads);
         // B0-35's instruments: the network's test-merge budget as its shard last reported it, and this leader's
@@ -3172,6 +3197,7 @@ impl<F: Family> Routes<F> {
         if reset {
             s.reset();
             self.host.open_bytes.reset();
+            self.host.client_bound.reset();
         }
         Response::from_json(&v)
     }
