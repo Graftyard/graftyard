@@ -40,7 +40,10 @@
 #   endby     END_BY 1000 s away and WINDOW_AT 600 s away: refused before any step;
 #   joinfail  the destination's site c add fails every time (a join's 500): dst stops after 3 tries, no genesis;
 #   rttmiss   the first latency check leaves a pair unmeasured: one more `sites add` measures it, the row runs on;
-#   rttnever  the pair is never measured: dst stops after 2 more checks, no genesis.
+#   rttnever  the pair is never measured: dst stops after 2 more checks, no genesis;
+#   afterhold WINDOW_AFTER_HOLD 20 s and a zone clearance file written 5 s into hold's wait: the window opens after
+#             both, and reverts;
+#   nozone    no clearance (a stale one removed at the start): no window, no PUT, teardown.
 #   DRIVER=f309b bash tests/m7/wp7/chaindrill.sh       (G= the graftyard binary; default target/release/graftyard)
 set -uo pipefail
 src=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -371,6 +374,27 @@ if [ "${DRIVER:-f309}" = f309b ]; then
   check rttnever 1 "dst: a site pair is still unmeasured after 2 more latency checks; no genesis|chain: exit 1, tearing down" "MARK T2|w0: PUT" "$rc"
   boat_ok rttnever 1
   [ "$(tries)" = 3 ] && [ "$(dg rttnever)" = 0 ] || { echo "  rttnever: $(tries) adds of site c, $(dg rttnever) geneses"; fail=1; }
+
+  # afterhold: the window 20 s after the pair reaches hold (WINDOW_AFTER_HOLD), opened only once the zone's clearance
+  # file appears; the stub operator writes it 5 s after hold starts waiting for it. w0 must come after both.
+  fresh afterhold; Z=$D/zone-afterhold
+  ( for _ in $(seq 900); do grep -q "waiting for the zone's clearance" "$L/marks.log" 2>/dev/null && break; sleep 1; done
+    sleep 5; echo "WP3: no terraform on the zone until the window closes" >"$Z" ) &
+  rc=$(WINDOW_AFTER_HOLD=20 ZONE_OK=$Z runb afterhold ok)
+  check afterhold 0 "hold: window set to|hold: zone cleared: WP3|hold: released|$win|chain: done" "no window" "$rc"
+  boat_ok afterhold 1
+  wa=$(cat "$L/window-at" 2>/dev/null); w0=$(grep -m1 'MARK w0: PUT' "$L/marks.log" | cut -c1-20); zc=$(grep -m1 'zone cleared' "$L/marks.log" | cut -c1-20)
+  hs=$(grep -m1 'MARK hold: window set' "$L/marks.log" | cut -c1-20)
+  if [ -n "$wa" ] && [ -n "$w0" ] && [ "$(date -u -d "$w0" +%s)" -ge "$(date -u -d "$wa" +%s)" ] && [ "$(date -u -d "$w0" +%s)" -ge "$(date -u -d "$zc" +%s)" ] \
+    && [ $(( $(date -u -d "$wa" +%s) - $(date -u -d "$hs" +%s) )) -ge 19 ]; then
+    echo "  afterhold: hold at $hs, window $wa, cleared $zc, w0 $w0"
+  else echo "  afterhold: hold ${hs:-none}, window ${wa:-none}, cleared ${zc:-none}, w0 ${w0:-none}"; fail=1; fi
+  # nozone: no clearance by the window's time and grace: no window, no PUT, teardown; a stale clearance from an earlier
+  # run is removed at the chain's start and opens nothing.
+  fresh nozone; Z=$D/zone-nozone; echo stale >"$Z"
+  rc=$(WINDOW_AFTER_HOLD=3 WINDOW_GRACE=3 ZONE_OK=$Z runb nozone ok)
+  check nozone 1 "hold: waiting for the zone's clearance|no zone clearance by|chain: exit 1, tearing down" "w0: PUT|window-pre:|zone cleared" "$rc"
+  boat_ok nozone 1
 
   fresh endby; mkdir -p "$L"
   out=$(cd "$R" && END_BY=$(date -u -d "@$(( $(date +%s) + 1000 ))" +%FT%TZ) WINDOW_AT=$(date -u -d "@$(( $(date +%s) + 600 ))" +%FT%TZ) \
