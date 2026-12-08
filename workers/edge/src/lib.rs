@@ -5951,6 +5951,9 @@ async fn serve(
     if path == scim::SETTING_PATH {
         return scim::setting(&c, &mut req).await;
     }
+    if let Some(r) = rules::smime_roots(&c, &mut req, &path).await? {
+        return Ok(r);
+    }
     if let Some(r) = Box::pin(export::route(&c, &mut req, &path)).await? {
         return Ok(r);
     }

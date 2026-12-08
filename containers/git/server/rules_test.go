@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -14,7 +15,8 @@ import (
 
 // M7-WP11's /rules with real keys: CODEOWNERS's last matching line owns a path, and only changed paths' lines are
 // answered; a commit is signed only by a key passed for its committer, under GPG, SSH, and S/MIME, and an unsigned
-// commit or one signed by another account's key is not.
+// commit or one signed by another account's key is not. S/MIME (F227) trusts the CA bundle and the install's roots,
+// through an intermediate the signature carries, and only a certificate whose subjectAltName is the committer's.
 
 func tool(t *testing.T, name string) {
 	if _, err := exec.LookPath(name); err != nil {
@@ -81,20 +83,54 @@ func TestRules(t *testing.T) {
 	malFpr, malPub := gpgKey("Mallory <mallory@example.com>")
 	sh(t, keys, nil, "", "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "devon", "-C", "devon")
 	devonPub, _ := os.ReadFile(filepath.Join(keys, "devon.pub"))
-	sh(t, keys, nil, "", "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "sam.key", "-out", "sam.pem",
-		"-days", "30", "-subj", "/CN=Sam/emailAddress=sam@example.com", "-addext", "subjectAltName=email:sam@example.com",
-		"-addext", "extendedKeyUsage=emailProtection")
-	sh(t, keys, nil, "", "openssl", "pkcs12", "-export", "-inkey", "sam.key", "-in", "sam.pem", "-out", "sam.p12",
-		"-passout", "pass:")
-	sh(t, keys, genv, "", "gpgsm", "--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--import", "sam.p12")
-	samFpr := ""
-	for _, l := range strings.Split(sh(t, keys, genv, "", "gpgsm", "--with-colons", "--list-secret-keys"), "\n") {
-		if f := strings.Split(l, ":"); f[0] == "fpr" && samFpr == "" {
-			samFpr = f[9]
-		}
+	// S/MIME: root A (the install's) -> an intermediate -> sam's leaf, and a leaf naming sam only in its subject; root
+	// B in the CA bundle -> a leaf for sam; root C nowhere -> a leaf for sam.
+	os.WriteFile(filepath.Join(keys, "x.cnf"), []byte("[ca]\nbasicConstraints=critical,CA:TRUE\n"+
+		"keyUsage=critical,keyCertSign,cRLSign\n[sam]\nbasicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\n"+
+		"extendedKeyUsage=emailProtection\nsubjectAltName=email:sam@example.com\n[other]\nbasicConstraints=CA:FALSE\n"+
+		"keyUsage=critical,digitalSignature\nextendedKeyUsage=emailProtection\nsubjectAltName=email:sal@example.com\n[upper]\nbasicConstraints=CA:FALSE\n"+
+		"keyUsage=critical,digitalSignature\nextendedKeyUsage=emailProtection\nsubjectAltName=email:SAM@Example.COM\n"), 0o600)
+	ossl := func(args ...string) { sh(t, keys, nil, "", "openssl", args...) }
+	for _, r := range []string{"rootA", "rootB", "rootC"} {
+		ossl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", r+".key",
+			"-out", r+".pem", "-days", "30", "-subj", "/CN="+r, "-extensions", "ca", "-config", "x.cnf")
 	}
-	os.WriteFile(filepath.Join(gnupg, "trustlist.txt"), []byte(samFpr+" S relax\n"), 0o600)
-	samPem, _ := os.ReadFile(filepath.Join(keys, "sam.pem"))
+	issue := func(name, by, ext, subj string) {
+		ossl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", name+".key",
+			"-out", name+".csr", "-subj", subj, "-config", "x.cnf")
+		ossl("x509", "-req", "-in", name+".csr", "-CA", by+".pem", "-CAkey", by+".key", "-CAcreateserial", "-days", "30",
+			"-extfile", "x.cnf", "-extensions", ext, "-out", name+".pem")
+	}
+	issue("int", "rootA", "ca", "/CN=Intermediate")
+	issue("sam", "int", "sam", "/CN=Sam")
+	issue("sal", "int", "other", "/CN=Sam/emailAddress=sam@example.com")
+	issue("samU", "int", "upper", "/CN=Sam U")
+	issue("samB", "rootB", "sam", "/CN=Sam B")
+	issue("samC", "rootC", "sam", "/CN=Sam C")
+	pemOf := func(n string) string { b, _ := os.ReadFile(filepath.Join(keys, n+".pem")); return string(b) }
+	bundle := filepath.Join(keys, "bundle.crt")
+	os.WriteFile(bundle, []byte(pemOf("rootB")), 0o644)
+	defer func(b string) { caBundle = b }(caBundle)
+	caBundle = bundle
+	// The signer's home holds each leaf's key and the chain, and trusts every root, so gpgsm signs with any of them.
+	smFpr := map[string]string{}
+	var signerTrust strings.Builder
+	for _, n := range []string{"rootA", "rootB", "rootC", "int"} {
+		sh(t, keys, genv, pemOf(n), "gpgsm", "--batch", "--import")
+	}
+	for _, n := range []string{"rootA", "rootB", "rootC"} {
+		f := sh(t, keys, nil, "", "openssl", "x509", "-in", n+".pem", "-noout", "-fingerprint", "-sha1")
+		fmt.Fprintf(&signerTrust, "%s S relax\n", strings.ReplaceAll(strings.SplitN(f, "=", 2)[1], ":", ""))
+	}
+	os.WriteFile(filepath.Join(gnupg, "trustlist.txt"), []byte(signerTrust.String()), 0o600)
+	for _, n := range []string{"sam", "sal", "samU", "samB", "samC"} {
+		ossl("pkcs12", "-export", "-inkey", n+".key", "-in", n+".pem", "-out", n+".p12", "-passout", "pass:")
+		sh(t, keys, genv, "", "gpgsm", "--batch", "--pinentry-mode", "loopback", "--passphrase", "", "--import", n+".p12")
+		f := sh(t, keys, nil, "", "openssl", "x509", "-in", n+".pem", "-noout", "-fingerprint", "-sha1")
+		smFpr[n] = strings.ReplaceAll(strings.SplitN(f, "=", 2)[1], ":", "")
+	}
+	samFpr := smFpr["sam"]
+	roots := []string{pemOf("rootA")}
 
 	// The base: CODEOWNERS under .github, which wins over a root one.
 	base := commitMsg(t, wt, map[string]string{
@@ -129,10 +165,10 @@ func TestRules(t *testing.T) {
 	all := map[string]signerKeys{
 		"mona@example.com":  {Gpg: []string{monaPub}},
 		"devon@example.com": {Ssh: []string{string(devonPub)}},
-		"sam@example.com":   {Smime: []string{string(samPem)}},
+		"sam@example.com":   {X509: true},
 	}
 
-	o := rules(t, s.URL, rulesReq{Base: base, Head: smC, Keys: all})
+	o := rules(t, s.URL, rulesReq{Base: base, Head: smC, Keys: all, Roots: roots})
 	// docs/x.md -> /docs/ (mona, org/docs); b.go -> *.go (gophers); docs/old/y.md -> /docs/old/, which owns nothing.
 	got, _ := json.Marshal(o.Owners)
 	want := `[{"pattern":"*.go","owners":["@gophers"]},{"pattern":"/docs/","owners":["@mona","@org/docs"]}]`
@@ -164,7 +200,7 @@ func TestRules(t *testing.T) {
 				k[e] = v
 			}
 		}
-		if o := rules(t, s.URL, rulesReq{Base: base, Head: smC, Keys: k}); o.Signed || o.Unsigned != c {
+		if o := rules(t, s.URL, rulesReq{Base: base, Head: smC, Keys: k, Roots: roots}); o.Signed || o.Unsigned != c {
 			t.Fatalf("without %s's key: %+v, want unsigned at %s", who, o, c)
 		}
 	}
@@ -196,6 +232,32 @@ func TestRules(t *testing.T) {
 	}
 	if o := rules(t, s.URL, rulesReq{Base: unsigned, Head: own, Keys: both}); o.Signed || o.Unsigned != forged2 {
 		t.Fatalf("mallory's key on mona's commit, both keys passed: %+v", o)
+	}
+	// S/MIME, one commit each by sam: which root, which certificate, and whether the edge marked the address.
+	sam := map[string]signerKeys{"sam@example.com": {X509: true}}
+	prev := own
+	for _, c := range []struct {
+		name, cert, committer string
+		roots                 []string
+		keys                  map[string]signerKeys
+		signed                bool
+	}{
+		{"root A not passed", "sam", "sam@example.com", nil, sam, false},
+		{"root A as the install's", "sam", "sam@example.com", roots, sam, true},
+		{"the address not marked x509", "sam", "sam@example.com", roots, map[string]signerKeys{"sam@example.com": {}}, false},
+		{"another account's address marked", "sam", "sam@example.com", roots, map[string]signerKeys{"sal@example.com": {X509: true}}, false},
+		{"root B in the CA bundle", "samB", "sam@example.com", nil, sam, true},
+		{"root C trusted nowhere", "samC", "sam@example.com", roots, sam, false},
+		{"sam only in the subject, sal in the SAN", "sal", "sam@example.com", roots, sam, false},
+		{"the SAN in another case", "samU", "sam@example.com", roots, sam, true},
+		{"the committer address in another case", "sam", "Sam@Example.COM", roots, sam, true},
+	} {
+		h := commitAs(c.committer, "x509", smFpr[c.cert], map[string]string{"s/" + c.cert: c.name})
+		push()
+		if o := rules(t, s.URL, rulesReq{Base: prev, Head: h, Keys: c.keys, Roots: c.roots}); o.Signed != c.signed {
+			t.Errorf("%s: signed %v, want %v (%+v)", c.name, o.Signed, c.signed, o)
+		}
+		prev = h
 	}
 	// A path only `*` matches is owned by its line.
 	if o := rules(t, s.URL, rulesReq{Base: forged, Head: unsigned, Keys: all}); len(o.Owners) != 1 ||
