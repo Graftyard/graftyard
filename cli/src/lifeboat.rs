@@ -92,10 +92,15 @@ pub fn init(config: &Path, a: InitArgs) -> Res<()> {
     let key = public_key(&seed);
     let a2 = post_signed(&t, &edge, ReleaseEntry::LifeboatAdd { host: a.host.into(), key }, &customer)?;
     println!("LifeboatAdd {} key {}: {}", a.host, key.hex(), answer_line(&a2));
-    let registered = matches!(a2, Answer::Created { .. })
-        || matches!(&a2, Answer::Refused { message, .. } if message.contains("already registered"));
-    if !registered {
+    let again = matches!(&a2, Answer::Refused { message, .. } if message.contains("already registered"));
+    if !again && !matches!(a2, Answer::Created { .. }) {
         return Err("the group did not register the lifeboat".into());
+    }
+    // F338: a host registered before holds the key of its first init. A `lifeboat.key` other than that one (lost, or
+    // a new directory) would sign every pull under a key the edge does not hold: 401 for good, the packs owed. One
+    // signed export read proves which: the edge verifies it under the registered key only.
+    if again {
+        registered_key_signs(&edge, a.host, &seed, &key_path)?;
     }
     let anchor = t.anchor()?;
     // The genesis the sites hold, checked here against install.toml's committed digest and later, by the copy's
@@ -125,6 +130,45 @@ pub fn init(config: &Path, a: InitArgs) -> Res<()> {
     println!("wrote {} and {} (0600)", out.display(), key_path.display());
     Ok(())
 }
+
+/// Whether `seed` is the key the install registered for `host`: a lifeboat's signed read of the `Release` chain's
+/// first entry, which the edge answers only under the registered key (`graftyard_identity::lifeboat::verify`). A 401
+/// is asked again after `KEY_CHECK_WAIT`, twice: an edge isolate's view can hold the group from before the host's
+/// `LifeboatAdd` for up to `POINTER_TTL`.
+fn registered_key_signs(edge: &str, host: &str, seed: &[u8; 32], key_path: &Path) -> Res<()> {
+    use graftyard_identity::lifeboat;
+    let path = format!("{}/chains/release/entries?from=1&limit=1", graftyard_git::export::EXPORT_PREFIX);
+    let url = format!("{}{path}", edge.trim_end_matches('/'));
+    for try_ in 1..=3 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
+        let s = lifeboat::sign(seed, host, graftyard_types::Timestamp(now.as_millis() as u64), "GET", &path);
+        let r = ureq::get(&url)
+            .set(lifeboat::HOST_HEADER, &s.host)
+            .set(lifeboat::AT_HEADER, &s.at.0.to_string())
+            .set(lifeboat::SIG_HEADER, &s.sig)
+            .set("user-agent", "graftyard-cli")
+            .call();
+        match r {
+            Ok(_) => return Ok(()),
+            Err(ureq::Error::Status(401, _)) if try_ < 3 => std::thread::sleep(KEY_CHECK_WAIT),
+            Err(ureq::Error::Status(401, _)) => break,
+            Err(ureq::Error::Status(s, _)) => {
+                return Err(format!("{host} is registered, and GET {url} answered {s}: run again"));
+            }
+            Err(e) => return Err(format!("{host} is registered, and GET {url} failed ({e}): run again")),
+        }
+    }
+    Err(format!(
+        "{} is not the key {host} was registered with (the edge refused a read signed with it, 401): restore that \
+         lifeboat.key, or `graftyard lifeboat remove` the host and run init again",
+        key_path.display()
+    ))
+}
+
+#[cfg(not(test))]
+const KEY_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(test)]
+const KEY_CHECK_WAIT: std::time::Duration = std::time::Duration::from_millis(1);
 
 pub fn remove(config: &Path, host: &str, key: &Path, edge: Option<&str>) -> Res<()> {
     let t = InstallToml::load(config)?;
@@ -976,5 +1020,68 @@ mod tests {
         assert!(!ok && out.is_empty(), "{out}");
         assert!(err.contains("under 3 x the") && err.contains("give --git-data a larger disk"), "{err}");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// F338: `init` on a host the group already registered goes on only when the kept `lifeboat.key` is the
+    /// registered one. The stub edge answers the `LifeboatAdd` "already registered", then verifies the signed check
+    /// read under the key the host was registered with, as the edge's `lifeboat_claims` does: a new seed is refused
+    /// after its retries and init writes no `lifeboat.json`; the registered seed passes to the genesis check.
+    #[test]
+    fn init_refuses_a_lifeboat_key_other_than_the_registered_one() {
+        use graftyard_identity::lifeboat;
+        use graftyard_types::Timestamp;
+
+        use crate::config::hex;
+        use crate::genesis::tests::{install_toml, key_file, scratch, serve};
+        use graftyard_release::public_key;
+
+        let registered = [7u8; 32];
+        let dir = scratch();
+        let config = install_toml(&dir, &[1; 32]);
+        let customer = key_file(&dir, "customer.key", &[1; 32], false);
+        let boat = dir.join("boat");
+        let edge_for = |n: usize| {
+            serve(n, move |seen| {
+                if seen.line.starts_with("POST ") {
+                    return (
+                        422,
+                        r#"{"message": "lifeboat lifeboat.test is already registered", "refusal": "Refused"}"#.into(),
+                    );
+                }
+                let h = |k: &str| seen.headers.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+                let path = seen.line.split(' ').nth(1).unwrap_or_default();
+                let key = public_key(&registered);
+                let ok = lifeboat::verify(
+                    h(lifeboat::HOST_HEADER),
+                    h(lifeboat::AT_HEADER),
+                    h(lifeboat::SIG_HEADER),
+                    "GET",
+                    path,
+                    Timestamp(
+                        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
+                    ),
+                    |host| (host == "lifeboat.test").then_some(key),
+                );
+                if ok.is_ok() { (200, "[]".into()) } else { (401, r#"{"message": "Bad credentials"}"#.into()) }
+            })
+        };
+        let args = |edge: &'static str| super::InitArgs {
+            host: "lifeboat.test",
+            key: &customer,
+            dir: &boat,
+            edge: Some(edge),
+            genesis: Box::leak(dir.join("genesis.signed").into_boxed_path()),
+        };
+        // A new seed: one POST and three signed reads, each 401.
+        let (url, _seen) = edge_for(4);
+        let err = super::init(&config, args(Box::leak(url.into_boxed_str()))).unwrap_err();
+        assert!(err.contains("is not the key lifeboat.test was registered with"), "{err}");
+        assert!(!boat.join("lifeboat.json").exists());
+        // The registered seed: one POST and one read, then init goes on to the genesis, which this test has none of.
+        std::fs::write(boat.join("lifeboat.key"), hex(&registered)).unwrap();
+        let (url, _seen) = edge_for(2);
+        let err = super::init(&config, args(Box::leak(url.into_boxed_str()))).unwrap_err();
+        assert!(err.contains("genesis.signed"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

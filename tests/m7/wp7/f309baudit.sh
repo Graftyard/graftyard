@@ -25,8 +25,8 @@ G=${G:-$root/target/release/graftyard}; WD=$root/tests/m0/node_modules/.bin/work
 LBUILDS=${LBUILDS:-$HOME/.cache/m7l/lifeboat}
 F=${F:-http://127.0.0.1:8797}
 D=$(mktemp -d); ok=1
-# Its own lifeboat host per run: `lifeboat init` takes "already registered" as registered, and a new seed then signs
-# under a key the edge does not hold (401 on every pull, the packs owed for good).
+# Its own lifeboat host per run: a host an earlier run registered holds that run's key, which `lifeboat init` refuses to
+# replace (F338).
 BOATH=lifeboat.audit-$(date +%s).test
 pass() { echo "ok   $*"; }
 fail() { echo "FAIL $*"; ok=0; }

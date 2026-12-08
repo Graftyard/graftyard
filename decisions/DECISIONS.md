@@ -15938,3 +15938,35 @@ self-hosted install; then it joins `SEALED_NEEDS` until that intent exists.
 **Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_chain_first_carried_past_its_gc_start_still_strips_its_inline_entries`: the feed carries the chain from 17, the backfill of 1 to 16 runs after, and entries 20 to 29 are tracked and stripped a window after the install's 410; it fails without the deferral (`tracked` empty).
 
 **Flip.** If a deferred chain's later objects grow past what one pass can read again (a backfill owed for days on a busy repository), absorb its rows from the backfill's own reads instead and keep only the keys' count.
+
+### `lifeboat-init-key`: `lifeboat init` on a registered host refuses a `lifeboat.key` the edge does not accept, 2026-12-08
+
+**Status.** Built at $0 on branch `m7-lifeboatbed-check4` (F338), the lead's request after graft-m7l's starts.
+
+**Decision.** When `LifeboatAdd` answers that the host is already registered, `graftyard lifeboat init` signs one export
+read (`GET /api/graftyard/v1/export/chains/release/entries?from=1&limit=1`) with the directory's `lifeboat.key`, as the
+puller signs its pulls, and goes on only if the edge answers it. A 401 is asked twice more, 5 s apart, for an edge
+isolate whose `Release` view predates the add. A 401 after that refuses, naming the key file and the two ways out:
+restore the registered `lifeboat.key`, or `graftyard lifeboat remove` the host and run init again. Any other answer
+refuses with "run again". A first registration (201) is unchanged.
+
+**Why.** Before, init took "already registered" as success. A directory with no `lifeboat.key`, or a new one, made a
+new seed, wrote it and a `lifeboat.json` naming its key, and the bundle then signed every pull under a key the install
+did not hold: every pull 401, the packs owed for good, and nothing said why. `tests/m7/wp7/f309baudit.sh` had to give
+each run its own host to get round it.
+
+**What it beat.**
+- **Reading the registered key from the `Release` view.** The view's `lifeboats` lists hosts with their last decoder
+  and seen time, not their keys, and the route that serves it is a test route. The signed read asks the edge the one
+  question that matters, with the check the puller will meet.
+- **Replacing the key in place** (a new `LifeboatAdd` for a registered host). The group refuses it by design: the host's
+  key signs its decoder reports and its pulls, and a silent swap would hide a stolen directory.
+
+**Evidence.** [measured, native, $0] `cli/src/lifeboat.rs`, `init_refuses_a_lifeboat_key_other_than_the_registered_one`:
+against a stub edge that answers the add "already registered" and verifies the signed read under the registered key with
+`graftyard_identity::lifeboat::verify`, a new seed is refused after three reads and no `lifeboat.json` is written; the
+registered seed goes on to the genesis check. With the check removed, the test fails.
+
+**Flip.** The `Release` view serves each registered host's key on a product route; then init compares keys without a
+read. Or `LifeboatAdd` gains a key rotation signed by the old key and the customer key; then init offers it instead of
+refusing.

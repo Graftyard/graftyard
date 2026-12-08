@@ -341,6 +341,9 @@ for c in chains:
         n = m["inbound"].get("/log_rows", 0)
         if m["role"] == "leader" or f"{c}@{m['site']}" in before:
             leader_reads += n
+            # Which member, and whether it led as the window started or only at the end (an election in the window).
+            at = f"{c}@{m['site']}"
+            if n: print(f"  {at}: {n} /log_rows, led at start {at in before}, role now {m['role']}")
         else:
             follower_reads += n
 good = leader_reads == 0 and follower_reads > 0
