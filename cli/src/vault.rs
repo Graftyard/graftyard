@@ -31,8 +31,7 @@ use crate::config::{InstallToml, Res, hex, now, random, read_private_key, read_p
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 pub const TOKEN_VAR: &str = "CLOUDFLARE_VAULT_API_TOKEN";
-pub const LOCK_DAYS: u64 = 35;
-pub const LOCKED: [&str; 4] = ["feed/", "entries/", "snapshot/", "pack/"];
+pub use graftyard_vault::{LOCK_DAYS, LOCKED};
 const COMPAT_DATE: &str = "2026-10-01";
 const PULL_CRON: &str = "* * * * *";
 
@@ -488,7 +487,7 @@ mod tests {
         assert_eq!(bucket, json!({ "name": "graft-vault", "locationHint": "enam" }));
         let lock: Value = serde_json::from_slice(find("PUT", "/r2/buckets/graft-vault/lock").unwrap()).unwrap();
         let rules = lock["rules"].as_array().unwrap();
-        assert_eq!(rules.len(), 4);
+        assert_eq!(rules.len(), 5);
         let prefixes: Vec<&str> = rules.iter().map(|r| r["prefix"].as_str().unwrap()).collect();
         assert_eq!(prefixes, LOCKED);
         for rule in rules {
@@ -573,7 +572,7 @@ mod tests {
         let lock = log.iter().find(|(m, p, _)| m == "PUT" && p == "/r2/buckets/graft-vault/lock").unwrap();
         let lock: Value = serde_json::from_slice(&lock.2).unwrap();
         let rules = lock["rules"].as_array().unwrap();
-        assert_eq!(rules.len(), 5);
+        assert_eq!(rules.len(), 6);
         assert!(rules.contains(&keep));
         let pack = rules.iter().find(|r| r["id"] == json!("vault-pack-35d")).unwrap();
         assert_eq!(pack["condition"]["maxAgeSeconds"], json!(3_024_000));

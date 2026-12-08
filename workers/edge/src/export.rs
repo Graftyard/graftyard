@@ -332,7 +332,43 @@ async fn archive_rows(
                 break;
             }
         }
-        return Ok(rows.rows);
+        // A stripped object's inline packs, each from this bucket, else the other (M7-WP15, F230).
+        let chain = key.parse::<R2Key>().ok().and_then(|k| match k {
+            R2Key::Archive { chain, .. } => Some(chain),
+            _ => None,
+        });
+        let Some(chain) = chain.filter(|_| rows.format == graftyard_fold::ARCHIVE_FORMAT_STRIPPED) else {
+            return Ok(rows.rows);
+        };
+        let mut packs: std::collections::BTreeMap<R2Key, Option<Vec<u8>>> = Default::default();
+        for (index, row) in &rows.rows {
+            let s = graftyard_git::inline::StrippedRow::decode(row).map_err(unavailable)?;
+            for r in &s.refs {
+                let k = R2Key::Inline { chain, index: *index, slot: r.slot };
+                // Gone only when both buckets answer that it is absent: a read that failed is an outage, never a GC.
+                let (mut got, mut failed) = (None, None);
+                for t in record.content_sites().iter().take(2) {
+                    let Ok(b) = c.env.bucket(&format!("BUCKET_{}", t.0)) else { continue };
+                    match R2(b).get(&k.to_string()).await {
+                        Ok(Some(v)) => {
+                            got = Some(v);
+                            break;
+                        }
+                        Ok(None) => {}
+                        Err(e) => failed = Some(e),
+                    }
+                }
+                if let (None, Some(e)) = (&got, failed) {
+                    return Err(unavailable(format!("{k}: {}", e.0)));
+                }
+                packs.insert(k, got);
+            }
+        }
+        return match rows.restore_rows(chain, |k| packs.get(k).cloned().flatten()) {
+            Ok(r) => Ok(r),
+            Err(Ok(gone)) => Err(gone.into()),
+            Err(Err(bad)) => Err(unavailable(bad)),
+        };
     }
     Err(ExportError::Gone(format!("the archive object {key} is in no bucket")).into())
 }

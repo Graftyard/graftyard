@@ -1,6 +1,7 @@
 //! What a whole-install restore takes from a vault bucket (`design/DESIGN.md`, "Install operations", Whole-install
 //! restore, steps 2 and 3; `decisions/DECISIONS.md`, "`restore-new-install`"). The planner reads the bucket as the vault
-//! wrote it, `feed/` objects and `entries/` pages, and for each chain the source carried gives:
+//! wrote it, `feed/` objects and `entries/` pages and their copies under `stripped/`, and for each chain the source
+//! carried gives:
 //! - the rows from the newest snapshot at or before the cutoff (or from index 1) to the last row whose `at` is at or
 //!   before it, contiguous, or the first gap that stops it;
 //! - the snapshot it starts from, when one is needed because the rows below it are not in the vault;
@@ -9,6 +10,9 @@
 //! It decodes only each row's header (index and `at`) and repository rows' events. The `prev` chain is the importer's
 //! check (`graftyard_raft::import`), which halts at the first row that does not follow, so a restore never opens a
 //! chain whose rows were altered in the vault.
+//!
+//! A `stripped/` row (`crate::STRIPPED_ROW`) is an entry whose inline packs the install's GC deleted (F230): no restore
+//! applies it, so its chain starts from a snapshot above its last one, as below a gap in entry 1.
 
 use std::collections::BTreeMap;
 
@@ -19,7 +23,7 @@ use graftyard_git::repo::{RepoEvent, stored_packs};
 use graftyard_raft::{EntryBody, Format, LogEntry, Term, codec};
 use graftyard_types::{ChainId, Digest, Index, NetworkId, RepoId, Timestamp};
 
-use crate::REPO_FAMILY;
+use crate::{REPO_FAMILY, STRIPPED, STRIPPED_ROW};
 
 /// A stored pack a restored chain's rows name, with the first row that names it, which its `Committed` marker carries.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,23 +81,41 @@ fn header(row: &[u8]) -> Option<(Index, Timestamp, Format)> {
     Some((index, at, format))
 }
 
-/// Plans a restore to `cutoff` from a vault bucket: `objects` is every key under `feed/`, `entries/`, and
-/// `snapshot/` with its bytes (snapshot objects only need their keys), and `networks` the vault state's forks.
+/// Plans a restore to `cutoff` from a vault bucket: `objects` is every key under `feed/`, `entries/`, `stripped/`,
+/// and `snapshot/` with its bytes (snapshot objects only need their keys), and `networks` the vault state's forks.
 pub fn plan(
     objects: &BTreeMap<String, Vec<u8>>,
     networks: &BTreeMap<RepoId, NetworkId>,
     cutoff: Timestamp,
 ) -> Result<Plan, String> {
-    // Every row the vault holds, by chain and index. A row held twice must be the same bytes.
+    // Every row the vault holds, by chain and index. A row held twice must be the same bytes, or the same entry once
+    // whole and once stripped (an original the vault has not deleted yet), which keeps the whole one.
     let mut held: BTreeMap<ChainId, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
     let mut put = |c: ChainId, i: u64, row: Vec<u8>| -> Result<(), String> {
-        match held.entry(c).or_default().insert(i, row.clone()) {
-            Some(old) if old != row => Err(format!("{c} entry {i}: two different rows in the vault")),
-            _ => Ok(()),
+        let rows = held.entry(c).or_default();
+        let Some(old) = rows.get(&i) else {
+            rows.insert(i, row);
+            return Ok(());
+        };
+        let stripped = |r: &[u8]| r.first() == Some(&STRIPPED_ROW);
+        let same = match (stripped(old), stripped(&row)) {
+            (false, false) | (true, true) => *old == row,
+            (s_old, _) => {
+                let (whole, cut) = if s_old { (&row, old) } else { (old, &row) };
+                graftyard_git::inline::strip(whole).is_ok_and(|(s, _)| s.encode() == cut[1..])
+            }
+        };
+        if !same {
+            return Err(format!("{c} entry {i}: two different rows in the vault"));
         }
+        if stripped(old) {
+            rows.insert(i, row);
+        }
+        Ok(())
     };
     let mut snapshots: Vec<R2Key> = Vec::new();
     for (k, body) in objects {
+        let k = k.strip_prefix(STRIPPED).unwrap_or(k);
         if k.starts_with("feed/") {
             let o = export::decode_object(body).map_err(|e| format!("{k}: {e}"))?;
             for (c, first, rows) in o.entries {
@@ -128,7 +150,20 @@ pub fn plan(
         // The chain's index at the cutoff: the last index whose `at` is at or before it (DESIGN's `RestoredTo`
         // rule, "the last index with `at <= t`").
         let mut top = Index(0);
+        // The last entry at or before the cutoff whose inline packs are gone: the rows start past it.
+        let mut cut: Option<u64> = None;
         for (i, row) in &rows {
+            if row.first() == Some(&STRIPPED_ROW) {
+                let at = graftyard_git::inline::StrippedRow::decode(&row[1..])
+                    .and_then(|s| s.entry())
+                    .map(|(e, _)| (e.index, e.at));
+                match at {
+                    Ok((idx, at)) if idx.0 == *i && at <= cutoff => (top, cut) = (idx, Some(*i)),
+                    Ok((idx, _)) if idx.0 == *i => {}
+                    _ => p.stuck = p.stuck.or(Some(format!("entry {i} does not decode"))),
+                }
+                continue;
+            }
             match header(row) {
                 Some((idx, at, _)) if idx.0 == *i => {
                     if at <= cutoff {
@@ -144,9 +179,18 @@ pub fn plan(
         if top == Index(0) && rows.contains_key(&1) {
             continue;
         }
-        // Where the rows start: 1 if the vault holds it, else the newest snapshot at or before the cutoff's index.
-        if !rows.contains_key(&1) {
+        // Where the rows start: 1 if the vault holds it, else the newest snapshot at or before the cutoff's index, which
+        // must be at or past the last stripped entry.
+        if !rows.contains_key(&1) || cut.is_some() {
+            let past =
+                |keys: &Vec<R2Key>| cut.is_none_or(|c| matches!(keys[0], R2Key::Snapshot { to, .. } if to.0 >= c));
             match export::snapshot_at(&snapshots, chain, top) {
+                _ if cut.is_some() && !export::snapshot_at(&snapshots, chain, top).is_some_and(|k| past(&k)) => {
+                    p.stuck = p.stuck.or(Some(format!(
+                        "entry {} lost its inline packs to GC and no snapshot below the cutoff is past it",
+                        cut.unwrap_or_default()
+                    )));
+                }
                 Some(keys) => {
                     let R2Key::Snapshot { to, .. } = keys[0] else { unreachable!("snapshot_at returns snapshots") };
                     p.first = Index(to.0 + 1);

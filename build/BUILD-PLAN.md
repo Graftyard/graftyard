@@ -2441,7 +2441,9 @@ Added by the lead (T-01a17bda, 2026-12-03) for `decisions/OPEN-QUESTIONS.md`, F2
 
 **Built (2026-12-08), the vault rule (F232), code, native tests and vaultbed at $0, not deployed** (branch `m7-wp15`; `decisions/DECISIONS.md`, "`vault-gc-runs`"). A guarded run's consumed packs (a network run's members' too) and the pushed stored packs at or below the chain's last promotion join the vault's candidates at the run's time plus `CONSUMED_KEEP`, and at a chain's first run so do the vault's copies of the network's packs from before its GC `Start`, unless the network has forks. A test-faults vault (`--features test-faults`) takes a chain's `GcEvent::Windows` for its keep, probe interval and delay; a product vault never does. plant370.
 
-**Left:** the inline half (F230): the archive form without inline bytes, the inline keys and their sweeper rule, and the vault's rule for `feed/` and `entries/`. It needs an archive format version and a site variable from the lead, then BF-87's costed plan.
+**Built (2026-12-08), the inline half (F230), code, native tests and local beds at $0, not deployed** (branch `m7-wp15`; `decisions/DECISIONS.md`, "`inline-gc`"). On a site whose `GRAFTYARD_INLINE_GC` a site day set, a chain with GC on archives at its cruft keep in `ARCHIVE_FORMAT` 2: each row is the entry's digest, its inline packs' references and the row without their bytes, which go first under `inline/{chain}/{index}-{slot}` in two buckets. Folds take the framed digest, and the edge's entries endpoint puts the packs back, answering 410 `INLINE_GONE` once one is gone. The sweeper deletes an inline key by a covered pushed pack's rule and pages a stray one. The vault writes an object holding covered inline entries again under the locked `stripped/` a restore window after the install's 410 for each, then deletes the original; a restore starts such a chain from a snapshot past them. plant371.
+
+**Left:** BF-87's costed plan for the lead, then the hosted row.
 
 **Acceptance.**
 

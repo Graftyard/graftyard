@@ -221,7 +221,7 @@ pub fn prefixes(network: NetworkId) -> Vec<String> {
         "committed/blob",
         "answers-cut",
     ];
-    let by_chain = ["archive", "snapshot", "inline-idx"];
+    let by_chain = ["archive", "snapshot", "inline-idx", "inline"];
     let mut out: Vec<String> = by_net.iter().map(|p| format!("{p}/{n}/")).collect();
     for p in by_chain {
         for c in ["repo", "repo-meta"] {

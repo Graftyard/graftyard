@@ -26,6 +26,12 @@
 //!   `RESTORE_WINDOW` after the install first answered 404 for it. A 410 (marked and in no bucket) is a loss at the
 //!   install, never a deletion. A candidate the install still serves is never deleted, so a run the vault reads
 //!   wrongly costs probes, never a copy.
+//! - **Inline packs (F230).** An install whose `GRAFTYARD_INLINE_GC` is on archives a GC chain's entries without their
+//!   inline packs and deletes each pack's `inline/` key once a GC run covers its entry, as it deletes a pushed stored
+//!   pack. Such an entry stays whole in the `feed/` or `entries/` object that holds it until the entries endpoint has
+//!   answered 410 `INLINE_GONE` for it for `RESTORE_WINDOW`, for every such entry the object holds; then the vault
+//!   writes the object again under `stripped/`, those entries as `STRIPPED_ROW` rows, and deletes the original, whose
+//!   own lock ran out by then. A restore starts such a chain from a snapshot above its last stripped entry.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -46,7 +52,12 @@ mod worker;
 /// Days each object stays locked (`design/DESIGN.md`, "Install operations", Vault: "bucket lock rules of 35 days").
 pub const LOCK_DAYS: u64 = 35;
 /// The prefixes `graftyard vault init` locks for `LOCK_DAYS`. `state/` is not among them.
-pub const LOCKED: [&str; 4] = ["feed/", "entries/", "snapshot/", "pack/"];
+pub const LOCKED: [&str; 5] = ["feed/", "entries/", "snapshot/", "pack/", STRIPPED];
+/// The prefix of a `feed/` or `entries/` object written again without its collected inline packs (F230).
+pub const STRIPPED: &str = "stripped/";
+/// The first byte of a row in a `stripped/` object whose inline packs were collected, then its
+/// `graftyard_git::inline::StrippedRow`: never a stored row's, whose first byte is `codec::CODEC_VERSION`.
+pub const STRIPPED_ROW: u8 = 0xff;
 pub const STATE_KEY: &str = "state/vault";
 /// What each invocation last saw (`graftyard_release::status::VaultStatus`), overwritten by every invocation and read
 /// by `GET /status`: unlocked, as `STATE_KEY` is.
@@ -203,6 +214,14 @@ pub struct VaultState {
     /// Each chain's `GcEvent::Windows`, kept only by a vault that `honours_windows`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub windows: BTreeMap<ChainId, Windows>,
+    /// F230: each chain with GC on, the entries since its `Start` that hold a non-empty inline pack and the vault
+    /// object that holds each, until a GC run covers them, as `pushed`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inlined: BTreeMap<ChainId, Vec<(Index, String)>>,
+    /// F230: each vault object holding entries a GC run covered, and each such entry's probe clock: the object is
+    /// written again under `STRIPPED` once every one of them is gone at the install a window ago (`strip_object`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub strip: BTreeMap<String, Vec<(ChainId, Index, Gc)>>,
 }
 
 impl VaultState {
@@ -267,6 +286,15 @@ impl VaultState {
         let pushed = std::mem::take(self.pushed.entry(chain).or_default());
         let (gone, left): (Vec<_>, Vec<_>) = pushed.into_iter().partition(|(i, _)| *i <= covered);
         self.pushed.insert(chain, left);
+        // The install deletes a covered entry's `inline/` keys by the same rule (`GcRead::inline_deletable`).
+        let window = self.windows.get(&chain).map(|w| w.ref_log_keep_ms);
+        if let Some(rows) = self.inlined.get_mut(&chain) {
+            let (due, left): (Vec<_>, Vec<_>) = std::mem::take(rows).into_iter().partition(|(i, _)| *i <= covered);
+            *rows = left;
+            for (i, key) in due {
+                self.strip.entry(key).or_default().push((chain, i, Gc { after, probed: None, gone: None, window }));
+            }
+        }
         let ids: Vec<PackId> =
             c.consumed.iter().chain(members).copied().chain(gone.into_iter().map(|(_, id)| id)).collect();
         for id in ids {
@@ -312,6 +340,11 @@ pub trait Host {
     async fn copy_snapshot(&self, chain: ChainId, at: Index) -> Result<Copied, String>;
     /// Whether the install still serves a pack: the status of `packs/{id}?network=`, its body unread.
     async fn pack_status(&self, network: NetworkId, id: PackId) -> Result<u16, String>;
+    /// Whether the install still serves entry `index` of `chain` whole: the status of
+    /// `chains/{chain}/entries?from={index}&limit=1`, and whether a 410 names `export::INLINE_GONE` (F230).
+    async fn inline_status(&self, chain: ChainId, index: Index) -> Result<(u16, bool), String>;
+    /// The vault object at `key`.
+    async fn read(&self, key: &str) -> Result<Option<Vec<u8>>, String>;
     /// A create-only put (`If-None-Match: *`) carrying `sha256` as the object's `sha256` metadata: true when it
     /// created the object, false when the precondition refused it. R2 checks a bucket lock before the precondition, so
     /// a create-only put to a key a lock holds fails with `ObjectLockedByBucketPolicy` (409), not 412, and comes back
@@ -391,6 +424,8 @@ pub struct Report {
     pub missed: usize,
     pub probes: usize,
     pub deleted: usize,
+    /// Objects written again under `STRIPPED`, their originals deleted.
+    pub stripped: usize,
     /// How far the newest stored object trails `now`, by its feed minute.
     pub lag_ms: Option<u64>,
     /// The pass stopped reading the feed at `PAGES_PER_PASS` with pages left: only then does `lag_ms` say the vault
@@ -406,7 +441,7 @@ impl Report {
     pub fn line(&self, st: &VaultState) -> String {
         format!(
             "vault pass objects={} backfilled={} packs={} snapshots={} existed={} missed={} probes={} deleted={} \
-             at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={}{}{}",
+             stripped={} at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={}{}{}",
             self.objects,
             self.backfilled,
             self.packs,
@@ -415,6 +450,7 @@ impl Report {
             self.missed,
             self.probes,
             self.deleted,
+            self.stripped,
             st.feed.last.map_or("-".into(), |p| p.text()),
             self.lag_ms.map_or("-".into(), |l| l.to_string()),
             st.feed.cursors.0.len(),
@@ -436,11 +472,12 @@ fn row_format(row: &[u8]) -> Option<Format> {
     postcard::take_from_bytes::<(Term, Index, Digest, Format)>(rest).ok().map(|((_, _, _, f), _)| f)
 }
 
-/// Folds one chain's stored rows into what the vault owes: packs and snapshots to copy, packs the install's GC may
-/// delete, and deleted repositories. Only repository chains' rows of the repository family are decoded; one that does
-/// not decode is counted, since a pack it names would be unknown. A fork's `Genesis` names its network, which keys
-/// its packs from then on (`VaultState::fork`).
-pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>]) {
+/// Folds one chain's stored rows, held in the vault object `held`, into what the vault owes: packs and snapshots to
+/// copy, packs the install's GC may delete, entries whose inline packs it may collect, and deleted repositories. Only
+/// repository chains' rows of the repository family are decoded; one that does not decode is counted, since a pack it
+/// names would be unknown. A fork's `Genesis` names its network, which keys its packs from then on
+/// (`VaultState::fork`).
+pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>], held: &str) {
     let (ChainId::Repo(repo) | ChainId::RepoMeta(repo)) = chain else { return };
     for row in rows {
         if row_format(row).is_none_or(|f| f.family != REPO_FAMILY) {
@@ -471,6 +508,7 @@ pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>]) {
             match ev {
                 RepoEvent::Gc(GcEvent::Start) => {
                     st.pushed.entry(chain).or_default();
+                    st.inlined.entry(chain).or_default();
                     st.started.entry(chain).or_insert(e.at);
                 }
                 RepoEvent::Promoted(p) => {
@@ -489,6 +527,11 @@ pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>]) {
                 }
                 _ => {}
             }
+        }
+        if let Some(held_rows) = st.inlined.get_mut(&chain)
+            && packs_of(events).iter().any(|p| matches!(p, PackRef::Inline(b) if !b.is_empty()))
+        {
+            held_rows.push((e.index, held.to_string()));
         }
         for ev in events {
             match ev {
@@ -514,11 +557,12 @@ pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>]) {
 /// Takes one checked feed object into the state: a chain first carried past index 1 owes its earlier entries, then
 /// its rows are absorbed and the cursors move.
 fn take_object(st: &mut VaultState, o: &ExportObject) {
+    let held = feed_key(o.batch.position());
     for (chain, first, rows) in &o.entries {
         if st.feed.cursors.get(*chain) == Index(0) && first.0 > 1 && !st.backfill.contains_key(chain) {
             st.backfill.insert(*chain, Backfill { next: Index(1), until: *first });
         }
-        absorb(st, *chain, rows);
+        absorb(st, *chain, rows, &held);
     }
     st.feed.advance(&o.batch);
 }
@@ -534,7 +578,7 @@ pub enum GcStep {
 /// A candidate's delay past the install's deletion is `RESTORE_WINDOW`, or its chain's shortened window, never longer;
 /// its probes come `PROBE_EVERY_MS` apart, or as much shorter as its window is (a day in 35).
 pub fn gc_step(g: &Gc, now: Timestamp) -> GcStep {
-    let window = g.window.map_or(restore_window_ms(), |w| w.min(restore_window_ms()));
+    let window = window_of(g);
     let every = PROBE_EVERY_MS.saturating_mul(window) / restore_window_ms();
     match g.gone {
         Some(gone) if now.0 >= gone.0.saturating_add(window) => GcStep::Delete,
@@ -543,6 +587,51 @@ pub fn gc_step(g: &Gc, now: Timestamp) -> GcStep {
         None if g.probed.is_some_and(|p| now.0.saturating_sub(p.0) < every) => GcStep::Wait,
         None => GcStep::Probe,
     }
+}
+
+fn window_of(g: &Gc) -> u64 {
+    g.window.map_or(restore_window_ms(), |w| w.min(restore_window_ms()))
+}
+
+/// Whether a probe after a candidate's window found it still gone: what a delete, which cannot be undone, waits for.
+fn confirmed(g: &Gc) -> bool {
+    g.gone.zip(g.probed).is_some_and(|(gone, p)| p.0 >= gone.0.saturating_add(window_of(g)))
+}
+
+/// The vault object `key` (a `feed/` object or an `entries/` page) with each entry of `rows` as a `STRIPPED_ROW` row:
+/// its inline packs out, its digest and its references kept (`graftyard_git::inline::strip`). The same bytes every
+/// time, so a pass that repeats an earlier one's write moves on (`put_once`).
+pub fn strip_object(key: &str, body: &[u8], rows: &BTreeSet<(ChainId, Index)>) -> Result<Vec<u8>, String> {
+    let cut = |chain: ChainId, index: Index, row: &mut Vec<u8>| -> Result<(), String> {
+        if rows.contains(&(chain, index)) && row.first() != Some(&STRIPPED_ROW) {
+            let (s, _) =
+                graftyard_git::inline::strip(row).map_err(|e| format!("{key}: {chain} entry {}: {e}", index.0))?;
+            *row = [&[STRIPPED_ROW][..], &s.encode()].concat();
+        }
+        Ok(())
+    };
+    if key.starts_with("feed/") {
+        let mut o = export::decode_object(body)?;
+        for (chain, first, rows) in &mut o.entries {
+            for (n, row) in rows.iter_mut().enumerate() {
+                cut(*chain, Index(first.0 + n as u64), row)?;
+            }
+        }
+        return Ok(export::encode_object(&o));
+    }
+    let (chain, from) = entries_range(key).ok_or_else(|| format!("{key}: not a feed or entries key"))?;
+    let mut out = Vec::new();
+    for (n, mut row) in export::unframe(body)?.into_iter().enumerate() {
+        cut(chain, Index(from.0 + n as u64), &mut row)?;
+        export::frame(&mut out, &row);
+    }
+    Ok(out)
+}
+
+/// The chain and first index of an `entries/` key (`entries_key`).
+pub fn entries_range(key: &str) -> Option<(ChainId, Index)> {
+    let (c, range) = key.strip_prefix("entries/")?.split_once('/')?;
+    Some((c.parse().ok()?, Index(range.split_once('-')?.0.parse().ok()?)))
 }
 
 /// Checks a pack's bytes as they stream: the vault puts the object (or completes its upload) only if `done` holds.
@@ -800,8 +889,9 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
                 for row in rows {
                     export::frame(&mut page, row);
                 }
-                put_once(h, &entries_key(chain, b.next, to), &page).await?;
-                absorb(&mut st, chain, rows);
+                let key = entries_key(chain, b.next, to);
+                put_once(h, &key, &page).await?;
+                absorb(&mut st, chain, rows, &key);
                 r.backfilled += rows.len();
                 if to.0 + 1 >= b.until.0 {
                     st.backfill.remove(&chain);
@@ -925,7 +1015,51 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
         }
     }
 
-    if (r.backfilled + r.packs + r.snapshots + r.existed + r.missed + r.probes + r.deleted > 0
+    // F230: an object whose collected inline entries are all gone at the install a window ago is written again under
+    // `STRIPPED`, then deleted. Each entry is probed as a pack is, and once more before the object is written.
+    let tracked: BTreeSet<&String> = st.inlined.values().flatten().map(|(_, k)| k).collect();
+    let ready: Vec<String> = st
+        .strip
+        .iter()
+        .filter(|(k, es)| !tracked.contains(k) && es.iter().all(|(.., g)| gc_step(g, now) == GcStep::Delete))
+        .map(|(k, _)| k.clone())
+        .collect();
+    let probing: Vec<(String, usize)> =
+        st.strip.iter().flat_map(|(k, es)| es.iter().enumerate().map(move |(n, _)| (k.clone(), n))).collect();
+    for (key, n) in probing {
+        let (chain, index, g) = st.strip[&key][n].clone();
+        let step = gc_step(&g, now);
+        if step == GcStep::Wait || (step == GcStep::Delete && (!ready.contains(&key) || confirmed(&g))) {
+            continue;
+        }
+        if r.probes == PROBES_PER_PASS {
+            r.more = true;
+            break;
+        }
+        r.probes += 1;
+        let g = match h.inline_status(chain, index).await? {
+            (401, _) => return Err(refused(&format!("{chain} entry {}", index.0), 401)),
+            (410, true) => Gc { probed: Some(now), gone: g.gone.or(Some(now)), ..g },
+            // Served whole again, another 410 (a loss at the install, not a GC) or a 5xx: the clock starts over.
+            _ => Gc { probed: Some(now), gone: None, ..g },
+        };
+        st.strip.get_mut(&key).expect("listed")[n].2 = g;
+    }
+    for key in ready {
+        if !st.strip[&key].iter().all(|(.., g)| confirmed(g)) {
+            continue;
+        }
+        let rows: BTreeSet<(ChainId, Index)> = st.strip[&key].iter().map(|(c, i, _)| (*c, *i)).collect();
+        if let Some(body) = h.read(&key).await? {
+            put_once(h, &format!("{STRIPPED}{key}"), &strip_object(&key, &body, &rows)?).await?;
+        }
+        if h.delete(&key).await? {
+            st.strip.remove(&key);
+            r.stripped += 1;
+        }
+    }
+
+    if (r.backfilled + r.packs + r.snapshots + r.existed + r.missed + r.probes + r.deleted + r.stripped > 0
         || st.copy_turn != turn_before)
         && h.put_state(&st.encode(), etag.as_deref()).await?.is_none()
     {

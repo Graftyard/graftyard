@@ -212,6 +212,19 @@ impl<S: Store + ?Sized> Read for S {
 /// before it writes anything. Otherwise it runs `on_entry`, then, if the tag names the tier, the writes of each event
 /// the tier owns, and advances `applied` to the entry.
 pub fn apply<T: Tiered>(t: &T, store: &mut dyn Store, tier: Tier, e: &LogEntry<T::Event>) -> Result<(), FoldError> {
+    apply_with(t, store, tier, e, digest(e))
+}
+
+/// `apply` of an entry whose digest is known and is not the digest of `e` as given: an archived row stored without
+/// its inline packs' bytes (`ARCHIVE_FORMAT_STRIPPED`), which no tier writes, framed with the entry's own digest. The
+/// tier takes `digest` as `last`, so the next entry's `prev` and every fold digest are as the member's.
+pub fn apply_with<T: Tiered>(
+    t: &T,
+    store: &mut dyn Store,
+    tier: Tier,
+    e: &LogEntry<T::Event>,
+    digest: Digest,
+) -> Result<(), FoldError> {
     let m = try_meta(store)?;
     let want = Index(m.applied.0 + 1);
     if e.index != want {
@@ -248,7 +261,7 @@ pub fn apply<T: Tiered>(t: &T, store: &mut dyn Store, tier: Tier, e: &LogEntry<T
     m.applied = e.index;
     m.term = e.term;
     m.at = e.at;
-    m.last = digest(e);
+    m.last = digest;
     save_meta(store, &m);
     let d = digest_of(&TierDigest { tier, applied: m.applied, term: m.term, last: m.last }, &m.sum);
     store.put(

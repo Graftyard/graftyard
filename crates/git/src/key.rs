@@ -27,6 +27,14 @@ pub enum R2Key {
         chain: ChainId,
         index: Index,
     },
+    /// M7-WP15 (F230): the inline pack at `slot` of entry `index`, put create-only when an archive object stores the
+    /// entry without its bytes (`crate::inline`). It follows its chain's owner, as the log does, and goes when a GC run
+    /// replaced it (`crate::gc::GcRead::inline_deletable`).
+    Inline {
+        chain: ChainId,
+        index: Index,
+        slot: u32,
+    },
     Snapshot {
         chain: ChainId,
         tier: Tier,
@@ -114,6 +122,11 @@ impl R2Key {
         format!("committed/pack/{}/", network.0.0)
     }
 
+    /// A chain's inline packs (`R2Key::Inline`).
+    pub fn inline_prefix(chain: ChainId) -> String {
+        format!("inline/{chain}/")
+    }
+
     pub fn upload_prefix(network: NetworkId) -> String {
         format!("upload/{}/", network.0.0)
     }
@@ -137,6 +150,7 @@ impl fmt::Display for R2Key {
             R2Key::Pack { network, id } => write!(f, "pack/{}/{id}.pack", network.0.0),
             R2Key::Idx { network, id } => write!(f, "pack/{}/{id}.idx", network.0.0),
             R2Key::InlineIdx { chain, index } => write!(f, "inline-idx/{chain}/{}", pad(*index)),
+            R2Key::Inline { chain, index, slot } => write!(f, "inline/{chain}/{}-{slot}", pad(*index)),
             R2Key::Snapshot { chain, tier, from, to, digest } => {
                 let tier = match tier {
                     Tier::Core => "core",
@@ -200,6 +214,11 @@ impl FromStr for R2Key {
                 _ => return Err(bad()),
             },
             ["inline-idx", c, i] => R2Key::InlineIdx { chain: chain(c)?, index: index(i)? },
+            ["inline", c, r] => {
+                let (i, n) = r.split_once('-').ok_or_else(bad)?;
+                let slot = n.parse::<u32>().ok().filter(|v| *n == v.to_string()).ok_or_else(bad)?;
+                R2Key::Inline { chain: chain(c)?, index: index(i)?, slot }
+            }
             ["snapshot", c, t, r] => {
                 let tier = match *t {
                     "core" => Tier::Core,
@@ -279,6 +298,8 @@ mod tests {
             R2Key::Pack { network, id },
             R2Key::Idx { network, id },
             R2Key::InlineIdx { chain, index: Index(12) },
+            R2Key::Inline { chain, index: Index(12), slot: 0 },
+            R2Key::Inline { chain, index: Index(12), slot: 11 },
             R2Key::Snapshot { chain, tier: Tier::Metadata, from: Index(0), to: Index(100_000), digest },
             R2Key::Archive {
                 chain: ChainId::Actions(graftyard_types::AccountId(DbId(3)), 2),

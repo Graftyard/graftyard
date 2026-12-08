@@ -124,10 +124,28 @@ pub fn archive_due_walk(
     max_bytes: u64,
     range_max: u64,
 ) -> Option<(Index, Index)> {
+    let keep = LOG_KEEP.as_millis() as u64;
+    archive_due_keep(total_bytes, log, now, snapshotted, committed, max_bytes, range_max, keep)
+}
+
+/// `archive_due_walk` with entries kept `keep_ms` rather than `LOG_KEEP`: on a chain with object GC on, a site that
+/// archives inline packs under their own keys keeps entries `CRUFT_KEEP` (M7-WP15, F230), so an entry is out of every
+/// member's log before GC may delete the objects it carried.
+#[allow(clippy::too_many_arguments)]
+pub fn archive_due_keep(
+    total_bytes: u64,
+    log: impl IntoIterator<Item = (Index, Timestamp, u64)>,
+    now: Timestamp,
+    snapshotted: bool,
+    committed: Index,
+    max_bytes: u64,
+    range_max: u64,
+    keep_ms: u64,
+) -> Option<(Index, Index)> {
     if !snapshotted {
         return None;
     }
-    let cut = now.0.saturating_sub(LOG_KEEP.as_millis() as u64);
+    let cut = now.0.saturating_sub(keep_ms);
     let mut over = total_bytes.saturating_sub(max_bytes);
     let (mut first, mut through, mut taken) = (None, None, 0u64);
     for (i, at, bytes) in log {
