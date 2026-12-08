@@ -3570,3 +3570,104 @@ sample, so its limit rose to 425 to 640 and it shed a third as much.
   alone is about 1.15 ms there.
 - On a typical host, the bound's floor and hold decide how hard a slow start sheds. The A/B step reads the hold
   against that baseline.
+
+## F334 row (8): the hold sheds, it does not shorten the round (2026-12-08, graft-m7cal, branch `f334-ab` `25e083b4`, the lead's GO)
+
+**Answer.** Cutting the inbound bound's hold from 2 s to 0.5 s (floor 32) brought the round, the dependency reads and
+follower transit back to their 50/s values. It did that by shedding. The leader then held about 57 calls open,
+answered 27.6 harness commands a second against 77.8 at the 2 s hold, and refused 73% of commands against 22%
+[measured]. So the round grows with what the leader admits, and a shorter hold sheds instead of raising the drain. By
+Little's law the open calls are the drain times the commit time, so a hold under the commit time can only shed
+[inference]. The control step put the hold back at 2 s with the `work` lines off. It drained 77.9 harness commands a
+second, with the round, reads and transit near the 2 s step's, so the instruments cost the drain nothing measurable
+[measured]. This meets `leader-drain`'s first flip: lever 1 needs another cause, and the dependency reads are the
+lead candidate. Raw: `tests/m7/raw/bf62-f334h/`. Table: `tests/m7/wp4/abstep.py`.
+
+960 users, `CAL_STEPS=50:45,100:90,100:90,100:60`, `USD_PER_M=120`, CAL_STOP_LOAD 5.8, `CAL_ALL_STEPS=1` (all four
+steps kept, projected $5.31), standard-4, STOP 6, torn down on exit at 13:27:47Z with an empty read-back. The prefix
+read $5.52 at 13:25:48Z. The load cost $2.64, $101 a million commands. The build is main `00606341` plus `25e083b4`.
+The group held term 2 and no voter reset. 239 of 240 load clients reported; one was lost, so the driver waited out its
+10 minutes. The poll's `colos` placed the leader (site a, `enam`) in ATL and its followers in CDG (site b) and SIN
+(site c). Site a's host-speed index over `users` was 0.87 (`tests/m7/raw/bf62-f334g/hostspeed.tsv`), between row
+(6)'s 0.97 and row (7)'s 0.79. Times are Cloudflare's, 61.2 s behind the orb's.
+
+| Step | 50/s | 100/s, hold 2 s | 100/s, hold 0.5 s, floor 32 | 100/s control, `work` off |
+| --- | --- | --- | --- | --- |
+| Window (Z) | 12:51:30 to 12:52:05 | 12:52:15 to 12:53:35 | 12:53:50 to 12:55:05 | 12:55:15 to 12:56:05 |
+| Harness commands answered a second | 49.7 | 77.8 | 27.6 | 77.9 |
+| Write calls answered a second | 75.1 | 132.8 | 38.9 | 116.1 |
+| Commands answered 503 | 0% | 22% | 73% | 20% |
+| Leader's open client and `/outcome` handlers (mean) | 63 | 420 | 57 | 328 |
+| `commitMs` p50 (ms, the median of the 10 s polls) | 760 | 3,369 | 777 | 2,301 |
+| `queueMs` p50 | 546 | 2,469 | 578 | 1,962 |
+| `roundMs` p50 | 181 | 384 | 170 | 334 |
+| `cycleMs` p50 | 241 | 507 | 291 | 538 |
+| `deps:all` p50 | 289 | 1,047 | 290 | 875 |
+| Entries a second | 3.8 | 1.6 | 3.3 | 1.8 |
+| Commands an entry, p50 and max (the leader's `work` lines) | 18.5, 56 | 70, 275 | 9, 128 | lines off |
+| Follower transit p50 | 292 | 2,070 | 224 | 1,571 |
+| Leader CPU a second; a call | 256 ms; 3.41 ms | 391 ms; 2.95 ms | 215 ms; 5.53 ms | 413 ms; 3.55 ms |
+
+- Over all four steps, follower transit = 143 ms + 4.34 ms × the leader's open inbound handlers (r 0.92, 112
+  samples), and r 0.15 against the output gate's oldest transaction (`drain.py`) [measured], as in row (6).
+- At hold 0.5 s each answered call carried 10 sheds: 462 client `/commit`s a second at 4.0 ms of CPU each. So the
+  leader's CPU a call rose while its CPU a second fell. That is the clients' retries, not member work [measured].
+- At hold 2 s the `work` lines put rendering replies at 21% of the leader's CPU (0.69 to 0.82 ms a reply), deciding
+  at 9% (0.30 to 0.38 ms a command), and applying an entry at 48 ms for 84 events (`worksplit.py`) [measured], as row
+  (7) found. Invocations of 50 ms or more were 48% of the CPU.
+- The followers' CPU stayed at 212 to 289 ms a second in every step (`follower-b-events.jsonl.gz`,
+  `follower-c-events.jsonl.gz`, 29,453 and 27,054 events, none capped) [measured].
+- The leader's wasm peaked at 110.1 MB at 12:53:57Z, with no reset.
+
+**The typical drain** [inference from three rows of one build]: at 100/s the answered harness commands follow the
+host-speed index: 56 a second at 0.97 (row (6)), 78 at 0.87 (row (8)) and 90 at 0.79 (row (7)). A host at the
+ten-install median (1.0) drains about 50 to 60 harness commands a second of this mix, about 85 write calls. At 50/s
+all three rows answered 49.7 to 50.2 a second with no 503 (`abstep.py`).
+
+## BF-62's 300 commands a second: what one leader carries, and options for the gate ($0, 2026-12-08, the lead's ask)
+
+**Recommendation: (d). Gate BF-62 at 50 commands a second offered of this mix, about 1.8 times the design's load
+model, and keep its five lines.** BF-62 gates the metadata split, and its 300 a second came from B0-02, a throughput
+gate that passed on bench commands. One leader on a typical host answers this mix at about 50 to 60 commands a second
+today. Its CPU would cap it near 130 today and 190 after both levers, and the read-bound cycle stops it well before
+that. No rate near 300 is reachable on this design for this mix [inference]. The full row at 50/s costs about $96 to
+$124, which no option fits under the $40 a UTC day cap. It needs a one-row exception from the operator, and the gate
+text is the operator's to change.
+
+**Why B0-02 measured 573 commands a second and this harness 50 to 90** [measured unless marked]:
+- B0-02 sent 1 KB values to one group from a bench client, with no `deps`, a trivial `decide` and no rendered reply.
+  It passed 280 to 308 a second at commit p99 249 to 579 ms, on rounds of p50 109 to 174 ms with 32 to 62 commands an
+  entry, about one entry a round (`tests/m0/results/carried-8.md`). At 1,000 offered it carried 573 a second at 441
+  commands an entry, p99 2,460 ms (`tests/m0/results/m0-wp2.md`).
+- A harness command is one or more REST calls through the edge: about 1.5 to 1.7 write calls each, since a branch
+  step chains `tree`, `ref`, `commit`, `patch`, `pr` and `merge`, each waiting for the one before. Each call brings
+  its actor's `Names` and `Tokens` reads through `fresh`, a real `decide`, fold rows on every member, and a
+  GitHub-shaped reply rendered on the leader.
+- So the cycle is read-bound, not round-bound. At 100/s an entry waits for `deps:all` at p50 0.9 to 1.0 s against a
+  round of 330 to 380 ms. The leader appends 1.6 to 1.8 entries a second, where B0-02 appended about 6. That is
+  `read-ahead`'s first flip (`decisions/DECISIONS.md`) [inference: polled p50s, not one entry's trace].
+- For (b), 573 is the commit path's rate with nothing to read. BF-62's rate has to be stated in this mix's commands
+  on a typical host, where it is about a tenth of that.
+
+**The options** [build and proof costs are guesses unless marked]:
+
+| Option | What it gates | Reachable? | Build | Hosted proof | Full row (all phases) |
+| --- | --- | --- | --- | --- | --- |
+| (a) Several leaders for one group's writes | Rejected | No: it breaks "one entry in flight per group" (`design/DESIGN.md`, "Invariants") | | | |
+| (a') The metadata child group (`repo-meta:<id>`) decides comments with its own leader | Comments (70% of this mix, about 45% of its calls) on a split repository's child; opens, PRs, refs and merges stay on the parent | Only after `MetaSplit`, so not for the load that reaches the split, which is what BF-62 measures. Issue and PR numbers share one sequence, so opens stay on the parent. About 1.5 to 2 times this mix's drain at most [inference] | A design change: today the child decides nothing (`design/DESIGN.md`, "Every table and column `decide` reads stays"). The child decides, takes `deps` from the parent, consumers and the feed read two logs in one order, and `RepoReset` and restore span both. A format version and an R number. About 3 to 6 weeks | BF-62, BF-63 and the consumer-order rows again, about $50 to $150 | Still under 300/s |
+| (b) The rate one leader reaches after levers 1 and 2 | The split at about 150 to 190 commands a second (the CPU ceilings) | Not shown: row (8) rules the hold out as lever 1, and the read-bound cycle, the first limit, has no fix built. Lever 2 (decide, apply and render, 36 to 39% of CPU) is about 2 weeks | Levers about 2 weeks; the cycle unknown | 2 to 3 calibration rows at $5 to $6 each, $15 to $20 | Load about 750,000 to 880,000 commands, $75 to $89; row about $131 to $171. May fail on a typical host |
+| (c) The design's load model, 27.6 commands a second (journey 9, 500 agents; DESIGN, "Agent fleet") | The split under the modelled monorepo load | Yes | $0 | $0 more | Load about 340,000 commands over 3.4 h, $34; row about $90 to $116 |
+| **(d) 50 a second offered of this mix, about 1.8 times the model** | **The split under 1.8 times the modelled load** | **Yes: rows (6) to (8), on hosts at index 0.79 to 0.97, answered 49.7 to 50.2 a second at 50/s with no 503** | **$0** | **$0 more** | **About $96 to $124** |
+
+- Under (c) or (d), B0-02's 300 a second stays the commit path's throughput gate. The single-leader drain on a
+  typical host goes into `design/DESIGN.md`'s capacity table as a measurement, not a gate. (d) keeps BF-62's other
+  five lines.
+- The full row at 50/s, from "The full row's rate and cost" above with this row's $101 a million: install and users
+  $2 to $3, seed to 7.0 GB $10 to $22, load (about 400,000 to 415,000 commands, 2.4 h) $40 to $42, child restore $30
+  to $39, slim $7 to $10, idle while it slims $6 to $7, check and teardown $1. About $96 to $124 in all.
+- No option fits $40 a UTC day. The load and the restore alone are $70 to $81 within about 3 hours. Splitting the row
+  across days leaves its shards up between them, at about $0.5 an hour (`FRAME.md`, B0-24a's d6 row). It needs the
+  operator to raise the cap for this one row, as was done for graft-m6a's $70 and B0-24a's $20: a stop of about $130
+  on one install, started around 20:00Z so that most of it falls in one UTC day.
+- (c) and (d) differ only in margin. (d) is the rate all three rows ran with no refusal, and the rate the full-row
+  plan already uses.
