@@ -14,7 +14,8 @@
 #   seed          `scim-seed.mjs up` (m3-admin's row PAT; the install's `ghe` is already named), then InstanceAuth read
 #                 back builtin (kept in $O/auth.before) and SCIM off; `seed.mjs`: alice with a web password (L11)
 #   preflight     L0: `okta_ldap.py readback` (the app's scoped policy) and `preflight` (3 binds, right passwords)
-#   drive         L1 to L10 (`ldap-drive.mjs`); `auth.changed` is marked first
+#   drive         L1 to L10 (`ldap-drive.mjs`); `auth.changed` is marked first. ONLY=L10b runs L1, a sign-in and
+#                 L10's suspension alone; LDAP_RUN names the log dir under tests/m7/raw (default wp14-ldap-m4a)
 #   restore-auth  L11: `PUT {"type":"builtin"}`, read back; alice's password signs in (200); ldaprow1 is 401
 #   validate      validate.py over the row's replies
 #   edge-back     edge day from TREE with $O/formats.before; every plain binding read back equal to the row's before
@@ -37,7 +38,7 @@ REPO=${LDAP_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$REPO"
 set -a; . "$HOME/.env"; set +a
 source tests/am1/lf13/env-m4a.sh
 export TREE=${TREE:-$HOME/scim/tree} BUILD_LOG=${BUILD_LOG:-$HOME/scim/site-build.log} WEB=${WEB:-$HOME/scim/web} GHES=${GHES:-$HOME/scim/ghes}
-O=$REPO/tests/m7/raw/wp14-ldap-m4a
+O=$REPO/tests/m7/raw/${LDAP_RUN:-wp14-ldap-m4a}
 [ -n "${DRILL:-}" ] && O=/tmp/ldapdrill
 mkdir -p "$O"
 W=$HOME/.graft-m4a; S=$W/ldap; mkdir -p "$S"; chmod 700 "$S"
@@ -169,7 +170,7 @@ drive)
     unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
     admin_files || exit 3
     touch "$O/auth.changed"
-    node tests/m7/wp14/ldap-drive.mjs "https://$WD" "$ROWF" "$S/admin.token" "$S/replies"
+    ONLY=${ONLY:-} node tests/m7/wp14/ldap-drive.mjs "https://$WD" "$ROWF" "$S/admin.token" "$S/replies"
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 restore-auth)
   { admin_files || exit 3
@@ -234,7 +235,8 @@ chain)
   trap 'exit 143' TERM HUP INT
   trap 'rc=$?; if [ $rc != 0 ]; then mark "chain: exit $rc, tearing down"; bash "$run" down; mark "chain: down exit $?"; fi; touch "$O/chain.ended"' EXIT
   cap=$(row_cap); mark "chain: row cap \$$cap"
-  for s in state preflight site edge seed drive restore-auth validate edge-back okta-down pat teardown traps cost; do
+  steps="state preflight site edge seed drive"; [ -n "${ONLY:-}" ] && steps="state preflight edge seed drive"
+  for s in $steps restore-auth validate edge-back okta-down pat teardown traps cost; do
     case $s in site) max=1500 ;; edge | edge-back) max=2400 ;; drive) max=900 ;; *) max=600 ;; esac
     max=${DRILL_MAX:-$max}
     if [ "$s" != teardown ] && [ "$s" != cost ]; then

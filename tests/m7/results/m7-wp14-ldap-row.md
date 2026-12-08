@@ -1,12 +1,11 @@
 # M7-WP14: BF-86's LDAP clause, hosted on graft-m4a against Okta's LDAP Interface
 
-**Verdict: 11 of 12 cases pass, and L10b failed because the row enabled too few formats.** The deployed edge signed
-users in against Okta's LDAP Interface through Cloudflare's own `connect()`, over LDAPS on 636 and StartTLS on 389.
-First-use signup, the refusals, the certificate-name check and a directory failure each answered as designed. L10's
-second half did not run: the site admin's suspend answered 404 because the row's edge day enabled the LDAP formats
-but not Identity 0x14.9 (`rest:enterprise-admin`), which `PUT /users/{u}/suspended` needs. That is a gap in the row, not
-in the code: `LdapSignIn` refusing a suspended account (`Suspended`, then 401) is covered by `crates/identity/tests/ldap.rs`. `ldap-m4a.sh` now adds 20.9. The read-back is clean after
-one edge-back retry, with 0 wasm traps. **Cost: $0.02** against the $1.00 stop. Okta costs $0.
+**Verdict: PASS, L0 to L11.** The deployed edge signed users in against Okta's LDAP Interface through Cloudflare's
+own `connect()`, over LDAPS on 636 and StartTLS on 389. First-use signup, the refusals, the certificate-name check, a
+directory failure and a site admin's suspension each answered as designed. L10b, the suspension, failed in the first
+chain because that edge day did not enable Identity 0x14.9 (`rest:enterprise-admin`), which the suspend routes need.
+It passed when rerun alone with 20.9 on the edge (the lead's ruling, 2026-12-08). The read-back is clean after each
+chain, with 0 wasm traps. **Cost: $0.02 and $0.01** against stops of $1.00 and $0.25. Okta costs $0.
 
 - **Plan:** `tests/m7/results/m7-wp14-ldap-row-plan.md`. The directory is option (A), Okta's LDAP Interface on
   `integrator-9129834` (`FRAME.md`, "Operator decision, 2026-12-07, F309's seventh window and BF-86's LDAP
@@ -15,7 +14,7 @@ one edge-back retry, with 0 wasm traps. **Cost: $0.02** against the $1.00 stop. 
   `down`.
 - **Chain:** `tests/m7/wp14/ldap-m4a.sh`, run as an orb service, edge built from main `2b97a6de`. The chain ran
   04:05:11 to 04:11:17Z.
-- **Logs:** `tests/m7/raw/wp14-ldap-m4a/`.
+- **Logs:** `tests/m7/raw/wp14-ldap-m4a/` (the chain) and `tests/m7/raw/wp14-ldap-m4a-l10b/` (L10b's rerun).
 
 ## Deviation: the LDAP Interface's sign-on policy
 
@@ -69,11 +68,27 @@ the orb. The edge stayed on `8ad88878` with 62 formats until the retry about a m
 | L8 | StartTLS on 389 | 200 (3.7 s). **Pass** |
 | L9 | LDAPS to the endpoint's address `13.248.212.212`, a name the certificate does not carry | **503** "The LDAP directory did not complete the sign-in." (0.5 s): Cloudflare's hosted `connect()` refuses the name mismatch. **Pass** |
 | L10a | A wrong search password (the search user's one wrong attempt) | 503, the same message. **Pass** |
-| L10b | Site admin suspends ldaprow1, then unsuspends | **Fail (not run):** `PUT /users/ldaprow1/suspended` 404 and `DELETE` 404, so the sign-ins stayed 200. Those routes need Identity 0x14.9, which this edge day did not enable. `ldap-m4a.sh` now adds 20.9 |
+| L10b | Site admin suspends ldaprow1, then unsuspends | First chain: `PUT /users/ldaprow1/suspended` 404 and `DELETE` 404, because that edge day lacked 0x14.9. **Rerun alone with 20.9:** ldaprow1 signs in 200; `PUT .../suspended` 204, then the LDAP sign-in 401; `DELETE .../suspended` 204, then 200. **Pass** |
 | L11 | Restore | `PUT instance-auth` builtin 204; GET `{"type":"builtin"}`, equal to the before. Alice's password sign-in 200. ldaprow1's LDAP sign-in 401. **Pass** |
 
 `validate.py`: 2 REST replies (`GET /user`, `GET /users/{username}`), 0 failed. The drive kept the second under its
 concrete path, which validate.py does not read; that is fixed in `ldap-drive.mjs`.
+
+## L10b's rerun
+
+`ONLY=L10b LDAP_RUN=wp14-ldap-m4a-l10b bash tests/m7/wp14/ldap-m4a.sh chain`, 04:27:21 to 04:33:15Z, with a stop of
+$0.25 and the LDAP Interface still on. The steps:
+
+1. `okta_ldap.py up` and `policy` recreated the row's four users, the group and the group-only policy
+   (`rst1apx67maIyGdk2698`, its ALLOW rule limited to group `00g1apx25isfo6iSo698`, the catch-all DENY).
+2. L0 passed again; ldaprow2 got 49 again.
+3. There was no site day. The edge day deployed edge `8c971345` with 63 formats (the row's 16.5, 18.26 and 20.11,
+   plus 20.9).
+4. The seed minted a fresh PAT.
+5. The drive passed (above).
+6. `down` read back: `InstanceAuth` builtin; alice 200; ldaprow1 401; edge `625db7a4` on the 59 formats with every
+   binding equal; the app back on "Any two factors" and the policy, users and group deleted (4 org users); the PAT
+   401; no container running; 0 traps.
 
 ## Read-back and what stays
 
@@ -91,8 +106,9 @@ concrete path, which validate.py does not read; that is fixed in `ldap-drive.mjs
     (an uncommitted edit). It ran by hand at 04:16Z and read back as stated.
   - The project secret `OKTA_LDAP_SEARCH_PASSWORD` the plan named was not created. The edge took the search password
     from the 0600 row file in L1's `PUT` body and wrapped it through `graft-ops`; the file is deleted.
-  - **Ben's console step remains: deactivate the LDAP Interface** (the lead's ruling (c)).
+  - Ben deactivates the LDAP Interface after L10b's rerun (the lead's ruling (c)).
 
 ## Cost
 
-graft-m4a, by `tests/fanout/acctcost.py`: **$0.02** from 04:05:11Z, against the $1.00 stop. Okta: $0.
+graft-m4a, by `tests/fanout/acctcost.py`: **$0.02** from 04:05:11Z, against the $1.00 stop, and **$0.01** for L10b's
+rerun from 04:27:21Z, against its $0.25 stop. Okta: $0.

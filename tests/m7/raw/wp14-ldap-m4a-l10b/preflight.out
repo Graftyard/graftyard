@@ -1,0 +1,13 @@
+2026-12-08T04:27:34Z
+24bab951c
+LDAP Interface app 0oa1apqbtb4DrBuse698: policy rst1apx67maIyGdk2698 "graftyard-ldap password"
+  rule "password" priority 0: people {"users": {"exclude": []}, "groups": {"include": ["00g1apx25isfo6iSo698"]}}, ALLOW 1FA
+  rule "Catch-all Rule" priority 99: people null, DENY 2FA
+  every ALLOW rule limited to group graftyard-ldap (00g1apx25isfo6iSo698) alone: True
+L0 search user bind (uid=ldapsearch@example.com,ou=users,dc=integrator-9129834,dc=okta,dc=com): 0 success; TLS TLSv1.3
+L0 search (uid=ldaprow1@example.com) under ou=users,dc=integrator-9129834,dc=okta,dc=com: 0 success, entries [('uid=ldaprow1@example.com,ou=users,dc=integrator-9129834,dc=okta,dc=com', 'ldaprow1@example.com')]
+L0 search (uid=ldaprow1@example.net): entries [('uid=ldaprow1@example.net,ou=users,dc=integrator-9129834,dc=okta,dc=com', 'ldaprow1@example.net')]
+L0 ldaprow1 bind: 0 success
+L0 ldaprow2 (suspended in Okta) bind with its right password: 49 invalidCredentials 'User is not assigned to the client application.'
+PREFLIGHT ok
+2026-12-08T04:27:39Z

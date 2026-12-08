@@ -2,6 +2,7 @@
 // restore, after it): the deployed edge's password form against Okta's LDAP Interface, through Cloudflare's
 // `connect()`. No browser: each sign-in is `POST /_t/ui/login/session` with `{login, password}`.
 //   node tests/m7/wp14/ldap-drive.mjs <edge url> <ldap-row.json> <admin token file> <replies dir>
+// ONLY=L10b runs L1, one ldaprow1 sign-in and L10's suspension half alone (the lead's rerun of 2026-12-08).
 // ldap-row.json is `okta_ldap.py up`'s (0600): {host, base, bind_dn, users: {name: {login, password}}}. Prints one
 // `ok`/`FAIL` line per check and exits 1 on any FAIL. No password, token or cookie is printed. Each user makes at most
 // one wrong attempt (Okta locks a user after 10 and this org never unlocks one on its own).
@@ -58,7 +59,10 @@ check(g1.json?.type === "ldap" && g1.json?.bind_password_set === true && !("bind
 `L1 GET instance-auth: ${g1.status} ${g1.json?.type} ${g1.json?.host}:${g1.json?.port} ${g1.json?.encryption}, bind_password_set ${g1.json?.bind_password_set}, password field ${"bind_password" in (g1.json ?? {})}`);
 await sleep(3000);
 
+const ONLY = process.env.ONLY;
+if (ONLY === "L10b") { await sleep(3000); const s = await signIn("ldaprow1"); check(s.status === 200, `ldaprow1 signs in before the suspension: ${say(s)}`); }
 // ---- L2 first use, L3 again ----
+if (!ONLY) {
 const before = await http("GET", "/api/v3/users/ldaprow1", { pat: ADMIN });
 const l2 = await signIn("ldaprow1");
 const me = await http("GET", "/api/v3/user", { cookie: session(l2) });
@@ -102,6 +106,7 @@ const l10a = await signIn("ldaprow1");
 check(l10a.status === 503, `L10 a refused search bind: ${say(l10a)}`);
 await put(config(), "ldaps 636 again");
 await sleep(3000);
+}
 const sus = await http("PUT", "/api/v3/users/ldaprow1/suspended", { pat: ADMIN, body: { reason: "BF-86 LDAP row" } });
 let l10b;
 for (let i = 0; i < 10; i++) { l10b = await signIn("ldaprow1"); if (l10b.status === 401) break; await sleep(2000); }
