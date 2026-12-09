@@ -20,6 +20,16 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 P=${P:-8811}; SP=${SP:-8850}; W=${WRANGLER:-$root/tests/m0/node_modules/.bin/wrangler}; B=${B:?set B to a directory on disk}
+# `restart`: wrangler dev killed and launched again on the same persisted state, as a hosted isolate recycle (BF-89's
+# `room`, ROOM_RESTART): every isolate's memory is gone, every object's storage kept. dev.log is appended to.
+if [ "${1:-}" = restart ]; then
+  [ -f "$B/dev.pid" ] && kill -- -"$(cat "$B/dev.pid")" 2>/dev/null; sleep 3
+  n=$(grep -c "Ready on" "$B/dev.log")
+  cd "$B" && { setsid "$W" dev --port $P -c w-front.json -c w-edge.json -c w-site0.json -c w-site1.json -c w-site2.json \
+    -c w-ops.json --persist-to "$B/state" >>"$B/dev.log" 2>&1 & echo $! >"$B/dev.pid"; }
+  for _ in $(seq 120); do [ "$(grep -c "Ready on" "$B/dev.log")" -gt "$n" ] && echo "restarted" && exit 0; sleep 1; done
+  echo "no Ready after the restart"; exit 1
+fi
 if [ "${1:-}" = stop ]; then
   [ -f "$B/dev.pid" ] && kill -- -"$(cat "$B/dev.pid")" 2>/dev/null
   [ -f "$B/shard.pids" ] && kill $(cat "$B/shard.pids") 2>/dev/null

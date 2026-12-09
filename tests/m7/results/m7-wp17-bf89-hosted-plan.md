@@ -220,3 +220,27 @@ answered `SPLIT_AT` and `stage_fits` passed. On the bed one `wrangler dev` isola
 check in `crate::load` is not shown wrong; the hosted row cannot test it while the threshold lives in an isolate. A
 hosted `Room` refusal needs the seam to outlive an isolate (in the member's storage) or a group whose SQLite really
 is within `STAGE_SHARE` of `SPLIT_AT`.
+
+## The `splitAt` seam now outlives an isolate (the lead's ruling after the seventh start)
+
+The seven starts end the chain as written: every step but `room` and `logs` has hosted passes. The lead ruled on
+`room`: the test-faults `SPLIT_AT` override lives in storage that outlives an isolate, not a real near-full group.
+`crate::split::set_split_at` now writes it to the member's own `me` table (`split_at:<chain>`, deleted by `null`), and
+`crate::split::split_at` reads that row; no isolate map is left. A product build compiles none of it.
+
+**The bed proves it across a restart, and today's code fails the same sequence.** `tests/f276bed/anchor.sh restart`
+kills `wrangler dev` and launches it again on the same persisted state, so every isolate's memory goes and every
+object's storage stays. The driver's `room` with `ROOM_RESTART` set runs it between `/bench_seed {"splitAt"}` and the
+reset. Both runs: a fresh bed (`BF89=1 TARGET=20000000`), then `t0,room,logs`.
+
+| Site build | After the restart | `room` |
+| --- | --- | --- |
+| before the fix (main `b21188aa`'s site) | reset 9 prepared on all 3 voters (`ready` ×3) and applied its `To` at 98; no `Room` refusal, no page | **Fail**, as the seventh start |
+| with the fix | site 2 logged "reset 9 refused: 18251012 bytes of snapshot on 32350208 bytes, SPLIT_AT 33963418"; graft-ops `Paged` once, then `PagedBefore`; every voter's tiers kept | **Pass**; `logs` passed (deep audit equal to the fold at 103, 103 shared log entries, none differ) |
+
+`room` now sets `splitAt` 5% above the member's SQLite, not 1 byte: the reset still needs more than half that room
+(an unsplit group's snapshots are most of its SQLite), and the room's few writes stay under it, so an unsplit group's
+follower that becomes leader starts no split. `logs` audits the child only when the parent is split.
+
+**The scoped row.** On graft-m7q, approved by the lead as a new row: setup through `seed`, then `hook seedrows t0 room
+logs down`, at a $3 stop, with the 6 h teardown, the EXIT-trap read-back and the any-stray-page rule.
