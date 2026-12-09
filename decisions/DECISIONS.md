@@ -11307,6 +11307,89 @@ at 1% and pinning N, with no mint among them. A quiet N+1 starves and commits af
 - An install whose `OpsRoll` reaches 100% on every release with its 1% step under `STEP_MIN_ANSWERS`: then the 100%
   step holds `STEP_DWELL` and is judged, as a `FrontRoll`'s does.
 
+#### `intent-dwell`: an intent carries its signer's dwells, held to a floor the group enforces (2026-12-09)
+
+**Status.** Built on branch `r47-ops-gate` (R47's B, the lead's ruling of 2026-12-09), native only. Not hosted.
+
+**Decision.**
+- **The field.** `SignedIntent.dwell: Option<IntentDwell { step, first_day }>`, in ms. An intent with none encodes as
+  before (tag 2); one with a dwell is tag 24 with the two values after the undos, Release format 0x30.3
+  (`ops::DWELL_FORMAT`, `workers/site`'s `RELEASE_FORMAT_3`). `graftyard release roll --step-dwell-s --first-day-s`
+  signs one.
+- **The rules.** `decide` refuses a dwell until `FormatsEnable` committed 0x30.3, under `DWELL_FLOOR` (10 min a step,
+  1 h a first day, the lead's values) [guess], or on an intent that rolls no release.
+- **The run.** `ops::steps` takes the intent's dwells over the host's `Dwell`, so a sealed `graft-ops`, which sets no
+  `STEP_DWELL_MS` or `FIRST_DAY_MS` (`seal-actions-bindings`), runs the signer's choice.
+
+**Why.** The design's dwells exist so a step gathers `STEP_MIN_ENTRIES` or `STEP_MIN_ANSWERS` before it is judged. On a
+quiet install they buy nothing: a release takes more than 6 days (`tests/m7/results/m7-r47-sealed-plan.md`), and a
+sealed install has no other way to shorten them. The signer already decides whether the release ships, so it decides
+how long each step waits, down to a floor no key can go under.
+
+**What it beat.**
+- **A dwell variable on `graft-ops`.** A sealed install cannot change one, and the executor would choose its own wait.
+- **(C) Shorter compiled dwells for every install.** A busy install loses the judged gate it has now.
+
+**Evidence.** [measured, native, $0] `crates/release/src/tests/group/ops.rs`,
+`a_signed_dwell_waits_for_its_format_holds_the_floor_and_sets_the_steps`: refused before 0x30.3, a millisecond under
+either floor, and on a `Rotate`; at the floor the site day's steps dwell 10 min, 10 min, 10 min, 0 and 1 h and the day
+ends inside 2 h; a replica replays the history. `entry_tags.golden` pins tag 24. The refusals meet no committed
+history: tag 24 is new, and no install enabled 0x30.3 before them. `tests/m0carried/plant477.py`.
+
+**Flip.**
+- A hosted roll on floor dwells whose gate passed a breach a 2 h step would have caught: then raise the floor.
+- An install whose signer always passes the floor and still waits days: then the floor itself is too high.
+
+#### `starved-commits`: a step still starved at twice its dwell commits with an alarm instead of paging (2026-12-09)
+
+**Status.** Built on branch `r47-ops-gate` (R47's D, beside B), native only. Not hosted.
+
+**Decision.** A gated step after 1% that is still `Starved` at twice its dwell commits its `IntentStep` (or a site's
+`SiteRelease` at 100%) and logs an `ALARM` line naming the intent, the script, the step and the count
+(`ops::Action::Alarm`, `Exec::alarm`, `Ran::Alarm`). It pages nothing. Every breach rule still judges at any count, so a
+breach still runs the undo or pages, as before.
+
+**Why.** A quiet install's 10% and 50% steps rarely reach 1,000 entries or answers, so every release paged and waited
+for a human's `Halt` or `Abort` (R47). The share rules have nothing to judge there, and a page that always fires trains
+the operator to ignore it.
+
+**What it beat.** **Keep paging.** Every quiet install's release stops at its 10% step. **Commit with no line at
+all.** The record would not show which steps nothing judged.
+
+**Evidence.** [measured, native, $0] `crates/release/src/tests/group/sitedays.rs`,
+`a_starved_1pct_step_pools_its_floor_into_10pct_which_dwells_twice_its_dwell_then_commits_alarmed`, and `errors.rs`,
+`a_front_or_mcp_rolls_100pct_step_holds_and_is_judged_against_n_from_the_intents_start`.
+`tests/m0carried/plant478.py`.
+
+**Flip.** A hosted release whose step committed alarmed and then failed in a way its share rules would have caught:
+then page again, or hold for `STEP_MIN_*` with a longer cap.
+
+#### `workflows-probe`: a Workflows site day is judged by probing N+1 through a version override (2026-12-09)
+
+**Status.** Built on branch `r47-ops-gate` (R47, the plan's Workflows half), native only. The version override is not
+shown in local workerd, which has no gradual deployments; the combined hosted row shows it.
+
+**Decision.** In a Workflows `SiteDay`'s gated step, `graft-ops` makes `PROBE_MIN` (3) calls of `GET /move/<PROBE_ID>`
+(ULID 0) over `WORKFLOWS`, each with `cloudflare-workers-version-overrides` naming N+1. `move.mjs` answers that id
+`{"status":"absent","version":<VERSION id>}` without reading an instance. `gate::judge_probe` passes only when all 3
+answer 200 `absent` with N+1's own version. A throw, a 5xx, another version, or another body breaches. An answer with no
+version is `Pending`: the script was deployed before `workers/workflows/deploy.mjs` bound `VERSION`, which a sealed
+install cannot add later (F337 (c)). No answer within the deadline is `Pending`.
+
+**Why.** The Workflows script has no traffic during its own day, so no count can judge it, and its gate stayed
+`Pending` forever without a test install's `GATE` (R47).
+
+**What it beat.** **Counting moves.** The day runs with none in flight by definition. **Passing the day unjudged.** A
+version that fails to load would reach 100% and fail the next `ReplaceMember`.
+
+**Evidence.** [measured, native, $0] `crates/release/src/tests/group/errors.rs`,
+`a_workflows_day_is_judged_on_probes_of_its_n_plus_1`; `workers/workflows/tests/move.test.mjs`, "the day probe answers
+absent with this version and reads no instance". `tests/m0carried/plant478.py`.
+
+**Flip.** The probe proves that N+1 loads and routes, not that it runs a Workflow instance: Cloudflare runs new instances
+on "the newest Workflow code" [doc], which during a split is unverified. A hosted move that fails on a version the probe
+passed: then the day needs a real move on N+1.
+
 #### `deployed-bindings`: `graft-ops` uploads a version configured as the deployed one, not as the newest upload (2026-11-24)
 
 **Status.** Code-only (R57's fix), not deployed: graft-m4a is AM2's. Branch `keep-deployed-bindings`.

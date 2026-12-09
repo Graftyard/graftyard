@@ -119,6 +119,7 @@ impl G {
             not_after: Timestamp(self.at.0 + ttl),
             intent,
             undo,
+            dwell: None,
         }))
     }
 
@@ -864,6 +865,14 @@ fn every_entry_kind_keeps_its_tag_and_bytes() {
         ReleaseEntry::FormatsEnable { format: Format { family: 32, version: 19 } },
         ReleaseEntry::Resume { intent: id(1), undo: vec![(rollback(0, 1), Signature([1; 64]))] },
         ReleaseEntry::Abort { intent: id(1), target: rel(1).0 },
+        ReleaseEntry::Intent(Box::new(SignedIntent {
+            id: id(1),
+            issued_at: T0,
+            not_after: T0,
+            intent: Intent::EdgeRoll { release: rel(1).0 },
+            undo: Vec::new(),
+            dwell: Some(crate::types::IntentDwell { step: 600_000, first_day: 3_600_000 }),
+        })),
     ];
     for e in &extra {
         add(e);
@@ -874,7 +883,7 @@ fn every_entry_kind_keeps_its_tag_and_bytes() {
         return;
     }
     let want: Vec<&str> = include_str!("entry_tags.golden").lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(got.len(), 24, "every ReleaseEntry kind has a sample");
+    assert_eq!(got.len(), 25, "every ReleaseEntry kind has a sample, and a dwell intent its own tag");
     for (i, w) in want.iter().enumerate() {
         assert_eq!(got.get(i).map(String::as_str), Some(*w), "tag {i} changed: the Release codec is append-only");
     }
@@ -900,6 +909,7 @@ fn a_secret_names_tag_never_moves() {
                 not_after: T0,
                 intent: Intent::Rotate { secret, slot: 1 },
                 undo: Vec::new(),
+                dwell: None,
             })),
         );
         // Tag 2 (`Intent`), the id (16), two times (8 each), then `Intent::Rotate`'s tag, the secret's, and the slot.

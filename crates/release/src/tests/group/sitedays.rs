@@ -484,9 +484,10 @@ fn a_site_day_stuck_an_hour_undrains_its_site_and_resumes() {
 
 /// Under `STEP_MIN_ENTRIES` the 1% step commits after its dwell with no page, and the 10% step's gate counts from the
 /// 1% step's start, so the floor pools both steps (OPEN-QUESTIONS R38). A starved 10% step dwells on up to twice
-/// `STEP_DWELL`, passes if the entries come, and pages if not. A breach at 1% still runs the undo.
+/// `STEP_DWELL`, passes if the entries come, and if not commits with an `ALARM` line and no page (R47's D,
+/// DECISIONS "`starved-commits`"). A breach at 1% still runs the undo.
 #[test]
-fn a_starved_1pct_step_pools_its_floor_into_10pct_which_dwells_twice_its_dwell_then_pages() {
+fn a_starved_1pct_step_pools_its_floor_into_10pct_which_dwells_twice_its_dwell_then_commits_alarmed() {
     let mut o = Ops::new(G::new());
     upload_all(&mut o.g, 1);
     assert!(matches!(o.roll(1), ops::Roll::Next { .. }));
@@ -516,9 +517,14 @@ fn a_starved_1pct_step_pools_its_floor_into_10pct_which_dwells_twice_its_dwell_t
         Action::Wait { until: Some(Timestamp(start.0 + 2 * ops::STEP_DWELL)), why: "STEP_MIN_ENTRIES".into() }
     );
     o.g.at = Timestamp(start.0 + 2 * ops::STEP_DWELL);
-    assert!(
-        matches!(next(&o), Action::Page { why, .. } if why.contains("10% step") && why.contains("STEP_MIN_ENTRIES"))
-    );
+    let Action::Alarm { why, then } = next(&o) else { panic!("a starved 10% step at its cap commits alarmed") };
+    assert!(why.starts_with("ALARM") && why.contains("10% step") && why.contains("STEP_MIN_ENTRIES"), "{why}");
+    assert!(matches!(*then, Action::Commit { body: ReleaseEntry::IntentStep { step: 2, .. }, .. }));
+    // A breach at the cap still wins: the share rules starve, the breach rules do not. This first release carries no
+    // undo, so the breach pages.
+    o.gate = Gate::Breach("GATE_EXCEPTIONS: 1 on N+1".into());
+    assert!(matches!(next(&o), Action::Page { why, .. } if why.contains("gate breach")));
+    o.gate = Gate::Starved(10);
     // The entries arrive before the cap: the step passes.
     o.g.at = Timestamp(start.0 + 3 * ops::STEP_DWELL / 2);
     o.gate = Gate::Pass;

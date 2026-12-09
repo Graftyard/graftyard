@@ -293,7 +293,7 @@ fn an_abort_to_the_intents_own_release_records_that_release_as_n() {
 
 /// R47's 1% gap closed: a front or MCP roll's 100% step holds `STEP_DWELL` and is judged on `GATE_ERRORS` against
 /// N's counts from the intent's start, since N serves 0% there. A build that fails 1% of calls, too few answers to
-/// breach at 1%, swaps back at 100% by its pointer; a starved 100% step dwells to twice the dwell and pages; one that
+/// breach at 1%, swaps back at 100% by its pointer; a starved 100% step dwells to twice the dwell and commits alarmed; one that
 /// passes commits; a front roll, with no pre-signed undo, pages on a breach.
 #[test]
 fn a_front_or_mcp_rolls_100pct_step_holds_and_is_judged_against_n_from_the_intents_start() {
@@ -334,7 +334,7 @@ fn a_front_or_mcp_rolls_100pct_step_holds_and_is_judged_against_n_from_the_inten
     let window = errs(&[(v2, a(5_000, 140))]);
     assert_eq!(gate::judge_roll(&window, &errs(&[whole_n]), v2, Some(v1)), Gate::Pass);
     assert!(breach(&gate::judge_roll(&window, &window, v2, Some(v1))));
-    // Starved after the dwell: dwell on to twice the dwell, then page.
+    // Starved after the dwell: dwell on to twice the dwell, then commit with an alarm (`starved-commits`).
     o.g.at = until;
     o.gate = gate::judge_roll(&errs(&[(v2, a(300, 0))]), &errs(&[whole_n]), v2, Some(v1));
     assert_eq!(o.gate, Gate::Starved(300));
@@ -343,7 +343,8 @@ fn a_front_or_mcp_rolls_100pct_step_holds_and_is_judged_against_n_from_the_inten
     };
     assert_eq!(cap, Timestamp(start.0 + 2 * ops::STEP_DWELL));
     o.g.at = cap;
-    assert!(matches!(ops::next(&o.g.f, &o.world(), Dwell::default()), Action::Page { .. }));
+    let Action::Alarm { then, .. } = ops::next(&o.g.f, &o.world(), Dwell::default()) else { panic!("no alarm") };
+    assert!(matches!(*then, Action::Commit { body: ReleaseEntry::IntentStep { step: 1, .. }, .. }));
     // Enough answers, passing: the 100% step commits and the intent ends on release 2.
     o.gate = gate::judge_roll(&window, &errs(&[whole_n]), v2, Some(v1));
     o.finish();
@@ -542,4 +543,39 @@ impl std::future::Future for Yield {
         cx.waker().wake_by_ref();
         std::task::Poll::Pending
     }
+}
+
+/// R47's Workflows probe: a Workflows site day's N+1 passes only when every probe in the read answered 200 "absent"
+/// naming N+1's own version. A throw, a 5xx, another version (N's, as an ignored override would give) or another body
+/// breaches; an answer with no version, from a script deployed before the `VERSION` binding, stays pending.
+#[test]
+fn a_workflows_day_is_judged_on_probes_of_its_n_plus_1() {
+    let mut o = Ops::new(G::new());
+    super::ops::upload_all(&mut o.g, 1);
+    assert_eq!(gate::workflows_version(&o.g.f), None, "no intent runs");
+    for _ in 0..4 {
+        o.roll(1);
+        o.finish();
+    }
+    assert!(matches!(o.roll(1), ops::Roll::Next { intent: Intent::SiteDay { target: DayTarget::Workflows, .. }, .. }));
+    let n1 = super::ops::version_of(1, Script::Workflows);
+    assert_eq!(gate::workflows_version(&o.g.f), Some(n1));
+    assert_eq!(gate::day_versions(&o.g.f), None, "no site's counters judge it");
+    let ok = |v: VersionId| Some((200, format!(r#"{{"status":"absent","version":"{v}"}}"#)));
+    assert_eq!(gate::judge_probe(n1, &[ok(n1), ok(n1), ok(n1)]), Gate::Pass);
+    assert_eq!(gate::judge_probe(n1, &[ok(n1), ok(n1)]), Gate::Pending, "under PROBE_MIN");
+    let unversioned = Some((200, r#"{"status":"absent"}"#.to_string()));
+    assert_eq!(gate::judge_probe(n1, &[ok(n1), unversioned.clone(), ok(n1)]), Gate::Pending);
+    for bad in [
+        None,
+        Some((503, "overloaded".to_string())),
+        Some((200, r#"{"status":"running","version":"x"}"#.to_string())),
+        Some((200, "not json".to_string())),
+        ok(OLD),
+    ] {
+        let g = gate::judge_probe(n1, &[ok(n1), unversioned.clone(), bad.clone()]);
+        assert!(breach(&g), "{bad:?} -> {g:?}");
+    }
+    o.finish();
+    assert_eq!(gate::workflows_version(&o.g.f), None, "the day is done");
 }

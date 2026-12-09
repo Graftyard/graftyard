@@ -46,6 +46,14 @@ pub const STEP_DWELL: u64 = 2 * 3_600_000;
 /// A site's first day after undrain, and a 1%-for-a-day roll's first step (`FIRST_DAY`) [guess].
 pub const FIRST_DAY: u64 = 24 * 3_600_000;
 
+/// The `Release` format of an intent that carries its signer's dwells (R47, `IntentDwell`; DECISIONS
+/// "`intent-dwell`"). `workers/site`'s `RELEASE_FORMAT_3` is the same number.
+pub const DWELL_FORMAT: Format = Format { family: 0x30, version: 3 };
+/// The least a signed dwell may be: 10 minutes a step and an hour a first day (the lead's ruling on R47, B+D,
+/// 2026-12-09) [guess]. The group refuses an intent under it.
+pub const DWELL_FLOOR: crate::types::IntentDwell =
+    crate::types::IntentDwell { step: 10 * 60_000, first_day: 3_600_000 };
+
 /// The dwells `next` waits. Only a test install lowers them, so a hosted run walks a roll in minutes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dwell {
@@ -298,6 +306,9 @@ pub enum Action {
     Undo(Box<SignedEntry>),
     /// Run again later: a dwell, a pending gate, or a deployment the API did not report.
     Wait { until: Option<Timestamp>, why: Box<str> },
+    /// Log `why` as an `ALARM` line, which pages nothing, and do `then`: a step committed `Starved` after twice its
+    /// dwell (R47's D, DECISIONS "`starved-commits`").
+    Alarm { why: Box<str>, then: Box<Action> },
     /// Write a page and move nothing. `key` names the action and its cause without the parts of `why` that change from
     /// run to run (a count, a gate's numbers), so the run pages it once and then hourly while it lasts (`page`).
     Page { key: Box<str>, why: Box<str> },
@@ -543,6 +554,12 @@ fn return_steps(
 /// The steps of the current intent in its state. `Err` for a kind this executor does not run.
 pub fn steps(fold: &ReleaseFold, c: &Current, dwell: Dwell) -> Result<Vec<Step>, Box<str>> {
     let i = &c.intent.intent;
+    // The intent's signed dwells win over the host's (R47, `intent-dwell`): the group already held them to
+    // `DWELL_FLOOR`, so a sealed install's `graft-ops`, which reads no dwell variable, runs the signer's choice.
+    let dwell = match c.intent.dwell {
+        Some(d) => Dwell { step: d.step, first_day: d.first_day, ..dwell },
+        None => dwell,
+    };
     match c.state {
         IntentState::Undoing => {
             let mut out = Vec::new();
@@ -819,6 +836,7 @@ pub fn next(fold: &ReleaseFold, w: &World, dwell: Dwell) -> Action {
             if !same(have, split) {
                 return Action::Deploy { script: *script, split: split.clone() };
             }
+            let mut alarm = None;
             if *gated {
                 // The dwell runs from when the split took effect, which a restart between the deploy and the step
                 // cannot shorten.
@@ -833,9 +851,10 @@ pub fn next(fold: &ReleaseFold, w: &World, dwell: Dwell) -> Action {
                 if w.now < until {
                     return Action::Wait { until: Some(until), why: "STEP_DWELL".into() };
                 }
-                // Too few entries: dwell on, up to twice the step's dwell, then page. The 1% step's floor is pooled
-                // with the 10% step's instead (R38): it commits after its dwell, and 10% counts from its start
-                // (`gate::window_start`). A breach at 1% still runs the undo above.
+                // Too few entries: dwell on, up to twice the step's dwell, then commit with an alarm (R47's D,
+                // `starved-commits`): a quiet install's step has nothing for the share rules to judge, and every breach
+                // rule above judges at any count. The 1% step's floor is pooled with the 10% step's instead (R38): it
+                // commits after its dwell, and 10% counts from its start (`gate::window_start`).
                 if let Gate::Starved(n) = w.gate
                     && *dwell > 0
                     && *pct != 1
@@ -844,26 +863,29 @@ pub fn next(fold: &ReleaseFold, w: &World, dwell: Dwell) -> Action {
                     if w.now < cap {
                         return Action::Wait { until: Some(cap), why: "STEP_MIN_ENTRIES".into() };
                     }
-                    return paging(
-                        format!("intent {} starved {script:?} {pct}", id.0),
-                        format!(
-                            "intent {}: {script:?}'s {pct}% step applied {n} entries in 2 x its dwell, under \
-                             STEP_MIN_ENTRIES; it needs a Halt, an Abort, or traffic",
-                            id.0
-                        ),
+                    let why = format!(
+                        "ALARM intent {}: {script:?}'s {pct}% step applied {n} entries in 2 x its dwell, under \
+                         STEP_MIN_ENTRIES; committed unjudged by the share rules",
+                        id.0
                     );
+                    alarm = Some(why);
                 }
             }
-            if let Script::Site(s) = script
+            let then = if let Script::Site(s) = script
                 && split.iter().any(|(_, p)| *p == 100)
                 && fold.site_release.get(&s.0) != Some(release)
             {
-                return Action::Commit {
+                Action::Commit {
                     body: ReleaseEntry::SiteRelease { site: *s, release: *release },
                     signer: Signer::Executor,
-                };
+                }
+            } else {
+                done
+            };
+            match alarm {
+                Some(why) => Action::Alarm { why: why.into(), then: Box::new(then) },
+                None => then,
             }
-            done
         }
     }
 }
@@ -964,6 +986,7 @@ fn auto_replace(fold: &ReleaseFold, w: &World) -> Option<Action> {
         not_after: Timestamp(w.now.0.saturating_add(REPLACE_TTL)),
         intent: Intent::ReplaceMember { lost, spare },
         undo: Vec::new(),
+        dwell: None,
     };
     Some(Action::Commit { body: ReleaseEntry::Intent(Box::new(intent)), signer: Signer::Executor })
 }
@@ -1286,8 +1309,10 @@ fn pointer(s: Script, pin: ReleaseId) -> ReleaseEntry {
     }
 }
 
-/// `graftyard release roll`'s entry: `intent` with id `id`, issued at `now`, valid for `ttl` ms, its undos pre-signed by
-/// the same key, bound to the group's last digest and signed by the key whose seed is `seed`.
+/// `graftyard release roll`'s entry: `intent` with id `id`, issued at `now`, valid for `ttl` ms, with the signer's
+/// `dwell` if any, its undos pre-signed by the same key, bound to the group's last digest and signed by the key whose
+/// seed is `seed`.
+#[allow(clippy::too_many_arguments)]
 pub fn sign_intent(
     fold: &ReleaseFold,
     intent: Intent,
@@ -1296,6 +1321,7 @@ pub fn sign_intent(
     id: crate::types::IntentId,
     now: Timestamp,
     ttl: u64,
+    dwell: Option<crate::types::IntentDwell>,
 ) -> SignedEntry {
     let install = fold.genesis.as_ref().expect("installed").install;
     let undo = undo.iter().map(|u| (u.clone(), crate::group::presign_undo(install, id, u, seed))).collect();
@@ -1305,6 +1331,7 @@ pub fn sign_intent(
         not_after: Timestamp(now.0.saturating_add(ttl)),
         intent,
         undo,
+        dwell,
     }));
     let bound = crate::Bound { install, group: graftyard_types::ChainId::Release, prev: fold.last, parent: None };
     let mut e = SignedEntry::unsigned(bound, body);
@@ -1357,6 +1384,8 @@ pub trait Exec {
     async fn submit(&mut self, bytes: &[u8]) -> Submit;
     fn sign(&self, signer: Signer, e: &mut SignedEntry) -> Result<(), String>;
     fn page(&mut self, why: &str);
+    /// Writes an `ALARM` line, which pages nothing (`Action::Alarm`).
+    fn alarm(&mut self, _why: &str) {}
     /// When this isolate last paged each executor page, by key (`page`, `status::due`): the host keeps it across runs.
     fn paged(&mut self) -> &mut BTreeMap<String, u64>;
     /// The first release in the bucket that the group holds no `ReleaseUploaded` for.
@@ -1405,6 +1434,8 @@ pub enum Ran {
         variant: Box<str>,
     },
     Paged(Box<str>),
+    /// An `ALARM` line the run wrote beside the action it took (`Action::Alarm`).
+    Alarm(Box<str>),
     /// A page this isolate sent within the last `status::REPEAT_MS` under the same key: logged, not paged again.
     PagedBefore(Box<str>),
     Wait {
@@ -1534,8 +1565,14 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
             _ => MoveRun::Absent,
         };
         let w = World { account, now: e.now(), deployments, gate, health, moves, wrap_var: e.wrap_var() };
-        let (bytes, kind) = match next(&fold, &w, dwell) {
-            Action::Idle => {
+        let mut action = next(&fold, &w, dwell);
+        if let Action::Alarm { why, then } = action {
+            e.alarm(&why);
+            log.push(Ran::Alarm(why));
+            action = *then;
+        }
+        let (bytes, kind) = match action {
+            Action::Idle | Action::Alarm { .. } => {
                 log.push(Ran::Idle);
                 break;
             }

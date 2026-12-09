@@ -300,7 +300,7 @@ fn release_of(b: &RawBundle) -> ReleaseId {
 fn roll(f: &mut Fake, r: ReleaseId, n: u8) -> bool {
     match ops::next_roll(&f.g.f, r) {
         Roll::Next { intent, undo } => {
-            let e = ops::sign_intent(&f.g.f, intent, &undo, &VENDOR, id(n), f.g.at, 4 * HOUR);
+            let e = ops::sign_intent(&f.g.f, intent, &undo, &VENDOR, id(n), f.g.at, 4 * HOUR, None);
             f.g.ok(e.encode());
             true
         }

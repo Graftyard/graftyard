@@ -33,6 +33,9 @@ pub const RELEASE_FORMAT: Format = Format { family: 0x30, version: 1 };
 /// Every entry after genesis (M5-WP1). A member on a release that reads only version 1 answers `Unsupported` for it,
 /// rather than refusing it as `NotGenesis`, so the two-release rule holds across the site day that ships it.
 pub const RELEASE_FORMAT_2: Format = Format { family: 0x30, version: 2 };
+/// An intent with a signed dwell (R47, `graftyard_release::ops::DWELL_FORMAT`). Its tag is new, so a member that
+/// reads only versions 1 and 2 answers `Unsupported` for it, and the group refuses it until `FormatsEnable` names it.
+pub const RELEASE_FORMAT_3: Format = Format { family: 0x30, version: 3 };
 
 thread_local! {
     static ANCHOR: RefCell<Option<Option<Anchor>>> = const { RefCell::new(None) };
@@ -249,6 +252,7 @@ impl Command for Submit {
     fn format(&self) -> Format {
         match graftyard_release::SignedEntry::decode(&self.0).map(|e| e.body) {
             Ok(graftyard_release::ReleaseEntry::Genesis(_)) | Err(_) => RELEASE_FORMAT,
+            Ok(graftyard_release::ReleaseEntry::Intent(i)) if i.dwell.is_some() => RELEASE_FORMAT_3,
             Ok(_) => RELEASE_FORMAT_2,
         }
     }
@@ -283,7 +287,7 @@ impl Family for Release {
     type C = Submit;
 
     fn reads() -> Vec<Format> {
-        vec![RELEASE_FORMAT, RELEASE_FORMAT_2]
+        vec![RELEASE_FORMAT, RELEASE_FORMAT_2, RELEASE_FORMAT_3]
     }
     fn new_fold(_sql: &SqlStorage, _join: &Join) -> ReleaseState {
         ReleaseState { fold: ReleaseFold::default(), anchor: cached_anchor(), entries: Vec::new(), ats: Vec::new() }

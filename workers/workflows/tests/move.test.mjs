@@ -3,7 +3,7 @@
 // replayed run skips the steps it finished.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ASKS_MAX, NEVER_FORMED_ASKS, candidates, coordinate, expire, group, handle } from "../move.mjs";
+import { ASKS_MAX, NEVER_FORMED_ASKS, PROBE_ID, candidates, coordinate, expire, group, handle } from "../move.mjs";
 
 const SITES = [
   { id: 0, region: "enam", spare: false },
@@ -645,4 +645,14 @@ test("graft-ops' handler takes a LeaveEvaluation step's instance name", async ()
   assert.equal((await handle(new Request(url, { method: "POST", body: JSON.stringify(spec) }), env)).status, 200);
   assert.deepEqual(env.MOVE.status.get("01JC0000000000000000000010-3").params, spec);
   assert.equal((await handle(new Request("https://workflows/move/01JC0000000000000000000010-x"), env)).status, 404);
+});
+
+// R47's day probe: the probe id answers "absent" with the version that ran it and reads no Workflow instance, and a
+// script without the `VERSION` binding answers without a version, which graft-ops' judge holds pending.
+test("the day probe answers absent with this version and reads no instance", async () => {
+  const MOVE = { get: () => assert.fail("the probe read an instance") };
+  const url = `https://workflows/move/${PROBE_ID}`;
+  const v = "0d1c5b2e-0000-4000-8000-000000000001";
+  assert.deepEqual(await (await handle(new Request(url), { MOVE, VERSION: { id: v } })).json(), { status: "absent", version: v });
+  assert.deepEqual(await (await handle(new Request(url), { MOVE })).json(), { status: "absent" });
 });

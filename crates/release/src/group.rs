@@ -833,6 +833,23 @@ impl ReleaseFold {
         if at > i.not_after {
             return Err(Refusal::Expired { not_after: i.not_after });
         }
+        // R47's signed dwell (`intent-dwell`). Its encoding (tag 24) exists only from this release, so no committed
+        // entry carries one and the refusals below meet no history.
+        if let Some(d) = i.dwell {
+            if !self.enabled.contains(&crate::ops::DWELL_FORMAT) {
+                return Err(refuse(format!("an intent's dwell needs format {} enabled", crate::ops::DWELL_FORMAT)));
+            }
+            let floor = crate::ops::DWELL_FLOOR;
+            if d.step < floor.step || d.first_day < floor.first_day {
+                return Err(refuse(format!(
+                    "an intent's dwell is at least {} ms a step and {} ms a first day (DWELL_FLOOR)",
+                    floor.step, floor.first_day
+                )));
+            }
+            if i.intent.release().is_none() {
+                return Err(refuse(format!("a {} carries no dwell", i.intent.kind())));
+            }
+        }
         if i.issued_at > i.not_after {
             return Err(refuse("issued_at is after not_after"));
         }

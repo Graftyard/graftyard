@@ -574,10 +574,16 @@ export async function expire(env, event, step) {
 //   GET  /move/<intent>  {"status": <InstanceStatus.status>, "error"?}, or {"status": "absent"}
 //   POST /move/<intent>  body `MoveSpec`; 200 once the coordinator exists, new or not
 // A `LeaveEvaluation` step's instance is `<intent>-<step>`, its body `{"leave": LeaveSpec}`.
+// `graftyard_release::gate::PROBE_ID`.
+export const PROBE_ID = "00000000000000000000000000";
+
 export async function handle(req, env) {
   const m = new URL(req.url).pathname.match(/^\/move\/([0-9A-Za-z]{26}(?:-[0-9]{1,2})?)$/);
   if (!m) return new Response("not found", { status: 404 });
   const id = m[1];
+  // graft-ops' probe of a Workflows site day's N+1 (R47, `gate::judge_probe`): ULID 0, which no intent has, answered
+  // with the version that ran it, so a version override that did not reach N+1 shows.
+  if (req.method === "GET" && id === PROBE_ID) return Response.json({ status: "absent", version: env.VERSION?.id });
   if (req.method === "GET") {
     let s;
     try {

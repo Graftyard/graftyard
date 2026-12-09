@@ -25,6 +25,8 @@ pub(super) struct Ops {
     pub(super) next_id: u8,
     /// The account this `graft-ops` runs in.
     pub(super) account: ops::Account,
+    /// Each `ALARM` line `next` asked for (`Action::Alarm`), in order.
+    pub(super) alarms: Vec<String>,
 }
 
 pub(super) const OLD: VersionId = VersionId([0xee; 16]);
@@ -54,6 +56,7 @@ impl Ops {
             rolled: Vec::new(),
             next_id: 100,
             account: ops::Account::Install,
+            alarms: Vec::new(),
         }
     }
 
@@ -78,7 +81,11 @@ impl Ops {
 
     /// Does what `next` says once. Returns the action.
     pub(super) fn act(&mut self) -> Action {
-        let a = ops::next(&self.g.f, &self.world(), Dwell::default());
+        let mut a = ops::next(&self.g.f, &self.world(), Dwell::default());
+        if let Action::Alarm { why, then } = a {
+            self.alarms.push(why.into());
+            a = *then;
+        }
         match &a {
             Action::Deploy { script, split } => {
                 self.deps.insert(*script, Deployment { split: split.clone(), created: self.g.at });
@@ -102,6 +109,7 @@ impl Ops {
             }
             Action::StartLeave { .. } => self.moves = ops::MoveRun::Running,
             Action::Idle => {}
+            Action::Alarm { .. } => unreachable!("unwrapped above"),
         }
         a
     }
@@ -123,7 +131,7 @@ impl Ops {
         if let Roll::Next { intent, undo } = &next {
             self.next_id += 1;
             let id = id(self.next_id);
-            let e = ops::sign_intent(&self.g.f, intent.clone(), undo, &VENDOR, id, self.g.at, 4 * HOUR);
+            let e = ops::sign_intent(&self.g.f, intent.clone(), undo, &VENDOR, id, self.g.at, 4 * HOUR, None);
             self.g.ok(e.encode());
             self.rolled.push(intent.clone());
         }
@@ -456,14 +464,14 @@ fn bm5_halt_keys_vendor_none_then_abort_mid_roll_returns_every_script_to_n() {
         assert_eq!(o.deps[&s].split, back, "{s:?}");
         // A vendor-signed intent, release roll's own included, is refused now.
         let Roll::Next { intent: i, undo } = ops::next_roll(&o.g.f, rel(1).0) else { panic!("nothing to return") };
-        let vendor = ops::sign_intent(&o.g.f, i, &undo, &VENDOR, id(200), o.g.at, 4 * HOUR);
+        let vendor = ops::sign_intent(&o.g.f, i, &undo, &VENDOR, id(200), o.g.at, 4 * HOUR, None);
         assert_eq!(o.g.no(vendor.encode()), Refusal::UnknownKey(public_key(&VENDOR)), "{s:?}");
         // The customer signs release roll 1 for the scripts finished intents moved.
         let mut rolled = Vec::new();
         for n in 201..=220 {
             match ops::next_roll(&o.g.f, rel(1).0) {
                 Roll::Next { intent, undo } => {
-                    let e = ops::sign_intent(&o.g.f, intent.clone(), &undo, &CUSTOMER, id(n), o.g.at, 4 * HOUR);
+                    let e = ops::sign_intent(&o.g.f, intent.clone(), &undo, &CUSTOMER, id(n), o.g.at, 4 * HOUR, None);
                     o.g.ok(e.encode());
                     rolled.push(intent);
                     o.finish();
@@ -666,7 +674,7 @@ fn release_roll_skips_a_script_the_release_leaves_unchanged() {
         match ops::next_roll(&o.g.f, r4) {
             Roll::Next { intent, undo } => {
                 n += 1;
-                let e = ops::sign_intent(&o.g.f, intent, &undo, &VENDOR, id(200 + n), o.g.at, 4 * HOUR);
+                let e = ops::sign_intent(&o.g.f, intent, &undo, &VENDOR, id(200 + n), o.g.at, 4 * HOUR, None);
                 o.g.ok(e.encode());
                 o.finish();
             }
@@ -781,7 +789,7 @@ fn bf47_the_vault_step_follows_the_code_intents_and_does_not_wait_for_container_
                 }
                 order.push(intent.kind());
                 o.next_id += 1;
-                let e = ops::sign_intent(&o.g.f, intent, &undo, &VENDOR, id(o.next_id), o.g.at, 4 * HOUR);
+                let e = ops::sign_intent(&o.g.f, intent, &undo, &VENDOR, id(o.next_id), o.g.at, 4 * HOUR, None);
                 o.g.ok(e.encode());
                 o.finish();
             }
@@ -835,4 +843,88 @@ fn bf47_the_vault_step_follows_the_code_intents_and_does_not_wait_for_container_
     o.g.ok(b);
     assert!(matches!(ops::next_roll(&o.g.f, c6.release), Roll::Next { intent: Intent::SiteDay { .. }, .. }));
     assert!(!ops::vault_due(&o.g.f, c6.release), "a site day is owed first");
+}
+
+/// Release `n` with `formats.txt` listing 32.1 and `DWELL_FORMAT` (48.3), each script at `version_of(n, s)`.
+fn dwell_release(g: &mut G, n: u8) -> ReleaseId {
+    let reads = FormatSet::new([Format { family: 32, version: 1 }, ops::DWELL_FORMAT]);
+    let rec = format!(
+        r#"{{"label":"d{n}","files":[{{"name":"formats.txt","sha256":"{}"}}]}}"#,
+        crate::types::hex(&Sha256::digest(reads.file().as_bytes()))
+    );
+    let release = ReleaseId(Sha256::digest(rec.as_bytes()).into());
+    let all = [&ALL[..], &[Script::Ops]].concat();
+    let u = ReleaseUploaded {
+        release,
+        record: rec.clone().into_bytes().into(),
+        record_sig: sign_record(&RELEASE, rec.as_bytes()),
+        versions: all.iter().map(|s| (*s, version_of(n, *s))).collect(),
+        images: SmallVec::new(),
+        reads,
+    };
+    let b = g.entry(ReleaseEntry::ReleaseUploaded(Box::new(u)), &[&EXECUTOR]);
+    g.ok(b);
+    release
+}
+
+/// R47's B: an intent carries its signer's dwells only once 48.3 is enabled and only at or above `DWELL_FLOOR`
+/// (10 minutes a step, an hour a first day), and only on an intent that rolls a release. graft-ops then runs those
+/// dwells in place of its own, so a site day that waits 3 x 2 h and a day by default ends inside two hours. A replica
+/// replays the history the group committed.
+#[test]
+fn a_signed_dwell_waits_for_its_format_holds_the_floor_and_sets_the_steps() {
+    let mut o = Ops::new(G::new());
+    let r1 = dwell_release(&mut o.g, 1);
+    while let Roll::Next { intent, undo } = ops::next_roll(&o.g.f, r1) {
+        o.next_id += 1;
+        let e = ops::sign_intent(&o.g.f, intent, &undo, &VENDOR, id(o.next_id), o.g.at, 4 * HOUR, None);
+        o.g.ok(e.encode());
+        o.finish();
+    }
+    let r2 = dwell_release(&mut o.g, 2);
+    let Roll::Next { intent, undo } = ops::next_roll(&o.g.f, r2) else { panic!("release 2 has a next intent") };
+    assert_eq!(intent, Intent::SiteDay { target: DayTarget::Site(SiteId(0)), release: r2 });
+    let floor = IntentDwell { step: 600_000, first_day: 3_600_000 };
+    let sign = |o: &Ops, intent: Intent, d: IntentDwell| {
+        ops::sign_intent(&o.g.f, intent, &undo, &VENDOR, id(250), o.g.at, 4 * HOUR, Some(d)).encode()
+    };
+    let rejected = |r: Refusal, want: &str| match r {
+        Refusal::Rejected(why) if why.contains(want) => {}
+        r => panic!("want a refusal naming {want:?}, got {r:?}"),
+    };
+    // Before FormatsEnable 48.3: refused, though every site already runs a release that reads it.
+    let b = sign(&o, intent.clone(), floor);
+    rejected(o.g.no(b), "needs format 48.3 enabled");
+    let b = formats_enable(&o.g, ops::DWELL_FORMAT);
+    o.g.ok(b);
+    // A millisecond under either floor is refused; so is a dwell on an intent that rolls no release.
+    for d in [IntentDwell { step: 599_999, ..floor }, IntentDwell { first_day: 3_599_999, ..floor }] {
+        let b = sign(&o, intent.clone(), d);
+        rejected(o.g.no(b), "at least 600000 ms a step and 3600000 ms a first day");
+    }
+    let b = sign(&o, Intent::Rotate { secret: SecretName::DeployToken, slot: 1 }, floor);
+    rejected(o.g.no(b), "carries no dwell");
+    // At the floor it commits, and its steps dwell 10 minutes a step and an hour on the first day.
+    let b = sign(&o, intent, floor);
+    o.g.ok(b);
+    let c = o.g.f.current.as_deref().unwrap();
+    let dwells: Vec<u64> = ops::steps(&o.g.f, c, Dwell::default())
+        .unwrap()
+        .iter()
+        .filter_map(|s| match s {
+            ops::Step::Deploy { dwell, .. } => Some(*dwell),
+            ops::Step::Hold(d) => Some(*d),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dwells, vec![600_000, 600_000, 600_000, 0, 3_600_000]);
+    let start = o.g.at;
+    o.finish();
+    let took = o.g.at.0 - start.0;
+    assert!((3 * 600_000 + 3_600_000..2 * HOUR).contains(&took), "the day took {took} ms");
+    assert_eq!(o.g.f.site_release.get(&0), Some(&r2));
+    let n = o.g.log.len();
+    let mut r = crate::view::Replica::default();
+    assert_eq!(r.extend(&o.g.a, 0, &super::page(&o.g, 0, n)).unwrap(), n as u64);
+    assert_eq!(r.fold, o.g.f);
 }

@@ -600,6 +600,57 @@ pub fn controller_gate(
     (g, line)
 }
 
+/// The Workflows site day's N+1 version while it runs forward: the Workflows script has no traffic of its own, so
+/// `graft-ops` probes this version directly (`judge_probe`; R47, DECISIONS "`workflows-probe`"). `None` for every
+/// other intent.
+pub fn workflows_version(fold: &ReleaseFold) -> Option<VersionId> {
+    let c = fold.current.as_deref()?;
+    let (
+        IntentState::Running { .. } | IntentState::Halted { .. },
+        Intent::SiteDay { target: DayTarget::Workflows, release },
+    ) = (c.state, &c.intent.intent)
+    else {
+        return None;
+    };
+    crate::ops::version(fold, release, Script::Workflows)
+}
+
+/// The Workflows script's probe id: a move id no intent has (ULID 0), which `workers/workflows/move.mjs` answers
+/// `{"status":"absent","version":<its VERSION id>}` without reading a Workflow instance.
+pub const PROBE_ID: &str = "00000000000000000000000000";
+
+/// Probe calls `graft-ops` makes to N+1 in each gate read of a Workflows site day [guess]. Each read must pass all of
+/// them, and every run in the step reads, so a step commits only after every read across its dwell passed.
+pub const PROBE_MIN: usize = 3;
+
+/// A Workflows site day's step gate from `PROBE_MIN` probe answers, each the status and body of `GET /move/<PROBE_ID>`
+/// sent with a version override naming N+1, or `None` for a call that threw. It passes only when each answered 200
+/// `{"status":"absent","version":N+1}`. An answer with no version came from a script deployed without the `VERSION`
+/// binding, which proves nothing: `Pending`, as before the probe. A throw, a 5xx, another version, or any other body
+/// breaches.
+pub fn judge_probe(n1: VersionId, answers: &[Option<(u16, String)>]) -> Gate {
+    if answers.len() < PROBE_MIN {
+        return Gate::Pending;
+    }
+    let mut unversioned = false;
+    for (k, a) in answers.iter().enumerate() {
+        let Some((status, body)) = a else {
+            return Gate::Breach(format!("GATE_PROBE: call {k} to Workflows N+1 {n1} threw").into());
+        };
+        let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+        let version = v["version"].as_str();
+        if *status == 200 && v["status"] == "absent" && version.is_none() {
+            unversioned = true;
+            continue;
+        }
+        if *status != 200 || v["status"] != "absent" || version != Some(n1.to_string().as_str()) {
+            let body: String = body.chars().take(200).collect();
+            return Gate::Breach(format!("GATE_PROBE: Workflows N+1 {n1} answered {status} {body}").into());
+        }
+    }
+    if unversioned { Gate::Pending } else { Gate::Pass }
+}
+
 /// Whether `graft-agents-front` sends its counts: only while its verified view shows a `ControllerRoll` judged on
 /// `GATE_ERRORS` (`roll_versions`), so a front adds no install traffic between rolls.
 pub fn controller_judged(fold: &ReleaseFold) -> bool {

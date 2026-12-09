@@ -365,6 +365,35 @@ impl<'a> Live<'a> {
         Ok(())
     }
 
+    /// A Workflows site day's gate: `PROBE_MIN` calls of `GET /move/<PROBE_ID>` over `WORKFLOWS`, each with a version
+    /// override naming N+1, so they reach it at any percentage, judged by `gate::judge_probe` (R47, DECISIONS
+    /// "`workflows-probe`").
+    async fn probe_gate(&mut self, n1: VersionId) -> Gate {
+        let (Ok(svc), Ok(name)) = (self.env.service("WORKFLOWS"), self.api.name(Script::Workflows)) else {
+            return Gate::Pending;
+        };
+        let header = graftyard_release::view::version_override(name, n1);
+        let url = format!("https://workflows/move/{}", gate::PROBE_ID);
+        let mut answers = Vec::new();
+        for _ in 0..gate::PROBE_MIN {
+            let h = Headers::new();
+            let _ = h.set("cloudflare-workers-version-overrides", &header);
+            let mut init = RequestInit::new();
+            init.with_headers(h);
+            let Ok(req) = Request::new_with_init(&url, &init) else { return Gate::Pending };
+            let a = match within(VIEW_CALL, svc.fetch_request(req)).await {
+                Some(Ok(mut r)) => Some((r.status_code(), r.text().await.unwrap_or_default())),
+                Some(Err(_)) => None,
+                // No answer within the deadline: nothing was read.
+                None => return Gate::Pending,
+            };
+            answers.push(a);
+        }
+        let g = gate::judge_probe(n1, &answers);
+        console_log!("graft-ops gate workflows: probes of N+1 {n1} {answers:?} -> {g:?}");
+        g
+    }
+
     /// An edge, front, or MCP roll's gate (`gate::judge_errors`, OPEN-QUESTIONS R47): `graft-front`'s counts of the
     /// rolled script, summed over every voter site's `errors` object over the step's window (`gate::window_start`)
     /// and from the intent's start, judged by `gate::judge_roll`. A site
@@ -572,6 +601,9 @@ impl Exec for Live<'_> {
             let g = self.errors_gate(fold, c, roll).await;
             return floor_override(self.env, g);
         }
+        if let Some(n1) = gate::workflows_version(fold) {
+            return self.probe_gate(n1).await;
+        }
         let (Some((site, n1, n)), Some(c)) = (gate::day_versions(fold), fold.current.as_deref()) else {
             return Gate::Pending;
         };
@@ -716,6 +748,10 @@ impl Exec for Live<'_> {
 
     fn page(&mut self, why: &str) {
         graftyard_lookup::page(self.env, "graft-ops", &format!("PAGE graft-ops: {why}"));
+    }
+
+    fn alarm(&mut self, why: &str) {
+        console_error!("graft-ops: {why}");
     }
 
     fn paged(&mut self) -> &mut BTreeMap<String, u64> {
