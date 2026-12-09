@@ -66,9 +66,11 @@ PREV=$(cat "$K/release.prev" 2>/dev/null); PREV=${PREV:-$(printf '0%.0s' $(seq 6
 entry() {
   local a d try
   echo "$1" >"$K/$2.json"
-  "$G" --config "$K/install.toml" release entry "$K/$2.json" --out "$K/$2.unsigned" ${PREV:+--prev "$PREV"} "${@:4}" >/dev/null || return 1
   for try in 1 2; do
-    "$G" sign "$K/$2.unsigned" --out "$K/$2.signed" --key "$3" ${PREV:+--prev "$PREV"} >/dev/null || return 1
+    # Built again for each prev, not rebound with `sign --prev`: a rebind drops every earlier signature, among them
+    # the release key's half of a `FormatsEnable` that `release entry` adds (422 WrongSigner otherwise).
+    "$G" --config "$K/install.toml" release entry "$K/$2.json" --out "$K/$2.unsigned" --prev "$PREV" "${@:4}" >/dev/null || return 1
+    "$G" sign "$K/$2.unsigned" --out "$K/$2.signed" --key "$3" >/dev/null || return 1
     a=$("$G" --config "$K/install.toml" release post "$K/$2.signed" --edge "$GRAFT_EDGE"); echo "$2: $a"
     d=$(echo "$a" | jq -r '.digest // empty' 2>/dev/null)
     if echo "$a" | grep -q '"status": *201'; then PREV=$d; echo "$PREV" >"$K/release.prev"; return 0; fi
