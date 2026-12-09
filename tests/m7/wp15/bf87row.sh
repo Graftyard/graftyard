@@ -164,9 +164,13 @@ vault)
     (cd "$M" && "$REPO/target/release/graftyard" --config install.toml vault init --account "$CLOUDFLARE_VAULT_ACCOUNT_ID" --key customer.key \
       --release "$W/vaultrel" --release-key release.pub --bucket $VAULT --script $VAULT --edge "https://$EH" --days 2)
     echo "vault init exit $?"
-    R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT lock-get | tail -1
+    lock=$(R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT lock-get | tail -1)
+    echo "$lock"
     spend
-  } 2>&1 | log ;;
+    # Every prefix the vault writes is locked, `stripped/` among them (the first rerun's stale CLI wrote 4).
+    echo "$lock" | jq -e '[.rules[]?.prefix] | sort == ["entries/","feed/","pack/","snapshot/","stripped/"]' >/dev/null \
+      && echo "lock rules: 5, stripped/ included" || { echo "STOP: the vault's lock rules are not the 5 LOCKED prefixes"; exit 4; }
+  } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
 running)
   # graft-m2b's running shard containers outside the row network (KEEP_NET), unlogged: the rerun's watch reads it
   # every minute. The row network has one shard per site, which the reaper keeps.
