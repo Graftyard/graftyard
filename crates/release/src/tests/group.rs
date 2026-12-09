@@ -241,9 +241,10 @@ fn each_kind_takes_only_its_signers() {
         assert_eq!(g.no(g.entry(body.clone(), &[&VENDOR])), Refusal::WrongSigner(kind), "{kind}");
         assert_eq!(g.no(g.entry(body.clone(), &[&EXECUTOR])), Refusal::WrongSigner(kind), "{kind}");
     }
-    // ReleaseUploaded takes the executor key; the agents executor key only for AgentsFront and Controller alone.
+    // ReleaseUploaded takes the executor key; the agents executor key only for AgentsFront and Controller alone; the
+    // customer key only before any intent (`install-release`, `ops.rs`'s `a_fresh_install_records_r0_...`).
     let edge = G::upload_body(2, &[Script::Edge]);
-    for k in [&CUSTOMER, &VENDOR, &AGENTS, &DRAIN] {
+    for k in [&VENDOR, &AGENTS, &DRAIN] {
         assert_eq!(g.no(g.entry(edge.clone(), &[k])), Refusal::WrongSigner("ReleaseUploaded"));
     }
     let agents = G::upload_body(2, &[Script::AgentsFront, Script::Controller]);

@@ -370,7 +370,9 @@ pub fn precreate(edge: &str, path: &str, shards: u16, bytes: &[u8]) -> Vec<(u16,
     f
 }
 
-pub fn install(config: &Path, genesis: &Path, edge: Option<&str>) -> Res<()> {
+/// With `r0`, once the shards exist, it also records R0 (`record_r0`), so `FormatsEnable` finds every site's
+/// `SiteRelease` with no roll (`decisions/DECISIONS.md`, "`install-release`").
+pub fn install(config: &Path, genesis: &Path, edge: Option<&str>, r0: Option<R0>) -> Res<()> {
     let mut t = InstallToml::load(config)?;
     let mut bytes = Vec::new();
     fs::File::open(genesis)
@@ -406,7 +408,152 @@ pub fn install(config: &Path, genesis: &Path, edge: Option<&str>) -> Res<()> {
         println!("a restore genesis: run `graftyard restore apply`, which creates the shards the source lacks");
         return Ok(());
     }
-    precreate_all(&edge, &bytes)
+    precreate_all(&edge, &bytes)?;
+    match r0 {
+        Some(r) => record_r0(&t, &edge, &bytes, &r),
+        None => Ok(()),
+    }
+}
+
+/// `install --release`: R0, the release folder the deploy tools deployed, and what proves it was deployed.
+pub struct R0<'a> {
+    /// `release.json`, `release.sig`, and every file `release.json` lists, by its name relative to the folder.
+    pub dir: &'a Path,
+    /// `graft-ops`' executor file, whose `scripts` names the edge, front, ops and workflows scripts.
+    pub executor: &'a Path,
+    /// The customer key, which signs R0's entries as it signed the genesis.
+    pub key: &'a Path,
+    /// The install account's API, which the deployed modules are read from.
+    pub cf: &'a Cf,
+}
+
+/// R0's folder checked as `graft-ops` checks a bundle (`ops::check_bundle`), then every script's deployed version read
+/// back with its modules: each must be the only version deployed and hold exactly the modules `release.json` lists
+/// under the script's folder, byte for byte, with no module the folder lacks. Returns the upload and each site, before
+/// anything is signed (`decisions/DECISIONS.md`, "`install-release`").
+fn verify_r0(t: &InstallToml, genesis: &[u8], r: &R0) -> Res<(graftyard_release::ReleaseUploaded, Vec<SiteId>)> {
+    use sha2::Digest as _;
+    let read = |n: &str| fs::read(r.dir.join(n)).map_err(|e| format!("{}: {e}", r.dir.join(n).display()));
+    let record = read("release.json")?;
+    let raw = read("release.sig")?;
+    let sig: [u8; 64] = match raw.len() {
+        64 => raw.try_into().expect("64 bytes"),
+        _ => crate::config::unhex(String::from_utf8_lossy(&raw).trim())
+            .and_then(|b| b.try_into().ok())
+            .ok_or("release.sig is not 64 bytes")?,
+    };
+    let rec: Value = serde_json::from_slice(&record).map_err(|e| format!("release.json: {e}"))?;
+    let mut files = Vec::new();
+    for f in rec["files"].as_array().into_iter().flatten() {
+        let n = f["name"].as_str().ok_or("release.json lists a file with no name")?;
+        files.push((n.to_string(), read(n)?));
+    }
+    let mut fold = graftyard_release::ReleaseFold::default();
+    let ev = fold.decide(&t.anchor()?, now(), genesis).map_err(|e| format!("the genesis: {e}"))?;
+    fold.apply(&ev, now());
+    use graftyard_release::Script;
+    let others = [Script::Edge, Script::Front, Script::Ops, Script::Workflows];
+    let c = graftyard_release::ops::check_bundle(
+        &fold,
+        &record,
+        graftyard_release::Signature(sig),
+        &files,
+        &others,
+        graftyard_release::ops::Account::Install,
+    )
+    .map_err(|e| format!("R0 {}: refused ({}: {e})", r.dir.display(), e.variant()))?;
+    let v: Value =
+        serde_json::from_str(&fs::read_to_string(r.executor).map_err(|e| format!("{}: {e}", r.executor.display()))?)
+            .map_err(|e| format!("{}: {e}", r.executor.display()))?;
+    let g = fold.genesis.as_ref().expect("applied");
+    let mut want: Vec<(Script, String)> = g.sites.iter().map(|s| (Script::Site(s.id), s.script.clone())).collect();
+    for (s, key) in others.iter().zip(["edge", "front", "ops", "workflows"]) {
+        let name = v["scripts"][key].as_str().ok_or_else(|| format!("the executor file names no {key} script"))?;
+        want.push((*s, name.to_string()));
+    }
+    let mut versions = SmallVec::new();
+    for (s, name) in &want {
+        let folder = graftyard_release::ops::folder(*s);
+        let mods =
+            c.scripts.get(s).ok_or_else(|| format!("R0's release.json lists nothing under {folder} for {name}"))?;
+        let (split, _) = r.cf.deployed(name)?;
+        let [(vid, pct)] = split.as_slice() else {
+            return Err(format!("{name} deploys {} versions; R0 is one version at 100%", split.len()));
+        };
+        if *pct != 100.0 {
+            return Err(format!("{name} deploys {vid} at {pct}%; R0 is one version at 100%"));
+        }
+        let got = r.cf.modules(name, vid)?;
+        let sha = |b: &[u8]| hex(&sha2::Sha256::digest(b));
+        let mut wrong = Vec::new();
+        for (n, b) in &got {
+            match mods.iter().find(|(m, _)| m == n) {
+                None => wrong.push(format!("{n} is deployed but not in R0's {folder}")),
+                Some((_, w)) if sha(w) != sha(b) => {
+                    wrong.push(format!("{n} is {} deployed, {} in R0", &sha(b)[..12], &sha(w)[..12]))
+                }
+                Some(_) => {}
+            }
+        }
+        for (m, _) in mods.iter().filter(|(m, _)| !got.iter().any(|(n, _)| n == m)) {
+            wrong.push(format!("R0's {folder}{m} is not deployed"));
+        }
+        if !wrong.is_empty() {
+            return Err(format!("{name} version {vid} is not R0: {}", wrong.join(", ")));
+        }
+        let id = vid.parse().map_err(|_| format!("{name}: version id {vid}"))?;
+        versions.push((*s, id));
+    }
+    let up = graftyard_release::ReleaseUploaded {
+        release: c.release,
+        record: c.record,
+        record_sig: c.sig,
+        versions,
+        images: c.images.into_iter().collect(),
+        reads: c.reads,
+    };
+    Ok((up, g.sites.iter().map(|s| s.id).collect()))
+}
+
+/// Commits R0's `ReleaseUploaded` and each site's `SiteRelease` under the customer key, each bound to the group's last
+/// digest. A 409 rebinds to the digest it names and signs again, and a rerun finds R0 already uploaded, so the step
+/// is idempotent; the group takes these entries from the customer key only before any intent.
+fn record_r0(t: &InstallToml, edge: &str, genesis: &[u8], r: &R0) -> Res<()> {
+    let (up, sites) = verify_r0(t, genesis, r)?;
+    let seed = read_private_key(r.key)?;
+    let rid = up.release;
+    let mut prev = Some(SignedEntry::decode(genesis).expect("accepted").digest());
+    let mut bodies = vec![ReleaseEntry::ReleaseUploaded(Box::new(up))];
+    bodies.extend(sites.iter().map(|s| ReleaseEntry::SiteRelease { site: *s, release: rid }));
+    for body in bodies {
+        let kind = body.kind();
+        for attempt in 0..2 {
+            let b = Bound { install: t.anchor()?.install, group: ChainId::Release, prev, parent: None };
+            let mut e = SignedEntry::unsigned(b, body.clone());
+            e.sign(&seed);
+            match post_entry(edge, &e.encode())? {
+                Answer::Created { index, digest } => {
+                    println!("R0: {kind} committed at index {index}");
+                    prev = graftyard_types::Digest::parse_hex(&digest);
+                    break;
+                }
+                Answer::Stale { prev: p, .. } if attempt == 0 => prev = graftyard_types::Digest::parse_hex(&p),
+                // A rerun: R0 is uploaded, so each SiteRelease is sent again, which changes nothing the fold holds.
+                Answer::Refused { message, .. } if message.contains("is already uploaded") => {
+                    println!("R0: already uploaded");
+                    break;
+                }
+                // A rerun after the first intent: the customer key signs R0's entries only before it, so they are in.
+                Answer::Refused { refusal, .. } if refusal == "WrongSigner" && kind == "SiteRelease" => {
+                    println!("R0: an intent has committed since, so R0 was recorded before it");
+                    return Ok(());
+                }
+                a => return Err(format!("R0's {kind} was not committed: {a:?}")),
+            }
+        }
+    }
+    println!("R0 {}: recorded with every site's SiteRelease", hex(&rid.0));
+    Ok(())
 }
 
 /// Creates every `Tokens` and every `Names` shard's group (`precreate`) and reports each family's ranges that did not
@@ -743,19 +890,19 @@ pub(crate) mod tests {
         let signed = dir.join("genesis.signed");
         sign(&unsigned, &signed, &key, None).unwrap();
         // The unsigned file is refused by the edge's own rule before anything is sent.
-        assert!(install(&config, &unsigned, Some("http://127.0.0.1:9")).is_err_and(|e| e.contains("WrongKey")));
+        assert!(install(&config, &unsigned, Some("http://127.0.0.1:9"), None).is_err_and(|e| e.contains("WrongKey")));
 
         // The entry three times, and after each of the two that install accepts, every Tokens and Names range.
         let ranges = PRECREATE.iter().map(|(_, _, n)| usize::from(n.div_ceil(TOKENS_RANGE))).sum::<usize>();
         let (url, seen) = edge(t.anchor().unwrap(), 3 + 2 * ranges);
-        install(&config, &signed, Some(&url)).unwrap();
+        install(&config, &signed, Some(&url), None).unwrap();
         let first = seen.recv().unwrap();
         assert_eq!(first.body, fs::read(&signed).unwrap());
         let digest = InstallToml::load(&config).unwrap().genesis.unwrap();
         assert_eq!(digest, SignedEntry::decode(&first.body).unwrap().digest().hex());
 
         // A replay of the same genesis (a retry after a lost 201) is recognised and changes nothing.
-        install(&config, &signed, Some(&url)).unwrap();
+        install(&config, &signed, Some(&url), None).unwrap();
         // A second, valid genesis for this install is refused: the group holds another.
         let mut t2 = InstallToml::load(&config).unwrap();
         t2.genesis = None;
@@ -763,7 +910,7 @@ pub(crate) mod tests {
         let unsigned2 = make_genesis(&dir, &config, "genesis2.unsigned");
         let signed2 = dir.join("genesis2.signed");
         sign(&unsigned2, &signed2, &key, None).unwrap();
-        let r = install(&config, &signed2, Some(&url));
+        let r = install(&config, &signed2, Some(&url), None);
         assert!(r.as_ref().is_err_and(|e| e.contains("already holds another genesis")), "{r:?}");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -1034,7 +1181,7 @@ pub(crate) mod tests {
             }
         );
         // And `install` refuses it locally against this install's anchor.
-        assert!(install(&config, &foreign_signed, Some(&url)).is_err_and(|e| e.contains("WrongInstall")));
+        assert!(install(&config, &foreign_signed, Some(&url), None).is_err_and(|e| e.contains("WrongInstall")));
         fs::remove_dir_all(&dir).unwrap();
         fs::remove_dir_all(&other_dir).unwrap();
     }
@@ -1105,5 +1252,168 @@ pub(crate) mod tests {
             post_entry(&url, b"x").unwrap(),
             Answer::Refused { status: 422, message: "wrong key".into(), refusal: "WrongKey".into() }
         );
+    }
+}
+
+#[cfg(test)]
+mod r0_tests {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    use base64::Engine as _;
+    use graftyard_release::{ReleaseFold, sign_record};
+    use serde_json::json;
+    use sha2::Digest as _;
+
+    use super::tests::{install_toml, key_file, make_genesis, scratch, serve};
+    use super::*;
+
+    const CUSTOMER: [u8; 32] = [7; 32];
+    type Deployed = BTreeMap<String, (Vec<(String, f64)>, Vec<(String, Vec<u8>)>)>;
+
+    /// R0's folder, signed by the genesis's release key, and what the deploy tools put on each script: the files
+    /// under the script's folder, folder removed, at one version deployed at 100%.
+    fn r0(dir: &Path) -> (std::path::PathBuf, Deployed) {
+        let d = dir.join("r0");
+        let files: [(&str, &[u8]); 8] = [
+            ("formats.txt", b"32.1\n48.3\n"),
+            ("site/index.js", b"site js"),
+            ("site/index_bg.wasm", b"site wasm"),
+            ("edge/index.js", b"edge js"),
+            ("front/index.js", b"front js"),
+            ("ops/index.js", b"ops js"),
+            ("workflows/entry.mjs", b"entry"),
+            ("workflows/move.mjs", b"move"),
+        ];
+        let mut listed = Vec::new();
+        for (n, b) in files {
+            fs::create_dir_all(d.join(n).parent().unwrap()).unwrap();
+            fs::write(d.join(n), b).unwrap();
+            listed.push(json!({ "name": n, "sha256": hex(&sha2::Sha256::digest(b)) }));
+        }
+        let rec = json!({ "label": "r0", "files": listed }).to_string().into_bytes();
+        fs::write(d.join("release.json"), &rec).unwrap();
+        fs::write(d.join("release.sig"), sign_record(&[3; 32], &rec).0).unwrap();
+        let mut deployed = Deployed::new();
+        let scripts = [
+            ("graft-site-0", "site/"),
+            ("graft-site-1", "site/"),
+            ("graft-site-2", "site/"),
+            ("graft-site-3", "site/"),
+            ("graft-edge", "edge/"),
+            ("graft-front", "front/"),
+            ("graft-ops", "ops/"),
+            ("graft-workflows", "workflows/"),
+        ];
+        for (k, (name, folder)) in scripts.iter().enumerate() {
+            let mods =
+                files.iter().filter_map(|(n, b)| n.strip_prefix(folder).map(|m| (m.to_string(), b.to_vec()))).collect();
+            deployed.insert(name.to_string(), (vec![(format!("0000000{k}-0000-4000-8000-000000000000"), 100.0)], mods));
+        }
+        (d, deployed)
+    }
+
+    /// One stub for both sides: the Cloudflare API's deployments and `include=modules` reads, and the edge, whose
+    /// `Release` group is a real `ReleaseFold`.
+    fn api(
+        anchor: graftyard_release::Anchor,
+        deployed: Deployed,
+        fold: Arc<Mutex<ReleaseFold>>,
+    ) -> (String, std::sync::mpsc::Receiver<super::tests::Seen>) {
+        serve(10_000, move |seen| {
+            let path = seen.line.split(' ').nth(1).unwrap_or_default().to_string();
+            if path == ENTRIES_PATH {
+                let mut f = fold.lock().unwrap();
+                return match f.decide(&anchor, now(), &seen.body) {
+                    Ok(ev) => {
+                        f.apply(&ev, now());
+                        (201, json!({ "index": f.count, "digest": ev.digest().hex() }).to_string())
+                    }
+                    Err(graftyard_release::Refusal::StalePrev(d) | graftyard_release::Refusal::AlreadyInstalled(d)) => {
+                        (409, json!({ "message": "stale prev", "prev": d.hex(), "index": f.count }).to_string())
+                    }
+                    Err(e) => (422, json!({ "message": e.to_string(), "refusal": e.variant() }).to_string()),
+                };
+            }
+            if path.starts_with(TOKENS_PATH) || path.starts_with(NAMES_PATH) {
+                return (200, "{}".into());
+            }
+            let parts: Vec<&str> = path.split(['/', '?']).collect();
+            let Some((split, mods)) = parts.get(5).and_then(|s| deployed.get(*s)) else { return (404, "{}".into()) };
+            if path.ends_with("/deployments") {
+                let v: Vec<_> = split.iter().map(|(id, p)| json!({ "version_id": id, "percentage": p })).collect();
+                return (200, json!({ "success": true, "result": { "deployments": [{ "versions": v }] } }).to_string());
+            }
+            let m: Vec<_> = mods
+                .iter()
+                .map(|(n, b)| json!({ "name": n, "content_base64": base64::engine::general_purpose::STANDARD.encode(b) }))
+                .collect();
+            (200, json!({ "success": true, "result": { "modules": m } }).to_string())
+        })
+    }
+
+    /// R47's (1) (`install-release`): `install --release` reads every script's deployed modules back and records R0's
+    /// `ReleaseUploaded` and each site's `SiteRelease` under the customer key; a rerun changes nothing. It refuses,
+    /// signing nothing, on a module that differs, one the folder lacks, one the folder lists but no version holds, and
+    /// a script that deploys two versions.
+    #[test]
+    fn install_records_r0_only_when_every_deployed_module_is_r0s() {
+        let dir = scratch();
+        let config = install_toml(&dir, &CUSTOMER);
+        let unsigned = make_genesis(&dir, &config, "genesis.unsigned");
+        let key = key_file(&dir, "customer.key", &CUSTOMER, false);
+        let signed = dir.join("genesis.signed");
+        sign(&unsigned, &signed, &key, None).unwrap();
+        let exec = dir.join("executor.json");
+        let scripts =
+            json!({ "edge": "graft-edge", "front": "graft-front", "ops": "graft-ops", "workflows": "graft-workflows" });
+        fs::write(&exec, json!({ "scripts": scripts }).to_string()).unwrap();
+        let (folder, deployed) = r0(&dir);
+        let t = InstallToml::load(&config).unwrap();
+        let genesis = fs::read(&signed).unwrap();
+
+        type Bend = fn(&mut Deployed);
+        let cases: [(Bend, &str); 4] = [
+            (|d| d.get_mut("graft-site-1").unwrap().1[1].1 = b"other wasm".to_vec(), "graft-site-1 version"),
+            (
+                |d| d.get_mut("graft-edge").unwrap().1.push(("extra.js".into(), b"x".to_vec())),
+                "extra.js is deployed but not in R0's edge/",
+            ),
+            (
+                |d| d.get_mut("graft-workflows").unwrap().1.retain(|(n, _)| n != "move.mjs"),
+                "R0's workflows/move.mjs is not deployed",
+            ),
+            (
+                |d| {
+                    let s = &mut d.get_mut("graft-ops").unwrap().0;
+                    s[0].1 = 99.0;
+                    s.push(("0000000a-0000-4000-8000-000000000000".into(), 1.0));
+                },
+                "graft-ops deploys 2 versions",
+            ),
+        ];
+        for (bend, want) in cases {
+            let mut d = deployed.clone();
+            bend(&mut d);
+            let (url, _rx) = api(t.anchor().unwrap(), d, Arc::default());
+            let cf = Cf::with(&url, "acct", "t");
+            let r = R0 { dir: &folder, executor: &exec, key: &key, cf: &cf };
+            let e = verify_r0(&t, &genesis, &r).unwrap_err();
+            assert!(e.contains(want), "{want}\n{e}");
+        }
+
+        let fold = Arc::new(Mutex::new(ReleaseFold::default()));
+        let (url, _rx) = api(t.anchor().unwrap(), deployed, fold.clone());
+        let cf = Cf::with(&url, "acct", "t");
+        for _ in 0..2 {
+            install(&config, &signed, Some(&url), Some(R0 { dir: &folder, executor: &exec, key: &key, cf: &cf }))
+                .unwrap();
+        }
+        let f = fold.lock().unwrap();
+        let rid =
+            graftyard_types::ReleaseId(sha2::Sha256::digest(fs::read(folder.join("release.json")).unwrap()).into());
+        assert_eq!(f.uploads[&rid.0].versions.len(), 8, "four sites, the edge, front, ops and workflows");
+        assert_eq!(f.site_release.values().filter(|r| **r == rid).count(), 4, "every site, the spare too");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

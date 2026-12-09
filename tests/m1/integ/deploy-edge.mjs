@@ -39,6 +39,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { refuseSshOff } from "../../../workers/site/sshguard.mjs";
 import { refuseSealed } from "../../../workers/site/installguard.mjs";
+import { unbundled } from "../../../workers/site/modules.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
@@ -89,6 +90,7 @@ mkdirSync(gen, { recursive: true });
 const cfg = {
   name,
   main: join(out, "index.js"),
+  ...unbundled(out),
   compatibility_date: "2026-10-01",
   // A front edge's call to a cell edge on the same account's `workers.dev` answers Cloudflare's error 1042 without
   // this flag, as graft-mcp's CIMD fetch did (`decisions/DECISIONS.md`, m3fa2's finding).

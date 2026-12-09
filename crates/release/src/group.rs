@@ -543,6 +543,14 @@ impl ReleaseFold {
                 _ => need(&[Vendor, Customer]),
             },
             ReleaseEntry::SiteMode(_) => need(&[Vendor, Customer, Drain]),
+            // Before the first intent, `graftyard install` records R0, the release the deploy tools put on every
+            // script, under the customer key, as it signs the genesis: the executor key never leaves `graft-ops`
+            // (`decisions/DECISIONS.md`, "`install-release`"). A relaxation, so committed history meets no new refusal.
+            ReleaseEntry::ReleaseUploaded(_) | ReleaseEntry::SiteRelease { .. }
+                if self.seen.is_empty() && e.sigs.first().is_some_and(|(k0, _)| *k0 == k.customer) =>
+            {
+                need(&[Customer])
+            }
             ReleaseEntry::ReleaseUploaded(u) => {
                 let agents = !u.versions.is_empty()
                     && u.versions.iter().all(|(s, _)| matches!(s, Script::AgentsFront | Script::Controller));

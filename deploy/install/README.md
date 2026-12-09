@@ -89,7 +89,14 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    - `graftyard admin name-install --login <login>`, then `graftyard import send name-install.json --key <customer
      key>`: the install account's login, which SCIM's `{enterprise}` names.
    - `graftyard admin bootstrap` for the first site admin.
-8. **`graftyard seal --executor executor.json`.** It refuses before the genesis commits. It also refuses unless the
+8. **R0.** `graftyard install --genesis genesis.signed --edge https://<host> --release <R0 folder> --executor
+   executor.json --key customer.key`, with the install's `CLOUDFLARE_API_TOKEN`. R0's folder is the signed release
+   the deploy tools just deployed (`release.json`, `release.sig`, `formats.txt`, and `site/`, `edge/`, `front/`,
+   `ops/`, `workflows/` as each tool's build wrote them; the tools upload unbundled, so the modules are those files).
+   Install reads every script's deployed modules back and refuses unless each is R0's byte for byte, then records R0
+   and every site's `SiteRelease`, so `FormatsEnable` needs no roll first (`decisions/DECISIONS.md`,
+   "`install-release`"). It must run before the first intent.
+9. **`graftyard seal --executor executor.json`.** It refuses before the genesis commits. It also refuses unless the
    executor file names every site's script, as install.toml records them, plus the edge, front, ops and workflows
    scripts. Then it reads every site's, the edge's and `graft-ops`' settings and refuses, naming each gap, unless each
    holds what "What the seal checks" lists. Pass `--no-actions` for an install that will never run Actions. After

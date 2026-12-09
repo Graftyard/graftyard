@@ -11390,6 +11390,55 @@ absent with this version and reads no instance". `tests/m0carried/plant478.py`.
 on "the newest Workflow code" [doc], which during a split is unverified. A hosted move that fails on a version the probe
 passed: then the day needs a real move on N+1.
 
+#### `install-release`: `graftyard install` records R0 from the modules it reads back, under the customer key (2026-12-09)
+
+**Status.** Built on branch `r47-ops-gate` (R47's (1), the lead's ruling of 2026-12-09 and its conditions), native
+and one hosted read-back at $0.00. Not yet run on an install.
+
+**Decision.**
+- **No bundling.** Every deploy tool (`workers/site`, `workers/ops`, `workers/front`, `workers/workflows`,
+  `tests/m1/integ/deploy-edge.mjs`) sets `no_bundle` with explicit module rules (`workers/site/modules.mjs`), so each
+  module uploads as its build wrote it.
+- **The read-back.** `graftyard install --genesis ... --release <R0> --executor <file> --key <customer key>` checks
+  R0's folder as `graft-ops` checks a bundle (`ops::check_bundle`). Then, for every site (spares too) and the edge,
+  front, ops and workflows scripts, it reads the deployment and that version's modules (`include=modules`). It
+  refuses, and signs nothing, unless each script deploys one version at 100% that holds exactly the modules
+  `release.json` lists under its folder, byte for byte: a module that differs, one the folder lacks, or one the
+  folder lists that is not deployed each refuse. The expected set comes from `release.json`, so a site with SSH,
+  whose folder lists `entry.mjs`, `ssh.mjs` and `build/`, needs no list in install.
+- **The entries.** It commits R0's `ReleaseUploaded`, with those version ids, and each site's `SiteRelease` under the
+  customer key, which signed the genesis. The group takes either from the customer key only while no intent has
+  committed (`check_signers`). A rerun meets R0 already uploaded and is a no-op.
+- **SHARED rule 3 is unchanged.** `FormatsEnable` still checks every site's `SiteRelease`; only the first one's source
+  changes, so a fresh sealed install enables a format with no roll.
+
+**Why.** A sealed install's first `SiteRelease` came only from a finished roll, which takes days on quiet dwells, so
+neither 0x30.3 nor F337 (a)'s formats could be enabled first (R47). The executor key never leaves `graft-ops`, and
+a sealed install has no other writer, so install signs with the key that signed the genesis.
+
+**What it beat.**
+- **Default bundling, comparing the wasm only.** The JS glue would go unchecked. [measured, 2026-12-09, a throwaway
+  script in the install account, deleted after]: with Wrangler 4.153.0's default bundling, `graft-ops`'s `index.js`
+  read back as 50,397 bytes against the build's 29,572, and the wasm under a hash-prefixed name, so a deployed module
+  cannot be compared with the bundle's file.
+- **Install uploading R0 itself through the versions API.** It would duplicate every tool's bindings.
+- **Rolling unsealed first (the lead's (3)).** No customer install would run that way.
+
+**Evidence.** [measured, hosted, $0.00] `tests/m7/r47/nbprobe.sh`: one deploy per layout (a site, a site with SSH, the
+edge, ops, front, workflows) to a throwaway script in the install account, read back with `include=modules` and
+deleted: 14 of 14 modules byte-identical, `main` included (SHA-256 prefixes, read back: site `index.js` ebf14eb30745 and
+its wasm 64a7953bc6c0; with SSH also `entry.mjs` bb1430518e63 and `ssh.mjs` 7467b2dab835; edge 5dc81929d2a1 and
+432ef7ca6448; ops fda900a2188f and 74098d86376b; front 15e399841e6a and fadf2aa57f3c; workflows `entry.mjs`
+215bfa7fb7b5 and `move.mjs` 8c0ccabaf068, each equal to its build file). [measured, native]
+`cli/src/genesis.rs`, `install_records_r0_only_when_every_deployed_module_is_r0s`; `crates/release/src/tests/group/
+ops.rs`, `a_fresh_install_records_r0_under_the_customer_key_and_enables_0x30_3_with_no_roll`, which replays the
+history through a replica. `tests/m0carried/plant479.py`.
+
+**Flip.**
+- A Wrangler release that rewrites a module under `no_bundle`: the read-back refuses every install, and the tools
+  need their own upload.
+- An install whose first release must differ per site: then R0 needs a `SiteRelease` per site's own release.
+
 #### `deployed-bindings`: `graft-ops` uploads a version configured as the deployed one, not as the newest upload (2026-11-24)
 
 **Status.** Code-only (R57's fix), not deployed: graft-m4a is AM2's. Branch `keep-deployed-bindings`.

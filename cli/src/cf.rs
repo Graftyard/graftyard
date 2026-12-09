@@ -224,6 +224,24 @@ impl Cf {
         Ok(v["result"].clone())
     }
 
+    /// A version's modules as the API stores them, each name with its bytes (`include=modules`).
+    pub fn modules(&self, script: &str, version: &str) -> Res<Vec<(String, Vec<u8>)>> {
+        use base64::Engine as _;
+        let v =
+            self.call("GET", &format!("/workers/workers/{script}/versions/{version}?include=modules"), &[], None)?;
+        let Some(ms) = v["result"]["modules"].as_array() else {
+            return Err(format!("{script} version {version}: the API returned no modules"));
+        };
+        ms.iter()
+            .map(|m| {
+                let name = m["name"].as_str().ok_or("a module with no name")?;
+                let b =
+                    m["content_base64"].as_str().and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+                Ok((name.to_string(), b.ok_or_else(|| format!("{script}: module {name} has no content"))?))
+            })
+            .collect()
+    }
+
     /// A version's `workers/tag` annotation.
     pub fn version_tag(&self, script: &str, version: &str) -> Res<Option<String>> {
         Ok(self.version(script, version)?["annotations"]["workers/tag"].as_str().map(String::from))
