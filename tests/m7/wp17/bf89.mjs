@@ -277,6 +277,28 @@ function newLog() {
   readSync(fd, buf, 0, buf.length, logAt); closeSync(fd); logAt = n;
   return buf.toString("utf8").split("\n").filter((l) => /graft-ops|PAGE|not prepared for this reset/.test(l)).map((l) => l.slice(0, 400));
 }
+// The site scripts' `PAGE member` lines about this repository's groups since a mark: the bed's dev.log from byte
+// `mark.at`, or hosted the sites' Workers Logs from time `mark.ms` (tests/m7/wp4/logs.py), since `alarm-pages` pages
+// there and not through graft-ops. The sixth start's replaced voter paged "not prepared for this reset" from site 0 and
+// graft-ops' pages missed it.
+const pageMark = () => ({ ms: Date.now() - 60_000, at: BED && existsSync(OPS_LOG) ? statSync(OPS_LOG).size : 0 });
+function sitePages(mark) {
+  const want = (m) => typeof m === "string" && m.includes("PAGE member") && (m.includes(`${CHAIN}#`) || m.includes(`${CHILD}#`));
+  if (BED) return readFileSync(OPS_LOG).subarray(mark.at).toString("utf8").split("\n").filter(want).map((l) => l.slice(0, 400));
+  const from = mark.ms, to = Date.now();
+  const scripts = JSON.parse(readFileSync(`${dirname(CFG)}/sites.json`, "utf8")).map((s) => s.script);
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+  const out = `${D}/sitepages.jsonl`;
+  const lines = [];
+  for (const s of scripts) {
+    execFileSync("python3", [`${root}/tests/m7/wp4/logs.py`, iso(from - 60_000), iso(to + 60_000), s, out], { stdio: "ignore", timeout: 600_000 });
+    for (const l of readFileSync(out, "utf8").split("\n").filter(Boolean)) {
+      const m = JSON.parse(l)?.source?.message;
+      if (want(m)) lines.push(`${s}: ${m}`.slice(0, 400));
+    }
+  }
+  return lines;
+}
 // A page about this repository: graft-ops' on a `RepoRestore` or `RepoReset` of it, or a member of its groups'. Not
 // another cron's (the bed's graft-ops pages `vcpu` each run: it has no READ_TOKEN).
 const repoPage = (l) => l.includes("PAGE") && (l.includes(`repo:${seed.id}`) || l.includes(`repo-meta:${seed.id}`));
@@ -615,6 +637,7 @@ const steps = {
     save();
     const l = await leader();
     const site = Number(process.env.REPLACE_SITE ?? [0, 1, 2].find((s) => s !== l));
+    st.replacedMark = pageMark(); save();
     const r = await reset("replaced", st.t.replaced, {
       wantReady: 2,
       between: async () => {
@@ -638,13 +661,19 @@ const steps = {
     }
     const refusals = r.lines.concat(newLog()).filter((x) => x.includes("not prepared for this reset"));
     const ok = await check("replaced");
-    const pass = ok && !!caught && r.pages.length === 0 && !r.lines.some((x) => x.includes("PAGE member"));
-    out({ replaced: r.between, caughtUp: caught, refusalLines: refusals.length, refusalSample: refusals.slice(-1), pages: r.pages, pass });
+    // No page from graft-ops, and none from the sites: `alarm_page` must not page the refusal (`reset-to`). Workers
+    // Logs arrive within a minute or two, so they are read after the checks.
+    const site_pages = sitePages(st.replacedMark);
+    const pass = ok && !!caught && r.pages.length === 0 && site_pages.length === 0;
+    out({ replaced: r.between, caughtUp: caught, refusalLines: refusals.length, refusalSample: refusals.slice(-1), pages: r.pages, sitePages: site_pages, pass });
     must(pass, "replaced");
   },
   async room() {
-    // A fourth reset with one follower's split_at just above its SQLite: it refuses `Room`, graft-ops pages once, and
-    // no voter drops a tier. The reset stays pending for RESET_TRY afterwards, so this step runs last but `logs`.
+    // A fourth reset with one follower's split_at just above its SQLite: it refuses `Room`, graft-ops pages, and no
+    // voter drops a tier. graft-ops pages once per isolate per REPEAT_MS (`exec-pages`; the lead's ruling after the
+    // sixth start, whose cron isolate recycled within a minute and paged twice), so the check is: a `Room` page, a
+    // `PagedBefore` after it, and fewer pages than executor runs. The reset stays pending for RESET_TRY afterwards, so
+    // this step runs last but `logs`.
     const l = await leader();
     const site = Number(process.env.ROOM_SITE ?? [0, 1, 2].filter((s) => s !== l).at(-1));
     const s0 = await size(site);
@@ -653,16 +682,22 @@ const steps = {
     const t = await mark();
     await writes("room");
     const r = await reset("room", t, { stopOn: /PAGE graft-ops: RepoReset \d+ on repo/ });
-    const again = await opsRun();
-    const repeat = again.log.filter((x) => repoPage(x) && x.includes(`RepoReset ${r.entry} `));
+    // Each executor run that reaches the reset logs `Paged` or `PagedBefore` for it; more runs until one says
+    // `PagedBefore` (at most 5).
+    const runs = [...r.lines];
+    const mine = (x, k) => x.includes(`graft-ops ${k}("RepoReset ${r.entry} on repo`);
+    for (let i = 0; i < 5 && !runs.some((x) => mine(x, "PagedBefore")); i++) runs.push(...(await opsRun()).log);
     const after = await settled();
     await member(site, "/bench_seed", { splitAt: null });
-    const page = r.pages.filter((x) => x.includes(`RepoReset ${r.entry} on repo`));
+    const page = runs.filter((x) => repoPage(x) && x.includes(`RepoReset ${r.entry} on repo`));
     const room = page.some((x) => x.includes("Room"));
+    const paged = runs.filter((x) => mine(x, "Paged")).length, pagedBefore = runs.filter((x) => mine(x, "PagedBefore")).length;
+    const firstPage = runs.findIndex((x) => mine(x, "Paged")), lastBefore = runs.findLastIndex((x) => mine(x, "PagedBefore"));
     const kept = after.every((v, i) => v?.metadata?.loaded && v?.core?.applied >= before[i]?.core?.applied) && new Set(after.map((v) => v?.core?.digest)).size === 1;
-    const pass = !r.done && page.length === 1 && room && repeat.length === 0 && kept;
+    // A `PagedBefore` after the first `Paged` also makes the pages fewer than the runs.
+    const pass = !r.done && room && firstPage >= 0 && lastBefore > firstPage && kept;
     st.room = { entry: r.entry, site }; save();
-    out({ site, refused: r.stopped, page, repeatPages: repeat, before: short(before), after: short(after), kept, pass });
+    out({ site, refused: r.stopped, page, paged, pagedBefore, executorRuns: paged + pagedBefore, before: short(before), after: short(after), kept, pass });
     must(pass, "room");
   },
   async logs() {

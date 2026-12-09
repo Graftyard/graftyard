@@ -164,3 +164,15 @@ three resets, replayed reset 10's `To` (2280) from below it, and a done reset is
 excludes it). It caught up by installing a later snapshot within 64 s, as `reset-to` says a member may. But `reset-to`
 says that refusal "is a log line, not a page", while `alarm-pages` pages a leader's Raft `Refused` once per group and
 refuser. The driver's `replaced` check reads graft-ops' pages only, so it did not see the site's.
+
+**The lead's rulings, and the changes for a seventh start.** The six passing steps stand as hosted passes; the row is
+not met. On the page count: Room pages once per isolate per `REPEAT_MS`, and the map stays in the isolate
+(`decisions/DECISIONS.md`, "`reset-to`" and "`exec-pages`", which now records this start's recycle as [measured]). The
+driver's `room` check is now a `Room` page, a `PagedBefore` for the reset after the first `Paged`, and so fewer pages
+than executor runs; on start 6's `ops-tail.log` it reads 2 pages and 4 `PagedBefore` and passes. On the refusal: it
+must not page. The site's `alarm_page` (`workers/site/src/host.rs`) matched "not prepared for this reset" only at the
+start of the reason, and Raft's `verify` puts `event 0: ` ahead of it, so the exemption never held; it now matches the
+reason anywhere, for the plain and the digests-differ forms. `a_refusal_and_an_own_defect_page_once_per_key` asserts
+both with the hosted string and fails on the old match. The driver's `replaced` check now also reads the sites'
+`PAGE member` lines for this repository's groups (the bed's dev.log from the step's start, or hosted the three site
+scripts' Workers Logs through `tests/m7/wp4/logs.py`), and passes only with none.
