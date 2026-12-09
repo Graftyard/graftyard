@@ -27,8 +27,9 @@
 //!
 //! - **Gates and drain (M5-WP4).** A site day's step reads the rolling site's `gate` object and asks
 //!   `graftyard_release::gate::judge_site`. An edge, front, or MCP roll's step sums every voter site's `errors` object,
-//!   `graft-front`'s counts of the rolled script, and asks `gate::judge_errors` (OPEN-QUESTIONS R47). Every other
-//!   intent's gate (`OpsRoll`, `ControllerRoll`, `ContainerDay`) is pending until its inputs are counted. Each
+//!   `graft-front`'s counts of the rolled script, and asks `gate::judge_errors` (OPEN-QUESTIONS R47); an `OpsRoll`'s
+//!   does the same on the edge's counts of this script's answers (`gate::OpsTally`). Every other intent's gate
+//!   (Workflows' site day, `ContainerDay`) is pending until its inputs are counted. Each
 //!   run reads every voter site's `site_health` object and asks `gate::verdict`. A test install's `GATE` variable
 //!   (`pass`, `pending`, or `breach:<why>`) overrides the gate; unset, the gate is read.
 //! - **`Rotate` (M5-WP6).** Each rotatable secret this script holds has two Secrets Store bindings, `<NAME>_0` and
@@ -364,6 +365,35 @@ impl<'a> Live<'a> {
         Ok(())
     }
 
+    /// A Workflows site day's gate: `PROBE_MIN` calls of `GET /move/<PROBE_ID>` over `WORKFLOWS`, each with a version
+    /// override naming N+1, so they reach it at any percentage, judged by `gate::judge_probe` (R47, DECISIONS
+    /// "`workflows-probe`").
+    async fn probe_gate(&mut self, n1: VersionId) -> Gate {
+        let (Ok(svc), Ok(name)) = (self.env.service("WORKFLOWS"), self.api.name(Script::Workflows)) else {
+            return Gate::Pending;
+        };
+        let header = graftyard_release::view::version_override(name, n1);
+        let url = format!("https://workflows/move/{}", gate::PROBE_ID);
+        let mut answers = Vec::new();
+        for _ in 0..gate::PROBE_MIN {
+            let h = Headers::new();
+            let _ = h.set("cloudflare-workers-version-overrides", &header);
+            let mut init = RequestInit::new();
+            init.with_headers(h);
+            let Ok(req) = Request::new_with_init(&url, &init) else { return Gate::Pending };
+            let a = match within(VIEW_CALL, svc.fetch_request(req)).await {
+                Some(Ok(mut r)) => Some((r.status_code(), r.text().await.unwrap_or_default())),
+                Some(Err(_)) => None,
+                // No answer within the deadline: nothing was read.
+                None => return Gate::Pending,
+            };
+            answers.push(a);
+        }
+        let g = gate::judge_probe(n1, &answers);
+        console_log!("graft-ops gate workflows: probes of N+1 {n1} {answers:?} -> {g:?}");
+        g
+    }
+
     /// An edge, front, or MCP roll's gate (`gate::judge_errors`, OPEN-QUESTIONS R47): `graft-front`'s counts of the
     /// rolled script, summed over every voter site's `errors` object over the step's window (`gate::window_start`)
     /// and from the intent's start, judged by `gate::judge_roll`. A site
@@ -556,9 +586,10 @@ impl Exec for Live<'_> {
 
     /// A site day's gate from the site's `gate` object (`graftyard_release::gate::judge_site`), N+1's version against
     /// N's over the step, from the current intent's last entry, or N's from the intent's start once N runs nowhere. An
-    /// edge, front, or MCP roll's is `errors_gate`. Every other intent's gate input (an `OpsRoll`'s or
-    /// `ControllerRoll`'s 5xx, which no front sees, a `ContainerDay`'s shards) is not counted yet, so it is pending and
-    /// its step waits. A test install's `GATE` (`pass`, `pending`, or `breach:<why>`) overrides the reading.
+    /// edge, front, MCP, or ops roll's is `errors_gate` (an `OpsRoll`'s on the edge's counts of this script's answers,
+    /// `gate::OpsTally`). Every other intent's gate input (Workflows' site day, a `ContainerDay`'s shards) is not
+    /// counted yet, so it is pending and its step waits. A test install's `GATE` (`pass`, `pending`, or
+    /// `breach:<why>`) overrides the reading.
     async fn gate(&mut self, fold: &ReleaseFold) -> Gate {
         match self.env.var("GATE").map(|v| v.to_string()).as_deref() {
             Ok("pass") => return Gate::Pass,
@@ -569,6 +600,9 @@ impl Exec for Live<'_> {
         if let (Some(roll), Some(c)) = (gate::roll_versions(fold), fold.current.as_deref()) {
             let g = self.errors_gate(fold, c, roll).await;
             return floor_override(self.env, g);
+        }
+        if let Some(n1) = gate::workflows_version(fold) {
+            return self.probe_gate(n1).await;
         }
         let (Some((site, n1, n)), Some(c)) = (gate::day_versions(fold), fold.current.as_deref()) else {
             return Gate::Pending;
@@ -714,6 +748,10 @@ impl Exec for Live<'_> {
 
     fn page(&mut self, why: &str) {
         graftyard_lookup::page(self.env, "graft-ops", &format!("PAGE graft-ops: {why}"));
+    }
+
+    fn alarm(&mut self, why: &str) {
+        console_error!("graft-ops: {why}");
     }
 
     fn paged(&mut self) -> &mut BTreeMap<String, u64> {

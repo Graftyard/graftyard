@@ -3051,9 +3051,11 @@ impl Ctx<'_> {
     /// A call to `graft-ops` over the `OPS` `fetch()` binding, with a version override while the cached view's
     /// `OpsPointer` pins it (`design/DESIGN.md`, Shape, `Pointers`; journey 7). `OPS_SCRIPT` names the script the
     /// override header keys on. The edge reads the view only here, in the release endpoint, and in `ssh::meta`, so only
-    /// those requests refresh it (`graftyard_lookup::view::ensure`).
+    /// those requests refresh it (`graftyard_lookup::view::ensure`). Every `OPS` call goes through here.
     ///
-    /// Each `/mint` answer counts in this isolate's `MintWatch` by the version that answered (`OPS_VERSION_HEADER`):
+    /// Every answer counts in this isolate's `OpsTally` by the version that answered (`OPS_VERSION_HEADER`), a thrown
+    /// call as N+1's, while an `OpsRoll` runs, and is flushed to the `errors` objects `graft-ops` judges the roll on.
+    /// Each `/mint` answer also counts in this isolate's `MintWatch`:
     /// once a running `OpsRoll`'s N+1 fails past `MINT_ERROR_RATIO`, the isolate submits the roll's pre-signed
     /// `OpsPointer` to N on the `Release` group, after the reply, with no API call (DECISIONS "`mint-ratio`").
     async fn ops(&self, url: &str, mut init: RequestInit) -> Result<Response> {
@@ -3071,9 +3073,15 @@ impl Ctx<'_> {
             init.with_headers(h);
         }
         let res = self.env.service("OPS")?.fetch(url, Some(init)).await;
+        let ran = res.as_ref().ok().and_then(|r| r.headers().get(OPS_VERSION_HEADER).ok().flatten());
+        let status = res.as_ref().ok().map(Response::status_code);
+        let flush = graftyard_lookup::view::with(|v| {
+            OPS_TALLY.with(|t| t.borrow_mut().record(&v.fold, ran.as_deref(), status, now().0))
+        });
+        if let Some(body) = flush {
+            self.flush_ops_errors(body.to_string());
+        }
         if url.ends_with("/mint") {
-            let ran = res.as_ref().ok().and_then(|r| r.headers().get(OPS_VERSION_HEADER).ok().flatten());
-            let status = res.as_ref().ok().map(Response::status_code);
             let undo = graftyard_lookup::view::with(|v| {
                 MINTS.with(|m| m.borrow_mut().record(&v.fold, ran.as_deref(), status, now().0))
             });
@@ -3082,6 +3090,29 @@ impl Ctx<'_> {
             }
         }
         res
+    }
+
+    /// Sends this isolate's counts of `graft-ops`'s answers (`gate::OpsTally`) to the `ops` key's home site's
+    /// `errors` object, or the next site while it does not answer, after the reply (DECISIONS "`ops-errors`").
+    fn flush_ops_errors(&self, body: String) {
+        let (env, sites) = (self.env.clone(), self.sites.clone());
+        self.ctx.wait_until(async move {
+            use graftyard_release::{Script, gate};
+            let b = graftyard_lookup::Bindings { env: &env, sites: &sites };
+            let voters: Vec<_> = sites.0.iter().filter(|s| !s.spare).map(|s| s.id).collect();
+            let deadline = std::time::Duration::from_millis(graftyard_release::view::VIEW_CALL_MS);
+            for site in gate::errors_sites(gate::errors_key(Script::Ops), &voters) {
+                let Ok(stub) = b.registry(site, "errors") else { continue };
+                let mut init = RequestInit::new();
+                init.with_method(Method::Put).with_body(Some(body.clone().into()));
+                let Ok(put) = Request::new_with_init("https://registry/errors", &init) else { continue };
+                if matches!(graftyard_lookup::within(deadline, stub.fetch_with_request(put)).await, Some(Ok(r)) if r.status_code() == 200)
+                {
+                    return;
+                }
+            }
+            console_error!("graft-ops errors: no errors object answered the flush");
+        });
     }
 
     /// Commits the pre-signed `OpsPointer` an isolate's mint errors called for, after the reply. A refusal or no
@@ -5749,6 +5780,8 @@ pub const OPS_VERSION_HEADER: &str = "x-graftyard-ops-version";
 thread_local! {
     /// This isolate's mint counts for `MINT_ERROR_RATIO` (`Ctx::ops`).
     static MINTS: std::cell::RefCell<graftyard_release::gate::MintWatch> = std::cell::RefCell::default();
+    /// This isolate's counts of every `graft-ops` answer for an `OpsRoll`'s `GATE_ERRORS` (`Ctx::ops`).
+    static OPS_TALLY: std::cell::RefCell<graftyard_release::gate::OpsTally> = std::cell::RefCell::default();
     /// Whether this isolate paged its mint errors (`submit_mint_undo`).
     static MINT_PAGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

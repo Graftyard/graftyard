@@ -25,6 +25,7 @@ or controller roll on `errors_gate`, which sums every voter site's `errors` obje
 
 ### `OpsRoll`: store the edge's counts
 
+Built on branch `r47-ops-gate` (DECISIONS "`ops-errors`"), ahead of Ben's choice, because every dwell option needs it.
 The edge already calls every `graft-ops` answer over one binding, so it can count them as `graft-front` counts the
 edge's. Three changes:
 

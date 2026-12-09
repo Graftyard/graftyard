@@ -467,6 +467,10 @@ impl Exec for AgentsLive<'_> {
         graftyard_lookup::page(self.env, "graft-agents-ops", &format!("PAGE graft-agents-ops: {why}"));
     }
 
+    fn alarm(&mut self, why: &str) {
+        console_error!("graft-agents-ops: {why}");
+    }
+
     fn paged(&mut self) -> &mut BTreeMap<String, u64> {
         &mut self.paged
     }

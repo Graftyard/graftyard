@@ -319,6 +319,7 @@ fn body(v: &Value, t: &InstallToml, keys: &Value) -> Res<ReleaseEntry> {
                 not_after: Timestamp(issued_at.0 + ttl * 1000),
                 intent: intent(field(b, "intent")?)?,
                 undo,
+                dwell: None,
             }))
         }
         _ => return Err(format!("entry kind {k:?} is not built in this tool")),
@@ -445,6 +446,7 @@ pub fn roll(
     entries: &Path,
     key: &Path,
     ttl_s: u64,
+    dwell: Option<graftyard_release::IntentDwell>,
     out: Option<&Path>,
     edge: Option<&str>,
     vault: Option<&VaultStep>,
@@ -453,7 +455,7 @@ pub fn roll(
     let install = std::env::var("CLOUDFLARE_API_TOKEN").ok();
     let api = std::env::var("GRAFTYARD_CF_API").unwrap_or_else(|_| "https://api.cloudflare.com/client/v4".into());
     let creds = Creds { vault: token.as_deref(), install: install.as_deref(), api: &api };
-    roll_in(config, release, entries, key, ttl_s, out, edge, vault, &creds)
+    roll_in(config, release, entries, key, ttl_s, dwell, out, edge, vault, &creds)
 }
 
 /// The tokens `release roll`'s vault step sees: the vault account's, the install's (only to refuse it), and the API.
@@ -470,6 +472,7 @@ fn roll_in(
     entries: &Path,
     key: &Path,
     ttl_s: u64,
+    dwell: Option<graftyard_release::IntentDwell>,
     out: Option<&Path>,
     edge: Option<&str>,
     vault: Option<&VaultStep>,
@@ -492,7 +495,7 @@ fn roll_in(
     };
     let seed = read_private_key(key)?;
     let id = IntentId(Ulid::new(now(), random()));
-    let e = sign_intent(&r.fold, intent, &undo, &seed, id, now(), ttl_s * 1000);
+    let e = sign_intent(&r.fold, intent, &undo, &seed, id, now(), ttl_s * 1000, dwell);
     let kind = match &e.body {
         ReleaseEntry::Intent(i) => format!("{:?}", i.intent),
         _ => unreachable!("sign_intent signs an intent"),
@@ -651,6 +654,7 @@ mod tests {
             &ckey,
             3_600,
             None,
+            None,
             Some(&url),
             None,
         )
@@ -665,7 +669,7 @@ mod tests {
         let mut bad = log.clone();
         bad[2].0[40] ^= 1;
         fs::write(&entries, serde_json::to_vec(&view(&bad)).unwrap()).unwrap();
-        let r = roll(&config, &"00".repeat(32), &entries, &ckey, 3_600, Some(&dir.join("x")), None, None);
+        let r = roll(&config, &"00".repeat(32), &entries, &ckey, 3_600, None, Some(&dir.join("x")), None, None);
         assert!(r.is_err(), "{r:?}");
         assert!(!dir.join("x").exists());
         fs::remove_dir_all(&dir).unwrap();
@@ -744,7 +748,7 @@ mod tests {
         let none = Creds { vault: Some("vault-token"), install: Some("install-token"), api: "http://127.0.0.1:9" };
         let vs = VaultStep { account: "vaultacct", script: "graft-vault", release: &rel, release_key: &rkey };
         let out1 = dir.join("i1");
-        roll_in(&config, &rhex, &entries, &ckey, 3_600, Some(&out1), None, Some(&vs), &none).unwrap();
+        roll_in(&config, &rhex, &entries, &ckey, 3_600, None, Some(&out1), None, Some(&vs), &none).unwrap();
         let e1 = SignedEntry::decode(&fs::read(&out1).unwrap()).unwrap();
         assert!(
             matches!(&e1.body, ReleaseEntry::Intent(i) if matches!(i.intent, graftyard_release::Intent::FrontRoll { .. }))
@@ -765,7 +769,7 @@ mod tests {
         assert!(graftyard_release::ops::vault_due(&r.fold, rid));
         // `release roll` itself takes the step once it is due: under the install's token it stops there.
         let same = Creds { vault: Some("install-token"), install: Some("install-token"), api: "http://127.0.0.1:9" };
-        let err = roll_in(&config, &rhex, &entries, &ckey, 3_600, Some(&dir.join("i2")), None, Some(&vs), &same);
+        let err = roll_in(&config, &rhex, &entries, &ckey, 3_600, None, Some(&dir.join("i2")), None, Some(&vs), &same);
         assert!(err.unwrap_err().contains("install's token"));
         let step = |vault: Option<&VaultStep>, creds: &Creds| vault_step(&t, rid, vault, creds);
         // Owed: no vault account, or no vault token. No API call (the API is unreachable).

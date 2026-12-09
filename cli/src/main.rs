@@ -713,6 +713,12 @@ enum ReleaseCmd {
         /// How long the intent stays valid (`not_after`).
         #[arg(long, default_value_t = 86_400 * 7)]
         ttl_s: u64,
+        /// The signed dwell at each gated step, in seconds (R47; needs format 0x30.3 enabled and at least 600).
+        #[arg(long, requires = "first_day_s")]
+        step_dwell_s: Option<u64>,
+        /// The signed dwell at a first-day step, in seconds (at least 3600).
+        #[arg(long, requires = "step_dwell_s")]
+        first_day_s: Option<u64>,
         /// Write the signed intent here instead of posting it.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -1344,6 +1350,8 @@ fn run(cli: Cli) -> Res<()> {
                     entries,
                     key,
                     ttl_s,
+                    step_dwell_s,
+                    first_day_s,
                     out,
                     edge,
                     vault_account,
@@ -1359,7 +1367,20 @@ fn run(cli: Cli) -> Res<()> {
                 }
                 _ => None,
             };
-            release::roll(config, &release, &entries, &key, ttl_s, out.as_deref(), edge.as_deref(), vault.as_ref())
+            let dwell = step_dwell_s
+                .zip(first_day_s)
+                .map(|(s, f)| graftyard_release::IntentDwell { step: s * 1000, first_day: f * 1000 });
+            release::roll(
+                config,
+                &release,
+                &entries,
+                &key,
+                ttl_s,
+                dwell,
+                out.as_deref(),
+                edge.as_deref(),
+                vault.as_ref(),
+            )
         }
         Cmd::Install { genesis, edge } => genesis::install(config, &genesis, edge.as_deref()),
         Cmd::LeaveEvaluation { entries, key, sites, ttl_s, out, edge } => {

@@ -10,8 +10,9 @@
 //!   (`decisions/DECISIONS.md`, "`gate-relative`"); fewer than `STEP_MIN_ENTRIES`
 //!   applied by N+1 is `Starved`, which `next` dwells on up to twice `STEP_DWELL` and then pages. `judge_errors` is
 //!   `GATE_ERRORS` for the edge, front, and MCP rolls, on `graft-front`'s count of answers by version (`count`,
-//!   `errors_sites`, `judge_roll`; DECISIONS "`gate-errors`"), and for a `ControllerRoll`, on `graft-agents-front`'s
-//!   count (`count_answer`), which the edge stores only after `accept_flush`.
+//!   `errors_sites`, `judge_roll`; DECISIONS "`gate-errors`"), for an `OpsRoll`, on the edge's count of `graft-ops`'s
+//!   answers (`OpsTally`; DECISIONS "`ops-errors`"), and for a `ControllerRoll`, on `graft-agents-front`'s count
+//!   (`count_answer`), which the edge stores only after `accept_flush`.
 //! - **Burn.** A target site's burn, from one observer, is its missed share of calls over the allowed share
 //!   (`ALLOWED_MISS`). `verdict` calls a site `burning` when both other voter sites' `DRAIN_WINDOW` reports are at
 //!   `DRAIN_BURN` or more, and `calm` when both `UNDRAIN_AFTER` reports are under `UNDRAIN_BURN`. A report with fewer
@@ -395,14 +396,17 @@ pub fn errors_sites(key: &str, voters: &[SiteId]) -> Vec<SiteId> {
 }
 
 /// The current roll's script judged on `GATE_ERRORS`, with its N+1 and N versions, while it runs forward: an
-/// `EdgeRoll`, `FrontRoll`, or `McpRoll`, the scripts `graft-front` sees answer, or a `ControllerRoll`, whose answers
-/// `graft-agents-front` counts and sends to the install's `errors` objects (`accept_flush`). N is the release the roll
-/// keeps beside R, as `ops::steps` deploys it. `None` for every other intent: an `OpsRoll`'s gate stays pending,
-/// because no front sees its answers (R47; the edge's `MintWatch` swaps it back).
+/// `EdgeRoll`, `FrontRoll`, or `McpRoll`, the scripts `graft-front` sees answer; an `OpsRoll`, whose answers the edge
+/// counts (`OpsTally`); or a `ControllerRoll`, whose answers `graft-agents-front` counts and sends to the install's
+/// `errors` objects (`accept_flush`). N is the release the roll keeps beside R, as `ops::steps` deploys it. `None` for
+/// every other intent.
 pub fn roll_versions(fold: &ReleaseFold) -> Option<(Script, VersionId, Option<VersionId>)> {
     let c = fold.current.as_deref()?;
-    let (Intent::EdgeRoll { .. } | Intent::FrontRoll { .. } | Intent::McpRoll { .. } | Intent::ControllerRoll { .. }) =
-        c.intent.intent
+    let (Intent::EdgeRoll { .. }
+    | Intent::FrontRoll { .. }
+    | Intent::McpRoll { .. }
+    | Intent::OpsRoll { .. }
+    | Intent::ControllerRoll { .. }) = c.intent.intent
     else {
         return None;
     };
@@ -596,10 +600,96 @@ pub fn controller_gate(
     (g, line)
 }
 
+/// The Workflows site day's N+1 version while it runs forward: the Workflows script has no traffic of its own, so
+/// `graft-ops` probes this version directly (`judge_probe`; R47, DECISIONS "`workflows-probe`"). `None` for every
+/// other intent.
+pub fn workflows_version(fold: &ReleaseFold) -> Option<VersionId> {
+    let c = fold.current.as_deref()?;
+    let (
+        IntentState::Running { .. } | IntentState::Halted { .. },
+        Intent::SiteDay { target: DayTarget::Workflows, release },
+    ) = (c.state, &c.intent.intent)
+    else {
+        return None;
+    };
+    crate::ops::version(fold, release, Script::Workflows)
+}
+
+/// The Workflows script's probe id: a move id no intent has (ULID 0), which `workers/workflows/move.mjs` answers
+/// `{"status":"absent","version":<its VERSION id>}` without reading a Workflow instance.
+pub const PROBE_ID: &str = "00000000000000000000000000";
+
+/// Probe calls `graft-ops` makes to N+1 in each gate read of a Workflows site day [guess]. Each read must pass all of
+/// them, and every run in the step reads, so a step commits only after every read across its dwell passed.
+pub const PROBE_MIN: usize = 3;
+
+/// A Workflows site day's step gate from `PROBE_MIN` probe answers, each the status and body of `GET /move/<PROBE_ID>`
+/// sent with a version override naming N+1, or `None` for a call that threw. It passes only when each answered 200
+/// `{"status":"absent","version":N+1}`. An answer with no version came from a script deployed without the `VERSION`
+/// binding, which proves nothing: `Pending`, as before the probe. A throw, a 5xx, another version, or any other body
+/// breaches.
+pub fn judge_probe(n1: VersionId, answers: &[Option<(u16, String)>]) -> Gate {
+    if answers.len() < PROBE_MIN {
+        return Gate::Pending;
+    }
+    let mut unversioned = false;
+    for (k, a) in answers.iter().enumerate() {
+        let Some((status, body)) = a else {
+            return Gate::Breach(format!("GATE_PROBE: call {k} to Workflows N+1 {n1} threw").into());
+        };
+        let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+        let version = v["version"].as_str();
+        if *status == 200 && v["status"] == "absent" && version.is_none() {
+            unversioned = true;
+            continue;
+        }
+        if *status != 200 || v["status"] != "absent" || version != Some(n1.to_string().as_str()) {
+            let body: String = body.chars().take(200).collect();
+            return Gate::Breach(format!("GATE_PROBE: Workflows N+1 {n1} answered {status} {body}").into());
+        }
+    }
+    if unversioned { Gate::Pending } else { Gate::Pass }
+}
+
 /// Whether `graft-agents-front` sends its counts: only while its verified view shows a `ControllerRoll` judged on
 /// `GATE_ERRORS` (`roll_versions`), so a front adds no install traffic between rolls.
 pub fn controller_judged(fold: &ReleaseFold) -> bool {
     roll_versions(fold).is_some_and(|(s, _, _)| s == Script::Controller)
+}
+
+/// One edge isolate's counts of `graft-ops`'s answers for an `OpsRoll`'s `GATE_ERRORS` (R47; DECISIONS
+/// "`ops-errors`"): every call over the `OPS` binding, by the `x-graftyard-ops-version` its answer reports, a thrown
+/// call as `threw` (`count_answer`). It counts only while the isolate's view shows an `OpsRoll` judged on
+/// `GATE_ERRORS`, and drops what it held otherwise, so the edge adds no install traffic between rolls.
+#[derive(Clone, Debug, Default)]
+pub struct OpsTally {
+    pending: ScriptErrors,
+    flushed: u64,
+}
+
+impl OpsTally {
+    /// Counts one call at `now`. Answers the `errors` object's `PUT` body, under key `ops`, once `FLUSH_MS` passed
+    /// since the last flush or the counts hold `FLUSH_CALLS_MAX` calls; the edge sends it to the key's home site
+    /// first (`errors_sites`).
+    pub fn record(
+        &mut self,
+        fold: &ReleaseFold,
+        ran: Option<&str>,
+        status: Option<u16>,
+        now: u64,
+    ) -> Option<serde_json::Value> {
+        if !roll_versions(fold).is_some_and(|(s, _, _)| s == Script::Ops) {
+            self.pending = ScriptErrors::default();
+            return None;
+        }
+        count_answer(&mut self.pending, ran, status);
+        if now < self.flushed + FLUSH_MS && calls(&self.pending) < FLUSH_CALLS_MAX {
+            return None;
+        }
+        self.flushed = now;
+        let counts = std::mem::take(&mut self.pending);
+        Some(serde_json::json!({ "key": errors_key(Script::Ops), "counts": counts }))
+    }
 }
 
 /// How long an edge isolate waits before it submits the same `OpsPointer` again while the group has not committed it.

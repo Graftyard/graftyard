@@ -49,11 +49,9 @@ async fn current_key(
     if let Some(k) = known.and_then(|f| f.actions().current_key()) {
         return Ok(k.clone());
     }
-    let ops = c.env.service("OPS").map_err(|_| unavailable("no graft-ops binding"))?;
     let mut init = RequestInit::new();
     init.with_method(Method::Post).with_body(Some("{}".into()));
-    let mut res =
-        ops.fetch("https://graft-ops/actions/sealkey", Some(init)).await.map_err(|_| unavailable("graft-ops"))?;
+    let mut res = c.ops("https://graft-ops/actions/sealkey", init).await.map_err(|_| unavailable("graft-ops"))?;
     if res.status_code() != 200 {
         return Err(unavailable(&format!("graft-ops minted no seal key ({})", res.status_code())));
     }
@@ -389,10 +387,9 @@ pub async fn org_route(c: &Ctx<'_>, req: &mut Request, segs: &[&str]) -> Result<
 
 /// One `graft-ops` call with a JSON body, answered as JSON.
 async fn ops_call(c: &Ctx<'_>, path: &str, body: &Value) -> std::result::Result<Value, String> {
-    let ops = c.env.service("OPS").map_err(|_| "no graft-ops binding")?;
     let mut init = RequestInit::new();
     init.with_method(Method::Post).with_body(Some(body.to_string().into()));
-    let mut res = ops.fetch(&format!("https://graft-ops{path}"), Some(init)).await.map_err(|e| e.to_string())?;
+    let mut res = c.ops(&format!("https://graft-ops{path}"), init).await.map_err(|e| e.to_string())?;
     if res.status_code() != 200 {
         return Err(format!("graft-ops {path} answered {}", res.status_code()));
     }

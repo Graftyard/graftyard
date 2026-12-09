@@ -126,7 +126,7 @@ fn upload(o: &mut Ops, n: u8, scripts: &[Script]) {
 
 /// The swap-back's trigger end to end in memory: release 2's `McpRoll` at 1%, a `graft-mcp` that answers 5xx, its
 /// counts judged with no `GATE`: the run submits the pre-signed `McpPointer` to release 1. A healthy N+1 under the
-/// floor commits its 1% step after its dwell; only the edge, front, and MCP rolls are judged on errors.
+/// floor commits its 1% step after its dwell.
 #[test]
 fn a_bad_graft_mcp_at_1pct_is_judged_on_its_5xx_and_swapped_back_by_its_pointer() {
     let mut o = Ops::new(G::new());
@@ -165,14 +165,85 @@ fn a_bad_graft_mcp_at_1pct_is_judged_on_its_5xx_and_swapped_back_by_its_pointer(
         ops::next(&o.g.f, &o.world(), Dwell::default()),
         Action::Commit { body: ReleaseEntry::IntentStep { step: 0, .. }, .. }
     ));
+}
 
-    // graft-ops's own roll is not judged on errors: no front sees its answers.
+/// R47's `OpsRoll` gate in memory, with no forced `GATE` (DECISIONS "`ops-errors`"): an edge isolate counts every
+/// `graft-ops` answer by `x-graftyard-ops-version` only while an `OpsRoll` runs (`gate::OpsTally`), flushes under key
+/// `ops` by time or by count, and `graft-ops` judges the roll on the sum. A `graft-ops` N+1 whose `/wrap` calls answer
+/// 500, with no mint among them for `MintWatch` to see, breaches at 1% and submits the pre-signed `OpsPointer`. A
+/// healthy quiet N+1 starves at 1%, commits after its dwell, and finishes the roll.
+#[test]
+fn an_ops_roll_is_judged_on_the_edges_counts_of_every_graft_ops_answer() {
     let mut o = Ops::new(G::new());
-    upload(&mut o, 1, &[Script::Ops]);
+    upload(&mut o, 1, &[Script::Ops, Script::Edge]);
     o.roll_all(1);
-    upload(&mut o, 2, &[Script::Ops]);
-    assert!(matches!(o.roll(2), ops::Roll::Next { intent: Intent::OpsRoll { .. }, .. }));
-    assert_eq!(gate::roll_versions(&o.g.f), None);
+    upload(&mut o, 2, &[Script::Ops, Script::Edge]);
+    let (v1, v2) = (vid(1, 0), vid(2, 0));
+    let (s1, s2) = (v1.to_string(), v2.to_string());
+    // Between rolls and during another script's roll the isolate counts nothing and sends nothing.
+    let mut t = gate::OpsTally::default();
+    assert!(t.record(&o.g.f, Some(&s1), Some(500), 0).is_none());
+    assert!(matches!(o.roll(2), ops::Roll::Next { intent: Intent::EdgeRoll { .. }, .. }));
+    assert!(t.record(&o.g.f, Some(&s1), Some(500), gate::FLUSH_MS).is_none(), "an EdgeRoll is not graft-ops's");
+    o.finish();
+    let ops::Roll::Next { intent: Intent::OpsRoll { .. }, undo } = o.roll(2) else { panic!("no OpsRoll") };
+    assert_eq!(undo, vec![ReleaseEntry::OpsPointer { pin: rel(1).0 }]);
+    assert_eq!(gate::roll_versions(&o.g.f), Some((Script::Ops, v2, Some(v1))), "an OpsRoll is judged");
+    o.act(); // the 1% deploy
+    assert_eq!(o.deps[&Script::Ops].split, vec![(v2, 1), (v1, 99)]);
+
+    // The isolate's first count under the roll flushes at once, and holds only that answer: nothing from before.
+    let t0 = 10 * gate::FLUSH_MS;
+    let first = t.record(&o.g.f, Some(&s1), Some(200), t0).expect("the first count under the roll is sent");
+    let first: ScriptErrors = serde_json::from_value(first["counts"].clone()).unwrap();
+    assert_eq!((first.of(v1), gate::calls(&first)), (a(1, 0), 1));
+    let mut sent = Vec::new();
+    for i in 0..600u64 {
+        // N answers its wraps 200; N+1 answers 6 of its 6 with 500 (no mint among them); one call throws.
+        let (ran, status) = match i {
+            0..6 => (Some(s2.as_str()), Some(500)),
+            6 => (None, None),
+            _ => (Some(s1.as_str()), Some(200)),
+        };
+        sent.extend(t.record(&o.g.f, ran, status, t0 + i));
+    }
+    assert!(sent.is_empty(), "nothing before FLUSH_MS");
+    let put = t.record(&o.g.f, Some(&s1), Some(200), t0 + gate::FLUSH_MS).expect("a flush at FLUSH_MS");
+    assert_eq!(put["key"], "ops");
+    let counts: ScriptErrors = serde_json::from_value(put["counts"].clone()).unwrap();
+    assert_eq!((counts.of(v2), counts.of(v1), counts.threw), (a(6, 6), a(594, 0), 1));
+    // A burst flushes at FLUSH_CALLS_MAX calls, before FLUSH_MS.
+    let mut burst = None;
+    for k in 0..gate::FLUSH_CALLS_MAX {
+        burst = burst.or(t.record(&o.g.f, Some(&s1), Some(200), t0 + gate::FLUSH_MS + 1).map(|_| k));
+    }
+    assert_eq!(burst, Some(gate::FLUSH_CALLS_MAX - 1));
+
+    // graft-ops judges the roll on the sum and submits the OpsPointer before the 1% dwell ends.
+    o.gate = gate::judge_roll(&counts, &counts, v2, Some(v1));
+    assert!(breach(&o.gate), "{:?}", o.gate);
+    assert!(matches!(o.act(), Action::Undo(_)));
+    assert_eq!(o.g.f.pointers.ops, Some(v1), "pinned to N");
+    o.gate = Gate::Pass;
+    o.finish();
+    assert_eq!(o.deps[&Script::Ops].split, vec![(v1, 100), (v2, 0)]);
+
+    // Release 3 is healthy and quiet: 40 clean answers at 1% starve, and the step commits after FIRST_DAY.
+    upload(&mut o, 3, &[Script::Ops]);
+    assert!(matches!(o.roll(3), ops::Roll::Next { intent: Intent::OpsRoll { .. }, .. }));
+    o.act();
+    let start = o.deps[&Script::Ops].created;
+    let mut quiet = ScriptErrors::default();
+    for _ in 0..40 {
+        gate::count_answer(&mut quiet, Some(&vid(3, 0).to_string()), Some(200));
+    }
+    o.gate = gate::judge_roll(&quiet, &quiet, vid(3, 0), Some(v1));
+    assert_eq!(o.gate, Gate::Starved(40));
+    o.g.at = Timestamp(start.0 + ops::FIRST_DAY);
+    assert!(matches!(
+        ops::next(&o.g.f, &o.world(), Dwell::default()),
+        Action::Commit { body: ReleaseEntry::IntentStep { step: 0, .. }, .. }
+    ));
 }
 
 /// How a fresh install replaces an N whose versions were deleted (`tests/am1/results/install-m4a.md`, "Before the next
@@ -222,7 +293,7 @@ fn an_abort_to_the_intents_own_release_records_that_release_as_n() {
 
 /// R47's 1% gap closed: a front or MCP roll's 100% step holds `STEP_DWELL` and is judged on `GATE_ERRORS` against
 /// N's counts from the intent's start, since N serves 0% there. A build that fails 1% of calls, too few answers to
-/// breach at 1%, swaps back at 100% by its pointer; a starved 100% step dwells to twice the dwell and pages; one that
+/// breach at 1%, swaps back at 100% by its pointer; a starved 100% step dwells to twice the dwell and commits alarmed; one that
 /// passes commits; a front roll, with no pre-signed undo, pages on a breach.
 #[test]
 fn a_front_or_mcp_rolls_100pct_step_holds_and_is_judged_against_n_from_the_intents_start() {
@@ -263,7 +334,7 @@ fn a_front_or_mcp_rolls_100pct_step_holds_and_is_judged_against_n_from_the_inten
     let window = errs(&[(v2, a(5_000, 140))]);
     assert_eq!(gate::judge_roll(&window, &errs(&[whole_n]), v2, Some(v1)), Gate::Pass);
     assert!(breach(&gate::judge_roll(&window, &window, v2, Some(v1))));
-    // Starved after the dwell: dwell on to twice the dwell, then page.
+    // Starved after the dwell: dwell on to twice the dwell, then commit with an alarm (`starved-commits`).
     o.g.at = until;
     o.gate = gate::judge_roll(&errs(&[(v2, a(300, 0))]), &errs(&[whole_n]), v2, Some(v1));
     assert_eq!(o.gate, Gate::Starved(300));
@@ -272,7 +343,8 @@ fn a_front_or_mcp_rolls_100pct_step_holds_and_is_judged_against_n_from_the_inten
     };
     assert_eq!(cap, Timestamp(start.0 + 2 * ops::STEP_DWELL));
     o.g.at = cap;
-    assert!(matches!(ops::next(&o.g.f, &o.world(), Dwell::default()), Action::Page { .. }));
+    let Action::Alarm { then, .. } = ops::next(&o.g.f, &o.world(), Dwell::default()) else { panic!("no alarm") };
+    assert!(matches!(*then, Action::Commit { body: ReleaseEntry::IntentStep { step: 1, .. }, .. }));
     // Enough answers, passing: the 100% step commits and the intent ends on release 2.
     o.gate = gate::judge_roll(&window, &errs(&[whole_n]), v2, Some(v1));
     o.finish();
@@ -326,7 +398,7 @@ fn bm5_a_bad_graft_ops_at_1pct_is_swapped_back_by_an_edge_isolates_mint_errors()
     o.act(); // the 1% deploy
     assert_eq!(o.deps[&Script::Ops].split, vec![(v2, 1), (v1, 99)]);
     assert_eq!(o.gate, Gate::Pass);
-    o.gate = Gate::Pending; // the host's gate for an OpsRoll: no front sees its answers
+    o.gate = Gate::Pending; // the mint watch needs no gate read: graft-ops may be the one failing
     let (s1, s2) = (v1.to_string(), v2.to_string());
     let mut w = gate::MintWatch::default();
     let mut t = 0;
@@ -471,4 +543,39 @@ impl std::future::Future for Yield {
         cx.waker().wake_by_ref();
         std::task::Poll::Pending
     }
+}
+
+/// R47's Workflows probe: a Workflows site day's N+1 passes only when every probe in the read answered 200 "absent"
+/// naming N+1's own version. A throw, a 5xx, another version (N's, as an ignored override would give) or another body
+/// breaches; an answer with no version, from a script deployed before the `VERSION` binding, stays pending.
+#[test]
+fn a_workflows_day_is_judged_on_probes_of_its_n_plus_1() {
+    let mut o = Ops::new(G::new());
+    super::ops::upload_all(&mut o.g, 1);
+    assert_eq!(gate::workflows_version(&o.g.f), None, "no intent runs");
+    for _ in 0..4 {
+        o.roll(1);
+        o.finish();
+    }
+    assert!(matches!(o.roll(1), ops::Roll::Next { intent: Intent::SiteDay { target: DayTarget::Workflows, .. }, .. }));
+    let n1 = super::ops::version_of(1, Script::Workflows);
+    assert_eq!(gate::workflows_version(&o.g.f), Some(n1));
+    assert_eq!(gate::day_versions(&o.g.f), None, "no site's counters judge it");
+    let ok = |v: VersionId| Some((200, format!(r#"{{"status":"absent","version":"{v}"}}"#)));
+    assert_eq!(gate::judge_probe(n1, &[ok(n1), ok(n1), ok(n1)]), Gate::Pass);
+    assert_eq!(gate::judge_probe(n1, &[ok(n1), ok(n1)]), Gate::Pending, "under PROBE_MIN");
+    let unversioned = Some((200, r#"{"status":"absent"}"#.to_string()));
+    assert_eq!(gate::judge_probe(n1, &[ok(n1), unversioned.clone(), ok(n1)]), Gate::Pending);
+    for bad in [
+        None,
+        Some((503, "overloaded".to_string())),
+        Some((200, r#"{"status":"running","version":"x"}"#.to_string())),
+        Some((200, "not json".to_string())),
+        ok(OLD),
+    ] {
+        let g = gate::judge_probe(n1, &[ok(n1), unversioned.clone(), bad.clone()]);
+        assert!(breach(&g), "{bad:?} -> {g:?}");
+    }
+    o.finish();
+    assert_eq!(gate::workflows_version(&o.g.f), None, "the day is done");
 }

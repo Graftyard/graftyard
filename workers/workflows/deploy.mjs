@@ -35,6 +35,9 @@ const cfg = {
   // per POLL_MAX groups; a group's: at most ASKS_MAX asks (`move.mjs`).
   workflows: [wf("MoveCoordinator", "MOVE"), wf("MoveGroup", "GROUP"), wf("MoveExpire", "EXPIRE")],
   vars: { GRAFTYARD_SITES: JSON.stringify(sites) },
+  // The version that answers graft-ops' day probe (`move.mjs`, `PROBE_ID`; R47). A sealed install keeps the bindings
+  // it was deployed with, so only one deployed from here on has it.
+  version_metadata: { binding: "VERSION" },
   observability: { enabled: true },
 };
 writeFileSync(join(gen, `${name}.jsonc`), JSON.stringify(cfg, null, 2));

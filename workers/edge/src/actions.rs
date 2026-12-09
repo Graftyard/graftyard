@@ -469,10 +469,9 @@ async fn job_config(
         "keys": a.seal_keys.values().collect::<Vec<_>>(),
         "secrets": sealed.into_iter().map(|(n, (s, k))| (n, s, k)).collect::<Vec<_>>(),
     });
-    let ops = c.env.service("OPS").map_err(|_| "no graft-ops binding")?;
     let mut init = RequestInit::new();
     init.with_method(Method::Post).with_body(Some(req.to_string().into()));
-    let mut res = ops.fetch("https://graft-ops/actions/open", Some(init)).await.map_err(|e| e.to_string())?;
+    let mut res = c.ops("https://graft-ops/actions/open", init).await.map_err(|e| e.to_string())?;
     if res.status_code() != 200 {
         return Err(format!("graft-ops answered {}", res.status_code()));
     }

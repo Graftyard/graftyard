@@ -394,6 +394,18 @@ pub struct SignedIntent {
     pub not_after: Timestamp,
     pub intent: Intent,
     pub undo: Vec<(ReleaseEntry, Signature)>,
+    /// The dwells the intent's signer chose (R47; `decisions/DECISIONS.md`, \"`intent-dwell`\"), in place of the
+    /// design's `STEP_DWELL` and `FIRST_DAY`. `None` encodes as before (tag 2); `Some` takes tag 24 and Release
+    /// format 0x30.3, which the group accepts only once enabled and at or above `ops::DWELL_FLOOR`.
+    pub dwell: Option<IntentDwell>,
+}
+
+/// An intent's signed dwells, in ms: `step` at each gated step below 100% and at a held 100% step, `first_day` where
+/// the design waits `FIRST_DAY` (a site's first day, a 1%-for-a-day roll's first step).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IntentDwell {
+    pub step: u64,
+    pub first_day: u64,
 }
 
 /// Where the current intent is. `step` counts the `IntentStep`s committed since it entered the state.
@@ -824,12 +836,16 @@ pub(crate) fn entry(e: &mut Enc, r: &ReleaseEntry) {
             keys(e, k);
         }
         ReleaseEntry::Intent(i) => {
-            e.u8(2);
+            e.u8(if i.dwell.is_some() { 24 } else { 2 });
             ulid(e, i.id.0);
             e.u64(i.issued_at.0);
             e.u64(i.not_after.0);
             intent(e, &i.intent);
             undo_list(e, &i.undo);
+            if let Some(d) = i.dwell {
+                e.u64(d.step);
+                e.u64(d.first_day);
+            }
         }
         ReleaseEntry::SiteMode(m) => {
             e.u8(3);
@@ -1215,13 +1231,15 @@ impl Dec<'_> {
         Ok(match self.u8()? {
             0 => ReleaseEntry::Genesis(Box::new(self.genesis()?)),
             1 => ReleaseEntry::Keys(Box::new(self.keys()?)),
-            2 => {
+            t @ (2 | 24) => {
                 let id = IntentId(self.ulid()?);
                 let issued_at = Timestamp(self.u64()?);
                 let not_after = Timestamp(self.u64()?);
                 let intent = self.intent()?;
                 let undo = self.undo_list()?;
-                ReleaseEntry::Intent(Box::new(SignedIntent { id, issued_at, not_after, intent, undo }))
+                let dwell =
+                    if t == 24 { Some(IntentDwell { step: self.u64()?, first_day: self.u64()? }) } else { None };
+                ReleaseEntry::Intent(Box::new(SignedIntent { id, issued_at, not_after, intent, undo, dwell }))
             }
             3 => {
                 let site = self.site_id()?;

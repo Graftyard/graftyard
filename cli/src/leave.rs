@@ -61,7 +61,7 @@ pub fn leave_evaluation(config: &Path, a: Args) -> Res<()> {
         .collect();
     let intent = Intent::LeaveEvaluation(Box::new(LeaveEvaluation { sites, placements, default: default.clone() }));
     let id = IntentId(Ulid::new(now(), random()));
-    let e = graftyard_release::ops::sign_intent(&r.fold, intent, &[], &seed, id, now(), a.ttl_s * 1000);
+    let e = graftyard_release::ops::sign_intent(&r.fold, intent, &[], &seed, id, now(), a.ttl_s * 1000, None);
     let bytes = e.encode();
     // The group's own check, at the first time its body rules apply if that is later and the intent is still valid
     // then, so nothing is posted that a member would refuse once they do.

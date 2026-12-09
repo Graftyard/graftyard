@@ -40,9 +40,9 @@ pub use group::{
     rotate_steps, undo_entry,
 };
 pub use types::{
-    Bound, DayTarget, Format, FormatSet, Genesis, ImageRef, InstallId, Intent, IntentId, IntentState, KeyId, Keys,
-    LeaveEvaluation, Mode, ReleaseEntry, ReleaseUploaded, RestoreFrom, RestoreSource, Scope, Script, SecretName,
-    Signature, SignedIntent, SiteMode, VersionId,
+    Bound, DayTarget, Format, FormatSet, Genesis, ImageRef, InstallId, Intent, IntentDwell, IntentId, IntentState,
+    KeyId, Keys, LeaveEvaluation, Mode, ReleaseEntry, ReleaseUploaded, RestoreFrom, RestoreSource, Scope, Script,
+    SecretName, Signature, SignedIntent, SiteMode, VersionId,
 };
 
 use codec::{Dec, Enc};
