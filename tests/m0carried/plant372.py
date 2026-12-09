@@ -6,6 +6,11 @@ the inline entries they govern (`workers/vault/src/lib.rs`, `take_object`, `abso
 `vault-resume` (F242): a copy that outlasts its pass stops at a part boundary and the next pass resumes it from the
 bytes it uploaded, a pack's hash state and a snapshot's frame check with it, and every resumed byte is still checked
 (`workers/vault/src/copy.rs`, `pass_until`).
+
+`vault-backfill-inline-gone` (F339): a backfill page that crosses an entry whose inline packs the install's GC deleted
+is read with `stripped=1` and stored with that entry stripped, its gone clock started at first sight; a 410
+`INLINE_GONE` is never an archived range (`workers/vault/src/lib.rs`, the backfill arms, `absorb`;
+`crates/git/src/export.rs`, `ArchiveRows::restore_rows`).
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -19,7 +24,9 @@ from plant121 import run  # noqa: E402
 
 V = 'workers/vault/src/lib.rs'
 C = 'workers/vault/src/copy.rs'
+X = 'crates/git/src/export.rs'
 VT = ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'vault']
+GT = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', 'inline']
 MUTANTS = [
     ("a backfilled chain's later rows are absorbed at once", V,
      'if st.backfill.contains_key(chain) && matches!(chain, ChainId::Repo(_) | ChainId::RepoMeta(_)) {',
@@ -39,6 +46,15 @@ MUTANTS = [
     ("a pack check resumes from a fresh hash", V,
      '        PackCheck { want, bytes, seen: mid.len, sha: copy::Sha::resume(mid) }',
      '        PackCheck { want, bytes, seen: mid.len, sha: { let _ = mid; copy::Sha::default() } }', VT),
+    ("a backfill 410 INLINE_GONE is taken for an archived range", V,
+     '            Got::InlineGone => {\n                r.gone_pages += 1;\n                r.more = true;\n            }',
+     '            Got::InlineGone => {\n                st.backfill.remove(&chain);\n'
+     '                st.copies.insert(Copy::Snapshot { chain, at: Index(b.until.0 - 1) });\n'
+     '                absorb_deferred(h, &mut st, chain).await?;\n            }', VT),
+    ("a backfill does not ask for stripped rows", V,
+     'entries?from={}&limit={limit}&stripped=1', 'entries?from={}&limit={limit}', VT),
+    ("the endpoint 410s a gone entry even when stripped rows are asked for", X,
+     '                None if stripped => [&[STRIPPED_ROW][..], &s.encode()].concat(),\n', '', GT),
 ]
 
 if __name__ == '__main__':

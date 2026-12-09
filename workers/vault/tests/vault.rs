@@ -11,7 +11,9 @@ use futures_executor::block_on;
 use graftyard_fold::{
     Meta, Row, SnapshotFrame, SnapshotTrailer, Stored as Rowed, Val, add_row, digest_with, encode_frames,
 };
-use graftyard_git::export::{self, ChangeBatch, ExportObject, ExportSource, FeedPosition, FeedState, Route, StoredLog};
+use graftyard_git::export::{
+    self, ChangeBatch, ExportError, ExportObject, ExportSource, FeedPosition, FeedState, Route, StoredLog,
+};
 use graftyard_git::gc::{Collect, GcEvent, REPO_FORMAT_GC_GUARD};
 use graftyard_git::pack::{Archived, Compacted, PackId, PackRef, Promoted};
 use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent};
@@ -116,6 +118,8 @@ struct Install {
     lost: BTreeSet<PackId>,
     /// Entries whose inline packs the install's GC deleted: the entries endpoint answers 410 `INLINE_GONE` (F230).
     inline_gone: BTreeSet<(ChainId, u64)>,
+    /// An edge from before F339: `stripped=1` is ignored, so a page crossing an `inline_gone` entry is 410.
+    no_stripped: bool,
 }
 
 impl Install {
@@ -163,12 +167,26 @@ impl ExportSource for Install {
         use std::ops::Bound::{Excluded, Unbounded};
         self.objects.range((Excluded(after), Unbounded)).take(n).map(|(_, o)| o.clone()).collect()
     }
-    fn log(&self, chain: ChainId, from: Index, limit: u64) -> Option<StoredLog> {
-        let l = self.logs.get(&chain)?;
+    /// An archived entry in `inline_gone` is served as the edge serves it (`export::ArchiveRows::restore_rows`): 410
+    /// `INLINE_GONE` for its page, or with `stripped` its `STRIPPED_ROW`.
+    fn log(&self, chain: ChainId, from: Index, limit: u64, stripped: bool) -> Result<Option<StoredLog>, ExportError> {
+        let Some(l) = self.logs.get(&chain) else { return Ok(None) };
         let (first, archived) = self.first.get(&chain).copied().unwrap_or((1, false));
         let start = if archived { from.0 } else { from.0.max(first) };
-        let rows = (start..=l.len() as u64).take(limit as usize + 1).map(|i| (Index(i), l[i as usize - 1].clone()));
-        Some(StoredLog { first: Index(first), archived, to: Index(l.len() as u64), rows: rows.collect() })
+        let mut rows = Vec::new();
+        for i in (start..=l.len() as u64).take(limit as usize + 1) {
+            let row = l[i as usize - 1].clone();
+            if i < first && self.inline_gone.contains(&(chain, i)) {
+                if !stripped || self.no_stripped {
+                    return Err(ExportError::Gone(format!("entry {i} {}", export::INLINE_GONE)));
+                }
+                let (s, _) = graftyard_git::inline::strip(&row).unwrap();
+                rows.push((Index(i), [&[graftyard_vault::STRIPPED_ROW][..], &s.encode()].concat()));
+                continue;
+            }
+            rows.push((Index(i), row));
+        }
+        Ok(Some(StoredLog { first: Index(first), archived, to: Index(l.len() as u64), rows }))
     }
     fn snapshots(&self, chain: ChainId) -> Vec<R2Key> {
         self.snapshots
@@ -261,8 +279,13 @@ impl<'a> Vault<'a> {
     }
 
     fn serve(&self, path_and_query: &str) -> Result<export::ExportReply, u16> {
+        self.serve_msg(path_and_query).map_err(|(s, _)| s)
+    }
+
+    /// `serve`, with an error's message, which a 410 `INLINE_GONE` is told apart by.
+    fn serve_msg(&self, path_and_query: &str) -> Result<export::ExportReply, (u16, String)> {
         if self.revoked.get() {
-            return Err(401);
+            return Err((401, String::new()));
         }
         let (path, q) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
         let q: Vec<(String, String)> = q
@@ -271,9 +294,9 @@ impl<'a> Vault<'a> {
             .map(|kv| kv.split_once('=').unwrap())
             .map(|(k, v)| (k.into(), v.into()))
             .collect();
-        let route = Route::parse("GET", &format!("{}/{path}", export::EXPORT_PREFIX), &q).map_err(|e| e.status())?;
-        export::serve(&route, &|_| true, &*self.inst.borrow(), self.now.get(), "https://git.acme.example")
-            .map_err(|e| e.status())
+        let err = |e: ExportError| (e.status(), e.message());
+        let route = Route::parse("GET", &format!("{}/{path}", export::EXPORT_PREFIX), &q).map_err(err)?;
+        export::serve(&route, &|_| true, &*self.inst.borrow(), self.now.get(), "https://git.acme.example").map_err(err)
     }
 
     fn keys(&self, prefix: &str) -> Vec<String> {
@@ -304,9 +327,10 @@ impl Host for Vault<'_> {
         Timestamp(self.now.get())
     }
     async fn get(&self, path: &str) -> Result<Got, String> {
-        Ok(match self.serve(path) {
+        Ok(match self.serve_msg(path) {
             Ok(r) => Got::Ok { body: r.body, more: r.next.is_some() },
-            Err(s) => Got::Status(s),
+            Err((410, m)) if m.contains(export::INLINE_GONE) => Got::InlineGone,
+            Err((s, _)) => Got::Status(s),
         })
     }
     type Body = Body;
@@ -703,6 +727,10 @@ fn one_network_s_backlog_waits_its_turn_and_the_next_pass_starts_after_the_last(
     let one = v.run();
     assert!(one.more);
     assert_eq!(nets(0), (1..=40).collect::<Vec<_>>(), "one copy per network, network 1 once");
+    // The pass line says what the copies did: 40 packs started, stopped by the turns, not the budget.
+    assert_eq!((one.tried, one.tried_packs, one.held), (40, 40, 0), "{one:?}");
+    assert_eq!(one.copy_stop, graftyard_vault::CopyStop::Turns);
+    assert!(one.line(&v.state()).contains(" tried=40 tried_packs=40 held=0 copy_stop=turns"));
     assert_eq!(v.state().copy_turn, Some(graftyard_vault::Turn::Network(NetworkId(DbId(40)))));
 
     let two = v.run();
@@ -999,7 +1027,13 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
     let (ba, bb) = (b"PACK a".to_vec(), b"PACK b".to_vec());
     let own = NetworkId::of_root(RepoId(DbId(FORK)));
     let mut st = VaultState::default();
-    graftyard_vault::absorb(&mut st, repo(FORK), &[entry(3, T0, vec![push(3, Some(stored(b, &bb)))])], "feed/x");
+    graftyard_vault::absorb(
+        &mut st,
+        repo(FORK),
+        &[entry(3, T0, vec![push(3, Some(stored(b, &bb)))])],
+        "feed/x",
+        Timestamp(T0),
+    );
     let owed = |st: &VaultState| st.copies.iter().cloned().collect::<Vec<_>>();
     let pack = |network, id, bytes: &[u8]| graftyard_vault::Copy::Pack {
         network,
@@ -1017,6 +1051,7 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
         repo(FORK),
         &[genesis(T0), entry(2, T0, vec![push(2, Some(stored(a, &ba)))])],
         "feed/x",
+        Timestamp(T0),
     );
     assert_eq!(owed(&st), vec![pack(NET3, a, &ba), pack(NET3, b, &bb)]);
     assert_eq!(st.gc.keys().cloned().collect::<Vec<_>>(), vec![graftyard_vault::pack_key(NET3, b)]);
@@ -1026,7 +1061,13 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
     let inst = RefCell::new(Install::default());
     let v = Vault::new(&inst);
     let mut st = VaultState::default();
-    graftyard_vault::absorb(&mut st, repo(FORK), &[entry(3, T0, vec![push(3, Some(stored(b, &bb)))])], "feed/x");
+    graftyard_vault::absorb(
+        &mut st,
+        repo(FORK),
+        &[entry(3, T0, vec![push(3, Some(stored(b, &bb)))])],
+        "feed/x",
+        Timestamp(T0),
+    );
     st.backfill.insert(repo(FORK), graftyard_vault::Backfill { next: Index(1), until: Index(3) });
     v.bucket.borrow_mut().insert("state/vault".into(), (st.encode(), T0, None));
     v.now.set(T0 + 30_000);
@@ -1041,7 +1082,13 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
 fn a_root_chain_s_state_is_written_as_before_forks() {
     let id = PackId(Ulid(1));
     let mut st = VaultState::default();
-    graftyard_vault::absorb(&mut st, repo(1), &[entry(1, T0, vec![push(1, Some(stored(id, b"PACK")))])], "feed/x");
+    graftyard_vault::absorb(
+        &mut st,
+        repo(1),
+        &[entry(1, T0, vec![push(1, Some(stored(id, b"PACK")))])],
+        "feed/x",
+        Timestamp(T0),
+    );
     assert!(st.networks.is_empty());
     let json = String::from_utf8(st.encode()).unwrap();
     assert_eq!(
@@ -1200,13 +1247,14 @@ fn a_gc_run_s_replaced_packs_join_the_candidates_at_its_keep() {
         entry(5, T0, vec![push(4, Some(s(3)))]),
         entry_in(graftyard_git::gc::REPO_FORMAT_GC, 6, run_at, vec![collect(vec![p(10)], s(20))]),
     ];
-    graftyard_vault::absorb(&mut st, repo(1), &rows, "feed/x");
+    graftyard_vault::absorb(&mut st, repo(1), &rows, "feed/x", Timestamp(T0));
     assert!(st.gc.is_empty(), "a 32.45 run deletes nothing at the install: {:?}", st.gc);
     graftyard_vault::absorb(
         &mut st,
         repo(1),
         &[entry_in(REPO_FORMAT_GC_GUARD, 7, run_at, vec![collect(vec![p(10)], s(20))])],
         "feed/x",
+        Timestamp(T0),
     );
     let after = Timestamp(run_at + CONSUMED_KEEP);
     let candidates: BTreeMap<String, Timestamp> = st.gc.iter().map(|(k, g)| (k.clone(), g.after)).collect();
@@ -1238,6 +1286,7 @@ fn a_gc_run_s_replaced_packs_join_the_candidates_at_its_keep() {
             entry_in(REPO_FORMAT_GC_GUARD, 9, later, vec![collect(vec![p(11), p(20)], s(21))]),
         ],
         "feed/x",
+        Timestamp(T0),
     );
     let after2 = Timestamp(later + CONSUMED_KEEP);
     let candidates: BTreeMap<String, Timestamp> = st.gc.iter().map(|(k, g)| (k.clone(), g.after)).collect();
@@ -1276,6 +1325,7 @@ fn only_a_test_faults_vault_takes_a_chain_s_shortened_windows() {
             entry_in(REPO_FORMAT_GC_GUARD, 2, T0, vec![collect(vec![p(10)], s(20))]),
         ],
         "feed/x",
+        Timestamp(T0),
     );
     let g = &st.gc[&graftyard_vault::pack_key(NetworkId(DbId(1)), p(10))];
     let gone = |t: u64| graftyard_vault::Gc { gone: Some(Timestamp(t)), probed: Some(Timestamp(t)), ..g.clone() };
@@ -1506,6 +1556,95 @@ fn a_chain_first_carried_past_its_gc_start_still_strips_its_inline_entries() {
         .map(|n| first.0 + n)
         .collect();
     assert_eq!(stripped, (20..=29).collect::<Vec<_>>());
+}
+
+/// F339, BF-87's rerun's case: the vault owes `repo:1` a backfill of 1 to 16, and the install's GC already collected the
+/// inline packs of entries 14 and 15, which lie below the chain's first stored index. An edge from before the fix
+/// answers the whole page 410 `INLINE_GONE`: the backfill stays owed, never taken for an archived range, so the chain's
+/// GC state is not dropped. With `stripped=1` served, the page comes with 14 and 15 as `STRIPPED_ROW` rows; the
+/// chain's windows and its covered inline entries 20 to 29 are tracked, and 14 and 15's gone clocks start at first
+/// sight, so their `entries/` object moves under `stripped/` a window later. On the code before F339 the backfill took
+/// the 410 as an archived range and the chain kept no GC state.
+#[test]
+fn a_backfill_page_past_a_collected_inline_entry_keeps_the_chain_s_gc_state() {
+    let inst = RefCell::new(Install { no_stripped: true, ..Install::default() });
+    let v = Vault::new(&inst);
+    let r1 = repo(1);
+    let p = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let s = |n: u128| stored(p(n), format!("PACK {n}").as_bytes());
+    let w = graftyard_git::gc::Windows {
+        cruft_keep_ms: 600_000,
+        ref_log_keep_ms: 1_200_000,
+        consumed_keep_ms: 300_000,
+        every_ms: 120_000,
+    };
+    let run_at = T0 + 60_000;
+    let inline = |n: u64| entry(n, T0, vec![push(n, Some(PackRef::Inline(format!("PACK inline {n}").into_bytes())))]);
+    {
+        let mut i = inst.borrow_mut();
+        for n in [10, 20] {
+            i.packs.insert(p(n), (NetworkId(DbId(1)), format!("PACK {n}").into_bytes()));
+        }
+        for n in 1..=31u64 {
+            let row = match n {
+                12 => entry_in(REPO_FORMAT_GC_GUARD, n, T0, vec![RepoEvent::Gc(GcEvent::Windows(w))]),
+                13 => entry_in(graftyard_git::gc::REPO_FORMAT_GC, n, T0, vec![RepoEvent::Gc(GcEvent::Start)]),
+                14 | 15 | 20..=29 => inline(n),
+                30 => entry(n, T0, vec![RepoEvent::Promoted(Promoted { from: Index(1), to: Index(29), pack: s(10) })]),
+                31 => entry_in(REPO_FORMAT_GC_GUARD, n, run_at, vec![collect(vec![p(10)], s(20))]),
+                _ => entry(n, T0, vec![push(n, None)]),
+            };
+            i.add(r1, row);
+        }
+        i.first.insert(r1, (17, true));
+        i.inline_gone.extend([(r1, 14), (r1, 15)]);
+        i.feed(run_at);
+    }
+    v.now.set(run_at + 1_000);
+    let mut gone_pages = 0;
+    for _ in 0..3 {
+        gone_pages += v.run().gone_pages;
+    }
+    let st = v.state();
+    assert!(gone_pages > 0, "the old edge's page was a 410 INLINE_GONE");
+    assert!(st.backfill.contains_key(&r1) && st.deferred.contains_key(&r1), "still owed: {:?}", st.backfill);
+    assert!(!st.copies.iter().any(|c| matches!(c, graftyard_vault::Copy::Snapshot { chain, .. } if *chain == r1)));
+
+    inst.borrow_mut().no_stripped = false;
+    let seen = run_at + 2_000;
+    v.now.set(seen);
+    v.drain();
+    let st = v.state();
+    assert!(st.backfill.is_empty() && st.deferred.is_empty(), "{:?} {:?}", st.backfill, st.deferred);
+    assert_eq!(st.windows.contains_key(&r1), cfg!(feature = "test-faults"));
+    let feed = v.keys("feed/");
+    let tracked: Vec<u64> = st.strip.get(&feed[0]).map_or(Vec::new(), |e| e.iter().map(|(_, i, _)| i.0).collect());
+    assert_eq!(tracked, (20..=29).collect::<Vec<_>>(), "the covered inline entries are tracked in the feed object");
+    let pages = v.keys("entries/");
+    assert_eq!(pages.len(), 1, "{pages:?}");
+    let held = export::unframe(&v.bucket.borrow()[&pages[0]].0).unwrap();
+    let cut: Vec<usize> = (0..held.len()).filter(|n| held[*n][0] == graftyard_vault::STRIPPED_ROW).collect();
+    assert_eq!(cut, vec![13, 14], "entries 14 and 15 are held stripped, the rest whole");
+    let clocks: Vec<(u64, Option<Timestamp>)> = st.strip[&pages[0]].iter().map(|(_, i, g)| (i.0, g.gone)).collect();
+    assert_eq!(clocks, vec![(14, Some(Timestamp(seen))), (15, Some(Timestamp(seen)))], "gone from first sight");
+
+    let window = if cfg!(feature = "test-faults") { w.ref_log_keep_ms } else { LOCK_DAYS * DAY };
+    let mut stripped_at = None;
+    for day in 1..(LOCK_DAYS + 3) {
+        let t = seen + day * DAY;
+        v.now.set(t);
+        v.run();
+        if stripped_at.is_none() && v.keys("stripped/entries/").len() == 1 {
+            stripped_at = Some(t);
+        }
+    }
+    let stripped_at = stripped_at.expect("the entries object was written again under stripped/");
+    assert!(stripped_at >= seen + window, "{stripped_at}");
+    let mut whole = Vec::new();
+    for row in &held {
+        export::frame(&mut whole, row);
+    }
+    assert_eq!(v.bucket.borrow()[&format!("stripped/{}", pages[0])].0, whole, "the rows as the install served them");
 }
 
 /// The `from=` of each copy read of `what` (a path prefix), in order.

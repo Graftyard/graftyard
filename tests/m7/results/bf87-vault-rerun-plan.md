@@ -15,6 +15,21 @@ the failure, and both are now fixed at $0:
 
 The rerun has to reproduce both conditions on purpose, so a pass shows each fix working.
 
+## The second rerun, after F339 (2026-12-09)
+
+The first rerun (`tests/m7/results/bf87-vault.md`) passed clause 1, then a backfill page crossing a collected inline
+entry answered 410 and the vault dropped the chain's GC state (F339). The lead's GO of 2026-12-09 covers a second run
+of the same plan once F339 merges with vaultbed and edgeboot passing, with a $2 stop. It changes only these:
+
+- **Run and names.** `RUN=bf87w`, a new row repository `m2b/bf87c` and a new vault `graft-m2b-vault3`, so the state
+  and the bucket start empty, as F242's case needs. `bf87v.sh` takes them as `RUN`, `NAME` and `VAULT`, and refuses to
+  start once its `row.log` records a teardown.
+- **The CLI.** `target/release/graftyard` is rebuilt from the merged tree before the row, and `vault init`'s lock read
+  must list five prefixes, `stripped/` among them, before the row goes on.
+- **What the vault reads.** The backfill asks `stripped=1`, so the seed's collected inline entries come stripped and
+  the chain keeps its windows; clauses 4 and 5 read as before. The pass line's `tried=`, `tried_packs=`, `held=`,
+  `copy_budget_ms=` and `copy_stop=` say what each pass did with its copies, for clauses 2 and 3.
+
 ## What has to be true for each fix to be tested
 
 **F241: the feed first carries the row chain past its `Start`.** BF-87 hit this by accident: the chain existed
