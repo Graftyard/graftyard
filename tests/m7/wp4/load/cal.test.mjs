@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, fitSteps, kindOf, perUserPerMin, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, cursorIndex, fitSteps, followPoll, kindOf, perUserPerMin, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -101,6 +101,22 @@ test("the slim's share and projected spend", () => {
   // $5 at a quarter projects $20, past the plan's $17; below 5% there is no projection.
   assert.equal(slimProjected(5, 0.25), 20);
   assert.equal(slimProjected(0.4, 0.04), null);
+});
+
+test("the feed follower moves its cursor, counts entries behind, and pages past half the ring or on 410", () => {
+  const c = (i) => { const b = Buffer.alloc(17); b[0] = 1; b.writeBigInt64BE(65536n, 1); b.writeBigUInt64BE(BigInt(i), 9); return b.toString("base64url"); };
+  // The edge's own spelling (`FeedCursor::encode`): 23 characters, no padding.
+  assert.equal(c(861).length, 23);
+  assert.equal(cursorIndex(c(861)), 861);
+  assert.equal(cursorIndex("AAAA"), null);
+  // 5,000 entries since the last poll is within half the ring; 5,001 pages, and the cursor still moves.
+  assert.deepEqual(followPoll(c(1000), 200, c(6000)), { cursor: c(6000), behind: 5000, gone: false, page: null });
+  const far = followPoll(c(1000), 200, c(6001));
+  assert.equal(far.cursor, c(6001));
+  assert.match(far.page, /5001 entries/);
+  // A 410 pages and keeps the cursor; a 503 keeps it quietly for the retry.
+  assert.deepEqual(followPoll(c(1000), 410, undefined), { cursor: c(1000), behind: null, gone: true, page: "the followed cursor got 410" });
+  assert.deepEqual(followPoll(c(1000), 503, undefined), { cursor: c(1000), behind: null, gone: false, page: null });
 });
 
 test("shed reasons read as the edge words them", () => {

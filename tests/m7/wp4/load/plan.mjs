@@ -82,6 +82,28 @@ export function slimShare(cursor, rows) {
  *  Null below `minShare`, where one meter read is most of the figure. */
 export const slimProjected = (spent, share, minShare = 0.05) => (share >= minShare ? +(spent / share).toFixed(2) : null);
 
+/** A feed cursor's entry index (`graftyard_git::feed::FeedCursor`: base64url of a version byte, the group's 8 bytes
+ *  and the index's 8, big-endian), or null for anything else. */
+export function cursorIndex(c) {
+  if (typeof c !== "string") return null;
+  const b = Buffer.from(c, "base64url");
+  return b.length === 17 && b[0] === 1 ? Number(b.readBigUInt64BE(9)) : null;
+}
+
+/** One poll of BF-62's feed follower (`row.mjs follow`, the lead's ruling, 2026-12-09): from the cursor it held
+ *  (`was`) and the poll's answer (`status`, its `cursor`), the cursor it holds next, the entries the poll moved past
+ *  (`behind`), and whether it pages: a 410 (the cursor fell below every ring), or more than `pageAt` entries since the
+ *  last poll (half of FEED_RING's 10,000: the spacing, not the split, nearly made a 410). Any other answer keeps the
+ *  cursor for the next poll. */
+export function followPoll(was, status, next, pageAt = 5_000) {
+  const a = cursorIndex(was), b = cursorIndex(next);
+  if (status === 200 && a !== null && b !== null) {
+    const behind = b - a;
+    return { cursor: next, behind, gone: false, page: behind > pageAt ? `${behind} entries since the last poll, past ${pageAt}` : null };
+  }
+  return { cursor: was, behind: null, gone: status === 410, page: status === 410 ? "the followed cursor got 410" : null };
+}
+
 /** The reason a 5xx or 429 names, as the edge words it (`api::read_failed`, `graftyard_lookup`): `shed` (every member
  *  shed the read: `overloaded`), `tierOff` (every member declined a read the leader never serves), `unanswered` (the
  *  leader answered no read index), `noLeader`, `warming` (the git cache), `admission` (a 429 or the leader's `full`),

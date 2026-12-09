@@ -4003,6 +4003,49 @@ member; raw: `tests/m7/raw/bf62-fullbed/b451/`):
 - At about 1.1 s a 2,000-row page here, the full row's 2.33 M seeded rows are about 1,170 pages a member, about
   21 minutes with the members at once [inference].
 
+**The feed clause: a follower, not the idle cursor** (the lead's ruling, 2026-12-09). BF-62's "pre-split feed
+cursors continue with no 410" means a consumer that keeps reading across the split keeps its place. It does not mean
+the ring holds the cursor for a reader that never comes back.
+- **Why the idle cursor gets 410.** The ring keeps the last 10,000 entries (`FEED_RING`, `crates/git/src/feed.rs`
+  `ring_floor`). The full row writes far more between `before` and `after` [inference from the constants]:
+  - the 2.4 h load at 1.6 to 4.6 entries a second (the calibration rows), about 14,000 to 40,000 entries;
+  - the slim, about 70 seeded rows an entry (`SLIM_BYTES` 128 KiB of 1,800-byte rows), about 56,000 entries for
+    3.9 M rows. Run 8 went from index 861 to 8,437 slimming only 140,000 rows.
+- **`row.mjs follow`** polls from `before`'s cursor every 10 minutes, through the load, the split, the restore, the
+  slim and the check, until `after` stops it. Each poll moves the cursor to the answer's and logs its status and the
+  entries it moved past. A 5xx or 429 keeps the cursor and polls again within a minute.
+- **Pages:** on a 410, or when one poll finds more than 5,000 entries since the last one (half the ring). The second
+  would mean the poll spacing, not the split, nearly caused a 410.
+- **Pass:** no poll got 410, at least one answered 200, and no poll moved more than 5,000 entries.
+- **`after`** stops the follower first and reports its summary as `follow`. Its own read of the cursor left idle
+  since `before` is **informational, labelled as ring retention** (FEED_RING 10,000, `ring_floor`). A 410 there is
+  not the split failing.
+- `run7.sh follow` starts it after `before`, apart from the chain, and `down` stops it on any exit. The start
+  command now runs `… before follow imagecheck load slim halfcheck after down`.
+
+**The follower in the bed** (451 MB a member, the same run as above with FOLLOW_EVERY 1 minute; raw:
+`tests/m7/raw/bf62-fullbed/follow/`). It polled from `before`'s cursor, before the load, until after `halfcheck`:
+26 polls in 24.5 minutes, all 200. It went from index 62 to 3,301 with no 410 and no page, and moved at most 248
+entries between polls.
+
+| Polls | Minutes | Through | Entries a poll |
+|---|---|---|---|
+| 1 to 3 | 0 to 2 | the load (`MetaSplit` at 2.6) | 0 to 218 |
+| 4 to 7 | 3 to 6 | the seed (3.6), `MetaDropped` (4.7), the load's stop (5.7) | 179 to 248 |
+| 8 to 22 | 7 to 21 | the unloaded slim (15.1 minutes) | 75 to 197 |
+| 23 to 26 | 22 to 24.5 | `halfcheck`, then the stop | 0 |
+
+- `halfcheck` passed again: 451,629 slimmed rows filled, with 0 missing, twice, differ or kept.
+- **The chain.** A $0 stub chain (`follow stub-ok stub-fail`) started the follower apart from the chain, ran on, failed,
+  and its teardown's `down` stopped the follower ("follower stopped"), leaving no follower process.
+- **The page path.** A one-off follower with FOLLOW_PAGE 100, started from the stale `before` cursor against the
+  same bed, moved 2,655 entries in one poll. It paged, wrote a `PAGE: follow:` mark, and reported `pass: false`.
+- **The row's 10-minute spacing stays inside half the ring** [inference]:
+  - during the load, 1.6 to 4.6 entries a second is 960 to 2,760 entries a poll;
+  - during the slim, about 56,000 entries over about 10 h is about 930 a poll.
+  A poll past 5,000 would mean the group appended faster than the calibration rows measured, and it pages.
+
+
 **What the bed does not prove.** It has no meter, so the stage pages are proven by the native cases and the stub
 chain. It has no git cache shard, so branch steps go as comments. One workerd proves the wiring, not the hosted
 row's 50/s, which three calibration rows measured.
@@ -4016,7 +4059,7 @@ amp orb service start m7full --command 'cd <repo> && P=graft-m7full SERVICE=m7fu
   STEP_MAX=seedrows=18000,users=5400,load=12600,slim=50400,halfcheck=5400,before=1800,after=1800 \
   STEP_PAGE=build=1.5,users=4.5,seedrows=33,halfcheck=1.5 \
   bash tests/m7/wp4/run7.sh chain prep build push init sites appsinit siteday genesis install apps tools mint ops \
-    seed pre1 users seedrows before imagecheck load slim halfcheck after down'
+    seed pre1 users seedrows before follow imagecheck load slim halfcheck after down'
 ```
 
 - **Stops:**
@@ -4034,6 +4077,6 @@ amp orb service start m7full --command 'cd <repo> && P=graft-m7full SERVICE=m7fu
 - **The 7.0 GB seed** is about 3.9 M rows at 1,800 bytes, under `SPLIT_AT` (7.52 GB) by about 0.5 GB, which the load
   crosses. Earlier seeds went at about 3.0 to 3.8 s a 10,000-row batch (runs 8 and 13), about 3.3 h for 390
   batches. Its STEP_MAX is 5 h.
-- **`after`** checks the bodies, the feed cursor, deliveries in order (from the client's `pairs.json`), LF-17's line,
+- **`after`** checks the bodies, the follower's summary (above), deliveries in order (from the client's `pairs.json`), LF-17's line,
   and that each member is under half its size before the split. Its 100-row `metaHalf` sample remains beside the
   whole-table check.

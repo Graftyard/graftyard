@@ -234,6 +234,16 @@ if (line === "before") {
   const min = (Date.now() - t0) / 60_000;
   ev({ summary: true, min: +min.toFixed(1), sent: i, perSec: +(i / (min * 60)).toFixed(1), counts, s503, other, stopped, pairs: pairs.length, slimDone, droppedAt: droppedAt && new Date(droppedAt).toISOString() });
 } else if (line === "after") {
+  // The feed follower (`follow`), when one runs: stopped first, so its last poll is before this line's own read, and
+  // its summary is this line's `follow`.
+  let follow = null;
+  if (existsSync(`${ROW}/follow.pid`)) {
+    writeFileSync(`${ROW}/follow.stop`, new Date().toISOString());
+    for (let t = Date.now(); Date.now() - t < 180_000 && !follow; await sleep(5_000)) {
+      follow = readFileSync(OUT, "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((v) => v.line === "follow" && v.summary)?.follow ?? null;
+    }
+    follow ??= { error: "the follower wrote no summary within 3 minutes" };
+  }
   const before = JSON.parse(readFileSync(`${ROW}/before.json`, "utf8"));
   const b0 = JSON.parse(readFileSync(`${ROW}/bodies.before.json`, "utf8"));
   const b1 = await bodies();
@@ -298,7 +308,11 @@ if (line === "before") {
   ev({
     bodies: { same, of: Object.keys(b0).length },
     metaHalf: loadOnly ? "skipped" : metaHalf ?? { error: "the child answered no read" },
-    feed: { status: feed.status, events: feed.body?.events?.length ?? null, cursor: !!feed.body?.cursor, gone, rings },
+    // With a follower, the clause is the follower's (`follow`); this read of the cursor left idle since `before` is
+    // informational: a 410 here is ring retention (FEED_RING's 10,000 entries, `graftyard_git::feed::ring_floor`).
+    feed: { status: feed.status, events: feed.body?.events?.length ?? null, cursor: !!feed.body?.cursor, gone, rings,
+      ...(follow ? { informational: "ring retention: FEED_RING 10,000 entries (crates/git/src/feed.rs ring_floor)" } : {}) },
+    follow,
     deliveries: { pairs: pairs.length, inOrder: order.filter((o) => o.ok).length, bad: order.filter((o) => !o.ok).slice(0, 10) },
     clusters: { before: before.clusters, after: cl, unchanged: JSON.stringify(before.clusters) === JSON.stringify(cl) },
     lf17: { pushed, checkRun: run && { conclusion: run.conclusion, title: run.output?.title, head: run.head_sha }, verdict: verdict && { verdict: verdict.verdict, last_push: verdict.last_push }, clustersAfterPush: cl2 },
@@ -408,6 +422,43 @@ if (line === "before") {
     await sleep(EVERY);
   }
   ev({ summary: true, slimDone: true, hours: +((Date.now() - t0) / 3_600_000).toFixed(2) });
+} else if (line === "follow") {
+  // BF-62's "pre-split feed cursors continue with no 410" as a consumer that keeps reading across the split (the
+  // lead's ruling, 2026-12-09): from `before`'s cursor, a poll every FOLLOW_EVERY (10) minutes, each moving the
+  // cursor to the answer's (`plan.mjs` `followPoll`), through the load, the split, the restore and the slim, until
+  // `after` writes <row>/follow.stop; then one last poll and the summary. Each poll's line has its status and the
+  // entries it moved past. It pages on a 410 or more than FOLLOW_PAGE (5,000, half of FEED_RING's 10,000) entries
+  // since the last poll. A 5xx or 429 keeps the cursor and is polled again within a minute. Ends itself after
+  // FOLLOW_MAX_H (20) hours.
+  const { cursorIndex, followPoll } = await import("./load/plan.mjs");
+  const EVERY = Number(process.env.FOLLOW_EVERY ?? 10) * 60_000, PAGE_AT = Number(process.env.FOLLOW_PAGE ?? 5000);
+  const STOP = `${ROW}/follow.stop`, MAX = Number(process.env.FOLLOW_MAX_H ?? 20) * 3_600_000;
+  const page = (msg) => {
+    ev({ page: msg });
+    if (process.env.MARKS) writeFileSync(process.env.MARKS, `${new Date().toISOString().replace(/\.\d+Z$/, "Z")} MARK PAGE: follow: ${msg}\n`, { flag: "a" });
+  };
+  const start = JSON.parse(readFileSync(`${ROW}/before.json`, "utf8")).cursor;
+  if (cursorIndex(start) === null) throw new Error("follow: before.json holds no feed cursor");
+  let cur = start, polls = 0, ok = 0, gone = 0, other = 0, maxBehind = 0, pages = 0, last = false;
+  const t0 = Date.now();
+  for (;;) {
+    last = existsSync(STOP) || Date.now() - t0 > MAX;
+    const r = await api("GET", `${V1}/activity?cursor=${encodeURIComponent(cur)}&wait=0`);
+    const p = followPoll(cur, r.status, r.body?.cursor, PAGE_AT);
+    polls++;
+    if (r.status === 200) ok++; else if (p.gone) gone++; else other++;
+    if (p.behind !== null) maxBehind = Math.max(maxBehind, p.behind);
+    ev({ poll: { n: polls, min: +((Date.now() - t0) / 60_000).toFixed(1), status: r.status, ms: r.ms, from: cursorIndex(cur), to: cursorIndex(p.cursor),
+      behind: p.behind, events: r.body?.events?.length ?? null, message: r.status === 200 ? undefined : String(r.body?.message ?? r.body).slice(0, 160) } });
+    if (p.page) { pages++; page(`poll ${polls}: ${p.page}`); }
+    cur = p.cursor;
+    if (last) break;
+    // A refused poll is tried again within a minute; otherwise the next poll is EVERY on, or at once on the stop.
+    const until = Date.now() + (r.status === 200 || p.gone ? EVERY : Math.min(EVERY, 60_000));
+    while (Date.now() < until && !existsSync(STOP)) await sleep(5_000);
+  }
+  ev({ summary: true, follow: { polls, ok, gone, other, maxBehind, pages, from: cursorIndex(start), to: cursorIndex(cur), hours: +((Date.now() - t0) / 3_600_000).toFixed(2),
+    pass: gone === 0 && ok > 0 && maxBehind <= PAGE_AT, stopped: existsSync(STOP) } });
 } else if (line === "halfcheck") {
   // BF-62's `MetaHalf` over every moved row (`tests/m7/results/m7-wp4-bf62.md`, "BF-62 after the verdict", plan 4):
   // each `SLIM_KEEP` table paged to its end on every parent member through `/bench_seed {"halfcheck"}` (test-faults,
