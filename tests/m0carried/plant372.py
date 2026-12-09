@@ -17,6 +17,11 @@ copies (`workers/vault/src/lib.rs`, the backfill loop).
 
 `vault-copy-parallel`: a pass keeps up to `COPY_PARALLEL` owed copies in flight inside the copies' time, and keeps every
 copy that stopped at a part boundary to resume (`workers/vault/src/lib.rs`, the copy loop).
+
+`vault-chain-list` (F342): the vault walks the install's chain list (`export/chains`) at start and daily, fills each
+chain the feed has not carried since it started from entry 1, `Names` first, and the feed's first carry of such a
+chain closes the fill there, so no range is filled twice or left unfilled (`workers/vault/src/lib.rs`, the walk,
+`take_object`, `fill_rank`).
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -38,8 +43,8 @@ MUTANTS = [
      'if st.backfill.contains_key(chain) && matches!(chain, ChainId::Repo(_) | ChainId::RepoMeta(_)) {',
      'if false {', VT),
     ("the deferred rows are dropped when the backfill ends", V,
-     '                    st.backfill.remove(&chain);\n                    absorb_deferred(h, &mut st, chain).await?;',
-     '                    st.backfill.remove(&chain);\n                    st.deferred.remove(&chain);', VT),
+     '                        st.backfill.remove(&chain);\n                        absorb_deferred(h, &mut st, chain).await?;',
+     '                        st.backfill.remove(&chain);\n                        st.deferred.remove(&chain);', VT),
     ("a pass never stops a copy, so a copy longer than the budget runs on", C,
      '                if h.now() >= deadline {', '                if false {', VT),
     ("a suspended copy is not kept, so the next pass starts it from byte 0", C,
@@ -55,16 +60,26 @@ MUTANTS = [
     ("a backfill 410 INLINE_GONE is taken for an archived range", V,
      '            Got::InlineGone => {\n                r.gone_pages += 1;\n                r.more = true;\n            }',
      '            Got::InlineGone => {\n                st.backfill.remove(&chain);\n'
-     '                st.copies.insert(Copy::Snapshot { chain, at: Index(b.until.0 - 1) });\n'
+     '                st.copies.insert(Copy::Snapshot { chain, at: b.until.map_or(Index(u64::MAX), |u| Index(u.0 - 1)) });\n'
      '                absorb_deferred(h, &mut st, chain).await?;\n            }', VT),
     ("a backfill does not ask for stripped rows", V,
      'entries?from={}&limit={limit}&stripped=1', 'entries?from={}&limit={limit}', VT),
     ("the endpoint 410s a gone entry even when stripped rows are asked for", X,
      '                None if stripped => [&[STRIPPED_ROW][..], &s.encode()].concat(),\n', '', GT),
     ("the backfill keeps the whole budget though copies are owed", V,
-     'let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };', 'let share = 0;', VT),
+     'let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };\n'
+     '        r.copy_share_ms = r.copy_share_ms.max(share);',
+     'let share = 0;\n        r.copy_share_ms = r.copy_share_ms.max(share);', VT),
     ("a pass runs one copy at a time", V,
      'pub const COPY_PARALLEL: usize = 6;', 'pub const COPY_PARALLEL: usize = 1;', VT),
+    ("the vault never walks the chain list, so a quiet chain never reaches it", V,
+     '    while let Some(slot) = st.walk.filter(|_| !r.feed_left) {',
+     '    while let Some(slot) = st.walk.filter(|_| false) {', VT),
+    ("the feed's first carry opens a fill from entry 1, whatever the walk's fill read", V,
+     '            Some(Backfill { next, until: None }) => Some(*next),\n',
+     '            Some(Backfill { next: _, until: None }) => Some(Index(1)),\n', VT),
+    ("the backfill fills chains in id order, Names last", V,
+     '    fills.sort_by_key(|(c, _)| fill_rank(*c));\n', '', VT),
 ]
 
 if __name__ == '__main__':

@@ -16219,6 +16219,55 @@ refusing.
 
 **Flip.** If hosted copies start failing on a subrequest, connection or memory limit (a part upload refused, or the isolate out of memory) with six in flight, lower `COPY_PARALLEL`. If the owed copies still grow across passes with six in flight and the pass's CPU stays low, raise it, after measuring what queues past six.
 
+### `vault-chain-list`: the vault walks the install's chain list at start and daily, and fills each chain it does not hold from entry 1, 2026-12-09
+
+**Status.** F342 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's ruling of 2026-12-09
+(T-01a17bda). A new export endpoint, no format and no repository change. `state/vault` gains `walk`, `walked` and
+`listed`, each absent in an older state, and `Backfill.until` becomes optional; an older state's `until` still decodes.
+
+**Decision.**
+- **The list.** `GET export/chains?slot=<n>` answers the chains one registry slot names: one `MemberRegistry` shard of
+  one active site, each chain on the site its row names first, as the feed's sweep reads them (`export::chain_slot`,
+  `export::listed`). It pages with a `Link` to the next slot, 64 a site. It takes the vault's token and check as the
+  feed does: install scope only, and nothing once the token's `jti` is revoked.
+- **The walk.** The vault walks the list at its first pass and every `WALK_EVERY_MS` (a day) after, up to
+  `WALK_PER_PASS` (20) pages a pass, only once the pass has read the feed to its end, and inside the copies' share
+  (`vault-copy-share`). A walk that runs out of pages or budget goes on at the next pass.
+- **The open fill.** Each listed chain the feed has not carried since the vault started owes a fill from entry 1, or
+  from where its last one stopped, with no end: each page reads to the commit the member serves, and once a page links
+  no further the fill stops and the vault records the first index it does not hold (`listed`).
+- **No duplicate, no gap.** The feed's first carry of such a chain closes its fill at the carry's first index, so a
+  fill half way ends there; if the fill already read past it, the carry's rows it holds are not absorbed again, and
+  the restore planner already takes a row held twice when both are the same bytes.
+- **Order.** The backfill fills `Names` first, then `Tokens` and `Identity`, then the rest, because a restore keeps a
+  repository only when the plan holds its `RepoOwner` row.
+
+**Why.** A vault learned chains only from feed objects. The feed names a chain only when its commit passes the feed's
+cursor, so a chain the feed carried more than 7 days before the vault started, and quiet since, was never named again.
+On graft-m2b every repository predates the feed, and BF-87's third rerun's restore plan kept none
+(`tests/m7/results/bf87-vault-3.md`).
+
+**What it beat.**
+- **A transfer and back, or a rename,** to make each quiet repository commit: a write on the customer's install for
+  each, and the lead ruled out writes on m2b. It also leaves `Names` and every other quiet system chain unfixed.
+- **A second repository to restore into:** it proves only the new repository, and the old ones still never reach the
+  vault.
+- **A site-script change that makes the feed re-carry chains:** a site day, and the feed would carry rows it already
+  dropped from retention.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`,
+`a_quiet_chain_the_feed_carried_before_the_vault_started_still_reaches_it`: three chains whose feed objects are 8 days
+gone are filled from entry 1, `Names` first, and the restore plan restores each to its commit; and
+`a_chain_the_feed_carries_mid_fill_is_filled_once_with_no_gap`: a fill half way when the feed first carries its chain
+ends at the carry, and a carry below a finished fill fills nothing again. Both fail on the code before this change.
+`crates/git/tests/export.rs`: an org token's chain list is 404. `tests/m0carried/plant372.py`, mutants 12 to 14.
+[measured, local workerd, $0] `bash tests/vaultbed/run.sh`: the list under the token, 401 after the revocation, and a
+chain the feed had not carried filled by the vault's first passes.
+
+**Flip.** If walking the list costs more than its pages are worth on a large install (one registry read a slot, 64 a
+site), the install pushes the chain list to the vault instead: the feed writes it into the export bucket as an object
+of its own and the vault reads it with the feed.
+
 ### `flags-follow-enabled`: a site feature switch is on by its variable or once the `Release` view enabled every format it writes, 2026-12-09
 
 **Status.** F337 (a), built at $0 on branch `m7-f337a` with the lead's rulings of 2026-12-09 (T-01a17bda), from the

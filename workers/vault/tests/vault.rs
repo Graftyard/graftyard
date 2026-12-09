@@ -202,7 +202,15 @@ impl ExportSource for Install {
         // The marker's checksum is the entry's; the served bytes may differ (a corrupt copy).
         self.packs.get(&id).filter(|p| p.0 == network).map(|p| (Digest([0; 32]), p.1.clone()))
     }
+    /// Every chain with a group, over `LIST_SLOTS` slots by position, as registry shards spread them.
+    fn chains(&self, slot: u64) -> Result<(Vec<ChainId>, u64), ExportError> {
+        let page = self.logs.keys().enumerate().filter(|(n, _)| *n as u64 % LIST_SLOTS == slot).map(|(_, c)| *c);
+        Ok((page.collect(), LIST_SLOTS))
+    }
 }
+
+/// The model install's chain-list slots (`ExportSource::chains`).
+const LIST_SLOTS: u64 = 3;
 
 /// An object in the vault's bucket: its bytes, its write time, and its `sha256` metadata.
 type Stored = (Vec<u8>, u64, Option<String>);
@@ -511,9 +519,17 @@ impl Host for Vault<'_> {
 /// Every entry the vault holds, per chain and index, from its feed objects and its filled pages; an index kept twice
 /// fails.
 fn kept(v: &Vault) -> BTreeMap<ChainId, BTreeMap<u64, Vec<u8>>> {
+    kept_but(v, &[])
+}
+
+/// `kept`, where `twice` may hold an index twice if both rows are the same: rows a fill read to its chain's commit
+/// that a feed object written before the fill also carries (F342).
+fn kept_but(v: &Vault, twice: &[ChainId]) -> BTreeMap<ChainId, BTreeMap<u64, Vec<u8>>> {
     let mut at: BTreeMap<ChainId, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
     let mut put = |c: ChainId, i: u64, row: Vec<u8>| {
-        assert!(at.entry(c).or_default().insert(i, row).is_none(), "{c} entry {i} kept twice");
+        if let Some(old) = at.entry(c).or_default().insert(i, row.clone()) {
+            assert!(twice.contains(&c) && old == row, "{c} entry {i} kept twice");
+        }
     };
     for k in v.keys("feed/") {
         let o = export::decode_object(&v.bucket.borrow()[&k].0).unwrap();
@@ -1157,7 +1173,7 @@ fn a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network() {
         "feed/x",
         Timestamp(T0),
     );
-    st.backfill.insert(repo(FORK), graftyard_vault::Backfill { next: Index(1), until: Index(3) });
+    st.backfill.insert(repo(FORK), graftyard_vault::Backfill { next: Index(1), until: Some(Index(3)) });
     v.bucket.borrow_mut().insert("state/vault".into(), (st.encode(), T0, None));
     v.now.set(T0 + 30_000);
     let r = v.run();
@@ -1782,7 +1798,9 @@ fn a_pass_with_a_large_backfill_still_starts_its_owed_copies() {
     w.get_tick.set(2_000);
     let all = w.run();
     assert_eq!(all.copy_share_ms, 0, "{all:?}");
-    assert!(all.backfilled >= 9, "the backfill used the whole budget: {all:?}");
+    // 20 s: the feed's page and the chain list's three (F342) take 8 s, and the backfill's pages the other 12; with a
+    // copy share it would stop at 10 s left, after one.
+    assert!(all.backfilled >= 6, "the backfill used the whole budget: {all:?}");
 }
 
 /// `vault-copy-parallel`, BF-87's third rerun's case: with F340's share, each pass still finished only 2 or 3 copies,
@@ -1941,4 +1959,124 @@ fn archived(key: &R2Key) -> RepoEvent {
         to_at: Timestamp(T0),
         digest: *digest,
     })
+}
+
+/// F342, BF-87's third rerun's case: chains the feed carried only before the vault started, whose objects are past the
+/// feed's retention, and which commit nothing since. The walk of the install's chain list finds them, the vault fills
+/// each from entry 1 to its commit, `Names` first, and the restore plan restores them; the next carry of one starts
+/// where the fill stopped. Before F342 no feed object ever named them again, so the vault never held them.
+#[test]
+fn a_quiet_chain_the_feed_carried_before_the_vault_started_still_reaches_it() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let names = ChainId::Names(graftyard_types::NameShard(105));
+    let quiet = [repo(1), ChainId::Identity(AccountId(DbId(7100002))), names];
+    let minute = |k: u64| T0 + k * 60_000;
+    {
+        let mut i = inst.borrow_mut();
+        for c in quiet {
+            for k in 1..=3 {
+                i.add(c, entry(k, minute(k), Vec::new()));
+            }
+        }
+        i.add(repo(2), entry(1, minute(1), Vec::new()));
+        i.feed(minute(3));
+        // Eight days on, the feed's objects that carried them are gone; only another chain's later carry is left.
+        i.objects.clear();
+        i.add(repo(2), entry(2, T0 + 8 * DAY, Vec::new()));
+        i.feed(T0 + 8 * DAY);
+    }
+    v.now.set(T0 + 8 * DAY + 30_000);
+    // Each read takes 4.5 s of the pass's 20 s: the feed's page and the chain list's three leave one fill page.
+    v.get_tick.set(4_500);
+    v.run();
+    assert_eq!(v.keys("entries/"), vec![graftyard_vault::entries_key(names, Index(1), Index(3))], "Names first");
+    v.get_tick.set(0);
+    v.drain();
+    assert_eq!(kept_from_1(&v, &[]), inst.borrow().logs, "every chain from entry 1, once");
+    let objects: BTreeMap<String, Vec<u8>> =
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
+    let p = graftyard_vault::restore::plan(&objects, &v.state().networks, Timestamp(T0 + 9 * DAY)).unwrap();
+    for c in quiet {
+        assert_eq!((p.chains[&c].index(), p.chains[&c].stuck.as_deref()), (Index(3), None), "{c}");
+        assert_eq!(p.chains[&c].rows, inst.borrow().logs[&c], "{c}");
+    }
+    // Names commits again: the feed carries it from 4, where the fill stopped.
+    inst.borrow_mut().add(names, entry(4, T0 + 9 * DAY, Vec::new()));
+    inst.borrow_mut().feed(T0 + 9 * DAY);
+    v.now.set(T0 + 9 * DAY + 30_000);
+    v.drain();
+    assert_eq!(kept_from_1(&v, &[]), inst.borrow().logs);
+    let st = v.state();
+    assert!(st.backfill.is_empty(), "{:?}", st.backfill);
+    assert_eq!(st.listed.keys().copied().collect::<Vec<_>>(), vec![repo(1), quiet[1]], "the still quiet ones");
+}
+
+/// F342: the feed's first carry of a chain whose open fill is half way closes the fill at the carry's first index, so
+/// the vault fills each entry once with no gap (`a`); and a carry that starts below where a finished fill stopped
+/// starts no fill, the rows both hold being the same bytes, which the restore plan takes once (`b`). Before F342 the
+/// carry opened a fill from entry 1 for each, which read `a`'s first 1,000 again.
+#[test]
+fn a_chain_the_feed_carries_mid_fill_is_filled_once_with_no_gap() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let (a, b) = (repo(1), repo(2));
+    {
+        let mut i = inst.borrow_mut();
+        // The feed carried b to 900, eight days ago; those objects are gone. a it never carried.
+        for n in 1..=900 {
+            i.add(b, entry(n, T0, Vec::new()));
+        }
+        i.feed(T0);
+        i.objects.clear();
+        for n in 901..=1_000 {
+            i.add(b, entry(n, T0, Vec::new()));
+        }
+        for n in 1..=2_500 {
+            i.add(a, entry(n, T0, Vec::new()));
+        }
+        // a's members archived below 2301, their archive objects still served: the feed's first carry starts there.
+        i.first.insert(a, (2_301, true));
+    }
+    v.now.set(T0 + 8 * DAY);
+    let mut read = v.run().backfilled;
+    let key = |c, f, t| graftyard_vault::entries_key(c, Index(f), Index(t));
+    assert_eq!(v.keys("entries/"), vec![key(a, 1, 1_000), key(b, 1, 1_000)], "one page each, from the walk");
+    {
+        let mut i = inst.borrow_mut();
+        for n in 2_501..=2_510 {
+            i.add(a, entry(n, T0 + 8 * DAY, Vec::new()));
+        }
+        for n in 1_001..=1_010 {
+            i.add(b, entry(n, T0 + 8 * DAY, Vec::new()));
+        }
+        i.feed(T0 + 8 * DAY);
+    }
+    v.now.set(T0 + 8 * DAY + 30_000);
+    for _ in 0..50 {
+        let r = v.run();
+        read += r.backfilled;
+        if !r.more {
+            break;
+        }
+    }
+    assert_eq!(read, 2_300 + 1_000, "each entry below the carries read once");
+    let held = kept_but(&v, &[b]);
+    for c in [a, b] {
+        let n = inst.borrow().logs[&c].len() as u64;
+        assert!(held[&c].keys().copied().eq(1..=n), "{c}: a gap");
+        assert!(held[&c].values().eq(inst.borrow().logs[&c].iter()), "{c}: other rows");
+    }
+    assert_eq!(
+        v.keys("entries/"),
+        vec![key(a, 1, 1_000), key(a, 1_001, 2_000), key(a, 2_001, 2_300), key(b, 1, 1_000)],
+        "a's fill closed at the carry's 2301; b filled nothing more"
+    );
+    let objects: BTreeMap<String, Vec<u8>> =
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
+    let p = graftyard_vault::restore::plan(&objects, &v.state().networks, Timestamp(T0 + 9 * DAY)).unwrap();
+    for c in [a, b] {
+        assert_eq!(p.chains[&c].rows, inst.borrow().logs[&c], "{c}");
+    }
+    assert!(v.state().backfill.is_empty() && v.state().listed.is_empty());
 }

@@ -9,7 +9,7 @@
 //! - **Scope.** `in_scope` runs before any read: an org token's repository chain or pack is checked against the
 //!   repository's owner from `RepoOwner`, a forked network's pack needs an install token
 //!   (`export_token::covers_network`, "`fork-pack-scope`"), and the feed needs an install token.
-//! - **Reads.** Batches list the `EXPORT` bucket after the cursor. Entries come from a learner or follower
+//! - **Reads.** Batches list the `EXPORT` bucket after the cursor; the chain list reads one registry slot a page. Entries come from a learner or follower
 //!   (`graftyard_lookup::log_rows`, never the leader), or, below the member's stored log, from the archive object the
 //!   member names, read as it streams (`export::ArchiveRows`). Snapshots and packs stream from the site buckets, so
 //!   the edge holds no whole object; a pack only once a `Committed` marker names it.
@@ -23,7 +23,9 @@ use graftyard_git::{Bucket, R2Key};
 use graftyard_identity::export_token::{self, ExportClaims};
 use graftyard_identity::lifeboat;
 use graftyard_release::Scope;
-use graftyard_types::{AccountId, ChainId, Index, NetworkId, PlacementRecord, RepoId};
+use graftyard_types::{
+    AccountId, ChainId, Index, MemberRegistry, NetworkId, PlacementRecord, RegistryRow, RepoId, SiteId,
+};
 use graftyard_wire::Reply;
 use sha2::{Digest as _, Sha256};
 use worker::*;
@@ -186,6 +188,10 @@ async fn read(c: &Ctx<'_>, route: &Route, claims: &ExportClaims, root: &str) -> 
         Route::Batches { after } => {
             Prefetched { objects: Box::pin(objects_after(c, *after)).await?, ..Default::default() }
         }
+        Route::Chains { slot } => {
+            let (chains, slots) = Box::pin(chains(c, *slot)).await?;
+            Prefetched { chains, slots, ..Default::default() }
+        }
         Route::Entries { chain, from, limit, stripped } => {
             Prefetched { log: Some(Box::pin(log(c, *chain, *from, *limit, *stripped)).await?), ..Default::default() }
         }
@@ -221,6 +227,23 @@ async fn objects_after(c: &Ctx<'_>, after: export::FeedPosition) -> std::result:
         out.push(got);
     }
     Ok(out)
+}
+
+/// The chain list's page `slot` (F342): the chains whose registry rows on one active site's `MemberRegistry` shard
+/// name that site first, as the feed's sweep reads them (`export::chain_slot`, `export::listed`), and the list's
+/// number of slots. A slot past the last is empty.
+async fn chains(c: &Ctx<'_>, slot: u64) -> std::result::Result<(Vec<ChainId>, u64), Fail> {
+    let live: Vec<SiteId> = c.sites.0.iter().filter(|s| !s.spare).map(|s| s.id).collect();
+    let slots = u64::from(graftyard_types::REGISTRY_SHARDS) * live.len() as u64;
+    let Some((i, shard)) = export::chain_slot(slot, live.len()) else { return Ok((Vec::new(), slots)) };
+    let site = live[i];
+    let stub = c.bindings().registry(site, &MemberRegistry { site, shard }.do_name()).map_err(unavailable)?;
+    let mut res = stub.fetch_with_str(&format!("https://registry/rows?site={}", site.0)).await.map_err(unavailable)?;
+    if res.status_code() != 200 {
+        return Err(unavailable(format!("site {}'s registry#{shard} answered {}; retry", site.0, res.status_code())));
+    }
+    let rows: Vec<RegistryRow> = res.json().await.map_err(unavailable)?;
+    Ok((export::listed(&rows, site), slots))
 }
 
 /// The record a chain's members are found under: a system chain's from the `Release` view, an owner's chain's from

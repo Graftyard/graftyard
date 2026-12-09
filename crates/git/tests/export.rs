@@ -144,6 +144,9 @@ impl ExportSource for Install {
     fn pack(&self, network: NetworkId, id: PackId) -> Option<(Digest, Vec<u8>)> {
         self.packs.get(&id).filter(|p| p.0 == network).map(|p| (p.1, p.2.clone()))
     }
+    fn chains(&self, slot: u64) -> Result<(Vec<ChainId>, u64), export::ExportError> {
+        Ok((if slot == 0 { self.logs.keys().copied().collect() } else { Vec::new() }, 1))
+    }
 }
 
 fn repo(n: i64) -> ChainId {
@@ -294,6 +297,12 @@ fn bf49_vault_pulls_every_endpoint_then_the_revoked_jti_is_refused_within_read_c
     .unwrap();
     assert_eq!((r.body.as_slice(), r.checksum), (&b"PACK...."[..], Some(Digest([0xab; 32]).hex())));
 
+    // 5. The chain list (F342): every chain with a group, framed.
+    let r = get(&mut edge, &tokens, "/api/graftyard/v1/export/chains", &[], at).unwrap();
+    let listed: Vec<String> =
+        export::unframe(&r.body).unwrap().into_iter().map(|c| String::from_utf8(c).unwrap()).collect();
+    assert_eq!((listed, r.next), (inst.logs.keys().map(ChainId::to_string).collect(), None));
+
     // An org-scoped token from the same customer key sees its own repositories only, and nothing else exists for it.
     let org_token =
         export_token::sign(&ExportClaims { scope: Scope::Owner(org), holder: "acme".into(), ..claims.clone() }, &SEED);
@@ -313,6 +322,9 @@ fn bf49_vault_pulls_every_endpoint_then_the_revoked_jti_is_refused_within_read_c
     // The feed names every chain of the install: an org's token never reads it.
     let feed = Route::Batches { after: FeedPosition::default() };
     assert_eq!(export::serve(&feed, &covers, &inst, at.0, ROOT).map(|_| ()).map_err(|e| e.status()), Err(404));
+    // Nor the chain list, which names every chain of the install too.
+    let list = Route::Chains { slot: 0 };
+    assert_eq!(export::serve(&list, &covers, &inst, at.0, ROOT).map(|_| ()).map_err(|e| e.status()), Err(404));
     assert_eq!(
         export::serve(&Route::Pack { network: NetworkId(DbId(77)), id: foreign, from: 0 }, &covers, &inst, at.0, ROOT)
             .map(|_| ())

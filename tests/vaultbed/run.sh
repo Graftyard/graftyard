@@ -13,7 +13,10 @@
 # cursor at its commit, the good pack with the entry's SHA-256, never the bad one (counted missed), and a later round's
 # object on its next pass; then, after `DELETE export/token` and READ_CACHE, a pass fails with the 401 named and stores
 # nothing new; the vault's `GET /status` answers only its token, with each invocation's totals and the 401 that stopped
-# the revoked pass (`decisions/DECISIONS.md`, `status-pull`); and workerd logs no wasm trap. Exits 1 otherwise.
+# the revoked pass (`decisions/DECISIONS.md`, `status-pull`); `export/chains` (F342) lists every chain with a group
+# under the token and none after the revocation, and the vault's first pass leaves no listed chain unheld, a chain the
+# feed has not carried (the `jti`'s `Tokens` shard, created while the feed is held) filled from entry 1 to its commit,
+# and nothing of it filled twice after the feed runs again; and workerd logs no wasm trap. Exits 1 otherwise.
 # Needs worker-build, tests/m0's wrangler, and openssl. PREBUILT=<dir> takes site/, edge/, and vault/ builds from
 # <dir> instead (each `worker-build --release --out-dir <dir>/<name>`, site and edge with test-faults). Run from the
 # repository root.
@@ -119,6 +122,10 @@ ok=1
 d=$(u "$F/_site/drive?chain=repo:900001"); echo "drive: $d"
 grep -q '"put":200' <<<"$d" || { echo "FAIL: the put failed"; ok=0; }
 sleep 5; u "$F/_sitecron?cron=*/15+*+*+*+*" >/dev/null; sleep 5
+# F342: the feed held from here, so the `Tokens` shard of the token's `jti`, whose group the edge creates at the vault's
+# first request, is a chain the feed has not carried when the vault starts. (A driven `repo:` chain has no `RepoOwner`
+# row, so the entries endpoint answers 404 for it.)
+u "$F/_site/hold?hold=1" >/dev/null
 check() { # $1: label; compares the vault's feed/ with the install's export/ and checks the planted chain's packs.
   python3 - "$B" "$1" "$(u "$F/_export")" "$(u "$F/_vault")" <<'PY'
 import json, sys
@@ -147,7 +154,52 @@ sys.exit(0 if ok else 1)
 PY
 }
 r=$(u "$F/_cron"); echo "vault cron 1: $r"
+# The walk of the chain list and its fills: more invocations if the first one's budget ran out.
+for _ in 1 2 3 4 5; do
+  u "$F/_vault" | python3 -c 'import json,sys; s=json.load(sys.stdin)["state"] or {}; sys.exit(0 if "walk" in s or s.get("backfill") else 1)' \
+    || break
+  u "$F/_cron" >/dev/null
+done
 check pass1 || ok=0
+# F342: the chain list, every page under the token: the chains, or the status of the first page refused.
+chains() {
+  python3 - "$F" "$B/keys/export.token" <<'PY'
+import json, sys, urllib.error, urllib.request
+front, token = sys.argv[1], open(sys.argv[2]).read().strip()
+out, slot = [], 0
+while True:
+    req = urllib.request.Request(f"{front}/api/graftyard/v1/export/chains?slot={slot}",
+                                 headers={"authorization": f"Bearer {token}", "user-agent": "graftyard-vaultbed"})
+    try:
+        r = urllib.request.urlopen(req, timeout=60)
+    except urllib.error.HTTPError as e:
+        print(json.dumps({"status": e.code})); sys.exit(0)
+    b, i = r.read(), 0
+    while i < len(b):
+        n = int.from_bytes(b[i:i + 4], "big"); out.append(b[i + 4:i + 4 + n].decode()); i += 4 + n + 32
+    if not r.headers.get("link"):
+        break
+    slot += 1
+print(json.dumps({"status": 200, "chains": out, "pages": slot + 1}))
+PY
+}
+listed=$(chains); echo "chains: $listed"
+python3 - "$listed" "$(u "$F/_vault")" "$B/filled.json" <<'PY' || ok=0
+import json, sys
+l, v = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+st, keys = v.get("state") or {}, [o["key"] for o in v["objects"]]
+cur, open_, done = st.get("feed", {}).get("cursors", {}), st.get("backfill", {}), st.get("listed", {})
+chains = l.get("chains", [])
+unheld = [c for c in chains if c not in cur and c not in open_ and c not in done]
+filled = [c for c, n in done.items() if n > 1 and any(k.startswith(f"entries/{c}/{1:020}-") for k in keys)]
+good = l["status"] == 200 and l.get("pages") == 192 and "repo:900001" in chains and not unheld
+good = good and any(c.startswith("tokens:") and c not in cur for c in filled)
+open(sys.argv[3], "w").write(json.dumps(filled))
+print("chains: " + ("ok   " if good else "FAIL ") + f"{len(chains)} listed over {l.get('pages')} pages, unheld {unheld}, "
+      f"filled from 1 by the walk {filled} (to {[done[c] - 1 for c in filled]}), open {open_}")
+sys.exit(0 if good else 1)
+PY
+u "$F/_site/hold?hold=0" >/dev/null
 # The status graft-ops reads: only with the token, and the invocation's totals.
 status() { # $1: label; $2: the Python test of the parsed status.
   python3 - "$1" "$2" "$(u "$F/_status?token=vaultbed-status")" "$(u "$F/_status?token=wrong")" "$(u "$F/_status")" <<'PY'
@@ -161,10 +213,21 @@ sys.exit(0 if ok else 1)
 PY
 }
 status pass1 's["missed"] == 1 and s["undecoded"] == 0 and "error" not in s and s["lag_ms"] is not None and "behind_ms" not in s' || ok=0
-# A later commit: the next round's object reaches the vault on its next pass.
+# A later commit: the next round's object reaches the vault on its next pass. A round that carries the `Tokens` shard
+# from 1 carries what the walk's fill already holds: the vault takes the object and fills nothing more of that chain.
 d=$(u "$F/_site/drive?chain=repo:900002"); sleep 5; u "$F/_sitecron?cron=*/15+*+*+*+*" >/dev/null; sleep 5
 r=$(u "$F/_cron"); echo "vault cron 2: $r"
 check pass2 || ok=0
+python3 - "$(u "$F/_vault")" "$B/filled.json" <<'PY' || ok=0
+import json, sys
+v, filled = json.loads(sys.argv[1]), json.load(open(sys.argv[2]))
+st = v["state"]
+fills = {c: [o["key"] for o in v["objects"] if o["key"].startswith(f"entries/{c}/")] for c in filled}
+cur = {c: st["feed"]["cursors"].get(c) for c in filled}
+good = bool(filled) and all(len(f) == 1 for f in fills.values()) and not st.get("backfill")
+print("after: " + ("ok   " if good else "FAIL ") + f"one fill each, none again {fills}, feed cursors {cur}")
+sys.exit(0 if good else 1)
+PY
 # A pass from an older state (none): it writes every object again, each create-only put is refused, and the pass
 # takes the same objects as stored and moves on. Local R2 has no locks, so the refusal here is the precondition's; the
 # hosted row repeats this under the lock, where it is a 409. Every stored object carries its SHA-256 as metadata. The
@@ -192,6 +255,8 @@ rv=$(u -o /dev/null -w '%{http_code}' -X DELETE -H "authorization: Bearer $(cat 
 d=$(u "$F/_site/drive?chain=repo:900003"); sleep 5; u "$F/_sitecron?cron=*/15+*+*+*+*" >/dev/null; sleep 6
 r=$(u "$F/_cron"); echo "vault cron 3: $r"
 grep -q "vault pass failed: .*401" "$B/dev.log" || { echo "FAIL: no pass refused with the 401 named"; ok=0; }
+l=$(chains); echo "chains revoked: $l"
+[ "$l" = '{"status": 401}' ] || { echo "FAIL: export/chains answered a revoked token"; ok=0; }
 status revoked '"401" in s.get("error", "")' || ok=0
 python3 - "$B/vault-rerun.json" "$(u "$F/_vault")" "$(u "$F/_export")" <<'PY' || ok=0
 import json, sys
