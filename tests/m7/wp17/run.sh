@@ -20,9 +20,13 @@
 # the step and tears down. Every way out but `down` finishing runs `down` from the EXIT trap. No step touches the
 # graftyard.dev zone (`init` names git-m7q.example), so WP3's `tf.hold` does not apply.
 set -uo pipefail
-root=$(cd "$(dirname "$0")/../../.." && pwd); cd "$root" || exit 1
+# The chain runs frozen copies from $L, so the root is the first call's and passes down; run7.sh takes RUN7_ROOT.
+root=${BF89_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
+export BF89_ROOT=$root RUN7_ROOT=$root
 export P=${P:-graft-m7q} STOP=${STOP:-6} SERVICE=${SERVICE:-bf89}
 export L=${L:-$HOME/.cache/${P#graft-}} K=${K:-$HOME/.$P}
+# tests/m7/wp4/lib.mjs (seedrows.mjs) reads the row from $M7W4, which run7.sh exports for its own steps only.
+export M7W4=$K
 mkdir -p "$L" "$K/row"
 # shellcheck disable=SC1091
 set -a; . "$HOME/.env"; set +a
@@ -42,7 +46,8 @@ k = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(open(sys.argv[1]).read().
 print(k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex())
 PY
 }
-export GRAFT_EDGE=https://$P-edge.$SUB.workers.dev GRAFT_TOOLS_EDGE=https://$P-tools-edge.$SUB.workers.dev
+# BED_EDGE: the `anchor` step against tests/f276bed's front at $0 (`BF89_ANCHOR=run.sh` there), K being the bed's keys.
+export GRAFT_EDGE=${BED_EDGE:-https://$P-edge.$SUB.workers.dev} GRAFT_TOOLS_EDGE=https://$P-tools-edge.$SUB.workers.dev
 export SINK=https://$P-hooksink.$SUB.workers.dev
 # The driver's environment: the install's CLI config, the customer key, the tools edge's token, graft-ops' tail.
 export ROW=$K/row INSTALL_TOML=$K/install.toml CUSTOMER_KEY=$K/customer.key TOOLS_TOKEN_FILE=$K/tools.token
@@ -56,13 +61,17 @@ tail_ops() {
 }
 # One `Release` entry, signed by $3 (extra flags for `release entry` after it): bound to the group's last digest, which
 # the edge's 409 names when PREV is not the last one, as `graftyard admin repo-reset` learns it.
-PREV=$(cat "$K/release.prev" 2>/dev/null)
+# `release entry` requires --prev. Before this chain's first entry the group's last one is the genesis `install` posted,
+# whose digest no step here records: a zero digest stands in, and the 409 names the real one.
+PREV=$(cat "$K/release.prev" 2>/dev/null); PREV=${PREV:-$(printf '0%.0s' $(seq 64))}
 entry() {
   local a d try
   echo "$1" >"$K/$2.json"
-  "$G" --config "$K/install.toml" release entry "$K/$2.json" --out "$K/$2.unsigned" ${PREV:+--prev "$PREV"} "${@:4}" >/dev/null || return 1
   for try in 1 2; do
-    "$G" sign "$K/$2.unsigned" --out "$K/$2.signed" --key "$3" ${PREV:+--prev "$PREV"} >/dev/null || return 1
+    # Built again for each prev, not rebound with `sign --prev`: a rebind drops every earlier signature, among them
+    # the release key's half of a `FormatsEnable` that `release entry` adds (422 WrongSigner otherwise).
+    "$G" --config "$K/install.toml" release entry "$K/$2.json" --out "$K/$2.unsigned" --prev "$PREV" "${@:4}" >/dev/null || return 1
+    "$G" sign "$K/$2.unsigned" --out "$K/$2.signed" --key "$3" >/dev/null || return 1
     a=$("$G" --config "$K/install.toml" release post "$K/$2.signed" --edge "$GRAFT_EDGE"); echo "$2: $a"
     d=$(echo "$a" | jq -r '.digest // empty' 2>/dev/null)
     if echo "$a" | grep -q '"status": *201'; then PREV=$d; echo "$PREV" >"$K/release.prev"; return 0; fi
@@ -143,7 +152,8 @@ chain)
   # the run changes no step. Before each step and every CHECK_S seconds the prefix's spend (`run7.sh spend`); past
   # STOP, a step past STEP_MAX, a non-zero exit, SIGINT or SIGTERM runs `down` from the EXIT trap. Once only: a
   # restarted service with no teardown done tears down.
-  CHECK_S=${CHECK_S:-120}; STEP_MAX=${STEP_MAX:-3600}; ROW_MAX=${ROW_MAX:-14400}
+  # ROW_MAX: the lead's 6-hour wall clock. STEP_MAX: `sites` alone may take three 900 s tries per site.
+  CHECK_S=${CHECK_S:-120}; STEP_MAX=${STEP_MAX:-5400}; ROW_MAX=${ROW_MAX:-21600}
   mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
   stop_service() { [ -n "${INVOCATION_ID:-}" ] && sudo -n systemctl stop --no-block "amp-svc-$SERVICE.service"; true; }
   killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }

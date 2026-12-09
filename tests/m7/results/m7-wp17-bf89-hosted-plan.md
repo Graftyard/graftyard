@@ -108,3 +108,71 @@ Three things the dry run changed:
 
 Rerunning a step after a failure needs fresh issue titles, since search also finds the issue an earlier attempt kept;
 the driver adds a per-run word to each title.
+
+## Six hosted starts: the sixth ran every step and failed `room` on its page count
+
+The lead's GO (2026-12-09, from main `119ec684`) ran on graft-m7q. Each start failed on a different cause, tore down
+from the EXIT trap, and read back nothing left under the prefix (scripts, containers, buckets, queues, secrets,
+Durable Object namespaces). The lead ruled no sixth start until the chain passes anchor, ops and restore at $0.
+
+| Start | Failed at | Cause | Fix |
+| --- | --- | --- | --- |
+| 1 | `prep`, $0 | The chain's frozen copies found the repository from their own path in `$L` | `BF89_ROOT` and `RUN7_ROOT` pass the first call's root down |
+| 2 | `anchor`, $0 | `release entry` requires `--prev`; no step records the genesis digest | A zero digest stands in; the 409 names the real one |
+| 3 | `anchor` (`enable65`), $0 | `sign --prev` drops every earlier signature, so the rebound `FormatsEnable` lost the release key's half: 422 `WrongSigner` | The entry is built again for each prev and signed once |
+| 4 | `restore`, $0.13 | t came from the orb's clock, 7.4 s behind Cloudflare (NTP inactive), so t fell before both branches existed; and graft-ops ran its executor every 5 minutes (270 s to `Restored`) | t is the leader's last committed entry plus 500 ms; `workers/ops/deploy.mjs` binds `OPS_EXEC_EVERY_MIN` (1) for any every-minute executor trigger |
+| 5 | `restore`, $0.02 | Every check passed but the hook count: 4 push deliveries, not 2. The driver counted the sink's rows stamped at or after the orb's restore start, and the sink stamps on Cloudflare's clock, so `t0`'s own two pushes (bf89-keep's PATCH 1.1 s and bf89-gone's push 3.0 s after the orb's mark) counted as the restore's | The driver tells rows apart by the sink's own order (`seq`), after its deliveries are quiet for 15 s; no clock crosses machines |
+
+Start 5's restore itself passed: `Restored` to 1358 in 60 s, refs at t on all 3 voters, clone and fsck ok, a second
+run answers `Done` 1358, one `RestoredTo`, no repository page, and `bf89-gone` and `bf89-keep` each delivered once after
+the restore.
+
+**The $0 pass.** `tests/f276bed/anchor.sh` with `BF89_ANCHOR=run.sh` has the hosted chain's own `anchor` step post
+`Keys` (after a 409, starting from no recorded prev), `ReleaseUploaded`, three `SiteRelease` and `FormatsEnable` 32.65
+and 32.66 to the bed's edge: all 201. On that bed, `SINK_SKEW_MS=7400` stamps the listener's rows 7.4 s ahead, as the
+hosted sink's were. Start 5's driver then fails `restore` exactly as hosted (hooks `[keep, gone, gone, keep]`); the
+fixed driver passes it (`Restored` in 3.9 s, hooks `[gone, keep]`, refs at t on 3 voters, second run `Done`).
+`run.sh`'s `ops` step deploys to Cloudflare and has no bed form: its `deploy.mjs` config was checked offline
+(`* * * * *` gives `OPS_EXEC_EVERY_MIN` 1, `*/5` none), and the bed's graft-ops is the same build. Steps `prep`
+through `seedrows` and `ops` passed hosted on start 5.
+
+**The sixth start** (2026-12-09 06:05Z to 06:46Z, `m7-wp17` `fe990355c`, $1.61 at the last read before teardown;
+read-back empty for every kind) passed every step through `replaced` and failed `room` on one check:
+
+| Step | Result |
+| --- | --- |
+| restore | Pass: entry 9, `Restored` to 1326 in 65 s; refs at t on 3 voters; clone and fsck ok; second run `Done` 1326; one `RestoredTo` (1369); hooks exactly `bf89-gone`, `bf89-keep`; no repository page |
+| split1 | Pass: 72 writes, 0 503s, 3.1 min |
+| reset-below, check-below | Pass: entry 10, `to` 1326, `To` at 2280, prepared digests equal; tiers equal on 3; kept 200, undone 404; next issue 218 > 217; search 1/0; refs at t; audit at 2302 `alarm: false`; parent unsplit |
+| split2 | Pass: 92 writes, 0 503s, 3.8 min; child reseeded; child `Split` entries at 3 and 8 |
+| reset-above, check-above | Pass: entry 11, `to` 3413, `To` at 3455; next issue 239 > 238; search 1/0; refs at t; audit at 3482 `alarm: false` |
+| replaced | Pass: entry 12, `to` 3500, `To` at 3530; site 1 replaced (`#1#f1` to `#2#f1`) between `Prepare` and `To`, no graft-ops page; the new voter applied 3533 within 64 s; audit at 3552 `alarm: false` |
+| room | **Fail**: entry 13 on site 2 refused `Room` (the fix in 77910298 holds hosted), every voter's tiers kept and equal at 3577, but graft-ops paged at 06:40:25 and again at 06:41:25; `PagedBefore` from 06:42:25 on |
+| logs | Not run |
+
+**Why graft-ops paged twice.** `graftyard_release::ops::page` keeps the times it paged in `EXEC_PAGED`, a
+`thread_local` of the `graft-ops` isolate (`workers/ops/src/exec.rs`), so "once" holds per isolate. The 06:41:25 Cron
+run found the map empty, consistent with that run landing in a fresh isolate, and paged again; the runs after it
+logged `PagedBefore`. On the bed one `wrangler dev` isolate serves every run, so it paged once. The gate line ("graft-ops
+pages once") and `decisions/DECISIONS.md`, "`reset-to`", promise more than the pager's per-isolate bound gives: either
+the line becomes "pages, at most once per isolate per `REPEAT_MS`", as `alarm-pages` already bounds the site's alarms,
+or the executor's page times move to state that outlives an isolate.
+
+**A second contradiction, seen in the Workers Logs.** At 06:36:51 the leader paged `PAGE member repo:196608#1#f0: site
+1 refused entry 2280 and cannot follow: event 0: not prepared for this reset`: the replaced voter, joining after
+three resets, replayed reset 10's `To` (2280) from below it, and a done reset is never prepared again (`reset_pending`
+excludes it). It caught up by installing a later snapshot within 64 s, as `reset-to` says a member may. But `reset-to`
+says that refusal "is a log line, not a page", while `alarm-pages` pages a leader's Raft `Refused` once per group and
+refuser. The driver's `replaced` check reads graft-ops' pages only, so it did not see the site's.
+
+**The lead's rulings, and the changes for a seventh start.** The six passing steps stand as hosted passes; the row is
+not met. On the page count: Room pages once per isolate per `REPEAT_MS`, and the map stays in the isolate
+(`decisions/DECISIONS.md`, "`reset-to`" and "`exec-pages`", which now records this start's recycle as [measured]). The
+driver's `room` check is now a `Room` page, a `PagedBefore` for the reset after the first `Paged`, and so fewer pages
+than executor runs; on start 6's `ops-tail.log` it reads 2 pages and 4 `PagedBefore` and passes. On the refusal: it
+must not page. The site's `alarm_page` (`workers/site/src/host.rs`) matched "not prepared for this reset" only at the
+start of the reason, and Raft's `verify` puts `event 0: ` ahead of it, so the exemption never held; it now matches the
+reason anywhere, for the plain and the digests-differ forms. `a_refusal_and_an_own_defect_page_once_per_key` asserts
+both with the hosted string and fails on the old match. The driver's `replaced` check now also reads the sites'
+`PAGE member` lines for this repository's groups (the bed's dev.log from the step's start, or hosted the three site
+scripts' Workers Logs through `tests/m7/wp4/logs.py`), and passes only with none.

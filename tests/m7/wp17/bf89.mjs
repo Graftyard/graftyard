@@ -193,7 +193,18 @@ async function writes(tag) {
   return { comment: c.body.id, issue: o.body.number, title };
 }
 // A time between two entries: what came before has committed and what comes after commits after it.
-async function mark() { await sleep(1500); const t = Date.now(); await sleep(1500); return t; }
+// t is on the leader's clock, which stamps each entry's `at` and which `index_at` compares t against: 500 ms after the
+// last committed entry, and 2 s pass before anything else is written. The runner's clock is no stand-in: the first
+// hosted try's orb ran 7.4 s behind Cloudflare, so its t fell before the two branches it was meant to follow.
+async function mark() {
+  await sleep(1500);
+  const l = await leader();
+  const applied = (await member(l, "/status"))?.applied;
+  const e = (await member(l, `/log?from=${applied}&n=1`))?.[0];
+  must(e?.committed && e.at > 0, `no committed entry at ${applied} to take t from: ${JSON.stringify(e).slice(0, 200)}`);
+  await sleep(2000);
+  return e.at + 500;
+}
 
 // ---- reads ----
 const tiers = (at) => all("/fold", at ? { at } : {});
@@ -265,6 +276,28 @@ function newLog() {
   const fd = openSync(OPS_LOG, "r"), buf = Buffer.alloc(n - logAt);
   readSync(fd, buf, 0, buf.length, logAt); closeSync(fd); logAt = n;
   return buf.toString("utf8").split("\n").filter((l) => /graft-ops|PAGE|not prepared for this reset/.test(l)).map((l) => l.slice(0, 400));
+}
+// The site scripts' `PAGE member` lines about this repository's groups since a mark: the bed's dev.log from byte
+// `mark.at`, or hosted the sites' Workers Logs from time `mark.ms` (tests/m7/wp4/logs.py), since `alarm-pages` pages
+// there and not through graft-ops. The sixth start's replaced voter paged "not prepared for this reset" from site 0 and
+// graft-ops' pages missed it.
+const pageMark = () => ({ ms: Date.now() - 60_000, at: BED && existsSync(OPS_LOG) ? statSync(OPS_LOG).size : 0 });
+function sitePages(mark) {
+  const want = (m) => typeof m === "string" && m.includes("PAGE member") && (m.includes(`${CHAIN}#`) || m.includes(`${CHILD}#`));
+  if (BED) return readFileSync(OPS_LOG).subarray(mark.at).toString("utf8").split("\n").filter(want).map((l) => l.slice(0, 400));
+  const from = mark.ms, to = Date.now();
+  const scripts = JSON.parse(readFileSync(`${dirname(CFG)}/sites.json`, "utf8")).map((s) => s.script);
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+  const out = `${D}/sitepages.jsonl`;
+  const lines = [];
+  for (const s of scripts) {
+    execFileSync("python3", [`${root}/tests/m7/wp4/logs.py`, iso(from - 60_000), iso(to + 60_000), s, out], { stdio: "ignore", timeout: 600_000 });
+    for (const l of readFileSync(out, "utf8").split("\n").filter(Boolean)) {
+      const m = JSON.parse(l)?.source?.message;
+      if (want(m)) lines.push(`${s}: ${m}`.slice(0, 400));
+    }
+  }
+  return lines;
 }
 // A page about this repository: graft-ops' on a `RepoRestore` or `RepoReset` of it, or a member of its groups'. Not
 // another cron's (the bed's graft-ops pages `vcpu` each run: it has no READ_TOKEN).
@@ -443,13 +476,28 @@ async function check(name) {
   out(v);
   return v.pass;
 }
-// The push deliveries the hook's receiver recorded since `since`: the bed's listener below, or the hosted row's
+// The push deliveries the hook's receiver recorded after a row: the bed's listener below, or the hosted row's
 // hooksink (`SINK`, tests/m7/wp4/hooksink). Read from the receiver, since the deliveries API reads both whole tiers.
 const SINK = BED ? null : process.env.SINK;
 const received = [];
-async function hookPushes(since) {
-  const rows = BED ? received : await fetch(`${SINK}/dump`).then((r) => r.json()).catch(() => []);
-  return rows.filter((d) => d.event === "push" && d.at >= since).map((d) => d.ref);
+// Rows are told apart by the receiver's own order (`seq`), never by a time: the runner's clock is not the receiver's
+// (the fifth hosted start's orb ran 7.4 s behind, so a runner "since" counted the t0 step's own pushes as the restore's).
+async function hookRows() {
+  return BED ? received.map((d, i) => ({ ...d, seq: i + 1 })) : await fetch(`${SINK}/dump`).then((r) => r.json()).catch(() => []);
+}
+async function hookPushes(after) {
+  return (await hookRows()).filter((d) => d.event === "push" && d.seq > after).map((d) => d.ref);
+}
+// The receiver's last row once its deliveries have been quiet for 15 s (at most 2 minutes): what came before is
+// earlier steps' deliveries.
+async function hookMark() {
+  let last = -1, quiet = 0;
+  for (let i = 0; i < 40 && quiet < 5; i++) {
+    const n = Math.max(0, ...(await hookRows()).map((d) => d.seq));
+    quiet = n === last ? quiet + 1 : 0; last = n;
+    await sleep(3000);
+  }
+  return last;
 }
 
 // ---- the steps ----
@@ -502,9 +550,9 @@ const steps = {
   async restore() {
     const refs = ["refs/heads/bf89-keep", "refs/heads/bf89-gone"];
     // A rerun after its entry committed checks again without posting a second one.
-    const t0 = st.restore?.t0 ?? Date.now();
+    const hookAt = st.restore?.hookAt ?? await hookMark();
     const r = st.restore ?? await restore(st.t["reset-below"], refs);
-    st.restore = { ...r, t0 }; save();
+    st.restore = { ...r, hookAt }; save();
     const rs = await refsAll();
     const refsOk = rs.map((x) => x["refs/heads/bf89-keep"] === st.keepAtT && x["refs/heads/bf89-gone"] === st.goneAtT);
     const c = clone(["bf89-keep", "bf89-gone"]);
@@ -517,9 +565,9 @@ const steps = {
     // process, so a rerun of the step keeps the first run's deliveries.
     let hooks = st.restore.hooks ?? [];
     if (!st.restore.hooks) {
-      for (let i = 0; i < 40 && hooks.length < 2; i++) { await sleep(3000); hooks = await hookPushes(t0); }
+      for (let i = 0; i < 40 && hooks.length < 2; i++) { await sleep(3000); hooks = await hookPushes(hookAt); }
       await sleep(20_000);
-      hooks = await hookPushes(t0);
+      hooks = await hookPushes(hookAt);
       st.restore.hooks = hooks; save();
     }
     const hooksOk = hooks.length === 2 && refs.every((x) => hooks.includes(x));
@@ -589,6 +637,7 @@ const steps = {
     save();
     const l = await leader();
     const site = Number(process.env.REPLACE_SITE ?? [0, 1, 2].find((s) => s !== l));
+    st.replacedMark = pageMark(); save();
     const r = await reset("replaced", st.t.replaced, {
       wantReady: 2,
       between: async () => {
@@ -612,13 +661,19 @@ const steps = {
     }
     const refusals = r.lines.concat(newLog()).filter((x) => x.includes("not prepared for this reset"));
     const ok = await check("replaced");
-    const pass = ok && !!caught && r.pages.length === 0 && !r.lines.some((x) => x.includes("PAGE member"));
-    out({ replaced: r.between, caughtUp: caught, refusalLines: refusals.length, refusalSample: refusals.slice(-1), pages: r.pages, pass });
+    // No page from graft-ops, and none from the sites: `alarm_page` must not page the refusal (`reset-to`). Workers
+    // Logs arrive within a minute or two, so they are read after the checks.
+    const site_pages = sitePages(st.replacedMark);
+    const pass = ok && !!caught && r.pages.length === 0 && site_pages.length === 0;
+    out({ replaced: r.between, caughtUp: caught, refusalLines: refusals.length, refusalSample: refusals.slice(-1), pages: r.pages, sitePages: site_pages, pass });
     must(pass, "replaced");
   },
   async room() {
-    // A fourth reset with one follower's split_at just above its SQLite: it refuses `Room`, graft-ops pages once, and
-    // no voter drops a tier. The reset stays pending for RESET_TRY afterwards, so this step runs last but `logs`.
+    // A fourth reset with one follower's split_at just above its SQLite: it refuses `Room`, graft-ops pages, and no
+    // voter drops a tier. graft-ops pages once per isolate per REPEAT_MS (`exec-pages`; the lead's ruling after the
+    // sixth start, whose cron isolate recycled within a minute and paged twice), so the check is: a `Room` page, a
+    // `PagedBefore` after it, and fewer pages than executor runs. The reset stays pending for RESET_TRY afterwards, so
+    // this step runs last but `logs`.
     const l = await leader();
     const site = Number(process.env.ROOM_SITE ?? [0, 1, 2].filter((s) => s !== l).at(-1));
     const s0 = await size(site);
@@ -627,16 +682,22 @@ const steps = {
     const t = await mark();
     await writes("room");
     const r = await reset("room", t, { stopOn: /PAGE graft-ops: RepoReset \d+ on repo/ });
-    const again = await opsRun();
-    const repeat = again.log.filter((x) => repoPage(x) && x.includes(`RepoReset ${r.entry} `));
+    // Each executor run that reaches the reset logs `Paged` or `PagedBefore` for it; more runs until one says
+    // `PagedBefore` (at most 5).
+    const runs = [...r.lines];
+    const mine = (x, k) => x.includes(`graft-ops ${k}("RepoReset ${r.entry} on repo`);
+    for (let i = 0; i < 5 && !runs.some((x) => mine(x, "PagedBefore")); i++) runs.push(...(await opsRun()).log);
     const after = await settled();
     await member(site, "/bench_seed", { splitAt: null });
-    const page = r.pages.filter((x) => x.includes(`RepoReset ${r.entry} on repo`));
+    const page = runs.filter((x) => repoPage(x) && x.includes(`RepoReset ${r.entry} on repo`));
     const room = page.some((x) => x.includes("Room"));
+    const paged = runs.filter((x) => mine(x, "Paged")).length, pagedBefore = runs.filter((x) => mine(x, "PagedBefore")).length;
+    const firstPage = runs.findIndex((x) => mine(x, "Paged")), lastBefore = runs.findLastIndex((x) => mine(x, "PagedBefore"));
     const kept = after.every((v, i) => v?.metadata?.loaded && v?.core?.applied >= before[i]?.core?.applied) && new Set(after.map((v) => v?.core?.digest)).size === 1;
-    const pass = !r.done && page.length === 1 && room && repeat.length === 0 && kept;
+    // A `PagedBefore` after the first `Paged` also makes the pages fewer than the runs.
+    const pass = !r.done && room && firstPage >= 0 && lastBefore > firstPage && kept;
     st.room = { entry: r.entry, site }; save();
-    out({ site, refused: r.stopped, page, repeatPages: repeat, before: short(before), after: short(after), kept, pass });
+    out({ site, refused: r.stopped, page, paged, pagedBefore, executorRuns: paged + pagedBefore, before: short(before), after: short(after), kept, pass });
     must(pass, "room");
   },
   async logs() {
@@ -670,13 +731,14 @@ const steps = {
   },
 };
 
-// The bed's hook listener: records each delivery's event and push ref, and answers 200.
+// The bed's hook listener: records each delivery's event and push ref, and answers 200. SINK_SKEW_MS stamps rows on a
+// clock that far ahead of this process's, as the hosted hook sink's was of the fifth start's orb (7.4 s).
 const sink = BED && createServer((req, res) => {
   let b = "";
   req.on("data", (d) => { b += d; });
   req.on("end", () => {
     let ref = null; try { ref = JSON.parse(b).ref ?? null; } catch {}
-    received.push({ at: Date.now(), event: req.headers["x-github-event"], ref });
+    received.push({ at: Date.now() + Number(process.env.SINK_SKEW_MS ?? 0), event: req.headers["x-github-event"], ref });
     res.end("ok");
   });
 }).listen(8899, "127.0.0.1");

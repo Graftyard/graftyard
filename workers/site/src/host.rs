@@ -338,9 +338,11 @@ pub(crate) fn alarm_page(do_name: &str, a: &graftyard_raft::Alarm) -> Option<(St
     let group = do_name.split('#').next().unwrap_or(do_name);
     match a {
         // M7-WP17: a follower whose reset content is not prepared yet is behind, not broken; it applies the `To` once
-        // its prepare is ready (`decisions/DECISIONS.md`, "`reset-to`").
+        // its prepare is ready (`decisions/DECISIONS.md`, "`reset-to`"). Raft's `verify` puts the event's place ahead of
+        // the reason ("event 0: not prepared for this reset"), so the reason is matched anywhere in it: graft-m7q's
+        // replaced voter paged with that prefix while a prefix match was meant to exempt it.
         graftyard_raft::Alarm::Refused { refusal, .. }
-            if refusal.reason.starts_with(graftyard_git::repair::PREPARE_MISSING) =>
+            if refusal.reason.contains(graftyard_git::repair::PREPARE_MISSING) =>
         {
             None
         }
@@ -5707,6 +5709,18 @@ mod tests {
         assert!(super::alarm_page("repo:7#1#f0", &Alarm::OwnDefect { index: Index(9) }).is_some());
         let sd = Alarm::StepDown { why: StepDownWhy::LoopLag { clamped: 2 }, to: None };
         assert_eq!(super::alarm_page("repo:7#1#f0", &sd), None);
+        // M7-WP17: a reset `To` a follower has not prepared is behind, not broken, and pages nothing, in the reasons
+        // Raft's verify gives: graft-m7q's (2026-12-09, entry 2280) and the digests-differ form.
+        for reason in [
+            "event 0: not prepared for this reset",
+            "event 0: not prepared for this reset: its digests differ ([Digest(..), Digest(..)])",
+        ] {
+            let a = Alarm::Refused {
+                site: SiteId(1),
+                refusal: Refusal { release: tag, index: Index(2280), reason: reason.into() },
+            };
+            assert_eq!(super::alarm_page("repo:196608#1#f0", &a), None, "{reason}");
+        }
         let mut once = Once::default();
         let mut paged = Vec::new();
         for (name, a) in [

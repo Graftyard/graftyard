@@ -149,6 +149,12 @@ entry() { # $1 spec, $2 name, $3 signing key, then `release entry`'s extra flags
     && G sign "$K/$2.unsigned" --out "$K/$2.signed" --key "$3" >/dev/null || exit 1
   a=$(G release post "$K/$2.signed" --edge "$F"); must201 "$a" "$2"; PREV=$(field "$a" digest)
 }
+# BF89_ANCHOR=run.sh: the hosted chain's own `anchor` step (tests/m7/wp17/run.sh) posts the entries below, at $0, so
+# its helper is proved before a paid start. It starts from no recorded prev, as on a hosted install.
+if [ "${BF89_ANCHOR:-}" = run.sh ]; then
+  mkdir -p "$B/m7q/row" && cp "$K"/{customer.key,release.key,executor.seed,drain.seed,genesis.signed,install.toml} "$B/m7q/" &&
+    K=$B/m7q L=$B/m7q-cache BED_EDGE=$F bash "$here/../m7/wp17/run.sh" anchor || exit 1
+else
 entry "{\"Keys\": {\"executor\": \"$(pub executor)\", \"drain\": \"$(pub drain)\"}}" keys1 "$K/customer.key" --keys "$K/genesis.signed"
 # A release whose formats file reads 32.64 to 32.66, which every site reports (`SiteRelease`), so `FormatsEnable 32.66`
 # passes SHARED rule 3. Its record is signed by the release key, as `check_upload` checks.
@@ -168,6 +174,7 @@ for s in 0 1 2; do entry "{\"SiteRelease\": {\"site\": $s, \"release\": \"$REL\"
 # 32.65 too: `graft-ops` asks no repository to restore before it (`graftyard_release::ops::restores_due`, BF-89).
 entry "{\"FormatsEnable\": {\"format\": \"32.65\", \"release_key\": \"$K/release.key\"}}" enable65 "$K/customer.key"
 entry "{\"FormatsEnable\": {\"format\": \"32.66\", \"release_key\": \"$K/release.key\"}}" enable66 "$K/customer.key"
+fi
 
 echo "== seed"
 node "$B/seed.mjs" "$F" f276-bed "$B" || { tail -30 "$B/dev.log"; exit 1; }
