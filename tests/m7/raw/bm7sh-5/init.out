@@ -1,0 +1,39 @@
+2026-12-09T07:35:16Z
+8a30fa941
+spend: graft-m7h $0 since 2026-12-09T07:34:25Z (stop $5)
+day: graft-m7h $1.71 (this attempt $0 since 2026-12-09T00:00:00Z + earlier attempts $1.71) (stop $8)
+install 01M9CVMTPY6P9CVEGZED7A11RN: wrote ~/.graft-m7h-5/install.toml (customer key b17f96c32b43eadf82e476ceb34dc282ab89884c91c11d087371057f24504310); created nothing
+install = "01M9CVMTPY6P9CVEGZED7A11RN"
+zone = "git-m7h.graftyard.dev"
+[mode]
+kind = "self-hosted"
+sealed = false
+  bucket graft-m7h-site-a-packs: location ENAM (Terraform's)
+  graft-m7h-site-a: created container application graft-m7h-site-a-gitshard
+  phase 1: deployed graft-m7h-site-a binding [graft-m7h-site-a]
+  phase 2: graft-m7h-site-a unchanged, no new version
+  latency check: fewer than three sites, so no pair is measured yet
+recorded site 0 graft-m7h-site-a (enam) bucket graft-m7h-site-a-packs
+  graft-m7h-site-b: created container application graft-m7h-site-b-gitshard
+  phase 1: deployed graft-m7h-site-b binding [graft-m7h-site-b]
+  phase 2: deployed graft-m7h-site-b binding [graft-m7h-site-a, graft-m7h-site-b]
+  latency check: fewer than three sites, so no pair is measured yet
+  phase 2: deployed graft-m7h-site-a binding [graft-m7h-site-a, graft-m7h-site-b]
+recorded site 1 graft-m7h-site-b (weur) bucket graft-m7h-site-b-packs
+  rtt 2 -> 1: 200 ms
+  phase 2: deployed graft-m7h-site-a binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c]
+  phase 2: deployed graft-m7h-site-b binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c]
+  rtt 0 -> 1: 135 ms
+  rtt 0 -> 2: 245 ms
+recorded site 2 graft-m7h-site-c (apac) bucket graft-m7h-site-c-packs
+  bucket graft-m7h-site-wnam-packs: location WNAM (Terraform's)
+  graft-m7h-site-wnam: created container application graft-m7h-site-wnam-gitshard
+  phase 1: deployed graft-m7h-site-wnam binding [graft-m7h-site-wnam]
+  phase 2: deployed graft-m7h-site-wnam binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c, graft-m7h-site-wnam]
+  rolled back graft-m7h-site-wnam; bucket graft-m7h-site-wnam-packs stays with Terraform
+graftyard: refused: PUT /workers/scripts/graft-m7h-site-wnam-probe: https://api.cloudflare.com/client/v4/accounts/<install-account>/workers/scripts/graft-m7h-site-wnam-probe: Connection Failed: tls connection init failed: Connection timed out (os error 110)
+live_settings: graft-m7h-site-wnam has no deployment
+jq: error (at <stdin>:1): Cannot iterate over null (null)
+jq: error: Could not open file ~/.graft-m7h-5/sites.json: No such file or directory
+STOP: sites.json lists no 4 sites
+2026-12-09T07:52:34Z

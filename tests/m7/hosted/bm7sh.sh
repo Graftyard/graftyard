@@ -330,9 +330,13 @@ init)
       "$G" $C sites add --script "$INSTALL-site-${s%%:*}" --region "${s#*:}" --bundle workers/site/build --image "$(cat "$K/image")" 2>&1 | tail -6
     done
     if [ -n "$R4" ]; then
-      if grep -q "\"$SPARE\"" "$W/install.toml"; then echo "spare already added"; else
+      # A failed add rolls the spare back and leaves its bucket with Terraform, so it is tried again: attempt 2's
+      # (2026-12-09) refused on one TLS connect timeout to the API during the spare's latency probe.
+      for try in 1 2 3; do
+        grep -q "\"$SPARE\"" "$W/install.toml" && { echo "spare recorded (try $try)"; break; }
+        [ "$try" = 1 ] || { echo "spare add failed; try $try in 30 s"; sleep 30; }
         "$G" $C sites add-spare --regions wnam --prefix "$INSTALL-site" --bundle workers/site/build --image "$(cat "$K/image")" 2>&1 | tail -6
-      fi
+      done
       sites_json wnam
       [ "$(jq length "$W/sites.json")" = 4 ] || { echo "STOP: sites.json lists no 4 sites"; exit 1; }
     else
