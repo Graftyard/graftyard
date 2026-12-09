@@ -1,0 +1,3 @@
+{"chain":"names:105","listed":44,"feed_cursor":3,"backfill":null,"walk":null,"walked":1796830761773,"listed_chains":130,"feed_chains":2915}
+fills: 00000000000000000001-00000000000000000043 
+plan: {"owner_shard":{"first":1,"index":43,"stuck":null},"row_repo":{"first":1,"index":0,"stuck":"no entry 1 and no snapshot below the cutoff"},"chains":2914}

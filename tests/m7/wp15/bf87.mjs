@@ -120,6 +120,8 @@ const phases = {
     mkdirSync(dir, { recursive: true });
     execFileSync("git", ["init", "-q", "-b", "main", dir]);
     git(dir, "config", "user.email", "bf87@m2b.example"); git(dir, "config", "user.name", "bf87");
+    // A reused row repository (vault5's m2b/bf87d) already has `main`: the seed builds on it.
+    try { git(dir, "fetch", "-q", remote(), "main"); git(dir, "reset", "-q", "--hard", "FETCH_HEAD"); } catch {}
     for (let n = 0; n < 3; n++) {
       writeFileSync(`${dir}/SEED`, `${n} ${new Date().toISOString()}\n`);
       git(dir, "add", "SEED"); git(dir, "commit", "-qm", `seed ${n}`);

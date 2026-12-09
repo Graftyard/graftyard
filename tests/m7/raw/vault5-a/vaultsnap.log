@@ -1,0 +1,5 @@
+2026-12-09T15:14:19Z
+2dd34307c
+list: 404 ['10006 The specified bucket does not exist.']
+jq: error: Could not open file ~/.graft-vault5/vault-snap.json: No such file or directory
+jq: error: Could not open file ~/.graft-vault5/vault-snap.json: No such file or directory
