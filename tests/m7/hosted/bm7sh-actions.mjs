@@ -57,10 +57,23 @@ const child = spawn("bash", ["-c", `exec ./run.sh --jitconfig "$(cat)" >> ${JSON
 child.stdin.end(config);
 log(`runner ${reg.body.runner} started`);
 
-const disp = await api("POST", `${A}/dispatch`, { workflow: path, ref: branch });
-log(`dispatch: ${disp.status} ${JSON.stringify(disp.body).slice(0, 160)}`);
-if (![200, 201].includes(disp.status)) { process.kill(-child.pid, "SIGKILL"); console.log("FAIL dispatch"); process.exit(1); }
-const run = disp.body.run;
+// BM7SH_PUSH=1 (R47's row 4): no dispatch. The branch's push started the run (21.12, `PUSH_TRIGGER` on by the view),
+// found in the admin route's run list by its ref.
+let run;
+if (process.env.BM7SH_PUSH) {
+  for (let i = 0; i < 36 && run === undefined; i++) {
+    const r = await api("GET", `${A}/runs`);
+    run = (r.body?.runs ?? []).find((x) => String(x.head_ref).replace(/^refs\/heads\//, "") === branch)?.id;
+    if (run === undefined) await sleep(5000);
+  }
+  log(`push run: ${run ?? "none"}`);
+  if (run === undefined) { process.kill(-child.pid, "SIGKILL"); console.log("FAIL no run from the push"); process.exit(1); }
+} else {
+  const disp = await api("POST", `${A}/dispatch`, { workflow: path, ref: branch });
+  log(`dispatch: ${disp.status} ${JSON.stringify(disp.body).slice(0, 160)}`);
+  if (![200, 201].includes(disp.status)) { process.kill(-child.pid, "SIGKILL"); console.log("FAIL dispatch"); process.exit(1); }
+  run = disp.body.run;
+}
 const t0 = Date.now();
 let last = null;
 while (Date.now() - t0 < 600_000) {
