@@ -135,6 +135,13 @@ while :; do
       # One more probe round after the strip, for the restore plan and the log read.
       [ $(( $(date +%s) - done_at )) -ge 300 ] && { say "every clause answered"; exit 0; }
     fi
+    # Vault6's end (`vault-fill-parallel`): the row repository's backfill done and its owner row held, so the teardown's
+    # restore plan can keep it.
+    if jq -e --arg o "$OWNER_CHAIN" --arg r "repo:$ROW_REPO" '.backfill[$r] == null and .feed.cursors[$r] != null
+        and (.deferred // {})[$r] == null and (.feed.cursors[$o] != null or (.listed // {})[$o] != null)
+        and .backfill[$o] == null' "$W/state.json" >/dev/null; then
+      say "the row repository's backfill is done and its owner row held"; exit 0
+    fi
   fi
   [ "$(date +%s)" -ge "$DEADLINE" ] && { say "STOP: hard stop"; exit 3; }
   sleep 50

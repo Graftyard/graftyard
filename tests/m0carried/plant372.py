@@ -22,6 +22,9 @@ copy that stopped at a part boundary to resume (`workers/vault/src/lib.rs`, the 
 chain the feed has not carried since it started from entry 1, `Names` first, and the feed's first carry of such a
 chain closes the fill there, so no range is filled twice or left unfilled (`workers/vault/src/lib.rs`, the walk,
 `take_object`, `fill_rank`).
+
+`vault-fill-parallel`: a pass keeps up to `FILL_PARALLEL` fill pages in flight, counted by page, not by chain, and a
+chain's next page goes ahead of other chains (`workers/vault/src/lib.rs`, the backfill loop, `fill_page`).
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -58,18 +61,18 @@ MUTANTS = [
      '        PackCheck { want, bytes, seen: mid.len, sha: copy::Sha::resume(mid) }',
      '        PackCheck { want, bytes, seen: mid.len, sha: { let _ = mid; copy::Sha::default() } }', VT),
     ("a backfill 410 INLINE_GONE is taken for an archived range", V,
-     '            Got::InlineGone => {\n                r.gone_pages += 1;\n                r.more = true;\n            }',
-     '            Got::InlineGone => {\n                st.backfill.remove(&chain);\n'
+     '            Page::Status(Got::InlineGone) => {\n                r.gone_pages += 1;\n                r.more = true;\n            }',
+     '            Page::Status(Got::InlineGone) => {\n                st.backfill.remove(&chain);\n'
      '                st.copies.insert(Copy::Snapshot { chain, at: b.until.map_or(Index(u64::MAX), |u| Index(u.0 - 1)) });\n'
      '                absorb_deferred(h, &mut st, chain).await?;\n            }', VT),
     ("a backfill does not ask for stripped rows", V,
-     'entries?from={}&limit={limit}&stripped=1', 'entries?from={}&limit={limit}', VT),
+     'entries?from={}&limit={}&stripped=1', 'entries?from={}&limit={}', VT),
     ("the endpoint 410s a gone entry even when stripped rows are asked for", X,
      '                None if stripped => [&[STRIPPED_ROW][..], &s.encode()].concat(),\n', '', GT),
     ("the backfill keeps the whole budget though copies are owed", V,
      'let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };\n'
-     '        r.copy_share_ms = r.copy_share_ms.max(share);',
-     'let share = 0;\n        r.copy_share_ms = r.copy_share_ms.max(share);', VT),
+     '            r.copy_share_ms = r.copy_share_ms.max(share);',
+     'let share = 0;\n            r.copy_share_ms = r.copy_share_ms.max(share);', VT),
     ("a pass runs one copy at a time", V,
      'pub const COPY_PARALLEL: usize = 6;', 'pub const COPY_PARALLEL: usize = 1;', VT),
     ("the vault never walks the chain list, so a quiet chain never reaches it", V,
@@ -80,6 +83,10 @@ MUTANTS = [
      '            Some(Backfill { next: _, until: None }) => Some(Index(1)),\n', VT),
     ("the backfill fills chains in id order, Names last", V,
      '    fills.sort_by_key(|(c, _)| fill_rank(*c));\n', '', VT),
+    ("a pass reads one fill page at a time", V,
+     'pub const FILL_PARALLEL: usize = 6;', 'pub const FILL_PARALLEL: usize = 1;', VT),
+    ("a chain's next fill page waits behind every other fill", V,
+     '                        queue.push_front((chain, b));', '                        queue.push_back((chain, b));', VT),
 ]
 
 if __name__ == '__main__':

@@ -16268,6 +16268,23 @@ chain the feed had not carried filled by the vault's first passes.
 site), the install pushes the chain list to the vault instead: the feed writes it into the export bucket as an object
 of its own and the vault reads it with the feed.
 
+### `vault-fill-parallel`: a vault pass keeps up to six fill pages in flight and counts its fill work by page, 2026-12-09
+
+**Status.** Follows F342 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's ruling of 2026-12-09 (T-01a17bda) after BF-87's fifth vault rerun. No format and no state change.
+
+**Decision.** A pass reads fill pages (`chains/{chain}/entries`) up to `FILL_PARALLEL` (6) [guess] at a time, in the order F342 set: `Names`, then `Tokens` and `Identity`, then the rest. Each page is read and stored create-only on its own, and the pass then folds it into the state one page at a time, so `absorb`, the deferred rows and F342's close at the feed's first carry are unchanged. A chain with more to read goes back to the front of the queue, so its next page goes before other chains'. `FILL_PAGES_PER_PASS` (500) [guess] bounds a pass's pages, and so its subrequests; it replaces `BACKFILL_PER_PASS`, which counted chains started. F340's copy share still stops the fill.
+
+**Why.** On vault5 (`tests/m7/results/bf87-vault-5.md`) the walk opened 4,242 fills, most of them `Tokens` shards of a few entries, each one short page. A pass started at most 20 fills, one at a time, each waiting on its read and its write, so at 2.5 hours 458 `Names` and over 3,000 `Tokens` and `Identity` fills were still ahead of `repo:65563`, whose 105 entries the restore needs. A restore needs every chain, so the rate is the gap, not the order.
+
+**What it beat.**
+- **Ranking a repository whose `RepoOwner` row the vault holds with `Names`** (option (a), put to the lead after vault5). It only reorders: the rest of the 4,242 fills still take hours, and a restore needs all of them.
+- **A larger `BACKFILL_PER_PASS`.** Still one read at a time, and it still counts a one-entry shard like a 1,000-entry page.
+- **More than six at once.** A Workers invocation has at most six connections waiting for response headers [doc: Workers limits]. A page in flight holds its body, at most `export::ENTRIES_PAGE_BYTES` (8 MiB), so six hold at most 48 MiB, as six copies' parts do; the fill and the copies never run at once.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_repository_backfill_behind_many_small_fills_starts_within_a_few_passes`: 1,000 quiet `Tokens` shards each owe a one-page fill, a three-page `Names` shard comes first, and a repository the feed first carries at 101 owes 1 to 100; each read waits 500 ms. One pass finishes 214 fills, the `Names` shard's third page is the 13th page read, and the repository's backfill starts in the fifth pass; the restore plan holds it from entry 1, not stuck. On the code before this change the first pass finishes 20 and the test fails. `tests/m0carried/plant372.py`, mutants 15 (`FILL_PARALLEL` 1) and 16 (a chain's next page at the back of the queue).
+
+**Flip.** If hosted fills fail on a subrequest, connection or memory limit, lower `FILL_PARALLEL` or `FILL_PAGES_PER_PASS`. If a hosted row's fill pages still finish fewer than about 100 a pass while the pass's CPU stays low, raise `FILL_PARALLEL` after measuring what queues past six.
+
 ### `flags-follow-enabled`: a site feature switch is on by its variable or once the `Release` view enabled every format it writes, 2026-12-09
 
 **Status.** F337 (a), built at $0 on branch `m7-f337a` with the lead's rulings of 2026-12-09 (T-01a17bda), from the
