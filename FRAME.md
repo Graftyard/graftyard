@@ -615,3 +615,10 @@ F309's seventh start failed in the destination's bring-up on 2026-12-08: a site 
 
 - **F309's eighth window opens as soon as the pair reaches hold**, from a main with the guard, on the same plan and stops: $3, at most 10 minutes, the automatic revert, and no window while over $2. The lifeboat-restore SSH pair follows as soon as F309 passes.
 - **No work waits on a clock time unless something needs one,** such as a platform cadence, a UTC-day budget, or two rows that share the zone. Rows that share the zone coordinate directly instead of taking fixed slots.
+
+### Operator decision, 2026-12-09, BF-62's full row at a $130 stop
+
+> "Approve the $130 cap, start BF-62 once vault5 and row 4 pass"
+
+- **BF-62's full-size row runs on one install with a $130 stop,** an exception to the $40 install day for this row only, as for graft-m6a's $70 and B0-24a's $20. Its plan is `tests/m7/results/m7-wp4-bf62.md`, "The full row's rate and cost": seed to about 7.0 GB a member, 50 commands a second of BF-62's mix until the leader crosses `SPLIT_AT` on its own and through the child's restore, then the slim and the whole-table `MetaHalf` check, about $96 to $124. The chain tears down on reaching $130 or on any non-zero exit. The account's $180 hard stop and the two-fail rule still apply.
+- **It starts once BF-87's vault rerun (vault5) and BM-7's sealed self-hosted row (row 4) have passed,** the last other M7 rows (the operator decision of 2026-12-08, "BF-62 at 50 commands a second"). The start follows the daily budget, not a fixed clock time: most of its spend should fall in one UTC day.
