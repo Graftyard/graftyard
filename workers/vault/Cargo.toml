@@ -25,10 +25,11 @@ postcard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, features = ["compress"] }
+# `FuturesUnordered`: a pass keeps several copies in flight (`COPY_PARALLEL`).
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 graftyard-release = { path = "../../crates/release" }
-futures-util = { version = "0.3", default-features = false }
 worker.workspace = true
 
 [dev-dependencies]

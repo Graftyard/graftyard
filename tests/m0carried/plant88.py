@@ -54,8 +54,8 @@ MUTANTS = [
      VAULT),
     # Copies.
     ("a corrupt copy stays owed forever", LIB,
-     '            Copied::Status(404 | 410) | Copied::Corrupt(_) => {',
-     '            Copied::Corrupt(_) => continue,\n            Copied::Status(404 | 410) => {', VAULT),
+     '            Ok(Copied::Status(404 | 410) | Copied::Corrupt(_)) => {',
+     '            Ok(Copied::Corrupt(_)) => {}\n            Ok(Copied::Status(404 | 410)) => {', VAULT),
     ("a pack check takes a short body", LIB,
      '        if self.seen != self.bytes {', '        if self.seen > self.bytes {', VAULT),
     ("a pack check skips the digest", LIB,
@@ -78,7 +78,8 @@ MUTANTS = [
      '            (404, GcStep::Delete) => {', '            (_, GcStep::Delete) => {', VAULT),
     # A refused token.
     ("a 401 on a copy is counted missed, not stopped", LIB,
-     '            Copied::Status(401) => return Err(refused(&format!("{c:?}"), 401)),\n', '', VAULT),
+     '            Ok(Copied::Status(401)) => {\n                failed.get_or_insert(refused(&format!("{c:?}"), 401));\n            }\n',
+     '', VAULT),
     # Create-only puts under a lock (R2 checks the lock before `If-None-Match`).
     ("a refused create-only put fails the pass", LIB,
      '        Ok(false) => None,\n        Err(e) => Some(e),', '        Ok(false) => None::<String>,\n        Err(e) => return Err(e),', VAULT),
