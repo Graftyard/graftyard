@@ -981,13 +981,9 @@ pub enum SecretName { DeployToken, ReadToken, TunnelToken, MintWrapKey, SshHostK
 /// Each undo signature is the intent's key over the undo bound to `parent: Some(id)`. `graft-ops` or an edge submits
 /// one on a gate breach, unsigned by a human. A committed undo ends forward steps.
 /// `graft-ops` runs a `Rollback` as drain, N at 100%, then undrain, deploys N at 100% for a pinned script when the API
-/// answers, and commits `IntentDone`. A `Containers` rollback needs no API call; shards restart onto `git_prev`.
-/// `dwell` is the signer's choice of `STEP_DWELL` and `FIRST_DAY` for this intent, which `graft-ops` runs in place of
-/// its own. `decide` refuses one until `FormatsEnable` committed format 0x30.3, under `DWELL_FLOOR` (10 min a step, 1 h
-/// a first day) [guess], or on an intent that rolls no release (`decisions/DECISIONS.md`, "`intent-dwell`").
+/// answers, and commits `IntentDone`. A `Containers` rollback needs no API call; shards restart onto `git_prev`. `dwell` is the signer's `STEP_DWELL` and `FIRST_DAY` (ms), which `graft-ops` runs in place of its own; `decide` refuses one before `FormatsEnable` committed 0x30.3, under `DWELL_FLOOR` (10 min a step, 1 h a first day) [guess], or on an intent that rolls no release (`decisions/DECISIONS.md`, "`intent-dwell`").
 pub struct SignedIntent { pub id: IntentId, pub issued_at: Timestamp, pub not_after: Timestamp, pub intent: Intent,
-                          pub undo: SmallVec<[(ReleaseEntry, Signature); 8]>, pub dwell: Option<IntentDwell> }
-pub struct IntentDwell { pub step: u64, pub first_day: u64 }   // ms
+                          pub undo: SmallVec<[(ReleaseEntry, Signature); 8]>, pub dwell: Option<IntentDwell> }  pub struct IntentDwell { pub step: u64, pub first_day: u64 }
 /// Each pin as the fold holds it. `None` follows the script's deployment split, so a call carries no version
 /// override. `Some(v)` pins every pinned call to `v`, which is the swap-back. Only a pre-signed undo sets `Some`, and
 /// `apply` resolves its `ReleaseId` to the script's `VersionId` from that release's `ReleaseUploaded`. The next
