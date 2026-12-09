@@ -19,7 +19,8 @@
 //!   updates, committed as `RepoCmd::Counts` on that repository's chain, at most `COUNTS_BATCH_MAX` a command; then
 //!   `IdentityOp::CountsCursor` on the account's own chain.
 //! - **Off by default.** Every consumer runs only where the site variable `GRAFTYARD_ACTIVITY` is `1`, which a site day
-//!   sets once `FormatsEnable` enabled 32.19 and 0x14.3; without it no 32.19 or 0x14.3 command is ever sent.
+//!   sets once `FormatsEnable` enabled 32.19 and 0x14.3, or where the `Release` view holds both enabled
+//!   (`crate::release::switch`, F337 (a)); before either no 32.19 or 0x14.3 command is ever sent.
 //!
 //! No request path calls the Cloudflare API: every call is a Durable Object or R2 binding.
 
@@ -85,8 +86,9 @@ async fn owner_of(env: &Env, repo: RepoId) -> std::result::Result<AccountId, Str
     Ok(o)
 }
 
+/// `GRAFTYARD_ACTIVITY`, or 32.19 and 0x14.3 enabled in the view (`crate::release::switch`).
 pub fn enabled(env: &Env) -> bool {
-    env.var("GRAFTYARD_ACTIVITY").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_ACTIVITY", &[git::watch::REPO_FORMAT_WATCH, id::IDENTITY_FORMAT_V3])
 }
 
 /// One round at a time per member and leadership.

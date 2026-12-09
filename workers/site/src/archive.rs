@@ -292,9 +292,20 @@ async fn member_roots(env: &Env, repo: graftyard_types::RepoId) -> std::result::
     serde_json::from_value(v["value"].clone()).map_err(|e| format!("repo:{}: gcRoots: {e}", repo.0.0))
 }
 
+/// Whether GC runs here (`GRAFTYARD_GC`, or the view's 32.45 and 32.53, `flags-follow-enabled`).
+fn gc_on(env: &Env) -> bool {
+    crate::release::switch(env, "GRAFTYARD_GC", &[git::gc::REPO_FORMAT_GC, git::gc::REPO_FORMAT_GC_GUARD])
+}
+
+/// Whether GC expires objects here (`GRAFTYARD_GC_EXPIRE`, or the view's 32.53 for `EXPIRE_LAG_MS`): only after the
+/// edge sends pushes with `walked`.
+fn gc_expire(env: &Env) -> bool {
+    crate::release::switch_after(env, "GRAFTYARD_GC_EXPIRE", &[git::gc::REPO_FORMAT_GC_GUARD])
+}
+
 impl ArchiveHost for SiteHost<'_> {
     fn rollup(&self) -> bool {
-        log_archive::rollup_enabled(self.h.env.var("GRAFTYARD_ROLLUP").ok().map(|v| v.to_string()).as_deref())
+        crate::release::switch(&self.h.env, "GRAFTYARD_ROLLUP", &[git::repo::REPO_FORMAT_ROLLUP])
     }
 
     /// M7-WP15 (F230): set by a site day once every reader of a stripped archive shipped (`git::inline`).
@@ -393,12 +404,11 @@ impl ArchiveHost for SiteHost<'_> {
     }
 
     async fn gc_plan(&self, now: Timestamp) -> git::gc::Plan {
-        let var = |k: &str| self.h.env.var(k).ok().map(|v| v.to_string());
-        let on = git::gc::enabled(var("GRAFTYARD_GC").as_deref());
+        let on = gc_on(&self.h.env);
         // Expiry has its own switch, which a site day sets only after the edge day that enabled the push form with
-        // `walked` (32.53): before it every push counts as walked 0, and after an expiring `Collect` each one that
-        // names objects would be refused.
-        let expiry = git::gc::enabled(var("GRAFTYARD_GC_EXPIRE").as_deref());
+        // `walked` (32.53), and the view only `EXPIRE_LAG_MS` after it showed 32.53 (`gc_expire`): before it every
+        // push counts as walked 0, and after an expiring `Collect` each one that names objects would be refused.
+        let expiry = gc_expire(&self.h.env);
         let (plan, network) = {
             let core = self.h.core.borrow();
             let Some(c) = core.as_ref() else { return git::gc::Plan::Wait };
@@ -409,7 +419,7 @@ impl ArchiveHost for SiteHost<'_> {
             // to every fork of a listed network root (F229's row forks mid-run), so the row's switch does not start a
             // run, and a shard, on every older network the install holds. A product build ignores the variable.
             #[cfg(feature = "test-faults")]
-            if let Some(only) = var("GRAFTYARD_GC_CHAINS")
+            if let Some(only) = self.h.env.var("GRAFTYARD_GC_CHAINS").ok().map(|v| v.to_string())
                 && !only
                     .split(',')
                     .filter_map(|r| r.trim().parse::<i64>().ok())
@@ -440,7 +450,11 @@ impl ArchiveHost for SiteHost<'_> {
         &self,
         root: &git::gc::RunInputs,
     ) -> Option<(Vec<graftyard_types::RepoId>, git::gc::NetworkStep)> {
-        let on = git::gc::enabled(self.h.env.var("GRAFTYARD_GC_EXPIRE_NETWORK").ok().map(|v| v.to_string()).as_deref());
+        let on = crate::release::switch_after(
+            &self.h.env,
+            "GRAFTYARD_GC_EXPIRE_NETWORK",
+            &[git::gc::REPO_FORMAT_GC_NETWORK],
+        );
         if !on {
             return None;
         }
@@ -464,9 +478,7 @@ impl ArchiveHost for SiteHost<'_> {
         }
         // `gc_plan` withholds expiry from a root whose network lists a fork, so the single-chain fallback (this step
         // `None`) expires nothing; the network run plans expiry again here as the network's only GC.
-        let var = |k: &str| self.h.env.var(k).ok().map(|v| v.to_string());
-        let (gc_on, expiry) =
-            (git::gc::enabled(var("GRAFTYARD_GC").as_deref()), git::gc::enabled(var("GRAFTYARD_GC_EXPIRE").as_deref()));
+        let (gc_on, expiry) = (gc_on(&self.h.env), gc_expire(&self.h.env));
         // Every member's `gc_start` must be `ref_log_keep_ms` old too, as `decide` refuses (`TooYoung`).
         let expire = {
             let core = self.h.core.borrow();

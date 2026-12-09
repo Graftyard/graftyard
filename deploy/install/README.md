@@ -121,7 +121,11 @@ version with the deployed version's settings. `graftyard seal` refuses unless ev
 | `graft-ops` | No `GATE`, `STEP_DWELL_MS` or `FIRST_DAY_MS` | Test-install overrides that product builds read: `GATE=pass` passes every gate for good |
 
 Feature flags that default to off (Actions triggers and caches, activity, App hooks, audit, GC and others) are not
-checked: each turns on with its format, and F337 records that a sealed install has no way to turn one on yet.
+checked and need no variable: each turns on once a `FormatsEnable` committed every format it writes
+(`decisions/DECISIONS.md`, "`flags-follow-enabled`"). Enable 16.3 and 17.3 (audit) with `release entry --entries`,
+which checks that the edge's release reads them first. Four switches write no format, so only a variable at install
+turns them on: the sites' `GRAFTYARD_ARTIFACTS_V4` and `GRAFTYARD_INLINE_GC`, and the edge's `GRAFTYARD_ARTIFACTS`
+and `GRAFTYARD_MIGRATIONS` (F337 (c)).
 
 The seal does not check these options either, because each is the operator's choice. Each one is still final once
 sealed, so choose at install: the pager's `PAGES`, `TRAFFIC` and `PAGER_DEST` bindings, `graft-ops`'s `slots` for

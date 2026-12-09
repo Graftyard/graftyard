@@ -201,6 +201,51 @@ pub fn with<R>(f: impl FnOnce(&Replica) -> R) -> R {
     VIEW.with(|v| f(&v.borrow().replica))
 }
 
+/// F337 (a): whether a feature switch is on. Its variable is exactly `1`, as a site day set it, or the view held has
+/// enabled every format the switch writes (`FormatsEnable`, SHARED rule 2), so a sealed install, whose variables
+/// nothing changes, turns it on with its formats. A view not loaded yet holds none: off, as before a site day.
+pub fn switch(var: Option<&str>, needs: &[graftyard_raft::Format]) -> bool {
+    var == Some("1") || with(|r| enabled_all(&r.fold.enabled, needs))
+}
+
+/// `switch`, but a switch the view alone turns on waits until this isolate has seen its formats enabled for `lag` ms:
+/// GC's expiry, which must follow the edge's sends of the same format, read from the edge's own view (`flags-follow-enabled`).
+pub fn switch_after(var: Option<&str>, needs: &[graftyard_raft::Format], key: &'static str, lag: u64) -> bool {
+    if var == Some("1") {
+        return true;
+    }
+    let on = with(|r| enabled_all(&r.fold.enabled, needs));
+    SEEN.with(|s| seen_for(&mut s.borrow_mut(), key, on, now_ms(), lag))
+}
+
+thread_local! {
+    /// When this isolate first saw each `switch_after` key's formats enabled.
+    static SEEN: RefCell<std::collections::BTreeMap<&'static str, u64>> = RefCell::default();
+}
+
+fn enabled_all(
+    enabled: &std::collections::BTreeSet<graftyard_release::Format>,
+    needs: &[graftyard_raft::Format],
+) -> bool {
+    !needs.is_empty()
+        && needs.iter().all(|f| enabled.contains(&graftyard_release::Format { family: f.family, version: f.version }))
+}
+
+/// Whether `key` has been on for `lag` ms at `now`, recording when it was first seen on; off forgets it.
+fn seen_for(
+    seen: &mut std::collections::BTreeMap<&'static str, u64>,
+    key: &'static str,
+    on: bool,
+    now: u64,
+    lag: u64,
+) -> bool {
+    if !on {
+        seen.remove(key);
+        return false;
+    }
+    now >= seen.entry(key).or_insert(now).saturating_add(lag)
+}
+
 /// The pinned version of `script`, or `None` to follow the deployment split.
 pub fn pin(script: Script) -> Option<VersionId> {
     with(|r| r.pin(script))
@@ -477,6 +522,38 @@ mod tests {
             generation,
             sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
         }
+    }
+
+    /// F337 (a): a switch is on by its variable, or once the view enabled every format it writes, never by one of two;
+    /// `switch_after` waits out its lag from the first sight, and starts over once the formats leave the view.
+    #[test]
+    fn a_switch_turns_on_with_every_format_it_writes_and_the_lag_counts_from_first_sight() {
+        let (a, b) =
+            (graftyard_raft::Format { family: 0x20, version: 19 }, graftyard_raft::Format { family: 0x14, version: 3 });
+        let enable = |f: graftyard_raft::Format| {
+            VIEW.with(|v| {
+                v.borrow_mut()
+                    .replica
+                    .fold
+                    .enabled
+                    .insert(graftyard_release::Format { family: f.family, version: f.version })
+            });
+        };
+        assert!(!switch(None, &[a, b]), "an empty view, no variable: off");
+        assert!(switch(Some("1"), &[a, b]), "the site day's variable");
+        assert!(!switch(Some("0"), &[a, b]));
+        enable(a);
+        assert!(!switch(None, &[a, b]), "one of two formats is not enough");
+        enable(b);
+        assert!(switch(None, &[a, b]), "every format enabled");
+        assert!(!switch(None, &[]), "a switch that names no format follows its variable alone");
+        let mut seen = std::collections::BTreeMap::new();
+        assert!(!seen_for(&mut seen, "k", true, 1_000, 600), "first sight");
+        assert!(!seen_for(&mut seen, "k", true, 1_599, 600));
+        assert!(seen_for(&mut seen, "k", true, 1_600, 600), "the lag from the first sight, not the last read");
+        assert!(!seen_for(&mut seen, "k", false, 1_700, 600));
+        assert!(!seen_for(&mut seen, "k", true, 1_800, 600), "off forgets the first sight");
+        assert!(seen_for(&mut seen, "k", true, 2_400, 600));
     }
 
     /// m6aL2's cold graft-ops (`cold_targets`): site 0's row is a stale generation 4 on a faulted site, the voters are

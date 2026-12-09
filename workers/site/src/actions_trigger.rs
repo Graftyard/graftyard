@@ -325,21 +325,23 @@ async fn run_actor(env: &Env, actor: Option<AccountId>) -> std::result::Result<O
     Ok(Some((a, crate::activity::login_of(env, a).await?)))
 }
 
+// F337 (a): each switch below is also on once the `Release` view enabled its format (`crate::release::switch`).
+
 /// Whether a site day set `GRAFTYARD_REUSABLE` (`decisions/DECISIONS.md`, "`reusable`"): only then is a planned run's
 /// 0x15.9 `CreateRunPlanned` sent. A site day sets it only once `FormatsEnable` enabled 0x15.9, after the day that
 /// shipped its reader to every member.
 fn reusable(env: &Env) -> bool {
-    env.var("GRAFTYARD_REUSABLE").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_REUSABLE", &[graftyard_actions::shard::ACTIONS_FORMAT_REUSABLE])
 }
 
 /// Whether a site day set `GRAFTYARD_PUSH_TRIGGER` (BF-78), after the day that shipped format 0x15.12's reader.
 fn push_trigger(env: &Env) -> bool {
-    env.var("GRAFTYARD_PUSH_TRIGGER").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_PUSH_TRIGGER", &[graftyard_actions::shard::ACTIONS_FORMAT_PUSH])
 }
 
 /// Whether a site day set `GRAFTYARD_PR_TRIGGER`, after the day that shipped format 0x15.4's reader.
 fn pr_trigger(env: &Env) -> bool {
-    env.var("GRAFTYARD_PR_TRIGGER").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_PR_TRIGGER", &[graftyard_actions::shard::ACTIONS_FORMAT_PULL_REQUEST])
 }
 
 /// One item: a queue ref's runs at its tip, or a pull request event's runs at its test merge. `Again` when a read or a

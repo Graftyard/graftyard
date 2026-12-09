@@ -66,6 +66,52 @@ pub fn evaluation(env: &Env) -> bool {
         .is_some_and(|g| g.evaluation)
 }
 
+/// F337 (a) (`decisions/DECISIONS.md`, "`flags-follow-enabled`"): whether the feature switch `var` is on, set to `1` by
+/// a site day or turned on by the `Release` view once `FormatsEnable` enabled every format in `needs`. Every switch is
+/// read on a member (its alarm or a route), so the read first starts a refresh of the isolate's view when one is due,
+/// without waiting, as `stale_until` does; a switch the view turns on is on from the read after the view loads.
+pub fn switch(env: &Env, var: &str, needs: &[Format]) -> bool {
+    refresh_view(env);
+    graftyard_lookup::view::switch(env.var(var).ok().map(|v| v.to_string()).as_deref(), needs)
+}
+
+/// `switch` for GC's expiry, which the view turns on only `EXPIRE_LAG_MS` after this isolate first saw `needs` enabled.
+pub fn switch_after(env: &Env, var: &'static str, needs: &[Format]) -> bool {
+    refresh_view(env);
+    graftyard_lookup::view::switch_after(env.var(var).ok().map(|v| v.to_string()).as_deref(), needs, var, EXPIRE_LAG_MS)
+}
+
+/// How long after the view enabled 32.53 (or 32.60) a site turns GC's expiry on by the view alone: the edge reads the
+/// same `FormatsEnable` from its own view, refreshed every `POINTER_TTL`, and a push it sends without `walked` after
+/// an expiring `Collect` is refused (`decisions/DECISIONS.md`, "`flags-follow-enabled`") [guess].
+pub const EXPIRE_LAG_MS: u64 = 10 * 60_000;
+
+/// How soon a member whose alarm ran on an isolate holding no view runs its alarm once more: past a cold refresh's
+/// COPY_MS and ABANDON_MS, so its switches read the loaded view (`cold_rearm`).
+pub const VIEW_REARM_MS: i64 = graftyard_release::view::POINTER_TTL_MS as i64;
+
+thread_local! {
+    /// The members this isolate re-armed for its cold view, each once.
+    static REARMED: RefCell<std::collections::HashSet<String>> = RefCell::default();
+}
+
+/// Whether member `name`'s alarm, which just ran, must run once more because this isolate held no view: a switch the
+/// view turns on read off, and a quiet chain applies no entry that would wake it again (F337 (a)). Each member once
+/// per isolate, so a `Release` group that does not answer wakes nothing in a loop; never for a script with no anchor.
+pub fn cold_rearm(env: &Env, name: &str) -> bool {
+    anchor(env).is_some()
+        && graftyard_lookup::view::with(|r| r.count()) == 0
+        && REARMED.with(|s| s.borrow_mut().insert(name.to_owned()))
+}
+
+fn refresh_view(env: &Env) {
+    if graftyard_lookup::view::due()
+        && let (Some(anchor), Ok(site)) = (anchor(env), crate::SiteEnv::read(env))
+    {
+        graftyard_lookup::view::refresh_beside(env, &site.sites, &anchor, None, true);
+    }
+}
+
 fn cached_anchor() -> Option<Anchor> {
     ANCHOR.with(|a| a.borrow().flatten())
 }

@@ -168,5 +168,6 @@ node "$B/seed.mjs" "$F" f276-bed "$B" || { tail -30 "$B/dev.log"; exit 1; }
 ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$B/seed.json")
 curl -s -o /dev/null -w "advertisement %{http_code}\n" -K <(printf 'user = "x:%s"\n' "$(cat "$B/pat")") \
   "$F/cw/r.git/info/refs?service=git-upload-pack"
-(cd "$B" && node seedrows.mjs "$F" "repo:$ID" "${TARGET:-5000000}") || exit 1
+# TARGET=0 seeds no rows (tests/f337bed).
+[ "${TARGET:-5000000}" = 0 ] || (cd "$B" && node seedrows.mjs "$F" "repo:$ID" "${TARGET:-5000000}") || exit 1
 echo "bed up on $P in $B: repo:$ID (cw/r); stop with B=$B bash tests/f276bed/anchor.sh stop"

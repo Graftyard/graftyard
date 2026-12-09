@@ -253,7 +253,7 @@ impl From<NotRecorded> for String {
 /// enabled it; a child's second `MetaSeed` (`reseed`, BF-63) in `REPO_FORMAT_RESEED`; every other entry, and every
 /// entry before that, in 32.20 as before.
 fn entry_format(env: &Env, ev: &git::repo::RepoEvent, reseed: bool) -> graftyard_raft::Format {
-    let keep = env.var("GRAFTYARD_SPLIT_KEEP").is_ok_and(|v| v.to_string() == "1");
+    let keep = crate::release::switch(env, "GRAFTYARD_SPLIT_KEEP", &[git::split::REPO_FORMAT_SPLIT_KEEP]);
     match ev {
         git::repo::RepoEvent::Split(SplitEntry::MetaSlim) if keep => git::split::REPO_FORMAT_SPLIT_KEEP,
         git::repo::RepoEvent::Split(SplitEntry::MetaSeed { .. }) if reseed => git::split::REPO_FORMAT_RESEED,
