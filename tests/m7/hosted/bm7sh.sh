@@ -114,7 +114,10 @@ stops() {
   # scripts no longer count in the prefix's spend.
   if [ -n "$R4" ]; then
     local d0; d0=$(spent "$(date -u +%F)T00:00:00Z")
-    local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd; do [ "$f" = "$O/final.usd" ] || cat "$f" 2>/dev/null; echo; done |
+    # Only attempts that started on this UTC day count toward it (attempt 5 starts a fresh day, the lead's (d)).
+    local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd; do
+        [ "$f" = "$O/final.usd" ] || ! grep -q "^$(date -u +%F)" "$(dirname "$f")/start.iso" 2>/dev/null || cat "$f"; echo
+      done |
       python3 -c "import sys; print(round(sum(float(x) for x in sys.stdin.read().split()), 2))")
     day=$(python3 -c "print(round(float('${d0:-0}' or 0) + $before, 2))")
     echo "day: $INSTALL \$$day (this attempt \$${d0:-?} since $(date -u +%F)T00:00:00Z + earlier attempts \$$before) (stop \$10)"
@@ -243,8 +246,8 @@ start)
   { git fetch -q origin
     git merge-base --is-ancestor e3799d366 HEAD || { echo "STOP: HEAD lacks main e3799d36 (F247 and RestoredTo)"; exit 1; }
     [ -z "$R4" ] || git merge-base --is-ancestor 97b6b9c61 HEAD || { echo "STOP: HEAD lacks main 97b6b9c6 (R47 (1), F337 (a))"; exit 1; }
-    # Row 4 runs from the main its GO named (attempt 2: 1796d7cd), not whatever main is now.
-    BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1
+    # Row 4 runs from the main its GO named (attempts 2 to 4: 1796d7cd; attempt 5: cb3e3e99), not whatever main is now.
+    BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1; [ "${ROW:-0}" -ge 8 ] && BASE=cb3e3e990
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from $BASE"; exit 1; }
@@ -726,6 +729,10 @@ roll4)
       echo "$p" >"$O/projection.usd"
       python3 -c "import sys; sys.exit(0 if $p < $STOP else 1)" || { say "STOP: the projection passes \$$STOP"; cronoff | scrub | tee -a "$RL"; exit 4; }
     fi
+    # The Workflows day (attempt 5, the lead's (b)): its deployment once a minute, which `tests/m7/r47/probes.py` joins
+    # with graft-ops' probe lines, so each probe's answering version and its time since the deployment are measured.
+    echo "$cur" | jq -e '.intent | test("target: Workflows")' >/dev/null 2>&1 &&
+      echo "$(date -u +%FT%TZ) $(dep "$WF")" >>"$O/workflows-deps.log"
     if [ "$cur" = null ]; then
       held=""
       pages
