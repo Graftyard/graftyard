@@ -236,23 +236,26 @@ struct Vault<'a> {
     copied: RefCell<Vec<NetworkId>>,
     /// Every copy read's path and query, in order.
     opened: RefCell<Vec<String>>,
+    /// Every export read's (`get`) path and query, in the order the reads started.
+    gets: RefCell<Vec<String>>,
     /// Multipart uploads by id: the key, the `sha256` metadata, and each part by number with its etag.
     uploads: RefCell<BTreeMap<String, Upload>>,
     aborted: Cell<u32>,
     /// A copy's part size, and how far each uploaded part moves the clock, so a test runs a pass out of budget.
     part: Cell<usize>,
     tick: Cell<u64>,
-    /// How far each export read (`get`) moves the clock, so a test runs the backfill out of budget.
+    /// How long each export read (`get`) waits on the model clock, so a test runs the backfill out of budget.
     get_tick: Cell<u64>,
-    /// The wake times of part uploads waiting out `tick` (`Sleep`), so copies in flight together overlap.
+    /// The wake times of part uploads and reads waiting out `tick` or `get_tick` (`Sleep`), so those in flight
+    /// together overlap.
     sleepers: RefCell<Vec<u64>>,
     /// Bytes a copy read serves before it breaks off.
     cut: Cell<Option<usize>>,
 }
 
-/// A part upload waiting out `Vault::tick` on the model clock, as I/O does: every upload in flight registers its wake
-/// time, and the clock moves to the earliest when that upload is polled again, so uploads in flight together overlap
-/// and a lone one moves the clock by the whole tick.
+/// A part upload or a read waiting out `Vault::tick` or `Vault::get_tick` on the model clock, as I/O does: every one
+/// in flight registers its wake time, and the clock moves to the earliest when that one is polled again, so those in
+/// flight together overlap and a lone one moves the clock by the whole tick.
 struct Sleep<'a, 'b> {
     v: &'a Vault<'b>,
     wake: u64,
@@ -313,6 +316,7 @@ impl<'a> Vault<'a> {
             probes: RefCell::default(),
             copied: RefCell::default(),
             opened: RefCell::default(),
+            gets: RefCell::default(),
             uploads: RefCell::default(),
             aborted: Cell::new(0),
             part: Cell::new(64),
@@ -372,7 +376,10 @@ impl Host for Vault<'_> {
         Timestamp(self.now.get())
     }
     async fn get(&self, path: &str) -> Result<Got, String> {
-        self.now.set(self.now.get() + self.get_tick.get());
+        self.gets.borrow_mut().push(path.to_string());
+        if self.get_tick.get() > 0 {
+            Sleep { v: self, wake: self.now.get() + self.get_tick.get(), registered: false }.await;
+        }
         Ok(match self.serve_msg(path) {
             Ok(r) => Got::Ok { body: r.body, more: r.next.is_some() },
             Err((410, m)) if m.contains(export::INLINE_GONE) => Got::InlineGone,
@@ -1987,12 +1994,9 @@ fn a_quiet_chain_the_feed_carried_before_the_vault_started_still_reaches_it() {
         i.feed(T0 + 8 * DAY);
     }
     v.now.set(T0 + 8 * DAY + 30_000);
-    // Each read takes 4.5 s of the pass's 20 s: the feed's page and the chain list's three leave one fill page.
-    v.get_tick.set(4_500);
-    v.run();
-    assert_eq!(v.keys("entries/"), vec![graftyard_vault::entries_key(names, Index(1), Index(3))], "Names first");
-    v.get_tick.set(0);
     v.drain();
+    let fills: Vec<String> = v.gets.borrow().iter().filter(|p| p.contains("/entries?")).cloned().collect();
+    assert!(fills[0].starts_with(&format!("chains/{names}/")), "Names first: {fills:?}");
     assert_eq!(kept_from_1(&v, &[]), inst.borrow().logs, "every chain from entry 1, once");
     let objects: BTreeMap<String, Vec<u8>> =
         v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
@@ -2039,7 +2043,11 @@ fn a_chain_the_feed_carries_mid_fill_is_filled_once_with_no_gap() {
         i.first.insert(a, (2_301, true));
     }
     v.now.set(T0 + 8 * DAY);
+    // Each read takes 4 s of the pass's 20 s: the feed's page and the chain list's three leave one round of fill
+    // pages, one page of each chain.
+    v.get_tick.set(4_000);
     let mut read = v.run().backfilled;
+    v.get_tick.set(0);
     let key = |c, f, t| graftyard_vault::entries_key(c, Index(f), Index(t));
     assert_eq!(v.keys("entries/"), vec![key(a, 1, 1_000), key(b, 1, 1_000)], "one page each, from the walk");
     {
@@ -2079,4 +2087,58 @@ fn a_chain_the_feed_carries_mid_fill_is_filled_once_with_no_gap() {
         assert_eq!(p.chains[&c].rows, inst.borrow().logs[&c], "{c}");
     }
     assert!(v.state().backfill.is_empty() && v.state().listed.is_empty());
+}
+
+/// `vault-fill-parallel`, BF-87's fifth rerun's case: the walk opened about 4,000 fills, most of them `Tokens` shards
+/// of a few entries, and a pass started at most 20 fills one at a time, so `repo:65563`'s backfill, ranked behind them,
+/// never started in 2.5 hours. Here 1,000 quiet `Tokens` shards each owe a one-page fill, and a repository the feed
+/// first carries at 101 owes 1 to 100 behind them; each read waits 500 ms. A pass now keeps `FILL_PARALLEL` pages in
+/// flight, counted by page, so one pass finishes far more than 20 fills and the repository's backfill starts within a
+/// few passes, where before it waited 50; the restore plan then holds it from entry 1. The order holds across pages:
+/// a `Names` shard of three pages reads all three before the `Tokens` shards' pages run out.
+#[test]
+fn a_repository_backfill_behind_many_small_fills_starts_within_a_few_passes() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let r = repo(9);
+    let names = ChainId::Names(graftyard_types::NameShard(3));
+    {
+        let mut i = inst.borrow_mut();
+        for n in 0..1_000 {
+            i.add(ChainId::Tokens(TokenShard(n)), entry(1, T0, Vec::new()));
+        }
+        for n in 1..=2_500 {
+            i.add(names, entry(n, T0, Vec::new()));
+        }
+        // The feed carried every shard, a batch of at most `BATCH_CHAINS_MAX` at a time, eight days ago.
+        for _ in 0..=1_000 / export::BATCH_CHAINS_MAX {
+            i.feed(T0);
+        }
+        i.objects.clear();
+        for n in 1..=105 {
+            i.add(r, entry(n, T0 + 8 * DAY, Vec::new()));
+        }
+        i.first.insert(r, (101, true));
+        i.feed(T0 + 8 * DAY);
+    }
+    v.now.set(T0 + 8 * DAY + 30_000);
+    v.get_tick.set(500);
+    let first = v.run();
+    assert!(first.backfilled_to >= 100, "one pass finishes far more than 20 one-page fills: {first:?}");
+    let fills: Vec<String> = v.gets.borrow().iter().filter(|p| p.contains("/entries?")).cloned().collect();
+    let last = fills.iter().position(|p| p.starts_with(&format!("chains/{names}/entries?from=2001&"))).unwrap();
+    assert!(last < 3 * graftyard_vault::FILL_PARALLEL, "Names' third page waited behind Tokens: read {last}");
+    let mut passes = 1;
+    while !v.gets.borrow().iter().any(|p| p.starts_with(&format!("chains/{r}/entries?from=1&"))) {
+        assert!(passes < 8, "the repository's backfill waited {passes} passes: {:?}", v.run());
+        v.run();
+        passes += 1;
+    }
+    v.drain();
+    assert!(v.state().backfill.is_empty(), "{:?}", v.state().backfill);
+    let objects: BTreeMap<String, Vec<u8>> =
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
+    let p = graftyard_vault::restore::plan(&objects, &v.state().networks, Timestamp(T0 + 9 * DAY)).unwrap();
+    assert_eq!((p.chains[&r].index(), p.chains[&r].stuck.as_deref()), (Index(105), None));
+    assert_eq!(p.chains[&r].rows, inst.borrow().logs[&r]);
 }

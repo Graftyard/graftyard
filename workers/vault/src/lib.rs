@@ -82,10 +82,14 @@ pub const PULL_CRON: &str = "* * * * *";
 pub const POLL_FOR_MS: u64 = 45_000;
 pub const POLL_EVERY_MS: u64 = 10_000;
 /// Bounds on one pass, so one invocation stays inside its subrequest limit [guess]: batch pages, entry pages filled
-/// before the feed, pack and snapshot copies, and GC probes.
+/// before the feed (each a read and at most one write), pack and snapshot copies, and GC probes.
 pub const PAGES_PER_PASS: usize = 20;
-pub const BACKFILL_PER_PASS: usize = 20;
+pub const FILL_PAGES_PER_PASS: usize = 500;
 pub const COPIES_PER_PASS: usize = 40;
+/// How many fill pages a pass keeps in flight at once (`decisions/DECISIONS.md`, "`vault-fill-parallel`"): a page
+/// waits on its read and its write, as a copy does (`COPY_PARALLEL`), and holds only its body in flight, at most
+/// `export::ENTRIES_PAGE_BYTES` (8 MiB), so six hold at most 48 MiB, as six copies' parts do [guess].
+pub const FILL_PARALLEL: usize = 6;
 pub const PROBES_PER_PASS: usize = 50;
 /// Pages of the install's chain list (`export/chains`) one pass reads (F342) [guess]: a walk of three sites' 192
 /// registry slots takes about ten passes.
@@ -774,6 +778,42 @@ fn fill_rank(c: ChainId) -> u8 {
     }
 }
 
+/// A fill page: its body as served, stored under `key` when it holds any entry, and whether the endpoint links a next
+/// page; or the read's status.
+enum Page {
+    Rows { body: Vec<u8>, key: String, more: bool },
+    Status(Got),
+}
+
+/// How many entries `b`'s next page may hold: to its end, at most `export::ENTRIES_PAGE`.
+fn fill_limit(b: &Backfill) -> u64 {
+    b.until.map_or(export::ENTRIES_PAGE, |u| (u.0 - b.next.0).min(export::ENTRIES_PAGE))
+}
+
+fn fill_path(chain: ChainId, b: &Backfill) -> String {
+    // `stripped=1`: an entry whose inline packs the install's GC deleted comes stripped, not as a 410 (F339).
+    format!("chains/{chain}/entries?from={}&limit={}&stripped=1", b.next.0, fill_limit(b))
+}
+
+/// Reads `chain`'s fill page from `b.next` and stores it create-only, as served, touching no state, so several run at
+/// once. Its frames are the rows' (`export::frame`), checked here and cut to the page's limit.
+async fn fill_page<H: Host>(h: &H, chain: ChainId, b: &Backfill) -> Result<Page, String> {
+    let (mut body, more) = match h.get(&fill_path(chain, b)).await? {
+        Got::Ok { body, more } => (body, more),
+        got => return Ok(Page::Status(got)),
+    };
+    let rows = export::unframe(&body)?;
+    let n = rows.len().min(fill_limit(b) as usize);
+    body.truncate(rows[..n].iter().map(|r| 4 + r.len() + 32).sum());
+    drop(rows);
+    if n == 0 {
+        return Ok(Page::Rows { body, key: String::new(), more });
+    }
+    let key = entries_key(chain, b.next, Index(b.next.0 + n as u64 - 1));
+    put_once(h, &key, &body).await?;
+    Ok(Page::Rows { body, key, more })
+}
+
 /// Absorbs the rows `take_object` deferred for `chain` while its backfill was owed, from the vault's own `feed/`
 /// objects (or their `STRIPPED` copies, whose rows of a chain not yet tracked are whole). Returns the bytes read.
 async fn absorb_deferred<H: Host>(h: &H, st: &mut VaultState, chain: ChainId) -> Result<u64, String> {
@@ -1054,45 +1094,48 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
         st.walk = more.then_some(slot + 1);
     }
 
-    // Entries archived before the feed carried their chain. While a copy is owed or suspended, the last
+    // Entries archived before the feed carried their chain, up to `FILL_PARALLEL` pages in flight, a chain's next page
+    // ahead of other chains, until `FILL_PAGES_PER_PASS` pages or the budget. While a copy is owed or suspended, the last
     // `COPY_SHARE_MS` of the budget is the copies' (F340): the backfill names copies faster than they finish, so on an
     // old install it would otherwise take every pass's budget and no copy would start.
     let mut fills: Vec<(ChainId, Backfill)> = st.backfill.iter().map(|(c, b)| (*c, b.clone())).collect();
     fills.sort_by_key(|(c, _)| fill_rank(*c));
-    for (n, (chain, b)) in fills.into_iter().enumerate() {
-        let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };
-        r.copy_share_ms = r.copy_share_ms.max(share);
-        if n == BACKFILL_PER_PASS || h.now().0.saturating_add(share) >= deadline.0 {
-            r.more = true;
-            break;
+    let mut queue = VecDeque::from(fills);
+    let mut running = FuturesUnordered::new();
+    let mut pages = 0;
+    loop {
+        while running.len() < FILL_PARALLEL && !queue.is_empty() {
+            let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };
+            r.copy_share_ms = r.copy_share_ms.max(share);
+            if pages == FILL_PAGES_PER_PASS || h.now().0.saturating_add(share) >= deadline.0 {
+                r.more = true;
+                queue.clear();
+                break;
+            }
+            pages += 1;
+            let (chain, b) = queue.pop_front().expect("not empty");
+            running.push(async move {
+                let got = fill_page(h, chain, &b).await;
+                (chain, b, got)
+            });
         }
-        let limit = b.until.map_or(export::ENTRIES_PAGE, |u| (u.0 - b.next.0).min(export::ENTRIES_PAGE));
-        // `stripped=1`: an entry whose inline packs the install's GC deleted comes stripped, not as a 410 (F339).
-        let path = format!("chains/{chain}/entries?from={}&limit={limit}&stripped=1", b.next.0);
-        match h.get(&path).await? {
-            Got::Ok { body, more } => {
+        let Some((chain, b, got)) = running.next().await else { break };
+        match got? {
+            Page::Rows { body, .. } if body.is_empty() => {
+                // An open fill at its chain's commit: done until the feed carries the chain.
+                if b.until.is_none() {
+                    st.backfill.remove(&chain);
+                    st.listed.insert(chain, b.next);
+                    r.backfilled_to += 1;
+                }
+            }
+            Page::Rows { body, key, more } => {
                 let rows = export::unframe(&body)?;
-                let rows = &rows[..rows.len().min(limit as usize)];
-                if rows.is_empty() {
-                    // An open fill at its chain's commit: done until the feed carries the chain.
-                    if b.until.is_none() {
-                        st.backfill.remove(&chain);
-                        st.listed.insert(chain, b.next);
-                        r.backfilled_to += 1;
-                    }
-                    continue;
-                }
-                let to = Index(b.next.0 + rows.len() as u64 - 1);
-                let mut page = Vec::new();
-                for row in rows {
-                    export::frame(&mut page, row);
-                }
-                let key = entries_key(chain, b.next, to);
-                put_once(h, &key, &page).await?;
-                absorb(&mut st, chain, rows, &key, now);
+                drop(body);
+                absorb(&mut st, chain, &rows, &key, now);
                 r.backfilled += rows.len();
                 r.stripped_in += rows.iter().filter(|r| r.first() == Some(&STRIPPED_ROW)).count();
-                let next = Index(to.0 + 1);
+                let next = Index(b.next.0 + rows.len() as u64);
                 match b.until {
                     Some(u) if next >= u => {
                         st.backfill.remove(&chain);
@@ -1105,21 +1148,23 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
                         r.backfilled_to += 1;
                     }
                     until => {
-                        st.backfill.insert(chain, Backfill { next, until });
+                        let b = Backfill { next, until };
+                        st.backfill.insert(chain, b.clone());
+                        queue.push_front((chain, b));
                         r.more = true;
                     }
                 }
             }
             // An entry whose inline packs GC deleted, from an edge that serves no `stripped=1`: never an archived range,
             // so the backfill stays owed and the chain's GC state below the carry is never dropped (F339).
-            Got::InlineGone => {
+            Page::Status(Got::InlineGone) => {
                 r.gone_pages += 1;
                 r.more = true;
             }
             // Archived and dropped before the vault reached them: the newest snapshot below the carry stands in.
             // Its GC state below the carry is then unknown: its later rows are absorbed without it, so its inline
             // entries are kept whole.
-            Got::Status(410) => {
+            Page::Status(Got::Status(410)) => {
                 st.backfill.remove(&chain);
                 st.copies.insert(Copy::Snapshot { chain, at: b.until.map_or(Index(u64::MAX), |u| Index(u.0 - 1)) });
                 absorb_deferred(h, &mut st, chain).await?;
@@ -1128,13 +1173,13 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
                     st.listed.insert(chain, b.next);
                 }
             }
-            Got::Status(401) => return Err(refused(&path, 401)),
+            Page::Status(Got::Status(401)) => return Err(refused(&fill_path(chain, &b), 401)),
             // An open fill's chain with no group any more (a purged repository): nothing is owed.
-            Got::Status(404) if b.until.is_none() => {
+            Page::Status(Got::Status(404)) if b.until.is_none() => {
                 st.backfill.remove(&chain);
             }
             // Retried on the next pass.
-            Got::Status(_) => r.more = true,
+            Page::Status(_) => r.more = true,
         }
     }
 
