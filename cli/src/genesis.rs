@@ -1275,10 +1275,12 @@ mod r0_tests {
     /// under the script's folder, folder removed, at one version deployed at 100%.
     fn r0(dir: &Path) -> (std::path::PathBuf, Deployed) {
         let d = dir.join("r0");
+        // The site's wasm is over 10 MB, as a real one is (25 MB): its read-back answer must not hit a client cap.
+        let wasm = vec![7u8; 10 << 20];
         let files: [(&str, &[u8]); 8] = [
             ("formats.txt", b"32.1\n48.3\n"),
             ("site/index.js", b"site js"),
-            ("site/index_bg.wasm", b"site wasm"),
+            ("site/index_bg.wasm", &wasm),
             ("edge/index.js", b"edge js"),
             ("front/index.js", b"front js"),
             ("ops/index.js", b"ops js"),
