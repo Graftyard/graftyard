@@ -1,0 +1,10 @@
+2026-12-09T07:52:36Z
+8a30fa941
+jq: error: Could not open file ~/.graft-m7h-5/row/graft-m7h-deploy.json: No such file or directory
+deploy token before: 400 (want 200)
+{"revoke": "graft-m7h-deploy", "found": false}
+jq: error: Could not open file ~/.graft-m7h-5/row/graft-m7h-deploy.json: No such file or directory
+deploy token after: 400 (want 401)
+shred: ~/.graft-m7h-5/row/graft-m7h-deploy.json: failed to open for writing: No such file or directory
+token file shredded
+2026-12-09T07:52:41Z

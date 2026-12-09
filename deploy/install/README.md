@@ -72,7 +72,9 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    - `node workers/workflows/deploy.mjs <workflows> sites.json --anchor install.toml`.
    - `node workers/ops/deploy.mjs <graft-ops> <store id> <MintWrapKey> <SecretsWrapKey slot A> --executor
      executor.json`. Write the deploy and read tokens, the executor and drain keys and the wrap key's slot A into
-     the store first, with Wrangler, value on stdin. The executor file's `scripts` names every site as `site/<id>`,
+     the store first, with Wrangler, value on stdin. The read token holds Workers R2 Storage Read, Account Analytics
+     Read, Workers Scripts Read and Workers Containers Read; without the last, the vCPU alarm's read pages a 403 every
+     minute (OPEN-QUESTIONS F279). The executor file's `scripts` names every site as `site/<id>`,
      plus `edge`, `front`, `ops` and `workflows`; `workflows` also names the Workflows script on its own, so it binds;
      `drain_key` and `read_token` (or `slots`) name their secrets; `releases` is the Terraform release bucket. It sets
      no `gate`, `step_dwell_ms` or `first_day_ms`: those are test-install overrides, and the seal refuses them.

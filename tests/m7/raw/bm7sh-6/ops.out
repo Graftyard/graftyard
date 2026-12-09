@@ -1,0 +1,35 @@
+2026-12-09T08:25:25Z
+d4f61cb56
+spend: graft-m7h $1.62 since 2026-12-09T07:57:27Z (stop $5)
+day: graft-m7h $3.33 (this attempt $1.62 since 2026-12-09T00:00:00Z + earlier attempts $1.71) (stop $8)
+Current Version ID: a3907e6b-fe4f-4fc1-b8fe-aae9cf2f567e
+✨ Success! Uploaded secret TOKEN
+{"count":1,"keys":{"generation":0,"vendor":null,"executor":"3a9f1b2a6c3f","drain":"f0c4e600ffd1"}}
+keys-1: {"digest":"1f45d3315dbc1f9960e395d23c50a706c710ff3ae7b44a6a8f616a573bff9a49","index":4,"status":201} 
+{"create":"graft-m7h-executor-key","ok":true,"errors":[]}
+{"create":"graft-m7h-drain-key","ok":true,"errors":[]}
+{"mint":"graft-m7h-deploy","ok":true,"id":"c664a000","errors":[]}
+{"create":"graft-m7h-deploy-token","ok":true,"errors":[]}
+{"mint":"graft-m7h-read","ok":true,"id":"98ae5cfc","errors":[]}
+{"create":"graft-m7h-read-token","ok":true,"errors":[]}
+{"create":"graft-m7h-wrap-key-a","ok":true,"errors":[]}
+{"scripts":{"site/0":"graft-m7h-site-a","site/1":"graft-m7h-site-b","site/2":"graft-m7h-site-c","site/3":"graft-m7h-site-wnam","edge":"graft-m7h-edge","ops":"graft-m7h-ops","workflows":"graft-m7h-workflows","front":"graft-m7h-front"},"releases":"graft-m7h-releases","gate":null,"cron":"* * * * *","test_faults":true}
+Current Version ID: 9fcfe070-bd19-45f1-b21e-9afc67d5ae95
+Current Version ID: bb513af2-58b1-461a-9069-fc97a5f71f2f
+ops cron ["* * * * *"]
+Current Version ID: 648bc232-f2f2-4b93-a742-08e0da3312b4
+Current Version ID: ed57a196-2380-4a24-a6ac-438eed0ee6b7
+site day exit 0
+{"script":"graft-m7h-site-a","created_on":"2026-12-09T08:27:37.873048Z","versions":["9d5ccecd 100"]}
+{"script":"graft-m7h-site-b","created_on":"2026-12-09T08:27:46.864915Z","versions":["1cee7bda 100"]}
+{"script":"graft-m7h-site-c","created_on":"2026-12-09T08:27:55.62633Z","versions":["6969f62e 100"]}
+2026-12-09T08:28:10Z
+Deployed graft-m7h-edge triggers (0.65 sec)
+Current Version ID: c35581b0-0627-40bf-b9ee-be01944e8a04
+edge exit 0
+{"script":"graft-m7h-workflows","created_on":"2026-12-09T08:26:11.889748Z","versions":["9fcfe070 100"]}
+{"script":"graft-m7h-ops","created_on":"2026-12-09T08:26:27.912925Z","versions":["bb513af2 100"]}
+{"script":"graft-m7h-front","created_on":"2026-12-09T08:26:51.075489Z","versions":["648bc232 100"]}
+{"script":"graft-m7h-edge","created_on":"2026-12-09T08:28:47.586723Z","versions":["c35581b0 100"]}
+{"count":2,"current":null,"drained":[],"site_release":{},"uploads":[],"enabled":0,"sealed":null}
+2026-12-09T08:28:47Z

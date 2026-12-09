@@ -108,7 +108,8 @@ STOP=8; [ -n "$ROW" ] && STOP=5; [ "${ROW:-1}" = 3 ] && STOP=3
 stops() {
   local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
-  # Row 4 runs on a UTC day no earlier row touched: the day is the prefix's spend since its midnight.
+  # Row 4 runs on a UTC day no earlier row touched: the day is the prefix's spend since its midnight. Its cap is $10
+  # (the lead raised it from $8 for attempt 4, 2026-12-09).
   # A rerun of row 4 (BM7SH_ROW=5, 6, ...) adds each earlier attempt's final figure, since a torn-down attempt's
   # scripts no longer count in the prefix's spend.
   if [ -n "$R4" ]; then
@@ -116,8 +117,8 @@ stops() {
     local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd; do [ "$f" = "$O/final.usd" ] || cat "$f" 2>/dev/null; echo; done |
       python3 -c "import sys; print(round(sum(float(x) for x in sys.stdin.read().split()), 2))")
     day=$(python3 -c "print(round(float('${d0:-0}' or 0) + $before, 2))")
-    echo "day: $INSTALL \$$day (this attempt \$${d0:-?} since $(date -u +%F)T00:00:00Z + earlier attempts \$$before) (stop \$8)"
-    python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) or float(sys.argv[3] or 0) >= 8 else 0)" \
+    echo "day: $INSTALL \$$day (this attempt \$${d0:-?} since $(date -u +%F)T00:00:00Z + earlier attempts \$$before) (stop \$10)"
+    python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) or float(sys.argv[3] or 0) >= 10 else 0)" \
       "${row:-0}" "$STOP" "${day:-0}"
     return
   fi
@@ -242,8 +243,8 @@ start)
   { git fetch -q origin
     git merge-base --is-ancestor e3799d366 HEAD || { echo "STOP: HEAD lacks main e3799d36 (F247 and RestoredTo)"; exit 1; }
     [ -z "$R4" ] || git merge-base --is-ancestor 97b6b9c61 HEAD || { echo "STOP: HEAD lacks main 97b6b9c6 (R47 (1), F337 (a))"; exit 1; }
-    # Row 4 runs from the main its GO named (97b6b9c6), not whatever main is now.
-    BASE=origin/main; [ -n "$R4" ] && BASE=97b6b9c61
+    # Row 4 runs from the main its GO named (attempt 2: 1796d7cd), not whatever main is now.
+    BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from $BASE"; exit 1; }
@@ -330,9 +331,13 @@ init)
       "$G" $C sites add --script "$INSTALL-site-${s%%:*}" --region "${s#*:}" --bundle workers/site/build --image "$(cat "$K/image")" 2>&1 | tail -6
     done
     if [ -n "$R4" ]; then
-      if grep -q "\"$SPARE\"" "$W/install.toml"; then echo "spare already added"; else
+      # A failed add rolls the spare back and leaves its bucket with Terraform, so it is tried again: attempt 2's
+      # (2026-12-09) refused on one TLS connect timeout to the API during the spare's latency probe.
+      for try in 1 2 3; do
+        grep -q "\"$SPARE\"" "$W/install.toml" && { echo "spare recorded (try $try)"; break; }
+        [ "$try" = 1 ] || { echo "spare add failed; try $try in 30 s"; sleep 30; }
         "$G" $C sites add-spare --regions wnam --prefix "$INSTALL-site" --bundle workers/site/build --image "$(cat "$K/image")" 2>&1 | tail -6
-      fi
+      done
       sites_json wnam
       [ "$(jq length "$W/sites.json")" = 4 ] || { echo "STOP: sites.json lists no 4 sites"; exit 1; }
     else
@@ -390,9 +395,14 @@ ops)
     ( umask 077; jq -c '{value: .result.value}' "$K/$DEPLOY_NAME.json" >"$K/deploy-token.value" )
     put_secret "$INSTALL-deploy-token" "$K/deploy-token.value"; shred -u "$K/deploy-token.value"
     if [ -n "$R3" ]; then
-      # The read token (Analytics Read and R2 Read: the daily jobs' location and SQL reads) and SecretsWrapKey's slot A,
-      # a fresh `WrapKeySlot` naming slot 0, both into the store.
-      [ -s "$K/$INSTALL-read.json" ] || mint "$INSTALL-read" b89a480218d04ceb98b4fe57ca29dc1f b4992e1108244f5d8bfbd5744320c2e1
+      # The read token and SecretsWrapKey's slot A, a fresh `WrapKeySlot` naming slot 0, both into the store. The read
+      # token holds deploy/install/README.md's four permissions, by name as tests/m7/wp12/gcon.sh resolves them: without
+      # Workers Containers Read, graft-ops' vCPU cron pages a 403 every minute (row 4 attempt 3; OPEN-QUESTIONS F279).
+      PG=$(api /tokens/permission_groups)
+      pg() { for n in "$@"; do echo "$PG" | jq -r --arg n "$n" '.result[] | select(.name == $n) | .id'; done; }
+      ids=$(pg "Workers R2 Storage Read" "Account Analytics Read" "Workers Scripts Read" "Workers Containers Read")
+      [ "$(echo "$ids" | grep -c .)" = 4 ] || { echo "STOP: the read token's four permission groups not all found"; exit 1; }
+      [ -s "$K/$INSTALL-read.json" ] || mint "$INSTALL-read" $ids
       ( umask 077; jq -c '{value: .result.value}' "$K/$INSTALL-read.json" >"$K/read-token.value" )
       put_secret "$INSTALL-read-token" "$K/read-token.value"; shred -u "$K/read-token.value"
       ( umask 077; python3 -c 'import json, os; print(json.dumps({"value": json.dumps({"slot": 0, "key": os.urandom(32).hex()})}))' >"$K/wrap-a.value" )

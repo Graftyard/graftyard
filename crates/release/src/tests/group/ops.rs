@@ -152,7 +152,7 @@ impl Ops {
 }
 
 /// Every script this install runs, the spare's site included.
-const ALL: [Script; 6] = [
+pub(super) const ALL: [Script; 6] = [
     Script::Site(SiteId(0)),
     Script::Site(SiteId(1)),
     Script::Site(SiteId(2)),

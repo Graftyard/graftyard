@@ -358,8 +358,8 @@ fn keys_json(path: &Path) -> Res<Value> {
 const EDGE_DECODES: [Format; 2] = [Format { family: 0x10, version: 3 }, Format { family: 0x11, version: 3 }];
 
 /// F337 (a), `edge-reads-first`: the edge's release reads `format`. That is the release its last finished roll left
-/// (`ops::running`) and a running `EdgeRoll`'s, since both serve; before any roll finished, every upload that names an
-/// edge version, since the group records no other way the install's first edge was deployed (R0's upload at install).
+/// (`ops::running`, which is R0 once `graftyard install` recorded it) and a running `EdgeRoll`'s, since both serve; on
+/// an install that recorded no R0 and finished no roll, every upload that names an edge version.
 /// Advisory: the group does not check it, so an operator who builds the entry another way can enable the format
 /// first, and the edge then answers 503 to sign-ins and token reads whose fold it cannot decode until it rolls to a
 /// release that reads it.

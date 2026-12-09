@@ -579,3 +579,57 @@ fn a_workflows_day_is_judged_on_probes_of_its_n_plus_1() {
     o.finish();
     assert_eq!(gate::workflows_version(&o.g.f), None, "the day is done");
 }
+
+/// R47 row 4 (attempt 4, 2026-12-09): an install that records R0 under the customer key (DECISIONS
+/// "`install-release`") rolls R1 to its Workflows day. Before `graft-ops` deploys N+1, its probe's override names a
+/// version the deployment lacks, which Cloudflare ignores, so N answers: that is no breach of N+1, and the step deploys
+/// N+1 first. A probe answered while N+1's deployment is younger than `OVERRIDE_SETTLE` is not judged either. Once N+1
+/// is deployed and settled, a breach swaps back through the day's undo, a `Rollback` to R0, which the install records.
+#[test]
+fn a_workflows_day_after_install_judges_only_a_deployed_n_plus_1_and_swaps_back_to_r0() {
+    let mut g = G::new();
+    let r0_up = G::upload_body(0, &[&super::ops::ALL[..], &[Script::Ops]].concat());
+    let ReleaseEntry::ReleaseUploaded(u0) = &r0_up else { unreachable!() };
+    let r0 = u0.release;
+    let b = g.entry(r0_up.clone(), &[&CUSTOMER]);
+    g.ok(b);
+    for s in 0..4 {
+        let b = g.entry(ReleaseEntry::SiteRelease { site: SiteId(s), release: r0 }, &[&CUSTOMER]);
+        g.ok(b);
+    }
+    let mut o = Ops::new(g);
+    for s in [Script::Site(SiteId(0)), Script::Site(SiteId(1)), Script::Site(SiteId(2)), Script::Site(SiteId(3))] {
+        o.deps.insert(s, Deployment { split: vec![(super::ops::version_of(0, s), 100)], created: T0 });
+    }
+    let n = super::ops::version_of(0, Script::Workflows);
+    o.deps.insert(Script::Workflows, Deployment { split: vec![(n, 100)], created: T0 });
+    super::ops::upload_all(&mut o.g, 1);
+    for _ in 0..4 {
+        o.roll(1);
+        o.finish();
+    }
+    let ops::Roll::Next { undo, .. } = o.roll(1) else { panic!("the Workflows day is next") };
+    assert_eq!(undo, vec![ReleaseEntry::Rollback { target: DayTarget::Workflows, release: r0 }], "an undo to R0");
+    let n1 = super::ops::version_of(1, Script::Workflows);
+    assert_eq!(gate::workflows_version(&o.g.f), Some(n1));
+    // The probe before N+1 is deployed: N answers, as on graft-m7h.
+    let ok = |v: VersionId| Some((200, format!(r#"{{"status":"absent","version":"{v}"}}"#)));
+    o.gate = gate::judge_probe(n1, &[ok(n), ok(n), ok(n)]);
+    assert!(breach(&o.gate));
+    let a = o.act();
+    assert!(matches!(&a, Action::Deploy { script: Script::Workflows, split } if split.contains(&(n1, 1))), "{a:?}");
+    // N+1 is deployed but the override may not apply yet: still no breach.
+    let a = ops::next(&o.g.f, &o.world(), Dwell::default());
+    assert!(matches!(a, Action::Wait { .. }), "{a:?}");
+    // Settled: a breach now is N+1's, and the day swaps back to R0.
+    o.g.at = Timestamp(o.g.at.0 + ops::OVERRIDE_SETTLE);
+    let a = o.act();
+    assert!(
+        matches!(&a, Action::Undo(e) if e.body == ReleaseEntry::Rollback { target: DayTarget::Workflows, release: r0 }),
+        "{a:?}"
+    );
+    let n_entries = o.g.log.len();
+    let mut r = crate::view::Replica::default();
+    assert_eq!(r.extend(&o.g.a, 0, &super::page(&o.g, 0, n_entries)).unwrap(), n_entries as u64);
+    assert_eq!(r.fold, o.g.f);
+}

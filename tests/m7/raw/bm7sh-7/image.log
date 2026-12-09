@@ -1,0 +1,13 @@
+2026-12-09T08:44:48Z
+e0e665601
+spend: graft-m7h $0 since 2026-12-09T08:44:29Z (stop $5)
+day: graft-m7h $3.76 (this attempt $0 since 2026-12-09T00:00:00Z + earlier attempts $3.76) (stop $10)
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+sha256:4e76566a7313fcc898345fe6f07841e530827474ba9582a0ae95d29503a3d1bd
+e0e665601: digest: sha256:4e76566a7313fcc898345fe6f07841e530827474ba9582a0ae95d29503a3d1bd size: 1411
+Pushed image: registry.cloudflare.com/<install-account>/graft-m7h-gitshard:e0e665601
+image sha256:4e76566a7313fcc898345fe6f07841e530827474ba9582a0ae95d29503a3d1bd from e0e665601
+2026-12-09T08:44:56Z

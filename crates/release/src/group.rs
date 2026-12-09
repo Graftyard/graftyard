@@ -1034,6 +1034,14 @@ impl ReleaseFold {
                     images: u.images.to_vec(),
                 };
                 self.uploads.insert(u.release.0, up);
+                // R0, recorded by `graftyard install` under the customer key before any intent (`check_signers`), is
+                // what every script runs, so the first roll of a script that is not a site carries its undo to R0:
+                // without this, R47 row 4's Workflows day carried none (DECISIONS "`install-release`").
+                if self.seen.is_empty() && signer == self.keys.as_ref().map(|k| k.customer) {
+                    for (s, _) in u.versions.iter().filter(|(s, _)| !matches!(s, Script::Site(_))) {
+                        self.rolled.insert(*s, u.release);
+                    }
+                }
             }
             ReleaseEntry::IntentStep { .. } => {
                 let c = self.current.as_mut().expect("checked");

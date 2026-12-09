@@ -1,0 +1,38 @@
+2026-12-09T08:44:27Z chain: start
+2026-12-09T08:44:37Z chain: start exit 0
+2026-12-09T08:44:37Z chain: keys
+2026-12-09T08:44:47Z chain: keys exit 0
+2026-12-09T08:44:48Z chain: image
+2026-12-09T08:44:58Z chain: image exit 0
+2026-12-09T08:45:02Z chain: tf
+2026-12-09T08:45:22Z chain: tf exit 0
+2026-12-09T08:45:23Z chain: init
+2026-12-09T08:47:44Z chain: init exit 0
+2026-12-09T08:47:45Z chain: sites
+2026-12-09T08:49:15Z chain: sites exit 0
+2026-12-09T08:49:16Z chain: genesis
+2026-12-09T09:10:42Z chain: genesis exit 0
+2026-12-09T09:10:43Z chain: ops
+2026-12-09T09:13:54Z chain: ops exit 0
+2026-12-09T09:13:55Z chain: front
+2026-12-09T09:14:45Z chain: front exit 0
+2026-12-09T09:14:46Z chain: vault
+2026-12-09T09:14:56Z chain: vault exit 0
+2026-12-09T09:14:58Z chain: r0
+2026-12-09T09:21:12Z chain: r0 exit 0
+2026-12-09T09:21:14Z chain: seal
+2026-12-09T09:21:44Z chain: seal exit 0
+2026-12-09T09:21:46Z chain: enable4
+2026-12-09T09:22:06Z chain: enable4 exit 0
+2026-12-09T09:22:07Z chain: r1
+2026-12-09T09:41:03Z chain: r1 exit 0
+2026-12-09T09:41:04Z chain: roll4
+2026-12-09T19:07:04Z chain: stop requested during roll4 (PAGE graft-ops: intent 01M9E1Q4DT8Q22330GN3T8WJBR: gate breach (GATE_PROBE: Workflows N+1 answered 200 {"status":"absent"}) and no undo left; it needs a Halt or an Abort (first 18:45:15Z, 5 lines to 19:05:16Z))
+2026-12-09T19:07:04Z chain: exit 5, tearing down
+2026-12-09T19:07:05Z down: cronoff exit 0
+2026-12-09T19:07:06Z down: final exit 0
+2026-12-09T19:07:13Z down: revoke exit 0
+2026-12-09T19:10:07Z down: teardown exit 0
+2026-12-09T19:10:14Z down: spend exit 0
+2026-12-09T19:10:14Z chain: down exit 0
+2026-12-09T19:10:16Z chain: already ended; idle

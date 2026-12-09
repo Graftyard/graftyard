@@ -1,0 +1,7 @@
+2026-12-09T08:39:41Z
+d4f61cb56
+deploy token before: 200 (want 200)
+{"revoke":"graft-m7h-deploy","ok":true,"errors":[]}
+deploy token after: 401 (want 401)
+token file shredded
+2026-12-09T08:39:48Z

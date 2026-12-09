@@ -1,0 +1,25 @@
+2026-12-09T09:22:07Z
+e0e665601
+spend: graft-m7h $1.98 since 2026-12-09T08:44:29Z (stop $5)
+day: graft-m7h $5.74 (this attempt $1.98 since 2026-12-09T00:00:00Z + earlier attempts $3.76) (stop $10)
+R1 4d3b978ba14401c6b678f8924c2d2720e62839806a724e85de55b0de7039257f: ["edge/index.js","edge/index_bg.wasm","edge/marker.js","formats.txt","front/index.js","front/index_bg.wasm","front/marker.js","ops/index.js","ops/index_bg.wasm","ops/marker.js","site/index.js","site/index_bg.wasm","site/marker.js","workflows/entry.js","workflows/marker.js","workflows/move.mjs"]
+put bm7sh-r1/edge/index.js
+put bm7sh-r1/edge/index_bg.wasm
+put bm7sh-r1/edge/marker.js
+put bm7sh-r1/formats.txt
+put bm7sh-r1/front/index.js
+put bm7sh-r1/front/index_bg.wasm
+put bm7sh-r1/front/marker.js
+put bm7sh-r1/ops/index.js
+put bm7sh-r1/ops/index_bg.wasm
+put bm7sh-r1/ops/marker.js
+put bm7sh-r1/release.json
+put bm7sh-r1/release.sig
+put bm7sh-r1/site/index.js
+put bm7sh-r1/site/index_bg.wasm
+put bm7sh-r1/site/marker.js
+put bm7sh-r1/workflows/entry.js
+put bm7sh-r1/workflows/marker.js
+put bm7sh-r1/workflows/move.mjs
+R1 uploaded by graft-ops after 19 min
+2026-12-09T09:40:59Z
