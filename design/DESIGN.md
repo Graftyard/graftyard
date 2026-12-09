@@ -1343,9 +1343,7 @@ pub struct ExportCursor { pub chain: ChainId, pub index: Index }   // FeedState 
 /// is 422, a range past retention 410, and a chain outside the token's scope 404, as a chain with no group is. - `GET
 /// export/batches?after=<minute>.<seq>`: up to 100 `ExportObject`s or 8 MiB, `Install` tokens only. - `GET
 /// export/chains/{chain}/entries?from=<index>&limit=<n>`: stored `LogEntry` bytes, at most 1,000 or 8 MiB a page
-/// [guess]; an archived entry whose inline packs GC deleted is a 410 for the page, or with `&stripped=1` its stripped
-/// row, `0xff` and the entry without those packs (F339). - `GET export/chains/{chain}/snapshots?at=<index>`: the newest snapshot at or below `at`, as a member
-/// installs it (`&list=1`: its objects' keys and lengths; `&key=<object>&from=<byte>`: one object from a byte). - `GET
+/// [guess]; an archived entry whose inline packs GC deleted is a 410 for the page, or with `&stripped=1` its stripped row, `0xff` and the entry without those packs (F339). - `GET export/chains/{chain}/snapshots?at=<index>`: the newest snapshot at or below `at`, as a member installs it (`&list=1`: its objects' keys and lengths; `&key=<object>&from=<byte>`: one object from a byte). - `GET
 /// export/packs/{pack_id}?network=<id>&from=<byte>`: a pack a `Committed` marker names, from a byte (default 0), its
 /// checksum in `X-Graftyard-Checksum`. Paths are under `/api/graftyard/v1/`. `{chain}` is `repo:<id>`, `network:<id>`,
 /// `authz:<id>`, `identity:<id>`, `tokens:<shard>`, `names:<shard>`, `actions:<id>.<shard>`, `repo-meta:<id>`, `ids`, or
