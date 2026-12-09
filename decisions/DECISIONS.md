@@ -16310,6 +16310,22 @@ of its own and the vault reads it with the feed.
 
 **Flip.** If hosted fills fail on a subrequest, connection or memory limit, lower `FILL_PARALLEL` or `FILL_PAGES_PER_PASS`. If a hosted row's fill pages still finish fewer than about 100 a pass while the pass's CPU stays low, raise `FILL_PARALLEL` after measuring what queues past six.
 
+### `vault-copy-put`: a vault copies a pack of at most one part in one put, 2026-12-09
+
+**Status.** Follows `vault-fill-parallel`, built at $0 by M7-WP15 on the lead's ruling of 2026-12-09 (T-01a17bda), the cheapest of three ways to drain vault5's owed copies faster. No format and no state change. `COPIES_PER_PASS` and `PASS_BUDGET_MS` stay as they are until a hosted row measures the drain.
+
+**Decision.** A pack whose entry names at most `PART_BYTES` (8 MiB) is read whole, checked against the entry's checksum and length, and put create-only in one request, with its SHA-256 as `sha256` metadata, as `put_once` puts a `feed/` object. A refused put is judged by a HEAD (`taken`), as a refused upload's completion is. Any larger pack, and every snapshot object, still goes up a part at a time and resumes across passes (`vault-resume`). A small pack whose read breaks off starts again at its next turn, because nothing was uploaded.
+
+**Why.** On vault5 (`tests/m7/results/bf87-vault-5.md`), owed copies reached 85,026 (16.7 GB), all but 11 named by the feed's catch-up on graft-m2b's history from 11-13 to 11-25, and passes finished 25 to 35 copies each, about 1.5 to 2 days of draining. The median owed pack was 46 KB and only 143 were over 8 MiB, yet each went through a multipart start, a part and a complete: three writes and their waits after its read, where one put does.
+
+**What it beat.**
+- **A longer `PASS_BUDGET_MS`, or a larger `COPIES_PER_PASS`.** The lead holds both until vault6 measures the drain once fills stop.
+- **A smaller threshold than one part.** A pack of up to one part was already held whole as that part, so one put holds no more memory.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_pack_of_at_most_one_part_goes_up_in_one_put`: 40 owed packs, one exactly a part and one a byte over, take 43 writes, each stored byte for byte with its SHA-256, and a pack served with the wrong bytes is never stored. On the code before this change they take 121. `tests/m0carried/plant372.py`, mutants 17 and 18.
+
+**Flip.** If a hosted row's copies a pass do not rise once fills stop, the limit is elsewhere, and a longer budget or more copies a pass come next.
+
 ### `flags-follow-enabled`: a site feature switch is on by its variable or once the `Release` view enabled every format it writes, 2026-12-09
 
 **Status.** F337 (a), built at $0 on branch `m7-f337a` with the lead's rulings of 2026-12-09 (T-01a17bda), from the

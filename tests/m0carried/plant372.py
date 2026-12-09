@@ -25,6 +25,9 @@ chain closes the fill there, so no range is filled twice or left unfilled (`work
 
 `vault-fill-parallel`: a pass keeps up to `FILL_PARALLEL` fill pages in flight, counted by page, not by chain, and a
 chain's next page goes ahead of other chains (`workers/vault/src/lib.rs`, the backfill loop, `fill_page`).
+
+`vault-copy-put`: a pack of at most one part is read and checked whole, then put create-only in one request
+(`workers/vault/src/copy.rs`, `whole`).
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -85,6 +88,11 @@ MUTANTS = [
      '    fills.sort_by_key(|(c, _)| fill_rank(*c));\n', '', VT),
     ("a pass reads one fill page at a time", V,
      'pub const FILL_PARALLEL: usize = 6;', 'pub const FILL_PARALLEL: usize = 1;', VT),
+    ("a pack of one part goes up as a multipart upload", C,
+     '                if *bytes <= h.part_bytes() as u64 {', '                if false {', VT),
+    ("a single-put pack is stored without its checksum checked", C,
+     '    if let Err(e) = check.done() {\n        return Ok(Copied::Corrupt(format!("{key}: {e}")));\n    }\n    let refused',
+     '    let _ = check;\n    let refused', VT),
     ("a chain's next fill page waits behind every other fill", V,
      '                        queue.push_front((chain, b));', '                        queue.push_back((chain, b));', VT),
 ]
