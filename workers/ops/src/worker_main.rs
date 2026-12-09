@@ -194,29 +194,24 @@ async fn view_slot(env: &Env, ctx: &Context, secret: graftyard_release::SecretNa
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
-    if req.method() == Method::Post && req.path().starts_with("/actions/") {
-        let path = req.path();
-        return actions(req, &env, &ctx, &path).await;
-    }
-    if req.method() == Method::Post && req.path() == "/wrap" {
-        return wrap(req, &env, &ctx).await;
-    }
-    if req.method() == Method::Post && req.path() == "/unwrap" {
-        return unwrap(req, &env, &ctx).await;
-    }
-    if req.method() != Method::Post || req.path() != "/mint" {
-        return Response::error("Not Found", 404);
-    }
-    let mut res = mint(req, &env, &ctx).await?;
-    // The edge counts each mint by the version that answered it (`MINT_ERROR_RATIO`). A version with no
-    // `VERSION` binding answers none, and its mints never count against a roll.
+    let path = req.path();
+    let mut res = match (req.method() == Method::Post, path.as_str()) {
+        (true, p) if p.starts_with("/actions/") => actions(req, &env, &ctx, p).await?,
+        (true, "/wrap") => wrap(req, &env, &ctx).await?,
+        (true, "/unwrap") => unwrap(req, &env, &ctx).await?,
+        (true, "/mint") => mint(req, &env, &ctx).await?,
+        _ => Response::error("Not Found", 404)?,
+    };
+    // The edge counts every answer by the version that gave it: mints for `MINT_ERROR_RATIO`, and every call for an
+    // `OpsRoll`'s `GATE_ERRORS` (`gate::OpsTally`). A version with no `VERSION` binding names none, and its answers
+    // are counted apart and never judged as N+1's.
     if let Ok(v) = env.get_binding::<WorkerVersionMetadata>("VERSION") {
         let _ = res.headers_mut().set(OPS_VERSION_HEADER, &v.id());
     }
     Ok(res)
 }
 
-/// The header naming the version that answered a mint (`workers/edge`, `OPS_VERSION_HEADER`).
+/// The header naming the version that answered a call (`workers/edge`, `OPS_VERSION_HEADER`).
 const OPS_VERSION_HEADER: &str = "x-graftyard-ops-version";
 
 /// `POST /mint`: one installation token for the edge's `Grant`.

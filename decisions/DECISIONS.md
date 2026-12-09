@@ -3503,7 +3503,7 @@ Evidence:
 - **Breach.** N+1's 5xx rate is over N's plus 0.1 points (`GATE_ERRORS_BP`), past chance: answers times the binary KL divergence at least ln 10,000 (`GATE_ERRORS_NATS`) [guess]. A breach at any count submits the undo, so 2 of 2 answers at 1% swap back. A thrown binding call is one of N+1's 5xx.
 - **The floor is relative.** Under `STEP_MIN_ANSWERS` (1,000 [guess]) with no breach, the gate is `Starved`, and `ops::next` treats it as `gate-pool` treats a site day: the 1% step commits after its dwell, the 10% step counts from the 1% step's start, and later steps dwell up to twice their dwell, then page. An `McpRoll` or `FrontRoll` goes from 1% straight to 100%, so its 100% step holds `STEP_DWELL` and is judged: N serves 0% there, so N+1 is judged against N's counts from the intent's start, under the same `Starved` rule (dwell up to twice, then page). A build failing under about 1% of calls, which a quiet 1% step cannot see, is caught at 100% within hours (R47's 1% gap, the lead's ruling of 2026-11-24). An `McpRoll`'s breach there submits its `McpPointer`. A `FrontRoll` has no pre-signed undo, so a breach at 100% pages and its return needs the Cloudflare API.
 - **A missing version header** is a front or script bug, not a bad build. It is counted apart, alarmed by `graft-front` per answer and by `graft-ops` per read, and never judged as N+1's.
-- `OpsRoll` and `ControllerRoll` stay `Pending`: no front sees their answers. They still pass only on a test install's `GATE`.
+- `OpsRoll` and `ControllerRoll` stay `Pending`: no front sees their answers. They still pass only on a test install's `GATE`. Both have their own inputs since: `controller-errors` and `ops-errors`.
 - No request path calls the Cloudflare API. The counts travel over the `REGISTRY_<n>` bindings `graft-front` already reads its view through, in `wait_until`.
 
 **Why.**
@@ -11265,6 +11265,47 @@ counted, throws ignored, N's errors summed in, no resend gap, counts kept across
 
 **Flip.** A hosted `OpsRoll` swapped back with a healthy N+1 (raise the bound), or one where a bad N+1 served mints
 for longer than one `MINT_RESEND_MS` after its errors crossed the line (count across isolates, as `gate-errors` does).
+
+#### `ops-errors`: an `OpsRoll` is judged on the edge's counts of every `graft-ops` answer (2026-12-08)
+
+**Status.** Built on branch `r47-ops-gate` (R47's `OpsRoll` half, the lead's ask of 2026-12-08, before Ben's dwell
+choice: `tests/m7/results/m7-r47-sealed-plan.md`), native and edgeboot only. Not hosted.
+
+**Decision.**
+- **The answer.** `graft-ops` sets `x-graftyard-ops-version` on every answer, `/wrap`, `/unwrap` and `/actions/*` as
+  well as `/mint` (`workers/ops/src/worker_main.rs`).
+- **The count.** Every edge call to `graft-ops` goes through `Ctx::ops`, which also gives `/actions/sealkey`,
+  `/actions/open` and the rotation calls the `OpsPointer` version override they lacked. While the isolate's view shows
+  an `OpsRoll` judged on `GATE_ERRORS` (`gate::roll_versions`), `gate::OpsTally` counts each answer by that version
+  with `count_answer`: a 5xx or a thrown call is an error, a 4xx is not, and an answer with no version is counted
+  apart. It drops what it held at any other time. It flushes every `FLUSH_MS` or at `FLUSH_CALLS_MAX` calls, beside
+  the request, to the `ops` key's home site's `errors` object, as `graft-front` flushes its counts (`errors_sites`).
+- **The judgment.** `roll_versions` takes `OpsRoll`, so `graft-ops`'s `errors_gate` judges it with `judge_roll` like an
+  edge roll. A breach submits the pre-signed `OpsPointer`. A quiet healthy 1% step is `Starved` and commits after its
+  dwell (`gate-pool`), and the 100% step has dwell 0, so the roll finishes. `MintWatch` stays: it swaps back from one
+  isolate's mints with no `graft-ops` run, which matters when `graft-ops` itself is the bad build.
+
+**Why.** An `OpsRoll` with `GATE` unset waited "gate pending" forever, so a sealed install could not finish a release
+(R47; BM-7's self-hosted rows, `tests/m7/results/m7-bm7-self-hosted.md`). The edge is the only caller of `graft-ops`
+on a request path, so it sees every answer and every throw, as `graft-front` does for the edge.
+
+**What it beat.**
+- **Mints only.** `MintWatch` already counts them, but an install with no Apps or Actions mints nothing, so its roll
+  would reach 100% unjudged, and a bad `/wrap` or `/actions/open` would never count.
+- **Counting in `graft-ops`.** A version that throws or never starts cannot count itself (`gate-errors`).
+
+**Evidence.** [measured, native, $0] `crates/release/src/tests/group/errors.rs`,
+`an_ops_roll_is_judged_on_the_edges_counts_of_every_graft_ops_answer`: no counts outside an `OpsRoll` or under an
+`EdgeRoll`, a flush under key `ops` by time and by count, and an N+1 whose `/wrap` answers 6 of 6 with 500 breaching
+at 1% and pinning N, with no mint among them. A quiet N+1 starves and commits after `FIRST_DAY`.
+`tests/m0carried/plant473.py`: 4 of 4 caught. `tests/edgeboot/run.sh` and `PRODUCT=1` pass with 0 traps; they bind no
+`OPS`, so the flush through workerd waits for a hosted row.
+
+**Flip.**
+- A cron run that crashes on N+1 serves no answer, so nothing counts it. A hosted `OpsRoll` whose N+1 broke only its
+  cron and still reached 100%: then the gate needs `graft-ops`'s own run outcomes by version.
+- An install whose `OpsRoll` reaches 100% on every release with its 1% step under `STEP_MIN_ANSWERS`: then the 100%
+  step holds `STEP_DWELL` and is judged, as a `FrontRoll`'s does.
 
 #### `deployed-bindings`: `graft-ops` uploads a version configured as the deployed one, not as the newest upload (2026-11-24)
 

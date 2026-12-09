@@ -25,8 +25,8 @@ F = ['cargo', 'test', '-q', '-p', 'graftyard-agents-front']
 BOOT = ['bash', 'tests/edgeboot/run.sh']
 MUTANTS = [
     ("a ControllerRoll's gate stays pending", G,
-     '| Intent::McpRoll { .. } | Intent::ControllerRoll { .. }) =\n        c.intent.intent',
-     '| Intent::McpRoll { .. }) =\n        c.intent.intent', R),
+     '    | Intent::OpsRoll { .. }\n    | Intent::ControllerRoll { .. }) = c.intent.intent',
+     '    | Intent::OpsRoll { .. }) = c.intent.intent', R),
     ("a flush naming a version no release uploaded is stored", G,
      '            return Err(FlushRefused::UnknownVersion(v.clone()));\n', '', R),
     ("a flush over FLUSH_CALLS_MAX is stored", G,

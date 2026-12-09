@@ -27,8 +27,9 @@
 //!
 //! - **Gates and drain (M5-WP4).** A site day's step reads the rolling site's `gate` object and asks
 //!   `graftyard_release::gate::judge_site`. An edge, front, or MCP roll's step sums every voter site's `errors` object,
-//!   `graft-front`'s counts of the rolled script, and asks `gate::judge_errors` (OPEN-QUESTIONS R47). Every other
-//!   intent's gate (`OpsRoll`, `ControllerRoll`, `ContainerDay`) is pending until its inputs are counted. Each
+//!   `graft-front`'s counts of the rolled script, and asks `gate::judge_errors` (OPEN-QUESTIONS R47); an `OpsRoll`'s
+//!   does the same on the edge's counts of this script's answers (`gate::OpsTally`). Every other intent's gate
+//!   (Workflows' site day, `ContainerDay`) is pending until its inputs are counted. Each
 //!   run reads every voter site's `site_health` object and asks `gate::verdict`. A test install's `GATE` variable
 //!   (`pass`, `pending`, or `breach:<why>`) overrides the gate; unset, the gate is read.
 //! - **`Rotate` (M5-WP6).** Each rotatable secret this script holds has two Secrets Store bindings, `<NAME>_0` and
@@ -556,9 +557,10 @@ impl Exec for Live<'_> {
 
     /// A site day's gate from the site's `gate` object (`graftyard_release::gate::judge_site`), N+1's version against
     /// N's over the step, from the current intent's last entry, or N's from the intent's start once N runs nowhere. An
-    /// edge, front, or MCP roll's is `errors_gate`. Every other intent's gate input (an `OpsRoll`'s or
-    /// `ControllerRoll`'s 5xx, which no front sees, a `ContainerDay`'s shards) is not counted yet, so it is pending and
-    /// its step waits. A test install's `GATE` (`pass`, `pending`, or `breach:<why>`) overrides the reading.
+    /// edge, front, MCP, or ops roll's is `errors_gate` (an `OpsRoll`'s on the edge's counts of this script's answers,
+    /// `gate::OpsTally`). Every other intent's gate input (Workflows' site day, a `ContainerDay`'s shards) is not
+    /// counted yet, so it is pending and its step waits. A test install's `GATE` (`pass`, `pending`, or
+    /// `breach:<why>`) overrides the reading.
     async fn gate(&mut self, fold: &ReleaseFold) -> Gate {
         match self.env.var("GATE").map(|v| v.to_string()).as_deref() {
             Ok("pass") => return Gate::Pass,
