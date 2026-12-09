@@ -176,3 +176,18 @@ reason anywhere, for the plain and the digests-differ forms. `a_refusal_and_an_o
 both with the hosted string and fails on the old match. The driver's `replaced` check now also reads the sites'
 `PAGE member` lines for this repository's groups (the bed's dev.log from the step's start, or hosted the three site
 scripts' Workers Logs through `tests/m7/wp4/logs.py`), and passes only with none.
+
+**graft-ops' every-run `vcpu` page was the harness's, and now fails the step.** Every graft-ops run of start 6 paged
+"vcpu: reading /containers/usage: READ_TOKEN: Binding `READ_TOKEN` is undefined" (30 lines in its tail): run.sh bound
+no read token, and the driver ignored any page not about the repository. `ops` now mints `graft-m7q-read` with
+WP12's four permissions (Workers R2 Storage Read, Account Analytics Read, Workers Scripts Read, Workers Containers Read;
+tests/m7/wp12/gcon.sh, `tests/m7/results/gcon.md`), stores it as `graft-m7q-read-token` and binds it as `READ_TOKEN`;
+`down` revokes it and reads back no token left. A $0 probe minted the same token under another name, read
+`/containers/usage` with it (usage and maximum present) and revoked it. The driver now fails any step during which
+graft-ops paged, reading OPS_LOG from where the last step stopped, except `room`'s own `Room` refusal and, on the bed
+only (no read token there), the `vcpu` line above: on start 6's tail that check finds the 30 `vcpu` lines; on the bed's
+rehearsal log, none but `Room`.
+
+**The first seventh launch was stopped at `seed`, $0.** It started from 35905cb3d at 08:31:52Z, before the read-token
+ruling arrived; it was stopped at 08:42:29Z to land that change. Its `down` was cut short by the service stop and run
+again by hand: read-back empty for every kind at 08:47:15Z.

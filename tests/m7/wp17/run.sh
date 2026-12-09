@@ -79,6 +79,25 @@ entry() {
   done
   return 1
 }
+# Mints $P-read with WP12's read permissions (once: kept while it exists) and stores it as the $P-read-token secret.
+read_tok() {
+  local pg ids
+  if [ -z "$(api "/tokens?per_page=50" | jq -r --arg n "$P-read" '.result[]? | select(.name == $n) | .id')" ]; then
+    pg=$(api /tokens/permission_groups)
+    ids=$(echo "$pg" | jq -c '[.result[] | select(.name == ("Workers R2 Storage Read", "Account Analytics Read",
+      "Workers Scripts Read", "Workers Containers Read")) | {id}]')
+    [ "$(echo "$ids" | jq length)" = 4 ] || { echo "read token: permission groups not found"; return 1; }
+    ( umask 077
+      jq -nc --arg n "$P-read" --arg a "com.cloudflare.api.account.$CLOUDFLARE_ACCOUNT_ID" --argjson g "$ids" \
+        '{name: $n, policies: [{effect: "allow", resources: {($a): "*"}, permission_groups: $g}]}' |
+        api /tokens -X POST -H 'content-type: application/json' --data-binary @- >"$K/read.json" )
+    jq -c '{mint: "read", ok: .success, errors: [.errors[]?.code]}' "$K/read.json"
+    jq -e .success "$K/read.json" >/dev/null || return 1
+    jq -c --arg n "$P-read-token" '[{name: $n, value: .result.value, scopes: ["workers"]}]' "$K/read.json" |
+      api "/secrets_store/stores/$(store)/secrets" -X POST -H "content-type: application/json" --data @- >"$K/read.put"
+    rm -f "$K/read.json"; jq -c '{success, errors}' "$K/read.put"; jq -e .success "$K/read.put" >/dev/null || return 1
+  fi
+}
 
 step=${1:-}
 case "$step" in
@@ -126,10 +145,14 @@ ops)
   done
   jq -n --arg n "$P-deploy-token" '[{name: $n, value: "unused: BF-89 calls no Cloudflare API", scopes: ["workers"]}]' |
     api "/secrets_store/stores/$(store)/secrets" -X POST -H "content-type: application/json" --data @- | jq -c '{success, errors}'
+  # The read token graft-ops' vcpu cron (`GET /containers/usage`) and daily jobs read with: WP12's four permissions
+  # (tests/m7/wp12/gcon.sh, `tests/m7/results/gcon.md`). Without it every run paged "vcpu: ... READ_TOKEN"; minted under
+  # $P-read so `down` revokes it, the value straight from the mint's answer into the store, never into argv or a log.
+  read_tok || exit 1
   s=$(jq -c --arg p "$P" 'map({("site/\(.id)"): .script}) | add | . + {edge: "\($p)-edge", ops: "\($p)-ops"}' "$K/sites.json")
   jq -n --arg sites "$K/sites.json" --arg anchor "$K/install.toml" --argjson scripts "$s" --arg p "$P" '{
     sites: $sites, anchor: $anchor, scripts: $scripts, deploy_token: "\($p)-deploy-token", executor_key: "\($p)-executor-key",
-    drain_key: "\($p)-drain-key", gate: "pass", test_faults: true, cron: "* * * * *", exec_every_min: 1}' >"$K/exec.json"
+    drain_key: "\($p)-drain-key", read_token: "\($p)-read-token", gate: "pass", test_faults: true, cron: "* * * * *", exec_every_min: 1}' >"$K/exec.json"
   node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" --executor "$K/exec.json" >"$L/ops.log" 2>&1 ||
     { sleep 20; node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" --executor "$K/exec.json" >>"$L/ops.log" 2>&1; } ||
     { tail -n 5 "$L/ops.log" | scrub; exit 1; }
@@ -145,7 +168,12 @@ down)
   [ -f "$L/ops-tail.pid" ] && kill "$(cat "$L/ops-tail.pid")" 2>/dev/null
   # STUB=1 (the wrapper's $0 proof): no teardown call, only the marker a finished `down` leaves.
   if [ "${STUB:-}" = 1 ]; then touch "$L/down.done"; echo "stub down"; exit 0; fi
-  run7 down
+  run7 down; e=$?
+  for id in $(api "/tokens?per_page=50" | jq -r --arg n "$P-read" '.result[]? | select(.name == $n) | .id'); do
+    echo "token $P-read: $(api "/tokens/$id" -m 15 -X DELETE | jq -c .success)"; done
+  left=$(api "/tokens?per_page=50" | jq -c --arg n "$P-read" '[.result[]? | select(.name == $n) | .name]')
+  echo "read-back tokens: $left"; [ "$left" = "[]" ] || exit 2
+  exit $e
   ;;
 chain)
   # run7.sh's chain loop, shortened: a copy of this script and of run7.sh taken now runs each step, so an edit during

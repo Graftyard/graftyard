@@ -299,8 +299,20 @@ function sitePages(mark) {
   }
   return lines;
 }
-// A page about this repository: graft-ops' on a `RepoRestore` or `RepoReset` of it, or a member of its groups'. Not
-// another cron's (the bed's graft-ops pages `vcpu` each run: it has no READ_TOKEN).
+// graft-ops' pages since the last step's check, read from OPS_LOG at the offset the state keeps, so no line between
+// two steps' processes goes unread. Every one fails the step but `room`'s own `Room` refusal (once per isolate per
+// `REPEAT_MS`, `exec-pages`) and, on the bed only, `vcpu`'s missing READ_TOKEN: the bed's graft-ops has no read
+// token, while the hosted one has `$P-read` (run.sh `ops`), so a real page cannot hide behind an expected one.
+function strayPages() {
+  const n = existsSync(OPS_LOG) ? statSync(OPS_LOG).size : 0, from = Math.min(st.opsAt ?? 0, n);
+  const text = from < n ? readFileSync(OPS_LOG).subarray(from, n).toString("utf8") : "";
+  st.opsAt = n; save();
+  const room = st.room ? new RegExp(`PAGE graft-ops: RepoReset ${st.room.entry} on repo:${seed.id}: refused, \\{"Room"`) : null;
+  const bedVcpu = /PAGE graft-ops vcpu: reading \/containers\/usage: READ_TOKEN: Binding `READ_TOKEN` is undefined/;
+  return text.split("\n").filter((l) => l.includes("PAGE graft-ops") && !(room && room.test(l)) && !(BED && bedVcpu.test(l)))
+    .map((l) => l.slice(0, 400));
+}
+// A page about this repository: graft-ops' on a `RepoRestore` or `RepoReset` of it, or a member of its groups'.
 const repoPage = (l) => l.includes("PAGE") && (l.includes(`repo:${seed.id}`) || l.includes(`repo-meta:${seed.id}`));
 // One graft-ops run: the bed's front runs its scheduled handler; hosted, the next tick of its 1-minute cron.
 async function opsRun() {
@@ -748,5 +760,8 @@ for (const s of STEP === "all" ? order : STEP.split(",")) {
   CUR = s;
   out({ start: true });
   await steps[s]();
+  const stray = strayPages();
+  if (stray.length) out({ strayPages: stray });
+  must(stray.length === 0, `graft-ops paged during ${s}`);
 }
 if (sink) sink.close();
