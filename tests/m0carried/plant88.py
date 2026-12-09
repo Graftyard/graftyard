@@ -37,12 +37,12 @@ MUTANTS = [
      '            Got::Status(410) if after.is_some() && !resync => {',
      '            Got::Status(410) if false => {', VAULT),
     ("a resync leaves the gap before the oldest object unfilled", LIB,
-     '                        st.backfill.insert(*c, Backfill { next: Index(at.0 + 1), until: *first });\n', '', VAULT),
+     '                        st.backfill.insert(*c, Backfill { next: Index(at.0 + 1), until: Some(*first) });\n', '', VAULT),
     # Backfill.
     ("a chain first carried past 1 owes nothing before it", LIB,
-     '            st.backfill.insert(*chain, Backfill { next: Index(1), until: *first });', '', VAULT),
+     '                st.backfill.insert(*chain, Backfill { next, until: Some(*first) });', '', VAULT),
     ("an archived backfill takes no snapshot", LIB,
-     '                st.copies.insert(Copy::Snapshot { chain, at: Index(b.until.0 - 1) });', '', VAULT),
+     '                st.copies.insert(Copy::Snapshot { chain, at: b.until.map_or(Index(u64::MAX), |u| Index(u.0 - 1)) });', '', VAULT),
     # What entries name.
     ("a promotion's pack is not copied", REPO,
      '            RepoEvent::Promoted(p) => all.push(p.pack.clone()),', '            RepoEvent::Promoted(_) => {}', VAULT),

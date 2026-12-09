@@ -16,6 +16,10 @@
 //!   snapshot below the carry. The fill asks `stripped=1`: an entry whose inline packs GC already deleted comes as a
 //!   `STRIPPED_ROW` row, and a 410 `INLINE_GONE` keeps the fill owed, never taken for a dropped range (F339). Every `ChainId` the feed carries is kept, `Release`, `Ids`, `Names`, `Tokens`,
 //!   `Identity`, and user-owned repositories included.
+//! - **The chain list (F342).** At its first pass and daily after, the vault walks `export/chains`, a registry slot a
+//!   page, and fills each listed chain the feed has not carried since it started from entry 1 to its commit, `Names`
+//!   first: the feed names a chain only when it commits, so a chain it carried before its 7-day retention and quiet
+//!   since would never reach the vault. The feed's first carry of such a chain ends its fill there (`take_object`).
 //! - **Packs and snapshots.** Each repository entry is decoded (`absorb`): every stored pack it names is copied from
 //!   `packs/{id}?network=` and checked against the entry's `PackRef.checksum` before the object exists
 //!   (`PackCheck`); every snapshot an `Archived` names is copied object by object from `snapshots?at=` and each object
@@ -83,6 +87,11 @@ pub const PAGES_PER_PASS: usize = 20;
 pub const BACKFILL_PER_PASS: usize = 20;
 pub const COPIES_PER_PASS: usize = 40;
 pub const PROBES_PER_PASS: usize = 50;
+/// Pages of the install's chain list (`export/chains`) one pass reads (F342) [guess]: a walk of three sites' 192
+/// registry slots takes about ten passes.
+pub const WALK_PER_PASS: u64 = 20;
+/// How often the vault walks the chain list again after its first walk at start (F342).
+pub const WALK_EVERY_MS: u64 = 86_400_000;
 /// How long one pass starts copies and backfill pages for, and one invocation runs passes for (F242): a copy that
 /// reaches it stops at its next part boundary and the next pass resumes it (`copy`). Under the cron's default 30 s CPU
 /// limit, which BF-87's backlog ran into on every invocation, since CPU time never exceeds wall time [measured, BF-87;
@@ -170,11 +179,13 @@ fn in_turns<'a>(copies: impl IntoIterator<Item = &'a Copy>, after: Option<Turn>,
     out
 }
 
-/// A chain whose first carry in the feed started past index 1: entries `next..until` are still to fill.
+/// A chain whose first carry in the feed started past index 1: entries `next..until` are still to fill. `until: None`
+/// is a chain the feed has not carried since the vault started, which the walk of the install's chain list found
+/// (F342): it fills to the chain's commit as each page reads it, and is closed at the feed's first carry of the chain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Backfill {
     pub next: Index,
-    pub until: Index,
+    pub until: Option<Index>,
 }
 
 /// A pack the install's GC may delete: probed from `after`, and deletable `RESTORE_WINDOW` after `gone`, the first
@@ -254,6 +265,15 @@ pub struct VaultState {
     /// at once (`COPY_PARALLEL`); an older state holds one object.
     #[serde(default, deserialize_with = "one_or_many", skip_serializing_if = "Vec::is_empty")]
     pub copying: Vec<Copying>,
+    /// F342: the next page of the install's chain list while a walk is under way, and when the last walk started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub walk: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub walked: Option<Timestamp>,
+    /// F342: each chain an open fill (`Backfill::until` `None`) read to its commit, and the first index the vault does
+    /// not hold. The feed's carries of the chain start from there, and the next walk's fill too.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub listed: BTreeMap<ChainId, Index>,
 }
 
 fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Copying>, D::Error> {
@@ -519,6 +539,10 @@ pub struct Report {
     pub tried_packs: usize,
     pub held: usize,
     pub copy_stop: CopyStop,
+    /// F342: chains the chain list's walk opened a fill for, the feed having carried none of them since the vault
+    /// started; and open fills that reached their chain's commit.
+    pub walked: usize,
+    pub backfilled_to: usize,
 }
 
 /// Why a pass stopped starting owed copies.
@@ -551,7 +575,8 @@ impl Report {
         format!(
             "vault pass objects={} backfilled={} packs={} snapshots={} existed={} missed={} probes={} deleted={} \
              stripped={} at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={} stripped_in={} \
-             gone_pages={} copy_budget_ms={} copy_share_ms={} tried={} tried_packs={} held={} copy_stop={}{}{}{}",
+             gone_pages={} copy_budget_ms={} copy_share_ms={} tried={} tried_packs={} held={} copy_stop={} walk={} \
+             walked={} listed={}{}{}{}",
             self.objects,
             self.backfilled,
             self.packs,
@@ -576,6 +601,9 @@ impl Report {
             self.tried_packs,
             self.held,
             self.copy_stop.word(),
+            st.walk.map_or("-".into(), |w| w.to_string()),
+            self.walked,
+            st.listed.len(),
             if self.more { " more" } else { "" },
             if self.lost { " lost" } else { "" },
             if self.repeated.is_empty() {
@@ -700,19 +728,50 @@ pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>], held: &str,
 /// Takes one checked feed object into the state: a chain first carried past index 1 owes its earlier entries, then
 /// its rows are absorbed and the cursors move. A repository chain that owes a backfill absorbs its rows only once the
 /// backfill is done (`absorb_deferred`), since `absorb` reads a chain's GC state from its entries in order (F241).
+///
+/// A chain the walk's open fill already read from (F342) owes only what that fill has not read: the fill is closed at
+/// the carry's first index, or, when it already read past it, ends, and the carry's rows it read are not absorbed
+/// again, nor a later carry's while the fill read past them too (`listed`). So the vault fills no range twice and
+/// leaves none unfilled.
 fn take_object(st: &mut VaultState, o: &ExportObject, now: Timestamp) {
     let held = feed_key(o.batch.position());
     for (chain, first, rows) in &o.entries {
-        if st.feed.cursors.get(*chain) == Index(0) && first.0 > 1 && !st.backfill.contains_key(chain) {
-            st.backfill.insert(*chain, Backfill { next: Index(1), until: *first });
+        let open = match st.backfill.get(chain) {
+            Some(Backfill { next, until: None }) => Some(*next),
+            Some(_) => None,
+            None if st.feed.cursors.get(*chain) == Index(0) => Some(st.listed.get(chain).copied().unwrap_or(Index(1))),
+            None => st.listed.get(chain).copied(),
+        };
+        let mut skip = 0;
+        if let Some(next) = open {
+            st.listed.remove(chain);
+            if next < *first {
+                st.backfill.insert(*chain, Backfill { next, until: Some(*first) });
+            } else {
+                st.backfill.remove(chain);
+                skip = (next.0 - first.0).min(rows.len() as u64) as usize;
+                if next.0 > first.0 + rows.len() as u64 {
+                    st.listed.insert(*chain, next);
+                }
+            }
         }
         if st.backfill.contains_key(chain) && matches!(chain, ChainId::Repo(_) | ChainId::RepoMeta(_)) {
             st.deferred.entry(*chain).or_default().push(held.clone());
         } else {
-            absorb(st, *chain, rows, &held, now);
+            absorb(st, *chain, &rows[skip..], &held, now);
         }
     }
     st.feed.advance(&o.batch);
+}
+
+/// The order the backfill fills chains in (F342): `Names` first, which a restore needs to keep a repository at all
+/// (`RepoOwner`), then `Tokens` and `Identity`, then the rest.
+fn fill_rank(c: ChainId) -> u8 {
+    match c {
+        ChainId::Names(_) => 0,
+        ChainId::Tokens(_) | ChainId::Identity(_) => 1,
+        _ => 2,
+    }
 }
 
 /// Absorbs the rows `take_object` deferred for `chain` while its backfill was owed, from the vault's own `feed/`
@@ -926,7 +985,7 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
                 for (c, first, _) in &o.entries {
                     let at = cursors.get(*c);
                     if at.0 > 0 && first.0 > at.0 + 1 {
-                        st.backfill.insert(*c, Backfill { next: Index(at.0 + 1), until: *first });
+                        st.backfill.insert(*c, Backfill { next: Index(at.0 + 1), until: Some(*first) });
                         cursors.0.insert(*c, Index(first.0 - 1));
                     }
                 }
@@ -952,10 +1011,54 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
     }
     r.lag_ms = st.feed.last.map(|p| now.0.saturating_sub(p.minute * 60_000));
 
+    // F342: the install's chain list, at start and daily after, a slot a page, once the pass read the feed to its end;
+    // a walk that runs out of pages or budget goes on at the next pass. Each listed chain the feed has not carried
+    // since the vault started owes an open fill: from entry 1, or from where its last one stopped, so a chain the feed
+    // carried before the vault started, or never, still reaches the vault, and a fill a lagging member stopped short
+    // reads on the next day.
+    let (walk_before, walked_before) = (st.walk, st.walked);
+    if !r.feed_left && st.walk.is_none() && st.walked.is_none_or(|w| now.0.saturating_sub(w.0) >= WALK_EVERY_MS) {
+        (st.walk, st.walked) = (Some(0), Some(now));
+    }
+    let mut pages = 0;
+    while let Some(slot) = st.walk.filter(|_| !r.feed_left) {
+        let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };
+        if pages == WALK_PER_PASS || h.now().0.saturating_add(share) >= deadline.0 {
+            r.more = true;
+            break;
+        }
+        pages += 1;
+        let path = format!("chains?slot={slot}");
+        let more = match h.get(&path).await? {
+            Got::Ok { body, more } => {
+                for raw in export::unframe(&body)? {
+                    let c = std::str::from_utf8(&raw).ok().and_then(|c| c.parse::<ChainId>().ok());
+                    let c = c.ok_or_else(|| format!("{path}: a chain that does not parse"))?;
+                    if st.feed.cursors.get(c) == Index(0) && !st.backfill.contains_key(&c) {
+                        let next = st.listed.remove(&c).unwrap_or(Index(1));
+                        st.backfill.insert(c, Backfill { next, until: None });
+                        r.walked += 1;
+                    }
+                }
+                more
+            }
+            Got::Status(401) => return Err(refused(&path, 401)),
+            // An edge from before F342 serves no chain list: walked again the next day.
+            Got::Status(404) => false,
+            // Read again on the next pass.
+            Got::Status(_) | Got::InlineGone => {
+                r.more = true;
+                break;
+            }
+        };
+        st.walk = more.then_some(slot + 1);
+    }
+
     // Entries archived before the feed carried their chain. While a copy is owed or suspended, the last
     // `COPY_SHARE_MS` of the budget is the copies' (F340): the backfill names copies faster than they finish, so on an
     // old install it would otherwise take every pass's budget and no copy would start.
-    let fills: Vec<(ChainId, Backfill)> = st.backfill.iter().map(|(c, b)| (*c, b.clone())).collect();
+    let mut fills: Vec<(ChainId, Backfill)> = st.backfill.iter().map(|(c, b)| (*c, b.clone())).collect();
+    fills.sort_by_key(|(c, _)| fill_rank(*c));
     for (n, (chain, b)) in fills.into_iter().enumerate() {
         let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };
         r.copy_share_ms = r.copy_share_ms.max(share);
@@ -963,14 +1066,20 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
             r.more = true;
             break;
         }
-        let limit = (b.until.0 - b.next.0).min(export::ENTRIES_PAGE);
+        let limit = b.until.map_or(export::ENTRIES_PAGE, |u| (u.0 - b.next.0).min(export::ENTRIES_PAGE));
         // `stripped=1`: an entry whose inline packs the install's GC deleted comes stripped, not as a 410 (F339).
         let path = format!("chains/{chain}/entries?from={}&limit={limit}&stripped=1", b.next.0);
         match h.get(&path).await? {
-            Got::Ok { body, .. } => {
+            Got::Ok { body, more } => {
                 let rows = export::unframe(&body)?;
                 let rows = &rows[..rows.len().min(limit as usize)];
                 if rows.is_empty() {
+                    // An open fill at its chain's commit: done until the feed carries the chain.
+                    if b.until.is_none() {
+                        st.backfill.remove(&chain);
+                        st.listed.insert(chain, b.next);
+                        r.backfilled_to += 1;
+                    }
                     continue;
                 }
                 let to = Index(b.next.0 + rows.len() as u64 - 1);
@@ -983,11 +1092,22 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
                 absorb(&mut st, chain, rows, &key, now);
                 r.backfilled += rows.len();
                 r.stripped_in += rows.iter().filter(|r| r.first() == Some(&STRIPPED_ROW)).count();
-                if to.0 + 1 >= b.until.0 {
-                    st.backfill.remove(&chain);
-                    absorb_deferred(h, &mut st, chain).await?;
-                } else {
-                    st.backfill.insert(chain, Backfill { next: Index(to.0 + 1), until: b.until });
+                let next = Index(to.0 + 1);
+                match b.until {
+                    Some(u) if next >= u => {
+                        st.backfill.remove(&chain);
+                        absorb_deferred(h, &mut st, chain).await?;
+                    }
+                    // An open fill read to the commit its member served: the rest is the feed's.
+                    None if !more => {
+                        st.backfill.remove(&chain);
+                        st.listed.insert(chain, next);
+                        r.backfilled_to += 1;
+                    }
+                    until => {
+                        st.backfill.insert(chain, Backfill { next, until });
+                        r.more = true;
+                    }
                 }
             }
             // An entry whose inline packs GC deleted, from an edge that serves no `stripped=1`: never an archived range,
@@ -1001,10 +1121,18 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
             // entries are kept whole.
             Got::Status(410) => {
                 st.backfill.remove(&chain);
-                st.copies.insert(Copy::Snapshot { chain, at: Index(b.until.0 - 1) });
+                st.copies.insert(Copy::Snapshot { chain, at: b.until.map_or(Index(u64::MAX), |u| Index(u.0 - 1)) });
                 absorb_deferred(h, &mut st, chain).await?;
+                // An open fill's chain: its newest snapshot stands in, and the feed's first carry fills from here.
+                if b.until.is_none() {
+                    st.listed.insert(chain, b.next);
+                }
             }
             Got::Status(401) => return Err(refused(&path, 401)),
+            // An open fill's chain with no group any more (a purged repository): nothing is owed.
+            Got::Status(404) if b.until.is_none() => {
+                st.backfill.remove(&chain);
+            }
             // Retried on the next pass.
             Got::Status(_) => r.more = true,
         }
@@ -1218,6 +1346,8 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
     }
 
     if (r.backfilled + r.packs + r.snapshots + r.existed + r.missed + r.probes + r.deleted + r.stripped > 0
+        || r.walked + r.backfilled_to > 0
+        || (st.walk, st.walked) != (walk_before, walked_before)
         || st.copy_turn != turn_before
         || st.copying != copying_before)
         && h.put_state(&st.encode(), etag.as_deref()).await?.is_none()

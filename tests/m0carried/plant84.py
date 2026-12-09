@@ -84,7 +84,7 @@ MUTANTS = [
      '#[serde(default, skip_serializing_if = "Option::is_none")]\n    pub archive', '#[serde(skip)]\n    pub archive', GIT),
     # The routes.
     ("an org token reads the feed", EXP,
-     "(Route::Batches { .. }, _) if !covers(ChainId::Release) => Err(ExportError::NotFound),", '', GIT),
+     "(Route::Batches { .. } | Route::Chains { .. }, _) if !covers(ChainId::Release) => Err(ExportError::NotFound),", '', GIT),
     ("a batches page ignores its byte cap", EXP,
      'held < BATCHES_PAGE && (held == 0 || bytes < BATCHES_PAGE_BYTES)', 'held < BATCHES_PAGE', GIT),
     ("an archive read starts at the object's first row", EXP,

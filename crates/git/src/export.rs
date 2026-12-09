@@ -10,7 +10,7 @@
 //!   and skips none.
 //! - **Bodies.** An `ExportObject`, an entries page, and a snapshot are `application/octet-stream` frames
 //!   (`frame`): a 4-byte big-endian length, the stored bytes, and their SHA-256.
-//! - **The endpoints.** `Route::parse` maps a path and query to one of the four, with the design's errors: a bad
+//! - **The endpoints.** `Route::parse` maps a path and query to one of the endpoints, with the design's errors: a bad
 //!   cursor is 422, a range past retention 410, and a chain outside the token's scope 404 (`ExportError`); `serve`
 //!   answers the read routes from an `ExportSource`, which the edge backs with a follower, never the leader.
 
@@ -410,11 +410,16 @@ pub fn decode_object(b: &[u8]) -> Result<ExportObject, String> {
     Ok(ExportObject { batch: head.batch, entries })
 }
 
-/// One of the four export endpoints, parsed from its path below `/api/graftyard/v1/export` and its query.
+/// One of the export endpoints, parsed from its path below `/api/graftyard/v1/export` and its query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     Batches {
         after: FeedPosition,
+    },
+    /// `GET export/chains?slot=<n>` (F342): every chain the install has a group for, one registry slot a page
+    /// (`chain_slot`), so a vault learns chains the feed never carried. Install scope only, as the feed.
+    Chains {
+        slot: u64,
     },
     /// `stripped`: `&stripped=1`, the vault's backfill (F339). An archived entry whose inline packs GC deleted is
     /// served as `STRIPPED_ROW` and its `StrippedRow` rather than 410 for the page; without it nothing changes.
@@ -513,6 +518,13 @@ impl Route {
                 };
                 Route::Batches { after }
             }
+            ["", "chains"] => {
+                let slot = match q("slot") {
+                    None => 0,
+                    Some(v) => v.parse().map_err(|_| ExportError::BadCursor(format!("slot {v:?}")))?,
+                };
+                Route::Chains { slot }
+            }
             ["", "chains", c, "entries"] => {
                 let limit = match q("limit") {
                     None => ENTRIES_PAGE,
@@ -577,7 +589,7 @@ impl Route {
         match self {
             Route::Entries { chain, .. } | Route::Snapshots { chain, .. } => Some(*chain),
             Route::Pack { network, .. } => Some(ChainId::Network(*network)),
-            Route::Batches { .. } | Route::RevokeToken => None,
+            Route::Batches { .. } | Route::Chains { .. } | Route::RevokeToken => None,
         }
     }
 }
@@ -704,6 +716,8 @@ pub trait ExportSource {
     /// A stored pack's checksum and bytes, by its network and id: `None` when no `Committed` marker names it, so an
     /// uncommitted or swept pack is never served.
     fn pack(&self, network: graftyard_types::NetworkId, id: PackId) -> Option<(Digest, Vec<u8>)>;
+    /// The chains slot `slot` of the chain list names, and how many slots the list has (`chain_slot`).
+    fn chains(&self, slot: u64) -> Result<(Vec<ChainId>, u64), ExportError>;
 }
 
 /// What the edge read for one request, as a source for `serve`: it reads asynchronously from members and buckets
@@ -714,6 +728,8 @@ pub struct Prefetched {
     pub log: Option<StoredLog>,
     pub snapshots: Vec<R2Key>,
     pub snapshot_bytes: BTreeMap<R2Key, Vec<u8>>,
+    pub chains: Vec<ChainId>,
+    pub slots: u64,
 }
 
 impl ExportSource for Prefetched {
@@ -738,6 +754,9 @@ impl ExportSource for Prefetched {
     /// The edge streams packs itself (`in_scope`, then the marker and the bucket).
     fn pack(&self, _network: graftyard_types::NetworkId, _id: PackId) -> Option<(Digest, Vec<u8>)> {
         None
+    }
+    fn chains(&self, _slot: u64) -> Result<(Vec<ChainId>, u64), ExportError> {
+        Ok((self.chains.clone(), self.slots))
     }
 }
 
@@ -1111,6 +1130,19 @@ pub fn swept(
     rows.iter().filter(|r| r.sites.first() == Some(&site) && !ROUND_PROBES.contains(&r.chain)).collect()
 }
 
+/// The registry slot `(site, shard)` page `slot` of the chain list reads (`Route::Chains`), over the site table's
+/// `sites` sites in its order, as `sweep_slots` numbers them; `None` past the last, `REGISTRY_SHARDS` · `sites`.
+pub fn chain_slot(slot: u64, sites: usize) -> Option<(usize, u8)> {
+    let per = u64::from(graftyard_types::REGISTRY_SHARDS);
+    (slot < per * sites as u64).then(|| ((slot / per) as usize, (slot % per) as u8))
+}
+
+/// The chains a chain-list slot names, from site `site`'s registry rows: each on the site its row names first, as
+/// the sweep reads them (`swept`), so a walk of every slot names each chain once, whichever sites hold it (F342).
+pub fn listed(rows: &[graftyard_types::RegistryRow], site: graftyard_types::SiteId) -> Vec<ChainId> {
+    rows.iter().filter(|r| r.sites.first() == Some(&site)).map(|r| r.chain).collect()
+}
+
 /// The commit indexes a round plans from: each chain's leader report, raised by a probe of a non-leader's commit, the
 /// higher winning, so a chain no leader reports is planned from its probe and a report is never moved back.
 pub fn with_probes(reports: &[(ChainId, Index)], probes: &[(ChainId, Index)]) -> Vec<(ChainId, Index)> {
@@ -1145,12 +1177,13 @@ pub struct ExportReply {
 }
 
 /// A route's chain (`Route::chain`) outside the token's scope answers 404, before any read: the edge streams packs
-/// itself and checks this first, as `serve` does. The feed (`Batches`) names every chain of the install, so only a
+/// itself and checks this first, as `serve` does. The feed (`Batches`) and the chain list (`Chains`) name every chain
+/// of the install, so only a
 /// token that covers every chain reads it; `covers(ChainId::Release)` holds only for such a token
 /// (`graftyard_identity::export_token::covers`), so an org's token reads its chains' entries and never the feed.
 pub fn in_scope(route: &Route, covers: &dyn Fn(ChainId) -> bool) -> Result<(), ExportError> {
     match (route, route.chain()) {
-        (Route::Batches { .. }, _) if !covers(ChainId::Release) => Err(ExportError::NotFound),
+        (Route::Batches { .. } | Route::Chains { .. }, _) if !covers(ChainId::Release) => Err(ExportError::NotFound),
         (_, Some(c)) if !covers(c) => Err(ExportError::NotFound),
         _ => Ok(()),
     }
@@ -1185,6 +1218,16 @@ pub fn serve(
             let next = full.then(|| {
                 next_link(root, &format!("{EXPORT_PREFIX}/batches"), &format!("after={}", last.expect("a page").text()))
             });
+            Ok(reply(body, next))
+        }
+        Route::Chains { slot } => {
+            let (chains, slots) = src.chains(*slot)?;
+            let mut body = Vec::new();
+            for c in chains {
+                frame(&mut body, c.to_string().as_bytes());
+            }
+            let next = (slot + 1 < slots)
+                .then(|| next_link(root, &format!("{EXPORT_PREFIX}/chains"), &format!("slot={}", slot + 1)));
             Ok(reply(body, next))
         }
         Route::Entries { chain, from, limit, stripped } => {
@@ -1299,6 +1342,15 @@ mod tests {
         let rows = [row(repo(1), &[1, 0, 2]), row(repo(2), &[0, 1, 2]), row(ChainId::Release, &[0, 1, 2])];
         let got: Vec<ChainId> = swept(&rows, SiteId(0)).into_iter().map(|r| r.chain).collect();
         assert_eq!(got, vec![repo(2)]);
+        // The chain list (F342) pages the same slots and names `Release` too, on its first site's slot only.
+        assert_eq!(
+            (chain_slot(0, 3), chain_slot(65, 3), chain_slot(191, 3), chain_slot(192, 3)),
+            (Some((0, 0)), Some((1, 1)), Some((2, 63)), None)
+        );
+        assert_eq!(
+            (listed(&rows, SiteId(0)), listed(&rows, SiteId(1))),
+            (vec![repo(2), ChainId::Release], vec![repo(1)])
+        );
         let merged = with_probes(
             &[(repo(1), Index(9)), (repo(2), Index(4))],
             &[(repo(1), Index(7)), (repo(2), Index(6)), (ChainId::Ids, Index(3))],
@@ -1764,6 +1816,10 @@ mod tests {
             Ok(Route::Pack { network: NetworkId(DbId(77)), id, from: 0 })
         );
         assert_eq!(p("DELETE", "/api/graftyard/v1/export/token", &[]), Ok(Route::RevokeToken));
+        assert_eq!(p("GET", "/api/graftyard/v1/export/chains", &[]), Ok(Route::Chains { slot: 0 }));
+        assert_eq!(p("GET", "/api/graftyard/v1/export/chains", &[("slot", "65")]), Ok(Route::Chains { slot: 65 }));
+        assert_eq!(p("GET", "/api/graftyard/v1/export/chains", &[("slot", "x")]).map_err(|e| e.status()), Err(422));
+        assert_eq!(p("DELETE", "/api/graftyard/v1/export/chains", &[]).map_err(|e| e.status()), Err(405));
         // F242's resumable reads: a pack from a byte, a snapshot's listing, and one snapshot object from a byte.
         assert_eq!(
             p("GET", &format!("/api/graftyard/v1/export/packs/{id}"), &[("network", "77"), ("from", "8388608")]),
