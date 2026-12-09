@@ -720,7 +720,7 @@ async fn batch(h: &Rc<Host<Repo>>, sql: &SqlStorage, mut job: Job) -> Result<boo
                 }
                 let need: u64 = job.tiers.iter().map(|t| t.size).sum();
                 let db = crate::split::db_bytes(h).max(0.0) as u64;
-                let split_at = crate::split::split_at(job.chain);
+                let split_at = crate::split::split_at(h, job.chain);
                 if !stage_fits(db, need, split_at) {
                     note(
                         h,
@@ -860,7 +860,7 @@ async fn audit_batch(
         }
         let need: u64 = job.tiers.iter().map(|t| t.size).sum();
         let db = crate::split::db_bytes(h).max(0.0) as u64;
-        let split_at = crate::split::split_at(job.chain);
+        let split_at = crate::split::split_at(h, job.chain);
         if !stage_fits(db, need, split_at) {
             return Err(err(format!(
                 "too large to stage: {need} bytes of snapshot on a member of {db} bytes, SPLIT_AT {split_at} (F52)"

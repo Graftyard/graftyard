@@ -1305,7 +1305,7 @@ impl Family for Repo {
                         .await,
                 )
             }
-            // Test installs: this chain's `SPLIT_AT` in this isolate (`crate::split::set_split_at`).
+            // Test installs: this chain's `SPLIT_AT` on this member, kept in its storage (`crate::split::set_split_at`).
             #[cfg(feature = "test-faults")]
             "/bench_seed" if body.get("splitAt").is_some() => {
                 let chain = host.core.borrow().as_ref().map(|c| c.join.chain);
@@ -1313,7 +1313,7 @@ impl Family for Repo {
                 Some(
                     chain
                         .ok_or_else(|| worker::Error::RustError("not joined".into()))
-                        .map(|c| crate::split::set_split_at(c, &body["splitAt"])),
+                        .and_then(|c| crate::split::set_split_at(host, c, &body["splitAt"])),
                 )
             }
             // Test installs: this isolate's archive cap in place of `LOG_MAX_BYTES` (`crate::archive`).

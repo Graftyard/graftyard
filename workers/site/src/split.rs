@@ -54,9 +54,6 @@ thread_local! {
     static MISSED: RefCell<Vec<(RepoId, String, Vec<Val>)>> = const { RefCell::new(Vec::new()) };
     /// The parent leader's alarm passes in a row on `WaitSnapshot`, for `git::split::seed_wait_note`.
     static SEED_WAITS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// Test installs: `SPLIT_AT` by chain (`set_split_at`).
-    #[cfg(feature = "test-faults")]
-    static SPLIT_AT_FOR: RefCell<HashMap<ChainId, u64>> = RefCell::new(HashMap::new());
 }
 
 /// `ctx.storage.sql.databaseSize` as the `f64` the runtime returns: workers-rs 0.8.7's `database_size()` is
@@ -447,7 +444,10 @@ async fn run(h: &Rc<Host<Repo>>, repo: RepoId) -> std::result::Result<bool, Stri
             }
             let f = &c.m.group_fold().fold;
             let bytes = db_bytes(h).max(0.0) as u64;
-            (git::split::plan(&*f.core, &f.meta, bytes, split_at(c.join.chain), view.as_ref()), c.join.record.clone())
+            (
+                git::split::plan(&*f.core, &f.meta, bytes, split_at(h, c.join.chain), view.as_ref()),
+                c.join.record.clone(),
+            )
         };
         // A split waiting for a seed snapshot logs every SEED_WAIT_PASSES passes and keeps waiting.
         let waits = if step == SplitStep::WaitSnapshot { SEED_WAITS.with(|w| w.get() + 1) } else { 0 };
@@ -490,25 +490,40 @@ async fn run(h: &Rc<Host<Repo>>, repo: RepoId) -> std::result::Result<bool, Stri
     }
 }
 
-/// Test installs: `SPLIT_AT` for one chain in this isolate (`/bench_seed {"splitAt": n}`), so a hosted smoke splits a
-/// group of a few hundred MB. Only `MetaSplit` reads it; every later step follows the fold.
+/// Test installs: `SPLIT_AT` for one chain (`/bench_seed {"splitAt": n}`, `null` clears it), so a hosted smoke splits a
+/// group of a few hundred MB and BF-89's `room` makes a member refuse a reset's staging. Kept in the member's own
+/// storage (`me`, `split_at:<chain>`), because an isolate restart between the call and the step that reads it emptied
+/// the isolate's map on graft-m7q's seventh start and the reset prepared with no `Room` refusal
+/// (`tests/m7/results/m7-wp17-bf89-hosted-plan.md`). It is read from the row each time: no isolate state, which
+/// members of one chain in one isolate would share.
 #[cfg(feature = "test-faults")]
-pub fn set_split_at(chain: ChainId, v: &Value) -> Value {
+pub fn set_split_at(h: &Host<Repo>, chain: ChainId, v: &Value) -> Result<Value> {
     let at = v.as_u64();
-    SPLIT_AT_FOR.with(|m| match at {
-        Some(n) => m.borrow_mut().insert(chain, n),
-        None => m.borrow_mut().remove(&chain),
-    });
+    let sql = h.state.storage().sql();
+    let key = format!("split_at:{chain}");
+    match at {
+        Some(n) => {
+            sql.exec("INSERT OR REPLACE INTO me (k, v) VALUES (?, ?)", vec![key.into(), n.to_string().into()])?
+        }
+        None => sql.exec("DELETE FROM me WHERE k = ?", vec![key.into()])?,
+    };
     CHECKED.with(|c| c.borrow_mut().clear());
-    json!({ "splitAt": at })
+    Ok(json!({ "splitAt": at }))
 }
 
-pub(crate) fn split_at(chain: ChainId) -> u64 {
+/// The member's `SPLIT_AT`: a test install's override for its chain (`set_split_at`), else `git::split::SPLIT_AT`.
+pub(crate) fn split_at(h: &Host<Repo>, chain: ChainId) -> u64 {
     #[cfg(feature = "test-faults")]
-    if let Some(n) = SPLIT_AT_FOR.with(|m| m.borrow().get(&chain).copied()) {
-        return n;
+    {
+        let q = "SELECT v FROM me WHERE k = ?";
+        let at = rows(&h.state.storage().sql(), q, vec![format!("split_at:{chain}").into()])
+            .ok()
+            .and_then(|r| r.first().and_then(|r| text(&r[0]).ok()).and_then(|v| v.parse().ok()));
+        if let Some(n) = at {
+            return n;
+        }
     }
-    let _ = chain;
+    let _ = (h, chain);
     git::split::SPLIT_AT
 }
 
@@ -522,7 +537,7 @@ pub fn needs_leader(fold: &git::repo::RepoFold, bytes: u64, split_at: u64) -> bo
 pub fn leader_due(h: &Rc<Host<Repo>>) -> bool {
     let bytes = db_bytes(h).max(0.0) as u64;
     let core = h.core.borrow();
-    core.as_ref().is_some_and(|c| needs_leader(&c.m.group_fold().fold, bytes, split_at(c.join.chain)))
+    core.as_ref().is_some_and(|c| needs_leader(&c.m.group_fold().fold, bytes, split_at(h, c.join.chain)))
 }
 
 async fn record_on(h: &Rc<Host<Repo>>, x: SplitEntry) -> std::result::Result<(), String> {

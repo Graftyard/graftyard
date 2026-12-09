@@ -689,7 +689,16 @@ const steps = {
     const l = await leader();
     const site = Number(process.env.ROOM_SITE ?? [0, 1, 2].filter((s) => s !== l).at(-1));
     const s0 = await size(site);
-    await member(site, "/bench_seed", { splitAt: Math.ceil(s0.dbBytes) + 1 });
+    // 5% above its SQLite: the reset's snapshots need more than half that room (a slimmed parent's 278 KB on 4.1 MB,
+    // start 6; an unsplit one's are most of its SQLite), so the prepare refuses `Room`, and the room's writes stay
+    // under it, so this voter has no split to start should it lead an unsplit group (the scoped row runs no splits).
+    await member(site, "/bench_seed", { splitAt: Math.ceil(s0.dbBytes * 1.05) });
+    // The bed's proof that the override outlives an isolate (the seventh start's member recycled between this call and
+    // the prepare): ROOM_RESTART restarts the bed's workerd here.
+    if (BED && process.env.ROOM_RESTART) {
+      execFileSync("bash", ["-c", process.env.ROOM_RESTART], { stdio: "ignore", timeout: 300_000 });
+      out({ restarted: true });
+    }
     const before = await settled();
     const t = await mark();
     await writes("room");
@@ -716,7 +725,9 @@ const steps = {
     // The lead's ruling: the deep fold audit on the parent and the child (its refold against each fold's own digest
     // at the refold's index), and every voter's committed `/log` digests equal at every index they share.
     const res = {};
-    for (const chain of [CHAIN, CHILD]) {
+    // The child only when the parent is split: the scoped row after the seventh start runs no splits.
+    const split = !!(await size(await leader()))?.split?.state?.child;
+    for (const chain of split ? [CHAIN, CHILD] : [CHAIN]) {
       const l = await leader(chain);
       const t0 = Date.now();
       const start = await member(l, "/fold", { audit: { start: true, force: true, deep: true } }, chain);
