@@ -429,8 +429,9 @@ impl DurableObject for Registry {
                 Response::from_json(&serde_json::json!({ "next": rows.first().map(|r| r.next.clone()), "last": last }))
             }
             // The change feed (`crate::export_feed`), held only by the feed site's object `export`: each leader's
-            // newest commit report, kept only when higher (`export::report_newer`), and the last round's start, which
-            // `export::round_due` paces. One object serves one request at a time, so a claim is one step.
+            // newest commit report, kept only when higher (`export::report_newer`), and the last round's start and
+            // its lease, which `export::round_due` paces. One object serves one request at a time, so a claim is one
+            // step.
             (Method::Put, "/export_report") => {
                 #[derive(Deserialize)]
                 struct Held {
@@ -515,12 +516,20 @@ impl DurableObject for Registry {
                 if export_held(&sql)? {
                     return Response::from_json(&serde_json::json!({ "due": false, "held": true }));
                 }
+                #[derive(Deserialize)]
+                struct Lease {
+                    at: i64,
+                }
+                sql.exec(crate::export_feed::LEASE_SCHEMA, None)?;
                 let now = crate::now_ms();
                 let last: Vec<Last> = sql.exec(crate::export_feed::ROUND_LAST, None)?.to_array()?;
-                if !graftyard_git::export::round_due(last.first().map(|l| l.last as u64), now) {
-                    return Response::from_json(&serde_json::json!({ "due": false }));
+                let lease: Vec<Lease> = sql.exec(crate::export_feed::LEASE_GET, None)?.to_array()?;
+                let (last, lease) = (last.first().map(|l| l.last as u64), lease.first().map(|l| l.at as u64));
+                if !graftyard_git::export::round_due(last, lease, now) {
+                    return Response::from_json(&serde_json::json!({ "due": false, "leased": lease.is_some() }));
                 }
                 sql.exec(crate::export_feed::ROUND_PUT, vec![(now as i64).into()])?;
+                sql.exec(crate::export_feed::LEASE_PUT, vec![(now as i64).into()])?;
                 // The sweep's round number: this round's, then the next one's for the next claim.
                 #[derive(Deserialize)]
                 struct Sweep {
@@ -553,8 +562,15 @@ impl DurableObject for Registry {
                     })
                     .collect();
                 Response::from_json(
-                    &serde_json::json!({ "due": true, "reports": reports, "sweep": sweep, "slot": slot, "audit": pos.left }),
+                    &serde_json::json!({ "due": true, "reports": reports, "sweep": sweep, "slot": slot, "audit": pos.left, "lease": now }),
                 )
+            }
+            // A round's end (`crate::export_feed::kick`), wrote or failed: its own lease goes, never a later round's.
+            (Method::Delete, "/export_round") => {
+                sql.exec(crate::export_feed::LEASE_SCHEMA, None)?;
+                let lease: i64 = query(&url, "lease")?.parse().map_err(|_| Error::RustError("lease".into()))?;
+                sql.exec(crate::export_feed::LEASE_END, vec![lease.into()])?;
+                Response::from_json(&serde_json::json!({ "ended": true }))
             }
             (Method::Get, "/sweep") | (Method::Put, "/sweep") => {
                 #[derive(Deserialize)]

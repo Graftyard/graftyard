@@ -16278,3 +16278,52 @@ graft-ops' own builds under a real genesis, with no `GRAFTYARD_ACTIVITY` on any 
   moves into the group's `decide`, with an activation point, counting the edge's release beside the sites'.
 - **A switch the view turned on breaks a member that reads its format:** rule 3's check missed a reader, so that
   reader joins `check_reported`.
+
+### `feed-round-lease`: a feed round holds a lease until it ends, and the feed's readers skip an object that only repeats their cursors, 2026-12-09
+
+**Status.** F341 (`decisions/OPEN-QUESTIONS.md`), built at $0 on the lead's ruling of 2026-12-09 (T-01a17bda). No
+format version, R number, repository or wire change. The site's half ships on the next site day and the vault's on
+the next vault deploy; until the vault's ships, a repeat already written still stops it. Plant 386.
+
+**Finding.** On graft-m2b's bf87x row the export bucket held `export/000029946915/0000000002` (11:16:14Z) and
+`export/000029946916/0000000000` (11:16:31Z), naming the same 11 chains and ranges (`repo:131296` 5075..5098 and the
+rest); `000029946916/0000000001` started `repo:131296` at 5099. The vault's `check_object` refused the second as a
+repeat and stopped there for good. The `export_round` claim blocked a second round only `round_due`'s
+`FEED_EVERY_MS` less a second (9 s) after the last claim, and a round there took about 18 s: the cron's kick claimed a
+second round that read `export-state` before the first wrote its object, planned the same batch, and wrote it under
+the next minute's seq 0, where the create-only put found no key.
+
+**Decision.**
+- **Writer.** The claim also takes a lease (`export_lease`, its own table in the feed site's `export` object), and
+  `round_due` refuses while a lease is held and younger than `ROUND_LEASE_MS` (60 s [guess]). `export_feed::kick`
+  ends its own lease (`DELETE /export_round?lease=`) once the round wrote or failed, before it sends the next round's
+  message; an older round's end never clears a newer lease. A round that dies holding it frees it when it expires,
+  and the next round's fold (`FeedState::recover`) takes in any object it wrote. `next_round_delay_s` is unchanged.
+- **Readers.** An object whose every chain ends at or below the reader's cursor (`export::repeats`) is skipped: the
+  vault stores nothing from it, moves its position past it, and names it once in its pass line (`repeated=`). A
+  partial overlap or a gap is still refused (`check_object`). A lifeboat already ignored rows below its copy's next
+  index, and a restore reads only what the vault stored, so neither changes.
+
+**Why.** Two rounds at once is the cause; the lease removes it at the one place rounds start. The readers' skip only
+relaxes a refusal, so no history already written meets a new one, and it unsticks a vault that met a repeat before
+the site's half shipped.
+
+**What it beat.**
+- **A longer `round_due` period.** Any fixed bar loses to a round slower than it, and it would also hold back the next
+  round after a short one.
+- **Planning from the newest listed key instead of `export-state`.** The second round still starts before the first
+  writes.
+- **Deleting the repeat.** The bucket is create-only by design, and a reader past it would see it anyway.
+
+**Evidence.** [measured, native, $0] `crates/git/tests/export.rs`,
+`a_claim_during_an_unfinished_round_writes_no_second_object` (fails on the old claim with the same batch written
+twice); `workers/vault/tests/vault.rs`, `a_repeated_feed_object_is_skipped_and_the_next_is_applied` (fails on the old
+vault with "entries 1..+24 where the feed needs 25..=24"); `lifeboat/tests/puller.rs`; `sql_prepares`. Plant 386.
+[measured, local workerd, $0] `bash tests/exportbed/run.sh` (a claim during an open lease is refused, its end frees
+the next) and `bash tests/vaultbed/run.sh`. [measured, read-only, $0] graft-m3f's export bucket, 3,486 objects from
+2026-12-02 11:43Z to 2026-12-03 00:25Z, holds no repeat, partial overlap or gap.
+
+**Flip.**
+- **A hosted install that writes a repeat with this build:** two rounds still met (a lease ended by the wrong round,
+  or a round past `ROUND_LEASE_MS`), so the round checks its lease before its put and gives up when it lost it.
+- **Rounds that run past 60 s:** `ROUND_LEASE_MS` rises past the slowest measured round.

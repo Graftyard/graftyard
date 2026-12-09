@@ -61,6 +61,11 @@ fn the_feed_then_stale_edge_pulls_then_the_feed_again_skip_nothing() {
     assert_eq!((p.held.get(a), p.held.get(b)), (Index(7), Index(3)));
     // An object at or before the position is ignored.
     assert!(p.take_object(&object(1, &[(a, 4, 7)]), now + 6_000).unwrap().is_empty());
+    // A later object that repeats ranges the copy holds (F341: two overlapping feed rounds) moves nothing and stops
+    // nothing; the next object is taken.
+    assert!(p.take_object(&object(2, &[(a, 4, 7), (b, 3, 3)]), now + 7_000).unwrap().is_empty());
+    let got = p.take_object(&object(3, &[(a, 8, 8)]), now + 8_000).unwrap();
+    assert_eq!(got.iter().map(|r| (r.chain, r.first)).collect::<Vec<_>>(), [(a, Index(8))]);
 }
 
 /// A chain whose feed rows start past the copy's next index (first carried past index 1, or the copy fell behind) is

@@ -105,6 +105,15 @@ export default class extends site {
       const r = await env.REGISTRY_0.getByName("export").fetch(`https://registry/export_hold${url.search}`, { method: "POST" });
       return new Response(await r.text(), { status: r.status });
     }
+    // `feed-round-lease` (F341): the `export` object's round claim as `export_feed::kick` sends it (`POST
+    // /export_round`), or with `?lease=` the round's end (`DELETE`), and the answer.
+    if (url.pathname === "/claim") {
+      const lease = url.searchParams.get("lease");
+      const r = await env.REGISTRY_0.getByName("export").fetch(
+        lease ? `https://registry/export_round?lease=${lease}` : "https://registry/export_round?sites=3",
+        { method: lease ? "DELETE" : "POST" });
+      return new Response(await r.text(), { status: r.status });
+    }
     // `/campaign` on one member of a chain (`?site=`): a follower that wins starts a new term with a noop, as a restarted
     // leader that resumed did on graft-m3f d2.
     if (url.pathname === "/campaign") {

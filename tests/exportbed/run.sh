@@ -264,8 +264,19 @@ print("ok    noop term: no report, no alarm, no round" if ok else "", end="")
 sys.exit(0 if ok else 1)
 PY
 echo
+# `feed-round-lease` (F341): a claim holds a lease until its round ends, so a claim past the period while it is open is
+# refused (graft-m2b's 18 s rounds met a kick 9 s in and wrote one batch twice); the round's end frees it. The queued
+# rounds' gaps above also fail if a round never ends its lease, which would hold the next off ROUND_LEASE_MS.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do c1=$(u "/claim"); grep -q '"due":true' <<<"$c1" && break; sleep 2; done
+lease=$(python3 -c 'import json,sys; v=json.loads(sys.argv[1]); print(v.get("lease") or "")' "$c1")
+[ -n "$lease" ] && grep -q '"due":true' <<<"$c1" || { echo "FAIL: the bed's own claim was not due: ${c1:0:80}"; ok=0; }
+sleep 10; c2=$(u "/claim"); echo "claim during the lease, 10 s on: $c2"
+if grep -q '"due":false' <<<"$c2" && grep -q '"leased":true' <<<"$c2"; then echo "ok    an open lease refuses a claim past the period"
+else echo "FAIL: a claim during an open lease was not refused"; ok=0; fi
+u "/claim?lease=$lease" >/dev/null; c3=$(u "/claim"); echo "claim after the end: ${c3:0:60}"
+grep -q '"due":true' <<<"$c3" && echo "ok    the ended lease frees the next claim" || { echo "FAIL: an ended lease still refused"; ok=0; }
 grep -E "export (feed|report)|does not decode" "$B/dev.log" | sed 's/^/log: /' | head -8
-if grep -qE "export report .*Error|round claim failed|export feed round failed|does not decode|report was not dropped" "$B/dev.log"; then
+if grep -qE "export report .*Error|round claim failed|export feed round failed|does not decode|report was not dropped|lease was not ended" "$B/dev.log"; then
   echo "FAIL: the feed logged an error"; ok=0
 fi
 n=$(grep -c 'out of bounds\|RuntimeError' "$B/dev.log"); echo "wasm traps: $n"; [ "$n" = 0 ] || ok=0
