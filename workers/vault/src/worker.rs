@@ -2,8 +2,10 @@
 //! (`EXPORT_TOKEN`, a secret `graftyard vault init` writes), and the `VAULT` bucket.
 //!
 //! - **Copies stream.** A pack or snapshot object goes into a multipart upload in `PART_BYTES` parts as it arrives,
-//!   checked as it goes (`PackCheck`, `SnapshotReader`), and the upload completes only once the check passed; a
-//!   failed check aborts it, so a bad copy never becomes an object the lock would keep, and no object is held whole.
+//!   checked as it goes (`crate::copy`), and the upload completes only once the check passed; a failed check aborts
+//!   it, so a bad copy never becomes an object the lock would keep, and no object is held whole. A copy still going
+//!   when the invocation's `PASS_BUDGET_MS` runs out stops at a part boundary, and the next pass resumes it by its
+//!   upload id (F242).
 //! - **Create-only.** Every put but the state's carries `If-None-Match: *` and the object's SHA-256 as `sha256`
 //!   metadata, and a copy first HEADs its key, so a pass never overwrites what an earlier one stored. R2 checks a lock
 //!   rule before the precondition, so a repeated put under a lock fails with `ObjectLockedByBucketPolicy` rather than
@@ -11,8 +13,8 @@
 //!   completion judge the key by HEAD instead (`taken`): the same object moves on, another one fails. The state is
 //!   written on its etag.
 //! - **Triggers.** The `* * * * *` cron runs passes for up to `POLL_FOR_MS`, one every `POLL_EVERY_MS` while the last
-//!   found nothing left, back to back while it did. Each pass logs one line (`Report::line`), as an error when the
-//!   feed lags past `LAG_ALARM_MS` or a copy was missed.
+//!   found nothing left, back to back while it did and the invocation's `PASS_BUDGET_MS` lasts. Each pass logs one
+//!   line (`Report::line`), as an error when the feed lags past `LAG_ALARM_MS` or a copy was missed.
 //! - **Status.** Each invocation ends by writing what it saw to the unlocked `STATUS_KEY`
 //!   (`graftyard_release::status::VaultStatus`), and `GET /status` with `Authorization: Bearer <STATUS_TOKEN>` answers
 //!   it, so the install's `graft-ops` pages on it through the install's pager (`decisions/DECISIONS.md`,
@@ -22,7 +24,7 @@ use futures_util::StreamExt;
 use graftyard_types::{ChainId, Digest, Index, NetworkId, Timestamp};
 use worker::*;
 
-use crate::{Copied, Got, Held, Host, PART_BYTES, PackCheck, SnapPart, SnapshotReader, Taken, taken};
+use crate::{Chunks, Got, Held, Host, PART_BYTES};
 use graftyard_git::pack::PackId;
 use graftyard_release::status::{self, VaultStatus};
 
@@ -63,72 +65,17 @@ impl Live {
         Ok(Some(Held { size: o.size(), sha256: o.custom_metadata().map_err(err)?.remove("sha256") }))
     }
 
-    /// An upload that would not complete, judged by what holds its key: a lock rule refuses completing an upload whose
-    /// key an earlier pass already wrote, which is the same object only if `taken` says so.
-    async fn finished(
-        &self,
-        up: Upload,
-        key: &str,
-        len: u64,
-        sha256: Option<&Digest>,
-    ) -> std::result::Result<Copied, String> {
-        let Err(e) = up.finish().await else { return Ok(Copied::Stored) };
-        match taken(self.held(key).await?, len, sha256) {
-            Taken::Same => Ok(Copied::Exists),
-            Taken::Different(why) => Ok(Copied::Corrupt(format!("{key} holds another object: {why}"))),
-            Taken::Absent => Err(format!("{key}: {e}")),
-        }
+    fn upload(&self, key: &str, upload: &str) -> std::result::Result<MultipartUpload, String> {
+        self.bucket.resume_multipart_upload(key, upload).map_err(err)
     }
 }
 
-/// One object written as it streams: parts of `PART_BYTES` into a multipart upload, completed by `finish`.
-struct Upload {
-    up: MultipartUpload,
-    parts: Vec<UploadedPart>,
-    buf: Vec<u8>,
-}
+/// A copy's read as it streams.
+pub(crate) struct Body(ByteStream);
 
-impl Upload {
-    async fn start(b: &Bucket, key: &str, sha256: Option<&Digest>) -> std::result::Result<Upload, String> {
-        let mut c = b.create_multipart_upload(key);
-        if let Some(d) = sha256 {
-            c = c.custom_metadata(
-                [("sha256".to_string(), d.hex())].into_iter().collect::<std::collections::HashMap<_, _>>(),
-            );
-        }
-        let up = c.execute().await.map_err(err)?;
-        Ok(Upload { up, parts: Vec::new(), buf: Vec::with_capacity(PART_BYTES) })
-    }
-
-    async fn push(&mut self, mut chunk: &[u8]) -> std::result::Result<(), String> {
-        while !chunk.is_empty() {
-            let n = (PART_BYTES - self.buf.len()).min(chunk.len());
-            self.buf.extend_from_slice(&chunk[..n]);
-            chunk = &chunk[n..];
-            if self.buf.len() == PART_BYTES {
-                self.flush().await?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn flush(&mut self) -> std::result::Result<(), String> {
-        let n = self.parts.len() as u16 + 1;
-        let part = std::mem::replace(&mut self.buf, Vec::with_capacity(PART_BYTES));
-        self.parts.push(self.up.upload_part(n, part).await.map_err(err)?);
-        Ok(())
-    }
-
-    async fn finish(mut self) -> std::result::Result<(), String> {
-        if !self.buf.is_empty() || self.parts.is_empty() {
-            self.flush().await?;
-        }
-        self.up.complete(self.parts).await.map_err(err)?;
-        Ok(())
-    }
-
-    async fn abort(self) {
-        let _ = self.up.abort().await;
+impl Chunks for Body {
+    async fn next(&mut self) -> Option<std::result::Result<Vec<u8>, String>> {
+        self.0.next().await.map(|c| c.map_err(err))
     }
 }
 
@@ -146,114 +93,44 @@ impl Host for Live {
         Ok(Got::Ok { body: r.bytes().await.map_err(err)?, more })
     }
 
-    async fn copy_pack(
-        &self,
-        network: NetworkId,
-        id: PackId,
-        checksum: Digest,
-        bytes: u64,
-    ) -> std::result::Result<Copied, String> {
-        let key = crate::pack_key(network, id);
-        match taken(self.held(&key).await?, bytes, Some(&checksum)) {
-            Taken::Same => return Ok(Copied::Exists),
-            Taken::Different(why) => return Ok(Copied::Corrupt(format!("{key} holds another object: {why}"))),
-            Taken::Absent => {}
-        }
-        let mut r = self.fetch(&format!("packs/{id}?network={}", network.0.0)).await?;
+    type Body = Body;
+
+    async fn open(&self, path: &str) -> std::result::Result<std::result::Result<Body, u16>, String> {
+        let mut r = self.fetch(path).await?;
         if r.status_code() != 200 {
-            return Ok(Copied::Status(r.status_code()));
+            return Ok(Err(r.status_code()));
         }
-        let mut check = PackCheck::new(checksum, bytes);
-        let mut up = Upload::start(&self.bucket, &key, Some(&checksum)).await?;
-        let mut body = r.stream().map_err(err)?;
-        while let Some(chunk) = body.next().await {
-            let chunk = match chunk {
-                Ok(c) => c,
-                Err(e) => {
-                    up.abort().await;
-                    return Err(err(e));
-                }
-            };
-            if !check.push(&chunk) {
-                break;
-            }
-            if let Err(e) = up.push(&chunk).await {
-                up.abort().await;
-                return Err(e);
-            }
-        }
-        if let Err(e) = check.done() {
-            up.abort().await;
-            return Ok(Copied::Corrupt(format!("{key}: {e}")));
-        }
-        self.finished(up, &key, bytes, Some(&checksum)).await
+        Ok(Ok(Body(r.stream().map_err(err)?)))
     }
 
-    async fn copy_snapshot(&self, chain: ChainId, at: Index) -> std::result::Result<Copied, String> {
-        let mut r = self.fetch(&format!("chains/{chain}/snapshots?at={}", at.0)).await?;
-        if r.status_code() != 200 {
-            return Ok(Copied::Status(r.status_code()));
+    fn part_bytes(&self) -> usize {
+        PART_BYTES
+    }
+
+    async fn up_start(&self, key: &str, sha256: Option<&Digest>) -> std::result::Result<String, String> {
+        let mut c = self.bucket.create_multipart_upload(key);
+        if let Some(d) = sha256 {
+            c = c.custom_metadata(
+                [("sha256".to_string(), d.hex())].into_iter().collect::<std::collections::HashMap<_, _>>(),
+            );
         }
-        let mut rd = SnapshotReader::default();
-        let mut out = Copied::Exists;
-        // The object being written, its key and length: `None` while skipping one the vault already holds.
-        let mut up: Option<(Upload, String, u64)> = None;
-        let mut body = r.stream().map_err(err)?;
-        while let Some(chunk) = body.next().await {
-            let parts = match chunk.map_err(err).and_then(|c| rd.push(&c)) {
-                Ok(p) => p,
-                Err(e) => {
-                    if let Some((u, ..)) = up.take() {
-                        u.abort().await;
-                    }
-                    return Err(e);
-                }
-            };
-            for p in parts {
-                match p {
-                    SnapPart::Start { key, len } => {
-                        if !crate::snapshot_of(&key, chain) {
-                            return Ok(Copied::Corrupt(format!("{key} is not a snapshot of {chain}")));
-                        }
-                        // A snapshot key names its range and digest, so an object of the frame's length there is it.
-                        up = match taken(self.held(&key).await?, len, None) {
-                            Taken::Same => None,
-                            Taken::Different(why) => {
-                                return Ok(Copied::Corrupt(format!("{key} holds another object: {why}")));
-                            }
-                            Taken::Absent => Some((Upload::start(&self.bucket, &key, None).await?, key, len)),
-                        };
-                    }
-                    SnapPart::Bytes(b) => {
-                        if let Some((u, ..)) = up.as_mut() {
-                            u.push(&b).await?;
-                        }
-                    }
-                    SnapPart::End { ok } => match (up.take(), ok) {
-                        (Some((u, key, len)), true) => match self.finished(u, &key, len, None).await? {
-                            Copied::Stored => out = Copied::Stored,
-                            Copied::Exists => {}
-                            other => return Ok(other),
-                        },
-                        (Some((u, ..)), false) => {
-                            u.abort().await;
-                            return Ok(Copied::Corrupt(format!(
-                                "a snapshot object of {chain} at {} fails its digest",
-                                at.0
-                            )));
-                        }
-                        (None, _) => {}
-                    },
-                }
-            }
+        Ok(c.execute().await.map_err(err)?.upload_id().await)
+    }
+
+    async fn up_part(&self, key: &str, upload: &str, n: u16, body: Vec<u8>) -> std::result::Result<String, String> {
+        Ok(self.upload(key, upload)?.upload_part(n, body).await.map_err(err)?.etag())
+    }
+
+    async fn up_complete(&self, key: &str, upload: &str, parts: &[(u16, String)]) -> std::result::Result<(), String> {
+        let parts = parts.iter().map(|(n, e)| UploadedPart::new(*n, e.clone()));
+        self.upload(key, upload)?.complete(parts).await.map_err(err)?;
+        Ok(())
+    }
+
+    async fn up_abort(&self, key: &str, upload: &str) {
+        if let Ok(u) = self.upload(key, upload) {
+            let _ = u.abort().await;
         }
-        if !rd.finished() {
-            if let Some((u, ..)) = up.take() {
-                u.abort().await;
-            }
-            return Err(format!("the snapshot of {chain} at {} ended mid-object", at.0));
-        }
-        Ok(out)
     }
 
     async fn pack_status(&self, network: NetworkId, id: PackId) -> std::result::Result<u16, String> {
@@ -339,9 +216,11 @@ impl Host for Live {
 /// Runs the invocation's passes and answers what the last one saw, for `STATUS_KEY`.
 async fn passes(live: &Live) -> VaultStatus {
     let start = Date::now().as_millis();
+    // One budget for the invocation's copies, since the cron's CPU limit is the invocation's (F242).
+    let deadline = Timestamp(start + crate::PASS_BUDGET_MS);
     let mut seen = VaultStatus { at: 0, lag_ms: None, behind_ms: None, missed: 0, undecoded: 0, error: None };
     loop {
-        match crate::pass(live).await {
+        match crate::pass_until(live, deadline).await {
             Ok((r, st)) => {
                 let line = r.line(&st);
                 if r.lag_ms.is_some_and(|l| l > crate::LAG_ALARM_MS) || st.missed > 0 || st.undecoded > 0 {
@@ -356,8 +235,12 @@ async fn passes(live: &Live) -> VaultStatus {
                 if r.lost {
                     return seen;
                 }
-                if r.more {
+                // Work left: at once while the budget lasts, else at the next invocation.
+                if r.more && Date::now().as_millis() < deadline.0 {
                     continue;
+                }
+                if r.more {
+                    return seen;
                 }
             }
             Err(e) => {

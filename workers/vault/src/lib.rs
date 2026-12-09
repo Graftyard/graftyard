@@ -16,8 +16,9 @@
 //!   `Identity`, and user-owned repositories included.
 //! - **Packs and snapshots.** Each repository entry is decoded (`absorb`): every stored pack it names is copied from
 //!   `packs/{id}?network=` and checked against the entry's `PackRef.checksum` before the object exists
-//!   (`PackCheck`); every snapshot an `Archived` names is copied from `snapshots?at=` and each object checked against
-//!   its frame's SHA-256 before it exists (`SnapshotReader`), so a bad copy is never locked in.
+//!   (`PackCheck`); every snapshot an `Archived` names is copied object by object from `snapshots?at=` and each object
+//!   folded to the digest its key names before it exists, so a bad copy is never locked in. A copy outlasting its
+//!   pass's budget resumes on the next pass from the bytes it uploaded (`copy`, F242).
 //! - **GC.** The vault deletes a pack no sooner than `RESTORE_WINDOW` after the install's GC deletes it. The install
 //!   deletes a stored pack only after a roll consumed it (`Compacted.consumed`, after `CONSUMED_KEEP`), a GC run
 //!   replaced it (a `Collect`'s or a network run's `consumed`, and the pushed packs at or below the chain's last
@@ -45,6 +46,9 @@ use graftyard_types::{ChainId, Digest, Index, NetworkId, RepoId, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+pub use copy::{Checked, Copying, ShaMid};
+
+mod copy;
 pub mod restore;
 #[cfg(target_arch = "wasm32")]
 mod worker;
@@ -74,6 +78,11 @@ pub const PAGES_PER_PASS: usize = 20;
 pub const BACKFILL_PER_PASS: usize = 20;
 pub const COPIES_PER_PASS: usize = 40;
 pub const PROBES_PER_PASS: usize = 50;
+/// How long one pass starts copies and backfill pages for, and one invocation runs passes for (F242): a copy that
+/// reaches it stops at its next part boundary and the next pass resumes it (`copy`). Under the cron's default 30 s CPU
+/// limit, which BF-87's backlog ran into on every invocation, since CPU time never exceeds wall time [measured, BF-87;
+/// guess for the margin].
+pub const PASS_BUDGET_MS: u64 = 20_000;
 /// A GC candidate is probed at most this often.
 pub const PROBE_EVERY_MS: u64 = 86_400_000;
 /// A pass that finds the feed this far behind alarms [guess].
@@ -227,6 +236,9 @@ pub struct VaultState {
     /// always absorbed before the entries above it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deferred: BTreeMap<ChainId, Vec<String>>,
+    /// F242: the copy a pass stopped at a part boundary, which the next pass resumes first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copying: Option<Copying>,
 }
 
 impl VaultState {
@@ -330,6 +342,14 @@ pub enum Copied {
     Exists,
     Corrupt(String),
     Status(u16),
+    /// Stopped at a part boundary when the pass's budget ran out; `VaultState::copying` holds where (F242).
+    Suspended,
+}
+
+/// A response body as it streams.
+#[allow(async_fn_in_trait)]
+pub trait Chunks {
+    async fn next(&mut self) -> Option<Result<Vec<u8>, String>>;
 }
 
 /// What a pass needs from its Worker: the install's export endpoints under the token, and the `VAULT` bucket.
@@ -338,11 +358,20 @@ pub trait Host {
     fn now(&self) -> Timestamp;
     /// `GET /api/graftyard/v1/export/<path>`, `path` with its query.
     async fn get(&self, path: &str) -> Result<Got, String>;
-    /// A pack from `packs/{id}?network=` into `pack_key`, stored only if its bytes hash to `checksum` (`PackCheck`).
-    async fn copy_pack(&self, network: NetworkId, id: PackId, checksum: Digest, bytes: u64) -> Result<Copied, String>;
-    /// The snapshot `snapshots?at=` answers into each object's own key, each stored only if it matches its frame's
-    /// SHA-256 and is a snapshot of `chain` (`SnapshotReader`).
-    async fn copy_snapshot(&self, chain: ChainId, at: Index) -> Result<Copied, String>;
+    type Body: Chunks;
+    /// The same read as `get`, streamed: the body, or a non-2xx status. A copy's reads (`copy`).
+    async fn open(&self, path: &str) -> Result<Result<Self::Body, u16>, String>;
+    /// A copy's part size: R2 wants equal parts of at least 5 MiB but the last (`PART_BYTES`).
+    fn part_bytes(&self) -> usize;
+    /// A multipart upload to `key`, its object carrying `sha256` as its `sha256` metadata: its upload id.
+    async fn up_start(&self, key: &str, sha256: Option<&Digest>) -> Result<String, String>;
+    /// Part `n` of an upload: its etag.
+    async fn up_part(&self, key: &str, upload: &str, n: u16, body: Vec<u8>) -> Result<String, String>;
+    /// Completes an upload from its parts' numbers and etags. A lock rule refuses it when the key already holds an
+    /// object, as it refuses a create-only put.
+    async fn up_complete(&self, key: &str, upload: &str, parts: &[(u16, String)]) -> Result<(), String>;
+    /// Aborts an upload; a failure is left to R2's own expiry of incomplete uploads.
+    async fn up_abort(&self, key: &str, upload: &str);
     /// Whether the install still serves a pack: the status of `packs/{id}?network=`, its body unread.
     async fn pack_status(&self, network: NetworkId, id: PackId) -> Result<u16, String>;
     /// Whether the install still serves entry `index` of `chain` whole: the status of
@@ -666,16 +695,29 @@ pub fn entries_range(key: &str) -> Option<(ChainId, Index)> {
 }
 
 /// Checks a pack's bytes as they stream: the vault puts the object (or completes its upload) only if `done` holds.
+/// Its hash state is kept between passes (`copy::ShaMid`), so a resumed copy hashes only what it reads.
 pub struct PackCheck {
     want: Digest,
     bytes: u64,
     seen: u64,
-    sha: Sha256,
+    sha: copy::Sha,
 }
 
 impl PackCheck {
     pub fn new(want: Digest, bytes: u64) -> PackCheck {
-        PackCheck { want, bytes, seen: 0, sha: Sha256::new() }
+        PackCheck { want, bytes, seen: 0, sha: copy::Sha::default() }
+    }
+    pub fn resume(want: Digest, bytes: u64, mid: &copy::ShaMid) -> PackCheck {
+        PackCheck { want, bytes, seen: mid.len, sha: copy::Sha::resume(mid) }
+    }
+    pub fn mid(&self) -> copy::ShaMid {
+        self.sha.mid()
+    }
+    pub fn seen(&self) -> u64 {
+        self.seen
+    }
+    pub fn bytes(&self) -> u64 {
+        self.bytes
     }
     /// False once more bytes came than the entry names, so the copy can stop early.
     pub fn push(&mut self, chunk: &[u8]) -> bool {
@@ -684,7 +726,7 @@ impl PackCheck {
         self.seen <= self.bytes
     }
     pub fn done(self) -> Result<(), String> {
-        let got = Digest(self.sha.finalize().into());
+        let got = Digest(self.sha.finalize());
         if self.seen != self.bytes {
             return Err(format!("{} bytes where the entry names {}", self.seen, self.bytes));
         }
@@ -692,119 +734,6 @@ impl PackCheck {
             return Err(format!("SHA-256 {} where the entry names {}", got.hex(), self.want.hex()));
         }
         Ok(())
-    }
-}
-
-/// What a snapshot body yields as it streams (`export` frames, per object: its key as a frame, then a 4-byte length,
-/// the bytes, and their SHA-256).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SnapPart {
-    Start {
-        key: String,
-        len: u64,
-    },
-    Bytes(Vec<u8>),
-    /// The object's bytes matched its SHA-256.
-    End {
-        ok: bool,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SnapAt {
-    KeyLen,
-    Key(usize),
-    KeyDigest(usize),
-    Len,
-    Body(u64),
-    Digest,
-}
-
-/// Splits a snapshot body into objects as it arrives, in chunks of any size, never holding an object whole.
-pub struct SnapshotReader {
-    at: SnapAt,
-    buf: Vec<u8>,
-    key: Vec<u8>,
-    sha: Sha256,
-}
-
-impl Default for SnapshotReader {
-    fn default() -> Self {
-        SnapshotReader { at: SnapAt::KeyLen, buf: Vec::new(), key: Vec::new(), sha: Sha256::new() }
-    }
-}
-
-impl SnapshotReader {
-    pub fn push(&mut self, mut chunk: &[u8]) -> Result<Vec<SnapPart>, String> {
-        let mut out = Vec::new();
-        while !chunk.is_empty() {
-            match self.at {
-                SnapAt::Body(left) => {
-                    let n = (left as usize).min(chunk.len());
-                    self.sha.update(&chunk[..n]);
-                    out.push(SnapPart::Bytes(chunk[..n].to_vec()));
-                    chunk = &chunk[n..];
-                    self.at = if left == n as u64 { SnapAt::Digest } else { SnapAt::Body(left - n as u64) };
-                }
-                _ => {
-                    let want = match self.at {
-                        SnapAt::KeyLen | SnapAt::Len => 4,
-                        SnapAt::Key(n) => n,
-                        SnapAt::KeyDigest(_) | SnapAt::Digest => 32,
-                        SnapAt::Body(_) => unreachable!(),
-                    };
-                    let n = (want - self.buf.len()).min(chunk.len());
-                    self.buf.extend_from_slice(&chunk[..n]);
-                    chunk = &chunk[n..];
-                    if self.buf.len() == want {
-                        let b = std::mem::take(&mut self.buf);
-                        self.step(&b, &mut out)?;
-                    }
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    fn step(&mut self, b: &[u8], out: &mut Vec<SnapPart>) -> Result<(), String> {
-        let be = |b: &[u8]| u32::from_be_bytes(b.try_into().expect("4 bytes"));
-        self.at = match self.at {
-            SnapAt::KeyLen => match be(b) as usize {
-                0 => return Err("an empty snapshot key".into()),
-                n if n > 512 => return Err(format!("a snapshot key of {n} bytes")),
-                n => SnapAt::Key(n),
-            },
-            SnapAt::Key(n) => {
-                self.key = b.to_vec();
-                SnapAt::KeyDigest(n)
-            }
-            SnapAt::KeyDigest(_) => {
-                if Sha256::digest(&self.key).as_slice() != b {
-                    return Err("a snapshot key fails its digest".into());
-                }
-                SnapAt::Len
-            }
-            SnapAt::Len => {
-                let key =
-                    String::from_utf8(std::mem::take(&mut self.key)).map_err(|_| "a snapshot key is not UTF-8")?;
-                let len = u64::from(be(b));
-                out.push(SnapPart::Start { key, len });
-                self.sha = Sha256::new();
-                if len == 0 { SnapAt::Digest } else { SnapAt::Body(len) }
-            }
-            SnapAt::Digest => {
-                let sha = std::mem::replace(&mut self.sha, Sha256::new());
-                out.push(SnapPart::End { ok: sha.finalize().as_slice() == b });
-                SnapAt::KeyLen
-            }
-            SnapAt::Body(_) => unreachable!(),
-        };
-        Ok(())
-    }
-
-    /// Whether the body ended between objects.
-    pub fn finished(&self) -> bool {
-        self.at == SnapAt::KeyLen && self.buf.is_empty()
     }
 }
 
@@ -823,6 +752,12 @@ fn refused(what: &str, status: u16) -> String {
 /// One pass: the feed, then entries the feed never carried, then owed copies, then GC. The state is written after
 /// each feed page and at the end, compare-and-swap; a pass that loses the swap stops.
 pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
+    pass_until(h, Timestamp(h.now().0 + PASS_BUDGET_MS)).await
+}
+
+/// `pass`, starting no copy or backfill page at or after `deadline`, and stopping a copy at its first part boundary
+/// after it (F242).
+pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, VaultState), String> {
     let now = h.now();
     let (mut st, mut etag) = match h.state().await? {
         Some((b, e)) => (VaultState::decode(&b)?, Some(e)),
@@ -902,7 +837,7 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
     // Entries archived before the feed carried their chain.
     let fills: Vec<(ChainId, Backfill)> = st.backfill.iter().map(|(c, b)| (*c, b.clone())).collect();
     for (n, (chain, b)) in fills.into_iter().enumerate() {
-        if n == BACKFILL_PER_PASS {
+        if n == BACKFILL_PER_PASS || h.now() >= deadline {
             r.more = true;
             break;
         }
@@ -947,7 +882,7 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
 
     // Owed copies, a turn at a time. A backfilled repository chain whose index 1 is not read yet may be a fork whose
     // `Genesis` moves the packs it put under its own id to its network: those wait for it.
-    let turn_before = st.copy_turn;
+    let (turn_before, copying_before) = (st.copy_turn, st.copying.clone());
     let unread: BTreeSet<NetworkId> = st
         .backfill
         .iter()
@@ -957,14 +892,30 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
         })
         .collect();
     let ready = || st.copies.iter().filter(|c| !matches!(c, Copy::Pack { network, .. } if unread.contains(network)));
-    let owed = in_turns(ready(), st.copy_turn, COPIES_PER_PASS);
+    let mut owed = in_turns(ready(), st.copy_turn, COPIES_PER_PASS);
     r.more |= owed.len() < ready().count();
+    // A copy a pass stopped goes first, ahead of the turns; one no longer owed is dropped with its upload.
+    if let Some(p) = st.copying.take() {
+        if st.copies.contains(&p.copy) {
+            owed.retain(|c| *c != p.copy);
+            owed.insert(0, p.copy.clone());
+            st.copying = Some(p);
+        } else if let Some(u) = &p.upload {
+            h.up_abort(&p.key, u).await;
+        }
+    }
     for c in owed {
+        if h.now() >= deadline {
+            r.more = true;
+            break;
+        }
         st.copy_turn = Some(c.turn());
-        let got = match &c {
-            Copy::Pack { network, id, checksum, bytes } => h.copy_pack(*network, *id, *checksum, *bytes).await,
-            Copy::Snapshot { chain, at } => h.copy_snapshot(*chain, *at).await,
-        };
+        let got = copy::copy(h, &mut st.copying, &c, deadline).await;
+        // A failed copy still moves `copying`: an upload it aborted must not be resumed, and one it read on must
+        // resume from its new parts. Best effort, as the pass fails anyway.
+        if got.is_err() && st.copying != copying_before {
+            let _ = h.put_state(&st.encode(), etag.as_deref()).await;
+        }
         match got? {
             Copied::Stored if matches!(c, Copy::Pack { .. }) => r.packs += 1,
             Copied::Stored => r.snapshots += 1,
@@ -975,8 +926,8 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
                 st.missed += 1;
             }
             Copied::Status(401) => return Err(refused(&format!("{c:?}"), 401)),
-            // A 5xx: kept owed for the next pass.
-            Copied::Status(_) => {
+            // A 5xx: kept owed for the next pass. Or stopped at a part boundary, for the next pass to resume.
+            Copied::Status(_) | Copied::Suspended => {
                 r.more = true;
                 continue;
             }
@@ -1095,7 +1046,8 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
     }
 
     if (r.backfilled + r.packs + r.snapshots + r.existed + r.missed + r.probes + r.deleted + r.stripped > 0
-        || st.copy_turn != turn_before)
+        || st.copy_turn != turn_before
+        || st.copying != copying_before)
         && h.put_state(&st.encode(), etag.as_deref()).await?.is_none()
     {
         r.lost = true;
@@ -1106,57 +1058,6 @@ pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn snap_body(objects: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut b = Vec::new();
-        for (k, bytes) in objects {
-            export::frame(&mut b, k.as_bytes());
-            export::frame(&mut b, bytes);
-        }
-        b
-    }
-
-    /// Objects come back whole and checked whatever the chunking, across key, length, body, and digest boundaries,
-    /// and a changed byte fails only its own object.
-    #[test]
-    fn snapshot_reader_splits_objects_across_any_chunking() {
-        let a = vec![7u8; 1000];
-        let body = snap_body(&[("snapshot/repo:1/core/x", &a), ("snapshot/repo:1/metadata/y", b"")]);
-        for step in [1, 3, 31, 32, 37, 4096] {
-            let mut rd = SnapshotReader::default();
-            let mut parts = Vec::new();
-            for c in body.chunks(step) {
-                parts.extend(rd.push(c).unwrap());
-            }
-            assert!(rd.finished());
-            let bytes: Vec<u8> = parts
-                .iter()
-                .filter_map(|p| if let SnapPart::Bytes(b) = p { Some(b.clone()) } else { None })
-                .flatten()
-                .collect();
-            assert_eq!(bytes, a);
-            let marks: Vec<&SnapPart> = parts.iter().filter(|p| !matches!(p, SnapPart::Bytes(_))).collect();
-            assert_eq!(
-                marks,
-                vec![
-                    &SnapPart::Start { key: "snapshot/repo:1/core/x".into(), len: 1000 },
-                    &SnapPart::End { ok: true },
-                    &SnapPart::Start { key: "snapshot/repo:1/metadata/y".into(), len: 0 },
-                    &SnapPart::End { ok: true },
-                ]
-            );
-        }
-        let mut bad = body.clone();
-        let at = 4 + 22 + 32 + 4 + 500;
-        bad[at] ^= 1;
-        let parts = SnapshotReader::default().push(&bad).unwrap();
-        let ends: Vec<bool> =
-            parts.iter().filter_map(|p| if let SnapPart::End { ok } = p { Some(*ok) } else { None }).collect();
-        assert_eq!(ends, vec![false, true]);
-        let mut cut = SnapshotReader::default();
-        cut.push(&body[..body.len() - 5]).unwrap();
-        assert!(!cut.finished());
-    }
 
     #[test]
     fn pack_check_needs_the_entry_s_length_and_digest() {

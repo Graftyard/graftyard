@@ -492,6 +492,22 @@ impl FrameCheck {
         FrameCheck { schema, table: 0, last: None, sum: [0; 32], rows: 0, trailer: None }
     }
 
+    /// What the check has seen, which a host stores between requests and resumes from (`resume`), so a check of an
+    /// object too large for one request spans many (the vault's resumed snapshot copy, F242).
+    pub fn cursor(&self) -> FrameCheckCursor {
+        FrameCheckCursor {
+            table: self.table,
+            last: self.last.clone(),
+            sum: self.sum,
+            rows: self.rows,
+            trailer: self.trailer.clone(),
+        }
+    }
+
+    pub fn resume(schema: Schema, c: FrameCheckCursor) -> FrameCheck {
+        FrameCheck { schema, table: c.table, last: c.last, sum: c.sum, rows: c.rows, trailer: c.trailer }
+    }
+
     pub fn frame(&mut self, f: &SnapshotFrame) -> Result<(), SnapshotError> {
         if self.trailer.is_some() {
             return Err(SnapshotError::Malformed("frames after the trailer".into()));
@@ -678,6 +694,16 @@ impl Restore {
         );
         Ok(tr)
     }
+}
+
+/// A `FrameCheck` between requests.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameCheckCursor {
+    table: usize,
+    last: Option<Key>,
+    sum: [u8; 32],
+    rows: u64,
+    trailer: Option<SnapshotTrailer>,
 }
 
 /// A `Restore` between batches: what its `FrameCheck` has seen.
