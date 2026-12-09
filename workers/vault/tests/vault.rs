@@ -241,6 +241,8 @@ struct Vault<'a> {
     /// Multipart uploads by id: the key, the `sha256` metadata, and each part by number with its etag.
     uploads: RefCell<BTreeMap<String, Upload>>,
     aborted: Cell<u32>,
+    /// Write requests to the bucket other than the state's: create-only puts and each multipart step.
+    writes: Cell<u32>,
     /// A copy's part size, and how far each uploaded part moves the clock, so a test runs a pass out of budget.
     part: Cell<usize>,
     tick: Cell<u64>,
@@ -319,6 +321,7 @@ impl<'a> Vault<'a> {
             gets: RefCell::default(),
             uploads: RefCell::default(),
             aborted: Cell::new(0),
+            writes: Cell::new(0),
             part: Cell::new(64),
             tick: Cell::new(0),
             get_tick: Cell::new(0),
@@ -419,12 +422,14 @@ impl Host for Vault<'_> {
         self.part.get()
     }
     async fn up_start(&self, key: &str, sha256: Option<&Digest>) -> Result<String, String> {
+        self.writes.set(self.writes.get() + 1);
         let id = format!("u{}", self.uploads.borrow().len() + self.aborted.get() as usize);
         let up = Upload { key: key.into(), sha: sha256.map(Digest::hex), parts: BTreeMap::new() };
         self.uploads.borrow_mut().insert(id.clone(), up);
         Ok(id)
     }
     async fn up_part(&self, key: &str, upload: &str, n: u16, body: Vec<u8>) -> Result<String, String> {
+        self.writes.set(self.writes.get() + 1);
         if self.tick.get() > 0 {
             Sleep { v: self, wake: self.now.get() + self.tick.get(), registered: false }.await;
         }
@@ -435,6 +440,7 @@ impl Host for Vault<'_> {
         Ok(etag)
     }
     async fn up_complete(&self, key: &str, upload: &str, parts: &[(u16, String)]) -> Result<(), String> {
+        self.writes.set(self.writes.get() + 1);
         let up = self.uploads.borrow().get(upload).filter(|u| u.key == key).cloned().ok_or("NoSuchUpload")?;
         let mut body = Vec::new();
         for (n, etag) in parts {
@@ -477,6 +483,7 @@ impl Host for Vault<'_> {
         Ok(self.bucket.borrow().get(key).map(|(b, ..)| b.clone()))
     }
     async fn put_create(&self, key: &str, body: &[u8], sha256: &Digest) -> Result<bool, String> {
+        self.writes.set(self.writes.get() + 1);
         let mut b = self.bucket.borrow_mut();
         if let Some((_, at, _)) = b.get(key) {
             self.refused_puts.set(self.refused_puts.get() + 1);
@@ -2141,4 +2148,50 @@ fn a_repository_backfill_behind_many_small_fills_starts_within_a_few_passes() {
     let p = graftyard_vault::restore::plan(&objects, &v.state().networks, Timestamp(T0 + 9 * DAY)).unwrap();
     assert_eq!((p.chains[&r].index(), p.chains[&r].stuck.as_deref()), (Index(105), None));
     assert_eq!(p.chains[&r].rows, inst.borrow().logs[&r]);
+}
+
+/// `vault-copy-put`, BF-87's fifth rerun's case: the median owed pack was 46 KB and only 143 of 85,026 were over one
+/// part, yet each went up as a multipart upload, three writes after its read. A pack of at most one part now goes up in
+/// one create-only put, checked whole first: 40 owed packs take 40 writes, each stored byte for byte with its SHA-256,
+/// and a pack whose served bytes fail the entry's checksum is never stored. A pack one byte over a part still goes up
+/// in parts. On the code before this change the 40 took 120 writes.
+#[test]
+fn a_pack_of_at_most_one_part_goes_up_in_one_put() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let net = NetworkId(DbId(1));
+    let p = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let part = v.part.get();
+    // Pack 1 is exactly one part, pack 2 one byte over, packs 3 to 40 small; pack 41 is served corrupt.
+    let body = |n: u128| -> Vec<u8> {
+        let len = match n {
+            1 => part,
+            2 => part + 1,
+            _ => 10 + n as usize,
+        };
+        (0..len).map(|i| (i as u128 * 13 + n) as u8).collect()
+    };
+    {
+        let mut i = inst.borrow_mut();
+        for n in 1..=41 {
+            i.packs.insert(p(n), (net, body(n)));
+            i.add(repo(1), entry(n as u64, T0, vec![push(n as u64, Some(stored(p(n), &body(n))))]));
+        }
+        i.packs.insert(p(41), (net, vec![0; body(41).len()]));
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    v.drain();
+    let feed_writes = v.keys("feed/").len() as u32;
+    // 39 packs in one put each, pack 2 in four multipart steps (a start, two parts, a complete).
+    assert_eq!(v.writes.get() - feed_writes, 39 + 4, "one put per pack of at most one part");
+    for n in 1..=40 {
+        let key = graftyard_vault::pack_key(net, p(n));
+        let held = &v.bucket.borrow()[&key];
+        assert_eq!(held.0, body(n), "pack {n}");
+        assert_eq!(held.2.as_deref(), Some(sum(&body(n)).hex().as_str()), "pack {n}'s sha256");
+    }
+    assert!(!v.bucket.borrow().contains_key(&graftyard_vault::pack_key(net, p(41))), "the corrupt pack");
+    assert_eq!(v.state().missed, 1);
+    assert!(v.state().copies.is_empty() && v.uploads.borrow().is_empty());
 }

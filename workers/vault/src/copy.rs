@@ -361,6 +361,11 @@ pub(crate) async fn copy<H: Host>(
                     Taken::Different(why) => return Ok(Copied::Corrupt(format!("{key} holds another object: {why}"))),
                     Taken::Absent => {}
                 }
+                // A pack of at most one part goes up in one put (`decisions/DECISIONS.md`, "`vault-copy-put`").
+                if *bytes <= h.part_bytes() as u64 {
+                    let path = format!("packs/{id}?network={}&from=0", network.0.0);
+                    return whole(h, &key, &path, *checksum, *bytes).await;
+                }
                 let check = Checked::Pack(Sha::default().mid());
                 slot = Some(Copying { copy: c.clone(), key, len: *bytes, upload: None, parts: Vec::new(), check });
             }
@@ -375,6 +380,39 @@ pub(crate) async fn copy<H: Host>(
     };
     *copying = slot;
     out
+}
+
+/// Reads a pack of at most one part whole from `path`, checks it against the entry's checksum and length, and puts
+/// it create-only in one request: three subrequests where a multipart upload takes five. A read that breaks off is
+/// an error, as a multipart copy's is, and the copy starts again at its next turn; nothing was uploaded.
+async fn whole<H: Host>(h: &H, key: &str, path: &str, checksum: Digest, bytes: u64) -> Result<Copied, String> {
+    let mut body = match h.open(path).await? {
+        Ok(b) => b,
+        Err(s) => return Ok(Copied::Status(s)),
+    };
+    let mut check = PackCheck::new(checksum, bytes);
+    let mut buf = Vec::with_capacity(bytes as usize);
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|e| format!("{key}: {e}"))?;
+        if !check.push(&chunk) {
+            return Ok(Copied::Corrupt(format!("{key}: more than the entry's {bytes} bytes")));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    if let Err(e) = check.done() {
+        return Ok(Copied::Corrupt(format!("{key}: {e}")));
+    }
+    let refused = match h.put_create(key, &buf, &checksum).await {
+        Ok(true) => return Ok(Copied::Stored),
+        Ok(false) => None,
+        Err(e) => Some(e),
+    };
+    // A lock or the precondition refused it: the same object only if `taken` says so.
+    match taken(h.head(key).await?, bytes, Some(&checksum)) {
+        Taken::Same => Ok(Copied::Exists),
+        Taken::Different(why) => Ok(Copied::Corrupt(format!("{key} holds another object: {why}"))),
+        Taken::Absent => Err(format!("{key}: {}", refused.unwrap_or_else(|| "refused, and nothing is there".into()))),
+    }
 }
 
 async fn snapshot<H: Host>(
