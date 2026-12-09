@@ -76,7 +76,9 @@ for s in sites:
         # GRAFTYARD_GC and GRAFTYARD_ROLLUP: a reset's targets come from `ref_log`, which only a chain whose GC
         # recorded `Start` keeps (`graftyard_git::repair::targets_at`, `NoLog` otherwise); no expiry is switched on.
         "vars": {"SITE_ID": str(me), "GRAFTYARD_SITES": json.dumps(sites), "CALL_MS": "0", "PING_MS": "40",
-                 "SHARD_URL": f"http://127.0.0.1:{sp + me}", "GRAFTYARD_GC": "1", "GRAFTYARD_ROLLUP": "1", **trust},
+                 "SHARD_URL": f"http://127.0.0.1:{sp + me}", "GRAFTYARD_GC": "1", "GRAFTYARD_ROLLUP": "1",
+                 # BF-89's driver (tests/m7/wp17): search after a reset (`GRAFTYARD_ACTIVITY`), and the split's kept rows.
+                 "GRAFTYARD_ACTIVITY": "1", "GRAFTYARD_SPLIT_KEEP": "1", **trust},
         "durable_objects": {"bindings": [
             {"name": f"{n}_{t['id']}", "class_name": c, **({} if t["id"] == me else {"script_name": t["script"]})}
             for n, c in classes for t in sites]},
@@ -161,6 +163,8 @@ REL=$(sha256sum "$K/release.json" | cut -c1-64)
 entry "{\"ReleaseUploaded\": {\"record\": \"$K/release.json\", \"record_sig\": \"$(od -An -tx1 -v "$K/release.sig" | tr -d ' \n')\",
   \"versions\": [[\"Edge\", \"00000000-0000-4000-8000-0000000002f6\"]], \"reads\": $READS}}" upload "$K/executor.seed"
 for s in 0 1 2; do entry "{\"SiteRelease\": {\"site\": $s, \"release\": \"$REL\"}}" "site$s" "$K/executor.seed"; done
+# 32.65 too: `graft-ops` asks no repository to restore before it (`graftyard_release::ops::restores_due`, BF-89).
+entry "{\"FormatsEnable\": {\"format\": \"32.65\", \"release_key\": \"$K/release.key\"}}" enable65 "$K/customer.key"
 entry "{\"FormatsEnable\": {\"format\": \"32.66\", \"release_key\": \"$K/release.key\"}}" enable66 "$K/customer.key"
 
 echo "== seed"
@@ -168,5 +172,10 @@ node "$B/seed.mjs" "$F" f276-bed "$B" || { tail -30 "$B/dev.log"; exit 1; }
 ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$B/seed.json")
 curl -s -o /dev/null -w "advertisement %{http_code}\n" -K <(printf 'user = "x:%s"\n' "$(cat "$B/pat")") \
   "$F/cw/r.git/info/refs?service=git-upload-pack"
+# BF89=1: BF-89's `hook` step before the seed rows (the repository made public, which commits its `Settings`, and the
+# push hook): past ROWS_BYTES_MAX both routes read whole tiers and answer 503 (F310's class).
+if [ "${BF89:-}" = 1 ]; then
+  rm -f "$B"/bf89.* "$B"/.bf89.pat; BED="$B" node "$here/../m7/wp17/bf89.mjs" "$F" hook || exit 1
+fi
 (cd "$B" && node seedrows.mjs "$F" "repo:$ID" "${TARGET:-5000000}") || exit 1
 echo "bed up on $P in $B: repo:$ID (cw/r); stop with B=$B bash tests/f276bed/anchor.sh stop"

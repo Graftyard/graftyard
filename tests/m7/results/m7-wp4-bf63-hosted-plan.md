@@ -104,3 +104,16 @@ inside the member's batch limits. The fold equality is the same check the native
    `tests/f276bed`'s three-site workerd bed at $0. That leaves the hosted row only for the drop-and-restore under real
    R2 and alarms.
 3. **GO** for the hosted row at the estimate and stop above, on a fresh graft-m7cal, once 1 and 2 pass.
+
+## Run with BF-89 on graft-m7q
+
+The lead's ruling (2026-12-08) runs this row with BF-89's on graft-m7q, not graft-m7cal, through one driver:
+`tests/m7/wp17/bf89.mjs` and its chain `tests/m7/wp17/run.sh` (`tests/m7/results/m7-wp17-bf89-hosted-plan.md`, "The
+driver and its chain"). The steps above are its `t0`, `split1`, `reset-below`, `check-below`, `split2`, `reset-above`,
+`check-above` and `logs`, with these changes:
+
+- The light load is the driver's own, one comment a second with every fifth an issue open, not `load/drive.mjs`.
+- `split2` must reach `Idle` with the child reseeded: every child voter holds split2's seed, not split1's, and the
+  child's log holds two `MetaSeed` entries.
+- `logs` is the deep fold audit and the voters' committed `/log` digests, not `graftyard_raft::verify` (the lead's
+  ruling: no native verify-replay tool).

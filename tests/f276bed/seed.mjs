@@ -48,6 +48,8 @@ const tok = token();
 await commit(`names:${accountShard(OWNER)}`, { PutAccount: { id: OWNER, suspended: false, sessions_not_before: 0 } });
 await commit(`names:${accountShard(OWNER)}`, { InitPlacement: { owner: OWNER, record: TRI } }, "RecordExists");
 await commit(`names:${loginShard(LOGIN)}`, { ClaimLogin: { login: LOGIN, kind: "User", account: OWNER } }, "Taken");
+// The account's login row, which a webhook payload's owner renders from (BF-89's push hooks), as tests/m7/wp4/seed.mjs.
+await commit(`names:${accountShard(OWNER)}`, { SetAccountLogin: { account: OWNER, login: LOGIN } });
 await commit(`authz:${OWNER}`, { Open: { kind: "User", enterprise: null } }, "AlreadyOpened");
 const made = await commit(`authz:${OWNER}`, { CreateRepo: { name: REPO } });
 const repo = made?.ok?.out?.Repo?.repo;

@@ -52,3 +52,59 @@ exit, a step past its limit, or 4 hours of wall clock.
 
 GO (the lead, 2026-12-08), combined with BF-63 on graft-m7q at a $6 stop, once the leaderless-after-`To` finding is
 fixed and the branch is merged.
+
+## The driver and its chain
+
+`tests/m7/wp17/bf89.mjs` runs both rows' steps in one pass, on the bed (`BED=<dir>`) or hosted (`ROW=<dir>`):
+`hook` before the seed rows, then `t0 restore split1 reset-below check-below split2 reset-above check-above replaced
+room logs`. `tests/m7/wp17/run.sh` is the hosted chain under the `graft-m7q` prefix: run7.sh's install steps, plus
+`anchor` (the bed's `Keys`, `ReleaseUploaded`, `SiteRelease` and `FormatsEnable` 32.65 and 32.66), `ops` (graft-ops
+with `--executor` on a 1-minute cron, its log tailed for the driver), and a chain loop with the $6 stop and `down` on
+every other way out. graft-ops runs on its own cron; no step calls `/repair` or `/repo_reset` itself.
+
+The knobs, as the lead ruled (2026-12-08):
+
+| Part | Knob | What it stands in for |
+| --- | --- | --- |
+| split1, split2 | `/bench_seed {"splitAt"}` on every voter, 1 MB under the smallest | SPLIT_AT's 7 GiB |
+| room | `splitAt` on one follower, 1 byte over its SQLite | a member whose SQLite has no room to stage `to` |
+| replaced | the leader's test-install `/replace {"site"}` between the `Prepare` and the `To` | BF-11's stand-in; **not the `ReplaceMember` intent**, since graft-m7q has no spare site |
+| t0 | `/bench_seed {"force": t}`, a snapshot of each tier after the seed rows | none: the seed rows come from no entry |
+
+The gaps, by ruling: GC's windows are the defaults, not shortened through the test-faults GC hook (no restore here
+needs them); `logs` is the deep fold audit on the parent and the child plus every voter's committed `/log` digests
+compared at each shared index, not a native verify-replay. Two more, from the bed: the push webhooks are read from the
+receiver (the bed's listener, the hosted hook sink, whose rows now carry `ref`), since the deliveries API reads both
+whole tiers and answers 503 past ROWS_BYTES_MAX; and search is read as `total_count` on a public repository, since a
+private repository's search reach is the edge's whole-tier `read_core` (both F310's class, at 20 MB of seed rows).
+
+## The bed's dry run passed every step, at $0
+
+On `tests/f276bed` (`BF89=1 TARGET=20000000`, 2026-12-09 01:45Z to 03:28Z), the driver's steps on `repo:65536`:
+
+| Step | Result |
+| --- | --- |
+| restore | `RepoRestore` entry 9, `Restored` to 64 after 5,083 ms; both refs at t on all 3 voters; clone and fsck ok; a second graft-ops run answers `Done` 64; one `RestoredTo`; push hooks exactly `bf89-gone` and `bf89-keep`; no repository page |
+| split1 | 111 writes, 0 503s, 6.4 min; seed 100 after `MetaSplit`; child loaded on all voters |
+| reset-below, check-below | entry 10, `to` 64, `To` at 631, prepared digests equal on 3; both tiers equal at 642; kept comment and issue 200, undone 404; next issue 27 past 25; search kept 1, undone 0; refs at t; audit 3 voters per tier, no mismatch, `alarm: false`; parent unsplit |
+| split2 | 180 writes, 0 503s, 26.9 min (the parent's slim took 19 of them); child reseeded at 649, loaded on all voters; child `Split` entries at 3 and 8 |
+| reset-above, check-above | entry 11, `to` 1309, `To` at 1337; both tiers equal on 3; next issue 66 past 65; search kept 1, undone 0; refs at t; audit at 1353 `alarm: false`; parent still split, child seeds equal |
+| replaced | entry 14, `to` 1423, site 1's voter replaced (`#5` to `#6`) between `Prepare` and `To`; `To` at 1435 on the other two, no page; the new voter logged "not prepared for this reset" once and applied 1440 within 30 s; check as above, audit at 1446 `alarm: false` |
+| room | entry 16 on site 2 with `splitAt` 1 byte over its SQLite: one `Room` page, no repeat page on the next run, every voter's tiers kept and equal at 1534 |
+| logs | deep audit matches each fold's own digests on the parent (1534) and the child (22); every voter's `/log` digests equal at every shared index |
+
+Three things the dry run changed:
+
+- **Room refused once and then prepared anyway (fixed in the site).** `crate::load`'s room check wrote the `refused:Room`
+  row and then ended the job, and ending a reset job drops the reset's prepared tables and its row. With no row, the
+  next alarm started the prepare again, so the refusal logged 718 times, `graft-ops` read `preparing` and never paged,
+  and a later run (with the knob cleared) recorded the `To`. The row is now written after the job ends.
+- **A slow `Prepare` hides `to` from the log line.** When the `Prepare`'s commit outlasts lookup's CALL (3.5 s), the
+  call is sent again and graft-ops logs the leader's prep state, not `preparing <to>`. The driver then takes `to` as
+  the leader's own rule does: the last committed entry at or before t.
+- **An idle child has no leader.** Its group has no leader-only work and the parent's writes do not reach it, so the
+  driver asks a child voter to `/campaign` before reading it, as a lookup finding no leader would. The hosted tools
+  edge's `/member` passes the path through.
+
+Rerunning a step after a failure needs fresh issue titles, since search also finds the issue an earlier attempt kept;
+the driver adds a per-run word to each title.
