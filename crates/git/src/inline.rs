@@ -9,7 +9,8 @@
 //! - **Folds.** No tier writes inline bytes, so a fold applies the stripped entry with the framed digest as `last`
 //!   (`graftyard_fold::apply_with`), and every `prev` and fold digest is the member's.
 //! - **Rows.** A reader that needs the stored row (the entries endpoint) puts each pack back and checks the entry's
-//!   digest (`restore`). One whose pack GC deleted is past retention: the entries endpoint answers 410 for it.
+//!   digest (`restore`). One whose pack GC deleted is past retention: the entries endpoint answers 410 for it, or,
+//!   to a backfill that asks `stripped=1`, its stripped row (F339).
 
 use graftyard_raft::{EntryBody, LogEntry, codec, digest};
 use graftyard_types::Digest;
@@ -230,7 +231,7 @@ mod tests {
             graftyard_fold::encode_archive_row(body, &mut obj);
             let mut a = crate::export::ArchiveRows::new(Index(9), Index(9), Index(9), 1);
             a.push(&obj).unwrap();
-            a.restore_rows(chain, keys)
+            a.restore_rows(chain, keys, false)
         };
         let key = |k: &crate::R2Key| match k {
             crate::R2Key::Inline { index: Index(9), slot, .. } => get(*slot),
@@ -242,6 +243,18 @@ mod tests {
             Err(Ok(e)) => assert!(e.status() == 410 && e.message().contains(crate::export::INLINE_GONE), "{e:?}"),
             other => panic!("{other:?}"),
         }
+        // F339: a backfill's read (`stripped=1`) takes the gone entry as `STRIPPED_ROW` and its `StrippedRow`, and a
+        // whole one as stored; bad bytes are still an error.
+        let read_stripped = |keys: &dyn Fn(&crate::R2Key) -> Option<Vec<u8>>| {
+            let mut obj = graftyard_fold::archive_header_of(graftyard_fold::ARCHIVE_FORMAT_STRIPPED);
+            graftyard_fold::encode_archive_row(&s.encode(), &mut obj);
+            let mut a = crate::export::ArchiveRows::new(Index(9), Index(9), Index(9), 1);
+            a.push(&obj).unwrap();
+            a.restore_rows(chain, keys, true)
+        };
+        let cut = [&[crate::export::STRIPPED_ROW][..], &s.encode()].concat();
+        assert_eq!(read_stripped(&|_| None), Ok(vec![(Index(9), cut)]));
+        assert_eq!(read_stripped(&key), Ok(vec![(Index(9), r.clone())]));
         let wrong = |_: &crate::R2Key| Some(b"PACK one".to_vec());
         assert!(matches!(read(graftyard_fold::ARCHIVE_FORMAT_STRIPPED, &s.encode(), &wrong), Err(Err(_))));
     }

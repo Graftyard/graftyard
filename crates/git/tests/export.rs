@@ -80,11 +80,17 @@ impl ExportSource for Install {
         use std::ops::Bound::{Excluded, Unbounded};
         self.objects.range((Excluded(after), Unbounded)).take(n).map(|(_, o)| o.clone()).collect()
     }
-    fn log(&self, chain: ChainId, from: Index, limit: u64) -> Option<StoredLog> {
-        let l = self.logs.get(&chain)?;
+    fn log(
+        &self,
+        chain: ChainId,
+        from: Index,
+        limit: u64,
+        _stripped: bool,
+    ) -> Result<Option<StoredLog>, export::ExportError> {
+        let Some(l) = self.logs.get(&chain) else { return Ok(None) };
         let rows = l.iter().enumerate().skip(from.0 as usize - 1).take(limit as usize + 1);
         let rows = rows.map(|(i, b)| (Index(i as u64 + 1), b.clone())).collect();
-        Some(StoredLog { first: Index(1), archived: false, to: Index(l.len() as u64), rows })
+        Ok(Some(StoredLog { first: Index(1), archived: false, to: Index(l.len() as u64), rows }))
     }
     fn snapshots(&self, chain: ChainId) -> Vec<R2Key> {
         self.snapshots
@@ -260,7 +266,7 @@ fn bf49_vault_pulls_every_endpoint_then_the_revoked_jti_is_refused_within_read_c
     for (ch, ok) in
         [(repo(1), true), (repo(3), false), (ChainId::Release, false), (ChainId::Tokens(TokenShard(9)), false)]
     {
-        let route = Route::Entries { chain: ch, from: Index(1), limit: 10 };
+        let route = Route::Entries { chain: ch, from: Index(1), limit: 10, stripped: false };
         let covers = |c| export_token::covers(org_claims.scope, c, owner(c));
         assert_eq!(export::serve(&route, &covers, &inst, at.0, ROOT).is_ok(), ok, "{ch}");
     }

@@ -388,11 +388,11 @@ async fn snapshot<H: Host>(
     let body = match h.get(&listing).await? {
         Got::Ok { body, .. } => body,
         // As an object's read: the copy starts over at its next turn.
-        Got::Status(s) => {
+        got @ (Got::Status(_) | Got::InlineGone) => {
             if let Some(c) = slot.take() {
                 abort(h, &c).await;
             }
-            return Ok(Copied::Status(s));
+            return Ok(Copied::Status(if let Got::Status(s) = got { s } else { 410 }));
         }
     };
     let mut listed = Vec::new();

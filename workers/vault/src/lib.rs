@@ -12,7 +12,8 @@
 //!   with the feed's rule (`export::check_object`: each chain contiguous, never a skipped index), stores it, and
 //!   only then moves its cursors. A chain whose first carry starts past index 1 (entries archived before the feed
 //!   existed) is filled from `chains/{chain}/entries` from 1, or, if those are past retention (410), from the newest
-//!   snapshot below the carry. Every `ChainId` the feed carries is kept, `Release`, `Ids`, `Names`, `Tokens`,
+//!   snapshot below the carry. The fill asks `stripped=1`: an entry whose inline packs GC already deleted comes as a
+//!   `STRIPPED_ROW` row, and a 410 `INLINE_GONE` keeps the fill owed, never taken for a dropped range (F339). Every `ChainId` the feed carries is kept, `Release`, `Ids`, `Names`, `Tokens`,
 //!   `Identity`, and user-owned repositories included.
 //! - **Packs and snapshots.** Each repository entry is decoded (`absorb`): every stored pack it names is copied from
 //!   `packs/{id}?network=` and checked against the entry's `PackRef.checksum` before the object exists
@@ -60,8 +61,9 @@ pub const LOCKED: [&str; 5] = ["feed/", "entries/", "snapshot/", "pack/", STRIPP
 /// The prefix of a `feed/` or `entries/` object written again without its collected inline packs (F230).
 pub const STRIPPED: &str = "stripped/";
 /// The first byte of a row in a `stripped/` object whose inline packs were collected, then its
-/// `graftyard_git::inline::StrippedRow`: never a stored row's, whose first byte is `codec::CODEC_VERSION`.
-pub const STRIPPED_ROW: u8 = 0xff;
+/// `graftyard_git::inline::StrippedRow`: never a stored row's, whose first byte is `codec::CODEC_VERSION`. The entries
+/// endpoint serves a backfill's collected entry in the same form (`entries?stripped=1`, F339).
+pub const STRIPPED_ROW: u8 = export::STRIPPED_ROW;
 pub const STATE_KEY: &str = "state/vault";
 /// What each invocation last saw (`graftyard_release::status::VaultStatus`), overwritten by every invocation and read
 /// by `GET /status`: unlocked, as `STATE_KEY` is.
@@ -330,8 +332,14 @@ impl VaultState {
 /// An export read: the body and whether the endpoint's `Link` names a next page, or a non-2xx status.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Got {
-    Ok { body: Vec<u8>, more: bool },
+    Ok {
+        body: Vec<u8>,
+        more: bool,
+    },
     Status(u16),
+    /// A 410 whose body names `export::INLINE_GONE`: an entry's inline pack the install's GC deleted, never a range
+    /// archived and dropped (F339).
+    InlineGone,
 }
 
 /// A copy's outcome: stored now, already in the vault, bytes that failed their check (never stored), or the
@@ -469,13 +477,50 @@ pub struct Report {
     pub more: bool,
     /// Another pass moved the state first; this one stopped.
     pub lost: bool,
+    /// F339: backfilled entries the install served stripped (their inline packs collected), and backfill pages it
+    /// answered 410 `INLINE_GONE` (an edge without `stripped=1`), which stay owed.
+    pub stripped_in: usize,
+    pub gone_pages: usize,
+    /// The owed copies: the budget left when the pass reached them, how many it started and how many of those were
+    /// packs, the packs held back for a fork's unread `Genesis`, and why it stopped starting them (`CopyStop`).
+    pub copy_budget_ms: u64,
+    pub tried: usize,
+    pub tried_packs: usize,
+    pub held: usize,
+    pub copy_stop: CopyStop,
+}
+
+/// Why a pass stopped starting owed copies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CopyStop {
+    /// Nothing owed was ready.
+    #[default]
+    None,
+    /// Every copy it took this pass was started.
+    Done,
+    /// The pass's budget ran out before the next copy.
+    Budget,
+    /// More were ready than `COPIES_PER_PASS`.
+    Turns,
+}
+
+impl CopyStop {
+    fn word(self) -> &'static str {
+        match self {
+            CopyStop::None => "none",
+            CopyStop::Done => "done",
+            CopyStop::Budget => "budget",
+            CopyStop::Turns => "turns",
+        }
+    }
 }
 
 impl Report {
     pub fn line(&self, st: &VaultState) -> String {
         format!(
             "vault pass objects={} backfilled={} packs={} snapshots={} existed={} missed={} probes={} deleted={} \
-             stripped={} at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={}{}{}",
+             stripped={} at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={} stripped_in={} \
+             gone_pages={} copy_budget_ms={} tried={} tried_packs={} held={} copy_stop={}{}{}",
             self.objects,
             self.backfilled,
             self.packs,
@@ -492,6 +537,13 @@ impl Report {
             st.gc.len(),
             st.missed,
             st.undecoded,
+            self.stripped_in,
+            self.gone_pages,
+            self.copy_budget_ms,
+            self.tried,
+            self.tried_packs,
+            self.held,
+            self.copy_stop.word(),
             if self.more { " more" } else { "" },
             if self.lost { " lost" } else { "" },
         )
@@ -511,16 +563,36 @@ fn row_format(row: &[u8]) -> Option<Format> {
 /// repository chains' rows of the repository family are decoded; one that does not decode is counted, since a pack it
 /// names would be unknown. A fork's `Genesis` names its network, which keys its packs from then on
 /// (`VaultState::fork`).
-pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>], held: &str) {
+///
+/// A `STRIPPED_ROW` row is an entry the install served stripped, its inline packs already collected (F339): it is
+/// absorbed as its stripped entry, and its gone clock starts `now`, so the object holding it moves under `STRIPPED` a
+/// window later, as one holding a whole collected entry does.
+pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>], held: &str, now: Timestamp) {
     let (ChainId::Repo(repo) | ChainId::RepoMeta(repo)) = chain else { return };
     for row in rows {
-        if row_format(row).is_none_or(|f| f.family != REPO_FAMILY) {
+        let gone = row.first() == Some(&STRIPPED_ROW);
+        if !gone && row_format(row).is_none_or(|f| f.family != REPO_FAMILY) {
             continue;
         }
-        let Ok(e) = codec::from_bytes::<LogEntry<RepoEvent>>(row) else {
+        let e = if gone {
+            graftyard_git::inline::StrippedRow::decode(&row[1..]).and_then(|s| s.entry()).map(|(e, _)| e)
+        } else {
+            codec::from_bytes::<LogEntry<RepoEvent>>(row).map_err(|e| e.to_string())
+        };
+        let Ok(e) = e else {
             st.undecoded += 1;
             continue;
         };
+        if e.format.family != REPO_FAMILY {
+            continue;
+        }
+        if gone {
+            let window = st.windows.get(&chain).map(|w| w.ref_log_keep_ms);
+            let rows = st.strip.entry(held.to_string()).or_default();
+            if !rows.iter().any(|(c, i, _)| *c == chain && *i == e.index) {
+                rows.push((chain, e.index, Gc { after: now, probed: Some(now), gone: Some(now), window }));
+            }
+        }
         let EntryBody::Events(events) = &e.body else { continue };
         for ev in events {
             if let RepoEvent::Genesis { network, .. } = ev
@@ -591,7 +663,7 @@ pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>], held: &str)
 /// Takes one checked feed object into the state: a chain first carried past index 1 owes its earlier entries, then
 /// its rows are absorbed and the cursors move. A repository chain that owes a backfill absorbs its rows only once the
 /// backfill is done (`absorb_deferred`), since `absorb` reads a chain's GC state from its entries in order (F241).
-fn take_object(st: &mut VaultState, o: &ExportObject) {
+fn take_object(st: &mut VaultState, o: &ExportObject, now: Timestamp) {
     let held = feed_key(o.batch.position());
     for (chain, first, rows) in &o.entries {
         if st.feed.cursors.get(*chain) == Index(0) && first.0 > 1 && !st.backfill.contains_key(chain) {
@@ -600,7 +672,7 @@ fn take_object(st: &mut VaultState, o: &ExportObject) {
         if st.backfill.contains_key(chain) && matches!(chain, ChainId::Repo(_) | ChainId::RepoMeta(_)) {
             st.deferred.entry(*chain).or_default().push(held.clone());
         } else {
-            absorb(st, *chain, rows, &held);
+            absorb(st, *chain, rows, &held, now);
         }
     }
     st.feed.advance(&o.batch);
@@ -621,7 +693,7 @@ async fn absorb_deferred<H: Host>(h: &H, st: &mut VaultState, chain: ChainId) ->
         read += body.len() as u64;
         let o = export::decode_object(&body).map_err(|e| format!("{key}: {e}"))?;
         for (_, _, rows) in o.entries.iter().filter(|(c, ..)| *c == chain) {
-            absorb(st, chain, rows, &key);
+            absorb(st, chain, rows, &key, h.now());
         }
     }
     Ok(read)
@@ -787,6 +859,7 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
                 continue;
             }
             Got::Status(s) => return Err(refused(&path, s)),
+            Got::InlineGone => return Err(refused(&path, 410)),
         };
         let frames = export::unframe(&body)?;
         if frames.is_empty() {
@@ -815,7 +888,7 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
             }
             export::check_object(&o, &cursors).map_err(|e| format!("feed {}: {e}", pos.text()))?;
             put_once(h, &feed_key(pos), raw).await?;
-            take_object(&mut st, &o);
+            take_object(&mut st, &o, now);
             r.objects += 1;
             took += 1;
         }
@@ -842,7 +915,8 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
             break;
         }
         let limit = (b.until.0 - b.next.0).min(export::ENTRIES_PAGE);
-        let path = format!("chains/{chain}/entries?from={}&limit={limit}", b.next.0);
+        // `stripped=1`: an entry whose inline packs the install's GC deleted comes stripped, not as a 410 (F339).
+        let path = format!("chains/{chain}/entries?from={}&limit={limit}&stripped=1", b.next.0);
         match h.get(&path).await? {
             Got::Ok { body, .. } => {
                 let rows = export::unframe(&body)?;
@@ -857,14 +931,21 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
                 }
                 let key = entries_key(chain, b.next, to);
                 put_once(h, &key, &page).await?;
-                absorb(&mut st, chain, rows, &key);
+                absorb(&mut st, chain, rows, &key, now);
                 r.backfilled += rows.len();
+                r.stripped_in += rows.iter().filter(|r| r.first() == Some(&STRIPPED_ROW)).count();
                 if to.0 + 1 >= b.until.0 {
                     st.backfill.remove(&chain);
                     absorb_deferred(h, &mut st, chain).await?;
                 } else {
                     st.backfill.insert(chain, Backfill { next: Index(to.0 + 1), until: b.until });
                 }
+            }
+            // An entry whose inline packs GC deleted, from an edge that serves no `stripped=1`: never an archived range,
+            // so the backfill stays owed and the chain's GC state below the carry is never dropped (F339).
+            Got::InlineGone => {
+                r.gone_pages += 1;
+                r.more = true;
             }
             // Archived and dropped before the vault reached them: the newest snapshot below the carry stands in.
             // Its GC state below the carry is then unknown: its later rows are absorbed without it, so its inline
@@ -893,7 +974,15 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
         .collect();
     let ready = || st.copies.iter().filter(|c| !matches!(c, Copy::Pack { network, .. } if unread.contains(network)));
     let mut owed = in_turns(ready(), st.copy_turn, COPIES_PER_PASS);
-    r.more |= owed.len() < ready().count();
+    let ready_n = ready().count();
+    r.more |= owed.len() < ready_n;
+    r.held = st.copies.len() - ready_n;
+    r.copy_budget_ms = deadline.0.saturating_sub(h.now().0);
+    r.copy_stop = match (owed.is_empty(), owed.len() < ready_n) {
+        (true, _) => CopyStop::None,
+        (false, true) => CopyStop::Turns,
+        (false, false) => CopyStop::Done,
+    };
     // A copy a pass stopped goes first, ahead of the turns; one no longer owed is dropped with its upload.
     if let Some(p) = st.copying.take() {
         if st.copies.contains(&p.copy) {
@@ -907,8 +996,11 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
     for c in owed {
         if h.now() >= deadline {
             r.more = true;
+            r.copy_stop = CopyStop::Budget;
             break;
         }
+        r.tried += 1;
+        r.tried_packs += usize::from(matches!(c, Copy::Pack { .. }));
         st.copy_turn = Some(c.turn());
         let got = copy::copy(h, &mut st.copying, &c, deadline).await;
         // A failed copy still moves `copying`: an upload it aborted must not be resumed, and one it read on must

@@ -86,6 +86,9 @@ impl Host for Live {
 
     async fn get(&self, path: &str) -> std::result::Result<Got, String> {
         let mut r = self.fetch(path).await?;
+        if r.status_code() == 410 && r.text().await.map_err(err)?.contains(graftyard_git::export::INLINE_GONE) {
+            return Ok(Got::InlineGone);
+        }
         if r.status_code() != 200 {
             return Ok(Got::Status(r.status_code()));
         }

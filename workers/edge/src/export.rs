@@ -186,8 +186,8 @@ async fn read(c: &Ctx<'_>, route: &Route, claims: &ExportClaims, root: &str) -> 
         Route::Batches { after } => {
             Prefetched { objects: Box::pin(objects_after(c, *after)).await?, ..Default::default() }
         }
-        Route::Entries { chain, from, limit } => {
-            Prefetched { log: Some(Box::pin(log(c, *chain, *from, *limit)).await?), ..Default::default() }
+        Route::Entries { chain, from, limit, stripped } => {
+            Prefetched { log: Some(Box::pin(log(c, *chain, *from, *limit, *stripped)).await?), ..Default::default() }
         }
         Route::RevokeToken => return Err(ExportError::Method.into()),
     };
@@ -246,7 +246,13 @@ async fn record(c: &Ctx<'_>, chain: ChainId) -> std::result::Result<PlacementRec
 }
 
 /// A chain's stored rows from `from`: one member's page, or below its stored log the archive object it names.
-async fn log(c: &Ctx<'_>, chain: ChainId, from: Index, limit: u64) -> std::result::Result<StoredLog, Fail> {
+async fn log(
+    c: &Ctx<'_>,
+    chain: ChainId,
+    from: Index,
+    limit: u64,
+    stripped: bool,
+) -> std::result::Result<StoredLog, Fail> {
     let record = Box::pin(record(c, chain)).await?;
     let to = from.0.saturating_add(limit - 1);
     let graftyard_lookup::LogRows::Page(_, bytes) =
@@ -270,7 +276,7 @@ async fn log(c: &Ctx<'_>, chain: ChainId, from: Index, limit: u64) -> std::resul
     if let Some((first, last, key)) = &page.archive
         && from < page.first
     {
-        rows = Box::pin(archive_rows(c, &record, key, *first, from, Index(to.min(last.0)), limit)).await?;
+        rows = Box::pin(archive_rows(c, &record, key, *first, from, Index(to.min(last.0)), limit, stripped)).await?;
     }
     let next = rows.last().map_or(from, |(i, _)| Index(i.0 + 1));
     if rows.is_empty() || next == page.first {
@@ -312,7 +318,9 @@ async fn listed_archive(
 }
 
 /// The rows `from..=to` of the archive object `key` (whose range starts at `first`), read as it streams from the
-/// record's first two buckets, which hold every archive object.
+/// record's first two buckets, which hold every archive object. `stripped`: an entry whose inline packs GC deleted
+/// comes as its stripped row rather than 410 (`ArchiveRows::restore_rows`, F339).
+#[allow(clippy::too_many_arguments)]
 async fn archive_rows(
     c: &Ctx<'_>,
     record: &PlacementRecord,
@@ -321,6 +329,7 @@ async fn archive_rows(
     from: Index,
     to: Index,
     limit: u64,
+    stripped: bool,
 ) -> std::result::Result<Vec<(Index, Vec<u8>)>, Fail> {
     for s in record.content_sites().iter().take(2) {
         let Ok(bucket) = c.env.bucket(&format!("BUCKET_{}", s.0)) else { continue };
@@ -365,7 +374,7 @@ async fn archive_rows(
                 packs.insert(k, got);
             }
         }
-        return match rows.restore_rows(chain, |k| packs.get(k).cloned().flatten()) {
+        return match rows.restore_rows(chain, |k| packs.get(k).cloned().flatten(), stripped) {
             Ok(r) => Ok(r),
             Err(Ok(gone)) => Err(gone.into()),
             Err(Err(bad)) => Err(unavailable(bad)),

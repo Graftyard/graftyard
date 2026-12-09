@@ -736,7 +736,8 @@ pub fn export(admin: &str, blob: &str, out: &Path) -> Res<(usize, usize, usize)>
         }
         let key = graftyard_vault::entries_key(chain, graftyard_types::Index(1), graftyard_types::Index(top));
         put(&key, &page)?;
-        graftyard_vault::absorb(&mut st, chain, &rows, &key);
+        // A lifeboat copy holds whole rows only, so no entry's gone clock starts here (F339).
+        graftyard_vault::absorb(&mut st, chain, &rows, &key, graftyard_types::Timestamp(0));
         chains += 1;
         rows_out += rows.len();
     }

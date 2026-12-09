@@ -16161,6 +16161,29 @@ refusing.
 
 **Flip.** If the rerun still ends invocations at the CPU limit, lower `PASS_BUDGET_MS` or give the vault `limits.cpu_ms`; if R2 drops an upload a pass kept (`NoSuchUpload` on resume), start such copies over and record the gap. If the state's own size dominates a pass (7.5 MB on graft-m2b), split `state/vault`.
 
+### `vault-backfill-inline-gone`: a vault backfill reads collected inline entries stripped and never takes their 410 for a dropped range, 2026-12-09
+
+**Status.** F339 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's rulings of 2026-12-09 (T-01a17bda). No format: the entries endpoint gains an optional `stripped=1`, and a reader that does not send it gets the same bytes and the same 410 as before, so restore, the lifeboat and the GC probes keep their contract.
+
+**Decision.**
+- The vault's backfill asks `chains/{chain}/entries?from=&limit=&stripped=1`. The edge then serves an archived entry whose inline packs the install's GC deleted as `STRIPPED_ROW` (`0xff`) and its `StrippedRow`, the form the archive object already holds and a vault's `stripped/` copy keeps (`ArchiveRows::restore_rows`), rather than 410 for the whole page.
+- The vault stores those rows as served. `absorb` reads a stripped row's entry for the chain's GC state, and starts its gone clock at first sight, so the `entries/` object holding it moves under `stripped/` `RESTORE_WINDOW` later, as F230 intends.
+- A backfill 410 whose body names `INLINE_GONE` (`Got::InlineGone`, as `inline_status` reads it) is never an archived range. The backfill stays owed and the pass counts it (`gone_pages=`). Only a plain 410 drops the backfill for a snapshot.
+- The pass line adds `stripped_in=`, `gone_pages=`, `copy_budget_ms=`, `tried=`, `tried_packs=`, `held=` and `copy_stop=` (none, done, budget or turns), so a pass that starts no pack says why.
+
+**Why.** On BF-87's vault-only rerun (`tests/m7/results/bf87-vault.md`) the backfill of `repo:65561` asked `entries?from=8&limit=48`, which held entry 12, a seed push whose inline pack the install had collected. The page answered 410 `INLINE_GONE`, the vault took it for an archived range, and the chain kept no `windows`, `started` or `inlined`, so its doomed entries were never tracked or stripped.
+
+**What it beat.**
+- **A vault-only fix** (read up to the gone entry, then one entry at a time). Every collected entry would cost the backfill a 410 and a page, and the vault could not hold the entry's stripped form, which only the archive has; a gap at that index would leave restore's plan stuck.
+- **Serving stripped rows to every reader.** Restore and the lifeboat read whole rows or fail, and a stripped row in their stream would need each of them to handle it.
+
+**Evidence.** [measured, native, $0]
+- `workers/vault/tests/vault.rs`, `a_backfill_page_past_a_collected_inline_entry_keeps_the_chain_s_gc_state`: an edge without `stripped=1` keeps the backfill owed; with it, entries 14 and 15 are held stripped with their clocks at first sight, the chain's covered inline entries 20 to 29 are tracked, and the `entries/` object moves under `stripped/` a window later. It fails on the code before F339.
+- `crates/git/src/inline.rs`, the endpoint's read of a stripped archive with `stripped` set.
+- `tests/m0carried/plant372.py`, 10 of 10 caught.
+
+**Flip.** If the archive stops keeping each entry's stripped form, or a reader other than the vault needs collected entries, the vault reads up to the gone entry and records a gap that restore treats as a stripped entry.
+
 ### `flags-follow-enabled`: a site feature switch is on by its variable or once the `Release` view enabled every format it writes, 2026-12-09
 
 **Status.** F337 (a), built at $0 on branch `m7-f337a` with the lead's rulings of 2026-12-09 (T-01a17bda), from the

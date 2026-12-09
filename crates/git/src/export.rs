@@ -46,6 +46,9 @@ pub const OBJECT_BYTES_MAX: usize = 8 << 20;
 /// The words of the entries endpoint's 410 for an archived entry whose inline pack GC deleted (M7-WP15, F230): the
 /// vault reads them as the install's GC (`graftyard_vault`, `inline_status`), and any other 410 as a loss.
 pub const INLINE_GONE: &str = "held an inline pack past retention (GC)";
+/// The first byte of an entries row served as its `crate::inline::StrippedRow` (`entries?stripped=1`, F339) and of a
+/// vault's stripped row: never a stored row's, whose first byte is `codec::CODEC_VERSION`.
+pub const STRIPPED_ROW: u8 = 0xff;
 
 /// Why `ArchiveRows::restore_rows` cannot serve a stripped object's rows: `Ok`, an answer (410 for a pack GC
 /// deleted); `Err`, bytes that fail their check, an outage.
@@ -404,10 +407,13 @@ pub enum Route {
     Batches {
         after: FeedPosition,
     },
+    /// `stripped`: `&stripped=1`, the vault's backfill (F339). An archived entry whose inline packs GC deleted is
+    /// served as `STRIPPED_ROW` and its `StrippedRow` rather than 410 for the page; without it nothing changes.
     Entries {
         chain: ChainId,
         from: Index,
         limit: u64,
+        stripped: bool,
     },
     /// `part: None` is the snapshot as a member installs it, every object framed. `Some` is a resumable read of the
     /// same snapshot (F242): `SnapPart::List` answers its objects' keys and lengths, `SnapPart::Object` one object's
@@ -510,7 +516,12 @@ impl Route {
                 if from.0 == 0 {
                     return Err(ExportError::BadCursor("from 0: the first entry is 1".into()));
                 }
-                Route::Entries { chain: chain(c)?, from, limit }
+                let stripped = match q("stripped") {
+                    None => false,
+                    Some("1") => true,
+                    Some(v) => return Err(ExportError::BadCursor(format!("stripped {v:?} (1 or absent)"))),
+                };
+                Route::Entries { chain: chain(c)?, from, limit, stripped }
             }
             ["", "chains", c, "snapshots"] => {
                 let part = match (q("list"), q("key")) {
@@ -673,8 +684,10 @@ pub trait ExportSource {
     /// `BATCHES_PAGE_BYTES` (`batches_take`).
     fn objects_after(&self, after: FeedPosition, n: usize) -> Vec<Vec<u8>>;
     /// The chain's stored log rows from `from`: `None` for a chain with no group. `first` is the member's first stored
-    /// index, `archived` whether archive objects serve the indexes below it, and `to` the member's commit index.
-    fn log(&self, chain: ChainId, from: Index, limit: u64) -> Option<StoredLog>;
+    /// index, `archived` whether archive objects serve the indexes below it, and `to` the member's commit index. An
+    /// archived entry whose inline packs GC deleted is a 410 `INLINE_GONE`, or with `stripped` its stripped row
+    /// (`ArchiveRows::restore_rows`, F339).
+    fn log(&self, chain: ChainId, from: Index, limit: u64, stripped: bool) -> Result<Option<StoredLog>, ExportError>;
     /// Every snapshot key of `chain`.
     fn snapshots(&self, chain: ChainId) -> Vec<R2Key>;
     /// A snapshot object's bytes.
@@ -698,8 +711,14 @@ impl ExportSource for Prefetched {
     fn objects_after(&self, _after: FeedPosition, n: usize) -> Vec<Vec<u8>> {
         self.objects.iter().take(n).cloned().collect()
     }
-    fn log(&self, _chain: ChainId, _from: Index, _limit: u64) -> Option<StoredLog> {
-        self.log.clone()
+    fn log(
+        &self,
+        _chain: ChainId,
+        _from: Index,
+        _limit: u64,
+        _stripped: bool,
+    ) -> Result<Option<StoredLog>, ExportError> {
+        Ok(self.log.clone())
     }
     fn snapshots(&self, _chain: ChainId) -> Vec<R2Key> {
         self.snapshots.clone()
@@ -749,12 +768,14 @@ impl ArchiveRows {
 
     /// The rows as the members stored them (M7-WP15, F230): a stripped object's rows with each inline pack `get`
     /// answers for its key put back, and checked against the entry's digest. A pack GC deleted makes the range past
-    /// retention, 410, as an archived range dropped from every member is; one that is not its reference's bytes is an
-    /// error, never served.
+    /// retention, 410 `INLINE_GONE`, as an archived range dropped from every member is, unless `stripped` (F339): then
+    /// that entry is served as `STRIPPED_ROW` and its `StrippedRow`, the form a vault keeps it in. A pack that is not
+    /// its reference's bytes is an error, never served.
     pub fn restore_rows(
         self,
         chain: ChainId,
         mut get: impl FnMut(&R2Key) -> Option<Vec<u8>>,
+        stripped: bool,
     ) -> Result<Vec<(Index, Vec<u8>)>, RestoreError> {
         if self.format != graftyard_fold::ARCHIVE_FORMAT_STRIPPED {
             return Ok(self.rows);
@@ -764,7 +785,11 @@ impl ArchiveRows {
             let bad = |e: String| Err(format!("{chain} entry {}: {e}", index.0));
             let s = crate::inline::StrippedRow::decode(&row).map_err(bad)?;
             let row = crate::inline::restore(&s, |slot| get(&R2Key::Inline { chain, index, slot })).map_err(bad)?;
-            let row = row.ok_or_else(|| Ok(ExportError::Gone(format!("entry {} {INLINE_GONE}", index.0))))?;
+            let row = match row {
+                Some(r) => r,
+                None if stripped => [&[STRIPPED_ROW][..], &s.encode()].concat(),
+                None => return Err(Ok(ExportError::Gone(format!("entry {} {INLINE_GONE}", index.0)))),
+            };
             out.push((index, row));
         }
         Ok(out)
@@ -1145,14 +1170,14 @@ pub fn serve(
             });
             Ok(reply(body, next))
         }
-        Route::Entries { chain, from, limit } => {
-            let log = src.log(*chain, *from, *limit).ok_or(ExportError::NotFound)?;
+        Route::Entries { chain, from, limit, stripped } => {
+            let log = src.log(*chain, *from, *limit, *stripped)?.ok_or(ExportError::NotFound)?;
             let (body, next) = entries_page(log.rows, *from, *limit, log.first, log.archived, log.to)?;
             let next = next.map(|i| {
                 next_link(
                     root,
                     &format!("{EXPORT_PREFIX}/chains/{chain}/entries"),
-                    &format!("from={}&limit={limit}", i.0),
+                    &format!("from={}&limit={limit}{}", i.0, if *stripped { "&stripped=1" } else { "" }),
                 )
             });
             Ok(reply(body, next))
@@ -1620,14 +1645,25 @@ mod tests {
             log: Some(StoredLog { first: Index(3), archived: false, to: Index(9), rows: rows(3, 4) }),
             ..Default::default()
         };
-        let r = serve(&Route::Entries { chain: repo(1), from: Index(3), limit: 10 }, &|_| true, &src, 0, "https://h")
-            .unwrap();
+        let r = serve(
+            &Route::Entries { chain: repo(1), from: Index(3), limit: 10, stripped: false },
+            &|_| true,
+            &src,
+            0,
+            "https://h",
+        )
+        .unwrap();
         assert_eq!(
             r.next.as_deref(),
             Some("<https://h/api/graftyard/v1/export/chains/repo:1/entries?from=5&limit=10>; rel=\"next\"")
         );
-        let gone =
-            serve(&Route::Entries { chain: repo(1), from: Index(2), limit: 10 }, &|_| true, &src, 0, "https://h");
+        let gone = serve(
+            &Route::Entries { chain: repo(1), from: Index(2), limit: 10, stripped: false },
+            &|_| true,
+            &src,
+            0,
+            "https://h",
+        );
         assert_eq!(gone.map(|_| ()).map_err(|e| e.status()), Err(410));
     }
 
@@ -1695,11 +1731,11 @@ mod tests {
         );
         assert_eq!(
             p("GET", "/api/graftyard/v1/export/chains/tokens:7/entries", &[("from", "5"), ("limit", "20")]),
-            Ok(Route::Entries { chain: ChainId::Tokens(TokenShard(7)), from: Index(5), limit: 20 })
+            Ok(Route::Entries { chain: ChainId::Tokens(TokenShard(7)), from: Index(5), limit: 20, stripped: false })
         );
         assert_eq!(
             p("GET", "/api/graftyard/v1/export/chains/release/entries", &[("from", "1")]),
-            Ok(Route::Entries { chain: ChainId::Release, from: Index(1), limit: ENTRIES_PAGE })
+            Ok(Route::Entries { chain: ChainId::Release, from: Index(1), limit: ENTRIES_PAGE, stripped: false })
         );
         assert_eq!(
             p("GET", "/api/graftyard/v1/export/chains/repo:9/snapshots", &[("at", "400")]),

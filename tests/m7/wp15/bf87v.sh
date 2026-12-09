@@ -5,18 +5,20 @@
 # against the row's start; HARD_MIN minutes from the start (default 150); the reaper's `running` above 2 for 5
 # minutes. Ends early once every vault clause has its answer.
 #
-#   bash tests/m7/wp15/bf87v.sh            -> tests/m7/raw/bf87v/{row.log, *.log, *.jsonl}
+#   bash tests/m7/wp15/bf87v.sh            -> tests/m7/raw/$RUN/{row.log, *.log, *.jsonl}
 #
-# Needs the site build in workers/site/build, the test-faults vault build in ~/.graft-bf87v/vaultbuild,
-# target/release/graftyard, and ROW_REPO (m2b/bf87b's id) in ~/.graft-bf87v/row.env.
+# RUN (default bf87v), VAULT (graft-m2b-vault2) and NAME (bf87b) name a later rerun's own row directory, vault and row
+# repository. Needs the site build in workers/site/build, the test-faults vault build in ~/.graft-$RUN/vaultbuild,
+# target/release/graftyard, and ROW_REPO (m2b/$NAME's id) in ~/.graft-$RUN/row.env.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
-set -a; . "$HOME/.env"; . "$HOME/.graft-bf87v/row.env"; set +a
-export RUN=bf87v VAULT=graft-m2b-vault2 NAME=bf87b STOP=${STOP:-2}
+RUN=${RUN:-bf87v}
+set -a; . "$HOME/.env"; . "$HOME/.graft-$RUN/row.env"; set +a
+export RUN VAULT=${VAULT:-graft-m2b-vault2} NAME=${NAME:-bf87b} STOP=${STOP:-2}
 export GRAFT_EDGE=https://graft-m2b-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
-O=tests/m7/raw/bf87v; W=$HOME/.graft-bf87v; mkdir -p "$O"
+O=tests/m7/raw/$RUN; W=$HOME/.graft-$RUN; mkdir -p "$O"
 # One row per GO: a supervisor that restarts this script must not start a second row after the first tore down.
-grep -q "teardown done" "$O/row.log" 2>/dev/null && { echo "bf87v: $O/row.log already records a teardown; move it aside for a new row" >&2; exit 0; }
+grep -q "teardown done" "$O/row.log" 2>/dev/null && { echo "$RUN: $O/row.log already records a teardown; move it aside for a new row" >&2; exit 0; }
 T0=$(date +%s); DEADLINE=$((T0 + ${HARD_MIN:-150} * 60))
 export HARD=$(date -u -d "@$DEADLINE" +%H:%M)
 scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CLOUDFLARE_VAULT_ACCOUNT_ID/<vault-account>/g" \
