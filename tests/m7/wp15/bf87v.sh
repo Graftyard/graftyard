@@ -1,0 +1,112 @@
+#!/bin/bash
+# BF-87's vault-only rerun (tests/m7/results/bf87-vault-rerun-plan.md), on the lead's GO of 2026-12-09: the whole row in
+# one process, meant to run as the orb service `bf87v`, with teardown in an EXIT trap so any stop, failure or kill
+# (but SIGKILL) tears the row down and reads it back. Stops: $STOP (default $2) on graft-m2b plus the vault account,
+# against the row's start; HARD_MIN minutes from the start (default 150); the reaper's `running` above 2 for 5
+# minutes. Ends early once every vault clause has its answer.
+#
+#   bash tests/m7/wp15/bf87v.sh            -> tests/m7/raw/bf87v/{row.log, *.log, *.jsonl}
+#
+# Needs the site build in workers/site/build, the test-faults vault build in ~/.graft-bf87v/vaultbuild,
+# target/release/graftyard, and ROW_REPO (m2b/bf87b's id) in ~/.graft-bf87v/row.env.
+set -uo pipefail
+REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
+set -a; . "$HOME/.env"; . "$HOME/.graft-bf87v/row.env"; set +a
+export RUN=bf87v VAULT=graft-m2b-vault2 NAME=bf87b STOP=${STOP:-2}
+export GRAFT_EDGE=https://graft-m2b-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
+O=tests/m7/raw/bf87v; W=$HOME/.graft-bf87v; mkdir -p "$O"
+# One row per GO: a supervisor that restarts this script must not start a second row after the first tore down.
+grep -q "teardown done" "$O/row.log" 2>/dev/null && { echo "bf87v: $O/row.log already records a teardown; move it aside for a new row" >&2; exit 0; }
+T0=$(date +%s); DEADLINE=$((T0 + ${HARD_MIN:-150} * 60))
+export HARD=$(date -u -d "@$DEADLINE" +%H:%M)
+scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CLOUDFLARE_VAULT_ACCOUNT_ID/<vault-account>/g" \
+  -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" -e "s#$HOME/#~/#g"; }
+say() { echo "$(date -u +%FT%TZ) $*" | scrub >>"$O/row.log"; }
+row() { say "step $1"; bash tests/m7/wp15/bf87row.sh "$1" >/dev/null 2>&1; local rc=$?; say "step $1 exit $rc"; return $rc; }
+mjs() { local p=$1; shift; node tests/m7/wp15/bf87.mjs "$p" "$@" 2>&1 | scrub | tee -a "$O/$p.jsonl" | tail -1; }
+stopping() { local s; s=$(bash tests/m7/wp15/bf87row.sh spend 2>&1 | tail -3); say "spend: $(echo "$s" | tr '\n' ' ')"
+  grep -q "^STOP" <<<"$s" || [ "$(date +%s)" -ge "$DEADLINE" ]; }
+REAPER=
+teardown() {
+  trap - EXIT INT TERM
+  say "teardown begins"
+  [ -n "$REAPER" ] && kill "$REAPER" 2>/dev/null
+  row vaultcronoff
+  row vaultsnap
+  row siteoff; row revert; row vaultoff; row exportoff
+  for n in 1 2 3; do row sweep && break; sleep 30; done
+  # The read-back: scripts, containers running, buckets and queues by prefix on both accounts.
+  { a() { curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID$1"; }
+    v() { curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_VAULT_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_VAULT_ACCOUNT_ID$1"; }
+    echo "install scripts graft-m2b*: $(a '/workers/scripts' | jq -c '[.result[].id | select(startswith("graft-m2b"))]')"
+    echo "install buckets graft-m2b*: $(a '/r2/buckets?per_page=1000' | jq -c '[.result.buckets[].name | select(startswith("graft-m2b"))]')"
+    echo "install queues graft-m2b*: $(a '/queues?per_page=1000' | jq -c '[.result[]?.queue_name | select(startswith("graft-m2b"))]')"
+    echo "vault scripts graft-m2b*: $(v '/workers/scripts' | jq -c '[.result[].id | select(startswith("graft-m2b"))]')"
+    echo "vault buckets graft-m2b*: $(v '/r2/buckets?per_page=1000' | jq -c '[.result.buckets[].name | select(startswith("graft-m2b"))]')"
+    echo "vault2 lock: $(R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT lock-get 2>&1 | tail -1)"
+    echo "edge: $(bash tests/m7/wp15/bf87row.sh state 2>&1 | grep -m1 graft-m2b-edge)"
+    echo "sites: $(source tests/fanout/live.sh; for s in a b c; do echo -n "$s $(live_settings graft-m2b-site-$s | jq -c '[.result.bindings[] | select(.type == "plain_text") | .name] - ["SITE_ID","GRAFTYARD_INSTALL","GRAFTYARD_SITES","GRAFTYARD_CUSTOMER_KEY"]') "; done)"
+  } 2>&1 | scrub >"$O/readback.log"
+  python3 tests/m7/wp15/bf87vlog.py $VAULT $(( ($(date +%s) - T0) / 60 + 10 )) "$W/vlog.jsonl" >"$O/vlog-final.json" 2>&1
+  say "spend final: $(bash tests/m7/wp15/bf87row.sh spend 2>&1 | tail -2 | tr '\n' ' ')"
+  say "teardown done"
+}
+trap teardown EXIT
+trap 'say "signal"; exit 3' INT TERM
+
+say "row begins from $(git rev-parse --short HEAD), stop \$$STOP, hard $HARD, repo $ROW_REPO"
+row state || exit 1
+row image || exit 1
+# The reaper: every old network's shard down, the row's kept.
+( while true; do KEEP_NETS=$ROW_REPO GRAFT_EDGE=$GRAFT_EDGE INSTALL=graft-m2b BED_TOKEN_FILE=$HOME/.graft-m2b/bed.token \
+    python3 tests/fanout/teardown.py --all-nets 2>&1 | tail -1 | scrub | sed "s/^/$(date -u +%FT%TZ) /" >>"$O/reaper.log"; sleep 60; done ) &
+REAPER=$!
+row exportbucket || exit 1
+FEED1=0 row site1 || exit 1
+mjs windows || exit 1
+mjs started || exit 1
+mjs seed || exit 1
+# F241's condition: the chain's first stored index past its Start before the feed starts, archived by ticks.
+for n in $(seq 30); do mjs past >/dev/null && break; mjs tick >/dev/null; sleep 60; stopping && exit 3; done
+mjs past || { say "the chain never archived past its Start"; exit 1; }
+row site1b || exit 1
+row edge || exit 1
+row vaultrel || exit 1
+row vault || exit 1
+mjs token >/dev/null
+mjs push || exit 1
+row site2 || exit 1
+cut=0; ticks=0; high=0; n=0; done_at=0
+while :; do
+  n=$((n + 1))
+  mjs watch >/dev/null; mjs fold >/dev/null
+  # The clocks: the doomed entries come due, `ref_log` prunes the cut, a run plans the expiry (bf87.md, ticks).
+  el=$(( $(date +%s) - T0 ))
+  [ $cut = 0 ] && [ $n -ge 9 ] && { mjs cut >/dev/null; cut=$(date +%s); }
+  [ $cut -gt 0 ] && [ $ticks -lt 4 ] && [ $(( $(date +%s) - cut )) -ge $(( (ticks + 1) * 600 + 60 )) ] && { mjs tick >/dev/null; ticks=$((ticks + 1)); }
+  # Shards outside the row network: the reaper's to tear down within a minute; any for 5 minutes is the stop.
+  r=$(KEEP_NET=$ROW_REPO bash tests/m7/wp15/bf87row.sh running 2>/dev/null | tail -1)
+  [ "${r:-0}" -gt 0 ] && high=$((high + 1)) || high=0
+  say "watch $n running=${r:-?} high=$high"
+  [ $high -ge 5 ] && { say "STOP: shards outside the row network for 5 minutes"; exit 3; }
+  if [ $((n % 5)) = 0 ]; then
+    python3 tests/m7/wp15/bf87vlog.py $VAULT $((el / 60 + 5)) "$W/vlog.jsonl" 2>&1 | scrub >>"$O/vlog.jsonl"
+    R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT get state/vault "$W/state.json" >/dev/null 2>&1 &&
+      jq -c --arg r "$ROW_REPO" --arg t "$(date -u +%T)" '{t: $t, owed: (.copies | length), copying: (.copying | if . then {key, len, parts: (.parts | length)} else null end),
+        backfill: .backfill["repo:\($r)"], windows: (.windows["repo:\($r)"] != null), inlined: (.inlined["repo:\($r)"] // [] | length),
+        deferred: (.deferred["repo:\($r)"] // [] | length), strip: (.strip // {} | keys), missed, feed: .feed.last}' "$W/state.json" >>"$O/vault-state.jsonl"
+    stopping && exit 3
+    tail -1 "$O/vault-state.jsonl" | scrub | sed 's/^/state /' | while read -r l; do say "$l"; done
+    # Done once the vault owes nothing and holds a stripped copy (or the clauses can no longer change).
+    stripped=$(curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_VAULT_API_TOKEN" \
+      "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_VAULT_ACCOUNT_ID/r2/buckets/$VAULT/objects?prefix=stripped/&per_page=100" | jq -r '[.result[]?.key] | join(" ")')
+    say "stripped: ${stripped:-none}"
+    if [ -n "$stripped" ] && jq -e '(.copies | length) == 0 and .copying == null' "$W/state.json" >/dev/null; then
+      [ $done_at = 0 ] && done_at=$(date +%s)
+      # One more probe round after the strip, for the restore plan and the log read.
+      [ $(( $(date +%s) - done_at )) -ge 300 ] && { say "every clause answered"; exit 0; }
+    fi
+  fi
+  [ "$(date +%s)" -ge "$DEADLINE" ] && { say "STOP: hard stop"; exit 3; }
+  sleep 50
+done

@@ -5,7 +5,7 @@
 #   GRAFT_EDGE=https://graft-m2b-edge.<sub>.workers.dev bash tests/m7/wp15/bf87watch.sh
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
-O=tests/m7/raw/bf87; mkdir -p "$O"
+O=tests/m7/raw/${RUN:-bf87}; mkdir -p "$O"
 scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" -e "s#$HOME/#~/#g"; }
 n=0
 while [ "$(date -u +%H:%M)" \< "${HARD:-16:15}" ]; do

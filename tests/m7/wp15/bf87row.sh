@@ -6,19 +6,23 @@
 # dropped, the edge rolled back, the export bucket emptied and deleted, and the vault Worker deleted. The vault
 # bucket stays under its 35-day lock (the lead's ruling).
 #
-#   bash tests/m7/wp15/bf87row.sh state|image|exportbucket|site1|site2|edge|vaultrel|vault|siteoff|revert|vaultoff|exportoff|sweep|spend
+#   bash tests/m7/wp15/bf87row.sh state|image|exportbucket|site1|site1b|site2|edge|vaultrel|vault|siteoff|revert|vaultoff|exportoff|sweep|spend
 #
-# Logs go to tests/m7/raw/bf87/<step>.log, scrubbed of both accounts, the subdomain, the customer key and home paths.
+# Logs go to tests/m7/raw/$RUN/<step>.log, scrubbed of both accounts, the subdomain, the customer key and home paths.
+# The vault-only rerun (tests/m7/results/bf87-vault-rerun-plan.md) runs with RUN=bf87v VAULT=graft-m2b-vault2
+# ROW_REPO=<bf87b> FEED1=0: site 1 without the feed, then site1b with it, so the feed first carries the row chain past
+# its GcEvent::Start (F241).
 # Needs CLOUDFLARE_*, CLOUDFLARE_VAULT_*, CF_WORKERS_SUBDOMAIN, ~/.graft-m2b and tests/m0's wrangler.
 set -uo pipefail
 STEP=${1:?step}
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
-O=$REPO/tests/m7/raw/bf87; mkdir -p "$O"
-W=$HOME/.graft-bf87; mkdir -p "$W"; chmod 700 "$W"
+RUN=${RUN:-bf87}
+O=$REPO/tests/m7/raw/$RUN; mkdir -p "$O"
+W=$HOME/.graft-$RUN; mkdir -p "$W"; chmod 700 "$W"
 M=$HOME/.graft-m2b
 EDGE=graft-m2b-edge; EH=$EDGE.$CF_WORKERS_SUBDOMAIN.workers.dev
 SITES="graft-m2b-site-a graft-m2b-site-b graft-m2b-site-c"
-EXPORT=graft-m2b-export; VAULT=graft-m2b-vault
+EXPORT=graft-m2b-export; VAULT=${VAULT:-graft-m2b-vault}
 ROW_REPO=${ROW_REPO:-65560}
 STOP=${STOP:-2}; HARD=${HARD:-16:15}
 B="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
@@ -106,8 +110,12 @@ exportbucket)
     spend
   } 2>&1 | log ;;
 site1)
-  { siteday --export-bucket $EXPORT --var GRAFTYARD_GC=1 --var GRAFTYARD_ROLLUP=1 --var GRAFTYARD_INLINE_GC=1 \
+  { feed=(--export-bucket $EXPORT); [ "${FEED1:-1}" = 0 ] && feed=()
+    siteday "${feed[@]}" --var GRAFTYARD_GC=1 --var GRAFTYARD_ROLLUP=1 --var GRAFTYARD_INLINE_GC=1 \
       --var "GRAFTYARD_GC_CHAINS=$ROW_REPO"; } 2>&1 | log ;;
+site1b)
+  # The rerun's second half of site 1: the same variables, now with the feed (the live ones carry over).
+  { siteday --export-bucket $EXPORT; } 2>&1 | log ;;
 site2)
   # Expiry's own switch, as BF-84's and gcon2's second site day (tests/m7/wp12/days.sh): without it a run writes the
   # cut objects to a cruft generation and never expires it. 32.53 is already enabled. The feed stays bound.
@@ -159,6 +167,18 @@ vault)
     R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT lock-get | tail -1
     spend
   } 2>&1 | log ;;
+running)
+  # graft-m2b's running shard containers outside the row network (KEEP_NET), unlogged: the rerun's watch reads it
+  # every minute. The row network has one shard per site, which the reaper keeps.
+  for a in $(api "/containers/applications" | jq -r '.result[] | select(.name | test("^graft-m2b-")) | .id'); do
+    api "/containers/applications/$a/instances?per_page=1000" | jq -r '.result.instances[]? // .instances[]? | select(.status.state == "running") | .name'
+  done | grep -v "#net:${KEEP_NET:-${ROW_REPO:-x}}$" | wc -l ;;
+vaultcronoff)
+  # The vault's cron only, first in teardown, so no pass runs while the rest comes down.
+  { curl -s -X PUT -H "Authorization: Bearer $CLOUDFLARE_VAULT_API_TOKEN" -H 'content-type: application/json' -d '[]' \
+      "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_VAULT_ACCOUNT_ID/workers/scripts/$VAULT/schedules" |
+      jq -c '{schedules_cleared: .success, errors: [.errors[]?.code]}'
+  } 2>&1 | log ;;
 vaultsnap)
   { R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT snap "$W/vault-snap.json" | tail -1
     jq -c 'to_entries | group_by(.key | split("/")[0]) | map({(.[0].key | split("/")[0]): length}) | add' "$W/vault-snap.json"
@@ -194,5 +214,5 @@ sweep)
     spend
     [ "$rc" = 0 ] && [ "$left" = 0 ] || { echo "SWEEP FAILED: $left shard containers still running"; exit 2; }
   } 2>&1 | log ;;
-*) echo "step: state image exportbucket site1 site2 edge vaultrel vault vaultsnap siteoff revert vaultoff exportoff sweep spend"; exit 2 ;;
+*) echo "step: state image exportbucket site1 site1b site2 edge vaultrel vault vaultcronoff vaultsnap siteoff revert vaultoff exportoff sweep spend"; exit 2 ;;
 esac
