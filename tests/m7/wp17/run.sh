@@ -23,6 +23,8 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd); cd "$root" || exit 1
 export P=${P:-graft-m7q} STOP=${STOP:-6} SERVICE=${SERVICE:-bf89}
 export L=${L:-$HOME/.cache/${P#graft-}} K=${K:-$HOME/.$P}
+# tests/m7/wp4/lib.mjs (seedrows.mjs) reads the row from $M7W4, which run7.sh exports for its own steps only.
+export M7W4=$K
 mkdir -p "$L" "$K/row"
 # shellcheck disable=SC1091
 set -a; . "$HOME/.env"; set +a
@@ -143,7 +145,8 @@ chain)
   # the run changes no step. Before each step and every CHECK_S seconds the prefix's spend (`run7.sh spend`); past
   # STOP, a step past STEP_MAX, a non-zero exit, SIGINT or SIGTERM runs `down` from the EXIT trap. Once only: a
   # restarted service with no teardown done tears down.
-  CHECK_S=${CHECK_S:-120}; STEP_MAX=${STEP_MAX:-3600}; ROW_MAX=${ROW_MAX:-14400}
+  # ROW_MAX: the lead's 6-hour wall clock. STEP_MAX: `sites` alone may take three 900 s tries per site.
+  CHECK_S=${CHECK_S:-120}; STEP_MAX=${STEP_MAX:-5400}; ROW_MAX=${ROW_MAX:-21600}
   mark() { echo "$(date -u +%FT%TZ) MARK $*" | tee -a "$L/marks.log"; }
   stop_service() { [ -n "${INVOCATION_ID:-}" ] && sudo -n systemctl stop --no-block "amp-svc-$SERVICE.service"; true; }
   killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }
