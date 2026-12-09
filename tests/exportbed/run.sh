@@ -275,8 +275,31 @@ if grep -q '"due":false' <<<"$c2" && grep -q '"leased":true' <<<"$c2"; then echo
 else echo "FAIL: a claim during an open lease was not refused"; ok=0; fi
 u "/claim?lease=$lease" >/dev/null; c3=$(u "/claim"); echo "claim after the end: ${c3:0:60}"
 grep -q '"due":true' <<<"$c3" && echo "ok    the ended lease frees the next claim" || { echo "FAIL: an ended lease still refused"; ok=0; }
+# `feed-watchdog` (F343). The bed's claims ended the queued chain: its next round was refused inside c1's lease, and c3
+# is a claim whose round never ran or ended its lease, as a dead round's. The crons are never kicked again from here,
+# as on an install with no cron. Within ROUND_WATCHDOG_MS (70 s) of c3 the `export` object's alarm queues a round, its
+# claim is granted (c3's lease has expired), and the chain runs again.
+since() { tail -n +"$1" "$B/dev.log"; }
+mark=$(($(wc -l <"$B/dev.log") + 1)); end=$(( $(date +%s) + 120 ))
+until since "$mark" | grep -q "export feed idle" || [ "$(date +%s)" -ge "$end" ]; do sleep 2; done
+if since "$mark" | grep -q "the watchdog queued one" && since "$mark" | grep -q "export feed idle"; then
+  echo "ok    after a dead round and a refused claim, the watchdog's round ran ($(since "$mark" | grep -c 'export feed idle') rounds)"
+else echo "FAIL: no round followed the dead round within 120 s"; ok=0; fi
+# graft-m3f's 00:26:10Z fault: the next claim writes its lease and the watchdog's alarm, then answers 500 (test hold 3).
+h3=$(u "/hold?hold=3"); echo "hold 3: $h3"
+mark=$(($(wc -l <"$B/dev.log") + 1)); end=$(( $(date +%s) + 40 ))
+until since "$mark" | grep -q "round claim failed" || [ "$(date +%s)" -ge "$end" ]; do sleep 1; done
+if since "$mark" | grep -q "round claim failed"; then
+  echo "ok    the injected claim error: $(since "$mark" | grep -o 'round claim failed.*' | head -1 | cut -c1-110)"
+  mark=$(($(wc -l <"$B/dev.log") + 1)); end=$(( $(date +%s) + 120 ))
+  until since "$mark" | grep -q "export feed idle" || [ "$(date +%s)" -ge "$end" ]; do sleep 2; done
+  if since "$mark" | grep -q "the watchdog queued one" && since "$mark" | grep -q "export feed idle"; then
+    echo "ok    after the claim error, the watchdog's round ran: the lease the failed claim left did not refuse it"
+  else echo "FAIL: no round followed the claim error within 120 s"; ok=0; fi
+else echo "FAIL: the injected claim error never happened"; ok=0; fi
 grep -E "export (feed|report)|does not decode" "$B/dev.log" | sed 's/^/log: /' | head -8
-if grep -qE "export report .*Error|round claim failed|export feed round failed|does not decode|report was not dropped|lease was not ended" "$B/dev.log"; then
+n=$(grep -c "round claim failed" "$B/dev.log"); [ "$n" = 1 ] || { echo "FAIL: $n claim failures, want only the injected one"; ok=0; }
+if grep -qE "export report .*Error|export feed round failed|does not decode|report was not dropped|lease was not ended|watchdog's round was not queued" "$B/dev.log"; then
   echo "FAIL: the feed logged an error"; ok=0
 fi
 n=$(grep -c 'out of bounds\|RuntimeError' "$B/dev.log"); echo "wasm traps: $n"; [ "$n" = 0 ] || ok=0

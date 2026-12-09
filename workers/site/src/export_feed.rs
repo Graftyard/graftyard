@@ -8,6 +8,10 @@
 //!   (`export::next_round_delay_s`). The object's `export_round` claim collapses a kick and a message that meet into
 //!   one round, and its lease holds off every claim while a round runs (`export::round_due`); the round ends its
 //!   lease, whether it wrote or failed, before it sends the next (`decisions/DECISIONS.md`, "`feed-round-lease`").
+//! - **The watchdog.** Each granted claim also moves the object's alarm to `export::ROUND_WATCHDOG_MS` out. Only a
+//!   chain that ended reaches it (a claim that failed, a refused claim, a round that died before it sent the next),
+//!   and the alarm then queues a round itself, so an install with no cron never loses its feed for good (F343,
+//!   `decisions/DECISIONS.md`, "`feed-watchdog`").
 //! - **One round.** It reads `FeedState`, folds in any object written after it, plans the next batch from the reports,
 //!   reads each chain's rows from a learner or follower (`graftyard_lookup::log_rows`, never the leader), six at a time,
 //!   fills and checks the object, writes it create-only, and then writes the state. A round that dies between the two
@@ -94,6 +98,11 @@ struct NextRound {
     export_feed: bool,
 }
 
+/// Queues a round on this site's queue, `delay_s` from now: the chain's next, or the watchdog's.
+pub(crate) async fn queue_round(env: &Env, delay_s: u32) -> Result<()> {
+    env.queue("PRSYNC")?.send(MessageBuilder::new(NextRound { export_feed: true }).delay_seconds(delay_s).build()).await
+}
+
 /// The feed site: the install's first site, which holds the export bucket.
 fn feed_site(site: &SiteEnv) -> SiteId {
     site.sites.0.iter().map(|s| s.id).min().unwrap_or(SiteId(0))
@@ -121,7 +130,7 @@ pub async fn kick(env: &Env) {
     let (reports, slot, lease) = match claim(env).await {
         Ok(Some(r)) => r,
         Ok(None) => return,
-        Err(e) => return console_error!("export feed: the round claim failed: {e}"),
+        Err(e) => return console_error!("export feed: the round claim failed, the watchdog queues the next: {e}"),
     };
     let claimed = crate::now_ms();
     match Box::pin(round(env, &bucket, reports, slot)).await {
@@ -131,11 +140,8 @@ pub async fn kick(env: &Env) {
     if let Err(e) = end_lease(env, lease).await {
         console_error!("export feed: the round's lease was not ended, it frees itself in ROUND_LEASE_MS: {e}");
     }
-    let next = MessageBuilder::new(NextRound { export_feed: true })
-        .delay_seconds(export::next_round_delay_s(claimed, crate::now_ms()))
-        .build();
-    if let Err(e) = async { env.queue("PRSYNC")?.send(next).await }.await {
-        console_error!("export feed: the next round's message failed, the cron restarts it: {e}");
+    if let Err(e) = queue_round(env, export::next_round_delay_s(claimed, crate::now_ms())).await {
+        console_error!("export feed: the next round's message failed, the watchdog queues it: {e}");
     }
 }
 
@@ -167,6 +173,9 @@ async fn claim(env: &Env) -> Result<Option<(Reports, Option<u64>, u64)>> {
         url.push_str(&format!("&days={d}"));
     }
     let mut res = stub.fetch_with_request(Request::new_with_init(&url, &init)?).await?;
+    if res.status_code() != 200 {
+        return Err(Error::RustError(format!("registry answered {}: {}", res.status_code(), res.text().await?)));
+    }
     let v: Value = res.json().await?;
     if v["due"] != json!(true) {
         return Ok(None);

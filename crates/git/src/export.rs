@@ -877,6 +877,13 @@ pub fn round_due(last_ms: Option<u64>, lease_ms: Option<u64>, now_ms: u64) -> bo
 /// evicted isolate) frees it then, and the next round's fold recovers any object it wrote.
 pub const ROUND_LEASE_MS: u64 = 60_000;
 
+/// How long after the last granted claim the feed's `export` object queues a round itself (F343,
+/// `decisions/DECISIONS.md`, "`feed-watchdog`"). Every granted claim pushes this alarm out, so a running chain of
+/// rounds never meets it; it fires only once the chain ended (a claim that failed, a refused claim, a round that died
+/// before it queued the next), and past `ROUND_LEASE_MS` from that claim, so the round it queues is never refused by
+/// the lease of the round it replaces. It then looks again a period later until a claim is granted.
+pub const ROUND_WATCHDOG_MS: u64 = ROUND_LEASE_MS + FEED_EVERY_MS;
+
 /// The seconds a round's next-round message waits, sent at `now_ms` by a round claimed at `claimed_ms`: the rest of
 /// `FEED_EVERY_MS` from the claim, so rounds start a period apart, and 0 once the round ran past the period, so the
 /// next starts at once. Rounded up: a message that arrived under `round_due`'s bar would be refused and end the chain of
