@@ -1,0 +1,6 @@
+2026-12-09T06:53:43Z
+87a65e087
+spend: graft-m7h $0 since 2026-12-09T06:15:43Z (stop $5)
+day: graft-m7h $0 since 2026-12-09T00:00:00Z (stop $8)
+{"from": "2026-12-09T06:15:43Z", "to": "2026-12-09T06:53:45Z", "containers": 0.34, "do_rows": 2.9, "do_duration": 0.5, "do_requests": 0.34, "workers": 0.0, "usd": 4.08, "prefix": "graft-m7h", "prefix_usd": 0}
+2026-12-09T06:53:46Z

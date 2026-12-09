@@ -71,9 +71,15 @@ impl Cf {
             Some((ct, b)) => req.set("content-type", ct).send_bytes(b),
             None => req.call(),
         };
+        // Read whole: `into_string` refuses a body over 10 MB, and a site version's modules (`include=modules`, its
+        // 25 MB wasm as base64) come to about 34 MB (R47's row 4, 2026-12-09).
+        let read = |r: ureq::Response| {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut r.into_reader(), &mut s).map(|_| s)
+        };
         let (status, text) = match r {
-            Ok(r) => (r.status(), r.into_string().map_err(|e| e.to_string())?),
-            Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+            Ok(r) => (r.status(), read(r).map_err(|e| format!("{method} {path}: {e}"))?),
+            Err(ureq::Error::Status(code, r)) => (code, read(r).unwrap_or_default()),
             Err(e) => return Err(format!("{method} {path}: {e}")),
         };
         let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);

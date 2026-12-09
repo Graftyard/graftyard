@@ -1,0 +1,8 @@
+2026-12-09T06:48:36Z
+87a65e087
+spend: graft-m7h $1.59 since 2026-12-09T06:15:43Z (stop $5)
+day: graft-m7h $1.59 since 2026-12-09T00:00:00Z (stop $8)
+R0 1d434ff074fafb6b487fb1ea592bb85770521785493b94b8c406d09269dc8153: ["edge/index.js","edge/index_bg.wasm","formats.txt","front/index.js","front/index_bg.wasm","ops/index.js","ops/index_bg.wasm","site/index.js","site/index_bg.wasm","workflows/entry.mjs","workflows/move.mjs"]; formats.txt 60 lines
+control 1 (edge/index.js changed): graftyard: response too big for into_string
+FAIL control 1
+2026-12-09T06:51:36Z

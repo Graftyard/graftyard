@@ -1,0 +1,21 @@
+2026-12-09T06:15:51Z
+ccbdead63
+customer: 09427369abe4…
+release: 05dfc79c9ae1…
+executor: d5c8630f0d32…
+drain: 773c8e10e63d…
+{"create":"graft-m7h-run-service-key","ok":true,"errors":[]}
+run-service public: 59ca9e008508…
+-rw------- bed.token
+drwx------ bf50
+-rw------- bf50.token
+drwx------ bundles
+-rw------- customer.key
+-rw-r--r-- customer.pub
+-rw------- release.key
+-rw-r--r-- release.pub
+drwx------ row
+-rw------- drain.seed
+-rw------- executor.seed
+-rw------- run.seed
+2026-12-09T06:15:53Z

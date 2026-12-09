@@ -65,8 +65,13 @@ ROW=${BM7SH_ROW:-}
 # found a wrong default for. Rows 1 and 2 ran without them.
 # graft-ops also gets what the seal now requires of it: a read token and the wrap key's slot A, and no GATE or dwell
 # overrides (the row runs no roll).
-SITEVARS=""; R3=""
+SITEVARS=""; R3=""; R4=""
 [ "${ROW:-1}" -ge 3 ] && { SITEVARS="--var GRAFTYARD_HOST=git-m7h.graftyard.dev"; R3=1; }
+# Row 4 (R47's combined sealed row, the lead's GO of 2026-12-09; `tests/m7/results/m7-r47-sealed-plan.md`): as row 3,
+# plus a spare (`SPARE`), a real `MintWrapKey` for job tokens, R0 recorded by `install --release`, the formats enabled
+# with no roll, and R1 rolled on real gates at the floor dwells. `tests/m7/r47/row4.sh` drives it.
+[ "${ROW:-1}" -ge 4 ] && R4=1
+SPARE=$INSTALL-site-wnam
 export W=$HOME/.$INSTALL${ROW:+-$ROW}
 mkdir -p "$W" && chmod 700 "$W"
 export EDGE=https://$INSTALL-edge.${CF_WORKERS_SUBDOMAIN:?}.workers.dev
@@ -99,10 +104,23 @@ scrub2() { sed -e "s/${CLOUDFLARE_VAULT_ACCOUNT_ID:-NOVAULT}/<vault-account>/g" 
   -e "s/${CF_RUNNER_WORKERS_SUBDOMAIN:-NORUNNERSUB}/<runner-subdomain>/g" -E -e 's/\b([0-9]{1,3}\.){3}[0-9]{1,3}\b/<ip>/g'; }
 spent() { PREFIX=$INSTALL python3 "$ROOT/tests/fanout/acctcost.py" "$1" "$(date -u +%FT%TZ)" 2>/dev/null | head -1 | jq -r .prefix_usd; }
 # The first row stops at $8; the second at $5 for itself and $8 for the prefix's day from the first row's start.
-STOP=8; [ -n "$ROW" ] && STOP=5; [ "${ROW:-1}" -ge 3 ] && STOP=3
+STOP=8; [ -n "$ROW" ] && STOP=5; [ "${ROW:-1}" = 3 ] && STOP=3
 stops() {
   local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
+  # Row 4 runs on a UTC day no earlier row touched: the day is the prefix's spend since its midnight.
+  # A rerun of row 4 (BM7SH_ROW=5, 6, ...) adds each earlier attempt's final figure, since a torn-down attempt's
+  # scripts no longer count in the prefix's spend.
+  if [ -n "$R4" ]; then
+    local d0; d0=$(spent "$(date -u +%F)T00:00:00Z")
+    local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd; do [ "$f" = "$O/final.usd" ] || cat "$f" 2>/dev/null; echo; done |
+      python3 -c "import sys; print(round(sum(float(x) for x in sys.stdin.read().split()), 2))")
+    day=$(python3 -c "print(round(float('${d0:-0}' or 0) + $before, 2))")
+    echo "day: $INSTALL \$$day (this attempt \$${d0:-?} since $(date -u +%F)T00:00:00Z + earlier attempts \$$before) (stop \$8)"
+    python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) or float(sys.argv[3] or 0) >= 8 else 0)" \
+      "${row:-0}" "$STOP" "${day:-0}"
+    return
+  fi
   # The first row's scripts are gone, and the prefix's spend no longer counts them: the day is that row's final
   # figure, read before its teardown, plus this row's.
   # Every earlier row's final figure (tests/m7/raw/bm7sh*/final.usd) plus this row's.
@@ -185,15 +203,50 @@ print(k.public_key().public_bytes(serialization.Encoding.Raw, serialization.Publ
 PY
 }
 J() { node tests/m7/hosted/bm7sh-journeys.mjs "$@" 2>&1 | sed -e "s#$EDGE#<edge>#g"; return "${PIPESTATUS[0]}"; }
+# Row 4: what R0 and R1 read. The journeys' list, 20.2, R47's 48.3 and F337 (a)'s 16.3, 17.3, 18.4 and 21.12 (32.19
+# and 20.3 are in FORMATS); the release folder's builds are main's, which read all of them.
+R4ADD="20.2 48.3 16.3 17.3 18.4 21.12"
+R4ENABLE="48.3 32.19 20.3 16.3 17.3 18.4 21.12"
+# mkrel <dir> <label>: release.json listing every file under <dir> with its SHA-256, signed by the release key.
+mkrel() {
+  python3 - "$1" "$2" <<'PY'
+import hashlib, json, os, sys
+d, label = sys.argv[1], sys.argv[2]
+files = []
+for root, _, names in os.walk(d):
+    for n in names:
+        p = os.path.join(root, n); rel = os.path.relpath(p, d)
+        if rel not in ("release.json", "release.sig"):
+            files.append({"name": rel, "sha256": hashlib.sha256(open(p, "rb").read()).hexdigest()})
+open(f"{d}/release.json", "wb").write(json.dumps({"files": sorted(files, key=lambda f: f["name"]), "label": label}, sort_keys=True).encode())
+PY
+  openssl pkeyutl -sign -rawin -inkey "$W/release.key" -in "$1/release.json" -out "$1/release.sig" &&
+    openssl pkeyutl -verify -rawin -pubin -inkey "$W/release.pub" -in "$1/release.json" -sigfile "$1/release.sig" >/dev/null
+}
+# fen <format>: one customer-signed FormatsEnable with the release key's half, `--entries` so 16.3 and 17.3 check the
+# edge's release first (`flags-follow-enabled`); prints the edge's answer line.
+fen() {
+  local v; v=$(view 0) || return 1
+  echo "$v" | jq -r .keys_entry | python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read().strip()))" >"$K/keys.entry"
+  echo "{\"FormatsEnable\": {\"format\": \"$1\", \"release_key\": \"$W/release.key\"}}" >"$K/spec.json"
+  "$G" $C release entry "$K/spec.json" --out "$K/fe-$1.unsigned" --prev "$(echo "$v" | jq -r .prev)" \
+    --keys "$K/keys.entry" --entries "$K/pages.json" 2>&1 | tail -1 &&
+    "$G" sign "$K/fe-$1.unsigned" --out "$K/fe-$1.signed" --key "$W/customer.key" >/dev/null &&
+    "$G" $C release post "$K/fe-$1.signed" --edge "$EDGE" 2>&1 | tail -1
+}
+install_r0() { timeout 5400 "$G" $C install --genesis "$W/genesis.signed" --edge "$EDGE" --release "$1" --executor "$K/exec.json" --key "$W/customer.key" 2>&1; }
 [ "$PH" = start ] || [ -s "$O/start.iso" ] || { echo "run start first"; exit 2; }
 
 case $PH in
 start)
   { git fetch -q origin
     git merge-base --is-ancestor e3799d366 HEAD || { echo "STOP: HEAD lacks main e3799d36 (F247 and RestoredTo)"; exit 1; }
-    git diff --quiet origin/main -- workers crates containers ${ROW:-cli} Cargo.lock \
-      && echo "tree: product paths as origin/main $(git rev-parse --short origin/main); HEAD $(git rev-parse --short HEAD)" \
-      || { echo "STOP: the product tree differs from origin/main"; exit 1; }
+    [ -z "$R4" ] || git merge-base --is-ancestor 97b6b9c61 HEAD || { echo "STOP: HEAD lacks main 97b6b9c6 (R47 (1), F337 (a))"; exit 1; }
+    # Row 4 runs from the main its GO named (97b6b9c6), not whatever main is now.
+    BASE=origin/main; [ -n "$R4" ] && BASE=97b6b9c61
+    git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
+      && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
+      || { echo "STOP: the product tree differs from $BASE"; exit 1; }
     [ -n "$ROW" ] && echo "cli/ beyond origin/main: $(git diff --shortstat origin/main -- cli)"
     # The hold only blocks Terraform: `tf` checks it again, so the phases before it run during another thread's window.
     zone_ok || echo "(the tf phase waits for the hold)"
@@ -258,6 +311,8 @@ sites = [
   { script = "$INSTALL-site-c", region = "apac" },
 ]
 EOF
+    # Row 4's spare: its bucket and queue, in id order after the three sites.
+    [ -n "$R4" ] && sed -i "s#^]\$#  { script = \"$SPARE\", region = \"wnam\" },\n]#" "$TFD/m7h.auto.tfvars"
     [ -e "$W/front.applied" ] && echo "front_script   = \"$FRONT\"" >>"$TFD/m7h.auto.tfvars" )
     tf init -no-color -input=false 2>&1 | grep -E "Terraform has been|rror|Installed" | tail -3
     tf plan -no-color -input=false -out="$W/plan.out" 2>&1 | grep -E "^Plan:|import|rror|will be (created|destroyed|updated)" | tail -30
@@ -274,7 +329,15 @@ init)
       grep -q "\"$INSTALL-site-${s%%:*}\"" "$W/install.toml" && { echo "site ${s%%:*} already added"; continue; }
       "$G" $C sites add --script "$INSTALL-site-${s%%:*}" --region "${s#*:}" --bundle workers/site/build --image "$(cat "$K/image")" 2>&1 | tail -6
     done
-    sites_json c
+    if [ -n "$R4" ]; then
+      if grep -q "\"$SPARE\"" "$W/install.toml"; then echo "spare already added"; else
+        "$G" $C sites add-spare --regions wnam --prefix "$INSTALL-site" --bundle workers/site/build --image "$(cat "$K/image")" 2>&1 | tail -6
+      fi
+      sites_json wnam
+      [ "$(jq length "$W/sites.json")" = 4 ] || { echo "STOP: sites.json lists no 4 sites"; exit 1; }
+    else
+      sites_json c
+    fi
   } 2>&1 | logto ;;
 sites)
   { stops || exit 1
@@ -299,8 +362,13 @@ genesis)
     sleep 20
     echo "meta $(curl -s -o /dev/null -w '%{http_code}' "$EDGE/api/v3/meta")"
     echo "install start $(date -u +%FT%TZ)"
-    timeout 5400 "$G" $C install --genesis "$W/genesis.signed" --edge "$EDGE" 2>&1 | tail -6
-    echo "install exit ${PIPESTATUS[0]} $(date -u +%FT%TZ)"
+    # Rows 1 and 2 each left a few Tokens ranges for a rerun; row 4 reruns up to twice (create is idempotent).
+    for try in 1 2 3; do
+      timeout 5400 "$G" $C install --genesis "$W/genesis.signed" --edge "$EDGE" 2>&1 | tail -6
+      rc=${PIPESTATUS[0]}; echo "install exit $rc $(date -u +%FT%TZ)"
+      { [ "$rc" = 0 ] || [ -z "$R4" ]; } && break
+    done
+    [ -z "$R4" ] || [ "$rc" = 0 ] || { echo "STOP: install did not finish"; exit 1; }
     edge_deploy --genesis-signed "$W/genesis.signed"
     stops
   } 2>&1 | logto ;;
@@ -542,5 +610,135 @@ teardown)
   } 2>&1 | logto ;;
 spend)
   { stops; PREFIX=$INSTALL python3 tests/fanout/acctcost.py "$(cat "$O/start.iso")" | sed -n '1,6p' | grep -E "prefix|$INSTALL" | head -6; } 2>&1 | logto ;;
-*) echo "phase: start keys image tf init sites genesis ops front vault seal bundles put roll tags seed before enable after git j2 j4 actions revoke teardown spend"; exit 2 ;;
+r0)
+  # Row 4: R0 is the folder of the very builds the tools deployed (`install-release`). Control 1: R0 with one module
+  # changed refuses, naming it, and commits nothing. Control 2: a FormatsEnable with only the three sites' SiteRelease
+  # refuses NotReported for the spare (R0's ReleaseUploaded and the sites' SiteReleases posted by hand, in install's
+  # order, and the spare's withheld). Then `install --release R0`, which records the rest and is idempotent.
+  { stops || exit 1
+    ( tr ' ' '\n' <<<"$R4ADD"; echo "$FORMATS" | tr , '\n' ) | grep . | sort -t. -k1,1n -k2,2n -u >"$B/formats.txt"
+    d=$B/r0; rm -rf "$d"; mkdir -p "$d"/{site,edge,front,ops,workflows}; cp "$B/formats.txt" "$d/"
+    cp workers/site/build/index.js workers/site/build/index_bg.wasm "$d/site/"
+    cp workers/edge/build/index.js workers/edge/build/index_bg.wasm "$d/edge/"
+    cp workers/front/build/index.js workers/front/build/index_bg.wasm "$d/front/"
+    cp workers/ops/build/index.js workers/ops/build/index_bg.wasm "$d/ops/"
+    cp workers/workflows/entry.mjs workers/workflows/move.mjs "$d/workflows/"
+    mkrel "$d" "bm7sh-r0 $(git rev-parse --short HEAD)" || { echo "STOP: R0 not signed"; exit 1; }
+    echo "R0 $(rid "$d"): $(jq -c '[.files[].name]' "$d/release.json"); formats.txt $(wc -l <"$B/formats.txt") lines"
+    c=$B/r0-changed; rm -rf "$c"; cp -r "$d" "$c"; printf '\n// changed\n' >>"$c/edge/index.js"; mkrel "$c" "bm7sh-r0 changed"
+    out=$(install_r0 "$c"); echo "control 1 (edge/index.js changed): $(echo "$out" | tail -1 | cut -c1-300)"
+    echo "$out" | grep -q 'graft-m7h-edge version .* is not R0: index.js is' && echo "PASS control 1: refused naming edge's index.js" \
+      || { echo "FAIL control 1"; exit 1; }
+    echo "after control 1: $(summary)"
+    summary | jq -e '.uploads == []' >/dev/null || { echo "FAIL control 1 committed an upload"; exit 1; }
+    # Control 2 needs R0's upload and the three sites' SiteReleases without the spare's, which `install --release`
+    # commits together. So R0's ReleaseUploaded (each script's deployed version) and sites 0 to 2's SiteRelease are
+    # posted by hand under the customer key first; `install --release` then finds R0 uploaded and adds the spare's.
+    ver() { api "/workers/scripts/$1/deployments" | jq -r '.result.deployments[0].versions[0].version_id'; }
+    vs=$(for s in $(jq -r '.[] | "\(.id):\(.script)"' "$W/sites.json"); do echo "[\"Site${s%%:*}\", \"$(ver "${s#*:}")\"]"; done | paste -sd,)
+    vs="[$vs,[\"Edge\",\"$(ver "$INSTALL-edge")\"],[\"Front\",\"$(ver "$FRONT")\"],[\"Ops\",\"$(ver "$OPS")\"],[\"Workflows\",\"$(ver "$WF")\"]]"
+    reads=$(jq -Rsc 'split("\n") | map(select(. != ""))' "$B/formats.txt")
+    sig=$(od -An -tx1 "$d/release.sig" | tr -d ' \n')
+    a=$(customer "{\"ReleaseUploaded\": {\"record\": \"$d/release.json\", \"record_sig\": \"$sig\", \"versions\": $vs, \"reads\": $reads}}" r0-upload)
+    echo "$a"; echo "$a" | grep -q '"status":201' || { echo "FAIL R0's ReleaseUploaded by hand"; exit 1; }
+    R0=$(rid "$d")
+    for s in 0 1 2; do
+      a=$(customer "{\"SiteRelease\": {\"site\": $s, \"release\": \"$R0\"}}" "r0-site-$s"); echo "$a"
+      echo "$a" | grep -q '"status":201' || { echo "FAIL site $s's SiteRelease by hand"; exit 1; }
+    done
+    echo "before the spare's SiteRelease: $(summary | jq -c '{uploads, site_release}')"
+    pages; a=$(fen 48.3); echo "control 2 (FormatsEnable 48.3, the spare unreported): $a"
+    echo "$a" | grep -q '"refusal":"NotReported"' && echo "$a" | grep -q 'site 3' && echo "PASS control 2: NotReported, naming the spare (site 3)" ||
+      { echo "FAIL control 2"; exit 1; }
+    # The rest through `install --release`: the read-back of every deployed module against R0, then R0 already
+    # uploaded, then every site's SiteRelease (the three again, which changes nothing, and the spare's).
+    out=$(install_r0 "$d"); echo "$out" | tail -8
+    echo "$out" | grep -q 'recorded with every site' || { echo "FAIL install --release"; exit 1; }
+    v=$(summary); echo "after install --release: $v"
+    echo "$v" | jq -e --arg r "${R0:0:8}" '[.site_release[]] | length == 4 and all(. == $r)' >/dev/null \
+      && echo "PASS R0: 4 SiteReleases (3 sites, 1 spare) name R0" || { echo "FAIL R0's SiteReleases"; exit 1; }
+    echo "$R0" >"$K/r0.id"
+  } 2>&1 | logto ;;
+enable4)
+  # Row 4: FormatsEnable for the plan's seven formats, with no roll before them, each 201.
+  { stops || exit 1
+    pages; echo "before: $(summary | jq -c '{count, current, enabled}')"
+    for f in $R4ENABLE; do
+      pages; a=$(fen "$f"); echo "FormatsEnable $f: $a"
+      echo "$a" | grep -q '"status":201' || { echo "FAIL FormatsEnable $f"; exit 1; }
+    done
+    pages; v=$(view 0); echo "after: $(echo "$v" | jq -c '{count, current, enabled_formats}')"
+    echo "$v" | jq -e '.current == null' >/dev/null && echo "PASS: 7 formats enabled with no intent ever current" ||
+      echo "FAIL: an intent is current"
+  } 2>&1 | logto ;;
+r1)
+  # Row 4: R1 = R0's files plus a marker module per folder, so every script's files differ and each is rolled; into
+  # the release bucket for graft-ops (`bundle`).
+  { stops || exit 1
+    d=$B/r1; rm -rf "$d"; cp -r "$B/r0" "$d"; rm -f "$d/release.json" "$d/release.sig"
+    # graft-ops' upload takes `index.js`, `entry.js` or `worker.js` as the main module (`workers/ops/src/exec.rs`).
+    mv "$d/workflows/entry.mjs" "$d/workflows/entry.js"
+    for w in site edge front ops workflows; do echo "export const BM7SH = \"bm7sh-r1 $w\";" >"$d/$w/marker.js"; done
+    mkrel "$d" "bm7sh-r1 $(git rev-parse --short HEAD)" || { echo "STOP: R1 not signed"; exit 1; }
+    echo "R1 $(rid "$d"): $(jq -c '[.files[].name]' "$d/release.json")"
+    (cd "$d" && find . -type f | sed 's#^\./##' | sort | while read -r f; do
+      "$WRANGLER" r2 object put "$RELEASES/bm7sh-r1/$f" --file "$f" --remote >/dev/null 2>&1 && echo "put bm7sh-r1/$f" || { echo "PUT FAILED bm7sh-r1/$f"; exit 1; }
+    done) || exit 1
+    # graft-ops uploads R1's versions and commits its ReleaseUploaded on its next runs.
+    for i in $(seq 1 30); do
+      summary | jq -e --arg r "$(rid "$d" | cut -c1-8)" '.uploads | index($r)' >/dev/null && { echo "R1 uploaded by graft-ops after ${i} min"; break; }
+      sleep 60
+    done
+    summary | jq -e --arg r "$(rid "$d" | cut -c1-8)" '.uploads | index($r)' >/dev/null || { echo "FAIL: no ReleaseUploaded for R1 in 30 min"; exit 1; }
+  } 2>&1 | logto ;;
+roll4)
+  # Row 4: `release roll R1` with the floor dwells (signed in each intent), on real gates. Stops: the prefix's $5 and
+  # the day's $8 (every 5 min); a step held 30 min past its dwell (STEP_DWELL 600 s, first day 3600 s); the 1% step's
+  # projection (the lead's ruling: once the first intent's 1% step commits, the spend's rate since the roll started,
+  # carried over the plan's 8 h, past $5 stops the row there).
+  R=$(rid "$B/r1"); RL=$O/roll.log
+  say() { echo "$(date -u +%FT%TZ) $*" | scrub | scrub2 | tee -a "$RL"; }
+  say "release roll r1 $R (step dwell 600 s, first day 3600 s)"
+  t0=$(date +%s); s0=$(spent "$(cat "$O/start.iso")"); i=0; held=""; since=$(date +%s); projected=""
+  while true; do
+    v=$(summary 2>&1) || { say "view: $(echo "$v" | tail -1)"; sleep 30; continue; }
+    if [ $((i % 5)) -eq 0 ]; then
+      s=$(stops); ok=$?; say "$(echo "$s" | tr '\n' ' '); $v"
+      [ $ok -eq 0 ] || { say "STOP: the spend stop; graft-ops' cron off"; cronoff | scrub | tee -a "$RL"; exit 3; }
+    fi
+    i=$((i + 1))
+    cur=$(echo "$v" | jq -c .current)
+    # The first time any intent's 1% step committed (next >= 2 on a site day: drain, 1%), project the roll's spend.
+    if [ -z "$projected" ] && echo "$v" | jq -e '.current.next >= 2' >/dev/null 2>&1; then
+      now=$(spent "$(cat "$O/start.iso")"); el=$(( $(date +%s) - t0 ))
+      p=$(python3 -c "print(round($now + ($now - ${s0:-0}) / max($el, 1) * (8 * 3600 - $el), 2))")
+      projected=$p; say "PROJECTION at the first 1% step's commit: \$$now now, \$$(python3 -c "print(round($now - ${s0:-0}, 2))") over ${el} s of roll, \$$p at 8 h (stop \$$STOP)"
+      echo "$p" >"$O/projection.usd"
+      python3 -c "import sys; sys.exit(0 if $p < $STOP else 1)" || { say "STOP: the projection passes \$$STOP"; cronoff | scrub | tee -a "$RL"; exit 4; }
+    fi
+    if [ "$cur" = null ]; then
+      held=""
+      pages
+      a=$("$G" $C release roll "$R" --entries "$K/pages.json" --key "$W/customer.key" --edge "$EDGE" --step-dwell-s 600 --first-day-s 3600 2>&1)
+      say "roll: $(echo "$a" | tr '\n' ' ')"
+      echo "$a" | grep -q '"roll": *"done"' && { say "$(summary)"; say "DONE"; exit 0; }
+    elif [ "$cur" != "$held" ]; then held=$cur; since=$(date +%s)
+    else
+      # Held 30 min past its dwell: a site day's first-day hold (step 6) and an ops or front roll's 1% step (step 0)
+      # dwell 3600 s; every other step 600 s, twice that when starved.
+      lim=$((1200 + 1800))
+      echo "$cur" | jq -e '(.intent | test("SiteDay \\{ target: Site")) and .next == 6 or (.intent | test("^(OpsRoll|FrontRoll)")) and .next == 0' \
+        >/dev/null && lim=$((3600 + 1800))
+      [ $(($(date +%s) - since)) -gt $lim ] && { say "STALL: $cur held ${lim} s; the row stops"; cronoff | scrub | tee -a "$RL"; exit 2; }
+    fi
+    sleep 60
+  done ;;
+pagescan)
+  # Row 4: every PAGE and ALARM line and each gate verdict since the row's start (`tests/m7/r47/logs.py`); exit 1 on a PAGE.
+  { python3 tests/m7/r47/logs.py "$INSTALL" "$(cat "$O/start.iso")" "$(date -u +%FT%TZ)" "PAGE " "ALARM " "graft-ops gate" >"$O/pagescan.json"
+    jq -c '{term, lines, distinct: [.distinct[] | {count, first, last, example: (.example[0:220])}]}' "$O/pagescan.json"
+    n=$(jq -r 'select(.term == "PAGE ") | .lines' "$O/pagescan.json"); echo "PAGE lines: ${n:-?}"
+    [ "${n:-1}" = 0 ]
+  } 2>&1 | logto; exit "${PIPESTATUS[0]}" ;;
+*) echo "phase: start keys image tf init sites genesis ops front vault seal bundles put roll tags seed before enable after git j2 j4 actions revoke teardown spend; row 4: r0 enable4 r1 roll4 pagescan"; exit 2 ;;
 esac
