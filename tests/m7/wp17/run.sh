@@ -60,7 +60,9 @@ tail_ops() {
 }
 # One `Release` entry, signed by $3 (extra flags for `release entry` after it): bound to the group's last digest, which
 # the edge's 409 names when PREV is not the last one, as `graftyard admin repo-reset` learns it.
-PREV=$(cat "$K/release.prev" 2>/dev/null)
+# `release entry` requires --prev. Before this chain's first entry the group's last one is the genesis `install` posted,
+# whose digest no step here records: a zero digest stands in, and the 409 names the real one.
+PREV=$(cat "$K/release.prev" 2>/dev/null); PREV=${PREV:-$(printf '0%.0s' $(seq 64))}
 entry() {
   local a d try
   echo "$1" >"$K/$2.json"
