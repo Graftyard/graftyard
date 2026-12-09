@@ -56,6 +56,32 @@ export function fitSteps(steps, spent, stop, usdPerM) {
   return { kept, dropped, projected: +projected().toFixed(2) };
 }
 
+/** BF-62's full row (`drive.mjs`, UNTIL=dropped): the marks of the parent's split as the watch first saw them, in ms
+ *  (`split` for `MetaSplit`, `seed` for `MetaSeed`, `dropped` for `MetaDropped`, each null until seen), updated from
+ *  the leader's split state `st` (`SplitState`: `child`, `seed`, `dropped`) read at `now`. The stage is `load` until
+ *  the seed and `restore` from it; the load is due to stop `afterMs` after `MetaDropped`. A state read that failed
+ *  (`st` null) changes no mark. */
+export function untilDropped(marks, st, now, afterMs) {
+  const seen = (was, on) => was ?? (on ? now : null);
+  const m = { split: seen(marks.split, st?.child), seed: seen(marks.seed, st?.seed), dropped: seen(marks.dropped, st?.dropped) };
+  return { marks: m, stage: m.seed === null ? "load" : "restore", stop: m.dropped !== null && now - m.dropped >= afterMs };
+}
+
+/** How far a slim pass has gone through the seeded rows, 0 to 1, from its cursor (`SlimCursor`: `table`, the index in
+ *  `SLIM_TABLES`, and `last`, the last key it slimmed): the seeded rows are comments (table 1) keyed 2^40 + k for
+ *  k below `rows` (`seedrows.mjs`), and the tables before and after them hold a few hundred rows at most. */
+export function slimShare(cursor, rows) {
+  if (!cursor) return 0;
+  if (cursor.done || cursor.table > 1) return 1;
+  if (cursor.table < 1) return 0;
+  const k = Number(cursor.last?.[0]?.Int ?? 2 ** 40) - 2 ** 40;
+  return Math.min(1, Math.max(0, k / rows));
+}
+
+/** The slim stage's projected spend: `spent` dollars since it began, over the share of the pass done (`slimShare`).
+ *  Null below `minShare`, where one meter read is most of the figure. */
+export const slimProjected = (spent, share, minShare = 0.05) => (share >= minShare ? +(spent / share).toFixed(2) : null);
+
 /** The reason a 5xx or 429 names, as the edge words it (`api::read_failed`, `graftyard_lookup`): `shed` (every member
  *  shed the read: `overloaded`), `tierOff` (every member declined a read the leader never serves), `unanswered` (the
  *  leader answered no read index), `noLeader`, `warming` (the git cache), `admission` (a 429 or the leader's `full`),

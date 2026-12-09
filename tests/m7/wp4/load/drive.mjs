@@ -10,11 +10,16 @@
 // (`bf62`, or `nogit` for a bed with no git cache: branch steps sent as comments), DELETE_MERGED ("0" keeps a merged
 // branch step's head branch; by default it is deleted, as GitHub's "automatically delete head branches" does), and
 // for the watch CHAIN (`repo:<id>`) with M7W4 set as lib.mjs reads it, and P with start.iso for the spend.
+// BF-62's full row (`tests/m7/results/m7-wp4-bf62.md`, "The full row's rate and cost"): UNTIL=dropped watches the
+// parent's split state on its leader each read and stops the load AFTER_MIN (5) after `MetaDropped` (`plan.mjs`
+// `untilDropped`); STEPS is then one long step, a bound only. The load before the seed is stage `load`, from it stage
+// `restore`; STAGE_PAGE ("load=50,restore=89") pages the lead once a stage's spend passes its figure, as a `PAGE` line
+// in MARKS (run7.sh's marks.log) that the row's check-ins forward. FLUSH_S: how often a client saves its samples.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { config, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, writesPerCommand } from "./plan.mjs";
+import { config, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, untilDropped, writesPerCommand } from "./plan.mjs";
 
 const here = dirname(new URL(import.meta.url).pathname);
 const root = join(here, "../../../..");
@@ -113,14 +118,32 @@ const shedSince = (now, was) => now?.shedBy && was?.shedBy
   ? Object.fromEntries(Object.entries(now.shedBy).map(([g, n]) => [g, n - (was.shedBy[g] ?? 0)]).filter(([, n]) => n))
   : null;
 
+// UNTIL=dropped: the parent's split state on its leader (`/bench_seed {"b030": {"size": true}}`), or null.
+const UNTIL = env.UNTIL === "dropped", AFTER_MS = Number(env.AFTER_MIN ?? 5) * 60_000;
+const splitState = async () => {
+  const { leaderOf, voter } = await import("../lib.mjs");
+  const l = await leaderOf(env.CHAIN);
+  const v = (await voter(env.CHAIN, l, "/bench_seed", { b030: { size: true } }, 60_000)).v;
+  return v?.split?.state ? { lead: l, dbBytes: v.dbBytes, state: v.split.state } : null;
+};
+if (UNTIL && !env.CHAIN) throw new Error("UNTIL=dropped needs CHAIN");
+const pageAt = Object.fromEntries((env.STAGE_PAGE ?? "").split(",").filter(Boolean).map((s) => s.split("=")).map(([k, v]) => [k, Number(v)]));
+const page = (msg) => {
+  ev({ page: msg });
+  if (env.MARKS) appendFileSync(env.MARKS, `${new Date().toISOString().replace(/\.\d+Z$/, "Z")} MARK PAGE: ${msg}\n`);
+};
+
 const run = `cal${Date.now().toString(36)}`, t0 = Date.now() + 30_000;
 const spec = { run, n, t0, steps, edge: env.EDGE, repo: env.REPO, main: env.MAIN, users, issues: Number(env.ISSUES ?? 196),
   firstIssue: Number(env.FIRST_ISSUE ?? 4), issueCap: Number(env.ISSUE_CAP ?? 1), mix: env.MIX ?? "bf62", maxInFlight: Number(env.MAX_IN_FLIGHT ?? 12),
-  deleteMerged: DELETE_MERGED };
-ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.toFixed(1), maxInFlight: spec.maxInFlight, deleteMerged: DELETE_MERGED, spend: spend0 } });
+  deleteMerged: DELETE_MERGED, flushMs: Number(env.FLUSH_S ?? 30) * 1000 };
+ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.toFixed(1), maxInFlight: spec.maxInFlight, deleteMerged: DELETE_MERGED, spend: spend0,
+  until: UNTIL ? { afterMin: AFTER_MS / 60_000, stagePage: pageAt } : undefined } });
 await call("/start", { spec }, 300_000);
 const end = t0 + stepsMs(steps);
 let stopped = null, lastSpend = 0, terms = new Set();
+// UNTIL=dropped: the split's marks as first seen, each stage's spend at its start, and the stages already paged.
+let marks = { split: null, seed: null, dropped: null }, stage = "load", stageAt = { load: spend0 }, paged = new Set(), untilStop = null;
 // The voters at the load's start and at each step's end: `gates[k]` is each voter's sheds in step k, by gate.
 let atStep = await voters().catch(() => null), lastStep = -1;
 const gates = steps.map(() => null);
@@ -139,26 +162,50 @@ for (;;) {
   }
   const line = { min: +((Date.now() - t0) / 60_000).toFixed(1), states, inflight: ps.reduce((s, p) => s + (p.inflight ?? 0), 0),
     roles: v?.map((x) => [x.role, x.term]) };
+  if (UNTIL && !untilStop) {
+    const sp = await splitState().catch(() => null);
+    const u = untilDropped(marks, sp?.state, Date.now(), AFTER_MS);
+    for (const k of ["split", "seed", "dropped"]) if (u.marks[k] !== null && marks[k] === null) ev({ split: { [k]: new Date(u.marks[k]).toISOString(), lead: sp?.lead, dbBytes: sp?.dbBytes, min: +((u.marks[k] - t0) / 60_000).toFixed(1) } });
+    marks = u.marks; line.split = sp && { dbBytes: sp.dbBytes, lead: sp.lead, stage: u.stage };
+    if (u.stage !== stage) { stage = u.stage; stageAt[stage] = null; lastSpend = 0; }
+    if (u.stop) { untilStop = { at: new Date().toISOString(), afterDroppedMin: +((Date.now() - marks.dropped) / 60_000).toFixed(1) }; await call("/stop", { run, n }); ev({ untilStop }); }
+  }
   if (Date.now() - lastSpend > 60_000) {
     lastSpend = Date.now(); line.spend = spend();
     if (line.spend !== null && line.spend >= STOP_LOAD && !stopped) { stopped = { at: new Date().toISOString(), usd: line.spend }; await call("/stop", { run, n }); line.stopLoad = stopped; }
+    if (UNTIL && line.spend !== null) {
+      stageAt[stage] ??= line.spend;
+      const used = +(line.spend - stageAt[stage]).toFixed(2);
+      line.stageUsd = { [stage]: used };
+      if (pageAt[stage] !== undefined && used > pageAt[stage] && !paged.has(stage)) { paged.add(stage); page(`stage ${stage} at $${used}, past $${pageAt[stage]} (150% of its plan); prefix $${line.spend}`); }
+    }
   }
   ev({ watch: line });
   if (ps.every((p) => p.state === "done" || p.state === "idle" || String(p.state).startsWith("failed"))) break;
+  // After UNTIL's stop every client ends within its tail (130 s); one that does not is not waited for past 5 minutes.
+  if (untilStop && Date.now() - Date.parse(untilStop.at) > 300_000) { ev({ timeout: "clients not done 5 min after the stop", states }); break; }
   if (Date.now() > end + 600_000) { ev({ timeout: "clients not done 10 min after the last step" }); await call("/stop", { run, n }); break; }
 }
 
 // Collect every client's chunks, then forget the run (the spec held the tokens).
+// The full row's 2.4 h leaves thousands of chunks, so 16 clients' at once.
 const chunks = [];
-for (let i = 0; i < n; i++) {
-  const { keys } = await call(`/list?prefix=${encodeURIComponent(`runs/${run}/${i}/`)}`);
-  for (const k of keys.sort()) chunks.push(JSON.parse(gunzipSync(await call(`/get?key=${encodeURIComponent(k)}`)).toString()));
-}
+let nextClient = 0;
+await Promise.all(Array.from({ length: Math.min(16, n) }, async () => {
+  for (let i = nextClient++; i < n; i = nextClient++) {
+    const { keys } = await call(`/list?prefix=${encodeURIComponent(`runs/${run}/${i}/`)}`);
+    for (const k of keys.sort()) chunks.push(JSON.parse(gunzipSync(await call(`/get?key=${encodeURIComponent(k)}`)).toString()));
+  }
+}));
 await call("/forget", { run, n });
 const samples = chunks.flatMap((c) => c.samples), sums = chunks.filter((c) => c.done).map((c) => c.summary);
 writeFileSync(join(out, "cal-samples.json.gz"), gzipSync(JSON.stringify(samples)));
+// Each opened issue and its first comment, for row.mjs `after`'s delivery order.
+writeFileSync(join(out, "pairs.json"), JSON.stringify(sums.flatMap((s) => s.pairs ?? [])));
 const errors = {};
 for (const s of sums) for (const [k, v] of Object.entries(s.errors ?? {})) errors[k] = (errors[k] ?? 0) + v;
+// UNTIL's one step ran from t0 to its stop, not its planned seconds: the table's rates are over the time it ran.
+if (untilStop) steps[0] = [steps[0][0], Math.max(1, Math.round((Date.parse(untilStop.at) - t0) / 1000))];
 const table = summarize(samples, steps);
 for (const row of table) ev({ step: row });
 // BF-62's 503s per step: every call's first answer, by call and reason, with each voter's sheds by gate in the step.
@@ -184,3 +231,5 @@ ev({ summary: { run, clients: sums.length, of: n, stopped, terms: [...terms], sp
   usdPerCommand: spend0 !== null && spend1 !== null && cmds ? +((spend1 - spend0) / cmds).toExponential(3) : null, cutAtTail: sums.reduce((s, x) => s + (x.cutAtTail ?? 0), 0),
   maxLagMs: Math.max(0, ...sums.map((s) => s.lagMs?.max ?? 0)), maxSlotWaitMs: Math.max(0, ...sums.map((s) => s.slotWaits?.max ?? 0)),
   errors: Object.fromEntries(Object.entries(errors).sort((a, b) => b[1] - a[1]).slice(0, 25)) } });
+// UNTIL=dropped ends without `MetaDropped` only when its steps or STOP_LOAD ran out first: the row did not split.
+if (UNTIL && !untilStop) { ev({ untilFailed: { marks, stopped } }); process.exitCode = 9; }

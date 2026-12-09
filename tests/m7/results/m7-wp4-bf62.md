@@ -3909,3 +3909,131 @@ beside it. Raw: `tests/m7/raw/bf62-f334i/` (the trace) and `tests/m7/raw/bf62-f3
 **What it means** [inference]. The hold removes the leader's own duplicate calls and nothing else. The wait before a
 read reaches its shard is set by the leader isolate's outbound path and its inbound load, so plan (iii), the
 per-group front, remains the change that can move it. Plan (b) needs the revocation-bound decision.
+
+## BF-62's full row: the driver and its local bed ($0, 2026-12-09, branch `bf62-full`, the lead's ask)
+
+**The full row's driver runs end to end in a local bed, with no `splitAt` override at the hosted row and no `force`.**
+On the site's and the edge's own builds (test-faults), the leader crossed its split size under the Worker load
+client's load on its own. The load held through `MetaSplit`, the seed and the child's restore, and stopped 1.1 minutes
+after `MetaDropped` (the bed's `AFTER_MIN` 1). The unloaded slim ran to its end. Then the whole-table `MetaHalf` check
+paged every `SLIM_KEEP` table on all three members: at 451 MB a member, 451,626 slimmed rows, all filled, with 0
+missing, twice, differ and kept. A run at 62 MB passed the same way. Nothing hosted ran, and nothing was spent.
+
+**What was built** (`tests/m7/wp4/`):
+- `load/drive.mjs` UNTIL=dropped. Each 10 s it reads the parent leader's split state, records when it first sees
+  `MetaSplit`, the seed and `MetaDropped`, and stops the clients AFTER_MIN (5) after `MetaDropped` (`plan.mjs`
+  `untilDropped`). STEPS is then one long step at 50/s, a bound only. A load that ends without `MetaDropped`, on its
+  bound or its stop, exits 9 and the chain tears down. Stage `load` runs to the seed and stage `restore` from it.
+  STAGE_PAGE pages the lead once a stage's spend passes 150% of its plan's high, as a `PAGE` mark in `marks.log`.
+- `load/cal.mjs`, for a 2.4 h load. While a run lasts, each client's alarm fires every minute and restarts the run
+  from its stored spec if the object was reset. The restart is a new boot with its own chunk keys and command
+  numbers. A stop is kept in storage, so the watchdog never restarts a stopped run. Clients save samples every
+  FLUSH_S (300 on the row). Each client records its opened issues with their first comments, so `after` checks
+  delivery order as before. The driver collects 16 clients' chunks at once.
+- `row.mjs slim`. It watches the unloaded slim every 10 minutes: the leader's cursor, its share of the seeded rows,
+  and the prefix's spend since the line began. It pages once when the projected stage spend passes $17 (the plan's
+  high for the slim and idle), before the pass runs on, and again past $25.5 spent. It exits 5 after 14 h.
+- `row.mjs halfcheck`. The committed whole-table driver: each `SLIM_KEEP` table paged to its end on every member
+  through `/bench_seed {"halfcheck"}`. It passes only when every page passed on a done pass, and each member filled
+  at least every seeded comment. Otherwise it exits 6.
+- `run7.sh`:
+  - New steps: `load` (the client at LOAD_RATE 50 under UNTIL=dropped), `slim` and `halfcheck`.
+  - `seedrows` takes SEED_TARGET.
+  - STEP_MAX overrides `step_max` per step, and STEP_PAGE pages the lead when a step's own spend passes its
+    figure.
+  - A $0 stub chain proved both. A stub step paged at $0.80 against $0.50, was killed at its 45 s STEP_MAX
+    (exit 7), and the chain tore down an empty prefix (exit 0).
+- `lib.mjs` MEMBER_FRONT sends member calls to a local bed's `/m`, so the bed runs the row's own drivers.
+- `load/fullbed.sh` is the bed: tests/f276bed's members on coldwrite's three site scripts and edge, BF-62's 70
+  formats, `GRAFTYARD_SPLIT_KEEP=1` on each site, and 24 users. It runs on tmpfs (below).
+- `node --test tests/m7/wp4/load/cal.test.mjs` passes 8 of 8. The two new cases:
+  - The load stops at exactly 5 minutes after `MetaDropped`, not a millisecond before, even when a later read
+    fails. A failed read moves no mark. `MetaSplit` alone stays stage `load`.
+  - The slim's share and projection: a key past the seeded rows counts as the whole table, and nothing is
+    projected below 5%.
+
+**The bed on the orb's disk cannot carry the load.** At 451 MB and at 62 MB, 8 and 2 commands a second got 503 on
+almost every write. The followers shed reads as `forgot` and `unanswered`, the leader's commits took 10 to 32 s,
+and its size did not move in 9 minutes. The cause is the disk, not the size. Each member's 36-byte storage sync took
+about 1 s (46 `sync slow` lines), the disk sat at 22% iowait, and a bare `fsync` took 24 ms. On tmpfs the same bed
+reached the load in under 3 minutes instead of 15, and the load ran with no 503 after its first minute. So
+`fullbed.sh` runs on `/dev/shm`. Earlier beds on disk (`bed.sh`, the `halfcheck` bed) ran without a seed under
+load, or at lighter load.
+
+**The run at 62 MB a member** (`B=/dev/shm/...`, TARGET 60 MB, RATE 4, `splitAt` 0.5 MB above the largest member;
+raw: `tests/m7/raw/bf62-fullbed/b60/`):
+
+| Mark | Minute of load | Leader's SQLite |
+|---|---|---|
+| Load starts | 0 | 62,312,448 |
+| `MetaSplit` (crossed on its own) | 2.5 | 63,033,344 |
+| Seed | 3.6 | 63,352,832 |
+| `MetaDropped` | 4.6 | 60,805,120 |
+| Load stopped | 5.7 (1.1 after `MetaDropped`) | |
+| Slim done (unloaded) | +1.0 | 5,169,152 |
+
+- The load sent 1,362 commands: 1,219 comments and 6 issues answered 201, and 137 releases answered 422 because the
+  bed's repository has no `main`. 0 got 503 by the client's count, and 0 were cut at the tail.
+- 6 issue pairs went to `pairs.json`. The bed has no hook sink, so `after` did not run.
+- `halfcheck` passed on all three members. Each `comment` table took 11 pages and about 22 s: 21,225 rows, 20,539
+  slimmed and filled. Each `issue` table: 14 rows, 6 slimmed and filled. `review`, `release` and
+  `agent_task_meta` held no rows. Every member filled the 20,000 seeded comments and 539 from the load before the
+  seed. The 686 rows a member wrote after the seed were not slimmed, as designed.
+
+**The run at 451 MB a member**, the size the plan named (TARGET 451 MB, RATE 4, `splitAt` 0.5 MB above the largest
+member; raw: `tests/m7/raw/bf62-fullbed/b451/`):
+
+| Mark | Minute of load | Leader's SQLite |
+|---|---|---|
+| Load starts | 0 | 451,678,208 |
+| `MetaSplit` (crossed on its own) | 2.6 | 452,472,832 |
+| Seed | 3.5 | 452,743,168 |
+| `MetaDropped` | 4.6 | 452,947,968 |
+| Load stopped | 5.7 (1.1 after `MetaDropped`) | 438,235,136 |
+| Slim done (unloaded) | +15.1 | 13,332,480 |
+
+- The load ran 343 s at 4.0 a second, with none skipped. 1,226 comments and 6 issues answered 201, 138 releases
+  answered 422 (no `main`), and 0 answered 503, 429 or 5xx. A comment took 235 ms at p50 and 3,067 ms at p99.
+- The slim took 15.1 minutes unloaded, about 10,000 rows a minute. The leader went from 453 MB to 13 MB.
+- `halfcheck` passed on all three members in 2 min 51 s, in 240 pages. Each `comment` table took 76 pages: 151,232
+  rows, 150,536 slimmed and filled, 0 missing, twice, differ or kept. Each `issue` table: 14 rows, 6 slimmed and
+  filled. In all: 451,626 slimmed rows, all filled.
+- 46 calls answered 503 at the edge outside the load: during the users step, which retries them. The client's own
+  table, which counts every load call at its first answer, has none.
+- At about 1.1 s a 2,000-row page here, the full row's 2.33 M seeded rows are about 1,170 pages a member, about
+  21 minutes with the members at once [inference].
+
+**What the bed does not prove.** It has no meter, so the stage pages are proven by the native cases and the stub
+chain. It has no git cache shard, so branch steps go as comments. One workerd proves the wiring, not the hosted
+row's 50/s, which three calibration rows measured.
+
+**The hosted row's start command** (on the lead's GO only; fresh prefix `graft-m7full`, which nothing under that name
+holds in the account or on the orb):
+
+```
+amp orb service start m7full --command 'cd <repo> && P=graft-m7full SERVICE=m7full STOP=130 SHARD_INSTANCE=standard-4 \
+  SEED_TARGET=7000000000 LOAD_RATE=50 LOAD_STOP=115 CAL_USERS=960 ROW_MAX=72000 \
+  STEP_MAX=seedrows=18000,users=5400,load=12600,slim=50400,halfcheck=5400,before=1800,after=1800 \
+  STEP_PAGE=build=1.5,users=4.5,seedrows=33,halfcheck=1.5 \
+  bash tests/m7/wp4/run7.sh chain prep build push init sites appsinit siteday genesis install apps tools mint ops \
+    seed pre1 users seedrows before imagecheck load slim halfcheck after down'
+```
+
+- **Stops:**
+  - The chain's STOP of $130 on the prefix kills the row and tears down. So do any non-zero exit, a step past its
+    STEP_MAX, and ROW_MAX (20 h: the plan's about 17.5 h, with the slim's 10 h as an estimate).
+  - The load's own stop is $115 since the row's start, leaving room for the drain and teardown.
+- **Pages,** at 150% of each stage's plan high, as `PAGE` marks in `marks.log`, which the check-ins forward to the
+  lead:
+  - per step: users $4.5, seed $33, check $1.5;
+  - per stage in `load`: load $50 (about 250,000 commands to the seed at $101 to $130 a million, $25 to $33) and
+    restore $89 (the restore's $30 to $39 plus about 160,000 commands held through it, $16 to $21);
+  - the slim's projection past $17, and its spend past $25.5.
+- **Steps the row drops:** `split`, whose `splitAt` and `force` the full row must not use, and `idle`, `write` and
+  `f310`, which earlier rows measured.
+- **The 7.0 GB seed** is about 3.9 M rows at 1,800 bytes, under `SPLIT_AT` (7.52 GB) by about 0.5 GB, which the load
+  crosses. Earlier seeds went at about 3.0 to 3.8 s a 10,000-row batch (runs 8 and 13), about 3.3 h for 390
+  batches. Its STEP_MAX is 5 h.
+- **`after`** checks the bodies, the feed cursor, deliveries in order (from the client's `pairs.json`), LF-17's line,
+  and that each member is under half its size before the split. Its 100-row `metaHalf` sample remains beside the
+  whole-table check.

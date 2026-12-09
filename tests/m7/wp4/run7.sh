@@ -24,6 +24,10 @@ mkdir -p "$L" "$K/row"; chmod 700 "$K"
 export CARGO_INCREMENTAL=0
 G=$root/target/release/graftyard
 STOP=${STOP:-9.5}; CHECK_S=${CHECK_S:-120}; ROW_MAX=${ROW_MAX:-21600}
+# BF-62's full row (`tests/m7/results/m7-wp4-bf62.md`, "The full row's rate and cost"; FRAME.md, "Operator decision,
+# 2026-12-09, BF-62's full row at a $130 stop"): STEP_PAGE ("users=4.5,seedrows=33") pages the lead once a step's own
+# spend passes its figure (150% of the plan's high), as a `PAGE` mark that the row's check-ins forward; STEP_MAX
+# ("seedrows=10800,load=16200") overrides `step_max`.
 SUB=$CF_WORKERS_SUBDOMAIN
 export GRAFT_EDGE=https://$P-edge.$SUB.workers.dev GRAFT_TOOLS_EDGE=https://$P-tools-edge.$SUB.workers.dev
 # STUB_HOST: one local origin for the edge, the tools edge and the load client, so `cal` runs its own command line at $0
@@ -72,6 +76,7 @@ spend() {
 }
 over() { [ "$1" = unknown ] || python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$STOP"; }
 step_max() {
+  local o; o=$(echo ",${STEP_MAX:-}," | grep -o ",$1=[0-9]*," | tr -dc 0-9); [ -n "$o" ] && { echo "$o"; return; }
   case $1 in
     build) echo 3000 ;; sites) echo 3600 ;; seedrows) echo 5400 ;; users) echo 5400 ;; cal) echo 2400 ;; split) echo 8400 ;; idle) echo 2700 ;;
     stub-hang) echo "${STUB_STEP_MAX:-3600}" ;; *) echo 1800 ;;
@@ -189,8 +194,10 @@ ops)
   ;;
 seed) node tests/m7/wp4/seed.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$SINK" "$K/app-ids" "$K/apps/apps-register.request.json" >"$L/seed.log" 2>&1; e=$?; tail -n 2 "$L/seed.log" | scrub | cut -c1-250; exit $e ;;
 pre1) for x in a1 a2 a3; do node tests/m7/wp4/push.mjs "$GRAFT_EDGE" "$K/row" $x pre1 || exit 1; done 2>&1 | tail -n 3 | cut -c1-250 ;;
-seedrows) node tests/m7/wp4/seedrows.mjs 400000000 >"$L/seedrows.log" 2>&1; e=$?; tail -n 2 "$L/seedrows.log" | scrub | cut -c1-250; exit $e ;;
+seedrows) node tests/m7/wp4/seedrows.mjs "${SEED_TARGET:-400000000}" >"$L/seedrows.log" 2>&1; e=$?; tail -n 2 "$L/seedrows.log" | scrub | cut -c1-250; exit $e ;;
 before|after|idle|write) node_row "$step" ;;
+# BF-62's full row: the unloaded slim after `load`, with its idle-pace warning, then `MetaHalf` over every moved row.
+slim|halfcheck) MARKS=$L/marks.log node_row "$step" ;;
 split) MAX_MIN=120 node_row split ;;
 users)
   # The calibration's users (`tests/m7/wp4/load/users.mjs`): CAL_USERS joined to m7w/bf62, CAL_PAR at once. Resumable.
@@ -225,6 +232,23 @@ cal)
     STOP_LOAD=${CAL_STOP_LOAD:-7} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
     node tests/m7/wp4/load/drive.mjs run "$D" >"$L/cal.log" 2>&1; e=$?
   grep -E '"(step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
+  ;;
+load)
+  # BF-62's full row (the lead's GO and the operator's $130 stop, 2026-12-09): the `cal` step's Worker load client and
+  # users at LOAD_RATE (50) a second, with no `splitAt` and no `force`, so the leader crosses `SPLIT_AT` on its own;
+  # the load holds through `MetaSplit`, the seed and the child's restore, and stops AFTER_MIN (5) after `MetaDropped`
+  # (`drive.mjs` UNTIL=dropped). LOAD_S (10800, the plan's 2.4 h and a quarter) bounds it; a load that ends without `MetaDropped` exits 9. Its stop,
+  # LOAD_STOP dollars on the prefix since the row's start, is below the chain's STOP so the drain and teardown fit.
+  D=$K/row
+  twice node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
+  main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-bf62cal" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
+  [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
+  LOAD=$LOAD_URL EDGE=$GRAFT_EDGE REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json \
+    N=${CAL_N:-240} STEPS=${LOAD_RATE:-50}:${LOAD_S:-10800} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
+    STOP_LOAD=${LOAD_STOP:-115} USD_PER_M=${USD_PER_M:-101} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
+    UNTIL=dropped AFTER_MIN=${AFTER_MIN:-5} STAGE_PAGE=${STAGE_PAGE:-load=50,restore=89} MARKS=$L/marks.log FLUSH_S=${FLUSH_S:-300} \
+    node tests/m7/wp4/load/drive.mjs run "$D" >"$L/load.log" 2>&1; e=$?
+  grep -E '"(split|untilStop|untilFailed|page|step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;
 imagecheck)
   # Before `cal` (the lead's GO for the fourth calibration row): the shard image that runs is the one `build` made from
@@ -354,13 +378,18 @@ chain)
       over "$sp" && { mark "STOP: spend \$$sp before $s (stop \$$STOP)"; exit 3; }
     fi
     mark "chain: $s"; RUN7_ROOT=$root bash "$run" "$s" >"$L/$s.out" 2>&1 & cur=$!
-    t0=$(date +%s); t=$t0
+    t0=$(date +%s); t=$t0; sp0=${sp:-unknown}
+    pg=$(echo ",${STEP_PAGE:-}," | grep -o ",$s=[0-9.]*," | tr -d ',' | cut -d= -f2); paged=""
     while kill -0 $cur 2>/dev/null; do
       sleep 5
       [ "$s" = down ] && continue
       if [ $(( $(date +%s) - t )) -ge "$CHECK_S" ]; then
         t=$(date +%s); sp=$(spend); echo "during $s: \$$sp" | ts >>"$L/spend.log"
         over "$sp" && { mark "STOP: spend \$$sp during $s (stop \$$STOP), killed"; exit 3; }
+        if [ -n "$pg" ] && [ -z "$paged" ] && [ "$sp" != unknown ] && [ "$sp0" != unknown ] &&
+          python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) - float(sys.argv[2]) > float(sys.argv[3]) else 1)' "$sp" "$sp0" "$pg"; then
+          paged=1; mark "PAGE: $s at \$$(python3 -c 'import sys; print(round(float(sys.argv[1]) - float(sys.argv[2]), 2))' "$sp" "$sp0"), past \$$pg (150% of its plan); prefix \$$sp"
+        fi
       fi
       [ $(( $(date +%s) - t0 )) -ge "$(step_max "$s")" ] && { mark "chain: $s ran past $(step_max "$s") s, killed"; exit 7; }
       [ $(( $(date +%s) - t_row )) -ge "$ROW_MAX" ] && { mark "chain: ROW_MAX ($ROW_MAX s) reached during $s, killed"; exit 8; }
@@ -370,5 +399,5 @@ chain)
   done
   mark "chain: done"
   ;;
-*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|imagecheck|cal|f310|logs|down|spend|chain <step>..."; exit 1 ;;
+*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|imagecheck|cal|load|slim|halfcheck|f310|logs|down|spend|chain <step>..."; exit 1 ;;
 esac

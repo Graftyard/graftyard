@@ -34,9 +34,20 @@ async function post(url, body, headers, timeout) {
     }
   }
 }
-/** One raw call to a member of `chain` on `site` (first generation's object unless `doName`): `{status, v}`. */
-export const member = (chain, site, path, body, deadline = 30_000, doName = undefined) =>
-  post(`${TOOLS}/member`, { chain, site, path, body, deadline, gen: 1, do_name: doName }, { authorization: `Bearer ${TOOLS_TOKEN}` }, deadline + 30_000);
+/** One raw call to a member of `chain` on `site` (first generation's object unless `doName`): `{status, v}`.
+ *  MEMBER_FRONT: a local bed's front (`tests/m7/wp4/load/bed.sh`), whose `/m` makes the same call in local workerd. */
+const FRONT = process.env.MEMBER_FRONT;
+async function bedMember(chain, site, path, body, deadline, doName) {
+  const q = new URLSearchParams({ site, chain, path, ...(doName ? { name: doName } : {}) });
+  const r = await fetch(`${FRONT}/m?${q}`, { method: body === undefined ? "GET" : "POST", body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(deadline + 30_000) });
+  const t = await r.text();
+  let v = t; try { v = JSON.parse(t); } catch { /* text body */ }
+  return { status: r.status, v };
+}
+export const member = (chain, site, path, body, deadline = 30_000, doName = undefined) => FRONT
+  ? bedMember(chain, site, path, body, deadline, doName)
+  : post(`${TOOLS}/member`, { chain, site, path, body, deadline, gen: 1, do_name: doName }, { authorization: `Bearer ${TOOLS_TOKEN}` }, deadline + 30_000);
 /** Each site's current voter object of `chain`, from the newest committed config any first-generation member
  * reports: a voter replaced since the group was made has a later generation's name (`repo:<r>#5#f1`). */
 const VOTERS = new Map();

@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, fitSteps, kindOf, perUserPerMin, refusedTable, shedReason, stepAt, summarize, usersFor, writesPerCommand } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, fitSteps, kindOf, perUserPerMin, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -70,6 +70,37 @@ test("the load's steps fit under its stop with the spend already on the meter", 
   // At the stop exactly, a step does not run.
   assert.deepEqual(fitSteps([[100, 10]], 6.811, 7, 189).kept, []);
   assert.deepEqual(fitSteps(plan, 6.9, 7, 189), { kept: [], dropped: plan, projected: 6.9 });
+});
+
+test("the full row's load stops 5 minutes after MetaDropped, not before", () => {
+  const after = 300_000, none = { split: null, seed: null, dropped: null };
+  // No split yet: stage load, no stop. A failed read (null) changes nothing.
+  let u = untilDropped(none, { child: null, seed: null, dropped: false }, 1_000, after);
+  assert.deepEqual(u, { marks: none, stage: "load", stop: false });
+  assert.deepEqual(untilDropped(none, null, 2_000, after), u);
+  // `MetaSplit` alone is still stage load; the seed starts the restore stage and keeps its first-seen time.
+  u = untilDropped(u.marks, { child: [{ RepoMeta: 1 }, 5], seed: null, dropped: false }, 10_000, after);
+  assert.deepEqual([u.marks.split, u.stage], [10_000, "load"]);
+  u = untilDropped(u.marks, { child: [{ RepoMeta: 1 }, 5], seed: [15, "k"], dropped: false }, 20_000, after);
+  u = untilDropped(u.marks, { child: [{ RepoMeta: 1 }, 5], seed: [15, "k"], dropped: false }, 30_000, after);
+  assert.deepEqual([u.marks.seed, u.stage, u.stop], [20_000, "restore", false]);
+  // `MetaDropped` at 40 s: the load runs until 340 s and stops there, even if a later read fails.
+  u = untilDropped(u.marks, { child: [{ RepoMeta: 1 }, 5], seed: [15, "k"], dropped: true }, 40_000, after);
+  assert.equal(untilDropped(u.marks, null, 339_999, after).stop, false);
+  assert.equal(untilDropped(u.marks, null, 340_000, after).stop, true);
+});
+
+test("the slim's share and projected spend", () => {
+  const rows = 2_330_000, at = (k) => [{ Int: 2 ** 40 + k }];
+  assert.equal(slimShare(null, rows), 0);
+  assert.equal(slimShare({ table: 0, last: [{ Int: 7 }], done: false }, rows), 0);
+  assert.equal(slimShare({ table: 1, last: at(1_165_000), done: false }, rows), 0.5);
+  // A comment the load wrote after the seed rows (key above them) counts as the whole table, not more.
+  assert.equal(slimShare({ table: 1, last: at(rows + 5), done: false }, rows), 1);
+  assert.equal(slimShare({ table: 3, last: [], done: false }, rows), 1);
+  // $5 at a quarter projects $20, past the plan's $17; below 5% there is no projection.
+  assert.equal(slimProjected(5, 0.25), 20);
+  assert.equal(slimProjected(0.4, 0.04), null);
 });
 
 test("shed reasons read as the edge words them", () => {
