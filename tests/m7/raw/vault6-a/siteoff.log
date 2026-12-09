@@ -1,0 +1,21 @@
+2026-12-09T20:32:13Z
+4e2987ac2
+before {"script":"graft-m2b-site-a","created_on":"2026-12-09T20:29:50.672466Z","versions":["003e2c67-3ec6-47ca-aa58-37326ab336c4 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0"}
+before {"script":"graft-m2b-site-b","created_on":"2026-12-09T20:30:03.894592Z","versions":["1597407e-1a4e-4648-9469-8a2b86802c45 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1"}
+before {"script":"graft-m2b-site-c","created_on":"2026-12-09T20:30:18.576179Z","versions":["751c3cee-0d83-4099-b55b-ffc691f4ec39 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2"}
+args: --var GRAFTYARD_AUDIT=1 --var SHARD_INSTANCE=standard-4
+image: registry/graft-m1-site-gitshard-git@sha256:9f9e94b8c08a...
+deploy exit 0
+Current Version ID: 6ad15301-53ff-4bec-8a2f-80bfaf249b11
+Current Version ID: d3d057d6-2938-49a6-a1af-65097bf85be5
+Current Version ID: b7773e79-b0a3-45d0-a1d2-ee063fd01901
+Current Version ID: cb79c68e-fbf8-4d23-a9f6-fe5394f2b9a8
+Current Version ID: afe3f538-ff11-4786-8928-f448c90cf78d
+Current Version ID: 9346a9af-17c5-4f5d-bfdb-84917e4b205f
+after {"script":"graft-m2b-site-a","created_on":"2026-12-09T20:32:13.183413Z","versions":["cb79c68e-fbf8-4d23-a9f6-fe5394f2b9a8 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0"}
+after {"script":"graft-m2b-site-b","created_on":"2026-12-09T20:32:25.311936Z","versions":["afe3f538-ff11-4786-8928-f448c90cf78d 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1"}
+after {"script":"graft-m2b-site-c","created_on":"2026-12-09T20:32:36.033669Z","versions":["9346a9af-17c5-4f5d-bfdb-84917e4b205f 100"]} {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2"}
+site a EXPORT binding: []
+recorded 4e2987ac2 for graft-m2b-site-a, graft-m2b-site-b, graft-m2b-site-c
+GET /api/v3/meta on m2b: 200
+graft-m2b today $0.02, vault account today $0; the row $0.02 (stop $2); now 20:33 (hard stop 02:29)

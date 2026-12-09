@@ -24,8 +24,9 @@ grep -q "teardown done" "$O/row.log" 2>/dev/null && { echo "$RUN: $O/row.log alr
 OWNER_CHAIN=names:$(python3 -c "import hashlib, sys; h = hashlib.sha256(b'graftyard/names/repo/' + int(sys.argv[1]).to_bytes(8, 'big', signed=True)).digest(); print(int.from_bytes(h[:4], 'big') % 1024)" "$ROW_REPO")
 T0=$(date +%s); DEADLINE=$((T0 + ${HARD_MIN:-150} * 60))
 export HARD=$(date -u -d "@$DEADLINE" +%H:%M) HARD_EPOCH=$DEADLINE
+OWNER_TOKEN_SCRUB=$(cut -d' ' -f1 "$HOME/.graft-m2b/tokens.txt" | head -1)
 scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CLOUDFLARE_VAULT_ACCOUNT_ID/<vault-account>/g" \
-  -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" -e "s#$HOME/#~/#g"; }
+  -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" -e "s#$HOME/#~/#g" -e "s/${OWNER_TOKEN_SCRUB:-x^}/<token>/g"; }
 say() { echo "$(date -u +%FT%TZ) $*" | scrub >>"$O/row.log"; }
 row() { say "step $1"; bash tests/m7/wp15/bf87row.sh "$1" >/dev/null 2>&1; local rc=$?; say "step $1 exit $rc"; return $rc; }
 mjs() { local p=$1; shift; node tests/m7/wp15/bf87.mjs "$p" "$@" 2>&1 | scrub | tee -a "$O/$p.jsonl" | tail -1; }
