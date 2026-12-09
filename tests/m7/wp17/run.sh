@@ -46,7 +46,8 @@ k = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(open(sys.argv[1]).read().
 print(k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex())
 PY
 }
-export GRAFT_EDGE=https://$P-edge.$SUB.workers.dev GRAFT_TOOLS_EDGE=https://$P-tools-edge.$SUB.workers.dev
+# BED_EDGE: the `anchor` step against tests/f276bed's front at $0 (`BF89_ANCHOR=run.sh` there), K being the bed's keys.
+export GRAFT_EDGE=${BED_EDGE:-https://$P-edge.$SUB.workers.dev} GRAFT_TOOLS_EDGE=https://$P-tools-edge.$SUB.workers.dev
 export SINK=https://$P-hooksink.$SUB.workers.dev
 # The driver's environment: the install's CLI config, the customer key, the tools edge's token, graft-ops' tail.
 export ROW=$K/row INSTALL_TOML=$K/install.toml CUSTOMER_KEY=$K/customer.key TOOLS_TOKEN_FILE=$K/tools.token

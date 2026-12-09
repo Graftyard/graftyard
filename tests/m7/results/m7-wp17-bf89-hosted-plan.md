@@ -108,3 +108,30 @@ Three things the dry run changed:
 
 Rerunning a step after a failure needs fresh issue titles, since search also finds the issue an earlier attempt kept;
 the driver adds a per-run word to each title.
+
+## Five hosted starts failed before the row, at $0.15 in all
+
+The lead's GO (2026-12-09, from main `119ec684`) ran on graft-m7q. Each start failed on a different cause, tore down
+from the EXIT trap, and read back nothing left under the prefix (scripts, containers, buckets, queues, secrets,
+Durable Object namespaces). The lead ruled no sixth start until the chain passes anchor, ops and restore at $0.
+
+| Start | Failed at | Cause | Fix |
+| --- | --- | --- | --- |
+| 1 | `prep`, $0 | The chain's frozen copies found the repository from their own path in `$L` | `BF89_ROOT` and `RUN7_ROOT` pass the first call's root down |
+| 2 | `anchor`, $0 | `release entry` requires `--prev`; no step records the genesis digest | A zero digest stands in; the 409 names the real one |
+| 3 | `anchor` (`enable65`), $0 | `sign --prev` drops every earlier signature, so the rebound `FormatsEnable` lost the release key's half: 422 `WrongSigner` | The entry is built again for each prev and signed once |
+| 4 | `restore`, $0.13 | t came from the orb's clock, 7.4 s behind Cloudflare (NTP inactive), so t fell before both branches existed; and graft-ops ran its executor every 5 minutes (270 s to `Restored`) | t is the leader's last committed entry plus 500 ms; `workers/ops/deploy.mjs` binds `OPS_EXEC_EVERY_MIN` (1) for any every-minute executor trigger |
+| 5 | `restore`, $0.02 | Every check passed but the hook count: 4 push deliveries, not 2. The driver counted the sink's rows stamped at or after the orb's restore start, and the sink stamps on Cloudflare's clock, so `t0`'s own two pushes (bf89-keep's PATCH 1.1 s and bf89-gone's push 3.0 s after the orb's mark) counted as the restore's | The driver tells rows apart by the sink's own order (`seq`), after its deliveries are quiet for 15 s; no clock crosses machines |
+
+Start 5's restore itself passed: `Restored` to 1358 in 60 s, refs at t on all 3 voters, clone and fsck ok, a second
+run answers `Done` 1358, one `RestoredTo`, no repository page, and `bf89-gone` and `bf89-keep` each delivered once after
+the restore.
+
+**The $0 pass.** `tests/f276bed/anchor.sh` with `BF89_ANCHOR=run.sh` has the hosted chain's own `anchor` step post
+`Keys` (after a 409, starting from no recorded prev), `ReleaseUploaded`, three `SiteRelease` and `FormatsEnable` 32.65
+and 32.66 to the bed's edge: all 201. On that bed, `SINK_SKEW_MS=7400` stamps the listener's rows 7.4 s ahead, as the
+hosted sink's were. Start 5's driver then fails `restore` exactly as hosted (hooks `[keep, gone, gone, keep]`); the
+fixed driver passes it (`Restored` in 3.9 s, hooks `[gone, keep]`, refs at t on 3 voters, second run `Done`).
+`run.sh`'s `ops` step deploys to Cloudflare and has no bed form: its `deploy.mjs` config was checked offline
+(`* * * * *` gives `OPS_EXEC_EVERY_MIN` 1, `*/5` none), and the bed's graft-ops is the same build. Steps `prep`
+through `seedrows` and `ops` passed hosted on start 5.

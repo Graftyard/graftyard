@@ -454,13 +454,28 @@ async function check(name) {
   out(v);
   return v.pass;
 }
-// The push deliveries the hook's receiver recorded since `since`: the bed's listener below, or the hosted row's
+// The push deliveries the hook's receiver recorded after a row: the bed's listener below, or the hosted row's
 // hooksink (`SINK`, tests/m7/wp4/hooksink). Read from the receiver, since the deliveries API reads both whole tiers.
 const SINK = BED ? null : process.env.SINK;
 const received = [];
-async function hookPushes(since) {
-  const rows = BED ? received : await fetch(`${SINK}/dump`).then((r) => r.json()).catch(() => []);
-  return rows.filter((d) => d.event === "push" && d.at >= since).map((d) => d.ref);
+// Rows are told apart by the receiver's own order (`seq`), never by a time: the runner's clock is not the receiver's
+// (the fifth hosted start's orb ran 7.4 s behind, so a runner "since" counted the t0 step's own pushes as the restore's).
+async function hookRows() {
+  return BED ? received.map((d, i) => ({ ...d, seq: i + 1 })) : await fetch(`${SINK}/dump`).then((r) => r.json()).catch(() => []);
+}
+async function hookPushes(after) {
+  return (await hookRows()).filter((d) => d.event === "push" && d.seq > after).map((d) => d.ref);
+}
+// The receiver's last row once its deliveries have been quiet for 15 s (at most 2 minutes): what came before is
+// earlier steps' deliveries.
+async function hookMark() {
+  let last = -1, quiet = 0;
+  for (let i = 0; i < 40 && quiet < 5; i++) {
+    const n = Math.max(0, ...(await hookRows()).map((d) => d.seq));
+    quiet = n === last ? quiet + 1 : 0; last = n;
+    await sleep(3000);
+  }
+  return last;
 }
 
 // ---- the steps ----
@@ -513,9 +528,9 @@ const steps = {
   async restore() {
     const refs = ["refs/heads/bf89-keep", "refs/heads/bf89-gone"];
     // A rerun after its entry committed checks again without posting a second one.
-    const t0 = st.restore?.t0 ?? Date.now();
+    const hookAt = st.restore?.hookAt ?? await hookMark();
     const r = st.restore ?? await restore(st.t["reset-below"], refs);
-    st.restore = { ...r, t0 }; save();
+    st.restore = { ...r, hookAt }; save();
     const rs = await refsAll();
     const refsOk = rs.map((x) => x["refs/heads/bf89-keep"] === st.keepAtT && x["refs/heads/bf89-gone"] === st.goneAtT);
     const c = clone(["bf89-keep", "bf89-gone"]);
@@ -528,9 +543,9 @@ const steps = {
     // process, so a rerun of the step keeps the first run's deliveries.
     let hooks = st.restore.hooks ?? [];
     if (!st.restore.hooks) {
-      for (let i = 0; i < 40 && hooks.length < 2; i++) { await sleep(3000); hooks = await hookPushes(t0); }
+      for (let i = 0; i < 40 && hooks.length < 2; i++) { await sleep(3000); hooks = await hookPushes(hookAt); }
       await sleep(20_000);
-      hooks = await hookPushes(t0);
+      hooks = await hookPushes(hookAt);
       st.restore.hooks = hooks; save();
     }
     const hooksOk = hooks.length === 2 && refs.every((x) => hooks.includes(x));
@@ -681,13 +696,14 @@ const steps = {
   },
 };
 
-// The bed's hook listener: records each delivery's event and push ref, and answers 200.
+// The bed's hook listener: records each delivery's event and push ref, and answers 200. SINK_SKEW_MS stamps rows on a
+// clock that far ahead of this process's, as the hosted hook sink's was of the fifth start's orb (7.4 s).
 const sink = BED && createServer((req, res) => {
   let b = "";
   req.on("data", (d) => { b += d; });
   req.on("end", () => {
     let ref = null; try { ref = JSON.parse(b).ref ?? null; } catch {}
-    received.push({ at: Date.now(), event: req.headers["x-github-event"], ref });
+    received.push({ at: Date.now() + Number(process.env.SINK_SKEW_MS ?? 0), event: req.headers["x-github-event"], ref });
     res.end("ok");
   });
 }).listen(8899, "127.0.0.1");
