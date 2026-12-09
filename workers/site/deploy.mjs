@@ -78,6 +78,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { refuseSshOff } from "./sshguard.mjs";
 import { refuseSealed } from "./installguard.mjs";
+import { unbundled } from "./modules.mjs";
 import { migrations } from "./migrations.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -184,6 +185,7 @@ function config(site, targets, own = true, phase1 = false) {
     name: site.script,
     // With SSH on, `entry.mjs` re-exports the Rust build and adds the SSH front's JS classes.
     main: sshStore ? "../entry.mjs" : "../build/index.js",
+    ...(sshStore ? unbundled(here, ["ssh.mjs", "build/*.js"]) : unbundled(join(here, "build"))),
     compatibility_date: COMPAT_DATE,
     // `enable_request_signal`: a shard object's container calls end when their caller goes away (F315,
     // `ShardHost::send`); without it a given-up validate held its container connection. A flag change is a new

@@ -1,4 +1,4 @@
-# R47 on a sealed install: gate inputs and dwells (plan only, nothing built, $0)
+# R47 on a sealed install: gate inputs and dwells, and the combined hosted row
 
 A sealed self-hosted install cannot finish a release today. With `GATE` unset, Workflows' `SiteDay` and `OpsRoll` wait
 "gate pending" forever, and on a quiet install the 10% and 50% steps of every site day page after twice `STEP_DWELL`.
@@ -113,3 +113,31 @@ and it needs the lead's GO.
 - The lead: one Release format version for the intent's dwell field, and plants for the `OpsRoll` gate, the probe and
   the floor refusal. F337 (a) must land first, because a sealed install can enable a new format only through
   `FormatsEnable`, which F337 (a) covers.
+
+## The combined sealed row (row 4 on graft-m7h, plan, needs the lead's GO)
+
+Everything in it is built at $0: the `OpsRoll` counts, B, D and the Workflows probe (main 9d40d608), and (1),
+`install --release` (branch `r47-ops-gate`, DECISIONS "`install-release`"), plus WP14's F337 (a) on `m7-f337a`.
+**Recommendation:** run once WP14's `m7-f337a` is on main, as one row of `tests/m7/hosted/bm7sh.sh` with
+`BM7SH_ROW=4`. Stop at $5 on the `graft-m7h` prefix; the UTC day's cap is $8. That day had $0.61 on the account
+and $0 on the prefix by 02:17Z on 2026-12-09.
+
+| Phase | What it does | Pass |
+| --- | --- | --- |
+| start to vault | As row 3 (Terraform, `init --mode self-hosted`, sites, genesis, ops, front, vault), from a main tree. The deploy tools upload unbundled | Each phase as row 3 |
+| r0 | R0 from the same builds the tools deployed: `site/`, `edge/`, `front/`, `ops/`, `workflows/` and `formats.txt` naming 48.3 and F337 (a)'s formats, signed by the release key; then `install --genesis ... --release R0 --executor --key` | `ReleaseUploaded` R0 with 8 versions and 4 `SiteRelease`s (3 sites, 1 spare) under the customer key; a deliberately changed module first refuses, naming it |
+| seal | `seal --executor` with no `GATE`, `STEP_DWELL_MS` or `FIRST_DAY_MS` | Sealed, and every deploy tool refuses |
+| enable | `FormatsEnable` 48.3, then 32.19, 20.3, 16.3, 17.3, 18.4, 21.12 (F337 (a)) | Each 201 with no roll before it; one tried before the spare's `SiteRelease` refuses `NotReported` (a control at install time) |
+| roll | R1 (R0 plus a marker per folder, and a `graft-ops` that answers 500 on `/wrap` for a planted window, no) with `release roll --step-dwell-s 600 --first-day-s 3600`: three site days, the spare, Workflows, edge, ops, front | Every intent to `IntentDone` on real gates: no `GATE`; the Workflows day passes on 3 probes per read naming N+1; `OpsRoll` judged on stored counts; quiet steps commit with `ALARM` lines, none pages |
+| actions | The `on: push` job on an unmodified runner (F337 (a)'s flags on) | Job `Success` with a job token |
+| teardown, spend | As row 3 | Read-backs empty; spend below the stop |
+
+Time: about 3 h of setup as row 3, then about 8 h of roll at floor dwells (3 site days of 3 x 10 min plus 1 h first
+day, the spare the same, Workflows 30 min, edge 30 min, ops and front 1 h each), so about 11 h of wall time.
+Cost estimate about $3.50 [inference: rows 1 to 3 cost $1.61 to $2.79 over about 3 h, mostly containers, and the
+roll's 8 h runs graft-ops' cron and the sites at idle]. Stops: $5 on the prefix, read before each phase and every
+5 minutes in the roll loop; a step held 30 minutes past its dwell; any page. At a stop, graft-ops' cron goes off
+and the row tears down.
+
+Not in this row: an undo on a real breach (BF-7's path, measured in memory and by BM-5), and `McpRoll`, which a
+self-hosted install without MCP skips.

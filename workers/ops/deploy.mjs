@@ -56,6 +56,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { refuseSealed } from "../site/installguard.mjs";
+import { unbundled } from "../site/modules.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -78,6 +79,7 @@ mkdirSync(gen, { recursive: true });
 const cfg = {
   name,
   main: join(out, "index.js"),
+  ...unbundled(out),
   compatibility_date: "2026-10-01",
   workers_dev: false,
   preview_urls: false,

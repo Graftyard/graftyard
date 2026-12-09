@@ -928,3 +928,58 @@ fn a_signed_dwell_waits_for_its_format_holds_the_floor_and_sets_the_steps() {
     assert_eq!(r.extend(&o.g.a, 0, &super::page(&o.g, 0, n)).unwrap(), n as u64);
     assert_eq!(r.fold, o.g.f);
 }
+
+/// R47's (1), `install-release`: before any intent the customer key, which signed the genesis, records R0 (the release
+/// the deploy tools put on every script) and each site's `SiteRelease`, so a fresh sealed install enables 0x30.3 with
+/// no roll. SHARED rule 3 still holds: the spare's missing `SiteRelease` refuses the `FormatsEnable`. Once an intent
+/// committed, the customer key signs neither, and the vendor key never did. A replica replays the history.
+#[test]
+fn a_fresh_install_records_r0_under_the_customer_key_and_enables_0x30_3_with_no_roll() {
+    let mut g = G::new();
+    let reads = FormatSet::new([Format { family: 32, version: 1 }, ops::DWELL_FORMAT]);
+    let rec = format!(
+        r#"{{"label":"r0","files":[{{"name":"formats.txt","sha256":"{}"}}]}}"#,
+        crate::types::hex(&Sha256::digest(reads.file().as_bytes()))
+    );
+    let r0 = ReleaseId(Sha256::digest(rec.as_bytes()).into());
+    let all = [&ALL[..], &[Script::Ops]].concat();
+    let up = ReleaseEntry::ReleaseUploaded(Box::new(ReleaseUploaded {
+        release: r0,
+        record: rec.clone().into_bytes().into(),
+        record_sig: sign_record(&RELEASE, rec.as_bytes()),
+        versions: all.iter().map(|s| (*s, version_of(0, *s))).collect(),
+        images: SmallVec::new(),
+        reads,
+    }));
+    assert_eq!(g.no(g.entry(up.clone(), &[&VENDOR])), Refusal::WrongSigner("ReleaseUploaded"));
+    let b = g.entry(up, &[&CUSTOMER]);
+    g.ok(b);
+    let site = |s: u8| ReleaseEntry::SiteRelease { site: SiteId(s), release: r0 };
+    for s in 0..3 {
+        let b = g.entry(site(s), &[&CUSTOMER]);
+        g.ok(b);
+    }
+    let f = ops::DWELL_FORMAT;
+    assert_eq!(g.no(formats_enable(&g, f)), Refusal::NotReported { format: f, by: "site 3".into() });
+    let b = g.entry(site(3), &[&CUSTOMER]);
+    g.ok(b);
+    let b = formats_enable(&g, f);
+    g.ok(b);
+    assert!(g.f.enabled.contains(&f));
+    // R1's first site day now carries a Rollback to R0, which the install's first release had none of.
+    let r1 = dwell_release(&mut g, 1);
+    match ops::next_roll(&g.f, r1) {
+        Roll::Next { intent, undo } => {
+            assert_eq!(intent, Intent::SiteDay { target: DayTarget::Site(SiteId(0)), release: r1 });
+            assert_eq!(undo, vec![ReleaseEntry::Rollback { target: DayTarget::Site(SiteId(0)), release: r0 }]);
+        }
+        r => panic!("{r:?}"),
+    }
+    let b = g.intent(1, Intent::SiteDay { target: DayTarget::Site(SiteId(0)), release: r1 }, &[], &CUSTOMER);
+    g.ok(b);
+    assert_eq!(g.no(g.entry(site(1), &[&CUSTOMER])), Refusal::WrongSigner("SiteRelease"), "only before any intent");
+    let n = g.log.len();
+    let mut r = crate::view::Replica::default();
+    assert_eq!(r.extend(&g.a, 0, &super::page(&g, 0, n)).unwrap(), n as u64);
+    assert_eq!(r.fold, g.f);
+}

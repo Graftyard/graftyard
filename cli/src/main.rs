@@ -231,6 +231,17 @@ enum Cmd {
         /// The edge's base URL (default: https://<zone>).
         #[arg(long)]
         edge: Option<String>,
+        /// R0's release folder: the one the deploy tools deployed. Install reads every script's deployed modules back
+        /// under CLOUDFLARE_API_TOKEN, refuses unless each is the folder's byte for byte, and records R0's
+        /// `ReleaseUploaded` and each site's `SiteRelease` under the customer key (`--key`).
+        #[arg(long, requires_all = ["executor", "key"])]
+        release: Option<PathBuf>,
+        /// `graft-ops`' executor file, whose `scripts` names the edge, front, ops and workflows scripts.
+        #[arg(long)]
+        executor: Option<PathBuf>,
+        /// The customer private key, which signed the genesis.
+        #[arg(long)]
+        key: Option<PathBuf>,
     },
 }
 
@@ -1382,7 +1393,14 @@ fn run(cli: Cli) -> Res<()> {
                 vault.as_ref(),
             )
         }
-        Cmd::Install { genesis, edge } => genesis::install(config, &genesis, edge.as_deref()),
+        Cmd::Install { genesis, edge, release, executor, key } => match (release, executor, key) {
+            (Some(dir), Some(executor), Some(key)) => {
+                let cf = cf::Cf::from_env(&config::InstallToml::load(config)?.account)?;
+                let r0 = genesis::R0 { dir: &dir, executor: &executor, key: &key, cf: &cf };
+                genesis::install(config, &genesis, edge.as_deref(), Some(r0))
+            }
+            _ => genesis::install(config, &genesis, edge.as_deref(), None),
+        },
         Cmd::LeaveEvaluation { entries, key, sites, ttl_s, out, edge } => {
             let t = InstallToml::load(config)?;
             let sites =
