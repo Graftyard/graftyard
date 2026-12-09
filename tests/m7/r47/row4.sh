@@ -22,8 +22,9 @@ REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO" || exit 1
 # An orb service starts with neither the accounts' variables nor the shell's PATH.
 export PATH=$HOME/.cargo/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:$PATH
 [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { set -a; . "$HOME/.env"; set +a; }
-export BM7SH_ROW=4 BM7SH_NO_WINDOW=1
-O=$REPO/tests/m7/raw/bm7sh-4
+# R47_ATTEMPT=5, 6, ...: a rerun of row 4 with its own state (~/.graft-m7h-<n>) and logs (tests/m7/raw/bm7sh-<n>).
+export BM7SH_ROW=${R47_ATTEMPT:-4} BM7SH_NO_WINDOW=1
+O=$REPO/tests/m7/raw/bm7sh-$BM7SH_ROW
 [ -n "${DRILL:-}" ] && O=/tmp/r47row4drill
 mkdir -p "$O"
 STEPS="start keys image tf init sites genesis ops front vault r0 seal enable4 r1 roll4 seed actions pagescan"

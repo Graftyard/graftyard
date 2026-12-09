@@ -109,8 +109,14 @@ stops() {
   local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
   # Row 4 runs on a UTC day no earlier row touched: the day is the prefix's spend since its midnight.
+  # A rerun of row 4 (BM7SH_ROW=5, 6, ...) adds each earlier attempt's final figure, since a torn-down attempt's
+  # scripts no longer count in the prefix's spend.
   if [ -n "$R4" ]; then
-    day=$(spent "$(date -u +%F)T00:00:00Z"); echo "day: $INSTALL \$${day:-?} since $(date -u +%F)T00:00:00Z (stop \$8)"
+    local d0; d0=$(spent "$(date -u +%F)T00:00:00Z")
+    local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd; do [ "$f" = "$O/final.usd" ] || cat "$f" 2>/dev/null; echo; done |
+      python3 -c "import sys; print(round(sum(float(x) for x in sys.stdin.read().split()), 2))")
+    day=$(python3 -c "print(round(float('${d0:-0}' or 0) + $before, 2))")
+    echo "day: $INSTALL \$$day (this attempt \$${d0:-?} since $(date -u +%F)T00:00:00Z + earlier attempts \$$before) (stop \$8)"
     python3 -c "import sys; sys.exit(1 if float(sys.argv[1] or 0) >= float(sys.argv[2]) or float(sys.argv[3] or 0) >= 8 else 0)" \
       "${row:-0}" "$STOP" "${day:-0}"
     return
