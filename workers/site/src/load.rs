@@ -726,8 +726,10 @@ async fn batch(h: &Rc<Host<Repo>>, sql: &SqlStorage, mut job: Job) -> Result<boo
                         h,
                         format!("reset {entry} refused: {need} bytes of snapshot on {db} bytes, SPLIT_AT {split_at}"),
                     );
-                    crate::repair::prepare_refused(sql, entry, Index(to), "Room")?;
+                    // The row is written after the job ends: ending it drops the reset's prepared tables and its
+                    // row, and a missing row starts the prepare again at the next alarm.
                     end_job(sql, &job)?;
+                    crate::repair::prepare_refused(sql, entry, Index(to), "Room")?;
                     return Ok(false);
                 }
                 crate::repair::drop_prepared(sql, entry, Index(to))?;
