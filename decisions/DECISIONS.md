@@ -16376,3 +16376,56 @@ the next) and `bash tests/vaultbed/run.sh`. [measured, read-only, $0] graft-m3f'
 - **A hosted install that writes a repeat with this build:** two rounds still met (a lease ended by the wrong round,
   or a round past `ROUND_LEASE_MS`), so the round checks its lease before its put and gives up when it lost it.
 - **Rounds that run past 60 s:** `ROUND_LEASE_MS` rises past the slowest measured round.
+
+### `feed-watchdog`: the feed's `export` object queues a round itself once no claim was granted for 70 s, 2026-12-09
+
+**Status.** F343 (`decisions/OPEN-QUESTIONS.md`), built at $0 on the lead's ruling of 2026-12-09 (T-01a17bda). No
+format version, R number, repository or wire change, new class or new binding. The site's half ships on a site day;
+graft-m3f's feed restarts on its next one, which ships F341 and F343. Plant 387 (3 mutants).
+
+**Finding.** graft-m3f's feed wrote its last object at 2026-12-03 00:25:42Z. At 00:26:10.379Z site A's queued round
+logged `export feed: the round claim failed: Error: internal error; reference = rmbndtdecsplqdn1h0mks6bp`. `kick`
+returned there, before it queues the next round, and the comment on its other failure said "the cron restarts it".
+B0-24a's site days leave every site's crons `[]` (F181), so no `export_round` request, queue invocation or scheduled
+event followed for six days. No `/export_hold` request appears from 11-26 on, and no other claim failed from 11-30.
+
+**Decision.**
+- **The watchdog.** Every granted `/export_round` claim sets the `export` object's alarm `ROUND_WATCHDOG_MS` out
+  (`ROUND_LEASE_MS` + `FEED_EVERY_MS`, 70 s), before it writes the lease. A running chain moves it every round and
+  never meets it. When it fires, the object queues one round on its site's queue (`export_feed::queue_round`, no
+  delay) and sets itself again a watchdog later, until a claim is granted. A report arms it when no alarm is set, so an
+  object that never granted a claim, or whose chain ended before this version, starts on its own.
+- **Past the lease.** The alarm fires at least 70 s after the last granted claim, so the lease that claim left, from a
+  claim that errored after it wrote or a round that died, is past `ROUND_LEASE_MS` and the watchdog's round is
+  granted. A claim refused inside a live lease is no new state: the alarm the granted claim set still stands.
+- **One round at a time.** The watchdog only queues a message; `round_due` and the lease still decide every round, so
+  a watchdog round beside a live chain is refused and two chains collapse to one as before.
+- **The claim's answer.** `claim` reads a non-200 from the object as an error, not as an undue claim, and the log
+  lines name the watchdog instead of the cron.
+
+**Why.** The failure had no state left behind to retry from: the chain lives only as the next queue message, so the
+fix has to live where the state is, the one object that sees every claim. A DO alarm survives isolate loss, needs no
+cron, and the object already holds the claim and lease times it needs.
+
+**What it beat.**
+- **`kick` queues a retry on a claim error.** It covers neither a round that dies before it queues nor a message the
+  queue loses, and a retry at `FEED_EVERY_MS` lands in the lease a failed claim may have written, answers `due:false`
+  and ends the chain again; one delayed past the lease needs a second rule in `kick` for the refused case.
+- **A cron on site A.** It brings back F181's cron that fires after a site day cleared it, which every B0-24a day turns
+  off.
+- **Retrying the claim inside `kick`.** A transient object error is not the only way a chain ends.
+
+**Evidence.** [measured, native, $0] `crates/git/tests/export.rs`,
+`no_single_failure_ends_the_chain_of_rounds_without_a_cron`: a claim that fails after its lease, a round that dies with
+a stray claim refused in its lease, and a next round never queued, with a duplicate chain and 18 s rounds; rounds run
+to the end, each failure recovered once, no two at once. On today's code (no watchdog) it fails "the chain ended at
++54 s"; with the watchdog at 20 s it fails "the watchdog's round at +74 s was refused". Plant 387 (3 mutants).
+[measured, local workerd, $0] `bash tests/exportbed/run.sh`: after the bed's dead round and a refused claim, and after
+an injected claim error (`/export_hold?hold=3`, which fails one claim after it wrote, as graft-m3f's), the watchdog's
+round runs with no cron kicked.
+
+**Flip.**
+- **A hosted chain that ends for more than `ROUND_WATCHDOG_MS` plus a round:** the alarm was lost or never set, so a
+  member's report also re-arms a stale alarm, not only a missing one.
+- **Watchdog rounds on an idle install that cost more than its feed is worth:** the watchdog backs off while rounds
+  are idle.

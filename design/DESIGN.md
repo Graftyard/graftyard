@@ -1327,7 +1327,7 @@ pub const READ_CACHE: Duration = Duration::from_secs(10);
 pub const IDENTITY_BUDGET_PER_ISOLATE: u32 = 50;   // group reads per second; compiled, never config
 
 // ---- Lifeboat feed ----
-/// A round on site A is due 10 s after the last claim (cron, then a delayed message on A's queue; hosted delivery adds about 5 s, so ~15 s apart [measured, m3fr37]), and only once the last round ended or its lease is 60 s [guess] old (`feed-round-lease`).
+/// A round on site A is due 10 s after the last claim (cron, then a delayed message on A's queue; hosted delivery adds about 5 s, so ~15 s apart [measured, m3fr37]), and only once the last round ended or its lease is 60 s [guess] old (`feed-round-lease`); with no claim for 70 s, the object's alarm queues one (`feed-watchdog`).
 /// It takes members' commit reports to A's `export` registry object (higher wins; it answers `held`, which a member stores as `export_acked` and keeps its alarm armed
 /// past, backing off from 10 s to 5 min [guess], so a reset or failed report is sent again; a follower that knows no leader reports too; an idle, caught-up chain, or one whose commit adds only noops, arms
 /// nothing, `report-guard`), raised by probing a non-leader's commit: `Release` and `Ids` each round, and the `MemberRegistry` shards one a round after each site day,

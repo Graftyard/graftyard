@@ -383,7 +383,8 @@ impl DurableObject for Registry {
                 Response::from_json(&rows)
             }
             // Test installs only: the change feed's hold, in the feed site's object `export`. `?hold=1` stops every
-            // round claim, `?hold=0` lets them go again; either answers the state.
+            // round claim, `?hold=0` lets them go again, `?hold=3` fails the next granted claim once; each answers the
+            // state.
             #[cfg(feature = "test-faults")]
             (Method::Post, "/export_hold") => {
                 if let Ok(v) = query(&url, "hold") {
@@ -392,7 +393,7 @@ impl DurableObject for Registry {
                     let held: i64 = v.parse().unwrap_or(0);
                     sql.exec(crate::export_feed::HOLD_PUT, vec![held.into()])?;
                 }
-                Response::from_json(&serde_json::json!({ "held": export_held(&sql)? }))
+                Response::from_json(&serde_json::json!({ "held": export_held(&sql)?, "hold": export_hold(&sql)? }))
             }
             // The sweeper cron's cursor (`crate::sweep`), held only by this site's object `sweep`: the network the next
             // run starts at (null: from the first), and the last run's report.
@@ -453,6 +454,11 @@ impl DurableObject for Registry {
                     held.first().map(|h| graftyard_types::Index(h.idx as u64)),
                     commit,
                 );
+                // `feed-watchdog` (F343): a report arms the watchdog on an object no claim has armed yet (a new
+                // install, or one whose chain ended before this version), so a feed with no cron starts on its own.
+                if self.state.storage().get_alarm().await?.is_none() {
+                    self.state.storage().set_alarm(graftyard_git::export::ROUND_WATCHDOG_MS as i64).await?;
+                }
                 if answer.newer {
                     sql.exec(
                         crate::export_feed::REPORT_PUT,
@@ -528,8 +534,17 @@ impl DurableObject for Registry {
                 if !graftyard_git::export::round_due(last, lease, now) {
                     return Response::from_json(&serde_json::json!({ "due": false, "leased": lease.is_some() }));
                 }
+                // `feed-watchdog` (F343): out of reach while the chain of rounds runs, since every claim moves it. Set
+                // before the lease, so a claim that fails past this point leaves a lease the alarm outlives.
+                self.state.storage().set_alarm(graftyard_git::export::ROUND_WATCHDOG_MS as i64).await?;
                 sql.exec(crate::export_feed::ROUND_PUT, vec![(now as i64).into()])?;
                 sql.exec(crate::export_feed::LEASE_PUT, vec![(now as i64).into()])?;
+                // Test installs only: `?hold=3` fails this one claim after it wrote, as graft-m3f's did at 00:26:10Z.
+                #[cfg(feature = "test-faults")]
+                if export_hold(&sql)? == 3 {
+                    sql.exec(crate::export_feed::HOLD_PUT, vec![0_i64.into()])?;
+                    return Response::error("export round claim fault (test hold 3)", 500);
+                }
                 // The sweep's round number: this round's, then the next one's for the next claim.
                 #[derive(Deserialize)]
                 struct Sweep {
@@ -686,6 +701,17 @@ impl DurableObject for Registry {
         if has_table(&sql, "bucket_probe")? {
             return self.bucket_probe(&sql).await;
         }
+        // The feed site's `export` object (`feed-watchdog`, F343): no claim was granted for ROUND_WATCHDOG_MS, so the
+        // chain of rounds ended. Queue one round, and look again in ROUND_WATCHDOG_MS until a claim moves the alarm.
+        if has_table(&sql, "export_report")? {
+            let wait = graftyard_git::export::ROUND_WATCHDOG_MS;
+            self.state.storage().set_alarm(wait as i64).await?;
+            match crate::export_feed::queue_round(&self.env, 0).await {
+                Ok(()) => console_error!("export feed: no round claimed in {wait} ms, the watchdog queued one"),
+                Err(e) => console_error!("export feed: the watchdog's round was not queued, it asks again: {e}"),
+            }
+            return Response::empty();
+        }
         let Some((sites, until)) = probe_row(&sql)? else { return Response::empty() };
         if sites.is_empty() || crate::now_ms() >= until {
             return Response::empty();
@@ -801,10 +827,11 @@ fn sweep_homes(sql: &SqlStorage) -> Result<()> {
 /// Test installs only: whether the change feed is held (`/export_hold`).
 #[cfg(feature = "test-faults")]
 fn export_held(sql: &SqlStorage) -> Result<bool> {
-    Ok(export_hold(sql)? != 0)
+    Ok(matches!(export_hold(sql)?, 1 | 2))
 }
 
-/// Test installs only: the feed hold's value, 0 (none), 1 (rounds held), or 2 (rounds held and reports refused).
+/// Test installs only: the feed hold's value, 0 (none), 1 (rounds held), 2 (rounds held and reports refused), or 3
+/// (the next granted claim fails after it wrote, then the hold is 0).
 #[cfg(feature = "test-faults")]
 fn export_hold(sql: &SqlStorage) -> Result<i64> {
     #[derive(Deserialize)]

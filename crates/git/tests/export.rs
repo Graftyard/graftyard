@@ -621,3 +621,96 @@ fn a_claim_during_an_unfinished_round_writes_no_second_object() {
     }
     assert_eq!(pulled, inst.logs, "every entry exactly once");
 }
+
+/// F343, graft-m3f 2026-12-03 00:26:10Z: one round claim failed, `kick` returned before it queued the next round, and
+/// with the site crons off nothing started another; the feed wrote nothing for six days. The feed's chain of rounds,
+/// modelled event by event: each granted claim moves the `export` object's alarm `ROUND_WATCHDOG_MS` out, and the
+/// alarm, when it fires, queues a round and looks again a watchdog later. No cron. Through a claim that fails after it
+/// wrote its lease, a round that dies holding its lease with a stray claim refused inside it, and a next-round message
+/// that is never sent, rounds keep coming; the watchdog's round after each is granted, never refused by the lease it
+/// replaces; and two rounds never run at once, a duplicated chain collapsing to one.
+#[test]
+fn no_single_failure_ends_the_chain_of_rounds_without_a_cron() {
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    enum Ev {
+        /// A queued round arrives; `true` when the watchdog queued it.
+        Msg(bool),
+        /// A round ends: its lease, whether it ends it (a dead round does not), and whether it queues the next.
+        End(u64, bool, bool),
+        Alarm,
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Fault {
+        ClaimFails,
+        RoundDies,
+        NotQueued,
+    }
+    const TOOK: u64 = 18_000; // graft-m2b's rounds (F341)
+    let start = 1_700_000_000_000u64;
+    let end = start + 20 * 60_000;
+    let faults: BTreeMap<usize, Fault> = [(3, Fault::ClaimFails), (8, Fault::RoundDies), (14, Fault::NotQueued)].into();
+    let mut claims = Claims::default();
+    // The first kick, and a duplicate chain 2 s behind it.
+    let mut evs: Vec<(u64, Ev)> = vec![(start, Ev::Msg(false)), (start + 2_000, Ev::Msg(false))];
+    let mut alarm: Option<u64> = None;
+    let (mut granted, mut running, mut refused_in_lease, mut by_watchdog) = (Vec::new(), 0usize, 0usize, 0usize);
+    loop {
+        if let Some(a) = alarm {
+            evs.push((a, Ev::Alarm));
+            alarm = None;
+        }
+        evs.sort();
+        let Some(&(now, ev)) = evs.first() else { break };
+        evs.remove(0);
+        if now > end {
+            break;
+        }
+        match ev {
+            Ev::Alarm => {
+                // A claim since moved it: this firing is stale.
+                if evs.iter().any(|(_, e)| *e == Ev::Alarm) {
+                    continue;
+                }
+                evs.push((now, Ev::Msg(true)));
+                alarm = Some(now + export::ROUND_WATCHDOG_MS);
+            }
+            Ev::End(lease, ends, queues) => {
+                running -= 1;
+                if ends {
+                    claims.end(lease);
+                }
+                if queues {
+                    let at = now + u64::from(export::next_round_delay_s(lease, now)) * 1000;
+                    evs.push((at, Ev::Msg(false)));
+                }
+            }
+            Ev::Msg(watchdog) => {
+                let Some(lease) = claims.claim(now) else {
+                    assert!(!watchdog, "the watchdog's round at +{} s was refused", (now - start) / 1000);
+                    refused_in_lease += usize::from(claims.lease.is_some());
+                    continue;
+                };
+                evs.retain(|(_, e)| *e != Ev::Alarm);
+                alarm = Some(now + export::ROUND_WATCHDOG_MS);
+                by_watchdog += usize::from(watchdog);
+                let fault = faults.get(&granted.len()).copied();
+                granted.push(now);
+                if fault == Some(Fault::ClaimFails) {
+                    continue; // the claim wrote its lease and alarm, then answered an error: no round, no next
+                }
+                assert_eq!(running, 0, "two rounds at once at +{} s", (now - start) / 1000);
+                running += 1;
+                let dies = fault == Some(Fault::RoundDies);
+                evs.push((now + TOOK, Ev::End(lease, !dies, fault.is_none())));
+                if dies {
+                    evs.push((now + 30_000, Ev::Msg(false))); // a stray claim inside the dead round's lease
+                }
+            }
+        }
+    }
+    let last = *granted.last().unwrap();
+    assert!(end - last <= export::ROUND_WATCHDOG_MS, "the chain ended at +{} s", (last - start) / 1000);
+    assert_eq!(by_watchdog, 3, "each failure was recovered once by the watchdog");
+    assert!(refused_in_lease >= 1, "the stray claim met the dead round's lease");
+    assert!(granted.len() > 40, "{} rounds in 20 minutes", granted.len());
+}
