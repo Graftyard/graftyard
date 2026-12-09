@@ -19,6 +19,9 @@ export GRAFT_EDGE=https://graft-m2b-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
 O=tests/m7/raw/$RUN; W=$HOME/.graft-$RUN; mkdir -p "$O"
 # One row per GO: a supervisor that restarts this script must not start a second row after the first tore down.
 grep -q "teardown done" "$O/row.log" 2>/dev/null && { echo "$RUN: $O/row.log already records a teardown; move it aside for a new row" >&2; exit 0; }
+# The `Names` shard holding the row repository's `RepoOwner` row (`graftyard_identity::name_shard`, `NameKey::Repo`):
+# `restore plan` keeps a repository only when the vault holds that row.
+OWNER_CHAIN=names:$(python3 -c "import hashlib, sys; h = hashlib.sha256(b'graftyard/names/repo/' + int(sys.argv[1]).to_bytes(8, 'big', signed=True)).digest(); print(int.from_bytes(h[:4], 'big') % 1024)" "$ROW_REPO")
 T0=$(date +%s); DEADLINE=$((T0 + ${HARD_MIN:-150} * 60))
 export HARD=$(date -u -d "@$DEADLINE" +%H:%M)
 scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CLOUDFLARE_VAULT_ACCOUNT_ID/<vault-account>/g" \
@@ -65,7 +68,7 @@ teardown() {
 trap teardown EXIT
 trap 'say "signal"; exit 3' INT TERM
 
-say "row begins from $(git rev-parse --short HEAD), stop \$$STOP, hard $HARD, repo $ROW_REPO"
+say "row begins from $(git rev-parse --short HEAD), stop \$$STOP, hard $HARD, repo $ROW_REPO, owner row in $OWNER_CHAIN"
 row state || exit 1
 row image || exit 1
 # The reaper: every old network's shard down, the row's kept.
@@ -105,7 +108,8 @@ while :; do
   if [ $((n % 5)) = 0 ]; then
     python3 tests/m7/wp15/bf87vlog.py $VAULT $((el / 60 + 5)) "$W/vlog.jsonl" 2>&1 | scrub >>"$O/vlog.jsonl"
     R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT get state/vault "$W/state.json" >/dev/null 2>&1 &&
-      jq -c --arg r "$ROW_REPO" --arg t "$(date -u +%T)" '{t: $t, owed: (.copies | length), copying: (.copying | if . then {key, len, parts: (.parts | length)} else null end),
+      jq -c --arg r "$ROW_REPO" --arg o "$OWNER_CHAIN" --arg t "$(date -u +%T)" '{t: $t, owed: (.copies | length), copying: ([.copying // [] | if type == "array" then .[] else . end | {key, len, parts: (.parts | length)}]),
+        owner: {chain: $o, cursor: .feed.cursors[$o], backfill: .backfill[$o]},
         backfill: .backfill["repo:\($r)"], windows: (.windows["repo:\($r)"] != null), inlined: (.inlined["repo:\($r)"] // [] | length),
         deferred: (.deferred["repo:\($r)"] // [] | length), strip: (.strip // {} | keys), missed, feed: .feed.last}' "$W/state.json" >>"$O/vault-state.jsonl"
     stopping && exit 3
@@ -114,7 +118,9 @@ while :; do
     stripped=$(curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_VAULT_API_TOKEN" \
       "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_VAULT_ACCOUNT_ID/r2/buckets/$VAULT/objects?prefix=stripped/&per_page=100" | jq -r '[.result[]?.key] | join(" ")')
     say "stripped: ${stripped:-none}"
-    if [ -n "$stripped" ] && jq -e '(.copies | length) == 0 and .copying == null' "$W/state.json" >/dev/null; then
+    # And once the vault holds the row repository's owner row, whose `Names` shard the restore plan needs to keep it.
+    if [ -n "$stripped" ] && jq -e --arg o "$OWNER_CHAIN" '(.copies | length) == 0 and (.copying // [] | length) == 0
+        and .feed.cursors[$o] != null and .backfill[$o] == null' "$W/state.json" >/dev/null; then
       [ $done_at = 0 ] && done_at=$(date +%s)
       # One more probe round after the strip, for the restore plan and the log read.
       [ $(( $(date +%s) - done_at )) -ge 300 ] && { say "every clause answered"; exit 0; }

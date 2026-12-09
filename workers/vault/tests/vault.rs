@@ -236,8 +236,41 @@ struct Vault<'a> {
     tick: Cell<u64>,
     /// How far each export read (`get`) moves the clock, so a test runs the backfill out of budget.
     get_tick: Cell<u64>,
+    /// The wake times of part uploads waiting out `tick` (`Sleep`), so copies in flight together overlap.
+    sleepers: RefCell<Vec<u64>>,
     /// Bytes a copy read serves before it breaks off.
     cut: Cell<Option<usize>>,
+}
+
+/// A part upload waiting out `Vault::tick` on the model clock, as I/O does: every upload in flight registers its wake
+/// time, and the clock moves to the earliest when that upload is polled again, so uploads in flight together overlap
+/// and a lone one moves the clock by the whole tick.
+struct Sleep<'a, 'b> {
+    v: &'a Vault<'b>,
+    wake: u64,
+    registered: bool,
+}
+
+impl std::future::Future for Sleep<'_, '_> {
+    type Output = ();
+    fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        let v = self.v;
+        if !self.registered {
+            self.registered = true;
+            v.sleepers.borrow_mut().push(self.wake);
+            cx.waker().wake_by_ref();
+            return std::task::Poll::Pending;
+        }
+        let mut sl = v.sleepers.borrow_mut();
+        if v.now.get() < self.wake && sl.iter().min() != Some(&self.wake) {
+            cx.waker().wake_by_ref();
+            return std::task::Poll::Pending;
+        }
+        v.now.set(v.now.get().max(self.wake));
+        let at = sl.iter().position(|w| *w == self.wake).expect("registered");
+        sl.swap_remove(at);
+        std::task::Poll::Ready(())
+    }
 }
 
 /// An upload under way in the model bucket.
@@ -277,6 +310,7 @@ impl<'a> Vault<'a> {
             part: Cell::new(64),
             tick: Cell::new(0),
             get_tick: Cell::new(0),
+            sleepers: RefCell::default(),
             cut: Cell::new(None),
         }
     }
@@ -376,7 +410,9 @@ impl Host for Vault<'_> {
         Ok(id)
     }
     async fn up_part(&self, key: &str, upload: &str, n: u16, body: Vec<u8>) -> Result<String, String> {
-        self.now.set(self.now.get() + self.tick.get());
+        if self.tick.get() > 0 {
+            Sleep { v: self, wake: self.now.get() + self.tick.get(), registered: false }.await;
+        }
         let mut ups = self.uploads.borrow_mut();
         let up = ups.get_mut(upload).filter(|u| u.key == key).ok_or("NoSuchUpload")?;
         let etag = sum(&body).hex();
@@ -1700,6 +1736,43 @@ fn a_pass_with_a_large_backfill_still_starts_its_owed_copies() {
     assert!(all.backfilled >= 9, "the backfill used the whole budget: {all:?}");
 }
 
+/// `vault-copy-parallel`, BF-87's third rerun's case: with F340's share, each pass still finished only 2 or 3 copies,
+/// each one waiting about 3 s on its reads and uploads, while the backfill named about 1,500 more a minute. Here 60
+/// chains each owe one snapshot whose one part takes 4 s to upload, and the pass has its 20 s budget. One at a time it
+/// finishes 5; with `COPY_PARALLEL` in flight it finishes that many times as many (under `COPIES_PER_PASS`, the
+/// subrequest bound), every copy checked and stored byte for byte, and the next passes finish the rest.
+#[test]
+fn a_pass_keeps_several_copies_in_flight() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let mut snaps = Vec::new();
+    {
+        let mut i = inst.borrow_mut();
+        for n in 1..=60 {
+            let key = i.snapshot(repo(n), 2, 2);
+            i.add(repo(n), entry(1, T0, vec![push(1, None)]));
+            i.add(repo(n), entry(2, T0, vec![archived(&key)]));
+            snaps.push(key);
+        }
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    v.part.set(1 << 20);
+    v.tick.set(4_000);
+    let one = v.run();
+    // One at a time: 20 s / 4 s. In flight together, each slot finishes as many.
+    let serial = 5;
+    assert!(one.snapshots >= 4 * serial, "copies in flight together: {one:?}");
+    assert_eq!(one.snapshots, serial * graftyard_vault::COPY_PARALLEL, "{one:?}");
+    assert_eq!((one.copy_stop, one.missed), (graftyard_vault::CopyStop::Budget, 0), "{one:?}");
+    assert!(v.state().copying.is_empty(), "each copy is one part, so none stops partway");
+    v.drain();
+    for key in &snaps {
+        assert_eq!(v.bucket.borrow()[&key.to_string()].0, inst.borrow().snapshots[key], "{key}");
+    }
+    assert!(v.state().copies.is_empty() && v.uploads.borrow().is_empty());
+}
+
 /// The `from=` of each copy read of `what` (a path prefix), in order.
 fn reads_from(v: &Vault, what: &str) -> Vec<u64> {
     v.opened
@@ -1730,16 +1803,22 @@ fn a_copy_larger_than_a_pass_resumes_where_the_last_pass_stopped() {
         i.feed(T0);
     }
     v.now.set(T0 + 30_000);
-    // 64-byte parts, each moving the clock 7 s: a pass uploads 3 parts, then stops at the budget.
+    // 64-byte parts, each taking 7 s: a pass uploads 3 parts of each copy, the two in flight together, then stops both
+    // at the budget.
     v.tick.set(7_000);
     let one = v.run();
     assert!(one.more);
-    let c = v.state().copying.expect("the pack copy is kept to resume");
-    assert_eq!((c.key.as_str(), c.parts.len()), (graftyard_vault::pack_key(net, id).as_str(), 3));
+    let held: Vec<(String, usize)> = v.state().copying.iter().map(|c| (c.key.clone(), c.parts.len())).collect();
+    assert_eq!(held, [(graftyard_vault::pack_key(net, id), 3), (snap.to_string(), 3)], "both are kept to resume");
+    // A state written before `vault-copy-parallel` holds its one stopped copy as an object, not a list.
+    let mut old: serde_json::Value = serde_json::from_slice(&v.state().encode()).unwrap();
+    old["copying"] = old["copying"][0].clone();
+    let one_held = VaultState::decode(old.to_string().as_bytes()).unwrap().copying;
+    assert_eq!(one_held, v.state().copying[..1], "an older state's stopped copy still resumes");
     // A read that breaks off fails the pass and keeps the copy where it stood.
     v.cut.set(Some(100));
     assert!(block_on(pass(&v)).unwrap_err().contains("broke"));
-    assert!(v.state().copying.is_some_and(|c| c.parts.len() >= 3));
+    assert!(v.state().copying.iter().any(|c| c.parts.len() >= 3));
     let mut passes = 2;
     while v.run().more {
         passes += 1;
@@ -1748,7 +1827,7 @@ fn a_copy_larger_than_a_pass_resumes_where_the_last_pass_stopped() {
     assert_eq!(v.bucket.borrow()[&graftyard_vault::pack_key(net, id)].0, body);
     assert_eq!(v.bucket.borrow()[&snap.to_string()].0, inst.borrow().snapshots[&snap]);
     let st = v.state();
-    assert!(st.copies.is_empty() && st.copying.is_none() && st.missed == 0);
+    assert!(st.copies.is_empty() && st.copying.is_empty() && st.missed == 0);
     // Pack reads start at 0, then each at the uploaded bytes, a part boundary, never again at 0.
     let packs = reads_from(&v, "packs/");
     assert_eq!(packs[0], 0);
@@ -1793,12 +1872,12 @@ fn a_resumed_copy_refuses_bad_later_bytes_and_a_wrong_trailer() {
     v.now.set(T0 + 30_000);
     v.tick.set(7_000);
     assert!(v.run().more);
-    assert!(v.state().copying.is_some_and(|c| c.key == graftyard_vault::pack_key(net, id)));
+    assert!(v.state().copying.iter().any(|c| c.key == graftyard_vault::pack_key(net, id)));
     inst.borrow_mut().packs.get_mut(&id).unwrap().1[900] ^= 1;
     v.tick.set(0);
     v.drain();
     let st = v.state();
-    assert_eq!((st.missed, st.copies.len(), st.copying.is_none()), (3, 0, true));
+    assert_eq!((st.missed, st.copies.len(), st.copying.is_empty()), (3, 0, true));
     assert!(v.keys("pack/").is_empty() && v.keys("snapshot/").is_empty(), "nothing stored");
     assert!(v.aborted.get() >= 2 && v.uploads.borrow().is_empty(), "the uploads were aborted");
 }

@@ -14,6 +14,9 @@ is read with `stripped=1` and stored with that entry stripped, its gone clock st
 
 `vault-copy-share` (F340): while a copy is owed, the backfill leaves the last `COPY_SHARE_MS` of a pass's budget to the
 copies (`workers/vault/src/lib.rs`, the backfill loop).
+
+`vault-copy-parallel`: a pass keeps up to `COPY_PARALLEL` owed copies in flight inside the copies' time, and keeps every
+copy that stopped at a part boundary to resume (`workers/vault/src/lib.rs`, the copy loop).
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -59,7 +62,9 @@ MUTANTS = [
     ("the endpoint 410s a gone entry even when stripped rows are asked for", X,
      '                None if stripped => [&[STRIPPED_ROW][..], &s.encode()].concat(),\n', '', GT),
     ("the backfill keeps the whole budget though copies are owed", V,
-     'let share = if st.copies.is_empty() && st.copying.is_none() { 0 } else { COPY_SHARE_MS };', 'let share = 0;', VT),
+     'let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };', 'let share = 0;', VT),
+    ("a pass runs one copy at a time", V,
+     'pub const COPY_PARALLEL: usize = 6;', 'pub const COPY_PARALLEL: usize = 1;', VT),
 ]
 
 if __name__ == '__main__':

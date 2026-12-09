@@ -16203,6 +16203,22 @@ refusing.
 
 **Flip.** If copies drain while a backfill lags past its window (a chain's GC state still unread when its collected entries' clocks would run out), rebalance the share toward the backfill. If the backlog of copies still grows across passes with the share, give the copies more of it.
 
+### `vault-copy-parallel`: a vault pass keeps up to six owed copies in flight, 2026-12-09
+
+**Status.** Follows F340 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's ruling of 2026-12-09 (T-01a17bda). No format change. `state/vault`'s `copying` becomes a list; a state that holds one object still decodes as a list of one.
+
+**Decision.** Inside the copies' time, a pass keeps up to `COPY_PARALLEL` (6) [guess] owed copies in flight, starting the next as each ends, until the deadline. A copy still going then stops at its next part boundary, and every copy that stopped is kept to resume first on the next pass, ahead of the turns (`vault-resume`). After a copy fails, no new one starts and those in flight end first, so what they uploaded is kept with the failure. `COPIES_PER_PASS` (40) still bounds a pass's copies and so its subrequests.
+
+**Why.** On BF-87's third vault rerun (`tests/m7/results/bf87-vault-3.md`), F340's share held: each pass gave the copies 7 to 9.9 s. But each pass finished only 2 or 3 copies, each waiting about 3 s on its reads and part uploads, while the backfill named about 1,500 copies a minute, so owed copies still rose from 440 to 26,941 in 22 minutes. A copy is I/O wait, not CPU, so copies in flight together share the time.
+
+**What it beat.**
+- **A longer share.** The backfill then lags instead, and one copy at a time still finishes only about three copies per 10 s.
+- **More than six at once.** A Workers invocation has at most six connections waiting for response headers [doc: Workers limits, "Simultaneous open connections"], and a seventh queues. Each copy in flight holds at most one `PART_BYTES` (8 MiB) part in memory, so six hold about 48 MiB of the isolate's 128 MB.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_pass_keeps_several_copies_in_flight`: 60 owed snapshots whose one part takes 4 s to upload, in a 20 s pass. One at a time a pass finishes 5; with six in flight it finishes 30, each stored byte for byte. It fails on the code before this change (5 finished). `a_copy_larger_than_a_pass_resumes_where_the_last_pass_stopped` keeps a pack and a snapshot stopped together and resumes both, and reads an older state's single stopped copy. `tests/m0carried/plant372.py`, mutant 11 (`COPY_PARALLEL` 1).
+
+**Flip.** If hosted copies start failing on a subrequest, connection or memory limit (a part upload refused, or the isolate out of memory) with six in flight, lower `COPY_PARALLEL`. If the owed copies still grow across passes with six in flight and the pass's CPU stays low, raise it, after measuring what queues past six.
+
 ### `flags-follow-enabled`: a site feature switch is on by its variable or once the `Release` view enabled every format it writes, 2026-12-09
 
 **Status.** F337 (a), built at $0 on branch `m7-f337a` with the lead's rulings of 2026-12-09 (T-01a17bda), from the

@@ -37,6 +37,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use futures_util::stream::{FuturesUnordered, StreamExt};
+
 use graftyard_git::export::{self, ExportObject, FeedPosition, FeedState};
 use graftyard_git::gc::{Collect, GcEvent, REPO_FORMAT_GC_GUARD, Windows};
 use graftyard_git::pack::{PackId, PackRef};
@@ -89,6 +91,11 @@ pub const PASS_BUDGET_MS: u64 = 20_000;
 /// starts no page once less than this is left before the deadline. Half of `PASS_BUDGET_MS` [guess]. The feed is never
 /// held back for it.
 pub const COPY_SHARE_MS: u64 = 10_000;
+/// How many owed copies a pass keeps in flight at once (`decisions/DECISIONS.md`, "`vault-copy-parallel`"): a copy
+/// waits on its read and its part uploads, not on CPU, so several share the copies' time. Six, the requests one
+/// invocation may have waiting for response headers [doc: Workers limits], each holding at most one `PART_BYTES` part
+/// [guess].
+pub const COPY_PARALLEL: usize = 6;
 /// A GC candidate is probed at most this often.
 pub const PROBE_EVERY_MS: u64 = 86_400_000;
 /// A pass that finds the feed this far behind alarms [guess].
@@ -242,9 +249,24 @@ pub struct VaultState {
     /// always absorbed before the entries above it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deferred: BTreeMap<ChainId, Vec<String>>,
-    /// F242: the copy a pass stopped at a part boundary, which the next pass resumes first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copying: Option<Copying>,
+    /// F242: the copies a pass stopped at a part boundary, which the next pass resumes first. Several when copies ran
+    /// at once (`COPY_PARALLEL`); an older state holds one object.
+    #[serde(default, deserialize_with = "one_or_many", skip_serializing_if = "Vec::is_empty")]
+    pub copying: Vec<Copying>,
+}
+
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Copying>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Held {
+        One(Box<Copying>),
+        Many(Vec<Copying>),
+    }
+    Ok(match Option::<Held>::deserialize(d)? {
+        None => Vec::new(),
+        Some(Held::One(c)) => vec![*c],
+        Some(Held::Many(v)) => v,
+    })
 }
 
 impl VaultState {
@@ -919,7 +941,7 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
     // old install it would otherwise take every pass's budget and no copy would start.
     let fills: Vec<(ChainId, Backfill)> = st.backfill.iter().map(|(c, b)| (*c, b.clone())).collect();
     for (n, (chain, b)) in fills.into_iter().enumerate() {
-        let share = if st.copies.is_empty() && st.copying.is_none() { 0 } else { COPY_SHARE_MS };
+        let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };
         r.copy_share_ms = r.copy_share_ms.max(share);
         if n == BACKFILL_PER_PASS || h.now().0.saturating_add(share) >= deadline.0 {
             r.more = true;
@@ -994,48 +1016,79 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
         (false, true) => CopyStop::Turns,
         (false, false) => CopyStop::Done,
     };
-    // A copy a pass stopped goes first, ahead of the turns; one no longer owed is dropped with its upload.
-    if let Some(p) = st.copying.take() {
+    // The copies a pass stopped go first, ahead of the turns; one no longer owed is dropped with its upload.
+    let mut queue: VecDeque<(Copy, Option<Copying>)> = VecDeque::new();
+    for p in std::mem::take(&mut st.copying) {
         if st.copies.contains(&p.copy) {
             owed.retain(|c| *c != p.copy);
-            owed.insert(0, p.copy.clone());
-            st.copying = Some(p);
+            queue.push_back((p.copy.clone(), Some(p)));
         } else if let Some(u) = &p.upload {
             h.up_abort(&p.key, u).await;
         }
     }
-    for c in owed {
-        if h.now() >= deadline {
-            r.more = true;
-            r.copy_stop = CopyStop::Budget;
-            break;
+    queue.extend(owed.into_iter().map(|c| (c, None)));
+    // Up to `COPY_PARALLEL` at once, a new one started as each ends, until the deadline. A copy still going then
+    // stops at its next part boundary, and every one that stopped is kept to resume. After a failure none starts and
+    // those in flight end first, so what they did is kept with the failure.
+    let mut running = FuturesUnordered::new();
+    let mut failed: Option<String> = None;
+    loop {
+        while running.len() < COPY_PARALLEL && failed.is_none() && !queue.is_empty() {
+            if h.now() >= deadline {
+                r.more = true;
+                r.copy_stop = CopyStop::Budget;
+                break;
+            }
+            let (c, mut slot) = queue.pop_front().expect("not empty");
+            r.tried += 1;
+            r.tried_packs += usize::from(matches!(c, Copy::Pack { .. }));
+            st.copy_turn = Some(c.turn());
+            running.push(async move {
+                let got = copy::copy(h, &mut slot, &c, deadline).await;
+                (c, slot, got)
+            });
         }
-        r.tried += 1;
-        r.tried_packs += usize::from(matches!(c, Copy::Pack { .. }));
-        st.copy_turn = Some(c.turn());
-        let got = copy::copy(h, &mut st.copying, &c, deadline).await;
+        let Some((c, slot, got)) = running.next().await else { break };
         // A failed copy still moves `copying`: an upload it aborted must not be resumed, and one it read on must
-        // resume from its new parts. Best effort, as the pass fails anyway.
-        if got.is_err() && st.copying != copying_before {
-            let _ = h.put_state(&st.encode(), etag.as_deref()).await;
-        }
-        match got? {
-            Copied::Stored if matches!(c, Copy::Pack { .. }) => r.packs += 1,
-            Copied::Stored => r.snapshots += 1,
-            Copied::Exists => r.existed += 1,
+        // resume from its new parts.
+        st.copying.extend(slot);
+        match got {
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+            Ok(Copied::Stored) if matches!(c, Copy::Pack { .. }) => {
+                r.packs += 1;
+                st.copies.remove(&c);
+            }
+            Ok(Copied::Stored) => {
+                r.snapshots += 1;
+                st.copies.remove(&c);
+            }
+            Ok(Copied::Exists) => {
+                r.existed += 1;
+                st.copies.remove(&c);
+            }
             // The install no longer serves it, or served bytes that fail the entry's checksum: alarmed, not retried.
-            Copied::Status(404 | 410) | Copied::Corrupt(_) => {
+            Ok(Copied::Status(404 | 410) | Copied::Corrupt(_)) => {
                 r.missed += 1;
                 st.missed += 1;
+                st.copies.remove(&c);
             }
-            Copied::Status(401) => return Err(refused(&format!("{c:?}"), 401)),
+            Ok(Copied::Status(401)) => {
+                failed.get_or_insert(refused(&format!("{c:?}"), 401));
+            }
             // A 5xx: kept owed for the next pass. Or stopped at a part boundary, for the next pass to resume.
-            Copied::Status(_) | Copied::Suspended => {
-                r.more = true;
-                continue;
-            }
+            Ok(Copied::Status(_) | Copied::Suspended) => r.more = true,
         }
-        st.copies.remove(&c);
+    }
+    // A stopped copy the deadline left unstarted stays stopped.
+    st.copying.extend(queue.into_iter().filter_map(|(_, slot)| slot));
+    if let Some(e) = failed {
+        // Best effort, as the pass fails anyway.
+        if st.copying != copying_before {
+            let _ = h.put_state(&st.encode(), etag.as_deref()).await;
+        }
+        return Err(e);
     }
 
     // GC: deleted repositories past retention join the candidates; each is probed, then deleted RESTORE_WINDOW after
