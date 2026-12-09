@@ -1,0 +1,35 @@
+{
+  "behind_cutoff_ms": 30652407,
+  "chains": {
+    "authz:1": {
+      "first": 1,
+      "index": 7,
+      "packs": [],
+      "rolled": [],
+      "rows": 7,
+      "snapshot": [],
+      "stuck": null
+    },
+    "ids": {
+      "first": 1,
+      "index": 9,
+      "packs": [],
+      "rolled": [],
+      "rows": 9,
+      "snapshot": [],
+      "stuck": null
+    },
+    "names:0": {
+      "first": 1,
+      "index": 8,
+      "packs": [],
+      "rolled": [],
+      "rows": 8,
+      "snapshot": [],
+      "stuck": null
+    }
+  },
+  "cutoff": 1796817738000,
+  "newest": 1796787085593,
+  "stuck": []
+}
