@@ -244,3 +244,24 @@ follower that becomes leader starts no split. `logs` audits the child only when 
 
 **The scoped row.** On graft-m7q, approved by the lead as a new row: setup through `seed`, then `hook seedrows t0 room
 logs down`, at a $3 stop, with the 6 h teardown, the EXIT-trap read-back and the any-stray-page rule.
+
+## The scoped row passed `room` and `logs` hosted
+
+The lead's scoped row on graft-m7q, from `m7-wp17` `83888b3e6` (main `2dee65f8`'s site), 2026-12-09 10:50Z to 11:20Z,
+STOP=3: setup through `seed`, then `hook seedrows t0 room logs down`. $0.26 at the last read before teardown. `down`
+finished from the chain; read-back empty for every kind (scripts, containers, buckets, queues, secrets, Durable Object
+namespaces) and no `graft-m7q-read` token left.
+
+| Step | Result |
+| --- | --- |
+| t0 | Pass: issue 201, refs at t on 3 voters |
+| room | **Pass**: entry 9 on site 2 refused `Room` (`splitAt` 5% over its SQLite, now in the member's storage); graft-ops `Paged` once, then `PagedBefore`, across 2 executor runs; every voter's tiers kept and equal at 1307 |
+| logs | **Pass**: deep audit on the parent equal to the fold at 1307 (core and metadata); every voter's `/log` digests equal at all 1307 shared indexes. The group is unsplit, so no child audit |
+
+No step saw a graft-ops page other than `room`'s own: every run logged `vcpu: n of 15000` until teardown. One
+`vcpu` page came at 11:20:20, during `down` and after the last step: that run also logged "Durable Object Namespace
+was deleted" for the reset, as teardown removed graft-ops' namespaces and secrets under it. It falls outside every
+step's check and is teardown's, not the install's.
+
+With the seven starts, every step of BF-89 and BF-63's chain now has a hosted pass: restore, both splits, three
+resets with their checks, the replaced voter, `room` and `logs`.
