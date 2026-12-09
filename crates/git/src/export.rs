@@ -216,6 +216,15 @@ pub fn check_object(o: &ExportObject, cursors: &ExportCursors) -> Result<(), Str
     Ok(())
 }
 
+/// Whether `o` repeats what the reader holds: every chain it names ends at or below the reader's cursor, so it is an
+/// object a second, overlapping round wrote again (F341: graft-m2b's `000029946916/0000000000` named the same 11
+/// ranges as `000029946915/0000000002`). A reader skips it and moves its position past it; an object that reaches past
+/// a cursor for any chain is not a repeat, and `check_object` still holds it to the cursor + 1
+/// (`decisions/DECISIONS.md`, "`feed-round-lease`").
+pub fn repeats(o: &ExportObject, cursors: &ExportCursors) -> bool {
+    o.batch.chains.iter().all(|(c, to)| *to <= cursors.get(*c))
+}
+
 /// What one source read gave for a chain: the first index it holds at or after the asked one, and the stored rows
 /// from there in order, stopping at its own commit index or its page's end.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -836,10 +845,18 @@ pub fn serves_log(leading: bool, voters: usize, learners: usize) -> bool {
 }
 
 /// Whether a feed round may start: at least `FEED_EVERY_MS` less a second after the last one started, so the cron's
-/// kick and a delayed queue message that meet collapse into one chain of rounds.
-pub fn round_due(last_ms: Option<u64>, now_ms: u64) -> bool {
+/// kick and a delayed queue message that meet collapse into one chain of rounds, and no unfinished round holds its
+/// lease (`lease_ms`, its claim, cleared when it ends), unless the lease is `ROUND_LEASE_MS` old: a round there took
+/// about 18 s, so a kick 9 s into one read the state before its object was written and wrote the same batch again
+/// under the next minute (F341, graft-m2b, `decisions/DECISIONS.md`, "`feed-round-lease`").
+pub fn round_due(last_ms: Option<u64>, lease_ms: Option<u64>, now_ms: u64) -> bool {
     last_ms.is_none_or(|l| now_ms.saturating_sub(l) >= FEED_EVERY_MS - 1_000)
+        && lease_ms.is_none_or(|l| now_ms.saturating_sub(l) >= ROUND_LEASE_MS)
 }
+
+/// How long a round's lease holds off the next claim [guess]: a round that died without clearing it (a trap, an
+/// evicted isolate) frees it then, and the next round's fold recovers any object it wrote.
+pub const ROUND_LEASE_MS: u64 = 60_000;
 
 /// The seconds a round's next-round message waits, sent at `now_ms` by a round claimed at `claimed_ms`: the rest of
 /// `FEED_EVERY_MS` from the claim, so rounds start a period apart, and 0 once the round ran past the period, so the
@@ -1247,11 +1264,11 @@ mod tests {
                 "a {took} ms round's next arrives at +{}",
                 arrives - claimed
             );
-            assert!(round_due(Some(claimed), arrives), "a {took} ms round's next is refused");
+            assert!(round_due(Some(claimed), None, arrives), "a {took} ms round's next is refused");
         }
         for took in [FEED_EVERY_MS, 15_500, 26_800] {
             assert_eq!(next_round_delay_s(claimed, claimed + took), 0, "a {took} ms round");
-            assert!(round_due(Some(claimed), claimed + took));
+            assert!(round_due(Some(claimed), None, claimed + took));
         }
     }
 
@@ -1633,9 +1650,9 @@ mod tests {
         assert!(!serves_log(true, 3, 0));
         assert!(!serves_log(true, 1, 1));
         assert!(serves_log(true, 1, 0), "Solo");
-        assert!(round_due(None, 0));
-        assert!(!round_due(Some(100_000), 100_000 + FEED_EVERY_MS - 1_001));
-        assert!(round_due(Some(100_000), 100_000 + FEED_EVERY_MS - 1_000));
+        assert!(round_due(None, None, 0));
+        assert!(!round_due(Some(100_000), None, 100_000 + FEED_EVERY_MS - 1_001));
+        assert!(round_due(Some(100_000), None, 100_000 + FEED_EVERY_MS - 1_000));
         assert!(report_newer(None, Index(0)));
         assert!(report_newer(Some(Index(4)), Index(5)));
         assert!(!report_newer(Some(Index(5)), Index(5)));

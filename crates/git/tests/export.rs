@@ -48,6 +48,14 @@ impl Install {
 
     /// `feed`, planned from `commits`: what the round's reports and probes gave it.
     fn feed_from(&mut self, now_ms: u64, crash: bool, commits: &[(ChainId, Index)]) -> Option<ChangeBatch> {
+        let (st, o) = self.plan_round(now_ms, commits)?;
+        let batch = o.batch.clone();
+        assert!(self.write_round(st, &o, crash), "never overwritten");
+        Some(batch)
+    }
+
+    /// A round's first half, up to its object: read the state, fold in objects written after it, plan, read entries.
+    fn plan_round(&self, now_ms: u64, commits: &[(ChainId, Index)]) -> Option<(FeedState, ExportObject)> {
         let mut st = self.state.clone();
         let later: Vec<ChangeBatch> = self
             .objects_after(st.last.unwrap_or_default(), usize::MAX)
@@ -64,14 +72,45 @@ impl Install {
                 (*c, Index(from), self.logs[c][from as usize - 1..to.0 as usize].to_vec())
             })
             .collect();
-        let o = ExportObject { batch: batch.clone(), entries };
+        let o = ExportObject { batch, entries };
         export::check_object(&o, &st.cursors).unwrap();
-        assert!(self.objects.insert(batch.position(), export::encode_object(&o)).is_none(), "never overwritten");
-        st.advance(&batch);
+        Some((st, o))
+    }
+
+    /// A round's second half: the object, create-only, then the state. False when the key existed.
+    fn write_round(&mut self, mut st: FeedState, o: &ExportObject, crash: bool) -> bool {
+        if self.objects.contains_key(&o.batch.position()) {
+            return false;
+        }
+        self.objects.insert(o.batch.position(), export::encode_object(o));
+        st.advance(&o.batch);
         if !crash {
             self.state = FeedState::decode(&st.encode()).unwrap();
         }
-        Some(batch)
+        true
+    }
+}
+
+/// The feed site's `/export_round` claim, as the registry object keeps it: the last claim and the lease of the round
+/// that has not ended.
+#[derive(Default)]
+struct Claims {
+    last: Option<u64>,
+    lease: Option<u64>,
+}
+
+impl Claims {
+    fn claim(&mut self, now: u64) -> Option<u64> {
+        export::round_due(self.last, self.lease, now).then(|| {
+            (self.last, self.lease) = (Some(now), Some(now));
+            now
+        })
+    }
+
+    fn end(&mut self, lease: u64) {
+        if self.lease == Some(lease) {
+            self.lease = None;
+        }
     }
 }
 
@@ -513,4 +552,60 @@ fn a_purged_chain_reaches_the_feed_first_and_leaves_no_report_behind() {
     assert_eq!(planned, vec![(live, Index(5))], "only the live chain's report is left to plan");
     let b = inst.feed_from(now, false, &planned).unwrap();
     assert_eq!(b.chains, vec![(live, Index(5))]);
+}
+
+/// F341, graft-m2b: a round took about 18 s, and the cron's kick 9 s into it claimed a second. Both read the state
+/// before the first wrote its object, planned the same batch, and the second wrote it under the next minute, where the
+/// create-only put found no key: two objects with the same ranges, which stopped the vault for good. With the lease,
+/// the kick finds the round unfinished and claims nothing; the next claim after the round ends plans only what is new.
+/// A round that dies holding its lease frees it `ROUND_LEASE_MS` later, and the next round's fold recovers its object.
+#[test]
+fn a_claim_during_an_unfinished_round_writes_no_second_object() {
+    let mut inst = Install::default();
+    for (c, n) in [(repo(131296), 24), (ChainId::Ids, 3), (repo(7), 5)] {
+        inst.commit(c, n);
+    }
+    let mut claims = Claims::default();
+    // 55 s into a minute, so the overlapping round plans in the next one, as graft-m2b's 11:16:14 and 11:16:31 did.
+    let t0 = 29_946_915 * 60_000 + 55_000;
+    let a = claims.claim(t0).expect("the first round is due");
+    let (st_a, o_a) = inst.plan_round(t0, &inst.commits()).unwrap();
+    // The cron's kick, 9 s in: past `round_due`'s period, while the first round still reads its sources.
+    let kick = t0 + export::FEED_EVERY_MS - 1_000;
+    if claims.claim(kick).is_some() {
+        let (st_b, o_b) = inst.plan_round(kick, &inst.commits()).unwrap();
+        assert!(inst.write_round(st_a.clone(), &o_a, false));
+        inst.write_round(st_b, &o_b, false);
+    } else {
+        assert!(inst.write_round(st_a, &o_a, false));
+    }
+    claims.end(a);
+    let ranges: Vec<_> = inst.objects.values().map(|o| export::decode_object(o).unwrap().batch.chains).collect();
+    assert_eq!(ranges.len(), 1, "a second round wrote the same batch again: {ranges:?}");
+    // The next round, after the first ended: one new commit, carried once.
+    inst.commit(repo(7), 1);
+    let next = t0 + 19_000;
+    let b = claims.claim(next).expect("due once the round ended");
+    let (st, o) = inst.plan_round(next, &inst.commits()).unwrap();
+    assert_eq!(o.batch.chains, [(repo(7), Index(6))], "only what is new");
+    assert!(inst.write_round(st, &o, false));
+    // A round that dies holding its lease: no claim until the lease is old, then one, whose fold takes its object.
+    inst.commit(ChainId::Ids, 2);
+    let dead = next + export::FEED_EVERY_MS;
+    claims.end(b);
+    claims.claim(dead).expect("due");
+    let (st, o) = inst.plan_round(dead, &inst.commits()).unwrap();
+    assert!(inst.write_round(st, &o, true), "it wrote its object and died before the state");
+    assert!(claims.claim(dead + export::ROUND_LEASE_MS - 1).is_none(), "the dead round's lease still holds");
+    assert!(claims.claim(dead + export::ROUND_LEASE_MS).is_some(), "freed once old");
+    assert!(inst.plan_round(dead + export::ROUND_LEASE_MS, &inst.commits()).is_none(), "the fold recovered it");
+    let mut pulled: BTreeMap<ChainId, Vec<Vec<u8>>> = BTreeMap::new();
+    for (pos, o) in &inst.objects {
+        for (c, first, rows) in export::decode_object(o).unwrap().entries {
+            let have = pulled.entry(c).or_default();
+            assert_eq!(first.0, have.len() as u64 + 1, "{c} again in {}: a duplicate batch", pos.text());
+            have.extend(rows);
+        }
+    }
+    assert_eq!(pulled, inst.logs, "every entry exactly once");
 }

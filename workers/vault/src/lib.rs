@@ -9,7 +9,8 @@
 //!   under `state/`, which no rule locks; it is written compare-and-swap on its etag, so two passes that meet never
 //!   move it back.
 //! - **The feed.** A pass reads `export/batches` after its position, checks every object against its own cursors
-//!   with the feed's rule (`export::check_object`: each chain contiguous, never a skipped index), stores it, and
+//!   with the feed's rule (`export::check_object`: each chain contiguous, never a skipped index; an object that only
+//!   repeats what it holds is skipped, `export::repeats`), stores it, and
 //!   only then moves its cursors. A chain whose first carry starts past index 1 (entries archived before the feed
 //!   existed) is filled from `chains/{chain}/entries` from 1, or, if those are past retention (410), from the newest
 //!   snapshot below the carry. The fill asks `stripped=1`: an entry whose inline packs GC already deleted comes as a
@@ -485,6 +486,8 @@ pub async fn put_once<H: Host>(h: &H, key: &str, body: &[u8]) -> Result<bool, St
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
     pub objects: usize,
+    /// Feed objects skipped as repeats of what the vault holds (`export::repeats`), by position.
+    pub repeated: Vec<FeedPosition>,
     pub backfilled: usize,
     pub packs: usize,
     pub snapshots: usize,
@@ -548,7 +551,7 @@ impl Report {
         format!(
             "vault pass objects={} backfilled={} packs={} snapshots={} existed={} missed={} probes={} deleted={} \
              stripped={} at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={} stripped_in={} \
-             gone_pages={} copy_budget_ms={} copy_share_ms={} tried={} tried_packs={} held={} copy_stop={}{}{}",
+             gone_pages={} copy_budget_ms={} copy_share_ms={} tried={} tried_packs={} held={} copy_stop={}{}{}{}",
             self.objects,
             self.backfilled,
             self.packs,
@@ -575,6 +578,11 @@ impl Report {
             self.copy_stop.word(),
             if self.more { " more" } else { "" },
             if self.lost { " lost" } else { "" },
+            if self.repeated.is_empty() {
+                String::new()
+            } else {
+                format!(" repeated={}", self.repeated.iter().map(|p| p.text()).collect::<Vec<_>>().join(","))
+            },
         )
     }
 }
@@ -904,6 +912,14 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
                     continue;
                 }
                 return Err(format!("batch {} is not after {}", pos.text(), path));
+            }
+            // An object a second, overlapping feed round wrote again (F341): skipped, stored nowhere, and named once in
+            // the pass's line; the position moves past it.
+            if export::repeats(&o, &st.feed.cursors) {
+                st.feed.advance(&o.batch);
+                r.repeated.push(pos);
+                took += 1;
+                continue;
             }
             let mut cursors = st.feed.cursors.clone();
             if resync {

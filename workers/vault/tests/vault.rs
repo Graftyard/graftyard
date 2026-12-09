@@ -855,6 +855,55 @@ fn a_feed_object_that_skips_an_index_is_refused_and_not_stored() {
     assert_eq!((v.keys(""), v.state()), before);
 }
 
+/// F341, graft-m2b: two overlapping feed rounds wrote the same batch twice, `000029946915/0000000002` and
+/// `000029946916/0000000000`, and the vault refused the second as a repeat and stopped for good. Now it skips an object
+/// whose every range is at or below its cursors, names it in the pass's line, and applies the next one; an object that
+/// overlaps a cursor and reaches past it is still refused.
+#[test]
+fn a_repeated_feed_object_is_skipped_and_the_next_is_applied() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let (r, ids) = (repo(131296), ChainId::Ids);
+    inst.borrow_mut().fill(r, 24);
+    inst.borrow_mut().fill(ids, 3);
+    inst.borrow_mut().feed(T0);
+    // The second round's object: the first's batch again, under the next minute.
+    let first = inst.borrow().objects.values().next().unwrap().clone();
+    let mut again = export::decode_object(&first).unwrap();
+    again.batch.minute += 1;
+    again.batch.seq = 0;
+    inst.borrow_mut().objects.insert(again.batch.position(), export::encode_object(&again));
+    inst.borrow_mut().state.advance(&again.batch);
+    v.now.set(T0 + 90_000);
+    let rep = v.run();
+    assert_eq!(rep.repeated, [again.batch.position()], "the repeat is named");
+    assert_eq!(rep.objects, 1, "the first is stored");
+    assert!(!v.keys("").contains(&graftyard_vault::feed_key(again.batch.position())), "the repeat is not stored");
+    assert_eq!(v.state().feed.last, Some(again.batch.position()), "the position moves past the repeat");
+    // Then the feed goes on: r from 25, as 916.1 started at 5099. The repeat is not named again.
+    inst.borrow_mut().fill(r, 2);
+    inst.borrow_mut().feed(T0 + 60_000);
+    v.now.set(T0 + 150_000);
+    let rep = v.run();
+    assert_eq!((rep.objects, rep.repeated.len()), (1, 0), "the next object is applied");
+    let st = v.state();
+    assert_eq!((st.feed.cursors.get(r), st.feed.cursors.get(ids)), (Index(26), Index(3)));
+    assert!(st.feed.last >= Some(again.batch.position()));
+    assert_eq!(kept_from_1(&v, &[])[&r].len(), 26, "every entry once");
+    // A later object that repeats ids but overlaps r's cursor and reaches past it is not a repeat: refused, nothing
+    // moves.
+    let before = (v.keys(""), v.state());
+    let overlap = ExportObject {
+        batch: ChangeBatch { minute: T0 / 60_000 + 5, seq: 0, chains: vec![(ids, Index(3)), (r, Index(27))] },
+        entries: vec![(ids, Index(3), vec![b"ids#3".to_vec()]), (r, Index(26), vec![b"x".to_vec(), b"y".to_vec()])],
+    };
+    inst.borrow_mut().objects.insert(overlap.batch.position(), export::encode_object(&overlap));
+    v.now.set(T0 + 400_000);
+    let e = block_on(pass(&v)).unwrap_err();
+    assert!(e.contains("feed"), "{e}");
+    assert_eq!((v.keys(""), v.state()), before);
+}
+
 /// A vault that fell past the feed's 7-day lifecycle lists again from the oldest object and fills the gap from the
 /// entries endpoint: every entry once, no gap.
 #[test]

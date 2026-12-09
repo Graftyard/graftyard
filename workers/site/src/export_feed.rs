@@ -6,7 +6,8 @@
 //! - **Rounds.** Only the site that binds the export bucket (`EXPORT`, site A) runs them. The cron kicks one, and each
 //!   round that ran sends the next as a queue message due FEED_EVERY_MS after its own claim, at once if it ran longer
 //!   (`export::next_round_delay_s`). The object's `export_round` claim collapses a kick and a message that meet into
-//!   one round (`export::round_due`).
+//!   one round, and its lease holds off every claim while a round runs (`export::round_due`); the round ends its
+//!   lease, whether it wrote or failed, before it sends the next (`decisions/DECISIONS.md`, "`feed-round-lease`").
 //! - **One round.** It reads `FeedState`, folds in any object written after it, plans the next batch from the reports,
 //!   reads each chain's rows from a learner or follower (`graftyard_lookup::log_rows`, never the leader), six at a time,
 //!   fills and checks the object, writes it create-only, and then writes the state. A round that dies between the two
@@ -55,6 +56,14 @@ pub(crate) const ROUND_SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS export_round (k INTEGER PRIMARY KEY CHECK (k = 0), last INTEGER NOT NULL)";
 pub(crate) const ROUND_LAST: &str = "SELECT last FROM export_round WHERE k = 0";
 pub(crate) const ROUND_PUT: &str = "INSERT OR REPLACE INTO export_round (k, last) VALUES (0, ?)";
+// `feed-round-lease` (F341): the claim time of a round that has not ended, which holds off the next claim until it
+// ends or `export::ROUND_LEASE_MS` passes. Its own table, so the `export_round` rows an install already holds keep
+// their shape. A round clears only its own lease, so one that ran past its lease never clears its successor's.
+pub(crate) const LEASE_SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS export_lease (k INTEGER PRIMARY KEY CHECK (k = 0), at INTEGER NOT NULL)";
+pub(crate) const LEASE_GET: &str = "SELECT at FROM export_lease WHERE k = 0";
+pub(crate) const LEASE_PUT: &str = "INSERT OR REPLACE INTO export_lease (k, at) VALUES (0, ?)";
+pub(crate) const LEASE_END: &str = "DELETE FROM export_lease WHERE k = 0 AND at = ?";
 // The sweep's round counter, its own table so the `export_round` rows an install already holds keep their shape.
 pub(crate) const SWEEP_SCHEMA: &str =
     "CREATE TABLE IF NOT EXISTS export_sweep (k INTEGER PRIMARY KEY CHECK (k = 0), n INTEGER NOT NULL)";
@@ -109,7 +118,7 @@ pub async fn report(env: &Env, chain: ChainId, commit: Index, record: &Placement
 /// bucket does nothing.
 pub async fn kick(env: &Env) {
     let Ok(bucket) = env.bucket("EXPORT") else { return };
-    let (reports, slot) = match claim(env).await {
+    let (reports, slot, lease) = match claim(env).await {
         Ok(Some(r)) => r,
         Ok(None) => return,
         Err(e) => return console_error!("export feed: the round claim failed: {e}"),
@@ -118,6 +127,9 @@ pub async fn kick(env: &Env) {
     match Box::pin(round(env, &bucket, reports, slot)).await {
         Ok(line) => console_log!("export feed {line}"),
         Err(e) => console_error!("export feed round failed: {e}"),
+    }
+    if let Err(e) = end_lease(env, lease).await {
+        console_error!("export feed: the round's lease was not ended, it frees itself in ROUND_LEASE_MS: {e}");
     }
     let next = MessageBuilder::new(NextRound { export_feed: true })
         .delay_seconds(export::next_round_delay_s(claimed, crate::now_ms()))
@@ -142,9 +154,9 @@ fn site_days() -> Option<String> {
     .map(|v: Vec<String>| v.join(","))
 }
 
-/// The round claim: the reports and the sweep slot this round probes, if any (`export::sweep_next`), when a round is
-/// due; `None` when another started within FEED_EVERY_MS.
-async fn claim(env: &Env) -> Result<Option<(Reports, Option<u64>)>> {
+/// The round claim: the reports, the sweep slot this round probes, if any (`export::sweep_next`), and the round's
+/// lease, when a round is due; `None` when another started within FEED_EVERY_MS or holds its lease.
+async fn claim(env: &Env) -> Result<Option<(Reports, Option<u64>, u64)>> {
     let site = SiteEnv::read(env)?;
     let stub = site.registry(env, feed_site(&site), OBJECT)?;
     let mut init = RequestInit::new();
@@ -168,7 +180,23 @@ async fn claim(env: &Env) -> Result<Option<(Reports, Option<u64>)>> {
             Some((chain, Index(r["commit"].as_u64()?), record))
         })
         .collect();
-    Ok(Some((reports, v["slot"].as_u64())))
+    let lease = v["lease"].as_u64().ok_or_else(|| Error::RustError("the claim named no lease".into()))?;
+    Ok(Some((reports, v["slot"].as_u64(), lease)))
+}
+
+/// Ends the round's lease (`/export_round` DELETE), so the next claim need not wait out `export::ROUND_LEASE_MS`.
+async fn end_lease(env: &Env, lease: u64) -> Result<()> {
+    let site = SiteEnv::read(env)?;
+    let stub = site.registry(env, feed_site(&site), OBJECT)?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Delete);
+    let res = stub
+        .fetch_with_request(Request::new_with_init(&format!("https://registry/export_round?lease={lease}"), &init)?)
+        .await?;
+    if res.status_code() != 200 {
+        return Err(Error::RustError(format!("registry answered {}", res.status_code())));
+    }
+    Ok(())
 }
 
 /// The chains round `sweep` probes, each with the record it is read under: `Release` and `Ids` from the genesis
@@ -336,9 +364,10 @@ mod tests {
     use rusqlite::{Connection, params};
 
     use super::{
-        HOLD_GET, HOLD_PUT, HOLD_SCHEMA, PURGE_WAIT_DROP, PURGE_WAIT_GET, PURGE_WAIT_SCHEMA, PURGE_WAIT_START,
-        REPORT_DROP, REPORT_HELD, REPORT_PUT, REPORTS_ALL, REPORTS_SCHEMA, ROUND_LAST, ROUND_PUT, ROUND_SCHEMA,
-        SWEEP_N, SWEEP_POS_GET, SWEEP_POS_PUT, SWEEP_POS_SCHEMA, SWEEP_PUT, SWEEP_SCHEMA,
+        HOLD_GET, HOLD_PUT, HOLD_SCHEMA, LEASE_END, LEASE_GET, LEASE_PUT, LEASE_SCHEMA, PURGE_WAIT_DROP,
+        PURGE_WAIT_GET, PURGE_WAIT_SCHEMA, PURGE_WAIT_START, REPORT_DROP, REPORT_HELD, REPORT_PUT, REPORTS_ALL,
+        REPORTS_SCHEMA, ROUND_LAST, ROUND_PUT, ROUND_SCHEMA, SWEEP_N, SWEEP_POS_GET, SWEEP_POS_PUT, SWEEP_POS_SCHEMA,
+        SWEEP_PUT, SWEEP_SCHEMA,
     };
 
     /// Every statement the registry object runs for the feed prepares and round-trips in SQLite. No other native
@@ -375,6 +404,14 @@ mod tests {
         db.execute(ROUND_PUT, [7_i64]).unwrap();
         let last: i64 = db.query_row(ROUND_LAST, [], |r| r.get(0)).unwrap();
         assert_eq!(last, 7);
+        db.execute(LEASE_SCHEMA, []).unwrap();
+        db.execute(LEASE_PUT, [5_i64]).unwrap();
+        db.execute(LEASE_PUT, [7_i64]).unwrap();
+        db.execute(LEASE_END, [5_i64]).unwrap();
+        let at: i64 = db.query_row(LEASE_GET, [], |r| r.get(0)).unwrap();
+        assert_eq!(at, 7, "an older round's end leaves a newer lease");
+        db.execute(LEASE_END, [7_i64]).unwrap();
+        assert!(db.query_row(LEASE_GET, [], |r| r.get::<_, i64>(0)).is_err(), "the round's own end clears it");
         db.execute(HOLD_SCHEMA, []).unwrap();
         db.execute(HOLD_PUT, [1_i64]).unwrap();
         db.execute(HOLD_PUT, [0_i64]).unwrap();
