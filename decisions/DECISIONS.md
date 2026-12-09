@@ -16094,3 +16094,63 @@ registered seed goes on to the genesis check. With the check removed, the test f
 **Flip.** The `Release` view serves each registered host's key on a product route; then init compares keys without a
 read. Or `LifeboatAdd` gains a key rotation signed by the old key and the customer key; then init offers it instead of
 refusing.
+
+### `flags-follow-enabled`: a site feature switch is on by its variable or once the `Release` view enabled every format it writes, 2026-12-09
+
+**Status.** F337 (a), built at $0 on branch `m7-f337a` with the lead's rulings of 2026-12-09 (T-01a17bda), from the
+plan in `tests/m7/results/m7-f337a-plan.md`. No format version, R number, repository or wire change, new class or new
+account. Plants 474 to 476. The hosted proof shares WP3's R47 sealed row (one row, a $5 stop).
+
+**Decision.**
+- **The rule.** Each of the site's 24 format-tied switches (`GRAFTYARD_ACTIVITY`, `_AUDIT`, `_PUSH_TRIGGER`, the GC
+  and roll-up switches, and the others in the plan's table) reads `crate::release::switch`: on when its variable is
+  `1`, as a site day sets it, or when the isolate's `Release` view has enabled every format the switch writes
+  (`graftyard_lookup::view::switch`). A switch's other conditions stay (`DEPLOYMENTS` needs `ENVIRONMENTS`,
+  `REPO_AUDIT` its stream binding, `EMAIL` its bindings).
+- **Where the view loads.** Every switch is read on a member, in its alarm work or a route, and the read itself starts
+  the view's refresh beside it when one is due, as `stale_until` does, never waiting. A cold isolate reads its first
+  switches off and the next ones on, which is what each switch did before its site day.
+- **GC's expiry waits.** `GRAFTYARD_GC_EXPIRE` and `_GC_EXPIRE_NETWORK` turn on by the view only `EXPIRE_LAG_MS` (10
+  minutes [guess]) after the isolate first saw 32.53 (or 32.60) enabled (`view::switch_after`), because the edge learns
+  the same entry from its own view, refreshed every `POINTER_TTL`, and a push it sends without `walked` after an
+  expiring `Collect` is refused (`GcBehind`, a retry, not a loss).
+- **The edge's release, advisory.** `check_reported` counts every site and lifeboat, not the edge, but the edge decodes
+  `Names` and `Tokens` folds, whose `Audit` cursor (16.3, 17.3) adds a trailing part an older edge refuses.
+  `graftyard release entry` builds a `FormatsEnable` of 16.3 or 17.3 only with `--entries` and only when every edge
+  release the group records reads it (`cli/src/release.rs`, `edge_reads`): the one its last roll left, a running
+  `EdgeRoll`'s, or, before any roll finished, every upload that names an edge version (R0's, from `graftyard install`).
+  The group's `decide` is unchanged, so no committed history replays through a new refusal. An operator who builds
+  the entry another way can enable 16.3 first; the edge then answers 503 to the sign-ins and token reads whose fold
+  it cannot decode, until an `EdgeRoll` to a release that reads it.
+- **No format, no switch here.** `GRAFTYARD_ARTIFACTS_V4`, `_INLINE_GC`, the edge's `GRAFTYARD_ARTIFACTS` and
+  `GRAFTYARD_MIGRATIONS`, and the repair values `GRAFTYARD_SEARCH_LOST` and `_HOOKSEQ_RESET_BEFORE` stay variables:
+  set at install or never (OPEN-QUESTIONS F337 (c)).
+
+**Why.** A sealed install never changes a script's variables (F337), so a switch only a site day set could never
+turn on, and with `GRAFTYARD_AUDIT` off a transfer or fork commits its name and never finishes. SHARED rule 2 lets a
+release write a format once it is recorded as enabled; a committed `FormatsEnable` is that record, and rule 3's check
+has run when it commits. The edge already sends this way (`edge-enabled-view`).
+
+**What it beat.**
+- **F337's recorded flip, a `SetSettings` intent** that writes the variables on `graft-ops`' next upload: a Release
+  format, a `graft-ops` upload change and a site day per change, where the view needs none. It stays the route for
+  F337 (c).
+- **The view alone:** a test install whose variables set a switch its group never enabled (graft-m4a's) would stop.
+- **The edge check inside `decide`:** a new refusal on committed history, which needs an activation point
+  (`restore-gate-from`) and would take R47's Release format version.
+
+**Evidence.** [measured, native, $0] `crates/lookup/src/view.rs`,
+`a_switch_turns_on_with_every_format_it_writes_and_the_lag_counts_from_first_sight`; `cli/src/release.rs`,
+`a_formats_enable_entry_carries_the_release_half_and_commits` (16.3 refused without `--entries` and while no edge
+release reads it, built once one does; 17.3 refused while the edge's release does not read it). Plants 474 to 476,
+10 of 10 mutants caught. [measured, local workerd, $0] `bash tests/f337bed/run.sh` on the site's, edge's and
+graft-ops' own builds under a real genesis, with no `GRAFTYARD_ACTIVITY` on any site: a star commits and
+`stargazers_count` stays 0 for 20 s; after a release that reads 32.19 and 0x14.3, its `SiteRelease`s, and
+`FormatsEnable` 32.19 and 20.3, the next star reaches `stargazers_count` 1 in 11 s, with no trap.
+`bash tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` pass.
+
+**Flip.**
+- **A hosted case where the edge lacks 16.3 or 17.3 after an enable** (the CLI's check skipped or wrong): the check
+  moves into the group's `decide`, with an activation point, counting the edge's release beside the sites'.
+- **A switch the view turned on breaks a member that reads its format:** rule 3's check missed a reader, so that
+  reader joins `check_reported`.

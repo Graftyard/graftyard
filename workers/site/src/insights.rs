@@ -59,8 +59,9 @@ thread_local! {
     static TOKENS: RefCell<HashMap<InstallationId, (u64, String)>> = RefCell::default();
 }
 
+/// `GRAFTYARD_INSIGHTS`, or 32.48 enabled in the view (`crate::release::switch`).
 pub fn enabled(env: &Env) -> bool {
-    env.var("GRAFTYARD_INSIGHTS").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_INSIGHTS", &[graftyard_git::insights::REPO_FORMAT_INSIGHTS])
 }
 
 pub async fn on_alarm(h: &Rc<Host<Repo>>) {

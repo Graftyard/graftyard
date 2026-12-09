@@ -352,8 +352,52 @@ fn keys_json(path: &Path) -> Res<Value> {
     }))
 }
 
-/// Builds an unsigned entry from `spec`, bound to `prev` (or, for `{"Undo": ...}`, to its intent).
-pub fn entry(config: &Path, spec: &Path, out: &Path, prev: Option<&str>, keys: Option<&Path>) -> Res<()> {
+/// The formats whose rows the edge decodes as folds (`Names` and `Tokens`): a fold whose `Audit` cursor moved carries
+/// a trailing part an edge release without them refuses (`workers/site/src/audit.rs`). The group's `FormatsEnable`
+/// checks every site's and lifeboat's release, not the edge's (SHARED rule 3), so `release entry` checks it here.
+const EDGE_DECODES: [Format; 2] = [Format { family: 0x10, version: 3 }, Format { family: 0x11, version: 3 }];
+
+/// F337 (a), `edge-reads-first`: the edge's release reads `format`. That is the release its last finished roll left
+/// (`ops::running`) and a running `EdgeRoll`'s, since both serve; before any roll finished, every upload that names an
+/// edge version, since the group records no other way the install's first edge was deployed (R0's upload at install).
+/// Advisory: the group does not check it, so an operator who builds the entry another way can enable the format
+/// first, and the edge then answers 503 to sign-ins and token reads whose fold it cannot decode until it rolls to a
+/// release that reads it.
+fn edge_reads(fold: &graftyard_release::ReleaseFold, format: Format) -> Res<()> {
+    use graftyard_release::ops::running;
+    let rolling = fold.current.as_ref().filter(|c| c.intent.intent.pinned() == Some(Script::Edge));
+    let mut releases: Vec<ReleaseId> =
+        running(fold, Script::Edge).into_iter().chain(rolling.and_then(|c| c.intent.intent.release())).collect();
+    if releases.is_empty() {
+        let edge = |u: &graftyard_release::Upload| u.versions.iter().any(|(s, _)| *s == Script::Edge);
+        releases = fold.uploads.iter().filter(|(_, u)| edge(u)).map(|(r, _)| ReleaseId(*r)).collect();
+    }
+    if releases.is_empty() {
+        return Err(format!(
+            "FormatsEnable {format}: the group records no edge release, so whether the edge reads it is unknown"
+        ));
+    }
+    for r in releases {
+        if !fold.uploads.get(&r.0).is_some_and(|u| u.reads.contains(&format)) {
+            return Err(format!(
+                "FormatsEnable {format}: the edge runs release {}, which does not read it; roll the edge first",
+                crate::config::hex(&r.0)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Builds an unsigned entry from `spec`, bound to `prev` (or, for `{"Undo": ...}`, to its intent). `entries`, the
+/// group's entries, is needed only by a `FormatsEnable` of a format the edge decodes (`EDGE_DECODES`).
+pub fn entry(
+    config: &Path,
+    spec: &Path,
+    out: &Path,
+    prev: Option<&str>,
+    keys: Option<&Path>,
+    entries: Option<&Path>,
+) -> Res<()> {
     let t = InstallToml::load(config)?;
     let v: Value = serde_json::from_slice(&fs::read(spec).map_err(|e| format!("{}: {e}", spec.display()))?)
         .map_err(|e| format!("{}: {e}", spec.display()))?;
@@ -370,6 +414,14 @@ pub fn entry(config: &Path, spec: &Path, out: &Path, prev: Option<&str>, keys: O
         (Bound { install, group: ChainId::Release, prev: Some(Digest(h32(prev)?)), parent: None }, body(&v, &t, &keys)?)
     };
     let mut e = SignedEntry::unsigned(bound, body);
+    if let ReleaseEntry::FormatsEnable { format } = &e.body
+        && EDGE_DECODES.contains(format)
+    {
+        let entries = entries.ok_or_else(|| {
+            format!("FormatsEnable {format}: --entries, the group's entries, so the edge's release is checked first")
+        })?;
+        edge_reads(&replay(&t, entries)?.fold, *format)?;
+    }
     if let ReleaseEntry::FormatsEnable { format } = &e.body {
         let rkey = read_private_key(Path::new(str_field(field(&v, "FormatsEnable")?, "release_key")?))?;
         e.sigs.push((
@@ -961,7 +1013,7 @@ mod tests {
         let mut step = |fold: &mut ReleaseFold, spec: Value, name: &str| {
             let (s, u, o) = (dir.join(format!("{name}.json")), dir.join(format!("{name}.u")), dir.join(name));
             fs::write(&s, spec.to_string()).unwrap();
-            entry(&config, &s, &u, Some(&fold.last.unwrap().hex()), Some(&keys_entry)).unwrap();
+            entry(&config, &s, &u, Some(&fold.last.unwrap().hex()), Some(&keys_entry), None).unwrap();
             sign(&u, &o, &ckey, None).unwrap();
             commit(fold, &fs::read(&o).unwrap());
             keys_entry = o;
@@ -988,7 +1040,8 @@ mod tests {
 
     /// `release entry`'s `FormatsEnable` (BM-6's prep): the release key's half from `release_key`, then `sign` adds the
     /// customer's, and the group commits it once every site reports a release that reads the format. The same spec
-    /// with another key as `release_key` is refused.
+    /// with another key as `release_key` is refused. F337 (a): 16.3, which the edge decodes, is built only with
+    /// `--entries` and only once the edge's release reads it, which an upload naming no edge version does not settle.
     #[test]
     fn a_formats_enable_entry_carries_the_release_half_and_commits() {
         let dir = scratch();
@@ -1000,11 +1053,14 @@ mod tests {
         let signed = dir.join("genesis.signed");
         sign(&unsigned, &signed, &ckey, None).unwrap();
         let mut fold = ReleaseFold::default();
-        let mut at = Timestamp(1_790_000_000_000);
-        let mut commit = |fold: &mut ReleaseFold, b: &[u8]| -> Result<(), String> {
-            at = Timestamp(at.0 + 60_000);
+        let clock = std::cell::Cell::new(Timestamp(1_790_000_000_000));
+        let log = std::cell::RefCell::new(Vec::new());
+        let commit = |fold: &mut ReleaseFold, b: &[u8]| -> Result<(), String> {
+            let at = Timestamp(clock.get().0 + 60_000);
+            clock.set(at);
             let ev = fold.decide(&anchor, at, b).map_err(|e| e.variant().to_string())?;
             fold.apply(&ev, at);
+            log.borrow_mut().push((b.to_vec(), at));
             Ok(())
         };
         commit(&mut fold, &fs::read(&signed).unwrap()).unwrap();
@@ -1022,22 +1078,29 @@ mod tests {
         let e = signed_by(&fold, ReleaseEntry::Keys(Box::new(k)), &CUSTOMER);
         commit(&mut fold, &e).unwrap();
         let f175 = Format { family: 17, version: 5 };
-        let reads = FormatSet::new([Format { family: 32, version: 1 }, f175]);
-        let rec = format!(
-            r#"{{"files":[{{"name":"formats.txt","sha256":"{}"}}]}}"#,
-            crate::config::hex(&sha2::Sha256::digest(reads.file().as_bytes()))
-        )
-        .into_bytes();
-        let rid = ReleaseId(sha2::Sha256::digest(&rec).into());
-        let up = ReleaseUploaded {
-            release: rid,
-            record_sig: sign_record(&[3; 32], &rec),
-            record: rec.into(),
-            versions: (0..4).map(|s| (Script::Site(SiteId(s)), graftyard_release::VersionId([s + 1; 16]))).collect(),
-            images: smallvec::SmallVec::new(),
-            reads,
+        let (f163, f173) = (Format { family: 16, version: 3 }, Format { family: 17, version: 3 });
+        // R1, the sites', reads 16.3, 17.3 and 17.5 and names no edge version; R2's edge reads 16.3 but not 17.3.
+        let upload = |reads: FormatSet, label: &str, versions: Vec<(Script, graftyard_release::VersionId)>| {
+            let rec = format!(
+                r#"{{"label":"{label}","files":[{{"name":"formats.txt","sha256":"{}"}}]}}"#,
+                crate::config::hex(&sha2::Sha256::digest(reads.file().as_bytes()))
+            )
+            .into_bytes();
+            let rid = ReleaseId(sha2::Sha256::digest(&rec).into());
+            let up = ReleaseUploaded {
+                release: rid,
+                record_sig: sign_record(&[3; 32], &rec),
+                record: rec.into(),
+                versions: versions.into_iter().collect(),
+                images: smallvec::SmallVec::new(),
+                reads,
+            };
+            (rid, ReleaseEntry::ReleaseUploaded(Box::new(up)))
         };
-        let e = signed_by(&fold, ReleaseEntry::ReleaseUploaded(Box::new(up)), &exec);
+        let sites: Vec<_> =
+            (0..4).map(|s| (Script::Site(SiteId(s)), graftyard_release::VersionId([s + 1; 16]))).collect();
+        let (rid, up) = upload(FormatSet::new([Format { family: 32, version: 1 }, f163, f173, f175]), "r1", sites);
+        let e = signed_by(&fold, up, &exec);
         commit(&mut fold, &e).unwrap();
         for s in 0..4 {
             let e = signed_by(&fold, ReleaseEntry::SiteRelease { site: SiteId(s), release: rid }, &exec);
@@ -1045,19 +1108,35 @@ mod tests {
         }
         let wrong = key_file(&dir, "wrong.key", &[9; 32], false);
         let rkey = key_file(&dir, "release.key", &[3; 32], false);
-        let prev = fold.last.unwrap().hex();
-        let mut try_enable = |fold: &mut ReleaseFold, release_key: &Path, name: &str| {
+        let entries = dir.join("view.json");
+        let try_enable = |fold: &mut ReleaseFold, release_key: &Path, f: &str, name: &str| -> Result<(), String> {
             let spec = dir.join(format!("{name}.json"));
-            let spec_json = json!({ "FormatsEnable": { "format": "17.5", "release_key": release_key } });
+            let spec_json = json!({ "FormatsEnable": { "format": f, "release_key": release_key } });
             fs::write(&spec, spec_json.to_string()).unwrap();
+            fs::write(&entries, serde_json::to_vec(&view(&log.borrow())).unwrap()).unwrap();
             let (u, s) = (dir.join(format!("{name}.unsigned")), dir.join(format!("{name}.signed")));
-            entry(&config, &spec, &u, Some(&prev), None).unwrap();
+            let given = (name != "bare").then_some(entries.as_path());
+            entry(&config, &spec, &u, Some(&fold.last.unwrap().hex()), None, given)?;
             sign(&u, &s, &ckey, None).unwrap();
             commit(fold, &fs::read(&s).unwrap())
         };
-        assert!(try_enable(&mut fold, &wrong, "wrong").is_err(), "another key's half is refused");
-        try_enable(&mut fold, &rkey, "enable").unwrap();
+        assert!(try_enable(&mut fold, &wrong, "17.5", "wrong").is_err(), "another key's half is refused");
+        try_enable(&mut fold, &rkey, "17.5", "enable").unwrap();
         assert!(fold.enabled.contains(&f175));
+
+        let bare = try_enable(&mut fold, &rkey, "16.3", "bare").unwrap_err();
+        assert!(bare.contains("--entries"), "16.3 is built only with the group's entries: {bare}");
+        let none = try_enable(&mut fold, &rkey, "16.3", "e163").unwrap_err();
+        assert!(none.contains("no edge release"), "an upload naming only the sites says nothing of the edge: {none}");
+        let edge = vec![(Script::Edge, graftyard_release::VersionId([9; 16]))];
+        let (_, up) = upload(FormatSet::new([Format { family: 32, version: 1 }, f163]), "r2", edge);
+        let e = signed_by(&fold, up, &exec);
+        commit(&mut fold, &e).unwrap();
+        try_enable(&mut fold, &rkey, "16.3", "e163").unwrap();
+        assert!(fold.enabled.contains(&f163), "the edge's release reads 16.3");
+        let no173 = try_enable(&mut fold, &rkey, "17.3", "e173").unwrap_err();
+        assert!(no173.contains("does not read it"), "every site reads 17.3, the edge does not: {no173}");
+        assert!(!fold.enabled.contains(&f173));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

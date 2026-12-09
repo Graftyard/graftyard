@@ -50,9 +50,11 @@ thread_local! {
     static SCANNED: RefCell<HashMap<String, Scanned>> = RefCell::default();
 }
 
-/// Whether this site runs the consumer: `GRAFTYARD_REPO_AUDIT` set to `1`, and the stream bound.
+/// Whether this site runs the consumer: `GRAFTYARD_REPO_AUDIT` set to `1` or 32.19 enabled in the view
+/// (`crate::release::switch`), and the stream bound.
 pub fn enabled(env: &Env) -> bool {
-    env.var("GRAFTYARD_REPO_AUDIT").is_ok_and(|v| v.to_string() == "1") && crate::audit::stream_on(env)
+    crate::release::switch(env, "GRAFTYARD_REPO_AUDIT", &[git::watch::REPO_FORMAT_WATCH])
+        && crate::audit::stream_on(env)
 }
 
 pub async fn on_alarm(h: &Rc<Host<Repo>>) {

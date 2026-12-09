@@ -272,18 +272,25 @@ async fn expire(h: &Rc<Host<Actions>>) {
     }
 }
 
+// F337 (a): each switch below is also on once the `Release` view enabled every format it names
+// (`crate::release::switch`, `decisions/DECISIONS.md`, "`flags-follow-enabled`"), so a sealed install needs no site day.
+
 /// Whether a site day set `GRAFTYARD_JOB_TOKENS` (`gh-token`): only then is 0x15.5 sent, `acquirejob` mints a job's
 /// `GITHUB_TOKEN`, and `RunOwner` denies it. A site day sets it only once `FormatsEnable` enabled 0x15.5 and 0x12.14,
 /// after the day that shipped their readers to every member.
 pub fn job_tokens(env: &worker::Env) -> bool {
-    env.var("GRAFTYARD_JOB_TOKENS").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(
+        env,
+        "GRAFTYARD_JOB_TOKENS",
+        &[act::ACTIONS_FORMAT_TOKENS, graftyard_identity::AUTHZ_FORMAT_V14],
+    )
 }
 
 /// Whether a site day set `GRAFTYARD_ACTIONS_CACHE` (`actions-cache`): only then is 0x15.6 sent, by the cache routes
 /// and `CreateRunOn`. A site day sets it only once `FormatsEnable` enabled 0x15.6, after the day that shipped its
 /// reader to every member.
 pub fn actions_cache(env: &worker::Env) -> bool {
-    env.var("GRAFTYARD_ACTIONS_CACHE").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_ACTIONS_CACHE", &[act::ACTIONS_FORMAT_CACHE])
 }
 
 /// Whether a site day set `GRAFTYARD_ARTIFACTS_V4` (`actions-artifacts` v4): only then does a job message name
@@ -297,7 +304,7 @@ pub fn artifacts_v4(env: &worker::Env) -> bool {
 /// (`graftyard_actions::trigger::pr_head`). A site day sets it only once 0x15.7 was enabled, after the day that shipped
 /// its reader to every member, and only beside `GRAFTYARD_ACTIONS_CACHE`, since the head rides with the base.
 pub fn oidc_head_ref(env: &worker::Env) -> bool {
-    env.var("GRAFTYARD_OIDC_HEAD_REF").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_OIDC_HEAD_REF", &[act::ACTIONS_FORMAT_HEAD_REF])
 }
 
 /// Whether a site day set `GRAFTYARD_SECRETS_WAIT` (`secrets-wait`, F142), after the day that shipped format 0x15.14's
@@ -305,41 +312,46 @@ pub fn oidc_head_ref(env: &worker::Env) -> bool {
 /// (`CreateRunWaiting`) and release its jobs once `AgentGate` holds (`ReleaseSecrets`). It gates only what the site
 /// sends: `decide` reads no flag, so every member decides one command alike.
 pub fn secrets_wait(env: &worker::Env) -> bool {
-    env.var("GRAFTYARD_SECRETS_WAIT").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_SECRETS_WAIT", &[act::ACTIONS_FORMAT_SECRETS_WAIT])
 }
 
 /// Whether a site day set `GRAFTYARD_SECRETS_BRANCH` (F150), after the day that shipped format 0x15.15's reader: only
 /// then does `ActionsTrigger` release an approved head's waiting jobs with `ReleaseSecretsOn`, for the gated branch's
 /// runs alone. Until then it sends 0x15.14's `ReleaseSecrets`, which also releases another branch's runs at that commit.
 pub fn secrets_branch(env: &worker::Env) -> bool {
-    env.var("GRAFTYARD_SECRETS_BRANCH").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_SECRETS_BRANCH", &[act::ACTIONS_FORMAT_SECRETS_BRANCH])
 }
 
 /// Whether a site day set `GRAFTYARD_ENVIRONMENTS` (M7-WP14's deployments), after the day that shipped repository
 /// format 32.61's and Actions format 0x15.16's readers: only then does `ActionsTrigger` read each job's environment gate
 /// and create a gated run as `CreateRunGated`. Until then a job with `environment:` runs ungated, as before.
 pub fn environments(env: &worker::Env) -> bool {
-    env.var("GRAFTYARD_ENVIRONMENTS").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(
+        env,
+        "GRAFTYARD_ENVIRONMENTS",
+        &[graftyard_git::environments::REPO_FORMAT_ENVIRONMENTS, act::ACTIONS_FORMAT_ENVIRONMENTS],
+    )
 }
 
 /// Whether a site day set `GRAFTYARD_DEPLOYMENTS` beside `GRAFTYARD_ENVIRONMENTS` (M7-WP14's deployments), which it
 /// does only once `FormatsEnable` enabled repository format 32.63 (`graftyard_git::deployments`), after the day that
 /// shipped its reader to every member: only then does `RunOwner` send each environment job's deployment state.
 pub fn deployments(env: &worker::Env) -> bool {
-    environments(env) && env.var("GRAFTYARD_DEPLOYMENTS").is_ok_and(|v| v.to_string() == "1")
+    environments(env)
+        && crate::release::switch(env, "GRAFTYARD_DEPLOYMENTS", &[graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS])
 }
 
 /// Whether a site day set `GRAFTYARD_AGENT_CI` (`agent-ci`), after the day that shipped format 0x15.13's reader: only
 /// then does `ActionsTrigger` follow a repository's `AgentPolicy.ci` for an agent's runs (`crate::actions_trigger`).
 pub fn agent_ci(env: &worker::Env) -> bool {
-    env.var("GRAFTYARD_AGENT_CI").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_AGENT_CI", &[act::ACTIONS_FORMAT_AGENT_CI])
 }
 
 /// Whether a site day set `GRAFTYARD_OIDC_CLAIMS` (BF-73): only then does `ActionsTrigger` name a run's actor, which
 /// makes its call `CreateRunAs` (0x15.8). A site day sets it only once 0x15.8 was enabled, after the day that shipped
 /// its reader to every member.
 pub fn oidc_claims(env: &worker::Env) -> bool {
-    env.var("GRAFTYARD_OIDC_CLAIMS").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_OIDC_CLAIMS", &[act::ACTIONS_FORMAT_CLAIMS])
 }
 
 /// `ActionsTrigger`'s `create_run` call: the jobs' declared permissions ride along only where `job_tokens`, and only

@@ -19,7 +19,8 @@
 //!   first sends one row per event of its range (`audit::stream_rows`), then moves the cursor, so every event reaches
 //!   the stream at least once, keyed by (chain, index, slot); a range that owes nothing but has rows gets a batch.
 //! - **Off until enabled.** The cursor commands are formats 0x10.3, 0x11.3, and 0x12.4, which a member reads only once a site
-//!   day put every member of the group on this release; until then `GRAFTYARD_AUDIT` is unset and nothing runs, as
+//!   day put every member of the group on this release; until `GRAFTYARD_AUDIT` is set, or the `Release` view enabled
+//!   all three (`crate::release::switch`), nothing runs, as
 //!   the edge sends no format before `FormatsEnable` (`design/SHARED.md`, the two-release rule). A fold whose cursor
 //!   moved carries a trailing part the previous release's decoder refuses, so the edge, which decodes `Names` and
 //!   `Tokens` folds, must run this release first too.
@@ -87,10 +88,10 @@ pub(crate) async fn stream_send(env: &Env, rows: &[audit::StreamRow]) -> std::re
     Ok(())
 }
 
-/// Whether this site runs the consumer: `GRAFTYARD_AUDIT` set to `1`, which a test install sets once a site day put
-/// every member on a release that reads 0x10.3 and 0x11.3.
+/// Whether this site runs the consumer: `GRAFTYARD_AUDIT` set to `1`, or the `Release` view enabled 0x10.3, 0x11.3
+/// and 0x12.4 (`crate::release::switch`), which `release entry` builds only once the edge's release reads them.
 pub fn enabled(env: &Env) -> bool {
-    env.var("GRAFTYARD_AUDIT").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_AUDIT", &[id::NAMES_FORMAT_V3, id::TOKENS_FORMAT_V3, id::AUTHZ_FORMAT_V4])
 }
 
 /// A family the consumer reads: what its entries owe.

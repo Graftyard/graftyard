@@ -51,8 +51,13 @@ const RETRY_MS: i64 = 2_000;
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS email_sent (k TEXT PRIMARY KEY, idx INTEGER NOT NULL)";
 
+/// `GRAFTYARD_EMAIL`, or 32.41 and 0x14.5 enabled in the view (`crate::release::switch`).
 pub fn enabled(env: &Env) -> bool {
-    env.var("GRAFTYARD_EMAIL").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(
+        env,
+        "GRAFTYARD_EMAIL",
+        &[graftyard_git::watch::REPO_FORMAT_EMAIL, graftyard_identity::IDENTITY_FORMAT_V5],
+    )
 }
 
 /// The install's reply key, from the secret `EMAIL_REPLY_KEY` (64 hex digits), which the edge holds too.

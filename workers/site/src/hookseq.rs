@@ -169,9 +169,10 @@ pub struct RecordRes {
     pub idle: bool,
 }
 
-/// Whether a site day enabled App deliveries and the 32.24 steps they carry (`GRAFTYARD_APP_HOOKS`).
+/// Whether App deliveries and the 32.24 steps they carry run: `GRAFTYARD_APP_HOOKS`, or 32.24 enabled in the view
+/// (`crate::release::switch`).
 pub fn app_hooks(env: &Env) -> bool {
-    env.var("GRAFTYARD_APP_HOOKS").is_ok_and(|v| v.to_string() == "1")
+    crate::release::switch(env, "GRAFTYARD_APP_HOOKS", &[graftyard_git::workflow_job::REPO_FORMAT_WORKFLOW_JOB])
 }
 
 /// The owner's installations from its `Authz` fold, and each live installation's App record from its App owner's.

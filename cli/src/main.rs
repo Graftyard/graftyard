@@ -693,6 +693,10 @@ enum ReleaseCmd {
         /// For a `Keys` spec: the latest committed signed genesis or `Keys` entry.
         #[arg(long)]
         keys: Option<PathBuf>,
+        /// For a `FormatsEnable` of 16.3 or 17.3: the group's entries (a member's `/view` answers from position 0), to
+        /// check that the edge's release reads the format first.
+        #[arg(long)]
+        entries: Option<PathBuf>,
     },
     /// Posts one signed entry and prints the answer.
     Post {
@@ -1339,8 +1343,8 @@ fn run(cli: Cli) -> Res<()> {
             &import::send::SendOpts { file: &file, key: &key, edge: edge.as_deref(), to, out: out.as_deref() },
         ),
         Cmd::Sign { input, out, key, prev } => genesis::sign(&input, &out, &key, prev.as_deref()),
-        Cmd::Release { cmd: ReleaseCmd::Entry { spec, out, prev, keys } } => {
-            release::entry(config, &spec, &out, prev.as_deref(), keys.as_deref())
+        Cmd::Release { cmd: ReleaseCmd::Entry { spec, out, prev, keys, entries } } => {
+            release::entry(config, &spec, &out, prev.as_deref(), keys.as_deref(), entries.as_deref())
         }
         Cmd::Release { cmd: ReleaseCmd::Post { input, edge } } => release::post(config, &input, edge.as_deref()),
         Cmd::Release {

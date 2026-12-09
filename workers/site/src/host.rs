@@ -4898,6 +4898,20 @@ impl<F: Family> Host<F> {
         }
         F::on_alarm(self).await;
         steps.note("family");
+        // F337 (a): the family's work read its feature switches from this isolate's `Release` view, whose refresh the
+        // first read only started (`crate::release::switch`), so on a cold isolate it runs once more after the view
+        // loads. A `Release` member reads no view.
+        let me = self
+            .core
+            .borrow()
+            .as_ref()
+            .filter(|c| c.join.chain != graftyard_types::ChainId::Release)
+            .map(|c| c.join.me.do_name.to_string());
+        if let Some(me) = me
+            && crate::release::cold_rearm(&self.env, &me)
+        {
+            self.arm_in(crate::release::VIEW_REARM_MS);
+        }
         // A follower woken only for its fold work does not run Raft's timers: before the family's alarms, only a
         // member that served had one.
         let recent = now_ms().saturating_sub(self.served_at.get()) < DRAIN_IDLE_MS;
