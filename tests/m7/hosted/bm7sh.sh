@@ -240,7 +240,7 @@ start)
     BASE=origin/main; [ -n "$R4" ] && BASE=97b6b9c61
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
-      || { echo "STOP: the product tree differs from origin/main"; exit 1; }
+      || { echo "STOP: the product tree differs from $BASE"; exit 1; }
     [ -n "$ROW" ] && echo "cli/ beyond origin/main: $(git diff --shortstat origin/main -- cli)"
     # The hold only blocks Terraform: `tf` checks it again, so the phases before it run during another thread's window.
     zone_ok || echo "(the tf phase waits for the hold)"
