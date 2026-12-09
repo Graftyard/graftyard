@@ -237,6 +237,7 @@ fn main() {
             not_after: Timestamp(g.at.0 + 1000 * 24 * HOUR),
             intent: Intent::ControllerRoll { release: rel(to).0 },
             undo,
+            dwell: None,
         }));
         g.entry(body, &vendor)
     };

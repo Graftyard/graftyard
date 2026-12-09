@@ -174,6 +174,7 @@ impl Group {
             not_after: Timestamp(self.at.0 + 4 * HOUR),
             intent: Intent::ControllerRoll { release: rel(to).0 },
             undo,
+            dwell: None,
         }));
         let b = self.entry(body, &VENDOR);
         self.ok(b);
@@ -575,6 +576,7 @@ fn am3_the_front_names_the_switched_key_slots_to_the_controller_only_from_a_caug
         not_after: Timestamp(g.at.0 + 4 * HOUR),
         intent: Intent::Rotate { secret: SecretName::WorkspaceAppKey, slot: 1 },
         undo: Vec::new(),
+        dwell: None,
     }));
     let b = g.entry(body, &CUSTOMER);
     g.ok(b);
