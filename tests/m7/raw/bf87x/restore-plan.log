@@ -1,0 +1,3 @@
+{"pulled": 204, "bytes": 740127143}
+read 202 objects; 3 chains to cutoff 1796817738000 ms: 24 rows, 0 packs; newest row at Some(1796787085593); wrote tests/m7/raw/bf87x/restore-plan.json
+restore plan exit 0

@@ -5,7 +5,7 @@
 # against the row's start; HARD_MIN minutes from the start (default 150); the reaper's `running` above 2 for 5
 # minutes. Ends early once every vault clause has its answer.
 #
-#   bash tests/m7/wp15/bf87v.sh            -> tests/m7/raw/$RUN/{row.log, *.log, *.jsonl}
+#   bash tests/m7/wp15/bf87v.sh            -> tests/m7/raw/$RUN/{row.log, *.log, *.jsonl, restore-plan.json}
 #
 # RUN (default bf87v), VAULT (graft-m2b-vault2) and NAME (bf87b) name a later rerun's own row directory, vault and row
 # repository. Needs the site build in workers/site/build, the test-faults vault build in ~/.graft-$RUN/vaultbuild,
@@ -35,6 +35,15 @@ teardown() {
   [ -n "$REAPER" ] && kill "$REAPER" 2>/dev/null
   row vaultcronoff
   row vaultsnap
+  # The restore plan over the vault as it stands (the lead's GO for the third rerun): which chains it restores to now.
+  { R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT pull \
+      "$W/pull" state/ feed/ entries/ stripped/ snapshot/
+    target/release/graftyard restore plan --cutoff "$(date +%s000)" --dir "$W/pull" --out "$O/restore-plan.json"
+    echo "restore plan exit $?"
+    jq -r '.chains | to_entries[] | select(.value.stuck) | "stuck \(.key): \(.value.stuck)"' "$O/restore-plan.json"
+  } 2>&1 | scrub >"$O/restore-plan.log"
+  rm -rf "$W/pull"
+  say "restore plan: $(grep -m1 '^read ' "$O/restore-plan.log"); $(grep -c '^stuck' "$O/restore-plan.log") stuck"
   row siteoff; row revert; row vaultoff; row exportoff
   for n in 1 2 3; do row sweep && break; sleep 30; done
   # The read-back: scripts, containers running, buckets and queues by prefix on both accounts.
@@ -68,6 +77,8 @@ FEED1=0 row site1 || exit 1
 mjs windows || exit 1
 mjs started || exit 1
 mjs seed || exit 1
+# Clause 3's large packs, archived before the feed starts, so the backfill names them as owed copies.
+mjs big || say "the large pushes failed: clause 3 may have no copy to suspend"
 # F241's condition: the chain's first stored index past its Start before the feed starts, archived by ticks.
 for n in $(seq 30); do mjs past >/dev/null && break; mjs tick >/dev/null; sleep 60; stopping && exit 3; done
 mjs past || { say "the chain never archived past its Start"; exit 1; }

@@ -7,12 +7,14 @@ printed. Prints statuses, error codes, keys, sizes and etags only.
 
     r2.py BUCKET snap OUT.json          every key with its size and etag
     r2.py BUCKET get KEY OUT            one object's bytes
+    r2.py BUCKET pull DIR PREFIX...     every object under the prefixes, as DIR/KEY (snapshot/ keys as empty files)
     r2.py BUCKET put KEY FILE [--create-only]   PUT (with If-None-Match: * when --create-only)
     r2.py BUCKET delete KEY
     r2.py BUCKET lock-get | lock-clear  the bucket's lock rules; lock-clear PUTs an empty rule list
     r2.py BUCKET empty                  deletes every object (only after lock-clear)
     r2.py BUCKET bucket-delete
 """
+import concurrent.futures
 import json
 import os
 import sys
@@ -78,6 +80,32 @@ def main():
             sys.exit(f"get {rest[0]}: {s} {errs(v)}")
         open(rest[1], "wb").write(v)
         print(json.dumps({"get": rest[0], "status": s, "bytes": len(v)}))
+    elif op == "pull":
+        # A copy of the bucket on disk for `graftyard restore plan --dir`: each key a file path; `snapshot/` keys as
+        # empty files, since the plan reads only their names.
+        out, *prefixes = rest
+        k = {key: v for key, v in keys(bucket).items() if key.startswith(tuple(prefixes))}
+
+        def one(key):
+            path = os.path.join(out, key)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if key.startswith("snapshot/"):
+                open(path, "wb").close()
+                return 0
+            for attempt in range(3):
+                try:
+                    s, v = call("GET", f"/{bucket}{obj(key)}", raw=True)
+                    break
+                except (urllib.error.URLError, TimeoutError):
+                    s, v = 0, b""
+            if s != 200:
+                sys.exit(f"get {key}: {s}")
+            open(path, "wb").write(v)
+            return len(v)
+
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            got = list(pool.map(one, sorted(k)))
+        print(json.dumps({"pulled": len(got), "bytes": sum(got)}))
     elif op == "put":
         h = {"if-none-match": "*"} if "--create-only" in rest else {}
         s, v = call("PUT", f"/{bucket}{obj(rest[0])}", open(rest[1], "rb").read(), h)

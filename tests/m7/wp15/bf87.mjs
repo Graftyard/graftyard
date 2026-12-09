@@ -12,6 +12,7 @@
 //   watch      one sample: archive and gc reads, the inline keys in each bucket, the entries endpoint for each
 //              doomed entry, the export token's view, and whether a doomed blob still fetches
 //   fold       the leader's and every member's core and metadata digests at the archive's `to` (`/_bed/identity`)
+//   big        3 pushes of 72 MiB random packs on branch `big`, each longer to copy than most of a pass's copy share
 //   token      an install export token for the row (graftyard vault token) at ~/.graft-bf87/export.token
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -164,6 +165,32 @@ const phases = {
     state.push = { tip, doomed, blobs: blobs.length, sample: blobs.slice(0, 3), at: Date.now(), entries };
     save();
     out({ pushes, tip, doomed_objects: doomed.length, blobs: blobs.length, entries });
+  },
+
+  // The third rerun's large packs (clause 3, the lead's GO of 2026-12-09): BIG pushes (default 3) of BIG_MIB (default
+  // 72) MiB of random bytes each on branch `big`. The edge's 80,000,000-byte cap bounds one pack, so each is about 8 to
+  // 10 s of vault copy at bf87w's 7.6 to 10 MB/s, and a pass that reaches one with less of its copy share left
+  // suspends it.
+  async big() {
+    const dir = `${HOME}/big`;
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "big", dir]);
+    git(dir, "config", "user.email", "bf87@m2b.example"); git(dir, "config", "user.name", "bf87");
+    const pushes = [];
+    const mib = Number(process.env.BIG_MIB ?? 72);
+    for (let p = 0; p < Number(process.env.BIG ?? 3); p++) {
+      for (let i = 0; i < mib; i++) writeFileSync(`${dir}/b${p}-${i}`, randomBytes(1 << 20));
+      git(dir, "add", "."); git(dir, "commit", "-qm", `big ${p}`);
+      const t0 = Date.now();
+      git(dir, "push", "-q", remote(), "big");
+      pushes.push({ p, ms: Date.now() - t0 });
+    }
+    rmSync(dir, { recursive: true, force: true });
+    const entries = (await log()).filter((e) => (e.packs ?? []).some((k) => !k.inline)).map((e) => e.index);
+    state.big = { at: Date.now(), entries };
+    save();
+    out({ pushes, mib, entries });
   },
 
   // One small commit on `main`: the archive's clock is the newest applied entry's `at` (`log_archive::View::now`),
