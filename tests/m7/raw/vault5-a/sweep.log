@@ -1,0 +1,13 @@
+2026-12-09T15:16:25Z
+2dd34307c
+site fault off: 200
+git#0#net:65563 500
+/_bed/kill_net answered no 200 for 1; --shardkill by name
+shardkill deployed: https://graft-m2b-shardkill.<sub>.workers.dev
+git#0#net:65563 200
+{"torn_down": 1, "codes": {"200": 1}}
+sweep: no shard container running
+shardkill deleted: True
+sweep exit 0
+shard containers running: 0
+graft-m2b today $3.12, vault account today $0.01; the row $0.0 (stop $2); now 15:17 (hard stop 17:41)

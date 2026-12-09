@@ -1,0 +1,14 @@
+2026-12-09T15:21:57Z
+2dd34307c
+{"script":"graft-m2b-edge","created_on":"2026-12-09T15:15:01.732797Z","versions":["ce30b589-3d56-4921-9b4f-aa360a1e6a6d 100"]}
+live_settings: WARNING (F297) graft-m2b-edge: /settings disagrees with the deployed version ce30b589: {"settings_only":["EXPORT"],"deployed_only":["SLO_STREAM"]}; reading the deployed version
+  vars {"EDGE_CAP_BYTES":"80000000","FORMATS_ENABLED":"32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.","GRAFTYARD_INSTALL":"01M6MNQWC88HGQ669NCJTJ4JA2","HOST":"graft-m2b-edge.<sub>.workers.dev","OPS_SCRIPT":"graft-m2b-ops","PART_BYTES":"5242880","PLAN":"pro","SSH_OPTION":"off"}
+{"script":"graft-m2b-site-a","created_on":"2026-12-09T15:14:14.42138Z","versions":["9a0d7d1b-28c8-491b-873a-384f7ab48e5f 100"]}
+  vars {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0"}
+{"script":"graft-m2b-site-b","created_on":"2026-12-09T15:14:24.493515Z","versions":["180e7c16-59bd-423b-be8c-65acc5372838 100"]}
+  vars {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1"}
+{"script":"graft-m2b-site-c","created_on":"2026-12-09T15:14:34.595227Z","versions":["10aa77b5-46e4-48ff-9813-0b2d19766b3b 100"]}
+  vars {"GRAFTYARD_AUDIT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2"}
+shard containers running: 0
+revert to graft-m2b-edge ce30b589-3d56-4921-9b4f-aa360a1e6a6d, 47 bindings saved
+graft-m2b today $3.13, vault account today $0.01; the row $0.01 (stop $2); now 15:22 (hard stop 17:51)

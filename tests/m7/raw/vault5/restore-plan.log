@@ -1,0 +1,29 @@
+{"pulled": 992, "bytes": 2922378441}
+read 990 objects; 2914 chains to cutoff 1796838830000 ms: 226107 rows, 88570 packs; newest row at Some(1796835939212); wrote tests/m7/raw/vault5/restore-plan.json
+graftyard: 25 chains cannot be restored to the cutoff; tests/m7/raw/vault5/restore-plan.json lists them
+restore plan exit 1
+stuck repo:131072: no entry 1 and no snapshot below the cutoff
+stuck repo:65536: no entry 1 and no snapshot below the cutoff
+stuck repo:65537: no entry 1 and no snapshot below the cutoff
+stuck repo:65538: no entry 1 and no snapshot below the cutoff
+stuck repo:65539: no entry 1 and no snapshot below the cutoff
+stuck repo:65540: no entry 1 and no snapshot below the cutoff
+stuck repo:65541: no entry 1 and no snapshot below the cutoff
+stuck repo:65542: no entry 1 and no snapshot below the cutoff
+stuck repo:65543: no entry 1 and no snapshot below the cutoff
+stuck repo:65545: no entry 1 and no snapshot below the cutoff
+stuck repo:65546: no entry 1 and no snapshot below the cutoff
+stuck repo:65548: no entry 1 and no snapshot below the cutoff
+stuck repo:65549: no entry 1 and no snapshot below the cutoff
+stuck repo:65551: no entry 1 and no snapshot below the cutoff
+stuck repo:65552: no entry 1 and no snapshot below the cutoff
+stuck repo:65553: no entry 1 and no snapshot below the cutoff
+stuck repo:65554: no entry 1 and no snapshot below the cutoff
+stuck repo:65555: no entry 1 and no snapshot below the cutoff
+stuck repo:65556: no entry 1 and no snapshot below the cutoff
+stuck repo:65558: no entry 1 and no snapshot below the cutoff
+stuck repo:65559: no entry 1 and no snapshot below the cutoff
+stuck repo:65560: no entry 1 and no snapshot below the cutoff
+stuck repo:65561: no entry 1 and no snapshot below the cutoff
+stuck repo:65562: no entry 1 and no snapshot below the cutoff
+stuck repo:65563: no entry 1 and no snapshot below the cutoff

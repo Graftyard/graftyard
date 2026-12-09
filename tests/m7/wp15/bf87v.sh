@@ -45,8 +45,17 @@ teardown() {
     echo "restore plan exit $?"
     jq -r '.chains | to_entries[] | select(.value.stuck) | "stuck \(.key): \(.value.stuck)"' "$O/restore-plan.json"
   } 2>&1 | scrub >"$O/restore-plan.log"
+  # F342's evidence: how the owner row's shard reached the vault (the walk's fill, `listed`, or the feed's cursor), its
+  # `entries/` fills from 1, and whether the plan keeps the row repository, which needs its `RepoOwner` row.
+  { jq -c --arg o "$OWNER_CHAIN" '{chain: $o, listed: (.listed // {})[$o], feed_cursor: .feed.cursors[$o], backfill: .backfill[$o],
+      walk: .walk, walked: .walked, listed_chains: (.listed // {} | length), feed_chains: (.feed.cursors | length)}' "$W/pull/state/vault"
+    echo "fills: $(ls "$W/pull/entries/$OWNER_CHAIN" 2>/dev/null | tr '\n' ' ')"
+    echo "plan: $(jq -c --arg o "$OWNER_CHAIN" --arg r "repo:$ROW_REPO" '{owner_shard: .chains[$o] | (. // null) | if . then {first, index, stuck} else null end,
+      row_repo: .chains[$r] | (. // null) | if . then {first, index, stuck} else null end, chains: (.chains | length)}' "$O/restore-plan.json")"
+  } 2>&1 | scrub >"$O/owner-row.log"
   rm -rf "$W/pull"
   say "restore plan: $(grep -m1 '^read ' "$O/restore-plan.log"); $(grep -c '^stuck' "$O/restore-plan.log") stuck"
+  say "owner row: $(tr '\n' ' ' <"$O/owner-row.log")"
   row siteoff; row revert; row vaultoff; row exportoff
   for n in 1 2 3; do row sweep && break; sleep 30; done
   # The read-back: scripts, containers running, buckets and queues by prefix on both accounts.
@@ -109,7 +118,7 @@ while :; do
     python3 tests/m7/wp15/bf87vlog.py $VAULT $((el / 60 + 5)) "$W/vlog.jsonl" 2>&1 | scrub >>"$O/vlog.jsonl"
     R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT get state/vault "$W/state.json" >/dev/null 2>&1 &&
       jq -c --arg r "$ROW_REPO" --arg o "$OWNER_CHAIN" --arg t "$(date -u +%T)" '{t: $t, owed: (.copies | length), copying: ([.copying // [] | if type == "array" then .[] else . end | {key, len, parts: (.parts | length)}]),
-        owner: {chain: $o, cursor: .feed.cursors[$o], backfill: .backfill[$o]},
+        owner: {chain: $o, cursor: .feed.cursors[$o], backfill: .backfill[$o], listed: (.listed // {})[$o]}, walk: .walk, walked: .walked,
         backfill: .backfill["repo:\($r)"], windows: (.windows["repo:\($r)"] != null), inlined: (.inlined["repo:\($r)"] // [] | length),
         deferred: (.deferred["repo:\($r)"] // [] | length), strip: (.strip // {} | keys), missed, feed: .feed.last}' "$W/state.json" >>"$O/vault-state.jsonl"
     stopping && exit 3
@@ -118,9 +127,10 @@ while :; do
     stripped=$(curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_VAULT_API_TOKEN" \
       "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_VAULT_ACCOUNT_ID/r2/buckets/$VAULT/objects?prefix=stripped/&per_page=100" | jq -r '[.result[]?.key] | join(" ")')
     say "stripped: ${stripped:-none}"
-    # And once the vault holds the row repository's owner row, whose `Names` shard the restore plan needs to keep it.
+    # And once the vault holds the row repository's owner row, whose `Names` shard the restore plan needs to keep it:
+    # carried by the feed, or filled to its commit by the chain list's walk (F342, `listed`).
     if [ -n "$stripped" ] && jq -e --arg o "$OWNER_CHAIN" '(.copies | length) == 0 and (.copying // [] | length) == 0
-        and .feed.cursors[$o] != null and .backfill[$o] == null' "$W/state.json" >/dev/null; then
+        and (.feed.cursors[$o] != null or (.listed // {})[$o] != null) and .backfill[$o] == null' "$W/state.json" >/dev/null; then
       [ $done_at = 0 ] && done_at=$(date +%s)
       # One more probe round after the strip, for the restore plan and the log read.
       [ $(( $(date +%s) - done_at )) -ge 300 ] && { say "every clause answered"; exit 0; }
