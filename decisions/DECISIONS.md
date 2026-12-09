@@ -16184,6 +16184,22 @@ refusing.
 
 **Flip.** If the archive stops keeping each entry's stripped form, or a reader other than the vault needs collected entries, the vault reads up to the gone entry and records a gap that restore treats as a stripped entry.
 
+### `vault-copy-share`: while a copy is owed, the vault's backfill leaves the last 10 s of a pass to the copies, 2026-12-09
+
+**Status.** F340 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's ruling of 2026-12-09 (T-01a17bda). No format and no state change.
+
+**Decision.** While any copy is owed or one is suspended, the backfill starts no page once less than `COPY_SHARE_MS` (10 s, half of `PASS_BUDGET_MS`) [guess] is left before the pass's deadline. The copies then run in what is left, a suspended copy first, as before (`vault-resume`). With no copy owed, the backfill keeps the whole budget, and with no backfill owed, the copies do. The feed stays first and is never held back for the copies: it is what names the copies, and a feed held back trips the lag alarm. The pass line records `copy_share_ms=`.
+
+**Why.** On BF-87's second vault rerun (`tests/m7/results/bf87-vault-2.md`), every one of 121 passes stopped on its budget, and 74 began their copies with no budget left. A new vault on graft-m2b owed about 17,000 backfilled entries, each naming more copies, so owed copies rose from 9,835 to 89,658 while 161 were tried and no copy ever suspended.
+
+**What it beat.**
+- **A time cap on backfill pages as well as the count cap.** It bounds the backfill without saying what the time is for. The share names the copies' claim and lapses when none is owed.
+- **Copies first, then the backfill.** The backfill would then starve instead, and the fill of a chain's GC state (`vault-backfill-first`) would wait on the whole copy backlog.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_pass_with_a_large_backfill_still_starts_its_owed_copies`: 30 chains each owe a backfill page that takes 2 s to read. The pass starts copies in its share with backfill pages left, and with nothing owed it spends the whole budget on the backfill. It fails on the code before F340 (`tried=0`, `copy_budget_ms=0`). `tests/m0carried/plant372.py`, mutant 10.
+
+**Flip.** If copies drain while a backfill lags past its window (a chain's GC state still unread when its collected entries' clocks would run out), rebalance the share toward the backfill. If the backlog of copies still grows across passes with the share, give the copies more of it.
+
 ### `flags-follow-enabled`: a site feature switch is on by its variable or once the `Release` view enabled every format it writes, 2026-12-09
 
 **Status.** F337 (a), built at $0 on branch `m7-f337a` with the lead's rulings of 2026-12-09 (T-01a17bda), from the

@@ -11,6 +11,9 @@ bytes it uploaded, a pack's hash state and a snapshot's frame check with it, and
 is read with `stripped=1` and stored with that entry stripped, its gone clock started at first sight; a 410
 `INLINE_GONE` is never an archived range (`workers/vault/src/lib.rs`, the backfill arms, `absorb`;
 `crates/git/src/export.rs`, `ArchiveRows::restore_rows`).
+
+`vault-copy-share` (F340): while a copy is owed, the backfill leaves the last `COPY_SHARE_MS` of a pass's budget to the
+copies (`workers/vault/src/lib.rs`, the backfill loop).
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -55,6 +58,8 @@ MUTANTS = [
      'entries?from={}&limit={limit}&stripped=1', 'entries?from={}&limit={limit}', VT),
     ("the endpoint 410s a gone entry even when stripped rows are asked for", X,
      '                None if stripped => [&[STRIPPED_ROW][..], &s.encode()].concat(),\n', '', GT),
+    ("the backfill keeps the whole budget though copies are owed", V,
+     'let share = if st.copies.is_empty() && st.copying.is_none() { 0 } else { COPY_SHARE_MS };', 'let share = 0;', VT),
 ]
 
 if __name__ == '__main__':
