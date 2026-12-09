@@ -176,3 +176,47 @@ reason anywhere, for the plain and the digests-differ forms. `a_refusal_and_an_o
 both with the hosted string and fails on the old match. The driver's `replaced` check now also reads the sites'
 `PAGE member` lines for this repository's groups (the bed's dev.log from the step's start, or hosted the three site
 scripts' Workers Logs through `tests/m7/wp4/logs.py`), and passes only with none.
+
+**graft-ops' every-run `vcpu` page was the harness's, and now fails the step.** Every graft-ops run of start 6 paged
+"vcpu: reading /containers/usage: READ_TOKEN: Binding `READ_TOKEN` is undefined" (30 lines in its tail): run.sh bound
+no read token, and the driver ignored any page not about the repository. `ops` now mints `graft-m7q-read` with
+WP12's four permissions (Workers R2 Storage Read, Account Analytics Read, Workers Scripts Read, Workers Containers Read;
+tests/m7/wp12/gcon.sh, `tests/m7/results/gcon.md`), stores it as `graft-m7q-read-token` and binds it as `READ_TOKEN`;
+`down` revokes it and reads back no token left. A $0 probe minted the same token under another name, read
+`/containers/usage` with it (usage and maximum present) and revoked it. The driver now fails any step during which
+graft-ops paged, reading OPS_LOG from where the last step stopped, except `room`'s own `Room` refusal and, on the bed
+only (no read token there), the `vcpu` line above: on start 6's tail that check finds the 30 `vcpu` lines; on the bed's
+rehearsal log, none but `Room`.
+
+**The first seventh launch was stopped at `seed`, $0.** It started from 35905cb3d at 08:31:52Z, before the read-token
+ruling arrived; it was stopped at 08:42:29Z to land that change. Its `down` was cut short by the service stop and run
+again by hand: read-back empty for every kind at 08:47:15Z.
+
+## The seventh start passed every step through `replaced` and failed `room`'s setup; no eighth start
+
+From `m7-wp17` `1cff9430a` (the read token and the stray-page check), 2026-12-09 08:58Z to 09:43Z, $1.79 at the last
+read before teardown. `down` ran from the EXIT trap; read-back empty for every kind (scripts, containers, buckets,
+queues, secrets, Durable Object namespaces) and no `graft-m7q-read` token left. graft-ops' read token held: every run
+logged `vcpu: 7.5 of 15000`, and no step saw a graft-ops page it did not expect.
+
+| Step | Result |
+| --- | --- |
+| restore | Pass: entry 9, `Restored` to 1375 in 15 s; refs at t on 3 voters; clone ok; second run `Done` 1375; one `RestoredTo` (1416); hooks exactly `bf89-gone`, `bf89-keep`; no page |
+| split1 | Pass: 97 writes, 0 503s, 4.0 min; child seeded at 1433, after the split; loaded on 3 voters |
+| reset-below, check-below | Pass: entry 10, `to` 1375, `To` at 2550, prepared digests equal; tiers equal on 3 at 2553; kept 200, undone 404; next issue 223 > 222; search 1/0; refs at t; audit at 2571 `alarm: false` |
+| split2 | Pass: 92 writes, 0 503s, 3.9 min; child reseeded at 2578 |
+| reset-above, check-above | Pass: entry 11, `to` 3679, `To` at 3716; tiers equal on 3 at 3724; next issue 244 > 243; search 1/0; refs at t; audit at 3743 `alarm: false` |
+| replaced | Pass: entry 12, `to` 3759, `To` at 3789; site 1 replaced (`#4#f1` to `#5#f1`); new voter at 3792; no graft-ops page and no site `PAGE member` line |
+| room | **Fail**: entry 13 (`to` 3810) prepared on all 3 voters and applied its `To` at 3831; no `Room` refusal, so no page; tiers kept and equal at 3852 |
+| logs | Not run |
+
+**Why `room` did not refuse: the test seam lost its value, not the room check.** The step lowers site 2's `SPLIT_AT`
+through `/bench_seed {"splitAt": n}`, which `crate::split::set_split_at` keeps in `SPLIT_AT_FOR`, a `thread_local` of
+the member's isolate. Site C's Workers Logs for that member (`repo:196608#1#f2`): `bench_seed` at 09:31:22, then a
+fresh isolate at 09:32:27 ("version tag ... names no release seq", the first line of a new isolate), then the reset's
+prepare on its alarm at 09:32:29 and `reset_prep` ready at 09:32:32. The new isolate's map was empty, so `split_at`
+answered `SPLIT_AT` and `stage_fits` passed. On the bed one `wrangler dev` isolate keeps the map, so the bed refused
+`Room` as designed. This is the same isolate recycle that paged twice on start 6, now on a site member. The room
+check in `crate::load` is not shown wrong; the hosted row cannot test it while the threshold lives in an isolate. A
+hosted `Room` refusal needs the seam to outlive an isolate (in the member's storage) or a group whose SQLite really
+is within `STAGE_SHARE` of `SPLIT_AT`.
