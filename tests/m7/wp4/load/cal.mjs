@@ -23,6 +23,8 @@ const TAIL_MS = 130_000;
 /** `/start`'s begins at once, and the tries of each [guess: well under the account's subrequest limits, and a refusal
  *  that clears within a few seconds]. */
 const START_PAR = 24, START_TRIES = 5;
+/** How often a running client's alarm checks that its run is still in memory (`Bf62Load.alarm`). */
+const WATCHDOG_MS = 60_000;
 
 class Run {
   constructor(obj, spec) {
@@ -31,6 +33,7 @@ class Run {
     this.users = usersFor(spec.i, spec.n, spec.users);
     this.slots = new Slots();
     this.samples = []; this.errors = {}; this.refused = {}; this.inflight = new Set();
+    this.pairs = [];
     this.state = "waiting"; this.stopped = false; this.u = 0; this.c = 0; this.opened = 0; this.branches = 0; this.lags = [];
   }
   now() { return Date.now(); }
@@ -87,7 +90,11 @@ class Run {
     } else if (kind === "issue") {
       const k = this.opened++;
       const o = await call("issue", "POST", "/issues", { title: `cal issue ${this.spec.i}.${k}`, body: `opened under load ${g}` });
-      if (o.status === 201) await call("comment", "POST", `/issues/${o.body.number}/comments`, { body: `first comment on ${o.body.number}` });
+      if (o.status === 201) {
+        const c = await call("comment", "POST", `/issues/${o.body.number}/comments`, { body: `first comment on ${o.body.number}` });
+        // row.mjs `after` checks each pair's deliveries in order (BF-62's "a comment on #n is never delivered before #n opened").
+        if (c.status === 201) this.pairs.push({ n: o.body.number, comment: c.body.id });
+      }
     } else if (kind === "branch") {
       const b = `load/${this.spec.run}-${this.spec.i}-${this.branches++}`, main = this.spec.main;
       const ref = await call("ref", "POST", "/git/refs", { ref: `refs/heads/${b}`, sha: main });
@@ -111,7 +118,7 @@ class Run {
     this.startLateMs = this.now() - this.t0;
     this.state = "running";
     const lag = (async () => { while (this.live()) { const t = this.now(); await sleep(500); this.lags.push(this.now() - t - 500); } })();
-    const saver = (async () => { while (this.live()) { await sleep(30_000); if (this.live()) await this.flush(false).catch((e) => this.err(e)); } })();
+    const saver = (async () => { while (this.live()) { await sleep(this.spec.flushMs ?? 30_000); if (this.live()) await this.flush(false).catch((e) => this.err(e)); } })();
     // Each client sends at rate / n a second, evenly spaced from a random phase, so the fleet's sends do not line up.
     await sleep(this.t0 - this.now());
     let next = this.now() + Math.random() * 1000 * this.spec.n / this.spec.steps[0][0];
@@ -152,13 +159,15 @@ class Run {
   summary() {
     const w = this.slots.waits, l = this.lags, mx = (xs) => (xs.length ? Math.max(...xs) : 0);
     return { i: this.spec.i, state: this.state, startLateMs: this.startLateMs ?? null, cutAtTail: this.cutAtTail ?? null, users: this.users.length,
-      inflight: this.inflight.size, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
+      inflight: this.inflight.size, pairs: this.pairs, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
   }
   async flush(done) {
     const chunk = { run: this.spec.run, i: this.spec.i, seq: this.seq = (this.seq ?? 0) + 1, done, samples: this.samples, ...(done ? { summary: this.summary() } : {}) };
     this.samples = [];
     const gz = await new Response(new Blob([JSON.stringify(chunk)]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
-    await this.env.BUCKET.put(`runs/${this.spec.run}/${this.spec.i}/${String(chunk.seq).padStart(4, "0")}.json.gz`, gz);
+    // The boot: a client restarted by its watchdog alarm (`Bf62Load.alarm`) starts `seq` again, so its chunks must not
+    // overwrite the earlier boot's.
+    await this.env.BUCKET.put(`runs/${this.spec.run}/${this.spec.i}/${this.boot ?? 0}-${String(chunk.seq).padStart(5, "0")}.json.gz`, gz);
   }
 }
 
@@ -171,12 +180,20 @@ export class Bf62Load extends DurableObject {
     await this.ctx.storage.setAlarm(Math.max(Date.now(), spec.t0 - 20_000));
   }
   /** Starts the run and returns: an alarm handler runs 15 minutes at most; the run's fetches keep the object in
-   *  memory past that (Load34, measured 2026-11-20). */
+   *  memory past that (Load34, measured 2026-11-20). The alarm then fires every WATCHDOG_MS while the run lasts, so
+   *  an object reset under a long run (BF-62's full row: 2.4 h) starts it again from its stored spec as a new boot;
+   *  the commands it held in flight and the samples since its last flush are lost. */
   async alarm() {
-    if (this.run || (await this.ctx.storage.get("done"))) return;
+    if ((await this.ctx.storage.get("done")) || (await this.ctx.storage.get("stopped"))) return;
     const spec = await this.ctx.storage.get("spec");
     if (!spec) return;
+    if (Date.now() < spec.t0 + stepsMs(spec.steps)) await this.ctx.storage.setAlarm(Math.max(Date.now(), spec.t0) + WATCHDOG_MS);
+    if (this.run) return;
+    const boot = ((await this.ctx.storage.get("boot")) ?? -1) + 1;
+    await this.ctx.storage.put("boot", boot);
     this.run = new Run(this, spec);
+    // A later boot's command numbers and branch names start past the earlier boots', so its refs and tags are new.
+    this.run.boot = boot; this.run.c = this.run.branches = boot * 10_000_000;
     void this.run.go().catch((e) => { this.run.state = `failed ${String(e).slice(0, 120)}`; });
   }
   async progress() {
@@ -184,7 +201,8 @@ export class Bf62Load extends DurableObject {
     const spec = await this.ctx.storage.get("spec");
     return { state: (await this.ctx.storage.get("done")) ? "done" : !spec ? "idle" : spec.t0 < Date.now() ? "lost" : "waiting" };
   }
-  stop() { if (this.run) this.run.stopped = true; }
+  /** Kept in storage, so the watchdog never starts a stopped run again. */
+  async stop() { if (this.run) this.run.stopped = true; await this.ctx.storage.put("stopped", true); }
   async forget() { this.run = null; await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll(); }
 }
 

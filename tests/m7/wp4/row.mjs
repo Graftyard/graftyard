@@ -376,4 +376,76 @@ if (line === "before") {
   });
   ev({ write: { status: c.status, ms: c.ms, timing: c.timing, message: c.status === 201 ? undefined : String(c.body?.message ?? c.body).slice(0, 160) },
     voters: roles, leaderAfter: led, leaderWaitMs: led === null ? null : Date.now() - t, split, pass: c.status === 201 && c.ms < 2000 });
-} else throw new Error("line: before split after idle write");
+} else if (line === "slim") {
+  // BF-62's full row: the slim, unloaded, after `drive.mjs`'s load stopped (`tests/m7/results/m7-wp4-bf62.md`, "The
+  // full row's rate and cost"). Every SLIM_EVERY (10) minutes the leader's slim cursor and size, and the prefix's
+  // spend since this line began. The stage's plan is the slim's $7 to $10 plus idle's $6 to $7: past SLIM_WARN (17,
+  // the plan's high) projected over the whole pass (`plan.mjs` `slimProjected`) it pages the lead once, before the
+  // pass runs on, and past SLIM_PAGE (25.5, 150%) spent it pages again. Ends when the cursor is done (exit 0), or after
+  // SLIM_MAX_H (14) hours (exit 5).
+  const { slimProjected, slimShare } = await import("./load/plan.mjs");
+  const EVERY = Number(process.env.SLIM_EVERY ?? 10) * 60_000, MAX_H = Number(process.env.SLIM_MAX_H ?? 14);
+  const WARN = Number(process.env.SLIM_WARN ?? 17), PAGE = Number(process.env.SLIM_PAGE ?? 25.5);
+  const page = (msg) => {
+    ev({ page: msg });
+    if (process.env.MARKS) writeFileSync(process.env.MARKS, `${new Date().toISOString().replace(/\.\d+Z$/, "Z")} MARK PAGE: ${msg}\n`, { flag: "a" });
+  };
+  const t0 = Date.now(), usd0 = spend(), paged = new Set();
+  let done = false;
+  while (!done) {
+    const lead = await leaderOf(C).catch(() => null);
+    const v = lead === null ? {} : await size(lead);
+    const cur = v.split?.slim ?? null, share = slimShare(cur, seeded.rows);
+    done = cur?.done === true;
+    const usd = spend(), used = usd !== null && usd0 !== null ? +(usd - usd0).toFixed(2) : null;
+    const projected = used === null ? null : slimProjected(used, share);
+    ev({ slim: { min: +((Date.now() - t0) / 60_000).toFixed(1), lead, dbBytes: v.dbBytes ?? null, table: cur?.table ?? null, done, share: +share.toFixed(4),
+      spend: usd, used, projected, perHour: used === null ? null : +((used * 3_600_000) / Math.max(1, Date.now() - t0)).toFixed(2) } });
+    if (projected !== null && projected > WARN && !paged.has("warn")) { paged.add("warn"); page(`slim projected at $${projected} for the stage, past the plan's $${WARN}; $${used} spent at ${(share * 100).toFixed(0)}%`); }
+    if (used !== null && used > PAGE && !paged.has("page")) { paged.add("page"); page(`slim stage at $${used}, past $${PAGE} (150% of its plan)`); }
+    if (done) break;
+    if (Date.now() - t0 > MAX_H * 3_600_000) { ev({ timeout: `no slim end in ${MAX_H} h` }); process.exit(5); }
+    await sleep(EVERY);
+  }
+  ev({ summary: true, slimDone: true, hours: +((Date.now() - t0) / 3_600_000).toFixed(2) });
+} else if (line === "halfcheck") {
+  // BF-62's `MetaHalf` over every moved row (`tests/m7/results/m7-wp4-bf62.md`, "BF-62 after the verdict", plan 4):
+  // each `SLIM_KEEP` table paged to its end on every parent member through `/bench_seed {"halfcheck"}` (test-faults,
+  // `workers/site/src/split.rs`), HALF_N (2,000) rows a page, the members at once. A page that fails is tried again up
+  // to 10 times, 15 s apart. Passes when every page passed on a done pass (0 missing, twice, differ and kept) and each
+  // member filled every seeded comment (`seedrows.json`'s rows); exit 6 otherwise.
+  const TABLES = ["issue", "comment", "review", "release", "agent_task_meta"], N = Number(process.env.HALF_N ?? 2000);
+  const cols = ["rows", "slimmed", "filled", "missing", "twice", "differ", "kept"];
+  const one = async (s, table) => {
+    const c = Object.fromEntries(cols.map((k) => [k, 0]));
+    let after = [], pages = 0, notDone = 0, failed = 0;
+    const t = Date.now();
+    for (;;) {
+      let v = null;
+      for (let k = 0; k < 10; k++) {
+        v = (await voter(C, s, "/bench_seed", { halfcheck: { table, after, n: N } }, 120_000).catch((e) => ({ v: { error: String(e).slice(0, 200) } }))).v;
+        if (v?.count) break;
+        await sleep(15_000);
+      }
+      if (!v?.count) return { site: s, table, error: String(v?.error ?? JSON.stringify(v)).slice(0, 200), pages, ...c };
+      pages++;
+      for (const k of cols) c[k] += v.count[k];
+      if (!v.done) notDone++;
+      if (!v.pass) failed++;
+      if (v.next === null) break;
+      after = v.next;
+    }
+    return { site: s, table, pages, failed, notDone, ...c, s: +((Date.now() - t) / 1000).toFixed(1) };
+  };
+  const per = (await Promise.all([0, 1, 2].map(async (s) => {
+    const out = [];
+    for (const t of TABLES) { const r = await one(s, t); ev({ half: r }); out.push(r); }
+    return out;
+  }))).flat();
+  const comments = per.filter((r) => r.table === "comment");
+  const pass = per.every((r) => !r.error && r.failed === 0 && r.notDone === 0 && r.missing + r.twice + r.differ + r.kept === 0)
+    && comments.length === 3 && comments.every((r) => r.filled >= seeded.rows);
+  const sum = Object.fromEntries(cols.map((k) => [k, per.reduce((a, r) => a + (r[k] ?? 0), 0)]));
+  ev({ summary: true, pass, seededRows: seeded.rows, ...sum, pages: per.reduce((a, r) => a + r.pages, 0), errors: per.filter((r) => r.error).length });
+  if (!pass) process.exit(6);
+} else throw new Error("line: before split after idle write slim halfcheck");

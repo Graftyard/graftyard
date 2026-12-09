@@ -2104,6 +2104,8 @@ It also builds managed mode's agents account per cell with per-tenant App keys (
 
 **BF-62's $0 pieces (2026-12-06, branch `bf62-client`, the lead's GO, `tests/m7/results/m7-wp4-bf62.md`, "BF-62's $0 pieces"):** a Worker load client (`tests/m7/wp4/load/`): N Durable Object clients send BF-62's mix in rate steps, each as its share of many users, so no actor passes `DEMOTE_PER_MIN`. `users.mjs` mints the users and joins them to the repository as collaborators. The whole-table `MetaHalf` check is `graftyard_git::split::check_page` with a test-faults `/bench_seed {"halfcheck"}` route; natively it fills every moved row of a split parent with committed, edited and deleted rows, and counts each planted fault once. The calibration row (`run7.sh cal`) runs on a fresh `graft-m7cal` prefix.
 
+**BF-62's full row, its driver at $0 (2026-12-09, branch `bf62-full`, `tests/m7/results/m7-wp4-bf62.md`, "BF-62's full row: the driver and its local bed"):** the load runs at 50/s with no `splitAt` or `force` until 5 minutes after `MetaDropped` (`drive.mjs` UNTIL=dropped). Then come the unloaded slim with its spend watch (`row.mjs slim`) and the whole-table `MetaHalf` over every moved row on every member (`row.mjs halfcheck`). `run7.sh` pages the lead at 150% of each stage's plan. In a local bed at 451 MB a member on tmpfs, the leader crossed its split size on its own under the client's load with 0 503s, the load stopped 1.1 minutes after `MetaDropped`, and `halfcheck` passed: 451,626 slimmed rows filled on three members, 0 missing, twice, differ or kept. Next: the hosted row on `graft-m7full` at the $130 stop (FRAME.md, 2026-12-09), on the lead's GO.
+
 **Acceptance.**
 
 | Row | Measurement | Pass | Fail |
