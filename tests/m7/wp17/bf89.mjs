@@ -193,7 +193,18 @@ async function writes(tag) {
   return { comment: c.body.id, issue: o.body.number, title };
 }
 // A time between two entries: what came before has committed and what comes after commits after it.
-async function mark() { await sleep(1500); const t = Date.now(); await sleep(1500); return t; }
+// t is on the leader's clock, which stamps each entry's `at` and which `index_at` compares t against: 500 ms after the
+// last committed entry, and 2 s pass before anything else is written. The runner's clock is no stand-in: the first
+// hosted try's orb ran 7.4 s behind Cloudflare, so its t fell before the two branches it was meant to follow.
+async function mark() {
+  await sleep(1500);
+  const l = await leader();
+  const applied = (await member(l, "/status"))?.applied;
+  const e = (await member(l, `/log?from=${applied}&n=1`))?.[0];
+  must(e?.committed && e.at > 0, `no committed entry at ${applied} to take t from: ${JSON.stringify(e).slice(0, 200)}`);
+  await sleep(2000);
+  return e.at + 500;
+}
 
 // ---- reads ----
 const tiers = (at) => all("/fold", at ? { at } : {});

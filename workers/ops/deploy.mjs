@@ -164,6 +164,9 @@ if (executor) {
     cfg.triggers = { crons: ["* * * * *"] };
   } else {
     cfg.triggers = { crons: [cron] };
+    // An every-minute trigger runs the executor on the minutes OPS_EXEC_EVERY_MIN divides (`jobs`), 5 when unset:
+    // BF-39's `* * * * *` means every minute, so the cadence is bound here too, not only with a pager.
+    if (cron === "* * * * *") cfg.vars.OPS_EXEC_EVERY_MIN = String(executor.exec_every_min ?? 1);
   }
 }
 if (agents) {
