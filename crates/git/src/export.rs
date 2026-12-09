@@ -409,18 +409,31 @@ pub enum Route {
         from: Index,
         limit: u64,
     },
+    /// `part: None` is the snapshot as a member installs it, every object framed. `Some` is a resumable read of the
+    /// same snapshot (F242): `SnapPart::List` answers its objects' keys and lengths, `SnapPart::Object` one object's
+    /// raw bytes from an offset.
     Snapshots {
         chain: ChainId,
         at: Index,
+        part: Option<SnapPart>,
     },
     /// A pack's network comes with it (`?network=<id>`): every pack key starts with its network, so the edge reads
-    /// the pack and its `Committed` marker by key, and the scope check names the network's chain.
+    /// the pack and its `Committed` marker by key, and the scope check names the network's chain. `from` is the first
+    /// byte served (`?from=`, 0 by default), so a copy that stopped mid-pack resumes there (F242).
     Pack {
         network: graftyard_types::NetworkId,
         id: PackId,
+        from: u64,
     },
     /// `DELETE export/token`: the token revokes itself.
     RevokeToken,
+}
+
+/// A resumable snapshot read (`Route::Snapshots`): `?list=1`, or `?key=<object key>&from=<byte>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SnapPart {
+    List,
+    Object { key: R2Key, from: u64 },
 }
 
 /// Why an export request fails, as the design's status codes.
@@ -470,6 +483,12 @@ impl Route {
             ok.then(|| v.parse().ok()).flatten().map(Index).ok_or_else(|| ExportError::BadCursor(format!("{k} {v:?}")))
         };
         let chain = |c: &str| c.parse::<ChainId>().map_err(|_| ExportError::BadCursor(format!("chain {c:?}")));
+        // A byte offset: absent is 0.
+        let offset = |v: Option<&str>| -> Result<u64, ExportError> {
+            let Some(v) = v else { return Ok(0) };
+            let ok = !v.is_empty() && v.len() <= 19 && v.bytes().all(|b| b.is_ascii_digit());
+            ok.then(|| v.parse().ok()).flatten().ok_or_else(|| ExportError::BadCursor(format!("from {v:?}")))
+        };
         let parts: Vec<&str> = rest.split('/').collect();
         let route = match parts.as_slice() {
             ["", "batches"] => {
@@ -493,7 +512,18 @@ impl Route {
                 }
                 Route::Entries { chain: chain(c)?, from, limit }
             }
-            ["", "chains", c, "snapshots"] => Route::Snapshots { chain: chain(c)?, at: index("at", q("at"))? },
+            ["", "chains", c, "snapshots"] => {
+                let part = match (q("list"), q("key")) {
+                    (None, None) => None,
+                    (Some("1"), None) => Some(SnapPart::List),
+                    (None, Some(k)) => Some(SnapPart::Object {
+                        key: k.parse().map_err(|_| ExportError::BadCursor(format!("key {k:?}")))?,
+                        from: offset(q("from"))?,
+                    }),
+                    _ => return Err(ExportError::BadCursor("list=1 or key=, not both".into())),
+                };
+                Route::Snapshots { chain: chain(c)?, at: index("at", q("at"))?, part }
+            }
             ["", "packs", id] => {
                 let n = q("network").ok_or_else(|| ExportError::BadCursor("network is required".into()))?;
                 let ok = !n.is_empty() && n.len() <= 19 && n.bytes().all(|b| b.is_ascii_digit());
@@ -502,7 +532,8 @@ impl Route {
                     .flatten()
                     .map(|v| graftyard_types::NetworkId(graftyard_types::DbId(v)))
                     .ok_or_else(|| ExportError::BadCursor(format!("network {n:?}")))?;
-                Route::Pack { network, id: id.parse().map_err(|_| ExportError::BadCursor(format!("pack id {id:?}")))? }
+                let id = id.parse().map_err(|_| ExportError::BadCursor(format!("pack id {id:?}")))?;
+                Route::Pack { network, id, from: offset(q("from"))? }
             }
             ["", "token"] => Route::RevokeToken,
             _ => return Err(ExportError::NotFound),
@@ -609,6 +640,30 @@ pub fn archive_holding(keys: &[R2Key], chain: ChainId, from: Index) -> Option<(I
 /// The digest a client checks a pack against: `X-Graftyard-Checksum`, the `PackRef.checksum`'s hex.
 pub fn checksum_header(d: &Digest) -> String {
     d.hex()
+}
+
+/// One line of a snapshot's listing (`SnapPart::List`): the object's 8-byte big-endian length, then its key.
+pub fn snapshot_listing(key: &R2Key, len: u64) -> Vec<u8> {
+    let mut b = len.to_be_bytes().to_vec();
+    b.extend_from_slice(key.to_string().as_bytes());
+    b
+}
+
+/// A listing line's key and length; `None` for a line that is not one.
+pub fn parse_listing(line: &[u8]) -> Option<(R2Key, u64)> {
+    let (len, key) = line.split_at_checked(8)?;
+    Some((std::str::from_utf8(key).ok()?.parse().ok()?, u64::from_be_bytes(len.try_into().ok()?)))
+}
+
+/// The object `key` names among the snapshot's `keys` (`snapshot_at`'s pick): any other key is 404, so a part read
+/// serves only what the snapshot read would.
+pub fn snapshot_part_key<'a>(keys: &'a [R2Key], key: &R2Key) -> Result<&'a R2Key, ExportError> {
+    keys.iter().find(|k| *k == key).ok_or(ExportError::NotFound)
+}
+
+/// A byte offset past the object's end: 422, as any other bad cursor.
+pub fn past(from: u64, len: u64) -> ExportError {
+    ExportError::BadCursor(format!("from {from} is past the object's {len} bytes"))
 }
 
 /// What a member, learner, or archive gives the export endpoints. The edge implements it over a follower's reads and
@@ -1102,19 +1157,34 @@ pub fn serve(
             });
             Ok(reply(body, next))
         }
-        Route::Snapshots { chain, at } => {
+        Route::Snapshots { chain, at, part } => {
             let keys = snapshot_at(&src.snapshots(*chain), *chain, *at).ok_or(ExportError::NotFound)?;
+            let object = |k: &R2Key| src.object(k).ok_or_else(|| ExportError::Gone(format!("{k} is gone")));
             let mut body = Vec::new();
-            for k in &keys {
-                let bytes = src.object(k).ok_or_else(|| ExportError::Gone(format!("{k} is gone")))?;
-                frame(&mut body, k.to_string().as_bytes());
-                frame(&mut body, &bytes);
+            match part {
+                None => {
+                    for k in &keys {
+                        frame(&mut body, k.to_string().as_bytes());
+                        frame(&mut body, &object(k)?);
+                    }
+                }
+                Some(SnapPart::List) => {
+                    for k in &keys {
+                        frame(&mut body, &snapshot_listing(k, object(k)?.len() as u64));
+                    }
+                }
+                Some(SnapPart::Object { key, from }) => {
+                    let k = snapshot_part_key(&keys, key)?;
+                    let bytes = object(k)?;
+                    body = bytes.get(*from as usize..).ok_or_else(|| past(*from, bytes.len() as u64))?.to_vec();
+                }
             }
             Ok(reply(body, None))
         }
-        Route::Pack { network, id } => {
+        Route::Pack { network, id, from } => {
             let (sum, bytes) = src.pack(*network, *id).ok_or(ExportError::NotFound)?;
-            Ok(ExportReply { body: bytes, next: None, checksum: Some(checksum_header(&sum)) })
+            let body = bytes.get(*from as usize..).ok_or_else(|| past(*from, bytes.len() as u64))?.to_vec();
+            Ok(ExportReply { body, next: None, checksum: Some(checksum_header(&sum)) })
         }
         Route::RevokeToken => Err(ExportError::Method),
     }
@@ -1490,7 +1560,7 @@ mod tests {
         assert!(!batches_take(BATCHES_PAGE, 0));
         assert!(batches_take(3, BATCHES_PAGE_BYTES - 1));
         assert!(!batches_take(3, BATCHES_PAGE_BYTES));
-        let pack = Route::Pack { network: NetworkId(DbId(9)), id: PackId(graftyard_types::Ulid(1)) };
+        let pack = Route::Pack { network: NetworkId(DbId(9)), id: PackId(graftyard_types::Ulid(1)), from: 0 };
         assert_eq!(in_scope(&pack, &|c| c != ChainId::Network(NetworkId(DbId(9)))), Err(ExportError::NotFound));
         assert_eq!(in_scope(&pack, &|_| true), Ok(()));
         let feed = Route::Batches { after: FeedPosition::default() };
@@ -1633,14 +1703,56 @@ mod tests {
         );
         assert_eq!(
             p("GET", "/api/graftyard/v1/export/chains/repo:9/snapshots", &[("at", "400")]),
-            Ok(Route::Snapshots { chain: repo(9), at: Index(400) })
+            Ok(Route::Snapshots { chain: repo(9), at: Index(400), part: None })
         );
         let id = PackId(graftyard_types::Ulid(0x0190_0000_0000_0000_0000_0000_0000_0042));
         assert_eq!(
             p("GET", &format!("/api/graftyard/v1/export/packs/{id}"), &[("network", "77")]),
-            Ok(Route::Pack { network: NetworkId(DbId(77)), id })
+            Ok(Route::Pack { network: NetworkId(DbId(77)), id, from: 0 })
         );
         assert_eq!(p("DELETE", "/api/graftyard/v1/export/token", &[]), Ok(Route::RevokeToken));
+        // F242's resumable reads: a pack from a byte, a snapshot's listing, and one snapshot object from a byte.
+        assert_eq!(
+            p("GET", &format!("/api/graftyard/v1/export/packs/{id}"), &[("network", "77"), ("from", "8388608")]),
+            Ok(Route::Pack { network: NetworkId(DbId(77)), id, from: 8_388_608 })
+        );
+        assert_eq!(
+            p("GET", "/api/graftyard/v1/export/chains/repo:9/snapshots", &[("at", "400"), ("list", "1")]),
+            Ok(Route::Snapshots { chain: repo(9), at: Index(400), part: Some(SnapPart::List) })
+        );
+        let key = R2Key::Snapshot {
+            chain: repo(9),
+            tier: Tier::Core,
+            from: Index(0),
+            to: Index(400),
+            digest: Digest([4; 32]),
+        };
+        let k = key.to_string();
+        assert_eq!(
+            p("GET", "/api/graftyard/v1/export/chains/repo:9/snapshots", &[("at", "400"), ("key", &k), ("from", "5")]),
+            Ok(Route::Snapshots {
+                chain: repo(9),
+                at: Index(400),
+                part: Some(SnapPart::Object { key: key.clone(), from: 5 })
+            })
+        );
+        for query in [
+            &[("at", "400"), ("list", "2")][..],
+            &[("at", "400"), ("list", "1"), ("key", &k)],
+            &[("at", "400"), ("key", "not/a/key")],
+            &[("at", "400"), ("key", &k), ("from", "-1")],
+        ] {
+            assert_eq!(
+                p("GET", "/api/graftyard/v1/export/chains/repo:9/snapshots", query).map_err(|e| e.status()),
+                Err(422),
+                "{query:?}"
+            );
+        }
+        assert_eq!(
+            p("GET", &format!("/api/graftyard/v1/export/packs/{id}"), &[("network", "77"), ("from", "x")])
+                .map_err(|e| e.status()),
+            Err(422)
+        );
         for (path, query) in [
             ("/api/graftyard/v1/export/batches", &[("after", "3")][..]),
             ("/api/graftyard/v1/export/batches", &[("after", "3.-1")]),
@@ -1740,5 +1852,54 @@ mod tests {
         );
         assert_eq!(snapshot_at(&keys, repo(1), Index(300)), Some(vec![snap(repo(1), Tier::Core, 300)]));
         assert_eq!(snapshot_at(&keys, repo(1), Index(99)), None);
+    }
+
+    /// The resumable snapshot and pack reads serve the same bytes as the whole reads: the listing names exactly the
+    /// objects `snapshot_at` picks with their lengths, an object read from a byte is that object's tail, a key the
+    /// pick does not hold is 404 even when the source has it, and an offset past the end is 422.
+    #[test]
+    fn part_reads_serve_the_whole_reads_tails() {
+        let snap = |tier, to: u64| R2Key::Snapshot {
+            chain: repo(1),
+            tier,
+            from: Index(0),
+            to: Index(to),
+            digest: Digest([to as u8; 32]),
+        };
+        let (core, meta, old) = (snap(Tier::Core, 200), snap(Tier::Metadata, 200), snap(Tier::Core, 100));
+        let src = Prefetched {
+            snapshots: vec![core.clone(), meta.clone(), old.clone()],
+            snapshot_bytes: [
+                (core.clone(), b"core rows".to_vec()),
+                (meta.clone(), b"meta".to_vec()),
+                (old.clone(), b"older".to_vec()),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        let get =
+            |part| serve(&Route::Snapshots { chain: repo(1), at: Index(250), part }, &|_| true, &src, 0, "https://h");
+        let listed: Vec<(R2Key, u64)> = unframe(&get(Some(SnapPart::List)).unwrap().body)
+            .unwrap()
+            .iter()
+            .map(|l| parse_listing(l).unwrap())
+            .collect();
+        assert_eq!(listed, vec![(core.clone(), 9), (meta.clone(), 4)]);
+        assert_eq!(get(Some(SnapPart::Object { key: core.clone(), from: 0 })).unwrap().body, b"core rows");
+        assert_eq!(get(Some(SnapPart::Object { key: core.clone(), from: 5 })).unwrap().body, b"rows");
+        assert_eq!(get(Some(SnapPart::Object { key: core.clone(), from: 9 })).unwrap().body, b"");
+        assert_eq!(get(Some(SnapPart::Object { key: core.clone(), from: 10 })).map_err(|e| e.status()), Err(422));
+        assert_eq!(
+            get(Some(SnapPart::Object { key: old, from: 0 })).map_err(|e| e.status()),
+            Err(404),
+            "not the pick at 250"
+        );
+        // The whole read still frames every object as before.
+        let whole = unframe(&get(None).unwrap().body).unwrap();
+        assert_eq!(
+            whole,
+            vec![core.to_string().into_bytes(), b"core rows".to_vec(), meta.to_string().into_bytes(), b"meta".to_vec()]
+        );
     }
 }

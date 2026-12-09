@@ -269,14 +269,14 @@ fn bf49_vault_pulls_every_endpoint_then_the_revoked_jti_is_refused_within_read_c
     let feed = Route::Batches { after: FeedPosition::default() };
     assert_eq!(export::serve(&feed, &covers, &inst, at.0, ROOT).map(|_| ()).map_err(|e| e.status()), Err(404));
     assert_eq!(
-        export::serve(&Route::Pack { network: NetworkId(DbId(77)), id: foreign }, &covers, &inst, at.0, ROOT)
+        export::serve(&Route::Pack { network: NetworkId(DbId(77)), id: foreign, from: 0 }, &covers, &inst, at.0, ROOT)
             .map(|_| ())
             .map_err(|e| e.status()),
         Err(404)
     );
     // Its own network's pack is served as on main until the network forks to another owner, whose private objects
     // the pack may hold; then only the install's token reads it (DECISIONS "`fork-pack-scope`").
-    let own = Route::Pack { network: NetworkId(DbId(1)), id: pack };
+    let own = Route::Pack { network: NetworkId(DbId(1)), id: pack, from: 0 };
     for (forked, scope, ok) in [
         (false, org_claims.scope, true),
         (true, org_claims.scope, false),

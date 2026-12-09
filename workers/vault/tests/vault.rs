@@ -8,18 +8,20 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use futures_executor::block_on;
+use graftyard_fold::{
+    Meta, Row, SnapshotFrame, SnapshotTrailer, Stored as Rowed, Val, add_row, digest_with, encode_frames,
+};
 use graftyard_git::export::{self, ChangeBatch, ExportObject, ExportSource, FeedPosition, FeedState, Route, StoredLog};
 use graftyard_git::gc::{Collect, GcEvent, REPO_FORMAT_GC_GUARD};
 use graftyard_git::pack::{Archived, Compacted, PackId, PackRef, Promoted};
 use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent};
 use graftyard_git::{CONSUMED_KEEP, R2Key};
-use graftyard_raft::{EntryBody, LogEntry, Term, TierSet, codec};
+use graftyard_raft::{EntryBody, Format, LogEntry, Term, TierSet, codec};
 use graftyard_types::{
-    AccountId, ChainId, DbId, Digest, Index, NetworkId, RepoId, RequestId, SiteSet, Tier, Timestamp, TokenShard, Ulid,
+    AccountId, ChainId, DbId, Digest, Index, NetworkId, ReleaseId, RepoId, RequestId, SiteSet, Tier, Timestamp,
+    TokenShard, Ulid,
 };
-use graftyard_vault::{
-    Copied, Got, Held, Host, LOCK_DAYS, PackCheck, SnapPart, SnapshotReader, Taken, VaultState, pass, put_once, taken,
-};
+use graftyard_vault::{Chunks, Got, Held, Host, LOCK_DAYS, Taken, VaultState, pass, taken};
 use sha2::{Digest as _, Sha256};
 use smallvec::SmallVec;
 
@@ -56,6 +58,49 @@ fn push(i: u64, pack: Option<PackRef>) -> RepoEvent {
     RepoEvent::Refs { push: RequestId(Ulid(u128::from(i))), actor: None, updates: Vec::new(), pack }
 }
 
+/// A snapshot object as a member writes it: a frame stream of `rows` rows of `chain`'s core tier at `to`, ten to a
+/// frame, whose trailer folds to the digest its key names. `rows` 0 is an empty tier.
+fn snapshot_object(chain: ChainId, to: u64, rows: u64) -> (R2Key, Vec<u8>) {
+    let schema = graftyard_git::tiers::CORE;
+    let table = schema.tables.iter().find(|t| !t.key.is_empty()).unwrap().name;
+    let all: Vec<Row> = (0..rows)
+        .map(|n| Row {
+            key: vec![Val::Int(n as i64)],
+            written: Index(1),
+            cols: vec![Val::Text(format!("{chain} {n}").into())],
+        })
+        .collect();
+    let mut sum = [0u8; 32];
+    for r in &all {
+        add_row(&mut sum, table, &r.key, &Rowed { written: r.written, cols: r.cols.clone() });
+    }
+    let meta = Meta {
+        applied: Index(to),
+        term: Term(1),
+        at: Timestamp(T0),
+        last: Digest([9; 32]),
+        sum,
+        snap: None,
+        snap_sum: [0; 32],
+    };
+    let digest = digest_with(&schema, &meta, &sum);
+    let mut frames: Vec<SnapshotFrame> =
+        all.chunks(10).map(|c| SnapshotFrame::Rows { table: table.into(), rows: c.to_vec() }).collect();
+    frames.push(SnapshotFrame::End(SnapshotTrailer {
+        chain,
+        tier: Tier::Core,
+        to: Index(to),
+        term: Term(1),
+        entry: Digest([9; 32]),
+        at: Timestamp(T0),
+        fold_digest: digest,
+        release: ReleaseId([1; 32]),
+        format: Format { family: 0x20, version: 1 },
+        rows,
+    }));
+    (R2Key::Snapshot { chain, tier: Tier::Core, from: Index(0), to: Index(to), digest }, encode_frames(&frames))
+}
+
 /// The install, as its followers, buckets, and feed hold it. `first` is a chain's first stored index (archived and
 /// dropped below it unless `archived`).
 #[derive(Default)]
@@ -74,6 +119,13 @@ struct Install {
 }
 
 impl Install {
+    /// Writes `snapshot_object` and answers its key.
+    fn snapshot(&mut self, chain: ChainId, to: u64, rows: u64) -> R2Key {
+        let (key, body) = snapshot_object(chain, to, rows);
+        self.snapshots.insert(key.clone(), body);
+        key
+    }
+
     fn add(&mut self, chain: ChainId, row: Vec<u8>) {
         self.logs.entry(chain).or_default().push(row);
     }
@@ -154,8 +206,35 @@ struct Vault<'a> {
     race: Cell<bool>,
     refused_deletes: Cell<u32>,
     probes: RefCell<Vec<String>>,
-    /// The network of each pack copy tried, in order.
+    /// The network of each pack copy read, in order.
     copied: RefCell<Vec<NetworkId>>,
+    /// Every copy read's path and query, in order.
+    opened: RefCell<Vec<String>>,
+    /// Multipart uploads by id: the key, the `sha256` metadata, and each part by number with its etag.
+    uploads: RefCell<BTreeMap<String, Upload>>,
+    aborted: Cell<u32>,
+    /// A copy's part size, and how far each uploaded part moves the clock, so a test runs a pass out of budget.
+    part: Cell<usize>,
+    tick: Cell<u64>,
+    /// Bytes a copy read serves before it breaks off.
+    cut: Cell<Option<usize>>,
+}
+
+/// An upload under way in the model bucket.
+#[derive(Clone, Debug, Default)]
+struct Upload {
+    key: String,
+    sha: Option<String>,
+    parts: BTreeMap<u16, (String, Vec<u8>)>,
+}
+
+/// A copy read's body, in chunks of 5 bytes; an `Err` after `cut` bytes.
+struct Body(std::vec::IntoIter<Result<Vec<u8>, String>>);
+
+impl Chunks for Body {
+    async fn next(&mut self) -> Option<Result<Vec<u8>, String>> {
+        self.0.next()
+    }
 }
 
 impl<'a> Vault<'a> {
@@ -172,6 +251,12 @@ impl<'a> Vault<'a> {
             refused_deletes: Cell::new(0),
             probes: RefCell::default(),
             copied: RefCell::default(),
+            opened: RefCell::default(),
+            uploads: RefCell::default(),
+            aborted: Cell::new(0),
+            part: Cell::new(64),
+            tick: Cell::new(0),
+            cut: Cell::new(None),
         }
     }
 
@@ -224,60 +309,73 @@ impl Host for Vault<'_> {
             Err(s) => Got::Status(s),
         })
     }
-    async fn copy_pack(&self, network: NetworkId, id: PackId, checksum: Digest, bytes: u64) -> Result<Copied, String> {
-        self.copied.borrow_mut().push(network);
-        if self.revoked_packs.get() {
-            return Ok(Copied::Status(401));
-        }
-        // As the Worker: HEAD first, so a pack already held is never fetched again.
-        let key = graftyard_vault::pack_key(network, id);
-        match taken(self.head(&key).await?, bytes, Some(&checksum)) {
-            Taken::Same => return Ok(Copied::Exists),
-            Taken::Different(why) => return Ok(Copied::Corrupt(format!("{key} holds another object: {why}"))),
-            Taken::Absent => {}
-        }
-        if self.inst.borrow().lost.contains(&id) {
-            return Ok(Copied::Status(410));
-        }
-        let body = match self.serve(&format!("packs/{id}?network={}", network.0.0)) {
-            Ok(r) => r.body,
-            Err(s) => return Ok(Copied::Status(s)),
-        };
-        let mut check = PackCheck::new(checksum, bytes);
-        for c in body.chunks(3) {
-            if !check.push(c) {
-                break;
+    type Body = Body;
+    async fn open(&self, path: &str) -> Result<Result<Body, u16>, String> {
+        self.opened.borrow_mut().push(path.to_string());
+        if let Some(rest) = path.strip_prefix("packs/") {
+            let (id, q) = rest.split_once("?network=").unwrap();
+            let net: i64 = q.split('&').next().unwrap().parse().unwrap();
+            self.copied.borrow_mut().push(NetworkId(DbId(net)));
+            if self.revoked_packs.get() {
+                return Ok(Err(401));
+            }
+            if self.inst.borrow().lost.contains(&id.parse().unwrap()) {
+                return Ok(Err(410));
             }
         }
-        if let Err(e) = check.done() {
-            return Ok(Copied::Corrupt(e));
-        }
-        Ok(if put_once(self, &key, &body).await? { Copied::Stored } else { Copied::Exists })
+        let body = match self.serve(path) {
+            Ok(r) => r.body,
+            Err(s) => return Ok(Err(s)),
+        };
+        let mut chunks: Vec<Result<Vec<u8>, String>> = match self.cut.take() {
+            Some(n) if n < body.len() => {
+                let mut c: Vec<_> = body[..n].chunks(5).map(|c| Ok(c.to_vec())).collect();
+                c.push(Err("the connection broke".into()));
+                c
+            }
+            _ => body.chunks(5).map(|c| Ok(c.to_vec())).collect(),
+        };
+        chunks.shrink_to_fit();
+        Ok(Ok(Body(chunks.into_iter())))
     }
-    async fn copy_snapshot(&self, chain: ChainId, at: Index) -> Result<Copied, String> {
-        let body = match self.serve(&format!("chains/{chain}/snapshots?at={}", at.0)) {
-            Ok(r) => r.body,
-            Err(s) => return Ok(Copied::Status(s)),
-        };
-        let mut rd = SnapshotReader::default();
-        let (mut out, mut key, mut buf) = (Copied::Exists, String::new(), Vec::new());
-        for c in body.chunks(5) {
-            for p in rd.push(c)? {
-                match p {
-                    SnapPart::Start { key: k, .. } => (key, buf) = (k, Vec::new()),
-                    SnapPart::Bytes(b) => buf.extend(b),
-                    SnapPart::End { ok } => {
-                        if !ok || !graftyard_vault::snapshot_of(&key, chain) {
-                            return Ok(Copied::Corrupt(key));
-                        }
-                        if put_once(self, &key, &buf).await? {
-                            out = Copied::Stored;
-                        }
-                    }
-                }
-            }
+    fn part_bytes(&self) -> usize {
+        self.part.get()
+    }
+    async fn up_start(&self, key: &str, sha256: Option<&Digest>) -> Result<String, String> {
+        let id = format!("u{}", self.uploads.borrow().len() + self.aborted.get() as usize);
+        let up = Upload { key: key.into(), sha: sha256.map(Digest::hex), parts: BTreeMap::new() };
+        self.uploads.borrow_mut().insert(id.clone(), up);
+        Ok(id)
+    }
+    async fn up_part(&self, key: &str, upload: &str, n: u16, body: Vec<u8>) -> Result<String, String> {
+        self.now.set(self.now.get() + self.tick.get());
+        let mut ups = self.uploads.borrow_mut();
+        let up = ups.get_mut(upload).filter(|u| u.key == key).ok_or("NoSuchUpload")?;
+        let etag = sum(&body).hex();
+        up.parts.insert(n, (etag.clone(), body));
+        Ok(etag)
+    }
+    async fn up_complete(&self, key: &str, upload: &str, parts: &[(u16, String)]) -> Result<(), String> {
+        let up = self.uploads.borrow().get(upload).filter(|u| u.key == key).cloned().ok_or("NoSuchUpload")?;
+        let mut body = Vec::new();
+        for (n, etag) in parts {
+            let (e, b) = up.parts.get(n).ok_or("InvalidPart")?;
+            assert_eq!(e, etag, "part {n}'s etag");
+            body.extend_from_slice(b);
         }
-        Ok(out)
+        let mut b = self.bucket.borrow_mut();
+        if b.contains_key(key) {
+            self.refused_puts.set(self.refused_puts.get() + 1);
+            return Err("409 ObjectLockedByBucketPolicy".into());
+        }
+        b.insert(key.into(), (body, self.now.get(), up.sha));
+        self.uploads.borrow_mut().remove(upload);
+        Ok(())
+    }
+    async fn up_abort(&self, _key: &str, upload: &str) {
+        if self.uploads.borrow_mut().remove(upload).is_some() {
+            self.aborted.set(self.aborted.get() + 1);
+        }
     }
     async fn pack_status(&self, network: NetworkId, id: PackId) -> Result<u16, String> {
         self.probes.borrow_mut().push(id.to_string());
@@ -395,13 +493,9 @@ fn the_vault_keeps_every_chain_s_every_entry_once_with_its_packs_and_snapshots()
     let net1 = NetworkId(DbId(1));
     let pack = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
     let bytes = |n: u128| format!("PACK pack {n} of repo 1").into_bytes();
-    let snap = |chain, to: u64| R2Key::Snapshot {
-        chain,
-        tier: Tier::Core,
-        from: Index(0),
-        to: Index(to),
-        digest: Digest([4; 32]),
-    };
+    let snap1 = inst.borrow_mut().snapshot(r1, 3, 25);
+    // repo:6 was archived below 21 and dropped before the feed carried it, with a snapshot at 15 standing in.
+    let snap6 = inst.borrow_mut().snapshot(repo(6), 15, 3);
     let system =
         [ChainId::Release, ChainId::Ids, ChainId::Tokens(TokenShard(9)), ChainId::Identity(AccountId(DbId(7100002)))];
     {
@@ -412,12 +506,9 @@ fn the_vault_keeps_every_chain_s_every_entry_once_with_its_packs_and_snapshots()
         // Pack 5's served bytes are not the entry's: a corrupt copy at the install.
         i.packs.insert(pack(5), (net1, b"PACK not these bytes".to_vec()));
         i.lost.insert(pack(6));
-        i.snapshots.insert(snap(r1, 3), b"core rows at 3".to_vec());
-        // repo:5 was archived below 11 before the feed carried it, its archive objects still served; repo:6 below 21
-        // and dropped, with a snapshot at 15 standing in.
+        // repo:5 was archived below 11 before the feed carried it, its archive objects still served.
         i.first.insert(repo(5), (11, true));
         i.first.insert(repo(6), (21, false));
-        i.snapshots.insert(snap(repo(6), 15), b"repo 6 at 15".to_vec());
         i.fill(repo(5), 25);
         i.fill(repo(6), 30);
     }
@@ -434,7 +525,7 @@ fn the_vault_keeps_every_chain_s_every_entry_once_with_its_packs_and_snapshots()
             0 => vec![push(next, Some(stored(pack(1), &bytes(1)))), push(next + 100, Some(stored(pack(2), &bytes(2))))],
             1 => vec![push(next, None)],
             2 => vec![RepoEvent::Archived(Archived {
-                key: snap(r1, 3),
+                key: snap1.clone(),
                 from: Index(0),
                 to: Index(3),
                 from_at: Timestamp(now),
@@ -483,7 +574,10 @@ fn the_vault_keeps_every_chain_s_every_entry_once_with_its_packs_and_snapshots()
     }
     assert_eq!(st.missed, 2, "pack 5 (bad bytes) and pack 6 (410)");
     // Snapshots: repo:1's, and repo:6's stand-in for its dropped entries 1..=20.
-    assert_eq!(v.keys("snapshot/"), vec![snap(r1, 3).to_string(), snap(repo(6), 15).to_string()]);
+    assert_eq!(v.keys("snapshot/"), vec![snap1.to_string(), snap6.to_string()]);
+    for k in [&snap1, &snap6] {
+        assert_eq!(v.bucket.borrow()[&k.to_string()].0, inst.borrow().snapshots[k], "{k} byte for byte");
+    }
     assert!(st.copies.is_empty() && st.backfill.is_empty(), "nothing owed: {:?} {:?}", st.copies, st.backfill);
     assert_eq!(st.undecoded, 0);
     assert_eq!(v.keys("entries/repo:5/").len(), 1, "repo:5's 1..=10 filled by the entries endpoint, in one page");
@@ -752,12 +846,10 @@ fn a_pass_rerun_from_an_older_state_moves_on_over_locked_objects_and_stores_noth
     let net = NetworkId(DbId(1));
     let id = PackId(Ulid((u128::from(T0) << 80) | 1));
     let body = b"PACK one".to_vec();
-    let snap =
-        R2Key::Snapshot { chain: repo(1), tier: Tier::Core, from: Index(0), to: Index(2), digest: Digest([4; 32]) };
+    let snap = inst.borrow_mut().snapshot(repo(1), 2, 4);
     {
         let mut i = inst.borrow_mut();
         i.packs.insert(id, (net, body.clone()));
-        i.snapshots.insert(snap.clone(), b"core rows at 2".to_vec());
         // repo:5 first carried past index 1, so the pass fills entries/ too.
         i.first.insert(repo(5), (4, true));
         i.fill(repo(5), 6);
@@ -976,16 +1068,15 @@ fn a_restore_takes_each_chain_to_the_cutoff_from_what_the_vault_holds() {
     let net1 = NetworkId(DbId(1));
     let pack = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
     let bytes = |n: u128| format!("PACK pack {n} of repo 1").into_bytes();
-    let snap = R2Key::Snapshot { chain: r6, tier: Tier::Core, from: Index(0), to: Index(15), digest: Digest([4; 32]) };
+    // repo:6 was archived below 21 and dropped, with a snapshot at 15 standing in.
+    let snap = inst.borrow_mut().snapshot(r6, 15, 2);
     let ids = ChainId::Identity(AccountId(DbId(7100002)));
     {
         let mut i = inst.borrow_mut();
         for n in 1..=3 {
             i.packs.insert(pack(n), (net1, bytes(n)));
         }
-        // repo:6 was archived below 21 and dropped, with a snapshot at 15 standing in.
         i.first.insert(r6, (21, false));
-        i.snapshots.insert(snap.clone(), b"repo 6 at 15".to_vec());
     }
     // Minute by minute: entry k of each chain is written at minute k.
     let minute = |k: u64| T0 + k * 60_000;
@@ -1415,4 +1506,119 @@ fn a_chain_first_carried_past_its_gc_start_still_strips_its_inline_entries() {
         .map(|n| first.0 + n)
         .collect();
     assert_eq!(stripped, (20..=29).collect::<Vec<_>>());
+}
+
+/// The `from=` of each copy read of `what` (a path prefix), in order.
+fn reads_from(v: &Vault, what: &str) -> Vec<u64> {
+    v.opened
+        .borrow()
+        .iter()
+        .filter(|p| p.starts_with(what))
+        .map(|p| p.rsplit_once("from=").unwrap().1.parse().unwrap())
+        .collect()
+}
+
+/// F242: a pack and a snapshot too large for one pass's budget are copied over many bounded passes, each resuming at
+/// the bytes the last one uploaded (a pack) or its last whole frame (a snapshot) rather than byte 0, through a read
+/// that broke off mid-body, and the objects stored are the install's byte for byte. BF-87's vault restarted every
+/// copy from 0 in an invocation its CPU limit ended.
+#[test]
+fn a_copy_larger_than_a_pass_resumes_where_the_last_pass_stopped() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let net = NetworkId(DbId(1));
+    let id = PackId(Ulid((u128::from(T0) << 80) | 1));
+    let body: Vec<u8> = (0..1000u32).map(|i| (i * 31 % 251) as u8).collect();
+    let snap = inst.borrow_mut().snapshot(repo(1), 2, 200);
+    {
+        let mut i = inst.borrow_mut();
+        i.packs.insert(id, (net, body.clone()));
+        i.add(repo(1), entry(1, T0, vec![push(1, Some(stored(id, &body)))]));
+        i.add(repo(1), entry(2, T0, vec![archived(&snap)]));
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    // 64-byte parts, each moving the clock 7 s: a pass uploads 3 parts, then stops at the budget.
+    v.tick.set(7_000);
+    let one = v.run();
+    assert!(one.more);
+    let c = v.state().copying.expect("the pack copy is kept to resume");
+    assert_eq!((c.key.as_str(), c.parts.len()), (graftyard_vault::pack_key(net, id).as_str(), 3));
+    // A read that breaks off fails the pass and keeps the copy where it stood.
+    v.cut.set(Some(100));
+    assert!(block_on(pass(&v)).unwrap_err().contains("broke"));
+    assert!(v.state().copying.is_some_and(|c| c.parts.len() >= 3));
+    let mut passes = 2;
+    while v.run().more {
+        passes += 1;
+        assert!(passes < 60, "the copies never finished");
+    }
+    assert_eq!(v.bucket.borrow()[&graftyard_vault::pack_key(net, id)].0, body);
+    assert_eq!(v.bucket.borrow()[&snap.to_string()].0, inst.borrow().snapshots[&snap]);
+    let st = v.state();
+    assert!(st.copies.is_empty() && st.copying.is_none() && st.missed == 0);
+    // Pack reads start at 0, then each at the uploaded bytes, a part boundary, never again at 0.
+    let packs = reads_from(&v, "packs/");
+    assert_eq!(packs[0], 0);
+    assert!(packs.windows(2).all(|w| w[0] < w[1] || (w[0] == w[1] && w[0] == 192)), "{packs:?}");
+    assert!(packs[1..].iter().all(|f| *f > 0 && f % 64 == 0), "{packs:?}");
+    assert!(packs.len() >= 5, "the pack took several passes: {packs:?}");
+    // Snapshot reads resume at the last whole frame at or below the uploaded bytes, never at 0: a resume from the
+    // part boundary itself would start mid-frame and fail the check.
+    let snaps = reads_from(&v, "chains/repo:1/snapshots");
+    assert!(snaps.len() >= 10 && snaps[0] == 0 && snaps.windows(2).all(|w| w[0] < w[1]), "{snaps:?}");
+    assert!(snaps[1..].iter().any(|f| f % 64 != 0), "frame boundaries, not part boundaries: {snaps:?}");
+    assert!(v.uploads.borrow().is_empty(), "no upload left open");
+}
+
+/// F242: a resumed copy still checks every byte. A pack whose later bytes the install now serves differently, a
+/// snapshot with a changed byte in a later frame, and a snapshot whose trailer does not fold to the digest its key
+/// names are each counted missed with nothing stored and their uploads aborted.
+#[test]
+fn a_resumed_copy_refuses_bad_later_bytes_and_a_wrong_trailer() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let net = NetworkId(DbId(1));
+    let id = PackId(Ulid((u128::from(T0) << 80) | 1));
+    let body: Vec<u8> = (0..1000u32).map(|i| (i * 31 % 251) as u8).collect();
+    // repo:2's snapshot has a byte changed in its last row frame; repo:3's is filed under another digest.
+    let bad = inst.borrow_mut().snapshot(repo(2), 2, 200);
+    let (good3, bytes3) = snapshot_object(repo(3), 2, 20);
+    let R2Key::Snapshot { chain, tier, from, to, .. } = good3 else { unreachable!() };
+    let wrong = R2Key::Snapshot { chain, tier, from, to, digest: Digest([4; 32]) };
+    {
+        let mut i = inst.borrow_mut();
+        let b = i.snapshots.get_mut(&bad).unwrap();
+        let at = b.len() - 200;
+        b[at] ^= 1;
+        i.snapshots.insert(wrong.clone(), bytes3);
+        i.packs.insert(id, (net, body.clone()));
+        i.add(repo(1), entry(1, T0, vec![push(1, Some(stored(id, &body)))]));
+        i.add(repo(2), entry(1, T0, vec![archived(&bad)]));
+        i.add(repo(3), entry(1, T0, vec![archived(&wrong)]));
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    v.tick.set(7_000);
+    assert!(v.run().more);
+    assert!(v.state().copying.is_some_and(|c| c.key == graftyard_vault::pack_key(net, id)));
+    inst.borrow_mut().packs.get_mut(&id).unwrap().1[900] ^= 1;
+    v.tick.set(0);
+    v.drain();
+    let st = v.state();
+    assert_eq!((st.missed, st.copies.len(), st.copying.is_none()), (3, 0, true));
+    assert!(v.keys("pack/").is_empty() && v.keys("snapshot/").is_empty(), "nothing stored");
+    assert!(v.aborted.get() >= 2 && v.uploads.borrow().is_empty(), "the uploads were aborted");
+}
+
+fn archived(key: &R2Key) -> RepoEvent {
+    let R2Key::Snapshot { to, digest, .. } = key else { unreachable!() };
+    RepoEvent::Archived(Archived {
+        key: key.clone(),
+        from: Index(0),
+        to: *to,
+        from_at: Timestamp(T0),
+        to_at: Timestamp(T0),
+        digest: *digest,
+    })
 }

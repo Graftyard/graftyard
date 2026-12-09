@@ -24,7 +24,7 @@ graftyard-types.workspace = true
 postcard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
+sha2 = { workspace = true, features = ["compress"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 graftyard-release = { path = "../../crates/release" }

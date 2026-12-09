@@ -180,8 +180,9 @@ async fn read(c: &Ctx<'_>, route: &Route, claims: &ExportClaims, root: &str) -> 
     export::in_scope(route, &covers)?;
     let now = crate::now().0;
     let src = match route {
-        Route::Pack { network, id } => return Box::pin(pack(c, *network, *id)).await,
-        Route::Snapshots { chain, at } => return Box::pin(snapshot(c, *chain, *at)).await,
+        Route::Pack { network, id, from } => return Box::pin(pack(c, *network, *id, *from)).await,
+        Route::Snapshots { chain, at, part: None } => return Box::pin(snapshot(c, *chain, *at)).await,
+        Route::Snapshots { chain, at, part: Some(part) } => return Box::pin(snapshot_part(c, *chain, *at, part)).await,
         Route::Batches { after } => {
             Prefetched { objects: Box::pin(objects_after(c, *after)).await?, ..Default::default() }
         }
@@ -373,23 +374,61 @@ async fn archive_rows(
     Err(ExportError::Gone(format!("the archive object {key} is in no bucket")).into())
 }
 
-/// The newest snapshot at or below `at`, streamed as frames: per object its key, then a 4-byte length, the bytes as
-/// they come from the bucket, and their SHA-256.
-async fn snapshot(c: &Ctx<'_>, chain: ChainId, at: Index) -> std::result::Result<Response, Fail> {
+/// The newest snapshot at or below `at`: the first content bucket that holds one, and its objects with their sizes.
+async fn snapshot_pick(
+    c: &Ctx<'_>,
+    chain: ChainId,
+    at: Index,
+) -> std::result::Result<(worker::Bucket, Vec<(R2Key, u64)>), Fail> {
     let record = Box::pin(record(c, chain)).await?;
     let prefix = format!("snapshot/{chain}/");
-    let mut found = None;
     for s in record.content_sites().iter() {
         let Ok(bucket) = c.env.bucket(&format!("BUCKET_{}", s.0)) else { continue };
         let Ok(listed) = R2(bucket.clone()).list(&prefix).await else { continue };
         let keys: Vec<R2Key> = listed.iter().filter_map(|o| o.key.parse().ok()).collect();
         if let Some(pick) = export::snapshot_at(&keys, chain, at) {
             let sizes = pick.iter().map(|k| listed.iter().find(|o| o.key == k.to_string()).map_or(0, |o| o.size));
-            found = Some((bucket, pick.iter().cloned().zip(sizes).collect::<Vec<_>>()));
-            break;
+            return Ok((bucket, pick.iter().cloned().zip(sizes).collect()));
         }
     }
-    let (bucket, objects) = found.ok_or(ExportError::NotFound)?;
+    Err(ExportError::NotFound.into())
+}
+
+/// The resumable snapshot reads (F242): the pick's listing, or one of its objects' raw bytes from an offset, a ranged
+/// R2 read streamed as it comes.
+async fn snapshot_part(
+    c: &Ctx<'_>,
+    chain: ChainId,
+    at: Index,
+    part: &export::SnapPart,
+) -> std::result::Result<Response, Fail> {
+    let (bucket, objects) = Box::pin(snapshot_pick(c, chain, at)).await?;
+    let h = crate::headers(c.rid).map_err(unavailable)?;
+    h.set("content-type", "application/octet-stream").map_err(unavailable)?;
+    let export::SnapPart::Object { key, from } = part else {
+        let mut body = Vec::new();
+        for (k, size) in &objects {
+            export::frame(&mut body, &export::snapshot_listing(k, *size));
+        }
+        return Ok(Response::from_bytes(body).map_err(unavailable)?.with_headers(h));
+    };
+    let keys: Vec<R2Key> = objects.iter().map(|(k, _)| k.clone()).collect();
+    export::snapshot_part_key(&keys, key)?;
+    let size = objects.iter().find(|(k, _)| k == key).map_or(0, |(_, s)| *s);
+    if *from > size {
+        return Err(export::past(*from, size).into());
+    }
+    let o =
+        bucket.get(key.to_string()).range(Range::OffsetToEnd { offset: *from }).execute().await.map_err(unavailable)?;
+    let gone = || -> Fail { ExportError::Gone(format!("{key} is gone")).into() };
+    let s = o.ok_or_else(gone)?.body().ok_or_else(gone)?.stream().map_err(unavailable)?;
+    Ok(Response::from_stream(s).map_err(unavailable)?.with_headers(h))
+}
+
+/// The newest snapshot at or below `at`, streamed as frames: per object its key, then a 4-byte length, the bytes as
+/// they come from the bucket, and their SHA-256.
+async fn snapshot(c: &Ctx<'_>, chain: ChainId, at: Index) -> std::result::Result<Response, Fail> {
+    let (bucket, objects) = Box::pin(snapshot_pick(c, chain, at)).await?;
     enum St {
         Next(usize),
         Body(usize, ByteStream, Sha256),
@@ -435,12 +474,13 @@ async fn snapshot(c: &Ctx<'_>, chain: ChainId, at: Index) -> std::result::Result
     Ok(Response::from_stream(body).map_err(unavailable)?.with_headers(h))
 }
 
-/// A pack's bytes, streamed from the first bucket that holds it, once a `Committed` marker names it, with the
-/// marker's checksum in `X-Graftyard-Checksum`.
+/// A pack's bytes from `from` (F242: a copy that stopped mid-pack resumes there), streamed from the first bucket that
+/// holds it, once a `Committed` marker names it, with the marker's checksum in `X-Graftyard-Checksum`.
 async fn pack(
     c: &Ctx<'_>,
     network: graftyard_types::NetworkId,
     id: graftyard_git::PackId,
+    from: u64,
 ) -> std::result::Result<Response, Fail> {
     let marker_key = R2Key::committed(R2Key::Pack { network, id }).expect("pack marker").to_string();
     let pack_key = R2Key::Pack { network, id }.to_string();
@@ -456,7 +496,9 @@ async fn pack(
     }
     let sum = sum.ok_or(ExportError::NotFound)?;
     for (_, b) in &buckets {
-        let Ok(Some(o)) = b.0.get(&pack_key).execute().await else { continue };
+        let get = b.0.get(&pack_key);
+        let get = if from > 0 { get.range(Range::OffsetToEnd { offset: from }) } else { get };
+        let Ok(Some(o)) = get.execute().await else { continue };
         let Some(body) = o.body() else { continue };
         let ResponseBody::Stream(s) = body.response_body().map_err(unavailable)? else { continue };
         let h = crate::headers(c.rid).map_err(unavailable)?;

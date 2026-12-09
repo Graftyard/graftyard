@@ -15,6 +15,7 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 LIB = 'workers/vault/src/lib.rs'
+COPY = 'workers/vault/src/copy.rs'
 CLI = 'cli/src/vault.rs'
 REPO = 'crates/git/src/repo.rs'  # `stored_packs`, which the vault and the lifeboat share
 OPS = 'crates/release/src/ops.rs'
@@ -59,9 +60,10 @@ MUTANTS = [
      '        if self.seen != self.bytes {', '        if self.seen > self.bytes {', VAULT),
     ("a pack check skips the digest", LIB,
      '        if got != self.want {', '        if false {', VAULT),
-    ("a snapshot object's digest is not checked", LIB,
-     "                out.push(SnapPart::End { ok: sha.finalize().as_slice() == b });",
-     "                out.push(SnapPart::End { ok: { let _ = sha; true } });", VAULT),
+    # F242: a snapshot object is checked as frames, not by a frame SHA-256 (`workers/vault/src/copy.rs`).
+    ("a snapshot object's trailer is not checked against its key", COPY,
+     '        if (tr.chain, tr.tier, tr.to, tr.fold_digest) != (chain, tier, to, digest) {',
+     '        if false {', VAULT),
     # GC.
     ("a pack is deleted at the first 404", LIB,
      '        Some(gone) if now.0 >= gone.0.saturating_add(window) => GcStep::Delete,',
