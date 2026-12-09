@@ -802,8 +802,14 @@ pub fn next(fold: &ReleaseFold, w: &World, dwell: Dwell) -> Action {
         }
         Step::Deploy { script, split, release, dwell, gated, pct } => {
             // A breach needs no deployment read: the undo is a signed entry, so it goes in while the API is down
-            // ("Install operations", the November 2, 2023 class), and its return steps wait for the API.
-            if *gated && let Gate::Breach(why) = &w.gate {
+            // ("Install operations", the November 2, 2023 class), and its return steps wait for the API. The one
+            // exception is a deployment read that shows the gate could not have read N+1: one that lacks N+1, or, for
+            // the Workflows probe, one younger than `OVERRIDE_SETTLE`. A version override naming a version the
+            // deployment lacks is ignored and reaches N (R47 row 4), so the step deploys N+1 and the next read judges.
+            if *gated
+                && !unread(*script, split, w)
+                && let Gate::Breach(why) = &w.gate
+            {
                 return breach(fold, c, why);
             }
             if *gated
@@ -989,6 +995,21 @@ fn auto_replace(fold: &ReleaseFold, w: &World) -> Option<Action> {
         dwell: None,
     };
     Some(Action::Commit { body: ReleaseEntry::Intent(Box::new(intent)), signer: Signer::Executor })
+}
+
+/// How long after a deployment `graft-ops` waits before a Workflows probe's breach counts: a version override "can take
+/// up to a couple of seconds to be available globally after a recent change", and one not yet applied reaches N
+/// [doc: https://developers.cloudflare.com/workers/configuration/versions-and-deployments/version-overrides/; the
+/// minute is a guess with margin].
+pub const OVERRIDE_SETTLE: u64 = 60_000;
+
+/// Whether this read of `script`'s deployment shows that the step's gate cannot have judged N+1: the deployment lacks a
+/// version of the step's `split`, or, for the Workflows probe (a version override, `gate::judge_probe`), it is younger
+/// than `OVERRIDE_SETTLE`. A deployment the API did not answer for is not proof either way, so it counts as read.
+fn unread(script: Script, split: &Split, w: &World) -> bool {
+    let Some(d) = w.deployments.get(&script) else { return false };
+    let lacks = split.iter().any(|(v, _)| !d.split.iter().any(|(x, _)| x == v));
+    lacks || (script == Script::Workflows && w.now.0 < d.created.0.saturating_add(OVERRIDE_SETTLE))
 }
 
 /// A gate breach on a forward step: the intent's first pre-signed undo not yet committed, or, for an intent that

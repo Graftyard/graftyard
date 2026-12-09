@@ -11386,6 +11386,20 @@ version that fails to load would reach 100% and fail the next `ReplaceMember`.
 `a_workflows_day_is_judged_on_probes_of_its_n_plus_1`; `workers/workflows/tests/move.test.mjs`, "the day probe answers
 absent with this version and reads no instance". `tests/m0carried/plant478.py`.
 
+**A probe judges only a deployed, settled N+1 (2026-12-09).** R47 row 4's attempt 4 (graft-m7h, `tests/m7/raw/bm7sh-7/`)
+paged at the day's first read, 18:45:13Z: 3 of 3 probes of N+1 `4efb2163…` answered 200 `absent` with version
+`68967665…`, the R0 version `ops.log` shows deployed at 100% at install. Logs from 09:00Z to 19:07Z hold no
+`Deployed(Workflows` line: the read ran before graft-ops' 1% deploy, and a breach returns before the step reads the
+deployment, so it never deployed. An override naming a version the deployment lacks is ignored [doc: "A version
+override will only be applied if the specified version is in the current deployment... the request will be routed
+according to the percentages"], so N answered, as designed. `ops::next` now takes a gated step's breach only when the
+deployment read holds every version of the step's split, and for the Workflows probe only once that deployment is
+`OVERRIDE_SETTLE` (60 s) old ("up to a couple of seconds to be available globally" [doc]). Until then the step deploys
+N+1 and waits. A deployment the API did not answer for still takes the breach, so an undo goes in while the API is
+down. [measured, native, $0] `a_workflows_day_after_install_judges_only_a_deployed_n_plus_1_and_swaps_back_to_r0`,
+which fails on the code that ran. The override reaching N+1 through a service binding at all is [doc] only: the
+Version overrides page says the header works on `fetch()` service-binding calls. Its hosted proof is the next row.
+
 **Flip.** The probe proves that N+1 loads and routes, not that it runs a Workflow instance: Cloudflare runs new instances
 on "the newest Workflow code" [doc], which during a split is unverified. A hosted move that fails on a version the probe
 passed: then the day needs a real move on N+1.
@@ -11433,6 +11447,17 @@ its wasm 64a7953bc6c0; with SSH also `entry.mjs` bb1430518e63 and `ssh.mjs` 7467
 `cli/src/genesis.rs`, `install_records_r0_only_when_every_deployed_module_is_r0s`; `crates/release/src/tests/group/
 ops.rs`, `a_fresh_install_records_r0_under_the_customer_key_and_enables_0x30_3_with_no_roll`, which replays the
 history through a replica. `tests/m0carried/plant479.py`.
+
+**R0 is what every script runs (2026-12-09).** As first built, R0's `ReleaseUploaded` set only the sites' release
+(through each `SiteRelease`), so `ops::running` named no release for the Workflows, edge, ops and front scripts.
+Their first roll then carried no undo: R47 row 4's attempt 4 signed its Workflows day with `0 undo(s)`
+(`tests/m7/raw/bm7sh-7/roll.log`), and its first breach paged "no undo left" instead of swapping back. The fold now
+records R0's upload under the customer key, before any intent, as the running release of each script it names that
+is not a site. The day's undo is then a `Rollback` to R0, and an edge or ops roll's is a pointer to R0. A replica
+rebuilds the same field from the same entries, so no format moves. [measured, native, $0]
+`crates/release/src/tests/group/errors.rs`,
+`a_workflows_day_after_install_judges_only_a_deployed_n_plus_1_and_swaps_back_to_r0`, which fails on the code that ran
+and replays its history through a replica. `tests/m0carried/plant478.py`.
 
 **Flip.**
 - A Wrangler release that rewrites a module under `no_bundle`: the read-back refuses every install, and the tools
