@@ -242,8 +242,8 @@ start)
   { git fetch -q origin
     git merge-base --is-ancestor e3799d366 HEAD || { echo "STOP: HEAD lacks main e3799d36 (F247 and RestoredTo)"; exit 1; }
     [ -z "$R4" ] || git merge-base --is-ancestor 97b6b9c61 HEAD || { echo "STOP: HEAD lacks main 97b6b9c6 (R47 (1), F337 (a))"; exit 1; }
-    # Row 4 runs from the main its GO named (97b6b9c6), not whatever main is now.
-    BASE=origin/main; [ -n "$R4" ] && BASE=97b6b9c61
+    # Row 4 runs from the main its GO named (attempt 2: 1796d7cd), not whatever main is now.
+    BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from $BASE"; exit 1; }
