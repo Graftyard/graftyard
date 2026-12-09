@@ -1,0 +1,1 @@
+{"events": 76, "outcomes": {"ok": 32}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 2529, "passes": 44, "last_pass": "vault pass objects=2 backfilled=75 packs=0 snapshots=2 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946481.0 lag_ms=51652 chains=63 owed=31794 gc=11 missed_total=7 undecoded=0 more", "errors": []}

@@ -1,0 +1,13 @@
+2026-12-09T04:00:27Z the row chain's backfill reads, as the vault's pass made them (export token, repo:65561):
+  entries?from=6&limit=50: 200 454 bytes
+  entries?from=8&limit=48: 410 {"documentation_url":"https://docs.github.com/enterprise-server@3.22/graftyard","message":"Gone: entry 12 held an inline pack past retention (GC)","status":"410
+  entries?from=6&limit=6: 200 454 bytes
+  entries?from=10&limit=1: 200 127 bytes
+  entries?from=11&limit=1: 200 115 bytes
+  entries?from=12&limit=1: 410 {"documentation_url":"https://docs.github.com/enterprise-server@3.22/graftyard","message":"Gone: entry 12 held an inline pack past retention (GC)","status":"410
+  entries?from=13&limit=1: 410 {"documentation_url":"https://docs.github.com/enterprise-server@3.22/graftyard","message":"Gone: entry 13 held an inline pack past retention (GC)","status":"410
+  entries?from=14&limit=1: 410 {"documentation_url":"https://docs.github.com/enterprise-server@3.22/graftyard","message":"Gone: entry 14 held an inline pack past retention (GC)","status":"410
+vault state for repo:65561:
+{"feed_cursor":68,"backfill":null,"deferred":null,"windows":null,"started":null,"inlined":null,"snapshots_owed":[3,55]}
+vault entries/ for repo:65561: ["00000000000000000001-00000000000000000001","00000000000000000002-00000000000000000003","00000000000000000004-00000000000000000004","00000000000000000005-00000000000000000005","00000000000000000006-00000000000000000007"]
+backfills left: ["repo:65536 646/7285","repo:65537 283/542","repo:65538 572/910","repo:65539 3150/3639","repo:65540 143/270","repo:131072 213/332"]

@@ -20,11 +20,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 const EDGE = process.env.GRAFT_EDGE;
 const [phase] = process.argv.slice(2);
 if (!EDGE || !phase) throw new Error("usage: GRAFT_EDGE=.. node bf87.mjs <phase>");
-const HOME = `${process.env.HOME}/.graft-bf87`;
+// RUN=bf87v (the vault rerun) keeps its own state; NAME names the row repository (bf87b on the rerun).
+const HOME = `${process.env.HOME}/.graft-${process.env.RUN ?? "bf87"}`;
 const M = `${process.env.HOME}/.graft-m2b`;
 const BED = readFileSync(`${M}/bed.token`, "utf8").trim();
 const OWNER_TOKEN = readFileSync(`${M}/tokens.txt`, "utf8").split("\n")[0].split(" ")[0];
-const REPO = Number(process.env.ROW_REPO ?? 65560), OWNER = "m2b", NAME = "bf87";
+const REPO = Number(process.env.ROW_REPO ?? 65560), OWNER = "m2b", NAME = process.env.NAME ?? "bf87";
 const CHAIN = `repo:${REPO}`;
 const WIN = Number(process.env.BF87_WIN_MS ?? 600_000);
 mkdirSync(HOME, { recursive: true, mode: 0o700 });
@@ -106,7 +107,33 @@ const phases = {
       const r = await bed("/_bed/identity", { chain: CHAIN, read: { gcRoots: true } });
       return r.json?.value?.start ? r.json.value : null;
     }, 15_000, 900_000);
+    state.start = v.start;
+    save();
     out({ start: v.start });
+  },
+
+  // The rerun's seed (bf87-vault-rerun-plan.md): three one-file pushes on `main`, before the feed is on.
+  async seed() {
+    const dir = `${HOME}/work`;
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main", dir]);
+    git(dir, "config", "user.email", "bf87@m2b.example"); git(dir, "config", "user.name", "bf87");
+    for (let n = 0; n < 3; n++) {
+      writeFileSync(`${dir}/SEED`, `${n} ${new Date().toISOString()}\n`);
+      git(dir, "add", "SEED"); git(dir, "commit", "-qm", `seed ${n}`);
+      git(dir, "push", "-q", remote(), "main");
+    }
+    out({ seeded: 3 });
+  },
+
+  // Whether the chain's first stored index is past its GcEvent::Start, so the feed's first object for it starts past
+  // Start (F241's condition). Exits 1 while it is not.
+  async past() {
+    const r = await ranges();
+    const start = state.start?.index;
+    out({ first: r?.first, start, archived: r?.archived && { from: r.archived.from, to: r.archived.to } });
+    if (!(start && r?.first > start)) process.exit(1);
   },
 
   async push() {
@@ -144,10 +171,11 @@ const phases = {
   async tick() {
     const dir = `${HOME}/work`;
     git(dir, "checkout", "-q", "main");
+    try { git(dir, "pull", "-q", "--ff-only", remote(), "main"); } catch {}
     writeFileSync(`${dir}/TICK`, `${new Date().toISOString()}\n`);
     git(dir, "add", "TICK"); git(dir, "commit", "-qm", "tick");
     git(dir, "push", "-q", remote(), "main");
-    git(dir, "checkout", "-q", "doomed");
+    try { git(dir, "checkout", "-q", "doomed"); } catch {}
     (state.ticks ??= []).push(Date.now());
     save();
     out({ tick: state.ticks.length });

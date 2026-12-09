@@ -1,0 +1,102 @@
+2026-12-09T03:03:18Z row begins from 7bef24808, stop $2, hard 05:33, repo 65561
+2026-12-09T03:03:18Z step state
+2026-12-09T03:03:41Z step state exit 0
+2026-12-09T03:03:41Z step image
+2026-12-09T03:03:53Z step image exit 0
+2026-12-09T03:03:53Z step exportbucket
+2026-12-09T03:04:01Z step exportbucket exit 0
+2026-12-09T03:04:01Z step site1
+2026-12-09T03:05:53Z step site1 exit 0
+2026-12-09T03:07:23Z spend: 2026-12-09T03:07:20Z 7bef24808 graft-m2b today $0.17, vault account today $0; the row $0.02 (stop $2); now 03:07 (hard stop 05:33) 
+2026-12-09T03:08:33Z spend: 2026-12-09T03:08:31Z 7bef24808 graft-m2b today $0.17, vault account today $0; the row $0.02 (stop $2); now 03:08 (hard stop 05:33) 
+2026-12-09T03:09:46Z spend: 2026-12-09T03:09:42Z 7bef24808 graft-m2b today $0.18, vault account today $0; the row $0.03 (stop $2); now 03:09 (hard stop 05:33) 
+2026-12-09T03:10:55Z spend: 2026-12-09T03:10:53Z 7bef24808 graft-m2b today $0.19, vault account today $0; the row $0.04 (stop $2); now 03:10 (hard stop 05:33) 
+2026-12-09T03:12:05Z spend: 2026-12-09T03:12:03Z 7bef24808 graft-m2b today $0.2, vault account today $0; the row $0.05 (stop $2); now 03:12 (hard stop 05:33) 
+2026-12-09T03:13:15Z spend: 2026-12-09T03:13:13Z 7bef24808 graft-m2b today $0.21, vault account today $0; the row $0.06 (stop $2); now 03:13 (hard stop 05:33) 
+2026-12-09T03:14:26Z spend: 2026-12-09T03:14:24Z 7bef24808 graft-m2b today $0.22, vault account today $0; the row $0.07 (stop $2); now 03:14 (hard stop 05:33) 
+2026-12-09T03:15:39Z spend: 2026-12-09T03:15:35Z 7bef24808 graft-m2b today $0.23, vault account today $0; the row $0.08 (stop $2); now 03:15 (hard stop 05:33) 
+2026-12-09T03:16:50Z spend: 2026-12-09T03:16:48Z 7bef24808 graft-m2b today $0.24, vault account today $0; the row $0.09 (stop $2); now 03:16 (hard stop 05:33) 
+2026-12-09T03:18:01Z spend: 2026-12-09T03:17:58Z 7bef24808 graft-m2b today $0.25, vault account today $0; the row $0.1 (stop $2); now 03:18 (hard stop 05:33) 
+2026-12-09T03:18:03Z step site1b
+2026-12-09T03:19:38Z step site1b exit 0
+2026-12-09T03:19:38Z step edge
+2026-12-09T03:24:36Z step edge exit 0
+2026-12-09T03:24:36Z step vaultrel
+2026-12-09T03:24:38Z step vaultrel exit 0
+2026-12-09T03:24:38Z step vault
+2026-12-09T03:24:47Z step vault exit 0
+2026-12-09T03:25:22Z step site2
+2026-12-09T03:27:08Z step site2 exit 0
+2026-12-09T03:27:29Z watch 1 running=3 high=1
+2026-12-09T03:28:36Z watch 2 running=3 high=2
+2026-12-09T03:29:41Z watch 3 running=3 high=3
+2026-12-09T03:30:46Z watch 4 running=3 high=4
+2026-12-09T03:31:53Z watch 5 running=0 high=0
+2026-12-09T03:32:03Z spend: 2026-12-09T03:31:59Z 7bef24808 graft-m2b today $0.34, vault account today $0; the row $0.19 (stop $2); now 03:32 (hard stop 05:33) 
+2026-12-09T03:32:04Z stripped: none
+2026-12-09T03:33:09Z watch 6 running=14 high=1
+2026-12-09T03:36:14Z watch 7 running=0 high=0
+2026-12-09T03:37:23Z watch 8 running=0 high=0
+2026-12-09T03:38:34Z watch 9 running=0 high=0
+2026-12-09T03:39:42Z watch 10 running=0 high=0
+2026-12-09T03:39:51Z spend: 2026-12-09T03:39:46Z 7bef24808 graft-m2b today $0.44, vault account today $0.0; the row $0.29 (stop $2); now 03:39 (hard stop 05:33) 
+2026-12-09T03:39:51Z state {"t":"03:39:45","owed":6807,"copying":null,"backfill":null,"windows":false,"inlined":0,"deferred":0,"strip":[],"missed":0,"feed":{"minute":29946457,"seq":1}}
+2026-12-09T03:39:51Z stripped: none
+2026-12-09T03:40:58Z watch 11 running=0 high=0
+2026-12-09T03:42:07Z watch 12 running=0 high=0
+2026-12-09T03:43:19Z watch 13 running=0 high=0
+2026-12-09T03:44:26Z watch 14 running=0 high=0
+2026-12-09T03:45:34Z watch 15 running=0 high=0
+2026-12-09T03:45:43Z spend: 2026-12-09T03:45:39Z 7bef24808 graft-m2b today $0.51, vault account today $0.0; the row $0.36 (stop $2); now 03:45 (hard stop 05:33) 
+2026-12-09T03:45:43Z state {"t":"03:45:38","owed":14174,"copying":null,"backfill":null,"windows":false,"inlined":0,"deferred":0,"strip":["entries/repo:65554/00000000000000000002-00000000000000000026","entries/repo:65556/00000000000000000002-00000000000000000026","entries/repo:65559/00000000000000000002-00000000000000000028"],"missed":5,"feed":{"minute":29946463,"seq":1}}
+2026-12-09T03:45:44Z stripped: none
+2026-12-09T03:46:55Z watch 16 running=0 high=0
+2026-12-09T03:48:05Z watch 17 running=0 high=0
+2026-12-09T03:49:15Z watch 18 running=0 high=0
+2026-12-09T03:50:29Z watch 19 running=0 high=0
+2026-12-09T03:51:41Z watch 20 running=0 high=0
+2026-12-09T03:51:52Z spend: 2026-12-09T03:51:48Z 7bef24808 graft-m2b today $0.58, vault account today $0.0; the row $0.43 (stop $2); now 03:51 (hard stop 05:33) 
+2026-12-09T03:51:52Z state {"t":"03:51:46","owed":21429,"copying":null,"backfill":{"next":6,"until":56},"windows":false,"inlined":0,"deferred":1,"strip":["entries/repo:65554/00000000000000000002-00000000000000000026","entries/repo:65556/00000000000000000002-00000000000000000026","entries/repo:65559/00000000000000000002-00000000000000000028"],"missed":7,"feed":{"minute":29946470,"seq":1}}
+2026-12-09T03:51:52Z stripped: none
+2026-12-09T03:53:03Z watch 21 running=0 high=0
+2026-12-09T03:54:14Z watch 22 running=0 high=0
+2026-12-09T03:55:22Z watch 23 running=0 high=0
+2026-12-09T03:56:32Z watch 24 running=0 high=0
+2026-12-09T03:57:42Z watch 25 running=0 high=0
+2026-12-09T03:57:52Z spend: 2026-12-09T03:57:48Z 7bef24808 graft-m2b today $0.62, vault account today $0.0; the row $0.47 (stop $2); now 03:57 (hard stop 05:33) 
+2026-12-09T03:57:52Z state {"t":"03:57:46","owed":27157,"copying":null,"backfill":null,"windows":false,"inlined":0,"deferred":0,"strip":["entries/repo:65554/00000000000000000002-00000000000000000026","entries/repo:65556/00000000000000000002-00000000000000000026","entries/repo:65559/00000000000000000002-00000000000000000028"],"missed":7,"feed":{"minute":29946475,"seq":1}}
+2026-12-09T03:57:52Z stripped: none
+2026-12-09T03:59:01Z watch 26 running=0 high=0
+2026-12-09T04:00:14Z watch 27 running=0 high=0
+2026-12-09T04:01:22Z signal
+2026-12-09T04:01:22Z teardown begins
+2026-12-09T04:01:22Z step vaultcronoff
+2026-12-09T04:01:27Z step vaultcronoff exit 0
+2026-12-09T04:01:27Z step vaultsnap
+2026-12-09T04:01:31Z step vaultsnap exit 0
+2026-12-09T04:01:31Z step siteoff
+2026-12-09T04:03:23Z step siteoff exit 0
+2026-12-09T04:03:23Z step revert
+2026-12-09T04:03:31Z step revert exit 0
+2026-12-09T04:03:31Z step vaultoff
+2026-12-09T04:03:34Z step vaultoff exit 0
+2026-12-09T04:03:34Z step exportoff
+2026-12-09T04:04:22Z step exportoff exit 0
+2026-12-09T04:04:22Z step sweep
+2026-12-09T04:04:59Z step sweep exit 0
+2026-12-09T04:05:27Z spend final: 7bef24808 graft-m2b today $0.67, vault account today $0.0; the row $0.52 (stop $2); now 04:05 (hard stop 05:33) 
+2026-12-09T04:05:27Z teardown done
+2026-12-09T04:05:29Z row begins from 7bef24808, stop $2, hard 06:35, repo 65561
+2026-12-09T04:05:29Z step state
+2026-12-09T04:05:41Z step state exit 0
+2026-12-09T04:05:41Z step image
+2026-12-09T04:05:50Z step image exit 0
+2026-12-09T04:05:50Z step exportbucket
+2026-12-09T04:05:56Z step exportbucket exit 0
+2026-12-09T04:05:56Z step site1
+2026-12-09T04:06:05Z teardown begins
+2026-12-09T04:06:05Z step vaultcronoff
+2026-12-09T04:06:09Z step vaultcronoff exit 0
+2026-12-09T04:06:09Z step vaultsnap
+2026-12-09T04:06:12Z step vaultsnap exit 0
+2026-12-09T04:06:12Z step siteoff
