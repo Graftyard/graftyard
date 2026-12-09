@@ -198,6 +198,14 @@ seedrows) node tests/m7/wp4/seedrows.mjs "${SEED_TARGET:-400000000}" >"$L/seedro
 before|after|idle|write) node_row "$step" ;;
 # BF-62's full row: the unloaded slim after `load`, with its idle-pace warning, then `MetaHalf` over every moved row.
 slim|halfcheck) MARKS=$L/marks.log node_row "$step" ;;
+follow)
+  # BF-62's feed follower (`row.mjs follow`, the lead's ruling, 2026-12-09): started after `before`, it polls the
+  # pre-split cursor every 10 minutes, apart from the chain, until `after` stops it; `down` stops it on any other exit.
+  rm -f "$K/row/follow.stop"
+  MARKS=$L/marks.log setsid node tests/m7/wp4/row.mjs follow >"$L/follow.log" 2>&1 </dev/null & echo $! >"$K/row/follow.pid"
+  sleep 20; kill -0 "$(cat "$K/row/follow.pid")" 2>/dev/null || { echo "follower died"; tail -n 3 "$L/follow.log" | scrub; exit 1; }
+  grep '"poll"' "$K/row/bf62.jsonl" | tail -n 1 | scrub | cut -c1-300
+  ;;
 split) MAX_MIN=120 node_row split ;;
 users)
   # The calibration's users (`tests/m7/wp4/load/users.mjs`): CAL_USERS joined to m7w/bf62, CAL_PAR at once. Resumable.
@@ -288,7 +296,10 @@ down)
   # shards (teardown.py --sweep), queue consumers, scripts (force), container applications, buckets (multipart
   # uploads aborted, emptied, deleted), queues, the prefix's secrets, Durable Object namespaces, the image; then a
   # read-back of every kind. Every call has a timeout (a queue delete with none hung 4 minutes in the sixth run).
-  mark "down: start"; bash "$0" logs; echo "last read before teardown: \$$(spend)"
+  mark "down: start"
+  # The feed follower, if the chain left it running.
+  [ -f "$K/row/follow.pid" ] && kill -- -"$(cat "$K/row/follow.pid")" 2>/dev/null && echo "follower stopped"
+  bash "$0" logs; echo "last read before teardown: \$$(spend)"
   INSTALL=$P GRAFT_EDGE=$GRAFT_EDGE BED_TOKEN_FILE=$K/bed.token timeout 600 python3 tests/fanout/teardown.py --sweep 2>&1 | tail -n 3
   echo "sweep exit ${PIPESTATUS[0]}"
   queues() { api "/queues?per_page=1000" | jq -r --arg p "$P-" '.result[]? | select(.queue_name | startswith($p)) | .queue_id'; }
@@ -399,5 +410,5 @@ chain)
   done
   mark "chain: done"
   ;;
-*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|imagecheck|cal|load|slim|halfcheck|f310|logs|down|spend|chain <step>..."; exit 1 ;;
+*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|imagecheck|cal|load|slim|halfcheck|follow|f310|logs|down|spend|chain <step>..."; exit 1 ;;
 esac

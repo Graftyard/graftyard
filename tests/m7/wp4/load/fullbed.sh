@@ -7,7 +7,9 @@
 #   - `splitAt` SPLIT_ROOM (3 MB; 0.5 MB at 4 a second) above the largest member, the stand-in for `SPLIT_AT`, with no `force`;
 #   - the Worker load client (`cal.mjs`) at RATE (4) a second under `drive.mjs` UNTIL=dropped, which must see
 #     `MetaSplit`, the seed and `MetaDropped` on its own and stop AFTER_MIN (1) after it;
-#   - row.mjs `slim`, unloaded, to the slim's end, then row.mjs `halfcheck` over every moved row on every member.
+#   - row.mjs `slim`, unloaded, to the slim's end, then row.mjs `halfcheck` over every moved row on every member;
+#   - row.mjs `follow` from the pre-split feed cursor, every FOLLOW_EVERY (1) minutes from before the load to after
+#     the check, as the row's `follow` step runs it, then stopped as `after` stops it (`follow.stop`).
 # No git cache shard runs here, so the branch steps go as comments (MIX=nogit). There is no meter, so the stage pages
 # are proven in cal.test.mjs, not here.
 # Put B on tmpfs (/dev/shm): on the orb's disk each member's storage sync takes about 1 s, the leader's rounds take
@@ -70,6 +72,11 @@ const at = Math.max(...sz) + Number(process.env.SPLIT_ROOM ?? 3e6);
 for (const s of [0, 1, 2]) console.log('splitAt', s, JSON.stringify((await voter('repo:65536', s, '/bench_seed', { splitAt: at })).v), 'dbBytes', sz[s]);
 " || exit 1
 fi
+# The pre-split feed cursor (`before.json`, as `before` writes it) and its follower.
+c=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: bed" "$F/api/graftyard/v1/repos/cw/r/activity?wait=0" | jq -r .cursor)
+[ ${#c} = 23 ] || { echo "no feed cursor: $c"; exit 1; }
+echo "{\"cursor\":\"$c\"}" >"$K/row/before.json"; rm -f "$K/row/follow.stop"
+FOLLOW_EVERY=${FOLLOW_EVERY:-1} MARKS=$B/marks.log node "$wp4/row.mjs" follow >"$B/follow.log" 2>&1 & fpid=$!
 lpid=$(pgrep -f "dev --port $LP" | head -1); [ -n "$lpid" ] && kill -- -"$(ps -o pgid= "$lpid" | tr -d ' ')" 2>/dev/null; rm -f "$K/row/cal.jsonl"
 node --input-type=module -e "
 import { config } from '$here/plan.mjs';
@@ -89,4 +96,8 @@ e=$?; grep -E '"(split|untilStop|untilFailed|step|summary)"' "$K/row/cal.jsonl" 
 SLIM_EVERY=${SLIM_EVERY:-1} node "$wp4/row.mjs" slim >"$B/slim.log" 2>&1 || { tail -5 "$B/slim.log"; exit 1; }
 tail -2 "$K/row/bf62.jsonl" | cut -c1-400
 node "$wp4/row.mjs" halfcheck >"$B/halfcheck.log" 2>&1; e=$?
-grep -E '"(half|summary)"' "$K/row/bf62.jsonl" | grep -E 'halfcheck' | cut -c1-400; exit $e
+grep -E '"(half|summary)"' "$K/row/bf62.jsonl" | grep -E 'halfcheck' | cut -c1-400
+touch "$K/row/follow.stop"; wait $fpid; f=$?
+grep '"line":"follow"' "$K/row/bf62.jsonl" | grep -E '"summary"|"page"' | cut -c1-400
+grep -q '"follow":{[^}]*"pass":true' "$K/row/bf62.jsonl" || f=1
+[ $e = 0 ] && [ $f = 0 ]
