@@ -85,6 +85,10 @@ pub const PROBES_PER_PASS: usize = 50;
 /// limit, which BF-87's backlog ran into on every invocation, since CPU time never exceeds wall time [measured, BF-87;
 /// guess for the margin].
 pub const PASS_BUDGET_MS: u64 = 20_000;
+/// The part of a pass's budget kept for owed copies (F340): while any copy is owed or one is suspended, the backfill
+/// starts no page once less than this is left before the deadline. Half of `PASS_BUDGET_MS` [guess]. The feed is never
+/// held back for it.
+pub const COPY_SHARE_MS: u64 = 10_000;
 /// A GC candidate is probed at most this often.
 pub const PROBE_EVERY_MS: u64 = 86_400_000;
 /// A pass that finds the feed this far behind alarms [guess].
@@ -484,6 +488,8 @@ pub struct Report {
     /// The owed copies: the budget left when the pass reached them, how many it started and how many of those were
     /// packs, the packs held back for a fork's unread `Genesis`, and why it stopped starting them (`CopyStop`).
     pub copy_budget_ms: u64,
+    /// F340: the share of the budget the backfill left the copies (`COPY_SHARE_MS`), or 0 when no copy was owed.
+    pub copy_share_ms: u64,
     pub tried: usize,
     pub tried_packs: usize,
     pub held: usize,
@@ -520,7 +526,7 @@ impl Report {
         format!(
             "vault pass objects={} backfilled={} packs={} snapshots={} existed={} missed={} probes={} deleted={} \
              stripped={} at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={} stripped_in={} \
-             gone_pages={} copy_budget_ms={} tried={} tried_packs={} held={} copy_stop={}{}{}",
+             gone_pages={} copy_budget_ms={} copy_share_ms={} tried={} tried_packs={} held={} copy_stop={}{}{}",
             self.objects,
             self.backfilled,
             self.packs,
@@ -540,6 +546,7 @@ impl Report {
             self.stripped_in,
             self.gone_pages,
             self.copy_budget_ms,
+            self.copy_share_ms,
             self.tried,
             self.tried_packs,
             self.held,
@@ -907,10 +914,14 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
     }
     r.lag_ms = st.feed.last.map(|p| now.0.saturating_sub(p.minute * 60_000));
 
-    // Entries archived before the feed carried their chain.
+    // Entries archived before the feed carried their chain. While a copy is owed or suspended, the last
+    // `COPY_SHARE_MS` of the budget is the copies' (F340): the backfill names copies faster than they finish, so on an
+    // old install it would otherwise take every pass's budget and no copy would start.
     let fills: Vec<(ChainId, Backfill)> = st.backfill.iter().map(|(c, b)| (*c, b.clone())).collect();
     for (n, (chain, b)) in fills.into_iter().enumerate() {
-        if n == BACKFILL_PER_PASS || h.now() >= deadline {
+        let share = if st.copies.is_empty() && st.copying.is_none() { 0 } else { COPY_SHARE_MS };
+        r.copy_share_ms = r.copy_share_ms.max(share);
+        if n == BACKFILL_PER_PASS || h.now().0.saturating_add(share) >= deadline.0 {
             r.more = true;
             break;
         }

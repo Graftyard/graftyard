@@ -234,6 +234,8 @@ struct Vault<'a> {
     /// A copy's part size, and how far each uploaded part moves the clock, so a test runs a pass out of budget.
     part: Cell<usize>,
     tick: Cell<u64>,
+    /// How far each export read (`get`) moves the clock, so a test runs the backfill out of budget.
+    get_tick: Cell<u64>,
     /// Bytes a copy read serves before it breaks off.
     cut: Cell<Option<usize>>,
 }
@@ -274,6 +276,7 @@ impl<'a> Vault<'a> {
             aborted: Cell::new(0),
             part: Cell::new(64),
             tick: Cell::new(0),
+            get_tick: Cell::new(0),
             cut: Cell::new(None),
         }
     }
@@ -327,6 +330,7 @@ impl Host for Vault<'_> {
         Timestamp(self.now.get())
     }
     async fn get(&self, path: &str) -> Result<Got, String> {
+        self.now.set(self.now.get() + self.get_tick.get());
         Ok(match self.serve_msg(path) {
             Ok(r) => Got::Ok { body: r.body, more: r.next.is_some() },
             Err((410, m)) if m.contains(export::INLINE_GONE) => Got::InlineGone,
@@ -1645,6 +1649,55 @@ fn a_backfill_page_past_a_collected_inline_entry_keeps_the_chain_s_gc_state() {
         export::frame(&mut whole, row);
     }
     assert_eq!(v.bucket.borrow()[&format!("stripped/{}", pages[0])].0, whole, "the rows as the install served them");
+}
+
+/// F340, BF-87's second rerun's case: a new vault on an old install owes many backfills, each page of which names more
+/// copies, and each read takes time. Every backfill page here takes 2 s against the pass's 20 s budget, and 30 chains
+/// each owe a page. The pass stops starting pages once `COPY_SHARE_MS` is left and starts the owed copies in it, where
+/// before F340 the backfill spent the whole budget and no copy started (bf87w: 74 of 121 passes with no copy budget).
+/// With nothing owed, the backfill keeps the whole budget.
+#[test]
+fn a_pass_with_a_large_backfill_still_starts_its_owed_copies() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let p = |net: i64, n: u128| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | n));
+    {
+        let mut i = inst.borrow_mut();
+        for net in 1..=30 {
+            let bytes = format!("PACK {net}").into_bytes();
+            i.packs.insert(p(net, 1), (NetworkId(DbId(net)), bytes.clone()));
+            i.add(repo(net), entry(1, T0, vec![push(1, Some(stored(p(net, 1), &bytes)))]));
+            i.add(repo(net), entry(2, T0, vec![push(2, None)]));
+            // Entry 1 was archived before the feed carried the chain: the vault owes it a backfill page.
+            i.first.insert(repo(net), (2, true));
+        }
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    v.get_tick.set(2_000);
+    let one = v.run();
+    assert!(one.tried > 0, "the copies' share starts a copy though backfill pages are left: {one:?}");
+    assert_eq!(one.copy_share_ms, graftyard_vault::COPY_SHARE_MS);
+    assert!(!v.state().backfill.is_empty(), "backfill pages are still left for the next pass");
+    assert!(one.line(&v.state()).contains(&format!(" copy_share_ms={}", graftyard_vault::COPY_SHARE_MS)));
+
+    // With no copy owed, the backfill keeps the whole budget.
+    let inst2 = RefCell::new(Install::default());
+    let w = Vault::new(&inst2);
+    {
+        let mut i = inst2.borrow_mut();
+        for net in 1..=30 {
+            i.add(repo(net), entry(1, T0, vec![push(1, None)]));
+            i.add(repo(net), entry(2, T0, vec![push(2, None)]));
+            i.first.insert(repo(net), (2, true));
+        }
+        i.feed(T0);
+    }
+    w.now.set(T0 + 30_000);
+    w.get_tick.set(2_000);
+    let all = w.run();
+    assert_eq!(all.copy_share_ms, 0, "{all:?}");
+    assert!(all.backfilled >= 9, "the backfill used the whole budget: {all:?}");
 }
 
 /// The `from=` of each copy read of `what` (a path prefix), in order.
