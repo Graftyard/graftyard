@@ -23,7 +23,7 @@ grep -q "teardown done" "$O/row.log" 2>/dev/null && { echo "$RUN: $O/row.log alr
 # `restore plan` keeps a repository only when the vault holds that row.
 OWNER_CHAIN=names:$(python3 -c "import hashlib, sys; h = hashlib.sha256(b'graftyard/names/repo/' + int(sys.argv[1]).to_bytes(8, 'big', signed=True)).digest(); print(int.from_bytes(h[:4], 'big') % 1024)" "$ROW_REPO")
 T0=$(date +%s); DEADLINE=$((T0 + ${HARD_MIN:-150} * 60))
-export HARD=$(date -u -d "@$DEADLINE" +%H:%M)
+export HARD=$(date -u -d "@$DEADLINE" +%H:%M) HARD_EPOCH=$DEADLINE
 scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CLOUDFLARE_VAULT_ACCOUNT_ID/<vault-account>/g" \
   -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" -e "s#$HOME/#~/#g"; }
 say() { echo "$(date -u +%FT%TZ) $*" | scrub >>"$O/row.log"; }
@@ -122,6 +122,13 @@ while :; do
         backfill: .backfill["repo:\($r)"], windows: (.windows["repo:\($r)"] != null), inlined: (.inlined["repo:\($r)"] // [] | length),
         deferred: (.deferred["repo:\($r)"] // [] | length), strip: (.strip // {} | keys), missed, feed: .feed.last}' "$W/state.json" >>"$O/vault-state.jsonl"
     stopping && exit 3
+    # Vault6's early stop (the lead's GO): $1.50 spent and the row repository's backfill not started yet.
+    spent=$(grep -o 'the row \$[0-9.]*' "$O/row.log" | tail -1 | tr -dc '0-9.')
+    if python3 -c "import sys; sys.exit(0 if float('${spent:-0}') >= ${EARLY_STOP:-1.5} else 1)" &&
+        jq -e --arg r "repo:$ROW_REPO" '(.backfill[$r] != null and .backfill[$r].next == 1)
+          or (.backfill[$r] == null and .feed.cursors[$r] == null)' "$W/state.json" >/dev/null; then
+      say "STOP: \$$spent spent before repo:$ROW_REPO's backfill started"; exit 3
+    fi
     tail -1 "$O/vault-state.jsonl" | scrub | sed 's/^/state /' | while read -r l; do say "$l"; done
     # Done once the vault owes nothing and holds a stripped copy (or the clauses can no longer change).
     stripped=$(curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_VAULT_API_TOKEN" \
