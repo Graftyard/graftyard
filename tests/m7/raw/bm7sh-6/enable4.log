@@ -1,0 +1,22 @@
+2026-12-09T08:36:57Z
+d4f61cb56
+spend: graft-m7h $2.05 since 2026-12-09T07:57:27Z (stop $5)
+day: graft-m7h $3.76 (this attempt $2.05 since 2026-12-09T00:00:00Z + earlier attempts $1.71) (stop $8)
+before: {"count":10,"current":null,"enabled":0}
+FormatsEnable 48.3: wrote unsigned FormatsEnable to ~/.graft-m7h-6/row/fe-48.3.unsigned, prev 87be49e12ac4a56259305bd59357aa3858d15ae4ed49ce7a980e0fc4dc0ee690
+{"digest":"e0411657d545f2698534def6cf5492608e9ddd6d3c81f390d43e9f5692e2c9b2","index":20,"status":201}
+FormatsEnable 32.19: wrote unsigned FormatsEnable to ~/.graft-m7h-6/row/fe-32.19.unsigned, prev e0411657d545f2698534def6cf5492608e9ddd6d3c81f390d43e9f5692e2c9b2
+{"digest":"bbbc186d8522af2eda708a559b33e026cbddf5b62f77f5488fa9b9af45ab8e04","index":21,"status":201}
+FormatsEnable 20.3: wrote unsigned FormatsEnable to ~/.graft-m7h-6/row/fe-20.3.unsigned, prev bbbc186d8522af2eda708a559b33e026cbddf5b62f77f5488fa9b9af45ab8e04
+{"digest":"a09033b8b1d78e989bb40bbd850f2ee4c9434619f2437770fcde5a6c83cc403c","index":22,"status":201}
+FormatsEnable 16.3: wrote unsigned FormatsEnable to ~/.graft-m7h-6/row/fe-16.3.unsigned, prev a09033b8b1d78e989bb40bbd850f2ee4c9434619f2437770fcde5a6c83cc403c
+{"digest":"f20779fbdc1c5b53202f2296860b2670e9076e26974ecaefa04bc858b4fe4ec0","index":23,"status":201}
+FormatsEnable 17.3: wrote unsigned FormatsEnable to ~/.graft-m7h-6/row/fe-17.3.unsigned, prev f20779fbdc1c5b53202f2296860b2670e9076e26974ecaefa04bc858b4fe4ec0
+{"digest":"24ec1fafc05bb152ceef980d7ff61fd293540b1d8a41ed51b756e21a945d92b8","index":24,"status":201}
+FormatsEnable 18.4: wrote unsigned FormatsEnable to ~/.graft-m7h-6/row/fe-18.4.unsigned, prev 24ec1fafc05bb152ceef980d7ff61fd293540b1d8a41ed51b756e21a945d92b8
+{"digest":"02520064a5084de0276c91a7fe4e4d08f4b3327bcd675783b838aadfd95c4397","index":25,"status":201}
+FormatsEnable 21.12: wrote unsigned FormatsEnable to ~/.graft-m7h-6/row/fe-21.12.unsigned, prev 02520064a5084de0276c91a7fe4e4d08f4b3327bcd675783b838aadfd95c4397
+{"digest":"1effd05c47a6235e51acec20a3c21734a9b62c073351a0819346159d109d8d38","index":26,"status":201}
+after: {"count":17,"current":null,"enabled_formats":["16.3","17.3","18.4","20.3","21.12","32.19","48.3"]}
+PASS: 7 formats enabled with no intent ever current
+2026-12-09T08:37:15Z

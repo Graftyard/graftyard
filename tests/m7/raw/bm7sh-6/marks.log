@@ -1,0 +1,36 @@
+2026-12-09T07:57:25Z chain: start
+2026-12-09T07:57:35Z chain: start exit 0
+2026-12-09T07:57:35Z chain: keys
+2026-12-09T07:57:45Z chain: keys exit 0
+2026-12-09T07:57:46Z chain: image
+2026-12-09T07:57:56Z chain: image exit 0
+2026-12-09T07:57:57Z chain: tf
+2026-12-09T07:58:17Z chain: tf exit 0
+2026-12-09T07:58:17Z chain: init
+2026-12-09T08:00:31Z chain: init exit 0
+2026-12-09T08:00:34Z chain: sites
+2026-12-09T08:02:14Z chain: sites exit 0
+2026-12-09T08:02:15Z chain: genesis
+2026-12-09T08:25:24Z chain: genesis exit 0
+2026-12-09T08:25:25Z chain: ops
+2026-12-09T08:28:56Z chain: ops exit 0
+2026-12-09T08:28:57Z chain: front
+2026-12-09T08:29:47Z chain: front exit 0
+2026-12-09T08:29:49Z chain: vault
+2026-12-09T08:29:59Z chain: vault exit 0
+2026-12-09T08:30:02Z chain: r0
+2026-12-09T08:35:55Z chain: r0 exit 0
+2026-12-09T08:35:56Z chain: seal
+2026-12-09T08:36:56Z chain: seal exit 0
+2026-12-09T08:36:57Z chain: enable4
+2026-12-09T08:37:17Z chain: enable4 exit 0
+2026-12-09T08:37:18Z chain: r1
+2026-12-09T08:39:40Z chain: stop requested during r1 (PAGE graft-ops vcpu: reading /containers/usage: HTTP 403 Authentication error (first 08:31:26Z))
+2026-12-09T08:39:40Z chain: exit 5, tearing down
+2026-12-09T08:39:40Z down: cronoff exit 0
+2026-12-09T08:39:41Z down: final exit 0
+2026-12-09T08:39:48Z down: revoke exit 0
+2026-12-09T08:42:14Z down: teardown exit 0
+2026-12-09T08:42:18Z down: spend exit 0
+2026-12-09T08:42:18Z chain: down exit 0
+2026-12-09T08:42:20Z chain: already ended; idle

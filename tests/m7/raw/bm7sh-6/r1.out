@@ -1,0 +1,34 @@
+2026-12-09T08:37:18Z
+d4f61cb56
+spend: graft-m7h $2.05 since 2026-12-09T07:57:27Z (stop $5)
+day: graft-m7h $3.76 (this attempt $2.05 since 2026-12-09T00:00:00Z + earlier attempts $1.71) (stop $8)
+R1 1e5e1382a7e434b7edf55c51083b4bea2b6f38850e15809219b18d267794de82: ["edge/index.js","edge/index_bg.wasm","edge/marker.js","formats.txt","front/index.js","front/index_bg.wasm","front/marker.js","ops/index.js","ops/index_bg.wasm","ops/marker.js","site/index.js","site/index_bg.wasm","site/marker.js","workflows/entry.js","workflows/marker.js","workflows/move.mjs"]
+put bm7sh-r1/edge/index.js
+put bm7sh-r1/edge/index_bg.wasm
+put bm7sh-r1/edge/marker.js
+put bm7sh-r1/formats.txt
+put bm7sh-r1/front/index.js
+put bm7sh-r1/front/index_bg.wasm
+put bm7sh-r1/front/marker.js
+put bm7sh-r1/ops/index.js
+put bm7sh-r1/ops/index_bg.wasm
+put bm7sh-r1/ops/marker.js
+put bm7sh-r1/release.json
+put bm7sh-r1/release.sig
+put bm7sh-r1/site/index.js
+put bm7sh-r1/site/index_bg.wasm
+put bm7sh-r1/site/marker.js
+put bm7sh-r1/workflows/entry.js
+put bm7sh-r1/workflows/marker.js
+put bm7sh-r1/workflows/move.mjs
+2026-12-09T08:39:40Z
+tests/m7/hosted/bm7sh.sh: line 240: 1275045 Killed                     { stops || exit 1; d=$B/r1; rm -rf "$d"; cp -r "$B/r0" "$d"; rm -f "$d/release.json" "$d/release.sig"; mv "$d/workflows/entry.mjs" "$d/workflows/entry.js"; for w in site edge front ops workflows;
+do
+    echo "export const BM7SH = \"bm7sh-r1 $w\";" > "$d/$w/marker.js";
+done; mkrel "$d" "bm7sh-r1 $(git rev-parse --short HEAD)" || { echo "STOP: R1 not signed"; exit 1; }; echo "R1 $(rid "$d"): $(jq -c '[.files[].name]' "$d/release.json")"; ( cd "$d" && find . -type f | sed 's#^\./##' | sort | while read -r f; do
+    "$WRANGLER" r2 object put "$RELEASES/bm7sh-r1/$f" --file "$f" --remote > /dev/null 2>&1 && echo "put bm7sh-r1/$f" || { echo "PUT FAILED bm7sh-r1/$f"; exit 1; };
+done ) || exit 1; for i in $(seq 1 30);
+do
+    summary | jq -e --arg r "$(rid "$d" | cut -c1-8)" '.uploads | index($r)' > /dev/null && { echo "R1 uploaded by graft-ops after ${i} min"; break; }; sleep 60;
+done; summary | jq -e --arg r "$(rid "$d" | cut -c1-8)" '.uploads | index($r)' > /dev/null || { echo "FAIL: no ReleaseUploaded for R1 in 30 min"; exit 1; }; } 2>&1
+     1275046 Done                       | logto

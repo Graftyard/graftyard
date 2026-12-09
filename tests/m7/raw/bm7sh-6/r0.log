@@ -1,0 +1,27 @@
+2026-12-09T08:30:03Z
+d4f61cb56
+spend: graft-m7h $1.65 since 2026-12-09T07:57:27Z (stop $5)
+day: graft-m7h $3.36 (this attempt $1.65 since 2026-12-09T00:00:00Z + earlier attempts $1.71) (stop $8)
+R0 b9642d8e87c12f41abf345d1c1cc57ac01c3d79d7b9a6ac6ee5231333dfb982f: ["edge/index.js","edge/index_bg.wasm","formats.txt","front/index.js","front/index_bg.wasm","ops/index.js","ops/index_bg.wasm","site/index.js","site/index_bg.wasm","workflows/entry.mjs","workflows/move.mjs"]; formats.txt 60 lines
+control 1 (edge/index.js changed): graftyard: graft-m7h-edge version c35581b0-0627-40bf-b9ee-be01944e8a04 is not R0: index.js is 5dc81929d2a1 deployed, b69b967e06ed in R0
+PASS control 1: refused naming edge's index.js
+after control 1: {"count":2,"current":null,"drained":[],"site_release":{},"uploads":[],"enabled":0,"sealed":null}
+r0-upload: {"digest":"35e91f2911cf871d7e7b4abdd365aa50abdfca47c108de279270e9f581dd4b9a","index":8,"status":201} 
+r0-site-0: {"digest":"c438c1a579e68350e7bb459c0c6e6ab27a483b3e9f46d4e2954791668469cd1e","index":9,"status":201} 
+r0-site-1: {"digest":"f8329088fef47a44425fe602f2a50e0cf73bfef70023805e08b49b7796af70d9","index":10,"status":201} 
+r0-site-2: {"digest":"7292a1696058865613c44447057c5d036ba2a1868d2138378e05d7ead7d4ee97","index":11,"status":201} 
+before the spare's SiteRelease: {"uploads":["b9642d8e"],"site_release":{"0":"b9642d8e","1":"b9642d8e","2":"b9642d8e"}}
+control 2 (FormatsEnable 48.3, the spare unreported): wrote unsigned FormatsEnable to ~/.graft-m7h-6/row/fe-48.3.unsigned, prev 7292a1696058865613c44447057c5d036ba2a1868d2138378e05d7ead7d4ee97
+{"message":"format 48.3 is not read by the release site 3 reports","refusal":"NotReported","status":422}
+PASS control 2: NotReported, naming the spare (site 3)
+created all 3072 Tokens shard groups
+created all 1024 Names shard groups
+R0: already uploaded
+R0: SiteRelease committed at index 16
+R0: SiteRelease committed at index 17
+R0: SiteRelease committed at index 18
+R0: SiteRelease committed at index 19
+R0 b9642d8e87c12f41abf345d1c1cc57ac01c3d79d7b9a6ac6ee5231333dfb982f: recorded with every site's SiteRelease
+after install --release: {"count":10,"current":null,"drained":[],"site_release":{"0":"b9642d8e","1":"b9642d8e","2":"b9642d8e","3":"b9642d8e"},"uploads":["b9642d8e"],"enabled":0,"sealed":null}
+PASS R0: 4 SiteReleases (3 sites, 1 spare) name R0
+2026-12-09T08:35:47Z
