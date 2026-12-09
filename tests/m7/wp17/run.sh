@@ -20,7 +20,9 @@
 # the step and tears down. Every way out but `down` finishing runs `down` from the EXIT trap. No step touches the
 # graftyard.dev zone (`init` names git-m7q.example), so WP3's `tf.hold` does not apply.
 set -uo pipefail
-root=$(cd "$(dirname "$0")/../../.." && pwd); cd "$root" || exit 1
+# The chain runs frozen copies from $L, so the root is the first call's and passes down; run7.sh takes RUN7_ROOT.
+root=${BF89_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
+export BF89_ROOT=$root RUN7_ROOT=$root
 export P=${P:-graft-m7q} STOP=${STOP:-6} SERVICE=${SERVICE:-bf89}
 export L=${L:-$HOME/.cache/${P#graft-}} K=${K:-$HOME/.$P}
 # tests/m7/wp4/lib.mjs (seedrows.mjs) reads the row from $M7W4, which run7.sh exports for its own steps only.
