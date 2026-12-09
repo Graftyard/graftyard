@@ -1,0 +1,90 @@
+{"events": 0, "outcomes": {}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 0, "passes": 0, "last_pass": null, "errors": []}
+{"events": 2, "outcomes": {"ok": 1}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 1, "last_pass": "vault pass objects=16 backfilled=0 packs=0 snapshots=0 existed=0 missed=0 probes=0 deleted=0 stripped=0 at=29946653.2 lag_ms=25042 chains=48 owed=9835 gc=4 missed_total=0 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=11 copy_stop=budget more", "errors": []}
+{"events": 14, "outcomes": {"ok": 7}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 7, "last_pass": "vault pass objects=4 backfilled=401 packs=0 snapshots=0 existed=0 missed=0 probes=0 deleted=0 stripped=0 at=29946659.1 lag_ms=25034 chains=53 owed=18380 gc=45 missed_total=0 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=3 copy_stop=budget more", "errors": []}
+{"events": 26, "outcomes": {"ok": 13}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 13, "last_pass": "vault pass objects=5 backfilled=0 packs=0 snapshots=0 existed=0 missed=0 probes=0 deleted=0 stripped=0 at=29946665.2 lag_ms=24962 chains=60 owed=25617 gc=70 missed_total=0 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=3 copy_stop=budget more", "errors": []}
+{"events": 38, "outcomes": {"ok": 19}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 19, "last_pass": "vault pass objects=4 backfilled=0 packs=0 snapshots=0 existed=0 missed=0 probes=0 deleted=0 stripped=0 at=29946671.1 lag_ms=24997 chains=66 owed=31642 gc=32 missed_total=0 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 50, "outcomes": {"ok": 25}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 25, "last_pass": "vault pass objects=4 backfilled=798 packs=0 snapshots=0 existed=0 missed=0 probes=3 deleted=0 stripped=0 at=29946677.0 lag_ms=25066 chains=70 owed=36346 gc=43 missed_total=0 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 63, "outcomes": {"ok": 31}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 32, "last_pass": "vault pass objects=4 backfilled=72 packs=0 snapshots=0 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946684.1 lag_ms=25048 chains=71 owed=42324 gc=49 missed_total=0 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 75, "outcomes": {"ok": 37}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 38, "last_pass": "vault pass objects=5 backfilled=93 packs=0 snapshots=0 existed=0 missed=0 probes=6 deleted=0 stripped=0 at=29946690.1 lag_ms=25016 chains=72 owed=51054 gc=17 missed_total=0 undecoded=0 stripped_in=1 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 86, "outcomes": {"ok": 43}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 43, "last_pass": "vault pass objects=4 backfilled=69 packs=0 snapshots=0 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946695.1 lag_ms=24939 chains=74 owed=56890 gc=8 missed_total=0 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 98, "outcomes": {"ok": 49}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 49, "last_pass": "vault pass objects=4 backfilled=60 packs=0 snapshots=0 existed=0 missed=0 probes=7 deleted=2 stripped=0 at=29946701.1 lag_ms=25015 chains=103 owed=63972 gc=10 missed_total=1 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 110, "outcomes": {"ok": 55}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 55, "last_pass": "vault pass objects=4 backfilled=0 packs=0 snapshots=0 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946707.1 lag_ms=25010 chains=152 owed=69227 gc=18 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 123, "outcomes": {"ok": 62}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 61, "last_pass": "vault pass objects=6 backfilled=0 packs=0 snapshots=0 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946713.2 lag_ms=24941 chains=246 owed=73777 gc=30 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 134, "outcomes": {"ok": 67}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 67, "last_pass": "vault pass objects=5 backfilled=49 packs=0 snapshots=0 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946719.1 lag_ms=24936 chains=624 owed=79502 gc=15 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 147, "outcomes": {"ok": 74}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 73, "last_pass": "vault pass objects=4 backfilled=73 packs=5 snapshots=0 existed=0 missed=0 probes=8 deleted=2 stripped=0 at=29946725.1 lag_ms=25045 chains=1181 owed=82727 gc=11 missed_total=7 undecoded=0 stripped_in=1 gone_pages=0 copy_budget_ms=2895 tried=5 tried_packs=5 held=0 copy_stop=budget more", "errors": []}
+{"events": 159, "outcomes": {"ok": 79}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 80, "last_pass": "vault pass objects=5 backfilled=62 packs=0 snapshots=0 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946732.2 lag_ms=25047 chains=1230 owed=85314 gc=14 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 170, "outcomes": {"ok": 85}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 85, "last_pass": "vault pass objects=5 backfilled=50 packs=0 snapshots=0 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946737.2 lag_ms=25069 chains=1275 owed=86806 gc=8 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 184, "outcomes": {"ok": 92}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 92, "last_pass": "vault pass objects=3 backfilled=62 packs=0 snapshots=4 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946744.0 lag_ms=25055 chains=1334 owed=88167 gc=5 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=10229 tried=4 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 194, "outcomes": {"ok": 97}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 97, "last_pass": "vault pass objects=3 backfilled=48 packs=0 snapshots=0 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946749.0 lag_ms=25221 chains=1334 owed=88538 gc=5 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=0 tried=0 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 208, "outcomes": {"ok": 104}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 104, "last_pass": "vault pass objects=3 backfilled=54 packs=0 snapshots=5 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946756.2 lag_ms=25057 chains=1451 owed=88960 gc=5 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=11835 tried=5 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+{"events": 220, "outcomes": {"ok": 110}, "bad": 0, "first_bad": null, "last_bad": null, "max_cpu": 10149, "passes": 110, "last_pass": "vault pass objects=4 backfilled=44 packs=0 snapshots=3 existed=0 missed=0 probes=4 deleted=0 stripped=0 at=29946762.1 lag_ms=25040 chains=1451 owed=89270 gc=5 missed_total=7 undecoded=0 stripped_in=0 gone_pages=0 copy_budget_ms=10510 tried=3 tried_packs=0 held=0 copy_stop=budget more", "errors": []}
+Traceback (most recent call last):
+  File "/usr/lib/python3.14/urllib/request.py", line 1333, in do_open
+    h.request(req.get_method(), req.selector, req.data, headers,
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              encode_chunked=req.has_header('Transfer-encoding'))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/http/client.py", line 1386, in request
+    self._send_request(method, url, body, headers, encode_chunked)
+    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/http/client.py", line 1432, in _send_request
+    self.endheaders(body, encode_chunked=encode_chunked)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/http/client.py", line 1381, in endheaders
+    self._send_output(message_body, encode_chunked=encode_chunked)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/http/client.py", line 1141, in _send_output
+    self.send(msg)
+    ~~~~~~~~~^^^^^
+  File "/usr/lib/python3.14/http/client.py", line 1085, in send
+    self.connect()
+    ~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/http/client.py", line 1527, in connect
+    self.sock = self._context.wrap_socket(self.sock,
+                ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
+                                          server_hostname=server_hostname)
+                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/ssl.py", line 469, in wrap_socket
+    return self.sslsocket_class._create(
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        sock=sock,
+        ^^^^^^^^^^
+    ...<5 lines>...
+        session=session
+        ^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/lib/python3.14/ssl.py", line 1087, in _create
+    self.do_handshake()
+    ~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/ssl.py", line 1383, in do_handshake
+    self._sslobj.do_handshake()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~^^
+TimeoutError: _ssl.c:1064: The handshake operation timed out
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "~/.cache/wp15-wt/tests/m7/wp15/bf87vlog.py", line 36, in <module>
+    ev = query(a, b)
+  File "~/.cache/wp15-wt/tests/m7/wp15/bf87vlog.py", line 29, in query
+    return json.load(urllib.request.urlopen(req, timeout=120))["result"]["events"]["events"]
+                     ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/urllib/request.py", line 187, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/urllib/request.py", line 487, in open
+    response = self._open(req, data)
+  File "/usr/lib/python3.14/urllib/request.py", line 504, in _open
+    result = self._call_chain(self.handle_open, protocol, protocol +
+                              '_open', req)
+  File "/usr/lib/python3.14/urllib/request.py", line 464, in _call_chain
+    result = func(*args)
+  File "/usr/lib/python3.14/urllib/request.py", line 1381, in https_open
+    return self.do_open(http.client.HTTPSConnection, req,
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                        context=self._context)
+                        ^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/urllib/request.py", line 1336, in do_open
+    raise URLError(err)
+urllib.error.URLError: <urlopen error _ssl.c:1064: The handshake operation timed out>
