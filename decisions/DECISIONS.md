@@ -6816,7 +6816,6 @@ the bug needed the platform's placement to show.
   - `split::CACHE`: child rows by key.
   - `activity::{RECORDS, OWNERS}` and `prsync::RECORDS`: placement records and owners with read times.
   - `fanout::WARM`: per network, site, and slot.
-  - `split::SPLIT_AT_FOR` (test faults).
 - **Keyed by repository or chain, used by one role only:**
   - `family::REBUILT` and `family::NARROW_BUILT` space dump and narrow builds per repository. A learner and its
     voter in one isolate share the spacing, so one's build can make the other wait up to `DUMP_EVERY_MS` or
@@ -6826,6 +6825,10 @@ the bug needed the platform's placement to show.
     group's leader's paths (`expire` and the broker asks check `Role::Leader`; `WARM_WAITS` is the transfer gate), and
     one isolate holds at most one leader of a chain.
   - `split::MISSED` is filled and drained within one synchronous stretch (`split::since`).
+- **Moved to the member's storage:** the test-faults `SPLIT_AT` override (`split::set_split_at`), once
+  `split::SPLIT_AT_FOR`, is a `me` row per member and chain. An isolate restart between `/bench_seed {"splitAt"}` and
+  the prepare that read it emptied the map on BF-89's seventh hosted start, and the reset prepared with no `Room`
+  refusal (`tests/m7/results/m7-wp17-bf89-hosted-plan.md`).
 
 **Evidence.**
 - `workers/site/src/feed.rs`, `a_voters_input_never_wakes_a_learners_poll_in_the_same_isolate`: a voter's
