@@ -255,6 +255,9 @@ struct Vault<'a> {
     tick: Cell<u64>,
     /// How long each export read (`get`) waits on the model clock, so a test runs the backfill out of budget.
     get_tick: Cell<u64>,
+    /// How long the feed's own reads (`batches`) wait on the model clock, so a test runs the feed past the budget
+    /// while the copies' reads stay quick.
+    feed_tick: Cell<u64>,
     /// The wake times of part uploads and reads waiting out `tick` or `get_tick` (`Sleep`), so those in flight
     /// together overlap.
     sleepers: RefCell<Vec<u64>>,
@@ -334,6 +337,7 @@ impl<'a> Vault<'a> {
             part: Cell::new(64),
             tick: Cell::new(0),
             get_tick: Cell::new(0),
+            feed_tick: Cell::new(0),
             sleepers: RefCell::default(),
             cut: Cell::new(None),
         }
@@ -392,6 +396,9 @@ impl Host for Vault<'_> {
         if self.get_tick.get() > 0 {
             Sleep { v: self, wake: self.now.get() + self.get_tick.get(), registered: false }.await;
         }
+        if self.feed_tick.get() > 0 && path.starts_with("batches") {
+            Sleep { v: self, wake: self.now.get() + self.feed_tick.get(), registered: false }.await;
+        }
         Ok(match self.serve_msg(path) {
             Ok(r) => Got::Ok { body: r.body, more: r.next.is_some() },
             Err((410, m)) if m.contains(export::INLINE_GONE) => Got::InlineGone,
@@ -432,7 +439,9 @@ impl Host for Vault<'_> {
     }
     async fn up_start(&self, key: &str, sha256: Option<&Digest>) -> Result<String, String> {
         self.writes.set(self.writes.get() + 1);
-        let id = format!("u{}", self.uploads.borrow().len() + self.aborted.get() as usize);
+        // Unique for the bucket's life: `writes` only grows, where the open uploads' count reused a live id once one
+        // completed.
+        let id = format!("u{}", self.writes.get());
         let up = Upload { key: key.into(), sha: sha256.map(Digest::hex), parts: BTreeMap::new() };
         self.uploads.borrow_mut().insert(id.clone(), up);
         Ok(id)
@@ -1971,6 +1980,108 @@ fn a_pass_whose_feed_ran_past_its_budget_still_tries_owed_copies() {
     let one = v.run();
     assert!(one.tried > 0 && one.packs > 0, "copies tried after a feed past the budget: {one:?}");
     assert!(one.copy_budget_ms >= graftyard_vault::COPY_FLOOR_MS, "{one:?}");
+}
+
+/// `vault-snapshot-slots`, vault9's try rule: 20 chains each owe a snapshot copy that takes many passes, 30 networks
+/// each owe 40 small packs, and every pass's feed runs past the budget, so the copies get `COPY_FLOOR_MS`. On the code
+/// before it the stopped snapshots resumed first, took every copy slot for the whole pass, and no pack started behind
+/// them for as long as they ran; vault9's networks went 10 to 12 passes untried that way. Now at most
+/// `SNAPSHOT_SLOTS` snapshots run at once and packs start past the rest, so every owed network gets a copy tried within
+/// each 10 passes, and the snapshots still move.
+#[test]
+fn a_snapshot_backlog_leaves_every_owed_network_its_turn() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let p = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
+    {
+        let mut i = inst.borrow_mut();
+        for n in 1..=20 {
+            let key = i.snapshot(repo(n), 2, 2_000);
+            i.add(repo(n), entry(1, T0, vec![push(1, None)]));
+            i.add(repo(n), entry(2, T0, vec![archived(&key)]));
+        }
+        for net in 101..=130 {
+            for k in 1..=40 {
+                let bytes = format!("PACK {net} {k}").into_bytes();
+                i.packs.insert(p(net, k), (NetworkId(DbId(net)), bytes.clone()));
+                i.add(repo(net), entry(k, T0, vec![push(k, Some(stored(p(net, k), &bytes)))]));
+            }
+        }
+        i.feed(T0);
+    }
+    assert!(inst.borrow().snapshots.values().all(|b| b.len() > 200 * 64), "each snapshot takes many passes");
+    v.feed_tick.set(25_000);
+    v.tick.set(1_000);
+    let owed_nets = |v: &Vault| -> BTreeSet<NetworkId> {
+        v.state()
+            .copies
+            .iter()
+            .filter_map(|c| match c {
+                graftyard_vault::Copy::Pack { network, .. } => Some(*network),
+                graftyard_vault::Copy::Snapshot { .. } => None,
+            })
+            .collect()
+    };
+    let mut last: BTreeMap<NetworkId, usize> = BTreeMap::new();
+    let mut worst = 0;
+    let mut snapshot_parts = Vec::new();
+    for n in 0..14 {
+        v.now.set(T0 + 60_000 * (n as u64 + 1));
+        let owed = if n == 0 { (101..=130).map(|net| NetworkId(DbId(net))).collect() } else { owed_nets(&v) };
+        v.copied.borrow_mut().clear();
+        let r = v.run();
+        assert!(r.copy_budget_ms <= graftyard_vault::COPY_FLOOR_MS, "the feed ran past the budget: {r:?}");
+        let tried: BTreeSet<NetworkId> = v.copied.borrow().iter().copied().collect();
+        for net in owed {
+            let since = last.get(&net).map_or(n + 1, |l| n - l);
+            if tried.contains(&net) {
+                last.insert(net, n);
+            } else {
+                worst = worst.max(since);
+            }
+        }
+        let st = v.state();
+        snapshot_parts.push(st.copying.iter().map(|c| c.parts.len()).sum::<usize>() + r.snapshots);
+    }
+    assert!(worst < 10, "an owed network went {worst} passes untried");
+    assert!(
+        snapshot_parts.windows(2).all(|w| w[1] > w[0] || w[1] == 0),
+        "the snapshots move every pass: {snapshot_parts:?}"
+    );
+}
+
+/// `vault-snapshot-slots`, the other way round: 30 networks each owe a pack of many parts and one chain owes a snapshot
+/// of many parts, so the packs alone could fill every copy slot for the whole pass. While a snapshot is owed and none
+/// runs, the packs leave it a slot and a part of the flight, so it starts in the first pass and moves every pass.
+#[test]
+fn a_snapshot_moves_every_pass_while_packs_are_plentiful() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let p = |net: i64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | 1));
+    let snap;
+    {
+        let mut i = inst.borrow_mut();
+        snap = i.snapshot(repo(1), 2, 2_000);
+        i.add(repo(1), entry(1, T0, vec![push(1, None)]));
+        i.add(repo(1), entry(2, T0, vec![archived(&snap)]));
+        for net in 101..=130 {
+            let bytes: Vec<u8> = (0..640u32).map(|b| (b * 7 + net as u32) as u8).collect();
+            i.packs.insert(p(net), (NetworkId(DbId(net)), bytes.clone()));
+            i.add(repo(net), entry(1, T0, vec![push(1, Some(stored(p(net), &bytes)))]));
+        }
+        i.feed(T0);
+    }
+    v.tick.set(1_000);
+    let mut parts = Vec::new();
+    for n in 0..6 {
+        v.now.set(T0 + 60_000 * (n + 1));
+        v.run();
+        let st = v.state();
+        let at = st.copying.iter().find(|c| c.key == snap.to_string()).map(|c| c.parts.len());
+        parts.push(at.unwrap_or(0));
+    }
+    assert!(parts[0] > 0, "the snapshot started in the first pass: {parts:?}");
+    assert!(parts.windows(2).all(|w| w[1] > w[0]), "its offset moved every pass: {parts:?}");
 }
 
 /// `vault-copy-parallel`, BF-87's third rerun's case: with F340's share, each pass still finished only 2 or 3 copies,

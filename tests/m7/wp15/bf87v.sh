@@ -5,7 +5,7 @@
 # back past the service's 90-second kill; vault8's inline teardown was cut there. Stops: $STOP (default $2) on graft-m2b plus the vault account,
 # against the row's start; HARD_MIN minutes from the start (default 150); the reaper's `running` above 2 for 5
 # minutes. Ends early once every vault clause has its answer, or, with SNAP_REPOS (vault7), once the restore plan holds
-# every row repository with none stuck.
+# every row repository and none of them stuck.
 #
 #   bash tests/m7/wp15/bf87v.sh            -> tests/m7/raw/$RUN/{row.log, *.log, *.jsonl, restore-plan.json}
 #
@@ -58,7 +58,8 @@ mjs() { local p=$1; shift; node tests/m7/wp15/bf87.mjs "$p" "$@" 2>&1 | scrub | 
 stopping() { local s; s=$(bash tests/m7/wp15/bf87row.sh spend 2>&1 | tail -3); say "spend: $(echo "$s" | tr '\n' ' ')"
   grep -q "^STOP" <<<"$s" || [ "$(date +%s)" -ge "$DEADLINE" ]; }
 # The restore plan over the vault as it stands, pulled incrementally into $W/pull (`r2.py pull` skips what it holds):
-# true once it holds every SNAP_REPOS repository with none stuck.
+# true once it holds every SNAP_REPOS repository and none of those is stuck. Other chains stuck are logged and kept in
+# the results' whole-plan check (vault9's repo:65564 was stuck in a plan that held every row repository, F352).
 plan() {
   # Vault8's teardown filled the disk in this pull (about 4 GB for its vault) and lost the plan.
   local free; free=$(df --output=avail -B1G "$HOME" | tail -1 | tr -d ' ')
@@ -70,8 +71,8 @@ plan() {
     jq -r '.chains | to_entries[] | select(.value.stuck) | "stuck \(.key): \(.value.stuck)"' "$O/restore-plan.json"
   } 2>&1 | scrub >"$O/restore-plan.log"
   say "restore plan: $(grep -m1 '^read ' "$O/restore-plan.log"); $(grep -c '^stuck' "$O/restore-plan.log") stuck"
-  [ -n "${SNAP_REPOS:-}" ] && jq -e --arg rs "$SNAP_REPOS" '. as $p | ([.chains[] | select(.stuck)] | length) == 0
-    and all($rs | split(",")[]; $p.chains["repo:" + .] != null)' "$O/restore-plan.json" >/dev/null
+  [ -n "${SNAP_REPOS:-}" ] && jq -e --arg rs "$SNAP_REPOS" '. as $p
+    | all($rs | split(",")[]; $p.chains["repo:" + .] | . != null and .stuck == null)' "$O/restore-plan.json" >/dev/null
 }
 REAPER=; PLANNER=
 stop_children() {
@@ -196,10 +197,10 @@ while :; do
     fi
     # Vault7's end: every row repository's backfill done and its own copies (clause 2 as the lead scoped it: its
     # snapshot copies and its network's packs, owed or in flight) at 0, then a restore plan over the vault holds every
-    # one with none stuck. The plan runs beside the loop (its first pull takes about 45 minutes),
+    # one with none of them stuck. The plan runs beside the loop (its first pull takes about 45 minutes),
     # incrementally, and again at most every 20 minutes.
     if [ -n "${SNAP_REPOS:-}" ]; then
-      [ -f "$W/plan.rc" ] && [ "$(cat "$W/plan.rc")" = 0 ] && { say "every row repository is in the restore plan, none stuck"; exit 0; }
+      [ -f "$W/plan.rc" ] && [ "$(cat "$W/plan.rc")" = 0 ] && { say "every row repository is in the restore plan, none of them stuck"; exit 0; }
       # Row 9: and the vault's feed past the row chain's last GC run, so 0 owed is after that run's live pack.
       lastgc=$(jq -R 'fromjson? | .gc.runs[]?.i' "$O/watch.jsonl" 2>/dev/null | sort -n | tail -1)
       if [ $snapped = 1 ] && ! kill -0 "${PLANNER:-0}" 2>/dev/null && [ $(( $(date +%s) - planned )) -ge 1200 ] &&
