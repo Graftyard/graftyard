@@ -355,20 +355,38 @@ pub fn frame(out: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 /// The frames of a body, each checked against its digest.
-pub fn unframe(mut b: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    let mut out = Vec::new();
-    while !b.is_empty() {
-        let n = b.get(..4).ok_or("a frame shorter than its length")?;
-        let n = u32::from_be_bytes(n.try_into().expect("4 bytes")) as usize;
-        let body = b.get(4..4 + n).ok_or("a frame shorter than its length")?;
-        let sum = b.get(4 + n..4 + n + 32).ok_or("a frame without its digest")?;
-        if Sha256::digest(body).as_slice() != sum {
-            return Err(format!("frame {} fails its digest", out.len()));
+pub fn unframe(b: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    frames(b).map(|f| f.map(<[u8]>::to_vec)).collect()
+}
+
+/// `unframe` over the body's own bytes, one frame at a time, so a reader holds no second copy of a whole page.
+pub fn frames(mut b: &[u8]) -> impl Iterator<Item = Result<&[u8], String>> {
+    let mut n = 0;
+    std::iter::from_fn(move || {
+        if b.is_empty() {
+            return None;
         }
-        out.push(body.to_vec());
-        b = &b[4 + n + 32..];
-    }
-    Ok(out)
+        let one = || -> Result<(&[u8], &[u8]), String> {
+            let len = b.get(..4).ok_or("a frame shorter than its length")?;
+            let len = u32::from_be_bytes(len.try_into().expect("4 bytes")) as usize;
+            let body = b.get(4..4 + len).ok_or("a frame shorter than its length")?;
+            let sum = b.get(4 + len..4 + len + 32).ok_or("a frame without its digest")?;
+            if Sha256::digest(body).as_slice() != sum {
+                return Err(format!("frame {n} fails its digest"));
+            }
+            Ok((body, &b[4 + len + 32..]))
+        };
+        Some(match one() {
+            Ok((body, rest)) => {
+                (b, n) = (rest, n + 1);
+                Ok(body)
+            }
+            Err(e) => {
+                b = &[];
+                Err(e)
+            }
+        })
+    })
 }
 
 /// An `ExportObject`'s stored bytes: the JSON of the batch, then one frame per entry, chain by chain. The JSON's

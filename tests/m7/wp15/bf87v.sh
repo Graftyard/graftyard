@@ -3,7 +3,8 @@
 # one process, meant to run as the orb service `bf87v`, with teardown in an EXIT trap so any stop, failure or kill
 # (but SIGKILL) tears the row down and reads it back. Stops: $STOP (default $2) on graft-m2b plus the vault account,
 # against the row's start; HARD_MIN minutes from the start (default 150); the reaper's `running` above 2 for 5
-# minutes. Ends early once every vault clause has its answer.
+# minutes. Ends early once every vault clause has its answer, or, with SNAP_REPOS (vault7), once the restore plan holds
+# every row repository with none stuck.
 #
 #   bash tests/m7/wp15/bf87v.sh            -> tests/m7/raw/$RUN/{row.log, *.log, *.jsonl, restore-plan.json}
 #
@@ -32,20 +33,29 @@ row() { say "step $1"; bash tests/m7/wp15/bf87row.sh "$1" >/dev/null 2>&1; local
 mjs() { local p=$1; shift; node tests/m7/wp15/bf87.mjs "$p" "$@" 2>&1 | scrub | tee -a "$O/$p.jsonl" | tail -1; }
 stopping() { local s; s=$(bash tests/m7/wp15/bf87row.sh spend 2>&1 | tail -3); say "spend: $(echo "$s" | tr '\n' ' ')"
   grep -q "^STOP" <<<"$s" || [ "$(date +%s)" -ge "$DEADLINE" ]; }
-REAPER=
-teardown() {
-  trap - EXIT INT TERM
-  say "teardown begins"
-  [ -n "$REAPER" ] && kill "$REAPER" 2>/dev/null
-  row vaultcronoff
-  row vaultsnap
-  # The restore plan over the vault as it stands (the lead's GO for the third rerun): which chains it restores to now.
+# The restore plan over the vault as it stands, pulled incrementally into $W/pull (`r2.py pull` skips what it holds):
+# true once it holds every SNAP_REPOS repository with none stuck.
+plan() {
   { R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT pull \
       "$W/pull" state/ feed/ entries/ stripped/ snapshot/
     target/release/graftyard restore plan --cutoff "$(date +%s000)" --dir "$W/pull" --out "$O/restore-plan.json"
     echo "restore plan exit $?"
     jq -r '.chains | to_entries[] | select(.value.stuck) | "stuck \(.key): \(.value.stuck)"' "$O/restore-plan.json"
   } 2>&1 | scrub >"$O/restore-plan.log"
+  say "restore plan: $(grep -m1 '^read ' "$O/restore-plan.log"); $(grep -c '^stuck' "$O/restore-plan.log") stuck"
+  [ -n "${SNAP_REPOS:-}" ] && jq -e --arg rs "$SNAP_REPOS" '. as $p | ([.chains[] | select(.stuck)] | length) == 0
+    and all($rs | split(",")[]; $p.chains["repo:" + .] != null)' "$O/restore-plan.json" >/dev/null
+}
+REAPER=; PLANNER=
+teardown() {
+  trap - EXIT INT TERM
+  say "teardown begins"
+  [ -n "$REAPER" ] && kill "$REAPER" 2>/dev/null
+  [ -n "$PLANNER" ] && { pkill -P "$PLANNER" 2>/dev/null; kill "$PLANNER" 2>/dev/null; wait "$PLANNER" 2>/dev/null; }
+  row vaultcronoff
+  row vaultsnap
+  # The restore plan over the vault as it stands (the lead's GO for the third rerun): which chains it restores to now.
+  plan
   # F342's evidence: how the owner row's shard reached the vault (the walk's fill, `listed`, or the feed's cursor), its
   # `entries/` fills from 1, and whether the plan keeps the row repository, which needs its `RepoOwner` row.
   { jq -c --arg o "$OWNER_CHAIN" '{chain: $o, listed: (.listed // {})[$o], feed_cursor: .feed.cursors[$o], backfill: .backfill[$o],
@@ -55,7 +65,6 @@ teardown() {
       row_repo: .chains[$r] | (. // null) | if . then {first, index, stuck} else null end, chains: (.chains | length)}' "$O/restore-plan.json")"
   } 2>&1 | scrub >"$O/owner-row.log"
   rm -rf "$W/pull"
-  say "restore plan: $(grep -m1 '^read ' "$O/restore-plan.log"); $(grep -c '^stuck' "$O/restore-plan.log") stuck"
   say "owner row: $(tr '\n' ' ' <"$O/owner-row.log")"
   row siteoff; row revert; row vaultoff; row exportoff
   for n in 1 2 3; do row sweep && break; sleep 30; done
@@ -100,9 +109,13 @@ row edge || exit 1
 row vaultrel || exit 1
 row vault || exit 1
 mjs token >/dev/null
+# Vault7: the old row repositories' snapshots past their stripped entries, forced once the vault is on, so their
+# `Archived` reaches it from the log.
+OLD_SNAPS=$(echo "${SNAP_REPOS:-}" | tr ',' '\n' | grep -vx "$ROW_REPO" | paste -sd,)
+[ -n "$OLD_SNAPS" ] && { SNAP_REPOS=$OLD_SNAPS mjs snap || say "the old row repositories' snapshots failed"; }
 mjs push || exit 1
 row site2 || exit 1
-cut=0; ticks=0; high=0; n=0; done_at=0
+cut=0; ticks=0; high=0; n=0; done_at=0; snapped=0; planned=0
 while :; do
   n=$((n + 1))
   mjs watch >/dev/null; mjs fold >/dev/null
@@ -110,6 +123,8 @@ while :; do
   el=$(( $(date +%s) - T0 ))
   [ $cut = 0 ] && [ $n -ge 9 ] && { mjs cut >/dev/null; cut=$(date +%s); }
   [ $cut -gt 0 ] && [ $ticks -lt 4 ] && [ $(( $(date +%s) - cut )) -ge $(( (ticks + 1) * 600 + 60 )) ] && { mjs tick >/dev/null; ticks=$((ticks + 1)); }
+  # Vault7: after the last tick, the row repository's last write, a snapshot past every entry a collect can strip.
+  [ -n "${SNAP_REPOS:-}" ] && [ $snapped = 0 ] && [ $ticks -ge 4 ] && { SNAP_REPOS=$ROW_REPO mjs snap >/dev/null && snapped=1 || say "the row's snapshot failed"; }
   # Shards outside the row network: the reaper's to tear down within a minute; any for 5 minutes is the stop.
   r=$(KEEP_NET=$ROW_REPO bash tests/m7/wp15/bf87row.sh running 2>/dev/null | tail -1)
   [ "${r:-0}" -gt 0 ] && high=$((high + 1)) || high=0
@@ -143,9 +158,19 @@ while :; do
       # One more probe round after the strip, for the restore plan and the log read.
       [ $(( $(date +%s) - done_at )) -ge 300 ] && { say "every clause answered"; exit 0; }
     fi
-    # Vault6's end (`vault-fill-parallel`): the row repository's backfill done and its owner row held, so the teardown's
-    # restore plan can keep it.
-    if jq -e --arg o "$OWNER_CHAIN" --arg r "repo:$ROW_REPO" '.backfill[$r] == null and .feed.cursors[$r] != null
+    # Vault7's end: every row repository's forced snapshot copied and its backfill done, then a restore plan over the
+    # vault holds every one with none stuck. The plan runs beside the loop (its first pull takes about 45 minutes),
+    # incrementally, and again at most every 20 minutes.
+    if [ -n "${SNAP_REPOS:-}" ]; then
+      [ -f "$W/plan.rc" ] && [ "$(cat "$W/plan.rc")" = 0 ] && { say "every row repository is in the restore plan, none stuck"; exit 0; }
+      if [ $snapped = 1 ] && ! kill -0 "${PLANNER:-0}" 2>/dev/null && [ $(( $(date +%s) - planned )) -ge 1200 ] &&
+          jq -e --arg rs "$SNAP_REPOS" '. as $s
+          | all($rs | split(",")[] | "repo:" + .; . as $k | ($s.backfill[$k] == null)
+            and ([$s.copies[] | select(.snapshot.chain? == $k)] | length) == 0)' "$W/state.json" >/dev/null; then
+        planned=$(date +%s); rm -f "$W/plan.rc"
+        ( plan; echo $? >"$W/plan.rc" ) & PLANNER=$!
+      fi
+    elif jq -e --arg o "$OWNER_CHAIN" --arg r "repo:$ROW_REPO" '.backfill[$r] == null and .feed.cursors[$r] != null
         and (.deferred // {})[$r] == null and (.feed.cursors[$o] != null or (.listed // {})[$o] != null)
         and .backfill[$o] == null' "$W/state.json" >/dev/null; then
       say "the row repository's backfill is done and its owner row held"; exit 0

@@ -28,6 +28,9 @@ use crate::{Chunks, Got, Held, Host, PART_BYTES};
 use graftyard_git::pack::PackId;
 use graftyard_release::status::{self, VaultStatus};
 
+/// The most `get` sets aside for a body before its bytes arrive: two batches pages (`export::BATCHES_PAGE_BYTES`).
+const MAX_BODY: usize = 32 << 20;
+
 /// Every export request names this agent: the front refuses a request with none (`tests/m5/bf49/pull.py`).
 const AGENT: &str = "graftyard-vault";
 
@@ -93,7 +96,15 @@ impl Host for Live {
             return Ok(Got::Status(r.status_code()));
         }
         let more = r.headers().get("link").map_err(err)?.is_some_and(|l| l.contains("rel=\"next\""));
-        Ok(Got::Ok { body: r.bytes().await.map_err(err)?, more })
+        // F344: the body in a buffer of its declared length. `Response::bytes` grows one by doubling, which held up to
+        // three times a 17 MB feed page while it copied, and vault6's vault ran out of memory there.
+        let len = r.headers().get("content-length").map_err(err)?.and_then(|l| l.parse::<usize>().ok());
+        let mut body = Vec::with_capacity(len.unwrap_or(0).min(MAX_BODY));
+        let mut s = r.stream().map_err(err)?;
+        while let Some(chunk) = s.next().await {
+            body.extend_from_slice(&chunk.map_err(err)?);
+        }
+        Ok(Got::Ok { body, more })
     }
 
     type Body = Body;
@@ -156,12 +167,12 @@ impl Host for Live {
         }
     }
 
-    async fn put_create(&self, key: &str, body: &[u8], sha256: &Digest) -> std::result::Result<bool, String> {
+    async fn put_create(&self, key: &str, body: Vec<u8>, sha256: &Digest) -> std::result::Result<bool, String> {
         let meta: std::collections::HashMap<String, String> =
             [("sha256".to_string(), sha256.hex())].into_iter().collect();
         let put = self
             .bucket
-            .put(key, body.to_vec())
+            .put(key, body)
             .custom_metadata(meta)
             .only_if(Conditional { etag_does_not_match: Some("*".into()), ..Default::default() })
             .execute()
@@ -216,6 +227,10 @@ impl Host for Live {
     }
 }
 
+fn wasm_mb() -> usize {
+    (core::arch::wasm32::memory_size::<0>() * 65_536) >> 20
+}
+
 /// Runs the invocation's passes and answers what the last one saw, for `STATUS_KEY`.
 async fn passes(live: &Live) -> VaultStatus {
     let start = Date::now().as_millis();
@@ -225,8 +240,13 @@ async fn passes(live: &Live) -> VaultStatus {
     loop {
         match crate::pass_until(live, deadline).await {
             Ok((r, st)) => {
-                let line = r.line(&st);
-                if r.lag_ms.is_some_and(|l| l > crate::LAG_ALARM_MS) || st.missed > 0 || st.undecoded > 0 {
+                // F344: the isolate's wasm memory, which only grows, so the line shows the pass's high-water mark.
+                let line = format!("{} wasm_mb={}", r.line(&st), wasm_mb());
+                if r.lag_ms.is_some_and(|l| l > crate::LAG_ALARM_MS)
+                    || st.missed > 0
+                    || st.undecoded > 0
+                    || r.no_snapshot > 0
+                {
                     console_error!("{line}");
                 } else {
                     console_log!("{line}");

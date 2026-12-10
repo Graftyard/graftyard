@@ -34,7 +34,7 @@ The teardown's restore plan failed: the bucket pull hit a 429 from the R2 REST A
 
 | Measure | Value |
 | --- | --- |
-| Invocations | 180 `ok`, 1 exception (a 503 at the feed at 00:06, after the row ended); max CPU 9.4 s |
+| Invocations | 180 `ok`, 1 exception (out of memory at 00:06:53, after the row ended: an allocation failure growing a `Vec<u8>`, F344); max CPU 9.4 s |
 | Passes | 210, about 1.2 a minute |
 | Entries backfilled | 32,850 (12,927 while the walk ran, 19,923 after) |
 | Stripped copies | 39 objects under `stripped/` |

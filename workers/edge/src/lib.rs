@@ -5536,6 +5536,17 @@ async fn bed(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Response> {
                     .map_err(Error::RustError)?;
             Response::from_json(&v)
         }
+        // BF-87's vault7: a snapshot of tier `?tier=` (0 core, 1 metadata) on the repository's leader now
+        // (`workers/site/src/snap.rs`, `/bench_seed {"force": t}`). The job commits its `Archived` through
+        // `/snapshot_commit`, as a due one does, so the vault learns it from the log.
+        "/_bed/snap_force" => {
+            let tier = qp("tier").and_then(|v| v.parse::<u64>().ok()).filter(|t| *t < 2).ok_or("tier")?;
+            let (v, _) =
+                graftyard_lookup::call(&c.bindings(), chain, &repo.record, "/bench_seed", &json!({ "force": tier }))
+                    .await
+                    .map_err(Error::RustError)?;
+            Response::from_json(&v)
+        }
         "/_bed/drop_pack" => {
             let id = qp("id").and_then(|v| v.parse::<Ulid>().ok()).map(PackId).ok_or("id")?;
             let net = repo.network();

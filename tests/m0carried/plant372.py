@@ -28,6 +28,12 @@ chain's next page goes ahead of other chains (`workers/vault/src/lib.rs`, the ba
 
 `vault-copy-put`: a pack of at most one part is read and checked whole, then put create-only in one request
 (`workers/vault/src/copy.rs`, `whole`).
+
+`vault-flight-bytes` (F344): a pass's fill pages and copies together hold at most `FLIGHT_BYTES` in flight
+(`workers/vault/src/lib.rs`, the backfill and copy loops).
+
+`vault-strip-needs-snapshot` (F345): an object is stripped only while the vault holds a snapshot of each chain past the
+last entry it strips (`workers/vault/src/lib.rs`, the strip step).
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -95,6 +101,11 @@ MUTANTS = [
      '    let _ = check;\n    let refused', VT),
     ("a chain's next fill page waits behind every other fill", V,
      '                        queue.push_front((chain, b));', '                        queue.push_back((chain, b));', VT),
+    ("fill pages and copies in flight are not bounded by their bytes", V,
+     'pub const FLIGHT_BYTES: usize = 32 << 20;', 'pub const FLIGHT_BYTES: usize = 1 << 40;',
+     ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'memory']),
+    ("an object is stripped without a snapshot past what it strips", V,
+     '        if !short.is_empty() {', '        if false {', VT),
 ]
 
 if __name__ == '__main__':

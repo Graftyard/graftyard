@@ -279,7 +279,8 @@ async fn object<H: Host>(h: &H, slot: &mut Option<Copying>, path: &str, deadline
             return Ok(Flow::Done(Copied::Status(s)));
         }
     };
-    let mut buf = Vec::new();
+    // One part at a time, allocated at its size: a buffer grown by doubling held half again more (F344).
+    let mut buf = Vec::with_capacity(size as usize);
     while let Some(chunk) = body.next().await {
         let chunk = match chunk {
             Ok(b) => b,
@@ -302,7 +303,8 @@ async fn object<H: Host>(h: &H, slot: &mut Option<Copying>, path: &str, deadline
             }
             (pos, chunk) = (pos + now.len() as u64, rest);
             if buf.len() as u64 == size {
-                if let Err(e) = part(h, &mut c, std::mem::take(&mut buf)).await {
+                let full = std::mem::replace(&mut buf, Vec::with_capacity(size as usize));
+                if let Err(e) = part(h, &mut c, full).await {
                     abort(h, &c).await;
                     return Err(format!("{}: {e}", c.key));
                 }
@@ -402,7 +404,7 @@ async fn whole<H: Host>(h: &H, key: &str, path: &str, checksum: Digest, bytes: u
     if let Err(e) = check.done() {
         return Ok(Copied::Corrupt(format!("{key}: {e}")));
     }
-    let refused = match h.put_create(key, &buf, &checksum).await {
+    let refused = match h.put_create(key, buf, &checksum).await {
         Ok(true) => return Ok(Copied::Stored),
         Ok(false) => None,
         Err(e) => Some(e),
