@@ -1,0 +1,31 @@
+{
+ "chains": 4020,
+ "stuck": {
+  "repo:65564": "entry 23 lost its inline packs to GC and no snapshot below the cutoff is past it"
+ },
+ "row_repo": {
+  "repo:65565": {
+   "first": 96,
+   "index": 99,
+   "stuck": null,
+   "snapshot": [
+    "snapshot/repo:65565/core/00000000000000000000-00000000000000000095-6300499f40d647da43e2465e79c5397e30c840dd929b8eeb31c1667e10b8dbc1",
+    "snapshot/repo:65565/metadata/00000000000000000000-00000000000000000095-05ed1595524e2a8e44e221f83d0e5946a259640c604ec0a1d63bcff8bba434b5"
+   ]
+  }
+ },
+ "repo:65564": {
+  "first": 1,
+  "index": 68,
+  "stuck": "entry 23 lost its inline packs to GC and no snapshot below the cutoff is past it",
+  "snapshot": []
+ },
+ "owner_shard": {
+  "names:4": {
+   "first": 1,
+   "index": 53,
+   "stuck": null
+  }
+ },
+ "repositories": 97
+}
