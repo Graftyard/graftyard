@@ -412,12 +412,18 @@ ops)
       put_secret "$INSTALL-wrap-key-a" "$K/wrap-a.value"; shred -u "$K/wrap-a.value"
     fi
     exec_json; jq -c '{scripts, releases, gate, cron, test_faults}' "$K/exec.json"
-    node workers/workflows/deploy.mjs "$WF" "$W/sites.json" --anchor "$W/install.toml" 2>&1 | grep -E "Current Version|rror" | tail -2
-    CARGO_TARGET_DIR=$HOME/.cache/bm7/ops-target node workers/ops/deploy.mjs "$OPS" "$STORE" "$INSTALL-executor-key" \
-      ${R3:+"$INSTALL-wrap-key-a"} --executor "$K/exec.json" 2>&1 | grep -E "Current Version|rror" | tail -3
-    echo "ops cron $(api "/workers/scripts/$OPS/schedules" | jq -c '[.result.schedules[]?.cron]')"
-    node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml" 2>&1 |
-      grep -E "Current Version|rror" | tail -2
+    # Each deploy is tried 3 times, 20 s apart, and a third failure stops the row. Attempt 6 (2026-12-10): wrangler
+    # uploaded a new graft-ops, then its own read of the Worker answered 10007 "does not exist" and it exited before
+    # the subdomain and the cron; the grep hid the exit, so graft-ops ran with no cron and R1 was never uploaded.
+    deploy3() { local i; for i in 1 2 3; do "$@" 2>&1 | grep -E "Current Version|rror" | tail -3
+      [ "${PIPESTATUS[0]}" = 0 ] && return 0; echo "deploy try $i failed: $1 $2"; sleep 20; done
+      echo "STOP: $2 did not deploy"; exit 1; }
+    deploy3 node workers/workflows/deploy.mjs "$WF" "$W/sites.json" --anchor "$W/install.toml"
+    deploy3 env CARGO_TARGET_DIR="$HOME/.cache/bm7/ops-target" node workers/ops/deploy.mjs "$OPS" "$STORE" \
+      "$INSTALL-executor-key" ${R3:+"$INSTALL-wrap-key-a"} --executor "$K/exec.json"
+    cron=$(api "/workers/scripts/$OPS/schedules" | jq -c '[.result.schedules[]?.cron]'); echo "ops cron $cron"
+    [ "$cron" = '["* * * * *"]' ] || { echo "STOP: graft-ops has no every-minute cron"; exit 1; }
+    deploy3 node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
     # The sites now bind graft-ops (`--ops`); the edge binds it too.
     OPS_BOUND=1 bash "$0" sites | tail -6
     edge_deploy --genesis-signed "$W/genesis.signed" --ops "$OPS"
