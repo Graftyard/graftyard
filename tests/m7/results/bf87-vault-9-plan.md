@@ -1,6 +1,6 @@
 # BF-87 vault row 9: a plan that can pass clause 2
 
-**Recommendation: fix the vault's overlapping passes first, at $0, then run one row of about 4 hours on a fresh vault with GC windows that leave packs alive longer than a turn takes. Expected cost: $2.50 to $3.00, stop at $4.00.** Keeping one vault running across rows (option a) costs more and does not fix the cause. A row repository with fewer promotions (option b) is part of this plan, but it does not help alone.
+**The lead took plan (c) on 2026-12-10: the vault's overlapping passes are fixed at $0 (`decisions/DECISIONS.md`, "`vault-lease`"), then one row of about 4 hours runs on a fresh vault with GC windows that leave packs alive longer than a turn takes. Expected cost: $2.50 to $3.00, stop at $4.00.** Its GO comes from the lead once the fix is merged. Keeping one vault running across rows (option a) costs more and does not fix the cause. A row repository with fewer promotions (option b) is part of this plan, but it does not help alone.
 
 Vault8 failed clause 2 for two reasons (`tests/m7/results/bf87-vault-8.md`). Overlapping passes lost their state writes, so 163 of 267 passes copied for nothing. And under the test windows the row repository's packs were deleted before their turn came. This plan fixes the first in code and the second in the row's windows. It then sets clause 2's pass line so the row can be judged in hours.
 
@@ -8,15 +8,13 @@ Vault8 failed clause 2 for two reasons (`tests/m7/results/bf87-vault-8.md`). Ove
 
 From the 11h hour on, the vault's invocations ran 64 to 94 s (median wall time) against a cron that fires every minute, so almost every invocation overlapped the next. The two then race on `state/vault`'s etag, and the loser's final write fails (`lost`). Its copies are in the bucket, but its state drops them, so the next pass redoes them. A product vault with a large backlog meets the same race, so this is a product bug, not a test artifact.
 
-Proposed fix, $0, under `workers/vault/` (needs vaultbed, plus native tests and clippy):
+The fix, built at $0 on the lead's ruling (`decisions/DECISIONS.md`, "`vault-lease`"):
 
-1. **A lease in `state/vault`.** A pass that finds the state leased to another invocation, with the lease not expired, ends at once and writes nothing. The lease is the invocation's start time plus `POLL_FOR_MS` plus a margin. It is taken with the same compare-and-swap as the state write. That turns overlaps into no-ops instead of races.
-2. **Wall time bounded under the cron's period.** An invocation starts no pass once a pass could not end before about 55 s. Today the loop polls until `POLL_FOR_MS` (45 s) and a pass then runs on past it; vault8's invocations ran a median 94 s in the last hour. Where those seconds go (the copies' 20 s budget, the state's encode, the feed writes) is not measured, so the fix logs each pass's wall time by step first [inference].
-3. **A smaller state.** Each owed pack's checksum is held as 32 JSON integers, about 110 of the 200 bytes an owed copy takes in the 18 MB state; as hex it takes 66, so the state shrinks by about a quarter [inference: from the state's layout]. This is a format change for `state/vault`, so the decoder must still read the old form.
+1. **A lease in `state/vault`.** An invocation's first pass takes it on the state's etag before any other work; a pass that finds another invocation's live lease ends at once and writes nothing (`leased`). The last pass frees it; a lease past `LEASE_MS` (240 s from its invocation's start, 1.8 times vault8's longest invocation of 133 s) is taken over.
+2. **Wall time bounded under the cron's period.** An invocation starts a pass only if one as long as its longest so far ends by 55 s. Each pass line logs its time by step (`step_ms=`), so row 9 shows where vault8's 94 s went.
+3. **Hex checksums: held** on the lead's ruling, as `decisions/OPEN-QUESTIONS.md`, F350: 24% of the state, a format change with a dual decoder, and not needed to stop the loss.
 
-A test drives two passes through the same state at once, the second starting mid-pass, and fails unless the copies of both are recorded and none is redone. Today it would fail.
-
-I need the lead's ruling on 1 and 2, which change the vault's behaviour (they would go in `decisions/DECISIONS.md` as a new entry). 3 is optional for this row.
+`workers/vault/tests/vault.rs`, `an_overlapped_pass_writes_nothing_and_the_first_pass_keeps_its_copies`, fails on main as vault8 did and passes with the lease.
 
 ## The windows must let a turn reach a pack before GC deletes it
 
@@ -30,7 +28,7 @@ For row 9:
 
 ## Clause 2's line for this row
 
-"The backlog drains turn by turn" needs a measurable line in hours, since the install's own backlog (about 90,000 copies) takes days at any rate the vault can reach. Proposed line, for the lead to approve:
+"The backlog drains turn by turn" needs a measurable line in hours, since the install's own backlog (about 90,000 copies) takes days at any rate the vault can reach. The lead approved this line on 2026-12-10, and it is in `tests/m7/results/bf87-vault-rerun-plan.md`, clause 2, beside vault8's:
 
 - **The row repository's network drains.** Its owed copies reach 0 at least once after the last GC run of the row, and no copy of it is missed except one the install answered 404 for, whose deletion the edge's logs confirm.
 - **Every turn moves.** In the row's last 2 hours, every network with an owed copy gets at least one copy tried each 10 passes.
@@ -49,6 +47,6 @@ Costs come from vault8: $2.93 over 4.75 hours, of which the vault account was $0
 
 ## Order
 
-1. At $0: build the lease and the wall-time bound in `workers/vault/`, with the test above, then vaultbed, native tests and clippy. Push to a branch for the lead to merge.
+1. Done at $0: the lease and the wall-time bound in `workers/vault/`, with the tests above, vaultbed, native tests and clippy, on a branch for the lead to merge.
 2. The lead's GO for row 9: `vault9`, a fresh vault bucket `graft-m2b-vault9` and a fresh row repository, the windows above, `HARD_MIN` 300, stop $4.00. The row runs from main with the fix and the teardown hand-off (`tests/m7/wp15/teardown.sh`).
 3. The row ends when clause 2's line is met and the restore plan holds the row repository with none stuck, or at the stop.
