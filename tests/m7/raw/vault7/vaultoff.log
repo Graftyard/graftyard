@@ -1,0 +1,6 @@
+2026-12-10T09:09:08Z
+b4c053eb9
+{"script":"graft-m2b-vault7","deleted":true,"errors":[]}
+{"objects": 8551, "by_prefix": {"entries": 1529, "feed": 680, "pack": 5730, "snapshot": 582, "state": 2, "stripped": 28}}
+{"entries":1529,"feed":680,"pack":5730,"snapshot":582,"state":2,"stripped":28}
+{"lock": 200, "errors": [], "rules": [{"prefix": "entries/", "id": "vault-entries-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "feed/", "id": "vault-feed-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "pack/", "id": "vault-pack-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "snapshot/", "id": "vault-snapshot-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "stripped/", "id": "vault-stripped-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}]}

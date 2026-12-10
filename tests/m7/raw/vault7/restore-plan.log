@@ -1,0 +1,6 @@
+{"pulled": 2820, "bytes": 3447462946}
+read 2818 objects; 4013 chains to cutoff 1796893610000 ms: 335811 rows, 91308 packs; newest row at Some(1796892569220); wrote tests/m7/raw/vault7/restore-plan.json
+graftyard: 2 chains cannot be restored to the cutoff; tests/m7/raw/vault7/restore-plan.json lists them
+restore plan exit 1
+stuck repo:65561: entry 74 lost its inline packs to GC and no snapshot below the cutoff is past it
+stuck repo:65562: entry 83 lost its inline packs to GC and no snapshot below the cutoff is past it
