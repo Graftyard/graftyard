@@ -323,8 +323,24 @@ async fn round(env: &Env, bucket: &Bucket, reports: Reports, slot: Option<u64>) 
         for (c, got) in futures_util::future::join_all(reads).await {
             match got {
                 LogRows::Page(_, bytes) => {
-                    if let Some(f) = export::decode_log_page(&bytes).ok().and_then(|p| p.fetched()) {
-                        fetched.insert(c, f);
+                    let Ok(p) = export::decode_log_page(&bytes) else { continue };
+                    let from = Index(state.cursors.get(c).0 + 1);
+                    // F347: a source whose log starts past the cursor names the archive object that holds it, read
+                    // from the record's first two buckets, which hold every archive object.
+                    let buckets: Vec<graftyard_git::host::R2> = records
+                        .get(&c)
+                        .map(|r| r.content_sites())
+                        .unwrap_or_default()
+                        .iter()
+                        .take(2)
+                        .filter_map(|s| env.bucket(&format!("BUCKET_{}", s.0)).ok().map(graftyard_git::host::R2))
+                        .collect();
+                    match export::source_rows(p, c, from, &buckets).await {
+                        Ok(Some(f)) => {
+                            fetched.insert(c, f);
+                        }
+                        Ok(None) => {}
+                        Err(e) => console_error!("export feed: {c} from {}: the archive object: {e}", from.0),
                     }
                 }
                 LogRows::Unjoined => unjoined.push(c),

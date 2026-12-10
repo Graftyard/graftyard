@@ -16529,3 +16529,19 @@ A C1 failure from memory would waste vault7, which runs longer with copy-put.
 **Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `an_object_stays_whole_until_the_vault_holds_a_snapshot_past_what_it_strips`: every snapshot copy past the stripped entries is missed. Past the restore window the object stays whole byte for byte, the passes alarm (`no_snapshot`), and the restore plan still starts the chain from entry 1; once a snapshot past the entries is copied, the next pass strips the object and the plan starts from that snapshot. With the guard off, the test fails. The three earlier strip tests now store such a snapshot first. `tests/m0carried/plant372.py`, mutant 20.
 
 **Flip.** If a hosted vault's `held_whole` stays above 0 for longer than a snapshot interval while snapshot copies are not owed, the check reads the wrong prefix or tier, and the fix is the check, not dropping it.
+
+### `feed-archived-range`: a feed round reads a range its sources archived past the cursor from the archive object, 2026-12-10
+
+**Status.** Settles F347 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's ruling of 2026-12-10 (T-01a17bda). No format and no state change.
+
+**Decision.** When a source's `/log_rows` page for a chain starts past the feed's cursor + 1, the round reads `cursor + 1` onward from the archive object that holds it (`export::source_rows`, `archived_fetch`): the object the page names, or, from a member that installed a snapshot and names none below its install, the one listed under `archive/{chain}/` in the record's first two content buckets, which hold every archive object. It takes the rows to the end of that object; the next round reads on from the members' logs. A stripped object's rows come back with each inline pack still under its key put back, and an entry whose packs GC deleted comes as `STRIPPED_ROW` and its `StrippedRow`, which the vault absorbs (F339). When nothing holds the range, the round carries nothing for the chain and its cursor stays.
+
+**Why.** The archive step on a chain's leader (`workers/site/src/archive.rs`) never reads the feed's cursor. On vault7 the leaders of the 19 inline-GC repositories archived past it, and from 08:45:48Z every round read nothing for them, for good. The entries endpoint already read such a range from the archive object (`workers/edge/src/export.rs`, `log`); the feed now does the same.
+
+**What it beat.**
+- **Gating the archive step on `export_acked`.** A stalled or stopped feed would then pin every member's stored log, and the members' storage, without bound. The lead ruled it out.
+- **Skipping the archived range.** `fill` never skips an index past the cursor, and the vault would hold a chain with a hole.
+
+**Evidence.** [measured, native, $0] `crates/git/src/export.rs`, `a_round_carries_entries_the_leader_archived_past_the_feed_cursor`: a leader archived a chain through 12 while the cursor stood at 9. The round carries 10 to 12 from the object, plain and stripped, with entry 11's pack put back and entry 12's as `STRIPPED_ROW`, then 13 and 14 from the member, then the same from a page that names no archive. With the round reading the page alone, as before, the test fails. `tests/exportbed/run.sh` and `tests/vaultbed/run.sh` pass. `tests/m0carried/plant372.py`, mutants 21 and 22.
+
+**Flip.** If a hosted feed still stops on a chain whose sources archived past its cursor, the listed or named object is not where the round looks, and the fix is the lookup. A lifeboat importer halts `Undecodable` on a `STRIPPED_ROW` row (F347), so on an install with inline GC and a lifeboat, the lifeboat must absorb it before this ships there.
