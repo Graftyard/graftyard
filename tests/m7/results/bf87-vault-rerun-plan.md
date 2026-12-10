@@ -94,9 +94,16 @@ vault side has six clauses:
 1. **Every invocation finishes inside its budget.** In Workers Logs, no `graft-m2b-vault2` invocation ends
    `exceededCpu` or `exception` from the vault's first pass to teardown. **Fail:** any invocation that does.
 2. **The backlog drains turn by turn.** Each invocation's pass line shows `owed=` falling, or a copy suspended with its
-   offset ahead of where it was. The owed count reaches 0 with every pack and snapshot either stored or counted
-   `missed`. A missed copy also logs its reason: 404, 410 or a failed check. **Fail:** two invocations in a row with no
-   copy completed and no offset moved, or owed copies left at the end.
+   offset ahead of where it was. The row's own copies reach 0 owed with every one stored or counted `missed`: the
+   `SNAP_REPOS` chains' snapshot copies and the packs of the row repositories' networks, taken through the normal
+   turns. A missed copy also logs its reason: 404, 410 or a failed check. The whole install's drain is recorded as
+   numbers, not judged: copies per invocation against vault6's median of 28, and the drain time that rate projects.
+   **Fail:** two invocations in a row with no copy completed and no offset moved, anywhere in the backlog, or any of
+   the row's own copies still owed at the end.
+
+   The lead scoped "owed reaches 0" to the row's copies on 2026-12-10 for vault7. A new vault owes graft-m2b's whole
+   history, about 87,000 copies, and vault6 copied about 1,600 an hour, so no row of a few hours can drain it, and a
+   larger `COPIES_PER_PASS` gains little while six connections cap the copies in flight.
 3. **A resumed copy matches the source.** For three of the largest packs and for each 2.43 GB snapshot object, the
    bytes in the vault equal the install's: same length, and SHA-256 equal to the entry's checksum or to the key's
    trailer digest. Each of these objects was copied over more than one invocation, which the pass lines show as
