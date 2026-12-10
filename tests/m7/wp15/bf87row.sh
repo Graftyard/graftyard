@@ -25,6 +25,9 @@ SITES="graft-m2b-site-a graft-m2b-site-b graft-m2b-site-c"
 EXPORT=graft-m2b-export; VAULT=${VAULT:-graft-m2b-vault}
 ROW_REPO=${ROW_REPO:-65560}
 STOP=${STOP:-2}; HARD=${HARD:-16:15}
+# A stop the lead raised mid-row ($W/stop, a dollar figure): each step and spend check reads it, so the running row
+# takes it without a restart, which would tear the row down.
+[ -s "$W/stop" ] && STOP=$(tr -dc '0-9.' <"$W/stop")
 B="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
 api() { curl -s -m 120 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$B$1" "${@:2}"; }
 source "$REPO/tests/fanout/live.sh"
