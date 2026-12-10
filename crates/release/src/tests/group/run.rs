@@ -1196,7 +1196,7 @@ fn r57_an_upload_takes_the_deployed_version_s_bindings_not_the_newest_upload_s()
     let split = vec![(n1, 1), (n, 99)];
     let source = ops::upload_source(&split).expect("a deployed version");
     assert_eq!(source, n, "the version serving the most traffic, not N+1 and not the newest upload");
-    let meta = ops::upload_metadata(&read(source), "index.js", "7-ab");
+    let meta = ops::upload_metadata(&read(source), "index.js", "7-ab", Some(Script::Controller));
     let bindings = meta["bindings"].as_array().unwrap();
     let var = |name: &str| bindings.iter().find(|b| b["name"] == json!(name)).map(|b| b["text"].clone());
     assert_eq!(var("FORMATS_ENABLED"), Some(json!("32.1,32.4")), "N's value, not the stray upload's");
@@ -1216,6 +1216,33 @@ fn r57_an_upload_takes_the_deployed_version_s_bindings_not_the_newest_upload_s()
     assert_eq!(meta["annotations"]["workers/tag"], json!("7-ab"));
     assert_eq!(meta["main_module"], json!("index.js"));
     assert_ne!(read(stray)["resources"], read(n)["resources"], "the newest upload is configured otherwise");
+}
+
+/// F348: `graft-front` and `graft-mcp` bind the edge as `EDGE` too, without props. An upload of theirs that set a
+/// site's `ssh` prop made the edge take every forwarded request as a site's SSH front and answer 404 off git's paths
+/// (BM-7 row 4, attempt 7, after graft-ops' FrontRoll). Only a site's `EDGE` and the controller's `AGENTS_FRONT` get
+/// props.
+#[test]
+fn f348_only_a_site_s_edge_binding_gets_the_ssh_prop() {
+    use serde_json::{Value, json};
+    let source = json!({ "resources": { "bindings": [
+        { "type": "service", "name": "EDGE", "service": "graft-edge", "environment": "production" },
+        { "type": "service", "name": "AGENTS_FRONT", "service": "graft-agents-front", "environment": "production" },
+    ] } });
+    let props = |s: Script, name: &str| -> Value {
+        let meta = ops::upload_metadata(&source, "index.js", "7-ab", Some(s));
+        meta["bindings"].as_array().unwrap().iter().find(|b| b["name"] == json!(name)).unwrap()["props"].clone()
+    };
+    for s in [Script::Front, Script::Mcp, Script::Edge, Script::Controller] {
+        assert_eq!(props(s, "EDGE"), Value::Null, "{s:?}'s EDGE is no SSH front");
+    }
+    assert_eq!(props(Script::Site(SiteId(3)), "EDGE"), json!({ "ssh": true }));
+    for s in [Script::Front, Script::Site(SiteId(3)), Script::AgentsFront] {
+        assert_eq!(props(s, "AGENTS_FRONT"), Value::Null, "{s:?}'s AGENTS_FRONT reads no pointer");
+    }
+    assert_eq!(props(Script::Controller, "AGENTS_FRONT"), json!({ "pointer": true }));
+    let vault = ops::upload_metadata(&source, "entry.js", "ab", None);
+    assert!(vault["bindings"].as_array().unwrap().iter().all(|b| b["props"].is_null()), "no script, no props");
 }
 
 // ---- AM3-WP1: the agents account's `graft-ops` ----

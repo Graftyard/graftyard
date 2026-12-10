@@ -216,7 +216,7 @@ impl Api {
         if let Some(keys) = view::with(|r| r.fold.keys.clone()) {
             ops::ring_check_upload(&one["result"], &keys).map_err(|e| format!("{name}: {e}"))?;
         }
-        let meta = ops::upload_metadata(&one["result"], main, tag);
+        let meta = ops::upload_metadata(&one["result"], main, tag, Some(s));
         let form = web_sys::FormData::new().map_err(|e| format!("{e:?}"))?;
         form.append_with_str("metadata", &meta.to_string()).map_err(|e| format!("{e:?}"))?;
         for (n, b) in modules {

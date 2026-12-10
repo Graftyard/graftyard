@@ -255,7 +255,7 @@ pub(crate) fn upgrade_with(cf: &Cf, a: &UpgradeArgs) -> Res<()> {
         return Ok(());
     }
     let (live, _) = versions.iter().max_by(|x, y| x.1.total_cmp(&y.1)).ok_or("a deployment with no versions")?;
-    let mut meta = ops::upload_metadata(&cf.version(a.script, live)?, "entry.js", &release);
+    let mut meta = ops::upload_metadata(&cf.version(a.script, live)?, "entry.js", &release, None);
     meta["annotations"]["workers/message"] = json!("graftyard vault upgrade");
     let new = cf.upload_version(a.script, &meta, &modules(&artifact)?)?;
     cf.deploy_versions(a.script, &[(&new, 100)], &format!("graftyard vault upgrade {release}"))?;
