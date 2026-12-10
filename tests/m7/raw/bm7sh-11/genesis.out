@@ -1,0 +1,28 @@
+2026-12-10T16:52:15Z
+8a158b214
+spend: graft-m7h $0 since 2026-12-10T16:47:09Z (stop $3)
+day: graft-m7h $5.32 (this attempt $0 since 2026-12-10T00:00:00Z + earlier attempts $5.32) (stop $10)
+  graftyard-drain-0: public fa6261c83817ff76113abb5d841e9b823cf2cf182e8368fe772890172e10d93a; --offline-keys: the private half is discarded
+  graftyard-executor-0: public 6b065310d83e1389bc75fe7ab30cc31404b43407b15465e561080018541292fa; --offline-keys: the private half is discarded
+wrote unsigned genesis ~/.graft-m7h-11/genesis.unsigned (719 bytes): install 01M9GDNM6SHREEE09GMNV9X2C8, 4 sites, system chains Tri on [0, 1, 2]
+not created: graft-front, the edge, graft-ops, and the Workflows script (no M1 bundle exists for them); each must bind every site when it is built
+Tokens: Tri on [0, 1, 2], home 0
+Ids: Tri on [0, 1, 2], home 0
+signed: wrote ~/.graft-m7h-11/genesis.signed (815 bytes), digest dfae3867f30f9fb842b4eb328829e42ba78c4fb87e0625d5b942a00cfbf7a59f
+Deployed graft-m7h-edge triggers (0.43 sec)
+Current Version ID: 269c58b4-0c1e-4470-8459-fe46c82d2753
+edge exit 0
+✨ Success! Uploaded secret BED_TOKEN
+meta 503
+install start 2026-12-10T16:53:16Z
+installed: the Release group committed genesis dfae3867f30f9fb842b4eb328829e42ba78c4fb87e0625d5b942a00cfbf7a59f at index 3
+  precreate: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/tokens?from=1552&count=16: Connection Failed: tls connection init failed: Resource temporarily unavailable (os error 11); try 2 of 3
+created all 3072 Tokens shard groups
+created all 1024 Names shard groups
+install exit 0 2026-12-10T17:16:23Z
+Deployed graft-m7h-edge triggers (0.49 sec)
+Current Version ID: 4f3b4c66-f3fb-48ea-ac2d-f85c9b0f4ca2
+edge exit 0
+spend: graft-m7h $1.73 since 2026-12-10T16:47:09Z (stop $3)
+day: graft-m7h $7.06 (this attempt $1.74 since 2026-12-10T00:00:00Z + earlier attempts $5.32) (stop $10)
+2026-12-10T17:16:59Z

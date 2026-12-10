@@ -726,8 +726,11 @@ r1)
     d=$B/r1; rm -rf "$d"; cp -r "$B/r0" "$d"; rm -f "$d/release.json" "$d/release.sig"
     # graft-ops' upload takes `index.js`, `entry.js` or `worker.js` as the main module (`workers/ops/src/exec.rs`).
     mv "$d/workflows/entry.mjs" "$d/workflows/entry.js"
-    # F348's row: only front/ changes, so every other script's files match R0's and the roll is one FrontRoll.
-    for w in ${F348:+front} ${F348:-site edge front ops workflows}; do echo "export const BM7SH = \"bm7sh-r1 $w\";" >"$d/$w/marker.js"; done
+    for w in site edge front ops workflows; do echo "export const BM7SH = \"bm7sh-r1 $w\";" >"$d/$w/marker.js"; done
+    # F348's row: R1 holds front/ and formats.txt only, so its ReleaseUploaded names the front alone and the roll is one
+    # FrontRoll. Attempt 8 kept the other folders, and the rename above made workflows/ differ from R0's, so the roll
+    # opened with a Workflows day.
+    [ -n "$F348" ] && rm -rf "$d/site" "$d/edge" "$d/ops" "$d/workflows"
     mkrel "$d" "bm7sh-r1 $(git rev-parse --short HEAD)" || { echo "STOP: R1 not signed"; exit 1; }
     echo "R1 $(rid "$d"): $(jq -c '[.files[].name]' "$d/release.json")"
     (cd "$d" && find . -type f | sed 's#^\./##' | sort | while read -r f; do
@@ -760,8 +763,11 @@ roll4)
     # The first time any intent's 1% step committed (next >= 2 on a site day: drain, 1%), project the roll's spend.
     if [ -z "$projected" ] && echo "$v" | jq -e '.current.next >= 2' >/dev/null 2>&1; then
       now=$(spent "$(cat "$O/start.iso")"); el=$(( $(date +%s) - t0 ))
-      p=$(python3 -c "print(round($now + ($now - ${s0:-0}) / max($el, 1) * (8 * 3600 - $el), 2))")
-      projected=$p; say "PROJECTION at the first 1% step's commit: \$$now now, \$$(python3 -c "print(round($now - ${s0:-0}, 2))") over ${el} s of roll, \$$p at 8 h (stop \$$STOP)"
+      # The plan's 8 h roll; F348's single FrontRoll at the floor dwells takes about 70 min, so 2 h there (attempt 8
+      # carried a Workflows day's rate over 8 h, $5.37, past its $3 stop).
+      hz=$((8 * 3600)); [ -n "$F348" ] && hz=7200
+      p=$(python3 -c "print(round($now + ($now - ${s0:-0}) / max($el, 1) * ($hz - $el), 2))")
+      projected=$p; say "PROJECTION at the first 1% step's commit: \$$now now, \$$(python3 -c "print(round($now - ${s0:-0}, 2))") over ${el} s of roll, \$$p at $((hz / 3600)) h (stop \$$STOP)"
       echo "$p" >"$O/projection.usd"
       python3 -c "import sys; sys.exit(0 if $p < $STOP else 1)" || { say "STOP: the projection passes \$$STOP"; cronoff | scrub | tee -a "$RL"; exit 4; }
     fi
