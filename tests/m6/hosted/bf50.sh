@@ -61,11 +61,39 @@ mint() {
       api /tokens -X POST -H 'content-type: application/json' --data-binary @- >"$K/$name.json" )
   jq -c --arg n "$name" '{mint: $n, ok: .success, id: (.result.id // "" | .[0:8]), errors: [.errors[]?.code]}' "$K/$name.json"
 }
-# revoke <name>: delete the account token of that name.
+# tokens: the account's tokens as [{id, name}], or exit 1 after 3 list calls that failed. A failed or unanswered list
+# is not "no such token": R47 row 4 attempt 7's teardown took one for found:false and left graft-m7h-read.
+tokens() {
+  local r t
+  for t in 1 2 3; do
+    r=$(api "/tokens?per_page=50" --max-time 30) && jq -e '.success == true' >/dev/null 2>&1 <<<"$r" &&
+      { jq -c '[.result[] | {id, name}]' <<<"$r"; return; }
+    echo "token list failed, try $t of 3: $(jq -c '[.errors[]?.code]' 2>/dev/null <<<"$r" || echo unparsed)" >&2
+    sleep "${TOKENS_RETRY_WAIT:-3}"
+  done
+  return 1
+}
+# revoke <name>: delete the account token of that name. Fails when the list or the delete fails.
 revoke() {
-  local id; id=$(api "/tokens?per_page=50" | jq -r --arg n "$1" '.result[] | select(.name == $n) | .id')
-  [ -n "$id" ] && api "/tokens/$id" -X DELETE | jq -c --arg n "$1" '{revoke: $n, ok: .success, errors: [.errors[]?.code]}' \
-    || echo "{\"revoke\": \"$1\", \"found\": false}"
+  local l id r
+  l=$(tokens) || { echo "{\"revoke\": \"$1\", \"list_failed\": true}"; return 1; }
+  id=$(jq -r --arg n "$1" '.[] | select(.name == $n) | .id' <<<"$l")
+  [ -n "$id" ] || { echo "{\"revoke\": \"$1\", \"found\": false}"; return 0; }
+  r=$(api "/tokens/$id" -X DELETE --max-time 30)
+  jq -c --arg n "$1" '{revoke: $n, ok: .success, errors: [.errors[]?.code]}' 2>/dev/null <<<"$r" ||
+    echo "{\"revoke\": \"$1\", \"ok\": false, \"unparsed\": true}"
+  jq -e '.success == true' >/dev/null 2>&1 <<<"$r"
+}
+# sweep_tokens <prefix>: revoke every account token whose name starts with prefix, then list again. Fails when a list
+# fails or any such token is left.
+sweep_tokens() {
+  local l n left
+  l=$(tokens) || { echo "{\"sweep\": \"$1\", \"list_failed\": true}"; return 1; }
+  while IFS= read -r n; do [ -n "$n" ] && revoke "$n"; done < <(jq -r --arg p "$1" '.[] | select(.name | startswith($p)) | .name' <<<"$l")
+  l=$(tokens) || { echo "{\"sweep\": \"$1\", \"list_failed\": true}"; return 1; }
+  left=$(jq -c --arg p "$1" '[.[] | select(.name | startswith($p)) | .name]' <<<"$l")
+  echo "{\"sweep\": \"$1\", \"left\": $left}"
+  [ "$left" = "[]" ]
 }
 secret_id() { api "/secrets_store/stores/$STORE/secrets?per_page=100" | jq -r --arg n "$1" '.result[] | select(.name == $n) | .id'; }
 # put_secret <name> <file holding {"value": ...}>: create the store secret, or PATCH it when it exists.
