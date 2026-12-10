@@ -1,0 +1,6 @@
+2026-12-10T00:21:08Z
+ec3346360
+spend: graft-m7h $0 since 2026-12-10T00:02:35Z (stop $5)
+day: graft-m7h $0.0 (this attempt $0 since 2026-12-10T00:00:00Z + earlier attempts $0) (stop $10)
+{"from": "2026-12-10T00:02:35Z", "to": "2026-12-10T00:21:11Z", "containers": 0.04, "do_rows": 0.25, "do_duration": 0.07, "do_requests": 0.06, "workers": 0.0, "usd": 0.42, "prefix": "graft-m7h", "prefix_usd": 0}
+2026-12-10T00:21:12Z

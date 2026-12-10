@@ -1,0 +1,6 @@
+2026-12-10T14:48:34Z
+e6ecb1736
+spend: graft-m7h $0.53 since 2026-12-10T02:12:18Z (stop $5)
+day: graft-m7h $2.84 (this attempt $0.53 since 2026-12-10T00:00:00Z + earlier attempts $2.31) (stop $10)
+{"from": "2026-12-10T02:12:18Z", "to": "2026-12-10T14:48:37Z", "containers": 3.25, "do_rows": 3.7, "do_duration": 1.61, "do_requests": 1.03, "workers": 0.07, "usd": 9.66, "prefix": "graft-m7h", "prefix_usd": 0.53}
+2026-12-10T14:48:38Z

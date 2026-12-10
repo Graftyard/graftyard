@@ -1,0 +1,40 @@
+2026-12-10T00:19:18Z
+ec3346360
+{"ops_schedules":null}
+shardkill deployed: https://graft-m7h-shardkill.<install-subdomain>.workers.dev
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+shardkill deleted: True
+{"consumer_delete":true}
+{"consumer_delete":true}
+{"consumer_delete":true}
+{"consumer_delete":true}
+{"script":"graft-m7h-edge","deleted":true,"errors":[]}
+{"script":"graft-m7h-site-a","deleted":true,"errors":[]}
+{"script":"graft-m7h-site-b","deleted":true,"errors":[]}
+{"script":"graft-m7h-site-c","deleted":true,"errors":[]}
+{"script":"graft-m7h-site-wnam","deleted":true,"errors":[]}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+graft-m7h-export: {"emptied": 16, "refused": [], "left": 0}
+graft-m7h-releases: {"emptied": 0, "refused": [], "left": 0}
+graft-m7h-site-a-packs: {"emptied": 0, "refused": [], "left": 0}
+graft-m7h-site-b-packs: {"emptied": 0, "refused": [], "left": 0}
+graft-m7h-site-c-packs: {"emptied": 0, "refused": [], "left": 0}
+graft-m7h-site-wnam-packs: {"emptied": 0, "refused": [], "left": 0}
+Successfully removed 1 resource instance(s).
+Destroy complete! Resources: 16 destroyed.
+list: 404 ['10006 The specified bucket does not exist.']
+{"bucket_delete": 404, "errors": ["10006 The specified bucket does not exist."]}
+{"vault_bucket_left":[]}
+{"vault_script_left":[]}
+{"secret":"run-service-key","deleted":true}
+Deleted graft-m7h-gitshard:ec3346360 (sha256:4e76566a7313fcc898345fe6f07841e530827474ba9582a0ae95d29503a3d1bd)
+read-back: scripts [] containers [] buckets [] queues [] workflows [] secrets [] tokens []
+custom domains on the host: []
+zone http_ratelimit after: {"entrypoint":"none","errors":[10003]} (want none)
+spend: graft-m7h $0 since 2026-12-10T00:02:35Z (stop $5)
+day: graft-m7h $0.0 (this attempt $0 since 2026-12-10T00:00:00Z + earlier attempts $0) (stop $10)
+2026-12-10T00:21:08Z

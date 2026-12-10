@@ -1,0 +1,38 @@
+2026-12-10T00:50:19Z
+dfbf8c8d3
+spend: graft-m7h $1.57 since 2026-12-10T00:25:45Z (stop $5)
+day: graft-m7h $1.79 (this attempt $1.64 since 2026-12-10T00:00:00Z + earlier attempts $0.15) (stop $10)
+Current Version ID: 01049a99-a1e9-401e-8384-61f8135919e7
+✨ Success! Uploaded secret TOKEN
+{"count":1,"keys":{"generation":0,"vendor":null,"executor":"260c1c18b042","drain":"8b2329459c1c"}}
+keys-1: {"digest":"8e18379b4be62ded97749cbedb5ce9e3e237fc70ada7ceebb3622a27812b780c","index":4,"status":201} 
+{"create":"graft-m7h-executor-key","ok":true,"errors":[]}
+{"create":"graft-m7h-drain-key","ok":true,"errors":[]}
+{"mint":"graft-m7h-deploy","ok":true,"id":"f947f69d","errors":[]}
+{"create":"graft-m7h-deploy-token","ok":true,"errors":[]}
+{"mint":"graft-m7h-read","ok":true,"id":"8f6c50c6","errors":[]}
+{"create":"graft-m7h-read-token","ok":true,"errors":[]}
+{"create":"graft-m7h-wrap-key-a","ok":true,"errors":[]}
+{"scripts":{"site/0":"graft-m7h-site-a","site/1":"graft-m7h-site-b","site/2":"graft-m7h-site-c","site/3":"graft-m7h-site-wnam","edge":"graft-m7h-edge","ops":"graft-m7h-ops","workflows":"graft-m7h-workflows","front":"graft-m7h-front"},"releases":"graft-m7h-releases","gate":null,"cron":"* * * * *","test_faults":true}
+Current Version ID: 33cf552b-03f3-4e48-9108-12f230991b8c
+    at genericNodeError (node:internal/errors:999:15)
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:990:11)
+ops cron []
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:990:11)
+Current Version ID: 001b4312-882f-4530-89ab-83a4d35ab9e4
+site day exit 0
+{"script":"graft-m7h-site-a","created_on":"2026-12-10T00:53:17.232363Z","versions":["eed64b66 100"]}
+{"script":"graft-m7h-site-b","created_on":"2026-12-10T00:53:29.407423Z","versions":["657b9853 100"]}
+{"script":"graft-m7h-site-c","created_on":"2026-12-10T00:53:38.425879Z","versions":["32bfd080 100"]}
+2026-12-10T00:53:47Z
+Deployed graft-m7h-edge triggers (0.38 sec)
+Current Version ID: f8beb35c-59cb-4901-846d-8566ad3f55a1
+edge exit 0
+{"script":"graft-m7h-workflows","created_on":"2026-12-10T00:51:07.272063Z","versions":["33cf552b 100"]}
+{"script":"graft-m7h-ops","created_on":"2026-12-10T00:52:01.074872Z","versions":["78922cd8 100"]}
+{"script":"graft-m7h-front","created_on":"2026-12-10T00:52:23.905484Z","versions":["7b09cfe7 100"]}
+{"script":"graft-m7h-edge","created_on":"2026-12-10T00:54:23.271066Z","versions":["f8beb35c 100"]}
+{"count":2,"current":null,"drained":[],"site_release":{},"uploads":[],"enabled":0,"sealed":null}
+2026-12-10T00:54:20Z

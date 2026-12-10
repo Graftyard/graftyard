@@ -1,0 +1,22 @@
+2026-12-10T00:02:32Z chain: start
+2026-12-10T00:02:42Z chain: start exit 0
+2026-12-10T00:02:42Z chain: keys
+2026-12-10T00:02:52Z chain: keys exit 0
+2026-12-10T00:02:53Z chain: image
+2026-12-10T00:03:04Z chain: image exit 0
+2026-12-10T00:03:05Z chain: tf
+2026-12-10T00:03:25Z chain: tf exit 0
+2026-12-10T00:03:25Z chain: init
+2026-12-10T00:05:47Z chain: init exit 0
+2026-12-10T00:05:49Z chain: sites
+2026-12-10T00:07:29Z chain: sites exit 0
+2026-12-10T00:07:30Z chain: genesis
+2026-12-10T00:19:09Z chain: genesis exit 1
+2026-12-10T00:19:09Z chain: exit 1, tearing down
+2026-12-10T00:19:09Z down: cronoff exit 0
+2026-12-10T00:19:11Z down: final exit 0
+2026-12-10T00:19:17Z down: revoke exit 1
+2026-12-10T00:21:08Z down: teardown exit 0
+2026-12-10T00:21:12Z down: spend exit 0
+2026-12-10T00:21:12Z chain: down exit 0
+2026-12-10T00:21:14Z chain: already ended; idle

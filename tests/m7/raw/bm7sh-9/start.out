@@ -1,0 +1,11 @@
+2026-12-10T00:25:43Z
+cc162c8c7
+tree: product paths as cb3e3e990 cb3e3e990; HEAD cc162c8c7
+cli/ beyond origin/main: 
+VAULT account scripts named graft-m7h: []
+RUNNER account scripts named graft-m7h: []
+zone http_ratelimit before: {"entrypoint":"none","errors":[10003]}
+row start 2026-12-10T00:25:45Z
+spend: graft-m7h $0 since 2026-12-10T00:25:45Z (stop $5)
+day: graft-m7h $0.15 (this attempt $0 since 2026-12-10T00:00:00Z + earlier attempts $0.15) (stop $10)
+2026-12-10T00:25:49Z

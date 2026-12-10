@@ -1,0 +1,26 @@
+2026-12-10T00:07:31Z
+ec3346360
+spend: graft-m7h $0 since 2026-12-10T00:02:35Z (stop $5)
+day: graft-m7h $0.0 (this attempt $0 since 2026-12-10T00:00:00Z + earlier attempts $0) (stop $10)
+  graftyard-drain-0: public 9865a2e7c46d9fba634a52785a8e5e880b381e75cffc5653947eb5e87d60d278; --offline-keys: the private half is discarded
+  graftyard-executor-0: public c68980ee49f57b72d09a0327bca5a9b2cc15f3515f7dd2966b09307fa67d3768; --offline-keys: the private half is discarded
+wrote unsigned genesis ~/.graft-m7h-8/genesis.unsigned (719 bytes): install 01M9EM66NW4XGA9QF0BP1Q1Q48, 4 sites, system chains Tri on [0, 1, 2]
+not created: graft-front, the edge, graft-ops, and the Workflows script (no M1 bundle exists for them); each must bind every site when it is built
+Tokens: Tri on [0, 1, 2], home 0
+Ids: Tri on [0, 1, 2], home 0
+signed: wrote ~/.graft-m7h-8/genesis.signed (815 bytes), digest 381ea8783f52d2c3283880b951099671b707e33cea09799d38e6e434b08e4468
+Deployed graft-m7h-edge triggers (0.43 sec)
+Current Version ID: 333cce5f-97a6-44d0-8d3a-6640c795627c
+edge exit 0
+✨ Success! Uploaded secret BED_TOKEN
+meta 503
+install start 2026-12-10T00:11:54Z
+installed: the Release group committed genesis 381ea8783f52d2c3283880b951099671b707e33cea09799d38e6e434b08e4468 at index 3
+graftyard: installed, but 96 of 192 Tokens shard ranges did not start (from 1536: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/tokens?from=1536&count=16: Connection Failed: Connect error: Network is unreachable (os error 101); from 1552: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/tokens?from=1552&count=16: Connection Failed: Connect error: Network is unreachable (os error 101); from 1568: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/tokens?from=1568&count=16: Connection Failed: Connect error: Network is unreachable (os error 101); from 1584: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/tokens?from=1584&count=16: Connection Failed: Connect error: Network is unreachable (os error 101); from 1600: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/tokens?from=1600&count=16: Connection Failed: Connect error: Network is unreachable (os error 101)); 64 of 64 Names shard ranges did not start (from 0: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/names?from=0&count=16: Connection Failed: Connect error: Network is unreachable (os error 101); from 16: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/names?from=16&count=16: Connection Failed: Connect error: Network is unreachable (os error 101); from 32: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/names?from=32&count=16: Connection Failed: Connect error: Network is unreachable (os error 101); from 48: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/names?from=48&count=16: Connection Failed: Connect error: Network is unreachable (os error 101); from 64: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/names?from=64&count=16: Connection Failed: Connect error: Network is unreachable (os error 101)); run install again
+install exit 1 2026-12-10T00:19:03Z
+graftyard: POST https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/entries: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/entries: Connection Failed: Connect error: Network is unreachable (os error 101)
+install exit 1 2026-12-10T00:19:03Z
+graftyard: POST https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/entries: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/entries: Connection Failed: Connect error: Network is unreachable (os error 101)
+install exit 1 2026-12-10T00:19:03Z
+STOP: install did not finish
+2026-12-10T00:19:03Z

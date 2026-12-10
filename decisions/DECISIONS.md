@@ -11397,11 +11397,15 @@ deployment, so it never deployed. An override naming a version the deployment la
 override will only be applied if the specified version is in the current deployment... the request will be routed
 according to the percentages"], so N answered, as designed. `ops::next` now takes a gated step's breach only when the
 deployment read holds every version of the step's split, and for the Workflows probe only once that deployment is
-`OVERRIDE_SETTLE` (60 s) old ("up to a couple of seconds to be available globally" [doc]). Until then the step deploys
+`OVERRIDE_SETTLE` (60 s) old ("up to a couple of seconds to be available globally" [doc]; the 60 s holds [measured,
+R47 row 4 attempt 7, `tests/m7/raw/bm7sh-10/probes.jsonl`]: each step's first probe reached N+1, 56 s and 53 s after
+the 1% and 10% deployments and 1 s after the 50% one, and one 1 s sample does not justify less). Until then the step deploys
 N+1 and waits. A deployment the API did not answer for still takes the breach, so an undo goes in while the API is
 down. [measured, native, $0] `a_workflows_day_after_install_judges_only_a_deployed_n_plus_1_and_swaps_back_to_r0`,
-which fails on the code that ran. The override reaching N+1 through a service binding at all is [doc] only: the
-Version overrides page says the header works on `fetch()` service-binding calls. Its hosted proof is the next row.
+which fails on the code that ran. The override reaches N+1 through a `fetch()` service binding [measured, R47 row 4
+attempt 7, 2026-12-10, graft-m7h, `tests/m7/raw/bm7sh-10/probes.jsonl`]: once the deployment held N+1, 40 of 40
+probes of the Workflows day answered with N+1's version and passed, 13 at 1%, 12 at 10% and 15 at 50%. The 2 probes
+before the 1% deployment answered N and were not judged, as above.
 
 **Flip.** The probe proves that N+1 loads and routes, not that it runs a Workflow instance: Cloudflare runs new instances
 on "the newest Workflow code" [doc], which during a split is unverified. A hosted move that fails on a version the probe

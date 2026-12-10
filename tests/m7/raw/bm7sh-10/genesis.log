@@ -1,0 +1,31 @@
+2026-12-10T02:16:52Z
+e6ecb1736
+spend: graft-m7h $0 since 2026-12-10T02:12:18Z (stop $5)
+day: graft-m7h $2.31 (this attempt $0.0 since 2026-12-10T00:00:00Z + earlier attempts $2.31) (stop $10)
+  graftyard-drain-0: public 540001ead7a48cf1fd0b03ac6a9f6f0136dfb82ea6aa218289a74643ef6dccda; --offline-keys: the private half is discarded
+  graftyard-executor-0: public 373b2464fdd49959c53f77b38564969d37117ac1fc68ffa2437a54d08ac12439; --offline-keys: the private half is discarded
+wrote unsigned genesis ~/.graft-m7h-10/genesis.unsigned (719 bytes): install 01M9EVKP9NZ721MFXJ6FME7098, 4 sites, system chains Tri on [0, 1, 2]
+not created: graft-front, the edge, graft-ops, and the Workflows script (no M1 bundle exists for them); each must bind every site when it is built
+Tokens: Tri on [0, 1, 2], home 0
+Ids: Tri on [0, 1, 2], home 0
+signed: wrote ~/.graft-m7h-10/genesis.signed (815 bytes), digest 6e96cf8c99f0bb2d2f26460281318217ccb9b7b5f776a3e19c99feb2429f7540
+Deployed graft-m7h-edge triggers (0.37 sec)
+Current Version ID: ffb18e99-0cc3-427c-a631-2c536d3fdc87
+edge exit 0
+✨ Success! Uploaded secret BED_TOKEN
+meta 503
+install start 2026-12-10T02:17:51Z
+installed: the Release group committed genesis 6e96cf8c99f0bb2d2f26460281318217ccb9b7b5f776a3e19c99feb2429f7540 at index 3
+created all 3072 Tokens shard groups
+graftyard: installed, but 1 of 64 Names shard ranges did not start (from 48: https://graft-m7h-edge.<install-subdomain>.workers.dev/api/graftyard/v1/release/names?from=48&count=16: Connection Failed: tls connection init failed: Resource temporarily unavailable (os error 11)); run install again
+install exit 1 2026-12-10T02:41:58Z
+already installed: the Release group holds this genesis (6e96cf8c99f0bb2d2f26460281318217ccb9b7b5f776a3e19c99feb2429f7540) and is at index 8
+created all 3072 Tokens shard groups
+created all 1024 Names shard groups
+install exit 0 2026-12-10T02:44:42Z
+Deployed graft-m7h-edge triggers (0.79 sec)
+Current Version ID: e1e5498f-3c97-4c3e-841d-848d509f838f
+edge exit 0
+spend: graft-m7h $1.88 since 2026-12-10T02:12:18Z (stop $5)
+day: graft-m7h $4.2 (this attempt $1.89 since 2026-12-10T00:00:00Z + earlier attempts $2.31) (stop $10)
+2026-12-10T02:45:16Z

@@ -114,7 +114,10 @@ stops() {
   # scripts no longer count in the prefix's spend.
   if [ -n "$R4" ]; then
     local d0; d0=$(spent "$(date -u +%F)T00:00:00Z")
-    local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd; do [ "$f" = "$O/final.usd" ] || cat "$f" 2>/dev/null; echo; done |
+    # Only attempts that started on this UTC day count toward it (attempt 5 starts a fresh day, the lead's (d)).
+    local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd; do
+        [ "$f" = "$O/final.usd" ] || ! grep -q "^$(date -u +%F)" "$(dirname "$f")/start.iso" 2>/dev/null || cat "$f"; echo
+      done |
       python3 -c "import sys; print(round(sum(float(x) for x in sys.stdin.read().split()), 2))")
     day=$(python3 -c "print(round(float('${d0:-0}' or 0) + $before, 2))")
     echo "day: $INSTALL \$$day (this attempt \$${d0:-?} since $(date -u +%F)T00:00:00Z + earlier attempts \$$before) (stop \$10)"
@@ -176,12 +179,31 @@ sites_json() {
   live "$INSTALL-site-${1:-a}" GRAFTYARD_SITES >"$W/sites.json.new" && jq -e 'length > 0' "$W/sites.json.new" >/dev/null &&
     mv "$W/sites.json.new" "$W/sites.json" && echo "sites.json: $(jq -c '[.[] | {id, script, region}]' "$W/sites.json")"
 }
+# deploy3 <label> <command...>: a deploy, put or push, tried 3 times 20 s apart, each try judged by its own exit; a third
+# failure stops the phase. Attempt 6 (2026-12-10): wrangler uploaded a new graft-ops, then its own read of the Worker
+# answered 10007 "does not exist" and it exited before the subdomain and the cron; a grep after it hid the exit, so
+# graft-ops ran with no cron and R1 was never uploaded. Only for idempotent commands.
+deploy3() {
+  local i n=$1; shift
+  for i in 1 2 3; do
+    "$@" 2>&1 | grep -E "Current Version|Deployed|rror|sealed|Success|Pushed|digest" | tail -12
+    [ "${PIPESTATUS[0]}" = 0 ] && return 0
+    echo "deploy try $i failed: $n"; [ $i = 3 ] || sleep 20
+  done
+  echo "STOP: $n did not deploy"; exit 1
+}
+# wsecret <name> <script> <file>: a Worker secret from a file, the file opened again on each of deploy3's tries.
+wsecret() { "$WRANGLER" secret put "$1" --name "$2" <"$3"; }
+# A step whose failure stops the phase: `must <label> <exit>` after it, for an exit read off a pipeline.
+must() { [ "$2" = 0 ] || { echo "STOP: $1 exit $2"; exit 1; }; }
+# put_secret and mint (tests/m6/hosted/bf50.sh) print `"ok": .success`; anything else stops the phase.
+secret() { local a; a=$(put_secret "$@"); echo "$a"; echo "$a" | grep -q '"ok":true' || { echo "STOP: $1 not stored"; exit 1; }; }
+minted() { local a; a=$(mint "$@"); echo "$a"; echo "$a" | grep -q '"ok":true' || { echo "STOP: $1 not minted"; exit 1; }; }
 edge_deploy() {
-  node tests/m1/integ/deploy-edge.mjs "$W/sites.json" "$INSTALL-edge" --test-faults --anchor "$W/install.toml" \
+  deploy3 "$INSTALL-edge" node tests/m1/integ/deploy-edge.mjs "$W/sites.json" "$INSTALL-edge" --test-faults --anchor "$W/install.toml" \
     --ssh-off --export-bucket "$EXPORT" --var "FORMATS_ENABLED=$FORMATS" --var "HOST=$HOSTNAME_" \
-    ${RUNKEY:+--var "RUN_SERVICE_PUBLIC=$(pub_hex "$K/run.seed")"} ${R3:+--var "RUN_SERVICE_PUBLIC=$(pub_hex "$K/run.seed")"} "$@" 2>&1 |
-    grep -E "Current Version|Deployed|rror|sealed" | tail -4
-  echo "edge exit ${PIPESTATUS[0]}"
+    ${RUNKEY:+--var "RUN_SERVICE_PUBLIC=$(pub_hex "$K/run.seed")"} ${R3:+--var "RUN_SERVICE_PUBLIC=$(pub_hex "$K/run.seed")"} "$@"
+  echo "edge exit 0"
 }
 exec_json() {
   local s; s=$(jq -c --arg p "$INSTALL" 'map({("site/\(.id)"): .script}) | add |
@@ -243,8 +265,8 @@ start)
   { git fetch -q origin
     git merge-base --is-ancestor e3799d366 HEAD || { echo "STOP: HEAD lacks main e3799d36 (F247 and RestoredTo)"; exit 1; }
     [ -z "$R4" ] || git merge-base --is-ancestor 97b6b9c61 HEAD || { echo "STOP: HEAD lacks main 97b6b9c6 (R47 (1), F337 (a))"; exit 1; }
-    # Row 4 runs from the main its GO named (attempt 2: 1796d7cd), not whatever main is now.
-    BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1
+    # Row 4 runs from the main its GO named (attempts 2 to 4: 1796d7cd; attempt 5: cb3e3e99), not whatever main is now.
+    BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1; [ "${ROW:-0}" -ge 8 ] && BASE=cb3e3e990
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from $BASE"; exit 1; }
@@ -279,7 +301,7 @@ keys)
     done
     if [ -n "$R3" ]; then
       [ -s "$K/run.seed" ] || (umask 077; python3 -c 'import os; print(os.urandom(32).hex())' >"$K/run.seed")
-      (umask 077; jq -Rc '{value: (. | gsub("\\s"; ""))}' "$K/run.seed" >"$K/run.value"); put_secret "$INSTALL-run-service-key" "$K/run.value"
+      (umask 077; jq -Rc '{value: (. | gsub("\\s"; ""))}' "$K/run.seed" >"$K/run.value"); secret "$INSTALL-run-service-key" "$K/run.value"
       shred -u "$K/run.value"; echo "run-service public: $(pub_hex "$K/run.seed" | cut -c1-12)…"
     fi
     for t in bed bf50; do
@@ -290,8 +312,8 @@ keys)
 image)
   { stops || exit 1
     T=$(git rev-parse --short HEAD)
-    sudo -n docker build -q -t "$INSTALL-gitshard:$T" containers/git | tail -1
-    sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx --prefix tests/m0 wrangler containers push "$INSTALL-gitshard:$T" 2>&1 | grep -E "sha256|rror|Pushed|digest" | tail -3
+    sudo -n docker build -q -t "$INSTALL-gitshard:$T" containers/git | tail -1; must "docker build" "${PIPESTATUS[0]}"
+    deploy3 "image push" sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx --prefix tests/m0 wrangler containers push "$INSTALL-gitshard:$T"
     img=$(sudo -n docker inspect --format '{{join .RepoDigests "\n"}}' "$INSTALL-gitshard:$T" | grep "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/$INSTALL-gitshard@" | head -1)
     [ -n "$img" ] || { echo "STOP: no digest-pinned name in the registry"; exit 1; }
     echo "$img" >"$K/image"; echo "$T" >"$K/image.tag"; echo "image ${img##*@} from $T"
@@ -315,20 +337,23 @@ EOF
     # Row 4's spare: its bucket and queue, in id order after the three sites.
     [ -n "$R4" ] && sed -i "s#^]\$#  { script = \"$SPARE\", region = \"wnam\" },\n]#" "$TFD/m7h.auto.tfvars"
     [ -e "$W/front.applied" ] && echo "front_script   = \"$FRONT\"" >>"$TFD/m7h.auto.tfvars" )
-    tf init -no-color -input=false 2>&1 | grep -E "Terraform has been|rror|Installed" | tail -3
+    tf init -no-color -input=false 2>&1 | grep -E "Terraform has been|rror|Installed" | tail -3; must "terraform init" "${PIPESTATUS[0]}"
     tf plan -no-color -input=false -out="$W/plan.out" 2>&1 | grep -E "^Plan:|import|rror|will be (created|destroyed|updated)" | tail -30
-    tf apply -no-color -input=false "$W/plan.out" 2>&1 | grep -E "Apply complete|rror|Import" | tail -5
+    must "terraform plan" "${PIPESTATUS[0]}"
+    tf apply -no-color -input=false "$W/plan.out" 2>&1 | grep -E "Apply complete|rror|Import" | tail -5; must "terraform apply" "${PIPESTATUS[0]}"
     tf output -json buckets | jq -c .
     echo "zone http_ratelimit now: $(ratelimit)"
   } 2>&1 | logto ;;
 init)
   { stops || exit 1
     [ -s "$W/install.toml" ] || "$G" $C init --account "$CLOUDFLARE_ACCOUNT_ID" --zone "$HOSTNAME_" --customer-key "$W/customer.pub" \
-      --mode self-hosted --vault-account "$CLOUDFLARE_VAULT_ACCOUNT_ID" --runner-account "$CLOUDFLARE_RUNNER_ACCOUNT_ID"
+      --mode self-hosted --vault-account "$CLOUDFLARE_VAULT_ACCOUNT_ID" --runner-account "$CLOUDFLARE_RUNNER_ACCOUNT_ID" ||
+      { echo "STOP: init failed"; exit 1; }
     grep -E '^(install|zone) |^\[mode\]|^kind|^sealed' "$W/install.toml"; anchor
     for s in a:enam b:weur c:apac; do
       grep -q "\"$INSTALL-site-${s%%:*}\"" "$W/install.toml" && { echo "site ${s%%:*} already added"; continue; }
       "$G" $C sites add --script "$INSTALL-site-${s%%:*}" --region "${s#*:}" --bundle workers/site/build --image "$(cat "$K/image")" 2>&1 | tail -6
+      must "sites add $INSTALL-site-${s%%:*}" "${PIPESTATUS[0]}"
     done
     if [ -n "$R4" ]; then
       # A failed add rolls the spare back and leaves its bucket with Terraform, so it is tried again: attempt 2's
@@ -347,23 +372,22 @@ init)
 sites)
   { stops || exit 1
     # graft-ops does not exist yet: --ops binds it once it does (`ops` reruns this with OPS_BOUND=1).
-    node workers/site/deploy.mjs "$W/sites.json" --skip-build --test-faults --anchor "$W/install.toml" --image "$(cat "$K/image")" \
-      --ssh-off --export-bucket "$EXPORT" ${OPS_BOUND:+--ops "$OPS"} ${RUNKEY:+--run-key "$STORE/$INSTALL-run-service-key"} \
-      ${R3:+--run-key "$STORE/$INSTALL-run-service-key"} \
-      ${SITEVARS:+$SITEVARS} 2>&1 |
-      grep -E "Current Version|Deployed|rror|exit|sealed" | tail -12
-    echo "site day exit ${PIPESTATUS[0]}"
+    deploy3 "site day" node workers/site/deploy.mjs "$W/sites.json" --skip-build --test-faults --anchor "$W/install.toml" \
+      --image "$(cat "$K/image")" --ssh-off --export-bucket "$EXPORT" ${OPS_BOUND:+--ops "$OPS"} \
+      ${RUNKEY:+--run-key "$STORE/$INSTALL-run-service-key"} ${R3:+--run-key "$STORE/$INSTALL-run-service-key"} \
+      ${SITEVARS:+$SITEVARS}
+    echo "site day exit 0"
     for s in a b c; do dep "$INSTALL-site-$s"; done
   } 2>&1 | logto ;;
 genesis)
   { stops || exit 1
     if [ ! -s "$W/genesis.signed" ]; then
       # A self-hosted genesis names no vendor key; the account's one Secrets Store is another install's (C25).
-      "$G" $C genesis --out "$W/genesis.unsigned" --release-key "$W/release.pub" --offline-keys
-      "$G" $C sign "$W/genesis.unsigned" --out "$W/genesis.signed" --key "$W/customer.key" | tail -3
+      "$G" $C genesis --out "$W/genesis.unsigned" --release-key "$W/release.pub" --offline-keys || { echo "STOP: genesis failed"; exit 1; }
+      "$G" $C sign "$W/genesis.unsigned" --out "$W/genesis.signed" --key "$W/customer.key" | tail -3; must "genesis sign" "${PIPESTATUS[0]}"
     fi
     edge_deploy
-    "$WRANGLER" secret put BED_TOKEN --name "$INSTALL-edge" <"$W/bed.token" 2>&1 | grep -iE "success|rror" | tail -1
+    deploy3 BED_TOKEN wsecret BED_TOKEN "$INSTALL-edge" "$W/bed.token"
     sleep 20
     echo "meta $(curl -s -o /dev/null -w '%{http_code}' "$EDGE/api/v3/meta")"
     echo "install start $(date -u +%FT%TZ)"
@@ -379,21 +403,23 @@ genesis)
   } 2>&1 | logto ;;
 ops)
   { stops || exit 1
-    node tests/m6/hosted/bf50-deploy.mjs "$W/sites.json" "$INSTALL-bench" 2>&1 | grep -E "Current Version|rror" | tail -2
-    "$WRANGLER" secret put TOKEN --name "$INSTALL-bench" <"$W/bf50.token" 2>&1 | grep -iE "success|rror" | tail -1
+    deploy3 "$INSTALL-bench" node tests/m6/hosted/bf50-deploy.mjs "$W/sites.json" "$INSTALL-bench"
+    deploy3 "bench TOKEN" wsecret TOKEN "$INSTALL-bench" "$W/bf50.token"
     sleep 15
-    v=$(view 0); echo "$v" | jq -c '{count, keys: (.keys | {generation, vendor, executor: .executor[0:12], drain: .drain[0:12]})}'
+    v=$(view 0) || { echo "STOP: no view through the bench"; exit 1; }
+    echo "$v" | jq -c '{count, keys: (.keys | {generation, vendor, executor: .executor[0:12], drain: .drain[0:12]})}'
     if [ "$(echo "$v" | jq -r .keys.executor)" != "$(pub_hex "$K/executor.seed")" ]; then
-      customer "{\"Keys\": {\"executor\": \"$(pub_hex "$K/executor.seed")\", \"drain\": \"$(pub_hex "$K/drain.seed")\"}}" keys-1
+      a=$(customer "{\"Keys\": {\"executor\": \"$(pub_hex "$K/executor.seed")\", \"drain\": \"$(pub_hex "$K/drain.seed")\"}}" keys-1)
+      echo "$a"; echo "$a" | grep -q '"status":201' || { echo "STOP: Keys not committed"; exit 1; }
     fi
     for k in executor drain; do
-      (umask 077; jq -Rc '{value: (. | gsub("\\s"; ""))}' "$K/$k.seed" >"$K/$k.value"); put_secret "$INSTALL-$k-key" "$K/$k.value"; shred -u "$K/$k.value"
+      (umask 077; jq -Rc '{value: (. | gsub("\\s"; ""))}' "$K/$k.seed" >"$K/$k.value"); secret "$INSTALL-$k-key" "$K/$k.value"; shred -u "$K/$k.value"
     done
     # The deploy token: Scripts, Containers and Secrets Store Write (A54), into the store, never on disk afterwards.
     SECRETS_WRITE=adc8fa2bc6124928a8b3314dc63a1235
-    [ -s "$K/$DEPLOY_NAME.json" ] || mint $DEPLOY_NAME $SCRIPTS_WRITE $CONTAINERS_WRITE $SECRETS_WRITE
+    [ -s "$K/$DEPLOY_NAME.json" ] || minted $DEPLOY_NAME $SCRIPTS_WRITE $CONTAINERS_WRITE $SECRETS_WRITE
     ( umask 077; jq -c '{value: .result.value}' "$K/$DEPLOY_NAME.json" >"$K/deploy-token.value" )
-    put_secret "$INSTALL-deploy-token" "$K/deploy-token.value"; shred -u "$K/deploy-token.value"
+    secret "$INSTALL-deploy-token" "$K/deploy-token.value"; shred -u "$K/deploy-token.value"
     if [ -n "$R3" ]; then
       # The read token and SecretsWrapKey's slot A, a fresh `WrapKeySlot` naming slot 0, both into the store. The read
       # token holds deploy/install/README.md's four permissions, by name as tests/m7/wp12/gcon.sh resolves them: without
@@ -402,21 +428,21 @@ ops)
       pg() { for n in "$@"; do echo "$PG" | jq -r --arg n "$n" '.result[] | select(.name == $n) | .id'; done; }
       ids=$(pg "Workers R2 Storage Read" "Account Analytics Read" "Workers Scripts Read" "Workers Containers Read")
       [ "$(echo "$ids" | grep -c .)" = 4 ] || { echo "STOP: the read token's four permission groups not all found"; exit 1; }
-      [ -s "$K/$INSTALL-read.json" ] || mint "$INSTALL-read" $ids
+      [ -s "$K/$INSTALL-read.json" ] || minted "$INSTALL-read" $ids
       ( umask 077; jq -c '{value: .result.value}' "$K/$INSTALL-read.json" >"$K/read-token.value" )
-      put_secret "$INSTALL-read-token" "$K/read-token.value"; shred -u "$K/read-token.value"
+      secret "$INSTALL-read-token" "$K/read-token.value"; shred -u "$K/read-token.value"
       ( umask 077; python3 -c 'import json, os; print(json.dumps({"value": json.dumps({"slot": 0, "key": os.urandom(32).hex()})}))' >"$K/wrap-a.value" )
-      put_secret "$INSTALL-wrap-key-a" "$K/wrap-a.value"; shred -u "$K/wrap-a.value"
+      secret "$INSTALL-wrap-key-a" "$K/wrap-a.value"; shred -u "$K/wrap-a.value"
     fi
     exec_json; jq -c '{scripts, releases, gate, cron, test_faults}' "$K/exec.json"
-    node workers/workflows/deploy.mjs "$WF" "$W/sites.json" --anchor "$W/install.toml" 2>&1 | grep -E "Current Version|rror" | tail -2
-    CARGO_TARGET_DIR=$HOME/.cache/bm7/ops-target node workers/ops/deploy.mjs "$OPS" "$STORE" "$INSTALL-executor-key" \
-      ${R3:+"$INSTALL-wrap-key-a"} --executor "$K/exec.json" 2>&1 | grep -E "Current Version|rror" | tail -3
-    echo "ops cron $(api "/workers/scripts/$OPS/schedules" | jq -c '[.result.schedules[]?.cron]')"
-    node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml" 2>&1 |
-      grep -E "Current Version|rror" | tail -2
+    deploy3 "$WF" node workers/workflows/deploy.mjs "$WF" "$W/sites.json" --anchor "$W/install.toml"
+    deploy3 "$OPS" env CARGO_TARGET_DIR="$HOME/.cache/bm7/ops-target" node workers/ops/deploy.mjs "$OPS" "$STORE" \
+      "$INSTALL-executor-key" ${R3:+"$INSTALL-wrap-key-a"} --executor "$K/exec.json"
+    cron=$(api "/workers/scripts/$OPS/schedules" | jq -c '[.result.schedules[]?.cron]'); echo "ops cron $cron"
+    [ "$cron" = '["* * * * *"]' ] || { echo "STOP: graft-ops has no every-minute cron"; exit 1; }
+    deploy3 "$FRONT" node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
     # The sites now bind graft-ops (`--ops`); the edge binds it too.
-    OPS_BOUND=1 bash "$0" sites | tail -6
+    OPS_BOUND=1 bash "$0" sites | tail -6; must "sites with --ops" "${PIPESTATUS[0]}"
     edge_deploy --genesis-signed "$W/genesis.signed" --ops "$OPS"
     for s in "$WF" "$OPS" "$FRONT" "$INSTALL-edge"; do dep "$s"; done
     summary
@@ -425,7 +451,7 @@ front)
   # The custom domain: Terraform again, with front_script (outside F309's window).
   { stops || exit 1; zone_ok || exit 1
     touch "$W/front.applied"
-    bash "$0" tf | tail -12
+    bash "$0" tf | tail -12; must "tf with front_script" "${PIPESTATUS[0]}"
     sleep 30
     echo "GET $HOST_URL/api/v3/meta: $(curl -s -o /dev/null -w '%{http_code}' "$HOST_URL/api/v3/meta")"
     echo "GET $HOST_URL/nobody/x.git/info/refs: $(curl -s -o /dev/null -w '%{http_code}' "$HOST_URL/nobody/x.git/info/refs?service=git-upload-pack")"
@@ -444,6 +470,7 @@ PY
     openssl pkeyutl -sign -rawin -inkey "$W/release.key" -in "$R/release.json" -out "$R/release.sig" || exit 1
     "$G" $C vault init --account "$CLOUDFLARE_VAULT_ACCOUNT_ID" --key "$W/customer.key" --release "$R" \
       --release-key "$W/release.pub" --bucket "$VAULT" --script "$VAULT" --edge "$EDGE" --days 2 2>&1 | tail -8
+    must "vault init" "${PIPESTATUS[0]}"
   } 2>&1 | logto ;;
 runkey)
   # F337 on the second row: the run-service key into the store, then the sites with `--run-key` and the edge with
@@ -451,9 +478,9 @@ runkey)
   { stops || exit 1
     [ -s "$K/run.seed" ] || (umask 077; python3 -c 'import os; print(os.urandom(32).hex())' >"$K/run.seed")
     echo "run-service public: $(pub_hex "$K/run.seed" | cut -c1-12)…"
-    (umask 077; jq -Rc '{value: (. | gsub("\\s"; ""))}' "$K/run.seed" >"$K/run.value"); put_secret "$INSTALL-run-service-key" "$K/run.value"
+    (umask 077; jq -Rc '{value: (. | gsub("\\s"; ""))}' "$K/run.seed" >"$K/run.value"); secret "$INSTALL-run-service-key" "$K/run.value"
     shred -u "$K/run.value"
-    OPS_BOUND=1 RUNKEY=1 bash "$0" sites | tail -6
+    OPS_BOUND=1 RUNKEY=1 bash "$0" sites | tail -6; must "sites with --run-key" "${PIPESTATUS[0]}"
     RUNKEY=1 edge_deploy --genesis-signed "$W/genesis.signed" --ops "$OPS"
     for s in $(jq -r '.[].script' "$W/sites.json") "$INSTALL-edge"; do
       echo "$s: $(live_settings "$s" | jq -c '[.result.bindings[].name | select(startswith("RUN_SERVICE"))]')"
@@ -462,10 +489,11 @@ runkey)
 seal)
   { stops || exit 1
     for s in $(jq -r '.[].script' "$W/sites.json") "$INSTALL-edge" "$WF" "$OPS" "$FRONT"; do dep "$s"; done >"$K/before-seal.jsonl"
-    "$G" $C seal --executor "$K/exec.json" 2>&1 | tail -3
+    "$G" $C seal --executor "$K/exec.json" 2>&1 | tail -3; rc=${PIPESTATUS[0]}
     grep -E '^sealed' "$W/install.toml"
-    # Unsealed (F337's refusal), the deploy tools below would deploy: they run only on a sealed install.
-    grep -qE '^sealed *= *true' "$W/install.toml" || { echo "not sealed: no deploy tool runs"; exit 0; }
+    # Unsealed (F337's refusal), the deploy tools below would deploy: they run only on a sealed install. Row 4 needs
+    # the seal, so there an unsealed install stops the row; rows 1 to 3 recorded the refusal and went on.
+    grep -qE '^sealed *= *true' "$W/install.toml" || { echo "not sealed (seal exit $rc): no deploy tool runs"; exit "${R4:-0}"; }
     t() { "$@" >"$K/refuse.out" 2>&1; local rc=$?; echo "rc $rc: $(grep -oE 'this install is sealed[^.]*' "$K/refuse.out" | head -1)"; }
     echo "site deploy: $(t node workers/site/deploy.mjs "$W/sites.json" --skip-build --test-faults --anchor "$W/install.toml" --image "$(cat "$K/image")")"
     echo "edge deploy: $(t node tests/m1/integ/deploy-edge.mjs "$W/sites.json" "$INSTALL-edge" --test-faults --anchor "$W/install.toml")"
@@ -474,7 +502,7 @@ seal)
     echo "front deploy: $(t node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml")"
     echo "sites add: $(t "$G" $C sites add --script "$INSTALL-site-d" --region weur --bundle workers/site/build --image "$(cat "$K/image")")"
     for s in $(jq -r '.[].script' "$W/sites.json") "$INSTALL-edge" "$WF" "$OPS" "$FRONT"; do dep "$s"; done >"$K/after-seal.jsonl"
-    diff -q "$K/before-seal.jsonl" "$K/after-seal.jsonl" && echo "PASS: no script got a new version" || echo "FAIL: a version changed"
+    diff -q "$K/before-seal.jsonl" "$K/after-seal.jsonl" && echo "PASS: no script got a new version" || { echo "FAIL: a version changed"; exit 1; }
   } 2>&1 | logto ;;
 bundles)
   { stops || exit 1
@@ -505,8 +533,8 @@ PY
 put)
   { stops || exit 1
     (cd "$B/r1" && find . -type f | sed 's#^\./##' | sort | while read -r f; do
-      "$WRANGLER" r2 object put "$RELEASES/bm7sh-r1/$f" --file "$f" --remote >/dev/null 2>&1 && echo "put bm7sh-r1/$f" || echo "PUT FAILED bm7sh-r1/$f"
-    done)
+      "$WRANGLER" r2 object put "$RELEASES/bm7sh-r1/$f" --file "$f" --remote >/dev/null 2>&1 && echo "put bm7sh-r1/$f" || { echo "PUT FAILED bm7sh-r1/$f"; exit 1; }
+    done) || exit 1
     echo "R1 $(rid "$B/r1")"
   } 2>&1 | logto ;;
 roll)
@@ -679,7 +707,7 @@ enable4)
     done
     pages; v=$(view 0); echo "after: $(echo "$v" | jq -c '{count, current, enabled_formats}')"
     echo "$v" | jq -e '.current == null' >/dev/null && echo "PASS: 7 formats enabled with no intent ever current" ||
-      echo "FAIL: an intent is current"
+      { echo "FAIL: an intent is current"; exit 1; }
   } 2>&1 | logto ;;
 r1)
   # Row 4: R1 = R0's files plus a marker module per folder, so every script's files differ and each is rolled; into
@@ -726,6 +754,10 @@ roll4)
       echo "$p" >"$O/projection.usd"
       python3 -c "import sys; sys.exit(0 if $p < $STOP else 1)" || { say "STOP: the projection passes \$$STOP"; cronoff | scrub | tee -a "$RL"; exit 4; }
     fi
+    # The Workflows day (attempt 5, the lead's (b)): its deployment once a minute, which `tests/m7/r47/probes.py` joins
+    # with graft-ops' probe lines, so each probe's answering version and its time since the deployment are measured.
+    echo "$cur" | jq -e '.intent | test("target: Workflows")' >/dev/null 2>&1 &&
+      echo "$(date -u +%FT%TZ) $(dep "$WF")" >>"$O/workflows-deps.log"
     if [ "$cur" = null ]; then
       held=""
       pages
