@@ -2127,8 +2127,10 @@ fn a_quiet_chain_the_feed_carried_before_the_vault_started_still_reaches_it() {
     }
     v.now.set(T0 + 8 * DAY + 30_000);
     v.drain();
+    // repo:2's fill, closed at the feed's carry from 2, goes first (its rows wait for it); then the walk's, Names first.
     let fills: Vec<String> = v.gets.borrow().iter().filter(|p| p.contains("/entries?")).cloned().collect();
-    assert!(fills[0].starts_with(&format!("chains/{names}/")), "Names first: {fills:?}");
+    assert!(fills[0].starts_with(&format!("chains/{}/", repo(2))), "the deferred fill first: {fills:?}");
+    assert!(fills[1].starts_with(&format!("chains/{names}/")), "Names first of the walk's: {fills:?}");
     assert_eq!(kept_from_1(&v, &[]), inst.borrow().logs, "every chain from entry 1, once");
     let objects: BTreeMap<String, Vec<u8>> =
         v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
@@ -2272,6 +2274,49 @@ fn a_repository_backfill_behind_many_small_fills_starts_within_a_few_passes() {
         v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
     let p = graftyard_vault::restore::plan(&objects, &v.state().networks, Timestamp(T0 + 9 * DAY)).unwrap();
     assert_eq!((p.chains[&r].index(), p.chains[&r].stuck.as_deref()), (Index(105), None));
+    assert_eq!(p.chains[&r].rows, inst.borrow().logs[&r]);
+}
+
+/// vault9's case: the walk opened fills for thousands of quiet shards, and the row repository, which the feed first
+/// carried past its first stored index, ranked behind every `Names` and `Tokens` one while its feed rows waited
+/// (`deferred`), about 17 hours at vault9's rate. A fill closed at a feed carry now goes first: the first pass's first
+/// fill page is the repository's, and its deferred rows are absorbed in that pass.
+#[test]
+fn a_fill_holding_back_feed_rows_goes_ahead_of_the_walk_s_fills() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let r = repo(9);
+    let names = ChainId::Names(graftyard_types::NameShard(3));
+    {
+        let mut i = inst.borrow_mut();
+        for n in 0..500 {
+            i.add(ChainId::Tokens(TokenShard(n)), entry(1, T0, Vec::new()));
+        }
+        for n in 1..=2_500 {
+            i.add(names, entry(n, T0, Vec::new()));
+        }
+        for _ in 0..=500 / export::BATCH_CHAINS_MAX {
+            i.feed(T0);
+        }
+        i.objects.clear();
+        for n in 1..=105 {
+            i.add(r, entry(n, T0 + 8 * DAY, Vec::new()));
+        }
+        i.first.insert(r, (101, true));
+        i.feed(T0 + 8 * DAY);
+    }
+    v.now.set(T0 + 8 * DAY + 30_000);
+    v.get_tick.set(500);
+    v.run();
+    let fills: Vec<String> = v.gets.borrow().iter().filter(|p| p.contains("/entries?")).cloned().collect();
+    assert!(fills[0].starts_with(&format!("chains/{r}/entries?from=1&")), "the deferred fill first: {:?}", &fills[..3]);
+    let st = v.state();
+    assert!(!st.backfill.contains_key(&r) && !st.deferred.contains_key(&r), "{:?}", st.backfill.get(&r));
+    v.get_tick.set(0);
+    v.drain();
+    let objects: BTreeMap<String, Vec<u8>> =
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
+    let p = graftyard_vault::restore::plan(&objects, &v.state().networks, Timestamp(T0 + 9 * DAY)).unwrap();
     assert_eq!(p.chains[&r].rows, inst.borrow().logs[&r]);
 }
 

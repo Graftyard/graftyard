@@ -1259,8 +1259,10 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
     // ahead of other chains, until `FILL_PAGES_PER_PASS` pages or the budget. While a copy is owed or suspended, the last
     // `COPY_SHARE_MS` of the budget is the copies' (F340): the backfill names copies faster than they finish, so on an
     // old install it would otherwise take every pass's budget and no copy would start.
+    // A fill closed at a feed carry (`until: Some`) goes first: the chain's feed rows wait for it (`deferred`), where an
+    // open walk fill holds nothing back. vault9's row chain waited behind about 3,600 walk fills, about 17 hours.
     let mut fills: Vec<(ChainId, Backfill)> = st.backfill.iter().map(|(c, b)| (*c, b.clone())).collect();
-    fills.sort_by_key(|(c, _)| fill_rank(*c));
+    fills.sort_by_key(|(c, b)| (b.until.is_none(), fill_rank(*c)));
     let mut queue = VecDeque::from(fills);
     let flight = std::cell::Cell::new(0usize);
     let mut running = FuturesUnordered::new();
