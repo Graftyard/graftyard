@@ -1,0 +1,22 @@
+2026-12-10T17:31:27Z
+8a158b214
+spend: graft-m7h $2.19 since 2026-12-10T16:47:09Z (stop $3)
+day: graft-m7h $7.51 (this attempt $2.19 since 2026-12-10T00:00:00Z + earlier attempts $5.32) (stop $10)
+tests/m7/hosted/bm7sh.sh: line 730: ~/.graft-m7h-11/bundles/r1/1/marker.js: No such file or directory
+R1 141366bce21a1f96292c36910f48a45ff3ee92e16cb95536694d5b04f365be78: ["edge/index.js","edge/index_bg.wasm","formats.txt","front/index.js","front/index_bg.wasm","front/marker.js","ops/index.js","ops/index_bg.wasm","site/index.js","site/index_bg.wasm","workflows/entry.js","workflows/move.mjs"]
+put bm7sh-r1/edge/index.js
+put bm7sh-r1/edge/index_bg.wasm
+put bm7sh-r1/formats.txt
+put bm7sh-r1/front/index.js
+put bm7sh-r1/front/index_bg.wasm
+put bm7sh-r1/front/marker.js
+put bm7sh-r1/ops/index.js
+put bm7sh-r1/ops/index_bg.wasm
+put bm7sh-r1/release.json
+put bm7sh-r1/release.sig
+put bm7sh-r1/site/index.js
+put bm7sh-r1/site/index_bg.wasm
+put bm7sh-r1/workflows/entry.js
+put bm7sh-r1/workflows/move.mjs
+R1 uploaded by graft-ops after 6 min
+2026-12-10T17:37:01Z

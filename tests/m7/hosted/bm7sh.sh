@@ -105,6 +105,9 @@ scrub2() { sed -e "s/${CLOUDFLARE_VAULT_ACCOUNT_ID:-NOVAULT}/<vault-account>/g" 
 spent() { PREFIX=$INSTALL python3 "$ROOT/tests/fanout/acctcost.py" "$1" "$(date -u +%FT%TZ)" 2>/dev/null | head -1 | jq -r .prefix_usd; }
 # The first row stops at $8; the second at $5 for itself and $8 for the prefix's day from the first row's start.
 STOP=8; [ -n "$ROW" ] && STOP=5; [ "${ROW:-1}" = 3 ] && STOP=3
+# F348's hosted check (BM7SH_ROW=11, the lead's GO of 2026-12-10; `tests/m7/results/m7-f348-front-roll.md`): row 4's
+# chain with R1 changing only `front/`, so the roll is one graft-ops `FrontRoll`; $3 on the row, in the day's $10.
+F348=""; [ "${ROW:-0}" -ge 11 ] && { F348=1; STOP=3; }
 stops() {
   local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
@@ -115,7 +118,7 @@ stops() {
   if [ -n "$R4" ]; then
     local d0; d0=$(spent "$(date -u +%F)T00:00:00Z")
     # Only attempts that started on this UTC day count toward it (attempt 5 starts a fresh day, the lead's (d)).
-    local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd; do
+    local before; before=$(for f in "$ROOT"/tests/m7/raw/bm7sh-[4-9]/final.usd "$ROOT"/tests/m7/raw/bm7sh-[1-9][0-9]/final.usd; do
         [ "$f" = "$O/final.usd" ] || ! grep -q "^$(date -u +%F)" "$(dirname "$f")/start.iso" 2>/dev/null || cat "$f"; echo
       done |
       python3 -c "import sys; print(round(sum(float(x) for x in sys.stdin.read().split()), 2))")
@@ -267,6 +270,7 @@ start)
     [ -z "$R4" ] || git merge-base --is-ancestor 97b6b9c61 HEAD || { echo "STOP: HEAD lacks main 97b6b9c6 (R47 (1), F337 (a))"; exit 1; }
     # Row 4 runs from the main its GO named (attempts 2 to 4: 1796d7cd; attempt 5: cb3e3e99), not whatever main is now.
     BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1; [ "${ROW:-0}" -ge 8 ] && BASE=cb3e3e990
+    [ -n "$F348" ] && BASE=6c7d81cfa
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from $BASE"; exit 1; }
@@ -723,6 +727,10 @@ r1)
     # graft-ops' upload takes `index.js`, `entry.js` or `worker.js` as the main module (`workers/ops/src/exec.rs`).
     mv "$d/workflows/entry.mjs" "$d/workflows/entry.js"
     for w in site edge front ops workflows; do echo "export const BM7SH = \"bm7sh-r1 $w\";" >"$d/$w/marker.js"; done
+    # F348's row: R1 holds front/ and formats.txt only, so its ReleaseUploaded names the front alone and the roll is one
+    # FrontRoll. Attempt 8 kept the other folders, and the rename above made workflows/ differ from R0's, so the roll
+    # opened with a Workflows day.
+    [ -n "$F348" ] && rm -rf "$d/site" "$d/edge" "$d/ops" "$d/workflows"
     mkrel "$d" "bm7sh-r1 $(git rev-parse --short HEAD)" || { echo "STOP: R1 not signed"; exit 1; }
     echo "R1 $(rid "$d"): $(jq -c '[.files[].name]' "$d/release.json")"
     (cd "$d" && find . -type f | sed 's#^\./##' | sort | while read -r f; do
@@ -755,8 +763,11 @@ roll4)
     # The first time any intent's 1% step committed (next >= 2 on a site day: drain, 1%), project the roll's spend.
     if [ -z "$projected" ] && echo "$v" | jq -e '.current.next >= 2' >/dev/null 2>&1; then
       now=$(spent "$(cat "$O/start.iso")"); el=$(( $(date +%s) - t0 ))
-      p=$(python3 -c "print(round($now + ($now - ${s0:-0}) / max($el, 1) * (8 * 3600 - $el), 2))")
-      projected=$p; say "PROJECTION at the first 1% step's commit: \$$now now, \$$(python3 -c "print(round($now - ${s0:-0}, 2))") over ${el} s of roll, \$$p at 8 h (stop \$$STOP)"
+      # The plan's 8 h roll; F348's single FrontRoll at the floor dwells takes about 70 min, so 2 h there (attempt 8
+      # carried a Workflows day's rate over 8 h, $5.37, past its $3 stop).
+      hz=$((8 * 3600)); [ -n "$F348" ] && hz=7200
+      p=$(python3 -c "print(round($now + ($now - ${s0:-0}) / max($el, 1) * ($hz - $el), 2))")
+      projected=$p; say "PROJECTION at the first 1% step's commit: \$$now now, \$$(python3 -c "print(round($now - ${s0:-0}, 2))") over ${el} s of roll, \$$p at $((hz / 3600)) h (stop \$$STOP)"
       echo "$p" >"$O/projection.usd"
       python3 -c "import sys; sys.exit(0 if $p < $STOP else 1)" || { say "STOP: the projection passes \$$STOP"; cronoff | scrub | tee -a "$RL"; exit 4; }
     fi
@@ -781,6 +792,41 @@ roll4)
     fi
     sleep 60
   done ;;
+meta0)
+  # F348's control: the unauthenticated GET /api/v3/meta through graft-front on its Wrangler version (R0), before any
+  # roll. 200 here and after graft-ops' FrontRoll; attempt 7's rolled front answered 404 to every request off git's paths.
+  { stops || exit 1
+    echo "front before the roll: $(dep "$FRONT")"; tag_of "$FRONT"
+    tag_of "$FRONT" | jq -se 'any(.[]; .tag | test("^[0-9]+-"))' >/dev/null && { echo "STOP: the front already runs a graft-ops version"; exit 1; }
+    c=$(curl -s -o "$K/meta0.body" -w '%{http_code}' -m 60 "$HOST_URL/api/v3/meta"); echo "GET $HOST_URL/api/v3/meta (R0 front): $c $(head -c 80 "$K/meta0.body" | tr -d '\n')"
+    [ "$c" = 200 ]
+  } 2>&1 | logto; exit "${PIPESTATUS[0]}" ;;
+f348)
+  # F348 after the FrontRoll: the front serves graft-ops' upload of R1 at 100%, the same GET /api/v3/meta answers 200,
+  # and the journeys through the host gate the row (the seed's org repository create, an issue and its comment, clone,
+  # push and clone). The deployed version's EDGE binding is read too, but no version read returns props (F288), so
+  # the read cannot tell a bound {ssh:true} from none: the requests are the evidence.
+  { stops || exit 1; fail=0
+    R=$(rid "$B/r1" | cut -c1-16)
+    echo "front after the roll: $(dep "$FRONT")"
+    v=$(api "/workers/scripts/$FRONT/deployments" | jq -r '.result.deployments[0] | select(.versions | length == 1 and .[0].percentage == 100) | .versions[0].version_id')
+    [ -n "$v" ] || { echo "FAIL: the front is not one version at 100%"; fail=1; }
+    one=$(api "/workers/scripts/$FRONT/versions/$v")
+    echo "$one" | jq -c '{version: .result.id[0:8], tag: .result.annotations["workers/tag"][0:24], message: .result.annotations["workers/message"]}'
+    echo "$one" | jq -e --arg r "$R" '.result.annotations["workers/message"] == "graft-ops upload" and (.result.annotations["workers/tag"] | test("^[0-9]+-" + $r))' >/dev/null &&
+      echo "PASS the front serves graft-ops' upload of R1 $R" || { echo "FAIL: the front's version is not graft-ops' upload of R1"; fail=1; }
+    echo "EDGE binding, versions read: $(echo "$one" | jq -c '[.result.resources.bindings[] | select(.name == "EDGE")]')"
+    echo "EDGE binding, beta workers read: $(api "/workers/workers/$FRONT/versions/$v" | jq -c '[.result.bindings[]? | select(.name == "EDGE")]')"
+    echo "(no version read returns props, F288: these show the binding, not its props)"
+    c=$(curl -s -o "$K/meta1.body" -w '%{http_code}' -m 60 "$HOST_URL/api/v3/meta"); echo "GET $HOST_URL/api/v3/meta (R1 front, graft-ops): $c $(head -c 80 "$K/meta1.body" | tr -d '\n')"
+    [ "$c" = 200 ] && echo "PASS GET /api/v3/meta 200 after the FrontRoll" || { echo "FAIL: GET /api/v3/meta $c after the FrontRoll"; fail=1; }
+    for j in seed issue git; do
+      case $j in seed) J seed "$HOST_URL" "$EDGE" "$W/bed.token" "$K" ;; *) J "$j" "$HOST_URL" "$K" ;; esac
+      r=$?; echo "journey $j exit $r"; [ $r = 0 ] || fail=1
+    done
+    echo "F348 row: $([ $fail = 0 ] && echo PASS || echo FAIL)"
+    [ $fail = 0 ]
+  } 2>&1 | logto; exit "${PIPESTATUS[0]}" ;;
 pagescan)
   # Row 4: every PAGE and ALARM line and each gate verdict since the row's start (`tests/m7/r47/logs.py`); exit 1 on a PAGE.
   { python3 tests/m7/r47/logs.py "$INSTALL" "$(cat "$O/start.iso")" "$(date -u +%FT%TZ)" "PAGE " "ALARM " "graft-ops gate" >"$O/pagescan.json"

@@ -1,0 +1,38 @@
+2026-12-10T16:47:05Z chain: start
+2026-12-10T16:47:15Z chain: start exit 0
+2026-12-10T16:47:15Z chain: keys
+2026-12-10T16:47:25Z chain: keys exit 0
+2026-12-10T16:47:26Z chain: image
+2026-12-10T16:47:36Z chain: image exit 0
+2026-12-10T16:47:38Z chain: tf
+2026-12-10T16:47:58Z chain: tf exit 0
+2026-12-10T16:47:59Z chain: init
+2026-12-10T16:50:31Z chain: init exit 0
+2026-12-10T16:50:32Z chain: sites
+2026-12-10T16:52:12Z chain: sites exit 0
+2026-12-10T16:52:14Z chain: genesis
+2026-12-10T17:17:09Z chain: genesis exit 0
+2026-12-10T17:17:10Z chain: ops
+2026-12-10T17:21:33Z chain: ops exit 0
+2026-12-10T17:21:34Z chain: front
+2026-12-10T17:22:24Z chain: front exit 0
+2026-12-10T17:22:26Z chain: r0
+2026-12-10T17:29:30Z chain: r0 exit 0
+2026-12-10T17:29:32Z chain: seal
+2026-12-10T17:30:42Z chain: seal exit 0
+2026-12-10T17:30:43Z chain: enable4
+2026-12-10T17:31:13Z chain: enable4 exit 0
+2026-12-10T17:31:15Z chain: meta0
+2026-12-10T17:31:25Z chain: meta0 exit 0
+2026-12-10T17:31:26Z chain: r1
+2026-12-10T17:37:10Z chain: r1 exit 0
+2026-12-10T17:37:11Z chain: roll4
+2026-12-10T17:59:57Z chain: roll4 exit 4
+2026-12-10T17:59:57Z chain: exit 4, tearing down
+2026-12-10T17:59:59Z down: cronoff exit 0
+2026-12-10T18:00:00Z down: final exit 0
+2026-12-10T18:00:08Z down: revoke exit 0
+2026-12-10T18:03:08Z down: teardown exit 0
+2026-12-10T18:03:11Z down: spend exit 0
+2026-12-10T18:03:11Z chain: down exit 0
+2026-12-10T18:03:14Z chain: already ended; idle
