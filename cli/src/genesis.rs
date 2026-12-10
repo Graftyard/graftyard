@@ -29,6 +29,9 @@ pub const NAMES_PATH: &str = "/api/graftyard/v1/release/names";
 /// Shards per request (the edge's `RANGE_MAX`) and requests at once.
 const TOKENS_RANGE: u16 = 16;
 const TOKENS_AT_ONCE: usize = 8;
+/// The tries `precreate` gives a range whose request got no answer, and the wait between them [guess].
+const PRECREATE_TRIES: u32 = 3;
+const PRECREATE_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// What install creates every group of: `Tokens` (R20) and `Names` (`decisions/DECISIONS.md`, "`signup-groups`").
 const PRECREATE: [(&str, &str, u16); 2] =
     [("Tokens", TOKENS_PATH, graftyard_identity::TOKEN_SHARDS), ("Names", NAMES_PATH, graftyard_identity::NAME_SHARDS)];
@@ -332,8 +335,10 @@ pub fn post_entry(edge: &str, bytes: &[u8]) -> Res<Answer> {
 }
 
 /// Creates every shard's group of one sharded system chain after the genesis commits: `shards` through `path` in ranges
-/// of `TOKENS_RANGE`, `TOKENS_AT_ONCE` ranges at a time. The edge's create is idempotent, so a failed range is retried
-/// by running `install` again. Returns the ranges that failed, with the edge's answer.
+/// of `TOKENS_RANGE`, `TOKENS_AT_ONCE` ranges at a time. The edge's create is idempotent, so a range whose request got
+/// no answer (a transport error, such as a TLS handshake that timed out on R47 row 4) is sent again, up to
+/// `PRECREATE_TRIES` times, and a failed range is retried by running `install` again. Returns the ranges that failed,
+/// with the edge's answer or the last transport error.
 pub fn precreate(edge: &str, path: &str, shards: u16, bytes: &[u8]) -> Vec<(u16, String)> {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU16, Ordering};
@@ -349,10 +354,21 @@ pub fn precreate(edge: &str, path: &str, shards: u16, bytes: &[u8]) -> Vec<(u16,
                         return;
                     }
                     let url = format!("{base}{path}?from={from}&count={TOKENS_RANGE}");
-                    let r = ureq::post(&url)
-                        .timeout(std::time::Duration::from_secs(600))
-                        .set("content-type", ENTRY_CONTENT_TYPE)
-                        .send_bytes(bytes);
+                    let mut t = 1;
+                    let r = loop {
+                        let r = ureq::post(&url)
+                            .timeout(std::time::Duration::from_secs(600))
+                            .set("content-type", ENTRY_CONTENT_TYPE)
+                            .send_bytes(bytes);
+                        match &r {
+                            Err(ureq::Error::Transport(e)) if t < PRECREATE_TRIES => {
+                                t += 1;
+                                eprintln!("  precreate: {e}; try {t} of {PRECREATE_TRIES}");
+                                std::thread::sleep(PRECREATE_RETRY_WAIT);
+                            }
+                            _ => break r,
+                        }
+                    };
                     let err = match r {
                         Ok(_) => continue,
                         Err(ureq::Error::Status(code, r)) => {
@@ -1241,6 +1257,45 @@ pub(crate) mod tests {
             }
             assert!(covered.iter().all(|c| *c == 1), "every {path} shard exactly once");
         }
+    }
+
+    /// R47 row 4: a range whose connection closes before any answer is sent again, up to `PRECREATE_TRIES` times,
+    /// while a range the edge answered with an error is not.
+    #[test]
+    fn precreate_sends_a_range_that_got_no_answer_again() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut dropped_0 = 0;
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut line = String::new();
+                BufReader::new(s.try_clone().unwrap()).read_line(&mut line).unwrap();
+                let from = line.split(['?', '&']).find_map(|p| p.strip_prefix("from=")).unwrap().to_string();
+                tx.send(from.clone()).unwrap();
+                // from=0 closes twice then answers; from=16 always closes; from=32 answers 503.
+                let answer = match from.as_str() {
+                    "0" if dropped_0 == 2 => "200 OK",
+                    "0" => {
+                        dropped_0 += 1;
+                        continue;
+                    }
+                    "32" => "503 X",
+                    _ => continue,
+                };
+                write!(s, "HTTP/1.1 {answer}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}").unwrap();
+            }
+        });
+        let failed = precreate(&url, TOKENS_PATH, 48, b"genesis bytes");
+        assert_eq!(failed.iter().map(|(f, _)| *f).collect::<Vec<_>>(), vec![16, 32]);
+        assert!(failed[1].1.starts_with("HTTP 503"), "{}", failed[1].1);
+        let mut tries = std::collections::BTreeMap::<String, u32>::new();
+        for from in rx.try_iter() {
+            *tries.entry(from).or_default() += 1;
+        }
+        let want = [("0", 3), ("16", PRECREATE_TRIES), ("32", 1)].map(|(f, n)| (f.to_string(), n));
+        assert_eq!(tries, std::collections::BTreeMap::from(want));
     }
 
     #[test]
