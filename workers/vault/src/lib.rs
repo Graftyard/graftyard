@@ -116,6 +116,10 @@ pub const PASS_BUDGET_MS: u64 = 20_000;
 /// starts no page once less than this is left before the deadline. Half of `PASS_BUDGET_MS` [guess]. The feed is never
 /// held back for it.
 pub const COPY_SHARE_MS: u64 = 10_000;
+/// The least time a pass gives owed copies after a feed or walk that ran past its deadline (vault9's try rule): the
+/// feed is never held back, and vault9's ran up to 106 s, so a pass after it started no copy and an owed turn waited
+/// 10 to 14 passes. A quarter of `PASS_BUDGET_MS` [guess]; it lengthens only such a pass.
+pub const COPY_FLOOR_MS: u64 = 5_000;
 /// How many owed copies a pass keeps in flight at once (`decisions/DECISIONS.md`, "`vault-copy-parallel`"): a copy
 /// waits on its read and its part uploads, not on CPU, so several share the copies' time. Six, the requests one
 /// invocation may have waiting for response headers [doc: Workers limits], each holding at most one `PART_BYTES` part
@@ -1373,7 +1377,9 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
     let ready_n = ready().count();
     r.more |= owed.len() < ready_n;
     r.held = st.copies.len() - ready_n;
-    r.copy_budget_ms = deadline.0.saturating_sub(h.now().0);
+    // A feed or walk past the deadline leaves the copies `COPY_FLOOR_MS`, so an owed turn still moves every pass.
+    let copy_until = deadline.max(Timestamp(h.now().0.saturating_add(COPY_FLOOR_MS)));
+    r.copy_budget_ms = copy_until.0.saturating_sub(h.now().0);
     r.copy_stop = match (owed.is_empty(), owed.len() < ready_n) {
         (true, _) => CopyStop::None,
         (false, true) => CopyStop::Turns,
@@ -1405,7 +1411,7 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
             && failed.is_none()
             && queue.front().is_some_and(|(c, _)| flight + held(c) <= FLIGHT_BYTES)
         {
-            if h.now() >= deadline {
+            if h.now() >= copy_until {
                 r.more = true;
                 r.copy_stop = CopyStop::Budget;
                 break;
@@ -1416,7 +1422,7 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
             r.tried_packs += usize::from(matches!(c, Copy::Pack { .. }));
             st.copy_turn = Some(c.turn());
             running.push(async move {
-                let got = copy::copy(h, &mut slot, &c, deadline).await;
+                let got = copy::copy(h, &mut slot, &c, copy_until).await;
                 (c, slot, got)
             });
         }

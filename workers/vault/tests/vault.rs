@@ -1942,6 +1942,30 @@ fn a_pass_with_a_large_backfill_still_starts_its_owed_copies() {
     assert!(all.backfilled >= 6, "the backfill used the whole budget: {all:?}");
 }
 
+/// vault9's try rule: the feed is never held back for the copies, and on vault9 a pass's feed ran up to 106 s against
+/// its 20 s budget, so the copies started none and an owed turn went 10 to 14 passes untried. Here the feed's page
+/// takes 25 s: the pass still starts copies, in `COPY_FLOOR_MS`, from the turn after the last.
+#[test]
+fn a_pass_whose_feed_ran_past_its_budget_still_tries_owed_copies() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let p = |net: i64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | 1));
+    {
+        let mut i = inst.borrow_mut();
+        for net in 1..=5 {
+            let bytes = format!("PACK {net}").into_bytes();
+            i.packs.insert(p(net), (NetworkId(DbId(net)), bytes.clone()));
+            i.add(repo(net), entry(1, T0, vec![push(1, Some(stored(p(net), &bytes)))]));
+        }
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    v.get_tick.set(25_000);
+    let one = v.run();
+    assert!(one.tried > 0 && one.packs > 0, "copies tried after a feed past the budget: {one:?}");
+    assert!(one.copy_budget_ms >= graftyard_vault::COPY_FLOOR_MS, "{one:?}");
+}
+
 /// `vault-copy-parallel`, BF-87's third rerun's case: with F340's share, each pass still finished only 2 or 3 copies,
 /// each one waiting about 3 s on its reads and uploads, while the backfill named about 1,500 more a minute. Here 60
 /// chains each owe one snapshot whose one part takes 4 s to upload, and the pass has its 20 s budget. One at a time it
