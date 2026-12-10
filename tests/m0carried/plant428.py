@@ -5,8 +5,9 @@ record holds no homepage, and a page link when more follow. F287: the `Webhooks`
 read after it committed (`workers/site/src/hookseq.rs`, `rows_serve` and `rows_cover`), so a vendor App installed
 just before its first pull request gets that delivery. F288: `graft-ops` uploads a rolled version with the deployed version's bindings
 (`crates/release/src/ops.rs`, `upload_metadata`), and a version read returns a service binding without its `props`, so
-the upload must set `BINDING_PROPS` again: without `AGENTS_FRONT`'s `{"pointer": true}` a rolled controller's `TaskBox`
-alarms read every pointer as `Unread` (LF-19 r1 cell 7). Plants one mutant at a time, runs the test that guards it,
+the upload must set `binding_props` again: without `AGENTS_FRONT`'s `{"pointer": true}` a rolled controller's `TaskBox`
+alarms read every pointer as `Unread` (LF-19 r1 cell 7). F348: only a site's `EDGE` gets `{"ssh": true}`; a rolled
+`graft-front` given it answered 404 off git's paths (R47 row 4, attempt 7). Plants one mutant at a time, runs the test that guards it,
 and restores the file byte for byte. Each line prints CAUGHT, MISSED, or DID NOT COMPILE. Run from the repository root:
 
     python3 tests/m0carried/plant428.py          # every mutant
@@ -19,6 +20,7 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OPS = 'crates/release/src/ops.rs'
 OPS_T = (['cargo', 'test', '-q', '-p', 'graftyard-release', '--lib', 'r57_'], '.')
+F348_T = (['cargo', 'test', '-q', '-p', 'graftyard-release', '--lib', 'f348_'], '.')
 HS = 'workers/site/src/hookseq.rs'
 HS_T = (['cargo', 'test', '-q', '-p', 'graftyard-site', '--lib', 'app_rows_render'], '.')
 REST = 'crates/api/src/rest.rs'
@@ -35,14 +37,17 @@ MUTANTS = [
      "        graftyard_identity::RepoScope::Selected(_) => \"selected\",\n    };\n    let at = iso(since);\n",
      "        graftyard_identity::RepoScope::Selected(_) => \"all\",\n    };\n    let at = iso(since);\n", REST_T),
     ("the upload sends the read's bindings as they are (main before F288)", OPS,
-     "                b[\"props\"][*k] = json!(v);\n",
+     "                b[\"props\"] = p;\n",
      "", OPS_T),
     ("no binding is listed for props", OPS,
-     "pub const BINDING_PROPS: &[(&str, &str, bool)] = &[(\"AGENTS_FRONT\", \"pointer\", true), (\"EDGE\", \"ssh\", true)];",
-     "pub const BINDING_PROPS: &[(&str, &str, bool)] = &[(\"EDGE\", \"ssh\", true)];", OPS_T),
+     "        (Script::Controller, \"AGENTS_FRONT\") => Some(json!({ \"pointer\": true })),\n",
+     "", OPS_T),
     ("every service binding gets the props", OPS,
-     "            if b[\"type\"] == \"service\"\n                && let Some((_, k, v)) = BINDING_PROPS.iter().find(|(n, _, _)| b[\"name\"] == *n)\n",
-     "            if b[\"type\"] == \"service\"\n                && let Some((_, k, v)) = BINDING_PROPS.first()\n", OPS_T),
+     "                && let Some(p) = script.zip(b[\"name\"].as_str()).and_then(|(s, n)| binding_props(s, n))\n",
+     "                && let Some(p) = script.and(binding_props(Script::Controller, \"AGENTS_FRONT\"))\n", OPS_T),
+    ("every script's EDGE is a site's SSH front (main before F348)", OPS,
+     "        (Script::Site(_), \"EDGE\") => Some(json!({ \"ssh\": true })),\n",
+     "        (_, \"EDGE\") => Some(json!({ \"ssh\": true })),\n", F348_T),
     ("held rows render every entry (main before F287, with a cache age)", HS,
      "    read_at >= entry_at\n", "    read_at + 30_000 >= entry_at\n", HS_T),
     ("rows render the entry they were read beside", HS,

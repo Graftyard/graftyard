@@ -14447,7 +14447,7 @@ owner is alone.
 
 **Status.** Code-only, on branch `f286-288` (F288). Takes effect on the next version the install's or the agents `graft-ops` uploads after it is deployed; LF-19's c7 rerun exercises it.
 
-**Decision.** `crates/release/src/ops.rs` lists `BINDING_PROPS`: `AGENTS_FRONT` gets `{"pointer": true}` and `EDGE` gets `{"ssh": true}`. `upload_metadata` sets them on any service binding of that name in the deployed version's bindings it copies.
+**Decision.** `crates/release/src/ops.rs`'s `binding_props` names them by script and binding: `graft-controller`'s `AGENTS_FRONT` gets `{"pointer": true}` and a site's `EDGE` gets `{"ssh": true}`. `upload_metadata` takes the script it uploads and sets them on those service bindings in the deployed version's bindings it copies; the vault's upgrade passes none and sets none. As first built the list was keyed by binding name alone, and `graft-front` and `graft-mcp` bind the edge as `EDGE` too, so a rolled front bound it as a site's SSH front and the edge answered 404 to every request off git's paths (F348, R47 row 4 attempt 7; amended 2026-12-10).
 
 **Why.** The versions API's read returns a service binding without its `props`, and an upload that omits them binds none [measured on a 2-Worker bed, F288]. So every controller version `graft-ops` uploaded in LF-19 r1 called `graft-agents-front` without `pointer`, the front forwarded the call to the controller (405), and each `TaskBox` alarm read the pointer as `Unread`.
 
@@ -14455,9 +14455,9 @@ owner is alone.
 - **Reading props from another API.** None of the versions, deployments or settings reads returns them [measured on the bed, the versions read; the others not tried].
 - **Dropping the props check in the front.** The check is what keeps any other caller off the pointer route.
 
-**Evidence.** `crates/release/src/tests/group/run.rs`, `r57_an_upload_takes_the_deployed_version_s_bindings_not_the_newest_upload_s`, extended with service bindings, fails without the fix. `tests/m0carried/plant428.py` mutants 3 to 5.
+**Evidence.** `crates/release/src/tests/group/run.rs`, `r57_an_upload_takes_the_deployed_version_s_bindings_not_the_newest_upload_s`, extended with service bindings, fails without the fix, and `f348_only_a_site_s_edge_binding_gets_the_ssh_prop` fails on the name-only rule. `tests/m0carried/plant428.py` mutants 3 to 6.
 
-**Flip.** If the versions API starts returning `props`, copy them as read and delete `BINDING_PROPS`. If another Worker checks `props` on a binding `graft-ops` uploads, add it to the list.
+**Flip.** If the versions API starts returning `props`, copy them as read and delete `binding_props`. If another Worker checks `props` on a binding `graft-ops` uploads, add its script and binding there.
 
 ### `join-after`: a new group's bootstrap members answer their joins before they measure, and its placement waits for the rows, 2026-12-04
 
