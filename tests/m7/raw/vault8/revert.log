@@ -1,0 +1,7 @@
+2026-12-10T14:42:43Z
+2a4ff2092
+rollback graft-m2b-edge to ce30b589-3d56-4921-9b4f-aa360a1e6a6d
+rollback exit 0
+after {"script":"graft-m2b-edge","created_on":"2026-12-10T14:41:52.5297Z","versions":["ce30b589-3d56-4921-9b4f-aa360a1e6a6d 100"]}
+bindings same as before the row: NO
+graft-m2b today $2.79, vault account today $0.08; the row $2.87 (stop $5.00); now 14:42 (hard stop 18:06)

@@ -1,0 +1,22 @@
+2026-12-10T10:11:07Z
+2a4ff2092
+graft-m2b today $0.01, vault account today $0.0; the row $0.01 (stop $3.50); now 10:11 (hard stop 16:06)
+before {"script":"graft-m2b-site-a","created_on":"2026-12-10T10:07:09.932261Z","versions":["ab3c6332-de15-4074-b951-fb20e57ac957 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0"}
+before {"script":"graft-m2b-site-b","created_on":"2026-12-10T10:07:19.605267Z","versions":["a9e59ad7-d1dc-41cf-9084-2902842201fc 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1"}
+before {"script":"graft-m2b-site-c","created_on":"2026-12-10T10:07:31.618249Z","versions":["65f5a3fe-9d8b-435a-9cf6-f435d94236ee 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2"}
+args: --var GRAFTYARD_AUDIT=1 --var GRAFTYARD_GC=1 --var GRAFTYARD_GC_CHAINS=65563 --var GRAFTYARD_INLINE_GC=1 --var GRAFTYARD_ROLLUP=1 --var SHARD_INSTANCE=standard-4 --export-bucket graft-m2b-export
+image: registry/graft-m1-site-gitshard-git@sha256:9f9e94b8c08a...
+deploy exit 0
+Current Version ID: 279b883a-be29-4d46-b4bf-c4cca874dfdb
+Current Version ID: c347466c-c08a-41a0-8a48-52561c9d2301
+Current Version ID: c5a537d0-01bf-4b22-b67a-a80163b725a3
+Current Version ID: 459ba83d-7305-4666-bcb7-9dcc01b7012c
+Current Version ID: 76d6dc91-ac4a-440d-acbb-daefad381b93
+Current Version ID: c88d6ccd-9784-494e-8163-696bdc42233b
+after {"script":"graft-m2b-site-a","created_on":"2026-12-10T10:11:10.185128Z","versions":["459ba83d-7305-4666-bcb7-9dcc01b7012c 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_EXPORT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0"}
+after {"script":"graft-m2b-site-b","created_on":"2026-12-10T10:11:18.959273Z","versions":["76d6dc91-ac4a-440d-acbb-daefad381b93 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_EXPORT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1"}
+after {"script":"graft-m2b-site-c","created_on":"2026-12-10T10:11:27.923565Z","versions":["c88d6ccd-9784-494e-8163-696bdc42233b 100"]} {"GRAFTYARD_AUDIT":"1","GRAFTYARD_EXPORT":"1","GRAFTYARD_GC":"1","GRAFTYARD_GC_CHAINS":"65563","GRAFTYARD_INLINE_GC":"1","GRAFTYARD_ROLLUP":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2"}
+site a EXPORT binding: ["graft-m2b-export"]
+recorded 2a4ff2092 for graft-m2b-site-a, graft-m2b-site-b, graft-m2b-site-c
+GET /api/v3/meta on m2b: 200
+graft-m2b today $0.02, vault account today $0.0; the row $0.02 (stop $3.50); now 10:12 (hard stop 16:06)
