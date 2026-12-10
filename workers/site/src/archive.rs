@@ -377,6 +377,26 @@ impl ArchiveHost for SiteHost<'_> {
         in_band(&self.h.env, &p).await
     }
 
+    /// In this member: no shard is called, so no request chain deepens, and the pack goes to the network's record's
+    /// buckets as `promote` places one (F320), with no container started (F346).
+    async fn promote_empty(&self, from: Index, to: Index, request: RequestId) -> std::result::Result<PackRef, String> {
+        let (chain, own) = self.chain()?;
+        let ChainId::Repo(repo) = chain else { return Err("not a repository chain".into()) };
+        let network = self.network().unwrap_or(NetworkId::of_root(repo));
+        let site = SiteEnv::read(&self.h.env).map_err(|e| e.to_string())?;
+        let record = crate::member::net_record(&self.h.env, chain, network, &own).await?;
+        let raw = self.buckets(&record)?;
+        let refs: Vec<(SiteId, &git::host::R2)> = raw.iter().map(|(s, b)| (*s, b)).collect();
+        let store = git::PackStore { sites: &site.sites, buckets: &refs, copies: git::Copies::of(&record) };
+        let mut rand = [0u8; 10];
+        rand.copy_from_slice(&request.0.0.to_be_bytes()[6..]);
+        let id = git::PackId(Ulid::new(Timestamp(now_ms()), rand));
+        let meta = git::ObjectMeta { chain, request };
+        let placed = store.place_empty(network, id, meta, (from, to)).await.map_err(|e| e.to_string())?;
+        console_log!("promotion Some(({}, {})): empty, no shard", from.0, to.0);
+        Ok(placed.into_pack())
+    }
+
     /// In a new invocation of this site script (`in_band`), through the same placement path as a promotion. A roll is
     /// always warm, so it never starts a stopped shard (`decisions/DECISIONS.md`, `roll-up`, "Who writes it").
     async fn roll(

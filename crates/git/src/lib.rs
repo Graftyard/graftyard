@@ -105,8 +105,8 @@ pub use shard::{
     stats_line, touch_due, ui_missing, validate_on, validate_status, validator, warm_sites, warm_step, warming_now,
 };
 pub use store::{
-    Copies, PART_SIZE, PackStore, Pipe, PipeReader, Place, PlaceError, PutOutcome, Stage, Streamed, TeeError,
-    durable_sites, mark_committed, put_marker,
+    Copies, EMPTY_PACK, PART_SIZE, PackStore, Pipe, PipeReader, Place, PlaceError, PutOutcome, Stage, Streamed,
+    TeeError, durable_sites, mark_committed, put_marker,
 };
 pub use sweep::{
     Action, Alarm, BucketView, CONSUMED_KEEP, CronBudget, Lookup, Plan, RefillRun, RequestRow, RequestSource, SweepAll,

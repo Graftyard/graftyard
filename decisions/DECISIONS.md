@@ -16545,3 +16545,29 @@ A C1 failure from memory would waste vault7, which runs longer with copy-put.
 **Evidence.** [measured, native, $0] `crates/git/src/export.rs`, `a_round_carries_entries_the_leader_archived_past_the_feed_cursor`: a leader archived a chain through 12 while the cursor stood at 9. The round carries 10 to 12 from the object, plain and stripped, with entry 11's pack put back and entry 12's as `STRIPPED_ROW`, then 13 and 14 from the member, then the same from a page that names no archive. With the round reading the page alone, as before, the test fails. `tests/exportbed/run.sh` and `tests/vaultbed/run.sh` pass. `tests/m0carried/plant372.py`, mutants 21 and 22.
 
 **Flip.** If a hosted feed still stops on a chain whose sources archived past its cursor, the listed or named object is not where the round looks, and the fix is the lookup. A lifeboat importer halts `Undecodable` on a `STRIPPED_ROW` row (F347), so on an install with inline GC and a lifeboat, the lifeboat must absorb it before this ships there.
+
+### `empty-promotion`: a promotion whose range names no pack places git's empty pack with no shard call, and a lifeboat stops a chain on a stripped row by name, 2026-12-10
+
+**Status.** Settles F346 and the lifeboat half of F347 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's message of 2026-12-10 (T-01a17bda). No format, no state, and no wire change: the `Promoted` is the same entry, and `Halt` is the lifeboat's own stored answer.
+
+**Decision.**
+- **The empty promotion.** When the range a promotion covers names no pack (`plan.sums` empty), the archive step calls `ArchiveHost::promote_empty` rather than `promote`. The site places `EMPTY_PACK`, the 32 bytes `git pack-objects` writes for no objects, stored (never inline) in the network record's content buckets with its 1,072-byte `.idx` naming the range (`PackStore::place_empty`), from the leader member itself, and commits the same `Promoted`. No shard is called, so none starts.
+- **The stripped row.** The lifeboat's importer stops a chain before a row whose first byte is `STRIPPED_ROW` as `Halt::Stripped { index }`, the rows before it committed, rather than `Undecodable`. The puller's tail pulls ask `stripped=1`, so a gone entry comes as that row and not as a 410 the pass asks again each turn.
+
+**Why.**
+- On vault7 every promotion of the 07:31 and 08:31 bursts on site a was "0 packs, 32 B" and posted `/promote?warm=start` to a stopped shard, which starts its container and rehydrates (F346). The ranges were idle chains' `Noop` pairs, one an hour, all in term 2 (`repo:65553` entries 278 to 291): the two a restarted leader writes when it resumes `led_term` (`crates/raft/src/member/leader.rs`, `become_leader`). The due rule is right, since those entries are past the keep. A shard has nothing to add to a pack of no objects.
+- In the place of the pack itself, nothing changes for a reader: verify still sees a stored `Promoted` (`check_promoted`), a rehydrate loads the pack through its `.idx`, and `Archived` still needs the `Promoted` (`check_archived`).
+- A stripped entry cannot be applied: its inline packs are gone, and the copy's chain check needs the whole row. The vault restore's rule for it is "start from a snapshot past it, or stuck" (`workers/vault/src/restore.rs`). A lifeboat installs no snapshot yet, so it is stuck, by name, as F347 asked. Read as `Undecodable`, the same chain looked like a release the copy cannot read.
+
+**What it beat.**
+- **Relaxing `check_archived` for an empty range.** A refusal change on committed history (AGENTS.md), and rejected before (`net-root`; F323 option (b)).
+- **Placing the empty pack through the in-band promotion handler.** That handler exists so a shard's catch-up does not deepen the member's request chain; with no shard call there is no chain to deepen, and the extra invocation buys nothing.
+- **Skipping a stripped row in the lifeboat.** The copy would then hold a chain whose digest chain it never checked, and a copy never skips (DESIGN, Lifeboat).
+
+**Evidence.** [measured, native, $0]
+- `crates/git/tests/log_archive.rs`, `a_range_that_names_no_pack_promotes_with_no_shard_call`: a chain of six pack-less entries on a stopped shard, past `LOG_KEEP`, promotes once with no `/promote` call, starts no shard, and every member commits the 32-byte `Promoted` and an `Archived` after it. With the branch forced to the shard call, as on main, it fails.
+- `crates/git/src/store.rs`, `place_empty_stores_git_s_empty_pack_with_its_index`: the pack and `.idx` in the bucket are git's own bytes (SHA-256 `e3b8709a…` and `26e10864…`, from `git pack-objects` and `git index-pack` on an empty input).
+- `crates/raft/tests/import.rs`, `a_stripped_row_stops_the_chain_before_it_by_name`: a page whose entry 8 is a `STRIPPED_ROW` commits 1 to 7 and halts `Stripped { index: 8 }` on each retry. On main it halts `Undecodable` ("codec version 255").
+- `tests/m0carried/plant372.py`, mutants 23 to 25.
+
+**Flip.** If a hosted idle install still shows promotions starting shards, the range named a pack after all and the cost is real work. If the hourly `Noop` pairs themselves show up as cost (each makes a promotion and an archive an hour per idle chain once it is a keep period old: about 9 bucket puts), find the read that resumes the idle leader each hour (inferred: site a's sweep `/read` at about :30, from the shared trace ids) and serve it without resuming a term. If a lifeboat must carry a chain past a stripped entry, build its snapshot install (`Importer::install`) from the export snapshot endpoint and clear the halt there.

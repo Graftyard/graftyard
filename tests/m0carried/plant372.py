@@ -37,6 +37,10 @@ last entry it strips (`workers/vault/src/lib.rs`, the strip step).
 
 `feed-archived-range` (F347): a feed round whose source's log starts past the cursor reads the range from the archive
 object, the one the page names or the one listed in the record's buckets (`crates/git/src/export.rs`, `source_rows`).
+`empty-promotion` (F346, F347): a promotion whose range names no pack places git's empty pack, stored, with no shard
+call (`crates/git/src/log_archive.rs`, `promote`; `crates/git/src/store.rs`, `place_empty`), and the lifeboat's
+importer stops a chain on a `STRIPPED_ROW` by name (`crates/raft/src/import.rs`, `feed`).
+
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -114,6 +118,16 @@ MUTANTS = [
      '    if page.first <= from {\n        return Ok(page.fetched());', '    if true {\n        return Ok(page.fetched());', FT),
     ("a page that names no archive is never looked up in the buckets", X,
      '    if archive.is_none() {\n        for b in buckets {', '    if false {\n        for b in buckets {', FT),
+    ("a range that names no pack still promotes through the shard", 'crates/git/src/log_archive.rs',
+     '    let placed = if plan.sums.is_empty() {', '    let placed = if false {',
+     ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'log_archive', 'a_range_that_names_no_pack']),
+    ("the empty promotion's pack is placed inline", 'crates/git/src/store.rs',
+     '            inline_max: 0,\n        };\n        self.place(p).await',
+     '            inline_max: INLINE_MAX,\n        };\n        self.place(p).await',
+     ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', 'store::tests::place_empty']),
+    ("a lifeboat decodes a stripped row as any other, so it halts Undecodable", 'crates/raft/src/import.rs',
+     '            if row.first() == Some(&STRIPPED_ROW) {', '            if false {',
+     ['cargo', 'test', '-q', '-p', 'graftyard-raft', '--test', 'import', 'a_stripped_row']),
 ]
 
 if __name__ == '__main__':

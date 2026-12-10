@@ -6,7 +6,8 @@
 //! or the fold audit reads the entries back from the object.
 //!
 //! `verify` refuses an `Archived` past the last `Promoted` (`crate::repo`, `check_archived`), so every range is
-//! promoted first, even one whose entries name no pack: its promotion is an empty pack.
+//! promoted first, even one whose entries name no pack: its promotion is the empty pack, which the site places itself
+//! with no shard call (`ArchiveHost::promote_empty`, F346).
 
 use graftyard_fold::{
     ARCHIVE_FORMAT_STRIPPED, archive_due_keep, archive_header, archive_header_of, encode_archive_row,
@@ -635,6 +636,9 @@ pub trait ArchiveHost {
         request: RequestId,
         warm: bool,
     ) -> Result<Option<PackRef>, String>;
+    /// The promotion of `from..=to` when its entries name no pack: `crate::EMPTY_PACK` placed stored with its `.idx`
+    /// (`PackStore::place_empty`), with no shard call, so an idle chain's due range starts no container (F346).
+    async fn promote_empty(&self, from: Index, to: Index, request: RequestId) -> Result<PackRef, String>;
     /// The packs under these checksums, oldest first, as one complete pack of every object they hold, validated and
     /// placed with its `.idx`, which names the combined range `from..=to`: the home shard's `/roll` and `/validate`,
     /// then `PackStore::place_promoted`. Always `Stored`. Always a warm call (`crate::Caller::Warm`) that starts no
@@ -986,7 +990,13 @@ async fn promote<H: ArchiveHost>(
         Retry::Warm => true,
         Retry::Start => warm,
     };
-    let pack = match h.promote(&plan.sums, from, to, request, warm).await {
+    // A range that names no pack needs no shard: its promotion is the empty pack (F346).
+    let placed = if plan.sums.is_empty() {
+        h.promote_empty(from, to, request).await.map(Some)
+    } else {
+        h.promote(&plan.sums, from, to, request, warm).await
+    };
+    let pack = match placed {
         Err(e) => {
             run.fail(from, now, !warm);
             return Err(e);

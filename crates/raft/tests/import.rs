@@ -146,6 +146,26 @@ fn an_unreadable_row_halts_the_copy_at_its_index() {
     }
 }
 
+/// F347: a feed row the install served stripped (`STRIPPED_ROW`, an entry whose inline packs GC deleted) stops the
+/// chain before it as `Halt::Stripped` naming that entry, with the rows before it committed, and never as
+/// `Undecodable`.
+#[test]
+fn a_stripped_row_stops_the_chain_before_it_by_name() {
+    use graftyard_raft::import::STRIPPED_ROW;
+    let c = group(13, 12);
+    let rows = committed(&c, A);
+    let mut l = Copy::new();
+    // Entry 8 as the install serves it: the stripped marker, then the entry's digest and its references.
+    let mut page = rows[..7].to_vec();
+    page.push([&[STRIPPED_ROW][..], &[0u8; 34], &rows[7]].concat());
+    page.extend_from_slice(&rows[8..]);
+    for _ in 0..2 {
+        let h = l.feed(c.now, &page[l.imp.next().0 as usize - 1..]);
+        assert_eq!(h, Some(Halt::Stripped { index: Index(8) }));
+        assert_eq!(l.m.state().commit, Index(7), "the rows before it are committed");
+    }
+}
+
 /// The importer's own check: a row whose `prev` does not chain halts the copy before the member sees it, both above
 /// the member's commit and at or below it, where the member itself only `debug_assert`s.
 #[test]

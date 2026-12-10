@@ -20,6 +20,10 @@ use crate::pack::PackRef;
 use crate::queue::QueueEvent;
 use crate::repo::RepoEvent;
 
+// The lifeboat's importer stops a chain on the same first byte the entries endpoint and the vault give a stripped row
+// (`graftyard_raft::import::Halt::Stripped`, F347).
+const _: () = assert!(crate::export::STRIPPED_ROW == graftyard_raft::import::STRIPPED_ROW);
+
 /// One inline pack taken out of an entry: its slot, and the SHA-256 and length its bytes must have.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InlineRef {

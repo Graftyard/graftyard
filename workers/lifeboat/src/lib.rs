@@ -131,7 +131,10 @@ impl Host for Live {
     }
 
     async fn entries(&self, chain: ChainId, from: Index, limit: u64) -> std::result::Result<Page, String> {
-        let mut r = self.signed(&format!("chains/{chain}/entries?from={}&limit={limit}", from.0)).await?;
+        // `stripped=1`: an entry whose inline packs GC deleted comes as its `STRIPPED_ROW`, which the copy's importer
+        // stops the chain on by name (`Halt::Stripped`, F347), not as a 410 asked again every turn.
+        let path = format!("chains/{chain}/entries?from={}&limit={limit}&stripped=1", from.0);
+        let mut r = self.signed(&path).await?;
         if r.status_code() != 200 {
             return Ok(Page::Status(r.status_code()));
         }
