@@ -77,6 +77,10 @@ pub fn durable_sites(results: &[(SiteId, Region, PutOutcome)], copies: Copies) -
     }
 }
 
+/// The pack of no objects, as `git pack-objects` writes it: version 2, a count of 0, and its SHA-1 trailer.
+pub const EMPTY_PACK: [u8; 32] =
+    *b"PACK\0\0\0\x02\0\0\0\0\x02\x9d\x08\x82\x3b\xd8\xa8\xea\xb5\x10\xad\x6a\xc7\x5c\x82\x3c\xfd\x3e\xd3\x1e";
+
 pub struct PackStore<'a, B> {
     pub sites: &'a SiteTable,
     /// Every bucket the pack is teed to: the three site buckets of the network's placement.
@@ -143,6 +147,31 @@ impl<B: Bucket> PackStore<'_, B> {
             self.put_idx(p.network, p.id, p.meta, idx, p.idx_range, sites).await;
         }
         Ok(DurablePack::seal(PackRef::Stored { id: p.id, checksum, bytes: p.bytes.len() as u64, sites }))
+    }
+
+    /// `EMPTY_PACK` placed stored, with its `.idx` naming `range`: the pack of a promotion whose range names no pack
+    /// (F346). No shard builds or validates it: its bytes are a constant, and its index is `pack_idx::index`'s.
+    pub async fn place_empty(
+        &self,
+        network: NetworkId,
+        id: PackId,
+        meta: ObjectMeta,
+        range: (Index, Index),
+    ) -> Result<DurablePack, PlaceError> {
+        let idx = crate::pack_idx::index(&EMPTY_PACK).expect("the empty pack indexes");
+        let trailer = EMPTY_PACK[12..].iter().map(|b| format!("{b:02x}")).collect::<String>().into();
+        let index = PackIndex { checksum: Digest(Sha256::digest(EMPTY_PACK).into()), bytes: 32, objects: 0, trailer };
+        let p = Place {
+            network,
+            id,
+            meta,
+            bytes: &EMPTY_PACK,
+            index: &index,
+            idx: Some(&idx),
+            idx_range: Some(range),
+            inline_max: 0,
+        };
+        self.place(p).await
     }
 
     /// A placed pack's `.idx` beside it in each bucket of `sites`, create-only, with the pack's chain and, for a
@@ -898,6 +927,28 @@ mod tests {
         other[7] ^= 1;
         assert_eq!(block_on(store.place(place(&other, &ix, 2))), Err(PlaceError::NotValidated));
         assert!(a.keys().is_empty() && b.keys().is_empty() && c.keys().is_empty());
+    }
+
+    /// F346: the empty promotion's pack is stored, never inline, and it and its `.idx` are git's own for a pack of no
+    /// objects (`git pack-objects --stdout </dev/null`, then `git index-pack`: 32 and 1,072 bytes).
+    #[test]
+    fn place_empty_stores_git_s_empty_pack_with_its_index() {
+        let sites = tri();
+        let (a, b, c) = (MemBucket::default(), MemBucket::default(), MemBucket::default());
+        let buckets = [(SiteId(0), &a), (SiteId(1), &b), (SiteId(2), &c)];
+        let store = PackStore { sites: &sites, buckets: &buckets, copies: Copies::TwoRegions };
+        let id = PackId(Ulid(5 << 80));
+        let d = block_on(store.place_empty(NET, id, meta(), (Index(4), Index(9)))).unwrap();
+        let PackRef::Stored { bytes: 32, checksum, .. } = d.pack() else { panic!("{:?}", d.pack()) };
+        assert_eq!(checksum.hex(), "e3b8709ac0e404ee2b5e926088a63875f243a0607ba0bffbc228a642c64be702");
+        let pack = block_on(a.get(&R2Key::Pack { network: NET, id }.to_string())).unwrap().unwrap();
+        assert_eq!(pack, EMPTY_PACK);
+        let idx = block_on(a.get(&R2Key::Idx { network: NET, id }.to_string())).unwrap().unwrap();
+        assert_eq!(idx.len(), 1_072);
+        assert_eq!(
+            Digest(Sha256::digest(&idx).into()).hex(),
+            "26e1086437f55d7dfc3972d35654bc1c2497083d3bde3d8040fede8d06e07a97"
+        );
     }
 
     #[test]

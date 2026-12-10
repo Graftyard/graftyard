@@ -11,6 +11,8 @@
 //!   the one before, and each row's index. A mismatch halts the copy (`Halt::Chain`), never a skip.
 //! - **Undecodable rows.** A row in a format the member's release does not read is refused by `verify` at its index,
 //!   and refused again on every retry: the copy halts there (`Halt::Refused`) and its commit stays below it.
+//! - **Stripped rows.** A `STRIPPED_ROW` is an entry whose inline packs the install's GC deleted: the copy stops
+//!   before it as `Halt::Stripped`, the chain named and stuck until a snapshot past it, never `Undecodable` (F347).
 //! - **Snapshots.** A range archived out of every source's log comes as an `InstallSnapshot` from the importer
 //!   (`install`); the host loads the objects it copied, calls `Member::install`, and the importer goes on from
 //!   `through`.
@@ -38,7 +40,15 @@ pub enum Halt {
     Chain { index: Index, why: String },
     /// The member's `verify` refused the row: a format this release does not read, or an event its fold refuses.
     Refused(Refusal),
+    /// The row is the install's `STRIPPED_ROW` for entry `index`: its inline packs were deleted by GC (F230, F339),
+    /// so no copy applies it, and the chain can only go on from a snapshot past it, as a vault restore does
+    /// (`graftyard_vault::restore`). A lifeboat installs no snapshot yet, so the chain is stuck here, by name (F347).
+    Stripped { index: Index },
 }
+
+/// The first byte of a row the install served stripped (`graftyard_git::export::STRIPPED_ROW`): never a stored
+/// row's, whose first byte is `codec::CODEC_VERSION`.
+pub const STRIPPED_ROW: u8 = 0xff;
 
 /// What one `feed` did: the member's `Ready`, which the host persists before anything else (an idle one when no row
 /// was new), and why the copy stopped, if it did.
@@ -83,6 +93,12 @@ impl Importer {
         let (mut at, mut prev) = (self.held, self.digest);
         let mut halt = None;
         for row in rows {
+            // Copies never overlap a stripped row (the puller sends rows from the copy's next index), so it is taken
+            // as the next one.
+            if row.first() == Some(&STRIPPED_ROW) {
+                halt = Some(Halt::Stripped { index: at.next() });
+                break;
+            }
             let e: LogEntry<Ev<C>> = match codec::from_bytes(row) {
                 Ok(e) => e,
                 Err(x) => {

@@ -12,7 +12,8 @@
 //! - **Import.** `Importer::feed` runs through the host's own `step`, so its writes go through the same transaction
 //!   and output gate as a `/raft` call; the member's answers to the importer are dropped there. The importer resumes
 //!   from the member's last stored entry after a reset.
-//! - **Halt.** A row that does not chain or that `verify` refuses halts the chain: the halt is stored, alarmed, and
+//! - **Halt.** A row that does not chain, that `verify` refuses, or that the install served stripped because GC deleted
+//!   its inline packs (`Halt::Stripped`, F347) halts the chain: the halt is stored, alarmed, and
 //!   answered to every later `/import` until a person clears it (`/import` with `{"clear": true}` is not built), and
 //!   the rows before it stay committed.
 
@@ -84,6 +85,10 @@ fn halt_json(h: &Halt) -> Value {
         Halt::Undecodable { index, why } => json!({ "undecodable": { "index": index.map(|i| i.0), "why": why } }),
         Halt::Chain { index, why } => json!({ "chain": { "index": index.0, "why": why } }),
         Halt::Refused(r) => json!({ "refused": { "index": r.index.0, "reason": r.reason } }),
+        Halt::Stripped { index } => json!({ "stripped": {
+            "index": index.0,
+            "why": "its inline packs were deleted by the install's GC: the chain goes on only from a snapshot past it",
+        } }),
     }
 }
 

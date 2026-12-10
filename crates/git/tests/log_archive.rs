@@ -3,8 +3,8 @@
 //! memory. B0-30's rule at a scaled cap (`build/BUILD-PLAN.md`, M0-WP9, and AM1-WP1's `LOG_MAX_BYTES`):
 //!
 //! - nothing is archived before both tiers have a snapshot;
-//! - each due range is promoted first, its `Promoted` naming every pack its entries name (an entry with none still
-//!   promotes, as an empty pack), and then archived in two buckets up to the last promotion, in pieces of at most the
+//! - each due range is promoted first, its `Promoted` naming every pack its entries name (a range with none promotes
+//!   as the empty pack, with no shard call), and then archived in two buckets up to the last promotion, in pieces of at most the
 //!   range cap, every `Promoted` and `Archived` verified by both followers;
 //! - members truncate only through ranges both buckets hold, and no stored log passes the cap by more than the
 //!   entries one alarm adds;
@@ -37,6 +37,8 @@ struct Bed {
     held_from: RefCell<[u64; 3]>,
     /// Every `/promote` call: its checksums.
     promoted: RefCell<Vec<Vec<Digest>>>,
+    /// Every promotion of a range that names no pack (`ArchiveHost::promote_empty`), which calls no shard.
+    empties: RefCell<Vec<(Index, Index)>>,
     /// Every `/roll` call, including one a stopped shard skips: checksums, combined range and request.
     rolled: RefCell<Vec<RollCall>>,
     /// The site's `GRAFTYARD_ROLLUP`, as `log_archive::rollup_enabled` reads it.
@@ -90,6 +92,7 @@ impl Bed {
             buckets: Default::default(),
             held_from: RefCell::new([1; 3]),
             promoted: RefCell::new(Vec::new()),
+            empties: RefCell::new(Vec::new()),
             rolled: RefCell::new(Vec::new()),
             rollup: Some("1"),
             records: RefCell::new(Vec::new()),
@@ -241,6 +244,17 @@ impl ArchiveHost for Bed {
             bytes: bytes.len() as u64,
             sites: SiteSet(0b11),
         }))
+    }
+
+    async fn promote_empty(&self, from: Index, to: Index, _request: RequestId) -> Result<PackRef, String> {
+        self.empties.borrow_mut().push((from, to));
+        let n = 200 + self.empties.borrow().len() as u128;
+        Ok(PackRef::Stored {
+            id: PackId(Ulid(n << 80)),
+            checksum: Digest(Sha256::digest(graftyard_git::EMPTY_PACK).into()),
+            bytes: 32,
+            sites: SiteSet(0b11),
+        })
     }
 
     async fn roll(
@@ -1301,6 +1315,45 @@ fn promote_ahead_starts_no_stopped_shard_and_a_due_range_does() {
     assert!(matches!(s, Step::Promoted { .. }), "{s:?}");
     assert_eq!(*d.warm.borrow(), [false], "a due range's promotion is no warm call");
     assert!(d.running.get(), "and starts the shard");
+}
+
+/// F346: a due range whose entries name no pack, as an idle chain's leader-change `Noop`s and its own `Promoted` and
+/// `Archived` entries do, promotes as the empty pack with no shard call, so it starts no stopped shard, and the
+/// `Archived` after it still verifies on every member. On vault7 each such promotion posted `/promote?warm=start` to
+/// a stopped shard, about once an hour per idle network (`tests/m7/results/bf87-vault-7.md`, "F346").
+#[test]
+fn a_range_that_names_no_pack_promotes_with_no_shard_call() {
+    let b = Bed::new();
+    for k in 0..6 {
+        push_pack(&b, 400 + k, None);
+    }
+    snapshot(&b);
+    b.running.set(false);
+    // Past `LOG_KEEP`, the whole log is due by age alone.
+    let later = Timestamp(b.w.borrow().now.0 + graftyard_fold::LOG_KEEP.as_millis() as u64 + 1);
+    b.w.borrow_mut().now = later;
+    snapshot(&b);
+    let mut steps = Vec::new();
+    for _ in 0..8 {
+        match b.step(CAP / 5) {
+            Step::Idle => break,
+            s => steps.push(s),
+        }
+    }
+    let Some(Step::Promoted { from, to, .. }) = steps.first().cloned() else { panic!("{steps:?}") };
+    assert!(steps.iter().any(|s| matches!(s, Step::Archived { .. })), "{steps:?}");
+    assert_eq!(*b.empties.borrow(), [(from, to)], "one empty promotion of the range");
+    assert!(b.warm.borrow().is_empty() && b.promoted.borrow().is_empty(), "no shard was called");
+    assert!(!b.running.get(), "and none started");
+    // Every member committed the empty pack's `Promoted` and the `Archived` past it.
+    let w = b.w.borrow();
+    for m in w.repo.members.iter().take(3) {
+        let f = &m.group_fold().fold;
+        let p = f.promoted().expect("the promotion");
+        assert_eq!((p.from, p.to), (from, to));
+        assert!(matches!(p.pack, PackRef::Stored { bytes: 32, .. }), "{:?}", p.pack);
+        assert!(f.archived().is_some_and(|a| a.to <= to && a.to.0 > 1), "{:?}", f.archived());
+    }
 }
 
 /// `retire-sticks`: a due range whose promotion fails the same way every time backs off, and its retries start no
