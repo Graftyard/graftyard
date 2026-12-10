@@ -1,0 +1,17 @@
+2026-12-10T14:36:49Z
+e6ecb1736
+spend: graft-m7h $3.01 since 2026-12-10T02:12:18Z (stop $5)
+day: graft-m7h $5.32 (this attempt $3.01 since 2026-12-10T00:00:00Z + earlier attempts $2.31) (stop $10)
+file://~/workspace/repo/tests/m7/hosted/bm7sh-actions.mjs:34
+if (git(["clone", "-q", `${HOST_URL}/${REPO}.git`, join(d, "wt")], d).status !== 0) throw new Error("clone");
+                                                                                          ^
+
+Error: clone
+    at file://~/workspace/repo/tests/m7/hosted/bm7sh-actions.mjs:34:91
+    at ModuleJobSync.run (node:internal/modules/esm/module_job:679:46)
+    at node:internal/modules/run_main:199:19
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:105:5)
+
+Node.js v26.12.0
+actions exit 1
+2026-12-10T14:36:53Z

@@ -1,0 +1,9 @@
+2026-12-10T14:35:56Z
+e6ecb1736
+spend: graft-m7h $3.01 since 2026-12-10T02:12:18Z (stop $5)
+day: graft-m7h $5.32 (this attempt $3.01 since 2026-12-10T00:00:00Z + earlier attempts $2.31) (stop $10)
+2026-12-10T14:36:15.520Z m7ho = 7370001
+2026-12-10T14:36:34.836Z m7hw = 7370002
+FAIL create m7horg/app: 404
+seed exit 1
+2026-12-10T14:36:46Z

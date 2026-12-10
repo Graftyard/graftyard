@@ -999,8 +999,10 @@ fn auto_replace(fold: &ReleaseFold, w: &World) -> Option<Action> {
 
 /// How long after a deployment `graft-ops` waits before a Workflows probe's breach counts: a version override "can take
 /// up to a couple of seconds to be available globally after a recent change", and one not yet applied reaches N
-/// [doc: https://developers.cloudflare.com/workers/configuration/versions-and-deployments/version-overrides/; the
-/// minute is a guess with margin].
+/// [doc: https://developers.cloudflare.com/workers/configuration/versions-and-deployments/version-overrides/]. The
+/// minute holds [measured, R47 row 4 attempt 7, `tests/m7/raw/bm7sh-10/probes.jsonl`]: each step's first probe after
+/// its deployment reached N+1, 56 s and 53 s after the 1% and 10% deployments and 1 s after the 50% one. One 1 s sample
+/// does not justify a shorter wait.
 pub const OVERRIDE_SETTLE: u64 = 60_000;
 
 /// Whether this read of `script`'s deployment shows that the step's gate cannot have judged N+1: the deployment lacks a

@@ -44,7 +44,8 @@ during a split is unverified], and N's runs commit the steps.
 
 The Workflows script has no traffic during its own day, so no count can judge it. `graft-ops` can instead call
 N+1 on purpose: `GET /move/<probe id>` over `WORKFLOWS` with a `cloudflare-workers-version-overrides` header naming
-N+1, which reaches a version at any percentage ([doc], the same header the edge sends for `OpsPointer`). A pass is
+N+1, which reaches a version at any percentage (the same header the edge sends for `OpsPointer`; [measured, row 4
+attempt 7, `tests/m7/raw/bm7sh-10/probes.jsonl`]: 40 of 40 probes reached N+1 at 1%, 10% and 50%). A pass is
 `{"status":"absent"}` from N+1 on `PROBE_MIN` runs in the step (3 proposed), and a breach is a thrown call, a 5xx, or
 another body. `workers/workflows/deploy.mjs` binds `VERSION` metadata so the answer names its version, and the probe
 checks it. That binding is new, so only installs sealed after it ship get it (F337 (a) and (c)).

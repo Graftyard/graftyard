@@ -1,0 +1,43 @@
+2026-12-10T02:12:15Z chain: start
+2026-12-10T02:12:25Z chain: start exit 0
+2026-12-10T02:12:25Z chain: keys
+2026-12-10T02:12:35Z chain: keys exit 0
+2026-12-10T02:12:36Z chain: image
+2026-12-10T02:12:46Z chain: image exit 0
+2026-12-10T02:12:47Z chain: tf
+2026-12-10T02:13:07Z chain: tf exit 0
+2026-12-10T02:13:08Z chain: init
+2026-12-10T02:15:20Z chain: init exit 0
+2026-12-10T02:15:21Z chain: sites
+2026-12-10T02:16:51Z chain: sites exit 0
+2026-12-10T02:16:52Z chain: genesis
+2026-12-10T02:45:17Z chain: genesis exit 0
+2026-12-10T02:45:19Z chain: ops
+2026-12-10T02:48:30Z chain: ops exit 0
+2026-12-10T02:48:32Z chain: front
+2026-12-10T02:49:22Z chain: front exit 0
+2026-12-10T02:49:23Z chain: vault
+2026-12-10T02:49:33Z chain: vault exit 0
+2026-12-10T02:49:34Z chain: r0
+2026-12-10T02:55:28Z chain: r0 exit 0
+2026-12-10T02:55:29Z chain: seal
+2026-12-10T02:55:49Z chain: seal exit 0
+2026-12-10T02:55:50Z chain: enable4
+2026-12-10T02:56:10Z chain: enable4 exit 0
+2026-12-10T02:56:11Z chain: r1
+2026-12-10T03:00:55Z chain: r1 exit 0
+2026-12-10T03:00:57Z chain: roll4
+2026-12-10T14:35:53Z chain: roll4 exit 0
+2026-12-10T14:35:56Z chain: seed
+2026-12-10T14:36:46Z chain: seed exit 0
+2026-12-10T14:36:48Z chain: actions
+2026-12-10T14:36:59Z chain: actions exit 0
+2026-12-10T14:37:00Z chain: pagescan
+2026-12-10T14:40:01Z chain: pagescan exit 0
+2026-12-10T14:40:01Z chain: every step passed; down
+2026-12-10T14:40:02Z down: cronoff exit 0
+2026-12-10T14:40:03Z down: final exit 0
+2026-12-10T14:40:10Z down: revoke exit 0
+2026-12-10T14:48:34Z down: teardown exit 0
+2026-12-10T14:48:38Z down: spend exit 0
+2026-12-10T14:48:38Z chain: down exit 0
