@@ -1,0 +1,2 @@
+{"chain":"names:105","feed_cursor":3,"listed":null,"backfill":null,"row_repo":{"cursor":251,"backfill":null,"deferred":0},"listed_chains":306,"feed_chains":4013,"open_fills":233,"owed":86853}
+{"names105":{"first":1,"index":3,"stuck":null},"repo65563":{"first":1,"index":251,"stuck":"entry 162 lost its inline packs to GC and no snapshot below the cutoff is past it"}}

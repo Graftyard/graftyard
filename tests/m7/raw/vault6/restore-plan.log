@@ -1,0 +1,7 @@
+The teardown's pull stopped on a 429 from the R2 REST API (vaultsnap.log); the plan below was rerun after teardown over the locked bucket, with r2.py backing off on 429 and 5xx.
+{"pulled": 2839, "bytes": 3440717042}
+pull exit 0
+read 2837 objects; 4012 chains to cutoff 1796861969000 ms: 272506 rows, 91304 packs; newest row at Some(1796861087415); wrote tests/m7/raw/vault6/restore-plan.json
+graftyard: 3 chains cannot be restored to the cutoff; tests/m7/raw/vault6/restore-plan.json lists them
+plan exit 1
+PLANDONE
