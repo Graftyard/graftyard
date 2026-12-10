@@ -16656,3 +16656,20 @@ The refused delete is the test-faults case, and it is hidden in product. A produ
 **Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_stripped_object_whose_delete_a_lock_refuses_is_not_read_again`: with a lock three windows long, the pass after the one that wrote the stripped copy doesn't read the original and makes no put. It makes one more refused delete. Once the lock runs out the delete goes through and the key leaves `strip` and `rewritten`. A state without `rewritten` decodes to the same state. On the code before it, the original is read again. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutant 31.
 
 **Flip.** If a stripped copy can be lost after it was written (a lifecycle rule on `stripped/`, or a bucket emptied by hand), check it with `head` before each retried delete.
+
+### `vault-snapshot-slots`: while a pack is owed, at most two of a pass's copies are snapshot copies, and packs start past a snapshot that can't, 2026-12-10
+
+**Status.** Built at $0 by M7-WP15 on the lead's ruling of 2026-12-10 (T-01a17bda), for vault10. No format and no state change. It amends `vault-copy-parallel`'s snapshot case.
+
+**Decision.** A pass's copy loop starts the first copy in its queue that may start now, not only the queue's front. While a pack is owed, at most `SNAPSHOT_SLOTS` (2) [guess] snapshot copies run at once, and a pack starts past a snapshot that may not. While a snapshot is owed and none runs, a pack starts only if it leaves one copy slot and one `PART_BYTES` part of `FLIGHT_BYTES` for it. With no pack owed, snapshots take every slot the flight allows, as before. The rotation's `copy_turn` moves only to the furthest new turn started, so a snapshot started behind packs never moves it back. `FLIGHT_BYTES` stays 32 MiB (F344).
+
+**Why.** vault9 failed BF-87's try rule over 20:48:44 to 22:48:44Z: owed networks went 10 to 12 passes untried between about 20:49 and 21:12Z (`tests/m7/results/bf87-vault-9.md`). The rotation had reached 69 owed snapshot copies over 21 chains. The feed used the whole 20 s budget, so the copies had only `COPY_FLOOR_MS` (5 s). Each snapshot reserves a whole 8 MiB part against the 32 MiB flight, so four ran at once and filled it, and the loop took only the queue's front, so every pack behind them waited. 8 of those 12 passes tried exactly 4 copies: one resumed 2.43 GB snapshot and three new snapshot starts reading from 0 [measured: the pass logs' `tried`, `tried_packs` and the edge's `from=0` reads]. The fills were not the cause: their step took 0 s in those passes.
+
+**What it beat.**
+- **A larger `FLIGHT_BYTES`.** F344 set it from the invocation's memory; more room lets more snapshots in, and they would still fill the slots ahead of the packs.
+- **The floor alone (`vault-copy-floor`).** It was in vault9; 5 s of copies spent on four snapshot parts still tries no pack.
+- **Packs first, snapshots after.** A pass with plenty of packs would then never start a snapshot, and the snapshots gate the strip (`vault-strip-needs-snapshot`).
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_snapshot_backlog_leaves_every_owed_network_its_turn`: 20 chains owe a snapshot of many passes, 30 networks owe 40 packs each, every pass's feed runs past the budget. The worst untried gap is 1 pass and the snapshots' parts rise every pass; on the code before it a network went 13 passes untried. `a_snapshot_moves_every_pass_while_packs_are_plentiful`: 30 networks owe a pack of 10 parts each and one chain a snapshot. The snapshot starts in the first pass and its parts rise every pass (20, 40, … 120); on the code before it they were 0, 0, 10, 30, 50, 70. `a_pass_keeps_several_copies_in_flight` passes unchanged. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutants 32 to 34.
+
+**Flip.** If a hosted row shows snapshots owed for longer than the strip can wait while packs are tried every pass, raise `SNAPSHOT_SLOTS`; if networks still go 10 passes untried with two, lower it to 1 or start the oldest-untried turn first.

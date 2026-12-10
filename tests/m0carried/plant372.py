@@ -51,6 +51,10 @@ and a pass whose feed ran past its budget still gives owed copies `COPY_FLOOR_MS
 `vault-strip-once`: an object whose stripped copy a pass wrote, and whose original's delete a lock refused, is not read,
 stripped or put again; a later pass only tries the delete (`workers/vault/src/lib.rs`, the strip step).
 
+`vault-snapshot-slots`: while a pack waits, at most `SNAPSHOT_SLOTS` snapshot copies run at once, a pack starts past a
+snapshot that may not start, and while a snapshot waits and none runs, packs leave it one slot and one part of the
+flight (`workers/vault/src/lib.rs`, the copy loop).
+
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -153,6 +157,13 @@ MUTANTS = [
      '    (at.0 <= start + POLL_FOR_MS).then_some(at)', ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--lib']),
     ("a pass reads, strips and puts an object again while a lock refuses its original's delete", V,
      '        if !st.rewritten.contains(&key) {', '        if true {', VT),
+    ("a snapshot that may not start holds every copy behind it", V,
+     '            let Some(next) = queue.iter().position(|(_, c, _)| may(c)) else { break };',
+     '            let Some(next) = queue.front().filter(|(_, c, _)| may(c)).map(|_| 0) else { break };', VT),
+    ("packs take every slot while a snapshot waits", V,
+     '                Copy::Pack { .. } if waiting => {', '                Copy::Pack { .. } if false => {', VT),
+    ("snapshots take every slot while packs wait", V,
+     'pub const SNAPSHOT_SLOTS: usize = 2;', 'pub const SNAPSHOT_SLOTS: usize = 6;', VT),
 ]
 
 if __name__ == '__main__':
