@@ -48,6 +48,9 @@ past its time is taken over, and an invocation starts no pass that would end pas
 `vault-fill-carried-first` and `vault-copy-floor`: a fill closed at a feed carry goes ahead of the walk's open fills,
 and a pass whose feed ran past its budget still gives owed copies `COPY_FLOOR_MS` (`workers/vault/src/lib.rs`).
 
+`vault-strip-once`: an object whose stripped copy a pass wrote, and whose original's delete a lock refused, is not read,
+stripped or put again; a later pass only tries the delete (`workers/vault/src/lib.rs`, the strip step).
+
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -148,6 +151,8 @@ MUTANTS = [
     ("an invocation starts a pass that would end past its minute", V,
      '    (at.0 <= start + POLL_FOR_MS && at.0.saturating_add(hold.longest) <= start + INVOCATION_MS).then_some(at)',
      '    (at.0 <= start + POLL_FOR_MS).then_some(at)', ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--lib']),
+    ("a pass reads, strips and puts an object again while a lock refuses its original's delete", V,
+     '        if !st.rewritten.contains(&key) {', '        if true {', VT),
 ]
 
 if __name__ == '__main__':

@@ -234,6 +234,10 @@ struct Vault<'a> {
     /// A pass that meets another: the next state write finds the etag moved.
     race: Cell<bool>,
     refused_deletes: Cell<u32>,
+    /// How long the bucket's lock rules hold an object: `LOCK_DAYS`, or longer for a test of a lock past the window.
+    lock_ms: Cell<u64>,
+    /// Every key the vault read (`read`), in order.
+    reads: RefCell<Vec<String>>,
     probes: RefCell<Vec<String>>,
     /// The network of each pack copy read, in order.
     copied: RefCell<Vec<NetworkId>>,
@@ -318,6 +322,8 @@ impl<'a> Vault<'a> {
             revoked_packs: Cell::new(false),
             race: Cell::new(false),
             refused_deletes: Cell::new(0),
+            lock_ms: Cell::new(LOCK_DAYS * DAY),
+            reads: RefCell::default(),
             probes: RefCell::default(),
             copied: RefCell::default(),
             opened: RefCell::default(),
@@ -483,6 +489,7 @@ impl Host for Vault<'_> {
         }
     }
     async fn read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        self.reads.borrow_mut().push(key.to_string());
         Ok(self.bucket.borrow().get(key).map(|(b, ..)| b.clone()))
     }
     async fn put_create(&self, key: &str, body: Vec<u8>, sha256: &Digest) -> Result<bool, String> {
@@ -491,7 +498,7 @@ impl Host for Vault<'_> {
         if let Some((_, at, _)) = b.get(key) {
             self.refused_puts.set(self.refused_puts.get() + 1);
             // R2 checks the lock before the precondition: a locked key answers 409, not 412.
-            if self.now.get() < at + LOCK_DAYS * DAY && !key.starts_with("state/") {
+            if self.now.get() < at + self.lock_ms.get() && !key.starts_with("state/") {
                 return Err("409 ObjectLockedByBucketPolicy".into());
             }
             return Ok(false);
@@ -524,7 +531,7 @@ impl Host for Vault<'_> {
         let mut b = self.bucket.borrow_mut();
         let Some((_, at, _)) = b.get(key) else { return Ok(true) };
         // The bucket lock: a delete before the object is LOCK_DAYS old is refused.
-        if self.now.get() < at + LOCK_DAYS * DAY && !key.starts_with("state/") {
+        if self.now.get() < at + self.lock_ms.get() && !key.starts_with("state/") {
             self.refused_deletes.set(self.refused_deletes.get() + 1);
             return Ok(false);
         }
@@ -2465,4 +2472,81 @@ fn an_object_stays_whole_until_the_vault_holds_a_snapshot_past_what_it_strips() 
     assert_eq!(v.keys("stripped/"), vec![format!("stripped/{}", feed[0])]);
     let plan = graftyard_vault::restore::plan(&objects(&v), &BTreeMap::new(), Timestamp(later + 1_000)).unwrap();
     assert_eq!((plan.chains[&r1].first, plan.chains[&r1].stuck.as_deref()), (Index(34), None));
+}
+
+/// `vault-strip-once`: while the bucket's lock still refuses the original's delete (a lock longer than the window, or
+/// vault9's test-faults windows), a pass that already wrote or found the stripped copy only tries the delete again. On
+/// the code before it, every pass read, stripped and hashed the whole object again and put it once more: vault9's 73
+/// such objects, 585 MB, took 12 s of native CPU a pass and its invocations up to 28 s of their 30 s.
+#[test]
+fn a_stripped_object_whose_delete_a_lock_refuses_is_not_read_again() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    v.lock_ms.set(3 * LOCK_DAYS * DAY);
+    let r1 = repo(1);
+    let p = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let s = |n: u128| stored(p(n), format!("PACK {n}").as_bytes());
+    let run_at = T0 + 60_000;
+    {
+        let mut i = inst.borrow_mut();
+        for n in [10, 20] {
+            i.packs.insert(p(n), (NetworkId(DbId(1)), format!("PACK {n}").into_bytes()));
+        }
+        for n in 1..=31u64 {
+            let row = match n {
+                1 => entry_in(graftyard_git::gc::REPO_FORMAT_GC, n, T0, vec![RepoEvent::Gc(GcEvent::Start)]),
+                20..=29 => entry(n, T0, vec![push(n, Some(PackRef::Inline(format!("PACK inline {n}").into_bytes())))]),
+                30 => entry(n, T0, vec![RepoEvent::Promoted(Promoted { from: Index(1), to: Index(29), pack: s(10) })]),
+                31 => entry_in(REPO_FORMAT_GC_GUARD, n, run_at, vec![collect(vec![p(10)], s(20))]),
+                _ => entry(n, T0, vec![push(n, None)]),
+            };
+            i.add(r1, row);
+        }
+        let snap = i.snapshot(r1, 31, 2);
+        i.add(r1, entry(32, run_at, vec![archived(&snap)]));
+        i.feed(run_at);
+    }
+    v.now.set(run_at + 1_000);
+    v.drain();
+    let feed = v.keys("feed/");
+    assert_eq!(feed.len(), 1);
+
+    // A window after the install's 410 the stripped copy is written, and the lock refuses the original's delete.
+    let gc_day = run_at + CONSUMED_KEEP + DAY;
+    let mut t = run_at + 60_000;
+    while v.keys("stripped/").is_empty() {
+        assert!(t < run_at + (CONSUMED_KEEP / DAY + LOCK_DAYS + 4) * DAY, "the object was never stripped");
+        if t >= gc_day {
+            inst.borrow_mut().inline_gone.extend((20..=29).map(|n| (r1, n)));
+        }
+        v.now.set(t);
+        v.run();
+        t += DAY;
+    }
+    assert!(v.refused_deletes.get() > 0 && v.keys("feed/") == feed, "the lock kept the original");
+    let st = v.state();
+    assert!(st.strip.contains_key(&feed[0]) && st.rewritten.contains(&feed[0]), "{:?}", st.rewritten);
+    // `state/vault` as an older vault wrote it, without `rewritten`, still decodes: the live state upgrades in place.
+    let mut old: serde_json::Value = serde_json::from_slice(&st.encode()).unwrap();
+    old.as_object_mut().unwrap().remove("rewritten");
+    let older = VaultState::decode(old.to_string().as_bytes()).unwrap();
+    assert_eq!(older, VaultState { rewritten: BTreeSet::new(), ..st.clone() });
+
+    // The next pass only tries the delete again: no read of the original, no put.
+    v.reads.borrow_mut().clear();
+    let (writes, puts, refused) = (v.writes.get(), v.refused_puts.get(), v.refused_deletes.get());
+    v.now.set(t);
+    let r = v.run();
+    assert_eq!(r.stripped, 0);
+    assert!(!v.reads.borrow().contains(&feed[0]), "the original was read again: {:?}", v.reads.borrow());
+    assert_eq!((v.writes.get(), v.refused_puts.get()), (writes, puts), "the stripped copy was put again");
+    assert_eq!(v.refused_deletes.get(), refused + 1, "the delete was tried again");
+
+    // Once the lock runs out the delete goes through, and the key leaves both sets.
+    let stripped = v.bucket.borrow()[&format!("stripped/{}", feed[0])].clone();
+    v.now.set(v.bucket.borrow()[&feed[0]].1 + v.lock_ms.get());
+    assert_eq!(v.run().stripped, 1);
+    let st = v.state();
+    assert!(v.keys("feed/").is_empty() && !st.strip.contains_key(&feed[0]) && !st.rewritten.contains(&feed[0]));
+    assert_eq!(v.bucket.borrow()[&format!("stripped/{}", feed[0])], stripped, "the stripped copy is the one written");
 }

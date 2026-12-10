@@ -16637,3 +16637,22 @@ A C1 failure from memory would waste vault7, which runs longer with copy-put.
 **Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_pass_whose_feed_ran_past_its_budget_still_tries_owed_copies`: the feed's page takes 25 s of a 20 s budget; the pass still stores owed packs, with `copy_budget_ms` at least `COPY_FLOOR_MS`. On the code before it, `tried=0` and `copy_budget_ms=0`. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutant 16.
 
 **Flip.** If a hosted row still shows owed turns untried for 10 passes with the floor, raise it or start the rotation's oldest-untried turn first; if invocations then overrun `INVOCATION_MS`, lower it.
+
+### `vault-strip-once`: a stripped copy is written once, and a refused delete is only retried, 2026-12-10
+
+**Status.** Built at $0 by M7-WP15 on the lead's ruling of 2026-12-10 (T-01a17bda), for a vault-only redeploy into BF-87's row 9 (`tests/m7/results/bf87-vault-9.md`). It adds one state field, `rewritten`, which decodes as empty from a state without it. No format change.
+
+**Decision.** Once a pass has written an object's `stripped/` copy, or found the same copy already there (`put_once`), it records the key in `VaultState::rewritten`. A later pass that finds the key ready to strip again doesn't read, strip, hash or put it. It only tries the original's delete again. The key leaves `rewritten` and `strip` when the delete goes through.
+
+**Why.** The strip step runs only after an object's original is deletable. When the bucket's lock still refuses that delete, the object stays in `strip`, and on the code before this every pass started over: it read the whole object, ran `strip_object`, hashed the result, and had its put refused (the copy was already there), then had the delete refused again. vault9 held 73 such objects (585 MB). That cost 12 s of native CPU per pass (8.0 s strip, 3.9 s SHA-256) against 0.35 s for the rest of a pass over the same 17.6 MB state with 86k owed copies [measured: a stub-host pass over the live `state/vault`, 2026-12-10]. Hosted, the strip step rose from 1–3 s to 20–94 s once the objects passed the F345 snapshot check (`held_whole` fell to 0 at 20:31Z). Invocation CPU rose with it, from 5–7 s to 20–28 s against the 30 s limit (27.98 s at 21:11Z) [measured: Workers Observability, `step_ms`]. The owed list grew over the same hours, which made it look like the cause. It wasn't: decode is 117 ms and encode 93 ms at 86k owed, and 209 ms and 168 ms at 150k.
+
+The refused delete is the test-faults case, and it is hidden in product. A product vault's window is `RESTORE_WINDOW`, 35 days, which equals `LOCK_DAYS`. An object becomes ready to strip a full window after its first 410, which is after the object was written, so its lock has run out and the first delete goes through. vault9 honours the chains' test-faults windows (minutes), so its originals are still locked when they are ready. A lock longer than `RESTORE_WINDOW`, a shorter `RESTORE_WINDOW`, or a bucket's retention rule changed by hand would expose the same loop in product. So would a lock added to an object's key after it was written. With this change any of those costs a failed delete per pass, not a read and a rewrite.
+
+**What it beat.**
+- **Skipping on a `head` of the `stripped/` key alone.** It never checks that the object there is the one the vault means to write. `put_once` checks that, and `rewritten` records only what `put_once` accepted.
+- **Dropping the key from `strip` once the copy is written.** The original would then never be deleted, and a restore would keep reading its whole rows (`restore::plan` prefers them).
+- **Hex checksums or moving owed copies out of the state (F350).** The measurement shows the state's encode and decode are not the cost at 86k or 150k owed. They stay held.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_stripped_object_whose_delete_a_lock_refuses_is_not_read_again`: with a lock three windows long, the pass after the one that wrote the stripped copy doesn't read the original and makes no put. It makes one more refused delete. Once the lock runs out the delete goes through and the key leaves `strip` and `rewritten`. A state without `rewritten` decodes to the same state. On the code before it, the original is read again. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutant 31.
+
+**Flip.** If a stripped copy can be lost after it was written (a lifecycle rule on `stripped/`, or a bucket emptied by hand), check it with `head` before each retried delete.
