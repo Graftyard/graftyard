@@ -37,9 +37,12 @@ log() { { date -u +%FT%TZ; git rev-parse --short HEAD; cat; } | scrub >"$L"; cat
 deployment() { api "/workers/scripts/$1/deployments" | jq -c --arg n "$1" '.result.deployments[0] | {script: $n, created_on, versions: [.versions[]? | "\(.version_id) \(.percentage)"]}'; }
 plain() { live_settings "$1" | jq -c '[.result.bindings[] | select(.type == "plain_text") | {(.name): .text}] | add'; }
 bindings() { live_settings "$1" | jq -S -c '[.result.bindings[] | {name, type} + (if .type == "plain_text" then {text} else {} end)] | sort_by(.name)'; }
-cost() { PREFIX=graft-m2b python3 tests/fanout/acctcost.py "$(date -u +%Y-%m-%dT00:00:00Z)" | head -1 | jq -r '.prefix_usd // 0'; }
+# Cost from the row's own start ($W/since, written by `state`), else since midnight UTC, so a row that crosses
+# midnight still counts from where it began.
+since() { cat "$W/since" 2>/dev/null || date -u +%Y-%m-%dT00:00:00Z; }
+cost() { PREFIX=graft-m2b python3 tests/fanout/acctcost.py "$(since)" | head -1 | jq -r '.prefix_usd // 0'; }
 vcost() { CLOUDFLARE_ACCOUNT_ID=$CLOUDFLARE_VAULT_ACCOUNT_ID CLOUDFLARE_API_TOKEN=$CLOUDFLARE_VAULT_API_TOKEN \
-  python3 tests/fanout/acctcost.py "$(date -u +%Y-%m-%dT00:00:00Z)" | head -1 | jq -r '.usd // .total_usd // 0'; }
+  python3 tests/fanout/acctcost.py "$(since)" | head -1 | jq -r '.usd // .total_usd // 0'; }
 spend() {
   local day v; day=$(cost); v=$(vcost 2>/dev/null || echo 0)
   if [ -s "$W/cost.start" ]; then
@@ -47,7 +50,8 @@ spend() {
     row=$(python3 -c "print(round(($day - $s) + ($v - $vs), 3))")
     echo "graft-m2b today \$$day, vault account today \$$v; the row \$$row (stop \$$STOP); now $(date -u +%H:%M) (hard stop $HARD)"
     python3 -c "import sys; sys.exit(0 if $row < $STOP else 1)" || echo "STOP: past \$$STOP"
-    [ "$(date -u +%H:%M)" \< "$HARD" ] || echo "STOP: past $HARD"
+    if [ -n "${HARD_EPOCH:-}" ]; then [ "$(date +%s)" -lt "$HARD_EPOCH" ] || echo "STOP: past $HARD"
+    else [ "$(date -u +%H:%M)" \< "$HARD" ] || echo "STOP: past $HARD"; fi
   else echo "graft-m2b today \$$day, vault account today \$$v"; fi
 }
 stopped() { spend | tee /dev/stderr | grep -q "^STOP" && { echo "not run: past a stop"; return 0; }; return 1; }
@@ -87,6 +91,7 @@ state)
     echo "  vars $(plain $EDGE | jq -c 'del(.GRAFTYARD_SITES, .GRAFTYARD_CUSTOMER_KEY, .LOGINS) | with_entries(.value |= .[0:60])')"
     for s in $SITES; do echo "$(deployment $s)"; echo "  vars $(plain $s | jq -c 'del(.GRAFTYARD_SITES, .GRAFTYARD_INSTALL, .GRAFTYARD_CUSTOMER_KEY)')"; done
     echo "shard containers running: $(running)"
+    [ -s "$W/since" ] || date -u +%Y-%m-%dT%H:%M:%SZ >"$W/since"
     [ -s "$W/cost.start" ] || cost >"$W/cost.start"
     [ -s "$W/vcost.start" ] || { vcost >"$W/vcost.start" 2>/dev/null || echo 0 >"$W/vcost.start"; }
     [ -s "$W/edge.version" ] || live_version $EDGE >"$W/edge.version"

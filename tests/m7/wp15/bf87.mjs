@@ -120,8 +120,17 @@ const phases = {
     mkdirSync(dir, { recursive: true });
     execFileSync("git", ["init", "-q", "-b", "main", dir]);
     git(dir, "config", "user.email", "bf87@m2b.example"); git(dir, "config", "user.name", "bf87");
-    // A reused row repository (vault5's m2b/bf87d) already has `main`: the seed builds on it.
-    try { git(dir, "fetch", "-q", remote(), "main"); git(dir, "reset", "-q", "--hard", "FETCH_HEAD"); } catch {}
+    // A reused row repository (vault5's m2b/bf87d) already has `main`: the seed builds on it. Right after a site day
+    // the fetch can fail while members restart (vault6's first start): it is retried, and only a repository with no
+    // `main` starts a new history.
+    for (let n = 0; ; n++) {
+      try { git(dir, "fetch", "-q", remote(), "main"); git(dir, "reset", "-q", "--hard", "FETCH_HEAD"); break; } catch (e) {
+        const heads = (() => { try { return git(dir, "ls-remote", "--heads", remote(), "main"); } catch { return null; } })();
+        if (heads === "") break;
+        if (n === 20) throw new Error(`seed: cannot fetch the existing main: ${String(e.stderr ?? e.message).split("\n")[0]}`);
+        await sleep(15_000);
+      }
+    }
     for (let n = 0; n < 3; n++) {
       writeFileSync(`${dir}/SEED`, `${n} ${new Date().toISOString()}\n`);
       git(dir, "add", "SEED"); git(dir, "commit", "-qm", `seed ${n}`);

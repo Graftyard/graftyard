@@ -18,6 +18,7 @@ import concurrent.futures
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -92,12 +93,15 @@ def main():
             if key.startswith("snapshot/"):
                 open(path, "wb").close()
                 return 0
-            for attempt in range(3):
+            # The REST API rate-limits a pull of thousands of objects (429, vault6's first plan): backed off and retried.
+            for attempt in range(8):
                 try:
                     s, v = call("GET", f"/{bucket}{obj(key)}", raw=True)
-                    break
                 except (urllib.error.URLError, TimeoutError):
                     s, v = 0, b""
+                if s == 200 or (s != 429 and s < 500 and s != 0):
+                    break
+                time.sleep(min(60, 2 ** attempt))
             if s != 200:
                 sys.exit(f"get {key}: {s}")
             open(path, "wb").write(v)
