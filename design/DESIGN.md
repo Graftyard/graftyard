@@ -1332,7 +1332,7 @@ pub const IDENTITY_BUDGET_PER_ISOLATE: u32 = 50;   // group reads per second; co
 /// past, backing off from 10 s to 5 min [guess], so a reset or failed report is sent again; a follower that knows no leader reports too; an idle, caught-up chain, or one whose commit adds only noops, arms
 /// nothing, `report-guard`), raised by probing a non-leader's commit: `Release` and `Ids` each round, and the `MemberRegistry` shards one a round after each site day,
 /// else one every 30 rounds, a full pass about daily [guess]. At most 200 moved chains [guess] form one `R2Key::Export` object, put create-only in site A's export
-/// bucket (7-day lifecycle [guess], by Terraform) with entries after each cursor (8 MiB [guess]) from `/log_rows` on a non-leader. `FeedState` follows under `ExportState`.
+/// bucket (7-day lifecycle [guess], by Terraform) with entries after each cursor (8 MiB [guess]) from `/log_rows` on a non-leader, or below its stored log from the archive object it names, stripped rows as `STRIPPED_ROW` (`feed-archived-range`). `FeedState` follows under `ExportState`.
 pub struct ChangeBatch { pub minute: u64, pub seq: u32, pub chains: Vec<(ChainId, Index)> }
 pub struct ExportObject { pub batch: ChangeBatch, pub entries: Vec<(ChainId, Index /* first */, Vec<Bytes>)> }
 pub struct ExportCursor { pub chain: ChainId, pub index: Index }   // FeedState { last: Option<(minute, seq)>, cursors }

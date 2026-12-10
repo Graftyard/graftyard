@@ -233,6 +233,86 @@ pub struct Fetched {
     pub rows: Vec<Vec<u8>>,
 }
 
+/// A round's rows for `chain` from its cursor + 1 (`from`) out of a source's `/log_rows` page: the page's own rows, or,
+/// when its log starts past `from`, the rows of the archive object that holds `from` (`archived_fetch`, F347). That is
+/// the object the page names, or, from a member that installed a snapshot and so names none below its install, the one
+/// listed in `buckets` (`archive_holding`), as the entries endpoint finds it. Otherwise the page's own rows, which
+/// `fill` carries only where they start at `from` or the chain was never carried.
+pub async fn source_rows<B: crate::bucket::Bucket>(
+    page: LogPage,
+    chain: ChainId,
+    from: Index,
+    buckets: &[B],
+) -> Result<Option<Fetched>, String> {
+    if page.first <= from {
+        return Ok(page.fetched());
+    }
+    let mut archive = page.archive.clone();
+    if archive.is_none() {
+        for b in buckets {
+            let listed = b.list(&format!("archive/{chain}/")).await.map_err(|e| e.0)?;
+            let keys: Vec<R2Key> = listed.iter().filter_map(|o| o.key.parse().ok()).collect();
+            if let Some((f, t, k)) = archive_holding(&keys, chain, from) {
+                archive = Some((f, t, k.to_string()));
+                break;
+            }
+        }
+    }
+    match archive {
+        Some(a) => Ok(archived_fetch(buckets, chain, &a, from).await?.or_else(|| page.fetched())),
+        None => Ok(page.fetched()),
+    }
+}
+
+/// A round's rows for `chain` from `from` when its source's log starts past `from` (F347): the archive object the
+/// source's page names (`LogPage::archive`), read from the first of `buckets` that holds it, `from` to the end of the
+/// object's range, at most `ENTRIES_PAGE_BYTES` (`ArchiveRows`). The members' archive step does not wait for the feed, so a feed that
+/// fell a keep period behind a chain would otherwise find its next rows in no member's log, every round, for good.
+/// A stripped object's rows come back with each inline pack still under its key put back, and as `STRIPPED_ROW` rows
+/// where GC deleted it, as the entries endpoint serves them with `stripped=1` (F339). `None` when no bucket holds the
+/// object or it does not hold `from`.
+pub async fn archived_fetch<B: crate::bucket::Bucket>(
+    buckets: &[B],
+    chain: ChainId,
+    archive: &(Index, Index, String),
+    from: Index,
+) -> Result<Option<Fetched>, String> {
+    let (first, last, key) = archive;
+    if from < *first || from > *last {
+        return Ok(None);
+    }
+    for b in buckets {
+        let Some(body) = b.get(key).await.map_err(|e| e.0)? else { continue };
+        let mut rows = ArchiveRows::new(*first, from, *last, u64::MAX);
+        rows.push(&body)?;
+        if rows.format == graftyard_fold::ARCHIVE_FORMAT_STRIPPED {
+            let mut packs: BTreeMap<R2Key, Option<Vec<u8>>> = BTreeMap::new();
+            for (index, row) in &rows.rows {
+                for r in crate::inline::StrippedRow::decode(row)?.refs {
+                    let k = R2Key::Inline { chain, index: *index, slot: r.slot };
+                    let mut got = None;
+                    for c in buckets {
+                        if let Some(v) = c.get(&k.to_string()).await.map_err(|e| e.0)? {
+                            got = Some(v);
+                            break;
+                        }
+                    }
+                    packs.insert(k, got);
+                }
+            }
+            let rows = match rows.restore_rows(chain, |k| packs.get(k).cloned().flatten(), true) {
+                Ok(r) => r,
+                Err(Ok(e)) => return Err(format!("{e:?}")),
+                Err(Err(e)) => return Err(e),
+            };
+            return Ok(Some(Fetched { first: from, rows: rows.into_iter().map(|(_, r)| r).collect() }));
+        }
+        return Ok((!rows.rows.is_empty())
+            .then(|| Fetched { first: from, rows: rows.rows.into_iter().map(|(_, r)| r).collect() }));
+    }
+    Ok(None)
+}
+
 /// The object a round writes from its planned batch and what its sources gave: each chain to the last row fetched,
 /// in the batch's order, until `OBJECT_BYTES_MAX` of rows (always one row). A chain with no rows, one whose source
 /// skipped past its cursor + 1 after the feed carried it, or one past the byte cap, is left out, so its cursor stays
@@ -1937,6 +2017,104 @@ mod tests {
             "a gap is never served"
         );
         assert_eq!(entries_page(stored(5, 3, 1), Index(9), 10, Index(1), false, Index(7)), Ok((Vec::new(), None)));
+    }
+
+    /// F347, vault7's stall: the leader archived a GC chain through 12 while the feed's cursor stood at 9, so every
+    /// member's `/log_rows` page from 10 starts at 13 and names the archive object `5..=12`. The round takes 10..=12
+    /// from that object, then the member's own 13 and 14 on the next round, with no gap and nothing twice. In the
+    /// stripped object entry 11's inline pack is still under its key and comes back whole; entry 12's was deleted by
+    /// GC and comes as its `STRIPPED_ROW`, as the vault absorbs it (F339). Before F347 the round took the page's rows
+    /// alone: none from 10, so the chain was never carried again.
+    #[test]
+    fn a_round_carries_entries_the_leader_archived_past_the_feed_cursor() {
+        use crate::bucket::Bucket as _;
+        use crate::repo::{REPO_FORMAT_V1, RepoEvent};
+        use graftyard_raft::{EntryBody, LogEntry, Term, TierSet, codec};
+        use graftyard_types::{RequestId, Timestamp, Ulid};
+
+        let chain = repo(7);
+        let row = |i: u64| {
+            let pack = (i == 11 || i == 12).then(|| crate::PackRef::Inline(format!("PACK {i}").into_bytes()));
+            codec::to_bytes(&LogEntry {
+                term: Term(2),
+                index: Index(i),
+                prev: Digest([i as u8; 32]),
+                format: REPO_FORMAT_V1,
+                tiers: TierSet::CORE,
+                at: Timestamp(i),
+                requests: smallvec::SmallVec::new(),
+                extend: None,
+                body: EntryBody::Events(vec![RepoEvent::Refs {
+                    push: RequestId(Ulid(i as u128)),
+                    actor: None,
+                    updates: Vec::new(),
+                    pack,
+                }]),
+            })
+        };
+        let rows: Vec<(Index, Timestamp, Vec<u8>)> = (5..=12).map(|i| (Index(i), Timestamp(i), row(i))).collect();
+        let member = |archive: &str| LogPage {
+            first: Index(13),
+            commit: Index(14),
+            exported: None,
+            rows: vec![row(13), row(14)],
+            archive: Some((Index(5), Index(12), archive.to_string())),
+        };
+        let page_bytes = |p: &LogPage| decode_log_page(&encode_log_page(p)).unwrap();
+
+        for stripped in [false, true] {
+            let ((object, a), inline) = crate::log_archive::archive_object_in(chain, &rows, stripped).unwrap();
+            let (b0, b1) = (crate::mem::MemBucket::default(), crate::mem::MemBucket::default());
+            let key = a.key.to_string();
+            futures_executor::block_on(b1.put(&key, &object)).unwrap();
+            for (k, bytes) in &inline {
+                // Entry 12's inline pack is gone: the GC the vault saw as 410 `INLINE_GONE` deleted it.
+                if !matches!(k, R2Key::Inline { index: Index(12), .. }) {
+                    futures_executor::block_on(b0.put(&k.to_string(), bytes)).unwrap();
+                }
+            }
+            let buckets = [b0, b1];
+            let mut cursors = cursors(&[(chain, 9)]);
+            let batch = ChangeBatch { minute: 1, seq: 0, chains: vec![(chain, Index(14))] };
+
+            let got = futures_executor::block_on(source_rows(page_bytes(&member(&key)), chain, Index(10), &buckets))
+                .unwrap()
+                .unwrap();
+            let o = fill(&batch, &cursors, &BTreeMap::from([(chain, got)])).unwrap();
+            check_object(&o, &cursors).unwrap();
+            assert_eq!(o.batch.chains, vec![(chain, Index(12))], "stripped={stripped}: carried 10..=12");
+            let carried = &o.entries[0].2;
+            assert_eq!(carried[0], row(10));
+            assert_eq!(carried[1], row(11), "stripped={stripped}: entry 11's pack is still under its key, whole");
+            if stripped {
+                assert_eq!(carried[2][0], STRIPPED_ROW, "entry 12's pack was deleted: its stripped row");
+                let s = crate::inline::StrippedRow::decode(&carried[2][1..]).unwrap();
+                assert_eq!(s.entry().unwrap().0.index, Index(12));
+            } else {
+                assert_eq!(carried[2], row(12));
+            }
+
+            // The next round reads past the archive, from the member's own log: 13 and 14, no gap.
+            cursors.0.insert(chain, Index(12));
+            let next = futures_executor::block_on(source_rows(page_bytes(&member(&key)), chain, Index(13), &buckets))
+                .unwrap()
+                .unwrap();
+            let o = fill(&batch, &cursors, &BTreeMap::from([(chain, next)])).unwrap();
+            check_object(&o, &cursors).unwrap();
+            assert_eq!(o.entries[0].2, vec![row(13), row(14)]);
+
+            // A member that installed a snapshot names no archive below its install: the object is listed instead.
+            let mut snapped = member(&key);
+            snapped.archive = None;
+            let got = futures_executor::block_on(source_rows(snapped, chain, Index(10), &buckets)).unwrap().unwrap();
+            assert_eq!((got.first, got.rows.len()), (Index(10), 3), "stripped={stripped}: listed object");
+
+            // No bucket holds the object: the page's own rows, which `fill` leaves out, so the cursor stays.
+            let none: [crate::mem::MemBucket; 0] = [];
+            let got = futures_executor::block_on(source_rows(member(&key), chain, Index(10), &none)).unwrap();
+            let at9 = ExportCursors(BTreeMap::from([(chain, Index(9))]));
+            assert!(fill(&batch, &at9, &BTreeMap::from([(chain, got.unwrap())])).is_none());
+        }
     }
 
     /// An archive range 10..=14 read in chunks that split the header and rows: only `from..=to` comes back, in

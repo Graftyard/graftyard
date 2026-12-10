@@ -34,6 +34,9 @@ chain's next page goes ahead of other chains (`workers/vault/src/lib.rs`, the ba
 
 `vault-strip-needs-snapshot` (F345): an object is stripped only while the vault holds a snapshot of each chain past the
 last entry it strips (`workers/vault/src/lib.rs`, the strip step).
+
+`feed-archived-range` (F347): a feed round whose source's log starts past the cursor reads the range from the archive
+object, the one the page names or the one listed in the record's buckets (`crates/git/src/export.rs`, `source_rows`).
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -50,6 +53,7 @@ C = 'workers/vault/src/copy.rs'
 X = 'crates/git/src/export.rs'
 VT = ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'vault']
 GT = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', 'inline']
+FT = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', 'export::tests::a_round_carries']
 MUTANTS = [
     ("a backfilled chain's later rows are absorbed at once", V,
      'if st.backfill.contains_key(chain) && matches!(chain, ChainId::Repo(_) | ChainId::RepoMeta(_)) {',
@@ -106,6 +110,10 @@ MUTANTS = [
      ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'memory']),
     ("an object is stripped without a snapshot past what it strips", V,
      '        if !short.is_empty() {', '        if false {', VT),
+    ("a round takes only the page's rows, so a range archived past the cursor is never carried", X,
+     '    if page.first <= from {\n        return Ok(page.fetched());', '    if true {\n        return Ok(page.fetched());', FT),
+    ("a page that names no archive is never looked up in the buckets", X,
+     '    if archive.is_none() {\n        for b in buckets {', '    if false {\n        for b in buckets {', FT),
 ]
 
 if __name__ == '__main__':
