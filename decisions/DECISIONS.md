@@ -16605,3 +16605,35 @@ A C1 failure from memory would waste vault7, which runs longer with copy-put.
 **CPU per pass.** Neither the lease nor the bound changes what a pass computes, beyond one more state write when an invocation's first pass takes the lease and one when its last frees it. An invocation whose passes held no lease before wrote once per page and once at the end; each write is one `encode`. Vault8's final 18 MB state decodes in 121 ms and encodes in 89 ms natively, and in about 170 ms and 120 ms as wasm32 at the Worker's `opt-level = "s"` with LTO under Node's V8; a whole pass over it natively (41 copies tried, every read a 503) takes about 360 ms with its two writes [measured, x86-64, `cargo test --release` and a wasm32 build of `VaultState::decode` and `encode`]. A pass decodes once and encodes once per state write, so at vault8's size the state costs a pass about 0.3 s plus 0.12 s a write, and an invocation of a few passes about 1 to 2 s of its 20 s median. Hosted, invocations whose single pass tried no copy at all spent 8.7 to 18.2 s of CPU between 11:23 and 12:18 on vault8, against 4 to 12 feed objects and up to 29 probes each. So the state's encode and decode do not dominate, and the lease and the bound neither add nor remove much of it; what fills the rest is the step times' to measure on row 9 [inference: Workers' V8 against Node's, and no hosted profile].
 
 **Flip.** If a hosted row logs `leased` on more than an occasional invocation, passes still outlast the bound, and the step times say which step to cut. If a row logs `lost` with the lease, something other than an overlapping pass writes `state/vault`, which nothing should. If a killed pass's lease stops the vault long enough to trip the lag alarm, lower `LEASE_MS` toward the bound.
+
+### `vault-fill-carried-first`: a vault fill that holds back a chain's feed rows goes ahead of the walk's open fills, 2026-12-10
+
+**Status.** Built at $0 by M7-WP15 on the lead's ruling of 2026-12-10 (T-01a17bda), for a vault-only redeploy into BF-87's row 9 (`tests/m7/results/bf87-vault-9.md`). No format and no state change.
+
+**Decision.** A pass orders its fills first by whether the fill was closed at a feed carry (`Backfill::until` is `Some`), then by `fill_rank` as before (F342: `Names`, then `Tokens` and `Identity`, then the rest). A closed fill holds its chain's feed rows in `deferred` until it ends; an open fill from the chain list's walk holds nothing back.
+
+**Why.** On vault9 the walk opened about 4,200 fills at start, 3,072 of them `Tokens` shards. The row repository's chain, which the feed first carried past its first stored index, ranked behind every `Names`, `Tokens` and `Identity` fill while its feed rows waited. The queue drained about 3.6 fills a minute, so the vault would have held none of the row repository's packs, its GC `Start` or its windows for about 17 hours [measured: `state/vault`'s `backfill` at 19:35Z and 20:15Z, 4,227 then 4,082].
+
+**What it beat.**
+- **A larger `FILL_PARALLEL` or fill share.** It drains the walk faster but still makes a chain with held rows wait behind empty shards, and takes more of the copies' time.
+- **Absorbing a chain's feed rows before its fill ends.** `absorb` reads a chain's GC state from its entries in order (F241), so the rows must wait.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_fill_holding_back_feed_rows_goes_ahead_of_the_walk_s_fills`: 500 `Tokens` shards and a three-page `Names` shard owe walk fills, and a repository the feed first carries at 101 owes 1 to 100. The first fill page is the repository's, and its deferred rows are absorbed in the first pass. On the ranking before, the first pages are `names:3` and the `Tokens` shards. `a_quiet_chain_the_feed_carried_before_the_vault_started_still_reaches_it` now expects the carried chain's fill first, then `Names`. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutant 15.
+
+**Flip.** If a vault's walk fills are what a restore needs first (a `Names` shard that keeps a repository), and a closed fill's chain can wait, rank them back; no row has shown that.
+
+### `vault-copy-floor`: a pass whose feed ran past its budget still gives owed copies 5 s, 2026-12-10
+
+**Status.** Built at $0 by M7-WP15 on the lead's ruling of 2026-12-10 (T-01a17bda), with `vault-fill-carried-first`. No format and no state change.
+
+**Decision.** A pass runs its owed copies until the later of its deadline and `COPY_FLOOR_MS` (5 s) [guess] after the copies start. Only a pass whose feed or walk already ran past its deadline is lengthened. The feed stays first and is never held back (`vault-copy-share`).
+
+**Why.** BF-87's row 9 judges "every owed network gets a copy tried within each 10 passes". Over vault9's first 59 passes several owed turns went 10 to 14 passes untried. `in_turns` skips no turn: snapshot turns such as `repo:131396` were tried at about 20:10, 20:14 and 20:17Z, every time the rotation reached them. The copies were starved: the feed ran a median 8.2 s and up to 106 s against the 20 s budget [measured: `step_ms`, 19:01 to 20:01Z], and passes after a long feed began their copies with `copy_budget_ms=0` and tried none (20:04, 20:06, 20:08 and 20:21Z). With 56 owed turns and about 20 copies tried per pass, a turn needs three or four passes that try copies, so each pass that tries none pushes a turn toward the limit.
+
+**What it beat.**
+- **Capping the feed's share.** The feed names the copies and its lag is alarmed (`vault-copy-share`); holding it back moves the starvation elsewhere.
+- **The strip after a cap.** The strip runs after the copies, so it does not take their time; it only lengthens the invocation, which `next_pass` already bounds.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_pass_whose_feed_ran_past_its_budget_still_tries_owed_copies`: the feed's page takes 25 s of a 20 s budget; the pass still stores owed packs, with `copy_budget_ms` at least `COPY_FLOOR_MS`. On the code before it, `tried=0` and `copy_budget_ms=0`. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutant 16.
+
+**Flip.** If a hosted row still shows owed turns untried for 10 passes with the floor, raise it or start the rotation's oldest-untried turn first; if invocations then overrun `INVOCATION_MS`, lower it.
