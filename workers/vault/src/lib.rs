@@ -280,6 +280,10 @@ pub struct VaultState {
     /// written again under `STRIPPED` once every one of them is gone at the install a window ago (`strip_object`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub strip: BTreeMap<String, Vec<(ChainId, Index, Gc)>>,
+    /// The `strip` objects whose `STRIPPED` copy a pass wrote or found already there, until the original's delete
+    /// goes through: a later pass only tries the delete again (`decisions/DECISIONS.md`, "`vault-strip-once`").
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub rewritten: BTreeSet<String>,
     /// F241: each repository chain that owes a backfill, the `feed/` objects holding its later rows, in feed order. They
     /// are absorbed once the backfill is done, so a chain's `GcEvent::Start` and `Windows` below its first carry are
     /// always absorbed before the entries above it.
@@ -1573,6 +1577,7 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
     // starts the chain (`restore::plan`). Without one the object stays whole: a snapshot copy still owed is waited for,
     // and a chain with none owed (every copy past the entry missed) is alarmed.
     let mut held: BTreeMap<ChainId, Option<Index>> = BTreeMap::new();
+    let mut rewrote = false;
     for key in ready {
         if !st.strip[&key].iter().all(|(.., g)| confirmed(g)) {
             continue;
@@ -1603,11 +1608,18 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
             r.no_snapshot += short.into_iter().filter(|c| !owed(*c)).count();
             continue;
         }
-        if let Some(body) = h.read(&key).await? {
-            put_once(h, &format!("{STRIPPED}{key}"), &strip_object(&key, &body, &rows)?).await?;
+        // A stripped copy is written once: while a lock refuses the original's delete, a later pass only tries the
+        // delete again, where it read, stripped and hashed the whole object each time (vault9: 73 objects, 585 MB).
+        if !st.rewritten.contains(&key) {
+            if let Some(body) = h.read(&key).await? {
+                put_once(h, &format!("{STRIPPED}{key}"), &strip_object(&key, &body, &rows)?).await?;
+            }
+            st.rewritten.insert(key.clone());
+            rewrote = true;
         }
         if h.delete(&key).await? {
             st.strip.remove(&key);
+            st.rewritten.remove(&key);
             r.stripped += 1;
         }
     }
@@ -1624,6 +1636,7 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
         || (st.walk, st.walked) != (walk_before, walked_before)
         || st.copy_turn != turn_before
         || st.copying != copying_before
+        || rewrote
         || r.next.is_none())
         && h.put_state(&st.encode(), etag.as_deref()).await?.is_none()
     {
