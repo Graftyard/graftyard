@@ -32,6 +32,9 @@ const OWNER_TOKEN = readFileSync(`${M}/tokens.txt`, "utf8").split("\n")[0].split
 const REPO = Number(process.env.ROW_REPO ?? 65560), OWNER = "m2b", NAME = process.env.NAME ?? "bf87";
 const CHAIN = `repo:${REPO}`;
 const WIN = Number(process.env.BF87_WIN_MS ?? 600_000);
+// Row 9 (tests/m7/results/bf87-vault-9-plan.md): runs every 30 minutes and a 30-minute cruft keep, so a GC run's live
+// pack outlives a round of the vault's turns; ref_log and consumed keeps stay at WIN and WIN / 2.
+const EVERY = Number(process.env.BF87_EVERY_MS ?? 120_000), CRUFT = Number(process.env.BF87_CRUFT_MS ?? WIN);
 mkdirSync(HOME, { recursive: true, mode: 0o700 });
 const statePath = `${HOME}/row.json`;
 const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : {};
@@ -98,7 +101,7 @@ async function entry(i) {
 
 const phases = {
   async windows() {
-    const w = { cruft_keep_ms: WIN, ref_log_keep_ms: WIN, consumed_keep_ms: Math.round(WIN / 2), every_ms: 120_000 };
+    const w = { cruft_keep_ms: CRUFT, ref_log_keep_ms: WIN, consumed_keep_ms: Math.round(WIN / 2), every_ms: EVERY };
     const r = await bed(`/_bed/gc_windows?repo=${REPO}`, w);
     state.windows = { ...w, set: Date.now() };
     save();
