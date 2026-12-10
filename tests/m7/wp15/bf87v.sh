@@ -41,6 +41,9 @@ if [ ! -s "$W/row.env" ]; then
   echo "ROW_REPO=$id" >"$W/row.env"; CREATED=$id
 fi
 set -a; . "$W/row.env"; set +a
+# A created row repository is the row's snapshot repository too, so the row ends on its restore plan (vault9's
+# 17:39Z start ran without SNAP_REPOS, which skips the snapshot and the end below).
+[ -n "$CREATED" ] && export SNAP_REPOS=${SNAP_REPOS:-$CREATED}
 # The `Names` shard holding the row repository's `RepoOwner` row (`graftyard_identity::name_shard`, `NameKey::Repo`):
 # `restore plan` keeps a repository only when the vault holds that row.
 OWNER_CHAIN=names:$(python3 -c "import hashlib, sys; h = hashlib.sha256(b'graftyard/names/repo/' + int(sys.argv[1]).to_bytes(8, 'big', signed=True)).digest(); print(int.from_bytes(h[:4], 'big') % 1024)" "$ROW_REPO")
@@ -116,6 +119,7 @@ teardown_on_exit "$0" RUN VAULT NAME STOP SNAP_REPOS HARD_MIN T0
 
 say "row begins from $(git rev-parse --short HEAD), stop \$$STOP, hard $HARD, repo $ROW_REPO, owner row in $OWNER_CHAIN"
 [ -n "$CREATED" ] && say "row repository m2b/$NAME created: repo:$ROW_REPO"
+say "SNAP_REPOS=${SNAP_REPOS:-unset}"
 row state || exit 1
 row image || exit 1
 # The reaper: every old network's shard down, the row's kept.
