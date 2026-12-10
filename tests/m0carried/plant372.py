@@ -45,6 +45,9 @@ importer stops a chain on a `STRIPPED_ROW` by name (`crates/raft/src/import.rs`,
 past its time is taken over, and an invocation starts no pass that would end past `INVOCATION_MS`
 (`workers/vault/src/lib.rs`, `held_pass`, `next_pass`).
 
+`vault-fill-carried-first` and `vault-copy-floor`: a fill closed at a feed carry goes ahead of the walk's open fills,
+and a pass whose feed ran past its budget still gives owed copies `COPY_FLOOR_MS` (`workers/vault/src/lib.rs`).
+
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -103,7 +106,13 @@ MUTANTS = [
      '            Some(Backfill { next, until: None }) => Some(*next),\n',
      '            Some(Backfill { next: _, until: None }) => Some(Index(1)),\n', VT),
     ("the backfill fills chains in id order, Names last", V,
-     '    fills.sort_by_key(|(c, _)| fill_rank(*c));\n', '', VT),
+     '    fills.sort_by_key(|(c, b)| (b.until.is_none(), fill_rank(*c)));\n', '', VT),
+    ("a fill holding back feed rows waits behind the walk's fills", V,
+     '    fills.sort_by_key(|(c, b)| (b.until.is_none(), fill_rank(*c)));',
+     '    fills.sort_by_key(|(c, _)| fill_rank(*c));', VT),
+    ("a feed past the budget leaves the copies no time", V,
+     '    let copy_until = deadline.max(Timestamp(h.now().0.saturating_add(COPY_FLOOR_MS)));',
+     '    let copy_until = deadline;', VT),
     ("a pass reads one fill page at a time", V,
      'pub const FILL_PARALLEL: usize = 6;', 'pub const FILL_PARALLEL: usize = 1;', VT),
     ("a pack of one part goes up as a multipart upload", C,

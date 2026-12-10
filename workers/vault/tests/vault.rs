@@ -1942,6 +1942,30 @@ fn a_pass_with_a_large_backfill_still_starts_its_owed_copies() {
     assert!(all.backfilled >= 6, "the backfill used the whole budget: {all:?}");
 }
 
+/// vault9's try rule: the feed is never held back for the copies, and on vault9 a pass's feed ran up to 106 s against
+/// its 20 s budget, so the copies started none and an owed turn went 10 to 14 passes untried. Here the feed's page
+/// takes 25 s: the pass still starts copies, in `COPY_FLOOR_MS`, from the turn after the last.
+#[test]
+fn a_pass_whose_feed_ran_past_its_budget_still_tries_owed_copies() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let p = |net: i64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | 1));
+    {
+        let mut i = inst.borrow_mut();
+        for net in 1..=5 {
+            let bytes = format!("PACK {net}").into_bytes();
+            i.packs.insert(p(net), (NetworkId(DbId(net)), bytes.clone()));
+            i.add(repo(net), entry(1, T0, vec![push(1, Some(stored(p(net), &bytes)))]));
+        }
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    v.get_tick.set(25_000);
+    let one = v.run();
+    assert!(one.tried > 0 && one.packs > 0, "copies tried after a feed past the budget: {one:?}");
+    assert!(one.copy_budget_ms >= graftyard_vault::COPY_FLOOR_MS, "{one:?}");
+}
+
 /// `vault-copy-parallel`, BF-87's third rerun's case: with F340's share, each pass still finished only 2 or 3 copies,
 /// each one waiting about 3 s on its reads and uploads, while the backfill named about 1,500 more a minute. Here 60
 /// chains each owe one snapshot whose one part takes 4 s to upload, and the pass has its 20 s budget. One at a time it
@@ -2127,8 +2151,10 @@ fn a_quiet_chain_the_feed_carried_before_the_vault_started_still_reaches_it() {
     }
     v.now.set(T0 + 8 * DAY + 30_000);
     v.drain();
+    // repo:2's fill, closed at the feed's carry from 2, goes first (its rows wait for it); then the walk's, Names first.
     let fills: Vec<String> = v.gets.borrow().iter().filter(|p| p.contains("/entries?")).cloned().collect();
-    assert!(fills[0].starts_with(&format!("chains/{names}/")), "Names first: {fills:?}");
+    assert!(fills[0].starts_with(&format!("chains/{}/", repo(2))), "the deferred fill first: {fills:?}");
+    assert!(fills[1].starts_with(&format!("chains/{names}/")), "Names first of the walk's: {fills:?}");
     assert_eq!(kept_from_1(&v, &[]), inst.borrow().logs, "every chain from entry 1, once");
     let objects: BTreeMap<String, Vec<u8>> =
         v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
@@ -2272,6 +2298,49 @@ fn a_repository_backfill_behind_many_small_fills_starts_within_a_few_passes() {
         v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
     let p = graftyard_vault::restore::plan(&objects, &v.state().networks, Timestamp(T0 + 9 * DAY)).unwrap();
     assert_eq!((p.chains[&r].index(), p.chains[&r].stuck.as_deref()), (Index(105), None));
+    assert_eq!(p.chains[&r].rows, inst.borrow().logs[&r]);
+}
+
+/// vault9's case: the walk opened fills for thousands of quiet shards, and the row repository, which the feed first
+/// carried past its first stored index, ranked behind every `Names` and `Tokens` one while its feed rows waited
+/// (`deferred`), about 17 hours at vault9's rate. A fill closed at a feed carry now goes first: the first pass's first
+/// fill page is the repository's, and its deferred rows are absorbed in that pass.
+#[test]
+fn a_fill_holding_back_feed_rows_goes_ahead_of_the_walk_s_fills() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let r = repo(9);
+    let names = ChainId::Names(graftyard_types::NameShard(3));
+    {
+        let mut i = inst.borrow_mut();
+        for n in 0..500 {
+            i.add(ChainId::Tokens(TokenShard(n)), entry(1, T0, Vec::new()));
+        }
+        for n in 1..=2_500 {
+            i.add(names, entry(n, T0, Vec::new()));
+        }
+        for _ in 0..=500 / export::BATCH_CHAINS_MAX {
+            i.feed(T0);
+        }
+        i.objects.clear();
+        for n in 1..=105 {
+            i.add(r, entry(n, T0 + 8 * DAY, Vec::new()));
+        }
+        i.first.insert(r, (101, true));
+        i.feed(T0 + 8 * DAY);
+    }
+    v.now.set(T0 + 8 * DAY + 30_000);
+    v.get_tick.set(500);
+    v.run();
+    let fills: Vec<String> = v.gets.borrow().iter().filter(|p| p.contains("/entries?")).cloned().collect();
+    assert!(fills[0].starts_with(&format!("chains/{r}/entries?from=1&")), "the deferred fill first: {:?}", &fills[..3]);
+    let st = v.state();
+    assert!(!st.backfill.contains_key(&r) && !st.deferred.contains_key(&r), "{:?}", st.backfill.get(&r));
+    v.get_tick.set(0);
+    v.drain();
+    let objects: BTreeMap<String, Vec<u8>> =
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
+    let p = graftyard_vault::restore::plan(&objects, &v.state().networks, Timestamp(T0 + 9 * DAY)).unwrap();
     assert_eq!(p.chains[&r].rows, inst.borrow().logs[&r]);
 }
 

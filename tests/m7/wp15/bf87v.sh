@@ -11,14 +11,16 @@
 #
 # RUN (default bf87v), VAULT (graft-m2b-vault2) and NAME (bf87b) name a later rerun's own row directory, vault and row
 # repository. Needs the site build in workers/site/build, the test-faults vault build in ~/.graft-$RUN/vaultbuild,
-# target/release/graftyard, and ROW_REPO (m2b/$NAME's id) in ~/.graft-$RUN/row.env.
+# target/release/graftyard, and ROW_REPO (m2b/$NAME's id) in ~/.graft-$RUN/row.env; with none there, the row creates
+# m2b/$NAME and writes it (row 9). Row 9 also stops on clause 1's fail or any `lost` pass, and ends only once the
+# vault's feed is past the row chain's last GC run.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
 RUN=${RUN:-bf87v}
-set -a; . "$HOME/.env"; . "$HOME/.graft-$RUN/row.env"; set +a
+set -a; . "$HOME/.env"; set +a
 export RUN VAULT=${VAULT:-graft-m2b-vault2} NAME=${NAME:-bf87b} STOP=${STOP:-2}
 export GRAFT_EDGE=https://graft-m2b-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
-O=tests/m7/raw/$RUN; W=$HOME/.graft-$RUN; mkdir -p "$O"
+O=tests/m7/raw/$RUN; W=$HOME/.graft-$RUN; mkdir -p "$O" "$W"
 . tests/m7/wp15/teardown.sh
 # One row per GO: a supervisor that restarts this script must not start a second row once the first began its
 # teardown. Under a service it idles, so `Restart=always` does not loop.
@@ -26,6 +28,22 @@ if [ -z "${ROW_TEARDOWN:-}" ] && { teardown_started || grep -q "teardown done" "
   echo "$RUN: a teardown began in $W (teardown.lock) or $O/row.log; move both aside for a new row" >&2
   [ -n "${INVOCATION_ID:-}" ] && exec sleep infinity; exit 0
 fi
+# Row 9 (the lead's GO of 2026-12-10): a fresh row repository, created in the row when row.env names none.
+CREATED=
+if [ ! -s "$W/row.env" ]; then
+  T=$(cut -d' ' -f1 "$HOME/.graft-m2b/tokens.txt" | head -1)
+  h=(-H "authorization: token $T" -H "user-agent: graftyard-bf87/1")
+  id=$(curl -s -m 60 "${h[@]}" "$GRAFT_EDGE/api/v3/repos/m2b/$NAME" | jq -r '.id // empty')
+  [ -n "$id" ] && { echo "$RUN: m2b/$NAME exists ($id); name a new NAME or write $W/row.env" >&2; exit 1; }
+  id=$(curl -s -m 60 "${h[@]}" -H "content-type: application/json" -X POST "$GRAFT_EDGE/api/v3/user/repos" \
+    -d "{\"name\":\"$NAME\",\"private\":false,\"auto_init\":false}" | jq -r '.id // empty')
+  [ -n "$id" ] || { echo "$RUN: creating m2b/$NAME failed" >&2; exit 1; }
+  echo "ROW_REPO=$id" >"$W/row.env"; CREATED=$id
+fi
+set -a; . "$W/row.env"; set +a
+# A created row repository is the row's snapshot repository too, so the row ends on its restore plan (vault9's
+# 17:39Z start ran without SNAP_REPOS, which skips the snapshot and the end below).
+[ -n "$CREATED" ] && export SNAP_REPOS=${SNAP_REPOS:-$CREATED}
 # The `Names` shard holding the row repository's `RepoOwner` row (`graftyard_identity::name_shard`, `NameKey::Repo`):
 # `restore plan` keeps a repository only when the vault holds that row.
 OWNER_CHAIN=names:$(python3 -c "import hashlib, sys; h = hashlib.sha256(b'graftyard/names/repo/' + int(sys.argv[1]).to_bytes(8, 'big', signed=True)).digest(); print(int.from_bytes(h[:4], 'big') % 1024)" "$ROW_REPO")
@@ -100,6 +118,8 @@ teardown_mode
 teardown_on_exit "$0" RUN VAULT NAME STOP SNAP_REPOS HARD_MIN T0
 
 say "row begins from $(git rev-parse --short HEAD), stop \$$STOP, hard $HARD, repo $ROW_REPO, owner row in $OWNER_CHAIN"
+[ -n "$CREATED" ] && say "row repository m2b/$NAME created: repo:$ROW_REPO"
+say "SNAP_REPOS=${SNAP_REPOS:-unset}"
 row state || exit 1
 row image || exit 1
 # The reaper: every old network's shard down, the row's kept.
@@ -144,6 +164,10 @@ while :; do
   [ $high -ge 5 ] && { say "STOP: shards outside the row network for 5 minutes"; exit 3; }
   if [ $((n % 5)) = 0 ]; then
     python3 tests/m7/wp15/bf87vlog.py $VAULT $((el / 60 + 5)) "$W/vlog.jsonl" 2>&1 | scrub >>"$O/vlog.jsonl"
+    # Row 9: clause 1 fails on any `exceededCpu` or `exception`, and the row 9 line on any pass that logs `lost`.
+    jq -e '.bad > 0' <<<"$(tail -1 "$O/vlog.jsonl")" >/dev/null 2>&1 && { say "STOP: clause 1, an invocation ended exceededCpu or exception"; exit 3; }
+    lost=$(jq -r 'select(.msg | startswith("vault pass")) | select(.msg | test(" lost( |$)")) | .t' "$W/vlog.jsonl" 2>/dev/null | head -3 | tr '\n' ' ')
+    [ -n "$lost" ] && { say "LOST at $lost: STOP, the row 9 line fails"; exit 3; }
     R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT get state/vault "$W/state.json" >/dev/null 2>&1 &&
       jq -c --arg r "$ROW_REPO" --arg o "$OWNER_CHAIN" --arg t "$(date -u +%T)" '{t: $t, owed: (.copies | length), copying: ([.copying // [] | if type == "array" then .[] else . end | {key, len, parts: (.parts | length)}]),
         owner: {chain: $o, cursor: .feed.cursors[$o], backfill: .backfill[$o], listed: (.listed // {})[$o]}, walk: .walk, walked: .walked,
@@ -176,7 +200,10 @@ while :; do
     # incrementally, and again at most every 20 minutes.
     if [ -n "${SNAP_REPOS:-}" ]; then
       [ -f "$W/plan.rc" ] && [ "$(cat "$W/plan.rc")" = 0 ] && { say "every row repository is in the restore plan, none stuck"; exit 0; }
+      # Row 9: and the vault's feed past the row chain's last GC run, so 0 owed is after that run's live pack.
+      lastgc=$(jq -R 'fromjson? | .gc.runs[]?.i' "$O/watch.jsonl" 2>/dev/null | sort -n | tail -1)
       if [ $snapped = 1 ] && ! kill -0 "${PLANNER:-0}" 2>/dev/null && [ $(( $(date +%s) - planned )) -ge 1200 ] &&
+          jq -e --arg r "repo:$ROW_REPO" --argjson g "${lastgc:-0}" '(.feed.cursors[$r] // 0) >= $g' "$W/state.json" >/dev/null &&
           jq -e --arg rs "$SNAP_REPOS" '. as $s
           | all($rs | split(",")[]; . as $id | "repo:\($id)" as $k | (($s.networks // {})[$id] // ($id | tonumber)) as $n
             | ($s.backfill[$k] == null)
