@@ -104,6 +104,17 @@ vault side has six clauses:
    The lead scoped "owed reaches 0" to the row's copies on 2026-12-10 for vault7. A new vault owes graft-m2b's whole
    history, about 87,000 copies, and vault6 copied about 1,600 an hour, so no row of a few hours can drain it, and a
    larger `COPIES_PER_PASS` gains little while six connections cap the copies in flight.
+
+   **Row 9's line (vault9), approved by the lead on 2026-12-10**, beside the line above, which vault8 failed
+   (`tests/m7/results/bf87-vault-8.md`, `tests/m7/results/bf87-vault-9-plan.md`). It holds on a vault with the lease
+   (`decisions/DECISIONS.md`, "`vault-lease`"), a fresh row repository and 30-minute GC windows. All three must hold:
+   - **The row network drains.** The row repository's network owes 0 copies at least once after the row's last GC run.
+     A copy of it counted `missed` on a 404 counts only where the edge's Workers Logs show the install had deleted that
+     pack by then.
+   - **Every turn moves.** Over the row's last 2 hours, every network with an owed copy has a copy tried within each
+     run of 10 passes.
+   - **No pass logs `lost`.** A pass that logs `leased` is not a failure; one in more than an occasional invocation is
+     recorded with its `step_ms`.
 3. **A resumed copy matches the source.** For three of the largest packs and for each 2.43 GB snapshot object, the
    bytes in the vault equal the install's: same length, and SHA-256 equal to the entry's checksum or to the key's
    trailer digest. Each of these objects was copied over more than one invocation, which the pass lines show as

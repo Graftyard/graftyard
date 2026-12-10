@@ -41,6 +41,10 @@ object, the one the page names or the one listed in the record's buckets (`crate
 call (`crates/git/src/log_archive.rs`, `promote`; `crates/git/src/store.rs`, `place_empty`), and the lifeboat's
 importer stops a chain on a `STRIPPED_ROW` by name (`crates/raft/src/import.rs`, `feed`).
 
+`vault-lease`: a pass that finds another invocation's live lease on `state/vault` ends with nothing written, a lease
+past its time is taken over, and an invocation starts no pass that would end past `INVOCATION_MS`
+(`workers/vault/src/lib.rs`, `held_pass`, `next_pass`).
+
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -128,6 +132,13 @@ MUTANTS = [
     ("a lifeboat decodes a stripped row as any other, so it halts Undecodable", 'crates/raft/src/import.rs',
      '            if row.first() == Some(&STRIPPED_ROW) {', '            if false {',
      ['cargo', 'test', '-q', '-p', 'graftyard-raft', '--test', 'import', 'a_stripped_row']),
+    ("a pass ignores another invocation's live lease, so overlapped passes lose their copies", V,
+     '        if st.lease.is_some_and(|l| now < l.until) {', '        if false {', VT),
+    ("a lease never expires, so a dead pass stops the vault for good", V,
+     '        if st.lease.is_some_and(|l| now < l.until) {', '        if st.lease.is_some() {', VT),
+    ("an invocation starts a pass that would end past its minute", V,
+     '    (at.0 <= start + POLL_FOR_MS && at.0.saturating_add(hold.longest) <= start + INVOCATION_MS).then_some(at)',
+     '    (at.0 <= start + POLL_FOR_MS).then_some(at)', ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--lib']),
 ]
 
 if __name__ == '__main__':

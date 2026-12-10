@@ -13,8 +13,11 @@
 //!   completion judge the key by HEAD instead (`taken`): the same object moves on, another one fails. The state is
 //!   written on its etag.
 //! - **Triggers.** The `* * * * *` cron runs passes for up to `POLL_FOR_MS`, one every `POLL_EVERY_MS` while the last
-//!   found nothing left, back to back while it did and the invocation's `PASS_BUDGET_MS` lasts. Each pass logs one
-//!   line (`Report::line`), as an error when the feed lags past `LAG_ALARM_MS` or a copy was missed.
+//!   found nothing left, back to back while it did and the invocation's `PASS_BUDGET_MS` lasts, and none that could
+//!   not end by `INVOCATION_MS` (`next_pass`). The invocation holds `state/vault`'s lease from its first pass to its
+//!   last; one that finds another's live lease ends at once and writes nothing, its status included
+//!   (`decisions/DECISIONS.md`, "`vault-lease`"). Each pass logs one line (`Report::line`), with its time by step, as
+//!   an error when the feed lags past `LAG_ALARM_MS` or a copy was missed.
 //! - **Status.** Each invocation ends by writing what it saw to the unlocked `STATUS_KEY`
 //!   (`graftyard_release::status::VaultStatus`), and `GET /status` with `Authorization: Bearer <STATUS_TOKEN>` answers
 //!   it, so the install's `graft-ops` pages on it through the install's pager (`decisions/DECISIONS.md`,
@@ -231,14 +234,19 @@ fn wasm_mb() -> usize {
     (core::arch::wasm32::memory_size::<0>() * 65_536) >> 20
 }
 
-/// Runs the invocation's passes and answers what the last one saw, for `STATUS_KEY`.
-async fn passes(live: &Live) -> VaultStatus {
+/// Runs the invocation's passes and answers what the last one saw, for `STATUS_KEY`, or `None` when another
+/// invocation held the state's lease, whose own status stands.
+async fn passes(live: &Live) -> Option<VaultStatus> {
     let start = Date::now().as_millis();
+    // The invocation's lease holder: its start time and a random part, so two invocations never share one.
+    let holder = start ^ ((worker::js_sys::Math::random() * 4_294_967_296.0) as u64) << 32;
+    let mut hold = crate::Hold { holder, start: Timestamp(start), longest: 0 };
     // One budget for the invocation's copies, since the cron's CPU limit is the invocation's (F242).
     let deadline = Timestamp(start + crate::PASS_BUDGET_MS);
     let mut seen = VaultStatus { at: 0, lag_ms: None, behind_ms: None, missed: 0, undecoded: 0, error: None };
     loop {
-        match crate::pass_until(live, deadline).await {
+        let began = Date::now().as_millis();
+        match crate::pass_until(live, &hold, deadline).await {
             Ok((r, st)) => {
                 // F344: the isolate's wasm memory, which only grows, so the line shows the pass's high-water mark.
                 let line = format!("{} wasm_mb={}", r.line(&st), wasm_mb());
@@ -255,27 +263,26 @@ async fn passes(live: &Live) -> VaultStatus {
                 if r.feed_left {
                     seen.behind_ms = seen.behind_ms.max(r.lag_ms);
                 }
+                if r.leased {
+                    return None;
+                }
                 if r.lost {
-                    return seen;
+                    return Some(seen);
                 }
-                // Work left: at once while the budget lasts, else at the next invocation.
-                if r.more && Date::now().as_millis() < deadline.0 {
-                    continue;
-                }
-                if r.more {
-                    return seen;
+                // The next pass when the pass named one (`crate::next_pass`): it kept the lease for it.
+                hold.longest = hold.longest.max(Date::now().as_millis().saturating_sub(began));
+                let Some(at) = r.next else { return Some(seen) };
+                let wait = at.0.saturating_sub(Date::now().as_millis());
+                if wait > 0 {
+                    Delay::from(std::time::Duration::from_millis(wait)).await;
                 }
             }
             Err(e) => {
                 console_error!("vault pass failed: {e}");
                 seen.error = Some(e);
-                return seen;
+                return Some(seen);
             }
         }
-        if Date::now().as_millis() + crate::POLL_EVERY_MS > start + crate::POLL_FOR_MS {
-            return seen;
-        }
-        Delay::from(std::time::Duration::from_millis(crate::POLL_EVERY_MS)).await;
     }
 }
 
@@ -285,7 +292,7 @@ async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         Ok(l) => l,
         Err(e) => return console_error!("vault: {e}"),
     };
-    let mut seen = passes(&live).await;
+    let Some(mut seen) = passes(&live).await else { return };
     seen.at = Date::now().as_millis();
     let body = serde_json::to_vec(&seen).unwrap_or_default();
     if let Err(e) = live.bucket.put(crate::STATUS_KEY, body).execute().await {

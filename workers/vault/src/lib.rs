@@ -83,6 +83,15 @@ pub const PULL_CRON: &str = "* * * * *";
 /// vault trails it by at most one poll [guess].
 pub const POLL_FOR_MS: u64 = 45_000;
 pub const POLL_EVERY_MS: u64 = 10_000;
+/// When an invocation's last pass should have ended, inside the cron's minute so the next invocation finds no pass
+/// running (`decisions/DECISIONS.md`, "`vault-lease`"): an invocation starts a pass only if one as long as its longest
+/// so far would end by then (`next_pass`). vault8's invocations ran a median 94 s in their last hour against the
+/// one-minute cron [measured, `tests/m7/results/bf87-vault-8.md`].
+pub const INVOCATION_MS: u64 = 55_000;
+/// How long a pass's lease on `state/vault` holds unless the pass frees it (`decisions/DECISIONS.md`, "`vault-lease`"):
+/// 1.8 times the longest invocation vault8 measured (133 s), and under `LAG_ALARM_MS`, so a pass killed with its lease
+/// held stops the vault for at most four cron minutes and alarms nothing.
+pub const LEASE_MS: u64 = 240_000;
 /// Bounds on one pass, so one invocation stays inside its subrequest limit [guess]: batch pages, entry pages filled
 /// before the feed (each a read and at most one write), pack and snapshot copies, and GC probes.
 pub const PAGES_PER_PASS: usize = 20;
@@ -285,6 +294,68 @@ pub struct VaultState {
     /// not hold. The feed's carries of the chain start from there, and the next walk's fill too.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub listed: BTreeMap<ChainId, Index>,
+    /// The pass that holds the state (`decisions/DECISIONS.md`, "`vault-lease`"): taken before a pass's work by a write
+    /// on the state's etag, freed by its final write, and taken over once `until` passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<Lease>,
+}
+
+/// A pass's hold on `state/vault`: its invocation's `holder` id, until `until`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    pub holder: u64,
+    pub until: Timestamp,
+}
+
+/// One invocation's hold on its passes: its lease's `holder` id, when it `start`ed, and its longest pass so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hold {
+    pub holder: u64,
+    pub start: Timestamp,
+    pub longest: u64,
+}
+
+impl Hold {
+    /// A hold for one pass alone, which frees its lease when it ends (`pass`).
+    pub fn once(start: Timestamp) -> Hold {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Hold { holder: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), start, longest: u64::MAX }
+    }
+}
+
+/// When an invocation's next pass starts, a pass having ended at `now` with work left (`more`) or not, or `None` when
+/// the invocation ends. More work and budget left: at once. More work and no budget: the next invocation. Nothing
+/// left: after `POLL_EVERY_MS`, while it still polls (`POLL_FOR_MS`). Either way only if a pass as long as the longest
+/// so far ends by `INVOCATION_MS` (`decisions/DECISIONS.md`, "`vault-lease`").
+pub fn next_pass(hold: &Hold, now: Timestamp, deadline: Timestamp, more: bool) -> Option<Timestamp> {
+    let at = match (more, now < deadline) {
+        (true, true) => now,
+        (true, false) => return None,
+        (false, _) => Timestamp(now.0 + POLL_EVERY_MS),
+    };
+    let start = hold.start.0;
+    (at.0 <= start + POLL_FOR_MS && at.0.saturating_add(hold.longest) <= start + INVOCATION_MS).then_some(at)
+}
+
+/// Frees `holder`'s lease after a pass that failed, from the state as stored, so a failure leaves nothing else
+/// written and the next invocation need not wait out `LEASE_MS`. Best effort: a lease left behind expires.
+async fn release<H: Host>(h: &H, holder: u64) {
+    let Ok(Some((b, etag))) = h.state().await else { return };
+    let Ok(mut st) = VaultState::decode(&b) else { return };
+    if st.lease.is_some_and(|l| l.holder == holder) {
+        st.lease = None;
+        let _ = h.put_state(&st.encode(), Some(&etag)).await;
+    }
+}
+
+/// The time since `mark`, which moves to now: a pass's steps (`Report::steps`). On Workers the clock moves only at
+/// I/O, so a step's time also holds the CPU spent before its first I/O, such as the state's decode before the lease's
+/// write.
+fn lap<H: Host>(h: &H, mark: &mut u64) -> u64 {
+    let now = h.now().0;
+    let d = now.saturating_sub(*mark);
+    *mark = now;
+    d
 }
 
 fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Copying>, D::Error> {
@@ -554,6 +625,14 @@ pub struct Report {
     pub more: bool,
     /// Another pass moved the state first; this one stopped.
     pub lost: bool,
+    /// Another invocation holds the state's live lease; this pass wrote nothing (`decisions/DECISIONS.md`,
+    /// "`vault-lease`").
+    pub leased: bool,
+    /// When the invocation's next pass may start, or `None` when it ends (`next_pass`); the pass freed its lease then.
+    pub next: Option<Timestamp>,
+    /// The pass's time by step, in ms, by the host's clock (`lap`): the state's read and the lease, the feed, the walk
+    /// and fills, the copies, GC, the strip, and the final write.
+    pub steps: [u64; 7],
     /// F339: backfilled entries the install served stripped (their inline packs collected), and backfill pages it
     /// answered 410 `INLINE_GONE` (an edge without `stripped=1`), which stay owed.
     pub stripped_in: usize,
@@ -608,7 +687,7 @@ impl Report {
             "vault pass objects={} backfilled={} packs={} snapshots={} existed={} missed={} probes={} deleted={} \
              stripped={} at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={} stripped_in={} \
              gone_pages={} copy_budget_ms={} copy_share_ms={} tried={} tried_packs={} held={} copy_stop={} walk={} \
-             walked={} listed={} held_whole={} no_snapshot={}{}{}{}",
+             walked={} listed={} held_whole={} no_snapshot={} step_ms={}{}{}{}{}",
             self.objects,
             self.backfilled,
             self.packs,
@@ -638,8 +717,10 @@ impl Report {
             st.listed.len(),
             self.held_whole,
             self.no_snapshot,
+            self.steps.map(|s| s.to_string()).join("/"),
             if self.more { " more" } else { "" },
             if self.lost { " lost" } else { "" },
+            if self.leased { " leased" } else { "" },
             if self.repeated.is_empty() {
                 String::new()
             } else {
@@ -1006,20 +1087,50 @@ fn refused(what: &str, status: u16) -> String {
 }
 
 /// One pass: the feed, then entries the feed never carried, then owed copies, then GC. The state is written after
-/// each feed page and at the end, compare-and-swap; a pass that loses the swap stops.
+/// each feed page and at the end, compare-and-swap; a pass that loses the swap stops. A pass alone, which takes the
+/// state's lease and frees it at its end (`pass_until`).
 pub async fn pass<H: Host>(h: &H) -> Result<(Report, VaultState), String> {
-    pass_until(h, Timestamp(h.now().0 + PASS_BUDGET_MS)).await
+    let now = h.now();
+    pass_until(h, &Hold::once(now), Timestamp(now.0 + PASS_BUDGET_MS)).await
 }
 
-/// `pass`, starting no copy or backfill page at or after `deadline`, and stopping a copy at its first part boundary
-/// after it (F242).
-pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, VaultState), String> {
+/// `pass`, for the invocation `hold`, starting no copy or backfill page at or after `deadline`, and stopping a copy at
+/// its first part boundary after it (F242). The pass first takes `state/vault`'s lease for the invocation unless it
+/// holds it already; a live lease another invocation holds ends the pass at once with nothing written
+/// (`Report::leased`). Its final write keeps the lease while the invocation has another pass to start
+/// (`Report::next`) and frees it otherwise; a pass that fails frees it (`decisions/DECISIONS.md`, "`vault-lease`").
+pub async fn pass_until<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(Report, VaultState), String> {
+    let out = held_pass(h, hold, deadline).await;
+    if out.is_err() {
+        release(h, hold.holder).await;
+    }
+    out
+}
+
+async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(Report, VaultState), String> {
     let now = h.now();
+    let mut mark = now.0;
     let (mut st, mut etag) = match h.state().await? {
         Some((b, e)) => (VaultState::decode(&b)?, Some(e)),
         None => (VaultState::default(), None),
     };
     let mut r = Report::default();
+    // The lease: a live one another invocation holds ends the pass before it writes anything.
+    if st.lease.is_none_or(|l| l.holder != hold.holder) {
+        if st.lease.is_some_and(|l| now < l.until) {
+            r.leased = true;
+            return Ok((r, st));
+        }
+        st.lease = Some(Lease { holder: hold.holder, until: Timestamp(hold.start.0.saturating_add(LEASE_MS)) });
+        match h.put_state(&st.encode(), etag.as_deref()).await? {
+            Some(e) => etag = Some(e),
+            None => {
+                r.lost = true;
+                return Ok((r, st));
+            }
+        }
+    }
+    r.steps[0] = lap(h, &mut mark);
 
     // The feed, page by page from the stored position. A 410 means the position is past the feed's retention (the
     // export bucket's lifecycle), which an idle install reaches with nothing lost: the pass lists the feed again from
@@ -1099,6 +1210,7 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
         }
     }
     r.lag_ms = st.feed.last.map(|p| now.0.saturating_sub(p.minute * 60_000));
+    r.steps[1] = lap(h, &mut mark);
 
     // F342: the install's chain list, at start and daily after, a slot a page, once the pass read the feed to its end;
     // a walk that runs out of pages or budget goes on at the next pass. Each listed chain the feed has not carried
@@ -1241,6 +1353,8 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
         }
     }
 
+    r.steps[2] = lap(h, &mut mark);
+
     // Owed copies, a turn at a time. A backfilled repository chain whose index 1 is not read yet may be a fork whose
     // `Genesis` moves the packs it put under its own id to its network: those wait for it.
     let (turn_before, copying_before) = (st.copy_turn, st.copying.clone());
@@ -1347,6 +1461,7 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
         }
         return Err(e);
     }
+    r.steps[3] = lap(h, &mut mark);
 
     // GC: deleted repositories past retention join the candidates; each is probed, then deleted RESTORE_WINDOW after
     // the install first answered 404.
@@ -1413,6 +1528,8 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
             }
         }
     }
+
+    r.steps[4] = lap(h, &mut mark);
 
     // F230: an object whose collected inline entries are all gone at the install a window ago is written again under
     // `STRIPPED`, then deleted. Each entry is probed as a pack is, and once more before the object is written.
@@ -1487,21 +1604,52 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
         }
     }
 
+    r.steps[5] = lap(h, &mut mark);
+
+    // The invocation's next pass, timed by the longest pass so far, this one's included; with none, the final write
+    // frees the lease, so it writes even when nothing else moved.
+    let longest = hold.longest.max(h.now().0.saturating_sub(now.0));
+    r.next = next_pass(&Hold { longest, ..*hold }, h.now(), deadline, r.more);
+    st.lease = r.next.map(|_| Lease { holder: hold.holder, until: Timestamp(h.now().0.saturating_add(LEASE_MS)) });
     if (r.backfilled + r.packs + r.snapshots + r.existed + r.missed + r.probes + r.deleted + r.stripped > 0
         || r.walked + r.backfilled_to > 0
         || (st.walk, st.walked) != (walk_before, walked_before)
         || st.copy_turn != turn_before
-        || st.copying != copying_before)
+        || st.copying != copying_before
+        || r.next.is_none())
         && h.put_state(&st.encode(), etag.as_deref()).await?.is_none()
     {
         r.lost = true;
     }
+    r.steps[6] = lap(h, &mut mark);
     Ok((r, st))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// vault8 ran passes until 133 s into an invocation; a pass now starts only if one as long as the longest so far
+    /// ends by `INVOCATION_MS`, so the invocation ends inside the cron's minute.
+    #[test]
+    fn an_invocation_starts_no_pass_that_would_end_past_its_minute() {
+        let start = Timestamp(1_000_000);
+        let at = |ms: u64| Timestamp(start.0 + ms);
+        let hold = |longest| Hold { holder: 1, start, longest };
+        let deadline = at(PASS_BUDGET_MS);
+        // More work inside the budget: at once, whatever the last pass took, while one as long still fits.
+        assert_eq!(next_pass(&hold(1_000), at(10_000), deadline, true), Some(at(10_000)));
+        assert_eq!(next_pass(&hold(36_000), at(19_000), deadline, true), Some(at(19_000)));
+        assert_eq!(next_pass(&hold(37_000), at(19_000), deadline, true), None, "19 + 37 s is past 55 s");
+        // More work past the budget: the next invocation.
+        assert_eq!(next_pass(&hold(1_000), at(20_000), deadline, true), None);
+        // Nothing left: a poll after `POLL_EVERY_MS` while it still polls and a pass as long fits.
+        assert_eq!(next_pass(&hold(1_000), at(30_000), deadline, false), Some(at(40_000)));
+        assert_eq!(next_pass(&hold(15_000), at(30_000), deadline, false), Some(at(40_000)));
+        assert_eq!(next_pass(&hold(16_000), at(30_000), deadline, false), None, "40 + 16 s is past 55 s");
+        assert_eq!(next_pass(&hold(1_000), at(35_000), deadline, false), Some(at(45_000)));
+        assert_eq!(next_pass(&hold(1_000), at(36_000), deadline, false), None, "46 s is past `POLL_FOR_MS`");
+    }
 
     #[test]
     fn pack_check_needs_the_entry_s_length_and_digest() {

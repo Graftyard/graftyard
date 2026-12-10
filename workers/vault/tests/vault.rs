@@ -23,7 +23,10 @@ use graftyard_types::{
     AccountId, ChainId, DbId, Digest, Index, NetworkId, ReleaseId, RepoId, RequestId, SiteSet, Tier, Timestamp,
     TokenShard, Ulid,
 };
-use graftyard_vault::{Chunks, Got, Held, Host, LOCK_DAYS, Taken, VaultState, pass, taken};
+use graftyard_vault::{
+    Chunks, Got, Held, Hold, Host, LEASE_MS, LOCK_DAYS, Lease, PASS_BUDGET_MS, Taken, VaultState, pass, pass_until,
+    taken,
+};
 use sha2::{Digest as _, Sha256};
 use smallvec::SmallVec;
 
@@ -958,6 +961,113 @@ fn a_vault_past_the_feed_s_retention_resyncs_and_fills_the_gap() {
     v.drain();
     assert_eq!(kept_from_1(&v, &[])[&c], inst.borrow().logs[&c], "every entry once, the gap filled");
     assert!(!v.keys("entries/release/").is_empty());
+}
+
+/// vault8's loss (`tests/m7/results/bf87-vault-8.md`): two invocations whose passes overlap, the second starting while
+/// the first copies. Before the lease the second's feed write moved the state's etag under the first, whose final write
+/// then failed, so the first's copies were in the bucket but owed again in the state and the next pass copied them
+/// again. With the lease the second finds the first's lease live and ends with nothing written, and every copy the
+/// first made is recorded once (`decisions/DECISIONS.md`, "`vault-lease`").
+#[test]
+fn an_overlapped_pass_writes_nothing_and_the_first_pass_keeps_its_copies() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let net = NetworkId(DbId(1));
+    let pack = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let bytes = |n: u128| format!("PACK {n} of the first round").into_bytes();
+    {
+        let mut i = inst.borrow_mut();
+        for n in 1..=6 {
+            i.packs.insert(pack(n), (net, bytes(n)));
+            i.add(repo(1), entry(n as u64, T0, vec![push(n as u64, Some(stored(pack(n), &bytes(n))))]));
+        }
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    // The first pass's copies wait on their uploads; a second feed round lands meanwhile, which the second pass reads.
+    v.part.set(4);
+    v.tick.set(1_000);
+    // Each invocation's last pass (`longest` past `INVOCATION_MS`), so the first frees the lease at its end.
+    let (first, second) = (
+        Hold { holder: 1, start: Timestamp(T0 + 30_000), longest: u64::MAX },
+        Hold { holder: 2, start: Timestamp(T0 + 31_000), longest: u64::MAX },
+    );
+    let deadline = Timestamp(T0 + 30_000 + PASS_BUDGET_MS);
+    let (a, b) = block_on(async {
+        let a = Box::pin(pass_until(&v, &first, deadline));
+        let b = Box::pin(async {
+            // Once the first pass has taken the lease and started copying.
+            while v.opened.borrow().is_empty() {
+                Sleep { v: &v, wake: v.now.get() + 100, registered: false }.await;
+            }
+            inst.borrow_mut().add(repo(2), entry(1, T0, vec![push(1, None)]));
+            inst.borrow_mut().feed(T0 + 60_000);
+            pass_until(&v, &second, Timestamp(v.now.get() + PASS_BUDGET_MS)).await
+        });
+        futures_util::future::join(a, b).await
+    });
+    let (a, b) = (a.unwrap().0, b.unwrap().0);
+    assert!(b.leased && !b.lost, "the second pass finds the first's lease: {b:?}");
+    assert_eq!((b.objects, b.packs), (0, 0), "and does nothing");
+    assert!(!a.lost, "the first pass keeps its final write: {a:?}");
+    assert_eq!(a.packs, 6);
+    let st = v.state();
+    assert!(st.copies.is_empty(), "the first pass's copies are recorded: {:?}", st.copies);
+    assert_eq!(st.lease, None, "the first pass frees the lease at its end");
+    // The next pass copies nothing again and reads the second round.
+    v.tick.set(0);
+    let r = v.run();
+    assert_eq!((r.packs, r.existed, r.objects), (0, 0, 1), "{r:?}");
+    assert_eq!(v.keys("pack/").len(), 6);
+}
+
+/// A pass killed mid-copy with its lease held, as the runtime ends an invocation past its limits: the next invocation
+/// ends with nothing written while the lease is live, then takes it over once `LEASE_MS` from the dead invocation's
+/// start passes, and copies the pack whole.
+#[test]
+fn a_dead_pass_s_lease_is_taken_over_once_it_expires() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let net = NetworkId(DbId(1));
+    let id = PackId(Ulid((u128::from(T0) << 80) | 1));
+    let body = b"PACK one, long enough for several parts".to_vec();
+    inst.borrow_mut().packs.insert(id, (net, body.clone()));
+    inst.borrow_mut().add(repo(1), entry(1, T0, vec![push(1, Some(stored(id, &body)))]));
+    inst.borrow_mut().feed(T0);
+    v.now.set(T0 + 30_000);
+    v.part.set(8);
+    v.tick.set(1_000);
+    // Killed once its first part is up: the future is dropped mid-pass, its final write never made.
+    let dead = Hold { holder: 7, start: Timestamp(T0 + 30_000), longest: 0 };
+    let killed = block_on(async {
+        let pass = Box::pin(pass_until(&v, &dead, Timestamp(T0 + 30_000 + PASS_BUDGET_MS)));
+        let kill = Box::pin(async {
+            while v.uploads.borrow().values().all(|u| u.parts.is_empty()) {
+                Sleep { v: &v, wake: v.now.get() + 100, registered: false }.await;
+            }
+        });
+        matches!(futures_util::future::select(pass, kill).await, futures_util::future::Either::Right(_))
+    });
+    assert!(killed, "the pass was still copying");
+    let held = v.state().lease.expect("the dead pass's lease");
+    assert_eq!(held, Lease { holder: 7, until: Timestamp(T0 + 30_000 + LEASE_MS) });
+    assert!(v.keys("pack/").is_empty());
+    v.tick.set(0);
+    // The next minute's invocation, before the lease runs out.
+    v.now.set(held.until.0 - 1);
+    let early = Hold { holder: 8, start: Timestamp(held.until.0 - 1), longest: 0 };
+    let before = v.etag.get();
+    let (r, _) = block_on(pass_until(&v, &early, Timestamp(held.until.0 - 1 + PASS_BUDGET_MS))).unwrap();
+    assert!(r.leased && r.packs == 0, "{r:?}");
+    assert_eq!(v.etag.get(), before, "a pass that finds a live lease writes nothing");
+    // Once it has run out.
+    v.now.set(held.until.0);
+    let late = Hold { holder: 9, start: Timestamp(held.until.0), longest: u64::MAX };
+    let (r, st) = block_on(pass_until(&v, &late, Timestamp(held.until.0 + PASS_BUDGET_MS))).unwrap();
+    assert!(!r.leased && !r.lost && r.packs == 1, "taken over, the copy finished: {r:?}");
+    assert!(st.copies.is_empty() && st.copying.is_empty());
+    assert_eq!(v.state().lease, None);
+    assert_eq!(v.bucket.borrow()[&graftyard_vault::pack_key(net, id)].0, body, "whole");
 }
 
 /// A token revoked between the pass's feed page and its copies: the 401 stops the pass, the pack stays owed and is not
