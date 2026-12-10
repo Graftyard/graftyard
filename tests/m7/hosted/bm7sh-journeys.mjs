@@ -5,6 +5,7 @@
 //   node tests/m7/hosted/bm7sh-journeys.mjs seed  <host url> <edge url> <bed token file> <out dir>
 //   node tests/m7/hosted/bm7sh-journeys.mjs keys  <host url> <out dir> <before|after>   the F247 line (`POST /user/keys`)
 //   node tests/m7/hosted/bm7sh-journeys.mjs git   <host url> <out dir>                  clone, push, clone again
+//   node tests/m7/hosted/bm7sh-journeys.mjs issue <host url> <out dir>                  an issue and its comment (F348)
 //   node tests/m7/hosted/bm7sh-journeys.mjs j2    <host url> <out dir>                  journey 2 with gh
 //   node tests/m7/hosted/bm7sh-journeys.mjs j4    <host url> <out dir>                  journey 4 over HTTPS
 // Seed: users `m7ho` (owner, org admin) and `m7hw` (writer, org member), each with a `keep` PAT and m7hw with a `late`
@@ -169,6 +170,15 @@ if (STEP === "seed") {
   const c2 = g2.clone();
   const ls = c2.status === 0 ? g2.run(["ls-remote", "origin", "refs/heads/bm7sh-git"]).stdout : "";
   judge(c2.status === 0 && ls.startsWith(head), `a second clone sees the pushed head ${head.slice(0, 12)}`);
+} else if (STEP === "issue") {
+  // F348: an issue and a comment through the host, as the owner.
+  const i = await api("POST", `/api/v3/repos/${REPO}/issues`, pat("m7ho"), { title: "F348 front roll", body: "Through graft-front after graft-ops' FrontRoll." });
+  judge(i.status === 201 && i.body?.number > 0, `POST /repos/${REPO}/issues: ${i.status} #${i.body?.number ?? "-"}`);
+  const n = i.body?.number;
+  const c = await api("POST", `/api/v3/repos/${REPO}/issues/${n}/comments`, pat("m7ho"), { body: "A comment through the rolled front." });
+  judge(c.status === 201, `POST /repos/${REPO}/issues/${n}/comments: ${c.status}`);
+  const l = await api("GET", `/api/v3/repos/${REPO}/issues/${n}/comments`, pat("m7ho"));
+  judge(l.status === 200 && Array.isArray(l.body) && l.body.some((x) => x.id === c.body?.id), `GET the issue's comments lists it: ${l.status}`);
 } else if (STEP === "j2") {
   const g = gitAs("m7hw");
   judge(g.clone().status === 0, "writer clones");
@@ -233,7 +243,7 @@ if (STEP === "seed") {
   judge(c.rc !== 0 && !c.moved, `a removed member's push with a live PAT is refused: ${c.rc} ${c.err}`);
   judge((await api("GET", "/api/v3/user", pat("m7hw"))).status === 200, "the kept PAT still authenticates (GET /user 200)");
 } else {
-  console.error("step: seed keys git j2 j4");
+  console.error("step: seed keys git issue j2 j4");
   process.exit(2);
 }
 process.exit(fails ? 1 : 0);

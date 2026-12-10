@@ -28,6 +28,10 @@ O=$REPO/tests/m7/raw/bm7sh-$BM7SH_ROW
 [ -n "${DRILL:-}" ] && O=/tmp/r47row4drill
 mkdir -p "$O"
 STEPS="start keys image tf init sites genesis ops front vault r0 seal enable4 r1 roll4 seed actions pagescan"
+# R47_ATTEMPT=11 and up is F348's hosted check (the lead's GO of 2026-12-10): no vault; the front's GET /api/v3/meta
+# before the roll (meta0); R1 changes only front/, so roll4 is one FrontRoll; then f348's gated journeys. $3 stop.
+LIMIT=5
+[ "$BM7SH_ROW" -ge 11 ] && { STEPS="start keys image tf init sites genesis ops front r0 seal enable4 meta0 r1 roll4 f348 pagescan"; LIMIT=3; }
 mark() { echo "$(date -u +%FT%TZ) $*" | tee -a "$O/marks.log"; }
 phase() {
   if [ -n "${DRILL:-}" ]; then
@@ -51,7 +55,7 @@ cost() {
     head -1 | jq -r '.prefix_usd // empty' 2>/dev/null)
   echo "${s:-unknown}"
 }
-over() { python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) >= 5 else 1)" "$1"; }
+over() { python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)" "$1" "$LIMIT"; }
 
 case $STEP in
 down)
@@ -90,7 +94,7 @@ chain)
     if [ "$s" != start ] && [ "$s" != keys ]; then
       sp=$(cost); echo "$(date -u +%FT%TZ) before $s: \$$sp" >>"$O/spend.log"
       [ "$sp" = unknown ] && { mark "chain: spend unreadable before $s"; exit 6; }
-      over "$sp" && { mark "chain: \$$sp before $s, past the \$5 stop"; exit 3; }
+      over "$sp" && { mark "chain: \$$sp before $s, past the \$$LIMIT stop"; exit 3; }
     fi
     mark "chain: $s"; phase "$s" >"$O/$s.out" 2>&1 & pid=$!; t0=$(date +%s); t=$t0
     while kill -0 $pid 2>/dev/null; do
