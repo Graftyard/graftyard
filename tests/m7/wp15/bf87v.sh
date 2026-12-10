@@ -1,7 +1,8 @@
 #!/bin/bash
 # BF-87's vault-only rerun (tests/m7/results/bf87-vault-rerun-plan.md), on the lead's GO of 2026-12-09: the whole row in
-# one process, meant to run as the orb service `bf87v`, with teardown in an EXIT trap so any stop, failure or kill
-# (but SIGKILL) tears the row down and reads it back. Stops: $STOP (default $2) on graft-m2b plus the vault account,
+# one process, meant to run as the orb service `bf87v`. Any end, failure or stop (`amp orb service stop`, INT, TERM)
+# hands the teardown to a systemd unit of its own (tests/m7/wp15/teardown.sh), which tears the row down and reads it
+# back past the service's 90-second kill; vault8's inline teardown was cut there. Stops: $STOP (default $2) on graft-m2b plus the vault account,
 # against the row's start; HARD_MIN minutes from the start (default 150); the reaper's `running` above 2 for 5
 # minutes. Ends early once every vault clause has its answer, or, with SNAP_REPOS (vault7), once the restore plan holds
 # every row repository with none stuck.
@@ -18,12 +19,17 @@ set -a; . "$HOME/.env"; . "$HOME/.graft-$RUN/row.env"; set +a
 export RUN VAULT=${VAULT:-graft-m2b-vault2} NAME=${NAME:-bf87b} STOP=${STOP:-2}
 export GRAFT_EDGE=https://graft-m2b-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
 O=tests/m7/raw/$RUN; W=$HOME/.graft-$RUN; mkdir -p "$O"
-# One row per GO: a supervisor that restarts this script must not start a second row after the first tore down.
-grep -q "teardown done" "$O/row.log" 2>/dev/null && { echo "$RUN: $O/row.log already records a teardown; move it aside for a new row" >&2; exit 0; }
+. tests/m7/wp15/teardown.sh
+# One row per GO: a supervisor that restarts this script must not start a second row once the first began its
+# teardown. Under a service it idles, so `Restart=always` does not loop.
+if [ -z "${ROW_TEARDOWN:-}" ] && { teardown_started || grep -q "teardown done" "$O/row.log" 2>/dev/null; }; then
+  echo "$RUN: a teardown began in $W (teardown.lock) or $O/row.log; move both aside for a new row" >&2
+  [ -n "${INVOCATION_ID:-}" ] && exec sleep infinity; exit 0
+fi
 # The `Names` shard holding the row repository's `RepoOwner` row (`graftyard_identity::name_shard`, `NameKey::Repo`):
 # `restore plan` keeps a repository only when the vault holds that row.
 OWNER_CHAIN=names:$(python3 -c "import hashlib, sys; h = hashlib.sha256(b'graftyard/names/repo/' + int(sys.argv[1]).to_bytes(8, 'big', signed=True)).digest(); print(int.from_bytes(h[:4], 'big') % 1024)" "$ROW_REPO")
-T0=$(date +%s); DEADLINE=$((T0 + ${HARD_MIN:-150} * 60))
+T0=${T0:-$(date +%s)}; DEADLINE=$((T0 + ${HARD_MIN:-150} * 60))
 export HARD=$(date -u -d "@$DEADLINE" +%H:%M) HARD_EPOCH=$DEADLINE
 OWNER_TOKEN_SCRUB=$(cut -d' ' -f1 "$HOME/.graft-m2b/tokens.txt" | head -1)
 scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CLOUDFLARE_VAULT_ACCOUNT_ID/<vault-account>/g" \
@@ -36,6 +42,9 @@ stopping() { local s; s=$(bash tests/m7/wp15/bf87row.sh spend 2>&1 | tail -3); s
 # The restore plan over the vault as it stands, pulled incrementally into $W/pull (`r2.py pull` skips what it holds):
 # true once it holds every SNAP_REPOS repository with none stuck.
 plan() {
+  # Vault8's teardown filled the disk in this pull (about 4 GB for its vault) and lost the plan.
+  local free; free=$(df --output=avail -B1G "$HOME" | tail -1 | tr -d ' ')
+  [ "$free" -ge "${PLAN_MIN_GB:-8}" ] || { say "restore plan skipped: ${free} GB free, under ${PLAN_MIN_GB:-8}"; return 1; }
   { R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT pull \
       "$W/pull" state/ feed/ entries/ stripped/ snapshot/
     target/release/graftyard restore plan --cutoff "$(date +%s000)" --dir "$W/pull" --out "$O/restore-plan.json"
@@ -47,11 +56,14 @@ plan() {
     and all($rs | split(",")[]; $p.chains["repo:" + .] != null)' "$O/restore-plan.json" >/dev/null
 }
 REAPER=; PLANNER=
-teardown() {
-  trap - EXIT INT TERM
-  say "teardown begins"
+stop_children() {
   [ -n "$REAPER" ] && kill "$REAPER" 2>/dev/null
   [ -n "$PLANNER" ] && { pkill -P "$PLANNER" 2>/dev/null; kill "$PLANNER" 2>/dev/null; wait "$PLANNER" 2>/dev/null; }
+}
+# Runs once, in the hand-off's unit (teardown.sh), with INT and TERM ignored.
+teardown() {
+  say "teardown begins"
+  stop_children
   row vaultcronoff
   row vaultsnap
   # The restore plan over the vault as it stands (the lead's GO for the third rerun): which chains it restores to now.
@@ -84,8 +96,8 @@ teardown() {
   say "spend final: $(bash tests/m7/wp15/bf87row.sh spend 2>&1 | tail -2 | tr '\n' ' ')"
   say "teardown done"
 }
-trap teardown EXIT
-trap 'say "signal"; exit 3' INT TERM
+teardown_mode
+teardown_on_exit "$0" RUN VAULT NAME STOP SNAP_REPOS HARD_MIN T0
 
 say "row begins from $(git rev-parse --short HEAD), stop \$$STOP, hard $HARD, repo $ROW_REPO, owner row in $OWNER_CHAIN"
 row state || exit 1
