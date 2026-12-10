@@ -12,7 +12,10 @@
 //   watch      one sample: archive and gc reads, the inline keys in each bucket, the entries endpoint for each
 //              doomed entry, the export token's view, and whether a doomed blob still fetches
 //   fold       the leader's and every member's core and metadata digests at the archive's `to` (`/_bed/identity`)
-//   big        3 pushes of 72 MiB random packs on branch `big`, each longer to copy than most of a pass's copy share
+//   big        3 pushes of 72 MiB random packs on branch `big-$RUN`, each longer to copy than most of a pass's copy share
+//   snap       forces a snapshot of both tiers of each SNAP_REPOS repository (default the row's) through the edge's
+//              `/_bed/snap_force`, and waits until each tier has one at the chain's index: test-faults shortens the GC
+//              windows, not the snapshot cadence (vault6)
 //   token      an install export token for the row (graftyard vault token) at ~/.graft-bf87/export.token
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -182,11 +185,14 @@ const phases = {
   // 72) MiB of random bytes each on branch `big`. The edge's 80,000,000-byte cap bounds one pack, so each is about 8 to
   // 10 s of vault copy at bf87w's 7.6 to 10 MB/s, and a pass that reaches one with less of its copy share left
   // suspends it.
+  // The branch is the run's own: a reused row repository already has an earlier run's, which refused vault6's pushes as
+  // not fast-forwards.
   async big() {
     const dir = `${HOME}/big`;
+    const branch = `big-${process.env.RUN ?? "bf87"}`;
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
-    execFileSync("git", ["init", "-q", "-b", "big", dir]);
+    execFileSync("git", ["init", "-q", "-b", branch, dir]);
     git(dir, "config", "user.email", "bf87@m2b.example"); git(dir, "config", "user.name", "bf87");
     const pushes = [];
     const mib = Number(process.env.BIG_MIB ?? 72);
@@ -194,7 +200,7 @@ const phases = {
       for (let i = 0; i < mib; i++) writeFileSync(`${dir}/b${p}-${i}`, randomBytes(1 << 20));
       git(dir, "add", "."); git(dir, "commit", "-qm", `big ${p}`);
       const t0 = Date.now();
-      git(dir, "push", "-q", remote(), "big");
+      git(dir, "push", "-q", remote(), branch);
       pushes.push({ p, ms: Date.now() - t0 });
     }
     rmSync(dir, { recursive: true, force: true });
@@ -202,6 +208,37 @@ const phases = {
     state.big = { at: Date.now(), entries };
     save();
     out({ pushes, mib, entries });
+  },
+
+  // A snapshot of both tiers of each repository past its last inline write (vault7, the lead's ruling of 2026-12-10).
+  // On product timing the next day's entry makes one due long before the vault strips (`graftyard_fold::snapshot_due`);
+  // here the GC windows are minutes and the cadence is not, so the row forces one through the product's job, whose
+  // `Archived` commits through `/snapshot_commit` and reaches the vault from the log as any other. Run after the row's
+  // last push: a snapshot at the chain's index then is past every entry a later collect can strip.
+  async snap() {
+    const repos = (process.env.SNAP_REPOS ?? String(REPO)).split(",").map(Number);
+    const all = [];
+    for (const r of repos) {
+      const chain = `repo:${r}`;
+      const tiers = async () => (await bed("/_bed/identity", { chain, read: { tiers: true } })).json?.value ?? null;
+      const target = (await tiers())?.core?.applied;
+      if (!target) throw new Error(`snap: ${chain} answered no tiers`);
+      const past = (t) => (t?.snapshots ?? []).some((x) => x.to >= target);
+      const forced = {};
+      for (const tier of [0, 1]) {
+        const f = await bed(`/_bed/snap_force?repo=${r}&tier=${tier}`);
+        forced[tier] = f.json ?? f.text ?? f.status;
+      }
+      const t = await until(`${chain}'s snapshots at ${target}`, async () => {
+        const v = await tiers();
+        return past(v?.core) && past(v?.metadata) ? v : null;
+      }, 15_000, 1_200_000);
+      const one = { repo: r, target, forced, core: t.core.snapshots.map((x) => x.to), metadata: t.metadata.snapshots.map((x) => x.to) };
+      (state.snaps ??= []).push({ ...one, at: Date.now() });
+      all.push(one);
+    }
+    save();
+    out({ snaps: all });
   },
 
   // One small commit on `main`: the archive's clock is the newest applied entry's `at` (`log_archive::View::now`),

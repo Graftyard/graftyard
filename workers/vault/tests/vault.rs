@@ -482,7 +482,7 @@ impl Host for Vault<'_> {
     async fn read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
         Ok(self.bucket.borrow().get(key).map(|(b, ..)| b.clone()))
     }
-    async fn put_create(&self, key: &str, body: &[u8], sha256: &Digest) -> Result<bool, String> {
+    async fn put_create(&self, key: &str, body: Vec<u8>, sha256: &Digest) -> Result<bool, String> {
         self.writes.set(self.writes.get() + 1);
         let mut b = self.bucket.borrow_mut();
         if let Some((_, at, _)) = b.get(key) {
@@ -493,7 +493,7 @@ impl Host for Vault<'_> {
             }
             return Ok(false);
         }
-        b.insert(key.into(), (body.to_vec(), self.now.get(), Some(sha256.hex())));
+        b.insert(key.into(), (body, self.now.get(), Some(sha256.hex())));
         Ok(true)
     }
     async fn head(&self, key: &str) -> Result<Option<Held>, String> {
@@ -1529,6 +1529,9 @@ fn a_collected_inline_entry_leaves_its_vault_object_a_restore_window_after_the_i
         let s11 = stored(p(11), b"PACK 11");
         i.add(r1, entry(6, later, vec![RepoEvent::Promoted(Promoted { from: Index(3), to: Index(5), pack: s11 })]));
         i.add(r1, entry_in(REPO_FORMAT_GC_GUARD, 7, later, vec![collect(vec![p(11)], stored(p(21), b"PACK 21"))]));
+        // The chain's next snapshot, past both entries the vault strips (F345), committed after the cutoff below.
+        let snap = i.snapshot(r1, 7, 2);
+        i.add(r1, entry(8, later + 1_000, vec![archived(&snap)]));
         i.feed(later);
     }
     v.now.set(later + 1_000);
@@ -1582,8 +1585,14 @@ fn a_collected_inline_entry_leaves_its_vault_object_a_restore_window_after_the_i
 
     // A restore: stuck without a snapshot past entry 4, from one at entry 5 with one, and the same while the vault
     // still holds the original beside its stripped copy.
-    let mut objects: BTreeMap<String, Vec<u8>> =
-        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
+    // Without the vault's own snapshot, so each case below names the snapshots it has.
+    let mut objects: BTreeMap<String, Vec<u8>> = v
+        .bucket
+        .borrow()
+        .iter()
+        .filter(|(k, _)| !k.starts_with("snapshot/"))
+        .map(|(k, (b, ..))| (k.clone(), b.clone()))
+        .collect();
     let cutoff = Timestamp(later);
     let plan = |o: &BTreeMap<String, Vec<u8>>| graftyard_vault::restore::plan(o, &BTreeMap::new(), cutoff).unwrap();
     let stuck = plan(&objects).chains[&r1].stuck.clone().unwrap_or_default();
@@ -1639,6 +1648,9 @@ fn a_chain_first_carried_past_its_gc_start_still_strips_its_inline_entries() {
             };
             i.add(r1, row);
         }
+        // A snapshot past every entry the vault strips (F345).
+        let snap = i.snapshot(r1, 31, 2);
+        i.add(r1, entry(32, run_at, vec![archived(&snap)]));
         // Entries below 17 were archived before the feed carried the chain; the entries endpoint still serves them.
         i.first.insert(r1, (17, true));
         i.feed(run_at);
@@ -1715,6 +1727,9 @@ fn a_backfill_page_past_a_collected_inline_entry_keeps_the_chain_s_gc_state() {
             };
             i.add(r1, row);
         }
+        // A snapshot past every entry the vault strips (F345).
+        let snap = i.snapshot(r1, 31, 2);
+        i.add(r1, entry(32, run_at, vec![archived(&snap)]));
         i.first.insert(r1, (17, true));
         i.inline_gone.extend([(r1, 14), (r1, 15)]);
         i.feed(run_at);
@@ -2194,4 +2209,81 @@ fn a_pack_of_at_most_one_part_goes_up_in_one_put() {
     assert!(!v.bucket.borrow().contains_key(&graftyard_vault::pack_key(net, p(41))), "the corrupt pack");
     assert_eq!(v.state().missed, 1);
     assert!(v.state().copies.is_empty() && v.uploads.borrow().is_empty());
+}
+
+/// F345: the vault strips a chain's entries only while it holds a snapshot of the chain past the last one it strips,
+/// since a restore starts the chain there (`restore::plan`). Here the chain's only snapshot past its collected inline
+/// entries 20 to 29 is one the install no longer serves, so its copy is counted missed: a window after the install's
+/// 410 the feed object stays whole, the pass says so and alarms, and the restore plan still takes the chain from its
+/// first entry. Once a later snapshot past them is copied, the object is stripped. Before F345 the vault stripped on
+/// time alone, and the chain could no longer be restored.
+#[test]
+fn an_object_stays_whole_until_the_vault_holds_a_snapshot_past_what_it_strips() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let r1 = repo(1);
+    let p = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let s = |n: u128| stored(p(n), format!("PACK {n}").as_bytes());
+    let run_at = T0 + 60_000;
+    {
+        let mut i = inst.borrow_mut();
+        for n in [10, 20] {
+            i.packs.insert(p(n), (NetworkId(DbId(1)), format!("PACK {n}").into_bytes()));
+        }
+        for n in 1..=31u64 {
+            let row = match n {
+                1 => entry_in(graftyard_git::gc::REPO_FORMAT_GC, n, T0, vec![RepoEvent::Gc(GcEvent::Start)]),
+                20..=29 => entry(n, T0, vec![push(n, Some(PackRef::Inline(format!("PACK inline {n}").into_bytes())))]),
+                30 => entry(n, T0, vec![RepoEvent::Promoted(Promoted { from: Index(1), to: Index(29), pack: s(10) })]),
+                31 => entry_in(REPO_FORMAT_GC_GUARD, n, run_at, vec![collect(vec![p(10)], s(20))]),
+                _ => entry(n, T0, vec![push(n, None)]),
+            };
+            i.add(r1, row);
+        }
+        // Snapshot 31's `Archived` commits, but the install no longer serves its object.
+        let (gone, _) = snapshot_object(r1, 31, 2);
+        i.add(r1, entry(32, run_at, vec![archived(&gone)]));
+        i.feed(run_at);
+    }
+    v.now.set(run_at + 1_000);
+    v.drain();
+    assert_eq!(v.state().missed, 1, "the snapshot copy past the entries was missed");
+    assert!(v.keys("snapshot/").is_empty());
+    let feed = v.keys("feed/");
+    let original = v.bucket.borrow()[&feed[0]].0.clone();
+
+    let gc_day = run_at + CONSUMED_KEEP + DAY;
+    let mut alarmed = 0;
+    for day in 0..(CONSUMED_KEEP / DAY + LOCK_DAYS + 4) {
+        let t = run_at + 60_000 + day * DAY;
+        if t >= gc_day {
+            inst.borrow_mut().inline_gone.extend((20..=29).map(|n| (r1, n)));
+        }
+        v.now.set(t);
+        alarmed += v.run().no_snapshot;
+    }
+    assert!(v.keys("stripped/").is_empty(), "no snapshot past entry 29: the object stays whole");
+    assert_eq!(v.bucket.borrow()[&feed[0]].0, original);
+    assert!(alarmed > 0, "the pass alarms on a chain with no snapshot past what it would strip");
+    let objects = |v: &Vault| -> BTreeMap<String, Vec<u8>> {
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect()
+    };
+    let plan = graftyard_vault::restore::plan(&objects(&v), &BTreeMap::new(), Timestamp(run_at)).unwrap();
+    assert_eq!((plan.chains[&r1].first, plan.chains[&r1].stuck.as_deref()), (Index(1), None));
+
+    // The next snapshot past them is copied; the next pass strips the object.
+    let later = v.now.get() + DAY;
+    {
+        let mut i = inst.borrow_mut();
+        let snap = i.snapshot(r1, 33, 2);
+        i.add(r1, entry(33, later, vec![push(33, None)]));
+        i.add(r1, entry(34, later, vec![archived(&snap)]));
+        i.feed(later);
+    }
+    v.now.set(later + 1_000);
+    v.drain();
+    assert_eq!(v.keys("snapshot/").len(), 1);
+    assert_eq!(v.keys("stripped/"), vec![format!("stripped/{}", feed[0])]);
+    let plan = graftyard_vault::restore::plan(&objects(&v), &BTreeMap::new(), Timestamp(later + 1_000)).unwrap();
+    assert_eq!((plan.chains[&r1].first, plan.chains[&r1].stuck.as_deref()), (Index(34), None));
 }

@@ -38,7 +38,9 @@
 //!   pack. Such an entry stays whole in the `feed/` or `entries/` object that holds it until the entries endpoint has
 //!   answered 410 `INLINE_GONE` for it for `RESTORE_WINDOW`, for every such entry the object holds; then the vault
 //!   writes the object again under `stripped/`, those entries as `STRIPPED_ROW` rows, and deletes the original, whose
-//!   own lock ran out by then. A restore starts such a chain from a snapshot above its last stripped entry.
+//!   own lock ran out by then, and only while it holds a `snapshot/` copy of each chain past the last entry it would
+//!   strip (F345), since a restore starts such a chain from that snapshot; otherwise the object stays whole, and a
+//!   chain with no snapshot copy owed either is alarmed.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -88,7 +90,7 @@ pub const FILL_PAGES_PER_PASS: usize = 500;
 pub const COPIES_PER_PASS: usize = 40;
 /// How many fill pages a pass keeps in flight at once (`decisions/DECISIONS.md`, "`vault-fill-parallel`"): a page
 /// waits on its read and its write, as a copy does (`COPY_PARALLEL`), and holds only its body in flight, at most
-/// `export::ENTRIES_PAGE_BYTES` (8 MiB), so six hold at most 48 MiB, as six copies' parts do [guess].
+/// `export::ENTRIES_PAGE_BYTES` (8 MiB); the fills and the copies together hold at most `FLIGHT_BYTES` (F344).
 pub const FILL_PARALLEL: usize = 6;
 pub const PROBES_PER_PASS: usize = 50;
 /// Pages of the install's chain list (`export/chains`) one pass reads (F342) [guess]: a walk of three sites' 192
@@ -110,6 +112,11 @@ pub const COPY_SHARE_MS: u64 = 10_000;
 /// invocation may have waiting for response headers [doc: Workers limits], each holding at most one `PART_BYTES` part
 /// [guess].
 pub const COPY_PARALLEL: usize = 6;
+/// The bytes a pass's fill pages and copies may hold in flight at once (F344) [guess]. A fill page counts as
+/// `export::ENTRIES_PAGE_BYTES` until its read returns, then as its body; a copy as the part it fills, or a pack of at
+/// most one part as its length. Each such buffer is held again by the runtime while its put or part upload is under
+/// way, so the pass's flight is at most twice this, beside its state, inside a 128 MB isolate.
+pub const FLIGHT_BYTES: usize = 32 << 20;
 /// A GC candidate is probed at most this often.
 pub const PROBE_EVERY_MS: u64 = 86_400_000;
 /// A pass that finds the feed this far behind alarms [guess].
@@ -372,8 +379,24 @@ impl VaultState {
         }
     }
 
+    /// The state's JSON in a buffer of its exact size: `to_vec` doubles as it grows, which held up to twice the
+    /// encoded bytes, 50 MB for vault6's 17.7 MB state (F344).
     pub fn encode(&self) -> Vec<u8> {
-        serde_json::to_vec(self).expect("json")
+        struct Len(usize);
+        impl std::io::Write for Len {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0 += b.len();
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut len = Len(0);
+        serde_json::to_writer(&mut len, self).expect("json");
+        let mut out = Vec::with_capacity(len.0);
+        serde_json::to_writer(&mut out, self).expect("json");
+        out
     }
     pub fn decode(b: &[u8]) -> Result<VaultState, String> {
         serde_json::from_slice(b).map_err(|e| format!("state/vault: {e}"))
@@ -441,8 +464,9 @@ pub trait Host {
     /// A create-only put (`If-None-Match: *`) carrying `sha256` as the object's `sha256` metadata: true when it
     /// created the object, false when the precondition refused it. R2 checks a bucket lock before the precondition, so
     /// a create-only put to a key a lock holds fails with `ObjectLockedByBucketPolicy` (409), not 412, and comes back
-    /// as `Err`; `put_once` asks `head` either way.
-    async fn put_create(&self, key: &str, body: &[u8], sha256: &Digest) -> Result<bool, String>;
+    /// as `Err`; `put_once` asks `head` either way. `body` is moved, so the pass holds no copy of it while the put
+    /// waits (F344).
+    async fn put_create(&self, key: &str, body: Vec<u8>, sha256: &Digest) -> Result<bool, String>;
     /// The object at `key`: its size and its `sha256` metadata, if any.
     async fn head(&self, key: &str) -> Result<Option<Held>, String>;
     /// `state/vault` and its etag.
@@ -494,7 +518,7 @@ pub fn taken(held: Option<Held>, len: u64, sha256: Option<&Digest>) -> Taken {
 /// writes moves on, and another object at the key, or a refusal with nothing there, fails the pass.
 pub async fn put_once<H: Host>(h: &H, key: &str, body: &[u8]) -> Result<bool, String> {
     let sha = Digest(Sha256::digest(body).into());
-    let refused = match h.put_create(key, body, &sha).await {
+    let refused = match h.put_create(key, body.to_vec(), &sha).await {
         Ok(true) => return Ok(true),
         Ok(false) => None,
         Err(e) => Some(e),
@@ -547,6 +571,10 @@ pub struct Report {
     /// started; and open fills that reached their chain's commit.
     pub walked: usize,
     pub backfilled_to: usize,
+    /// F345: objects ready to strip that stay whole because the vault holds no snapshot of a chain past the last
+    /// entry they would strip, and of those chains, how many have no snapshot copy owed either (alarmed).
+    pub held_whole: usize,
+    pub no_snapshot: usize,
 }
 
 /// Why a pass stopped starting owed copies.
@@ -580,7 +608,7 @@ impl Report {
             "vault pass objects={} backfilled={} packs={} snapshots={} existed={} missed={} probes={} deleted={} \
              stripped={} at={} lag_ms={} chains={} owed={} gc={} missed_total={} undecoded={} stripped_in={} \
              gone_pages={} copy_budget_ms={} copy_share_ms={} tried={} tried_packs={} held={} copy_stop={} walk={} \
-             walked={} listed={}{}{}{}",
+             walked={} listed={} held_whole={} no_snapshot={}{}{}{}",
             self.objects,
             self.backfilled,
             self.packs,
@@ -608,6 +636,8 @@ impl Report {
             st.walk.map_or("-".into(), |w| w.to_string()),
             self.walked,
             st.listed.len(),
+            self.held_whole,
+            self.no_snapshot,
             if self.more { " more" } else { "" },
             if self.lost { " lost" } else { "" },
             if self.repeated.is_empty() {
@@ -636,9 +666,10 @@ fn row_format(row: &[u8]) -> Option<Format> {
 /// A `STRIPPED_ROW` row is an entry the install served stripped, its inline packs already collected (F339): it is
 /// absorbed as its stripped entry, and its gone clock starts `now`, so the object holding it moves under `STRIPPED` a
 /// window later, as one holding a whole collected entry does.
-pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[Vec<u8>], held: &str, now: Timestamp) {
+pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[impl AsRef<[u8]>], held: &str, now: Timestamp) {
     let (ChainId::Repo(repo) | ChainId::RepoMeta(repo)) = chain else { return };
     for row in rows {
+        let row = row.as_ref();
         let gone = row.first() == Some(&STRIPPED_ROW);
         if !gone && row_format(row).is_none_or(|f| f.family != REPO_FAMILY) {
             continue;
@@ -796,16 +827,33 @@ fn fill_path(chain: ChainId, b: &Backfill) -> String {
 }
 
 /// Reads `chain`'s fill page from `b.next` and stores it create-only, as served, touching no state, so several run at
-/// once. Its frames are the rows' (`export::frame`), checked here and cut to the page's limit.
-async fn fill_page<H: Host>(h: &H, chain: ChainId, b: &Backfill) -> Result<Page, String> {
-    let (mut body, more) = match h.get(&fill_path(chain, b)).await? {
+/// once. Its frames are the rows' (`export::frame`), checked here and cut to the page's limit. The page's
+/// `ENTRIES_PAGE_BYTES` in `flight` becomes its body's once read, which the pass gives back once it absorbed the page,
+/// or nothing when the read answered no page (F344).
+async fn fill_page<H: Host>(
+    h: &H,
+    chain: ChainId,
+    b: &Backfill,
+    flight: &std::cell::Cell<usize>,
+) -> Result<Page, String> {
+    let got = h.get(&fill_path(chain, b)).await;
+    let held = match &got {
+        Ok(Got::Ok { body, .. }) => body.capacity(),
+        _ => 0,
+    };
+    flight.set(flight.get() - export::ENTRIES_PAGE_BYTES + held);
+    let (mut body, more) = match got? {
         Got::Ok { body, more } => (body, more),
         got => return Ok(Page::Status(got)),
     };
-    let rows = export::unframe(&body)?;
-    let n = rows.len().min(fill_limit(b) as usize);
-    body.truncate(rows[..n].iter().map(|r| 4 + r.len() + 32).sum());
-    drop(rows);
+    // The frames are checked in place, so the page is held once (F344).
+    let mut n = 0;
+    let mut len = 0;
+    for row in export::frames(&body).take(fill_limit(b) as usize) {
+        len += 4 + row?.len() + 32;
+        n += 1;
+    }
+    body.truncate(len);
     if n == 0 {
         return Ok(Page::Rows { body, key: String::new(), more });
     }
@@ -997,12 +1045,13 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
             Got::Status(s) => return Err(refused(&path, s)),
             Got::InlineGone => return Err(refused(&path, 410)),
         };
-        let frames = export::unframe(&body)?;
-        if frames.is_empty() {
+        // F344: each object is read from the page's own bytes and dropped before the next; the page is not copied.
+        if body.is_empty() {
             break;
         }
         let mut took = 0;
-        for raw in &frames {
+        for raw in export::frames(&body) {
+            let raw = raw?;
             let o = export::decode_object(raw)?;
             let pos = o.batch.position();
             after = Some(pos);
@@ -1101,10 +1150,14 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
     let mut fills: Vec<(ChainId, Backfill)> = st.backfill.iter().map(|(c, b)| (*c, b.clone())).collect();
     fills.sort_by_key(|(c, _)| fill_rank(*c));
     let mut queue = VecDeque::from(fills);
+    let flight = std::cell::Cell::new(0usize);
     let mut running = FuturesUnordered::new();
     let mut pages = 0;
     loop {
-        while running.len() < FILL_PARALLEL && !queue.is_empty() {
+        while running.len() < FILL_PARALLEL
+            && !queue.is_empty()
+            && flight.get() + export::ENTRIES_PAGE_BYTES <= FLIGHT_BYTES
+        {
             let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };
             r.copy_share_ms = r.copy_share_ms.max(share);
             if pages == FILL_PAGES_PER_PASS || h.now().0.saturating_add(share) >= deadline.0 {
@@ -1114,13 +1167,19 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
             }
             pages += 1;
             let (chain, b) = queue.pop_front().expect("not empty");
+            flight.set(flight.get() + export::ENTRIES_PAGE_BYTES);
+            let flight = &flight;
             running.push(async move {
-                let got = fill_page(h, chain, &b).await;
+                let got = fill_page(h, chain, &b, flight).await;
                 (chain, b, got)
             });
         }
         let Some((chain, b, got)) = running.next().await else { break };
-        match got? {
+        let got = got?;
+        if let Page::Rows { body, .. } = &got {
+            flight.set(flight.get() - body.capacity());
+        }
+        match got {
             Page::Rows { body, .. } if body.is_empty() => {
                 // An open fill at its chain's commit: done until the feed carries the chain.
                 if b.until.is_none() {
@@ -1130,8 +1189,7 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
                 }
             }
             Page::Rows { body, key, more } => {
-                let rows = export::unframe(&body)?;
-                drop(body);
+                let rows = export::frames(&body).collect::<Result<Vec<&[u8]>, String>>()?;
                 absorb(&mut st, chain, &rows, &key, now);
                 r.backfilled += rows.len();
                 r.stripped_in += rows.iter().filter(|r| r.first() == Some(&STRIPPED_ROW)).count();
@@ -1221,14 +1279,23 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
     // those in flight end first, so what they did is kept with the failure.
     let mut running = FuturesUnordered::new();
     let mut failed: Option<String> = None;
+    let held = |c: &Copy| match c {
+        Copy::Pack { bytes, .. } => (*bytes).min(h.part_bytes() as u64) as usize,
+        Copy::Snapshot { .. } => h.part_bytes(),
+    };
+    let mut flight = 0;
     loop {
-        while running.len() < COPY_PARALLEL && failed.is_none() && !queue.is_empty() {
+        while running.len() < COPY_PARALLEL
+            && failed.is_none()
+            && queue.front().is_some_and(|(c, _)| flight + held(c) <= FLIGHT_BYTES)
+        {
             if h.now() >= deadline {
                 r.more = true;
                 r.copy_stop = CopyStop::Budget;
                 break;
             }
             let (c, mut slot) = queue.pop_front().expect("not empty");
+            flight += held(&c);
             r.tried += 1;
             r.tried_packs += usize::from(matches!(c, Copy::Pack { .. }));
             st.copy_turn = Some(c.turn());
@@ -1238,6 +1305,7 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
             });
         }
         let Some((c, slot, got)) = running.next().await else { break };
+        flight -= held(&c);
         // A failed copy still moves `copying`: an upload it aborted must not be resumed, and one it read on must
         // resume from its new parts.
         st.copying.extend(slot);
@@ -1376,11 +1444,40 @@ pub async fn pass_until<H: Host>(h: &H, deadline: Timestamp) -> Result<(Report, 
         };
         st.strip.get_mut(&key).expect("listed")[n].2 = g;
     }
+    // F345: and only while the vault holds a snapshot of each chain past the last entry it strips, from which a restore
+    // starts the chain (`restore::plan`). Without one the object stays whole: a snapshot copy still owed is waited for,
+    // and a chain with none owed (every copy past the entry missed) is alarmed.
+    let mut held: BTreeMap<ChainId, Option<Index>> = BTreeMap::new();
     for key in ready {
         if !st.strip[&key].iter().all(|(.., g)| confirmed(g)) {
             continue;
         }
         let rows: BTreeSet<(ChainId, Index)> = st.strip[&key].iter().map(|(c, i, _)| (*c, *i)).collect();
+        let mut last: BTreeMap<ChainId, Index> = BTreeMap::new();
+        for (c, i) in &rows {
+            last.insert(*c, (*i).max(last.get(c).copied().unwrap_or(Index(0))));
+        }
+        let mut short = Vec::new();
+        for (chain, k) in last {
+            if let std::collections::btree_map::Entry::Vacant(e) = held.entry(chain) {
+                let keys: Vec<R2Key> =
+                    h.list(&format!("snapshot/{chain}/")).await?.iter().filter_map(|k| k.parse().ok()).collect();
+                let top = export::snapshot_at(&keys, chain, Index(u64::MAX)).map(|ks| match ks[0] {
+                    R2Key::Snapshot { to, .. } => to,
+                    _ => unreachable!("snapshot_at returns snapshots"),
+                });
+                e.insert(top);
+            }
+            if held[&chain].is_none_or(|to| to < k) {
+                short.push(chain);
+            }
+        }
+        if !short.is_empty() {
+            r.held_whole += 1;
+            let owed = |c: ChainId| st.copies.iter().any(|x| matches!(x, Copy::Snapshot { chain, .. } if *chain == c));
+            r.no_snapshot += short.into_iter().filter(|c| !owed(*c)).count();
+            continue;
+        }
         if let Some(body) = h.read(&key).await? {
             put_once(h, &format!("{STRIPPED}{key}"), &strip_object(&key, &body, &rows)?).await?;
         }

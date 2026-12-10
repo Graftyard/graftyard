@@ -16487,3 +16487,45 @@ round runs with no cron kicked.
   member's report also re-arms a stale alarm, not only a missing one.
 - **Watchdog rounds on an idle install that cost more than its feed is worth:** the watchdog backs off while rounds
   are idle.
+
+### `vault-flight-bytes`: a vault pass reads bodies into buffers of their length and bounds the bytes its fills and copies hold together, 2026-12-10
+
+**Status.** Follows F344 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's ruling of 2026-12-10 (T-01a17bda) after BF-87's sixth vault rerun. No format and no state change.
+
+**Decision.**
+- `Live::get` reads a body as a stream into a buffer sized from its `content-length`, capped at `MAX_BODY` (32 MiB).
+- The feed loop and `fill_page` read frames in place (`export::frames`), not as copies (`export::unframe`).
+- `VaultState::encode` writes into a buffer of the state's exact length, and a put takes its body by value rather than copying it.
+- A pass's fill pages and copies together hold at most `FLIGHT_BYTES` (32 MiB) [guess] in flight. A fill page counts as `export::ENTRIES_PAGE_BYTES` until its read returns, then as its body. A copy counts as the part it fills, or as its length for a pack of at most one part. `FILL_PARALLEL` and `COPY_PARALLEL` still cap how many run at once.
+- The pass line ends with `wasm_mb=`, the isolate's wasm memory, which only grows, so the line shows its high-water mark.
+
+**Why.** vault6's vault ran out of memory at 00:06:53 on an allocation failure growing a `Vec<u8>`, with `state/vault` at 17.7 MB (`tests/m7/results/bf87-vault-6.md`). A pass held all of these in one 128 MB isolate [doc: Workers limits]:
+- the state, decoded and then encoded again by a doubling buffer;
+- a feed page of up to 16 MB, read by `Response::bytes`, which appends chunk by chunk into a growing `Vec` (worker 0.8.7, `Response::bytes`), and then copied frame by frame by `unframe`;
+- up to six 8 MiB fill pages and up to six copies' parts, each copied again into its put.
+
+A C1 failure from memory would waste vault7, which runs longer with copy-put.
+
+**What it beat.**
+- **Fewer pages or copies in flight** (`FILL_PARALLEL` or `COPY_PARALLEL` lowered). It bounds the count, not the bytes, so one large feed page beside a large state still overflows, and it slows every small fill and copy that vault5 and vault6 needed in parallel.
+- **Streaming each body to R2 without holding it.** A fill page is absorbed into the state and a pack is checked before it is stored, so both need the bytes. Streaming would only change how the bytes arrive, and the length-sized buffer already does that.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/memory.rs`, `one_pass_holds_at_most_its_state_and_its_flight_bytes`, uses a counting allocator on vault6's case at its scale: 86,000 owed copies, a feed page of two 7 MB objects, six fills of a 7 MB page, and six owed packs of a whole part. One pass peaks at 55 MiB on the code before this change, at 44 MiB with only `FLIGHT_BYTES` unbounded, and at 29 MiB with it; the test asserts at most 36. [measured, vaultbed in local workerd, $0] The vault's own wasm, a 17 MB state and three 6.5 MB feed objects: wasm memory reached 103 MB before and 71 MB after. `tests/m0carried/plant372.py`, mutant 19 (`FLIGHT_BYTES` unbounded).
+
+**Flip.** If a hosted pass line shows `wasm_mb` above about 100, or a vault invocation ends `exception` on an allocation, lower `FLIGHT_BYTES` or bound the state. If copies per pass fall because `FLIGHT_BYTES` holds them back while `wasm_mb` stays low, raise it.
+
+### `vault-strip-needs-snapshot`: the vault strips an object only while it holds a snapshot of each chain past the last entry it strips, 2026-12-10
+
+**Status.** Settles F345 (`decisions/OPEN-QUESTIONS.md`), built at $0 by M7-WP15 on the lead's ruling of 2026-12-10 (T-01a17bda). No format and no state change.
+
+**Decision.** Before the strip step writes an object under `stripped/` and deletes the original (`inline-gc`), it lists `snapshot/{chain}/` for each chain whose entries it would strip, once per pass. It strips only when the newest snapshot it holds (`export::snapshot_at`) has `to` at or past the last entry it strips. Otherwise the object stays whole, and the pass counts `held_whole`. When no snapshot copy of that chain is owed either, the pass also counts `no_snapshot` and logs its line as an error.
+
+**Why.** A restore starts a chain whose entries were stripped from a snapshot past its last stripped entry (`workers/vault/src/restore.rs`, `plan`). The strip step checked only time, so if every snapshot copy past that entry were missed, the strip would lose the chain. A corrupt copy already alarms, and this check is the only one left between that alarm and data loss. Product snapshots come far more often than the restore window the strip waits, so the guard almost never holds an object [inference].
+
+**What it beat.**
+- **Checking the snapshot only at restore**, as `restore plan` already does. By then the original is deleted.
+- **Keeping every object whole for good.** That spends the vault's storage on inline packs the install itself deleted, which `inline-gc` set out to avoid.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `an_object_stays_whole_until_the_vault_holds_a_snapshot_past_what_it_strips`: every snapshot copy past the stripped entries is missed. Past the restore window the object stays whole byte for byte, the passes alarm (`no_snapshot`), and the restore plan still starts the chain from entry 1; once a snapshot past the entries is copied, the next pass strips the object and the plan starts from that snapshot. With the guard off, the test fails. The three earlier strip tests now store such a snapshot first. `tests/m0carried/plant372.py`, mutant 20.
+
+**Flip.** If a hosted vault's `held_whole` stays above 0 for longer than a snapshot interval while snapshot copies are not owed, the check reads the wrong prefix or tier, and the fix is the check, not dropping it.

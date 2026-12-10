@@ -84,14 +84,23 @@ def main():
     elif op == "pull":
         # A copy of the bucket on disk for `graftyard restore plan --dir`: each key a file path; `snapshot/` keys as
         # empty files, since the plan reads only their names.
+        # Again into the same DIR, it reads only what changed: a key already there at its listed size is kept (only
+        # `state/` is overwritten in place), and a file whose key is gone, such as a feed object moved under
+        # `stripped/`, is removed.
         out, *prefixes = rest
         k = {key: v for key, v in keys(bucket).items() if key.startswith(tuple(prefixes))}
+        for d, _, files in os.walk(out):
+            for f in files:
+                if os.path.relpath(os.path.join(d, f), out) not in k:
+                    os.remove(os.path.join(d, f))
 
         def one(key):
             path = os.path.join(out, key)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             if key.startswith("snapshot/"):
                 open(path, "wb").close()
+                return 0
+            if not key.startswith("state/") and os.path.exists(path) and os.path.getsize(path) == k[key][0]:
                 return 0
             # The REST API rate-limits a pull of thousands of objects (429, vault6's first plan): backed off and retried.
             for attempt in range(8):
