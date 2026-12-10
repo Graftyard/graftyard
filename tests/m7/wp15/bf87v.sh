@@ -158,15 +158,18 @@ while :; do
       # One more probe round after the strip, for the restore plan and the log read.
       [ $(( $(date +%s) - done_at )) -ge 300 ] && { say "every clause answered"; exit 0; }
     fi
-    # Vault7's end: every row repository's forced snapshot copied and its backfill done, then a restore plan over the
-    # vault holds every one with none stuck. The plan runs beside the loop (its first pull takes about 45 minutes),
+    # Vault7's end: every row repository's backfill done and its own copies (clause 2 as the lead scoped it: its
+    # snapshot copies and its network's packs, owed or in flight) at 0, then a restore plan over the vault holds every
+    # one with none stuck. The plan runs beside the loop (its first pull takes about 45 minutes),
     # incrementally, and again at most every 20 minutes.
     if [ -n "${SNAP_REPOS:-}" ]; then
       [ -f "$W/plan.rc" ] && [ "$(cat "$W/plan.rc")" = 0 ] && { say "every row repository is in the restore plan, none stuck"; exit 0; }
       if [ $snapped = 1 ] && ! kill -0 "${PLANNER:-0}" 2>/dev/null && [ $(( $(date +%s) - planned )) -ge 1200 ] &&
           jq -e --arg rs "$SNAP_REPOS" '. as $s
-          | all($rs | split(",")[] | "repo:" + .; . as $k | ($s.backfill[$k] == null)
-            and ([$s.copies[] | select(.snapshot.chain? == $k)] | length) == 0)' "$W/state.json" >/dev/null; then
+          | all($rs | split(",")[]; . as $id | "repo:\($id)" as $k | (($s.networks // {})[$id] // ($id | tonumber)) as $n
+            | ($s.backfill[$k] == null)
+            and ([$s.copies[], ($s.copying // [])[].copy | select(.snapshot.chain? == $k or .pack.network? == $n)]
+              | length) == 0)' "$W/state.json" >/dev/null; then
         planned=$(date +%s); rm -f "$W/plan.rc"
         ( plan; echo $? >"$W/plan.rc" ) & PLANNER=$!
       fi
