@@ -1479,6 +1479,11 @@ async fn rehydrate<I: ShardIo, S: Saved, L: ChainLog>(
         .chain(dropped.iter().copied())
         .chain(gc_consumed(&gc))
         .chain(gc_rolled)
+        // F355: the last promotion, once a run that aged out of `gc_runs` consumed it.
+        .chain(
+            last.iter()
+                .filter_map(|(c, p)| p.as_ref().filter(|p| gc.get(c).is_some_and(|g| g.covers(p)))?.pack.stored_id()),
+        )
         .collect();
     let marked = rehydrate_plan(&marks, &consumed, &last, &[]);
     let mut seen: BTreeSet<PackId> = marked.iter().filter_map(Load::stored_id).chain(rolled.iter().copied()).collect();

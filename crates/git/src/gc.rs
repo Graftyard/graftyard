@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use graftyard_raft::Format;
 
-use crate::pack::{PackId, PackRef};
+use crate::pack::{PackId, PackRef, Promoted};
 use crate::refs::{ObjectId, RefName};
 use crate::tiers::{get_rec, int, put_rec, ref_key};
 
@@ -637,10 +637,23 @@ impl GcRead {
     /// (`crate::catchup`): an expiring `Collect` lies past the cursor, so the disk would keep the objects it expired
     /// and validate a push against them, or a run past the cursor is half `consumed_keep_ms` old, so the entries after
     /// the cursor may name packs the sweeper deletes before the catch-up reads them.
+    ///
+    /// F355 (`decisions/DECISIONS.md`, "`gc-covered-promotion`"): also when the cursor is behind every kept run and
+    /// below the newest one's cover. A run older than the kept ones aged out of `gc_runs` (`RUNS_KEPT`) long after the
+    /// sweeper deleted what it replaced, so the entries above the cursor may name those packs, and no kept run says so.
     pub fn rehydrates(&self, cursor: Index, applied: Index, now: Timestamp) -> bool {
         let half = self.windows.consumed_keep_ms / 2;
         self.expired.is_some_and(|e| cursor < e && e <= applied)
             || self.runs.iter().any(|r| cursor < r.index && now.0 >= r.at.0.saturating_add(half))
+            || (self.runs.first().is_some_and(|o| cursor < o.index)
+                && self.runs.last().is_some_and(|n| cursor < n.covered))
+    }
+
+    /// Whether a kept run's cover reaches promotion `p` (F355, `decisions/DECISIONS.md`, "`gc-covered-promotion`"): its
+    /// objects are then in the packs the set keeps, the run that consumed it may have aged out of `gc_runs`, and the
+    /// sweeper deleted its pack and marker, so only the cover still says so. `keep` never holds a promotion.
+    pub fn covers(&self, p: &Promoted) -> bool {
+        self.runs.iter().any(|r| r.covered >= p.to)
     }
 }
 

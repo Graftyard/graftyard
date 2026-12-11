@@ -16817,3 +16817,47 @@ The native fairness seeds missed the network case: the model's flight never boun
 - **The floor.** Take it back to 5 s if a floor pass runs past 20 s of CPU.
 - **The share.** Lower it if networks go 10 passes untried with `skips=` counting slots in passes that started fewer than 30 packs.
 - **Carry-forward.** Drop it if `skipped` holds the same turn for 10 passes or more: that turn then never fits.
+
+### `gc-covered-promotion`: a rehydrate skips the last promotion a kept run's cover reaches, and a disk behind every kept run and below the newest cover rehydrates (F355), 2026-12-11
+
+**Status.** The lead's GO (T-01a17bda), 2026-12-11, for the read-side fix of F355. Built at $0. The change is shard-side only: which packs a rehydrate loads, and when a catch-up rehydrates instead. There is no format, `decide`, fold or refusal change, so nothing new runs on committed history and no replay rule applies. It reaches an install only through a site day. Not hosted.
+
+**Decision.** Two rules in `crates/git/src/gc.rs`, both read in `crates/git/src/catchup.rs`:
+- **`GcRead::covers`.** A rehydrate leaves out the chain's last `Promoted` pack when a kept run's `covered` is at or past the promotion's `to`, beside the packs a kept run consumed (`gc_consumed`), as before.
+- **`GcRead::rehydrates`** also answers yes when the disk's cursor is behind every kept run and below the newest kept run's `covered`. The catch-up then rehydrates rather than read the entries above its cursor.
+
+**Why.** F355 (`decisions/OPEN-QUESTIONS.md`). A rehydrate loads the chain's last promotion in its marked phase, and leaves it out only when a kept run's `consumed` names it. The sweeper deletes a pack a run replaced, and its marker, once the run is `consumed_keep_ms` old (`GcRead::deletable`). `gc_runs` drops a run `RUNS_KEPT` (4) times `consumed_keep_ms` after it. From then on, no kept row says the last promotion is gone, and a fresh disk asks for a pack no bucket holds: "no bucket holds a copy matching its checksum" on every start. A catch-up whose cursor sat behind that run asks for the run's deleted pushed packs the same way, because `rehydrates` looked only at kept runs. On a product install the gap is 4 × 7 days, so a repository whose last promotion is over 28 days older than its newest GC run has a shard that cannot start cold. Under vault9's and vault10's windows (consumed keep 5 minutes) it was 20 minutes:
+- `repo:65566` (bf87g): its missing pack `01M9HEWPJCS1H8JAC5Y1ZZNG2D` dates 02:28:37Z, 3 minutes before GC run 86 (02:31:41Z, covered 82), which aged out by run 96 (03:02:53Z, covered 82) [inference: the ULID time against `tests/m7/raw/vault10/watch.jsonl`].
+- `repo:65565` (bf87f): `01M9GPNWT4PTG7NKJ54SRGYGWV` dates 19:25:28Z, 3 minutes before run 91 (19:28:19Z, covered 87), which aged out by run 99 (19:59:29Z, covered 87) (`tests/m7/raw/vault9/watch.jsonl`).
+
+**Why `covered >= to` proves a kept pack holds the promotion's objects.**
+1. A run's `covered` is the `to` of the chain's last `Promoted` when its `Collect` applied (`gc::write`, `GcRun::covered`). So a promotion with `to <= covered` committed before that `Collect`.
+2. That `Collect` consumed it. `RunInputs::read` names every pack of `gc_packs` as consumed except the kept cruft generations, and a promotion is never a cruft generation. Every promotion committed before the run's read is in `gc_packs` until a run consumes it. A `Promoted` cannot commit between the read and the `Collect`: one leader runs one archive step at a time (`RUNNING` in `workers/site/src/archive.rs`), and the read and the `Collect` are the same step. A ref move in between makes `verify` refuse the `Collect` (`moves`).
+3. The run that consumed a pack put its objects in its live pack or its cruft pack (`containers/git/server/gc.go`: every object on the disk is in one of the two, or in a kept generation). A later run that consumes those packs does the same, and an expiring run drops only objects unreachable for `cruft_keep_ms`, which no ref reaches. So at any time, every object of a covered promotion that a ref or `ref_log` still reaches is in the set's kept packs: the last live pack and the kept cruft. A rehydrate loads those first (`gc_kept`).
+4. This holds when the covering run is itself replaced. `covered` only grows, because promotions follow one another, and a later run's `covered` is at least an earlier one's. So the newest kept run covers everything an aged-out run covered, through the packs it keeps now.
+
+`a_fresh_disk_skips_a_promotion_whose_consuming_run_aged_out` builds the last case: run A consumes promotion P, run B consumes A's live pack, the sweeper deletes both P and A's live pack, and A ages out. The newest kept run covers P only through B's live pack, and a fresh disk serves every object from it.
+
+**Unservable, not lost.** The objects of the missing pack are in the packs the set keeps, by (3). The failure is that a cold shard asks for a pack it does not need. Every bucket still holds the live pack, the vault holds what it copied, and a disk that was already warm kept serving. [inference: from the rule above and the native model. Neither hosted repository was read again.]
+
+**What it beat.**
+- **Keeping a run's `gc_runs` row while its consumed promotion could still be named.** That would need a format change in `gc::write` and would keep rows forever on a quiet chain whose last promotion never changes.
+- **The sweeper keeping a chain's last promotion.** Each GC run's live pack already holds its objects, so that copy is waste, and it would not fix the catch-up side.
+- **Skipping any pack no bucket holds.** That turns a missing pack into a partial load with no rule saying why it is not needed (`gc-member-covered`, What it beat).
+- **Skipping by `!keep.contains(id)` as well.** `keep` never holds a promotion, so the clause is dead. Plant362 mutant 66 found it untestable.
+
+**Evidence.** [measured, native, $0] `crates/git/tests/catchup.rs`:
+- **`a_fresh_disk_rehydrates_after_every_step_of_a_random_gc_history`.** Random histories of up to 80 steps: pushes inline or stored, ref moves naming no pack, promotions, GC runs that promote the tail first and consume `gc_packs`, run ageing at `RUNS_KEPT`, archiving below the last promotion, and the sweeper's deletes by `GcRead::deletable`. Windows are a 5-minute consumed keep and `every_ms` from 2.5 to 25 minutes. After every step a fresh disk must rehydrate to the head with every pushed object and the fold's refs. A disk that catches up on two steps in three, and one that wakes on one step in twelve, must serve the head too. Seeds 0 to 9,999:
+
+  | Code | Seeds failing |
+  | --- | --- |
+  | Main `c81894af` | 6,088, every one "no such pack" (seeds 2, 3, 4, 5, 6 and 8 first) |
+  | `covers` only | 6,019 |
+  | `rehydrates` only | 167, every one the sleeping disk (seeds 108, 111, 128, 191, 369 and 546 first) |
+  | **Both** | **0** |
+
+- **`a_fresh_disk_skips_a_promotion_whose_consuming_run_aged_out`.** repo:65566's shape, covered through a replaced pack. It fails on main.
+- **`a_disk_behind_an_aged_out_run_rehydrates_rather_than_catch_up`.** The catch-up side. It fails on main and with `covers` alone.
+- `tests/m0carried/plant362.py` mutants 64 to 66 are caught. The whole catchup suite passes.
+
+**Flip.** If a run could consume a promotion without covering it, for example a network run whose root reads a member's promotion that is not the root's last (`network-gc`), `covers` would need that run's own record. Today only the root's `promoted` row sets `covered`, and a member's last promotion is covered by its own runs or by the root's (`gc-member-covered`). If a hosted cold start still refuses a pack after this ships, read its `gc_runs` against the missing pack's ULID time before widening the rule.
