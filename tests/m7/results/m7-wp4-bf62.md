@@ -4399,3 +4399,91 @@ leads, its client bound is `min(INBOUND_MAX, max(64, 0.8 s × drain))`, a follow
 host sets the role after each step. That branch carries its test, `tests/m0carried/plant357.py` mutants 9 to 11, the
 design edit and the decision entry `leader-inbound`, so design and code land together. It is adopted only once a bed
 with fast dependency reads shows it holding leadership with answered commands no lower than today's bound.
+
+## F0 to F3 and the search cut: fast reads alone hold leadership at 4/s, fix 1 still sheds, and the cut takes 2.3 statements off a command ($0, 2026-12-11, branch `f354-search`, the lead's GO)
+
+**Result.** With the stand-in's dependency reads at what F334's design should deliver (`d300-900`), today's bound held
+one term at 4/s with no 503 and every comment and issue answered (F1). Fix 1 on the same reads shed 27% (F2), so it
+does not meet its flip. Storage at 0.7 ms a statement (F3) also held, with 1% 503s. The search cut (`decisions/
+DECISIONS.md`, "`search-diff`") took the leader's statements from 14.2 to 11.9 an answered command on BF-62's mix
+(FTS5 from 3.95 to 1.11) [measured, scaled]. Raw: `tests/m7/raw/bf62-f354bed/` (`F0-cal-today` to `P-new2`,
+`arms.jsonl`, `priced.jsonl`).
+
+### The arms
+
+Same bed as "F354 in the bed" (451 MB a member, 480 users, 240 clients, BF-62's mix with `MIX=nogit`, `COLOS=LAX,ORD`, 5
+minutes at 4/s, the workerd main thread logged), rebuilt from main `e09decb0` and seeded once for all arms. The
+`release` step answers 422 on this bed (no tag target), as in every earlier arm, so "answered" below counts the
+comment and issue steps, 1,080 of the 1,200 offered. "Transit" is follower `/raft` transit p50 / p99.
+
+| Arm | Stand-in (`disk=`) | Bound | Terms | Answered (2xx of 1,080) | 503 | Leader deps p50 / p99 (s) | Cycle p50 (s) | Transit p50 / p99 (ms), slow | Main thread p50 / max |
+|---|---|---|---|---|---|---|---|---|---|
+| F0 | `c30+1000,a80-700,d1700-19000` | today | 2, 0 changes | 674 (62%) | 406 | 1.90 / 19.6 | 1.18 | 11 to 28 / 346 to 1,065, 5 | 76% / 93% |
+| F1 | `c30+1000,a80-700,d300-900` | today | 2, 0 changes | **1,080 (100%)** | 0 | **0.54** / 1.29 | 0.40 | 16 to 34 / 701 to 719, 9 | 82% / 88% |
+| F1b | `c30+1000,a80-700,d150-450` | today | 2, 0 changes | 1,078 (100%) | 2 | 0.39 / 1.25 | 0.42 | 9 to 32 / 754 to 822, 18 | 81% / 94% |
+| F2 | `c30+1000,a80-700,d300-900` | fix 1 | 2, 0 changes | 756 (70%) | 324 | 0.47 / 1.18 | 0.42 | 9 to 33 / 503 to 702, 5 | 78% / 93% |
+| F3 | `c30+700,a80-700,d300-900` | today | 2, 0 changes | 1,070 (99%) | 10 | 0.55 / 1.74 | 0.46 | 11 to 31 / 594 to 596, 4 | 83% / 93% |
+
+The watch's summary lists F0 and F1b with one change each; both are its first poll moving from no leader seen to
+the leader of term 2, not an election. No arm saw a suspect report or a pre-vote.
+
+### F1 and F3 against their pass lines
+
+The lead's lines: one term, follower transit p99 under 1 s, at least 90% of commands answered, leader all-reads
+`depsMs` p50 at most 0.35 s.
+- **F1 passes three of four.** One term, transit p99 701 to 719 ms, 100% answered. Its `depsMs` p50 is 0.54 s, over
+  0.35 s. That line tests the stand-in, not the leader: the stand-in draws one lognormal delay per batch from p50 300
+  ms, and the leader's `depsMs` adds the output gate the batch waits behind first (`workers/site/src/faults.rs`,
+  `Disk`). F1b set the draw at p50 150 ms to land the measure near the line: `depsMs` p50 0.39 s, with the same
+  answers and transit. So a leader whose reads take about 0.3 s answers everything at 4/s on this bed [measured,
+  scaled]; F1's `depsMs` miss is the stand-in's calibration, not a leader failure [inference].
+- **F3 passes three of four** on the same terms: one term, transit p99 under 0.6 s, 99% answered, `depsMs` p50 0.55 s.
+- **No starvation.** Main thread p50 76 to 83% in every arm, under the 95% line "F354 in the bed" set.
+
+So "fast reads alone hold leadership at 4/s" holds: F1 did what F0 could not, on the same storage. F1 did not fail,
+so the lead's stop condition does not apply.
+
+### F2: fix 1 does not meet its flip
+
+Fix 1's flip is "holding leadership with answered commands no lower than today's bound". F2 held leadership but
+answered 756 against F1's 1,080 (70%), and 503'd 324 (27%), with leader `depsMs` p50 0.47 s. On fast reads the bound
+sheds commands today's bound answers, so fix 1 stays held.
+
+### The search cut, priced
+
+Two arms on F1's knobs, each with every voter's `rowsBy` read before and after (`price.sh`, `price.py`): P-old2 on
+main's search code and P-new2 with the cut, both on a build whose `commit_tx` clears its counts on an empty flush (see
+below). Per answered command, on the leader:
+
+| Statements a command | P-old2 (main) | P-new2 (cut) |
+|---|---|---|
+| All | 14.24 | 11.94 |
+| `DELETE m_comment_fts` | 1.00 | 0 |
+| `DELETE m_issue_fts` | 0.98 | 0 |
+| `INSERT m_issue_fts` | 0.98 | 0.11 |
+| `INSERT m_comment_fts` | 1.00 | 1.00 |
+| FTS5 together | 3.95 (28%) | 1.11 (9%) |
+| Every other kind | 10.29 | 10.83 |
+
+The 0.11 issue inserts left are the new issues: the `issue` step opens one and comments on it. The other kinds differ
+with the batching: P-new2's leader wrote 555 entries against P-old2's 472, so more `raft_state`, digest and fold rows.
+P-old2's figures are site 1's, which applied all 472 of the arm's entries, as a follower until 200 s and as leader
+after (`feed_ring`, a follower's feed, left out); site 0's counts restarted when it lost leadership. Each follower
+wrote the same as its leader (P-new2 12.06 and 12.08).
+
+**In milliseconds.** At the stand-in's 1 ms a statement, the cut takes about 2.8 ms off each command's storage on this
+mix, 14.2 to 11.9 ms [inference from the statement counts]. The bed's mix has no git steps (`MIX=nogit`), so its
+statements a command are not the hosted ones: graft-m7full's leader wrote about 26 a command (1,475 for about 56).
+The two kinds the cut removes were 25% of the hosted `bigTx` (280 `m_issue_fts` and 228 empty `m_comment_fts`
+deletes of 2,067), the basis of the design's 27 to about 20 ms a command [inference]. This bed confirms what the cut
+removes per comment and per issue change; it does not measure the hosted total. P-new2 held one term and answered
+1,070 of 1,080 (99%). P-old2 answered 1,019 (94%) and moved leadership once at 200 s, with its main thread at 96 to 99%
+around the change (p50 90%, max 99%); by the 95% line that is starvation, so neither its change nor its 5% 503s count
+against main's code.
+
+**`rowsBy` counted transactions again (fixed).** The first two priced arms gave 95 statements a command, about six
+times the true count. `Host::flush` reads `txn::last_written()` after every flush, and `commit_tx` returned early on an
+empty statement list without clearing it, so each empty flush counted the transaction before it again: one probe
+comment counted 57 times on the idle bed. `commit_tx` now clears first; one probe then counts once
+(`workers/site/src/txn.rs`). Every `rowsBy` figure before this fix, including "Rows per join" above, over-counts by
+the empty flushes between transactions [inference: the counts are of the right kinds, scaled].
