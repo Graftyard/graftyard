@@ -270,7 +270,7 @@ start)
     [ -z "$R4" ] || git merge-base --is-ancestor 97b6b9c61 HEAD || { echo "STOP: HEAD lacks main 97b6b9c6 (R47 (1), F337 (a))"; exit 1; }
     # Row 4 runs from the main its GO named (attempts 2 to 4: 1796d7cd; attempt 5: cb3e3e99), not whatever main is now.
     BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1; [ "${ROW:-0}" -ge 8 ] && BASE=cb3e3e990
-    [ -n "$F348" ] && BASE=6c7d81cfa
+    [ -n "$F348" ] && BASE=6c7d81cfa; [ "${ROW:-0}" -ge 12 ] && BASE=a81f8f583
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from $BASE"; exit 1; }
@@ -780,6 +780,11 @@ roll4)
       pages
       a=$("$G" $C release roll "$R" --entries "$K/pages.json" --key "$W/customer.key" --edge "$EDGE" --step-dwell-s 600 --first-day-s 3600 2>&1)
       say "roll: $(echo "$a" | tr '\n' ' ')"
+      # F348's row rolls one FrontRoll and nothing else (the lead's terms for attempt 9): any other intent stops the row
+      # at once, with graft-ops' cron off, and the chain tears down.
+      if [ -n "$F348" ] && echo "$a" | grep -q 'release roll: intent' && ! echo "$a" | grep -q 'release roll: intent [0-9A-Z]* FrontRoll '; then
+        say "STOP: the roll's intent is not a FrontRoll"; cronoff | scrub | tee -a "$RL"; exit 8
+      fi
       echo "$a" | grep -q '"roll": *"done"' && { say "$(summary)"; say "DONE"; exit 0; }
     elif [ "$cur" != "$held" ]; then held=$cur; since=$(date +%s)
     else

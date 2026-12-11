@@ -1,0 +1,32 @@
+2026-12-11T02:05:17Z
+ea2ef2f00
+spend: graft-m7h $2.56 since 2026-12-11T00:06:28Z (stop $3)
+day: graft-m7h $2.56 (this attempt $2.56 since 2026-12-11T00:00:00Z + earlier attempts $0) (stop $10)
+front after the roll: {"script":"graft-m7h-front","created_on":"2026-12-11T01:43:59.172997Z","versions":["409f1c10 100"]}
+{"version":"409f1c10","tag":"2-e1f76232d92f8ee3e03040","message":"graft-ops upload"}
+PASS the front serves graft-ops' upload of R1 e1f76232d92f8ee3
+EDGE binding, versions read: [{"environment":"production","name":"EDGE","service":"graft-m7h-edge","type":"service"}]
+EDGE binding, beta workers read: [{"environment":"production","name":"EDGE","service":"graft-m7h-edge","type":"service"}]
+(no version read returns props, F288: these show the binding, not its props)
+GET https://git-m7h.graftyard.dev/api/v3/meta (R1 front, graft-ops): 200 {"installed_version":"3.22.0","verifiable_password_authentication":false}
+PASS GET /api/v3/meta 200 after the FrontRoll
+2026-12-11T02:05:36.784Z m7ho = 7370001
+2026-12-11T02:05:54.469Z m7hw = 7370002
+PASS create m7horg/app: 201
+PASS team writers: 201
+PASS m7hw joins writers: 200
+PASS writers get push on m7horg/app: 204
+PASS main protected (ci, one review): 200
+PASS GET /user as m7ho
+PASS GET /user as m7hw
+journey seed exit 0
+PASS POST /repos/m7horg/app/issues: 201 #1
+PASS POST /repos/m7horg/app/issues/1/comments: 201
+PASS GET the issue's comments lists it: 200
+journey issue exit 0
+PASS git clone m7horg/app: 0 
+PASS git push refs/heads/bm7sh-git: 0 
+PASS a second clone sees the pushed head 8b091201e2e9
+journey git exit 0
+F348 row: PASS
+2026-12-11T02:06:41Z
