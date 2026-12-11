@@ -242,9 +242,14 @@ pub struct VaultState {
     pub feed: FeedState,
     pub backfill: BTreeMap<ChainId, Backfill>,
     pub copies: BTreeSet<Copy>,
-    /// The turn of the last copy a pass tried: the next pass starts after it (`in_turns`).
+    /// The turn of the last pack copy a pass tried: the next pass starts its packs after it (`in_turns`).
     #[serde(default)]
     pub copy_turn: Option<Turn>,
+    /// The turn of the last snapshot copy a pass tried: the next pass starts its snapshots after it. Snapshots rotate
+    /// apart from packs (`decisions/DECISIONS.md`, "`vault-snapshot-turns`"), so a pass whose snapshot slots are full
+    /// doesn't carry the rotation past the snapshot turns it couldn't start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snap_turn: Option<Turn>,
     /// GC candidates by pack key (`pack_key`).
     pub gc: BTreeMap<String, Gc>,
     /// Deleted repositories and their `retain_until`, until their packs join `gc`.
@@ -1372,7 +1377,7 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
 
     // Owed copies, a turn at a time. A backfilled repository chain whose index 1 is not read yet may be a fork whose
     // `Genesis` moves the packs it put under its own id to its network: those wait for it.
-    let (turn_before, copying_before) = (st.copy_turn, st.copying.clone());
+    let (turn_before, copying_before) = ((st.copy_turn, st.snap_turn), st.copying.clone());
     let unread: BTreeSet<NetworkId> = st
         .backfill
         .iter()
@@ -1382,30 +1387,36 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
         })
         .collect();
     let ready = || st.copies.iter().filter(|c| !matches!(c, Copy::Pack { network, .. } if unread.contains(network)));
-    let mut owed = in_turns(ready(), st.copy_turn, COPIES_PER_PASS);
+    // `vault-snapshot-turns`: snapshots and packs each go round their own turns, snapshots first in the queue.
+    let snap = |c: &Copy| matches!(c, Copy::Snapshot { .. });
+    let mut owed_snaps = in_turns(ready().filter(|c| snap(c)), st.snap_turn, COPIES_PER_PASS);
+    let mut owed_packs = in_turns(ready().filter(|c| !snap(c)), st.copy_turn, COPIES_PER_PASS);
     let ready_n = ready().count();
-    r.more |= owed.len() < ready_n;
+    let taken = owed_snaps.len() + owed_packs.len();
+    r.more |= taken < ready_n;
     r.held = st.copies.len() - ready_n;
     // A feed or walk past the deadline leaves the copies `COPY_FLOOR_MS`, so an owed turn still moves every pass.
     let copy_until = deadline.max(Timestamp(h.now().0.saturating_add(COPY_FLOOR_MS)));
     r.copy_budget_ms = copy_until.0.saturating_sub(h.now().0);
-    r.copy_stop = match (owed.is_empty(), owed.len() < ready_n) {
+    r.copy_stop = match (taken == 0, taken < ready_n) {
         (true, _) => CopyStop::None,
         (false, true) => CopyStop::Turns,
         (false, false) => CopyStop::Done,
     };
     // The copies a pass stopped go first, ahead of the turns; one no longer owed is dropped with its upload.
-    // Each new copy carries its place in the turns (`in_turns`), a resumed one none.
+    // Each new copy carries its place in its own turns (`in_turns`), a resumed one none.
     let mut queue: VecDeque<(Option<usize>, Copy, Option<Copying>)> = VecDeque::new();
     for p in std::mem::take(&mut st.copying) {
         if st.copies.contains(&p.copy) {
-            owed.retain(|c| *c != p.copy);
+            owed_snaps.retain(|c| *c != p.copy);
+            owed_packs.retain(|c| *c != p.copy);
             queue.push_back((None, p.copy.clone(), Some(p)));
         } else if let Some(u) = &p.upload {
             h.up_abort(&p.key, u).await;
         }
     }
-    queue.extend(owed.into_iter().enumerate().map(|(n, c)| (Some(n), c, None)));
+    queue.extend(owed_snaps.into_iter().enumerate().map(|(n, c)| (Some(n), c, None)));
+    queue.extend(owed_packs.into_iter().enumerate().map(|(n, c)| (Some(n), c, None)));
     // Up to `COPY_PARALLEL` at once, a new one started as each ends, until the deadline. A copy still going then
     // stops at its next part boundary, and every one that stopped is kept to resume. After a failure none starts and
     // those in flight end first, so what they did is kept with the failure.
@@ -1421,9 +1432,8 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
         Copy::Pack { bytes, .. } => (*bytes).min(h.part_bytes() as u64) as usize,
         Copy::Snapshot { .. } => h.part_bytes(),
     };
-    let snap = |c: &Copy| matches!(c, Copy::Snapshot { .. });
     let big = |slot: &Option<Copying>| slot.as_ref().is_some_and(|p| p.len > h.part_bytes() as u64);
-    let (mut flight, mut snaps, mut bigs, mut furthest) = (0, 0, 0, None);
+    let (mut flight, mut snaps, mut bigs, mut furthest) = (0, 0, 0, [None; 2]);
     loop {
         while running.len() < COPY_PARALLEL && failed.is_none() && !queue.is_empty() {
             let waiting = snaps == 0 && queue.iter().any(|(_, c, _)| snap(c));
@@ -1446,6 +1456,12 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
                 r.copy_stop = CopyStop::Budget;
                 break;
             }
+            // The subrequest bound counts what a pass starts, resumed copies too.
+            if r.tried >= COPIES_PER_PASS {
+                r.more = true;
+                r.copy_stop = CopyStop::Turns;
+                break;
+            }
             let (at, c, mut slot) = queue.remove(next).expect("a position in the queue");
             let large = big(&slot);
             flight += held(&c);
@@ -1453,11 +1469,12 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
             bigs += usize::from(large);
             r.tried += 1;
             r.tried_packs += usize::from(matches!(c, Copy::Pack { .. }));
-            // The next pass starts after the furthest new turn started: a resumed copy, or a snapshot that waited
-            // and started behind packs, never moves the rotation back.
-            if at > furthest {
-                furthest = at;
-                st.copy_turn = Some(c.turn());
+            // The next pass starts each rotation after the furthest new turn of it started: a resumed copy, or one that
+            // started behind another the pass skipped, never moves it back.
+            let kind = usize::from(snap(&c));
+            if at > furthest[kind] {
+                furthest[kind] = at;
+                *[&mut st.copy_turn, &mut st.snap_turn][kind] = Some(c.turn());
             }
             running.push(async move {
                 let got = copy::copy(h, &mut slot, &c, copy_until).await;
@@ -1500,8 +1517,10 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
             Ok(Copied::Status(_) | Copied::Suspended) => r.more = true,
         }
     }
-    // A stopped copy the deadline left unstarted stays stopped.
-    st.copying.extend(queue.into_iter().filter_map(|(.., slot)| slot));
+    // A stopped copy the deadline or a slot rule left unstarted stays stopped, ahead of those that ran, so the next
+    // pass resumes it first (`vault-snapshot-turns`): otherwise the copy that ran first runs first again.
+    let waited: Vec<Copying> = queue.into_iter().filter_map(|(.., slot)| slot).collect();
+    st.copying.splice(0..0, waited);
     if let Some(e) = failed {
         // Best effort, as the pass fails anyway.
         if st.copying != copying_before {
@@ -1670,7 +1689,7 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
     if (r.backfilled + r.packs + r.snapshots + r.existed + r.missed + r.probes + r.deleted + r.stripped > 0
         || r.walked + r.backfilled_to > 0
         || (st.walk, st.walked) != (walk_before, walked_before)
-        || st.copy_turn != turn_before
+        || (st.copy_turn, st.snap_turn) != turn_before
         || st.copying != copying_before
         || rewrote
         || r.next.is_none())

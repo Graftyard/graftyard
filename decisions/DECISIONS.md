@@ -16709,3 +16709,30 @@ Ruled by the lead (thread T-01a17bda) on F353. No format, no state change, and `
 **Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_newly_owed_small_snapshot_starts_beside_two_large_ones`: one repository owes three snapshots of 290 parts. After the first pass two are part-way, then 15 networks come to owe 8 packs of 10 parts each, so every pass ends on its budget with packs queued, and another chain owes a single-part snapshot. With the fix the small snapshot is stored within 2 passes, packs move every pass and a large copy still moves. On main it is stored in none of 3 passes. `a_snapshot_backlog_leaves_every_owed_network_its_turn` and `a_snapshot_moves_every_pass_while_packs_are_plentiful` pass unchanged. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutant 35.
 
 **Flip.** If a row shows a newly owed multi-part snapshot waiting 10 passes behind one large copy, start new snapshots ahead of resumed ones. If large snapshots are owed so long that the strip waits on them (`vault-strip-needs-snapshot`), let two run whenever the waiting snapshot is itself large.
+
+### `vault-snapshot-turns`: snapshots and packs go round their own turns, a pass starts at most `COPIES_PER_PASS` copies, and a resumed copy left waiting goes first, 2026-12-11
+
+**Status.** Built at $0 by M7-WP15 on the lead's ruling of 2026-12-11 (T-01a17bda), after vault10 and not deployed into it. No format change. `state/vault` gains `snap_turn`, which an older state reads as none. It amends `vault-snapshot-slots` and `vault-snapshot-big`.
+
+**Decision.** Three changes in the copy loop (`workers/vault/src/lib.rs`, `held_pass`):
+- Snapshot copies and pack copies each go round their own turns (`in_turns`), from `snap_turn` and `copy_turn`. A pass queues its owed snapshots ahead of its owed packs. Each rotation moves past the furthest new turn of its own kind that the pass started.
+- A pass starts at most `COPIES_PER_PASS` copies, its resumed copies counted. Two rotations could otherwise take 40 each.
+- A resumed copy that the deadline or a slot rule left unstarted goes ahead of the copies that ran, so the next pass resumes it first.
+
+**Why.** vault10 (`tests/m7/results/bf87-vault-10.md`) failed BF-87's try rule by the full count. Snapshot chains went up to 62 passes untried (`repo:17694720`, 03:21:28 to 04:30:32Z), and 27 snapshot chains went 10 or more. Two paths caused it:
+- **One rotation over both kinds.** Every network's turn sorts before every chain's. A pass whose budget ended with packs queued started a snapshot or two at the front of the chain turns, and the packs after them, and the next pass began after those packs. So every lap started the snapshots of the lowest chain ids, and the highest went untried until the packs ran out. From 03:21Z, 61 of 73 passes ended on their budget, with 36 to 82 turns owed.
+- **Resumed copies a slot rule held back went behind those that ran.** With three resumed large snapshots, the same two ran first every pass and the third never moved. The randomized test below found this path: on the first version of this fix, seed 16 left `repo:2`'s large snapshot at 20 parts. vault10 had at most two large copies at once and started the third new, not resumed, so this path probably did not arise there [inference: from the 2-minute samples].
+
+**What it beat.**
+- **Pinning `copy_turn` at the first turn a pass could not start.** One snapshot that may not start would then hold every turn behind it, which is the head-of-line block `vault-snapshot-slots` removed.
+- **A larger `FLIGHT_BYTES` or `SNAPSHOT_SLOTS`.** As in `vault-snapshot-slots`: more large copies would fill them.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`:
+- `a_high_chain_s_snapshot_is_reached_while_packs_and_low_chains_owe_more`: one large snapshot, 50 networks owing packs past every pass's budget, 10 low chains owing 8 small snapshots each, and 5 high chains owing one each. On main `9d4513ff` no high chain's snapshot is stored in 12 passes. With the fix each is stored within 10.
+- `the_copy_scheduler_tries_every_owed_turn_within_10_passes` runs `fairness_seed` over seeds 0 to 199 (`VAULT_FAIR_SEEDS=a..b` for others). Each seed is 24 passes of a random mix: 0 to 3 large snapshots, small snapshots on low and high chain ids, 10 to 80 networks owing packs, budgets at the floor or the full share, and turns newly owed mid-run. It asserts that every owed turn is tried within 10 passes, that a large snapshot moves within 6, and that a pass starts at most `COPIES_PER_PASS` copies. Of seeds 0 to 199, main `9d4513ff` fails 54 (seed 0: `net:173`; seed 3: a large snapshot that doesn't move). `f83be8fa`, `vault-snapshot-slots` alone, fails 75 (seeds 0, 3, 6, 16). `272960b7`, before it, fails 3 (seeds 73, 103 and 177, all networks). The fix fails none.
+- Over seeds 0 to 9,999, the fix fails 9 (3898, 4032, 4218, 5137, 5154, 5238, 6732, 8896, 9670). Each is a pack network with about 65 turns owed and 10 to 20 of 24 passes at the 5 s floor. A floor pass tries about 9 packs, about 3 of them resumed, so a lap takes about 10.8 passes [inference: from the seeds' pass lines]. That is the floor's capacity, not a scheduling path, and is left open with the lead.
+- `a_snapshot_moves_every_pass_while_packs_are_plentiful` now also owes its snapshot after six long packs are part-way. Now that snapshots queue first, that case is what still tests the slot the packs leave a waiting snapshot.
+- The earlier cases pass unchanged: `a_snapshot_backlog_leaves_every_owed_network_its_turn`, `a_newly_owed_small_snapshot_starts_beside_two_large_ones`, and `a_copy_larger_than_a_pass_resumes_where_the_last_pass_stopped` (now order-free).
+- `tests/m0carried/plant372.py`, mutants 36 to 38. `tests/vaultbed/run.sh` passes.
+
+**Flip.** If a hosted row shows a pack network 10 passes untried while the copies sit at the floor with more than about 60 turns owed, raise `COPY_FLOOR_MS`, or take the floor's copies round the pack turns before resuming. If snapshot chains still go 10 passes untried, give snapshots a share of `COPIES_PER_PASS` rather than queueing them first.
