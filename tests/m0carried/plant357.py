@@ -4,7 +4,9 @@ dump's budget counts the rows' own bytes again (main's rule, so a 64 KiB-blob ti
 `ROWS_BYTES_MAX`), counts the packed JSON without its escapes, a voting follower streams any number of dumps up to
 `HEAVY_READS` (main's rule), a learner is held to the follower's one dump, and the git data API's writes read the whole
 tiers again. F353 (mutants 5 to 8): a credential shard the leader could not read renders 401 again, loses its
-`retry-after`, refuses a push 401, or reads as `Unauthorized` at the edge. Plants one mutant at a time, runs the tests that guard it, and restores the file byte for byte. Each line
+`retry-after`, refuses a push 401, or reads as `Unauthorized` at the edge. F334's search cut (mutants 9 to 12): an
+issue's entry kept across a title change, a changed entry written without its delete, the last `wrote` of a batch
+taken as the entry's text, or a row with no `wrote` taken as having no entry. Plants one mutant at a time, runs the tests that guard it, and restores the file byte for byte. Each line
 prints CAUGHT, MISSED, or DID NOT COMPILE. Run from the repository root:
 
     python3 tests/m0carried/plant357.py          # every mutant
@@ -27,6 +29,8 @@ IDENT = 'workers/edge/src/ident.rs'
 NOTREAD_T = ['cargo', 'test', '-q', '-p', 'graftyard-api', '--test', 'surfaces', '--', 'an_unread_credential_shard']
 PUSH_T = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', '--', 'an_unread_credential_shard']
 IDENT_T = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', '--', 'an_unread_credential_shard']
+TIER = 'workers/site/src/tier.rs'
+SEARCH_T = ['cargo', 'test', '-q', '-p', 'graftyard-site', '--lib', '--', 'search_holds_the_same_index']
 
 MUTANTS = [
     ("main's budget: a dump counts the rows' own bytes", HOSTED,
@@ -57,6 +61,19 @@ MUTANTS = [
      '"the leader could not read {c}, so the push was not decided; retry"), 401)', PUSH_T),
     ("F353: the edge reads NotRead as Unauthorized, so its callers answer 401", IDENT,
      '    if e.starts_with("Unauthorized(NotRead(") {', '    if e.is_empty() {', IDENT_T),
+    # F334's search cut (`decisions/DECISIONS.md`, "`search-diff`"): each leaves an index that differs from the old
+    # build's.
+    ("search-diff: an issue's entry is kept when only its title changed", TIER,
+     '    if had.as_ref() == Some(&now) {',
+     '    if had.as_ref().map(|h| h.as_ref().map(|x| &x.1)) == Some(now.as_ref().map(|x| &x.1)) {', SEARCH_T),
+    ("search-diff: a changed entry is written without deleting the old one", TIER,
+     '    if had != Some(None) {', '    if had.is_none() {', SEARCH_T),
+    ("search-diff: the last wrote of a batch, not the first, says what the entry holds", TIER,
+     '            self.0.entry((table.to_owned(), key.to_vec())).or_insert(Some(old.cloned()));',
+     '            self.0.insert((table.to_owned(), key.to_vec()), Some(old.cloned()));', SEARCH_T),
+    ("search-diff: a row buffered with no wrote is taken as having had no entry", TIER,
+     '            self.0.entry((table.to_owned(), key.to_vec())).or_insert(None);',
+     '            self.0.entry((table.to_owned(), key.to_vec())).or_insert(Some(None));', SEARCH_T),
 ]
 
 
