@@ -70,12 +70,15 @@ pub fn generation() -> u64 {
 
 /// Runs the statements in one `storage.transactionSync`, which workers-rs 0.8.7 does not bind.
 pub fn commit_tx(storage: &worker::Storage, stmts: Vec<Stmt>) -> std::result::Result<(), String> {
+    // Cleared first: an empty flush writes nothing, and `Host::flush` would read the transaction before it again
+    // (`/stats` `rowsBy` counted one comment's statements 57 times on an idle bed; `tests/m7/results/m7-wp4-bf62.md`,
+    // "F0 to F3 and the search cut").
+    LAST.with(|l| l.borrow_mut().clear());
     if stmts.is_empty() {
         return Ok(());
     }
     // Counted before it runs, so a memo never outlives a transaction that failed partway.
     GENERATION.with(|g| g.set(g.get() + 1));
-    LAST.with(|l| l.borrow_mut().clear());
     let sql = storage.sql();
     let raw: &JsValue = storage.as_raw().as_ref();
     let f = js_sys::Reflect::get(raw, &JsValue::from_str("transactionSync"))
