@@ -13,7 +13,8 @@
 # repository. Needs the site build in workers/site/build, the test-faults vault build in ~/.graft-$RUN/vaultbuild,
 # target/release/graftyard, and ROW_REPO (m2b/$NAME's id) in ~/.graft-$RUN/row.env; with none there, the row creates
 # m2b/$NAME and writes it (row 9). Row 9 also stops on clause 1's fail or any `lost` pass, and ends only once the
-# vault's feed is past the row chain's last GC run.
+# vault's feed is past the row chain's last GC run. TO_HARD=1 (vault11, a confirmation row judged on the try rule)
+# skips every early end, so the row runs to its hard stop or its spend stop.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
 RUN=${RUN:-bf87v}
@@ -189,7 +190,7 @@ while :; do
     say "stripped: ${stripped:-none}"
     # And once the vault holds the row repository's owner row, whose `Names` shard the restore plan needs to keep it:
     # carried by the feed, or filled to its commit by the chain list's walk (F342, `listed`).
-    if [ -n "$stripped" ] && jq -e --arg o "$OWNER_CHAIN" '(.copies | length) == 0 and (.copying // [] | length) == 0
+    if [ -z "${TO_HARD:-}" ] && [ -n "$stripped" ] && jq -e --arg o "$OWNER_CHAIN" '(.copies | length) == 0 and (.copying // [] | length) == 0
         and (.feed.cursors[$o] != null or (.listed // {})[$o] != null) and .backfill[$o] == null' "$W/state.json" >/dev/null; then
       [ $done_at = 0 ] && done_at=$(date +%s)
       # One more probe round after the strip, for the restore plan and the log read.
@@ -199,7 +200,9 @@ while :; do
     # snapshot copies and its network's packs, owed or in flight) at 0, then a restore plan over the vault holds every
     # one with none of them stuck. The plan runs beside the loop (its first pull takes about 45 minutes),
     # incrementally, and again at most every 20 minutes.
-    if [ -n "${SNAP_REPOS:-}" ]; then
+    if [ -n "${TO_HARD:-}" ]; then
+      :
+    elif [ -n "${SNAP_REPOS:-}" ]; then
       [ -f "$W/plan.rc" ] && [ "$(cat "$W/plan.rc")" = 0 ] && { say "every row repository is in the restore plan, none of them stuck"; exit 0; }
       # Row 9: and the vault's feed past the row chain's last GC run, so 0 owed is after that run's live pack.
       lastgc=$(jq -R 'fromjson? | .gc.runs[]?.i' "$O/watch.jsonl" 2>/dev/null | sort -n | tail -1)
