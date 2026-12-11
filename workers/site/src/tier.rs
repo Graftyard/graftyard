@@ -110,8 +110,43 @@ pub fn memo_isolate_bytes() -> usize {
 }
 
 /// How a sealed row is indexed for search: the statements that bring the FTS5 tables under the tier's prefix in line
-/// with it.
-pub type Fts = fn(pre: &str, table: &str, key: &Key, row: Option<&Stored>) -> Vec<Stmt>;
+/// with it, given the row the search entry was last brought in line with (`SearchKeep::before`), if known.
+pub type Fts =
+    fn(pre: &str, table: &str, key: &Key, before: Option<Option<&Stored>>, row: Option<&Stored>) -> Vec<Stmt>;
+
+/// The tables `search_in` indexes.
+const SEARCHED: [&str; 2] = ["issue", "comment"];
+
+/// F334's statement cut (`decisions/DECISIONS.md`, "`search-diff`"): for each searched row buffered since the last
+/// seal, the row its search entry stands for, so `search_in` writes the entry only when its text changed. A comment
+/// bumps its issue's `comments` and leaves the issue's entry alone, and a new comment deletes no entry.
+/// - `apply` tells `Store::wrote` each row's value before the change; the first a batch hears for a row is the one
+///   its entry holds, since every earlier batch's search statements run before this one's.
+/// - A row buffered with no `wrote` first (a snapshot's restore, a load) is unknown, and `search_in` deletes and
+///   inserts its entry as before. So is every row left buffered across a reset swap, which replaces the entries.
+#[derive(Default)]
+pub struct SearchKeep(BTreeMap<(String, Key), Option<Option<Stored>>>);
+
+impl SearchKeep {
+    /// `Store::wrote`.
+    pub fn wrote(&mut self, table: &str, key: &[Val], old: Option<&Stored>) {
+        if SEARCHED.contains(&table) {
+            self.0.entry((table.to_owned(), key.to_vec())).or_insert(Some(old.cloned()));
+        }
+    }
+
+    /// A row was buffered (`Store::put`, `Store::delete`).
+    pub fn buffered(&mut self, table: &str, key: &[Val]) {
+        if SEARCHED.contains(&table) {
+            self.0.entry((table.to_owned(), key.to_vec())).or_insert(None);
+        }
+    }
+
+    /// The row a buffered row's search entry stands for: `None` when unknown.
+    pub fn before(&self, table: &str, key: &Key) -> Option<Option<&Stored>> {
+        self.0.get(&(table.to_owned(), key.clone())).and_then(Option::as_ref).map(Option::as_ref)
+    }
+}
 
 /// M7-WP17's reset swap on a handle (`TierStore::replace_tables`): content tables replaced by the prepared tables under
 /// `pre`. Until the input's transaction runs, reads of those tables go to the prepared ones; `seal` emits the renames
@@ -135,6 +170,8 @@ struct Inner {
     /// Batches sealed into statements whose transaction has not run, oldest first.
     sealed: Vec<Rows>,
     fts: Option<Fts>,
+    /// What each searched row in `open` was before (`SearchKeep`).
+    search: SearchKeep,
     /// A read SQLite refused, with its cause: everything read since may be missing rows. Reads borrow `Inner`
     /// shared, so this has its own cell.
     lost: RefCell<Option<String>>,
@@ -592,6 +629,7 @@ impl TierSql {
             loaded: true,
             sealed: Vec::new(),
             fts,
+            search: SearchKeep::default(),
             lost: RefCell::new(None),
             #[cfg(feature = "test-faults")]
             fail_read: std::cell::Cell::new(false),
@@ -705,6 +743,7 @@ impl TierSql {
             stmts.extend(swap_stmts(tier, prefix, sw.pre, &sw.tables, &all).into_iter().map(|q| (q, vec![])));
         }
         let open = std::mem::take(&mut inner.open);
+        let before = std::mem::take(&mut inner.search);
         let t = named_table(inner.prefix, inner.tier);
         inner.named.seal(&t, stmts);
         if open.is_empty() {
@@ -713,7 +752,7 @@ impl TierSql {
         for ((table, key), row) in &open {
             stmts.push(inner.write_stmt(table, key, row.as_ref()));
             if let Some(f) = inner.fts {
-                stmts.extend(f(inner.prefix, table, key, row.as_ref()));
+                stmts.extend(f(inner.prefix, table, key, before.before(table, key), row.as_ref()));
             }
         }
         inner.sealed.push(open);
@@ -1086,17 +1125,21 @@ impl Store for TierSql {
         assert_eq!(key.len(), inner.arity(table), "a {table} key's columns");
         assert!(!key.contains(&Val::Null), "a fold key holds no NULL");
         inner.named.touched(table);
+        inner.search.buffered(table, &key);
         inner.open.insert((table.to_owned(), key), Some(row));
     }
 
     fn delete(&mut self, table: &str, key: &[Val]) {
         let mut inner = self.0.borrow_mut();
         inner.named.touched(table);
+        inner.search.buffered(table, key);
         inner.open.insert((table.to_owned(), key.to_vec()), None);
     }
 
     fn wrote(&mut self, table: &str, key: &[Val], old: Option<&Stored>, new: Option<&Stored>) {
-        self.0.borrow_mut().named.wrote(table, key, old, new);
+        let mut inner = self.0.borrow_mut();
+        inner.named.wrote(table, key, old, new);
+        inner.search.wrote(table, key, old);
     }
 
     fn applied(&mut self, index: Index) {
@@ -1185,6 +1228,8 @@ impl TierStore for TierSql {
         for b in &mut i.sealed {
             b.retain(|(t, _), _| !set.contains(t));
         }
+        // The search entries are the prepared tier's from here, so no row's earlier text says what they hold.
+        i.search = SearchKeep::default();
         *i.memo.borrow_mut() = Memo::fresh();
         i.named = NamedKeep { dirty: true, ..NamedKeep::default() };
         i.swaps.push(Swap { pre, tables: set, sealed: false });
@@ -1230,38 +1275,50 @@ pub fn tiers_in(sql: &SqlStorage, pre: &'static str, fts: bool) -> worker::Resul
 /// The FTS5 rows for a metadata row: an issue's or pull request's title and body under its number, a comment's body
 /// under its id. A contentless table deletes by rowid, so each write replaces the rowid's entry. A split parent's
 /// slimmed text (`graftyard_git::split::SLIMMED`) is indexed on the metadata child, which holds it, not here.
-fn search_in(pre: &str, table: &str, key: &Key, row: Option<&Stored>) -> Vec<Stmt> {
+/// With `before` known (`SearchKeep`), a row whose indexed text is unchanged writes nothing, and a row that had no
+/// entry deletes none; otherwise the entry is deleted and written again.
+fn search_in(pre: &str, table: &str, key: &Key, before: Option<Option<&Stored>>, row: Option<&Stored>) -> Vec<Stmt> {
     let (issue, comment) = fts_names(pre);
     let (fts, id) = match (table, key.first()) {
         ("issue", Some(Val::Int(n))) => (issue, *n),
         ("comment", Some(Val::Int(n))) => (comment, *n),
         _ => return Vec::new(),
     };
-    let rec = |r: &Stored| match r.cols.first() {
-        Some(Val::Blob(b)) => Some(b.clone()),
-        _ => None,
-    };
-    let mut out: Vec<Stmt> =
-        vec![(leak(format!("DELETE FROM {fts} WHERE rowid = ?")), vec![SqlStorageValue::Integer(id)])];
-    let Some(b) = row.and_then(rec) else { return out };
-    if table == "issue" {
-        let r: graftyard_git::tiers::IssueRow = postcard::from_bytes(&b).expect("an issue row");
-        let body = if &*r.body == graftyard_git::split::SLIMMED { "" } else { &r.body };
-        out.push((
+    let now = search_text(table, row);
+    let had = before.map(|b| search_text(table, b));
+    if had.as_ref() == Some(&now) {
+        return Vec::new();
+    }
+    let mut out: Vec<Stmt> = Vec::new();
+    if had != Some(None) {
+        out.push((leak(format!("DELETE FROM {fts} WHERE rowid = ?")), vec![SqlStorageValue::Integer(id)]));
+    }
+    match now {
+        Some((Some(title), body)) => out.push((
             leak(format!("INSERT INTO {fts} (rowid, title, body) VALUES (?, ?, ?)")),
-            vec![SqlStorageValue::Integer(id), r.title.to_string().into(), body.into()],
-        ));
-    } else {
-        let r: graftyard_git::tiers::CommentRow = postcard::from_bytes(&b).expect("a comment row");
-        if &*r.body == graftyard_git::split::SLIMMED {
-            return out;
-        }
-        out.push((
+            vec![SqlStorageValue::Integer(id), title.into(), body.into()],
+        )),
+        Some((None, body)) => out.push((
             leak(format!("INSERT INTO {fts} (rowid, body) VALUES (?, ?)")),
-            vec![SqlStorageValue::Integer(id), r.body.to_string().into()],
-        ));
+            vec![SqlStorageValue::Integer(id), body.into()],
+        )),
+        None => {}
     }
     out
+}
+
+/// The text a searched row's FTS5 entry holds: an issue's title and body (a slimmed body as empty), a comment's body;
+/// `None` for no entry (no row, or a slimmed comment).
+fn search_text(table: &str, row: Option<&Stored>) -> Option<(Option<String>, String)> {
+    let Some(Val::Blob(b)) = row?.cols.first() else { return None };
+    if table == "issue" {
+        let r: graftyard_git::tiers::IssueRow = postcard::from_bytes(b).expect("an issue row");
+        let body = if &*r.body == graftyard_git::split::SLIMMED { "" } else { &r.body };
+        Some((Some(r.title.into()), body.into()))
+    } else {
+        let r: graftyard_git::tiers::CommentRow = postcard::from_bytes(b).expect("a comment row");
+        (&*r.body != graftyard_git::split::SLIMMED).then(|| (None, r.body.into()))
+    }
 }
 
 #[cfg(test)]
@@ -1535,5 +1592,253 @@ mod tests {
         };
         assert!(left.is_empty(), "{left:?}");
         assert_eq!(keys(&issue(other)), [3], "another reset's tables stay");
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use std::collections::BTreeMap;
+
+    use graftyard_fold::{Key, MemStore, Store, Stored};
+    use graftyard_git::issues::{CommentEvent, CommentId, CommentTarget, IssueCapture, IssueChange, IssueNumber};
+    use graftyard_git::repo::RepoEvent;
+    use graftyard_git::tiers::RepoTiers;
+    use graftyard_raft::{EntryBody, Format, LogEntry, PREV_ZERO, Term, TierSet, digest};
+    use graftyard_types::{AccountId, DbId, Index, RepoId, Tier, Timestamp};
+    use smallvec::SmallVec;
+    use worker::SqlStorageValue;
+
+    use super::{SearchKeep, ddl, search_in};
+
+    /// A metadata tier the way `TierSql` buffers it, over a `MemStore`: each input's rows and, with `keep`, what
+    /// `wrote` said they were, sealed into its search statements and run against the tier's own FTS5 tables.
+    struct Member {
+        rows: MemStore,
+        open: BTreeMap<(String, Key), Option<Stored>>,
+        /// `None` is the build before the cut: every searched row is unknown, so its entry is deleted and written.
+        keep: Option<SearchKeep>,
+        db: rusqlite::Connection,
+        /// The search statements each seal ran.
+        stmts: Vec<usize>,
+    }
+
+    impl Store for Member {
+        fn get(&self, table: &str, key: &[graftyard_fold::Val]) -> Option<Stored> {
+            self.rows.get(table, key)
+        }
+        fn put(&mut self, table: &str, key: Key, row: Stored) {
+            if let Some(k) = &mut self.keep {
+                k.buffered(table, &key);
+            }
+            self.open.insert((table.to_owned(), key.clone()), Some(row.clone()));
+            self.rows.put(table, key, row);
+        }
+        fn delete(&mut self, table: &str, key: &[graftyard_fold::Val]) {
+            if let Some(k) = &mut self.keep {
+                k.buffered(table, key);
+            }
+            self.open.insert((table.to_owned(), key.to_vec()), None);
+            self.rows.delete(table, key);
+        }
+        fn scan(&self, table: &str, from: &[graftyard_fold::Val], limit: usize) -> Vec<(Key, Stored)> {
+            self.rows.scan(table, from, limit)
+        }
+        fn wrote(&mut self, table: &str, key: &[graftyard_fold::Val], old: Option<&Stored>, _: Option<&Stored>) {
+            if let Some(k) = &mut self.keep {
+                k.wrote(table, key, old);
+            }
+        }
+    }
+
+    impl Member {
+        fn new() -> Member {
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            for q in ddl(&graftyard_git::tiers::METADATA, "").iter().filter(|q| q.contains("fts5")) {
+                db.execute(q, []).unwrap();
+            }
+            Member { rows: MemStore::default(), open: BTreeMap::new(), keep: None, db, stmts: Vec::new() }
+        }
+
+        /// One input's seal and transaction: `TierSql::seal`'s search statements, run.
+        fn seal(&mut self) {
+            let open = std::mem::take(&mut self.open);
+            let keep = self.keep.as_mut().map(std::mem::take);
+            let mut n = 0;
+            for ((t, k), row) in &open {
+                let before = keep.as_ref().and_then(|s| s.before(t, k));
+                for (q, a) in search_in("", t, k, before, row.as_ref()) {
+                    let a: Vec<rusqlite::types::Value> = a
+                        .into_iter()
+                        .map(|v| match v {
+                            SqlStorageValue::Integer(i) => rusqlite::types::Value::Integer(i),
+                            SqlStorageValue::String(s) => rusqlite::types::Value::Text(s),
+                            other => panic!("{other:?}"),
+                        })
+                        .collect();
+                    self.db.execute(q, rusqlite::params_from_iter(a)).unwrap();
+                    n += 1;
+                }
+            }
+            self.stmts.push(n);
+        }
+
+        /// The index itself: every (table, term, rowid, column, offset) it holds, from `fts5vocab`.
+        fn index(&self) -> Vec<(String, String, i64, String, i64)> {
+            let mut out = Vec::new();
+            for t in ["m_issue_fts", "m_comment_fts"] {
+                self.db
+                    .execute(&format!("CREATE VIRTUAL TABLE IF NOT EXISTS v_{t} USING fts5vocab({t}, 'instance')"), [])
+                    .unwrap();
+                let mut st =
+                    self.db.prepare(&format!("SELECT term, doc, col, offset FROM v_{t} ORDER BY 1, 2, 3, 4")).unwrap();
+                let rows =
+                    st.query_map([], |r| Ok((t.to_owned(), r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+                out.extend(rows.map(Result::unwrap));
+            }
+            out
+        }
+
+        fn search(&self, t: &str, q: &str) -> Vec<i64> {
+            let mut st = self.db.prepare(&format!("SELECT rowid FROM {t} WHERE {t} MATCH ? ORDER BY rowid")).unwrap();
+            st.query_map([q], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        }
+    }
+
+    const OWNER: AccountId = AccountId(DbId(9));
+
+    fn opened(n: u32, title: &str, body: &str) -> RepoEvent {
+        let capture = IssueCapture {
+            id: DbId(1_000 + i64::from(n)),
+            author: Some(OWNER),
+            title: title.into(),
+            body: body.into(),
+            labels: SmallVec::new(),
+            assignees: SmallVec::new(),
+        };
+        RepoEvent::IssueOpened { n: IssueNumber(n), capture }
+    }
+
+    fn commented(id: i64, on: u32, body: &str) -> RepoEvent {
+        RepoEvent::Comment(CommentEvent::Created {
+            id: CommentId(DbId(id)),
+            on: CommentTarget::Issue(IssueNumber(on)),
+            author: Some(OWNER),
+            body: body.into(),
+            reply_to: None,
+        })
+    }
+
+    fn changed(n: u32, change: IssueChange) -> RepoEvent {
+        RepoEvent::IssueChanged { n: IssueNumber(n), change, actor: Some(OWNER) }
+    }
+
+    /// The history, as the inputs that apply it: each input's entries, each entry's events.
+    fn history() -> Vec<Vec<Vec<RepoEvent>>> {
+        let edit = |id: i64, body: &str| {
+            RepoEvent::Comment(CommentEvent::Edited { id: CommentId(DbId(id)), body: body.into(), actor: Some(OWNER) })
+        };
+        let gone = |id: i64| RepoEvent::Comment(CommentEvent::Deleted { id: CommentId(DbId(id)), actor: Some(OWNER) });
+        let close = IssueChange::State { open: false, reason: None };
+        vec![
+            vec![vec![
+                opened(1, "merge queue stalls", "the queue never lands"),
+                opened(2, "webhook retries", "deliveries time out"),
+            ]],
+            // A comment bumps its issue's count: the issue's text did not change.
+            vec![vec![commented(101, 1, "first reply about the queue")]],
+            // Two inputs' worth in one: an issue opened and commented on, and two comments, before one seal.
+            vec![
+                vec![commented(102, 1, "second reply"), commented(103, 2, "a webhook reply")],
+                vec![opened(3, "lonely issue", "nobody answers"), commented(104, 3, "an answer at last")],
+            ],
+            // A title change, a comment edited twice in one seal, a comment deleted.
+            vec![
+                vec![changed(1, IssueChange::Title("merge queue hangs".into()))],
+                vec![edit(101, "an edited reply")],
+                vec![edit(101, "an edited reply again"), gone(103)],
+            ],
+            // A body change, then an issue closed and a comment on it (both leave its text alone).
+            vec![vec![changed(2, IssueChange::Body("deliveries retry forever".into()))]],
+            vec![vec![changed(1, close)], vec![commented(105, 1, "closing remark")]],
+            // A comment edited and back again in one seal: its entry already holds that text, so nothing is written.
+            vec![vec![edit(102, "second reply, amended")], vec![edit(102, "second reply")]],
+        ]
+    }
+
+    fn entry(index: u64, prev: graftyard_types::Digest, evs: Vec<RepoEvent>) -> LogEntry<RepoEvent> {
+        LogEntry {
+            term: Term(2),
+            index: Index(index),
+            prev,
+            format: Format { family: 0x20, version: 3 },
+            tiers: TierSet::CORE.union(TierSet::METADATA),
+            at: Timestamp(1_700_000_000_000 + index),
+            requests: SmallVec::new(),
+            extend: None,
+            body: EntryBody::Events(evs),
+        }
+    }
+
+    /// Applies the history to `m`, the cut taking effect from input `cut` (`usize::MAX`: never).
+    fn build(m: &mut Member, cut: usize) {
+        let tiers = RepoTiers { repo: RepoId(DbId(43)), owner: OWNER };
+        let (mut index, mut prev) = (0, PREV_ZERO);
+        for (i, input) in history().into_iter().enumerate() {
+            if i == cut {
+                m.keep = Some(SearchKeep::default());
+            }
+            for evs in input {
+                index += 1;
+                let e = entry(index, prev, evs);
+                graftyard_fold::apply(&tiers, m, Tier::Metadata, &e).unwrap();
+                prev = digest(&e);
+            }
+            m.seal();
+        }
+        // A row written other than by `apply`, as a snapshot's restore writes it: no `wrote`, so its entry's text is
+        // unknown and is replaced.
+        let mut row = graftyard_git::tiers::get_rec::<graftyard_git::tiers::CommentRow>(
+            &m.rows,
+            "comment",
+            &[graftyard_fold::Val::Int(104)],
+        )
+        .unwrap();
+        row.body = "a restored answer".into();
+        let cols = vec![graftyard_fold::Val::Blob(postcard::to_allocvec(&row).unwrap().into())];
+        m.put("comment", vec![graftyard_fold::Val::Int(104)], Stored { written: Index(index), cols });
+        m.seal();
+    }
+
+    /// F334's search cut (`decisions/DECISIONS.md`, "`search-diff`"): a member indexing only changed text holds the
+    /// same index, term for term, as one that rewrote every entry, whether it ran the cut from the start or took it
+    /// on over an index the build before it wrote, and the searches answer as the history says. A comment writes
+    /// only its own entry.
+    #[test]
+    fn search_holds_the_same_index_with_or_without_the_cut() {
+        let (mut old, mut new, mut upgraded) = (Member::new(), Member::new(), Member::new());
+        build(&mut old, usize::MAX);
+        build(&mut new, 0);
+        build(&mut upgraded, 3);
+        let want = old.index();
+        assert!(!want.is_empty());
+        assert_eq!(new.index(), want, "the cut from the start");
+        assert_eq!(upgraded.index(), want, "the cut over the old build's index");
+        for m in [&old, &new, &upgraded] {
+            assert_eq!(m.search("m_issue_fts", "hangs"), [1]);
+            assert_eq!(m.search("m_issue_fts", "stalls"), Vec::<i64>::new(), "the old title left the index");
+            assert_eq!(m.search("m_issue_fts", "forever"), [2]);
+            assert_eq!(m.search("m_issue_fts", "time"), Vec::<i64>::new(), "the old body left the index");
+            assert_eq!(m.search("m_issue_fts", "queue"), [1]);
+            assert_eq!(m.search("m_comment_fts", "again"), [101]);
+            assert_eq!(m.search("m_comment_fts", "first"), Vec::<i64>::new());
+            assert_eq!(m.search("m_comment_fts", "webhook"), Vec::<i64>::new(), "a deleted comment left the index");
+            assert_eq!(m.search("m_comment_fts", "reply"), [101, 102]);
+            assert_eq!(m.search("m_comment_fts", "amended"), Vec::<i64>::new());
+            assert_eq!(m.search("m_comment_fts", "answer"), [104]);
+        }
+        // The comment on #1: the old build deletes and writes both entries; the cut writes the comment's alone.
+        assert_eq!((old.stmts[1], new.stmts[1]), (4, 1));
+        // Closing #1 and a comment on it: only the comment's insert. An edit undone in the same seal: nothing.
+        assert_eq!((new.stmts[5], new.stmts[6]), (1, 0));
     }
 }

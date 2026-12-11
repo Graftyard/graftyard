@@ -16736,3 +16736,28 @@ Ruled by the lead (thread T-01a17bda) on F353. No format, no state change, and `
 - `tests/m0carried/plant372.py`, mutants 36 to 38. `tests/vaultbed/run.sh` passes.
 
 **Flip.** If a hosted row shows a pack network 10 passes untried while the copies sit at the floor with more than about 60 turns owed, raise `COPY_FLOOR_MS`, or take the floor's copies round the pack turns before resuming. If snapshot chains still go 10 passes untried, give snapshots a share of `COPIES_PER_PASS` rather than queueing them first.
+
+### `search-diff`: a metadata row's search entry is written only when its text changes, and a new row deletes no entry, 2026-12-11
+
+**Status.** The lead's GO (thread T-01a17bda, 2026-12-11) for the storage half of F334's read-path design, built at $0 on branch `f354-search`. It ships to production only through a site day; merged, not deployed. No format version, R number, new class or new account.
+
+**Decision.** `TierSql::seal` writes an issue's or comment's FTS5 entry (`m_issue_fts`, `m_comment_fts`) only when its indexed text changed: an issue's title and body, a comment's body (`workers/site/src/tier.rs`, `search_in`, `search_text`). It learns each buffered row's earlier value from `Store::wrote`, which `apply` already calls before every change (`SearchKeep`), so it reads nothing more.
+- Same text before and after: no statement. A comment bumps its issue's `comments` and `updated` and leaves the issue's entry alone; so do a state change, a lock and a draft flip.
+- A row that had no entry (a new issue or comment, a slimmed comment): an insert and no delete.
+- Otherwise: the delete and insert as before.
+- A row buffered with no `wrote` first (a snapshot install's rows, `crate::load`), and every row of a reset swap's tables, is unknown and gets the delete and insert as before. The lazy metadata load replays the log through `apply`, so it calls `wrote` like any entry; a split child writes no search rows.
+
+**Why.** F334's statement budget (`tests/m7/results/m7-wp4-bf62.md`, "F354 in the bed", and the F334 design artifact): a 7 GB leader's storage must take under about 20 ms a command at 50/s, and its confirm costs about 1 ms a statement. The issue rewrite each comment causes re-indexed the issue every time, and every new comment issued a contentless delete that matched nothing. On the bed's F1 load (BF-62's mix at 4/s, no git steps), the leader ran 14.2 statements an answered command, 3.95 of them FTS5 (28%).
+
+**No activation point is needed, and replay is unchanged.** `decide` is untouched, and so is every fold row, `fold_digest`, snapshot and log entry: the change is in the apply side's derived index only (`design/SHARED.md`, "Derived indexes are not stored formats"). Every follower's verify and every view replica's replay decides committed history exactly as before, so AGENTS.md's replay rule has no new refusal to replay. Members on either build serve search from the same index content: the old build's delete and insert of unchanged text leaves the same terms, documents and positions as writing nothing, and a member that takes this build over an index the old build wrote keeps it exact from its first seal.
+
+**What it beat.**
+- **Skip the issue's rewrite in `touch` itself.** The issue row's `comments` and `updated` change, so the row must be written; only its search entry need not be.
+- **Read the stored entry before deciding.** A contentless FTS5 table returns no text, and a read per row costs what the cut saves.
+- **A separate `comments` table outside the issue row.** A fold schema change, which is a refold and a release of its own (`design/SHARED.md`, "Schema change is a refold").
+
+**Evidence.**
+- [measured, native, $0] `workers/site/src/tier.rs`, `search_holds_the_same_index_with_or_without_the_cut`: one history (issues opened, commented on, retitled, re-bodied, closed; comments edited, deleted, edited and undone within one seal; a row restored without `wrote`) applied through `graftyard_fold::apply` and sealed into real FTS5 tables three ways: the old build throughout, this build throughout, and the old build for three inputs, then this one. The three indexes are equal term for term, document and offset (`fts5vocab` `instance`), and twelve searches answer as the history says. A comment writes 1 search statement against the old build's 4. `tests/m0carried/plant357.py`, mutants 9 to 12.
+- [measured, bed, $0, scaled] `tests/m7/results/m7-wp4-bf62.md`, "F0 to F3 and the search cut": on F1's knobs at 4/s, BF-62's mix without git steps, the leader ran 14.24 statements an answered command on main's code and 11.94 with the cut; FTS5 fell from 3.95 to 1.11, and no other kind lost a statement. About 2.8 ms a command at the stand-in's 1 ms a statement.
+
+**Flip.** If a read path is found that serves search from text the fold rows do not hold, or an `apply` writer is found that buffers a searched row's change without calling `wrote` first and with an entry that differs from the row's earlier text, this skip is wrong for it: give that writer `wrote`, or drop the skip for its table.
