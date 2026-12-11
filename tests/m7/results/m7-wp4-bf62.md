@@ -4080,3 +4080,131 @@ amp orb service start m7full --command 'cd <repo> && P=graft-m7full SERVICE=m7fu
 - **`after`** checks the bodies, the follower's summary (above), deliveries in order (from the client's `pairs.json`), LF-17's line,
   and that each member is under half its size before the split. Its 100-row `metaHalf` sample remains beside the
   whole-table check.
+
+## BF-62's full row on graft-m7full: stopped in the load, the leader churns at 50/s on a 7 GB member (2026-12-11, main `dc88261c`, the operator's GO)
+
+**Result: fail, stopped by the lead's ruling at 00:51Z and torn down clean, $30.94 on the prefix.** The seed reached
+7.02 GB a member (2.34 M rows) in 26 minutes, far ahead of plan. The load then ran 24.5 minutes at 50/s of BF-62's
+mix. In that time the group's leader went from term 4 to term 54, every member leading in turn. 59,097 of 72,952
+calls (81%) were answered 503, and the client's committed rate was 0.9 commands a second against 50 offered. The
+leader's SQLite grew from 7,018 MB to 7,036 MB (about 1 MB a minute), so `SPLIT_AT` (7,516 MB) was about 8 hours away
+at that rate, and no split, restore, slim or half-check ran. The gate is 50/s of the mix up to a natural split, and
+the 50/s half already fails. A forced split under this leader would not meet it, so the lead chose to stop
+(T-01a17bda, option 1). The release-POST 422 the lead asked to watch did not occur (0 of 6,896); 98 PR 422s and 79
+401s did (below). Raw: `tests/m7/raw/bf62-full/`.
+
+**What this row proves.** At 50/s of BF-62's mix, a 7 GB repository group's leader does not hold leadership: it sheds
+most commands at its inbound bound, its followers stop seeing progress for a second or more at a time, and leadership
+moves about every 30 seconds. The split rate (about 5.5 MB a minute of growth, 0.5 GB in about 90 minutes) cannot be
+reached with this mix on a member of this size. The same churn appeared at 100/s on a 0.45 GB member in the fourth
+calibration row ("Leader churn trace"); at 7 GB it starts at 50/s.
+
+### Timeline and spend
+
+| Step | Time (UTC) | Result |
+|---|---|---|
+| Prep through seed | 23:00 to 23:13 | 13 minutes, against 16 planned |
+| Users, 960 | 23:13 to 00:00 | 46.5 minutes |
+| Seedrows to 7.0 GB | 00:00 to 00:26 | 2.34 M rows, 7,018 / 7,016 / 7,016 MB; about $21 of `do_rows` |
+| Before, follow, imagecheck | 00:26 to 00:27 | Pass |
+| Load, 50/s, 240 clients, 960 users | 00:27:08 to 00:51:40 | 72,952 calls, 59,097 answered 503, 13,795 answered 2xx; terms 4 to 54 |
+| Evidence capture | 00:47 to 00:51 | Workers Logs of the four scripts from 00:26, member `/status` and `/stats?summary=1`, the clients' live progress |
+| `/stop`, then SIGTERM to the chain | 00:51:40, 00:54:05 | 240 of 240 clients stopped; `down` ran from the EXIT trap |
+| `down` | 00:54 to 01:01:08 | Read-back `{"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}`, exit 0 |
+
+The prefix's meter read **$30.94** at its last read before teardown (the meter drops a deleted application's rows,
+so later reads under-count). The load stage cost $6.61 of it in 24.5 minutes.
+
+### The load's answers
+
+From the client's `step` line (`cal.jsonl`), by call:
+
+| Call | n | 2xx | 503 | Other |
+|---|---|---|---|---|
+| comment | 48,454 | 8,485 | 39,922 | 47 × 401 |
+| ref (branch step) | 13,549 | 2,278 | 11,252 | 19 × 401 |
+| release | 6,896 | 1,156 | 5,730 | 10 × 401; **0 × 422** |
+| tree | 2,278 | 823 | 1,452 | 3 × 401 |
+| commit, patch, pr, merge, issue | 1,767 | 921 | 733 | 98 × 422 (pr), 15 × 409 (merge) |
+
+The 503s by reason: shed at the leader's inbound bound 53,723, tier rows unanswered 4,911, no leader 121, other 342.
+p50 of a comment was 6.7 s and p99 62 s. The edge answered 2,901 writes in the load's first full minute and 3 to 1,600
+in each minute after 00:30 (`edge.jsonl`, by minute).
+
+### Why the leader steps down (from the captured logs)
+
+Per-term timeline (`terms.tsv`, from the driver's 10 s reads of each member's role; 48 terms in 24.5 minutes). The
+first ten:
+
+| Term | Leader | First seen | Last seen | Commands in flight at first sight |
+|---|---|---|---|---|
+| 4 | a | 00:27:38 | 00:31:10 | 0 |
+| 5 | b | 00:31:22 | 00:31:22 | 759 |
+| 6 | none | 00:31:45 | 00:31:45 | 772 |
+| 7 | b | 00:31:58 | 00:32:11 | 907 |
+| 8 | c | 00:32:24 | 00:32:48 | 528 |
+| 9 | a | 00:33:01 | 00:33:51 | 703 |
+| 11 | c | 00:34:06 | 00:34:18 | 610 |
+| 12 | none | 00:34:31 | 00:34:31 | 761 |
+| 13 | b | 00:34:48 | 00:34:48 | 835 |
+| 14 | none | 00:35:08 | 00:35:08 | 1,033 |
+
+What ended the terms, from each member's own lines (`member-lines.txt`) and its request events
+(`member-minutes.tsv`):
+- **Three were the leader's own `STEP_DOWN` on `CommitErrors`** (00:40:19 c, 00:40:39 b, 00:42:49 a): 3 of 5 to 50
+  calls to each follower failed in its 10 s window, above 5%.
+- **The rest were the followers withholding on `suspect` reports.** The edge sends a `suspect` report to both
+  followers each time a command's receipt misses CALL_DEADLINE (1 s). `/suspect` went from none to 300 a member in
+  10 s at each change, the first at 00:30:00 to 00:30:40, when the first leader (a) handed over to b. No member
+  campaigned on its own.
+- **No CPU, memory or eviction event on a leader.** No `exceededCpu` or `exceededMemory` outcome on any member. The
+  leaders used 0.3 to 3.5 s of CPU a minute (`member-minutes.tsv`, `cpu_s`), well under one core. One member object on
+  site a that is not a voter of this group reset once on a storage error ("Internal error in Durable Object storage
+  caused object to be reset", 00:37:29, 19 lines from one event).
+- **The leader's input queue is the bottleneck, not its CPU.** Every leader sat at its client bound: `inbound shed
+  /commit: 256 client handlers open at limit 256` (77 lines, each summing up to 600 sheds), `open high 200` with
+  `/outcome` and `/commit` holding the slots. The leader's `/commit` handler wall reached p99 3.4 to 7.5 s and the
+  edge's `/outcome` wait 9.9 to 14.8 s, while its CPU per `/commit` stayed at p99 26 ms. `slow input raft: transit
+  4,240 ms … gate 396 tx, oldest 3,960 ms` (528 lines on site a): a follower's `/raft` call waited 4 s behind the
+  leader's open transactions. So appends left the leader late, the followers saw no progress for over a second, and
+  the edge's missed receipts turned that into `suspect` reports from two colos.
+- **Alarms add to it but are not the trigger.** 84 alarms on the three voters ran 1 s or more (p50 2.6 s, max 8.8 s);
+  the `snap` step is most of them (`alarm steps over 100ms: snap 1,506 ms [awaits 11 …]`). Of the 34 leader changes
+  seen by `/commit` owner in 10 s buckets, 16 had the outgoing leader in an alarm of 1 s or more in that or the two
+  buckets before; 18 did not.
+- **The dependency reads are slow behind the same queue.** On the last leader (a), each command's `Tokens` and
+  `Names` reads took p50 1.6 to 1.7 s and p99 18 to 19 s (`depsMs`), and 371 gave no fold (`depFails`: names 180,
+  tokens 191).
+
+Per-member size and latency at the stop (`members-live.jsonl`, `member-minutes.tsv`):
+
+| Member | Role at 00:51 | SQLite | `/commit` p50 / p99 (wall ms) | `/read` p50 / p99 | CPU per `/commit` p99 | Leader `commitMs` p50 / p99 |
+|---|---|---|---|---|---|---|
+| a, `repo:196608#1#f0` | leader, term 52 | 7,036 MB | 3 / 7,348 | 295 / 2,950 | 26 ms | 7.5 s / 36.4 s |
+| b, `repo:196608#4#f1` | follower | 7,016 MB | 0 / 1,481 | 481 / 1,540 | 13 ms | 12.2 s (n 120) |
+| c, `repo:196608#1#f2` | follower | 7,016 MB | 2 / 1,827 | 614 / 1,166 | 2 ms | 18.4 s / 36.9 s |
+
+### The 401s are a wrong answer
+
+79 writes from valid PATs were answered 401 "Bad credentials" (`edge-401.txt`: ray, route, wall and the member's
+refusal for each). Every one came from the load client, whose 960 tokens all answered 2xx on other calls in the same
+minutes. The cause is in the code path, and the logs show it on 57 of them:
+- `decide` fails closed on a dependency the leader could not read: the host leaves an unread chain out of `deps`
+  (`workers/site/src/host.rs`, `read_deps`), and `check_credential` then refuses
+  `CredentialRefusal::NotRead(chain)` (`crates/identity/src/credential.rs`).
+- Every renderer maps any `Unauthorized(_)` to 401 "Bad credentials": `crates/api/src/release.rs`, `rest.rs`,
+  `repos.rs` and the others for issue commands, `RefusedWire::of` (`crates/git/src/group.rs`) to status 401 for a
+  push, which `ref_refused` (`workers/edge/src/agents.rs`) renders 401.
+- The logs: 41 refused `Unauthorized(NotRead(Names(..)))` and 16 `Unauthorized(NotRead(Tokens(..)))`, with walls of 26
+  to 50 s. The other 22, all ref writes, log no refusal line because the push path does not log one; their walls
+  (38 to 40 s) and the leader's 371 `depFails` match the same cause [inference].
+
+So a shed or timed-out credential read on the leader is answered as if the token were bad. A client that believes it
+drops a working token. It should be 503 with Retry-After, as a shed write is. This is a product bug on its own,
+separate from the churn (F-row to be assigned by the lead).
+
+### Next ($0)
+
+- The cause analysis, whether it reproduces in fullbed at a larger member, and the smallest fix follow in the next
+  section once the bed run finishes.
+- Any rerun goes back to the operator.

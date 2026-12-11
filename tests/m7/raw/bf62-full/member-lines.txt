@@ -1,0 +1,495 @@
+00:26:00.922 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1506ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1506ms
+00:26:00.922 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1506ms [awaits 11 awaited 1506ms longest 760ms end 0ms inputs 25 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1506ms
+00:26:02.525 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1557ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1557ms
+00:26:02.525 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1557ms [awaits 11 awaited 1557ms longest 888ms end 0ms inputs 16 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1557ms
+00:26:02.590 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2567ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2567ms
+00:26:02.590 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2567ms [awaits 12 awaited 2567ms longest 2124ms end 0ms inputs 27 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2567ms
+00:26:04.795 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2210ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2210ms
+00:26:04.795 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2210ms [awaits 11 awaited 2210ms longest 1558ms end 0ms inputs 1 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2210ms
+00:26:05.150 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2509ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2509ms
+00:26:05.150 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2509ms [awaits 11 awaited 2509ms longest 2078ms end 0ms inputs 4 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2509ms
+00:26:06.705 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1858ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1858ms
+00:26:06.705 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1858ms [awaits 12 awaited 1858ms longest 1144ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1858ms
+00:26:08.286 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1513ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1513ms
+00:26:08.286 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1513ms [awaits 11 awaited 1513ms longest 777ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1513ms
+00:26:09.568 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4369ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4369ms
+00:26:09.568 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4369ms [awaits 11 awaited 4369ms longest 4028ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 4369ms
+00:26:10.114 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1766ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1766ms
+00:26:10.114 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1766ms [awaits 11 awaited 1766ms longest 1017ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1766ms
+00:26:11.584 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1408ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1408ms
+00:26:11.584 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1408ms [awaits 11 awaited 1408ms longest 778ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1408ms
+00:26:11.985 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2369ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2369ms
+00:26:11.985 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2369ms [awaits 11 awaited 2369ms longest 1879ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2369ms
+00:26:13.113 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1478ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1478ms
+00:26:13.113 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1478ms [awaits 11 awaited 1478ms longest 839ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1478ms
+00:26:14.360 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2331ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2331ms
+00:26:14.360 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2331ms [awaits 11 awaited 2331ms longest 1933ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2331ms
+00:26:14.591 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1422ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1422ms
+00:26:14.591 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1422ms [awaits 12 awaited 1422ms longest 791ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1422ms
+00:26:16.108 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1444ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1444ms
+00:26:16.108 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1444ms [awaits 11 awaited 1444ms longest 749ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1444ms
+00:26:16.425 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2021ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2021ms
+00:26:16.425 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2021ms [awaits 11 awaited 2021ms longest 1688ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2021ms
+00:26:17.896 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1722ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1722ms
+00:26:17.896 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1722ms [awaits 11 awaited 1722ms longest 864ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1722ms
+00:26:19.190 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2722ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2722ms
+00:26:19.190 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2722ms [awaits 12 awaited 2722ms longest 2014ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2722ms
+00:26:19.492 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1534ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1534ms
+00:26:19.492 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1534ms [awaits 11 awaited 1534ms longest 807ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1534ms
+00:26:20.935 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1380ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1380ms
+00:26:20.935 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1380ms [awaits 11 awaited 1380ms longest 779ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1380ms
+00:26:22.613 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3370ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3370ms
+00:26:22.613 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3370ms [awaits 11 awaited 3370ms longest 2534ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 3370ms
+00:26:22.920 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1920ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1920ms
+00:26:22.920 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1920ms [awaits 11 awaited 1920ms longest 1141ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1920ms
+00:26:24.672 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1692ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1692ms
+00:26:24.672 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1692ms [awaits 12 awaited 1692ms longest 1035ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1692ms
+00:26:24.838 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2176ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2176ms
+00:26:24.838 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2176ms [awaits 11 awaited 2176ms longest 1576ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2176ms
+00:26:27.031 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2292ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2292ms
+00:26:27.031 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2292ms [awaits 11 awaited 2292ms longest 1212ms end 0ms inputs 9 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2292ms
+00:26:27.296 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2400ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2400ms
+00:26:27.296 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2400ms [awaits 11 awaited 2400ms longest 1517ms end 0ms inputs 8 rows 1 mem 0.1MB wasm 40.9MB]; alarm 2400ms
+00:26:28.537 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1449ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1449ms
+00:26:28.537 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1449ms [awaits 11 awaited 1449ms longest 801ms end 0ms inputs 14 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1449ms
+00:26:30.605 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3263ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3263ms
+00:26:30.605 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3263ms [awaits 11 awaited 3263ms longest 2548ms end 0ms inputs 24 rows 0 mem 0.1MB wasm 40.9MB]; alarm 3263ms
+00:26:30.619 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2017ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2017ms
+00:26:30.619 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2017ms [awaits 11 awaited 2017ms longest 1346ms end 0ms inputs 13 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2017ms
+00:26:32.471 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1793ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1793ms
+00:26:32.471 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1793ms [awaits 11 awaited 1793ms longest 1039ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1793ms
+00:26:32.842 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2194ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2194ms
+00:26:32.842 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2194ms [awaits 11 awaited 2194ms longest 1655ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2194ms
+00:26:34.275 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1745ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1745ms
+00:26:34.275 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1745ms [awaits 11 awaited 1745ms longest 1015ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1745ms
+00:26:35.873 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1544ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1544ms
+00:26:35.873 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1544ms [awaits 12 awaited 1544ms longest 898ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1544ms
+00:26:37.769 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1829ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1829ms
+00:26:37.769 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1829ms [awaits 11 awaited 1829ms longest 915ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1829ms
+00:26:39.133 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 6249ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 6249ms
+00:26:39.133 site-b repo:196608#4#f1 alarm steps over 100ms: snap 6249ms [awaits 12 awaited 6249ms longest 4839ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 6249ms
+00:26:39.412 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1576ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1576ms
+00:26:39.412 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1576ms [awaits 11 awaited 1576ms longest 797ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1576ms
+00:26:41.120 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1646ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1646ms
+00:26:41.120 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1646ms [awaits 11 awaited 1646ms longest 980ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1646ms
+00:26:42.136 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2950ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2950ms
+00:26:42.136 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2950ms [awaits 11 awaited 2950ms longest 2660ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2950ms
+00:26:43.205 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2017ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2017ms
+00:26:43.205 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2017ms [awaits 11 awaited 2017ms longest 1110ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2017ms
+00:26:45.118 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2934ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2934ms
+00:26:45.118 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2934ms [awaits 11 awaited 2934ms longest 2535ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2934ms
+00:26:45.277 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2014ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2014ms
+00:26:45.277 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2014ms [awaits 11 awaited 2014ms longest 1088ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2014ms
+00:26:47.645 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2312ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2312ms
+00:26:47.645 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2312ms [awaits 12 awaited 2312ms longest 1193ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2312ms
+00:26:48.551 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3386ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3386ms
+00:26:48.551 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3386ms [awaits 11 awaited 3386ms longest 2701ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 3386ms
+00:26:49.262 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1550ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1550ms
+00:26:49.262 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1550ms [awaits 11 awaited 1550ms longest 882ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1550ms
+00:26:50.602 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2007ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2007ms
+00:26:50.602 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2007ms [awaits 11 awaited 2007ms longest 1574ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2007ms
+00:26:51.409 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2085ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2085ms
+00:26:51.409 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2085ms [awaits 11 awaited 2085ms longest 1179ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2085ms
+00:26:53.457 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2814ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2814ms
+00:26:53.457 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2814ms [awaits 12 awaited 2814ms longest 2246ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2814ms
+00:26:53.892 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2419ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2419ms
+00:26:53.892 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2419ms [awaits 11 awaited 2419ms longest 1306ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2419ms
+00:26:55.376 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1427ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1427ms
+00:26:55.376 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1427ms [awaits 11 awaited 1427ms longest 827ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1427ms
+00:26:55.494 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 1986ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1986ms
+00:26:55.494 site-b repo:196608#4#f1 alarm steps over 100ms: snap 1986ms [awaits 11 awaited 1986ms longest 1478ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 1986ms
+00:26:57.616 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2183ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2183ms
+00:26:57.616 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2183ms [awaits 12 awaited 2183ms longest 1310ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2183ms
+00:26:58.654 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3111ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3111ms
+00:26:58.654 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3111ms [awaits 11 awaited 3111ms longest 2377ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 3111ms
+00:26:59.693 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1996ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1996ms
+00:26:59.693 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1996ms [awaits 11 awaited 1996ms longest 1292ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1996ms
+00:27:01.295 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1540ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1540ms
+00:27:01.295 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1540ms [awaits 11 awaited 1540ms longest 792ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1540ms
+00:27:01.821 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3121ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3121ms
+00:27:01.821 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3121ms [awaits 11 awaited 3121ms longest 2575ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 3121ms
+00:27:02.766 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1413ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1413ms
+00:27:02.766 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1413ms [awaits 11 awaited 1413ms longest 778ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1413ms
+00:27:04.196 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2328ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2328ms
+00:27:04.196 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2328ms [awaits 11 awaited 2328ms longest 1578ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2328ms
+00:27:04.327 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1498ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1498ms
+00:27:04.327 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1498ms [awaits 11 awaited 1498ms longest 876ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1498ms
+00:27:06.113 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1726ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1726ms
+00:27:06.113 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1726ms [awaits 11 awaited 1726ms longest 1101ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1726ms
+00:27:06.704 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2463ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2463ms
+00:27:06.704 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2463ms [awaits 11 awaited 2463ms longest 1576ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2463ms
+00:27:08.966 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2794ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2794ms
+00:27:08.966 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2794ms [awaits 12 awaited 2794ms longest 1946ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2794ms
+00:27:09.413 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2663ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2663ms
+00:27:09.413 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2663ms [awaits 12 awaited 2663ms longest 2005ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2663ms
+00:27:10.633 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1608ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1608ms
+00:27:10.633 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1608ms [awaits 11 awaited 1608ms longest 925ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1608ms
+00:27:12.123 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1422ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1422ms
+00:27:12.123 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1422ms [awaits 11 awaited 1422ms longest 775ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1422ms
+00:27:13.483 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1292ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1292ms
+00:27:13.483 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1292ms [awaits 11 awaited 1292ms longest 687ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1292ms
+00:27:13.555 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4077ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4077ms
+00:27:13.555 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4077ms [awaits 11 awaited 4077ms longest 3455ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 4077ms
+00:27:16.121 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2572ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2572ms
+00:27:16.121 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2572ms [awaits 11 awaited 2572ms longest 1540ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2572ms
+00:27:16.681 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3078ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3078ms
+00:27:16.681 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3078ms [awaits 11 awaited 3078ms longest 2661ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 3078ms
+00:27:17.957 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1782ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1782ms
+00:27:17.957 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1782ms [awaits 11 awaited 1782ms longest 960ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1782ms
+00:27:19.164 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2435ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2435ms
+00:27:19.164 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2435ms [awaits 11 awaited 2435ms longest 2103ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2435ms
+00:27:20.396 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2393ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2393ms
+00:27:20.396 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2393ms [awaits 12 awaited 2393ms longest 1410ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2393ms
+00:27:21.236 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2026ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2026ms
+00:27:21.236 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2026ms [awaits 11 awaited 2026ms longest 1532ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2026ms
+00:27:22.480 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2022ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2022ms
+00:27:22.480 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2022ms [awaits 11 awaited 2022ms longest 1045ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2022ms
+00:27:23.402 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2119ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2119ms
+00:27:23.402 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2119ms [awaits 11 awaited 2119ms longest 1595ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2119ms
+00:27:24.616 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2072ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2072ms
+00:27:24.616 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2072ms [awaits 11 awaited 2072ms longest 1156ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2072ms
+00:27:25.838 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2392ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2392ms
+00:27:25.838 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2392ms [awaits 12 awaited 2392ms longest 2094ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2392ms
+00:27:26.766 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2086ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2086ms
+00:27:26.766 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2086ms [awaits 11 awaited 2086ms longest 1234ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2086ms
+00:27:28.334 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1511ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1511ms
+00:27:28.334 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1511ms [awaits 11 awaited 1511ms longest 904ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1511ms
+00:27:29.301 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3410ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3410ms
+00:27:29.301 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3410ms [awaits 11 awaited 3410ms longest 2984ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 3410ms
+00:27:30.300 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1908ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1908ms
+00:27:30.300 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1908ms [awaits 11 awaited 1908ms longest 1116ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1908ms
+00:27:32.553 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3203ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3203ms
+00:27:32.553 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3203ms [awaits 11 awaited 3203ms longest 2737ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 3203ms
+00:27:32.648 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2296ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2296ms
+00:27:32.648 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2296ms [awaits 12 awaited 2296ms longest 1298ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2296ms
+00:27:34.618 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1900ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1900ms
+00:27:34.618 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1900ms [awaits 11 awaited 1900ms longest 1184ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1900ms
+00:27:35.337 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2738ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2738ms
+00:27:35.337 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2738ms [awaits 11 awaited 2738ms longest 2071ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2738ms
+00:27:36.396 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1706ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1706ms
+00:27:36.396 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1706ms [awaits 11 awaited 1706ms longest 875ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1706ms
+00:27:37.928 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2547ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2547ms
+00:27:37.928 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2547ms [awaits 11 awaited 2547ms longest 2052ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2547ms
+00:27:37.951 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1496ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1496ms
+00:27:37.951 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1496ms [awaits 11 awaited 1496ms longest 862ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1496ms
+00:27:39.893 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1866ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1866ms
+00:27:39.893 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1866ms [awaits 11 awaited 1866ms longest 1137ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1866ms
+00:27:40.342 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2370ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2370ms
+00:27:40.342 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2370ms [awaits 11 awaited 2370ms longest 1998ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2370ms
+00:27:41.757 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1808ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1808ms
+00:27:41.757 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1808ms [awaits 11 awaited 1808ms longest 1087ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1808ms
+00:27:42.781 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2397ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2397ms
+00:27:42.781 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2397ms [awaits 12 awaited 2397ms longest 2029ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2397ms
+00:27:43.613 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1802ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1802ms
+00:27:43.613 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1802ms [awaits 12 awaited 1802ms longest 1144ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1802ms
+00:27:45.039 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2207ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2207ms
+00:27:45.039 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2207ms [awaits 11 awaited 2207ms longest 1834ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2207ms
+00:27:45.658 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1974ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1974ms
+00:27:45.658 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1974ms [awaits 11 awaited 1974ms longest 1031ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1974ms
+00:27:47.541 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1826ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1826ms
+00:27:47.541 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1826ms [awaits 11 awaited 1826ms longest 994ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 88.7MB]; alarm 1826ms
+00:27:47.786 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2698ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2698ms
+00:27:47.786 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2698ms [awaits 11 awaited 2698ms longest 2279ms end 0ms inputs 0 rows 0 mem 0.1MB wasm 40.9MB]; alarm 2698ms
+00:27:49.635 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2035ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2035ms
+00:27:49.635 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2035ms [awaits 11 awaited 2035ms longest 1080ms end 0ms inputs 7 rows 0 mem 0.1MB wasm 88.7MB]; alarm 2035ms
+00:27:59.688 site-a member repo:196608#1#f0 open high 200: /outcome 129, /commit 71
+00:28:09.782 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2261ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2261ms
+00:28:09.782 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2261ms [awaits 11 awaited 2261ms longest 1752ms end 0ms inputs 132 rows 2 mem 0.2MB wasm 49.3MB]; alarm 2261ms
+00:28:18.573 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 1868ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1868ms
+00:28:18.573 site-b repo:196608#4#f1 alarm steps over 100ms: snap 1868ms [awaits 11 awaited 1868ms longest 1479ms end 0ms inputs 134 rows 2563 mem 0.3MB wasm 49.3MB]; alarm 1868ms
+00:28:29.176 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2025ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2025ms
+00:28:29.176 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2025ms [awaits 11 awaited 2025ms longest 1588ms end 0ms inputs 123 rows 195 mem 0.3MB wasm 49.3MB]; alarm 2025ms
+00:28:39.768 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2509ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2509ms
+00:28:39.768 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2509ms [awaits 11 awaited 2509ms longest 1626ms end 0ms inputs 173 rows 972 mem 0.4MB wasm 57.7MB]; alarm 2509ms
+00:28:48.905 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2614ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2614ms
+00:28:48.905 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2614ms [awaits 11 awaited 2614ms longest 2089ms end 0ms inputs 206 rows 772 mem 0.5MB wasm 57.7MB]; alarm 2614ms
+00:28:59.838 site-a member repo:196608#1#f0 inbound shed /commit: 267 client handlers open at limit 256; 125 more since last
+00:29:19.748 site-a member repo:196608#1#f0 open high 200: /outcome 131, /commit 69
+00:29:29.649 site-a member repo:196608#1#f0 inbound shed /commit: 335 client handlers open at limit 310; 326 more since last
+00:29:38.640 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2625ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2625ms
+00:29:38.640 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2625ms [awaits 11 awaited 2625ms longest 1994ms end 0ms inputs 164 rows 1701 mem 0.7MB wasm 74.6MB]; alarm 2625ms
+00:29:49.219 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2300ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2300ms
+00:29:49.219 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2300ms [awaits 11 awaited 2300ms longest 1765ms end 0ms inputs 167 rows 606 mem 0.8MB wasm 74.6MB]; alarm 2300ms
+00:29:49.745 site-a member repo:196608#1#f0 open high 200: /commit 106, /outcome 94
+00:29:49.863 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 321 more since last
+00:30:08.224 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2182ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2182ms
+00:30:08.224 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2182ms [awaits 11 awaited 2182ms longest 1618ms end 0ms inputs 146 rows 2 mem 0.9MB wasm 74.6MB]; alarm 2182ms
+00:30:18.947 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2084ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2084ms
+00:30:18.947 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2084ms [awaits 11 awaited 2084ms longest 1546ms end 0ms inputs 196 rows 1291 mem 1.0MB wasm 74.6MB]; alarm 2084ms
+00:30:29.551 site-b member repo:196608#4#f1 inbound shed /commit: 284 client handlers open at limit 283; 623 more since last
+00:30:29.868 site-b member repo:196608#4#f1 open high 200: /outcome 184, /commit 14, /read 2
+00:30:39.864 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 1768ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1768ms
+00:30:39.864 site-b repo:196608#4#f1 alarm steps over 100ms: snap 1768ms [awaits 11 awaited 1768ms longest 1449ms end 0ms inputs 569 rows 3 mem 1.0MB wasm 91.5MB]; alarm 1768ms
+00:30:48.723 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3080ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3080ms
+00:30:48.723 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3080ms [awaits 11 awaited 3080ms longest 2248ms end 0ms inputs 1010 rows 450 mem 1.0MB wasm 91.5MB]; alarm 3080ms
+00:30:58.755 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2947ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2947ms
+00:30:58.755 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2947ms [awaits 11 awaited 2947ms longest 2287ms end 0ms inputs 110 rows 0 mem 1.0MB wasm 118.2MB]; alarm 2947ms
+00:30:59.186 site-b member repo:196608#4#f1 inbound shed /commit: 740 client handlers open at limit 399; 531 more since last
+00:31:08.858 site-b member repo:196608#4#f1 inbound shed /commit: 321 client handlers open at limit 256; 339 more since last
+00:31:19.462 site-b member repo:196608#4#f1 inbound shed /commit: 387 client handlers open at limit 256; 291 more since last
+00:31:29.032 site-c member repo:196608#1#f2 inbound shed /commit: 364 client handlers open at limit 256; 245 more since last
+00:31:39.135 site-c member repo:196608#1#f2 inbound shed /commit: 321 client handlers open at limit 256; 188 more since last
+00:31:39.603 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3285ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3285ms
+00:31:39.603 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3285ms [awaits 11 awaited 3285ms longest 2609ms end 0ms inputs 177 rows 5 mem 1.0MB wasm 79.0MB]; alarm 3285ms
+00:31:49.262 site-c member repo:196608#1#f2 inbound shed /commit: 256 client handlers open at limit 256; 298 more since last
+00:31:49.717 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 1819ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1819ms
+00:31:49.717 site-b repo:196608#4#f1 alarm steps over 100ms: snap 1819ms [awaits 11 awaited 1819ms longest 1455ms end 0ms inputs 108 rows 3 mem 1.0MB wasm 79.0MB]; alarm 1819ms
+00:31:59.275 site-c member repo:196608#1#f2 inbound shed /commit: 362 client handlers open at limit 256; 229 more since last
+00:31:59.355 site-a lookup mark repo:196608: local /read at 0/repo:196608#1#f0: 200 {"busy":true,"leaderUnanswered":{"site":2,"term":8,"waitedMs":1000},"meta":{"configIndex":33,"leader":2,"term":8},"overl in 813 ms, to the leader
+00:31:59.947 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2129ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2129ms
+00:31:59.947 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2129ms [awaits 12 awaited 2129ms longest 1293ms end 0ms inputs 144 rows 2 mem 1.0MB wasm 105.6MB]; alarm 2129ms
+00:32:08.578 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3253ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3253ms
+00:32:08.578 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3253ms [awaits 11 awaited 3253ms longest 2470ms end 0ms inputs 266 rows 39 mem 1.1MB wasm 79.0MB]; alarm 3253ms
+00:32:09.616 site-a member repo:196608#1#f0 inbound shed /commit: 339 client handlers open at limit 266; 235 more since last
+00:32:18.366 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2501ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2501ms
+00:32:18.366 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2501ms [awaits 11 awaited 2501ms longest 1991ms end 0ms inputs 216 rows 260 mem 1.1MB wasm 79.0MB]; alarm 2501ms
+00:32:29.119 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2227ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2227ms
+00:32:29.119 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2227ms [awaits 11 awaited 2227ms longest 1763ms end 0ms inputs 96 rows 1444 mem 1.1MB wasm 79.0MB]; alarm 2227ms
+00:32:39.747 site-a member repo:196608#1#f0 inbound shed /commit: 269 client handlers open at limit 256; 257 more since last
+00:32:48.597 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3093ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3093ms
+00:32:48.597 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3093ms [awaits 11 awaited 3093ms longest 2664ms end 0ms inputs 182 rows 4 mem 1.2MB wasm 79.0MB]; alarm 3093ms
+00:32:49.973 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 283 more since last
+00:32:58.876 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2372ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2372ms
+00:32:58.876 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2372ms [awaits 12 awaited 2372ms longest 1841ms end 0ms inputs 220 rows 2201 mem 1.2MB wasm 79.0MB]; alarm 2372ms
+00:32:59.962 site-a member repo:196608#1#f0 inbound shed /commit: 269 client handlers open at limit 256; 431 more since last
+00:33:09.555 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2290ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2290ms
+00:33:09.555 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2290ms [awaits 11 awaited 2290ms longest 1201ms end 0ms inputs 712 rows 10 mem 1.3MB wasm 114.0MB]; alarm 2290ms
+00:33:18.385 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3342ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3342ms
+00:33:18.385 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3342ms [awaits 12 awaited 3342ms longest 2209ms end 0ms inputs 169 rows 1 mem 1.3MB wasm 79.0MB]; alarm 3342ms
+00:33:18.759 site-c member repo:196608#1#f2 inbound shed /commit: 556 client handlers open at limit 375; 237 more since last
+00:33:19.764 site-c member repo:196608#1#f2 inbound shed /commit: 556 client handlers open at limit 264; 252 more since last
+00:33:28.874 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2585ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2585ms
+00:33:28.874 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2585ms [awaits 11 awaited 2585ms longest 2138ms end 0ms inputs 307 rows 9 mem 1.3MB wasm 79.0MB]; alarm 2585ms
+00:33:39.663 site-b lookup mark repo:196608: local /read at 1/repo:196608#4#f1: 200 {"busy":true,"leaderUnanswered":{"site":0,"term":12,"waitedMs":1000},"meta":{"configIndex":33,"leader":0,"term":12},"ove in 888 ms, to the leader
+00:33:39.696 site-a member repo:196608#1#f0 inbound shed /read: 330 client handlers open at limit 256; 481 more since last
+00:33:39.778 site-c lookup mark repo:196608: local /read at 2/repo:196608#1#f2: 200 {"busy":true,"leaderUnanswered":{"site":0,"term":12,"waitedMs":1000},"meta":{"configIndex":33,"leader":0,"term":12},"ove in 984 ms, to the leader
+00:33:49.157 site-c lookup mark repo:196608: local /read at 2/repo:196608#1#f2: 200 {"error":{"notLeader":{"config":{"config":{"normal":{"generation":4,"home":0,"learners":[],"voters":[{"do_name":"repo:19 in 64 ms, to the leader
+00:33:49.232 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2986ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2986ms
+00:33:49.232 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2986ms [awaits 11 awaited 2986ms longest 2065ms end 0ms inputs 759 rows 10 mem 1.3MB wasm 114.0MB]; alarm 2986ms
+00:33:59.314 site-b member repo:196608#4#f1 inbound shed /commit: 690 client handlers open at limit 301; 189 more since last
+00:34:19.399 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 260 more since last
+00:34:29.765 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2494ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2494ms
+00:34:29.765 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2494ms [awaits 12 awaited 2494ms longest 1292ms end 0ms inputs 188 rows 15 mem 1.4MB wasm 114.0MB]; alarm 2494ms
+00:34:29.813 site-c member repo:196608#1#f2 inbound shed /commit: 483 client handlers open at limit 483; 319 more since last
+00:34:29.973 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2177ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2177ms
+00:34:29.973 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2177ms [awaits 11 awaited 2177ms longest 1477ms end 0ms inputs 199 rows 15 mem 1.3MB wasm 104.3MB]; alarm 2177ms
+00:34:39.927 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2155ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2155ms
+00:34:39.927 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2155ms [awaits 11 awaited 2155ms longest 1623ms end 0ms inputs 226 rows 38 mem 1.3MB wasm 104.3MB]; alarm 2155ms
+00:34:58.928 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2415ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2415ms
+00:34:58.928 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2415ms [awaits 11 awaited 2415ms longest 1838ms end 0ms inputs 124 rows 0 mem 1.4MB wasm 104.3MB]; alarm 2415ms
+00:34:59.944 site-a member repo:196608#1#f0 open high 200: /outcome 110, /commit 87, /raft 1, /read 1, /outcome_by_request 1
+00:35:09.732 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 45 more since last
+00:35:19.969 site-b member repo:196608#4#f1 inbound shed /commit: 358 client handlers open at limit 293; 537 more since last
+00:35:29.937 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 222 more since last
+00:35:29.944 site-a member repo:196608#1#f0 open high 200: /commit 196, /outcome 4
+00:35:29.967 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2439ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2439ms
+00:35:29.967 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2439ms [awaits 12 awaited 2439ms longest 1548ms end 0ms inputs 560 rows 4 mem 1.4MB wasm 104.3MB]; alarm 2439ms
+00:35:38.538 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3512ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3512ms
+00:35:38.538 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3512ms [awaits 11 awaited 3512ms longest 2828ms end 0ms inputs 199 rows 1 mem 1.4MB wasm 104.3MB]; alarm 3512ms
+00:35:39.594 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2526ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2526ms
+00:35:39.594 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2526ms [awaits 12 awaited 2526ms longest 1314ms end 0ms inputs 120 rows 0 mem 1.4MB wasm 114.0MB]; alarm 2526ms
+00:35:39.636 site-a member repo:196608#1#f0 inbound shed /commit: 307 client handlers open at limit 256; 186 more since last
+00:35:39.944 site-a member repo:196608#1#f0 open high 200: /outcome 181, /commit 19
+00:35:59.244 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 1810ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1810ms
+00:35:59.244 site-b repo:196608#4#f1 alarm steps over 100ms: snap 1810ms [awaits 11 awaited 1810ms longest 1364ms end 0ms inputs 172 rows 15 mem 1.4MB wasm 104.3MB]; alarm 1810ms
+00:35:59.944 site-a member repo:196608#1#f0 inbound shed /commit: 279 client handlers open at limit 256; 581 more since last
+00:35:59.944 site-a member repo:196608#1#f0 open high 200: /outcome 133, /commit 67
+00:36:09.164 site-b member repo:196608#4#f1 inbound shed /commit: 361 client handlers open at limit 354; 145 more since last
+00:36:18.714 site-b member repo:196608#4#f1 inbound shed /commit: 256 client handlers open at limit 256; 420 more since last
+00:36:19.286 site-b member repo:196608#4#f1 open high 200: /outcome 140, /commit 60
+00:36:19.932 site-b member repo:196608#4#f1 inbound shed /commit: 320 client handlers open at limit 256; 226 more since last
+00:36:39.940 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3255ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3255ms
+00:36:39.940 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3255ms [awaits 11 awaited 3255ms longest 2421ms end 0ms inputs 389 rows 0 mem 1.5MB wasm 68.4MB]; alarm 3255ms
+00:36:49.071 site-b member repo:196608#4#f1 inbound shed /commit: 443 client handlers open at limit 406; 40 more since last
+00:36:59.571 site-b member repo:196608#4#f1 inbound shed /commit: 256 client handlers open at limit 256; 186 more since last
+00:37:09.023 site-b member repo:196608#4#f1 open high 200: /outcome 165, /commit 35
+00:37:09.466 site-b member repo:196608#4#f1 open high 200: /outcome 126, /commit 74
+00:37:09.655 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3022ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3022ms
+00:37:09.655 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3022ms [awaits 11 awaited 3022ms longest 2391ms end 0ms inputs 283 rows 2231 mem 1.5MB wasm 102.4MB]; alarm 3022ms
+00:37:09.725 site-b member repo:196608#4#f1 inbound shed /commit: 258 client handlers open at limit 256; 539 more since last
+00:37:29.167 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2798ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2798ms
+00:37:29.167 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2798ms [awaits 11 awaited 2798ms longest 2393ms end 0ms inputs 152 rows 2 mem 1.5MB wasm 102.4MB]; alarm 2798ms
+00:37:29.516 site-a Internal error in Durable Object storage caused object to be reset; reference = ucp6e36sbv7hnk2r45fn19nl
+00:37:29.516 site-a outcome exception fetch /raft
+00:37:29.516 site-a outcome exception fetch /read
+00:37:29.627 site-a member repo:196608#1#f0 inbound shed /commit: 273 client handlers open at limit 256; 371 more since last
+00:37:48.741 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2828ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2828ms
+00:37:48.741 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2828ms [awaits 11 awaited 2828ms longest 2437ms end 0ms inputs 147 rows 2 mem 1.5MB wasm 102.4MB]; alarm 2828ms
+00:37:59.765 site-c member repo:196608#1#f2 inbound shed /commit: 305 client handlers open at limit 266; 388 more since last
+00:37:59.774 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 4658ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4658ms
+00:37:59.774 site-a repo:196608#1#f0 alarm steps over 100ms: snap 4645ms [awaits 4 awaited 4645ms longest 3097ms end 0ms inputs 172 rows 17 mem 1.6MB wasm 114.0MB]; alarm 4658ms
+00:38:09.077 site-c member repo:196608#1#f2 open high 200: /commit 151, /outcome 49
+00:38:09.178 site-c member repo:196608#1#f2 inbound shed /commit: 257 client handlers open at limit 256; 390 more since last
+00:38:19.245 site-c member repo:196608#1#f2 inbound shed /commit: 256 client handlers open at limit 256; 325 more since last
+00:38:19.475 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2827ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2827ms
+00:38:19.475 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2827ms [awaits 12 awaited 2827ms longest 1852ms end 0ms inputs 153 rows 0 mem 1.5MB wasm 102.4MB]; alarm 2827ms
+00:38:29.143 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3532ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3532ms
+00:38:29.143 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3532ms [awaits 11 awaited 3532ms longest 2985ms end 0ms inputs 190 rows 1122 mem 1.6MB wasm 102.4MB]; alarm 3532ms
+00:38:29.396 site-c member repo:196608#1#f2 inbound shed /commit: 287 client handlers open at limit 256; 288 more since last
+00:38:29.492 site-a lookup mark repo:196608: local /read at 0/repo:196608#1#f0: 200 {"busy":true,"leaderUnanswered":{"site":2,"term":23,"waitedMs":1000},"meta":{"configIndex":33,"leader":2,"term":23},"ove in 469 ms, to the leader
+00:38:29.521 site-a lookup mark repo:196608: t173 post 0/repo:196608#1#f0 Cached Walk: Reply notLeader(leader Some(Number(2))) in 29 ms
+00:38:38.556 site-c member repo:196608#1#f2 inbound shed /commit: 325 client handlers open at limit 256; 243 more since last
+00:38:39.556 site-c member repo:196608#1#f2 inbound shed /commit: 325 client handlers open at limit 256; 249 more since last
+00:38:49.865 site-a lookup mark repo:196608: t175 post 1/repo:196608#4#f1 Cached Walk: Reply notLeader(leader None) in 108 ms
+00:39:29.393 site-a member repo:196608#1#f0 inbound shed /read: 486 client handlers open at limit 256; 494 more since last
+00:39:39.720 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3131ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3131ms
+00:39:39.720 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3131ms [awaits 12 awaited 3131ms longest 2498ms end 0ms inputs 313 rows 15 mem 1.6MB wasm 102.4MB]; alarm 3131ms
+00:39:49.255 site-c member repo:196608#1#f2 inbound shed /commit: 621 client handlers open at limit 564; 243 more since last
+00:39:59.554 site-c member repo:196608#1#f2 inbound shed /commit: 314 client handlers open at limit 256; 628 more since last
+00:40:09.239 site-c member repo:196608#1#f2 inbound shed /commit: 295 client handlers open at limit 256; 789 more since last
+00:40:09.619 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2202ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2202ms
+00:40:09.619 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2202ms [awaits 11 awaited 2202ms longest 1720ms end 0ms inputs 115 rows 0 mem 1.6MB wasm 102.4MB]; alarm 2202ms
+00:40:18.422 site-c member repo:196608#1#f2 inbound shed /commit: 263 client handlers open at limit 256; 173 more since last
+00:40:19.153 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4616ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4616ms
+00:40:19.153 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4616ms [awaits 11 awaited 4616ms longest 4177ms end 0ms inputs 334 rows 29 mem 1.6MB wasm 102.4MB]; alarm 4616ms
+00:40:19.512 site-c member repo:196608#1#f2 inbound shed /commit: 299 client handlers open at limit 256; 150 more since last
+00:40:19.850 site-c member alarm repo:196608#1#f2 <do-id>: StepDown { why: CommitErrors { calls: [(SiteId(0), 50, 3), (SiteId(1), 39, 4)] }, to: None }
+00:40:28.876 site-c lookup mark repo:196608: local /read at 2/repo:196608#1#f2: 200 {"busy":true,"leaderUnanswered":{"site":0,"term":29,"waitedMs":1000},"meta":{"configIndex":33,"leader":0,"term":29},"ove in 1021 ms, to the leader
+00:40:29.131 site-b lookup mark repo:196608: local /read at 1/repo:196608#4#f1: 200 {"busy":true,"leaderUnanswered":{"site":0,"term":29,"waitedMs":1000},"meta":{"configIndex":33,"leader":0,"term":29},"ove in 1177 ms, to the leader
+00:40:29.934 site-a member repo:196608#1#f0 open high 400: /commit 188, /outcome 165, /read 47
+00:40:39.005 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 5742ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 5742ms
+00:40:39.005 site-b repo:196608#4#f1 alarm steps over 100ms: snap 5742ms [awaits 11 awaited 5568ms longest 3408ms end 174ms inputs 1943 rows 26 mem 1.6MB wasm 102.4MB]; alarm 5742ms
+00:40:39.125 site-b member alarm repo:196608#4#f1 <do-id>: StepDown { why: CommitErrors { calls: [(SiteId(0), 6, 3), (SiteId(2), 6, 3)] }, to: None }
+00:40:39.919 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2342ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2342ms
+00:40:39.919 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2342ms [awaits 11 awaited 2342ms longest 1213ms end 0ms inputs 711 rows 0 mem 1.6MB wasm 114.0MB]; alarm 2342ms
+00:40:49.442 site-b member repo:196608#4#f1 inbound shed /commit: 353 client handlers open at limit 256; 423 more since last
+00:40:49.851 site-b member repo:196608#4#f1 open high 200: /commit 117, /outcome 83
+00:40:49.880 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2056ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2056ms
+00:40:49.880 site-b member repo:196608#4#f1 open high 200: /commit 117, /outcome 83
+00:40:49.880 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2056ms [awaits 11 awaited 2056ms longest 1566ms end 0ms inputs 445 rows 3215 mem 1.7MB wasm 110.8MB]; alarm 2056ms
+00:40:58.693 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4822ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4822ms
+00:40:58.693 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4822ms [awaits 12 awaited 4822ms longest 2590ms end 0ms inputs 1649 rows 20 mem 1.6MB wasm 65.6MB]; alarm 4822ms
+00:41:09.184 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4253ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4253ms
+00:41:09.184 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4253ms [awaits 11 awaited 4253ms longest 3313ms end 0ms inputs 521 rows 0 mem 1.6MB wasm 65.6MB]; alarm 4253ms
+00:41:19.171 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2436ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2436ms
+00:41:19.171 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2436ms [awaits 11 awaited 2436ms longest 2036ms end 0ms inputs 1158 rows 5 mem 1.6MB wasm 65.6MB]; alarm 2436ms
+00:41:19.359 site-a lookup mark repo:196608: t198 post 2/repo:196608#1#f2 Cached Walk: Reply notLeader(leader None) in 208 ms
+00:41:19.765 site-c member repo:196608#1#f2 inbound shed /commit: 257 client handlers open at limit 257; 3 more since last
+00:41:19.765 site-c member repo:196608#1#f2 open high 200: /commit 111, /read 89
+00:41:19.956 site-a lookup mark repo:196608: t198 pass ended with no leader: repo:196608#1#f2: not leader
+00:41:29.120 site-c member repo:196608#1#f2 inbound shed /commit: 586 client handlers open at limit 379; 391 more since last
+00:41:29.751 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1880ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1880ms
+00:41:29.751 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1880ms [awaits 11 awaited 1880ms longest 1053ms end 0ms inputs 127 rows 0 mem 1.7MB wasm 130.9MB]; alarm 1880ms
+00:41:49.369 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3596ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3596ms
+00:41:49.369 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3596ms [awaits 12 awaited 3596ms longest 2644ms end 0ms inputs 728 rows 33 mem 1.6MB wasm 74.1MB]; alarm 3596ms
+00:41:49.458 site-b lookup mark repo:196608: local /read at 1/repo:196608#4#f1: 200 {"busy":true,"leaderUnanswered":{"site":0,"term":35,"waitedMs":1000},"meta":{"configIndex":33,"leader":0,"term":35},"ove in 953 ms, to the leader
+00:41:49.540 site-c lookup mark repo:196608: local /read at 2/repo:196608#1#f2: 200 {"busy":true,"leaderUnanswered":{"site":0,"term":35,"waitedMs":1000},"meta":{"configIndex":33,"leader":0,"term":35},"ove in 1032 ms, to the leader
+00:41:59.338 site-b member repo:196608#4#f1 inbound shed /read: 614 client handlers open at limit 519; 419 more since last
+00:41:59.544 site-c lookup mark repo:196608: local /read at 2/repo:196608#1#f2: 200 {"busy":true,"forgot":{"site":1,"term":36},"leaderUnanswered":{"site":1,"term":36,"waitedMs":3000},"meta":{"configIndex" in 35 ms, to the leader
+00:41:59.624 site-a lookup mark repo:196608: local /read at 0/repo:196608#1#f0: 200 {"busy":true,"forgot":{"site":1,"term":36},"leaderUnanswered":{"site":1,"term":36,"waitedMs":3000},"meta":{"configIndex" in 31 ms, to the leader
+00:41:59.761 site-a lookup mark repo:196608: t206 post 0/repo:196608#1#f0 Cached Walk: Reply notLeader(leader None) in 137 ms
+00:41:59.876 site-c lookup mark repo:196608: t32 post 0/repo:196608#1#f0 Cached Walk: Reply notLeader(leader None) in 332 ms
+00:42:09.173 site-b member repo:196608#4#f1 open high 200: /outcome 164, /commit 34, /read 2
+00:42:09.231 site-b member repo:196608#4#f1 open high 200: /outcome 164, /commit 34, /read 2
+00:42:09.511 site-b member repo:196608#4#f1 inbound shed /commit: 284 client handlers open at limit 256; 390 more since last
+00:42:18.884 site-b member repo:196608#4#f1 open high 200: /outcome 161, /commit 39
+00:42:19.264 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2458ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2458ms
+00:42:19.264 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2458ms [awaits 12 awaited 2458ms longest 1521ms end 0ms inputs 206 rows 3157 mem 1.8MB wasm 105.4MB]; alarm 2458ms
+00:42:29.723 site-b member repo:196608#4#f1 inbound shed /commit: 264 client handlers open at limit 256; 187 more since last
+00:42:29.876 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2920ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2920ms
+00:42:29.876 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2920ms [awaits 11 awaited 2920ms longest 2278ms end 0ms inputs 151 rows 0 mem 1.7MB wasm 130.9MB]; alarm 2920ms
+00:42:39.104 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2972ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2972ms
+00:42:39.104 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2972ms [awaits 11 awaited 2972ms longest 2321ms end 0ms inputs 157 rows 2 mem 1.7MB wasm 105.4MB]; alarm 2972ms
+00:42:39.140 site-c lookup mark repo:196608: local /read at 2/repo:196608#1#f2: 200 {"busy":true,"leaderUnanswered":{"site":0,"term":37,"waitedMs":1000},"meta":{"configIndex":33,"leader":0,"term":37},"ove in 1003 ms, to the leader
+00:42:49.411 site-a member alarm repo:196608#1#f0 <do-id>: StepDown { why: CommitErrors { calls: [(SiteId(1), 5, 3), (SiteId(2), 5, 3)] }, to: None }
+00:42:49.441 site-a member repo:196608#1#f0 open high 200: /outcome 189, /commit 10, /read 1
+00:42:59.602 site-b member repo:196608#4#f1 inbound shed /commit: 256 client handlers open at limit 256; 86 more since last
+00:42:59.730 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 3828ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3828ms
+00:42:59.730 site-a repo:196608#1#f0 alarm steps over 100ms: snap 3828ms [awaits 11 awaited 3828ms longest 2500ms end 0ms inputs 723 rows 26 mem 1.8MB wasm 130.9MB]; alarm 3828ms
+00:42:59.891 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3616ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3616ms
+00:42:59.891 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3616ms [awaits 11 awaited 3616ms longest 2953ms end 0ms inputs 885 rows 15 mem 1.7MB wasm 105.4MB]; alarm 3616ms
+00:43:09.502 site-b member repo:196608#4#f1 inbound shed /commit: 311 client handlers open at limit 256; 275 more since last
+00:43:19.690 site-a member repo:196608#1#f0 inbound shed /commit: 308 client handlers open at limit 256; 259 more since last
+00:43:28.865 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2691ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2691ms
+00:43:28.865 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2691ms [awaits 12 awaited 2691ms longest 2106ms end 0ms inputs 185 rows 1492 mem 1.7MB wasm 105.4MB]; alarm 2691ms
+00:43:29.490 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2739ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2739ms
+00:43:29.490 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2739ms [awaits 11 awaited 2739ms longest 2500ms end 0ms inputs 165 rows 0 mem 1.8MB wasm 130.9MB]; alarm 2739ms
+00:43:39.534 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2399ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2399ms
+00:43:39.534 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2399ms [awaits 11 awaited 2399ms longest 1845ms end 0ms inputs 177 rows 0 mem 1.7MB wasm 105.4MB]; alarm 2399ms
+00:43:49.662 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1972ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1972ms
+00:43:49.662 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1972ms [awaits 12 awaited 1972ms longest 1074ms end 0ms inputs 331 rows 0 mem 1.8MB wasm 130.9MB]; alarm 1972ms
+00:43:58.679 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2659ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2659ms
+00:43:58.679 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2659ms [awaits 11 awaited 2659ms longest 2142ms end 0ms inputs 194 rows 15 mem 1.8MB wasm 105.4MB]; alarm 2659ms
+00:43:59.154 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 172 more since last
+00:44:09.879 site-a member repo:196608#1#f0 inbound shed /commit: 329 client handlers open at limit 256; 229 more since last
+00:44:29.357 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2347ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2347ms
+00:44:29.357 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2347ms [awaits 11 awaited 2347ms longest 1761ms end 0ms inputs 193 rows 1 mem 1.9MB wasm 105.4MB]; alarm 2347ms
+00:44:29.579 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 4232ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4232ms
+00:44:29.579 site-a repo:196608#1#f0 alarm steps over 100ms: snap 4232ms [awaits 11 awaited 4232ms longest 2732ms end 0ms inputs 217 rows 0 mem 1.9MB wasm 130.9MB]; alarm 4232ms
+00:44:39.301 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 6092ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 6092ms
+00:44:39.301 site-a repo:196608#1#f0 alarm steps over 100ms: split 525ms [awaits 0 awaited 0ms longest 0ms end 525ms inputs 24 rows 0 mem 2.0MB wasm 130.9MB], load 500ms [awaits 0 awaited 0ms longest 0ms end 500ms inputs 42 rows 0 mem 2.0MB wasm 130.9MB], snap 5003ms [awaits 8 awaited 3686ms longest 2679ms end 1317ms inputs 342 rows 1820 mem 2.0MB wasm 130.9MB]; alarm 6092ms
+00:44:39.428 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4065ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4065ms
+00:44:39.428 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4065ms [awaits 11 awaited 4065ms longest 3235ms end 0ms inputs 207 rows 1579 mem 1.9MB wasm 105.4MB]; alarm 4065ms
+00:44:48.985 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2164ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2164ms
+00:44:48.985 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2164ms [awaits 12 awaited 2164ms longest 1658ms end 0ms inputs 128 rows 0 mem 2.0MB wasm 105.4MB]; alarm 2164ms
+00:44:49.584 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 377 more since last
+00:44:59.605 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 229 more since last
+00:45:08.713 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2212ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2212ms
+00:45:08.713 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2212ms [awaits 11 awaited 2212ms longest 1490ms end 0ms inputs 140 rows 1 mem 2.0MB wasm 105.4MB]; alarm 2212ms
+00:45:19.133 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2180ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2180ms
+00:45:19.133 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2180ms [awaits 12 awaited 2180ms longest 1781ms end 0ms inputs 126 rows 0 mem 2.0MB wasm 105.4MB]; alarm 2180ms
+00:45:19.651 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 168 more since last
+00:45:29.646 site-a member repo:196608#1#f0 inbound shed /commit: 256 client handlers open at limit 256; 358 more since last
+00:45:39.686 site-a member repo:196608#1#f0 inbound shed /commit: 258 client handlers open at limit 256; 23 more since last
+00:45:49.184 site-b member repo:196608#4#f1 inbound shed /commit: 279 client handlers open at limit 279; 165 more since last
+00:45:49.689 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4180ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4180ms
+00:45:49.689 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4180ms [awaits 11 awaited 4180ms longest 3412ms end 0ms inputs 801 rows 384 mem 2.1MB wasm 105.4MB]; alarm 4180ms
+00:45:49.713 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1750ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1750ms
+00:45:49.713 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1750ms [awaits 11 awaited 1750ms longest 973ms end 0ms inputs 146 rows 387 mem 2.1MB wasm 130.9MB]; alarm 1750ms
+00:45:59.102 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2438ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2438ms
+00:45:59.102 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2438ms [awaits 11 awaited 2438ms longest 2062ms end 0ms inputs 337 rows 8 mem 2.0MB wasm 73.3MB]; alarm 2438ms
+00:46:29.730 site-b member repo:196608#4#f1 inbound shed /commit: 470 client handlers open at limit 360; 301 more since last
+00:46:49.520 site-c member repo:196608#1#f2 inbound shed /commit: 640 client handlers open at limit 640; 216 more since last
+00:46:59.678 site-c member repo:196608#1#f2 inbound shed /commit: 329 client handlers open at limit 256; 1127 more since last
+00:46:59.701 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 1829ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1829ms
+00:46:59.701 site-b repo:196608#4#f1 alarm steps over 100ms: snap 1829ms [awaits 11 awaited 1829ms longest 1503ms end 0ms inputs 167 rows 2 mem 2.1MB wasm 105.3MB]; alarm 1829ms
+00:47:09.869 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2181ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2181ms
+00:47:09.869 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2181ms [awaits 12 awaited 2181ms longest 1662ms end 0ms inputs 296 rows 16 mem 2.1MB wasm 105.3MB]; alarm 2181ms
+00:47:29.397 site-c member repo:196608#1#f2 inbound shed /commit: 524 client handlers open at limit 478; 254 more since last
+00:47:39.008 site-c member repo:196608#1#f2 slow input commit: transit 1296ms, to step 1791ms, 205 open here; 14 more since last
+00:47:39.114 site-c member repo:196608#1#f2 slow input commit: transit 1216ms, to step 1897ms, 218 open here; 11 more since last
+00:47:39.377 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2645ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2645ms
+00:47:39.377 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2645ms [awaits 11 awaited 2645ms longest 2271ms end 0ms inputs 284 rows 27 mem 2.1MB wasm 105.3MB]; alarm 2645ms
+00:47:39.430 site-c member repo:196608#1#f2 slow input commit: transit 887ms, to step 2213ms, 256 open here; 9 more since last
+00:47:39.983 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2098ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2098ms
+00:47:39.983 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2098ms [awaits 12 awaited 2098ms longest 1262ms end 0ms inputs 261 rows 41 mem 2.1MB wasm 130.9MB]; alarm 2098ms
+00:47:49.062 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3175ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3175ms
+00:47:49.062 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3175ms [awaits 11 awaited 3175ms longest 1588ms end 0ms inputs 131 rows 0 mem 2.1MB wasm 105.3MB]; alarm 3175ms
+00:47:49.573 site-b member repo:196608#4#f1 inbound shed /commit: 412 client handlers open at limit 256; 338 more since last
+00:47:59.259 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4639ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4639ms
+00:47:59.259 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4639ms [awaits 12 awaited 4639ms longest 4282ms end 0ms inputs 672 rows 4 mem 2.1MB wasm 105.3MB]; alarm 4639ms
+00:48:08.791 site-c lookup mark repo:196608: local /read at 2/repo:196608#1#f2: 200 {"busy":true,"leaderUnanswered":{"site":0,"term":48,"waitedMs":1000},"meta":{"configIndex":33,"leader":0,"term":48},"ove in 957 ms, to the leader
+00:48:08.969 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 4185ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 4185ms
+00:48:08.969 site-b repo:196608#4#f1 alarm steps over 100ms: snap 4185ms [awaits 11 awaited 4185ms longest 3623ms end 0ms inputs 1621 rows 16 mem 2.1MB wasm 105.3MB]; alarm 4185ms
+00:48:09.816 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 3036ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3036ms
+00:48:09.816 site-a member repo:196608#1#f0 open high 200: /outcome 104, /commit 96
+00:48:09.816 site-a repo:196608#1#f0 alarm steps over 100ms: snap 3036ms [awaits 11 awaited 3036ms longest 2200ms end 0ms inputs 424 rows 0 mem 2.1MB wasm 130.9MB]; alarm 3036ms
+00:48:18.722 site-c member repo:196608#1#f2 inbound shed /commit: 857 client handlers open at limit 535; 222 more since last
+00:48:19.204 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2255ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2255ms
+00:48:19.204 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2255ms [awaits 11 awaited 2255ms longest 1834ms end 0ms inputs 105 rows 0 mem 2.1MB wasm 105.3MB]; alarm 2255ms
+00:48:19.723 site-c member repo:196608#1#f2 inbound shed /commit: 857 client handlers open at limit 460; 199 more since last
+00:48:29.022 site-c member repo:196608#1#f2 inbound shed /commit: 372 client handlers open at limit 256; 274 more since last
+00:48:29.728 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1506ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1506ms
+00:48:29.728 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1506ms [awaits 11 awaited 1506ms longest 855ms end 0ms inputs 119 rows 0 mem 2.1MB wasm 130.9MB]; alarm 1506ms
+00:48:39.798 site-a lookup mark repo:196608: local /read at 0/repo:196608#1#f0: 200 {"busy":true,"leaderUnanswered":{"site":2,"term":49,"waitedMs":1000},"meta":{"configIndex":33,"leader":2,"term":49},"ove in 571 ms, to the leader
+00:48:39.809 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3380ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3380ms
+00:48:39.809 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3380ms [awaits 11 awaited 3380ms longest 2922ms end 0ms inputs 210 rows 7 mem 2.1MB wasm 105.3MB]; alarm 3380ms
+00:48:48.756 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2693ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2693ms
+00:48:48.756 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2693ms [awaits 12 awaited 2693ms longest 2199ms end 0ms inputs 131 rows 0 mem 2.1MB wasm 105.3MB]; alarm 2693ms
+00:48:49.652 site-c member repo:196608#1#f2 inbound shed /commit: 284 client handlers open at limit 256; 424 more since last
+00:48:49.748 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 1816ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 1816ms
+00:48:49.748 site-a repo:196608#1#f0 alarm steps over 100ms: snap 1816ms [awaits 12 awaited 1816ms longest 1025ms end 0ms inputs 117 rows 0 mem 2.1MB wasm 130.9MB]; alarm 1816ms
+00:48:58.710 site-c member repo:196608#1#f2 inbound shed /commit: 321 client handlers open at limit 256; 223 more since last
+00:48:59.037 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 3955ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 3955ms
+00:48:59.037 site-b repo:196608#4#f1 alarm steps over 100ms: snap 3955ms [awaits 11 awaited 3955ms longest 3480ms end 0ms inputs 212 rows 0 mem 2.1MB wasm 105.3MB]; alarm 3955ms
+00:48:59.712 site-c member repo:196608#1#f2 inbound shed /commit: 321 client handlers open at limit 256; 227 more since last
+00:49:09.801 site-c member repo:196608#1#f2 inbound shed /commit: 256 client handlers open at limit 256; 260 more since last
+00:49:18.981 site-c member repo:196608#1#f2 inbound shed /commit: 286 client handlers open at limit 256; 260 more since last
+00:49:19.992 site-a member repo:196608#1#f0 <do-id> alarm slow over 500ms: family 2330ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2330ms
+00:49:19.992 site-a repo:196608#1#f0 alarm steps over 100ms: snap 2330ms [awaits 11 awaited 2330ms longest 1388ms end 0ms inputs 138 rows 3308 mem 2.2MB wasm 130.9MB]; alarm 2330ms
+00:49:29.191 site-c member repo:196608#1#f2 inbound shed /commit: 260 client handlers open at limit 256; 175 more since last
+00:49:29.532 site-c member repo:196608#1#f2 open high 200: /outcome 150, /commit 50
+00:49:29.542 site-b member repo:196608#4#f1 <do-id> alarm slow over 500ms: family 2529ms, tick 0ms, set_alarm 0ms, near_check 0ms; alarm 2529ms
+00:49:29.542 site-b repo:196608#4#f1 alarm steps over 100ms: snap 2529ms [awaits 11 awaited 2529ms longest 2079ms end 0ms inputs 139 rows 1894 mem 2.2MB wasm 105.3MB]; alarm 2529ms
+00:49:29.668 site-c member repo:196608#1#f2 open high 200: /outcome 150, /commit 49, /raft 1
+00:49:39.378 site-c member repo:196608#1#f2 inbound shed /commit: 256 client handlers open at limit 256; 280 more since last
