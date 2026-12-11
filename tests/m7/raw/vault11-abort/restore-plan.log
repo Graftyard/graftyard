@@ -1,0 +1,4 @@
+list: 404 ['10006 The specified bucket does not exist.']
+graftyard: ~/.graft-vault11/pull: No such file or directory (os error 2)
+restore plan exit 1
+jq: error: Could not open file tests/m7/raw/vault11/restore-plan.json: No such file or directory

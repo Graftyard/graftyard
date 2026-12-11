@@ -1,0 +1,6 @@
+2026-12-11T06:18:12Z
+8042cc0c6
+{"script":"graft-m2b-vault11","deleted":false,"errors":[10007]}
+list: 404 ['10006 The specified bucket does not exist.']
+jq: error: Could not open file ~/.graft-vault11/vault-final.json: No such file or directory
+{"lock": 404, "errors": ["10006 The specified bucket does not exist."], "rules": null}

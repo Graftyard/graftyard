@@ -1,0 +1,30 @@
+2026-12-11T06:07:19Z row begins from 8042cc0c6, stop $3, hard 09:07, repo 65566, owner row in names:311
+2026-12-11T06:07:19Z SNAP_REPOS=unset
+2026-12-11T06:07:19Z step state
+2026-12-11T06:07:33Z step state exit 0
+2026-12-11T06:07:33Z step image
+2026-12-11T06:07:42Z step image exit 0
+2026-12-11T06:07:42Z step exportbucket
+2026-12-11T06:07:47Z step exportbucket exit 0
+2026-12-11T06:07:47Z step site1
+2026-12-11T06:09:20Z step site1 exit 0
+2026-12-11T06:16:26Z teardown handed to row-teardown-vault11-1796969786
+2026-12-11T06:16:26Z teardown begins
+2026-12-11T06:16:26Z step vaultcronoff
+2026-12-11T06:16:28Z step vaultcronoff exit 0
+2026-12-11T06:16:28Z step vaultsnap
+2026-12-11T06:16:30Z step vaultsnap exit 2
+2026-12-11T06:16:30Z restore plan: ; 0 stuck
+2026-12-11T06:16:30Z owner row: jq: error: Could not open file ~/.graft-vault11/pull/state/vault: No such file or directory fills:  jq: error: Could not open file tests/m7/raw/vault11/restore-plan.json: No such file or directory plan:  
+2026-12-11T06:16:30Z step siteoff
+2026-12-11T06:18:04Z step siteoff exit 0
+2026-12-11T06:18:04Z step revert
+2026-12-11T06:18:11Z step revert exit 0
+2026-12-11T06:18:11Z step vaultoff
+2026-12-11T06:18:13Z step vaultoff exit 0
+2026-12-11T06:18:13Z step exportoff
+2026-12-11T06:18:22Z step exportoff exit 0
+2026-12-11T06:18:22Z step sweep
+2026-12-11T06:19:06Z step sweep exit 0
+2026-12-11T06:19:25Z spend final: 8042cc0c6 graft-m2b today $0.06, vault account today $0; the row $0.06 (stop $3); now 06:19 (hard stop 09:07) 
+2026-12-11T06:19:25Z teardown done
