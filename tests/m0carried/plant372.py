@@ -64,6 +64,14 @@ loop).
 (`workers/vault/src/lib.rs`, the copy loop). Its mutants run the fixed scenarios and 200 random seeds
 (`the_copy_scheduler_tries_every_owed_turn_within_10_passes`).
 
+`vault-snapshot-bursts`: a snapshot copy that is not a resumed one of more than one part may run as a third while a
+pack waits and a part of the flight stays free for packs (`SMALL_SNAPSHOT_SLOTS`), packs leave `SNAPSHOT_SHARE` of a
+pass's starts to queued snapshots, a turn passed over for the flight or a slot rule is offered first next pass
+(`VaultState::skipped`), and `COPY_FLOOR_MS` is 7.5 s (`workers/vault/src/lib.rs`). The copies' flight is
+`FLIGHT_PARTS` of the host's parts, so the model's small parts bound it as the Worker's do. Its mutants run the named
+burst cases and the random seeds, a quarter of which start with 26 to 34 chains owing small snapshots. The default
+seeds add those the 10k run found failing on one rule removed.
+
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -139,7 +147,7 @@ MUTANTS = [
     ("a chain's next fill page waits behind every other fill", V,
      '                        queue.push_front((chain, b));', '                        queue.push_back((chain, b));', VT),
     ("fill pages and copies in flight are not bounded by their bytes", V,
-     'pub const FLIGHT_BYTES: usize = 32 << 20;', 'pub const FLIGHT_BYTES: usize = 1 << 40;',
+     'pub const FLIGHT_PARTS: usize = 4;', 'pub const FLIGHT_PARTS: usize = 1 << 17;',
      ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'memory']),
     ("an object is stripped without a snapshot past what it strips", V,
      '        if !short.is_empty() {', '        if false {', VT),
@@ -182,6 +190,17 @@ MUTANTS = [
      '    st.copying.splice(0..0, waited);', '    st.copying.extend(waited);', VT),
     ("a pass starts packs and snapshots past COPIES_PER_PASS", V,
      '            if r.tried >= COPIES_PER_PASS {', '            if false {', VT),
+    ("small snapshot copies take only the two slots, so a burst of owed chains runs 10 passes and more", V,
+     'pub const SMALL_SNAPSHOT_SLOTS: usize = 3;', 'pub const SMALL_SNAPSHOT_SLOTS: usize = 2;', VT),
+    ("the copy floor stays at 5 s, so a burst at the floor runs 10 passes", V,
+     'pub const COPY_FLOOR_MS: u64 = 7_500;', 'pub const COPY_FLOOR_MS: u64 = 5_000;', VT),
+    ("a turn the flight passed over is not carried, so a pack of a whole part waits while resumed copies hold the rest",
+     V, '        if let Some(c) = next_of.remove(t).cloned() {', '        if let Some(c) = None::<Copy> {', VT),
+    ("packs take every start of a pass, so a snapshot slot that frees late finds none left", V,
+     'pub const SNAPSHOT_SHARE: usize = 10;', 'pub const SNAPSHOT_SHARE: usize = 0;', VT),
+    ("a third small snapshot takes the last part of the flight, so packs of a part wait", V,
+     '                        && flight + held(c) + if packs && snaps >= SNAPSHOT_SLOTS { h.part_bytes() } else { 0 }',
+     '                        && flight + held(c) + if false { h.part_bytes() } else { 0 }', VT),
 ]
 
 if __name__ == '__main__':
