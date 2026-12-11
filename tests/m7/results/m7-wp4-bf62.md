@@ -4203,8 +4203,53 @@ So a shed or timed-out credential read on the leader is answered as if the token
 drops a working token. It should be 503 with Retry-After, as a shed write is. This is a product bug on its own,
 separate from the churn (F-row to be assigned by the lead).
 
-### Next ($0)
+### Cause analysis ($0)
 
-- The cause analysis, whether it reproduces in fullbed at a larger member, and the smallest fix follow in the next
-  section once the bed run finishes.
-- Any rerun goes back to the operator.
+**The leader churns because its appends wait behind its own client transactions, not on CPU, memory or the
+network.** The chain, from the captured logs [measured unless marked]:
+1. At 50/s each command holds a leader handler for seconds. Its dependency reads (the caller's `Tokens` and `Names`
+   shards) take p50 1.6 to 1.7 s and p99 18 to 19 s (`depsMs`), and the leader's commit cycle p99 is 28.6 s
+   (`cycleMs`). By Little's law, 50/s × about 7 s is about 350 handlers open, over the inbound bound's floor of 256
+   (`INBOUND_FLOOR`, `workers/site/src/openbytes.rs`), so the bound sheds (53,723 shed 503s).
+2. The open handlers hold the member's input gate: `slow input raft: transit 4,240 ms … gate 396 tx, oldest
+   3,960 ms`. A `/raft` round to the followers leaves only after them, so the followers see no progress for over
+   CALL_DEADLINE (1 s).
+3. The edge's receipts miss CALL_DEADLINE for the same reason, and each miss sends a `suspect` report to both
+   followers. With no progress for 1 s and reports from two colos, the followers withhold their promises
+   (`on_suspect`'s `late` rule, `crates/raft/src/member/election.rs`), and the next member wins. It inherits the
+   same queue of retries and goes the same way 10 to 60 s later. Three leaders stepped down on their own
+   `CommitErrors` first, for the same reason.
+4. The `snap` alarm adds 1.5 to 6.2 s gaps on the members (84 alarms of 1 s or more), and in 16 of the 34 changes the
+   outgoing leader was in one, but 18 changes had none [measured]. So it amplifies the churn and does not cause it.
+
+**Why at 7 GB and not on the earlier rows at 50/s [inference].** The fourth calibration row held 50/s on a 0.45 GB
+member with no refusal, and the same churn appeared there only at 100/s. At 7 GB each command's storage work is
+slower: the leader's confirms took p99 1.6 s (`confirmMs`, max 4.4 s) and its applies p99 4.4 s (`applyMs`); this row has no
+like-for-like reading on a small member to compare with [unverified]. That lengthens each handler's hold enough to push 50/s over the bound. The dependency
+reads' wait is F334's open finding ("the reads wait on the leader's way out, not at the shards"), and it grows the
+same way.
+
+**The bed does not reproduce it at 1.5 GB, and cannot reach 7 GB on this orb.** `fullbed.sh` at 1.53 GB a member
+(510,000 seeded rows), 12/s and 48 users, ran 9.4 minutes of load (`tests/m7/raw/bf62-full/bed-1.5g/`): terms 2 to 4,
+two changes in all (one `StepDown { why: LoopLag }` right after a 2.7 s alarm, one transfer home), and no 503 at all.
+The bed needs three members on tmpfs, and the orb's 7.9 GB `/dev/shm` holds about 2 GB each, so a 7 GB member cannot
+be seeded here. Its leader grew 4.7 MB in 9.4 minutes with every command answered, about 700 bytes a command on the
+bed's `nogit` mix [measured]; the hosted plan assumed about 2 KB a command. If the hosted mix grows a 7 GB member at
+anything like that rate, 0.5 GB to `SPLIT_AT` takes about 4 hours at 50/s even with no churn [inference].
+
+**The smallest fixes, each still to be proved:**
+- **The churn:** bound the leader's client handlers so its appends never wait a full CALL_DEADLINE behind them. Today
+  the bound is `max(INBOUND_FLOOR 256, drain × COMMIT_RECEIPT)`. A floor tied to what the leader drains in under
+  1 s (here about 50) keeps the gate short, so the followers see progress and nobody withholds. The edge then
+  answers the excess 503 sooner. That fixes leadership and not throughput, so BF-62's 50/s still fails until a
+  command's hold falls, which is F334's dependency-read wait plus the 7 GB apply and confirm times.
+- **The split rate:** whether 50/s of this mix can grow a 7 GB member to `SPLIT_AT` in the plan's 90 minutes at all,
+  given the bed's about 700 bytes a command. A gate that needs the split could set its threshold from a measured
+  growth rate, or seed closer to `SPLIT_AT`.
+- **The 401s:** render `CredentialRefusal::NotRead(_)` as 503 with `Retry-After`, as a shed write is, in the
+  renderers that now map every `Unauthorized(_)` to 401 (`crates/api/src/*.rs`, `RefusedWire::of`). `decide` stays
+  unchanged and fails closed. A real bad token still gets GHES's 401 "Bad credentials" bytes, and only a refusal for
+  an unread dependency changes. Its test: a command whose `Tokens` dep is left out renders 503, and one with a
+  revoked token still renders 401.
+
+Any rerun goes back to the operator.
