@@ -1,0 +1,13 @@
+2026-12-11T00:40:54Z
+ea2ef2f00
+spend: graft-m7h $2.17 since 2026-12-11T00:06:28Z (stop $3)
+day: graft-m7h $2.17 (this attempt $2.17 since 2026-12-11T00:00:00Z + earlier attempts $0) (stop $10)
+R1 e1f76232d92f8ee3e03040c08089b753a51d85afd60fd8b556f579d6b59bf1d8: ["formats.txt","front/index.js","front/index_bg.wasm","front/marker.js"]
+put bm7sh-r1/formats.txt
+put bm7sh-r1/front/index.js
+put bm7sh-r1/front/index_bg.wasm
+put bm7sh-r1/front/marker.js
+put bm7sh-r1/release.json
+put bm7sh-r1/release.sig
+R1 uploaded by graft-ops after 2 min
+2026-12-11T00:42:12Z
