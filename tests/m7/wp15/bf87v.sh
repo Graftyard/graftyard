@@ -203,7 +203,10 @@ while :; do
       [ -f "$W/plan.rc" ] && [ "$(cat "$W/plan.rc")" = 0 ] && { say "every row repository is in the restore plan, none of them stuck"; exit 0; }
       # Row 9: and the vault's feed past the row chain's last GC run, so 0 owed is after that run's live pack.
       lastgc=$(jq -R 'fromjson? | .gc.runs[]?.i' "$O/watch.jsonl" 2>/dev/null | sort -n | tail -1)
-      if [ $snapped = 1 ] && ! kill -0 "${PLANNER:-0}" 2>/dev/null && [ $(( $(date +%s) - planned )) -ge 1200 ] &&
+      # `kill -0 0` signals this process group and succeeds, so an unset PLANNER is tested apart (vault10's plan never
+      # started).
+      if [ $snapped = 1 ] && { [ -z "$PLANNER" ] || ! kill -0 "$PLANNER" 2>/dev/null; } &&
+          [ $(( $(date +%s) - planned )) -ge 1200 ] &&
           jq -e --arg r "repo:$ROW_REPO" --argjson g "${lastgc:-0}" '(.feed.cursors[$r] // 0) >= $g' "$W/state.json" >/dev/null &&
           jq -e --arg rs "$SNAP_REPOS" '. as $s
           | all($rs | split(",")[]; . as $id | "repo:\($id)" as $k | (($s.networks // {})[$id] // ($id | tonumber)) as $n
