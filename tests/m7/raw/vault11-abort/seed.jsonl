@@ -1,0 +1,9 @@
+file://~/.cache/f346-wt/tests/m7/wp15/bf87.mjs:136
+        if (n === 20) throw new Error(`seed: cannot fetch the existing main: ${String(e.stderr ?? e.message).split("\n")[0]}`);
+                            ^
+
+Error: seed: cannot fetch the existing main: error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503
+    at Object.seed (file://~/.cache/f346-wt/tests/m7/wp15/bf87.mjs:136:29)
+    at async file://~/.cache/f346-wt/tests/m7/wp15/bf87.mjs:320:1
+
+Node.js v26.12.0

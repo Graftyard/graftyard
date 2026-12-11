@@ -1,0 +1,51 @@
+{
+ "clause1": {
+  "invocations": 137,
+  "outcomes": {
+   "ok": 137
+  },
+  "first": "07:22:04",
+  "last": "09:37:08",
+  "median_cpu_ms": 4210,
+  "max_cpu_ms": 12371,
+  "max_cpu_at": "07:22:15"
+ },
+ "passes": {
+  "all": 139,
+  "working": 122,
+  "leased": 15,
+  "failed": [
+   "vault pass failed: a snapshot listing line that does not parse",
+   "vault pass failed: batches?after=29949694.3: 503"
+  ],
+  "lost": 0
+ },
+ "laps_from_0741": {
+  "starts": 101,
+  "median": 7,
+  "max": [
+   17,
+   "08:33:37",
+   30
+  ],
+  "by_length": {
+   "1": 8,
+   "2": 8,
+   "3": 15,
+   "4": 9,
+   "5": 2,
+   "6": 8,
+   "7": 8,
+   "8": 3,
+   "9": 4,
+   "10": 8,
+   "11": 4,
+   "12": 1,
+   "13": 8,
+   "14": 8,
+   "15": 4,
+   "16": 1,
+   "17": 2
+  }
+ }
+}

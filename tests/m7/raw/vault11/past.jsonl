@@ -1,0 +1,40 @@
+{"at":"2026-12-11T06:36:38.052Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:37:51.753Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:39:02.404Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:40:13.174Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:41:23.677Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:42:32.568Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:43:42.970Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:44:52.805Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:46:03.091Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:47:11.920Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:48:20.891Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:49:30.766Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:50:40.802Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:51:52.073Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+node:internal/modules/run_main:111
+    triggerUncaughtException(
+    ^
+
+[TypeError: fetch failed] {
+  [cause]: ConnectTimeoutError: Connect Timeout Error (attempted addresses: 172.67.202.67:443, timeout: 10000ms)
+      at onConnectTimeout (node:internal/deps/undici/undici:2450:23)
+      at Immediate._onImmediate (node:internal/deps/undici/undici:2431:11)
+      at process.processImmediate (node:internal/timers:574:21) {
+    code: 'UND_ERR_CONNECT_TIMEOUT'
+  }
+}
+
+Node.js v26.12.0
+{"at":"2026-12-11T06:54:21.527Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:55:31.360Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:56:41.890Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:57:51.151Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T06:59:00.683Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T07:00:09.654Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T07:01:21.863Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T07:02:32.963Z","phase":"past","first":2,"start":13,"archived":{"from":1,"to":1}}
+{"at":"2026-12-11T07:03:44.135Z","phase":"past","first":8,"start":13,"archived":{"from":5,"to":7}}
+{"at":"2026-12-11T07:04:53.488Z","phase":"past","first":10,"start":13,"archived":{"from":8,"to":9}}
+{"at":"2026-12-11T07:07:06.258Z","phase":"past","first":18,"start":13,"archived":{"from":17,"to":17}}
+{"at":"2026-12-11T07:07:07.194Z","phase":"past","first":25,"start":13,"archived":{"from":18,"to":24}}
