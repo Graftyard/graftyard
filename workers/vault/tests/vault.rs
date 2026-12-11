@@ -2084,6 +2084,68 @@ fn a_snapshot_moves_every_pass_while_packs_are_plentiful() {
     assert!(parts.windows(2).all(|w| w[1] > w[0]), "its offset moved every pass: {parts:?}");
 }
 
+/// `vault-snapshot-big`, vault10's case: one repository's three snapshots of 290 parts each are copying, two or more
+/// of them already part-way, when 15 networks come to owe 8 packs of 10 parts each, so every pass ends on its budget
+/// with packs still queued and the two snapshot slots are the snapshots' only room, and another chain comes to owe a
+/// single-part snapshot. It must be stored within 2 passes. Before this, the resumed large copies went first and took
+/// both slots every pass, and the small one waited until one of them finished; vault10's chains waited 10 passes and
+/// more that way (02:52 to 03:20Z).
+#[test]
+fn a_newly_owed_small_snapshot_starts_beside_two_large_ones() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    v.part.set(256);
+    v.tick.set(1_000);
+    let big: Vec<R2Key>;
+    {
+        let mut i = inst.borrow_mut();
+        i.add(repo(1), entry(1, T0, vec![push(1, None)]));
+        big = (2..=4).map(|to| i.snapshot(repo(1), to, 3_700)).collect();
+        for (n, k) in big.iter().enumerate() {
+            i.add(repo(1), entry(n as u64 + 2, T0, vec![archived(k)]));
+        }
+        i.feed(T0);
+    }
+    let parts = |k: &R2Key| inst.borrow().snapshots[k].len().div_ceil(256);
+    assert!(big.iter().all(|k| (285..=295).contains(&parts(k))), "290-part snapshots");
+    let n = Cell::new(0);
+    let at = |v: &Vault| {
+        n.set(n.get() + 1);
+        v.now.set(T0 + 60_000 * n.get());
+        v.run()
+    };
+    at(&v);
+    let large = v.state().copying.iter().filter(|c| c.len > 256).count();
+    assert!(large >= 2, "two large copies part-way: {large}");
+    let p = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
+    let small;
+    {
+        let mut i = inst.borrow_mut();
+        for net in 101..=115 {
+            for k in 1..=8 {
+                let bytes: Vec<u8> = (0..2_560u32).map(|b| (b * 7 + net as u32 + k as u32) as u8).collect();
+                i.packs.insert(p(net, k), (NetworkId(DbId(net)), bytes.clone()));
+                i.add(repo(net), entry(k, T0, vec![push(k, Some(stored(p(net, k), &bytes)))]));
+            }
+        }
+        i.add(repo(2), entry(1, T0, vec![push(1, None)]));
+        small = i.snapshot(repo(2), 2, 5);
+        i.add(repo(2), entry(2, T0, vec![archived(&small)]));
+        i.feed(T0 + 60_000 * (n.get() + 1));
+    }
+    assert_eq!(parts(&small), 1, "a single-part snapshot");
+    let mut stored = Vec::new();
+    for _ in 0..3 {
+        let r = at(&v);
+        assert_eq!(r.copy_stop, graftyard_vault::CopyStop::Budget, "packs queued past the budget: {r:?}");
+        assert!(r.tried_packs > 0, "packs still move: {r:?}");
+        stored.push(v.bucket.borrow().contains_key(&small.to_string()));
+    }
+    assert!(stored[1], "the small snapshot is stored within 2 passes: {stored:?}");
+    let moved = v.state().copying.iter().filter(|c| c.len > 256).map(|c| c.parts.len()).max();
+    assert!(moved.is_some_and(|m| m > 30), "a large copy still moves: {moved:?}");
+}
+
 /// `vault-copy-parallel`, BF-87's third rerun's case: with F340's share, each pass still finished only 2 or 3 copies,
 /// each one waiting about 3 s on its reads and uploads, while the backfill named about 1,500 more a minute. Here 60
 /// chains each owe one snapshot whose one part takes 4 s to upload, and the pass has its 20 s budget. One at a time it
