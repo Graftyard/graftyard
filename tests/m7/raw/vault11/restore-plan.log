@@ -1,0 +1,3 @@
+{"pulled": 1390, "bytes": 3813712434}
+read 1388 objects; 4023 chains to cutoff 1796981686000 ms: 349652 rows, 89224 packs; newest row at Some(1796981504478); wrote tests/m7/raw/vault11/restore-plan.json
+restore plan exit 0

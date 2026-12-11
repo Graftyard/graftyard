@@ -1,0 +1,50 @@
+{
+ "cutoff": 1796981686000,
+ "newest": 1796981504478,
+ "chains": 4023,
+ "stuck": [],
+ "row_repo": {
+  "repo:65567": {
+   "first": 96,
+   "index": 118,
+   "stuck": null,
+   "snapshot": [
+    "snapshot/repo:65567/core/00000000000000000000-00000000000000000095-adca27007aee7da748058788ef3970d844eb07faa352f4ea477c0bba2945c6b1",
+    "snapshot/repo:65567/metadata/00000000000000000000-00000000000000000095-0b52b9f8ad28ab0b43a6336a1784a94c67076a28e0d02209dbb3da917f37e758"
+   ]
+  }
+ },
+ "repo:65566": {
+  "first": 94,
+  "index": 125,
+  "stuck": null,
+  "snapshot": [
+   "snapshot/repo:65566/metadata/00000000000000000000-00000000000000000093-e12be1c009297e3e3ebec9e70dcc7055ee09bc15c158a19505a4e1d37829d206"
+  ]
+ },
+ "repo:65564": {
+  "first": 100,
+  "index": 117,
+  "stuck": null,
+  "snapshot": [
+   "snapshot/repo:65564/core/00000000000000000000-00000000000000000099-c3f38cb03de849feb6f9c1257af86e8a09c06d174bf37e53ecfba7ffe3701b2a",
+   "snapshot/repo:65564/metadata/00000000000000000000-00000000000000000099-669fa9c59bbbfb385d72a21ede51fc26ed7034ed01d6be532786e6757956c5a4"
+  ]
+ },
+ "repo:65536": {
+  "first": 1,
+  "index": 8207,
+  "stuck": null,
+  "snapshot": []
+ },
+ "owner_shard": {
+  "names:345": {
+   "first": 1,
+   "index": 37,
+   "stuck": null,
+   "snapshot": []
+  }
+ },
+ "repositories": 99,
+ "from_snapshot": 15
+}

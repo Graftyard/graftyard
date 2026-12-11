@@ -1,0 +1,256 @@
+{
+ "window": "07:22:14Z-09:32:48Z",
+ "passes": 119,
+ "full_passes": 8,
+ "turns": 178,
+ "worst_snapshot_chain": [
+  16,
+  "chain:repo:17629184"
+ ],
+ "worst_network": [
+  10,
+  "net:131296"
+ ],
+ "at_8_or_more": [
+  {
+   "turn": "chain:repo:17629184",
+   "passes": 16,
+   "from": "08:33:37Z",
+   "to": "08:50:40Z"
+  },
+  {
+   "turn": "chain:repo:17432576",
+   "passes": 16,
+   "from": "08:32:31Z",
+   "to": "08:49:35Z"
+  },
+  {
+   "turn": "chain:repo:9043969",
+   "passes": 14,
+   "from": "08:48:47Z",
+   "to": "09:04:36Z"
+  },
+  {
+   "turn": "chain:repo:65554",
+   "passes": 14,
+   "from": "08:36:32Z",
+   "to": "08:51:36Z"
+  },
+  {
+   "turn": "chain:repo:327700",
+   "passes": 14,
+   "from": "08:47:32Z",
+   "to": "09:03:44Z"
+  },
+  {
+   "turn": "chain:repo:9043970",
+   "passes": 13,
+   "from": "08:49:35Z",
+   "to": "09:04:36Z"
+  },
+  {
+   "turn": "chain:repo:9043968",
+   "passes": 13,
+   "from": "08:48:47Z",
+   "to": "09:03:44Z"
+  },
+  {
+   "turn": "chain:repo:65565",
+   "passes": 13,
+   "from": "08:42:45Z",
+   "to": "08:54:34Z"
+  },
+  {
+   "turn": "chain:repo:65562",
+   "passes": 13,
+   "from": "08:41:57Z",
+   "to": "08:53:41Z"
+  },
+  {
+   "turn": "chain:repo:65561",
+   "passes": 13,
+   "from": "08:41:57Z",
+   "to": "08:53:41Z"
+  },
+  {
+   "turn": "chain:repo:17432577",
+   "passes": 13,
+   "from": "08:51:36Z",
+   "to": "09:06:42Z"
+  },
+  {
+   "turn": "chain:repo:17170432",
+   "passes": 13,
+   "from": "08:51:36Z",
+   "to": "09:06:42Z"
+  },
+  {
+   "turn": "chain:repo:131406",
+   "passes": 13,
+   "from": "08:30:34Z",
+   "to": "08:44:59Z"
+  },
+  {
+   "turn": "chain:repo:131396",
+   "passes": 13,
+   "from": "08:27:37Z",
+   "to": "08:42:45Z"
+  },
+  {
+   "turn": "chain:repo:65566",
+   "passes": 12,
+   "from": "08:43:41Z",
+   "to": "08:54:34Z"
+  },
+  {
+   "turn": "chain:repo:131410",
+   "passes": 12,
+   "from": "08:47:32Z",
+   "to": "09:01:31Z"
+  },
+  {
+   "turn": "chain:repo:131408",
+   "passes": 12,
+   "from": "08:31:36Z",
+   "to": "08:44:59Z"
+  },
+  {
+   "turn": "chain:repo:16318470",
+   "passes": 11,
+   "from": "08:52:43Z",
+   "to": "09:05:38Z"
+  },
+  {
+   "turn": "chain:repo:16318466",
+   "passes": 11,
+   "from": "08:52:43Z",
+   "to": "09:05:38Z"
+  },
+  {
+   "turn": "chain:repo:131392",
+   "passes": 11,
+   "from": "08:46:50Z",
+   "to": "08:57:58Z"
+  },
+  {
+   "turn": "net:131296",
+   "passes": 10,
+   "from": "09:09:36Z",
+   "to": "09:20:35Z"
+  },
+  {
+   "turn": "chain:repo:65540",
+   "passes": 10,
+   "from": "07:24:12Z",
+   "to": "07:31:25Z"
+  },
+  {
+   "turn": "chain:repo:65539",
+   "passes": 10,
+   "from": "07:24:12Z",
+   "to": "07:31:25Z"
+  },
+  {
+   "turn": "chain:repo:65537",
+   "passes": 10,
+   "from": "07:24:12Z",
+   "to": "07:31:25Z"
+  },
+  {
+   "turn": "chain:repo:131402",
+   "passes": 10,
+   "from": "08:32:31Z",
+   "to": "08:43:41Z"
+  },
+  {
+   "turn": "chain:repo:131401",
+   "passes": 10,
+   "from": "08:32:31Z",
+   "to": "08:43:41Z"
+  },
+  {
+   "turn": "chain:repo:131296",
+   "passes": 10,
+   "from": "08:46:50Z",
+   "to": "08:56:04Z"
+  },
+  {
+   "turn": "net:9043970",
+   "passes": 9,
+   "from": "08:40:09Z",
+   "to": "08:48:47Z"
+  },
+  {
+   "turn": "chain:repo:65545",
+   "passes": 9,
+   "from": "07:25:55Z",
+   "to": "07:31:25Z"
+  },
+  {
+   "turn": "chain:repo:65536",
+   "passes": 9,
+   "from": "07:24:12Z",
+   "to": "07:30:36Z"
+  },
+  {
+   "turn": "chain:repo:131415",
+   "passes": 9,
+   "from": "08:20:34Z",
+   "to": "08:29:20Z"
+  },
+  {
+   "turn": "chain:repo:131404",
+   "passes": 9,
+   "from": "08:18:32Z",
+   "to": "08:26:34Z"
+  },
+  {
+   "turn": "chain:repo:131393",
+   "passes": 9,
+   "from": "08:32:31Z",
+   "to": "08:42:45Z"
+  },
+  {
+   "turn": "chain:repo:65563",
+   "passes": 8,
+   "from": "08:18:32Z",
+   "to": "08:25:32Z"
+  },
+  {
+   "turn": "chain:repo:65548",
+   "passes": 8,
+   "from": "07:26:26Z",
+   "to": "07:31:25Z"
+  },
+  {
+   "turn": "chain:repo:65546",
+   "passes": 8,
+   "from": "07:26:26Z",
+   "to": "07:31:25Z"
+  },
+  {
+   "turn": "chain:repo:131414",
+   "passes": 8,
+   "from": "09:04:36Z",
+   "to": "09:11:39Z"
+  },
+  {
+   "turn": "chain:repo:131412",
+   "passes": 8,
+   "from": "08:52:43Z",
+   "to": "09:02:55Z"
+  },
+  {
+   "turn": "chain:repo:131383",
+   "passes": 8,
+   "from": "07:28:23Z",
+   "to": "07:34:38Z"
+  },
+  {
+   "turn": "chain:repo:131382",
+   "passes": 8,
+   "from": "07:28:23Z",
+   "to": "07:34:38Z"
+  }
+ ]
+}
