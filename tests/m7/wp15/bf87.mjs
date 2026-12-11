@@ -17,6 +17,8 @@
 //              `/_bed/snap_force`, and waits until each tier has one at the chain's index: test-faults shortens the GC
 //              windows, not the snapshot cadence (vault6)
 //   token      an install export token for the row (graftyard vault token) at ~/.graft-bf87/export.token
+//   burst      forces a snapshot of both tiers of each BURST_REPOS repository at once, without waiting for them, so
+//              about 30 chains come to owe small snapshots in the same minute (vault12, vault11's 08:31Z burst)
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -242,6 +244,22 @@ const phases = {
     }
     save();
     out({ snaps: all });
+  },
+
+  // vault12: vault11's second burst on purpose. Each repository's two forced jobs commit their `Archived` within a
+  // minute or two, so the vault comes to owe them all at once, as the backfill made it on vault11 at 08:31Z.
+  async burst() {
+    const repos = (process.env.BURST_REPOS ?? "").split(",").filter(Boolean).map(Number);
+    const forced = {};
+    for (const r of repos) {
+      for (const tier of [0, 1]) {
+        const f = await bed(`/_bed/snap_force?repo=${r}&tier=${tier}`);
+        forced[`${r}/${tier}`] = f.status;
+      }
+    }
+    (state.bursts ??= []).push({ at: Date.now(), repos });
+    save();
+    out({ burst: repos.length, forced });
   },
 
   // One small commit on `main`: the archive's clock is the newest applied entry's `at` (`log_archive::View::now`),

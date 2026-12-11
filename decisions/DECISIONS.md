@@ -16761,3 +16761,59 @@ Ruled by the lead (thread T-01a17bda) on F353. No format, no state change, and `
 - [measured, bed, $0, scaled] `tests/m7/results/m7-wp4-bf62.md`, "F0 to F3 and the search cut": on F1's knobs at 4/s, BF-62's mix without git steps, the leader ran 14.24 statements an answered command on main's code and 11.94 with the cut; FTS5 fell from 3.95 to 1.11, and no other kind lost a statement. About 2.8 ms a command at the stand-in's 1 ms a statement.
 
 **Flip.** If a read path is found that serves search from text the fold rows do not hold, or an `apply` writer is found that buffers a searched row's change without calling `wrote` first and with an entry that differs from the row's earlier text, this skip is wrong for it: give that writer `wrote`, or drop the skip for its table.
+
+### `vault-snapshot-bursts`: carry passed-over turns, a snapshot share of each pass, a third small slot, and a 7.5 s floor, 2026-12-11
+
+**Status.** Built at $0 by M7-WP15 on the lead's rulings of 2026-12-11 (T-01a17bda), after vault11. No format change: `state/vault` gains `skipped`, which an older state reads as empty, and the pass line gains `skips=`. It amends `vault-snapshot-slots`, `vault-snapshot-big` and `vault-snapshot-turns`.
+
+**Decision.** In the copy loop (`workers/vault/src/lib.rs`, `held_pass`):
+- **Carry passed-over turns.** When a new copy starts behind one of its own rotation that can't start for the flight or a slot rule, that turn goes into `VaultState::skipped`, at most `COPIES_PER_PASS`. The next pass queues one copy of each carried turn after its resumed copies and ahead of its rotations. The rotations still move past the furthest turn started. A carried turn that still can't start is passed over again, and carried again.
+- **A snapshot share.** Packs leave `SNAPSHOT_SHARE` (10) [guess] of a pass's `COPIES_PER_PASS` starts to the snapshot copies still queued.
+- **A third small slot, with a part kept for packs.** While a pack waits, a snapshot copy that is not `big` may start as a third (`SMALL_SNAPSHOT_SLOTS`, 3), but only if a part of the flight stays free for packs. A `big` copy still counts against `SNAPSHOT_SLOTS` (2).
+- **A 7.5 s floor.** `COPY_FLOOR_MS` goes from 5 s to 7.5 s. It still lengthens only a pass whose feed or walk ran past its deadline.
+- **The flight in parts.** `FLIGHT_BYTES` is `FLIGHT_PARTS` (4) × `PART_BYTES`, the same 32 MiB, and the copy loop bounds the copies by `FLIGHT_PARTS` of the host's `part_bytes`. On the Worker that is the same bytes and the same copies (`the_copies_flight_holds_the_same_bytes_at_the_workers_part_size`). In the native model, whose parts are 256 bytes, the copies are now bounded by 4 parts, as on the Worker, where before they had room for 131,072.
+- **Skip counts.** Each pass line gives `skips=flight/slot/unreached`: the owed copies it took but didn't start, passed over for the flight, for a slot rule (the share included), or never reached before the budget or `COPIES_PER_PASS` ran out.
+
+**Why.** vault11 (`tests/m7/results/bf87-vault-11.md`) failed BF-87's try rule by the full count on the scheduler of `vault-snapshot-turns`, in three places [measured: the edge's reads per pass, `samples.jsonl`]:
+- **The first lap.** A new vault starts with every chain's snapshots owed: 22 to 32 chains from 07:22Z. `repo:65537`, `65539` and `65540` went exactly 10 passes untried (07:24:12 to 07:31:25Z).
+- **A later burst.** From 08:31Z, 30 chains owed snapshots again, with 75 to 78 turns owed. 23 chains went 10 to 16 passes untried. A pass started 33 to 37 packs of its 40 and finished 1 to 3 snapshot copies, since one of `repo:65536`'s 2.43 GB copies held one of the two snapshot slots every pass. Six of the 38 working passes from 08:24Z had only the 5 s floor.
+- **A network.** `net:131296` went 10 passes untried (09:09 to 09:20Z). Its next pack is 17.3 MB, a whole part of the flight, and resumed copies held the other parts, so each pass started the one-part packs behind it and its rotation moved past it [inference: from the order of each pass's reads; the vault logged no skip].
+
+The native fairness seeds missed the network case: the model's flight never bound. Counted in parts, and with vault11's pack sizes (nine in ten well under a part), main `d0e620c1` fails 825 of seeds 0 to 9,999.
+
+**Why carry-forward meets the earlier flip lines.** `vault-snapshot-turns` lists "Pinning `copy_turn` at the first turn a pass could not start" under What it beat, and `vault-snapshot-slots` removed the head-of-line block that pinning would bring back. Carry-forward doesn't pin: the rotations move as before, and a carried turn that still can't start is passed over without holding the turns behind it, as any copy that may not start is. It acts on `vault-snapshot-slots`' flip, "if networks still go 10 passes untried with two, … start the oldest-untried turn first": `net:131296` did, and a carried turn is the oldest untried one of its rotation. The share acts on `vault-snapshot-turns`' flip, "If snapshot chains still go 10 passes untried, give snapshots a share of `COPIES_PER_PASS`": 26 did.
+
+**What it beat.** Seeds 0 to 9,999 of `fairness_seed` on the model in parts. Each variant is this decision with one or more rules removed:
+
+| Variant | Seeds failing | The failing turns |
+| --- | --- | --- |
+| Main `d0e620c1` | 825 | networks and snapshot chains |
+| This decision | **0** | |
+| Without the share | 39 | snapshot chains, each at exactly 10 by pass 11 |
+| Without carry-forward | 254 | networks, each at exactly 10 by pass 11 or later |
+| Without the part kept for packs | 0, but it fails the burst case: 34 copies left after 30 passes | |
+| Two small slots, not three | 4 | snapshot chains |
+| A 5 s floor | 52 | snapshot chains |
+| Two small slots and a 5 s floor, with carry-forward and the share | 129 | snapshot chains |
+| The share alone, with two small slots and a 5 s floor | 630 | mostly networks |
+
+- **Resuming the rotation at the first turn passed over.** The lead ruled it out before it was built: it is the pinning `vault-snapshot-turns` beat. Carry-forward reaches the same turn without it.
+- **The share without carry-forward**, the flip line's alternative alone, fails 630 seeds, nearly all networks: the turns passed over for the flight stay passed over.
+- **A third small slot without a part kept for packs** fills the flight with small snapshots, and packs of a part wait.
+
+**CPU.** vault11's 122 working passes fit CPU ≈ 54 ms per copy finished + 297 ms per feed object + 33 ms per thousand copies owed, with a residual of 2.0 s rms and 6.1 s at most [inference: a least-squares fit to vault11's invocations, `tests/m7/raw/vault11/vlog-events.jsonl`]. A pass finishes at most `COPIES_PER_PASS` (40) copies under either code, so the fix can't raise a pass's finished copies past that. At 40 finished, 20 feed objects and 90,000 owed the fit gives 10.8 s, 16.9 s with the largest residual. The limit clause 1 judges is the cron's 30 s. The fix moves work into floor passes: in the native seeds a floor pass on main finished a median of 8 copies and at most 40; with the fix a median of 1 and at most 40, with at most 100 bucket requests a pass against 67. vault11's floor passes peaked at 12.4 s (the first pass, 20 feed objects) and 8.2 s otherwise. The confirmation row judges it on clause 1.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`:
+- `a_burst_of_owed_snapshot_chains_and_networks_goes_round_within_10_passes`: vault11's two bursts, 30 chains owing small snapshots beside a 290-part snapshot with 44 networks owing small packs, then 30 more chains, 40 more networks, and a network of a two-part pack behind one of 40, every other pass at the floor. Every owed turn is checked. On main the worst is 14 (`repo:900301`). With the fix every turn is tried within 4 and the burst drains in 30 passes; without the share, within 7; without the part kept for packs, 34 copies are left after 30 passes; with a 5 s floor, 100 are left. Two small slots alone still pass it, within 4: seeds 821 and 3 others of the 10k catch them.
+- `a_pack_of_a_whole_part_is_tried_while_resumed_copies_hold_the_flight`: a resumed large snapshot and two resumed multi-part packs hold 3 of the 4 parts, 12 chains owe small snapshots, and network 150, among 70 networks of small packs, owes a pack of a part. On main it goes 12 passes untried; without carry-forward, 12; with the fix it is tried within 4.
+- `a_new_vault_reaches_every_owed_snapshot_chain_in_its_first_lap` (vault11's first lap) passes.
+- `the_copies_flight_holds_the_same_bytes_at_the_workers_part_size`: at the Worker's part size, the same copies in the same order as main.
+- `fairness_seed` draws nine in ten packs well under a part, as vault11's owed packs were (84% under 64 KB, 0.3% over 8 MiB), and one seed in four starts with a burst of 26 to 34 chains owing small snapshots. The default run adds seeds past 200 that the 10k run found failing with one rule removed: 212 without the share, 821 without the share or with two small slots, and the earlier builds' 436, 578, 1692, 3189, 3543 and 3623.
+- `a_pass_keeps_several_copies_in_flight` and `a_snapshot_moves_every_pass_while_packs_are_plentiful` now count the flight in parts: four one-part snapshots run at once of `COPY_PARALLEL`'s six, as on the Worker.
+- `tests/m0carried/plant372.py`, mutants 21 and 32 to 43. `tests/vaultbed/run.sh` passes.
+
+**Flip.**
+- **The third slot.** Reverse it if a hosted row shows a pack network 10 passes untried with `skips=` counting flight while three small snapshot copies ran, or a floor pass past 20 s of CPU.
+- **The floor.** Take it back to 5 s if a floor pass runs past 20 s of CPU.
+- **The share.** Lower it if networks go 10 passes untried with `skips=` counting slots in passes that started fewer than 30 packs.
+- **Carry-forward.** Drop it if `skipped` holds the same turn for 10 passes or more: that turn then never fits.

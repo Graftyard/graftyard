@@ -2085,7 +2085,7 @@ fn a_snapshot_moves_every_pass_while_packs_are_plentiful() {
             v.now.set(T0 + 60_000);
             v.run();
             let packs = v.state().copying.iter().filter(|c| c.key.starts_with("pack/")).count();
-            assert!(packs >= graftyard_vault::COPY_PARALLEL, "packs part-way: {packs}");
+            assert!(packs >= graftyard_vault::FLIGHT_PARTS, "packs part-way: {packs}");
             let mut i = inst.borrow_mut();
             owe_snap(&mut i);
             i.feed(T0 + 60_000);
@@ -2186,13 +2186,14 @@ fn a_pass_keeps_several_copies_in_flight() {
         i.feed(T0);
     }
     v.now.set(T0 + 30_000);
-    v.part.set(1 << 20);
+    v.part.set(graftyard_vault::PART_BYTES);
     v.tick.set(4_000);
     let one = v.run();
-    // One at a time: 20 s / 4 s. In flight together, each slot finishes as many.
+    // One at a time: 20 s / 4 s. In flight together, each slot finishes as many. Each snapshot copy holds a whole part
+    // of the flight, so `FLIGHT_PARTS` (4) run at once of `COPY_PARALLEL`'s 6, as on the Worker.
     let serial = 5;
     assert!(one.snapshots >= 4 * serial, "copies in flight together: {one:?}");
-    assert_eq!(one.snapshots, serial * graftyard_vault::COPY_PARALLEL, "{one:?}");
+    assert_eq!(one.snapshots, serial * graftyard_vault::FLIGHT_PARTS.min(graftyard_vault::COPY_PARALLEL), "{one:?}");
     assert_eq!((one.copy_stop, one.missed), (graftyard_vault::CopyStop::Budget, 0), "{one:?}");
     assert!(v.state().copying.is_empty(), "each copy is one part, so none stops partway");
     v.drain();
@@ -2804,6 +2805,202 @@ fn a_high_chain_s_snapshot_is_reached_while_packs_and_low_chains_owe_more() {
     );
 }
 
+/// `vault-snapshot-bursts`, vault11's shape (`tests/m7/results/bf87-vault-11.md`), every owed turn checked each pass:
+/// - **First lap.** A new vault starts with 30 chains owing small snapshots beside a large one of 290 parts, and 44
+///   networks owing small packs, every other pass at the copy floor (vault11: `repo:65537`, `65539` and `65540` went
+///   10 passes untried, 07:24 to 07:31Z).
+/// - **Later burst.** Once the large copy is part-way, 30 more chains come to owe small snapshots at once and 40 more
+///   networks small packs, and network 100, which sorts first, owes a pack of two parts behind a resumed pack of 40
+///   (vault11: 23 chains at 10 to 16 from 08:31Z, and `net:131296` at 10 from 09:09Z, its 17 MB pack a whole part of
+///   the flight while resumed copies held the rest).
+///
+/// Every turn owed at a pass's start must be tried within 9 passes.
+#[test]
+fn a_burst_of_owed_snapshot_chains_and_networks_goes_round_within_10_passes() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    v.part.set(256);
+    v.tick.set(1_000);
+    let p = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
+    let packs = |i: &mut Install, net: i64, from: u64, n: u64, len: u32| {
+        for k in from..from + n {
+            let bytes: Vec<u8> = (0..len).map(|b| (b * 7 + net as u32 + k as u32) as u8).collect();
+            i.packs.insert(p(net, k), (NetworkId(DbId(net)), bytes.clone()));
+            i.add(repo(net), entry(k, T0, vec![push(k, Some(stored(p(net, k), &bytes)))]));
+        }
+    };
+    let chains = |i: &mut Install, from: i64| {
+        for k in 0..30 {
+            let c = if k % 2 == 0 { from + k } else { 900_000 + from + k };
+            i.add(repo(c), entry(1, T0, vec![push(1, None)]));
+            for to in 2..=3 {
+                let key = i.snapshot(repo(c), to, 2);
+                i.add(repo(c), entry(to, T0, vec![archived(&key)]));
+            }
+        }
+    };
+    {
+        let mut i = inst.borrow_mut();
+        i.add(repo(1), entry(1, T0, vec![push(1, None)]));
+        let big = i.snapshot(repo(1), 2, 3_700);
+        i.add(repo(1), entry(2, T0, vec![archived(&big)]));
+        for net in 200..244 {
+            packs(&mut i, net, 1, 12, 20);
+        }
+        chains(&mut i, 300);
+        i.feed(T0);
+    }
+    let tried = |v: &Vault| {
+        let mut t: BTreeSet<graftyard_vault::Turn> = BTreeSet::new();
+        for o in v.opened.borrow().iter() {
+            if let Some((_, q)) = o.strip_prefix("packs/").and_then(|r| r.split_once("?network=")) {
+                t.insert(graftyard_vault::Turn::Network(NetworkId(DbId(
+                    q.split('&').next().unwrap().parse().unwrap(),
+                ))));
+            }
+        }
+        for g in v.gets.borrow().iter() {
+            if let Some((c, _)) = g.strip_prefix("chains/").and_then(|r| r.split_once("/snapshots?")) {
+                t.insert(graftyard_vault::Turn::Chain(c.parse().unwrap()));
+            }
+        }
+        t
+    };
+    let mut run: BTreeMap<graftyard_vault::Turn, u64> = BTreeMap::new();
+    let mut worst = (0, None);
+    for n in 1..=30u64 {
+        if n == 8 {
+            let mut i = inst.borrow_mut();
+            chains(&mut i, 600);
+            for net in 300..340 {
+                packs(&mut i, net, 1, 12, 20);
+            }
+            packs(&mut i, 100, 1, 1, 256 * 40);
+            packs(&mut i, 100, 2, 3, 400);
+            i.feed(T0 + 60_000 * n);
+        }
+        let owed: BTreeSet<graftyard_vault::Turn> =
+            if n == 1 { BTreeSet::new() } else { v.state().copies.iter().map(|c| c.turn()).collect() };
+        v.feed_tick.set(if n % 2 == 0 { 25_000 } else { 0 });
+        v.now.set(v.now.get().max(T0 + 60_000 * n));
+        v.opened.borrow_mut().clear();
+        v.gets.borrow_mut().clear();
+        v.run();
+        let t = tried(&v);
+        for o in &owed {
+            let r = run.entry(*o).or_insert(0);
+            *r = if t.contains(o) { 0 } else { *r + 1 };
+            if *r > worst.0 {
+                worst = (*r, Some((*o, n)));
+            }
+        }
+        run.retain(|o, _| owed.contains(o));
+    }
+    assert!(worst.0 < 10, "a turn owed and untried for {} passes: {:?}", worst.0, worst.1);
+    let left = v.state().copies.iter().filter(|c| c.turn() != graftyard_vault::Turn::Chain(repo(1))).count();
+    assert_eq!(left, 0, "the burst drains in 30 passes");
+}
+
+/// `vault-snapshot-bursts`, vault11's `net:131296` (09:09 to 09:20Z): a resumed large snapshot and two resumed packs of
+/// many parts hold 3 of the flight's `FLIGHT_PARTS` parts every pass, and 40 chains owe small snapshots, each of which
+/// takes the fourth part as it frees, since snapshots queue first. Network 150, in the middle of 120 owed networks of
+/// small packs, owes a pack of a whole part: the rotation reaches it with no part free, starts the small packs behind
+/// it, and moves on. It must be tried within 9 passes.
+#[test]
+fn a_pack_of_a_whole_part_is_tried_while_resumed_copies_hold_the_flight() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    v.part.set(256);
+    v.tick.set(1_000);
+    let p = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
+    let packs = |i: &mut Install, net: i64, n: u64, len: u32| {
+        for k in 1..=n {
+            let bytes: Vec<u8> = (0..len).map(|b| (b * 7 + net as u32 + k as u32) as u8).collect();
+            i.packs.insert(p(net, k), (NetworkId(DbId(net)), bytes.clone()));
+            i.add(repo(net), entry(k, T0, vec![push(k, Some(stored(p(net, k), &bytes)))]));
+        }
+    };
+    {
+        let mut i = inst.borrow_mut();
+        i.add(repo(1), entry(1, T0, vec![push(1, None)]));
+        let big = i.snapshot(repo(1), 2, 3_700);
+        i.add(repo(1), entry(2, T0, vec![archived(&big)]));
+        packs(&mut i, 50, 1, 256 * 300);
+        packs(&mut i, 51, 1, 256 * 300);
+        i.feed(T0);
+    }
+    v.now.set(T0 + 60_000);
+    v.run();
+    let resumed = v.state().copying.iter().filter(|c| c.len > 256).count();
+    assert_eq!(resumed, 3, "a large snapshot and two packs part-way");
+    {
+        let mut i = inst.borrow_mut();
+        for k in 0..12 {
+            let c = 300 + k;
+            i.add(repo(c), entry(1, T0, vec![push(1, None)]));
+            for to in 2..=3 {
+                let key = i.snapshot(repo(c), to, 2);
+                i.add(repo(c), entry(to, T0, vec![archived(&key)]));
+            }
+        }
+        for net in (100..150).chain(151..171) {
+            packs(&mut i, net, 8, 20);
+        }
+        packs(&mut i, 150, 2, 400);
+        i.feed(T0 + 60_000);
+    }
+    let net = graftyard_vault::Turn::Network(NetworkId(DbId(150)));
+    let mut untried = 0;
+    let mut worst = 0;
+    for n in 2..=14u64 {
+        v.feed_tick.set(if n % 2 == 0 { 25_000 } else { 0 });
+        let owed = v.state().copies.iter().any(|c| c.turn() == net);
+        v.now.set(T0 + 60_000 * n);
+        v.opened.borrow_mut().clear();
+        v.run();
+        let tried = v.opened.borrow().iter().any(|o| o.contains("?network=150&") || o.ends_with("?network=150"));
+        untried = if owed && !tried { untried + 1 } else { 0 };
+        worst = worst.max(untried);
+    }
+    assert!(worst < 10, "network 150 owed and untried for {worst} passes");
+}
+
+/// `FLIGHT_PARTS`: at the Worker's `PART_BYTES` the copies' flight is the same 32 MiB as before the bound was counted
+/// in parts, so a pass starts the same copies in the same order and moves the same parts. Twelve networks each owe a
+/// pack of two parts (each holds a whole part of the flight) or of half a part, and a chain owes a snapshot, so the
+/// flight, not `COPY_PARALLEL`, decides what runs at once. The expected values are main `d0e620c1`'s.
+#[test]
+fn the_copies_flight_holds_the_same_bytes_at_the_workers_part_size() {
+    assert_eq!(graftyard_vault::FLIGHT_BYTES, 32 << 20);
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let part = graftyard_vault::PART_BYTES;
+    v.part.set(part);
+    v.tick.set(3_000);
+    let p = |net: i64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | 1));
+    {
+        let mut i = inst.borrow_mut();
+        for net in 101..=112 {
+            let len = if net % 3 == 0 { part / 2 } else { part + part / 2 } as u32;
+            let bytes: Vec<u8> = (0..len).map(|b| (b.wrapping_mul(7) ^ net as u32) as u8).collect();
+            i.packs.insert(p(net), (NetworkId(DbId(net)), bytes.clone()));
+            i.add(repo(net), entry(1, T0, vec![push(1, Some(stored(p(net), &bytes)))]));
+        }
+        i.add(repo(1), entry(1, T0, vec![push(1, None)]));
+        let key = i.snapshot(repo(1), 2, 2);
+        i.add(repo(1), entry(2, T0, vec![archived(&key)]));
+        i.feed(T0);
+    }
+    v.now.set(T0 + 60_000);
+    let r = v.run();
+    let order: Vec<i64> = v.copied.borrow().iter().map(|n| n.0.0).collect();
+    let mut parts: Vec<(String, usize)> = v.state().copying.iter().map(|c| (c.key.clone(), c.parts.len())).collect();
+    parts.sort();
+    let parts: Vec<usize> = parts.into_iter().map(|(_, n)| n).collect();
+    assert_eq!(order, [101, 102, 103, 105, 108, 111, 104, 106, 107, 109, 110, 112], "{r:?}");
+    assert_eq!((r.packs, r.snapshots, r.tried, parts), (12, 1, 13, vec![]), "{r:?}");
+}
+
 /// One seed of `the_copy_scheduler_tries_every_owed_turn_within_10_passes`: a workload drawn from `seed`, run for 24
 /// passes. Returns the first breach, if any.
 fn fairness_seed(seed: u64) -> Option<String> {
@@ -2826,8 +3023,9 @@ fn fairness_seed(seed: u64) -> Option<String> {
         |i: &mut Install, next: &mut BTreeMap<i64, u64>, net: i64, n: u64, rnd: &mut dyn FnMut(u64) -> u64| {
             for _ in 0..n {
                 let k = next.entry(net).or_insert(1);
-                // One part (one put) to four parts (a multipart upload, a second a part).
-                let len = 32 + rnd(4 * 256 - 32) as usize;
+                // As vault11's owed packs: most a small fraction of a part (one put), one in ten of one to four parts
+                // (a multipart upload, a second a part), which holds a whole part of the flight.
+                let len = if rnd(10) < 9 { 8 + rnd(24) as usize } else { 32 + rnd(4 * 256 - 32) as usize };
                 let bytes: Vec<u8> = (0..len).map(|b| (b as u64 * 7 + net as u64 + *k) as u8).collect();
                 i.packs.insert(pack(net, *k), (NetworkId(DbId(net)), bytes.clone()));
                 i.add(repo(net), entry(*k, T0, vec![push(*k, Some(stored(pack(net, *k), &bytes)))]));
@@ -2851,7 +3049,19 @@ fn fairness_seed(seed: u64) -> Option<String> {
     let low_or_high =
         |r: u64| if r.is_multiple_of(2) { 200 + (r / 2 % 60) as i64 } else { 900_000 + (r / 2 % 60) as i64 };
     let nets = 10 + rnd(71) as i64;
-    let floor_share = [0, 30, 60][rnd(3) as usize];
+    let mut floor_share = [0, 30, 60][rnd(3) as usize];
+    // vault11's bursts: one seed in four starts with 26 to 34 more chains owing small snapshots and half its passes
+    // at the floor. Drawn from its own sequence, so the other seeds' workloads are those of `vault-snapshot-turns`.
+    let mut burst_rnd = {
+        let mut y = seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) ^ 0x2545_F491_4F6C_DD1D;
+        move |n: u64| {
+            y ^= y << 13;
+            y ^= y >> 7;
+            y ^= y << 17;
+            y % n.max(1)
+        }
+    };
+    let burst = burst_rnd(4) == 0;
     {
         let mut i = inst.borrow_mut();
         for net in 0..nets {
@@ -2863,6 +3073,13 @@ fn fairness_seed(seed: u64) -> Option<String> {
         }
         for _ in 0..rnd(21) {
             add_snaps(&mut i, &mut next, low_or_high(rnd(1 << 20)), 1 + rnd(6), small_rows);
+        }
+        if burst {
+            floor_share = 50;
+            for k in 0..26 + burst_rnd(9) as i64 {
+                let c = if k % 2 == 0 { 400 + k } else { 950_000 + k };
+                add_snaps(&mut i, &mut next, c, 1 + burst_rnd(4), small_rows);
+            }
         }
         i.feed(T0);
     }
@@ -2940,13 +3157,19 @@ fn fairness_seed(seed: u64) -> Option<String> {
 /// networks, snapshot chains and large snapshots coming owed mid-run. Every turn owed at a pass's start is tried
 /// within 10 passes of it, every large snapshot copying moves at least every 6 passes, and no pass starts more than
 /// `COPIES_PER_PASS` copies. `VAULT_FAIR_SEEDS=a..b` runs
-/// another range (`cargo test --release`; 10k seeds locally).
+/// another range (`cargo test --release`; 10k seeds locally). The default run adds the seeds past 200 that the 10k
+/// found failing without a rule of `vault-snapshot-bursts` or `vault-snapshot-big`: 436 without the large-pair rule,
+/// 578 and 1692 with the 5 s floor, 3189, 3543 and 3623 with two small slots on an earlier build, 212 without the
+/// snapshot share, and 821 both without the share and with two small slots.
 #[test]
 fn the_copy_scheduler_tries_every_owed_turn_within_10_passes() {
-    let (a, b) = std::env::var("VAULT_FAIR_SEEDS")
+    let seeds: Vec<u64> = match std::env::var("VAULT_FAIR_SEEDS")
         .ok()
-        .and_then(|r| r.split_once("..").map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap())))
-        .unwrap_or((0u64, 200u64));
-    let bad: Vec<String> = (a..b).filter_map(fairness_seed).collect();
-    assert!(bad.is_empty(), "{} of {} seeds: {:?}", bad.len(), b - a, &bad[..bad.len().min(5)]);
+        .and_then(|r| r.split_once("..").map(|(a, b)| (a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap())))
+    {
+        Some((a, b)) => (a..b).collect(),
+        None => (0..200).chain([212, 436, 578, 821, 1692, 3189, 3543, 3623]).collect(),
+    };
+    let bad: Vec<String> = seeds.iter().copied().filter_map(fairness_seed).collect();
+    assert!(bad.is_empty(), "{} of {} seeds: {:?}", bad.len(), seeds.len(), &bad[..bad.len().min(5)]);
 }

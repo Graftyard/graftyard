@@ -14,7 +14,8 @@
 # target/release/graftyard, and ROW_REPO (m2b/$NAME's id) in ~/.graft-$RUN/row.env; with none there, the row creates
 # m2b/$NAME and writes it (row 9). Row 9 also stops on clause 1's fail or any `lost` pass, and ends only once the
 # vault's feed is past the row chain's last GC run. TO_HARD=1 (vault11, a confirmation row judged on the try rule)
-# skips every early end, so the row runs to its hard stop or its spend stop.
+# skips every early end, so the row runs to its hard stop or its spend stop. BURST_REPOS (vault12) with BURST_MIN forces
+# a snapshot of each of those repositories BURST_MIN minutes after the vault's start, a burst like vault11's at 08:31Z.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
 RUN=${RUN:-bf87v}
@@ -117,7 +118,7 @@ teardown() {
   say "teardown done"
 }
 teardown_mode
-teardown_on_exit "$0" RUN VAULT NAME STOP SNAP_REPOS HARD_MIN T0
+teardown_on_exit "$0" RUN VAULT NAME STOP SNAP_REPOS HARD_MIN T0 BURST_REPOS BURST_MIN
 
 say "row begins from $(git rev-parse --short HEAD), stop \$$STOP, hard $HARD, repo $ROW_REPO, owner row in $OWNER_CHAIN"
 [ -n "$CREATED" ] && say "row repository m2b/$NAME created: repo:$ROW_REPO"
@@ -142,6 +143,7 @@ row site1b || exit 1
 row edge || exit 1
 row vaultrel || exit 1
 row vault || exit 1
+VAULT_AT=$(date +%s); burst=0
 mjs token >/dev/null
 # Vault7: the old row repositories' snapshots past their stripped entries, forced once the vault is on, so their
 # `Archived` reaches it from the log.
@@ -159,6 +161,8 @@ while :; do
   [ $cut -gt 0 ] && [ $ticks -lt 4 ] && [ $(( $(date +%s) - cut )) -ge $(( (ticks + 1) * 600 + 60 )) ] && { mjs tick >/dev/null; ticks=$((ticks + 1)); }
   # Vault7: after the last tick, the row repository's last write, a snapshot past every entry a collect can strip.
   [ -n "${SNAP_REPOS:-}" ] && [ $snapped = 0 ] && [ $ticks -ge 4 ] && { SNAP_REPOS=$ROW_REPO mjs snap >/dev/null && snapped=1 || say "the row's snapshot failed"; }
+  [ -n "${BURST_REPOS:-}" ] && [ $burst = 0 ] && [ $(( $(date +%s) - VAULT_AT )) -ge $(( ${BURST_MIN:-60} * 60 )) ] &&
+    { burst=1; say "burst: $(mjs burst | jq -c '{burst, forced: ([.forced[]] | group_by(.) | map({(.[0] | tostring): length}) | add)}')"; }
   # Shards outside the row network: the reaper's to tear down within a minute; any for 5 minutes is the stop.
   r=$(KEEP_NET=$ROW_REPO bash tests/m7/wp15/bf87row.sh running 2>/dev/null | tail -1)
   [ "${r:-0}" -gt 0 ] && high=$((high + 1)) || high=0
