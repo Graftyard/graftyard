@@ -1413,7 +1413,8 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
     // most `SNAPSHOT_SLOTS` snapshots run at once, and a pack starts past a snapshot that may not, so a snapshot backlog
     // never holds the pack turns behind it; with no pack left, snapshots take every slot the flight allows. While a
     // snapshot waits and none runs, packs leave it one slot and one part of the flight, so a pass's packs never hold
-    // the snapshots back either.
+    // the snapshots back either. `vault-snapshot-big`: while a snapshot waits that is not a resumed copy of more than
+    // one part (`big`), a second such copy doesn't start, so two large snapshots never hold both slots against it.
     let mut running = FuturesUnordered::new();
     let mut failed: Option<String> = None;
     let held = |c: &Copy| match c {
@@ -1421,27 +1422,35 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
         Copy::Snapshot { .. } => h.part_bytes(),
     };
     let snap = |c: &Copy| matches!(c, Copy::Snapshot { .. });
-    let (mut flight, mut snaps, mut furthest) = (0, 0, None);
+    let big = |slot: &Option<Copying>| slot.as_ref().is_some_and(|p| p.len > h.part_bytes() as u64);
+    let (mut flight, mut snaps, mut bigs, mut furthest) = (0, 0, 0, None);
     loop {
         while running.len() < COPY_PARALLEL && failed.is_none() && !queue.is_empty() {
             let waiting = snaps == 0 && queue.iter().any(|(_, c, _)| snap(c));
             let packs = queue.iter().any(|(_, c, _)| !snap(c));
-            let may = |c: &Copy| match c {
-                Copy::Snapshot { .. } => (snaps < SNAPSHOT_SLOTS || !packs) && flight + held(c) <= FLIGHT_BYTES,
+            let small = queue.iter().any(|(_, c, s)| snap(c) && !big(s));
+            let may = |c: &Copy, slot: &Option<Copying>| match c {
+                Copy::Snapshot { .. } => {
+                    (snaps < SNAPSHOT_SLOTS || !packs)
+                        && !(big(slot) && bigs > 0 && small)
+                        && flight + held(c) <= FLIGHT_BYTES
+                }
                 Copy::Pack { .. } if waiting => {
                     running.len() + 1 < COPY_PARALLEL && flight + held(c) + h.part_bytes() <= FLIGHT_BYTES
                 }
                 Copy::Pack { .. } => flight + held(c) <= FLIGHT_BYTES,
             };
-            let Some(next) = queue.iter().position(|(_, c, _)| may(c)) else { break };
+            let Some(next) = queue.iter().position(|(_, c, s)| may(c, s)) else { break };
             if h.now() >= copy_until {
                 r.more = true;
                 r.copy_stop = CopyStop::Budget;
                 break;
             }
             let (at, c, mut slot) = queue.remove(next).expect("a position in the queue");
+            let large = big(&slot);
             flight += held(&c);
             snaps += usize::from(snap(&c));
+            bigs += usize::from(large);
             r.tried += 1;
             r.tried_packs += usize::from(matches!(c, Copy::Pack { .. }));
             // The next pass starts after the furthest new turn started: a resumed copy, or a snapshot that waited
@@ -1452,12 +1461,13 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
             }
             running.push(async move {
                 let got = copy::copy(h, &mut slot, &c, copy_until).await;
-                (c, slot, got)
+                (c, slot, got, large)
             });
         }
-        let Some((c, slot, got)) = running.next().await else { break };
+        let Some((c, slot, got, large)) = running.next().await else { break };
         flight -= held(&c);
         snaps -= usize::from(snap(&c));
+        bigs -= usize::from(large);
         // A failed copy still moves `copying`: an upload it aborted must not be resumed, and one it read on must
         // resume from its new parts.
         st.copying.extend(slot);

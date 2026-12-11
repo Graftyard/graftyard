@@ -16690,3 +16690,22 @@ Ruled by the lead (thread T-01a17bda) on F353. No format, no state change, and `
 **Evidence.** [measured, native, $0] `crates/api/tests/surfaces.rs`, `an_unread_credential_shard_is_a_retryable_503_not_bad_credentials`: with the `Tokens` dep left out, `decide` refuses `NotRead`, and all 12 REST renders, the GraphQL mutation and the merge renders answer 503 with `retry-after`; on main it fails with the 401 body. `a_revoked_tokens_write_is_refused_at_decide_with_the_fronts_401` passes unchanged. `crates/git/src/group.rs`, `an_unread_credential_shard_refuses_a_push_retryably`; `workers/edge/src/ident.rs`, `an_unread_credential_shard_is_not_read_to_the_edges_callers`. `tests/m0carried/plant357.py`, mutants 5 to 8.
 
 **Flip.** If a client is shown to retry a 503 in a way that loads the leader more than a 401's re-prompt does, give `NotRead` a longer `retry-after`; if GHES is shown to answer an unread credential some other way, match it.
+
+### `vault-snapshot-big`: while a small snapshot waits, at most one of a pass's snapshot copies is a resumed copy of more than one part, 2026-12-11
+
+**Status.** Built at $0 by M7-WP15 on the lead's ruling of 2026-12-11 (T-01a17bda), during vault10 and not deployed into it. No format and no state change. It amends `vault-snapshot-slots`.
+
+**Decision.** A resumed snapshot copy whose object is longer than one part (`big`) doesn't start beside another such copy while the pass's queue holds a snapshot that isn't one: a new snapshot, or a resumed one-part copy. The `SNAPSHOT_SLOTS` cap (2 while a pack waits) and the rest of `vault-snapshot-slots` are unchanged. With no small snapshot waiting, two large copies still run together.
+
+**Why.** vault10 (`tests/m7/raw/vault10/`) ran `vault-snapshot-slots` against an install with three 2.43 GB snapshots on one repository, `repo:65536`, at entries 1436, 5540 and 5762. Each is 290 parts of 8 MiB, and moved about 5 to 6 parts a pass [measured: the edge's `from=` reads, 02:17 to 03:19Z]. Resumed copies go first in a pass's queue, so once two of them ran they took both snapshot slots in every pass until one finished. While the passes ended with packs still queued, no other snapshot could start:
+- From 02:52 to 02:57Z, the 1436 and 5540 copies held both slots for 6 passes. No gap came of it: the passes with 9 to 10 s budgets started all their packs, so the cap stopped binding and small snapshots took the spare room. Seven chains were tried within about 2 passes.
+- From 03:05Z, the 5540 and 5762 copies held both slots while owed turns rose from 26 to 62, past `COPIES_PER_PASS`. Every pass from 03:07:29Z ended on its budget, 7 of 13 at the floor. New snapshot starts came in only 5 of 13 passes. Single-part snapshots of `repo:131415`, `repo:131416`, `repo:131417` and `repo:327700`, owed from about 03:09Z, went 9 to 10 passes untried, with about 25 more projected before the 5540 copy ended.
+
+**What it beat.**
+- **A slot kept for single-part snapshots.** It costs a pack slot in every pass that owes no snapshot at all, and it says nothing about a newly owed multi-part snapshot, which this rule lets start, since it isn't resumed yet.
+- **One snapshot slot.** It would also stop a second large copy when nothing else waits, and slow the backlog of large snapshots for no turn's benefit.
+- **A larger `FLIGHT_BYTES` or `SNAPSHOT_SLOTS`.** As in `vault-snapshot-slots`: more large copies would fill them.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_newly_owed_small_snapshot_starts_beside_two_large_ones`: one repository owes three snapshots of 290 parts. After the first pass two are part-way, then 15 networks come to owe 8 packs of 10 parts each, so every pass ends on its budget with packs queued, and another chain owes a single-part snapshot. With the fix the small snapshot is stored within 2 passes, packs move every pass and a large copy still moves. On main it is stored in none of 3 passes. `a_snapshot_backlog_leaves_every_owed_network_its_turn` and `a_snapshot_moves_every_pass_while_packs_are_plentiful` pass unchanged. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutant 35.
+
+**Flip.** If a row shows a newly owed multi-part snapshot waiting 10 passes behind one large copy, start new snapshots ahead of resumed ones. If large snapshots are owed so long that the strip waits on them (`vault-strip-needs-snapshot`), let two run whenever the waiting snapshot is itself large.

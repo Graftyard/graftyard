@@ -55,6 +55,10 @@ stripped or put again; a later pass only tries the delete (`workers/vault/src/li
 snapshot that may not start, and while a snapshot waits and none runs, packs leave it one slot and one part of the
 flight (`workers/vault/src/lib.rs`, the copy loop).
 
+`vault-snapshot-big`: while a snapshot waits that is not a resumed copy of more than one part, a second such copy
+doesn't start, so two large snapshots never hold both snapshot slots against it (`workers/vault/src/lib.rs`, the copy
+loop).
+
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -158,12 +162,14 @@ MUTANTS = [
     ("a pass reads, strips and puts an object again while a lock refuses its original's delete", V,
      '        if !st.rewritten.contains(&key) {', '        if true {', VT),
     ("a snapshot that may not start holds every copy behind it", V,
-     '            let Some(next) = queue.iter().position(|(_, c, _)| may(c)) else { break };',
-     '            let Some(next) = queue.front().filter(|(_, c, _)| may(c)).map(|_| 0) else { break };', VT),
+     '            let Some(next) = queue.iter().position(|(_, c, s)| may(c, s)) else { break };',
+     '            let Some(next) = queue.front().filter(|(_, c, s)| may(c, s)).map(|_| 0) else { break };', VT),
     ("packs take every slot while a snapshot waits", V,
      '                Copy::Pack { .. } if waiting => {', '                Copy::Pack { .. } if false => {', VT),
     ("snapshots take every slot while packs wait", V,
      'pub const SNAPSHOT_SLOTS: usize = 2;', 'pub const SNAPSHOT_SLOTS: usize = 6;', VT),
+    ("two resumed large snapshots hold both slots while a small one waits", V,
+     '                        && !(big(slot) && bigs > 0 && small)\n', '', VT),
 ]
 
 if __name__ == '__main__':
