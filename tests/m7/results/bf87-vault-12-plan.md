@@ -6,7 +6,7 @@ vault11 failed the try rule twice. Its first lap kept three chains at exactly 10
 
 ## What the row runs
 
-- **Harness:** `tests/m7/wp15/bf87v.sh` with `RUN=vault12 VAULT=graft-m2b-vault12 NAME=bf87i SNAP_REPOS=1 TO_HARD=1 HARD_MIN=180`. This is vault11's command with a new bucket and row repository. `SNAP_REPOS` only switches the row repository's own snapshot on, so its value does not matter.
+- **Harness:** `tests/m7/wp15/bf87v.sh` with `RUN=vault12 VAULT=graft-m2b-vault12 NAME=bf87i HARD_MIN=180 STOP=3 TO_HARD=1 BF87_EVERY_MS=1800000 BF87_CRUFT_MS=1800000`, plus the burst's two variables below. This is vault11's command with a new bucket and row repository. `SNAP_REPOS` stays unset, so the row snapshots only the repository it creates.
 - **The row repository is new.** The row creates `m2b/bf87i` and writes its id to `~/.graft-vault12/row.env`, as row 9 did. `repo:65564` to `repo:65567` (`m2b/bf87e` to `bf87h`) stay untouched: they are F355's evidence.
 - **The windows are vault11's.** `every_ms` and cruft keep are 1,800,000, and pushes are at most 72 MiB (`big.jsonl`).
 - **The burst:** `BURST_REPOS` is set to the 30 chains below with `BURST_MIN=60`. Once, 60 minutes after the vault's release, `bf87v.sh` runs `bf87.mjs burst`, which forces both tiers of each chain through `/_bed/snap_force` without waiting. Each chain's two `Archived` commit within a minute or two, so the vault comes to owe 30 small snapshot chains at once, as on vault11. vault11's vault started 50 minutes into the row, and its first lap ended 10 minutes after its first pass. At 60 minutes the first lap is long over, and about 70 minutes remain to the hard stop, as on vault11, whose burst drained in under 40.
