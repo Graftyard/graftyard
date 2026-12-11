@@ -317,6 +317,71 @@ pub async fn slow_raft(env: &Env) -> Option<u64> {
     (plan.site == Some(me) && plan.from <= now && now < plan.until && mine).then_some(ms)
 }
 
+/// F354's stand-in for a 7 GB repository member's storage, per member object (`/stats?disk=`), since this orb cannot
+/// seed one. One disk with group commit: a transaction run on an idle disk confirms `confirm_ms` plus `stmt_us` a
+/// statement later, and one run while a sync is pending adds only its statements to it; the member's sends and replies
+/// wait for every confirm before them, as the output gate holds them. An input that applies entries queues a delay with
+/// median and p99 `apply` on the same disk; each batch of dependency reads waits one delay with median and p99 `deps`;
+/// and each inbound `/raft` waits one with median and p99 `raft` before it steps. Zero is off. A reset object has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Disk {
+    pub confirm_ms: u32,
+    pub stmt_us: u32,
+    pub apply: (u32, u32),
+    pub deps: (u32, u32),
+    pub raft: (u32, u32),
+}
+
+impl Disk {
+    /// `c<ms>+<us>,a<p50>-<p99>,d<p50>-<p99>,r<p50>-<p99>`, any part left out is off; `off` is all off.
+    pub fn parse(s: &str) -> Option<Disk> {
+        let mut d = Disk::default();
+        if s == "off" {
+            return Some(d);
+        }
+        let pair = |v: &str, sep: char| -> Option<(u32, u32)> {
+            let (a, b) = v.split_once(sep)?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        };
+        for part in s.split(',') {
+            let (k, v) = part.split_at_checked(1)?;
+            match k {
+                "c" => (d.confirm_ms, d.stmt_us) = pair(v, '+')?,
+                "a" => d.apply = pair(v, '-')?,
+                "d" => d.deps = pair(v, '-')?,
+                "r" => d.raft = pair(v, '-')?,
+                _ => return None,
+            }
+        }
+        Some(d)
+    }
+
+    pub fn on(&self) -> bool {
+        *self != Disk::default()
+    }
+
+    /// One transaction's confirm time, in ms.
+    pub fn confirm(&self, stmts: usize) -> u64 {
+        u64::from(self.confirm_ms) + (stmts as u64 * u64::from(self.stmt_us)) / 1_000
+    }
+}
+
+/// A delay drawn from the lognormal with median `p50` and 99th percentile `p99`, in ms; 0 when `p50` is 0.
+pub fn sample((p50, p99): (u32, u32)) -> u64 {
+    if p50 == 0 {
+        return 0;
+    }
+    let (u1, u2) = (js_sys::Math::random().max(1e-12), js_sys::Math::random());
+    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+    lognormal_at(p50, p99, z)
+}
+
+/// The lognormal's value at standard normal `z`, capped at four times `p99`.
+fn lognormal_at(p50: u32, p99: u32, z: f64) -> u64 {
+    let sigma = (f64::from(p99.max(p50)) / f64::from(p50)).ln() / 2.326_3;
+    (f64::from(p50) * (sigma * z).exp()).min(4.0 * f64::from(p99.max(p50))) as u64
+}
+
 /// B0-07's stand-in for the `Release` group's site modes (`design/DESIGN.md`, Shape, `SiteMode`), which the hosted
 /// code does not run yet: the drained sites and the sites under the first day's 1% lead limit, kept in each site's
 /// `Registry` object `faults` (`/site_modes`, which the test edge sets for every site) and reread by each isolate at
@@ -341,7 +406,22 @@ impl SiteModes {
 
 #[cfg(test)]
 mod tests {
-    use super::SiteModes;
+    use super::{Disk, SiteModes, lognormal_at};
+
+    #[test]
+    fn a_disk_knob_parses_and_its_delays_meet_their_percentiles() {
+        let d = Disk::parse("c40+1000,a300-4000,d1700-19000,r200-4000").unwrap();
+        assert_eq!(
+            d,
+            Disk { confirm_ms: 40, stmt_us: 1_000, apply: (300, 4_000), deps: (1_700, 19_000), raft: (200, 4_000) }
+        );
+        assert_eq!(d.confirm(1_475), 40 + 1_475);
+        assert_eq!(Disk::parse("d10-20").unwrap(), Disk { deps: (10, 20), ..Disk::default() });
+        assert!(!Disk::parse("off").unwrap().on());
+        assert_eq!(Disk::parse("x1-2"), None);
+        assert_eq!(lognormal_at(1_700, 19_000, 0.0), 1_700);
+        assert!(lognormal_at(1_700, 19_000, 2.326_3).abs_diff(19_000) < 10);
+    }
 
     #[test]
     fn a_lead_limit_spares_one_percent_of_chains_and_a_drain_spares_none() {

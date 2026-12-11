@@ -703,7 +703,12 @@ impl DurableObject for Member {
         let path = url.path().to_owned();
         each!(&h, x => {
             let r = Routes { host: x.clone() };
-            let held = crate::openbytes::held(&x.open_bytes, body, answer_len, r.fetch(req, url));
+            // F354's stand-in: every answer waits for the writes before it, as the output gate holds it.
+            #[cfg(feature = "test-faults")]
+            let gated_fetch = async { let a = r.fetch(req, url).await; x.disk_gate().await; a };
+            #[cfg(not(feature = "test-faults"))]
+            let gated_fetch = r.fetch(req, url);
+            let held = crate::openbytes::held(&x.open_bytes, body, answer_len, gated_fetch);
             crate::openbytes::gated(&x.client_bound, &path, client, |line| r.inbound_shed(line), held).await
         })
     }
@@ -1642,6 +1647,14 @@ impl<F: Family> Routes<F> {
                 }
                 #[cfg(not(feature = "test-faults"))]
                 let id = 0;
+                // F354's stand-in: a 7 GB follower's apply time before it steps the call.
+                #[cfg(feature = "test-faults")]
+                {
+                    let ms = crate::faults::sample(self.host.disk.get().raft);
+                    if ms > 0 {
+                        Delay::from(Duration::from_millis(ms)).await;
+                    }
+                }
                 // The gate check's planted slow apply (`faults::SiteFault::slow_ms`).
                 #[cfg(feature = "test-faults")]
                 if let Some(ms) = crate::faults::slow_raft(&self.host.env).await {
@@ -1878,6 +1891,14 @@ impl<F: Family> Routes<F> {
                 #[cfg(feature = "test-faults")]
                 if let Ok(w) = crate::registry::query(&url, "work") {
                     self.host.work_lines.set(w == "1");
+                }
+                // F354: `disk=c<ms>+<us>,a<p50>-<p99>,d<p50>-<p99>,r<p50>-<p99>` or `disk=off`, the 7 GB storage stand-in
+                // (`crate::faults::Disk`) until it changes or the object resets.
+                #[cfg(feature = "test-faults")]
+                if let Ok(d) = crate::registry::query(&url, "disk") {
+                    let d = crate::faults::Disk::parse(&d).ok_or_else(|| Error::RustError(format!("bad disk {d}")))?;
+                    self.host.disk.set(d);
+                    self.host.disk_free_at.set(0);
                 }
                 // `entry=max`, `entry=soft`, or `entry=<bytes>`: where the leader stops filling an entry
                 // (`Host::entry_soft`).
@@ -3130,6 +3151,12 @@ impl<F: Family> Routes<F> {
             v["busyPages"] = json!(s.busy_pages);
             // `inbound-bound`: client handlers open now and at most, the bound, its drain, and the calls shed.
             v["clientBound"] = self.host.client_bound.sample(now_ms());
+            #[cfg(feature = "test-faults")]
+            {
+                let d = self.host.disk.get();
+                v["disk"] = json!({ "confirmMs": d.confirm_ms, "stmtUs": d.stmt_us, "apply": [d.apply.0, d.apply.1], "deps": [d.deps.0, d.deps.1],
+                    "raft": [d.raft.0, d.raft.1] });
+            }
             v["export"] = self.export_json(s.export_reports);
             v["readsBy"] = json!(s.reads_by);
             v["removedReads"] = json!(s.removed_reads);

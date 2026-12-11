@@ -1892,6 +1892,12 @@ pub struct Host<F: Family> {
     /// them to that invocation's `cpuTimeMs`. A reset object logs none.
     #[cfg(feature = "test-faults")]
     pub work_lines: Cell<bool>,
+    /// Test installs, F354 (`/stats?disk=`): the 7 GB storage stand-in (`crate::faults::Disk`), and when its last
+    /// transaction confirms, which every later send and reply waits for (`disk_gate`).
+    #[cfg(feature = "test-faults")]
+    pub disk: Cell<crate::faults::Disk>,
+    #[cfg(feature = "test-faults")]
+    pub disk_free_at: Cell<u64>,
     /// Test installs (F67): until this time (epoch ms) every answer to this member's AppendEntries is lost after the
     /// follower ran it, so its appends still renew the followers' promises while it commits nothing: the
     /// simulator's `HalfHung` on one member (`/sever` with `half`).
@@ -2728,6 +2734,10 @@ impl<F: Family> Host<F> {
             #[cfg(feature = "test-faults")]
             work_lines: Cell::new(false),
             #[cfg(feature = "test-faults")]
+            disk: Cell::new(crate::faults::Disk::default()),
+            #[cfg(feature = "test-faults")]
+            disk_free_at: Cell::new(0),
+            #[cfg(feature = "test-faults")]
             half_hung_until: Cell::new(0),
             #[cfg(feature = "test-faults")]
             hop: Cell::new(2),
@@ -2824,6 +2834,17 @@ impl<F: Family> Host<F> {
     pub fn loop_lag(&self) -> u64 {
         let (late, due) = self.tick_lag.get();
         loop_lag(now_ms(), late, due)
+    }
+
+    /// F354, test installs: waits until every transaction run so far has confirmed on the `Disk` stand-in, as the output
+    /// gate holds a send or a reply behind the writes before it. Returns at once with the stand-in off.
+    #[cfg(feature = "test-faults")]
+    pub async fn disk_gate(&self) {
+        let until = self.disk_free_at.get();
+        let now = now_ms();
+        if self.disk.get().on() && until > now {
+            Delay::from(Duration::from_millis(until - now)).await;
+        }
     }
 
     /// Test installs: the election rows of one step (`elect_rows`), kept in `Stats::elections`.
@@ -3209,6 +3230,12 @@ impl<F: Family> Host<F> {
         }
         if applied > applied0 {
             self.trace(Trace::Applied, 0, 0, applied.0, 0);
+            // F354's stand-in: a 7 GB member's apply, as storage time queued ahead of this input's transaction.
+            #[cfg(feature = "test-faults")]
+            if self.disk.get().on() {
+                let ms = crate::faults::sample(self.disk.get().apply);
+                self.disk_free_at.set(self.disk_free_at.get().max(now_ms()) + ms);
+            }
             let events: usize = (applied0.0 + 1..=applied.0)
                 .filter_map(|x| core.m.entry_at(Index(x)))
                 .map(|e| match &e.body {
@@ -3596,6 +3623,19 @@ impl<F: Family> Host<F> {
             s.big_tx.push((n_stmts, n_bytes, stmt_mix(&stmts)));
         }
         commit_tx(&self.state.storage(), stmts)?;
+        // F354's stand-in, a group commit: a transaction run while the disk is busy rides its pending sync and adds only
+        // its statements; one run on an idle disk starts a sync and pays its fixed time too.
+        #[cfg(feature = "test-faults")]
+        let disk_done = self.disk.get().on().then(|| {
+            let (d, free) = (self.disk.get(), self.disk_free_at.get());
+            let done = if free > tx_at {
+                free + d.confirm(n_stmts as usize) - u64::from(d.confirm_ms)
+            } else {
+                tx_at + d.confirm(n_stmts as usize)
+            };
+            self.disk_free_at.set(done);
+            done
+        });
         let seq = self.tx_seq.get() + 1;
         self.tx_seq.set(seq);
         self.txs.borrow_mut().push_back((seq, tx_at));
@@ -3660,6 +3700,12 @@ impl<F: Family> Host<F> {
             }
             spawn_local(async move {
                 let synced = h.state.storage().sync().await;
+                #[cfg(feature = "test-faults")]
+                if let Some(done) = disk_done
+                    && done > now_ms()
+                {
+                    Delay::from(Duration::from_millis(done - now_ms())).await;
+                }
                 #[cfg(feature = "test-faults")]
                 {
                     let mut s = h.split.borrow_mut();
@@ -4407,6 +4453,8 @@ impl<F: Family> Host<F> {
         let _ = hop;
         let req =
             Request::new_with_init("https://member/raft", &init).map_err(|x| PeerErr::new(CallFail::Request, x))?;
+        #[cfg(feature = "test-faults")]
+        self.disk_gate().await;
         let mut res = stub.fetch_with_request(req).await.map_err(|x| PeerErr::new(CallFail::Fetch, x))?;
         self.stamped(res.headers().get(crate::clock::STAMP).ok().flatten());
         #[cfg(feature = "test-faults")]
@@ -4575,12 +4623,24 @@ impl<F: Family> Host<F> {
             let want_id = want.id;
             #[cfg(feature = "test-faults")]
             let k = &Cell::new(0u32);
+            // F354's stand-in: one delay for the whole batch, as the hosted 7 GB leader's reads waited on one way out
+            // (each `names` read p50 1.6 s, the batch's `all` 1.9 s); a draw per read made `all` the max of dozens.
+            #[cfg(feature = "test-faults")]
+            let dep_delay = h.disk.get().on().then(|| crate::faults::sample(h.disk.get().deps));
             let one = |chain: graftyard_types::ChainId| {
                 let (env, hedges, install, joined) = (&h.env, &h.stats, &h.install_record, joined.as_ref());
                 #[cfg(feature = "test-faults")]
                 let k = k.replace(k.get() + 1);
+                #[cfg(feature = "test-faults")]
+                let gate = h.clone();
                 async move {
                     let t0 = now_ms();
+                    // F354's stand-in: the read leaves behind the writes before it, then waits its batch's delay.
+                    #[cfg(feature = "test-faults")]
+                    if let Some(ms) = dep_delay {
+                        gate.disk_gate().await;
+                        Delay::from(Duration::from_millis(ms)).await;
+                    }
                     let hedged = &Cell::new(graftyard_lookup::Hedged::First);
                     let q = &json!({ "q": { "dep": true } });
                     // `dep-hedge`: a read with no answer within its chain's delay (its p90 here, up to DEP_HEDGE) sends a second.

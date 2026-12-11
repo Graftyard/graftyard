@@ -4253,3 +4253,149 @@ anything like that rate, 0.5 GB to `SPLIT_AT` takes about 4 hours at 50/s even w
   revoked token still renders 401.
 
 Any rerun goes back to the operator.
+
+## F354 in the bed: the hosted churn reproduced at 4/s, and fix 1 holds leadership only where storage is not saturated ($0, 2026-12-11, branch `f354-bed`, the lead's GO)
+
+**Result.** The bed shows the 7 GB churn with the hosted mechanism, and fix 1 (the leader's client bound at 0.8 s of its
+drain) is not enough on its own. With a stand-in for the 7 GB member's storage and dependency reads, a scaled 4/s
+load moved leadership up to 8 times in 5 minutes through followers' withheld promises, as on graft-m7full. With no
+stand-in the same load held one term with no 503. The fix keeps the leader's appends off its client transactions
+(follower transit p50 9 to 27 ms), but leadership still moved in every arm where the stand-in saturated the disk,
+now through the leader's own `STEP_DOWN` on `CommitErrors` and `Confirm` instead of withheld promises, and it sheds
+more. So 50/s on 7 GB needs the hold per command cut, not only a lower bound. Raw: `tests/m7/raw/bf62-f354bed/`
+(`arms.jsonl` is one summary line per arm from `summ.py`).
+
+### The bed and the stand-in
+
+- The bed is `tests/m7/wp4/load/fullbed.sh` (KEEP=1), three sites and the edge in one local workerd: 451 MB a member,
+  480 users, 240 clients and BF-62's mix. `COLOS=LAX,ORD` gives each request a random colo, so the edge's `suspect`
+  reports name two colos, as the hosted edge's do. Without it every bed request is LAX and no follower can withhold
+  (SUSPECT needs two colos).
+- **The bed's ceiling is the workerd main thread, at about 4/s.** At 50/s it held about 2,850 commands in flight and
+  answered 0.8 a second; at 8/s it moved leadership 10 times with 49% 503s. Either way the one thread that runs every
+  site and the edge was at a full core [measured: `/proc` per thread, 10 s samples]. Hosted members used 0.3 to 3.5 s
+  of CPU a minute, so churn above 4/s here is CPU starvation, not F354. Every arm below logs the main thread
+  (`cpumain.txt`), and an arm at 95% or more is read as starvation.
+- **The 7 GB stand-in** (`/stats?disk=`, test installs, `workers/site/src/faults.rs`, `Disk`) adds waits, not CPU:
+  - storage: one disk with group commit. A transaction confirms `c` ms plus 1 ms a statement after the sync before it,
+    every send and reply waits for the confirms before it (the output gate), and an input that applies entries adds a
+    lognormal apply delay (`a`, p50-p99) on the same disk;
+  - dependency reads: each command's batch waits for the gate, then one lognormal delay (`d`, p50-p99), as graft-m7full's
+    reads waited on the leader's way out.
+  - "Hosted" means graft-m7full's leader: confirm p50 61 / p99 1,592 ms over p99 1,475 statements, apply age p50 514 /
+    p99 4,419 ms, dependency reads p50 1.6 to 1.9 / p99 18 to 27 s.
+  - Two settings: **cal** `c30+1000, a80-700, d1700-19000` (deps as hosted, storage below saturation at 4/s) and **sat**
+    `c40+1000, a500-4400, d1700-19000` (apply as hosted, which saturates the stand-in's one disk at 4/s, since every
+    input that applies pays it serially).
+- Fix 1 is the bound's hold and floor scaled by 4/50 through the test knob: (b) is today's bound (`hold=2000`, floor 256
+  scaled to 20), (c) is fix 1 (`hold=800`, floor 64 scaled to 4), and "floor 256" is today's floor unscaled. The second
+  build under test (arms `p` on) also had fix 1 as code (below); the knob overrides it on every voter.
+
+### The arms
+
+Each arm is 5 minutes of load at the rate shown. "Transit" is a follower's `/raft` input from the leader's fetch to its
+handler, p50 / p99, and "slow" the inputs of CALL_DEADLINE (1 s) or more (`/stats` `inputWait`). "Reports" are `/suspect`
+reports the followers stepped, and "withheld" those that started a pre-vote, from each member's election trace.
+
+| Arm | Rate | Bound | Terms | 503 share | Answered/s | Follower transit p50 / p99, slow | Reports, withheld | Leader deps / cycle p50 (s) | Main thread p50 / max |
+|---|---|---|---|---|---|---|---|---|---|
+| (a) `p` no stand-in | 4/s | today | 67, 0 changes | 0% | 3.60 | 2 to 4 / 27 to 41 ms, 0 | 0, 0 | 0.008 / 0.27 | 92% / 99% |
+| (b) `q` cal | 4/s | today | 67 to 68, 1 change | 46% | 1.75 | 19 to 28 / 356 to 705 ms, 2 | 20, 0 | 2.3 / 1.5 | 86% / 96% |
+| (c) `r` cal | 4/s | fix 1 | 68 to 69, 1 change | 76% | 0.56 | 9 to 27 / 212 to 235 ms, 0 | 11, 0 | 2.1 / 2.3 | 79% / 93% |
+| (b) `s` cal | 4/s | floor 256 | 69 to 77, 8 changes | 31% | 2.42 | 21 to 40 ms / 4.5 to 10.2 s, 502 | 354, 26 | 4.9 / 4.3 | **97% / 99%** |
+| (b) `v` cal | 2/s | floor 256 | 77 to 78, 1 change | 0% | 1.78 | 6 to 27 / 327 to 465 ms, 0 | 3, 0 | 2.0 / 1.6 | 50% / 76% |
+| (b) `y` cal | 2/s | today (10) | 83, 0 changes | 34% | 1.14 | 13 to 28 / 211 to 273 ms, 0 | 24, 0 | 2.3 / 2.2 | 54% / 73% |
+| (c) `z` cal | 2/s | fix 1 (3) | 83, 0 changes | 72% | 0.36 | 13 to 28 / 146 to 353 ms, 0 | 24, 0 | 1.8 / 2.0 | 47% / 67% |
+| (b) `w` sat | 4/s | today | 78 to 80, 2 changes | 52% | 1.57 | 72 to 101 ms / 5.0 to 7.6 s, 563 | 117, 2 | 2.6 / 1.3 | 84% / 95% |
+| (c) `x` sat | 4/s | fix 1 | 81 to 83, 2 changes | 78% | 0.51 | 38 to 45 ms / 2.4 to 3.4 s, 121 | 42, 1 | 2.4 / 2.4 | 78% / 93% |
+
+The control is clean (condition 2): (a) held one term with no 503, as the stand-in-free 4/s control before it did (`e`,
+term 54, 0 503s). Its main thread ran at 92% p50, about the same as (b) and (c), so the gap between (a) and the rest is
+the stand-in's waits, not CPU [inference: the injected delays are timers, and (b), (c), `w` and `x` ran at or below (a)'s
+CPU]. `s` is starvation by condition 1 (97% p50), so its 8 changes are not evidence; `v` reran it at 2/s.
+
+An earlier build of the stand-in drew one delay per dependency read and serialized every confirm with its fixed
+cost, so a batch's `all` was the slowest of dozens of draws and the disk saturated at any setting. Its arms (`g` to
+`l`, raw `g-b-disk-floor20` to `l-c-c1ms-fix1`) churned 5 times at today's bound and 4 with fix 1, with the same
+mechanism as `w` and `x`. They are kept as raw and not counted.
+
+### (b) shows the hosted mechanism, at saturation
+
+In `w` (sat, today's bound), condition 3's three signs appear together, as on graft-m7full:
+- **The leader's appends wait behind its own client transactions.** Follower `/raft` transit p99 was 5.0 to 7.6 s with
+  563 inputs over CALL_DEADLINE, and the sender's gate at those sends held p50 22 to 51 unconfirmed transactions, the
+  oldest p50 1.3 to 1.7 s. The slow-input lines (here from the first stand-in's arm `g`; `w`'s were lost to a bed
+  restart) have the hosted shape: `slow input raft: transit 3463ms (sender:
+  queued 1ms before its fetch, gate 120 tx, oldest 5063ms ...)`, against graft-m7full's `transit 4,240 ms … gate 396 tx,
+  oldest 3,960 ms`.
+- **The followers withhold.** 117 suspect reports from two colos reached them, and 2 started a pre-vote.
+- **The leaders step down.** The leaders of `w` and `x` also logged their own `STEP_DOWN` on `CommitErrors` and on
+  `Confirm` (p99 1.7 to 3.7 s), as graft-m7full's three `CommitErrors` step-downs. Which of the two ended each term is
+  not split [unverified].
+
+Below saturation the mechanism does not start. In `q` (cal, today's bound at 4/s) follower transit stayed under 0.7 s
+with 2 slow inputs, 20 reports withheld nothing, and the one change was a `STEP_DOWN` on `LoopLag` (a 2 s loop lag
+on the bed's shared thread). At 2/s, `y` held one term and `v`'s one change was a `CommitErrors` step-down at the load's
+start, both with transit p99 under 0.5 s and no slow input. With dependency reads at the
+hosted 1.7 s but storage under the disk's capacity, the leader's appends do not queue a second behind its transactions
+at either bound.
+
+### (c): fix 1 holds the appends, not leadership
+
+- **What it does.** The leader holds 0.8 s of its drain, so it sheds early: 76 to 78% of commands at 4/s against 46 to 52%
+  at today's bound, and 72% at 2/s against 34%. Follower transit falls: in `x`, p99 2.4 to 3.4 s with 121 slow inputs,
+  against `w`'s 5.0 to 7.6 s and 563. In `r` it stays at 212 to 235 ms with no slow input. The followers withheld once in
+  `x` against twice in `w`.
+- **What it does not do.** Under the saturated stand-in, leadership still moved twice in `x`, as in `w`. Its leaders
+  stepped down on `CommitErrors` and `Confirm`, because the disk, not the client queue, held each transaction's confirm
+  for seconds, so the appends behind it waited however few client calls were open. In `r` the one change was a
+  `Confirm` step-down (p99 1,163 ms, 6 of 6 slow).
+- **Throughput.** It answered 0.51 commands a second at 4/s offered under sat and 0.56 under cal, against today's bound's
+  1.57 and 1.75: about a third. At 2/s (`z`) it answered 0.36 against `y`'s 1.14.
+
+**What that implies for 50/s hosted [inference from a scaled bed].** The bed is scaled 12.5 times down in rate with
+the hold per command as hosted, so its shares carry over, not its rates. If they do, fix 1 at 50/s on 7 GB would answer
+about 13 to 14% of offered commands (`x` 0.51 and `r` 0.56 of 4), about 6 to 7 a second. The bed's today-bound arms
+answered 39 to 44%, while graft-m7full answered 19% of calls 2xx (13,795 of 72,952), so the bed is kinder than the
+hosted row and the share is rough. Either way fix 1 sheds more and still moves leadership while storage holds the
+leader's confirms for seconds. These figures come from a 451 MB member with injected waits at 4/s, not from a 7 GB
+member at 50/s.
+
+### What 50/s on 7 GB needs beyond fix 1
+
+Little's law sets the bar: a command holds a leader handler for its dependency reads, its wait in the queue, and its
+entry's confirm and round. At 50/s, a hold of H seconds keeps 50 × H handlers open, and fix 1 allows about 0.8 s of
+drain (40 at 50/s). So every command must finish in about 0.8 s at the leader, against graft-m7full's `commitMs` p50 7.5 s.
+From (b) and graft-m7full:
+- **Dependency reads (F334): the largest term.** The bed's leader read p50 2.0 to 2.6 s with the hosted wait, and
+  graft-m7full's p50 1.9 s, p99 27 s. They are the whole budget alone. The bed's cycle tracked them: with reads at 8 ms
+  ((a)) the cycle p50 was 0.27 s; with reads at 2 s ((b), (c)) it was 1.5 to 2.4 s. They need to fall to about 0.3 s p50
+  (the 50/s calibration rows' 0.9 to 1.0 s is already too slow) and their p99 under CALL_DEADLINE. F334's per-group
+  front (plan (iii)) or fewer reads a command is that work; no bound reaches it.
+- **Confirm and apply time.** The leader's confirm (graft-m7full p50 61 / p99 1,592 ms over p99 1,475 statements) holds
+  every append behind it. The bed tips from holding to churning when the apply stand-in fills the disk (`w` against
+  `q`). At 50/s the leader's storage must take under 20 ms a command on average (1/50 s), or the disk saturates and the
+  `Confirm` and `CommitErrors` step-downs return. graft-m7full's leader batched about 56 commands an entry (252
+  entries for 14,184 commands), and its confirm grew with the statements an entry wrote, p50 61 ms at 10 statements to
+  p99 1,592 ms at 1,475 [measured], about 1 ms a statement [inference]. A full 56-command entry at about 1,475 statements is then
+  about 1.5 s, 27 ms a command: about 1.3 times the budget before any apply work. So fewer statements a command, or a
+  confirm that does not grow with them, is the lever [inference]. The sat arms charge graft-m7full's apply age (p50 514
+  ms) as disk time, but that age includes the commit round, so sat overstates apply and is an upper bound.
+- **Then fix 1 holds leadership.** With the per-command hold under about 0.8 s and storage below saturation, the bed's
+  arms at that point (`q`, `r`, `y`, `z`) held the appends under 0.7 s, and the bound only trims the tail. Below that,
+  it moves the loss from churn to 503s.
+
+**For the BF-62 rerun:** not now. A hosted rerun after fix 1 alone would, by this bed, still move leadership on 7 GB and
+answer a smaller share. It is worth Ben's spend once the dependency reads are under about 0.3 s p50 (F334) and the 7 GB
+leader's storage is under about 20 ms a command, or, sooner, as a hosted check of fix 1's share and step-downs at 50/s
+with the follower transit logged [inference].
+
+### Fix 1 is built and held
+
+The lead held fix 1 (thread T-01a17bda, 2026-12-11): in this bed it answered about a third of today's bound (0.51
+against 1.57, 0.56 against 1.75 commands a second) while leadership still moved, and it would tighten every
+production leader on its next site day for no gain until F334's reads fall. It is on branch `f354-fix1`: while a member
+leads, its client bound is `min(INBOUND_MAX, max(64, 0.8 s × drain))`, a follower keeps `max(256, 2 s × drain)`, and the
+host sets the role after each step. That branch carries its test, `tests/m0carried/plant357.py` mutants 9 to 11, the
+design edit and the decision entry `leader-inbound`, so design and code land together. It is adopted only once a bed
+with fast dependency reads shows it holding leadership with answered commands no lower than today's bound.

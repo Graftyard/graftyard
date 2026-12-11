@@ -17,6 +17,8 @@
 # second). On tmpfs the bed answers RATE (4) with no 503 after the first minute. It proves the wiring, not a rate.
 #   B=/dev/shm/<dir> bash tests/m7/wp4/load/fullbed.sh     # KEEP=1 leaves both workerds up
 #   FROM=load B=<same dir> bash tests/m7/wp4/load/fullbed.sh   # the load on, against a bed already up and seeded
+#   COLOS=LAX,ORD ...   # each request from one of these colos, so `suspect` reports can withhold (F354)
+#   UNTIL= FROM=load ...  # a plain LOAD_S load with no split watch (F354's arms, `churnwatch.mjs`)
 # Needs worker-build and tests/m0's wrangler. Run from the repository root.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../../.." && pwd); wp4=$(dirname "$here")
@@ -44,6 +46,13 @@ cp "$root/tests/f276bed/site.mjs" "$B/site.mjs"
 sed -e 's#if (url.pathname === "/mk") return#if (["/mk", "/m"].includes(url.pathname)) return#' \
   -e 's#const n = req.headers.get("x-cw-edge") ?? "0";#const n = req.headers.get("x-cw-edge") ?? "0";\n    if (url.hostname !== "cw.example") { url.hostname = "cw.example"; url.port = ""; req = new Request(url, req); }#' \
   "$root/tests/coldwrite/driver.mjs" >"$B/driver.mjs"
+# COLOS (F354): local workerd gives every request colo LAX, so the edge's `suspect` reports name one colo and no
+# follower ever withholds (SUSPECT needs two). COLOS=LAX,ORD gives each request one of them at random, as the hosted
+# load arrived from several. Unset leaves the front as it was.
+if [ -n "${COLOS:-}" ]; then
+  sed -i "s#return env\[\`EDGE\${n}\`\].fetch(req);#const colos = \"$COLOS\".split(\",\");\n    req = new Request(req, { cf: { ...(req.cf ?? {}), colo: colos[Math.floor(Math.random() * colos.length)] } });\n    return env[\`EDGE\${n}\`].fetch(req);#" "$B/driver.mjs"
+  grep -q "const colos" "$B/driver.mjs" || { echo "COLOS: the front was not changed"; exit 1; }
+fi
 sleep 8
 fi
 cleanup() { [ -n "${lpid:-}" ] && kill -- -"$lpid" 2>/dev/null; [ -n "$devpid" ] && kill -- -"$(ps -o pgid= "$devpid" | tr -d ' ')" 2>/dev/null; }
@@ -90,9 +99,11 @@ lpid=$(cat "$B/load.pid")
 for _ in $(seq 60); do grep -q "Ready on" "$B/load-dev.log" && break; sleep 1; done
 grep -q "Ready on" "$B/load-dev.log" || { tail -20 "$B/load-dev.log"; exit 1; }
 P= LOAD=http://127.0.0.1:$LP EDGE=$F REPO=cw/r MAIN=0000000000000000000000000000000000000000 USERS=$K/row/users.json N=$N \
-  STEPS=$RATE:${LOAD_S:-5400} ISSUES=$ISSUES FIRST_ISSUE=1 ISSUE_CAP=1 MIX=nogit CHAIN=repo:65536 UNTIL=dropped \
+  STEPS=$RATE:${LOAD_S:-5400} ISSUES=$ISSUES FIRST_ISSUE=1 ISSUE_CAP=1 MIX=nogit CHAIN=repo:65536 UNTIL=${UNTIL-dropped} \
   AFTER_MIN=${AFTER_MIN:-1} FLUSH_S=${FLUSH_S:-60} LAG_S=0 node "$here/drive.mjs" run "$K/row" >"$B/load.log" 2>&1
 e=$?; grep -E '"(split|untilStop|untilFailed|step|summary)"' "$K/row/cal.jsonl" | cut -c1-600; [ $e = 0 ] || exit $e
+# A plain load (UNTIL empty) ends here: there is no split to slim or check.
+[ -n "${UNTIL-dropped}" ] || { touch "$K/row/follow.stop"; wait $fpid; exit 0; }
 SLIM_EVERY=${SLIM_EVERY:-1} node "$wp4/row.mjs" slim >"$B/slim.log" 2>&1 || { tail -5 "$B/slim.log"; exit 1; }
 tail -2 "$K/row/bf62.jsonl" | cut -c1-400
 node "$wp4/row.mjs" halfcheck >"$B/halfcheck.log" 2>&1; e=$?
