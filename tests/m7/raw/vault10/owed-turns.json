@@ -1,0 +1,26 @@
+{
+ "note": "turns owed in state/vault at 02:24:08Z (the first full state read after the vault's first pass) and at 04:38:34Z (the last before teardown); vault9's fixed method judges the try rule on these",
+ "turns": [
+  "chain:repo:65536",
+  "net:131296",
+  "net:131382",
+  "net:131383",
+  "net:131384",
+  "net:131385",
+  "net:131386",
+  "net:131387",
+  "net:131388",
+  "net:131389",
+  "net:131390",
+  "net:131391",
+  "net:131393",
+  "net:131394",
+  "net:131396",
+  "net:131397",
+  "net:131404",
+  "net:65542",
+  "net:65545",
+  "net:65551",
+  "net:65563"
+ ]
+}
