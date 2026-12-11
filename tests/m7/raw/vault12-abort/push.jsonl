@@ -1,0 +1,30 @@
+node:internal/errors:999
+  const err = new Error(message);
+              ^
+
+Error: Command failed: git -C ~/.graft-vault12/work push -q https://x:<token>@graft-m2b-edge.<sub>.workers.dev/m2b/bf87i.git doomed
+fatal: unable to access 'https://graft-m2b-edge.<sub>.workers.dev/m2b/bf87i.git/': Connection timed out after 300001 milliseconds
+
+    at genericNodeError (node:internal/errors:999:15)
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:990:11)
+    at execFileSync (node:child_process:1026:15)
+    at git (file://~/.cache/v12-wt/tests/m7/wp15/bf87.mjs:60:28)
+    at Object.push (file://~/.cache/v12-wt/tests/m7/wp15/bf87.mjs:193:7)
+    at file://~/.cache/v12-wt/tests/m7/wp15/bf87.mjs:362:20
+    at ModuleJobSync.run (node:internal/modules/esm/module_job:679:46)
+    at node:internal/modules/run_main:199:19
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:105:5) {
+  status: 128,
+  signal: null,
+  output: [
+    null,
+    '',
+    "fatal: unable to access 'https://graft-m2b-edge.<sub>.workers.dev/m2b/bf87i.git/': Connection timed out after 300001 milliseconds\n"
+  ],
+  pid: 2700080,
+  stdout: '',
+  stderr: "fatal: unable to access 'https://graft-m2b-edge.<sub>.workers.dev/m2b/bf87i.git/': Connection timed out after 300001 milliseconds\n"
+}
+
+Node.js v26.12.0

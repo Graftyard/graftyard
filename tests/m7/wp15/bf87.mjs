@@ -57,7 +57,19 @@ const remote = () => {
   u.username = "x"; u.password = OWNER_TOKEN;
   return u.toString();
 };
-const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28, timeout: 600_000 });
+// A connection that never opened sent nothing, so it is retried, up to 3 times, 30 s apart: vault12's first start ended
+// when one push's connect to the edge timed out after 300 s. Any other failure is thrown at once.
+const git = (dir, ...a) => {
+  for (let n = 0; ; n++) {
+    try {
+      return execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28, timeout: 600_000 });
+    } catch (e) {
+      if (n === 3 || !/unable to access .*(Connection timed out|Could not resolve|Failed to connect)/.test(String(e.stderr ?? ""))) throw e;
+      console.error(JSON.stringify({ at: new Date().toISOString(), retry: a[0], n, err: String(e.stderr).split("\n")[0] }));
+      execFileSync("sleep", ["30"]);
+    }
+  }
+};
 const ranges = async () => (await bed("/_bed/identity", { chain: CHAIN, read: { ranges: true } })).json?.value ?? null;
 async function until(what, f, every = 15_000, wall = 1_800_000) {
   const t0 = Date.now();
