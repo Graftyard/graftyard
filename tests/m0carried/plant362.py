@@ -20,7 +20,9 @@ completed is reported in `Report::rescued`) the catch-up tests; F229 run 5b's (`
 pack that a kept root read's network run consumed counts as marked, and only a marked root read covers) the catch-up
 tests; F329's orphan command (`crates/git/src/orphans.rs`: a whole log, `LOOKUP_SETTLED`, a roll's consumed packs, a
 read behind a marker, a pack without its metadata, and a log that ends inside a pack's commit window) the orphans
-tests; the sweeper's wait for the
+tests; F355's (`gc-covered-promotion`: a rehydrate skips the last promotion once a kept run's cover reaches it and the
+set keeps no copy, and a disk behind every kept run and below the newest cover rehydrates) the catch-up tests; the
+sweeper's wait for the
 confirming run its test; the rescue on a catch-up's missed base the catch-up tests; and the container's rescue (a
 424 on a base in neither, and its side directory deleted) the Go test. Run from the repository root:
 
@@ -64,6 +66,7 @@ PENDNET = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', 'a_pending_fo
 COVERED = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'catchup', 'member_keep']
 O = 'crates/git/src/orphans.rs'
 ORPHANS = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'orphans']
+F355 = ['cargo', 'test', '-q', '--release', '-p', 'graftyard-git', '--test', 'catchup', 'aged_out']
 MUTANTS = [
     ("a window hook commits in an entry below its format", G,
      '            if format.is_none_or(|f| f < REPO_FORMAT_GC_GUARD) {', '            if format.is_none() {', GC),
@@ -234,6 +237,13 @@ MUTANTS = [
      '            p.no_meta += 1;\n            continue;\n', '            p.no_meta += 1;\n', ORPHANS),
     ("a log that ends inside a pack's commit window counts as past it", O,
      '        if last_at < id.time().0.saturating_add(window) {', '        if false {', ORPHANS),
+    ("F355: a rehydrate loads the last promotion an aged-out run consumed", C,
+     '.filter(|p| gc.get(c).is_some_and(|g| g.covers(p)))?', '.filter(|_| false)?', F355),
+    ("F355: a disk behind an aged-out run catches up", G,
+     '            || (self.runs.first().is_some_and(|o| cursor < o.index)\n                && self.runs.last().is_some_and(|n| cursor < n.covered))\n',
+     '', F355),
+    ("F355: a run's cover reaches a promotion only past its last entry", G,
+     '        self.runs.iter().any(|r| r.covered >= p.to)', '        self.runs.iter().any(|r| r.covered > p.to)', F355),
 ]
 
 if __name__ == '__main__':

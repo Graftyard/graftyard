@@ -2474,3 +2474,339 @@ fn a_member_keep_counts_as_covered_only_by_a_root_read_that_is_itself_marked() {
     let objects = b.disk.objects.borrow();
     assert!((501..=505).all(|o| objects.contains(&o)), "the fork's objects are on the disk");
 }
+
+// ---- F355: a fresh disk over random GC histories ----
+
+/// splitmix64.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// One chain's history as its leader, its GC and the sweeper make it, with a test install's short windows: pushes
+/// (inline or stored), ref moves that name no pack, promotions, GC runs (each first promoting every pack named above the
+/// last promotion, as `log_archive::gc` does, then a `Collect` consuming `gc_packs`), the `gc_runs` rows a later run
+/// ages out (`RUNS_KEPT`), archiving below the last promotion, and the sweeper deleting each pack a kept run replaced
+/// once `GcRead::deletable` and every kept pack is marked. Nothing becomes unreachable, so every pushed object must be
+/// on every disk.
+struct History {
+    log: Log,
+    bucket: BTreeMap<PackId, Vec<u8>>,
+    markers: Vec<(PackId, Marker)>,
+    /// The entry index of every push, which is also its object.
+    pushes: Vec<u64>,
+    /// Promotions no run consumed yet, and the last run's live pack.
+    unconsumed: Vec<PackId>,
+    live: Option<(PackRef, u64)>,
+    runs: Vec<graftyard_git::gc::GcRun>,
+    windows: graftyard_git::gc::Windows,
+    now: u64,
+    next_id: u128,
+}
+
+impl History {
+    fn new(windows: graftyard_git::gc::Windows) -> History {
+        let b = bed(0, 0, 0);
+        b.log.entries.borrow_mut().clear();
+        History {
+            log: b.log,
+            bucket: BTreeMap::new(),
+            markers: Vec::new(),
+            pushes: Vec::new(),
+            unconsumed: Vec::new(),
+            live: None,
+            runs: Vec::new(),
+            windows,
+            now: 1_000_000,
+            next_id: 10_000,
+        }
+    }
+
+    fn head(&self) -> u64 {
+        self.log.head()
+    }
+
+    /// A complete-but-thin pack, stored under a new id with its marker at entry `at`.
+    fn store(&mut self, p: &Pack, at: u64) -> PackRef {
+        self.next_id += 1;
+        let id = PackId(Ulid(self.next_id));
+        let mut p = p.clone();
+        p.pad = self.next_id as usize % 9973;
+        let b = bytes_of(&p);
+        self.markers.push((id, Marker { chain: CHAIN, index: Index(at), checksum: sum(&b), bytes: b.len() as u64 }));
+        let r = PackRef::Stored { id, checksum: sum(&b), bytes: b.len() as u64, sites: SiteSet(3) };
+        self.bucket.insert(id, b);
+        r
+    }
+
+    fn entry(&self, packs: Vec<PackRef>, promoted: Option<Promoted>, refs: Vec<(String, Option<String>)>) {
+        let index = Index(self.head() + 1);
+        self.log.entries.borrow_mut().push(LogPacks {
+            index,
+            packs,
+            promoted,
+            compacted: None,
+            consumed: vec![],
+            refs: Some(refs),
+        });
+    }
+
+    fn push(&mut self, stored: bool) {
+        let i = self.head() + 1;
+        let p = Pack { brings: vec![i], needs: self.pushes.last().copied().into_iter().collect(), pad: 0 };
+        let pack = if stored { self.store(&p, i) } else { PackRef::Inline(bytes_of(&p)) };
+        self.entry(vec![pack], None, vec![(format!("refs/heads/b{}", i % 5), Some(oid(i)))]);
+        self.pushes.push(i);
+    }
+
+    /// A ref move to an object already pushed: a `Refs` entry that names no pack.
+    fn move_ref(&mut self, r: &mut Rng) {
+        let Some(&o) = self.pushes.get(r.below(self.pushes.len().max(1) as u64) as usize) else { return };
+        self.entry(vec![], None, vec![(format!("refs/heads/m{}", r.below(3)), Some(oid(o)))]);
+    }
+
+    fn promoted_to(&self) -> u64 {
+        self.log.promoted.borrow().as_ref().map_or(0, |p| p.to.0)
+    }
+
+    /// Promotes `promoted_to + 1..=head` when a push lies in it.
+    fn promote(&mut self) -> bool {
+        let (from, to) = (self.promoted_to() + 1, self.head());
+        let brings: Vec<u64> = self.pushes.iter().copied().filter(|i| *i >= from && *i <= to).collect();
+        if brings.is_empty() {
+            return false;
+        }
+        let needs = self.pushes.iter().copied().filter(|i| *i < from).max().into_iter().collect();
+        let at = to + 1;
+        let pack = self.store(&Pack { brings, needs, pad: 0 }, at);
+        let pr = Promoted { from: Index(from), to: Index(to), pack: pack.clone() };
+        self.entry(vec![], Some(pr.clone()), vec![]);
+        *self.log.promoted.borrow_mut() = Some(pr);
+        self.unconsumed.push(pack.stored_id().unwrap());
+        true
+    }
+
+    /// One GC run, as `log_archive::gc`: a promotion first when a pack is named above the last one, else a `Collect`.
+    fn gc(&mut self) {
+        use graftyard_git::gc::{GcRead, GcRun, RUNS_KEPT};
+        if self.live.as_ref().is_some_and(|(_, at)| self.now < at + self.windows.every_ms) {
+            return;
+        }
+        if self.pushes.last().is_some_and(|i| *i > self.promoted_to()) {
+            self.promote();
+        }
+        let read_at = self.head();
+        let at = read_at + 1;
+        let live = Pack { brings: self.pushes.clone(), needs: vec![], pad: 0 };
+        let live = self.store(&live, at);
+        let mut consumed = std::mem::take(&mut self.unconsumed);
+        consumed.extend(self.live.as_ref().and_then(|(p, _)| p.stored_id()));
+        self.entry(vec![], None, vec![]);
+        let run = GcRun {
+            index: Index(at),
+            at: graftyard_types::Timestamp(self.now),
+            read_at: Index(read_at),
+            moves: 0,
+            pruned: Index(0),
+            covered: Index(self.promoted_to()),
+            keep: vec![live.stored_id().unwrap()],
+            consumed,
+        };
+        let horizon = self.windows.consumed_keep_ms * RUNS_KEPT;
+        let now = self.now;
+        self.runs.retain(|r| now < r.at.0 + horizon);
+        self.runs.push(run);
+        self.live = Some((live.clone(), self.now));
+        *self.log.gc.borrow_mut() =
+            Some(GcRead { runs: self.runs.clone(), keep: vec![live], windows: self.windows, ..GcRead::default() });
+    }
+
+    /// The sweeper's GC deletes (`sweep::decide`): a pack a kept run replaced, once that run is `consumed_keep_ms`
+    /// old and every kept pack is marked and held.
+    fn sweep(&mut self) {
+        let Some(g) = self.log.gc.borrow().clone() else { return };
+        let ready = g
+            .keep
+            .iter()
+            .filter_map(PackRef::stored_id)
+            .all(|id| self.bucket.contains_key(&id) && self.markers.iter().any(|(m, _)| *m == id));
+        if !ready {
+            return;
+        }
+        let now = graftyard_types::Timestamp(self.now);
+        let gone: Vec<PackId> =
+            self.markers.iter().filter(|(id, m)| g.deletable(*id, m.index, now)).map(|(id, _)| *id).collect();
+        for id in gone {
+            self.bucket.remove(&id);
+            self.markers.retain(|(m, _)| *m != id);
+        }
+    }
+
+    /// Archives below the last promotion: entries below `first` are no longer answered.
+    fn archive(&mut self, r: &mut Rng) {
+        let top = self.promoted_to() + 1;
+        let first = self.log.first.get();
+        if top > first {
+            self.log.first.set(first + 1 + r.below(top - first));
+        }
+    }
+
+    /// `disk` brought to the head through `catch_up`, after its bucket view is synced: `None`, or what went wrong.
+    fn serve(&self, disk: &Disk, store: &Store) -> Option<String> {
+        *disk.bucket.borrow_mut() = self.bucket.clone();
+        *disk.markers.borrow_mut() = self.markers.clone();
+        let now = self.now;
+        let r = block_on(catch_up(disk, store, &self.log, NET, &[CHAIN], WHOLE, &mut Run::default(), &|| now));
+        if let Err(e) = r {
+            return Some(e.0);
+        }
+        let objects = disk.objects.borrow();
+        let missing: Vec<u64> = self.pushes.iter().copied().filter(|o| !objects.contains(o)).collect();
+        if !missing.is_empty() {
+            return Some(format!("objects missing: {missing:?}"));
+        }
+        if *disk.refs.borrow() != self.log.refs() {
+            return Some("refs differ from the fold's".into());
+        }
+        None
+    }
+}
+
+/// One seed: a random history of up to 80 steps, a long-lived disk that catches up on two steps in three, one that
+/// wakes on one step in twelve, and after every step a fresh disk that must rehydrate to the head. `None` when every disk served every step.
+fn gc_history_seed(seed: u64) -> Option<String> {
+    let mut r = Rng(seed);
+    let k = 300_000;
+    let every = [k / 2, k, 2 * k, 5 * k][r.below(4) as usize];
+    let windows = graftyard_git::gc::Windows {
+        cruft_keep_ms: 1_800_000,
+        ref_log_keep_ms: 600_000,
+        consumed_keep_ms: k,
+        every_ms: every,
+    };
+    let mut h = History::new(windows);
+    let (live, live_store) = (Disk::new(), Store::default());
+    // A disk that wakes rarely, so its cursor can sleep through a run's whole life in `gc_runs`.
+    let (sleeper, sleeper_store) = (Disk::new(), Store::default());
+    *sleeper.id.borrow_mut() = "sleeper".into();
+    for step in 0..80 {
+        match r.below(10) {
+            0..=2 => h.push(r.below(3) == 0),
+            3 => h.move_ref(&mut r),
+            4 => {
+                h.promote();
+            }
+            5 | 6 => h.gc(),
+            7 => h.archive(&mut r),
+            _ => {}
+        }
+        h.now += r.below(2 * k);
+        h.sweep();
+        if h.pushes.is_empty() {
+            continue;
+        }
+        if r.below(3) != 0
+            && let Some(e) = h.serve(&live, &live_store)
+        {
+            return Some(format!("seed {seed} step {step} (every {every}): the live disk: {e}"));
+        }
+        if r.below(12) == 0
+            && let Some(e) = h.serve(&sleeper, &sleeper_store)
+        {
+            return Some(format!("seed {seed} step {step} (every {every}): the sleeping disk: {e}"));
+        }
+        let (fresh, store) = (Disk::new(), Store::default());
+        *fresh.id.borrow_mut() = format!("fresh-{step}");
+        if let Some(e) = h.serve(&fresh, &store) {
+            return Some(format!("seed {seed} step {step} (every {every}): a fresh disk: {e}"));
+        }
+    }
+    None
+}
+
+/// F355 (`decisions/DECISIONS.md`, "`gc-covered-promotion`"): over random GC histories with a test install's windows,
+/// a fresh disk rehydrates to the head after every step, and disks that catch up often or rarely serve it too.
+/// `F355_SEEDS=a..b` runs another range.
+#[test]
+fn a_fresh_disk_rehydrates_after_every_step_of_a_random_gc_history() {
+    let seeds: Vec<u64> = match std::env::var("F355_SEEDS")
+        .ok()
+        .and_then(|r| r.split_once("..").map(|(a, b)| (a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap())))
+    {
+        Some((a, b)) => (a..b).collect(),
+        None => (0..300).collect(),
+    };
+    let bad: Vec<String> = seeds.iter().copied().filter_map(gc_history_seed).collect();
+    assert!(bad.is_empty(), "{} of {} seeds: {:?}", bad.len(), seeds.len(), &bad[..bad.len().min(6)]);
+}
+
+fn short_windows(k: u64) -> graftyard_git::gc::Windows {
+    graftyard_git::gc::Windows {
+        cruft_keep_ms: 1_800_000,
+        ref_log_keep_ms: 600_000,
+        consumed_keep_ms: k,
+        every_ms: k / 2,
+    }
+}
+
+/// F355, repo:65566 and repo:65565: run A consumes the last promotion P and the sweeper deletes P with its marker;
+/// run B consumes A's live pack, which the sweeper deletes too; then A ages out of `gc_runs`. The newest kept run
+/// covers P only through B's live pack, which replaced the pack that replaced P. A fresh disk loads the kept pack
+/// alone and serves every object; on main it asked for P, and no bucket held it.
+#[test]
+fn a_fresh_disk_skips_a_promotion_whose_consuming_run_aged_out() {
+    let k = 300_000;
+    let mut h = History::new(short_windows(k));
+    for stored in [false, true, false] {
+        h.push(stored);
+    }
+    h.gc();
+    let p = h.log.promoted.borrow().clone().unwrap().pack.stored_id().unwrap();
+    h.now += k;
+    h.sweep();
+    assert!(!h.bucket.contains_key(&p), "the sweeper deleted P");
+    h.gc();
+    let a_live = h.runs[0].keep[0];
+    h.now += k;
+    h.sweep();
+    assert!(!h.bucket.contains_key(&a_live), "the sweeper deleted A's live pack");
+    h.now += 4 * k;
+    h.gc();
+    assert!(h.runs.iter().all(|r| !r.consumed.contains(&p)), "no kept run names P");
+    let (d, s) = (Disk::new(), Store::default());
+    assert_eq!(h.serve(&d, &s), None);
+    assert!(!d.fetch_order.borrow().contains(&p));
+}
+
+/// F355's catch-up side: a disk asleep since entry 1 wakes right after a young run, behind an older run that covered
+/// a stored push the sweeper deleted and that has since aged out of `gc_runs`. No kept run past its cursor is half
+/// `consumed_keep_ms` old, so it caught up and asked for the deleted push; it rehydrates instead.
+#[test]
+fn a_disk_behind_an_aged_out_run_rehydrates_rather_than_catch_up() {
+    let k = 300_000;
+    let mut h = History::new(short_windows(k));
+    let (d, s) = (Disk::new(), Store::default());
+    h.push(false);
+    assert_eq!(h.serve(&d, &s), None);
+    h.push(true);
+    h.push(false);
+    h.gc();
+    h.now += k;
+    h.sweep();
+    h.now += 4 * k;
+    h.push(false);
+    h.gc();
+    h.sweep();
+    assert_eq!(h.runs.len(), 1, "the first run aged out");
+    assert_eq!(h.serve(&d, &s), None);
+}
