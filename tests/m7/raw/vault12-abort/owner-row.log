@@ -1,0 +1,4 @@
+jq: error: Could not open file ~/.graft-vault12/pull/state/vault: No such file or directory
+fills: 
+jq: error: Could not open file tests/m7/raw/vault12/restore-plan.json: No such file or directory
+plan: 

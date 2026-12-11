@@ -1,0 +1,17 @@
+2026-12-11T13:46:07Z
+dec42236d
+live_guard: graft-m2b-edge: /settings and the deployed version ce30b589 disagree on bindings: {"settings_only":["EXPORT"],"deployed_only":["SLO_STREAM"]}
+graft-m2b today $0.24, vault account today $0; the row $0.24 (stop $3); now 13:46 (hard stop 16:08)
+live_settings: WARNING (F297) graft-m2b-edge: /settings disagrees with the deployed version ce30b589: {"settings_only":["EXPORT"],"deployed_only":["SLO_STREAM"]}; reading the deployed version
+kept as live: FORMATS_ENABLED LOGINS 
+before {"script":"graft-m2b-edge","created_on":"2026-12-11T09:36:14.165018Z","versions":["ce30b589-3d56-4921-9b4f-aa360a1e6a6d 100"]}
+deploy exit 0
+   Compiling thiserror-impl v2.0.21
+   Compiling thiserror v1.0.69
+   Compiling thiserror-impl v1.0.69
+Current Version ID: d11573bd-080b-43be-bd0c-29561677b575
+plain-text diff (none expected):
+binding names added or dropped: {"added":["EXPORT"],"dropped":["SLO_STREAM"]}
+after {"script":"graft-m2b-edge","created_on":"2026-12-11T13:49:38.502741Z","versions":["d11573bd-080b-43be-bd0c-29561677b575 100"]}
+GET /api/v3/meta on m2b: 200
+graft-m2b today $0.29, vault account today $0; the row $0.29 (stop $3); now 13:50 (hard stop 16:08)

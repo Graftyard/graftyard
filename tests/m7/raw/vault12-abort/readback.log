@@ -1,0 +1,8 @@
+install scripts graft-m2b*: ["graft-m2b-edge","graft-m2b-ops","graft-m2b-site-a","graft-m2b-site-b","graft-m2b-site-c","graft-m2b-tools-edge"]
+install buckets graft-m2b*: ["graft-m2b-site-a-packs","graft-m2b-site-b-packs","graft-m2b-site-c-packs"]
+install queues graft-m2b*: ["graft-m2b-prsync-a","graft-m2b-prsync-b","graft-m2b-prsync-c"]
+vault scripts graft-m2b*: []
+vault buckets graft-m2b*: ["graft-m2b-vault","graft-m2b-vault10","graft-m2b-vault11","graft-m2b-vault12","graft-m2b-vault2","graft-m2b-vault3","graft-m2b-vault4","graft-m2b-vault5","graft-m2b-vault6","graft-m2b-vault7","graft-m2b-vault8","graft-m2b-vault9"]
+vault2 lock: {"lock": 200, "errors": [], "rules": [{"prefix": "entries/", "id": "vault-entries-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "feed/", "id": "vault-feed-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "pack/", "id": "vault-pack-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "snapshot/", "id": "vault-snapshot-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "stripped/", "id": "vault-stripped-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}]}
+edge: {"script":"graft-m2b-edge","created_on":"2026-12-11T13:57:27.306978Z","versions":["ce30b589-3d56-4921-9b4f-aa360a1e6a6d 100"]}
+sites: a ["GRAFTYARD_AUDIT","SHARD_INSTANCE"] b ["GRAFTYARD_AUDIT","SHARD_INSTANCE"] c ["GRAFTYARD_AUDIT","SHARD_INSTANCE"] 
