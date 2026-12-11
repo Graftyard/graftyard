@@ -162,7 +162,8 @@ while :; do
   # Vault7: after the last tick, the row repository's last write, a snapshot past every entry a collect can strip.
   [ -n "${SNAP_REPOS:-}" ] && [ $snapped = 0 ] && [ $ticks -ge 4 ] && { SNAP_REPOS=$ROW_REPO mjs snap >/dev/null && snapped=1 || say "the row's snapshot failed"; }
   [ -n "${BURST_REPOS:-}" ] && [ $burst = 0 ] && [ $(( $(date +%s) - VAULT_AT )) -ge $(( ${BURST_MIN:-60} * 60 )) ] &&
-    { burst=1; say "burst: $(mjs burst | jq -c '{burst, forced: ([.forced[]] | group_by(.) | map({(.[0] | tostring): length}) | add)}')"; }
+    { burst=1; b=$(mjs burst)
+      say "burst: $(jq -c '{burst, stopped, forced: ([.forced[]] | group_by(.) | map({(.[0] | tostring): length}) | add)}' <<<"$b" 2>/dev/null || echo "$b")"; }
   # Shards outside the row network: the reaper's to tear down within a minute; any for 5 minutes is the stop.
   r=$(KEEP_NET=$ROW_REPO bash tests/m7/wp15/bf87row.sh running 2>/dev/null | tail -1)
   [ "${r:-0}" -gt 0 ] && high=$((high + 1)) || high=0

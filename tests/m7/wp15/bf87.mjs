@@ -31,7 +31,7 @@ const HOME = `${process.env.HOME}/.graft-${process.env.RUN ?? "bf87"}`;
 const M = `${process.env.HOME}/.graft-m2b`;
 const BED = readFileSync(`${M}/bed.token`, "utf8").trim();
 const OWNER_TOKEN = readFileSync(`${M}/tokens.txt`, "utf8").split("\n")[0].split(" ")[0];
-const REPO = Number(process.env.ROW_REPO ?? 65560), OWNER = "m2b", NAME = process.env.NAME ?? "bf87";
+const REPO = Number(process.env.ROW_REPO ?? 65560), OWNER = process.env.OWNER ?? "m2b", NAME = process.env.NAME ?? "bf87";
 const CHAIN = `repo:${REPO}`;
 const WIN = Number(process.env.BF87_WIN_MS ?? 600_000);
 // Row 9 (tests/m7/results/bf87-vault-9-plan.md): runs every 30 minutes and a 30-minute cruft keep, so a GC run's live
@@ -144,7 +144,24 @@ const phases = {
       git(dir, "add", "SEED"); git(dir, "commit", "-qm", `seed ${n}`);
       git(dir, "push", "-q", remote(), "main");
     }
-    out({ seeded: 3 });
+    // vault12 (F355): a fresh clone must see `main` at the last push, or the seed fails and the row ends before the
+    // vault. bf87g refused its fetch with a pack no bucket held; bf87h advertised no refs after its seed.
+    const want = git(dir, "rev-parse", "HEAD").trim();
+    const fresh = `${HOME}/fresh`;
+    for (let n = 0; ; n++) {
+      rmSync(fresh, { recursive: true, force: true });
+      try {
+        execFileSync("git", ["clone", "-q", "--branch", "main", remote(), fresh], { stdio: ["ignore", "pipe", "pipe"], timeout: 600_000 });
+        const got = git(fresh, "rev-parse", "HEAD").trim();
+        if (got === want) break;
+        throw new Error(`main at ${got}, not ${want}`);
+      } catch (e) {
+        if (n === 5) throw new Error(`seed: ${OWNER}/${NAME} is not fetchable after the seed: ${String(e.stderr ?? e.message).split("\n")[0]}`);
+        await sleep(15_000);
+      }
+    }
+    rmSync(fresh, { recursive: true, force: true });
+    out({ seeded: 3, fetched: want });
   },
 
   // Whether the chain's first stored index is past its GcEvent::Start, so the feed's first object for it starts past
@@ -249,17 +266,24 @@ const phases = {
   // vault12: vault11's second burst on purpose. Each repository's two forced jobs commit their `Archived` within a
   // minute or two, so the vault comes to owe them all at once, as the backfill made it on vault11 at 08:31Z.
   async burst() {
+    // Each answer is logged; the first that is not 2xx stops the burst (not the row), so a broken path forces nothing
+    // more on the install.
     const repos = (process.env.BURST_REPOS ?? "").split(",").filter(Boolean).map(Number);
     const forced = {};
+    let stopped = null;
     for (const r of repos) {
       for (const tier of [0, 1]) {
-        const f = await bed(`/_bed/snap_force?repo=${r}&tier=${tier}`);
+        let f;
+        try { f = await bed(`/_bed/snap_force?repo=${r}&tier=${tier}`); } catch (e) { f = { status: 0, text: String(e.message) }; }
         forced[`${r}/${tier}`] = f.status;
+        out({ force: `${r}/${tier}`, status: f.status, answer: f.json ?? f.text });
+        if (f.status < 200 || f.status > 299) { stopped = `${r}/${tier}`; break; }
       }
+      if (stopped) break;
     }
-    (state.bursts ??= []).push({ at: Date.now(), repos });
+    (state.bursts ??= []).push({ at: Date.now(), repos, forced, stopped });
     save();
-    out({ burst: repos.length, forced });
+    out({ burst: Object.entries(forced).filter(([, s]) => s >= 200 && s <= 299).length / 2, forced, stopped });
   },
 
   // One small commit on `main`: the archive's clock is the newest applied entry's `at` (`log_archive::View::now`),
