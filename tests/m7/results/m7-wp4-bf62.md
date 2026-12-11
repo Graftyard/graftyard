@@ -4397,5 +4397,5 @@ against 1.57, 0.56 against 1.75 commands a second) while leadership still moved,
 production leader on its next site day for no gain until F334's reads fall. It is on branch `f354-fix1`: while a member
 leads, its client bound is `min(INBOUND_MAX, max(64, 0.8 s × drain))`, a follower keeps `max(256, 2 s × drain)`, and the
 host sets the role after each step. That branch carries its test, `tests/m0carried/plant357.py` mutants 9 to 11, the
-design edit and the decision entry `leader-inbound`, so design and code land together. It is adopted only once a bed
+design edit and the decision entry (`decisions/DECISIONS.md`, "`leader-inbound`"), so design and code land together. It is adopted only once a bed
 with fast dependency reads shows it holding leadership with answered commands no lower than today's bound.

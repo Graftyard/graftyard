@@ -16736,3 +16736,22 @@ Ruled by the lead (thread T-01a17bda) on F353. No format, no state change, and `
 - `tests/m0carried/plant372.py`, mutants 36 to 38. `tests/vaultbed/run.sh` passes.
 
 **Flip.** If a hosted row shows a pack network 10 passes untried while the copies sit at the floor with more than about 60 turns owed, raise `COPY_FLOOR_MS`, or take the floor's copies round the pack turns before resuming. If snapshot chains still go 10 passes untried, give snapshots a share of `COPIES_PER_PASS` rather than queueing them first.
+
+### `leader-inbound`: a leader holds 0.8 s of its drain in client calls, not 2 s, 2026-12-11
+
+**Status: built, held** (the lead's ruling, thread T-01a17bda, 2026-12-11), branch `f354-fix1`, not on main. In the bed it answered about a third of what today's bound answered (0.51 against 1.57 and 0.56 against 1.75 commands a second) while leadership still moved, and it would tighten every production leader on its next site day for no gain until F334's reads fall. This branch carries the code, its test, `tests/m0carried/plant357.py` mutants 9 to 11 and the design edit, so design and code land together. Built at $0 on the lead's ask (F354's fix 1). No format, no state change, and `decide` is unchanged; the rule is in `design/DESIGN.md`, Shape, the write path (`inbound-bound`), and Failure modes, `chain groups`, noisy-tenant.
+
+**Decision.** While a member leads, `inbound-bound`'s limit is `min(INBOUND_MAX, max(LEADER_FLOOR, LEADER_HOLD × drain))` with LEADER_HOLD 0.8 s and LEADER_FLOOR 64; a follower keeps INBOUND_HOLD (2 s) and INBOUND_FLOOR (256). The host sets the role after every step (`Host::step`, `ClientBound::set_leading`), so a leader that steps down takes the follower's bound from its next step. What is refused, what is never refused, and the edge's answers are `inbound-bound`'s, unchanged.
+
+**Why.** On graft-m7full at 50/s on a 7 GB member, the leader's appends left seconds late behind its own open client transactions (`slow input raft: transit 4,240 ms … gate 396 tx`), the followers saw no progress for CALL_DEADLINE and withheld on the edge's reports, and leadership moved about every 30 s (`tests/m7/results/m7-wp4-bf62.md`, "Cause analysis"). The bound let 256 client handlers open whatever the drain. Held to under 1 s of drain, a follower's append waits behind at most a CALL_DEADLINE's worth of client work. In the bed (same document, "F354 in the bed"), at 4/s with a 7 GB stand-in, the scaled fix cut follower transit p99 from 5.0 to 7.6 s to 2.4 to 3.4 s, and slow inputs from 563 to 121.
+
+**What it does not do.** It does not hold leadership where storage is saturated: in the same bed leadership still moved, now on the leader's own `CommitErrors` and `Confirm` step-downs, and the leader answered about a third of what today's bound answered. It moves the loss from churn toward 503s. Holding 50/s on 7 GB also needs the per-command hold cut (F334's dependency reads, under about 0.3 s p50) and the leader's storage under about 20 ms a command [inference, "F354 in the bed", "What 50/s on 7 GB needs beyond fix 1"].
+
+**What it beat.**
+- **Today's bound (2 s, floor 256).** It sizes for memory only; F334 row (6) withdrew its transit claim, and graft-m7full churned under it.
+- **A lower floor for every member.** A follower's client calls are reads and outcome asks; its appends do not wait behind them, so the tighter bound would shed reads it can serve (`plant357.py` mutant 10).
+- **A bound on unconfirmed transactions instead of handlers.** Closer to the mechanism, but it needs a new counter on every commit path; the handler bound is in place and the bed shows it moves transit. The flip below revisits it.
+
+**Evidence.** [measured, local bed, $0] `tests/m7/results/m7-wp4-bf62.md`, "F354 in the bed"; raw `tests/m7/raw/bf62-f354bed/`. [measured, native] `workers/site/src/openbytes.rs`, `the_bound_is_two_seconds_of_drain_between_the_floor_and_the_cap`; `tests/m0carried/plant357.py`, mutants 9 to 11.
+
+**Flip.** Adopt it (merge this branch) only once a bed with fast dependency reads, the same 7 GB stand-in with reads at about 0.3 s p50, shows it holding leadership with answered commands no lower than today's bound. Until then today's bound stays. After adoption, if a hosted row at 50/s on 7 GB shows the leader's follower transit p99 still over CALL_DEADLINE with it, bound the leader's unconfirmed transactions instead; if it shows the 503 share rising with no change in leader changes, return the leader to INBOUND_HOLD.

@@ -3168,6 +3168,8 @@ impl<F: Family> Host<F> {
             installed: None,
         };
         let (r, mut out) = ready.persist(&mut store);
+        // F354's `leader-inbound`: the client bound takes the leader's hold from this step on.
+        self.client_bound.set_leading(core.m.role() == Role::Leader);
         #[cfg(feature = "test-faults")]
         self.note_elect(&core.m, was, &out, t);
         #[cfg(feature = "test-faults")]

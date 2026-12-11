@@ -4,7 +4,8 @@ dump's budget counts the rows' own bytes again (main's rule, so a 64 KiB-blob ti
 `ROWS_BYTES_MAX`), counts the packed JSON without its escapes, a voting follower streams any number of dumps up to
 `HEAVY_READS` (main's rule), a learner is held to the follower's one dump, and the git data API's writes read the whole
 tiers again. F353 (mutants 5 to 8): a credential shard the leader could not read renders 401 again, loses its
-`retry-after`, refuses a push 401, or reads as `Unauthorized` at the edge. Plants one mutant at a time, runs the tests that guard it, and restores the file byte for byte. Each line
+`retry-after`, refuses a push 401, or reads as `Unauthorized` at the edge. F354 (mutants 9 to 11): a leader takes the
+follower's bound, a follower the leader's, or a leader that stepped down keeps its bound. Plants one mutant at a time, runs the tests that guard it, and restores the file byte for byte. Each line
 prints CAUGHT, MISSED, or DID NOT COMPILE. Run from the repository root:
 
     python3 tests/m0carried/plant357.py          # every mutant
@@ -27,6 +28,9 @@ IDENT = 'workers/edge/src/ident.rs'
 NOTREAD_T = ['cargo', 'test', '-q', '-p', 'graftyard-api', '--test', 'surfaces', '--', 'an_unread_credential_shard']
 PUSH_T = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', '--', 'an_unread_credential_shard']
 IDENT_T = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', '--', 'an_unread_credential_shard']
+# F354 (`decisions/DECISIONS.md`, "`leader-inbound`"): a leader bounds its client calls at 0.8 s of its drain.
+BOUND = 'workers/site/src/openbytes.rs'
+BOUND_T = ['cargo', 'test', '-q', '-p', 'graftyard-site', '--lib', '--', 'the_bound_is_two_seconds']
 
 MUTANTS = [
     ("main's budget: a dump counts the rows' own bytes", HOSTED,
@@ -57,6 +61,12 @@ MUTANTS = [
      '"the leader could not read {c}, so the push was not decided; retry"), 401)', PUSH_T),
     ("F353: the edge reads NotRead as Unauthorized, so its callers answer 401", IDENT,
      '    if e.starts_with("Unauthorized(NotRead(") {', '    if e.is_empty() {', IDENT_T),
+    ("F354: a leader takes the follower's two-second bound, so its appends wait behind 256 calls", BOUND,
+     '    if leading {\n        limit_at(drain, LEADER_HOLD_MS', '    if false {\n        limit_at(drain, LEADER_HOLD_MS', BOUND_T),
+    ("F354: a follower takes the leader's bound, so it sheds reads it could serve", BOUND,
+     '    if leading {\n        limit_at(drain, LEADER_HOLD_MS', '    if true {\n        limit_at(drain, LEADER_HOLD_MS', BOUND_T),
+    ("F354: a leader that stepped down keeps the leader's bound", BOUND,
+     '        self.leading.set(leading);', '        self.leading.set(self.leading.get() || leading);', BOUND_T),
 ]
 
 

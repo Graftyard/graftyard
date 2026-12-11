@@ -105,6 +105,13 @@ pub const INBOUND_HOLD_MS: u64 = graftyard_lookup::COMMIT_RECEIPT.as_millis() as
 pub const INBOUND_FLOOR: u32 = 256;
 /// The most client handlers the bound allows: the 128 MB isolate less 64 MB, at 100 KB a handler [inference].
 pub const INBOUND_MAX: u32 = 640;
+/// F354 (`decisions/DECISIONS.md`, "`leader-inbound`"): a leader holds its client calls open for at most this much of
+/// its drain, under CALL_DEADLINE, so a follower never waits a full CALL_DEADLINE behind the transactions those
+/// calls run before an append reaches it.
+pub const LEADER_HOLD_MS: u64 = 800;
+/// The fewest client handlers a leader allows, for a new term with no measured drain: about LEADER_HOLD of BF-62's
+/// 7 GB leader's drain, 113 client calls a second [inference, `tests/m7/results/m7-wp4-bf62.md`, "F354 in the bed"].
+pub const LEADER_FLOOR: u32 = 64;
 /// The window over which the drain is measured, in whole seconds (`edge-refusal`'s DRAIN_WINDOW).
 const DRAIN_SECS: usize = 10;
 /// The routes a client call is refused on at the bound: a new command or read. Every other route, `/outcome` and
@@ -114,9 +121,13 @@ const SHED_ROUTES: [&str; 3] = ["/commit", "/commit_many", "/read"];
 const SHED_LOG_MS: u64 = 1_000;
 
 /// The client handlers a member may hold open at `drain` client calls answered a second: `min(INBOUND_MAX,
-/// max(INBOUND_FLOOR, INBOUND_HOLD × drain))`.
-pub fn inbound_limit(drain: f64) -> u32 {
-    limit_at(drain, INBOUND_HOLD_MS, INBOUND_FLOOR)
+/// max(floor, hold × drain))`, at LEADER_HOLD and LEADER_FLOOR while it leads, else INBOUND_HOLD and INBOUND_FLOOR.
+pub fn inbound_limit(drain: f64, leading: bool) -> u32 {
+    if leading {
+        limit_at(drain, LEADER_HOLD_MS, LEADER_FLOOR)
+    } else {
+        limit_at(drain, INBOUND_HOLD_MS, INBOUND_FLOOR)
+    }
 }
 
 /// `inbound_limit` at another hold and floor: test installs' `/stats?hold=&floor=` (F334's `leader-drain` A/B row).
@@ -136,6 +147,8 @@ pub struct ClientBound {
     shed: Cell<u32>,
     /// When the last `inbound shed` line went out, and the sheds since it.
     logged: Cell<(u64, u32)>,
+    /// Whether the member led after its last step: the bound is then the leader's (`inbound_limit`).
+    leading: Cell<bool>,
     /// Test installs: the hold in ms and the floor that replace INBOUND_HOLD_MS and INBOUND_FLOOR (`set_knob`). A
     /// reset object uses the constants again.
     #[cfg(feature = "test-faults")]
@@ -155,7 +168,11 @@ impl ClientBound {
         if let Some((hold, floor)) = self.knob.get() {
             return limit_at(self.drain(now), hold, floor);
         }
-        inbound_limit(self.drain(now))
+        inbound_limit(self.drain(now), self.leading.get())
+    }
+
+    pub fn set_leading(&self, leading: bool) {
+        self.leading.set(leading);
     }
 
     /// Client calls answered a second over the last DRAIN_SECS whole seconds before `now`'s.
@@ -310,19 +327,31 @@ mod tests {
     }
 
     /// `inbound-bound`'s limit: the floor below 128 client calls a second, two seconds of the drain above it, and the
-    /// cap from 320 a second.
+    /// cap from 320 a second; a leader's at LEADER_HOLD and LEADER_FLOOR.
     #[test]
     fn the_bound_is_two_seconds_of_drain_between_the_floor_and_the_cap() {
-        assert_eq!(inbound_limit(0.0), INBOUND_FLOOR, "a new term with no drain");
-        assert_eq!(inbound_limit(127.0), 256);
-        assert_eq!(inbound_limit(150.0), 300, "row (5)'s drain at 100/s");
-        assert_eq!(inbound_limit(319.5), 639);
-        assert_eq!(inbound_limit(320.0), INBOUND_MAX);
-        assert_eq!(inbound_limit(5_000.0), INBOUND_MAX, "memory caps it whatever the drain");
+        assert_eq!(inbound_limit(0.0, false), INBOUND_FLOOR, "a new term with no drain");
+        assert_eq!(inbound_limit(127.0, false), 256);
+        assert_eq!(inbound_limit(150.0, false), 300, "row (5)'s drain at 100/s");
+        assert_eq!(inbound_limit(319.5, false), 639);
+        assert_eq!(inbound_limit(320.0, false), INBOUND_MAX);
+        assert_eq!(inbound_limit(5_000.0, false), INBOUND_MAX, "memory caps it whatever the drain");
         // The `leader-drain` A/B knob: half a second of row (6)'s drain binds only under a lower floor.
         assert_eq!(limit_at(150.0, 500, INBOUND_FLOOR), INBOUND_FLOOR);
         assert_eq!(limit_at(150.0, 500, 64), 75);
         assert_eq!(limit_at(5_000.0, 500, 2_000), INBOUND_MAX, "no knob lifts the memory cap");
+        // F354's `leader-inbound`: a leader holds 0.8 s of its drain, from 64 up, so at BF-62's 7 GB drain (113 a
+        // second) its follower appends wait behind about 90 calls, not 256; a follower keeps the two-second bound.
+        assert_eq!(inbound_limit(0.0, true), LEADER_FLOOR, "a new leader with no drain");
+        assert_eq!(inbound_limit(113.5, true), 90);
+        assert_eq!(inbound_limit(113.5, false), INBOUND_FLOOR);
+        assert_eq!(inbound_limit(400.0, true), 320);
+        assert_eq!(inbound_limit(5_000.0, true), INBOUND_MAX);
+        let b = ClientBound::default();
+        b.set_leading(true);
+        assert_eq!(b.limit(1_000), LEADER_FLOOR);
+        b.set_leading(false);
+        assert_eq!(b.limit(1_000), INBOUND_FLOOR, "a leader that stepped down takes the follower's bound");
         // The drain is the client calls answered over the ten whole seconds before this one: not the current second's,
         // not older ones.
         let b = ClientBound::default();
