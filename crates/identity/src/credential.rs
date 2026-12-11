@@ -189,6 +189,17 @@ pub enum CredentialRefusal {
     NotRead(ChainId),
 }
 
+impl CredentialRefusal {
+    /// The HTTP status a refusal renders: 401 for a credential that fails, 503 for `NotRead`, which says nothing of
+    /// the credential, so the client retries instead of being told its valid token is bad (F353).
+    pub fn status(&self) -> u16 {
+        match self {
+            CredentialRefusal::NotRead(_) => 503,
+            _ => 401,
+        }
+    }
+}
+
 /// The deciding group's own credential rows, when the group is a `Names` or `Tokens` shard.
 #[derive(Clone, Copy)]
 pub enum Own<'a> {

@@ -348,6 +348,8 @@ async fn unlock(
         return Ok(match status {
             404 => Reply::not_found(),
             422 => Reply::error(422, "The reason or duration is out of range", DOC),
+            // F353: the leader could not read the caller's credential shard.
+            503 => crate::api::unavailable(&format!("the unlock was not decided: {}", r["err"])),
             _ => conflict("The repository is deleted; undelete it first"),
         });
     }

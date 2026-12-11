@@ -181,7 +181,7 @@ impl Chain {
             let cmd = IssueCmd { op, actor, request: RequestId(Ulid(self.next_request)) };
             self.next_request += 1;
             let wanted: Vec<ChainId> = cmd.deps(&view).into_iter().collect();
-            let d: Vec<_> = wanted.iter().map(|c| self.deps.iter().find(|(k, _)| k == c).unwrap().clone()).collect();
+            let d: Vec<_> = wanted.iter().filter_map(|c| self.deps.iter().find(|(k, _)| k == c).cloned()).collect();
             match cmd.decide(&view, &d) {
                 Ok((evs, out)) => {
                     for e in &evs {
@@ -209,12 +209,18 @@ impl Chain {
         let mem = &self.members[0];
         let view = RepoView::new(tiers(), &mem.core, &mem.meta, self.now);
         let wanted: Vec<ChainId> = m.deps(Some(view.owner()), None).into_iter().collect();
-        let d: Vec<_> = wanted.iter().map(|c| self.deps.iter().find(|(k, _)| k == c).unwrap().clone()).collect();
+        let d: Vec<_> = wanted.iter().filter_map(|c| self.deps.iter().find(|(k, _)| k == c).cloned()).collect();
         let (events, out) = m.decide(&view, &d, true)?;
         drop(view);
         let tag = events.iter().fold(TierSet::NONE, |t, e| t.union(tier_of(e)));
         self.entry(EntryBody::Events(events.into_vec()), tag);
         Ok(out)
+    }
+
+    /// Drops every `Tokens` dep, as the host leaves out a chain whose read did not answer (`read_deps`), so `decide`
+    /// refuses `NotRead` (F353). The deps a test adds later, such as an installation's, are not dropped.
+    pub fn forget_tokens(&mut self) {
+        self.deps.retain(|(c, _)| !matches!(c, ChainId::Tokens(_)));
     }
 
     /// Revokes `account`'s token on every `Tokens` dep the leader reads, as a `Revoked` entry on its shard does.

@@ -900,7 +900,7 @@ impl WireReply {
 }
 
 const HANDLER_HEADERS: &[&str] =
-    &["content-type", "content-disposition", "etag", "link", "location", "www-authenticate"];
+    &["content-type", "content-disposition", "etag", "link", "location", "www-authenticate", "retry-after"];
 
 fn graphql(v: Value) -> WireReply {
     WireReply::of(&Reply::json(200, v))
@@ -908,9 +908,14 @@ fn graphql(v: Value) -> WireReply {
 
 /// A refused GraphQL mutation's reply. A credential refusal is HTTP 401 with GitHub's `{"message": "Bad credentials"}`
 /// body, as the edge answers a token it refuses at the front, so a revoked token gets the same answer whether the
-/// edge or the leader refused it (`write-identity`); every other refusal is GraphQL's error shape at 200.
-fn graphql_refused(v: Value, credential: bool) -> WireReply {
-    WireReply::of(&Reply::json(if credential { 401 } else { 200 }, v))
+/// edge or the leader refused it (`write-identity`), and 503 with `retry-after` when the leader could not read the
+/// credential's shard (F353); every other refusal is GraphQL's error shape at 200.
+fn graphql_refused(v: Value, credential: Option<&graftyard_identity::CredentialRefusal>) -> WireReply {
+    WireReply::of(&match credential.map(graftyard_identity::CredentialRefusal::status) {
+        Some(503) => Reply::json(503, v).with("retry-after", "5"),
+        Some(s) => Reply::json(s, v),
+        None => Reply::json(200, v),
+    })
 }
 
 /// An issue command's render with the owner's `Authz` filled in (`decisions/DECISIONS.md`, "`leader-render`"): the
@@ -1031,7 +1036,11 @@ pub fn render_ok(render: &Render, acked: &Acked<IssueOut>, core: &dyn Read, meta
 pub fn render_err(render: &Render, e: &IssueErr) -> WireReply {
     match &render.what {
         What::Graphql { field, .. } => {
-            graphql_refused(crate::graphql::refused_field(field, e), matches!(e, IssueErr::Unauthorized(_)))
+            let credential = match e {
+                IssueErr::Unauthorized(r) => Some(r),
+                _ => None,
+            };
+            graphql_refused(crate::graphql::refused_field(field, e), credential)
         }
         What::Deleted => WireReply::of(&match &render.doc {
             Some(doc) => crate::release::refused(e).with_doc(doc),
@@ -1128,7 +1137,10 @@ pub fn render_merge_err(render: &Render, e: &graftyard_git::merge::MergeError) -
     match &render.what {
         What::Graphql { field, .. } => graphql_refused(
             crate::graphql::refused_merge_field(field, e),
-            matches!(e, graftyard_git::merge::MergeError::Unauthorized(_)),
+            match e {
+                graftyard_git::merge::MergeError::Unauthorized(r) => Some(r),
+                _ => None,
+            },
         ),
         _ => WireReply::of(&crate::rest::refused_merge(e)),
     }

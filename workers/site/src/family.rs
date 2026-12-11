@@ -1486,7 +1486,7 @@ impl Family for Repo {
             RepoErr::Lifecycle(e) => json!({ "err": format!("{e:?}"), "status": 409 }),
             RepoErr::SiteAdmin(e) => {
                 let status = match e {
-                    git::site_admin::SiteAdminErr::Unauthorized(_) => 401,
+                    git::site_admin::SiteAdminErr::Unauthorized(r) => r.status(),
                     git::site_admin::SiteAdminErr::Forbidden => 404,
                     git::site_admin::SiteAdminErr::Invalid => 422,
                     git::site_admin::SiteAdminErr::Gone => 409,
@@ -1932,7 +1932,8 @@ pub(crate) fn load_blob<T: DeserializeOwned>(sql: &SqlStorage) -> worker::Result
     }
 }
 
-/// 401 for a credential refusal, 403 for a permission refusal, 422 for the rest.
+/// 401 for a credential refusal (503 when the leader could not read the credential's shard, F353), 403 for a
+/// permission refusal, 422 for the rest.
 pub(crate) fn refusal(e: &impl Debug, status: u16) -> Value {
     json!({ "err": format!("{e:?}"), "status": status })
 }
@@ -2021,7 +2022,7 @@ impl Family for Names {
     }
     fn err_json(e: &id::NamesErr) -> Value {
         match e {
-            id::NamesErr::Unauthorized(_) => refusal(e, 401),
+            id::NamesErr::Unauthorized(r) => refusal(e, r.status()),
             id::NamesErr::Forbidden => refusal(e, 403),
             _ => refusal(e, 422),
         }
@@ -2152,7 +2153,7 @@ impl Family for Tokens {
     }
     fn err_json(e: &id::TokensErr) -> Value {
         match e {
-            id::TokensErr::Unauthorized(_) => refusal(e, 401),
+            id::TokensErr::Unauthorized(r) => refusal(e, r.status()),
             id::TokensErr::Forbidden => refusal(e, 403),
             _ => refusal(e, 422),
         }
@@ -2303,7 +2304,7 @@ impl Family for Authz {
     }
     fn err_json(e: &id::AuthzErr) -> Value {
         match e {
-            id::AuthzErr::Unauthorized(_) => refusal(e, 401),
+            id::AuthzErr::Unauthorized(r) => refusal(e, r.status()),
             id::AuthzErr::Forbidden => refusal(e, 403),
             _ => refusal(e, 422),
         }
@@ -2430,7 +2431,8 @@ impl Family for Identity {
     }
     fn err_json(e: &id::IdentityErr) -> Value {
         match e {
-            id::IdentityErr::Unauthorized(_) | id::IdentityErr::Suspended => refusal(e, 401),
+            id::IdentityErr::Unauthorized(r) => refusal(e, r.status()),
+            id::IdentityErr::Suspended => refusal(e, 401),
             id::IdentityErr::Forbidden => refusal(e, 403),
             _ => refusal(e, 422),
         }

@@ -238,7 +238,7 @@ fn conflict(r: &Repo<'_>, at: Timestamp, c: &[Lease]) -> Reply {
 /// The reply to a refused lease command. `r` and `at` render a 409's `conflicts`.
 pub fn refused(r: Option<(&Repo<'_>, Timestamp)>, e: &IssueErr) -> Reply {
     match e {
-        IssueErr::Unauthorized(_) => Reply::error(401, "Bad credentials", "rest"),
+        IssueErr::Unauthorized(r) => crate::wire::credential_refused(r),
         IssueErr::Forbidden => Reply::error(403, "Resource not accessible by integration", DOC),
         IssueErr::NotFound => Reply::not_found(),
         IssueErr::NeedIdBlock | IssueErr::Unavailable => {

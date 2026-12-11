@@ -89,7 +89,7 @@ pub fn status_created(acked: &graftyard_raft::Acked<IssueOut>, r: &Repo<'_>, dep
 /// `validation-error` shape.
 pub fn refused(e: &IssueErr, doc: &str) -> Reply {
     match e {
-        IssueErr::Unauthorized(_) => Reply::error(401, "Bad credentials", "rest"),
+        IssueErr::Unauthorized(r) => crate::wire::credential_refused(r),
         IssueErr::Forbidden => Reply::error(403, "Resource not accessible by integration", doc),
         IssueErr::Agent(a) => Reply::error(403, &a.text, doc),
         IssueErr::NotFound => Reply::not_found(),

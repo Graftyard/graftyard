@@ -3630,8 +3630,12 @@ async fn receive_pack_body(
         Ok(PushOutcome::Refused(r)) => match r.status {
             401 => unauthorized(c.rid, "Bad credentials"),
             403 => text(c.rid, 403, "Permission denied\n"),
-            // GC's push guard: a 503 before any byte of a git result, so the client sends the push again.
-            503 => text(c.rid, 503, &format!("{}\n", r.err)),
+            // GC's push guard, or a credential shard the leader could not read (F353): a 503 before any byte of a git
+            // result, so the client sends the push again.
+            503 => text(c.rid, 503, &format!("{}\n", r.err)).and_then(|r| {
+                r.headers().set("retry-after", "5")?;
+                Ok(r)
+            }),
             _ => refuse(Refusal::refused(&r.err)),
         },
         Ok(PushOutcome::Full(f)) => refuse(Refusal::agent_full(f.retry_after_s)),

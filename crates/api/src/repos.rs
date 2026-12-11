@@ -369,7 +369,7 @@ pub fn create_payload<T>(_acked: &Acked<T>, req: &Request<'_>, r: &Repo<'_>) -> 
 pub fn refused(e: &graftyard_git::issue_ops::IssueErr) -> Reply {
     use graftyard_git::issue_ops::IssueErr as E;
     match e {
-        E::Unauthorized(_) => Reply::error(401, "Bad credentials", "rest"),
+        E::Unauthorized(r) => crate::wire::credential_refused(r),
         E::Forbidden => Reply::error(403, "Must have admin rights to Repository.", DOC_UPDATE),
         E::Agent(a) => Reply::error(403, &a.text, DOC_UPDATE),
         E::NotFound => Reply::not_found(),

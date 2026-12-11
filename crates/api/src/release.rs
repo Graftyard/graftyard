@@ -337,7 +337,7 @@ pub fn deleted<T>(_acked: &Acked<T>) -> Reply {
 /// A refused release command's reply.
 pub fn refused(e: &IssueErr) -> Reply {
     match e {
-        IssueErr::Unauthorized(_) => Reply::error(401, "Bad credentials", "rest"),
+        IssueErr::Unauthorized(r) => crate::wire::credential_refused(r),
         IssueErr::Forbidden => Reply::error(403, "Resource not accessible by integration", DOC),
         IssueErr::Agent(a) => Reply::error(403, &a.text, DOC),
         IssueErr::NotFound => Reply::not_found(),

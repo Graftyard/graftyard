@@ -476,7 +476,7 @@ fn final_state(s: TaskApiState) -> Reply {
 /// The reply to a refused task command.
 pub fn refused(e: &IssueErr) -> Reply {
     match e {
-        IssueErr::Unauthorized(_) => Reply::error(401, "Bad credentials", "rest"),
+        IssueErr::Unauthorized(r) => crate::wire::credential_refused(r),
         IssueErr::Forbidden => Reply::error(403, "Resource not accessible by integration", DOC),
         IssueErr::NotFound => Reply::not_found(),
         IssueErr::NeedIdBlock | IssueErr::Unavailable => {
