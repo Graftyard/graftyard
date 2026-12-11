@@ -670,11 +670,20 @@ pub fn refused(p: &Planned, e: &graftyard_git::issue_ops::IssueErr) -> Value {
     refused_field(&p.field, e)
 }
 
+/// A credential refusal's GraphQL body, at the HTTP status `CredentialRefusal::status` gives it: GitHub's "Bad
+/// credentials", or "Service Unavailable" when the leader could not read the credential's shard (F353).
+fn credential_refused(r: &graftyard_identity::CredentialRefusal) -> Value {
+    match r.status() {
+        401 => json!({ "message": "Bad credentials", "status": "401" }),
+        s => json!({ "message": "Service Unavailable", "status": s.to_string() }),
+    }
+}
+
 /// `refused` from the mutation's root field alone, as the member that refused the command renders it.
 pub fn refused_field(f: &str, e: &graftyard_git::issue_ops::IssueErr) -> Value {
     use graftyard_git::issue_ops::IssueErr as E;
     match e {
-        E::Unauthorized(_) => json!({ "message": "Bad credentials", "status": "401" }),
+        E::Unauthorized(r) => credential_refused(r),
         E::Forbidden => json!({ "data": { f: null }, "errors": [{ "type": "FORBIDDEN", "path": [f],
             "message": "Resource not accessible by integration" }] }),
         E::NotFound | E::NotPull => not_found(f, "Could not resolve to a node with that global id."),
@@ -847,7 +856,7 @@ pub fn refused_merge(p: &Planned, e: &MergeError) -> Value {
 /// `refused_merge` from the mutation's root field alone, as the member that refused the command renders it.
 pub fn refused_merge_field(f: &str, e: &MergeError) -> Value {
     match e {
-        MergeError::Unauthorized(_) => json!({ "message": "Bad credentials", "status": "401" }),
+        MergeError::Unauthorized(r) => credential_refused(r),
         MergeError::Forbidden | MergeError::Agent(_) => json!({ "data": { f: null }, "errors": [{ "type": "FORBIDDEN",
             "path": [f], "message": e.message() }] }),
         MergeError::NotFound => not_found(f, e.message()),

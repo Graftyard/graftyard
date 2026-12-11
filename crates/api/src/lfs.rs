@@ -250,6 +250,9 @@ pub fn unlocked(_acked: &Acked<IssueOut>, lock: Value) -> Reply {
 
 pub fn refused(e: &IssueErr) -> Reply {
     match e {
+        IssueErr::Unauthorized(graftyard_identity::CredentialRefusal::NotRead(_)) => {
+            message(503, "Service Unavailable").with("retry-after", "5")
+        }
         IssueErr::Unauthorized(_) => challenge(),
         IssueErr::Forbidden => message(403, "You must have push access to do that"),
         IssueErr::Agent(a) => message(403, &a.text),

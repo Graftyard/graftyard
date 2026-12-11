@@ -169,7 +169,11 @@ pub struct RefusedWire {
 impl RefusedWire {
     pub fn of(e: &PushErr, index: u64) -> RefusedWire {
         let (err, status) = match e {
-            PushErr::Unauthorized(r) => (format!("unauthorized: {r:?}"), 401),
+            // F353: a shard the leader could not read is the GC guard's retryable 503, not a bad credential.
+            PushErr::Unauthorized(r @ graftyard_identity::CredentialRefusal::NotRead(c)) => {
+                (format!("the leader could not read {c}, so the push was not decided; retry"), r.status())
+            }
+            PushErr::Unauthorized(r) => (format!("unauthorized: {r:?}"), r.status()),
             PushErr::Forbidden => ("forbidden".into(), 403),
             PushErr::TooManyRefs { got } => (format!("too many refs: {got}"), 422),
             PushErr::Duplicate(n) => (format!("duplicate ref {}", n.display()), 422),
@@ -381,6 +385,19 @@ mod tests {
         let j = serde_json::to_value(CommitReply::Done(o.clone())).unwrap();
         assert_eq!(j, serde_json::json!({ "done": { "full": { "retry_after_s": 9 } } }));
         assert_eq!(serde_json::from_value::<CommitReply>(j).unwrap(), CommitReply::Done(o));
+    }
+
+    /// F353: a push the leader refused because it could not read the caller's credential shard is the retryable 503 the
+    /// edge sends a git client and a REST ref write, and a revoked token is still 401 with its reason.
+    #[test]
+    fn an_unread_credential_shard_refuses_a_push_retryably() {
+        use graftyard_identity::CredentialRefusal as R;
+        use graftyard_types::{ChainId, TokenShard};
+        let not_read = RefusedWire::of(&PushErr::Unauthorized(R::NotRead(ChainId::Tokens(TokenShard(7)))), 4);
+        assert_eq!(not_read.status, 503);
+        assert!(not_read.err.ends_with("retry"), "{}", not_read.err);
+        let revoked = RefusedWire::of(&PushErr::Unauthorized(R::Revoked), 4);
+        assert_eq!((revoked.status, revoked.err.as_str()), (401, "unauthorized: Revoked"));
     }
 
     /// user-demote: a user token's Human write carries its actor, so the leader can count it toward DEMOTE_PER_MIN; an

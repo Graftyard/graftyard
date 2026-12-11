@@ -3888,6 +3888,72 @@ fn a_revoked_tokens_write_is_refused_at_decide_with_the_fronts_401() {
     assert_eq!(render_err(&render(gql), &IssueErr::NotFound).status, 200);
 }
 
+/// F353: a write whose leader could not read the caller's `Tokens` shard is refused `NotRead` at `decide`, which fails
+/// closed, and every renderer that answers a revoked token 401 "Bad credentials" answers it 503 with `retry-after`, so
+/// a client with a valid token retries instead of dropping it. BF-62 answered 57 writes from valid PATs 401 so. The
+/// token is not revoked, and the same write passes once the shard reads again.
+#[test]
+fn an_unread_credential_shard_is_a_retryable_503_not_bad_credentials() {
+    use graftyard_api::hosted::{HostedDir, Render, What, render_err, render_merge_err};
+    use graftyard_identity::CredentialRefusal;
+    let label = |name: &str| IssueOp::DefineLabel {
+        id: None,
+        name: LabelName(name.into()),
+        color: [0x11, 0x22, 0x33],
+        description: None,
+    };
+    let mut c = seeded();
+    c.forget_tokens();
+    let refused = c.commit(WRITER, label("unread")).expect_err("decide fails closed without the token row");
+    assert!(matches!(refused, IssueErr::Unauthorized(CredentialRefusal::NotRead(_))), "{refused:?}");
+    assert!(seeded().commit(WRITER, label("unread")).is_ok(), "the token itself is good");
+
+    let render = |what: What| Render {
+        host: host().name().to_owned(),
+        isolation: false,
+        dir: HostedDir::default(),
+        what,
+        doc: None,
+    };
+    let unavailable = json!({ "message": "Service Unavailable", "documentation_url":
+        "https://docs.github.com/enterprise-server@3.22/rest", "status": "503" });
+    let retry = vec![("retry-after".to_owned(), "5".to_owned())];
+    for what in [
+        What::LabelCreated,
+        What::IssueLabels { n: 1, empty: false },
+        What::ReviewCommentCreated { n: 2 },
+        What::CheckRunCreated { id: 0 },
+        What::ReleaseCreated,
+        What::ReleaseUpdated,
+        What::Deleted,
+        What::StatusCreated { sha: oid(2), id: 1 },
+        What::Protection { branch: "main".into(), signatures: None },
+        What::AgentPolicy,
+        What::Task { created: true, contents: true },
+        What::Lease { created: true },
+    ] {
+        let w = render_err(&render(what.clone()), &refused);
+        let headers: Vec<_> = w.headers.iter().filter(|(k, _)| k == "retry-after").cloned().collect();
+        assert_eq!((w.status, w.body.as_ref(), &headers), (503, Some(&unavailable), &retry), "{what:?}");
+        assert_eq!(w.reply().headers.iter().find(|(k, _)| *k == "retry-after").map(|(_, v)| v.as_str()), Some("5"));
+    }
+    let gql = What::Graphql {
+        query: "mutation { addComment { clientMutationId } }".into(),
+        variables: Value::Null,
+        field: "addComment".into(),
+        subject: Some(1),
+    };
+    let gql_unavailable = json!({ "message": "Service Unavailable", "status": "503" });
+    let w = render_err(&render(gql.clone()), &refused);
+    assert_eq!((w.status, w.body.as_ref()), (503, Some(&gql_unavailable)));
+    let IssueErr::Unauthorized(r) = refused else { unreachable!() };
+    let merge = graftyard_git::merge::MergeError::Unauthorized(r);
+    let w = render_merge_err(&render(gql), &merge);
+    assert_eq!((w.status, w.body.as_ref()), (503, Some(&gql_unavailable)));
+    let w = render_merge_err(&render(What::LabelCreated), &merge);
+    assert_eq!((w.status, w.body.as_ref()), (503, Some(&unavailable)));
+}
+
 /// The web app's chrome reads (`decisions/OPEN-QUESTIONS.md`, F61): branches, tags, labels, assignees, teams, check
 /// suites, and reactions, each kept for `gh/validate.py` against the pinned description. The data is uneven on
 /// purpose: a branch whose name sorts before `main` and is protected by a rule on `main` only, an annotated tag whose

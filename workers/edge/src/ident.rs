@@ -799,9 +799,14 @@ pub(crate) fn code_shard(code: &[u8]) -> ChainId {
     ChainId::Tokens(graftyard_identity::shard_of_hash(&graftyard_identity::code_hash(code)))
 }
 
-/// The refusal variant of a committed outcome, if refused.
+/// The refusal variant of a committed outcome, if refused. A credential refusal because the leader could not read the
+/// credential's shard is `NotRead`, not `Unauthorized`: it says nothing of the token, so no caller answers it 401, and
+/// the callers' catch-all answers it 503 (F353).
 pub(crate) fn refused(done: &Value) -> Option<String> {
     let e = done.get("refused")?.get("err")?.as_str()?;
+    if e.starts_with("Unauthorized(NotRead(") {
+        return Some("NotRead".into());
+    }
     Some(e.split(['(', ' ', '{']).next().unwrap_or(e).to_owned())
 }
 
@@ -1379,5 +1384,24 @@ pub async fn membership(c: &Ctx<'_>, req: &mut Request, method: Method, org: &st
             })
         }
         _ => Ok(Reply::not_found()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// F353: an outcome the leader refused because it could not read the caller's credential shard is `NotRead`, which
+    /// every caller's catch-all answers 503; a revoked token is still `Unauthorized`, which callers answer 401.
+    #[test]
+    fn an_unread_credential_shard_is_not_read_to_the_edges_callers() {
+        let done = |err: &str| json!({ "refused": { "err": err, "status": 503, "index": 9 } });
+        assert_eq!(
+            super::refused(&done("Unauthorized(NotRead(Tokens(TokenShard(2023))))")).as_deref(),
+            Some("NotRead")
+        );
+        assert_eq!(super::refused(&done("Unauthorized(NotRead(Names(NameShard(610))))")).as_deref(), Some("NotRead"));
+        assert_eq!(super::refused(&done("Unauthorized(Revoked)")).as_deref(), Some("Unauthorized"));
+        assert_eq!(super::refused(&done("Forbidden")).as_deref(), Some("Forbidden"));
     }
 }

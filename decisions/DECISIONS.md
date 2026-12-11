@@ -16673,3 +16673,20 @@ The refused delete is the test-faults case, and it is hidden in product. A produ
 **Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`, `a_snapshot_backlog_leaves_every_owed_network_its_turn`: 20 chains owe a snapshot of many passes, 30 networks owe 40 packs each, every pass's feed runs past the budget. The worst untried gap is 1 pass and the snapshots' parts rise every pass; on the code before it a network went 13 passes untried. `a_snapshot_moves_every_pass_while_packs_are_plentiful`: 30 networks owe a pack of 10 parts each and one chain a snapshot. The snapshot starts in the first pass and its parts rise every pass (20, 40, … 120); on the code before it they were 0, 0, 10, 30, 50, 70. `a_pass_keeps_several_copies_in_flight` passes unchanged. `tests/vaultbed/run.sh` passes. `tests/m0carried/plant372.py`, mutants 32 to 34.
 
 **Flip.** If a hosted row shows snapshots owed for longer than the strip can wait while packs are tried every pass, raise `SNAPSHOT_SLOTS`; if networks still go 10 passes untried with two, lower it to 1 or start the oldest-untried turn first.
+
+### `notread-503`: a credential shard the leader could not read is a retryable 503, not 401, 2026-12-11
+
+Ruled by the lead (thread T-01a17bda) on F353. No format, no state change, and `decide` is unchanged.
+
+**Decision.** `CredentialRefusal::NotRead(chain)` renders 503 with `retry-after: 5` wherever any other credential refusal renders GHES's 401. REST writes answer `basic-error` "Service Unavailable" (`graftyard_api::wire::credential_refused`). GraphQL mutations answer HTTP 503 with `{"message": "Service Unavailable", "status": "503"}`, and LFS locks answer their own 503. The site's identity families give the refusal `status` 503, and the edge's `ident::refused` names it `NotRead`, so its callers' catch-alls answer 503. A push refused so is `RefusedWire` status 503 with a message ending "retry". Git gets it as the GC guard's 503 before any git result byte, which git reports as a failed request and the client sends again; REST ref writes get the edge's `unavailable`. Every other credential refusal (`Revoked`, `NoToken`, `WrongAccount`, ...) keeps GHES's 401 bytes.
+
+**Why.** BF-62's full row answered 79 writes from valid PATs 401 "Bad credentials" because the loaded leader's dependency reads did not answer (F353). A 401 tells git, `gh` and every GHES client the token is bad, so they drop or re-prompt for a good credential, while the refusal only says the leader did not see the row. `decide` still fails closed: it refuses `NotRead` exactly as before, at the same index, with the same events (none), so every follower's verify and every replica's replay of committed history decides it the same way, and no replay or activation point is needed (AGENTS.md, Conventions). Only the reply changes.
+
+**What it beat.**
+- **Retry the dependency read inside `decide`.** `decide` is pure and sees only the deps the leader read once; a retry belongs to the host's `read_deps`, and F354 covers why those reads were slow.
+- **Treat a missing dep as an empty fold.** That refuses a good token as unknown, or admits one whose revocation the leader did not see.
+- **Keep 401 and document it.** Clients drop credentials on 401; the 503 costs nothing and GHES answers its own overload 503.
+
+**Evidence.** [measured, native, $0] `crates/api/tests/surfaces.rs`, `an_unread_credential_shard_is_a_retryable_503_not_bad_credentials`: with the `Tokens` dep left out, `decide` refuses `NotRead`, and all 12 REST renders, the GraphQL mutation and the merge renders answer 503 with `retry-after`; on main it fails with the 401 body. `a_revoked_tokens_write_is_refused_at_decide_with_the_fronts_401` passes unchanged. `crates/git/src/group.rs`, `an_unread_credential_shard_refuses_a_push_retryably`; `workers/edge/src/ident.rs`, `an_unread_credential_shard_is_not_read_to_the_edges_callers`. `tests/m0carried/plant357.py`, mutants 5 to 8.
+
+**Flip.** If a client is shown to retry a 503 in a way that loads the leader more than a 401's re-prompt does, give `NotRead` a longer `retry-after`; if GHES is shown to answer an unread credential some other way, match it.

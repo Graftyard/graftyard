@@ -250,7 +250,7 @@ pub fn insight_ok(put: &InsightPut, written: bool) -> Reply {
 pub fn insight_refused(e: &IssueErr) -> Reply {
     match e {
         IssueErr::HeadMoved => Reply::error(409, "The ref's head moved; a newer push has its own job", DOC),
-        IssueErr::Unauthorized(_) => Reply::error(401, "Bad credentials", "rest"),
+        IssueErr::Unauthorized(r) => crate::wire::credential_refused(r),
         IssueErr::Forbidden => Reply::error(403, "Only the install's graftyard-insights App may write insights", DOC),
         IssueErr::NeedIdBlock | IssueErr::Unavailable => Reply::error(503, "Service Unavailable", "rest"),
         IssueErr::Invalid(f) => Reply::error(422, f, DOC),
@@ -262,6 +262,8 @@ pub fn insight_refused(e: &IssueErr) -> Reply {
 pub fn refused(status: u16, err: &str) -> Reply {
     match status {
         401 => Reply::error(401, "Bad credentials", "rest"),
+        // F353: the leader could not read the caller's credential shard.
+        503 => Reply::error(503, "Service Unavailable", "rest").with("retry-after", "5"),
         403 => Reply::error(403, "Must have admin rights to this resource.", DOC),
         404 => Reply::not_found(),
         _ if err.contains("NotOwnApp") => {

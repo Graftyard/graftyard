@@ -561,7 +561,12 @@ async fn commit(
     let done = crate::ident::commit_owner(c, ChainId::Authz(owner), owner, cmd)
         .await
         .map_err(|r| Err(format!("the package write did not commit ({})", r.status)))?;
-    crate::ident::refused(&done).map_or(Ok(()), |e| Err(Ok(e)))
+    match crate::ident::refused(&done) {
+        None => Ok(()),
+        // F353: the leader could not read the caller's credential shard, a retryable 503.
+        Some(e) if e == "NotRead" => Err(Err(format!("the package write was not decided: {done}"))),
+        Some(e) => Err(Ok(e)),
+    }
 }
 
 #[cfg(test)]

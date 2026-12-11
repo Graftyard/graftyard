@@ -788,7 +788,7 @@ pub fn saved(acked: &graftyard_raft::Acked<graftyard_git::issue_ops::IssueOut>, 
 pub fn refused(e: &graftyard_git::issue_ops::IssueErr) -> Reply {
     use graftyard_git::issue_ops::IssueErr;
     match e {
-        IssueErr::Unauthorized(_) => Reply::error(401, "Bad credentials", "rest"),
+        IssueErr::Unauthorized(r) => crate::wire::credential_refused(r),
         IssueErr::Forbidden | IssueErr::Agent(_) => Reply::not_found(),
         IssueErr::NotFound => Reply::not_found(),
         IssueErr::Exists => {

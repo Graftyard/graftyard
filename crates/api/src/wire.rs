@@ -9,6 +9,18 @@ use serde_json::{Value, json};
 
 use crate::view::{Directory, Repo};
 
+/// The reply to a credential `decide` refused: GHES's 401 "Bad credentials", as the edge answers a token it refuses at
+/// the front, or 503 with `retry-after` when the leader could not read the credential's shard, which says nothing of
+/// the token (F353).
+pub fn credential_refused(r: &graftyard_identity::CredentialRefusal) -> Reply {
+    match r {
+        graftyard_identity::CredentialRefusal::NotRead(_) => {
+            Reply::error(503, "Service Unavailable", "rest").with("retry-after", "5")
+        }
+        _ => Reply::error(401, "Bad credentials", "rest"),
+    }
+}
+
 /// GitHub's `simple-user` for an account, or `None` for a host bot with no account.
 pub fn simple_user(h: &Host, dir: &dyn Directory, id: Option<AccountId>) -> Value {
     let Some(id) = id else { return Value::Null };

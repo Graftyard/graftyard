@@ -525,6 +525,7 @@ async fn scoped_inner<H: Host>(h: &H, app: &AppRecord, call: Call<'_>) -> Result
         revoke_all(h, &[tok.hash()]).await?;
         return Err(match e.as_str() {
             "Unauthorized" => Reply::not_found(),
+            "NotRead" => unavailable("the grant was not decided; retry"),
             _ => invalid("Authorization", "graftyard_grant", "invalid", SCOPED_DOC),
         });
     }
