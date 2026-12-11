@@ -624,3 +624,15 @@ F309's seventh start failed in the destination's bring-up on 2026-12-08: a site 
 - **It starts once BF-87's vault rerun (vault5) and BM-7's sealed self-hosted row (row 4) have passed,** the last other M7 rows (the operator decision of 2026-12-08, "BF-62 at 50 commands a second"). The start follows the daily budget, not a fixed clock time: most of its spend should fall in one UTC day.
 - **2026-12-10, the operator on the vault condition:** "Wait for vault9 to pass, then start BF-62". vault5's later reruns carry the condition, now vault9. Row 4 has passed (attempt 7), so vault9's pass is the only gate left.
 - **2026-12-10, after vault9 failed only its try rule** (33 networks went 11 or 12 passes untried, 20:49 to 21:12Z, before the strip-once fix; every other clause passed on the lead's readings): "Start BF-62 tonight under the $130 cap, run vault10 after". BF-62 no longer waits on the vault. BF-87's vault rerun moves to vault10.
+
+### Operator decision, 2026-12-11, the lead decides BF-87, BF-62, the front and graft-m3f's site day
+
+> "your call on all of the above."
+
+The lead brought four questions: how BF-87's vault side closes after vault10 to vault12 failed only the try rule (`tests/m7/results/bf87-vault-budget.md`); when to build the per-group front that BF-62 needs at 50/s on 7 GB members (`tests/m7/results/m7-wp4-bf62.md`, "F354 in the bed" and "F0 to F3 and the search cut"); whether to plan a graft-m3f site day; and the site's BF-62 first-write line. The operator handed all four to the lead. The lead's rulings:
+
+- **BF-87 is not closed with a gap.** The try rule stays as written. The vault's copies move into their own scheduled invocation with about 30 s of copy time (option (a) in `tests/m7/results/bf87-vault-budget.md`, about 3 to 4 agent days), then one confirmation row on graft-m2b under the usual $3 stop. A gap below 90% would leave a vault that falls behind a burst of owed snapshots, which is a production behaviour, not a test artefact.
+- **The per-group front starts now, and BF-62's gate stays at 50 commands a second.** A lower rate would still need a full-size row of about $100 to prove, and the local bed shows the front's faster reads hold leadership where nothing else does. WP4 plans it in phases first; each phase ends in a $0 bed check. BF-62's full-size rerun waits for the front and comes back to the operator with its cost, as the $130 cap required.
+- **The BF-62 first-write line stays in "Still to pass".** It has not passed: 2.7 to 4.2 s against a 2 s line.
+- **graft-m3f gets a site day** for F355 (`gc-covered-promotion`), F353 and `search-diff`, all merged and not deployed. The lead approves its plan and window; it is not held for the front or the vault split.
+- **Closing M7 stays the operator's call.** M7 now waits on the front and the vault split, weeks rather than days.
