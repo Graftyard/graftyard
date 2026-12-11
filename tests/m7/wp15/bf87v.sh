@@ -56,7 +56,10 @@ scrub() { sed -E -e "s/$CLOUDFLARE_ACCOUNT_ID/<install-account>/g" -e "s/$CLOUDF
   -e "s/$CF_WORKERS_SUBDOMAIN/<sub>/g" -e "s#$HOME/#~/#g" -e "s/${OWNER_TOKEN_SCRUB:-x^}/<token>/g"; }
 say() { echo "$(date -u +%FT%TZ) $*" | scrub >>"$O/row.log"; }
 row() { say "step $1"; bash tests/m7/wp15/bf87row.sh "$1" >/dev/null 2>&1; local rc=$?; say "step $1 exit $rc"; return $rc; }
-mjs() { local p=$1; shift; node tests/m7/wp15/bf87.mjs "$p" "$@" 2>&1 | scrub | tee -a "$O/$p.jsonl" | tail -1; }
+# A phase's git retries (a connection that never opened, `bf87.mjs`'s `git`) go to row.log as well as its own log.
+mjs() { local p=$1 out rc; shift; out=$(node tests/m7/wp15/bf87.mjs "$p" "$@" 2>&1); rc=$?; out=$(scrub <<<"$out")
+  printf '%s\n' "$out" >>"$O/$p.jsonl"; grep '"retry"' <<<"$out" | while read -r l; do say "git retry ($p): $l"; done
+  tail -1 <<<"$out"; return $rc; }
 stopping() { local s; s=$(bash tests/m7/wp15/bf87row.sh spend 2>&1 | tail -3); say "spend: $(echo "$s" | tr '\n' ' ')"
   grep -q "^STOP" <<<"$s" || [ "$(date +%s)" -ge "$DEADLINE" ]; }
 # The restore plan over the vault as it stands, pulled incrementally into $W/pull (`r2.py pull` skips what it holds):
