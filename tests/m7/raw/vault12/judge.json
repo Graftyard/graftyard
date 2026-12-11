@@ -1,0 +1,326 @@
+{
+ "clause1": {
+  "invocations": 94,
+  "outcomes": {
+   "ok": 94
+  },
+  "first": "15:05:06Z",
+  "last": "16:39:36Z",
+  "median_cpu_ms": 2564.0,
+  "max_cpu_ms": 15368,
+  "max_cpu_at": "16:17:23Z"
+ },
+ "passes": {
+  "all": 96,
+  "working_before_teardown": 61,
+  "first": "15:05:06Z",
+  "last": "16:33:42Z",
+  "leased": 17,
+  "failed": [
+   [
+    "15:35:15Z",
+    "vault pass failed: Error: put: We encountered an internal error. Please try again. (10001)"
+   ],
+   [
+    "16:00:30Z",
+    "vault pass failed: pack/131382/01M7ZGFA4T75VPSKQG8PG6SAX0.pack: Error: put: Please look at https://www.cloudflarestatus."
+   ],
+   [
+    "16:01:28Z",
+    "vault pass failed: pack/131392/01M82YXQXKKAN3YVN5KAJ2AMKT.pack: Error: put: Please look at https://www.cloudflarestatus."
+   ],
+   [
+    "16:02:28Z",
+    "vault pass failed: pack/131382/01M7ZGFA50Z9MW70W3PEY329RA.pack: Error: put: Please look at https://www.cloudflarestatus."
+   ],
+   [
+    "16:03:14Z",
+    "vault pass failed: Error: put: Please look at https://www.cloudflarestatus.com for issues or contact customer support. ("
+   ],
+   [
+    "16:04:13Z",
+    "vault pass failed: Error: put: Please look at https://www.cloudflarestatus.com for issues or contact customer support. ("
+   ],
+   [
+    "16:05:09Z",
+    "vault pass failed: Error: put: Please look at https://www.cloudflarestatus.com for issues or contact customer support. ("
+   ],
+   [
+    "16:06:22Z",
+    "vault pass failed: feed/000029950084/0000000000: Error: put: Please look at https://www.cloudflarestatus.com for issues "
+   ],
+   [
+    "16:07:07Z",
+    "vault pass failed: Error: put: Please look at https://www.cloudflarestatus.com for issues or contact customer support. ("
+   ],
+   [
+    "16:08:14Z",
+    "vault pass failed: Error: put: Please look at https://www.cloudflarestatus.com for issues or contact customer support. ("
+   ],
+   [
+    "16:09:07Z",
+    "vault pass failed: Error: put: Please look at https://www.cloudflarestatus.com for issues or contact customer support. ("
+   ],
+   [
+    "16:10:14Z",
+    "vault pass failed: feed/000029950085/0000000000: Error: put: Please look at https://www.cloudflarestatus.com for issues "
+   ],
+   [
+    "16:11:06Z",
+    "vault pass failed: Error: put: Please look at https://www.cloudflarestatus.com for issues or contact customer support. ("
+   ],
+   [
+    "16:12:09Z",
+    "vault pass failed: Error: put: Please look at https://www.cloudflarestatus.com for issues or contact customer support. ("
+   ],
+   [
+    "16:36:32Z",
+    "vault pass failed: a snapshot listing line that does not parse"
+   ],
+   [
+    "16:39:35Z",
+    "vault pass failed: batches?after=29950114.1: 503"
+   ]
+  ]
+ },
+ "burst": {
+  "span": "16:19:13Z-16:33:42Z",
+  "span_passes": 12,
+  "owed_at_last_read": 16,
+  "chains": [
+   {
+    "chain": "repo:65545",
+    "owed_at_last_read": [
+     345
+    ],
+    "untried_passes_from_1619": 12,
+    "last_read_before_teardown": "15:49:29Z"
+   },
+   {
+    "chain": "repo:65546",
+    "owed_at_last_read": [
+     351
+    ],
+    "untried_passes_from_1619": 12,
+    "last_read_before_teardown": "15:50:20Z"
+   },
+   {
+    "chain": "repo:65554",
+    "owed_at_last_read": [
+     155,
+     188
+    ],
+    "untried_passes_from_1619": 12,
+    "last_read_before_teardown": "15:47:19Z"
+   },
+   {
+    "chain": "repo:65561",
+    "owed_at_last_read": [
+     176
+    ],
+    "untried_passes_from_1619": 12,
+    "last_read_before_teardown": "15:39:19Z"
+   },
+   {
+    "chain": "repo:65562",
+    "owed_at_last_read": [
+     204,
+     205
+    ],
+    "untried_passes_from_1619": 12,
+    "last_read_before_teardown": "15:36:42Z"
+   },
+   {
+    "chain": "repo:131392",
+    "owed_at_last_read": [
+     855
+    ],
+    "untried_passes_from_1619": 12,
+    "last_read_before_teardown": "16:16:52Z"
+   },
+   {
+    "chain": "repo:131393",
+    "owed_at_last_read": [
+     1722
+    ],
+    "untried_passes_from_1619": 11,
+    "last_read_before_teardown": "16:18:55Z"
+   },
+   {
+    "chain": "repo:131396",
+    "owed_at_last_read": [
+     1841,
+     1897,
+     1979,
+     2055,
+     2133,
+     2209,
+     2289,
+     2365,
+     2447,
+     2545,
+     2599,
+     2887
+    ],
+    "untried_passes_from_1619": 10,
+    "last_read_before_teardown": "16:21:09Z"
+   },
+   {
+    "chain": "repo:17432576",
+    "owed_at_last_read": [
+     51,
+     1002,
+     1343,
+     1346
+    ],
+    "untried_passes_from_1619": 9,
+    "last_read_before_teardown": "16:31:21Z"
+   },
+   {
+    "chain": "repo:17432577",
+    "owed_at_last_read": [
+     22,
+     352
+    ],
+    "untried_passes_from_1619": 9,
+    "last_read_before_teardown": "16:31:24Z"
+   },
+   {
+    "chain": "repo:17629184",
+    "owed_at_last_read": [
+     698,
+     1003,
+     1300
+    ],
+    "untried_passes_from_1619": 9,
+    "last_read_before_teardown": "16:31:24Z"
+   },
+   {
+    "chain": "repo:131406",
+    "owed_at_last_read": [
+     1683,
+     1739,
+     1821,
+     1895,
+     1973,
+     2051,
+     2131,
+     2209,
+     2289,
+     2397,
+     2507,
+     2718,
+     2796,
+     2810
+    ],
+    "untried_passes_from_1619": 8,
+    "last_read_before_teardown": "16:25:19Z"
+   },
+   {
+    "chain": "repo:131415",
+    "owed_at_last_read": [
+     326,
+     406,
+     420
+    ],
+    "untried_passes_from_1619": 8,
+    "last_read_before_teardown": "16:25:18Z"
+   },
+   {
+    "chain": "repo:17170432",
+    "owed_at_last_read": [
+     39,
+     369
+    ],
+    "untried_passes_from_1619": 8,
+    "last_read_before_teardown": "16:30:30Z"
+   },
+   {
+    "chain": "repo:16318466",
+    "owed_at_last_read": [
+     370
+    ],
+    "untried_passes_from_1619": 6,
+    "last_read_before_teardown": "16:27:31Z"
+   },
+   {
+    "chain": "repo:16318470",
+    "owed_at_last_read": [
+     370
+    ],
+    "untried_passes_from_1619": 6,
+    "last_read_before_teardown": "16:28:28Z"
+   },
+   {
+    "chain": "repo:65537",
+    "owed_at_last_read": false,
+    "last_read": "15:36:36Z"
+   },
+   {
+    "chain": "repo:65539",
+    "owed_at_last_read": false,
+    "last_read": "15:43:26Z"
+   },
+   {
+    "chain": "repo:65540",
+    "owed_at_last_read": false,
+    "last_read": "15:23:29Z"
+   },
+   {
+    "chain": "repo:131296",
+    "owed_at_last_read": false,
+    "last_read": "15:38:19Z"
+   },
+   {
+    "chain": "repo:131401",
+    "owed_at_last_read": false,
+    "last_read": "15:26:10Z"
+   },
+   {
+    "chain": "repo:131402",
+    "owed_at_last_read": false,
+    "last_read": "15:26:09Z"
+   },
+   {
+    "chain": "repo:131408",
+    "owed_at_last_read": false,
+    "last_read": "15:27:30Z"
+   },
+   {
+    "chain": "repo:131410",
+    "owed_at_last_read": false,
+    "last_read": "15:27:35Z"
+   },
+   {
+    "chain": "repo:131412",
+    "owed_at_last_read": false,
+    "last_read": "15:30:23Z"
+   },
+   {
+    "chain": "repo:131414",
+    "owed_at_last_read": false,
+    "last_read": "15:38:19Z"
+   },
+   {
+    "chain": "repo:327700",
+    "owed_at_last_read": false,
+    "last_read": "16:25:27Z"
+   },
+   {
+    "chain": "repo:9043968",
+    "owed_at_last_read": false,
+    "last_read": "16:25:28Z"
+   },
+   {
+    "chain": "repo:9043969",
+    "owed_at_last_read": false,
+    "last_read": "16:26:25Z"
+   },
+   {
+    "chain": "repo:9043970",
+    "owed_at_last_read": false,
+    "last_read": "16:26:29Z"
+   }
+  ]
+ }
+}
