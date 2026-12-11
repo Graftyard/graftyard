@@ -16861,3 +16861,45 @@ The native fairness seeds missed the network case: the model's flight never boun
 - `tests/m0carried/plant362.py` mutants 64 to 66 are caught. The whole catchup suite passes.
 
 **Flip.** If a run could consume a promotion without covering it, for example a network run whose root reads a member's promotion that is not the root's last (`network-gc`), `covers` would need that run's own record. Today only the root's `promoted` row sets `covered`, and a member's last promotion is covered by its own runs or by the root's (`gc-member-covered`). If a hosted cold start still refuses a pack after this ships, read its `gc_runs` against the missing pack's ULID time before widening the rule.
+
+### `group-front`: a repository group's client commands pass a `GroupFront` in its own script, which batches them into the leader's existing `/commit_many` and relays its bytes, 2026-12-11
+
+**Status.** Designed, not built. The lead approved the plan (T-01a17bda, 2026-12-11, `tests/m7/results/f334-front-plan.md`) and gave GO to build it phase by phase. Ben handed the BF-62 calls to the lead in `FRAME.md`, "Operator decision, 2026-12-11, the lead decides BF-87, BF-62, the front and graft-m3f's site day". BF-62's gate stays at 50 commands a second on 7 GB members. The rule is in `design/DESIGN.md`: Stack (Workers, Durable Objects), Shape (the write path, after `inbound-bound`), Commit and read paths, Failure modes (`group fronts`), Deployment modes and Install operations (Release roll). F334. It takes no format version, R number or BF/LF row, and plants 480 to 482.
+
+**Decision.**
+- **Where.** One `GroupFront` object per repository group per site, named `front:<chain>`, created by name on first use. It lives in its own Worker script per site (`<site>-front`), never in the site script.
+- **What the edge sends.** A repository command's `/commit` body, the same bytes it sends a leader today, to the front on the site where it last heard the group's leader (the chain's home site when it knows none). On any failed front call or a `noFront` answer, it goes direct, through `commit_hedged` as today.
+- **What the front does.** It counts its own client calls under `inbound-bound`'s rule and sheds with the same answer. It collects the commands it admitted within FRONT_WINDOW (50 to 100 ms [guess]) and sends them as one product `/commit_many` (`{"cmds": [<the /commit bodies>]}`) to the leader. Each command's result in the reply's `results` (`done` with the leader's render, `admitted` with its ticket, or `error`) goes back to that command's edge unchanged, and the edge treats it as the reply to its own `/commit`. On `NotLeader` the front re-sends under the same request ids to the leader it names, and it answers `noFront` when it cannot reach a leader.
+- **What the front never does.** It stores nothing, appends nothing, decides nothing and renders nothing, and it never holds an `Acked`.
+- **What the leader sees.** One open call per front per window instead of one per command. At 50/s and a 50 ms window, that is about one held `/commit_many` of 2 to 3 commands at a time per front, and at most COMMIT_HOLD / FRONT_WINDOW (20) if every call is held to the end.
+
+**No format gate, checked against the oldest leader a front can reach.** The front sends only what an N leader already takes:
+- graft-m3f's current build (main `6966b4445`) and its site-day build (main `3c2ffceb`) both serve product `/commit_many` with `CommitMany { cmds: Vec<CommitReq<F>> }`. Its other fields (`hold_deps_ms`, `hold_ms`) exist only under `test-faults`.
+- Both reply `{"results": r}` from `commit_all_held(body.cmds, COMMIT_HOLD)`, the same function `/commit` calls with one command. So each command's admission (`commit` or `commit_as` on `admit`), its `F::admit` await, its wait and its render (`done`) are the code `/commit` runs.
+- The one difference between the two builds inside `commit_all_held` is `F::admit`'s arguments (`3c2ffceb` passes the placement record too), and it changes no reply.
+- Both builds answer stale mode and a held restore the same way for `/commit` and `/commit_many`.
+
+Three cases differ, and the front handles each:
+- **A body a member cannot decode.** `/commit` decodes it with `Member::decode`, which answers `{"error": <unsupported>}` when `F::unreadable` recognises the format. `/commit_many` uses `req.json()`, so one unreadable command fails the whole batch with an error that is not JSON. On a non-JSON or non-2xx `/commit_many` answer, the front sends each command of that batch to the leader as its own `/commit`, so each gets the answer `/commit` gives today.
+- **A restore-gated voter.** It refuses `/commit_many` whole, and a `/commit` that carries no signed `restore`. The front never carries a body with `restore`. It passes that body to the leader as its own `/commit`, and it relays a gated answer to each command unchanged.
+- **The leader's own `inbound-bound`.** The front marks its calls with `CLIENT_CALL`, so the leader still counts and sheds them. A shed `/commit_many` answers `{"busy": true, ...}` once for the batch, and the front gives that answer to each command in it, which the edge takes as a shed `/commit`. `6966b4445` has no `inbound-bound` and never sheds, which changes nothing for the front.
+- **Reply headers.** The edge reads none from a `/commit` answer: `commit_hedged` reads the JSON body only (`crates/lookup/src/lib.rs`, `readable`). So a relayed body is the whole answer.
+
+So a front on N+1 talks only to N leaders' existing routes, and no `FormatsEnable` gates routing through it.
+
+**Why.**
+- BF-62's hosted reads are slow because they queue behind the leader isolate's open client handlers. Follower transit is 102 ms plus 4.74 ms per open leader handler, r 0.97 (`tests/m7/results/m7-wp4-bf62.md`, "F334 leader drain"). At 50/s a batch's first dependency read reached its callee p50 1.75 s after it left `read_deps`, against 31 ms idle ("F334 single-entry trace").
+- On the $0 bed, with reads made fast, the leader held one term and answered every command (F1, 1,080 of 1,080), where hosted-speed reads answered 62% ("F0 to F3 and the search cut").
+- The front takes those handlers out of the leader isolate without moving `decide`, the fold or the render.
+
+**What it beat.**
+- **A new `/outcomes` route with the front's waits on it.** It needed a format version and a two-release gate, and `/commit_many` already holds each command up to COMMIT_HOLD and answers each one's render.
+- **The front renders the 2xx.** `Host::reply_json` renders from the leader's fold, and a split parent's `done` first fetches the rows its metadata child holds, so the front would need the fold.
+- **The front in the site script.** Durable Objects of one class can share an isolate [doc: Durable Objects architecture guidance], and members do (`tests/m2/results/m2-wp1.md`, "The root cause"). A front there could share the leader's isolate and move nothing. Its own script also lets a front-only version roll without a member site day.
+- **A lower BF-62 rate.** The operator kept 50/s on 7 GB members (`FRAME.md`, 2026-12-11).
+- **Fix 1 alone** (`f354-fix1`, a longer hold and a floor). On the bed it answered 70%, with 324 503s ("F0 to F3", F2).
+- **`/read_many` first.** It groups reads that leave late for the same reason. It stays the reserve, if reads are still over 0.3 s with the front in.
+
+**Evidence.** [measured] the rows cited above. [inference] that the front moves the queue: the transit fit is a correlation, which the calibration row after phase 2 tests.
+
+**Flip.** The calibration row runs after phase 2 (50/s for 90 s on graft-m7cal's shape). If the leader's first dependency read still leaves about 1 s late while the leader holds fewer than 20 open handlers, the queue is not the handlers, the front is the wrong lever, and phases 3 and 4 stop. Also flip if the leader's `/commit_many` reply ever needs a header or a body change for the edge to read it: then the front needs a format gate.

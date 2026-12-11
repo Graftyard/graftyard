@@ -289,6 +289,9 @@ IA_ACTIONS = 0.6                   # r2-ia: share of Actions bytes (logs, artifa
                                    # Infrequent Access, with the async third copy of live packs (cruft stays Standard,
                                    # under IA's 30-day minimum); 5% of the Actions bytes read back a month [guess]
 NIGHT_HOURS = 12                   # night-one-copy: hours a day each network keeps one warm copy, not two
+FRONT_WALL_S = 0.12                # group-front: a client repository command's wall on its `GroupFront`, one held commit
+                                   # (WALL_S["commit"]) [guess]; one more DO request a command, since the front's batch
+                                   # replaces the edge's own call to the leader (`decisions/DECISIONS.md`, "`group-front`")
 
 INCLUDED = dict(workers_req=10e6, workers_cpu=30e6, do_req=1e6, do_gbs=400_000, do_rows_w=50e6, do_storage=5,
 	r2_storage=10, r2_a=1e6, r2_b=10e6, queues=1e6, email=3000, ae=10e6, obs_gb=50,
@@ -461,6 +464,11 @@ def model(tier, variant="design", split=None):
 		do_reqs += feed_probes + swept * FEED_PROBE_REQS
 	gbs = DO_GB * (w["reads"] * WALL_S["read"] + w["entries"] * WALL_S["commit"]
 		+ append_rpcs * WALL_S["append"] + lease_rpcs * WALL_S["lease"])
+	if variant != "artifacts":
+		# group-front: each client repository command (pushes and metadata writes) passes its group's `GroupFront`.
+		front_cmds = w["pushes"] + w["meta"]
+		do_reqs += front_cmds
+		gbs += DO_GB * front_cmds * FRONT_WALL_S
 	if vault:
 		gbs += DO_GB * (feed_probes * WALL_S["read"] + swept * FEED_PROBE_WAKES * FEED_WAKE_S)
 	if "edge-compose" in LEVERS:
