@@ -79,9 +79,10 @@ plan() {
   [ -n "${SNAP_REPOS:-}" ] && jq -e --arg rs "$SNAP_REPOS" '. as $p
     | all($rs | split(",")[]; $p.chains["repo:" + .] | . != null and .stuck == null)' "$O/restore-plan.json" >/dev/null
 }
-REAPER=; PLANNER=
+REAPER=; PLANNER=; SAMPLER=
 stop_children() {
   [ -n "$REAPER" ] && kill "$REAPER" 2>/dev/null
+  [ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null
   [ -n "$PLANNER" ] && { pkill -P "$PLANNER" 2>/dev/null; kill "$PLANNER" 2>/dev/null; wait "$PLANNER" 2>/dev/null; }
 }
 # Runs once, in the hand-off's unit (teardown.sh), with INT and TERM ignored.
@@ -117,6 +118,9 @@ teardown() {
     echo "sites: $(source tests/fanout/live.sh; for s in a b c; do echo -n "$s $(live_settings graft-m2b-site-$s | jq -c '[.result.bindings[] | select(.type == "plain_text") | .name] - ["SITE_ID","GRAFTYARD_INSTALL","GRAFTYARD_SITES","GRAFTYARD_CUSTOMER_KEY"]') "; done)"
   } 2>&1 | scrub >"$O/readback.log"
   python3 tests/m7/wp15/bf87vlog.py $VAULT $(( ($(date +%s) - T0) / 60 + 10 )) "$W/vlog.jsonl" >"$O/vlog-final.json" 2>&1
+  # trygap.py's inputs in the raw directory: the vault's events, its samples (already there) and the edge's copy reads.
+  scrub <"$W/vlog.jsonl" >"$O/vlog-events.jsonl"
+  python3 tests/m7/wp15/bf87reads.py graft-m2b-edge "$(( T0 * 1000 ))" "$O/edge-reads.jsonl" 2>&1 | scrub | sed 's/^/reads: /' >>"$O/row.log"
   say "spend final: $(bash tests/m7/wp15/bf87row.sh spend 2>&1 | tail -2 | tr '\n' ' ')"
   say "teardown done"
 }
@@ -147,6 +151,12 @@ row edge || exit 1
 row vaultrel || exit 1
 row vault || exit 1
 VAULT_AT=$(date +%s); burst=0
+# The try rule's owed sets (trygap.py's samples.jsonl): `state/vault` every 120 s from the vault's start. vault12 ran
+# no sampler and could not be judged by the full count, so the row refuses to go on without a first sample.
+python3 tests/m7/wp15/bf87sample.py "$VAULT" "$O/samples.jsonl" "$W" 2>>"$W/sampler.err" & SAMPLER=$!
+for n in $(seq 12); do [ -s "$O/samples.jsonl" ] && break; sleep 10; done
+[ -s "$O/samples.jsonl" ] || { say "STOP: the state sampler wrote no sample in 120 s: $(tail -c 300 "$W/sampler.err" | scrub)"; exit 1; }
+say "sampler: first sample $(tail -1 "$O/samples.jsonl" | jq -c '{t, owed, turns}')"
 mjs token >/dev/null
 # Vault7: the old row repositories' snapshots past their stripped entries, forced once the vault is on, so their
 # `Archived` reaches it from the log.
@@ -178,15 +188,25 @@ while :; do
     jq -e '.bad > 0' <<<"$(tail -1 "$O/vlog.jsonl")" >/dev/null 2>&1 && { say "STOP: clause 1, an invocation ended exceededCpu or exception"; exit 3; }
     lost=$(jq -r 'select(.msg | startswith("vault pass")) | select(.msg | test(" lost( |$)")) | .t' "$W/vlog.jsonl" 2>/dev/null | head -3 | tr '\n' ' ')
     [ -n "$lost" ] && { say "LOST at $lost: STOP, the row 9 line fails"; exit 3; }
+    # R2 provider errors (vault12: 13 passes failed on `put` 10043 as its burst landed), apart from the try rule, which
+    # counts working passes only: each failed pass line naming an R2 error code, once.
+    jq -r 'select(.msg | startswith("vault pass failed")) | select(.msg | test("\\((100[0-9]{2})\\)")) | "\(.t) \(.msg[0:160])"' \
+      "$W/vlog.jsonl" 2>/dev/null | while read -r l; do grep -qxF "r2 error: $l" "$O/r2-errors.log" 2>/dev/null || echo "r2 error: $l" >>"$O/r2-errors.log"; done
+    [ -s "$O/r2-errors.log" ] && say "r2 errors so far: $(wc -l <"$O/r2-errors.log"), last $(tail -1 "$O/r2-errors.log" | cut -c12-80)"
+    # Stop rather than run a row the try rule can't judge: the sampler died or stopped writing.
+    if [ $(( $(date +%s) - $(stat -c %Y "$O/samples.jsonl") )) -gt 600 ]; then
+      say "STOP: no state sample for 10 minutes: $(tail -c 300 "$W/sampler.err" | scrub)"; exit 3
+    fi
     R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT get state/vault "$W/state.json" >/dev/null 2>&1 &&
       jq -c --arg r "$ROW_REPO" --arg o "$OWNER_CHAIN" --arg t "$(date -u +%T)" '{t: $t, owed: (.copies | length), copying: ([.copying // [] | if type == "array" then .[] else . end | {key, len, parts: (.parts | length)}]),
         owner: {chain: $o, cursor: .feed.cursors[$o], backfill: .backfill[$o], listed: (.listed // {})[$o]}, walk: .walk, walked: .walked,
         backfill: .backfill["repo:\($r)"], windows: (.windows["repo:\($r)"] != null), inlined: (.inlined["repo:\($r)"] // [] | length),
         deferred: (.deferred["repo:\($r)"] // [] | length), strip: (.strip // {} | keys), missed, feed: .feed.last}' "$W/state.json" >>"$O/vault-state.jsonl"
     stopping && exit 3
-    # Vault6's early stop (the lead's GO): $1.50 spent and the row repository's backfill not started yet.
+    # Vault6's early stop (the lead's GO): $1.50 spent and the row repository's backfill not started yet. A TO_HARD
+    # row skips it (vault12 ended there at 16:34Z, 46 minutes before its hard stop).
     spent=$(grep -o 'the row \$[0-9.]*' "$O/row.log" | tail -1 | tr -dc '0-9.')
-    if python3 -c "import sys; sys.exit(0 if float('${spent:-0}') >= ${EARLY_STOP:-1.5} else 1)" &&
+    if [ -z "${TO_HARD:-}" ] && python3 -c "import sys; sys.exit(0 if float('${spent:-0}') >= ${EARLY_STOP:-1.5} else 1)" &&
         jq -e --arg r "repo:$ROW_REPO" '(.backfill[$r] != null and .backfill[$r].next == 1)
           or (.backfill[$r] == null and .feed.cursors[$r] == null)' "$W/state.json" >/dev/null; then
       say "STOP: \$$spent spent before repo:$ROW_REPO's backfill started"; exit 3

@@ -258,6 +258,10 @@ struct Vault<'a> {
     /// How long the feed's own reads (`batches`) wait on the model clock, so a test runs the feed past the budget
     /// while the copies' reads stay quick.
     feed_tick: Cell<u64>,
+    /// How long each copy's own round trips wait on the model clock: a copy read's open, a create-only put, and a
+    /// snapshot listing. vault12's edge reads put a small pack copy at about 1.5 s and a small snapshot copy at 2 to 5 s
+    /// on the Worker, where the model's took no time.
+    io_tick: Cell<u64>,
     /// The wake times of part uploads and reads waiting out `tick` or `get_tick` (`Sleep`), so those in flight
     /// together overlap.
     sleepers: RefCell<Vec<u64>>,
@@ -338,6 +342,7 @@ impl<'a> Vault<'a> {
             tick: Cell::new(0),
             get_tick: Cell::new(0),
             feed_tick: Cell::new(0),
+            io_tick: Cell::new(0),
             sleepers: RefCell::default(),
             cut: Cell::new(None),
         }
@@ -399,6 +404,9 @@ impl Host for Vault<'_> {
         if self.feed_tick.get() > 0 && path.starts_with("batches") {
             Sleep { v: self, wake: self.now.get() + self.feed_tick.get(), registered: false }.await;
         }
+        if self.io_tick.get() > 0 && path.contains("/snapshots?") {
+            Sleep { v: self, wake: self.now.get() + self.io_tick.get(), registered: false }.await;
+        }
         Ok(match self.serve_msg(path) {
             Ok(r) => Got::Ok { body: r.body, more: r.next.is_some() },
             Err((410, m)) if m.contains(export::INLINE_GONE) => Got::InlineGone,
@@ -408,6 +416,9 @@ impl Host for Vault<'_> {
     type Body = Body;
     async fn open(&self, path: &str) -> Result<Result<Body, u16>, String> {
         self.opened.borrow_mut().push(path.to_string());
+        if self.io_tick.get() > 0 {
+            Sleep { v: self, wake: self.now.get() + self.io_tick.get(), registered: false }.await;
+        }
         if let Some(rest) = path.strip_prefix("packs/") {
             let (id, q) = rest.split_once("?network=").unwrap();
             let net: i64 = q.split('&').next().unwrap().parse().unwrap();
@@ -503,6 +514,9 @@ impl Host for Vault<'_> {
     }
     async fn put_create(&self, key: &str, body: Vec<u8>, sha256: &Digest) -> Result<bool, String> {
         self.writes.set(self.writes.get() + 1);
+        if self.io_tick.get() > 0 {
+            Sleep { v: self, wake: self.now.get() + self.io_tick.get(), registered: false }.await;
+        }
         let mut b = self.bucket.borrow_mut();
         if let Some((_, at, _)) = b.get(key) {
             self.refused_puts.set(self.refused_puts.get() + 1);
@@ -2821,6 +2835,7 @@ fn a_burst_of_owed_snapshot_chains_and_networks_goes_round_within_10_passes() {
     let v = Vault::new(&inst);
     v.part.set(256);
     v.tick.set(1_000);
+    v.io_tick.set(std::env::var("VAULT_IO_TICK").ok().map_or(0, |t| t.parse().unwrap()));
     let p = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
     let packs = |i: &mut Install, net: i64, from: u64, n: u64, len: u32| {
         for k in from..from + n {
@@ -3016,6 +3031,8 @@ fn fairness_seed(seed: u64) -> Option<String> {
     let v = Vault::new(&inst);
     v.part.set(256);
     v.tick.set(1_000);
+    v.io_tick.set(std::env::var("VAULT_IO_TICK").ok().map_or(0, |t| t.parse().unwrap()));
+    let feed_ms: u64 = std::env::var("VAULT_FEED_MS").ok().map_or(0, |t| t.parse().unwrap());
     let pack = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
     // Each chain's next entry index.
     let mut next: BTreeMap<i64, u64> = BTreeMap::new();
@@ -3102,7 +3119,7 @@ fn fairness_seed(seed: u64) -> Option<String> {
         }
         let before = if n == 1 { VaultState::default() } else { v.state() };
         let owed: BTreeSet<graftyard_vault::Turn> = before.copies.iter().map(tk).collect();
-        v.feed_tick.set(if rnd(100) < floor_share { 25_000 } else { 0 });
+        v.feed_tick.set(if rnd(100) < floor_share { 25_000 } else { feed_ms });
         v.now.set(v.now.get().max(T0 + 60_000 * n));
         v.opened.borrow_mut().clear();
         v.gets.borrow_mut().clear();
@@ -3156,7 +3173,9 @@ fn fairness_seed(seed: u64) -> Option<String> {
 /// ids, 10 to 80 networks owing packs of one to four parts, passes at the copy floor or at the full share, and new
 /// networks, snapshot chains and large snapshots coming owed mid-run. Every turn owed at a pass's start is tried
 /// within 10 passes of it, every large snapshot copying moves at least every 6 passes, and no pass starts more than
-/// `COPIES_PER_PASS` copies. `VAULT_FAIR_SEEDS=a..b` runs
+/// `COPIES_PER_PASS` copies. `VAULT_IO_TICK=<ms>` charges each copy's open, put and listing that long and
+/// `VAULT_FEED_MS=<ms>` gives each pass not at the floor a feed step that long (`tests/m7/results/bf87-vault-budget.md`:
+/// main fails 840 seeds at 1500 and 1,811 at 1500 with 10000). `VAULT_FAIR_SEEDS=a..b` runs
 /// another range (`cargo test --release`; 10k seeds locally). The default run adds the seeds past 200 that the 10k
 /// found failing without a rule of `vault-snapshot-bursts` or `vault-snapshot-big`: 436 without the large-pair rule,
 /// 578 and 1692 with the 5 s floor, 3189, 3543 and 3623 with two small slots on an earlier build, 212 without the
