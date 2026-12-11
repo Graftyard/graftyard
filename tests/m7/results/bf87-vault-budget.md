@@ -12,7 +12,8 @@ The feed step isn't the 12 minutes of failed writes catching up. It costs the sa
 - **On the Worker that costs about 3.3 s an object.** Over 55 working passes with no slow edge page, the feed step took a median of 3.3 s per object (p90 4.2 s). The edge's own wall time for a batches page was a median of 1.1 s (308 pages, the edge's Workers Logs, `/export/batches`). The rest is the vault's create-only put of each object and its state write.
 - **Natively it costs 0.2 s.** On vault12's own feed object (8,414,348 bytes, 691 rows over 18 chains) and its 12.7 MB state at 16:33:56Z, a release build took 56 ms to check the frames' SHA-256, 60 ms to decode, 25 ms to absorb, 95 ms to decode the state and 70 ms to encode it. So the 3.3 s is I/O, not CPU: each invocation's CPU was 5 to 8 s for 25 to 40 s of wall time.
 - **A pass reads every object since the last one: 3 objects in a minute, about 10 s.** The feed step's median was 9.3 s over the whole row. With the lease, state read and fill steps it left the copies a median of 10.7 s of the 20 s budget. 22 of 61 working passes ran at the 7.5 s floor (`copy_budget_ms`).
-- **After the outage it was the same rate, longer.** The 16:17:23Z pass read the 20 objects written during the 12 minutes of R2 errors in 39.6 s, 2.0 s an object. The next three read 10, 6 and 8 objects. Two of those had one edge page take 27 s and 62 s (16:20:44 and 16:23:24Z), as did three before the burst (15:20:57, 15:25:21 and 15:33:52Z, 36 to 64 s). Those slow pages are on the edge side: an R2 list and up to 100 gets for one page, with 137 to 206 ms of CPU. They aren't traced further here.
+- **After the outage it was the same rate, longer.** The 16:17:23Z pass read the 20 objects written during the 12 minutes of R2 errors in 39.6 s, 2.0 s an object. The next three read 10, 6 and 8 objects. Two of those had one edge page take 27 s and 62 s (16:20:44 and 16:23:24Z), as did three before the burst (15:20:57, 15:25:21 and 15:33:52Z, 36 to 64 s).
+- **The five slow pages are the edge in Asia reading an 8.4 MB object from an `enam` export bucket.** Each was one batches page holding one object, served with 137 to 206 ms of CPU, so the time was spent waiting on R2. Every one ran in an Asian colo: three in SIN, one in NRT, one in HKG (the edge's Workers Logs, `cf.colo`). Asian colos served 40 of the row's 308 batches pages. Every page over 20 s was among them, and none of the 268 pages in IAD, LAX, LIS or MXP took over 6.2 s. The export bucket is created with `locationHint: enam` (`tests/m7/wp15/bf87row.sh`). The vault's cron ran in whatever colo picked it up, and the edge ran where the vault's request entered, so a cross-Pacific `get` of an 8 MB object sometimes took a minute [inference: from where they ran and their CPU; no R2-side timing was logged]. The same colos' other pages took 0.5 to 8.7 s, so it is a tail, not every read. This is the vault's request path, not git's, and it adds to the feed step, not to the budget's split.
 
 ## 2. The 2.43 GB copy cost the burst nothing
 
@@ -72,3 +73,60 @@ So the choice for Ben is one of these:
 3. **Accept the try rule at the burst's shape as a gap.** In vault12, 7 of the burst's 30 chains went 10 or more passes, so the burst met the rule for 77% of its chains. That is under `FRAME.md`'s 90%, so the 90% rule doesn't cover it, and it would need its own operator decision.
 
 My recommendation is 1. The feed's size is set by the install, not the vault, and only a split keeps a long feed step from ever starving the copies again. Whichever Ben takes, the next row runs only after its 10k and named cases pass with `VAULT_IO_TICK=1500 VAULT_FEED_MS=10000` as the default model.
+
+## Appendix: sizing option 1, copies in an invocation of their own
+
+This sizing was done at $0 while Ben decides, and nothing in it is built. Under the lead's ruling of 2026-12-11, work on it waits for his choice.
+
+**The trigger is a second cron on the same vault Worker.** One Worker can carry several Cron Triggers. Each one fires the same `scheduled()` handler, and `controller.cron` says which one fired [doc: https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/, "Handle multiple cron triggers"]. Each firing is its own invocation with its own CPU limit [doc: `research/cloudflare.md`, Duration and CPU]. So the vault keeps `* * * * *` for the feed, fills, GC and strip, and gets a second expression for the copies. `*/1 * * * *` should work: it fires every minute too, and `controller.cron` matches the configured string character for character, so the handler can tell the two apart [inference: that Cloudflare accepts two expressions for the same minute is unchecked; an offset such as `30 seconds` is not expressible in cron, so if it refuses, the copies take a different minute pattern].
+
+A queue consumer was the other candidate, and it loses. It adds a queue to the vault account, which is a store and so a new failure domain with its own eight rows. Its messages are at-least-once. And the copies need no message, because everything they need is already in the vault's state. The second cron adds no product, account or binding.
+
+**The state splits into two objects, each with one writer.** The two invocations can't share one lease on `state/vault` and still run at the same time, because the lease would serialize them back into one. So the state splits by writer:
+
+- `state/vault` stays the feed invocation's: cursors, fills, GC clocks, strip and windows. It still adds owed copies, as it does now (`take_object`, `absorb`, the backfill's 410 arm, `fork`).
+- `state/copy` is new, unlocked, and belongs to the copy invocation. It holds `copying` (resumed uploads), `copy_turn`, `snap_turn`, `skipped`, and the set of copies finished since the feed invocation last read it. It has its own lease, in the same shape as `vault-lease`.
+
+The hand-off between them works like this:
+
+- `copies` stays in `state/vault`, owned by the feed invocation. On vault12 it was 99% of the 12.7 MB state.
+- The copy invocation reads `state/vault` without a lease. A read of a whole object is never torn. It works from that snapshot and writes the copies it finished to `state/copy`.
+- The feed invocation's next pass reads that finished set from `state/copy`, removes those copies from `copies`, and writes the trimmed set.
+
+A copy made twice before the feed side trims it does no harm: copies are create-only and checked by HEAD (`taken`). Moving a network's copies at a `fork` stays on the feed side. At worst, a copy invocation working from an older snapshot copies a pack under its old network key, and the next read corrects it [inference: to be checked against `vault-worker`'s fork rule before building]. F350's hex checksums, which shrink `copies`, become more worth doing, because the copy invocation now decodes the 12.7 MB state every minute as well.
+
+**Other code changes.**
+
+- `PASS_BUDGET_MS` splits. The feed invocation keeps 20 s for the feed and fills. The copy invocation gets about 30 s of copy time, the line the model passes (`FX_FLOOR=30000`: 0 of 10,000 seeds). `COPY_FLOOR_MS` and `COPY_SHARE_MS` go, because nothing shares the copies' time any more.
+- The copy invocation's CPU is about 4.5 s for 80 copies: the state's decode and encode (about 0.2 s natively, 0.3 s as wasm) plus about 54 ms per finished copy [inference: `vault-snapshot-bursts`' CPU fit].
+- `VaultStatus` gains the copy invocation's own `at` and error, so `graft-ops` pages when either cron stops (`crates/release/src/status.rs`). `VAULT_STALE_MS` applies to each.
+- `graftyard vault init` and `vault upgrade` set two schedules (`cli/src/vault.rs`, `PULL_CRON`, and its test).
+- `tests/vaultbed/run.sh` drives `/_cron` and gains the second cron. `tests/m7/wp15/bf87vlog.py` and `trygap.py` tell the two invocations' lines apart by a field in the pass line.
+
+**What stays the same.** `restore plan` reads only `networks` from `state/vault` (`cli/src/restore.rs`), so restore is unchanged. `lifeboat export` writes a `state/vault` with no copies owed (`cli/src/lifeboat.rs`), also unchanged. The lifeboat's own pass (`workers/lifeboat`) is a separate code path and isn't touched.
+
+**Design sections and decisions it touches.**
+
+- `design/DESIGN.md`, "Install operations", the **Vault** paragraph: the 20 s budget, the copy share, the lease sentence and the cron.
+- `design/DESIGN.md`, "Failure modes", the nine `vault` rows. Three change: `instance` (two invocations, either of which can stop alone, and either stopping pages), `bad-config` (a vault missing one of its two crons) and `noisy-tenant` (the copies' rotation gets its own budget). The `data-center`, `region`, `provider-wide`, `control-plane` and `bad-deploy` rows don't change in substance: the Worker, bucket and account are the same.
+- `design/DESIGN.md`, "Deployment modes": no new row. The vault row already requires a vault account in every mode, and the split adds no account, store, binding or product. The second cron isn't a new failure domain, so the existing `vault` rows meet `AGENTS.md`'s rule.
+- `decisions/DECISIONS.md`: a new entry, `vault-copy-cron` or similar, that amends `vault-lease`, `vault-copy-share`, `vault-copy-floor` and `vault-snapshot-bursts`, with its own flip line.
+- `decisions/OPEN-QUESTIONS.md`: the open BF-87 rows the split answers, and F350 if it is taken with it.
+
+**Checks it needs before any hosted row.**
+
+- The fairness model run as two invocations, with `VAULT_IO_TICK=1500 VAULT_FEED_MS=10000` as the default, failing 0 of 10,000 seeds.
+- The named burst and first-lap cases.
+- A new case where the feed invocation trims copies the copy invocation finished, with a feed round and a fork landing in between.
+- The `vault-lease` cases for `state/copy`, and plants for the hand-off.
+- `tests/vaultbed/run.sh` with both crons.
+- Clippy, and the edgeboot rule if `crates/git/src/export.rs` changes, which it shouldn't.
+
+**Estimate: about 3 to 4 agent-days to a merged branch with every native check green, then one hosted row.**
+
+- About 1 day for the state split and the hand-off.
+- About 1 day for the second cron, the status, the CLI and vaultbed.
+- About 1 day for the model run as two invocations, with the 10k and the named cases.
+- Up to 1 day for the design, decision and plant work, and review rounds.
+
+The hand-off adds a second writer beside the lease, which is the risky part of the vault, so I would rather over-test it than shorten the estimate. The hosted confirmation row has vault12's shape and should cost the same, $1.50 to $2.00, and runs only after the lead's GO.
