@@ -59,6 +59,11 @@ flight (`workers/vault/src/lib.rs`, the copy loop).
 doesn't start, so two large snapshots never hold both snapshot slots against it (`workers/vault/src/lib.rs`, the copy
 loop).
 
+`vault-snapshot-turns`: snapshot turns rotate apart from pack turns (`VaultState::snap_turn`), a pass starts at most
+`COPIES_PER_PASS` copies with resumed ones counted, and a resumed copy a slot rule left unstarted goes first next pass
+(`workers/vault/src/lib.rs`, the copy loop). Its mutants run the fixed scenarios and 200 random seeds
+(`the_copy_scheduler_tries_every_owed_turn_within_10_passes`).
+
 Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant372.py          # every mutant
@@ -170,6 +175,13 @@ MUTANTS = [
      'pub const SNAPSHOT_SLOTS: usize = 2;', 'pub const SNAPSHOT_SLOTS: usize = 6;', VT),
     ("two resumed large snapshots hold both slots while a small one waits", V,
      '                        && !(big(slot) && bigs > 0 && small)\n', '', VT),
+    ("snapshots never move their own rotation, so every lap starts at the lowest chain ids", V,
+     '                *[&mut st.copy_turn, &mut st.snap_turn][kind] = Some(c.turn());',
+     '                st.copy_turn = Some(c.turn());', VT),
+    ("a resumed copy a slot rule held back goes behind those that ran", V,
+     '    st.copying.splice(0..0, waited);', '    st.copying.extend(waited);', VT),
+    ("a pass starts packs and snapshots past COPIES_PER_PASS", V,
+     '            if r.tried >= COPIES_PER_PASS {', '            if false {', VT),
 ]
 
 if __name__ == '__main__':
