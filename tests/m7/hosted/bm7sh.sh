@@ -933,14 +933,23 @@ f349b)
   python3 tests/m7/r47/logs.py "$INSTALL" "$t0" "$(date -u +%FT%TZ)" "graft-ops gate Front" "PAGE " "ALARM " >"$O/step2-logs.json"
   jq -c '{term, lines, distinct: [.distinct[] | {count, first, last, example: .example[0:400]}]}' "$O/step2-logs.json" | scrub | tee -a "$RL"
   g=$(jq -r 'select(.term == "graft-ops gate Front") | .lines' "$O/step2-logs.json")
-  # A starved verdict is what F349 removes. A probe breach inside OVERRIDE_SETTLE (the override not yet at N+1) is
-  # expected and not taken; one taken would page or stall the roll, which the PAGE count and the roll's end cover.
+  # The lead's line for step 2 (2026-12-12): no starved verdict, no breach on any read once the deployment holds N+1,
+  # and every probe after that 200 from N+1's own version. Reads before the 1% deployment (N answering) are not taken
+  # (`ops::unread`), so the check starts at the deployment's `created_on` in roll2.log.
   bad=$(jq -r 'select(.term == "graft-ops gate Front") | [.distinct[] | select(.example | test("roll: probe .* -> Starved"))] | length' "$O/step2-logs.json")
+  dep_at=$(grep -o '"created_on":"[^"]*"' "$RL" | head -1 | cut -d'"' -f4 | cut -c1-19)
+  python3 tests/m7/r47/logs.py "$INSTALL" "${dep_at}Z" "$(date -u +%FT%TZ)" "graft-ops gate Front roll" >"$O/step2-after.json"
+  n1=$(grep -o '"versions":\["[0-9a-f]\{8\} 1"' "$RL" | head -1 | grep -o '[0-9a-f]\{8\}')
+  br=$(jq -r '[.distinct[] | select(.example | test("-> Breach")) | .count] | add // 0' "$O/step2-after.json")
+  python3 tests/m7/r47/probereads.py "$INSTALL" "${dep_at}Z" "$(date -u +%FT%TZ)" "$n1" >"$O/step2-reads.jsonl"; pr=$?
+  notok=$([ "$pr" = 0 ] && echo 0 || tail -1 "$O/step2-reads.jsonl")
+  say "step 2 after the deployment at ${dep_at}Z (N+1 $n1): breaches $br, probe reads not all 200 from N+1 $notok"
   pass=$(jq -r 'select(.term == "graft-ops gate Front") | [.distinct[] | select(.example | test("probe Some\\(Pass\\) count Starved\\(0\\) -> Pass"))] | length' "$O/step2-logs.json")
   pg=$(jq -r 'select(.term == "PAGE ") | .lines' "$O/step2-logs.json"); al=$(jq -r 'select(.term == "ALARM ") | [.distinct[] | select(.example | test("STEP_MIN|unjudged"))] | length' "$O/step2-logs.json")
   c=$(curl -s -o "$K/meta2.body" -w '%{http_code}' -m 60 "$HOST_URL/api/v3/meta")
   say "step 2: gate lines $g, Starved verdicts $bad, Pass on the probe over Starved(0) $pass; PAGE $pg; STEP_MIN alarms $al; meta $c; front $(dep "$FRONT")"
   [ "${bad:-1}" = 0 ] && [ "${pass:-0}" -ge 1 ] && [ "${pg:-1}" = 0 ] && [ "${al:-1}" = 0 ] && [ "$c" = 200 ] \
+    && [ "${br:-1}" = 0 ] && [ "${notok:-1}" = 0 ] && [ -n "$n1" ] \
     && say "PASS step 2" || { say "FAIL step 2"; exit 1; } ;;
 pagescan)
   # Row 4: every PAGE and ALARM line and each gate verdict since the row's start (`tests/m7/r47/logs.py`); exit 1 on a PAGE.
