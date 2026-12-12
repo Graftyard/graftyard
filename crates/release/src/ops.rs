@@ -1023,6 +1023,21 @@ fn unread(script: Script, split: &Split, w: &World, why: &str) -> bool {
     lacks || (why.starts_with(GATE_PROBE) && w.now.0 < d.created.0.saturating_add(OVERRIDE_SETTLE))
 }
 
+/// How `graft-ops` logs gate verdict `g` of N+1 `n1`, given its script's deployment `d` read at `now`: a breach `unread`
+/// leaves untaken, because the deployment lacks N+1 or a probe's deployment is younger than `OVERRIDE_SETTLE`, reads
+/// `unread` with the reason, so a reader of Workers Logs does not take it for a breach that pages (F349 attempt 15
+/// logged a read 0.3 s after the deployment as `Breach`).
+pub fn gate_label(g: &Gate, n1: VersionId, d: Option<&Deployment>, now: Timestamp) -> String {
+    let (Gate::Breach(why), Some(d)) = (g, d) else { return format!("{g:?}") };
+    if !d.split.iter().any(|(v, _)| *v == n1) {
+        format!("unread, deployment lacks N+1: {g:?}")
+    } else if why.starts_with(GATE_PROBE) && now.0 < d.created.0.saturating_add(OVERRIDE_SETTLE) {
+        format!("unread, deployment {:.1} s old: {g:?}", now.0.saturating_sub(d.created.0) as f64 / 1000.0)
+    } else {
+        format!("{g:?}")
+    }
+}
+
 /// A gate breach on a forward step: the intent's first pre-signed undo not yet committed, or, for an intent that
 /// carries none (`FrontRoll`), N at 100% through the API under the same intent, and a page.
 fn breach(fold: &ReleaseFold, c: &Current, why: &str) -> Action {

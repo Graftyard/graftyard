@@ -704,6 +704,20 @@ fn a_quiet_front_roll_is_judged_on_its_probe_of_n_plus_1() {
     o.gate = gate::with_probe(judge(&[f348.clone(), f348.clone(), f348.clone()]), Gate::Starved(0));
     assert!(breach(&o.gate));
     assert!(matches!(ops::next(&o.g.f, &o.world(), Dwell::default()), Action::Wait { .. }), "inside OVERRIDE_SETTLE");
+    // The log names a breach left unread as unread, with the deployment's age (attempt 15's read at 0.3 s), and a
+    // breach that pages as the breach; so does it a deployment without N+1, and a count breach the deployment holds.
+    let label = |at: u64, d: &Deployment, g: &Gate| ops::gate_label(g, v2, Some(d), Timestamp(at));
+    let (d, at) = (o.deps[&Script::Front].clone(), o.g.at.0);
+    let why = format!("{:?}", o.gate);
+    assert_eq!(label(at + 300, &d, &o.gate), format!("unread, deployment 0.3 s old: {why}"));
+    assert_eq!(label(at + ops::OVERRIDE_SETTLE - 1_000, &d, &o.gate), format!("unread, deployment 59.0 s old: {why}"));
+    assert_eq!(label(at + ops::OVERRIDE_SETTLE, &d, &o.gate), why);
+    let n_only = Deployment { split: vec![(v1, 100)], created: T0 };
+    assert_eq!(label(at + ops::FIRST_DAY, &n_only, &o.gate), format!("unread, deployment lacks N+1: {why}"));
+    let count = Gate::Breach("GATE_ERRORS: N+1 5xx".into());
+    assert_eq!(label(at, &d, &count), format!("{count:?}"), "a count breach is taken at once");
+    assert_eq!(label(at, &d, &Gate::Pass), "Pass");
+    assert_eq!(ops::gate_label(&o.gate, v2, None, Timestamp(at)), why, "no deployment read is no proof either way");
     o.g.at = Timestamp(o.g.at.0 + ops::OVERRIDE_SETTLE);
     let Action::Page { why, .. } = ops::next(&o.g.f, &o.world(), Dwell::default()) else { panic!("no page") };
     assert!(why.contains("GATE_PROBE") && why.contains("404"), "{why}");
