@@ -24,6 +24,7 @@ export RUN VAULT=${VAULT:-graft-m2b-vault2} NAME=${NAME:-bf87b} STOP=${STOP:-2}
 export GRAFT_EDGE=https://graft-m2b-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
 O=tests/m7/raw/$RUN; W=$HOME/.graft-$RUN; mkdir -p "$O" "$W"
 . tests/m7/wp15/teardown.sh
+. tests/m7/wp15/sampleguard.sh
 # One row per GO: a supervisor that restarts this script must not start a second row once the first began its
 # teardown. Under a service it idles, so `Restart=always` does not loop.
 if [ -z "${ROW_TEARDOWN:-}" ] && { teardown_started || grep -q "teardown done" "$O/row.log" 2>/dev/null; }; then
@@ -153,9 +154,15 @@ row vault || exit 1
 VAULT_AT=$(date +%s); burst=0
 # The try rule's owed sets (trygap.py's samples.jsonl): `state/vault` every 120 s from the vault's start. vault12 ran
 # no sampler and could not be judged by the full count, so the row refuses to go on without a first sample.
+# The first sample waits for the vault's first pass, up to FIRST_PASS_MIN (20) minutes after `vault init`: a new
+# vault's crons take minutes to start (vault13's first start stopped at 120 s with no pass yet).
 python3 tests/m7/wp15/bf87sample.py "$VAULT" "$O/samples.jsonl" "$W" 2>>"$W/sampler.err" & SAMPLER=$!
-for n in $(seq 12); do [ -s "$O/samples.jsonl" ] && break; sleep 10; done
-[ -s "$O/samples.jsonl" ] || { say "STOP: the state sampler wrote no sample in 120 s: $(tail -c 300 "$W/sampler.err" | scrub)"; exit 1; }
+first_sample "$O/samples.jsonl" "$SAMPLER" $(( ${FIRST_PASS_MIN:-20} * 60 )); rc=$?
+case $rc in
+  1) say "STOP: no vault pass ${FIRST_PASS_MIN:-20} minutes after vault init (state/vault never written)"; exit 1 ;;
+  2) say "STOP: the state sampler exited before its first sample: $(tail -c 300 "$W/sampler.err" | scrub)"; exit 1 ;;
+  3) exit 3 ;;
+esac
 say "sampler: first sample $(tail -1 "$O/samples.jsonl" | jq -c '{t, owed, turns}')"
 mjs token >/dev/null
 # Vault7: the old row repositories' snapshots past their stripped entries, forced once the vault is on, so their
@@ -194,7 +201,7 @@ while :; do
       "$W/vlog.jsonl" 2>/dev/null | while read -r l; do grep -qxF "r2 error: $l" "$O/r2-errors.log" 2>/dev/null || echo "r2 error: $l" >>"$O/r2-errors.log"; done
     [ -s "$O/r2-errors.log" ] && say "r2 errors so far: $(wc -l <"$O/r2-errors.log"), last $(tail -1 "$O/r2-errors.log" | cut -c12-80)"
     # Stop rather than run a row the try rule can't judge: the sampler died or stopped writing.
-    if [ $(( $(date +%s) - $(stat -c %Y "$O/samples.jsonl") )) -gt 600 ]; then
+    if sample_stale "$O/samples.jsonl" 600; then
       say "STOP: no state sample for 10 minutes: $(tail -c 300 "$W/sampler.err" | scrub)"; exit 3
     fi
     R2_ACCOUNT=$CLOUDFLARE_VAULT_ACCOUNT_ID R2_TOKEN_VAR=CLOUDFLARE_VAULT_API_TOKEN python3 tests/m5/vaulthosted/r2.py $VAULT get state/vault "$W/state.json" >/dev/null 2>&1 &&
