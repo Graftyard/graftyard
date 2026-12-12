@@ -1,0 +1,5 @@
+{"at":"2026-12-12T10:54:53.031Z","step":{"step":0,"rate":4,"seconds":300,"offeredPerS":4,"sentPerS":4,"okPerS":3.6,"skipped":0,"calls":1320,"s503":0,"s429":0,"s5xx":0,"failed":0,"kinds":{"cmd:comment":{"n":960,"p50":2118,"p99":5418,"codes":{"201":960}},"cmd:issue":{"n":120,"p50":3830,"p99":7804,"codes":{"201":120}},"cmd:release":{"n":120,"p50":499,"p99":2130,"codes":{"422":120}},"comment":{"n":1080,"p50":2084,"p99":5418,"codes":{"201":1080}},"issue":{"n":120,"p50":1885,"p99":4538,"codes":{"201":120}},"release":{"n":120,"p50":499,"p99":2130,"codes":{"422":120}}}}}
+{"at":"2026-12-12T10:54:53.032Z","refused":{"step":0,"rate":4,"seconds":300,"s503":0,"s429":0,"other5xx":0,"byCall":{},"byReason":{},"per503S":0,"gates":null}}
+{"at":"2026-12-12T10:54:53.033Z","stepUsd":{"step":0,"rate":4,"seconds":300,"commands":1200,"usd":null,"usdPer1000":null}}
+{"at":"2026-12-12T10:54:53.034Z","summary":{"run":"calmxkalopq","clients":240,"of":240,"stopped":null,"terms":[],"spend0":null,"spend1":null,"loadUsd":null,"commands":1200,"usdPer1000":null,"usdPerCommand":null,"cutAtTail":0,"maxLagMs":180,"maxSlotWaitMs":0,"errors":{"release 422 Validation Failed":120}}}
+LOAD exit 0

@@ -91,14 +91,36 @@ pub fn answer_body(r: &std::result::Result<Value, std::result::Result<Value, Str
     }
 }
 
-/// The front's request: the chain, its record, the client's colo, and the `/commit` body, first send and lookup body as
-/// the edge would send them (`Hooks`).
-pub fn request_body(chain: ChainId, record: &PlacementRecord, colo: u32, body: &[u8], hooks: &Hooks<'_>) -> Value {
+/// The front's request: the chain, its record, the client's colo, the site whose front the edge called, and the
+/// `/commit` body, first send and lookup body as the edge would send them (`Hooks`).
+pub fn request_body(
+    chain: ChainId,
+    record: &PlacementRecord,
+    colo: u32,
+    site: SiteId,
+    body: &[u8],
+    hooks: &Hooks<'_>,
+) -> Value {
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     json!({
-        "chain": chain, "record": record, "colo": colo, "body": text(body),
+        "chain": chain, "record": record, "colo": colo, "site": site.0, "body": text(body),
         "first": hooks.first.map(text), "lookup": hooks.lookup.map(text),
     })
+}
+
+/// Whether a front on `site` sends a command to `t`: only to a member on its own site. A leader on another site is
+/// another site's front's to reach, so the front answers `noFront` (`moved`) before it sends anything there, and the
+/// edge sends the command direct under the same request id, learns the new leader from that answer, and routes the
+/// group's next commands to that site's front (`front_site`). Sending only to its own site, the front never holds a
+/// cross-site call, and the one sender per request id is the front up to that answer and the edge after it.
+pub fn stays(site: SiteId, t: &Target) -> bool {
+    t.site == site
+}
+
+/// The front's answer when the group's leader is on `leader`'s site, not its own: `noFront`, which the edge sends
+/// direct, naming the site for the bed's lines.
+pub fn moved(leader: SiteId) -> Value {
+    json!({ NO_FRONT: { "leader": leader.0 } })
 }
 
 /// One call to `chain`'s front on `site`: `Direct` unless it answered 200 with a readable answer within FRONT_WAIT.
@@ -150,8 +172,9 @@ pub async fn commit_via_front(
     #[cfg(not(any(test, feature = "test-faults")))]
     let local = false;
     if !crate::lifeboat() && !local {
-        let req = request_body(chain, record, colo, body, &hooks);
-        if let FrontAnswer::Done(r) = call_front(b, front_site(chain, record), chain, &req).await {
+        let site = front_site(chain, record);
+        let req = request_body(chain, record, colo, site, body, &hooks);
+        if let FrontAnswer::Done(r) = call_front(b, site, chain, &req).await {
             #[cfg(feature = "test-faults")]
             audit("front", chain, body, &r);
             return r;
@@ -583,7 +606,8 @@ pub fn shed_answer() -> Value {
 
 /// The front's commit of one command (`/front/commit`): `commit_hedged` from this isolate with the client's colo and
 /// the edge's first send, each `/commit` send through `batch`'s window, answered as `answer_body` gives it. A request
-/// this front cannot read answers `noFront`, so the edge sends it direct.
+/// this front cannot read, one from an edge that names no site (built before the front followed the leader), and a
+/// command whose leader is on another site (`stays`) answer `noFront`, so the edge sends it direct.
 pub async fn front_commit(b: &Bindings<'_>, req: &Value, batch: &Rc<Batch>) -> Value {
     let chain = req.get("chain").cloned().and_then(|c| serde_json::from_value::<ChainId>(c).ok());
     let record = req.get("record").cloned().and_then(|r| serde_json::from_value::<PlacementRecord>(r).ok());
@@ -593,8 +617,18 @@ pub async fn front_commit(b: &Bindings<'_>, req: &Value, batch: &Rc<Batch>) -> V
     let colo = req.get("colo").and_then(Value::as_u64).and_then(|c| u32::try_from(c).ok()).unwrap_or(0);
     let (first, lookup) = (req.get("first").and_then(Value::as_str), req.get("lookup").and_then(Value::as_str));
     let hooks = Hooks { first: first.map(str::as_bytes), lookup: lookup.map(str::as_bytes), ..Hooks::default() };
-    let r = commit_hedged_via(b, chain, &record, body.as_bytes(), colo, 60_000, hooks, Some(batch)).await;
-    answer_body(&r)
+    let site = req.get("site").and_then(Value::as_u64).and_then(|s| u8::try_from(s).ok()).map(SiteId);
+    let Some(site) = site else { return json!({ NO_FRONT: true }) };
+    front_answer(&commit_hedged_via(b, chain, &record, body.as_bytes(), colo, 60_000, hooks, Some((batch, site))).await)
+}
+
+/// The front's answer for its `commit_hedged`'s result: `moved`'s `noFront` as it is, so the edge sends the command
+/// direct, and every other result as `answer_body` gives it.
+pub fn front_answer(r: &std::result::Result<Value, std::result::Result<Value, String>>) -> Value {
+    match r {
+        Err(Ok(e)) if e.get(NO_FRONT).is_some() => e.clone(),
+        r => answer_body(r),
+    }
 }
 
 #[cfg(test)]
@@ -617,6 +651,21 @@ mod tests {
         for v in [json!({ NO_FRONT: true }), json!({}), json!(null), json!({ "done": {} })] {
             assert_eq!(read_answer(&v), FrontAnswer::Direct, "{v}");
         }
+    }
+
+    /// A front sends only to a member on its own site. A leader found on another site ends the front's commit as
+    /// `noFront`, which the edge sends direct, never as a member's error, which the client would get; every other
+    /// result keeps its answer.
+    #[test]
+    fn a_leader_on_another_site_sends_the_command_direct() {
+        let t = |s: u8| Target { site: SiteId(s), do_name: format!("repo:65536#1#f{s}") };
+        assert!(stays(SiteId(1), &t(1)));
+        assert!(!stays(SiteId(1), &t(0)) && !stays(SiteId(1), &t(2)));
+        assert_eq!(read_answer(&front_answer(&Err(Ok(moved(SiteId(2)))))), FrontAnswer::Direct);
+        let refused = Err(Ok(json!({ "unsupported": { "family": 32, "version": 9 } })));
+        assert_eq!(read_answer(&front_answer(&refused)), FrontAnswer::Done(refused));
+        let done = Ok(json!({ "ok": { "index": 7 } }));
+        assert_eq!(read_answer(&front_answer(&done)), FrontAnswer::Done(done));
     }
 
     /// A batch carries each `/commit` body byte for byte, in order, as the `cmds` of one product `/commit_many`, and each
@@ -733,9 +782,10 @@ mod tests {
         };
         let body = br#"{"rid":"01J","cmd":{"issue":{"x":"\u00e9 \"q\""}}}"#;
         let hooks = Hooks { first: Some(b"{\"rid\":\"01J\"}"), ..Hooks::default() };
-        let v = request_body(chain, &record, 5, body, &hooks);
+        let v = request_body(chain, &record, 5, SiteId(2), body, &hooks);
         assert_eq!(v["body"].as_str().map(str::as_bytes), Some(&body[..]));
         assert_eq!(v["first"], json!("{\"rid\":\"01J\"}"));
+        assert_eq!(v["site"], json!(2));
         assert_eq!(serde_json::from_value::<ChainId>(v["chain"].clone()).ok(), Some(chain));
         assert_eq!(serde_json::from_value::<PlacementRecord>(v["record"].clone()).ok(), Some(record));
     }

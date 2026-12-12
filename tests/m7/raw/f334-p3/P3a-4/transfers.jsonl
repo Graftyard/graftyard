@@ -1,0 +1,5 @@
+{"at":1797072571484,"from":1,"fromTerm":43,"to":2,"answer":{"meta":{"admit":{"retryAfterS":1,"waitMs":227},"configIndex":1,"leader":1,"term":43},"transfer":{"Err":"Target(SiteId(2))"}},"led":null}
+{"at":1797072632225,"from":0,"fromTerm":44,"to":1,"answer":{"meta":{"admit":{"retryAfterS":1,"waitMs":375},"configIndex":1,"leader":0,"term":44},"transfer":{"Ok":"5669036066271004966"}},"led":{"at":1797072633043,"term":45}}
+{"at":1797072692596,"from":0,"fromTerm":46,"to":1,"answer":{"meta":{"admit":{"retryAfterS":1,"waitMs":241},"configIndex":1,"leader":0,"term":46},"transfer":{"Ok":"760270058919870674"}},"led":{"at":1797072694469,"term":47}}
+{"at":1797072753529,"from":0,"fromTerm":48,"to":1,"answer":{"meta":{"admit":{"retryAfterS":1,"waitMs":395},"configIndex":1,"leader":0,"term":48},"transfer":{"Ok":"18154068643403871418"}},"led":{"at":1797072754369,"term":49}}
+{"at":1797072814284,"from":0,"fromTerm":50,"to":1,"answer":{"meta":{"admit":{"retryAfterS":1,"waitMs":331},"configIndex":1,"leader":0,"term":50},"transfer":{"Ok":"15380310807930547361"}},"led":{"at":1797072814742,"term":51}}

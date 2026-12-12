@@ -25,8 +25,9 @@ MUTANTS = [
     ("no outcome comes back as a member's error", F,
      '        Err(Err(t)) => json!({ "failed": t }),', '        Err(Err(t)) => json!({ "error": t }),', T),
     ("the front gets the first send in place of the body", F,
-     '        "chain": chain, "record": record, "colo": colo, "body": text(body),',
-     '        "chain": chain, "record": record, "colo": colo, "body": hooks.first.map_or_else(|| text(body), text),', T),
+     '        "chain": chain, "record": record, "colo": colo, "site": site.0, "body": text(body),',
+     '        "chain": chain, "record": record, "colo": colo, "site": site.0,\n'
+     '        "body": hooks.first.map_or_else(|| text(body), text),', T),
 ]
 
 if __name__ == '__main__':

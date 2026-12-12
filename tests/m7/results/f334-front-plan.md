@@ -419,6 +419,110 @@ recorded below as information. Raw: `tests/m7/raw/f334-p2/P2c-*`.
 
 The early rate across the phase 2 rows is now 0 of 2,296 older reads on the bed (P2b and P2c) and 0 of 1,135 hosted.
 
+## Phase 3: the front follows the leader (2026-12-12)
+
+**A front now sends only to a member on its own site.** When the leader it finds for a command is on another site (its
+own isolate's cached leader, a `NotLeader` naming another leader, a `suspect` verdict), it answers `noFront` before it
+sends there (`front::stays`, `front::moved`). The edge sends the command direct under the same request id, learns the
+new leader from that answer, and routes the group's next commands to that site's front. So a transfer costs one direct
+send per command in flight, and the one sender per request id is the front up to its `noFront`, then the edge.
+- **Why not re-send to the new leader from the old site's front**, as the first plan said: that front would hold a
+  cross-site call per window, and every edge would keep routing to the old site until a direct send taught it the
+  leader. The edge already re-routes on its own `NotLeader`.
+- **The edge's request names the front's site** (`"site"`). A front that gets a request with no site (an edge built
+  before this) answers `noFront`, so a mixed roll sends direct, as the bad-deploy row already allows.
+- **Lifeboat and evaluation keep the front off.** Unchanged: `commit_via_front` goes direct under `lifeboat()`, and
+  those installs bind no `GROUPFRONT_<n>`.
+
+**The simulator's front model** (`crates/raft/tests/common/sim.rs`, `Edge::fronts`; `crates/raft/tests/sim.rs`,
+`front_faults`). F67's live mixes with every write through the front on its first target's site, writes on every seed,
+transfers at twice the live rate, and a front reset about every 5 s. A front answers `noFront` when the command's
+target leaves its site, is lost when its site's member is down, and on reset gives every held command, a held ticket
+included, back to the edge, which re-sends under the same request id. `writes_through_a_front_keep_every_invariant`
+runs 30 seeds in CI, and `a_reset_front_s_command_is_not_hedged_before_its_open_send_is_due` runs seed 10003 (below).
+plant482 holds four mutants, each caught: in lookup, a front that sends to any site and a `noFront` handed to the
+client as an error (`front::` tests); in the simulator, a reset front's command sent again under a new request id
+(seed 7160's history is not linearizable) and the early miss below (seed 10003 forwards a command). The model's front
+sends to the receipt's target as the edge would, so the site rule itself is the lookup test's, not the simulator's.
+
+### Phase 3 on the bed and the simulator's sweep: every hard line holds; one transfer of four missed 2 s on its election
+
+**The simulator passes the 2,000-seed sweep with the front, and the bed's `dup`, byte and read-back lines hold on all
+three arms.** Of the bed's four accepted transfers, three were answered from the new leader within 2 s (0.90 to
+0.96 s). The fourth missed at 2.57 s because the new leader took 1.87 s to be elected; its first command then came
+direct, 0.70 s later. Stopping the fronts' process mid-load cost nothing: every command went direct and was answered.
+
+**The sweep** (`RAFT_SEEDS=2000 RAFT_STEPS=10000 RAFT_HISTORY=...`, `long_sweep`):
+- HARSH and GRAY on seeds 10,000 to 11,999 and the live half on 10,000 to 13,999 pass, as on main. Porcupine accepts
+  the live half's 5,447,151 operations in 12,000 segments.
+- The front half (`front_faults`, seeds 10,000 to 11,999) passes every invariant and the liveness bound (longest
+  stretch 28.3 s against 30 s, seed 10669). 0 commands were forwarded: 1,630,280 writes started through a front,
+  1,073,163 front `noFront`s on a moved leader, 30,220 fronts lost with their site, and 16,714 resets with commands
+  held. Porcupine accepts its 2,476,706 operations in 6,000 segments.
+- **The first front sweep found a forwarded command on seed 10003, a fault in the model, not the rule.** A front reset
+  gave a command back to the edge while the front's send to site 0 was still open. The edge's re-send found site 0
+  down and marked its receipt missed CALL_DEADLINE later, before the front's own send was due. The hedge's verdict
+  then sent it to site 2 while site 0's send was still outstanding. A real edge's re-send has its own write receipt,
+  so it misses no earlier than the open send; the model now waits for that (`send_op`). Seed 10003 is a CI test, and
+  the early miss is plant482's mutant 3.
+
+**The bed.** Three arms of 300 s at 4/s on F1's knobs, 50 ms window, fronts in their own process. Raw data is in
+`tests/m7/raw/f334-p3/`.
+
+| Arm | What it does | Byte line | `dup` | Read-back | Via the front / direct | Terms | Early | Leader open p50 / p99 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P3c-4 | control | pass: 1,074 equal, 120 `moved`, 0 `notDone` | 0 | 1,200 of 1,200 | 1,194 / 6 | 40 to 43 | 0 of 362 | 2 / 7 |
+| P3a-4 | transfer every 60 s | pass: 1,043 equal, 119 `moved`, 0 `notDone` | 0 | 1,200 of 1,200 | 1,162 / 38 | 43 to 52 | 0 of 337 | 3 / 10 |
+| P3b-4 | fronts' process stopped at 120 s | pass: 300 equal, 33 `moved`, 0 `notDone` | 0 | 1,200 of 1,200 | 333 / 867 | 52 | 0 of 82 | 4 / 15 |
+
+- **Line (a), the transfers: 3 of 4 within 2 s, and 0 `dup`.** `transfer.mjs` asked for 5 transfers. The first named
+  site 2, which the leader refused as a target (`Target(2)`); the script now asks the other site when that happens.
+  The other 4 went from site 0 to site 1. The new leader reported leading 0.46 to 1.87 s after each ask. The first
+  command it answered came 0.90, 2.57, 0.90 and 0.96 s after (`transfers.py`). Each time, site 0 took the lead back
+  about 10 s later: the leader's own transfer back to the group's `home` (`crates/raft/src/member/health.rs`). So the
+  arm saw 9 leader changes, and across all of them the longest wait between the old leader's last answer and the new
+  one's first was 2.1 s. 38 commands went direct after a front's `noFront` (`{"noFront": {"leader": n}}`, 38
+  `frontDirect` lines), against 6 in the control.
+- **The miss is the election, not the front.** The 2.57 s transfer's leader took 1.87 s to report itself leader.
+  Under the old leader every command went through the front until 0.47 s after the ask, and the first command after
+  the election came direct, 0.70 s after it. A front that kept sending to the old leader would show answers from site
+  0 after the election, and none came.
+- **Line (b), the stopped front: 100% answered over the minute after the stop.** Once the fronts' process stopped, each
+  edge call to a front answered 503 ("Worker ... not found") in a few ms. The edge sent all 867 later commands direct,
+  and 236 were answered in the minute after the stop (234 direct, 2 by the front in flight). The arm answered 1,080 of
+  1,200, the rest being the mix's 422s, with no 503. Hosted, a lost front's call fails the same way or times out at
+  FRONT_WAIT; this arm tests only the first.
+- **Information, not judged:** the control had 3 term changes, from the bed's own step-downs at 65% main CPU, as on
+  P2c-4's later runs. The early line held on every arm (0 of 781 older reads).
+
+### Phase 3's hosted row (plan for the lead's GO)
+
+One row carries the phase 2 fix's hosted proof and phase 3's, on graft-m7cal's shape, under the $10 stop.
+- **Install.** A fresh graft-m7cal from this branch's head, FRONTS=1, the calibration row's chain (`prep` to `users`,
+  `imagecheck`, `cal`, then `down`). The site day ships the three `<site>-front` scripts and the edge's
+  `GROUPFRONT_<n>` bindings before the genesis, as on the calibration row.
+- **Load.** `CAL_STEPS=50:90,50:120`: 90 s at 50/s as the calibration row ran it, then 120 s more at 50/s with the
+  leader moved twice, 60 s apart, by `tests/frontbed/transfer.mjs` (`/transfer` to the next site) against the hosted
+  members (`lib.mjs`'s `voter`). `entrypoll.mjs` and `abpoll.mjs` run beside it as before.
+- **Lines.**
+  1. The phase 2 fix: zero early older reads, and at least 95% answered over the first 90 s with no front shed from
+     the older-read tail (the calibration row shed 185).
+  2. The read line on the new measure: the leader-clock first-read `rtt` 100 ms or less p50 (`readsplit.py`), `arrive`
+     reported.
+  3. Phase 3 (a): each transfer followed within 2 s by a command answered from the new leader (`transfers.py` over the
+     edge's Workers Logs `frontCommit` lines, which this test-faults edge logs with FRONT_AUDIT=1), and zero `dup` rows
+     on every voter after the row.
+  4. Information: the term changes the transfers made and no others, and the answered share over the transfer minutes.
+
+  Phase 3 (b), the stopped front, stays on the bed: a hosted front cannot be stopped without a deploy, which is a site
+  day.
+- **Guards.** STOP 9.5 on the prefix meter, CAL_STOP_LOAD 4, the chain's EXIT trap running `down`, ROW_MAX 7,200, and an
+  empty read-back. No hosted run starts before the lead's GO.
+- **Cost.** Expected $3.5 to $4.5, at most $5. The calibration row's third start cost $3.00 with a load of $0.49 for
+  90 s at 50/s; 120 s more at the same rate adds about $0.65 of load, so about $3.7. The fronts add about $0.003 for
+  10,500 commands (`scripts/cost.py`, FRONT_WALL_S). A start that stops before the load, as the first two calibration
+  starts did, costs up to about $2.2 and is counted under the same STOP.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
