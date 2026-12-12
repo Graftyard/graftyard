@@ -270,14 +270,14 @@ The leader's calls by route, counted since its object started:
 on this bed a saturated shared process moves the leader at 8/s. The lead ran the calibration row on this build as a
 diagnostic (2026-12-12): its result is the next section.
 
-## The calibration row on phase 2's build (2026-12-12): the term holds and the handlers fall, the reads miss, so the flip fires
+## The calibration row on phase 2's build (2026-12-12): one term at 50/s, the handlers fall; read pass line missed, flip not met
 
-**The leader held term 2 at 50/s with p99 15 open handlers, and 95.9% of commands were answered, but a batch's first
-read reached its callee p50 477 ms after issue, against the line's 100 ms.** That is the flip as the lead set it (term
-holds, fewer than 20 open handlers, reads fail), so the work stops here and phases 3 and 4 wait for the lead. The
-read did fall from 1,556 ms on the hedge-hold row as the open handlers fell from p50 about 240 to 9, but not near the
-transit fit's prediction of about 150 ms at 10 handlers ("F334 leader drain"), so most of what remains is not the
-handlers [inference]. Raw: `tests/m7/raw/f334-p2/cal/`.
+**The leader held term 2 at 50/s with p99 15 open handlers, 95.9% of commands were answered, and the leader shed
+nothing: the first hosted 50/s on one term.** A batch's first read reached its callee p50 477 ms after issue, against
+the pass line's 100 ms: **pass line missed, flip not met (477 ms vs 1 s).** `group-front`'s flip is the first read
+still about 1 s late with fewer than 20 open handlers; the read fell from 1,556 ms on the hedge-hold row as the
+handlers fell from p50 about 240 to 9 (the lead's ruling, 2026-12-12). "Where the 477 ms goes" below splits it.
+Raw: `tests/m7/raw/f334-p2/cal/`.
 
 | Line (at 50/s for 90 s) | Pass line | Phase 2's build | Hedge-hold row (no front), 50/s |
 | --- | --- | --- | --- |
@@ -305,6 +305,100 @@ handlers [inference]. Raw: `tests/m7/raw/f334-p2/cal/`.
   with `new_sqlite_classes`, as `design/DESIGN.md`, "Stack", already lists it. The second stopped in `users` at 900 of
   960 users ($2.17): `tokens:800` answered "0 of 3 joined" (`claim unanswered`, F158) for about 45 s, past
   `users.mjs`'s five tries, which now wait about 3 minutes. The third ran the row ($3.00, load $0.49).
+
+### Where the 477 ms goes (2026-12-12, $0, from the row's raw data)
+
+**Most of the 477 ms is not time a read spends in flight. It is the leader's clock running behind the callees' clocks
+under load.** On the leader's clock alone, a batch's first read takes p50 43 ms from post to answer, and the callee
+answers it in 0 ms on its own clock. `arrive` subtracts the leader's `posted` from the callee's handler start, two
+machines' `Date.now()`. A Worker's `Date.now()` is the time of the isolate's last I/O and does not move while a turn
+runs [doc: https://developers.cloudflare.com/workers/reference/security-model/, "Step 1"]. So on a busy leader, the
+`posted` stamp lags real time by however long the leader's turns have run since its last I/O, and `arrive` absorbs
+that lag. Split out with `tests/m7/wp4/readsplit.py`:
+
+| A batch's first read, p50 | Idle | Under load (50/s) | Hedge-hold row under load | Clock | Tag |
+| --- | --- | --- | --- | --- | --- |
+| `arrive`, leader post to callee handler start (the pass line's measure) | 21 ms | **477 ms** (522 on this split's dedupe) | 1,618 ms | two machines | [measured] |
+| Leader post to answer (`rtt`) | 10 ms | **43 ms** (p90 234) | 115 ms | leader only | [measured] |
+| Callee handler start to reply | 0 ms | 0 ms (p90 90) | 0 ms | callee only | [measured] |
+| One leg of the round trip, (rtt − callee) / 2 | 5 ms | **20 ms** (p90 106) | 50 ms | from the two above | [inference: equal legs] |
+| Leader clock behind the callee's, ((arrive) − (answered − reply)) / 2 | 14 ms | **484 ms** (p90 632) | 1,522 ms | both | [inference: equal legs] |
+| Lower bound on that lag, the callee's reply less the leader's `answered` (the reply was sent before it was received) | 6 ms (the idle skew) | **439 ms** (p10 313) | 1,444 ms | both | [measured, no assumption past the idle skew] |
+
+- **The offset is the leader's, not a callee's.** It is about the same for `names`, `tokens` and `authz` callees on
+  three sites (531, 536 and 452 ms over all reads) and is about 14 ms for the same callees idle. A slow callee or link
+  would differ by callee, and a fixed clock skew would not appear only under load. Every loaded read has a callee
+  handler start later than the leader's own `answered` stamp, which is impossible on one true clock [measured, 13,556
+  of 13,556 reads; idle 899 of 1,161, within the 14 ms skew].
+- **The lag is the leader isolate's long turns** [inference]. A frozen clock lags by the CPU run since the isolate's
+  last I/O, so a 440 ms lag means the leader's isolate runs long stretches between I/O under 50/s. Its own CPU is not
+  in this row's data: Workers Logs sampled the busy minute (55 of site a's minutes hit the 2,000-event cap), and
+  `docost.jsonl` gives only the class total, 340 CPU-seconds in 07:20 across all of site a's `Member` objects, the
+  `names`, `tokens` and `authz` members included. The followers' `/raft` transit, leader stamp to follower handler
+  start, is p50 220 to 450 ms under the load against 70 idle, the same lag seen on another route [measured].
+
+So the real time from a batch's issue to its first callee is about 20 ms one way, and the reads' real cost is the
+rest of the leader's path. The leader's own stats (10 s polls, p50 of the polls, against the hedge-hold row's):
+
+| Leader, under 50/s, p50 | Phase 2's build | Hedge-hold row | What it is | Tag |
+| --- | --- | --- | --- | --- |
+| Command admission to its entry's append (`queueMs`) | 594 ms | 3,094 ms | the wait below plus the cut, reads and decide | [measured, leader clock] |
+| of which waiting for the entries ahead (`queueSlotMs`) | 486 ms | 1,809 ms | one entry in flight; each cycle about 206 ms | [measured] |
+| of which its own entry's cut, reads and decide (`queuePostMs`) | 76 ms | 1,362 ms | | [measured] |
+| A batch's reads, start to last answer (`depsMs.all`) | 286 ms | 1,360 ms | 15 to 33 reads, rtt growing p50 16 to 157 ms with issue order | [measured] |
+| Quorum round (`roundMs`) | 166 ms | 334 ms | | [measured] |
+| Command admission to its reply (`commitMs`) | 772 ms | 3,109 ms | | [measured] |
+| Front window send, the `/commit_many` held at the leader (`frontBatch.ms`) | 829 ms (p99 1,187) | | the leader's `commitMs` plus transit | [measured, front clock] |
+| The front's window wait | 50 ms at most | | FRONT_WINDOW | [doc, the code] |
+
+The leader appends one entry about every 206 ms (`cycleMs`), 39 entries and 770 commands each 10 s, so a command
+waits about 2.4 entries (`queueSlotMs` 486) before its own. Each entry's dependency reads hold the entry in flight
+for p50 286 ms, which is most of the cycle. The reads within a batch leave in one turn and come back spread out:
+the 30th read answers p50 157 ms after posting against 50 for the first [measured], the leader's isolate taking
+answers one after another while it runs at about full CPU [inference].
+
+**What touches what.**
+- **Phases 3 and 4 touch none of the remaining time.** Phase 3 is leader moves and failures; it keeps the 50/s term
+  hold across transfers, which this row did not test. Phase 4 runs the real 7 GB reads; it measures them, it does not
+  speed them up. Both are still needed for BF-62's gate, which runs on 7 GB members [inference from the plan].
+- **The `/read_many` reserve touches `depsMs.all`.** One call per shard site per batch instead of 15 to 33 would cut
+  the in-batch spread (157 ms at the 30th read) and the leader's per-answer turns, so `depsMs.all` towards one round
+  trip plus the callee's work [inference]. It would shorten the cycle and with it `queueSlotMs`. The plan's reserve
+  trigger, "reads over 0.3 s with the front in", reads 286 ms p50 here: on the line, not over it.
+- **None touches the leader isolate's turn length or the one entry in flight.** The long turns behind the clock lag,
+  and the cycle's serial shape, which is the design's "one entry in flight" rule (AGENTS.md, Invariants), stay as they
+  are in every phase of this plan. `/read_many` would shorten the turns that take answers back, a part of them only.
+- **The pass line measured the wrong thing for this question.** A cross-clock `arrive` under load mostly measures the
+  leader's turn length. The calibration line should be the leader's own `depsMs.all` or `rtt` (both on its clock),
+  or `arrive` corrected by the idle-calibrated offset. On `rtt` the first read passes the 100 ms line (43 ms).
+
+**The 185 front sheds are the front's admission bound at its floor, not the leader's.** All 185 came between 77.8 s
+and 89.0 s of the load, when the front logged `front inbound shed /commit: 256 client handlers open at limit 256`
+[measured, ten lines]. The front's handlers each held p50 877 ms, p90 4.4 s; in the last 20 s the p90 rose to 11 to
+14 s, while its held-outcome loop read 142 and then 188 older tickets one after another at `wait_ms: 0` (at 83.6 s and
+96.0 s). Each read is a leader call in turn, so the commands answered by those reads waited behind the whole run of
+them [measured timing; the causal link is inference]. The front took 7,387 client calls in 107 s, 69 a second with
+`commit_hedged`'s re-sends; at its mean hold of 1.7 s that is about 118 open on average (Little's law), and about 60
+at the p50 hold of 0.9 s. So:
+- the bound is not too tight for 50/s as such: INBOUND_FLOOR 256 is about twice the mean need;
+- what filled it is the serial older reads in the tail. Reading the older tickets at once (one `wait_ms: 0` call each,
+  joined, as the leader's dependency reads are) would keep the tail near the window send's 1.2 s p99, and about 80
+  open at 69 calls a second [inference];
+- raising the front's floor to INBOUND_MAX (640) would also have admitted all 185 at these tails [inference: the peak
+  front concurrency estimated from Workers Logs start times and walls is about 270], but it would hide the tail, not
+  fix it.
+
+**Proposal.** Continue to phase 3, with one $0 change folded into phase 2 first, and leave `/read_many` in reserve:
+1. Phase 2 fix ($0, about half a day): the held-outcome loop reads its older tickets a few at a time (8 [guess])
+   instead of one by one. The leader only counts `/outcome` against its bound and never sheds it, but each read is an
+   open handler while it runs, so 188 at once would put the leader's `clientBound.open` back over 20. The 4/s and 8/s
+   bed arms rerun for the byte, `dup` and early lines only. Correct the calibration's read line
+   to the leader-clock measure above in this plan, so the next hosted row judges what the front changes.
+2. Phase 3 as planned. The term held at 50/s for the first time; phase 3 keeps it through leader moves.
+3. `/read_many` stays the reserve. On the leader's clock, reads sit at the trigger (286 ms against 0.3 s). Phase 4's
+   real 7 GB reads decide it, as the plan already says.
+4. Stop is not supported: the row met every line BF-62 failed on, and the read line it missed is a clock artifact on
+   the measure it used [inference, from the split above].
 
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
