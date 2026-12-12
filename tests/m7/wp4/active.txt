@@ -1,1 +1,1 @@
-none: graft-m7cal F361 rerun torn down 2026-12-12T18:55:15Z, empty read-back
+graft-m7cal /read_many hosted row standing since 2026-12-12T22:20:58Z, build 3abf74a07 (branch f361-readmany), owned by thread T-01a23a72-37e7-7107-be29-01e6ae159c16 (chain service m7rm); tear down by prefix if that orb is unreachable
