@@ -388,17 +388,36 @@ at the p50 hold of 0.9 s. So:
   front concurrency estimated from Workers Logs start times and walls is about 270], but it would hide the tail, not
   fix it.
 
-**Proposal.** Continue to phase 3, with one $0 change folded into phase 2 first, and leave `/read_many` in reserve:
-1. Phase 2 fix ($0, about half a day): the held-outcome loop reads its older tickets a few at a time (8 [guess])
-   instead of one by one. The leader only counts `/outcome` against its bound and never sheds it, but each read is an
-   open handler while it runs, so 188 at once would put the leader's `clientBound.open` back over 20. The 4/s and 8/s
-   bed arms rerun for the byte, `dup` and early lines only. Correct the calibration's read line
-   to the leader-clock measure above in this plan, so the next hosted row judges what the front changes.
-2. Phase 3 as planned. The term held at 50/s for the first time; phase 3 keeps it through leader moves.
-3. `/read_many` stays the reserve. On the leader's clock, reads sit at the trigger (286 ms against 0.3 s). Phase 4's
-   real 7 GB reads decide it, as the plan already says.
-4. Stop is not supported: the row met every line BF-62 failed on, and the read line it missed is a clock artifact on
-   the measure it used [inference, from the split above].
+**The lead's ruling (2026-12-12): the phase 2 fix, then phase 3.**
+1. **The phase 2 fix.** The held-outcome loop reads its older tickets OLDER_READS at a time (8 [guess],
+   `crates/lookup/src/front.rs`) instead of one by one. The leader only counts `/outcome` against its bound and never
+   sheds it, but each read is an open handler while it runs, so 188 at once would put the leader's `clientBound.open`
+   back over 20. It is a new change, not a third try of phase 2 as built. Its bed arms judge the byte, `dup` and early
+   lines only ("The phase 2 fix on the bed" below). Its hosted proof rides on phase 3's row, so there is one row, not two.
+2. **The calibration read line changes measure.** The first read is gated on the leader's own post-to-answer time
+   (`rtt`, 100 ms or less p50), and the cross-clock `arrive` stays a reported diagnostic (`decisions/DECISIONS.md`,
+   "`group-front`"). `depsMs` is not the gate: it measures a whole batch, not the first read. The flip ruling on this
+   row stays "not met".
+3. **Phase 3 as planned**, on top of the fix. The term held at 50/s for the first time; phase 3 keeps it through
+   leader moves.
+4. **`/read_many` stays the reserve.** On the leader's clock, reads sit at the trigger (286 ms against 0.3 s). Phase
+   4's real 7 GB reads decide it.
+5. **The leader's turn length is F360** (`decisions/OPEN-QUESTIONS.md`). Nothing in this plan touches it.
+
+### The phase 2 fix on the bed (2026-12-12): byte, `dup` and early lines hold
+
+**Both arms pass the three lines the lead set for the fix: every 2xx equals the leader's own outcome or differs only
+by later comments, zero `dup` rows, and no older ticket read early.** The throughput lines (answered share, open
+handlers, terms) were **not judged**: the bed's members and edge share one process, and its no-front control sat at
+95% main CPU at 8/s, so the bed cannot say what throughput the fix gives (the lead's ruling, 2026-12-12). They are
+recorded below as information. Raw: `tests/m7/raw/f334-p2/P2c-*`.
+
+| Arm | Byte line | `dup` | Read-back | Early | Older reads (held answers: p50, at most) | Not judged: terms, answered, leader open p50 / p99, main CPU p50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| P2c-4, 4/s | pass: 1,080 equal, 120 `moved` (`comments`, `updated_at`), 0 `notDone` | 0 | 1,200 of 1,200 | 0 of 208 | 113 held: p50 1, at most 9 (P2b-4: p50 1, at most 10) | 1 term, 1,080 of 1,200 (the rest the mix's 422s), 3 / 6, 65% |
+| P2c-8, 8/s | pass: 1,026 equal, 56 `moved`, 0 `notDone`; 1,472 via the front, 135 direct | 0 | 1,141 of 1,141 | 0 of 939 | 96 held: p50 5, at most 85 (P2b-8: p50 28, at most 218) | 5 terms, 1,036 of 2,400, 6 / 89, 96% |
+
+The early rate across the phase 2 rows is now 0 of 2,296 older reads on the bed (P2b and P2c) and 0 of 1,135 hosted.
 
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
@@ -407,7 +426,10 @@ at the p50 hold of 0.9 s. So:
 - **Guards.** A $10 stop on the meter, an EXIT trap that tears the install down, and a 2 h wall-clock self-teardown.
   Expected $6 to $8.
 - **It passes when** all of these hold at 50/s:
-  - the leader's first dependency read of a batch reaches its callee within 100 ms p50 (1.75 s on the trace row);
+  - a batch's first dependency read is answered within 100 ms p50 of its post, on the leader's clock (`rtt` in
+    `tests/m7/wp4/readsplit.py`; 43 ms on phase 2's row). The callee-clock `arrive` (1.75 s on the trace row, 477 ms
+    on phase 2's) is reported beside it and not gated: under load it measures the leader's frozen clock ("Where the
+    477 ms goes", the lead's ruling, 2026-12-12);
   - the leader's `clientBound.open` is under 20 at p99;
   - term 2 holds with no leader change;
   - at least 95% of commands are answered.

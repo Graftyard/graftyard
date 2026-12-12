@@ -192,6 +192,11 @@ pub const FRONT_WINDOW: Duration = Duration::from_millis(50);
 /// next one [guess]: the bytes at about one held handler's worth on the leader (INBOUND_MAX's 100 KB a handler).
 pub const BATCH_MAX: usize = 64;
 pub const BATCH_BYTES: usize = 100_000;
+/// How many older tickets a front's held-outcome loop reads at once at `wait_ms: 0` after a held answer (`Outcomes`)
+/// [guess]. One at a time, the calibration row's runs of 142 and 188 held their commands 11 to 14 s and filled the
+/// front's bound (`tests/m7/results/f334-front-plan.md`, "Where the 477 ms goes"); every read is an open handler on the
+/// leader while it runs, so all at once would put its `clientBound.open` back over 20.
+pub const OLDER_READS: usize = 8;
 
 /// Whether a `/commit` body may share a `/commit_many`: a restore's re-apply never does, since a gated voter takes it
 /// only as its own `/commit` (`decisions/DECISIONS.md`, "`group-front`"), and neither does a body past
@@ -531,11 +536,14 @@ impl Outcomes {
                 let early = waits.borrow().early;
                 #[cfg(feature = "test-faults")]
                 let n = older.len();
-                for t in older {
-                    let r = Read::of(ask(&t, 0).await, t.term);
-                    waits.borrow_mut().record(t.seq, &r, true);
-                    if r != Read::Pending {
-                        answer(t.seq, r);
+                for part in older.chunks(OLDER_READS) {
+                    let rs = futures_util::future::join_all(part.iter().map(|t| ask(t, 0))).await;
+                    for (t, r) in part.iter().zip(rs) {
+                        let r = Read::of(r, t.term);
+                        waits.borrow_mut().record(t.seq, &r, true);
+                        if r != Read::Pending {
+                            answer(t.seq, r);
+                        }
                     }
                 }
                 // Test installs: each held answer's older reads and how many were still pending (`Waits::early`).

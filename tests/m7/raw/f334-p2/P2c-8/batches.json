@@ -1,0 +1,1 @@
+{"leaderOpen": {"n": 32, "p50": 6, "p99": 89, "max": 89}, "windows": 836, "commands": 2340, "how": {"one": 452, "many": 384}, "perWindow": {"p50": 1, "p99": 36, "max": 64}, "sendMs": {"p50": 1873, "p99": 6136}, "olderReads": 939, "early": 0, "earlyShare": 0.0}
