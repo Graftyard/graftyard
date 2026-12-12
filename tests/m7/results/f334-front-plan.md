@@ -86,7 +86,7 @@ bed"). It proves the wiring, the handler counts and the CPU half. The calibratio
 | --- | --- | --- | --- | --- |
 | 0. Design and bed | The DESIGN and DECISIONS edits below; `scripts/cost.py` for the fronts' requests and duration; `tests/frontbed/` as fullbed plus a second workerd with an empty front script; a baseline of today's build | Today's build on the two-process bed matches F0 and F1 (one term, answered share within 5 points). `cpumain.sh` reads each process's main thread separately | A harness that runs both scripts in one process shows one thread at the sum of the two, so the per-process CPU check fails | 3 |
 | 1. Pass-through front | `GroupFront` class and script, `FRONT_<site>` bindings on the edge, routing by the cached leader, fallback to `commit_hedged`. Each command sent as its own `/commit` and held as the edge holds it today (no batching yet) | F1's knobs at 4/s through the front: (a) one term, at least 90% answered; (b) **hard line:** the edge's body for every 2xx through the front equals the edge's render of the leader's own outcome for that request id, read afterwards; (c) **hard line:** zero BF-12 `dup` rows; (d) the front reset every 30 s by a test fault: every command answered, the clients' acknowledged comments all read back, zero `dup` | A front that mints a new request id on re-send makes `dup` rows; one that answers before the leader's outcome fails (d)'s read-back; one with no fallback 503s while reset | 5 |
-| 2. Batching | Batched `/commit_many` per FRONT_WINDOW (50 to 100 ms), the per-command relay of `results`, the fallbacks to `/commit`, and the front's own admission | (a) At 4/s on F1's knobs: the leader's open client-marked handlers (`clientBound.open`) at p99 4 or fewer, against hundreds without the front; answered at least F1's 100%; the (b) and (c) hard lines of phase 1 still hold. (b) At 8/s, the rate where today's build moved leadership 10 times with 49% 503s on this bed: one term, at least 90% answered, the leader's main thread under 95%. (c) Both windows (50 and 100 ms) at 8/s; the plan keeps the one with the higher answered share | A front that still holds one leader call per command keeps `clientBound.open` in the hundreds. One that drops or reorders a batch's results fails the byte line. One that never flushes a partial window stalls at 4/s | 7 |
+| 2. Batching | Batched `/commit_many` per FRONT_WINDOW (50 ms), the per-command relay of `results`, the fallbacks to `/commit`, the front's own admission, and one held `/outcome` per leader for the window's `admitted` tickets (the lead's rerun ruling, 2026-12-12) | (a) At 4/s on F1's knobs: the leader's open client-marked handlers (`clientBound.open`) at p99 4 or fewer, every command answered, the byte and `dup` hard lines of phase 1 held. (b) At 8/s: one term, at least 90% answered, `clientBound.open` p99 under 20. The leader's main thread is information only on this bed: the edge shares its process, and the no-front control sat at 95% at 8/s. The calibration row judges CPU and the flip | A front that still holds one leader call per command keeps `clientBound.open` in the tens. One that drops or reorders a batch's results fails the byte line. One that takes an unresolved older ticket as done fails the read-back line. One that never flushes a partial window stalls at 4/s | 7 |
 | Calibration row (hosted, after phase 2) | Phase 2's build on graft-m7cal's shape, 50/s for 90 s on a 0.45 GB member | Pass lines below. **On a failed flip, stop and bring the lead the trace before phase 3** | | 0.5 |
 | 3. Leader moves and failures | The front follows the leader to its new site: it answers `noFront` when the leader is elsewhere, and the edge re-routes. Re-sends on `NotLeader`. Simulator: a client model through a front in `crates/raft/tests/sim.rs`, with a front reset mid-batch, a leader change under a front and a front on a lost site, over the 2,000-seed sweep. Lifeboat and evaluation keep the front off, so the edge goes direct | (a) Transfer the leader every 60 s during a 4/s load: each transfer is followed within 2 s by commands answered from the new leader, and **(hard line)** zero `dup` rows. (b) Stop the front process mid-load: the edge falls back, at least 90% answered over the minute. The simulator's linearizability check passes on every seed | A front that keeps sending to the old leader stalls after a transfer, and the answered share falls under the line. One that re-sends without the id duplicates, and the simulator fails | 5 |
 | 4. Real reads at the 7 GB storage stand-in | No new mechanism. Reads come off the stand-in (`d` off) and run for real, with storage at `c30+1000,a80-700`. The plants for phases 1 to 3 (480 to 482). edgeboot, both modes. evalbed once to show the evaluation bundle unchanged | At 4/s and 8/s: one term, follower transit p99 under 1 s, at least 90% answered, and the leader's real first dependency read reaching its callee within 100 ms p50 (`/deps_log`, `entrytrace.py`), against today's build on the same bed at 8/s | A front that queues commands past their window makes reads fine but answers fall; one that leaves handlers on the leader fails the 8/s line | 3 |
@@ -203,9 +203,11 @@ bed's log holds 74 `inbound shed /commit_many` and 42 `inbound shed /commit` lin
 
 **The bed confounds the CPU line.** The members and the edge share port 8851's process, so "main CPU" is edge plus
 members, and the control was already at 95%. Phase 2's CPU line cannot pass on this bed at 8/s whatever the front
-does. The handler and answered lines are the ones that read the front.
+does. The handler and answered lines are the ones that read the front. The lead made the CPU line information only
+on this bed and left CPU and the flip to the calibration row (the phase 2 row above).
 
-**What would fix it, for the lead to choose.**
+**What would fix it.** The lead chose option 1 (2026-12-12), built so it is correct even when tickets resolve out of
+order; "The rerun with one held outcome per leader" below has its results.
 1. **One held outcome per leader, in the front.** A leader commits entries in order, so the front holds one `/outcome`
    on the newest ticket it is waiting for. When that answers, every older ticket of the same term is done
    [inference, to check against `Member::outcome` before building], and the front asks for each
@@ -218,6 +220,56 @@ does. The handler and answered lines are the ones that read the front.
 3. **Run the calibration row as built.** Hosted, the edge runs in its own isolates, so the CPU confound goes away.
    But the per-command outcome calls would hold the hosted leader too, and the row would likely fail as a phase 2
    defect, not test the flip.
+
+## The rerun with one held outcome per leader (2026-12-12): both lines fail again, and the work stops
+
+**Option 1 fails the 4/s handler line and the 8/s lines, so the work stops under the lead's rule: no third try.**
+The leader-order assumption held on every read: 0 of 1,149 older reads found a ticket still pending. At 4/s the
+leader took no `/outcome_by_request` at all, but its open handlers still reached p99 7 against the line's 4. At 8/s
+the group changed leader five times. After each change, commands fell back to their own path, and the per-command
+outcome calls came back at about the first try's rate. Raw: `tests/m7/raw/f334-p2/P2b-*` (`routes.json` holds each
+voter's route counts since its object started; `batches.log.gz` now also holds the `frontOutcomes` lines).
+
+| Arm | Terms | Answered | 503 | cmd p50 / p99 ms | Leader open p50 / p99 | Main CPU p50 / p90 | Held answers: older reads, early | Byte and dup lines |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P2b-4, 4/s, 50 ms | 1 | 1,080 of 1,200 (the 120 are the mix's 422s) | 0 | 1,720 / 4,635 | 3 / 7 | 67% / 75% | 92: 194 reads, 0 early | pass, 1,080 equal, 120 `moved`, read-back 1,200 of 1,200 |
+| P2b-4-down, 4/s, no front | 2 | 1,080 of 1,200 | 0 | 1,674 / 2,876 | 4 / 10 | 66% / 76% | | control |
+| P2b-8, 8/s, 50 ms | 7 | 1,140 of 2,400 (47.5%) | 1,082 | 24,505 / 70,398 | 10 / 50 | 96% / 99% | 23: 955 reads (p50 28, at most 218), 0 early | pass, 1,422 via the front and 150 direct, 1,101 equal, 67 `moved`, read-back 1,241 of 1,241 |
+
+The leader's calls by route, counted since its object started:
+
+| Arm, leader | `/commit` | `/commit_many` | `/outcome` | `/outcome_by_request` |
+| --- | --- | --- | --- | --- |
+| P2b-4, term 29 (no change) | 735 | 226 | 442 | 0 |
+| P2b-4-down, term 36 | 1,164 | 0 | 485 | 0 |
+| P2b-8, term 35's leader | 322 | 144 | 1,126 | 1,195 |
+| P2b-8, the other former leader | 371 | 217 | 1,075 | 418 |
+| P2-8-w50 (first try), term 23 | 221 | 320 | 1,352 | 1,731 |
+
+- **(a) at 4/s fails its handler line.** One term, every command answered, the byte and `dup` lines held, and no
+  `/outcome_by_request`. But the leader's open handlers were p99 7, over the line's 4, against 10 without the front.
+  The windows held a mean 3.4 leader calls, and at 4/s a 50 ms window still holds one command three times in four,
+  so most sends are a held `/commit` of one command.
+- **(b) at 8/s fails.** 47.5% answered against the 90% line, five leader changes (the members logged 5 step-downs on
+  `CommitErrors`'s rule and 2 on `Confirm`'s), the main thread at 96%. Until the first change, 45 s into the load, the leader held 11 to 14 open
+  handlers, under the line's 20. After it, p50 10 and p99 50.
+- **The per-command outcome calls came back after the changes** [measured counts; inference for the mechanism]. A
+  held wait that finds `NotLeader` or a new term sends each of its commands back to `commit_hedged`'s own `/outcome`
+  under the same request id, as the lead's rule requires, and each `NotLeader` lookup asks `/outcome_by_request`.
+  Per send, term 35's leader took 2.4 `/outcome` and 2.6 `/outcome_by_request` calls, against 2.5 and 3.2 in the first
+  try. So once the group changed leader under load, the front held about as many leader handlers per command as
+  before.
+- **The older reads run one after another.** At 8/s a held answer was followed by p50 28 and at most 218 reads at
+  `wait_ms: 0`, each a leader call in turn, so a ticket near the end waited for every read before it. 150 commands
+  went direct after FRONT_WAIT (61 s) with no answer from their front.
+- **The order held.** No read found an older ticket pending, at either rate. It is used for speed only: the code
+  keeps an unresolved ticket waiting and re-arms on the newest one, and plant481 kills the builds that take an
+  unresolved older ticket as done or drop the term check.
+
+**Where this leaves phase 2.** The front removes the per-command outcome calls only while the leader stays put, and
+on this bed a saturated shared process moves the leader at 8/s. Whether the hosted leader, with the edge in its own
+isolates, stays put long enough for the front to hold is what the calibration row below would show. The lead decides
+whether to run it on this build, which fails its bed lines, or to stop phase 2.
 
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 

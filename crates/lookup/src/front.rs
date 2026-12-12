@@ -252,11 +252,22 @@ pub struct Batch {
     sites: SiteTable,
     window: Duration,
     open: RefCell<HashMap<(SiteId, String), Waiting>>,
+    outcomes: Rc<Outcomes>,
 }
 
 impl Batch {
     pub fn new(env: Env, sites: SiteTable, window: Duration) -> Rc<Batch> {
-        Rc::new(Batch { env, sites, window, open: RefCell::default() })
+        Rc::new(Batch { env, sites, window, open: RefCell::default(), outcomes: Rc::default() })
+    }
+
+    /// An `admitted` command's ticket answer from `target`, through this front's single held `/outcome` for that
+    /// leader (`Outcomes`): `Read::Done` with the answer `/outcome` gives, or `Read::Own` when the command must ask
+    /// for itself.
+    pub(crate) async fn outcome(self: &Rc<Self>, target: &Target, ticket: &Value) -> Read {
+        match Ticket::read(ticket) {
+            Some(t) => self.outcomes.wait(self, target, t).await,
+            None => Read::Own,
+        }
     }
 
     /// One command's `/commit` send to `t`, as part of the window open for `t` (opening one when none is): answered
@@ -328,6 +339,215 @@ impl Batch {
         let _ = how;
         for (tx, r) in txs.into_iter().zip(rs) {
             let _ = tx.send(r);
+        }
+    }
+}
+
+/// A leader ticket as its `admitted` answer and `/outcome` body carry it: `{"term", "boot", "seq"}`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Ticket {
+    pub term: u64,
+    pub boot: String,
+    pub seq: u64,
+}
+
+impl Ticket {
+    pub fn read(v: &Value) -> Option<Ticket> {
+        Some(Ticket {
+            term: v.get("term")?.as_u64()?,
+            boot: v.get("boot")?.as_str()?.to_string(),
+            seq: v.get("seq")?.as_u64()?,
+        })
+    }
+
+    fn json(&self) -> Value {
+        json!({ "term": self.term, "boot": self.boot, "seq": self.seq })
+    }
+}
+
+/// One leader's waiting tickets in a front (`Outcomes`): which one the single held `/outcome` waits on, and what
+/// each read did to them. Pure, so the rule is tested natively; `Outcomes::run` does the calls.
+///
+/// The held wait is always on the newest ticket still unresolved. When it answers, every older ticket is read once
+/// with `wait_ms: 0`, a call the leader answers from its resolved tickets without holding a handler. A leader
+/// resolves its tickets in seq order nearly always, because it cuts each entry from its admission lanes in the order
+/// it took the commands, appends one entry at a time and resolves an entry's tickets when it applies it
+/// (`decisions/DECISIONS.md`, "`group-front`"). That order is only used for speed: a ticket still pending after its
+/// read stays waiting, and the next held wait goes on the newest unresolved one, so no ticket is dropped or taken as
+/// done unread. `early` counts reads that found an older ticket still pending, the rate that measures the order.
+#[derive(Debug, Default)]
+pub struct Waits {
+    /// Unresolved tickets of this leader's leadership (term, boot), by seq.
+    pending: std::collections::BTreeMap<u64, Ticket>,
+    /// The (term, boot) every waiting ticket shares: a ticket of another leadership is not this waiter's.
+    lead: Option<(u64, String)>,
+    pub early: u64,
+    pub read: u64,
+}
+
+/// What a front's outcome read answered for one ticket.
+#[derive(Debug, PartialEq)]
+pub enum Read {
+    /// `{"done": ..}` or `{"error": ..}`: the ticket's answer, given to its command as `/outcome` would have.
+    Done(Value),
+    /// `{"pending": ..}`: still in the leader's queue.
+    Pending,
+    /// No usable answer (no answer, an error status, an unreadable body) or `NotLeader`: the command goes back to its
+    /// own per-command path, which asks `/outcome` itself under the same request id.
+    Own,
+}
+
+impl Read {
+    /// A `/outcome` answer for a ticket of `term`: `done` naming `notLeader`, an `error`, or a `pending` ticket of
+    /// another term is `Own`, so a term change never resolves a command here.
+    pub fn of(r: Option<(u16, Value)>, term: u64) -> Read {
+        let Some((200, v)) = r else { return Read::Own };
+        if let Some(p) = v.get("pending") {
+            return if p.get("term").and_then(Value::as_u64) == Some(term) { Read::Pending } else { Read::Own };
+        }
+        if v.pointer("/done/notLeader").is_some() || v.pointer("/error/notLeader").is_some() {
+            return Read::Own;
+        }
+        if v.get("done").is_some_and(|d| !d.is_null()) || v.get("error").is_some() {
+            return Read::Done(v);
+        }
+        Read::Own
+    }
+}
+
+impl Waits {
+    /// Takes `t` to wait on; false when it belongs to another leadership than the tickets already waiting, which
+    /// then goes its own per-command path.
+    pub fn add(&mut self, t: Ticket) -> bool {
+        let lead = (t.term, t.boot.clone());
+        if self.pending.is_empty() {
+            self.lead = Some(lead);
+        } else if self.lead.as_ref() != Some(&lead) {
+            return false;
+        }
+        self.pending.insert(t.seq, t);
+        true
+    }
+
+    /// The ticket the single held wait goes on: the newest unresolved one.
+    pub fn newest(&self) -> Option<&Ticket> {
+        self.pending.values().next_back()
+    }
+
+    /// The tickets older than `seq`, oldest first: what a held wait's answer has each read once with `wait_ms: 0`.
+    pub fn older(&self, seq: u64) -> Vec<Ticket> {
+        self.pending.range(..seq).map(|(_, t)| t.clone()).collect()
+    }
+
+    /// Records one ticket's read: resolved (`Done` or `Own`) leaves the waiter; `Pending` stays, and counts as early
+    /// when it was read because a newer ticket answered.
+    pub fn record(&mut self, seq: u64, r: &Read, after_newer: bool) {
+        self.read += u64::from(after_newer);
+        match r {
+            Read::Pending => self.early += u64::from(after_newer),
+            Read::Done(_) | Read::Own => {
+                self.pending.remove(&seq);
+            }
+        }
+    }
+
+    /// Every waiting ticket: on a held wait that found no leader, each goes its own path.
+    pub fn drain(&mut self) -> Vec<Ticket> {
+        std::mem::take(&mut self.pending).into_values().collect()
+    }
+}
+
+type Answers = Rc<RefCell<HashMap<u64, oneshot::Sender<Read>>>>;
+/// One leader member's waiting tickets, their commands' answer channels, and whether its loop runs.
+type Leader = (Rc<RefCell<Waits>>, Answers, bool);
+
+/// A front's single held `/outcome` per leader member (`Waits`): every `admitted` command of that leader waits here
+/// for its ticket instead of holding its own `/outcome` on the leader.
+#[derive(Default)]
+pub struct Outcomes {
+    /// Per leader member: its waiting tickets and their commands' answer channels, and whether the loop runs.
+    by: RefCell<HashMap<(SiteId, String), Leader>>,
+}
+
+impl Outcomes {
+    /// `t`'s answer from `target`, read through the leader's single held wait; `Read::Own` when this waiter cannot
+    /// hold it (another leadership's ticket) or the leader stopped answering for it.
+    async fn wait(self: &Rc<Self>, b: &Rc<Batch>, target: &Target, t: Ticket) -> Read {
+        let key = (target.site, target.do_name.clone());
+        let (tx, rx) = oneshot::channel();
+        let start = {
+            let mut by = self.by.borrow_mut();
+            let (waits, answers, running) = by.entry(key.clone()).or_default();
+            if !waits.borrow_mut().add(t.clone()) {
+                return Read::Own;
+            }
+            answers.borrow_mut().insert(t.seq, tx);
+            !std::mem::replace(running, true)
+        };
+        if start {
+            worker::wasm_bindgen_futures::spawn_local(self.clone().run(b.clone(), target.clone()));
+        }
+        rx.await.unwrap_or(Read::Own)
+    }
+
+    /// The loop for one leader member: hold `/outcome` on the newest waiting ticket; on its answer read each older
+    /// one at `wait_ms: 0`, answer every ticket that resolved, and go again while any wait.
+    async fn run(self: Rc<Self>, b: Rc<Batch>, target: Target) {
+        let key = (target.site, target.do_name.clone());
+        let Some((waits, answers)) = self.by.borrow().get(&key).map(|(w, a, _)| (w.clone(), a.clone())) else {
+            return;
+        };
+        let bind = Bindings { env: &b.env, sites: &b.sites };
+        let ask = |t: &Ticket, wait_ms: u64| {
+            let body = json!({ "ticket": t.json(), "wait_ms": wait_ms }).to_string();
+            let deadline = Duration::from_millis(wait_ms + 1_000);
+            let (bind, target) = (&bind, &target);
+            async move {
+                post_by(bind, target.site, &target.do_name, "/outcome", body.as_bytes(), deadline, SentBy::Ask).await
+            }
+        };
+        let answer = |seq: u64, r: Read| {
+            if let Some(tx) = answers.borrow_mut().remove(&seq) {
+                let _ = tx.send(r);
+            }
+        };
+        loop {
+            let Some(newest) = waits.borrow().newest().cloned() else { break };
+            let r = Read::of(ask(&newest, 10_000).await, newest.term);
+            if r == Read::Own {
+                // No leader answer for its newest ticket: every waiting command goes its own path.
+                let all = waits.borrow_mut().drain();
+                for t in all {
+                    answer(t.seq, Read::Own);
+                }
+                break;
+            }
+            let resolved = r != Read::Pending;
+            waits.borrow_mut().record(newest.seq, &r, false);
+            if resolved {
+                answer(newest.seq, r);
+                let older = waits.borrow().older(newest.seq);
+                #[cfg(feature = "test-faults")]
+                let early = waits.borrow().early;
+                #[cfg(feature = "test-faults")]
+                let n = older.len();
+                for t in older {
+                    let r = Read::of(ask(&t, 0).await, t.term);
+                    waits.borrow_mut().record(t.seq, &r, true);
+                    if r != Read::Pending {
+                        answer(t.seq, r);
+                    }
+                }
+                // Test installs: each held answer's older reads and how many were still pending (`Waits::early`).
+                #[cfg(feature = "test-faults")]
+                if n > 0 {
+                    let e = waits.borrow().early - early;
+                    console_log!("{}", json!({ "frontOutcomes": { "site": target.site.0, "older": n, "early": e } }));
+                }
+            }
+        }
+        if let Some((_, _, running)) = self.by.borrow_mut().get_mut(&key) {
+            *running = false;
         }
     }
 }
@@ -436,6 +656,59 @@ mod tests {
         let big =
             format!(r#"{{"rid":"01A","cmd":{{"push":"{}"}}}}"#, "a".repeat(graftyard_raft::admit::INLINE_MAX_HOT));
         assert!(!batchable(big.as_bytes()));
+    }
+
+    fn ticket(term: u64, seq: u64) -> Ticket {
+        Ticket { term, boot: "7".into(), seq }
+    }
+
+    /// The held wait is always on the newest unresolved ticket. An older ticket still pending after the newer answered
+    /// stays waiting and counts as early; it is never answered unread, and the next held wait covers it.
+    #[test]
+    fn an_older_ticket_still_pending_stays_waiting_and_is_counted() {
+        let mut w = Waits::default();
+        for seq in [3, 5, 4] {
+            assert!(w.add(ticket(9, seq)));
+        }
+        assert_eq!(w.newest().map(|t| t.seq), Some(5));
+        assert_eq!(w.older(5).iter().map(|t| t.seq).collect::<Vec<_>>(), [3, 4]);
+        let done = |seq: u64| Read::Done(json!({ "done": { "ok": seq } }));
+        w.record(5, &done(5), false);
+        w.record(3, &done(3), true);
+        w.record(4, &Read::Pending, true);
+        assert_eq!((w.read, w.early), (2, 1));
+        assert_eq!(w.newest().map(|t| t.seq), Some(4), "the pending older ticket is the next held wait");
+        assert!(w.add(ticket(9, 8)));
+        assert_eq!(w.newest().map(|t| t.seq), Some(8));
+        w.record(8, &done(8), false);
+        w.record(4, &done(4), true);
+        assert_eq!(w.newest(), None);
+        assert_eq!(w.early, 1);
+    }
+
+    /// A ticket of another leadership is never held with this one's, and a read that names another term or
+    /// `NotLeader` resolves nothing here: the command goes back to its own path under its request id.
+    #[test]
+    fn a_term_change_never_resolves_a_command_through_the_shared_wait() {
+        let mut w = Waits::default();
+        assert!(w.add(ticket(9, 3)));
+        assert!(!w.add(ticket(10, 1)), "a later term's ticket");
+        assert!(!w.add(Ticket { term: 9, boot: "8".into(), seq: 4 }), "a restarted leader's ticket");
+        let pending = |term: u64| Some((200, json!({ "pending": { "term": term, "boot": "7", "seq": 3 } })));
+        assert_eq!(Read::of(pending(9), 9), Read::Pending);
+        assert_eq!(Read::of(pending(10), 9), Read::Own);
+        let nl = json!({ "done": { "notLeader": { "leader": 2 } } });
+        assert_eq!(Read::of(Some((200, nl)), 9), Read::Own);
+        let nl = json!({ "error": { "notLeader": { "leader": null } } });
+        assert_eq!(Read::of(Some((200, nl)), 9), Read::Own);
+        assert_eq!(Read::of(None, 9), Read::Own);
+        assert_eq!(Read::of(Some((503, json!({ "done": {} }))), 9), Read::Own);
+        let done = json!({ "done": { "ok": { "index": 4 } }, "meta": { "term": 9 } });
+        assert_eq!(Read::of(Some((200, done.clone())), 9), Read::Done(done));
+        let err = json!({ "error": { "stale": { "until": 1 } } });
+        assert_eq!(Read::of(Some((200, err.clone())), 9), Read::Done(err));
+        w.record(3, &Read::Own, false);
+        assert!(w.add(ticket(10, 1)), "an empty waiter takes the next leadership");
     }
 
     /// The request carries the edge's body and first send as they were, so the front sends the leader the same bytes.

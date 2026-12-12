@@ -2985,9 +2985,10 @@ where
     }
 }
 
-/// `receipt` with no ask (`Hooks::lean`): the send's 200 is the reply, an error status is reported, and a send with
-/// no answer by RECEIPT_OPEN is sent again, reported only when the member is not `busy`, as `receipt` ends a send.
-#[cfg(any(test, feature = "test-faults"))]
+/// `receipt` with no ask (`Hooks::lean`, or a group front's window, which holds one call for many sends): the send's
+/// 200 is the reply, an error status is reported, and a send with no answer by RECEIPT_OPEN is sent again under the
+/// same request id, which the leader joins to its ticket or row, reported only when the member is not `busy`, as
+/// `receipt` ends a send.
 async fn send_only(send: impl Future<Output = Option<(u16, Value)>>, busy: impl Fn() -> bool) -> Receipt {
     match send.await {
         Some((200, v)) => Receipt::Reply(v),
@@ -3092,14 +3093,19 @@ pub(crate) async fn commit_hedged_via(
         prev = Some(t.clone());
         note(json!({ "send": t.site.0, "name": t.do_name, "why": why }));
         #[cfg(not(any(test, feature = "test-faults")))]
-        let send = front::send_commit(b, &t, first.take().unwrap_or(body), batch);
+        let sent: &[u8] = first.take().unwrap_or(body);
         #[cfg(any(test, feature = "test-faults"))]
-        let sent: std::borrow::Cow<[u8]> = match first.take().unwrap_or(body) {
+        let held: std::borrow::Cow<[u8]> = match first.take().unwrap_or(body) {
             s if lean => held_body(s).into(),
             s => s.into(),
         };
         #[cfg(any(test, feature = "test-faults"))]
-        let send = front::send_commit(b, &t, &sent, batch);
+        let sent: &[u8] = &held;
+        // A front's window holds the send for many commands, so no `/outcome_by_request` ask goes out while it is
+        // open: each would hold a leader handler per command, which the window exists to remove. A lost reply is
+        // sent again under the same request id, which the leader joins to its ticket or row.
+        let windowed = batch.filter(|_| front::batchable(sent));
+        let send = front::send_commit(b, &t, sent, windowed);
         let ask = || {
             let (t, note) = (&t, &note);
             async move {
@@ -3123,13 +3129,14 @@ pub(crate) async fn commit_hedged_via(
             }
         };
         #[cfg(any(test, feature = "test-faults"))]
-        let r = if lean {
+        let alone = lean || windowed.is_some();
+        #[cfg(not(any(test, feature = "test-faults")))]
+        let alone = windowed.is_some();
+        let r = if alone {
             send_only(send, || busy(chain, t.site, term, now_ms())).await
         } else {
             receipt(send, ask, || busy(chain, t.site, term, now_ms()), Delay::from).await
         };
-        #[cfg(not(any(test, feature = "test-faults")))]
-        let r = receipt(send, ask, || busy(chain, t.site, term, now_ms()), Delay::from).await;
         let v = match r {
             Receipt::Reply(v) => v,
             Receipt::Missed { report: false } => {
@@ -3196,8 +3203,21 @@ pub(crate) async fn commit_hedged_via(
         }
         let mut done = v.get("done").cloned();
         if let Some(ticket) = v.get("admitted") {
+            // Through a front: its one held `/outcome` for this leader answers the ticket, and only a ticket it gives
+            // back (`Read::Own`: no leader answer, `NotLeader`, another term) asks for itself below.
+            let shared = match batch {
+                Some(q) => match q.outcome(&t, ticket).await {
+                    front::Read::Done(o) => Some(o),
+                    _ => None,
+                },
+                None => None,
+            };
             let req = json!({ "ticket": ticket, "wait_ms": 10_000 }).to_string();
-            match post_within(b, t.site, &t.do_name, "/outcome", req.as_bytes(), Duration::from_secs(11)).await {
+            let asked = match shared {
+                Some(o) => Some((200, o)),
+                None => post_within(b, t.site, &t.do_name, "/outcome", req.as_bytes(), Duration::from_secs(11)).await,
+            };
+            match asked {
                 Some((200, o)) if o.get("error").is_some() => return Err(Ok(o["error"].clone())),
                 Some((200, o)) if !readable(&o, &["done", "pending"]) => return Err(Ok(unreadable())),
                 Some((200, o)) => done = o.get("done").cloned(),

@@ -16950,3 +16950,42 @@ So a front on N+1 talks only to N leaders' existing routes, and no `FormatsEnabl
 - If a hosted row shows `kind=copy` invocations past 20 s of CPU, lower `COPY_BUDGET_MS` toward 20 s and look again at the 45 seeds 20 s fails.
 - If a row logs `leased` on `kind=copy` lines more than occasionally, copy invocations outlast their minute: the budget is too long for the wall time a copy's last part takes.
 - If the feed side's trim lags so that `state/copy`'s `done` grows past a few thousand, the copy side is outrunning the feed side's passes: trim in every feed pass's final write as well.
+
+### `front-outcome-wait`: a front holds one `/outcome` per leader member for its windows' `admitted` tickets and reads the older ones at `wait_ms: 0`, 2026-12-12
+
+**Status.** Built at $0 on `f334-front-p2` on the lead's ruling of 2026-12-12 (T-01a17bda, option 1 of `tests/m7/results/f334-front-plan.md`, "Phase 2 on the bed"). Its bed rerun failed phase 2's 4/s handler line and both 8/s lines ("The rerun with one held outcome per leader"), so phase 2 stops for the lead's decision and nothing of it is merged. It amends `group-front`'s "What the front does".
+
+**Decision.**
+- **One held wait per leader member.** Each `admitted` result of a windowed `/commit_many` waits in the front (`Outcomes`, `crates/lookup/src/front.rs`) instead of holding its own `/outcome` on the leader. The front holds one `/outcome` (10 s) on the newest unresolved ticket of that leader's (term, boot).
+- **The older tickets are read, never assumed.** When the held wait answers, the front reads every older waiting ticket once with `wait_ms: 0`. A `done` or `error` answer goes to its command as `/outcome` would have given it. A `pending` of the same term stays waiting, counts as `early`, and the next held wait goes on the newest ticket still unresolved. No ticket is dropped or taken as done unread.
+- **A term change goes back to the command's own path.** `NotLeader`, a `pending` of another term, a ticket of another leadership, an error status, or no answer makes the command ask its own `/outcome` under the same request id (`Read::Own`), so the request-id join stays the duplicate guard.
+- **No `/outcome_by_request` while the window holds the send.** A windowed send uses `send_only`; the per-command receipt asks start only on the fallback path.
+- **Log lines.** Each held answer writes one test-faults `frontOutcomes` line with `older` (reads made) and `early` (reads that found a ticket pending).
+
+**Why the order holds when it does.** A leader resolves its tickets in seq order nearly always:
+- it takes commands into its admission lanes in the order they arrive and gives each its seq there;
+- it appends one entry at a time, cut from those lanes in order, and a group has one entry in flight;
+- it resolves an entry's tickets when it applies that entry (`Member::resolve`, `crates/raft/src/member/leader.rs`).
+So when the newest ticket answers, its entry has applied, and every older ticket's entry applied before it.
+
+**Where the order can fail.**
+- Lanes are cut by class: Human and MergeQueue before Agent and Bot (`crates/raft/src/admit.rs`), so an older Agent or Bot ticket can wait past a newer Human one. An entry's cap can also leave an older command for the next entry.
+- A leader that restarts or steps down answers `NotLeader` for every ticket of the old (term, boot).
+- A ticket pruned from `Lead::done` (DONE_KEEP, DONE_BYTES, OUTCOME_KEEP of 15 s) answers `NotLeader` too.
+Each of these is read, not guessed: the first stays `pending` and waits, the other two go `Own`.
+
+**What it beat.**
+- **Taking the older tickets as done when the newest answers.** Correct only while the order holds; plant481 kills that build.
+- **A new `/outcomes` route.** A format version and a two-release gate (`group-front`, "What it beat").
+- **Running the calibration row on the first try's build.** Its per-command outcome calls would hold the hosted leader too.
+
+**Evidence.** [measured, the $0 bed, `tests/m7/raw/f334-p2/P2b-*`]
+- The order: 0 early of 194 older reads at 4/s and 0 of 955 at 8/s.
+- The routes: at 4/s with one term the leader took 0 `/outcome_by_request` and 442 `/outcome` for 961 sends. At 8/s with five leader changes, term 35's leader took 2.4 `/outcome` and 2.6 `/outcome_by_request` per send, against 2.5 and 3.2 in the first try: after a change the commands fell back to their own path.
+- The lines: 4/s held one term and every command with the byte and `dup` lines, but leader open p99 7 against 4. 8/s answered 47.5% against 90%, open p99 50 against 20.
+- `crates/lookup` unit tests on `Waits` and `Read::of`; `tests/m0carried/plant481.py`'s mutants for an unresolved older ticket taken as done and for the term check dropped.
+
+**Flip.**
+- If any row logs `early` above a few percent, the order is not the common case: hold one wait per lane class, or drop the older reads for the per-command `/outcome`.
+- If the calibration row, hosted, holds one term at 50/s and the leader's open handlers stay under 20, the bed's failure was its shared process moving the leader, and this stays.
+- If a leader change still brings back the per-command calls hosted, the fallback needs its own batching (one held wait on the new leader for the fallen-back tickets) before phase 3.

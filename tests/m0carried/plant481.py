@@ -4,7 +4,9 @@
 handed to the wrong command, a reply's `meta` dropped, a short `results` read as if it matched, an unreadable answer
 taken as each command's instead of sent again one by one, a batch-wide shed not given to each command, a missed
 `/commit_many` answered for each instead of left to each command's receipt, and a restore's re-apply allowed into a
-batch. Uses plant121's `run`. Run from the repository root:
+batch. And the front's single held `/outcome` (`Waits`, `Read::of`): an older ticket still pending after a newer
+one answered taken as done, a ticket of another leadership held with this one's, and a pending answer of another term
+kept waiting instead of going back to its command's own path. Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant481.py          # every mutant
     python3 tests/m0carried/plant481.py 0 1      # by number
@@ -35,6 +37,14 @@ MUTANTS = [
     ("no answer is sent again one by one, not left to each receipt", F,
      '    let Some((status, v)) = r else { return Some(vec![None; n]) };',
      '    let Some((status, v)) = r else { return None };', T),
+    ("an older ticket still pending after a newer one answered is taken as done", F,
+     '            Read::Pending => self.early += u64::from(after_newer),\n            Read::Done(_) | Read::Own => {',
+     '            Read::Pending | Read::Done(_) | Read::Own => {\n                self.early += u64::from(after_newer);', T),
+    ("the shared wait takes a ticket of another leadership", F,
+     '        } else if self.lead.as_ref() != Some(&lead) {', '        } else if false {', T),
+    ("a pending answer of another term is taken as still pending, not sent back to its own path", F,
+     '            return if p.get("term").and_then(Value::as_u64) == Some(term) { Read::Pending } else { Read::Own };',
+     '            return Read::Pending;', T),
     ("a restore's re-apply shares a batch", F,
      "    body.len() <= graftyard_raft::admit::INLINE_MAX_HOT && !body.windows(10).any(|w| w == br#\"\"restore\":\"#)",
      '    body.len() <= graftyard_raft::admit::INLINE_MAX_HOT', T),

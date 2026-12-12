@@ -1,0 +1,1 @@
+{"routes":[{"site":0,"role":"follower","term":35,"calls":{"/commit":371,"/commit_many":217,"/outcome":1075,"/outcome_by_request":418}},{"site":1,"role":"leader","term":35,"calls":{"/commit":322,"/commit_many":144,"/outcome":1126,"/outcome_by_request":1195}},{"site":2,"role":"follower","term":35,"calls":{"/commit":7,"/commit_many":2,"/outcome":0,"/outcome_by_request":30}}]}

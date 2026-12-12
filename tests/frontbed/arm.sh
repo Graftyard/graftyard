@@ -18,6 +18,7 @@ if [ -n "${RESET_S:-}" ]; then
 fi
 ARM=$ARM KNOBS="$KNOBS" N=${N:-240} RATE=${RATE:-4} LOAD_S=${LOAD_S:-300} B=$B bash tests/m7/raw/bf62-f354bed/arm.sh
 [ -n "${rp:-}" ] && kill "$rp"
+MEMBER_FRONT=http://127.0.0.1:8851 M7W4=$B/k node tests/frontbed/routes.mjs >"$O/routes.json" 2>/dev/null
 kill "$cp"
 tail -n +"$from" "$B/dev.log" >"$O/dev.log"
 # The fronts' own lines (`frontBatch`, one per window sent: its size and how it went), from their process or this one.
