@@ -102,6 +102,72 @@ Each phase:
 
 Phases 1 to 3 change `crates/lookup` and the edge, so each also runs edgeboot in both modes.
 
+## Phase 0 and phase 1 on the bed (2026-12-12)
+
+**Phase 1 passes all four lines.** Through the front, every arm answered 1,080 of 1,080 commands with no 503. Every 2xx
+matched the leader's own outcome, every voter counted zero `dup` rows, and with the front reset every 30 s every
+acknowledged comment read back. The leader's open client handlers barely moved: p99 10 to 14 through the front, 12 to
+26 without it. Phase 1's front still makes one leader call per command, so only phase 2's batching can cut them.
+
+The bed is `tests/frontbed/` (`run.sh`, `arm.sh`, `check.mjs`, `cpu.sh`), on a 451 MB a member fullbed (`USERS=480 N=240
+COLOS=LAX,ORD`), at 4/s of BF-62's mix for 300 s with F1's knobs (`disk=c30+1000,a80-700,d300-900`, hold 2,000 ms,
+floor 20). F0's knobs use `d1700-19000`. "Leader open" is the leader's `clientBound.open` in each 10 s `/stats` poll.
+"Main CPU" is the members' workerd main thread, p50 and p90 of 10 s samples. Each arm's summary, check, CPU, watch and load lines are in
+`tests/m7/raw/f334-p1/`.
+
+| Arm | Build | Terms | Answered | 503 | cmd p50 / p99 ms | Leader open p50 / p99 | Main CPU p50 / p90 | Lines |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F0-base | today, F0 knobs | 1 | 651 (60%) | 429 | | 17 / 23 | | baseline |
+| F1-base | today | 2 | 1,061 | 19 | | 3 / 22 | | baseline |
+| F1-base2 | today | 2 | 1,077 | 3 | | 5 / 21 | | baseline |
+| Q-down1 | today | 2 | 1,024 | 56 | 1,717 / 8,563 | 5 / 26 | 64% / 89% | control |
+| Q-down2 | today | 2 | 1,080 | 0 | 1,583 / 3,468 | 3 / 14 | 63% / 72% | control |
+| Q-front1 | P1, fronts in their own process | 2 | 1,080 | 0 | 1,529 / 3,165 | 3 / 10 | 59% / 67% | (b) (c) pass |
+| Q-front2 | P1, fronts in their own process | 2 | 1,080 | 0 | 1,538 / 3,651 | 3 / 12 | 64% / 72% | (b) (c) pass, read-back 1,200 of 1,200 |
+| Q-same1 | P1, fronts in the members' process | 1 | 1,080 | 0 | 1,738 / 3,384 | 4 / 14 | 66% / 86% | (b) (c) pass, read-back 1,200 of 1,200 |
+| Q-reset2 | P1, same process, every front reset every 30 s | 1 | 1,080 | 0 | 1,752 / 4,095 | 4 / 13 | 64% / 79% | (b) (c) (d) pass: 1,153 through fronts, 47 direct after a reset, read-back 1,200 of 1,200 |
+| Q-audit1 | P1's edge, no fronts bound, every commit direct | 1 | 1,080 | 0 | 1,549 / 3,396 | 3 / 12 | 62% / 70% | (b)'s control: 1,080 equal, 120 `moved` |
+
+The fronts' own process used 1% of a thread at p50 and p90.
+
+**Phase 0's baseline matches F0 and F1.** F1's knobs answered 1,061 and 1,077, against F1's 1,080, and F0's answered
+651, 60%, against F0's 62%. Both are within the 5-point line.
+
+**Line (a) holds: at least 90% answered, and the front adds no leader change.** Each arm starts on a restarted
+process, and its first term is the one the members elect when the load's first request wakes them. After that,
+Q-same1, Q-reset2 and Q-audit1 held one term. Q-front1 changed leader once, 31 s into its load, and Q-front2 once at
+4 min 7 s. Without the front, Q-down1 changed once at 1 min 26 s and Q-down2 once at 5 min 27 s, and phase 0's F1 arms
+1 to 2 times. So this bed moves leadership about once in 5 minutes at 4/s with or without the front. Phase 2's 8/s
+line tests leader changes.
+
+**Line (b) compares the client's reply to the leader's outcome.** It reads `/outcome_by_request` afterwards, at the
+leader, for each request id. 1,080 of 1,200 match byte for byte as JSON values. The other 120 are `moved`, and every
+one is an OpenIssue reply. The leader renders `/outcome_by_request` from its fold now, not as it stood at the commit,
+and the load comments on each issue it opens. So the re-rendered issue differs only in `comments` (0 then 1) and
+`updated_at`. `check.mjs` counts a mismatch as `moved` only when every differing field is `comments` or `updated_at`
+and the leader's `comments` is not below the client's. Any other difference fails the line. Q-audit1 is the control:
+P1's edge with no fronts bound sends every commit direct and logs it the same way, and it shows the same 1,080 equal
+and 120 `moved`. So `moved` belongs to the bed's load, not to the front.
+
+**Line (d) runs with the fronts in the members' process.** In wrangler's dev registry, a front in another process
+that aborts never comes back. Its proxy throws "graftyard group front abort" on every later call. The edge then goes
+direct, which is the right fallback, but no command reaches a front after the first reset (P1-reset-diag: 1 command
+through a front, 482 direct). In one process, a reset front comes back on the next call. So the reset arm runs with
+SAME=1. This is a limit of the bed's registry, not of the front: hosted, a reset object is recreated by name. Q-reset1
+is void: the bed's driver owned the port and answered `/front/abort` with the edge's 404, so nothing reset. `run.sh`
+now routes `/front/abort` to site 0's front script under SAME=1. Q-reset2 reset all three fronts 12 times, and
+every one of the 47 commands that went direct says "graftyard group front abort".
+
+**wrangler 4.153's local observability starved the bed.** It keeps every span and log line in a SQLite trace store
+under the persist directory. On the bed's tmpfs it grew to 2.5 GB in five arms and took the orb's memory: P1-down,
+with no front, answered 744. The first runs of P1-front, P1-reset and P1-down are void. `run.sh` now sets
+X_LOCAL_OBSERVABILITY=false and X_LOCAL_EXPLORER=false, and every arm above ran on a clean host.
+
+**A hosted install needs a site day for phase 1 before the calibration row.** The edge's new `GROUPFRONT_<n>` bindings
+are a new edge version. Each new `<site>-front` script is a new script on the site's account. Under "Install
+operations", Site day, both are site-script-version changes, so the calibration row's install takes them in a site day
+before its load.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of

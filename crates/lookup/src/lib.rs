@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use worker::*;
 
 pub mod abort;
+pub mod front;
 mod page;
 pub mod ring;
 pub mod view;
