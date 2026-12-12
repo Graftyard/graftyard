@@ -29,7 +29,19 @@ fn live_faults(seed: u64) -> (Faults, Edge) {
         2 => Faults { crash: 2, down_max_ms: 200, ..base },
         _ => Faults { drain: 1, crash: 2, down_max_ms: 500, drop: 20, partition: 1, crash_mid: 1, ..base },
     };
-    (faults, Edge { follower_reads: true, suspect_gap_ms: 1_000, reads_only: seed % 8 >= 4, unanswered_retry: false })
+    let reads_only = seed % 8 >= 4;
+    (
+        faults,
+        Edge { follower_reads: true, suspect_gap_ms: 1_000, reads_only, unanswered_retry: false, ..Edge::default() },
+    )
+}
+
+/// F334 phase 3: F67's live mixes with every write through a group front (`Edge::fronts`), writes on every seed,
+/// leaders moved by transfers and drains, and a front reset about every 5 s of simulated time: a leader change under
+/// a front, a front reset with commands and tickets held, and a front whose site is down or cut off.
+fn front_faults(seed: u64) -> (Faults, Edge) {
+    let (faults, edge) = live_faults(seed);
+    (Faults { transfer: 6, ..faults }, Edge { fronts: true, front_reset: 5, reads_only: false, ..edge })
 }
 
 fn env(name: &str, default: u64) -> u64 {
@@ -75,8 +87,19 @@ struct Totals {
     joined: u64,
     pipelined: u64,
     late_appends: u64,
+    front: Front,
     /// The liveness monitor's longest stretch (F67): ms, seed, and when it began.
     stuck: (u64, u64, u64),
+}
+
+/// `Edge::fronts`' counts over a sweep.
+#[derive(Clone, Copy, Debug, Default)]
+struct Front {
+    writes: u64,
+    sends: u64,
+    moved: u64,
+    lost: u64,
+    resets: u64,
 }
 
 fn sweep(seeds: std::ops::Range<u64>, steps: u64, faults: Faults) -> Totals {
@@ -84,7 +107,7 @@ fn sweep(seeds: std::ops::Range<u64>, steps: u64, faults: Faults) -> Totals {
 }
 
 fn sweep_with(seeds: std::ops::Range<u64>, steps: u64, mix: impl Fn(u64) -> (Faults, Edge)) -> Totals {
-    let faults = mix(seeds.start).0;
+    let (faults, edge) = mix(seeds.start);
     let mut t = Totals {
         seeds: 0,
         steps: 0,
@@ -124,10 +147,13 @@ fn sweep_with(seeds: std::ops::Range<u64>, steps: u64, mix: impl Fn(u64) -> (Fau
         joined: 0,
         pipelined: 0,
         late_appends: 0,
+        front: Front::default(),
         stuck: (0, 0, 0),
     };
     // The gray half of the long sweep writes next to the HARSH half's file, as `<path>.gray`.
-    let suffix = if faults.half_hung {
+    let suffix = if edge.fronts {
+        ".front"
+    } else if faults.half_hung {
         ".live"
     } else if faults.gray > 0 {
         ".gray"
@@ -194,6 +220,11 @@ fn sweep_with(seeds: std::ops::Range<u64>, steps: u64, mix: impl Fn(u64) -> (Fau
         t.joined += s.joined;
         t.pipelined += s.pipelined;
         t.late_appends += s.late_appends;
+        t.front.writes += s.front_writes;
+        t.front.sends += s.front_sends;
+        t.front.moved += s.front_moved;
+        t.front.lost += s.front_lost;
+        t.front.resets += s.front_resets;
         // BF-14: a missed receipt is hedged only by `suspect`; no command reaches a second member.
         assert_eq!(s.forwarded, 0, "seed {seed}: a command was forwarded");
     }
@@ -246,6 +277,9 @@ fn sweep_with(seeds: std::ops::Range<u64>, steps: u64, mix: impl Fn(u64) -> (Fau
         t.pipelined,
         t.late_appends
     );
+    if t.front.writes > 0 {
+        eprintln!("through fronts: {:?}", t.front);
+    }
     eprintln!(
         "longest stretch with a healthy quorum, requests waiting, and none completing (ms, seed, from): {:?}",
         t.stuck
@@ -303,6 +337,27 @@ fn live_network_elects_within_the_bound() {
     assert!(t.gray > SEEDS / 4, "only {} gray faults", t.gray);
 }
 
+/// F334 phase 3: every write through a group front, under leader transfers, drains, front resets and lost sites, keeps
+/// every invariant, linearizability and the liveness bound; no command reaches a second member (`forwarded`, BF-14),
+/// and the fronts' moves, losses and resets all happen.
+#[test]
+fn writes_through_a_front_keep_every_invariant() {
+    let t = sweep_with(7_160..7_160 + SEEDS / 2, STEPS, front_faults);
+    assert!(t.acked > SEEDS * 10, "only {} writes acked", t.acked);
+    let f = t.front;
+    assert!(f.sends > t.acked, "only {} sends through a front for {} acked", f.sends, t.acked);
+    assert!(f.moved > SEEDS && f.resets > SEEDS / 2 && f.lost > 0, "fronts moved, reset, lost: {f:?}");
+}
+
+/// F334 phase 3: the front sweep's seed 10003 forwarded a command. A front reset gave its command back to the edge
+/// while the front's send to site 0 was open, the edge's re-send found site 0 down and marked a missed receipt due
+/// CALL_DEADLINE later, before the front's own send was due, and the hedge's verdict sent it to site 2. The edge's
+/// re-send has its own write receipt, so it misses no earlier than the open send.
+#[test]
+fn a_reset_front_s_command_is_not_hedged_before_its_open_send_is_due() {
+    sweep_with(10_003..10_004, 10_000, front_faults);
+}
+
 /// F67: a member refused as `Suspected` that stopped campaigning for 2 x SUSPECT's window outlasted the voter's bar
 /// and left this seed's group leaderless with requests waiting for 31.6 s; it must keep campaigning by pre-vote.
 #[test]
@@ -345,8 +400,9 @@ fn a_half_hung_leader_s_empty_rounds_do_not_hold_its_followers() {
 const LIVE_SEEDS_MIN: u64 = 4_000;
 
 /// The documented run: `RAFT_SEEDS=2000 RAFT_STEPS=10000 RAFT_HISTORY=path cargo test -p graftyard-raft --release
-/// --test sim long_sweep -- --ignored --nocapture`, then `tests/m0/porcupine -seg 2000` on `path`, `path.gray`, and
-/// `path.live`. HARSH and GRAY run `RAFT_SEEDS`; the live half runs at least LIVE_SEEDS_MIN.
+/// --test sim long_sweep -- --ignored --nocapture`, then `tests/m0/porcupine -seg 2000` on `path`, `path.gray`,
+/// `path.live` and `path.front`. HARSH, GRAY and the front mix run `RAFT_SEEDS`; the live half runs at least
+/// LIVE_SEEDS_MIN.
 #[test]
 #[ignore = "long sweep: RAFT_SEEDS, RAFT_STEPS"]
 fn long_sweep() {
@@ -356,6 +412,8 @@ fn long_sweep() {
     // The same seeds count again under gray faults, then under F67's live mixes, whose histories go to `path.live`.
     sweep(10_000..10_000 + seeds, steps, Faults::GRAY);
     sweep_with(10_000..10_000 + seeds.max(LIVE_SEEDS_MIN), steps, live_faults);
+    // F334 phase 3: the same seeds with every write through a group front, histories to `path.front`.
+    sweep_with(10_000..10_000 + seeds, steps, front_faults);
 }
 
 fn row(client: usize, call: u64, ret: u64, op: HOp, out: Option<HOut>) -> Row {

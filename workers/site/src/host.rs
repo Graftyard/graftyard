@@ -554,6 +554,10 @@ pub struct Stats {
     /// (`Elect`), at most ELECT_MAX. Kept apart from `trace`, which a leader's appends fill in seconds.
     #[cfg(feature = "test-faults")]
     pub elections: VecDeque<[u64; 6]>,
+    /// Test installs: this member's last LEAD_PHASES leaderships, oldest first, each from its election to its first
+    /// `Events` entry's commit (`LeadPhase`). F361: in `/status` and `/stats`, never reset, so a log cap cannot drop it.
+    #[cfg(feature = "test-faults")]
+    pub lead_phases: VecDeque<LeadPhase>,
     /// Test installs: the most counted bytes this member held at once since `/stats?high=1` last read them
     /// (`Host::mark_mem`), and the total its last `mem high` log line named.
     #[cfg(feature = "test-faults")]
@@ -1512,6 +1516,80 @@ fn elect_rows<C: raft::Command>(
         rows.push([t, Elect::FirstCommit as u64, term.0, 0, commit.0, 0]);
     }
     rows
+}
+
+/// Leaderships kept in `Stats::lead_phases` [guess]: a 24-minute row moved its leaders about 50 times in all.
+#[cfg(any(test, feature = "test-faults"))]
+const LEAD_PHASES: usize = 16;
+
+/// F361: one leadership's way from its election to its first `Events` entry committed, each phase the first of its kind
+/// in the term, on the member's clock. A hosted leader elected by transfer at 50/s committed nothing for about 10 s.
+#[cfg(any(test, feature = "test-faults"))]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadPhase {
+    pub term: u64,
+    pub elected: u64,
+    /// The term's `Noop` committed: the leader's commit first moved.
+    pub ready: Option<u64>,
+    /// The first batch cut: `[at, commands taken, commands left queued]`.
+    pub cut: Option<[u64; 3]>,
+    /// The first `DepsWanted`: `[at, id, chains]`.
+    pub asked: Option<[u64; 3]>,
+    /// That want's reads all answered (`read_deps`): `[at, slowest read ms, reads failed]`.
+    pub read: Option<[u64; 3]>,
+    /// The first `Events` entry appended: `[at, index, commands]`.
+    pub appended: Option<[u64; 3]>,
+    /// That entry committed.
+    pub committed: Option<u64>,
+    /// The first member alarm to end after the election: `[started, ms]`, the archive scan and the family's work.
+    pub alarm: Option<[u64; 2]>,
+}
+
+/// One step's part in `Stats::lead_phases`: a step that makes this member leader, or leader of a newer term, opens a
+/// row; a later step of the same term fills each phase it reaches first. `events` is the first `Events` entry the
+/// step's writes append, with its command count.
+#[cfg(any(test, feature = "test-faults"))]
+fn lead_phase<C: raft::Command>(
+    ring: &mut VecDeque<LeadPhase>,
+    was: (Role, raft::Term, Index),
+    now: (Role, raft::Term, Index),
+    out: &Out<C>,
+    events: Option<(Index, usize)>,
+    t: u64,
+) {
+    let (role, term, commit) = now;
+    if role != Role::Leader {
+        return;
+    }
+    if was.0 != Role::Leader || was.1 != term {
+        if ring.len() >= LEAD_PHASES {
+            ring.pop_front();
+        }
+        ring.push_back(LeadPhase { term: term.0, elected: t, ..Default::default() });
+    }
+    let Some(p) = ring.back_mut().filter(|p| p.term == term.0) else { return };
+    if p.ready.is_none() && commit > was.2 {
+        p.ready = Some(t);
+    }
+    if p.cut.is_none() && !out.cuts.is_empty() {
+        let taken: u32 = out.cuts.iter().flat_map(|n| n.taken).sum();
+        let left: u32 = out.cuts.last().map_or(0, |n| n.left.iter().sum());
+        p.cut = Some([t, u64::from(taken), u64::from(left)]);
+    }
+    if p.asked.is_none()
+        && let Some(d) = out.deps.first()
+    {
+        p.asked = Some([t, d.id, d.chains.len() as u64]);
+    }
+    if p.appended.is_none()
+        && let Some((i, n)) = events
+    {
+        p.appended = Some([t, i.0, n as u64]);
+    }
+    if p.committed.is_none() && p.appended.is_some_and(|[_, i, _]| commit.0 >= i) {
+        p.committed = Some(t);
+    }
 }
 
 /// One message kind's calls: how many, how they ended, their times, and the slowest, newest last.
@@ -3131,8 +3209,12 @@ impl<F: Family> Host<F> {
         let appended = self.appended_kill(core, &ready.writes);
         let wrote = !ready.writes.is_empty();
         #[cfg(feature = "test-faults")]
-        let ready_appended_events =
-            ready.writes.iter().any(|w| matches!(w, Write::Append(e) if matches!(e.body, EntryBody::Events(_))));
+        let ready_events = ready.writes.iter().find_map(|w| match w {
+            Write::Append(e) if matches!(e.body, EntryBody::Events(_)) => Some((e.index, e.requests.len())),
+            _ => None,
+        });
+        #[cfg(feature = "test-faults")]
+        let ready_appended_events = ready_events.is_some();
         for w in &ready.writes {
             match w {
                 Write::Append(e) => self.queued_last.set(Some(e.index.0)),
@@ -3170,6 +3252,15 @@ impl<F: Family> Host<F> {
         let (r, mut out) = ready.persist(&mut store);
         #[cfg(feature = "test-faults")]
         self.note_elect(&core.m, was, &out, t);
+        #[cfg(feature = "test-faults")]
+        lead_phase(
+            &mut self.stats.borrow_mut().lead_phases,
+            was,
+            (core.m.role(), core.m.term(), core.m.state().commit),
+            &out,
+            ready_events,
+            t,
+        );
         #[cfg(feature = "test-faults")]
         for n in &out.cuts {
             let (peer, batch, index, ms) = cut_row(n);
@@ -4693,6 +4784,8 @@ impl<F: Family> Host<F> {
                         row["answered"] = json!(now_ms());
                         row["hedge"] = json!(how);
                         row["at"] = got.as_ref().ok().map_or(Value::Null, |(v, _)| v["at"].clone());
+                        // F361: how the lookup found the group, a cached leader or a walk from a cold isolate.
+                        row["step"] = got.as_ref().ok().map_or(Value::Null, |(_, s)| json!(format!("{s:?}")));
                         row
                     };
                     (dep, row)
@@ -4727,6 +4820,19 @@ impl<F: Family> Host<F> {
                 && let Some(c) = c.as_mut()
             {
                 c.dep_reads.insert(want.id, reads.clone());
+            }
+            // F361: the reads of a leadership's first want, all answered.
+            #[cfg(feature = "test-faults")]
+            {
+                let at = h.now();
+                let mut s = h.stats.borrow_mut();
+                if let Some(p) = s.lead_phases.back_mut().filter(|p| p.read.is_none())
+                    && p.asked.is_some_and(|[_, id, _]| id == want.id)
+                {
+                    let slowest = reads.iter().filter_map(|r| r["ms"].as_u64()).max().unwrap_or(0);
+                    let failed = reads.iter().filter(|r| r.get("error").is_some()).count() as u64;
+                    p.read = Some([at, slowest, failed]);
+                }
             }
             let _ = &reads;
             let _ = h.input(|m, t| m.deps_read(t, want.id, deps));
@@ -4952,6 +5058,8 @@ impl<F: Family> Host<F> {
         // F109: each await's ms, so the caller logs a long alarm by its steps (`AlarmSteps::slow_line`). `note` adds
         // no timer, so the alarm runs as before; the family's alarm and `set_alarm` are its only awaits.
         let mut steps = crate::alarm_steps::AlarmSteps::start(now_ms());
+        #[cfg(feature = "test-faults")]
+        let started = self.now();
         self.alarm_at.set(0);
         {
             let mut s = self.stats.borrow_mut();
@@ -5005,6 +5113,13 @@ impl<F: Family> Host<F> {
             }
         }
         steps.note("set_alarm");
+        // F361: the first alarm a leadership saw end, the archive scan and the family's work among its steps.
+        #[cfg(feature = "test-faults")]
+        if let Some(p) = self.stats.borrow_mut().lead_phases.back_mut().filter(|p| p.alarm.is_none())
+            && started >= p.elected
+        {
+            p.alarm = Some([started, self.now().saturating_sub(started)]);
+        }
         steps
     }
 
@@ -6240,6 +6355,62 @@ mod tests {
         assert!(elect_rows((fr, Term(5), fc), (Role::Follower, Term(5), Index(41)), &none, &first, 600).is_empty());
         let rows = elect_rows((Role::Leader, Term(6), fc), (Role::Leader, Term(6), Index(41)), &none, &first, 700);
         assert_eq!(kinds(&rows), [Elect::FirstCommit as u64]);
+    }
+
+    /// F361's phase row: a win opens it, the Noop's commit is `ready`, only the term's first cut, want and `Events`
+    /// entry count, `committed` waits for that entry's own index, and a newer term opens a new row.
+    #[test]
+    fn a_lead_phase_row_takes_each_phase_once_and_commits_only_its_own_entry() {
+        use super::{LeadPhase, lead_phase};
+        use graftyard_raft::{CutEnd, CutNote, DepsWanted, Index, Out, Role, Term};
+        use std::collections::VecDeque;
+        type C = graftyard_git::repo::RepoCmd;
+        let cut = |taken: u32, left: u32| CutNote {
+            taken: [taken, 0, 0, 1],
+            left: [left, 0, 0, 0],
+            soft_bytes: 0,
+            bytes: 0,
+            tokens: 0.0,
+            held: 0,
+            in_flight: false,
+            end: CutEnd::Soft,
+        };
+        let want = |id: u64, n: usize| DepsWanted {
+            id,
+            chains: (0..n as i64)
+                .map(|i| graftyard_types::ChainId::Repo(graftyard_types::RepoId(graftyard_types::DbId(i))))
+                .collect(),
+        };
+        let mut ring = VecDeque::new();
+        let none = Out::<C>::default();
+        let (f, l) = (Role::Follower, Role::Leader);
+        lead_phase(&mut ring, (f, Term(3), Index(40)), (f, Term(3), Index(40)), &none, None, 50);
+        assert!(ring.is_empty(), "a follower opens nothing");
+        lead_phase(&mut ring, (Role::Candidate, Term(4), Index(40)), (l, Term(4), Index(40)), &none, None, 100);
+        lead_phase(&mut ring, (l, Term(4), Index(40)), (l, Term(4), Index(41)), &none, None, 200);
+        let first = Out::<C> { cuts: vec![cut(30, 70), cut(9, 61)], deps: vec![want(7, 5)], ..Default::default() };
+        lead_phase(&mut ring, (l, Term(4), Index(41)), (l, Term(4), Index(41)), &first, None, 300);
+        let later = Out::<C> { cuts: vec![cut(1, 0)], deps: vec![want(8, 2)], ..Default::default() };
+        lead_phase(&mut ring, (l, Term(4), Index(41)), (l, Term(4), Index(41)), &later, Some((Index(42), 41)), 400);
+        lead_phase(&mut ring, (l, Term(4), Index(41)), (l, Term(4), Index(41)), &none, Some((Index(43), 1)), 500);
+        lead_phase(&mut ring, (l, Term(4), Index(41)), (l, Term(4), Index(42)), &none, None, 600);
+        lead_phase(&mut ring, (l, Term(4), Index(42)), (l, Term(4), Index(43)), &none, None, 700);
+        let want4 = LeadPhase {
+            term: 4,
+            elected: 100,
+            ready: Some(200),
+            cut: Some([300, 41, 61]),
+            asked: Some([300, 7, 5]),
+            read: None,
+            appended: Some([400, 42, 41]),
+            committed: Some(600),
+            alarm: None,
+        };
+        assert_eq!(ring, std::slice::from_ref(&want4));
+        lead_phase(&mut ring, (l, Term(4), Index(43)), (l, Term(6), Index(43)), &none, None, 800);
+        assert_eq!(ring.len(), 2);
+        assert_eq!(ring[0], want4);
+        assert_eq!((ring[1].term, ring[1].elected, ring[1].ready), (6, 800, None));
     }
 
     /// An alarm whose invocation never ran (canceled) is re-armed once it is overdue, not left as the sooner one.

@@ -2925,7 +2925,8 @@ impl<F: Family> Routes<F> {
             return json!({ "site": site, "joined": false, "restoreError": *self.host.restore_error.borrow() });
         };
         let s = c.m.state();
-        json!({
+        #[allow(unused_mut)]
+        let mut v = json!({
             "site": site,
             "joined": true,
             "doName": c.join.me.do_name,
@@ -2974,7 +2975,13 @@ impl<F: Family> Routes<F> {
             "purgeable": F::purgeable(&c.m.group_fold().fold),
             "changing": self.changing(&c.m),
             "now": self.host.now(),
-        })
+        });
+        // F361: each of the member's last leaderships, election to first entry committed (`host::LeadPhase`).
+        #[cfg(feature = "test-faults")]
+        {
+            v["leadPhases"] = json!(self.host.stats.borrow().lead_phases);
+        }
+        v
     }
 
     #[cfg(feature = "test-faults")]
@@ -3144,6 +3151,11 @@ impl<F: Family> Routes<F> {
                 "rowsBy": rows_by_json(&s),
             });
             let mut v = v;
+            // F361: each leadership's phases, kept across resets, in the 10 s poll a driver already reads.
+            #[cfg(feature = "test-faults")]
+            {
+                v["leadPhases"] = json!(s.lead_phases);
+            }
             // `?peers=1`: the per-peer call counts too, a few hundred bytes a peer, so a driver's end read gets them
             // without the raw arrays and trace, which held about 12 MB of a loaded leader's wasm memory at once (F111).
             if peers {
@@ -3260,6 +3272,8 @@ impl<F: Family> Routes<F> {
         #[cfg(feature = "test-faults")]
         {
             v["body"] = json!(if self.host.array_body.get() { "array" } else { "stream" });
+            // F361: each leadership's phases (`host::LeadPhase`).
+            v["leadPhases"] = json!(s.lead_phases);
             v["arrival"] = json!(if self.host.arrivals_mem.borrow().is_mem() { "mem" } else { "sql" });
             v["entrySoft"] = json!(self.host.entry_soft.get());
         }

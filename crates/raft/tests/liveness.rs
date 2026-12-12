@@ -278,7 +278,8 @@ fn a_read_only_group_elects_off_a_half_hung_leader() {
 /// ReadIndex wakes the restarted leader. Returns (sheds, term rise, unanswered answers).
 fn leader_restart(seed: u64, retry: bool, reads_only: bool, down_ms: u64) -> (u64, u64, u64) {
     let mut sim = Sim::new(seed, Faults::WAN, 8, 3);
-    sim.edge = Edge { follower_reads: true, suspect_gap_ms: GAP_MS, reads_only, unanswered_retry: retry };
+    sim.edge =
+        Edge { follower_reads: true, suspect_gap_ms: GAP_MS, reads_only, unanswered_retry: retry, ..Edge::default() };
     sim.run(1_500);
     let sick = leader_now(&sim).expect("leader after warm-up");
     let term = |sim: &Sim| SITES.iter().filter_map(|s| sim.member(*s)).map(|m| m.term().0).max().unwrap_or(0);

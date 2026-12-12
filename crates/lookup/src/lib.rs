@@ -3018,10 +3018,12 @@ pub async fn commit_hedged(
     commit_hedged_via(b, chain, record, body, colo, for_ms, hooks, None).await
 }
 
-/// `commit_hedged`, each `/commit` send going through `batch` when given: a group front's window
-/// (`front::Batch::send`), which sends the commands it collected as one `/commit_many` and answers each its own
+/// `commit_hedged`, run by a group front on site `front.1` when given, each `/commit` send going through the front's
+/// window (`front::Batch::send`), which sends the commands it collected as one `/commit_many` and answers each its own
 /// result, as its `/commit` would have. Every other step (the receipt and its asks, `NotLeader`, a shed, `admitted`
-/// and its `/outcome`) runs per command as it does for a direct send.
+/// and its `/outcome`) runs per command as it does for a direct send. A front sends only to a member on its own site
+/// (`front::stays`): a leader found anywhere else ends the commit with `front::moved`'s answer before anything is sent
+/// there, and the edge sends the command direct under the same request id.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn commit_hedged_via(
     b: &Bindings<'_>,
@@ -3031,8 +3033,9 @@ pub(crate) async fn commit_hedged_via(
     colo: u32,
     for_ms: u64,
     hooks: Hooks<'_>,
-    batch: Option<&std::rc::Rc<front::Batch>>,
+    front: Option<(&std::rc::Rc<front::Batch>, SiteId)>,
 ) -> std::result::Result<Value, std::result::Result<Value, String>> {
+    let batch = front.map(|f| f.0);
     #[cfg(any(test, feature = "test-faults"))]
     let Hooks { first, trace, lookup, lean } = hooks;
     #[cfg(not(any(test, feature = "test-faults")))]
@@ -3055,7 +3058,9 @@ pub(crate) async fn commit_hedged_via(
     // as "Commit and read paths" finds members "from its cached `GroupConfig`". A member that no longer leads answers
     // `NotLeader`, which starts the lookup below. Looking it up first cost one more round trip to the leader, up to
     // 190 ms from another continent (`tests/m2/results/m2-wp6.md`, "Merge latency").
-    let mut target: Option<Target> = cached_leader(chain);
+    // A front looks the leader up when it holds one on another site: the edge routes here only while it holds the
+    // leader here, so a front that trusted its own older answer would send every command back direct.
+    let mut target: Option<Target> = cached_leader(chain).filter(|t| front.is_none_or(|f| front::stays(f.1, t)));
     let mut why = if target.is_some() { "cached" } else { "lookup" };
     let mut prev: Option<Target> = None;
     let mut tries = 0u32;
@@ -3087,6 +3092,10 @@ pub(crate) async fn commit_hedged_via(
                 }
             },
         };
+        if let Some((_, site)) = front.filter(|f| !front::stays(f.1, &t)) {
+            note(json!({ "moved": t.site.0, "front": site.0 }));
+            return Err(Ok(front::moved(t.site)));
+        }
         // The member found is the target until a reply names another or refuses: a missed receipt or outcome is
         // sent again to it (`design/DESIGN.md`, "Commit and read paths").
         target = Some(t.clone());

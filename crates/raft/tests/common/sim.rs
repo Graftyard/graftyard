@@ -205,6 +205,15 @@ pub struct Edge {
     /// (`leaderUnanswered`) is asked again once, LEADER_RESTART_MS later, rather than shed; unanswered again, it is
     /// shed with one `suspect` report about that leader. Off, it is shed as `overloaded`, as before F173.
     pub unanswered_retry: bool,
+    /// F334 phase 3, the group front (`crates/lookup/src/front.rs`): each write goes first through the front on the
+    /// site of the member it is first sent to. The front runs the command's sends under the client's request id, but
+    /// only to the member on its own site (`front::stays`): when the command's target moves to another site (a
+    /// `NotLeader` naming another leader, a `suspect` verdict), the front answers `noFront` and the edge carries the
+    /// same receipt on direct. A front whose site's member is down is lost, and the edge goes direct.
+    pub fronts: bool,
+    /// Per step, per mille, that one site's front resets (`/front/abort`): every command it holds loses its answer,
+    /// a held ticket included, and the edge sends it again direct under the same request id.
+    pub front_reset: u64,
 }
 
 /// FOLLOWER_WAIT in `workers/site/src/member.rs`.
@@ -319,6 +328,8 @@ struct Op {
     spread: bool,
     /// F173: a get already asked again after a `leaderUnanswered` shed (`Edge::unanswered_retry`).
     unanswered: bool,
+    /// The site whose front holds this write (`Edge::fronts`), until it answers `noFront`, is lost, or resets.
+    front: Option<SiteId>,
 }
 
 #[derive(Clone)]
@@ -394,6 +405,13 @@ pub struct Stats {
     /// and pipelined calls a member received after a later round from the same leader instance, or twice.
     pub pipelined: u64,
     pub late_appends: u64,
+    /// `Edge::fronts`: writes started through a front, sends a front made, fronts that answered `noFront` because the
+    /// command's leader moved to another site, fronts lost with their site, and front resets with commands held.
+    pub front_writes: u64,
+    pub front_sends: u64,
+    pub front_moved: u64,
+    pub front_lost: u64,
+    pub front_resets: u64,
 }
 
 pub struct Sim {
@@ -1122,6 +1140,10 @@ impl Sim {
         if clients_active && self.rng.chance(2) {
             self.record_events();
         }
+        if clients_active && self.edge.fronts && self.rng.chance(self.edge.front_reset) {
+            let site = SITES[self.rng.below(3) as usize];
+            self.reset_front(site);
+        }
         if clients_active {
             self.clients();
             if self.rng.chance(self.faults.hedge) {
@@ -1332,10 +1354,12 @@ impl Sim {
             deadline: Timestamp(self.now.0 + 30_000),
             missed: false,
             term: Term(0),
+            front: (self.edge.fronts && receipt.is_some()).then_some(target),
             receipt,
             spread: false,
             unanswered: false,
         });
+        self.stats.front_writes += u64::from(self.ops[client].as_ref().is_some_and(|o| o.front.is_some()));
     }
 
     /// A plausible `expect` for a compare-and-set: a value some member holds.
@@ -1426,11 +1450,15 @@ impl Sim {
             }
         }
         let target = self.ops[c].as_ref().map_or(target, |o| o.target);
+        self.front_route(c, target);
         if self.member(target).is_none() {
-            // A call to a resetting object hangs until its deadline: a missed receipt.
+            // A call to a resetting object hangs until its deadline: a missed receipt. Not before an open send of the
+            // same request is due, which only a front's send can be (`reset_front`): the edge's re-send after a front
+            // reset has its own write receipt, COMMIT_RECEIPT after it, so it misses no earlier than the front's.
+            let open = self.outstanding.get(&id).map_or(0, |o| o.1.0);
             let o = self.ops[c].as_mut().expect("op");
             o.missed = true;
-            o.retry_at = Timestamp(self.now.0 + graftyard_raft::CALL_DEADLINE.as_millis() as u64);
+            o.retry_at = Timestamp((self.now.0 + graftyard_raft::CALL_DEADLINE.as_millis() as u64).max(open));
             return;
         }
         if let Some(Wait::Ticket(t)) = wait {
@@ -1521,6 +1549,36 @@ impl Sim {
                 self.handle(to, res);
             }
         }
+    }
+
+    /// `Edge::fronts`: before a write's send, the front holding it answers `noFront` when the send would leave its
+    /// site, and is lost when its site's member is down; either way the edge carries the same receipt on direct.
+    fn front_route(&mut self, c: usize, target: SiteId) {
+        let Some(o) = self.ops[c].as_mut() else { return };
+        let Some(f) = o.front else { return };
+        if target != f {
+            o.front = None;
+            self.stats.front_moved += 1;
+        } else if matches!(self.slots[f.0 as usize], Slot::Down { .. }) {
+            o.front = None;
+            self.stats.front_lost += 1;
+        } else {
+            self.stats.front_sends += 1;
+        }
+    }
+
+    /// `Edge::front_reset`: the front on `site` resets. Every write it holds loses whatever it was waiting on, a held
+    /// ticket included, and the edge sends it again at once, direct, under the same request id and receipt.
+    fn reset_front(&mut self, site: SiteId) {
+        let mut held = false;
+        for o in self.ops.iter_mut().flatten().filter(|o| o.front == Some(site)) {
+            o.front = None;
+            o.wait = None;
+            o.missed = false;
+            o.retry_at = self.now;
+            held = true;
+        }
+        self.stats.front_resets += u64::from(held);
     }
 
     /// `read_spread`: the get goes by read-index to a voter other than the one the edge last saw lead. A `NotLeader`

@@ -419,6 +419,212 @@ recorded below as information. Raw: `tests/m7/raw/f334-p2/P2c-*`.
 
 The early rate across the phase 2 rows is now 0 of 2,296 older reads on the bed (P2b and P2c) and 0 of 1,135 hosted.
 
+## Phase 3: the front follows the leader (2026-12-12)
+
+**A front now sends only to a member on its own site.** When the leader it finds for a command is on another site (its
+own isolate's cached leader, a `NotLeader` naming another leader, a `suspect` verdict), it answers `noFront` before it
+sends there (`front::stays`, `front::moved`). The edge sends the command direct under the same request id, learns the
+new leader from that answer, and routes the group's next commands to that site's front. So a transfer costs one direct
+send per command in flight, and the one sender per request id is the front up to its `noFront`, then the edge.
+- **Why not re-send to the new leader from the old site's front**, as the first plan said: that front would hold a
+  cross-site call per window, and every edge would keep routing to the old site until a direct send taught it the
+  leader. The edge already re-routes on its own `NotLeader`.
+- **The edge's request names the front's site** (`"site"`). A front that gets a request with no site (an edge built
+  before this) answers `noFront`, so a mixed roll sends direct, as the bad-deploy row already allows.
+- **Lifeboat and evaluation keep the front off.** Unchanged: `commit_via_front` goes direct under `lifeboat()`, and
+  those installs bind no `GROUPFRONT_<n>`.
+
+**The simulator's front model** (`crates/raft/tests/common/sim.rs`, `Edge::fronts`; `crates/raft/tests/sim.rs`,
+`front_faults`). F67's live mixes with every write through the front on its first target's site, writes on every seed,
+transfers at twice the live rate, and a front reset about every 5 s. A front answers `noFront` when the command's
+target leaves its site, is lost when its site's member is down, and on reset gives every held command, a held ticket
+included, back to the edge, which re-sends under the same request id. `writes_through_a_front_keep_every_invariant`
+runs 30 seeds in CI, and `a_reset_front_s_command_is_not_hedged_before_its_open_send_is_due` runs seed 10003 (below).
+plant482 holds four mutants, each caught: in lookup, a front that sends to any site and a `noFront` handed to the
+client as an error (`front::` tests); in the simulator, a reset front's command sent again under a new request id
+(seed 7160's history is not linearizable) and the early miss below (seed 10003 forwards a command). The model's front
+sends to the receipt's target as the edge would, so the site rule itself is the lookup test's, not the simulator's.
+
+### Phase 3 on the bed and the simulator's sweep: every hard line holds; one transfer of four missed 2 s on its election
+
+**The simulator passes the 2,000-seed sweep with the front, and the bed's `dup`, byte and read-back lines hold on all
+three arms.** Of the bed's four accepted transfers, three were answered from the new leader within 2 s (0.90 to
+0.96 s). The fourth missed at 2.57 s because the new leader took 1.87 s to be elected; its first command then came
+direct, 0.70 s later. Stopping the fronts' process mid-load cost nothing: every command went direct and was answered.
+
+**The sweep** (`RAFT_SEEDS=2000 RAFT_STEPS=10000 RAFT_HISTORY=...`, `long_sweep`):
+- HARSH and GRAY on seeds 10,000 to 11,999 and the live half on 10,000 to 13,999 pass, as on main. Porcupine accepts
+  the live half's 5,447,151 operations in 12,000 segments.
+- The front half (`front_faults`, seeds 10,000 to 11,999) passes every invariant and the liveness bound (longest
+  stretch 28.3 s against 30 s, seed 10669). 0 commands were forwarded: 1,630,280 writes started through a front,
+  1,073,163 front `noFront`s on a moved leader, 30,220 fronts lost with their site, and 16,714 resets with commands
+  held. Porcupine accepts its 2,476,706 operations in 6,000 segments.
+- **The first front sweep found a forwarded command on seed 10003, a fault in the model, not the rule.** A front reset
+  gave a command back to the edge while the front's send to site 0 was still open. The edge's re-send found site 0
+  down and marked its receipt missed CALL_DEADLINE later, before the front's own send was due. The hedge's verdict
+  then sent it to site 2 while site 0's send was still outstanding. A real edge's re-send has its own write receipt,
+  so it misses no earlier than the open send; the model now waits for that (`send_op`). Seed 10003 is a CI test, and
+  the early miss is plant482's mutant 3.
+
+**The bed.** Three arms of 300 s at 4/s on F1's knobs, 50 ms window, fronts in their own process. Raw data is in
+`tests/m7/raw/f334-p3/`.
+
+| Arm | What it does | Byte line | `dup` | Read-back | Via the front / direct | Terms | Early | Leader open p50 / p99 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P3c-4 | control | pass: 1,074 equal, 120 `moved`, 0 `notDone` | 0 | 1,200 of 1,200 | 1,194 / 6 | 40 to 43 | 0 of 362 | 2 / 7 |
+| P3a-4 | transfer every 60 s | pass: 1,043 equal, 119 `moved`, 0 `notDone` | 0 | 1,200 of 1,200 | 1,162 / 38 | 43 to 52 | 0 of 337 | 3 / 10 |
+| P3b-4 | fronts' process stopped at 120 s | pass: 300 equal, 33 `moved`, 0 `notDone` | 0 | 1,200 of 1,200 | 333 / 867 | 52 | 0 of 82 | 4 / 15 |
+
+- **Line (a), the transfers: 3 of 4 within 2 s of the ask, 4 of 4 within 2 s of the election, and 0 `dup`.** The
+  lead accepted 3 of 4 and set the gate at election to answer (2026-12-12): 84, 701, 63 and 503 ms, with no command
+  answered by the old leader through a front after any election (`transfers.py`, `afterLedMs`, `oldFrontAfterLed`). `transfer.mjs` asked for 5 transfers. The first named
+  site 2, which the leader refused as a target (`Target(2)`); the script now asks the other site when that happens.
+  The other 4 went from site 0 to site 1. The new leader reported leading 0.46 to 1.87 s after each ask. The first
+  command it answered came 0.90, 2.57, 0.90 and 0.96 s after (`transfers.py`). Each time, site 0 took the lead back
+  about 10 s later: the leader's own transfer back to the group's `home` (`crates/raft/src/member/health.rs`). So the
+  arm saw 9 leader changes, and across all of them the longest wait between the old leader's last answer and the new
+  one's first was 2.1 s. 38 commands went direct after a front's `noFront` (`{"noFront": {"leader": n}}`, 38
+  `frontDirect` lines), against 6 in the control.
+- **The miss is the election, not the front.** The 2.57 s transfer's leader took 1.87 s to report itself leader.
+  Under the old leader every command went through the front until 0.47 s after the ask, and the first command after
+  the election came direct, 0.70 s after it. A front that kept sending to the old leader would show answers from site
+  0 after the election, and none came.
+- **Line (b), the stopped front: 100% answered over the minute after the stop.** Once the fronts' process stopped, each
+  edge call to a front answered 503 ("Worker ... not found") in a few ms. The edge sent all 867 later commands direct,
+  and 236 were answered in the minute after the stop (234 direct, 2 by the front in flight). The arm answered 1,080 of
+  1,200, the rest being the mix's 422s, with no 503. Hosted, a lost front's call fails the same way or times out at
+  FRONT_WAIT; this arm tests only the first.
+- **Information, not judged:** the control had 3 term changes, from the bed's own step-downs at 65% main CPU, as on
+  P2c-4's later runs. The early line held on every arm (0 of 781 older reads).
+
+### Phase 3's hosted row (plan for the lead's GO)
+
+One row carries the phase 2 fix's hosted proof and phase 3's, on graft-m7cal's shape, under the $10 stop.
+- **Install.** A fresh graft-m7cal from this branch's head, FRONTS=1, the calibration row's chain (`prep` to `users`,
+  `imagecheck`, `cal`, then `down`). The site day ships the three `<site>-front` scripts and the edge's
+  `GROUPFRONT_<n>` bindings before the genesis, as on the calibration row.
+- **Load.** `CAL_STEPS=50:90,50:120`: 90 s at 50/s as the calibration row ran it, then 120 s more at 50/s with the
+  leader moved twice, 60 s apart, by `tests/frontbed/transfer.mjs` (`/transfer` to the next site) against the hosted
+  members (`lib.mjs`'s `voter`), as an orb service beside the chain: `AFTER_START=120` from the load's t0 (its first
+  `watch` line), `EVERY_S=60`, `FOR_S=61`, so the moves land 30 and 90 s into step 2. `entrypoll.mjs` and `abpoll.mjs` run beside it as before.
+- **Lines.**
+  1. The phase 2 fix: zero early older reads, and at least 95% answered over the first 90 s with no front shed from
+     the older-read tail (the calibration row shed 185).
+  2. The read line on the new measure: the leader-clock first-read `rtt` 100 ms or less p50 (`readsplit.py`), `arrive`
+     reported.
+  3. Phase 3 (a), fixed by the lead's ruling of 2026-12-12 before the row: for each transfer, two times from the
+     edge's answers (`transfers.py` over the edge's Workers Logs `frontAck` lines, which this test-faults edge logs
+     with `EDGE_VARS='--var FRONT_AUDIT=ack'`: each commit's path, request id and answering member's site and clock,
+     about 200 bytes where FRONT_AUDIT=1's whole commit is 3 to 4 KB): the transfer accepted to the first command answered from the new leader, and the new leader's
+     election (its first `/status` as leader, `transfer.mjs`'s `led`) to that answer. **The gate is election to
+     answer, 2 s or less, on each transfer**; the accepted-to-answer time is reported beside it. A miss whose answers
+     in that gap came through the old site's front fires `group-front`'s phase 3 flip (edges routing to the old site),
+     whatever the election took. Zero `dup` rows on every voter after the row. On the bed, 3 of 4 is accepted: its one
+     miss was a 1.87 s election with no answer from the old leader after it.
+  4. Information: the term changes the transfers made and no others, and the answered share over the transfer minutes.
+
+  Phase 3 (b), the stopped front, stays on the bed: a hosted front cannot be stopped without a deploy, which is a site
+  day.
+- **Guards.** STOP 9.5 on the prefix meter, CAL_STOP_LOAD 4, the chain's EXIT trap running `down`, ROW_MAX 7,200, and an
+  empty read-back; as on the calibration row, 45 minutes of host uptime before `genesis` and `tests/m7/wp4/active.txt`
+  pushed before it (the watchdog reads it). A start that dies before the load on a harness or platform cause may start
+  once more under the same STOP; two on the same cause stop the row. The lead gave GO on 2026-12-12 (T-01a17bda).
+- **Cost.** Expected $3.5 to $4.5, at most $5. The calibration row's third start cost $3.00 with a load of $0.49 for
+  90 s at 50/s; 120 s more at the same rate adds about $0.65 of load, so about $3.7. The fronts add about $0.003 for
+  10,500 commands (`scripts/cost.py`, FRONT_WALL_S). A start that stops before the load, as the first two calibration
+  starts did, costs up to about $2.2 and is counted under the same STOP.
+
+### Phase 3's hosted row (2026-12-12): one transfer under load, and its new leader served nothing for 10 s
+
+**Line (a) missed on the row's one transfer during the load, and the flip did not fire.** Site 1 was elected at
+12:54:50.301. Over the next 13 s its front was the only path, and it answered no command within 2 s. Site 0 led again
+(term 4) by about 12:55:04, likely the leader's transfer back to the group's home, as on the bed. No command was
+answered through site 0's front between the election and term 4. The phase 2 fix held: 0 early older reads, and 95.4%
+answered over step 1. All 316 front sheds came from the transfer. The read line was met at 38 ms p50. The row cost $3.42 on the prefix meter and was torn down at 13:09:35Z, with an empty
+read-back. Raw data is in `tests/m7/raw/f334-p3/hosted/`.
+
+**The transfer landed in step 1 because of two harness faults.**
+- `drive.mjs` `fitSteps` dropped step 2 before the load. Spend was $2.28 at the start, so the two steps projected
+  $3.13, past CAL_STOP_LOAD 4 by its own rule (`cal.jsonl`'s `fit` line). Only 90 s at 50/s ran.
+- The orb's clock ran 45.6 s ahead of Cloudflare's (`abpoll.jsonl`'s `offsetMs`, and `curl` `Date` headers since).
+  `transfer.mjs` waited for t0 + 120 s on the orb's clock, while the load's clients and the members read t0 on
+  Cloudflare's. So the first transfer was asked at about 12:54:49.2 Cloudflare time, load second 75. Its
+  `transfers.jsonl` line is lost. The wrapper ran as an orb service, which most likely restarted it after each exit,
+  and each start rewrote the file and transferred at once: terms 5 to 9 came about a minute apart after the load. A
+  rerun starts the script once, outside a restarting service. `transfer.mjs` now takes every time on the members'
+  clock: `/status` `now` sets the wait and each `at`, and the new leader's own `now` sets `led`. This is the clock
+  `transfers.py` reads answers on.
+
+**What the transfer did** (site Workers Logs are capped at 2,000 a minute, so each member's view has gaps):
+- 12:54:50.301: site 1's member logs its first input as leader. Its alarm then scans its archive (1.4 MB) and runs
+  970 ms slow (`alarm slow over 500ms`).
+- From 12:54:50.698: site 0's front answers `{"noFront":{"leader":1}}` to 117 commands. Edges send them direct and
+  route the group's next commands to site 1's front. Site 0's front sends nothing more until term 4.
+- 12:54:57 to 12:55:01: site 1's front batches to its leader with 400 to 880 ms windows. It reaches 256 open client
+  handlers and sheds (`front inbound shed`, 245 more in 4 lines). 98 commands it held come back as `noFront` naming
+  site 0 once term 4 begins. The clients got 316 503s, all "group front: overloaded".
+- `abpoll`'s 10 s read ending about 12:54:55: site 1 led term 3 with 0 commands and 0 entries committed, and its client
+  bound peaked at 183. The next read, ending about 12:55:05, shows term 4 with site 0 leading. Site 1, as follower,
+  reports one entry of 31 commands with a queue of 10.06 s and a commit of 10.17 s. So the new leader admitted
+  commands and appended its first entry about 10 s after its election.
+- The clients' first 2xx after the election came at 12:55:01.244, 10.9 s after it. Which site answered it is unknown:
+  the edge's log has no lines from 12:54:52.8 to 12:55:07.2 (cap). Site 0's front first sends again at about 12:55:03.2
+  (its batches logged from 12:55:04.29 with about 1.1 s windows). After that it drains a backlog: older runs of 143 and
+  93 at 12:55:07, against at most 35 before the transfer.
+
+| Line | Result |
+| --- | --- |
+| 1. Phase 2 fix: early older reads 0, at least 95% answered over 90 s, no shed from the older-read tail | met: early 0 of 996; 6,489 of 6,805 calls posted in step 1 answered without a 5xx (95.4%); 5,746 of 5,746 finished before the election, with no 5xx; all 316 sheds on site 1's front after the election |
+| 2. Read: first-read `rtt` 100 ms or less p50 | met: 38 ms p50 (p90 177), 282 reads; `arrive` 495 ms p50 reported, offset 479 ms p50, as before |
+| 3. Phase 3 (a): election to first answer from the new leader, 2 s or less | missed on 1 of 1: no answer from site 1 within 2 s; its first entry committed about 10 s after the election; flip case not met (0 answers through site 0's front between the election and term 4) |
+| 4. Information: term changes | 2 to 3 (the transfer), 3 to 4 (site 0 again, within about 13 s); 5 to 9 after the load, from the restarted script |
+
+`dup` was not read: the teardown ran before any voter check, and the chain has no `dup` step. On the bed, all three
+arms read 0.
+
+**Open finding.** A leader elected by transfer under 50/s served nothing for about 10 s. A front that answers
+`noFront` sends the whole group's load to that leader's site at once, so its front filled and shed. The bed's
+transfers at 4/s did not show this (84 to 701 ms). The site logs do not show where the 10 s went: the archive scan,
+the alarm, the first entry's apply, or the client bound. The next hosted transfer needs the new leader's own lines,
+such as its site's logs 10 s at a time, as the fronts' logs are kept.
+
+### F361's rerun (2026-12-12): line (a) passed, and the 10 s moved to the second entry
+
+Phase 3's one restart under ruling 4 (harness cause), on a fresh graft-m7cal from `3954f63b`: the same chain and
+`CAL_STEPS=50:90,50:120`, CAL_STOP_LOAD 4.5, `transfer.mjs` on the members' clock started once outside any restarting
+service, the per-leadership phase stat (`leadPhases`, F361), the sites' logs from the load's start 10 s at a time, and
+the `voters` step before `down`. Spend $3.60; torn down 18:55:15Z with an empty read-back. Raw:
+`tests/m7/raw/f334-p3/hosted2/`.
+
+| Line | Result |
+| --- | --- |
+| 3. Phase 3 (a): election to first answer from the new leader, 2 s or less | met on 2 of 2: first answer 988 and 882 ms after the transfer began, 82 and 27 ms before `transfer.mjs` first saw the new leader (`afterLedMs` -82, -27), both direct; 0 answers through the old front after the election |
+| `dup` on every voter | 0, 0, 0 |
+| 2. Read: first-read `rtt` p50 | 80 ms (p90 279), 254 reads; `arrive` 1,354 ms p50, offset 1,314 ms |
+| Answered | step 1 (90 s, no transfer) 41.1/s of 50, 506 503s; step 2 (two transfers) 25.1/s, 2,674 503s, all shed |
+
+Each leadership's phases, ms after its election on its own clock (`voters.jsonl`):
+
+| Term | Leader | `Noop` ready | First cut (cmds) | Its reads | First `Events` committed |
+| --- | --- | --- | --- | --- | --- |
+| 3 | site 1, by transfer | 116 | 184 (1) | 127 ms, 3 chains | 731 |
+| 4 | site 0, back home | 123 | 3,587 (1) | 1,000 ms, 3 chains | 5,052 |
+| 5 | site 1, by transfer | 240 | 433 (1) | 237 ms, 3 chains | 453 |
+| 6 | site 0, back home | 206 | 503 (1) | 49 ms, 3 chains | 2,260 |
+
+**The first entry is now one command; the wide batch is the second.** Each new leader's first cut took one command, so
+line (a) passed. The batch behind it took the backlog: on site 1 in term 3, entry 5012 read 102 chains (answered 3.0 s
+after the election) and 5013 read 416 (posted at +3.0 s, answered at +17.8 s, the slowest read 14.8 s). Site 0 back
+home read 137 then 495 (answered at +6.4 s and +9.3 s). Every read's callee took at most 250 ms and almost none
+hedged, so the time is between the new leader's posts and its callees' handlers, as on entry 4925. The `step` field
+splits it: in 5013 the 253 reads that found a cached leader answered p50 12.1 s and the 163 that walked the bootstrap
+members p50 2.2 s, so the cache is not what saves a read; the number of reads leaving one isolate at once is the
+[inference] (steady state before the transfer: a median of 37 reads an entry, answered within 484 ms p50). Line (a) as
+written measures the first answer only, so it passes while the term still stalls for 15 s behind its second entry.
+
+**The noFront hand-off.** The edge logged 311 `noFront` answers; the fronts shed in 40 (site a) and 30 (site b) lines.
+F361's second problem stands as filed.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of

@@ -1,0 +1,6 @@
+{"window": "idle", "reads": "all", "n": 1110, "arrive": {"p50": 28, "p90": 63}, "rtt": {"p50": 32, "p90": 69}, "callee": {"p50": 0, "p90": 0}, "offset": {"p50": 14.0, "p90": 34.5}, "oneWay": {"p50": 16.0, "p90": 26.5}}
+{"window": "idle", "reads": "first", "n": 370, "arrive": {"p50": 30, "p90": 64}, "rtt": {"p50": 34, "p90": 67}, "callee": {"p50": 0, "p90": 0}, "offset": {"p50": 15.5, "p90": 34.0}, "oneWay": {"p50": 17.0, "p90": 27.0}}
+{"window": "idle", "offsetByKind": {"authz": 11.5, "names": 15.5, "tokens": 16.0}, "rttByIssueOrder": {"1": 37, "2": 21}}
+{"window": "load", "reads": "all", "n": 12688, "arrive": {"p50": 601, "p90": 833}, "rtt": {"p50": 137, "p90": 328}, "callee": {"p50": 0, "p90": 103}, "offset": {"p50": 535.5, "p90": 707.5}, "oneWay": {"p50": 61.0, "p90": 150.0}}
+{"window": "load", "reads": "first", "n": 282, "arrive": {"p50": 495, "p90": 649}, "rtt": {"p50": 38, "p90": 177}, "callee": {"p50": 0, "p90": 107}, "offset": {"p50": 478.5, "p90": 587.5}, "oneWay": {"p50": 17.0, "p90": 48.5}}
+{"window": "load", "offsetByKind": {"authz": 444.5, "names": 534.5, "tokens": 540.0}, "rttByIssueOrder": {"1": 35, "2": 29, "5": 39, "10": 61, "20": 100, "30": 138}}
