@@ -267,9 +267,44 @@ The leader's calls by route, counted since its object started:
   unresolved older ticket as done or drop the term check.
 
 **Where this leaves phase 2.** The front removes the per-command outcome calls only while the leader stays put, and
-on this bed a saturated shared process moves the leader at 8/s. Whether the hosted leader, with the edge in its own
-isolates, stays put long enough for the front to hold is what the calibration row below would show. The lead decides
-whether to run it on this build, which fails its bed lines, or to stop phase 2.
+on this bed a saturated shared process moves the leader at 8/s. The lead ran the calibration row on this build as a
+diagnostic (2026-12-12): its result is the next section.
+
+## The calibration row on phase 2's build (2026-12-12): the term holds and the handlers fall, the reads miss, so the flip fires
+
+**The leader held term 2 at 50/s with p99 15 open handlers, and 95.9% of commands were answered, but a batch's first
+read reached its callee p50 477 ms after issue, against the line's 100 ms.** That is the flip as the lead set it (term
+holds, fewer than 20 open handlers, reads fail), so the work stops here and phases 3 and 4 wait for the lead. The
+read did fall from 1,556 ms on the hedge-hold row as the open handlers fell from p50 about 240 to 9, but not near the
+transit fit's prediction of about 150 ms at 10 handlers ("F334 leader drain"), so most of what remains is not the
+handlers [inference]. Raw: `tests/m7/raw/f334-p2/cal/`.
+
+| Line (at 50/s for 90 s) | Pass line | Phase 2's build | Hedge-hold row (no front), 50/s |
+| --- | --- | --- | --- |
+| First read reaches its callee after issue, p50 (`entrytrace.py`'s `arrive`) | 100 ms or less | **477 ms** (p90 646; idle before the load 17) | 1,556 ms |
+| Leader `clientBound.open`, p99 (10 s polls) | under 20 | 15 (p50 9, peak `high` 19) | p50 about 240, at most 298 |
+| Term | holds | term 2 throughout | term 2 |
+| Commands answered | 95% or more | 4,308 of 4,493, 95.9% (185 503s) | 42.5 a second, 318 503s in 45 s |
+
+- **The fallback load did not come back.** Over the load the leader took 152 `/commit`, 1,385 `/commit_many`, 1,175
+  `/outcome` and 14 `/outcome_by_request`: per send, 0.76 `/outcome` and 0.009 `/outcome_by_request`, against 2.4 and
+  2.6 on the bed's P2b-8 and 2.5 and 3.2 on the first try.
+- **The fronts batched.** Site a's front (the leader's site; b and c took no commands) sent 1,485 windows holding 7,204
+  sends, 1,385 of them as `/commit_many`, p50 4 a window, p99 13, at most 20; a window's send held p50 829 ms, p99
+  1,187. The 7,204 sends for 4,493 commands are `commit_hedged`'s re-sends, as in the first try.
+- **The order held hosted too.** 28 held answers read 1,135 older tickets at `wait_ms: 0` (p50 31 a held answer, at
+  most 188), and none was still pending.
+- **The 503s were the front's own shed.** All 185 answered "group front: overloaded", the front's `inbound-bound`
+  answer; the leader shed nothing.
+- **Other read figures, same polls.** A batch's reads took p50 270 ms from their start to the last answer (hedge-hold
+  900 ms), the leader's `/deps_log` rtt p50 125 ms (375 ms), and 127 of 13,500 reads hedged. `arrive` and `back`
+  compare two machines' clocks, as on the trace row; idle they read 17 and -7 ms.
+- **Cost.** $5.17 on the graft-m7cal prefix over three starts, under STOP 9.5, each torn down with an empty read-back
+  (the meter read $0.01 afterwards). The first start stopped at its site day ($0): the account no longer creates
+  key-value-backed Durable Object namespaces (code 10099), so `workers/groupfront/deploy.mjs` now declares `GroupFront`
+  with `new_sqlite_classes`, as `design/DESIGN.md`, "Stack", already lists it. The second stopped in `users` at 900 of
+  960 users ($2.17): `tokens:800` answered "0 of 3 joined" (`claim unanswered`, F158) for about 45 s, past
+  `users.mjs`'s five tries, which now wait about 3 minutes. The third ran the row ($3.00, load $0.49).
 
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 

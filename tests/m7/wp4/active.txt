@@ -1,1 +1,1 @@
-graft-m7cal F334 P2 calibration row (third start) standing since 2026-12-12T06:21:25Z, build 46373dc8 (branch f334-front-p2), owned by thread T-01a23a72-37e7-7107-be29-01e6ae159c16 (chain service m7f334p2c); tear down by prefix if that orb is unreachable
+none: graft-m7cal F334 P2 calibration row torn down 2026-12-12T07:37:44Z, empty read-back

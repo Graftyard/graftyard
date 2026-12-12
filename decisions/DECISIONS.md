@@ -16953,7 +16953,7 @@ So a front on N+1 talks only to N leaders' existing routes, and no `FormatsEnabl
 
 ### `front-outcome-wait`: a front holds one `/outcome` per leader member for its windows' `admitted` tickets and reads the older ones at `wait_ms: 0`, 2026-12-12
 
-**Status.** Built at $0 on `f334-front-p2` on the lead's ruling of 2026-12-12 (T-01a17bda, option 1 of `tests/m7/results/f334-front-plan.md`, "Phase 2 on the bed"). Its bed rerun failed phase 2's 4/s handler line and both 8/s lines ("The rerun with one held outcome per leader"), so phase 2 stops for the lead's decision and nothing of it is merged. It amends `group-front`'s "What the front does".
+**Status.** Built at $0 on `f334-front-p2` on the lead's ruling of 2026-12-12 (T-01a17bda, option 1 of `tests/m7/results/f334-front-plan.md`, "Phase 2 on the bed"). Its bed rerun failed phase 2's 4/s handler line and both 8/s lines ("The rerun with one held outcome per leader"). The lead then ran the calibration row on it as a diagnostic: hosted at 50/s the leader held term 2 with p99 15 open handlers and answered 95.9%, but a batch's first read still reached its callee p50 477 ms after issue, so `group-front`'s flip fired ("The calibration row on phase 2's build") and nothing of it is merged. It amends `group-front`'s "What the front does".
 
 **Decision.**
 - **One held wait per leader member.** Each `admitted` result of a windowed `/commit_many` waits in the front (`Outcomes`, `crates/lookup/src/front.rs`) instead of holding its own `/outcome` on the leader. The front holds one `/outcome` (10 s) on the newest unresolved ticket of that leader's (term, boot).
@@ -16983,6 +16983,7 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 - The order: 0 early of 194 older reads at 4/s and 0 of 955 at 8/s.
 - The routes: at 4/s with one term the leader took 0 `/outcome_by_request` and 442 `/outcome` for 961 sends. At 8/s with five leader changes, term 35's leader took 2.4 `/outcome` and 2.6 `/outcome_by_request` per send, against 2.5 and 3.2 in the first try: after a change the commands fell back to their own path.
 - The lines: 4/s held one term and every command with the byte and `dup` lines, but leader open p99 7 against 4. 8/s answered 47.5% against 90%, open p99 50 against 20.
+- Hosted, the calibration row on graft-m7cal (2026-12-12, `tests/m7/raw/f334-p2/cal/`): 0 early of 1,135 older reads; with term 2 held, the leader took 0.76 `/outcome` and 0.009 `/outcome_by_request` per send.
 - `crates/lookup` unit tests on `Waits` and `Read::of`; `tests/m0carried/plant481.py`'s mutants for an unresolved older ticket taken as done and for the term check dropped.
 
 **Flip.**
