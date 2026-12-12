@@ -6,7 +6,7 @@ vault10, 11 and 12 failed the try rule. The $0 analysis put the limit in the cop
 
 ## Step 0: the cron probe ($0)
 
-Cloudflare's docs show several crons on one Worker. They don't say whether the schedules API keeps `*/1 * * * *` apart from `* * * * *` or normalizes it (`decisions/OPEN-QUESTIONS.md`, the `vault-copy-cron` cron row). The row is worthless if it does, so the probe runs first, on the vault account:
+Cloudflare's docs show several crons on one Worker. They don't say whether the schedules API keeps `*/1 * * * *` apart from `* * * * *` or normalizes it (`decisions/OPEN-QUESTIONS.md`, F359). The row is worthless if it does, so the probe runs first, on the vault account:
 
 1. Deploy a throwaway Worker `graft-cronprobe` whose `scheduled` logs `controller.cron`, with observability on.
 2. `PUT .../workers/scripts/graft-cronprobe/schedules` with both expressions, then `GET` them back.
