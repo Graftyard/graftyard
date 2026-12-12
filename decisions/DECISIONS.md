@@ -17054,3 +17054,31 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 - If any row logs `early` above a few percent, the order is not the common case: hold one wait per lane class, or drop the older reads for the per-command `/outcome`.
 - If the calibration row, hosted, holds one term at 50/s and the leader's open handlers stay under 20, the bed's failure was its shared process moving the leader, and this stays.
 - If a leader change still brings back the per-command calls hosted, the fallback needs its own batching (one held wait on the new leader for the fallen-back tickets) before phase 3.
+
+### `read-many`: a leader reads a batch's dependency chains as one `/read_many` call per site, relayed by one of those chains' leaders there, 2026-12-12
+
+**Status.** Built at $0 on `f361-readmany` on the lead's GO of 2026-12-12 (T-01a17bda), after F361's mechanism check. Its bed proof is in `tests/m7/results/f334-front-plan.md`, "`/read_many` on the bed". A hosted row decides F361's (a2).
+
+**Decision.**
+- **Group by site.** `read_deps` groups a batch's chains by the site of each chain's cached leader (`graftyard_lookup::read_many_groups`), at most READ_MANY_MAX (64 [guess]) chains a call. Each group of two or more goes as one `/read_many` to its first chain's leader. A chain with no cached leader, and a group of one, are read directly as before.
+- **The coordinator is a chain the batch already reads.** It is never the reading leader's own chain. It runs its own `/read` and relays `/read {dep}` to each other named member through its own site's `MEMBER_<site>` binding, each within RELAY_WAIT (1 s [guess]). It answers `{"results": [{"status", "body"} | null]}`, each body the member's own answer unchanged. A body naming another site is refused.
+- **`fresh` is not weakened.** The reading leader keeps a relayed answer only when a direct read would have kept it: a 200 with a `value`, whose `meta` names the asked member's site as leader, from a member not removed, at a term no lower than the highest the isolate holds for that chain (`relayed`). That answer teaches the term and leader as a direct answer does.
+- **The fallback is per chain.** Anything else for a chain (`NotLeader`, a shed, an older term, another leader, no answer within READ_MANY_WAIT of 1.5 s [guess], a 404 from a member built before the route) reads that chain alone through `call_hedged`, under `dep-hedge` and `dep-hedge-hold` as before. The other chains keep their relayed answers.
+- **Instruments, test installs only.** `/stats?many=0` turns the grouping off for a bed arm, and `known=1` limits F361's forced widening to chains with a cached leader. Each read row carries `relayed`. `/stats` reports `depRelayed` (relayed answers kept, chains read directly after a call) on every build. On a coordinator, `readMany` reports its calls' wall, relays and bytes since the last reset, and each call logs a `readMany` line, which Workers Logs files beside that invocation's `cpuTimeMs`, the coordinator's added CPU.
+
+**Why.**
+- F361's hosted entry 5013 read 416 chains and was answered 17.8 s after the election. Each callee answered within 250 ms and none hedged [measured].
+- The $0 bed reproduces it: 423 to 433 reads a batch took p50 7.5 s, against 4 ms for 3, with every callee within 96 ms [measured, `decisions/OPEN-QUESTIONS.md`, F361].
+- On both hosts the cost is the count of calls leaving one isolate together. An install has three sites, so one call a site, or a few, carries a 420-chain batch.
+- No format version: an older member answers 404 to `/read_many`, which falls back to the direct reads, so the change rolls in one site day with no gate.
+
+**What it beat.**
+- **A site-level handler.** Sites have no service binding to each other, only Durable Object bindings and the ring, so a call reaches a site only through an object there.
+- **A cap on distinct chains per batch.** If the queue is per isolate, the batch's total read time grows with the read count however the batches are split; a cap only moves the wait into the next batch.
+- **A cap on reads in flight.** Same reason: it serializes the same count of calls.
+
+**Evidence.** [measured] F361's hosted rows and the $0 mechanism check (`decisions/OPEN-QUESTIONS.md`, F361). The bed proof (`tests/m7/results/f334-front-plan.md`, "`/read_many` on the bed"): with batches widened to the chains that exist, per-chain reads took batch p50 757 ms and moved the leader twice, and `/read_many` took 513 ms on one term with wider batches; with 3 reads a batch, 428 against 501 ms. `crates/lookup` unit tests `read_many_keeps_a_relayed_read_only_from_the_leader_at_the_held_term` (one chain's `NotLeader` beside kept answers) and `read_many_groups_by_site_and_coordinates_from_the_batch`. `tests/m0carried/plant487.py`'s mutants: a relayed answer kept without its term check, a shed kept as a read, another leader's answer kept, and the reading leader's own chain sent in a call. That the hosted gain matches the bed's is [inference]: the bed's queue is its single main thread.
+
+**Flip.**
+- If a coordinating member's own `cycleMs` or `queueSlotMs` rises measurably on a hosted row (its `readMany` lines against its invocations' `cpuTimeMs`), move the fan-out off chain leaders.
+- If a hosted wide batch stays slow with `/read_many` while `depRelayed` shows the calls kept, the count of calls is not the cost, and F361 goes back open.

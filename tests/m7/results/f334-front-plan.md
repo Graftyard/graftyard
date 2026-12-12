@@ -631,6 +631,64 @@ leader's clock lag behind its callees beside them (F360), so a slow placement is
 **The noFront hand-off.** The edge logged 311 `noFront` answers; the fronts shed in 40 (site a) and 30 (site b) lines.
 F361's second problem stands as filed.
 
+### `/read_many` on the bed (2026-12-12, $0): fewer calls, the term held on a wide batch, W0 no worse
+
+**On the bed, with the widening limited to chains that exist, `/read_many` held one term where the per-chain reads moved
+it twice, and cut the batch to p50 513 ms from 757 even though its batches were wider. With 3 reads a batch it is no
+worse.** The bed's queue is its single main thread, which runs every site and the edge (F361's mechanism check), so a
+gain here shows fewer hops through that thread, not the hosted effect of fewer calls leaving one isolate: a hosted row
+decides (a2). Design: `decisions/DECISIONS.md`, "`read-many`". Raw: the bed's `runs/RM-*` (not committed: each arm's
+`summ.json`, `deps.jsonl` and `readmany.jsonl`).
+
+Each arm is the front bed at 4/s for 120 s with F354's stand-in knobs, `wide` and `many` re-applied on every voter
+after any object reset. `many=0` reads one call a chain as before; `many=1` sends one `/read_many` a site, at most 64
+chains a call. "Known" arms take `wide=420` with `known=1`, so the extra chains are only those this leader holds a cached
+leader for (36 to 103 a batch); the "all" arms widen to 420 shards, most of which the bed never created.
+
+| Arm | Terms (changes) | Batch width p50 / max | Batch wall p50 / p90 / max (ms) | Leader deps p50 / cycle p50 | Command p50 / p99 | 503s | Relayed kept | Coordinator calls: wall p50 / max, relays p50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| W0, per chain | 2 (1) | 5 / 25 | 501 / 982 / 1,865 | 448 / 371 | 1,853 / 5,869 | 15 | 0 of 1,625 | none |
+| W0, `/read_many` | 1 (0) | 3 / 19 | 428 / 703 / 1,230 | 435 / 388 | 1,488 / 3,101 | 0 | 353 of 1,234 | 126: 3 / 18 ms, 2 |
+| Known 420, per chain | 3 (2) | 36 / 77 | 757 / 1,190 / 2,440 | 750 / 472 | 2,449 / 5,627 | 1 | 0 of 8,418 | none |
+| Known 420, `/read_many` | 1 (0) | 59 / 103 | 513 / 858 / 1,715 | 539 / 436 | 1,834 / 3,530 | 0 | 13,844 of 14,585 | 370: 48 / 226 ms, 33 |
+| All 420, per chain | 8 (7) | 423 / 453 | 6,690 / 10,192 / 10,476 | 8,997 / 6,223 | 5,259 / 42,922 | 453 | 0 of 6,426 | none |
+| All 420, `/read_many` | 7 (6) | 423 / 452 | 4,745 / 9,524 / 10,410 | 4,432 / 2,677 | 7,187 / 32,481 | 373 | 3,951 of 11,612 | 112: 98 / 330 ms, 63 |
+
+- **W0 does not get worse.** Batch p50 428 against 501 ms, and no 503s against 15, on one term.
+- **The known-chain arms judge the wide batch.** No read failed in either. Relayed reads answered p50 500 ms after the
+  batch's posts and the direct ones 525. Per read, the batch took 13 ms with `/read_many` against 21 per chain.
+- **The all-420 arms are information only.** About 60% of their reads went to shards the bed never created and failed
+  as "no group" after a walk of the bootstrap members, which no relay shortens. Even so, `/read_many` halved the
+  leader's dependency phase (p50 4.4 s against 9.0 s) and its cycle (2.7 s against 6.2 s).
+- **The coordinator's cost.** A coordinator's call took p50 48 ms on its own clock for 33 relays (max 226 ms), and the
+  members' process main CPU read p50 68% in both known arms. Workers gives no CPU time inside an isolate, so the bed
+  cannot split the coordinator's share; hosted, each call's `readMany` line sits in its invocation beside `cpuTimeMs`,
+  which is what the flip reads.
+- **`fresh` is checked per chain.** Of 14,585 known-arm reads with `/read_many` on, 741 were read directly: chains with
+  no cached leader, calls of one chain, and any answer not kept. The rule is unit-tested
+  (`read_many_keeps_a_relayed_read_only_from_the_leader_at_the_held_term`) and planted (`tests/m0carried/plant487.py`,
+  4 of 4 caught).
+
+### The `/read_many` hosted row (plan for the lead's GO)
+
+One row on graft-m7cal's shape decides (a2) with `/read_many` in, under the $10 stop.
+- **Install.** A fresh graft-m7cal from `f361-readmany`'s head, FRONTS=1, the F361 rerun's chain (`prep` to `users`,
+  `imagecheck`, `cal`, then `down`).
+- **Load.** As the rerun: `CAL_STEPS=50:90,50:120`, two transfers 60 s apart by `tests/frontbed/transfer.mjs`, the
+  sites' logs 10 s at a time, the `voters` step before `down`.
+- **Lines.** (a) election to first answer from the new leader, 2 s or less, on each transfer; (a2) every command
+  waiting at the election, and every command admitted in the first 2 s, answered within 5 s of the election, on each
+  transfer; each leader's clock lag behind its callees reported beside them (F360). Information: each backlog batch's
+  width and wall, `depRelayed`, and the read rows' `relayed` share.
+- **The flip's read.** For each coordinating member, its `readMany` lines joined to their invocations' `cpuTimeMs`,
+  and its own `cycleMs` and `queueSlotMs` against the same member's in the steady minute before the transfers. A
+  measurable rise fires `read-many`'s flip.
+- **Guards.** STOP 9.5 on the prefix meter, CAL_STOP_LOAD 4.5, the chain's EXIT trap running `down`, ROW_MAX 7,200, an
+  empty read-back, `tests/m7/wp4/active.txt` pushed before `genesis`. A start that dies before the load on a harness or
+  platform cause may start once more under the same STOP.
+- **Cost.** Expected $3.5 to $4.5, at most $5: the rerun on the same chain cost $3.60. `/read_many` adds requests only
+  on the coordinators, fewer in all than the per-chain reads it replaces [inference].
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
