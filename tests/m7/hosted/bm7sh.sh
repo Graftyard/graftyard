@@ -108,6 +108,12 @@ STOP=8; [ -n "$ROW" ] && STOP=5; [ "${ROW:-1}" = 3 ] && STOP=3
 # F348's hosted check (BM7SH_ROW=11, the lead's GO of 2026-12-10; `tests/m7/results/m7-f348-front-roll.md`): row 4's
 # chain with R1 changing only `front/`, so the roll is one graft-ops `FrontRoll`; $3 on the row, in the day's $10.
 F348=""; [ "${ROW:-0}" -ge 11 ] && { F348=1; STOP=3; }
+# F349's hosted row (BM7SH_ROW=13 and up, the lead's GO of 2026-12-12; `tests/m7/results/f349-front-probe-hosted.md`):
+# F348's chain from f349-probe, with graft-ops binding FRONT and PROBE_HOST, and two front-only releases: R1 carries
+# `front/f348.js`, so graft-ops' upload puts F348's `{ssh: true}` back on the front's EDGE binding (test-faults,
+# `exec.rs`, `f348_bug`) and the probe must breach at 1% and page; then an Abort to R0 and R2, a correct front, which
+# must pass its 1% step on the probe with Starved(0) counts. $5 on the row.
+F349=""; [ "${ROW:-0}" -ge 13 ] && { F349=1; STOP=5; }
 stops() {
   local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
@@ -219,6 +225,11 @@ exec_json() {
     jq --arg p "$INSTALL" 'del(.gate, .step_dwell_ms, .first_day_ms) | .read_token = "\($p)-read-token"' "$K/exec.json" >"$K/exec.json.new" &&
       mv "$K/exec.json.new" "$K/exec.json"
   fi
+  # F349: graft-ops binds graft-front as FRONT and probes a FrontRoll's N+1 on the install's host (`front-probe`).
+  if [ -n "$F349" ]; then
+    jq --arg p "$INSTALL" --arg h "$HOSTNAME_" '.front = "\($p)-front" | .probe_host = $h' "$K/exec.json" >"$K/exec.json.new" &&
+      mv "$K/exec.json.new" "$K/exec.json"
+  fi
 }
 pub_hex() { python3 - "$1" <<'PY'
 import sys
@@ -271,6 +282,8 @@ start)
     # Row 4 runs from the main its GO named (attempts 2 to 4: 1796d7cd; attempt 5: cb3e3e99), not whatever main is now.
     BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1; [ "${ROW:-0}" -ge 8 ] && BASE=cb3e3e990
     [ -n "$F348" ] && BASE=6c7d81cfa; [ "${ROW:-0}" -ge 12 ] && BASE=a81f8f583
+    # F349's row runs from f349-probe's head, the branch the GO named (its product tree is the commit's own).
+    [ -n "$F349" ] && BASE=HEAD
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from $BASE"; exit 1; }
@@ -440,11 +453,13 @@ ops)
     fi
     exec_json; jq -c '{scripts, releases, gate, cron, test_faults}' "$K/exec.json"
     deploy3 "$WF" node workers/workflows/deploy.mjs "$WF" "$W/sites.json" --anchor "$W/install.toml"
+    # F349: graft-ops' FRONT binding needs graft-front to exist first.
+    [ -n "$F349" ] && deploy3 "$FRONT" node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
     deploy3 "$OPS" env CARGO_TARGET_DIR="$HOME/.cache/bm7/ops-target" node workers/ops/deploy.mjs "$OPS" "$STORE" \
       "$INSTALL-executor-key" ${R3:+"$INSTALL-wrap-key-a"} --executor "$K/exec.json"
     cron=$(api "/workers/scripts/$OPS/schedules" | jq -c '[.result.schedules[]?.cron]'); echo "ops cron $cron"
     [ "$cron" = '["* * * * *"]' ] || { echo "STOP: graft-ops has no every-minute cron"; exit 1; }
-    deploy3 "$FRONT" node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
+    [ -n "$F349" ] || deploy3 "$FRONT" node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
     # The sites now bind graft-ops (`--ops`); the edge binds it too.
     OPS_BOUND=1 bash "$0" sites | tail -6; must "sites with --ops" "${PIPESTATUS[0]}"
     edge_deploy --genesis-signed "$W/genesis.signed" --ops "$OPS"
@@ -731,6 +746,8 @@ r1)
     # FrontRoll. Attempt 8 kept the other folders, and the rename above made workflows/ differ from R0's, so the roll
     # opened with a Workflows day.
     [ -n "$F348" ] && rm -rf "$d/site" "$d/edge" "$d/ops" "$d/workflows"
+    # F349's R1 is the bad front: `f348.js` makes graft-ops' upload bind its EDGE with F348's {ssh: true}.
+    [ -n "$F349" ] && mv "$d/front/marker.js" "$d/front/f348.js"
     mkrel "$d" "bm7sh-r1 $(git rev-parse --short HEAD)" || { echo "STOP: R1 not signed"; exit 1; }
     echo "R1 $(rid "$d"): $(jq -c '[.files[].name]' "$d/release.json")"
     (cd "$d" && find . -type f | sed 's#^\./##' | sort | while read -r f; do
@@ -832,12 +849,109 @@ f348)
     echo "F348 row: $([ $fail = 0 ] && echo PASS || echo FAIL)"
     [ $fail = 0 ]
   } 2>&1 | logto; exit "${PIPESTATUS[0]}" ;;
+f349a)
+  # F349 step 1 (the lead's GO of 2026-12-12): `release roll R1`, the bad front. graft-ops deploys it at 1%, its probe
+  # reads F348's 404 and breaches once the deployment is OVERRIDE_SETTLE old, and, a FrontRoll carrying no undo, it
+  # pages. Then the customer's Abort to R0 returns the front to R0 at 100%. No breach in 30 min stops the row, and
+  # step 2 does not run.
+  R=$(rid "$B/r1"); R0=$(cat "$K/r0.id"); RL=$O/roll1.log
+  say() { echo "$(date -u +%FT%TZ) $*" | scrub | scrub2 | tee -a "$RL"; }
+  t0=$(date -u +%FT%TZ); echo "$t0" >"$O/step1.iso"
+  pages
+  a=$("$G" $C release roll "$R" --entries "$K/pages.json" --key "$W/customer.key" --edge "$EDGE" --step-dwell-s 600 --first-day-s 3600 2>&1)
+  say "roll R1: $(echo "$a" | tr '\n' ' ')"
+  id=$(echo "$a" | grep -oE 'release roll: intent [0-9A-Z]+ FrontRoll ' | awk '{print $4}')
+  [ -n "$id" ] || { say "STOP: R1's roll is not a FrontRoll"; cronoff | scrub | tee -a "$RL"; exit 8; }
+  echo "$id" >"$K/intent1.id"
+  paged=""
+  for i in $(seq 1 30); do
+    sleep 60
+    say "$(dep "$FRONT") $(summary | jq -c '{current: (.current | if . then {next, state} else null end)}')"
+    python3 tests/m7/r47/logs.py "$INSTALL" "$t0" "$(date -u +%FT%TZ)" "graft-ops gate Front" "PAGE graft-ops" >"$O/step1-logs.json" 2>/dev/null || continue
+    jq -c '{term, lines, distinct: [.distinct[] | {count, first, last, example: .example[0:400]}]}' "$O/step1-logs.json" | scrub | tee -a "$RL" >/dev/null
+    # The breach the row is for: N+1's own 404. A GATE_PROBE page on another answer (N's version: the override did not
+    # reach N+1) is a breach too, but not this one, so it stops the row as no breach does.
+    if jq -e 'select(.term == "PAGE graft-ops") | .distinct[] | select(.example | test("GATE_PROBE"))' "$O/step1-logs.json" >/dev/null; then
+      paged=1
+      jq -e 'select(.term == "PAGE graft-ops") | .distinct[] | select(.example | test("GATE_PROBE: Front N\\+1 [0-9a-f-]+ answered 404"))' \
+        "$O/step1-logs.json" >/dev/null && paged=404
+      break
+    fi
+  done
+  [ "$paged" = 404 ] || { say "STOP: no GATE_PROBE page on N+1's 404 in 30 min (paged: ${paged:-no}); step 2 does not run"; cronoff | scrub | tee -a "$RL"; exit 1; }
+  say "PASS step 1: R1 paged on GATE_PROBE"
+  # The return to N: the customer's Abort to R0, which graft-ops runs to R0 at 100% and IntentDone.
+  a=$(customer "{\"Abort\": {\"intent\": \"$id\", \"target\": \"$R0\"}}" abort1); say "$a"
+  echo "$a" | grep -q '"status":201' || { say "STOP: the Abort did not commit"; cronoff | scrub | tee -a "$RL"; exit 1; }
+  for i in $(seq 1 20); do
+    sleep 60
+    v=$(summary); say "$(dep "$FRONT") $(echo "$v" | jq -c '{current: (.current | if . then {next, state} else null end)}')"
+    echo "$v" | jq -e '.current == null' >/dev/null && break
+  done
+  summary | jq -e '.current == null' >/dev/null || { say "STOP: the Abort did not end in 20 min"; cronoff | scrub | tee -a "$RL"; exit 1; }
+  c=$(curl -s -o "$K/meta-abort.body" -w '%{http_code}' -m 60 "$HOST_URL/api/v3/meta"); say "GET /api/v3/meta after the Abort: $c"
+  [ "$c" = 200 ] || { say "STOP: meta $c after the Abort"; exit 1; }
+  say "DONE step 1" ;;
+f349b)
+  # F349 step 2: R2 = R0's front with a marker, a correct front; graft-ops uploads it, and `release roll R2` must pass
+  # its 1% step on the probe with Starved(0) counts and its 100% step with no STEP_MIN_ENTRIES alarm.
+  { stops || exit 1
+    d=$B/r2; rm -rf "$d"; mkdir -p "$d/front"; cp "$B/formats.txt" "$d/"
+    cp "$B/r0/front/index.js" "$B/r0/front/index_bg.wasm" "$d/front/"
+    echo 'export const BM7SH = "bm7sh-r2 front";' >"$d/front/marker.js"
+    mkrel "$d" "bm7sh-r2 $(git rev-parse --short HEAD)" || { echo "STOP: R2 not signed"; exit 1; }
+    echo "R2 $(rid "$d"): $(jq -c '[.files[].name]' "$d/release.json")"
+    (cd "$d" && find . -type f | sed 's#^\./##' | sort | while read -r f; do
+      "$WRANGLER" r2 object put "$RELEASES/bm7sh-r2/$f" --file "$f" --remote >/dev/null 2>&1 && echo "put bm7sh-r2/$f" || { echo "PUT FAILED bm7sh-r2/$f"; exit 1; }
+    done) || exit 1
+    for i in $(seq 1 30); do
+      summary | jq -e --arg r "$(rid "$d" | cut -c1-8)" '.uploads | index($r)' >/dev/null && { echo "R2 uploaded by graft-ops after ${i} min"; break; }
+      sleep 60
+    done
+    summary | jq -e --arg r "$(rid "$d" | cut -c1-8)" '.uploads | index($r)' >/dev/null || { echo "FAIL: no ReleaseUploaded for R2 in 30 min"; exit 1; }
+  } 2>&1 | logto; [ "${PIPESTATUS[0]}" = 0 ] || exit 1
+  R=$(rid "$B/r2"); RL=$O/roll2.log
+  say() { echo "$(date -u +%FT%TZ) $*" | scrub | scrub2 | tee -a "$RL"; }
+  t0=$(date -u +%FT%TZ); echo "$t0" >"$O/step2.iso"; held=""; since=$(date +%s)
+  while true; do
+    v=$(summary 2>&1) || { say "view: $(echo "$v" | tail -1)"; sleep 30; continue; }
+    cur=$(echo "$v" | jq -c .current)
+    if [ "$cur" = null ]; then
+      pages
+      a=$("$G" $C release roll "$R" --entries "$K/pages.json" --key "$W/customer.key" --edge "$EDGE" --step-dwell-s 600 --first-day-s 3600 2>&1)
+      say "roll R2: $(echo "$a" | tr '\n' ' ')"
+      if echo "$a" | grep -q 'release roll: intent' && ! echo "$a" | grep -q 'release roll: intent [0-9A-Z]* FrontRoll '; then
+        say "STOP: R2's intent is not a FrontRoll"; cronoff | scrub | tee -a "$RL"; exit 8
+      fi
+      echo "$a" | grep -q '"roll": *"done"' && break
+    elif [ "$cur" != "$held" ]; then held=$cur; since=$(date +%s); say "$(dep "$FRONT") $(echo "$cur" | jq -c '{next, state}')"
+    elif [ $(($(date +%s) - since)) -gt 5400 ]; then say "STALL: $cur held 5400 s"; cronoff | scrub | tee -a "$RL"; exit 2
+    fi
+    sleep 60
+  done
+  sleep 90
+  python3 tests/m7/r47/logs.py "$INSTALL" "$t0" "$(date -u +%FT%TZ)" "graft-ops gate Front" "PAGE " "ALARM " >"$O/step2-logs.json"
+  jq -c '{term, lines, distinct: [.distinct[] | {count, first, last, example: .example[0:400]}]}' "$O/step2-logs.json" | scrub | tee -a "$RL"
+  g=$(jq -r 'select(.term == "graft-ops gate Front") | .lines' "$O/step2-logs.json")
+  # A starved verdict is what F349 removes. A probe breach inside OVERRIDE_SETTLE (the override not yet at N+1) is
+  # expected and not taken; one taken would page or stall the roll, which the PAGE count and the roll's end cover.
+  bad=$(jq -r 'select(.term == "graft-ops gate Front") | [.distinct[] | select(.example | test("roll: probe .* -> Starved"))] | length' "$O/step2-logs.json")
+  pass=$(jq -r 'select(.term == "graft-ops gate Front") | [.distinct[] | select(.example | test("probe Some\\(Pass\\) count Starved\\(0\\) -> Pass"))] | length' "$O/step2-logs.json")
+  pg=$(jq -r 'select(.term == "PAGE ") | .lines' "$O/step2-logs.json"); al=$(jq -r 'select(.term == "ALARM ") | [.distinct[] | select(.example | test("STEP_MIN|unjudged"))] | length' "$O/step2-logs.json")
+  c=$(curl -s -o "$K/meta2.body" -w '%{http_code}' -m 60 "$HOST_URL/api/v3/meta")
+  say "step 2: gate lines $g, Starved verdicts $bad, Pass on the probe over Starved(0) $pass; PAGE $pg; STEP_MIN alarms $al; meta $c; front $(dep "$FRONT")"
+  [ "${bad:-1}" = 0 ] && [ "${pass:-0}" -ge 1 ] && [ "${pg:-1}" = 0 ] && [ "${al:-1}" = 0 ] && [ "$c" = 200 ] \
+    && say "PASS step 2" || { say "FAIL step 2"; exit 1; } ;;
 pagescan)
   # Row 4: every PAGE and ALARM line and each gate verdict since the row's start (`tests/m7/r47/logs.py`); exit 1 on a PAGE.
   { python3 tests/m7/r47/logs.py "$INSTALL" "$(cat "$O/start.iso")" "$(date -u +%FT%TZ)" "PAGE " "ALARM " "graft-ops gate" >"$O/pagescan.json"
     jq -c '{term, lines, distinct: [.distinct[] | {count, first, last, example: (.example[0:220])}]}' "$O/pagescan.json"
     n=$(jq -r 'select(.term == "PAGE ") | .lines' "$O/pagescan.json"); echo "PAGE lines: ${n:-?}"
-    [ "${n:-1}" = 0 ]
+    if [ -n "$F349" ]; then
+      # F349: the only pages are step 1's probe breach of R1.
+      o=$(jq -r 'select(.term == "PAGE ") | [.distinct[] | select(.example | test("GATE_PROBE") | not)] | length' "$O/pagescan.json")
+      echo "PAGE lines other than step 1's GATE_PROBE breach: ${o:-?}"; [ "${o:-1}" = 0 ] && [ "${n:-0}" -ge 1 ]
+    else [ "${n:-1}" = 0 ]; fi
   } 2>&1 | logto; exit "${PIPESTATUS[0]}" ;;
 *) echo "phase: start keys image tf init sites genesis ops front vault seal bundles put roll tags seed before enable after git j2 j4 actions revoke teardown spend; row 4: r0 enable4 r1 roll4 pagescan"; exit 2 ;;
 esac
