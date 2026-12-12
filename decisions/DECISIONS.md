@@ -11425,7 +11425,8 @@ answer is 200 with the right body (GHES's meta with the edge's version beside it
 reports N+1 (`graft-front`'s new `x-graftyard-front-version`, only on a request that asks with
 `x-graftyard-report-version`, or `graft-mcp`'s `x-graftyard-mcp-version`). A throw, another status, body, or version
 breaches; a breach inside `OVERRIDE_SETTLE` waits, as the Workflows probe's does. `gate::with_probe` puts the probe
-first: a probe pass turns a `Starved` count into a pass, a count breach still breaches. An answer with no version gives
+first: a probe breach breaches, a count breach breaches whatever the probe read (a probe short of `PROBE_MIN` is
+`Pending` and must not hold back the undo clients' 5xx call for), and a probe pass turns a `Starved` count into a pass. An answer with no version gives
 no probe verdict (`None`), so the count judges alone.
 
 **Why.** On a quiet install a rolled front gets no traffic, so `GATE_ERRORS` read `Starved(0)` 87 times and graft-m7h's

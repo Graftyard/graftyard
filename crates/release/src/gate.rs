@@ -728,12 +728,15 @@ pub fn judge_front_probe(script: Script, n1: VersionId, answers: &[Option<ProbeA
     (!unversioned).then_some(Gate::Pass)
 }
 
-/// A front or MCP roll's gate from its probe and its `GATE_ERRORS` count. A probe breach, or a probe that read too
-/// little, decides. On a probe pass the count's breach still breaches, and a count too small to judge (`Starved`)
-/// passes, since the probe judged N+1 (F349: a quiet install's roll is judged, not committed unjudged). No probe
-/// verdict (`None`, an N+1 from before the version report) leaves the count to judge alone.
+/// A front or MCP roll's gate from its probe and its `GATE_ERRORS` count. A probe breach breaches, and so does a count
+/// breach whatever the probe read, so a short probe never holds back a breach that clients' 5xx proved. Otherwise a
+/// probe that read too little is pending; on a probe pass a count too small to judge (`Starved`) passes, since the
+/// probe judged N+1 (F349: a quiet install's roll is judged, not committed unjudged). No probe verdict (`None`, an
+/// N+1 from before the version report) leaves the count to judge alone.
 pub fn with_probe(probe: Option<Gate>, count: Gate) -> Gate {
     match (probe, count) {
+        (Some(probe @ Gate::Breach(_)), _) => probe,
+        (_, count @ Gate::Breach(_)) => count,
         (None, count) => count,
         (Some(Gate::Pass), Gate::Starved(_)) => Gate::Pass,
         (Some(Gate::Pass), count) => count,

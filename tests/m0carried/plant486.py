@@ -3,8 +3,8 @@
 `workers/front/src/lib.rs`, `fetch`; `decisions/DECISIONS.md`, "`front-probe`"): a probe that takes F348's 404, one that
 takes N's version, one that takes a meta that never reached the edge, a quiet roll's starved count left starved after a
 probe pass, a front probe's breach taken inside `OVERRIDE_SETTLE`, a front from before the version report read as
-`Pending`, which would hold its roll forever, and a front that counts its probes in `GATE_ERRORS`. The last runs
-tests/frontprobe (it builds the front, about a minute). Uses plant121's `run`. Run from the repository root:
+`Pending`, which would hold its roll forever, a short probe that hides a count breach, and a front that counts its
+probes in `GATE_ERRORS`. The last runs tests/frontprobe (it builds the front, about a minute). Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant486.py          # every mutant
     python3 tests/m0carried/plant486.py 0 1      # by number
@@ -35,6 +35,9 @@ MUTANTS = [
     ("a front from before the version report is Pending, so its roll never steps", G,
      '    (!unversioned).then_some(Gate::Pass)',
      '    Some(if unversioned { Gate::Pending } else { Gate::Pass })', T),
+    ("a short probe (Pending) hides a count breach", G,
+     '        (Some(probe @ Gate::Breach(_)), _) => probe,\n        (_, count @ Gate::Breach(_)) => count,\n',
+     '', T),
     ("graft-front counts its probes in GATE_ERRORS", 'workers/front/src/lib.rs',
      '    if !probe {\n        count(&env, &ctx, &sites, to, ran.as_deref(), Some(res.status_code()));\n    }\n',
      '    count(&env, &ctx, &sites, to, ran.as_deref(), Some(res.status_code()));\n', BED),
