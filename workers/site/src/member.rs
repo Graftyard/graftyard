@@ -1885,7 +1885,8 @@ impl<F: Family> Routes<F> {
                 #[cfg(feature = "test-faults")]
                 if let Ok(h) = crate::registry::query(&url, "hold") {
                     let floor = crate::registry::query(&url, "floor").ok().and_then(|f| f.parse().ok());
-                    let knob = h.parse::<u64>().ok().map(|h| (h, floor.unwrap_or(crate::openbytes::INBOUND_FLOOR)));
+                    let knob =
+                        h.parse::<u64>().ok().map(|h| (h, floor.unwrap_or(graftyard_lookup::bound::INBOUND_FLOOR)));
                     self.host.client_bound.set_knob(knob);
                 }
                 #[cfg(feature = "test-faults")]

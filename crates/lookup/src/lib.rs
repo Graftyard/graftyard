@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use worker::*;
 
 pub mod abort;
+pub mod bound;
 pub mod front;
 mod page;
 pub mod ring;
@@ -3013,6 +3014,24 @@ pub async fn commit_hedged(
     for_ms: u64,
     hooks: Hooks<'_>,
 ) -> std::result::Result<Value, std::result::Result<Value, String>> {
+    commit_hedged_via(b, chain, record, body, colo, for_ms, hooks, None).await
+}
+
+/// `commit_hedged`, each `/commit` send going through `batch` when given: a group front's window
+/// (`front::Batch::send`), which sends the commands it collected as one `/commit_many` and answers each its own
+/// result, as its `/commit` would have. Every other step (the receipt and its asks, `NotLeader`, a shed, `admitted`
+/// and its `/outcome`) runs per command as it does for a direct send.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn commit_hedged_via(
+    b: &Bindings<'_>,
+    chain: ChainId,
+    record: &PlacementRecord,
+    body: &[u8],
+    colo: u32,
+    for_ms: u64,
+    hooks: Hooks<'_>,
+    batch: Option<&std::rc::Rc<front::Batch>>,
+) -> std::result::Result<Value, std::result::Result<Value, String>> {
     #[cfg(any(test, feature = "test-faults"))]
     let Hooks { first, trace, lookup, lean } = hooks;
     #[cfg(not(any(test, feature = "test-faults")))]
@@ -3073,14 +3092,14 @@ pub async fn commit_hedged(
         prev = Some(t.clone());
         note(json!({ "send": t.site.0, "name": t.do_name, "why": why }));
         #[cfg(not(any(test, feature = "test-faults")))]
-        let send = post_by(b, t.site, &t.do_name, "/commit", first.take().unwrap_or(body), RECEIPT_OPEN, SentBy::Send);
+        let send = front::send_commit(b, &t, first.take().unwrap_or(body), batch);
         #[cfg(any(test, feature = "test-faults"))]
         let sent: std::borrow::Cow<[u8]> = match first.take().unwrap_or(body) {
             s if lean => held_body(s).into(),
             s => s.into(),
         };
         #[cfg(any(test, feature = "test-faults"))]
-        let send = post_by(b, t.site, &t.do_name, "/commit", &sent, RECEIPT_OPEN, SentBy::Send);
+        let send = front::send_commit(b, &t, &sent, batch);
         let ask = || {
             let (t, note) = (&t, &note);
             async move {

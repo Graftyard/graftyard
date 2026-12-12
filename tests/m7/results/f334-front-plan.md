@@ -168,6 +168,57 @@ are a new edge version. Each new `<site>-front` script is a new script on the si
 operations", Site day, both are site-script-version changes, so the calibration row's install takes them in a site day
 before its load.
 
+## Phase 2 on the bed (2026-12-12): batching works, and the 8/s lines fail
+
+**Phase 2 passes at 4/s and fails both 8/s lines.** The front batches as designed, and every 2xx still equals the
+leader's outcome with zero `dup` rows. But at 8/s the leader still holds p50 21 client handlers with the 50 ms window,
+against 23 without the front, and the group changed leader in every 8/s arm. What the leader holds is not the
+batched `/commit` sends. It is each command's own `/outcome` and `/outcome_by_request`, which the window does not
+batch. Raw: `tests/m7/raw/f334-p2/` (`batches.log.gz` holds each window's `frontBatch` line).
+
+| Arm | Terms | Answered | 503 | cmd p50 / p99 ms | Leader open p50 / p99 | Main CPU p50 / p90 | Windows: commands a window p50 / p99 | Byte and dup lines |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P2-4-w50, 4/s, 50 ms | 1 | 1,080 of 1,200 (as P1: the 120 are the mix's 422s) | 0 | 1,874 / 5,230 | 3 / 13 | 67% / 75% | 961: 1 / 3 (230 as `/commit_many`) | pass, read-back 1,200 of 1,200 |
+| P2-8-down, 8/s, no front | 2 | 1,371 of 2,400 (57%) | 791 | 5,358 / 12,705 | 23 / 36 | 95% / 96% | | control |
+| P2-8-w50, 8/s, 50 ms | 3 | 1,623 (68%) | 539 | 7,470 / 15,345 | 21 / 43 | 97% / 98% | 2,227: 2 / 14, at most 28 | pass, 1,664 equal, 124 `moved`, read-back 1,788 of 1,788 |
+| P2-8-w100, 8/s, 100 ms | 6 | 1,123 (47%) | 1,074 | 9,324 / 114,166 | 18 / 217 | 97% / 100% | 1,458: 3 / 36, at most 64 | pass, 1,166 equal, 80 `moved`, read-back 1,246 of 1,246 |
+
+- **(a) at 4/s passes and its handler line fails.** One term, every command answered, but the leader's open client
+  handlers were p99 13, over the line's 4. At 4/s a 50 ms window holds one command three times in four, so there was
+  little to batch.
+- **(b) at 8/s fails.** 68% answered against the 90% line, two leader changes, the main thread at 97%.
+- **(c) keeps 50 ms.** The 100 ms window answered fewer (47%), changed leader five times, and once sent 64 commands
+  in one `/commit_many`. A bigger batch holds its leader call longer (p99 8.0 s against 3.5 s).
+
+**Why the leader still holds its handlers** [measured counts; inference for the mechanism]. Read mid-arm in P2-8-w50,
+term 23's leader had taken 221 `/commit` and 320 `/commit_many` calls since its object started, against 1,352 `/outcome` and
+1,731 `/outcome_by_request`.
+At 8/s a command's commit took p50 4.4 s, past COMMIT_HOLD (1 s). So most results came back `admitted`, and
+`commit_hedged` then asked `/outcome` for each command on its own, held up to 10 s. While a send stayed open it also
+asked `/outcome_by_request` every COMMIT_RECEIPT. Those are one held leader handler a command, exactly what the
+window was meant to remove. The fronts held a mean of 6.3 leader calls for their windows; the rest of the p50 21 is
+per-command outcome calls. The fronts' windows also carried 6,495 commands for 2,400 client commands, because
+`commit_hedged` sends a command again after a shed or a missed receipt, and each goes through a window again. The
+bed's log holds 74 `inbound shed /commit_many` and 42 `inbound shed /commit` lines over the four arms.
+
+**The bed confounds the CPU line.** The members and the edge share port 8851's process, so "main CPU" is edge plus
+members, and the control was already at 95%. Phase 2's CPU line cannot pass on this bed at 8/s whatever the front
+does. The handler and answered lines are the ones that read the front.
+
+**What would fix it, for the lead to choose.**
+1. **One held outcome per leader, in the front.** A leader commits entries in order, so the front holds one `/outcome`
+   on the newest ticket it is waiting for. When that answers, every older ticket of the same term is done
+   [inference, to check against `Member::outcome` before building], and the front asks for each
+   with `wait_ms: 0`, a call the leader answers without waiting. That is one held handler per front per leader, with
+   no new route or format, so it stays inside the `group-front` decision's no-format-gate line. It also drops the
+   per-command `/outcome_by_request` asks while the front's window holds the send. About 2 to 3 agent days, then
+   the same bed arms.
+2. **`/outcomes`, one held call for many tickets.** The plan's beaten alternative: a new route, a format version and
+   a two-release gate.
+3. **Run the calibration row as built.** Hosted, the edge runs in its own isolates, so the CPU confound goes away.
+   But the per-command outcome calls would hold the hosted leader too, and the row would likely fail as a phase 2
+   defect, not test the flip.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
@@ -184,6 +235,30 @@ before its load.
   goes to the lead before phase 3.
 - **Otherwise,** when the open handlers stay at 20 or more, the batching did not take hold hosted. That is a phase 2
   defect to fix before phase 3, not a flip.
+
+### How the calibration row runs (plan for the lead's GO)
+
+- **Install.** A fresh graft-m7cal from phase 2's branch head, as the hedge-hold row ran (`tests/m7/wp4/run7.sh`'s
+  chain, `prep` to `cal` then `down`, 91 minutes and $3.22 on 2026-12-08). Nothing hosted binds `GROUPFRONT_<n>`
+  today, so no existing install can take the row without its own site day, and graft-m3f's production install is not
+  touched.
+- **Its site day carries the fronts.** With FRONTS=1:
+  - `siteday` deploys the three site scripts as today, then `graft-m7cal-site-{a,b,c}-front` with
+    `workers/groupfront/deploy.mjs` (test-faults, FRONT_WINDOW_MS from phase 2's bed);
+  - `genesis` and `ops` deploy the edge with `--fronts`, which binds `GROUPFRONT_<n>` to each `<site>-front`.
+  So the new scripts and the edge's new bindings ship in the same site day, before the genesis and before any client
+  call, as "Install operations", Site day, requires. `down` deletes every script under the prefix, the fronts
+  included, and the GroupFront namespaces with the rest.
+- **Load.** The hedge-hold row's shape: 960 users, standard-4, `CAL_STEPS=50:90` (90 s at 50/s on a 0.45 GB member),
+  with `entrypoll.mjs` (`/deps_log` and the trace rows every 5 s) and `abpoll.mjs` (each voter's `/stats` every 10 s)
+  beside it.
+- **Guards.** STOP 9.5 on the prefix meter (under the $10 stop, since a read lags by minutes), CAL_STOP_LOAD 4, the
+  chain's EXIT trap running `down`, and ROW_MAX 7,200 (the 2 h self-teardown). The read-back must be empty.
+- **Cost.** Expected $3.5 to $4.5. The hedge-hold row cost $3.22 with its load at $0.74 for 45 s at 50/s and 90 s at
+  100/s; this row's 90 s at 50/s is about the same load. The fronts add one Durable Object request a command and its
+  held wall (`scripts/cost.py`, FRONT_WALL_S 0.12 s): for about 4,500 commands, $0.0007 of requests and $0.001 of
+  duration at `cf.do.requests` and `cf.do.duration`. The plan's first figure, $6 to $8, was set before this chain's
+  measured cost; the guards above do not change with it.
 
 ## The DESIGN and DECISIONS changes (phase 0)
 

@@ -3,6 +3,7 @@
 //   node tests/m1/integ/deploy-edge.mjs <sites.json> <name> [--test-faults] [--genesis <genesis.json>]
 //                                       [--anchor <install.toml>] [--genesis-signed <genesis.signed>] [--no-shard]
 //                                       [--ops <graft-ops name>] [--var K=V ...] [--web <web/dist/client>]
+//                                       [--fronts]
 //                                       [--upload-only] [--ssh <hostkeys public JSON>] [--ssh-off]
 //                                       [--export-bucket <bucket>] [--email <secrets.json>]
 //                                       [--ring-key <store id>/<secret name>]
@@ -100,7 +101,10 @@ const cfg = {
   // An `Https` site lives in another account: the edge reaches it through `RING_KEY` (`--ring-key`), not a binding.
   durable_objects: { bindings: sites.filter((s) => !s.link?.https).flatMap((s) => [["MEMBER", "Member"], ["REGISTRY", "Registry"], ["SHARD", "GitShard"], ["HOOKSEQ", "HookSequencer"], ["SEARCH", "SearchShard"], ["INBOX", "Inbox"], ["LOGRELAY", "LogRelay"], ["BROKER", "RunnerBroker"], ["RATE", "RateCounter"]]
     .concat(flag("--ssh") ? [["SSHFRONT", "SshFront"]] : [])
-    .filter(([b]) => !(noShard && b === "SHARD")).map(([b, cls]) => ({ name: `${b}_${s.id}`, class_name: cls, script_name: s.script }))) },
+    .filter(([b]) => !(noShard && b === "SHARD")).map(([b, cls]) => ({ name: `${b}_${s.id}`, class_name: cls, script_name: s.script }))
+    // `--fronts`: each site's `<site>-front` script's `GroupFront` (`workers/groupfront/deploy.mjs`), which the edge
+    // sends a repository command through (`graftyard_lookup::front`). Without it the edge always commits direct.
+    .concat(flags.includes("--fronts") ? [{ name: `GROUPFRONT_${s.id}`, class_name: "GroupFront", script_name: `${s.script}-front` }] : [])) },
   r2_buckets: sites.filter((s) => !s.link?.https).map((s) => ({ binding: `BUCKET_${s.id}`, bucket_name: s.bucket }))
     .concat(flag("--export-bucket") ? [{ binding: "EXPORT", bucket_name: flag("--export-bucket") }] : []),
   // `--web <dir>`: the web app's build (`npm run build` in web/, `VITE_MOCK_API=false`) as the `ASSETS` binding, with
