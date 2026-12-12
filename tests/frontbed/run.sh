@@ -64,7 +64,7 @@ for s in sites:
         "durable_objects": {"bindings": [{"name": "GROUPFRONT", "class_name": "GroupFront"}] + member + [
             {"name": f"GROUPFRONT_{t['id']}", "class_name": "GroupFront", "script_name": f"cw-front-{t['id']}"}
             for t in sites if t["id"] != s["id"]]},
-        "migrations": [{"tag": "v1", "new_classes": ["GroupFront"]}],
+        "migrations": [{"tag": "v1", "new_sqlite_classes": ["GroupFront"]}],
     }, open(f"{b}/w-gf{s['id']}.json", "w"))
 # The bed's driver (`w-front.json`) owns the port. With SAME=1 the fronts share its process, so its `/front/abort`
 # goes to site 0's front script, which resets the chain's front on every site; the driver alone sends it to the edge.

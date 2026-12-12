@@ -37,7 +37,7 @@ for (const s of sites) {
     workers_dev: false,
     preview_urls: false,
     durable_objects: { bindings: [{ name: "GROUPFRONT", class_name: "GroupFront" }, ...members] },
-    migrations: [{ tag: "v1", new_classes: ["GroupFront"] }],
+    migrations: [{ tag: "v1", new_sqlite_classes: ["GroupFront"] }],
     vars: { GRAFTYARD_SITES: JSON.stringify(sites), ...extra },
     observability: { enabled: true },
   };
