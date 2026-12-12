@@ -289,6 +289,14 @@ logs)
   # Every script's Workers Logs since the row started (LOG_FROM), before anything is deleted.
   mkdir -p "$L/logs"; to=$(date -u +%FT%TZ); from=${LOG_FROM:-$(cat "$K/start.iso" 2>/dev/null || date -u -d "-45 min" +%FT%TZ)}
   for s in edge site-a site-b site-c; do timeout 600 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/$s.jsonl" & done
+  # FRONTS=1: each front's `frontBatch` and `frontOutcomes` lines, 10 s at a time from the load's start so the cap of
+  # 2,000 a query keeps every one at 50/s.
+  if [ -n "${FRONTS:-}" ]; then
+    cf=$(grep -m1 '"start"' "$K/row/cal.jsonl" 2>/dev/null | jq -r .at); cf=${cf:-$from}
+    for s in site-a-front site-b-front site-c-front; do
+      timeout 900 python3 tests/m7/wp4/logs.py "$cf" "$to" "$P-$s" "$L/logs/$s.jsonl" 10000 &
+    done
+  fi
   # The shards' /validate events alone, 10 s at a time, so the cap of 2,000 a query keeps every one (`valsteps.py`).
   for s in site-a site-b site-c; do
     timeout 900 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/validate-$s.jsonl" 10000 /validate &
