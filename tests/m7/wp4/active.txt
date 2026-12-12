@@ -1,1 +1,1 @@
-graft-m7cal F334 P3 hosted row standing since 2026-12-12T11:41:39Z, build 787c4848 (branch f334-front-p3), owned by thread T-01a23a72-37e7-7107-be29-01e6ae159c16 (chain service m7f334p3h); tear down by prefix if that orb is unreachable
+none: graft-m7cal F334 P3 hosted row torn down 2026-12-12T13:09:35Z, empty read-back
