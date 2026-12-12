@@ -4,7 +4,8 @@
 # `row.mjs write` (the first write after it), F310's route map, and the teardown. One step per call:
 #   bash tests/m7/wp4/run7.sh <step>
 # In order: prep build push init sites appsinit siteday genesis install (its edge-first check first) apps tools mint ops seed pre1 seedrows before
-# split after idle write f310 down, and `users` and `cal` (BF-62's calibration load). `chain <step> ...` runs them in order, as an
+# split after idle write f310 down, and `users` and `cal` (BF-62's calibration load); `down` runs `voters` first (each
+# voter's dup rows and `leadPhases`). `chain <step> ...` runs them in order, as an
 # orb service:
 #   amp orb service start run7 --command 'bash tests/m7/wp4/run7.sh chain prep build ... f310 down'
 # The stop is the chain's own (the lead's GO): the prefix's spend is read before each step and every CHECK_S (120)
@@ -285,6 +286,18 @@ imagecheck)
   echo "instances $n, on another image or size $bad"
   [ ${#built} = 71 ] && [ "$built" = "$pinned" ] && [ $n -gt 0 ] && [ $bad = 0 ] || { echo "image check failed"; exit 1; }
   ;;
+voters)
+  # Each voter's `/audit` dup rows (`tests/frontbed/check.mjs`) and its leaderships' phases (`leadPhases`, F361), read
+  # while the members still stand: `down` runs this first.
+  CHAIN=repo:$(jq -r .repo "$K/row/seed.json") timeout 600 node --input-type=module -e '
+    const { voter } = await import(process.cwd() + "/tests/m7/wp4/lib.mjs");
+    for (const s of [0, 1, 2]) {
+      const a = await voter(process.env.CHAIN, s, "/audit", undefined, 120_000).then((r) => r.v, (e) => ({ error: String(e).slice(0, 160) }));
+      const st = await voter(process.env.CHAIN, s, "/status", undefined, 15_000).then((r) => r.v, (e) => ({ error: String(e).slice(0, 160) }));
+      console.log(JSON.stringify({ site: s, at: new Date().toISOString(), dup: a?.dupRows ? a.dupRows.length : null, auditError: a?.dupRows ? undefined : JSON.stringify(a).slice(0, 160),
+        role: st?.role ?? null, term: st?.term ?? null, leadPhases: st?.leadPhases ?? null }));
+    }' >>"$K/row/voters.jsonl" 2>>"$L/voters.log"; e=$?
+  tail -n 3 "$K/row/voters.jsonl" | jq -c '{site, dup, role, term, phases: (.leadPhases // [] | length)}'; exit $e ;;
 f310) node tests/m7/wp4/f310.mjs 3 >"$L/f310.log" 2>&1; e=$?; tail -n 14 "$L/f310.log" | scrub | cut -c1-160; exit $e ;;
 logs)
   # Every script's Workers Logs since the row started (LOG_FROM), before anything is deleted.
@@ -292,12 +305,17 @@ logs)
   for s in edge site-a site-b site-c; do timeout 600 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/$s.jsonl" & done
   # FRONTS=1: each front's `frontBatch` and `frontOutcomes` lines, 10 s at a time from the load's start so the cap of
   # 2,000 a query keeps every one at 50/s.
+  cf=$(grep -m1 '"start"' "$K/row/cal.jsonl" 2>/dev/null | jq -r .at); cf=${cf:-$from}
   if [ -n "${FRONTS:-}" ]; then
-    cf=$(grep -m1 '"start"' "$K/row/cal.jsonl" 2>/dev/null | jq -r .at); cf=${cf:-$from}
     for s in site-a-front site-b-front site-c-front; do
       timeout 900 python3 tests/m7/wp4/logs.py "$cf" "$to" "$P-$s" "$L/logs/$s.jsonl" 10000 &
     done
   fi
+  # F361's rerun: the sites' lines again from the load's start, 10 s at a time, so a minute at 50/s past the cap of
+  # 2,000 a query loses none of them.
+  for s in site-a site-b site-c; do
+    timeout 1200 python3 tests/m7/wp4/logs.py "$cf" "$to" "$P-$s" "$L/logs/load-$s.jsonl" 10000 &
+  done
   # The shards' /validate events alone, 10 s at a time, so the cap of 2,000 a query keeps every one (`valsteps.py`).
   for s in site-a site-b site-c; do
     timeout 900 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/validate-$s.jsonl" 10000 /validate &
@@ -315,6 +333,7 @@ down)
   mark "down: start"
   # The feed follower, if the chain left it running.
   [ -f "$K/row/follow.pid" ] && kill -- -"$(cat "$K/row/follow.pid")" 2>/dev/null && echo "follower stopped"
+  [ -f "$K/row/seed.json" ] && { bash "$0" voters || echo "voters exit $?"; }
   bash "$0" logs; echo "last read before teardown: \$$(spend)"
   INSTALL=$P GRAFT_EDGE=$GRAFT_EDGE BED_TOKEN_FILE=$K/bed.token timeout 600 python3 tests/fanout/teardown.py --sweep 2>&1 | tail -n 3
   echo "sweep exit ${PIPESTATUS[0]}"
