@@ -51,9 +51,13 @@ with open(out, "w") as f:
 outcomes = collections.Counter(r["outcome"] for r in rows if r["outcome"])
 bad = [r for r in rows if r["outcome"] in ("exceededCpu", "exception")]
 passes = [r for r in rows if r["msg"].startswith("vault pass")]
+# `vault-copy-cron`: the copy invocation's lines say `kind=copy`, the feed's `kind=feed`; the copy lines are the passes
+# the try rule counts.
+copy = [r for r in passes if " kind=copy " in r["msg"]]
 print(json.dumps({"events": len(rows), "outcomes": outcomes, "bad": len(bad),
                   "first_bad": bad[0]["t"] if bad else None, "last_bad": bad[-1]["t"] if bad else None,
                   "max_cpu": max((r["cpu"] or 0 for r in rows), default=0),
-                  "passes": len(passes), "last_pass": passes[-1]["msg"] if passes else None,
+                  "passes": len(passes), "copy_passes": len(copy), "last_pass": passes[-1]["msg"] if passes else None,
+                  "last_copy_pass": copy[-1]["msg"] if copy else None,
                   "errors": [r["msg"][:200] for r in rows if "failed" in r["msg"]][-3:]}))
 sys.exit(1 if bad else 0)

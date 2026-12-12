@@ -9,6 +9,10 @@
 # packs, with the packs and their `Committed` markers in site 0's bucket: one pack's bytes are the entry's (9 MiB, two
 # of the vault's upload parts), the other's are not. The round folds it in as an object written before its state.
 #
+# Each `/_cron` is one vault minute as its two Cron Triggers run it (`decisions/DECISIONS.md`, `vault-copy-cron`): the
+# feed's `* * * * *`, then the copies' `*/1 * * * *`, then the feed's again, so the copies' work reaches `state/vault`
+# in the same call; the vault's own wrangler.json carries both crons, as `graftyard vault init` sets them.
+#
 # Passes only if the vault's pass stores every `export/` object byte for byte under `feed/`, the leader-led chain's
 # cursor at its commit, the good pack with the entry's SHA-256, never the bad one (counted missed), and a later round's
 # object on its next pass; then, after `DELETE export/token` and READ_CACHE, a pass fails with the 401 named and stores
@@ -86,6 +90,7 @@ json.dump({"name": "vaultbed-edge", "main": f"{b}/edge/index.js", "compatibility
           open(f"{b}/edge/wrangler.json", "w"))
 json.dump({"name": "vaultbed-vault", "main": f"{b}/vault/index.js", "compatibility_date": "2026-10-01",
            "vars": {"GRAFTYARD_URL": f"http://127.0.0.1:{port}"},
+           "triggers": {"crons": ["* * * * *", "*/1 * * * *"]},
            "r2_buckets": [{"binding": "VAULT", "bucket_name": "vaultbed-vault"}]},
           open(f"{b}/vault/wrangler.json", "w"))
 json.dump({"name": "vaultbed-front", "main": f"{b}/front.mjs", "compatibility_date": "2026-10-01",
@@ -212,7 +217,22 @@ print(f"status {label}: " + ("ok   " if ok else "FAIL ") + f"{good} wrong {wrong
 sys.exit(0 if ok else 1)
 PY
 }
-status pass1 's["missed"] == 1 and s["undecoded"] == 0 and "error" not in s and s["lag_ms"] is not None and "behind_ms" not in s' || ok=0
+status pass1 's["missed"] == 1 and s["undecoded"] == 0 and "error" not in s and s["lag_ms"] is not None and "behind_ms" not in s and abs(s.get("copy_at", 0) - s["at"]) < 120_000 and "copy_error" not in s' || ok=0
+# The copies ran in their own invocation: `state/copy` holds no lease and nothing left to resume, and the feed's state
+# holds no lease and no copy owed. A cron that is neither the feed's nor the copies' is logged and moves nothing.
+python3 - "$(u "$F/_vault")" <<'PY' || ok=0
+import json, sys
+v = json.loads(sys.argv[1])
+c, st = v.get("copy") or {}, v.get("state") or {}
+good = v.get("copy") is not None and "lease" not in c and not c.get("copying") and not st.get("copies") \
+    and "lease" not in st
+print("copy: " + ("ok   " if good else "FAIL ") + f"state/copy {c}, owed {len(st.get('copies', []))}")
+sys.exit(0 if good else 1)
+PY
+states() { u "$F/_vault" | python3 -c 'import json,sys; v=json.load(sys.stdin); print(json.dumps([v["state"], v["copy"]]))'; }
+before=$(states); r=$(u "$F/_cron?cron=0+0+1+1+*"); after=$(states); echo "vault cron other: $r"
+grep -q "neither the feed's nor the copies'" "$B/dev.log" && [ "$before" = "$after" ] \
+  || { echo "FAIL: a third cron moved the vault or went unlogged"; ok=0; }
 # A later commit: the next round's object reaches the vault on its next pass. A round that carries the `Tokens` shard
 # from 1 carries what the walk's fill already holds: the vault takes the object and fills nothing more of that chain.
 d=$(u "$F/_site/drive?chain=repo:900002"); sleep 5; u "$F/_sitecron?cron=*/15+*+*+*+*" >/dev/null; sleep 5

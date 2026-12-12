@@ -838,7 +838,7 @@ mod tests {
         let state = Arc::new(Mutex::new(false));
         let auth = Arc::new(Mutex::new(Vec::new()));
         let (st, au, rh) = (state.clone(), auth.clone(), rhex.clone());
-        let (url, seen) = serve(10, move |s| {
+        let (url, seen) = serve(11, move |s| {
             let p = s.line.split(' ').nth(1).unwrap_or("").to_string();
             au.lock().unwrap().push(s.headers.iter().find(|(k, _)| k == "authorization").map(|(_, v)| v.clone()));
             let ok = |r: Value| (200, json!({ "success": true, "result": r }).to_string());
@@ -859,6 +859,8 @@ mod tests {
                     *st.lock().unwrap() = true;
                     ok(json!({}))
                 }
+                // `vault-copy-cron`: the upgrade sets both crons.
+                ("PUT", "/accounts/vaultacct/workers/scripts/graft-vault/schedules") => ok(json!({})),
                 (m, p) => panic!("unexpected {m} {p}"),
             }
         });

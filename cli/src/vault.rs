@@ -31,9 +31,12 @@ use crate::config::{InstallToml, Res, hex, now, random, read_private_key, read_p
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 pub const TOKEN_VAR: &str = "CLOUDFLARE_VAULT_API_TOKEN";
+/// The vault's two Cron Triggers, the feed's and the copies', both every minute (`decisions/DECISIONS.md`,
+/// "`vault-copy-cron`"): the Worker tells them apart by `controller.cron`.
+use graftyard_vault::{COPY_CRON, PULL_CRON};
 pub use graftyard_vault::{LOCK_DAYS, LOCKED};
+const CRONS: [&str; 2] = [PULL_CRON, COPY_CRON];
 const COMPAT_DATE: &str = "2026-10-01";
-const PULL_CRON: &str = "* * * * *";
 
 /// What `vault token` takes besides the install file.
 pub struct TokenArgs<'a> {
@@ -190,7 +193,7 @@ fn init_with(cf: &Cf, config: &Path, a: &InitArgs, at: Timestamp) -> Res<()> {
         "annotations": { "workers/tag": release, "workers/message": "graftyard vault init" },
     });
     cf.put_script(a.script, &meta, &modules(&artifact)?)?;
-    cf.put_schedules(a.script, &[PULL_CRON])?;
+    cf.put_schedules(a.script, &CRONS)?;
     if status.is_some() {
         // The status route is the Worker's only one, and answers only the token's holder.
         if !cf.workers_dev(a.script)? {
@@ -204,7 +207,7 @@ fn init_with(cf: &Cf, config: &Path, a: &InitArgs, at: Timestamp) -> Res<()> {
         );
     }
     println!(
-        "  {}: release {release} deployed, pull cron {PULL_CRON}, export token jti {} scope install holder {:?} exp {} \
+        "  {}: release {release} deployed, crons {CRONS:?}, export token jti {} scope install holder {:?} exp {} \
          ({} days)",
         a.script,
         c.jti,
@@ -259,7 +262,10 @@ pub(crate) fn upgrade_with(cf: &Cf, a: &UpgradeArgs) -> Res<()> {
     meta["annotations"]["workers/message"] = json!("graftyard vault upgrade");
     let new = cf.upload_version(a.script, &meta, &modules(&artifact)?)?;
     cf.deploy_versions(a.script, &[(&new, 100)], &format!("graftyard vault upgrade {release}"))?;
-    println!("  {}: release {release} uploaded as {new} and deployed at 100%", a.script);
+    // A version upload leaves the triggers as they were, so a vault from before `vault-copy-cron` gains its copy cron
+    // here; the release's Worker runs no copy without it.
+    cf.put_schedules(a.script, &CRONS)?;
+    println!("  {}: release {release} uploaded as {new} and deployed at 100%, crons {CRONS:?}", a.script);
     Ok(())
 }
 
@@ -519,7 +525,7 @@ mod tests {
         assert_eq!(verified.exp.0 - verified.iat.0, 30 * DAY_MS);
         let schedules: Value =
             serde_json::from_slice(find("PUT", "/workers/scripts/graft-vault/schedules").unwrap()).unwrap();
-        assert_eq!(schedules, json!([{ "cron": PULL_CRON }]));
+        assert_eq!(schedules, json!([{ "cron": "* * * * *" }, { "cron": "*/1 * * * *" }]));
         drop(log);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -714,7 +720,7 @@ mod tests {
         let state = Arc::new(Mutex::new(false));
         let log = Log::default();
         let (st, lg, rid2) = (state.clone(), log.clone(), rid.clone());
-        let (url, _rx) = serve(9, move |s| {
+        let (url, _rx) = serve(10, move |s| {
             let (m, p) = (s.line.split(' ').next().unwrap_or("").to_string(), path(s));
             lg.lock().unwrap().push((m.clone(), p.clone(), s.body.clone()));
             let ok = |r: Value| (200, json!({ "success": true, "result": r }).to_string());
@@ -734,6 +740,7 @@ mod tests {
                     *st.lock().unwrap() = true;
                     ok(json!({}))
                 }
+                ("PUT", "/workers/scripts/graft-vault/schedules") => ok(json!({})),
                 _ => panic!("unexpected request: {m} {p}"),
             }
         });
@@ -760,6 +767,11 @@ mod tests {
         assert_eq!(deploys.len(), 1);
         let d: Value = serde_json::from_slice(&deploys[0].2).unwrap();
         assert_eq!(d["versions"], json!([{ "version_id": "new", "percentage": 100 }]));
+        let sched: Vec<_> =
+            log.iter().filter(|(m, p, _)| m == "PUT" && p == "/workers/scripts/graft-vault/schedules").collect();
+        assert_eq!(sched.len(), 1, "the upload set both crons once");
+        let crons: Value = serde_json::from_slice(&sched[0].2).unwrap();
+        assert_eq!(crons, json!([{ "cron": "* * * * *" }, { "cron": "*/1 * * * *" }]));
         drop(log);
         std::fs::remove_dir_all(&dir).unwrap();
     }

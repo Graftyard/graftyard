@@ -24,8 +24,8 @@ use graftyard_types::{
     TokenShard, Ulid,
 };
 use graftyard_vault::{
-    Chunks, Got, Held, Hold, Host, LEASE_MS, LOCK_DAYS, Lease, PASS_BUDGET_MS, Taken, VaultState, pass, pass_until,
-    taken,
+    COPY_STATE_KEY, Chunks, CopyState, Got, Held, Hold, Host, LEASE_MS, LOCK_DAYS, Lease, PASS_BUDGET_MS, Report,
+    STATE_KEY, Taken, VaultState, copies, copies_until, pass, pass_until, taken,
 };
 use sha2::{Digest as _, Sha256};
 use smallvec::SmallVec;
@@ -228,6 +228,7 @@ struct Vault<'a> {
     /// Create-only puts refused, by a lock (409) or by the precondition.
     refused_puts: Cell<u32>,
     etag: Cell<u64>,
+    copy_etag: Cell<u64>,
     revoked: Cell<bool>,
     /// Revoked after the pass's batches page, before its copies: pack reads answer 401.
     revoked_packs: Cell<bool>,
@@ -325,6 +326,7 @@ impl<'a> Vault<'a> {
             bucket: RefCell::default(),
             refused_puts: Cell::new(0),
             etag: Cell::new(0),
+            copy_etag: Cell::new(0),
             revoked: Cell::new(false),
             revoked_packs: Cell::new(false),
             race: Cell::new(false),
@@ -369,22 +371,46 @@ impl<'a> Vault<'a> {
         export::serve(&route, &|_| true, &*self.inst.borrow(), self.now.get(), "https://git.acme.example").map_err(err)
     }
 
+    fn etag_of(&self, key: &str) -> &Cell<u64> {
+        match key {
+            STATE_KEY => &self.etag,
+            COPY_STATE_KEY => &self.copy_etag,
+            k => panic!("{k} is not a state object"),
+        }
+    }
+
     fn keys(&self, prefix: &str) -> Vec<String> {
         self.bucket.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
     }
 
     fn state(&self) -> VaultState {
-        VaultState::decode(&self.bucket.borrow()["state/vault"].0).unwrap()
+        VaultState::decode(&self.bucket.borrow()[STATE_KEY].0).unwrap()
     }
 
-    fn run(&self) -> graftyard_vault::Report {
-        block_on(pass(self)).unwrap().0
+    fn copy_state(&self) -> CopyState {
+        self.bucket.borrow().get(COPY_STATE_KEY).map_or_else(CopyState::default, |b| CopyState::decode(&b.0).unwrap())
     }
 
-    /// Passes until one has nothing left.
+    /// One cron minute (`decisions/DECISIONS.md`, "`vault-copy-cron`"): the feed invocation's pass and the copy
+    /// invocation's pass, both started now and run together on the model clock, the feed's polled first, so with no
+    /// I/O ticks the feed pass ends before the copy pass reads `state/vault`. The feed pass removes only what
+    /// `state/copy` named finished when it read it, so a copy made this minute leaves `copies` next minute. Returns the
+    /// feed pass's report with the copy pass's counts (`merge`).
+    fn run(&self) -> Report {
+        let (f, c) = block_on(futures_util::future::join(pass(self), copies(self)));
+        merge(f.unwrap().0, c.unwrap().0)
+    }
+
+    /// The copy pass alone, as its invocation runs it.
+    fn copy(&self) -> Report {
+        block_on(copies(self)).unwrap().0
+    }
+
+    /// Minutes until one has nothing left, and one more, whose feed pass removes the last copies made.
     fn drain(&self) {
         for _ in 0..50 {
             if !self.run().more {
+                self.run();
                 return;
             }
         }
@@ -532,20 +558,23 @@ impl Host for Vault<'_> {
     async fn head(&self, key: &str) -> Result<Option<Held>, String> {
         Ok(self.bucket.borrow().get(key).map(|(b, _, s)| Held { size: b.len() as u64, sha256: s.clone() }))
     }
-    async fn state(&self) -> Result<Option<(Vec<u8>, String)>, String> {
-        Ok(self.bucket.borrow().get("state/vault").map(|(b, ..)| (b.clone(), self.etag.get().to_string())))
+    /// Each state object's etag is its own counter: `etag` for `state/vault`, `copy_etag` for `state/copy`.
+    async fn state(&self, key: &str) -> Result<Option<(Vec<u8>, String)>, String> {
+        let e = self.etag_of(key);
+        Ok(self.bucket.borrow().get(key).map(|(b, ..)| (b.clone(), e.get().to_string())))
     }
-    async fn put_state(&self, body: &[u8], etag: Option<&str>) -> Result<Option<String>, String> {
-        if self.race.replace(false) {
-            self.etag.set(self.etag.get() + 1);
+    async fn put_state(&self, key: &str, body: &[u8], etag: Option<&str>) -> Result<Option<String>, String> {
+        let e = self.etag_of(key);
+        if key == STATE_KEY && self.race.replace(false) {
+            e.set(e.get() + 1);
         }
-        let held = self.bucket.borrow().get("state/vault").map(|_| self.etag.get().to_string());
+        let held = self.bucket.borrow().get(key).map(|_| e.get().to_string());
         if held.as_deref() != etag {
             return Ok(None);
         }
-        self.etag.set(self.etag.get() + 1);
-        self.bucket.borrow_mut().insert("state/vault".into(), (body.to_vec(), self.now.get(), None));
-        Ok(Some(self.etag.get().to_string()))
+        e.set(e.get() + 1);
+        self.bucket.borrow_mut().insert(key.into(), (body.to_vec(), self.now.get(), None));
+        Ok(Some(e.get().to_string()))
     }
     async fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
         Ok(self.keys(prefix))
@@ -560,6 +589,27 @@ impl Host for Vault<'_> {
         }
         b.remove(key);
         Ok(true)
+    }
+}
+
+/// A minute's feed report with its copy pass's counts.
+fn merge(f: Report, c: Report) -> Report {
+    Report {
+        packs: c.packs,
+        snapshots: c.snapshots,
+        existed: c.existed,
+        missed: c.missed,
+        copy_budget_ms: c.copy_budget_ms,
+        tried: c.tried,
+        tried_packs: c.tried_packs,
+        held: c.held,
+        copy_stop: c.copy_stop,
+        skips: c.skips,
+        owed: c.owed,
+        more: f.more || c.more,
+        lost: f.lost || c.lost,
+        leased: f.leased || c.leased,
+        ..f
     }
 }
 
@@ -833,8 +883,8 @@ fn one_network_s_backlog_waits_its_turn_and_the_next_pass_starts_after_the_last(
     // The pass line says what the copies did: 40 packs started, stopped by the turns, not the budget.
     assert_eq!((one.tried, one.tried_packs, one.held), (40, 40, 0), "{one:?}");
     assert_eq!(one.copy_stop, graftyard_vault::CopyStop::Turns);
-    assert!(one.line(&v.state()).contains(" tried=40 tried_packs=40 held=0 copy_stop=turns"));
-    assert_eq!(v.state().copy_turn, Some(graftyard_vault::Turn::Network(NetworkId(DbId(40)))));
+    assert!(one.copy_line(&v.copy_state()).contains(" tried=40 tried_packs=40 held=0 copy_stop=turns"));
+    assert_eq!(v.copy_state().copy_turn, Some(graftyard_vault::Turn::Network(NetworkId(DbId(40)))));
 
     let two = v.run();
     assert!(two.more);
@@ -997,7 +1047,9 @@ fn a_vault_past_the_feed_s_retention_resyncs_and_fills_the_gap() {
 /// the first copies. Before the lease the second's feed write moved the state's etag under the first, whose final write
 /// then failed, so the first's copies were in the bucket but owed again in the state and the next pass copied them
 /// again. With the lease the second finds the first's lease live and ends with nothing written, and every copy the
-/// first made is recorded once (`decisions/DECISIONS.md`, "`vault-lease`").
+/// first owes is recorded once (`decisions/DECISIONS.md`, "`vault-lease`"). The copies now run in their own invocation
+/// (`vault-copy-cron`), so the first feed pass here is overlapped while it reads the feed, and the copy pass of the
+/// next minute makes each copy once.
 #[test]
 fn an_overlapped_pass_writes_nothing_and_the_first_pass_keeps_its_copies() {
     let inst = RefCell::new(Install::default());
@@ -1014,9 +1066,8 @@ fn an_overlapped_pass_writes_nothing_and_the_first_pass_keeps_its_copies() {
         i.feed(T0);
     }
     v.now.set(T0 + 30_000);
-    // The first pass's copies wait on their uploads; a second feed round lands meanwhile, which the second pass reads.
-    v.part.set(4);
-    v.tick.set(1_000);
+    // The first pass's feed read waits; a second feed round lands meanwhile, which the second pass reads.
+    v.feed_tick.set(1_000);
     // Each invocation's last pass (`longest` past `INVOCATION_MS`), so the first frees the lease at its end.
     let (first, second) = (
         Hold { holder: 1, start: Timestamp(T0 + 30_000), longest: u64::MAX },
@@ -1026,8 +1077,8 @@ fn an_overlapped_pass_writes_nothing_and_the_first_pass_keeps_its_copies() {
     let (a, b) = block_on(async {
         let a = Box::pin(pass_until(&v, &first, deadline));
         let b = Box::pin(async {
-            // Once the first pass has taken the lease and started copying.
-            while v.opened.borrow().is_empty() {
+            // Once the first pass has taken the lease and started reading the feed.
+            while v.gets.borrow().is_empty() {
                 Sleep { v: &v, wake: v.now.get() + 100, registered: false }.await;
             }
             inst.borrow_mut().add(repo(2), entry(1, T0, vec![push(1, None)]));
@@ -1040,20 +1091,20 @@ fn an_overlapped_pass_writes_nothing_and_the_first_pass_keeps_its_copies() {
     assert!(b.leased && !b.lost, "the second pass finds the first's lease: {b:?}");
     assert_eq!((b.objects, b.packs), (0, 0), "and does nothing");
     assert!(!a.lost, "the first pass keeps its final write: {a:?}");
-    assert_eq!(a.packs, 6);
+    assert!(a.objects >= 1, "{a:?}");
     let st = v.state();
-    assert!(st.copies.is_empty(), "the first pass's copies are recorded: {:?}", st.copies);
+    assert_eq!(st.copies.len(), 6, "the first pass's owed copies are recorded");
     assert_eq!(st.lease, None, "the first pass frees the lease at its end");
-    // The next pass copies nothing again and reads the second round.
-    v.tick.set(0);
-    let r = v.run();
-    assert_eq!((r.packs, r.existed, r.objects), (0, 0, 1), "{r:?}");
+    // The next minutes read what the first left, and their copy passes copy the six once.
+    v.feed_tick.set(0);
+    v.drain();
     assert_eq!(v.keys("pack/").len(), 6);
+    assert_eq!(v.opened.borrow().len(), 6, "each pack read once");
 }
 
-/// A pass killed mid-copy with its lease held, as the runtime ends an invocation past its limits: the next invocation
+/// A feed pass killed with its lease held, as the runtime ends an invocation past its limits: the next invocation
 /// ends with nothing written while the lease is live, then takes it over once `LEASE_MS` from the dead invocation's
-/// start passes, and copies the pack whole.
+/// start passes, reads the feed, and the copy invocation copies the pack whole.
 #[test]
 fn a_dead_pass_s_lease_is_taken_over_once_it_expires() {
     let inst = RefCell::new(Install::default());
@@ -1065,39 +1116,222 @@ fn a_dead_pass_s_lease_is_taken_over_once_it_expires() {
     inst.borrow_mut().add(repo(1), entry(1, T0, vec![push(1, Some(stored(id, &body)))]));
     inst.borrow_mut().feed(T0);
     v.now.set(T0 + 30_000);
-    v.part.set(8);
-    v.tick.set(1_000);
-    // Killed once its first part is up: the future is dropped mid-pass, its final write never made.
+    v.feed_tick.set(1_000);
+    // Killed while it reads the feed: the future is dropped mid-pass, its final write never made.
     let dead = Hold { holder: 7, start: Timestamp(T0 + 30_000), longest: 0 };
     let killed = block_on(async {
         let pass = Box::pin(pass_until(&v, &dead, Timestamp(T0 + 30_000 + PASS_BUDGET_MS)));
         let kill = Box::pin(async {
-            while v.uploads.borrow().values().all(|u| u.parts.is_empty()) {
+            while v.gets.borrow().is_empty() {
                 Sleep { v: &v, wake: v.now.get() + 100, registered: false }.await;
             }
         });
         matches!(futures_util::future::select(pass, kill).await, futures_util::future::Either::Right(_))
     });
-    assert!(killed, "the pass was still copying");
+    assert!(killed, "the pass was still reading");
     let held = v.state().lease.expect("the dead pass's lease");
     assert_eq!(held, Lease { holder: 7, until: Timestamp(T0 + 30_000 + LEASE_MS) });
     assert!(v.keys("pack/").is_empty());
-    v.tick.set(0);
+    v.feed_tick.set(0);
     // The next minute's invocation, before the lease runs out.
     v.now.set(held.until.0 - 1);
     let early = Hold { holder: 8, start: Timestamp(held.until.0 - 1), longest: 0 };
     let before = v.etag.get();
     let (r, _) = block_on(pass_until(&v, &early, Timestamp(held.until.0 - 1 + PASS_BUDGET_MS))).unwrap();
-    assert!(r.leased && r.packs == 0, "{r:?}");
+    assert!(r.leased && r.objects == 0, "{r:?}");
     assert_eq!(v.etag.get(), before, "a pass that finds a live lease writes nothing");
     // Once it has run out.
     v.now.set(held.until.0);
     let late = Hold { holder: 9, start: Timestamp(held.until.0), longest: u64::MAX };
     let (r, st) = block_on(pass_until(&v, &late, Timestamp(held.until.0 + PASS_BUDGET_MS))).unwrap();
-    assert!(!r.leased && !r.lost && r.packs == 1, "taken over, the copy finished: {r:?}");
-    assert!(st.copies.is_empty() && st.copying.is_empty());
+    assert!(!r.leased && !r.lost && r.objects == 1, "taken over, the feed read: {r:?}");
+    assert_eq!(st.copies.len(), 1);
     assert_eq!(v.state().lease, None);
+    v.drain();
     assert_eq!(v.bucket.borrow()[&graftyard_vault::pack_key(net, id)].0, body, "whole");
+}
+
+/// `vault-copy-cron`, `state/copy`'s lease: two copy invocations that overlap (a copy pass of a minute still copying
+/// when the next minute's starts) never both copy. The second finds the first's live lease, ends with `state/copy`
+/// unwritten, and copies nothing; the first records its copies and frees the lease. A copy pass killed mid-copy leaves
+/// its lease, which the next copy invocation waits out, writing nothing until `LEASE_MS` from the dead one's start,
+/// then takes over and resumes the copy from the part it uploaded. Neither ever writes `state/vault`.
+#[test]
+fn a_copy_invocation_holds_state_copy_s_lease_and_a_dead_one_s_is_taken_over() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let net = NetworkId(DbId(1));
+    let pack = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let bytes = |n: u128| format!("PACK {n}, long enough for several of the model's parts").into_bytes();
+    {
+        let mut i = inst.borrow_mut();
+        for n in 1..=6 {
+            i.packs.insert(pack(n), (net, bytes(n)));
+            i.add(repo(1), entry(n as u64, T0, vec![push(n as u64, Some(stored(pack(n), &bytes(n))))]));
+        }
+        i.feed(T0);
+    }
+    v.now.set(T0 + 30_000);
+    block_on(pass(&v)).unwrap();
+    let feed_etag = v.etag.get();
+    v.part.set(16);
+    v.tick.set(1_000);
+    let (first, second) = (
+        Hold { holder: 1, start: Timestamp(T0 + 30_000), longest: u64::MAX },
+        Hold { holder: 2, start: Timestamp(T0 + 31_000), longest: u64::MAX },
+    );
+    let (a, b) = block_on(async {
+        let a = Box::pin(copies_until(&v, &first, Timestamp(T0 + 30_000 + graftyard_vault::COPY_BUDGET_MS)));
+        let b = Box::pin(async {
+            while v.opened.borrow().is_empty() {
+                Sleep { v: &v, wake: v.now.get() + 100, registered: false }.await;
+            }
+            let before = v.copy_etag.get();
+            let r = copies_until(&v, &second, Timestamp(v.now.get() + graftyard_vault::COPY_BUDGET_MS)).await;
+            (r, before, v.copy_etag.get())
+        });
+        futures_util::future::join(a, b).await
+    });
+    let (a, (b, before, after)) = (a.unwrap().0, b);
+    let b = b.unwrap().0;
+    assert!(b.leased && !b.lost && b.tried == 0, "the second finds the first's lease: {b:?}");
+    assert_eq!(before, after, "and writes nothing");
+    assert!(!a.lost && a.packs == 6, "{a:?}");
+    let cs = v.copy_state();
+    assert_eq!((cs.done.len(), cs.lease), (6, None), "the first records its copies and frees the lease");
+    assert_eq!(v.etag.get(), feed_etag, "no copy pass writes state/vault");
+    assert_eq!(v.opened.borrow().len(), 6, "each pack read once");
+
+    // A copy pass killed after its first part, with the lease held.
+    let id = pack(7);
+    let big = (0..200u8).collect::<Vec<u8>>();
+    inst.borrow_mut().packs.insert(id, (net, big.clone()));
+    inst.borrow_mut().add(repo(1), entry(7, T0, vec![push(7, Some(stored(id, &big)))]));
+    inst.borrow_mut().feed(T0 + 60_000);
+    v.tick.set(0);
+    v.now.set(T0 + 90_000);
+    let f = block_on(pass(&v)).unwrap().0;
+    assert_eq!((f.trimmed, v.state().copies.len()), (6, 1), "the feed pass removed the six: {f:?}");
+    v.tick.set(1_000);
+    let dead = Hold { holder: 7, start: Timestamp(T0 + 90_000), longest: u64::MAX };
+    let killed = block_on(async {
+        let c = Box::pin(copies_until(&v, &dead, Timestamp(T0 + 90_000 + graftyard_vault::COPY_BUDGET_MS)));
+        let kill = Box::pin(async {
+            while v.uploads.borrow().values().all(|u| u.parts.is_empty()) {
+                Sleep { v: &v, wake: v.now.get() + 100, registered: false }.await;
+            }
+        });
+        matches!(futures_util::future::select(c, kill).await, futures_util::future::Either::Right(_))
+    });
+    assert!(killed, "the copy pass was still copying");
+    let held = v.copy_state().lease.expect("the dead copy pass's lease");
+    assert_eq!(held, Lease { holder: 7, until: Timestamp(T0 + 90_000 + LEASE_MS) });
+    v.tick.set(0);
+    v.now.set(held.until.0 - 1);
+    let before = v.copy_etag.get();
+    let early = Hold { holder: 8, start: v.now(), longest: u64::MAX };
+    let (r, _) = block_on(copies_until(&v, &early, Timestamp(v.now.get() + 30_000))).unwrap();
+    assert!(r.leased && r.tried == 0, "{r:?}");
+    assert_eq!(v.copy_etag.get(), before, "a copy pass that finds a live lease writes nothing");
+    // The feed side is not held by state/copy's lease: a feed pass runs meanwhile.
+    assert!(!block_on(pass(&v)).unwrap().0.leased);
+    v.now.set(held.until.0);
+    let late = Hold { holder: 9, start: v.now(), longest: u64::MAX };
+    let (r, cs) = block_on(copies_until(&v, &late, Timestamp(v.now.get() + 30_000))).unwrap();
+    assert!(!r.leased && !r.lost && r.packs == 1, "taken over, the copy finished: {r:?}");
+    assert_eq!(cs.lease, None);
+    assert_eq!(v.bucket.borrow()[&graftyard_vault::pack_key(net, id)].0, big, "whole");
+    assert!(v.copy_state().copying.is_empty());
+}
+
+/// `vault-copy-cron`'s hand-off, with a fork between feed and copy. A fork whose chain was backfilled owes a pack
+/// under its own id until the backfill reads its `Genesis`, which moves it to network 3 (`VaultState::fork`). The copy
+/// invocation reads `state/vault` without a lease, so it reads a state from before the fork or after it:
+/// - before, the copy waits on the unread `Genesis` and asks the install for nothing under the fork's own id;
+/// - after, each pack is copied once, under network 3.
+///
+/// Then a feed round lands between the copies and the feed's trim, owing a new pack: the trim takes each finished copy
+/// out of `copies` exactly once, no finished copy is offered again while still owed, the new pack is copied the minute
+/// after, and the copy side forgets what the feed side removed.
+#[test]
+fn a_fork_between_the_feed_and_the_copies_moves_nothing_twice_and_the_trim_takes_each_copy_once() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let id = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
+    let body = |n: u128| format!("PACK {n} of the fork").into_bytes();
+    let own = NetworkId::of_root(RepoId(DbId(FORK)));
+    let pk = |network, n| graftyard_vault::Copy::Pack {
+        network,
+        id: id(n),
+        checksum: sum(&body(n)),
+        bytes: body(n).len() as u64,
+    };
+    {
+        let mut i = inst.borrow_mut();
+        for n in 2..=3 {
+            i.packs.insert(id(n), (NET3, body(n)));
+        }
+        i.add(repo(FORK), genesis(T0));
+        i.add(repo(FORK), entry(2, T0, vec![push(2, Some(stored(id(2), &body(2))))]));
+        i.add(repo(FORK), entry(3, T0, vec![push(3, Some(stored(id(3), &body(3))))]));
+        // The feed carried the chain to 3 before this vault started.
+        i.state.cursors.0.insert(repo(FORK), Index(3));
+    }
+    // As `a_backfilled_fork_s_genesis_moves_what_it_owed_to_its_network`: entry 3 absorbed under the fork's own id from
+    // the feed, entries 1 and 2 still to fill.
+    let mut st = VaultState { walked: Some(Timestamp(T0)), ..VaultState::default() };
+    st.feed.cursors.0.insert(repo(FORK), Index(3));
+    graftyard_vault::absorb(
+        &mut st,
+        repo(FORK),
+        &[inst.borrow().logs[&repo(FORK)][2].clone()],
+        "feed/x",
+        Timestamp(T0),
+    );
+    st.backfill.insert(repo(FORK), graftyard_vault::Backfill { next: Index(1), until: Some(Index(3)) });
+    assert_eq!(st.copies.iter().cloned().collect::<Vec<_>>(), vec![pk(own, 3)]);
+    v.bucket.borrow_mut().insert(STATE_KEY.into(), (st.encode(), T0, None));
+
+    // Before the fork: the copy pass holds the pack back.
+    v.now.set(T0 + 30_000);
+    let c = v.copy();
+    assert_eq!((c.tried, c.held), (0, 1), "the copy waits on the unread Genesis: {c:?}");
+    assert!(v.copied.borrow().is_empty(), "nothing asked under the fork's own id");
+    // The feed pass fills entries 1 and 2: the Genesis moves the pack to network 3, and entry 2 owes another there.
+    let f = block_on(pass(&v)).unwrap().0;
+    assert_eq!(f.backfilled, 2, "{f:?}");
+    assert_eq!(v.state().copies.iter().cloned().collect::<Vec<_>>(), vec![pk(NET3, 2), pk(NET3, 3)]);
+    // After the fork: both are copied under network 3, and stay owed in `state/vault` until the feed's trim.
+    v.now.set(T0 + 90_000);
+    let c = v.copy();
+    assert_eq!((c.packs, c.held), (2, 0), "{c:?}");
+    assert_eq!(v.state().copies.len(), 2);
+    // A feed round lands between the copies and the trim, with a third pack; a copy pass before the trim offers
+    // neither finished copy again.
+    {
+        let mut i = inst.borrow_mut();
+        i.packs.insert(id(4), (NET3, body(4)));
+        i.add(repo(FORK), entry(4, T0, vec![push(4, Some(stored(id(4), &body(4))))]));
+        i.feed(T0 + 60_000);
+    }
+    assert_eq!(v.copy().tried, 0, "a finished copy still owed is not offered again");
+    let f = block_on(pass(&v)).unwrap().0;
+    assert_eq!((f.objects, f.trimmed), (1, 2), "{f:?}");
+    assert_eq!(v.state().copies.iter().cloned().collect::<Vec<_>>(), vec![pk(NET3, 4)]);
+    v.now.set(T0 + 150_000);
+    let r = v.run();
+    assert_eq!((r.packs, r.trimmed), (1, 0), "the new pack is copied; the feed pass read state/copy before: {r:?}");
+    v.now.set(T0 + 210_000);
+    let r = v.run();
+    assert_eq!((r.trimmed, r.tried), (1, 0), "{r:?}");
+    v.now.set(T0 + 270_000);
+    v.run();
+    let cs = v.copy_state();
+    assert!(v.state().copies.is_empty() && cs.done.is_empty() && cs.missed.is_empty(), "{cs:?}");
+    let want: Vec<String> = (2..=4).map(|n| graftyard_vault::pack_key(NET3, id(n))).collect();
+    assert_eq!(v.keys("pack/"), want);
+    assert_eq!(*v.copied.borrow(), vec![NET3; 3], "each copied once, never under the fork's own id");
+    assert_eq!(v.state().missed, 0);
 }
 
 /// A token revoked between the pass's feed page and its copies: the 401 stops the pass, the pack stays owed and is not
@@ -1114,13 +1348,20 @@ fn a_401_on_a_copy_stops_the_pass_and_keeps_the_copy_owed() {
     inst.borrow_mut().feed(T0);
     v.now.set(T0 + 30_000);
     v.revoked_packs.set(true);
-    let e = block_on(pass(&v)).unwrap_err();
+    block_on(pass(&v)).unwrap();
+    let e = block_on(copies(&v)).unwrap_err();
     assert!(e.contains("401"), "{e}");
     assert!(v.keys("pack/").is_empty());
+    assert_eq!(v.copy_state().lease, None, "a failed copy pass frees its lease");
     v.revoked_packs.set(false);
     v.drain();
     assert_eq!(v.keys("pack/"), vec![graftyard_vault::pack_key(net, id)]);
     assert_eq!(v.state().missed, 0);
+    // A copy pass that fails before its final write, here on a `state/vault` it can't decode, frees the lease too, so
+    // the next minute's copy pass isn't held off for `LEASE_MS`.
+    v.bucket.borrow_mut().insert(STATE_KEY.into(), (b"not a state".to_vec(), v.now.get(), None));
+    assert!(block_on(copies(&v)).is_err());
+    assert_eq!(v.copy_state().lease, None, "a copy pass that fails after taking its lease frees it");
 }
 
 /// A pass rerun from an older `state/vault` repeats writes an earlier pass made under the lock. R2 checks the lock
@@ -1354,12 +1595,16 @@ fn a_root_chain_s_state_is_written_as_before_forks() {
         json,
         format!(
             "{{\"feed\":{{\"last\":null,\"cursors\":{{}}}},\"backfill\":{{}},\"copies\":[{{\"pack\":{{\"network\":1,\
-             \"id\":\"{id}\",\"checksum\":{},\"bytes\":4}}}}],\"copy_turn\":null,\"gc\":{{}},\"deleted\":{{}},\
+             \"id\":\"{id}\",\"checksum\":{},\"bytes\":4}}}}],\"gc\":{{}},\"deleted\":{{}},\
              \"missed\":0,\"undecoded\":0}}",
             serde_json::to_string(&sum(b"PACK")).unwrap()
         )
     );
     assert_eq!(VaultState::decode(json.as_bytes()).unwrap(), st);
+    // A state written before `vault-copy-cron` still decodes: its copy turns and resumed copies are ignored, and its
+    // copies stay owed.
+    let old = json.replace(r#""gc":"#, r#""copy_turn":null,"snap_turn":{"chain":"repo:1"},"copying":[],"gc":"#);
+    assert_eq!(VaultState::decode(old.as_bytes()).unwrap(), st);
 }
 
 /// M7-WP7, the restore planner (`graftyard_vault::restore::plan`): from the vault's own bucket, each chain's rows to the
@@ -1921,11 +2166,10 @@ fn a_backfill_page_past_a_collected_inline_entry_keeps_the_chain_s_gc_state() {
     assert_eq!(v.bucket.borrow()[&format!("stripped/{}", pages[0])].0, whole, "the rows as the install served them");
 }
 
-/// F340, BF-87's second rerun's case: a new vault on an old install owes many backfills, each page of which names more
-/// copies, and each read takes time. Every backfill page here takes 2 s against the pass's 20 s budget, and 30 chains
-/// each owe a page. The pass stops starting pages once `COPY_SHARE_MS` is left and starts the owed copies in it, where
-/// before F340 the backfill spent the whole budget and no copy started (bf87w: 74 of 121 passes with no copy budget).
-/// With nothing owed, the backfill keeps the whole budget.
+/// F340, BF-87's second rerun's case, under `vault-copy-cron`: a new vault on an old install owes many backfills, each
+/// page of which names more copies, and each read takes 2 s against the feed pass's 20 s budget. The backfill keeps
+/// the whole budget, since the copies have an invocation of their own: in the same minutes the copy invocation
+/// starts the copies the feed pass named the minute before (bf87w: 74 of 121 passes with no copy budget before F340).
 #[test]
 fn a_pass_with_a_large_backfill_still_starts_its_owed_copies() {
     let inst = RefCell::new(Install::default());
@@ -1946,35 +2190,20 @@ fn a_pass_with_a_large_backfill_still_starts_its_owed_copies() {
     v.now.set(T0 + 30_000);
     v.get_tick.set(2_000);
     let one = v.run();
-    assert!(one.tried > 0, "the copies' share starts a copy though backfill pages are left: {one:?}");
-    assert_eq!(one.copy_share_ms, graftyard_vault::COPY_SHARE_MS);
+    // 20 s: the feed's page and the chain list's three (F342) take 8 s, and the backfill's pages the other 12; with
+    // F340's copy share it stopped at 10 s left, after one.
+    assert!(one.backfilled >= 6, "the backfill used the whole budget: {one:?}");
     assert!(!v.state().backfill.is_empty(), "backfill pages are still left for the next pass");
-    assert!(one.line(&v.state()).contains(&format!(" copy_share_ms={}", graftyard_vault::COPY_SHARE_MS)));
-
-    // With no copy owed, the backfill keeps the whole budget.
-    let inst2 = RefCell::new(Install::default());
-    let w = Vault::new(&inst2);
-    {
-        let mut i = inst2.borrow_mut();
-        for net in 1..=30 {
-            i.add(repo(net), entry(1, T0, vec![push(1, None)]));
-            i.add(repo(net), entry(2, T0, vec![push(2, None)]));
-            i.first.insert(repo(net), (2, true));
-        }
-        i.feed(T0);
-    }
-    w.now.set(T0 + 30_000);
-    w.get_tick.set(2_000);
-    let all = w.run();
-    assert_eq!(all.copy_share_ms, 0, "{all:?}");
-    // 20 s: the feed's page and the chain list's three (F342) take 8 s, and the backfill's pages the other 12; with a
-    // copy share it would stop at 10 s left, after one.
-    assert!(all.backfilled >= 6, "the backfill used the whole budget: {all:?}");
+    assert!(!v.state().copies.is_empty());
+    v.now.set(T0 + 90_000);
+    let two = v.run();
+    assert!(two.tried > 0 && two.packs > 0, "the copy invocation starts the owed copies: {two:?}");
+    assert!(two.backfilled > 0, "while the backfill goes on: {two:?}");
 }
 
-/// vault9's try rule: the feed is never held back for the copies, and on vault9 a pass's feed ran up to 106 s against
-/// its 20 s budget, so the copies started none and an owed turn went 10 to 14 passes untried. Here the feed's page
-/// takes 25 s: the pass still starts copies, in `COPY_FLOOR_MS`, from the turn after the last.
+/// vault9's try rule, under `vault-copy-cron`: the feed is never held back for the copies, and on vault9 a pass's feed
+/// ran up to 106 s against its 20 s budget, so the copies started none. Here every feed page takes 25 s: the copy
+/// invocation still copies with its whole `COPY_BUDGET_MS`, a minute after the feed pass named the copies.
 #[test]
 fn a_pass_whose_feed_ran_past_its_budget_still_tries_owed_copies() {
     let inst = RefCell::new(Install::default());
@@ -1989,11 +2218,19 @@ fn a_pass_whose_feed_ran_past_its_budget_still_tries_owed_copies() {
         }
         i.feed(T0);
     }
+    v.feed_tick.set(25_000);
     v.now.set(T0 + 30_000);
-    v.get_tick.set(25_000);
     let one = v.run();
-    assert!(one.tried > 0 && one.packs > 0, "copies tried after a feed past the budget: {one:?}");
-    assert!(one.copy_budget_ms >= graftyard_vault::COPY_FLOOR_MS, "{one:?}");
+    assert_eq!((one.objects, one.tried), (1, 0), "the copy invocation read the state before the feed wrote: {one:?}");
+    v.now.set(T0 + 90_000);
+    let two = v.run();
+    assert_eq!((two.tried, two.packs), (5, 5), "copies tried while the feed runs past its budget: {two:?}");
+    assert_eq!(two.copy_budget_ms, graftyard_vault::COPY_BUDGET_MS, "{two:?}");
+    v.now.set(T0 + 150_000);
+    let three = v.run();
+    assert_eq!(three.tried, 0, "none copied again: {three:?}");
+    assert_eq!(two.trimmed + three.trimmed, 5, "the feed pass removes the five once: {two:?} {three:?}");
+    assert!(v.state().copies.is_empty());
 }
 
 /// `vault-snapshot-slots`, vault9's try rule: 20 chains each owe a snapshot copy that takes many passes, 30 networks
@@ -2044,7 +2281,7 @@ fn a_snapshot_backlog_leaves_every_owed_network_its_turn() {
         let owed = if n == 0 { (101..=130).map(|net| NetworkId(DbId(net))).collect() } else { owed_nets(&v) };
         v.copied.borrow_mut().clear();
         let r = v.run();
-        assert!(r.copy_budget_ms <= graftyard_vault::COPY_FLOOR_MS, "the feed ran past the budget: {r:?}");
+        assert_eq!(r.copy_budget_ms, graftyard_vault::COPY_BUDGET_MS, "the feed past its budget cuts no copy time");
         let tried: BTreeSet<NetworkId> = v.copied.borrow().iter().copied().collect();
         for net in owed {
             let since = last.get(&net).map_or(n + 1, |l| n - l);
@@ -2054,8 +2291,7 @@ fn a_snapshot_backlog_leaves_every_owed_network_its_turn() {
                 worst = worst.max(since);
             }
         }
-        let st = v.state();
-        snapshot_parts.push(st.copying.iter().map(|c| c.parts.len()).sum::<usize>() + r.snapshots);
+        snapshot_parts.push(v.copy_state().copying.iter().map(|c| c.parts.len()).sum::<usize>() + r.snapshots);
     }
     assert!(worst < 10, "an owed network went {worst} passes untried");
     assert!(
@@ -2098,7 +2334,7 @@ fn a_snapshot_moves_every_pass_while_packs_are_plentiful() {
         if late {
             v.now.set(T0 + 60_000);
             v.run();
-            let packs = v.state().copying.iter().filter(|c| c.key.starts_with("pack/")).count();
+            let packs = v.copy_state().copying.iter().filter(|c| c.key.starts_with("pack/")).count();
             assert!(packs >= graftyard_vault::FLIGHT_PARTS, "packs part-way: {packs}");
             let mut i = inst.borrow_mut();
             owe_snap(&mut i);
@@ -2108,8 +2344,7 @@ fn a_snapshot_moves_every_pass_while_packs_are_plentiful() {
         for n in 0..6 {
             v.now.set(T0 + 60_000 * (n + 1 + u64::from(late)));
             v.run();
-            let st = v.state();
-            let at = st.copying.iter().find(|c| c.key == snap.to_string()).map(|c| c.parts.len());
+            let at = v.copy_state().copying.iter().find(|c| c.key == snap.to_string()).map(|c| c.parts.len());
             parts.push(at.unwrap_or(0));
         }
         assert!(parts[0] > 0, "late={late}: the snapshot started in the first pass it was owed: {parts:?}");
@@ -2148,7 +2383,7 @@ fn a_newly_owed_small_snapshot_starts_beside_two_large_ones() {
         v.run()
     };
     at(&v);
-    let large = v.state().copying.iter().filter(|c| c.len > 256).count();
+    let large = v.copy_state().copying.iter().filter(|c| c.len > 256).count();
     assert!(large >= 2, "two large copies part-way: {large}");
     let p = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
     let small;
@@ -2175,7 +2410,7 @@ fn a_newly_owed_small_snapshot_starts_beside_two_large_ones() {
         stored.push(v.bucket.borrow().contains_key(&small.to_string()));
     }
     assert!(stored[1], "the small snapshot is stored within 2 passes: {stored:?}");
-    let moved = v.state().copying.iter().filter(|c| c.len > 256).map(|c| c.parts.len()).max();
+    let moved = v.copy_state().copying.iter().filter(|c| c.len > 256).map(|c| c.parts.len()).max();
     assert!(moved.is_some_and(|m| m > 30), "a large copy still moves: {moved:?}");
 }
 
@@ -2203,13 +2438,14 @@ fn a_pass_keeps_several_copies_in_flight() {
     v.part.set(graftyard_vault::PART_BYTES);
     v.tick.set(4_000);
     let one = v.run();
-    // One at a time: 20 s / 4 s. In flight together, each slot finishes as many. Each snapshot copy holds a whole part
-    // of the flight, so `FLIGHT_PARTS` (4) run at once of `COPY_PARALLEL`'s 6, as on the Worker.
-    let serial = 5;
+    // One at a time: a copy starts every 4 s until `COPY_BUDGET_MS` (30 s), 8. In flight together, each slot finishes as
+    // many. Each snapshot copy holds a whole part of the flight, so `FLIGHT_PARTS` (4) run at once of `COPY_PARALLEL`'s
+    // 6, as on the Worker.
+    let serial = graftyard_vault::COPY_BUDGET_MS.div_ceil(4_000) as usize;
     assert!(one.snapshots >= 4 * serial, "copies in flight together: {one:?}");
     assert_eq!(one.snapshots, serial * graftyard_vault::FLIGHT_PARTS.min(graftyard_vault::COPY_PARALLEL), "{one:?}");
     assert_eq!((one.copy_stop, one.missed), (graftyard_vault::CopyStop::Budget, 0), "{one:?}");
-    assert!(v.state().copying.is_empty(), "each copy is one part, so none stops partway");
+    assert!(v.copy_state().copying.is_empty(), "each copy is one part, so none stops partway");
     v.drain();
     for key in &snaps {
         assert_eq!(v.bucket.borrow()[&key.to_string()].0, inst.borrow().snapshots[key], "{key}");
@@ -2247,32 +2483,35 @@ fn a_copy_larger_than_a_pass_resumes_where_the_last_pass_stopped() {
         i.feed(T0);
     }
     v.now.set(T0 + 30_000);
-    // 64-byte parts, each taking 7 s: a pass uploads 3 parts of each copy, the two in flight together, then stops both
-    // at the budget.
+    // 64-byte parts, each taking 7 s: a copy pass uploads 5 parts of each copy, the two in flight together, then stops
+    // both at the first part boundary past its 30 s budget.
     v.tick.set(7_000);
     let one = v.run();
     assert!(one.more);
-    let held: BTreeSet<(String, usize)> = v.state().copying.iter().map(|c| (c.key.clone(), c.parts.len())).collect();
-    let want = BTreeSet::from([(graftyard_vault::pack_key(net, id), 3), (snap.to_string(), 3)]);
+    let held: BTreeSet<(String, usize)> =
+        v.copy_state().copying.iter().map(|c| (c.key.clone(), c.parts.len())).collect();
+    let want = BTreeSet::from([(graftyard_vault::pack_key(net, id), 5), (snap.to_string(), 5)]);
     assert_eq!(held, want, "both are kept to resume");
     // A state written before `vault-copy-parallel` holds its one stopped copy as an object, not a list.
-    let mut old: serde_json::Value = serde_json::from_slice(&v.state().encode()).unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&v.copy_state().encode()).unwrap();
     old["copying"] = old["copying"][0].clone();
-    let one_held = VaultState::decode(old.to_string().as_bytes()).unwrap().copying;
-    assert_eq!(one_held, v.state().copying[..1], "an older state's stopped copy still resumes");
+    let one_held = CopyState::decode(old.to_string().as_bytes()).unwrap().copying;
+    assert_eq!(one_held, v.copy_state().copying[..1], "an older state's stopped copy still resumes");
     // A read that breaks off fails the pass and keeps the copy where it stood.
     v.cut.set(Some(100));
-    assert!(block_on(pass(&v)).unwrap_err().contains("broke"));
-    assert!(v.state().copying.iter().any(|c| c.parts.len() >= 3));
+    assert!(block_on(copies(&v)).unwrap_err().contains("broke"));
+    assert!(v.copy_state().copying.iter().any(|c| c.parts.len() >= 5));
     let mut passes = 2;
     while v.run().more {
         passes += 1;
         assert!(passes < 60, "the copies never finished");
     }
+    // The feed pass of the minute after the last copy removes it from `copies`.
+    v.run();
     assert_eq!(v.bucket.borrow()[&graftyard_vault::pack_key(net, id)].0, body);
     assert_eq!(v.bucket.borrow()[&snap.to_string()].0, inst.borrow().snapshots[&snap]);
     let st = v.state();
-    assert!(st.copies.is_empty() && st.copying.is_empty() && st.missed == 0);
+    assert!(st.copies.is_empty() && v.copy_state().copying.is_empty() && st.missed == 0);
     // Pack reads start at 0, then each at the uploaded bytes, a part boundary, never again at 0. The read that broke
     // off is read again from the same place, once, on whichever copy it hit.
     let packs = reads_from(&v, "packs/");
@@ -2282,7 +2521,7 @@ fn a_copy_larger_than_a_pass_resumes_where_the_last_pass_stopped() {
     assert_eq!(packs[0], 0);
     assert!(packs.windows(2).all(|w| w[0] <= w[1]), "{packs:?}");
     assert!(packs[1..].iter().all(|f| *f > 0 && f % 64 == 0), "{packs:?}");
-    assert!(packs.len() >= 5, "the pack took several passes: {packs:?}");
+    assert!(packs.len() >= 4, "the pack took several passes: {packs:?}");
     // Snapshot reads resume at the last whole frame at or below the uploaded bytes, never at 0: a resume from the
     // part boundary itself would start mid-frame and fail the check.
     assert!(snaps.len() >= 10 && snaps[0] == 0 && snaps.windows(2).all(|w| w[0] <= w[1]), "{snaps:?}");
@@ -2320,12 +2559,12 @@ fn a_resumed_copy_refuses_bad_later_bytes_and_a_wrong_trailer() {
     v.now.set(T0 + 30_000);
     v.tick.set(7_000);
     assert!(v.run().more);
-    assert!(v.state().copying.iter().any(|c| c.key == graftyard_vault::pack_key(net, id)));
+    assert!(v.copy_state().copying.iter().any(|c| c.key == graftyard_vault::pack_key(net, id)));
     inst.borrow_mut().packs.get_mut(&id).unwrap().1[900] ^= 1;
     v.tick.set(0);
     v.drain();
     let st = v.state();
-    assert_eq!((st.missed, st.copies.len(), st.copying.is_empty()), (3, 0, true));
+    assert_eq!((st.missed, st.copies.len(), v.copy_state().copying.is_empty()), (3, 0, true));
     assert!(v.keys("pack/").is_empty() && v.keys("snapshot/").is_empty(), "nothing stored");
     assert!(v.aborted.get() >= 2 && v.uploads.borrow().is_empty(), "the uploads were aborted");
 }
@@ -2835,7 +3074,7 @@ fn a_burst_of_owed_snapshot_chains_and_networks_goes_round_within_10_passes() {
     let v = Vault::new(&inst);
     v.part.set(256);
     v.tick.set(1_000);
-    v.io_tick.set(std::env::var("VAULT_IO_TICK").ok().map_or(0, |t| t.parse().unwrap()));
+    v.io_tick.set(io_tick());
     let p = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
     let packs = |i: &mut Install, net: i64, from: u64, n: u64, len: u32| {
         for k in from..from + n {
@@ -2894,8 +3133,7 @@ fn a_burst_of_owed_snapshot_chains_and_networks_goes_round_within_10_passes() {
             packs(&mut i, 100, 2, 3, 400);
             i.feed(T0 + 60_000 * n);
         }
-        let owed: BTreeSet<graftyard_vault::Turn> =
-            if n == 1 { BTreeSet::new() } else { v.state().copies.iter().map(|c| c.turn()).collect() };
+        let owed: BTreeSet<graftyard_vault::Turn> = if n == 1 { BTreeSet::new() } else { owed_turns(&v) };
         v.feed_tick.set(if n % 2 == 0 { 25_000 } else { 0 });
         v.now.set(v.now.get().max(T0 + 60_000 * n));
         v.opened.borrow_mut().clear();
@@ -2946,7 +3184,7 @@ fn a_pack_of_a_whole_part_is_tried_while_resumed_copies_hold_the_flight() {
     }
     v.now.set(T0 + 60_000);
     v.run();
-    let resumed = v.state().copying.iter().filter(|c| c.len > 256).count();
+    let resumed = v.copy_state().copying.iter().filter(|c| c.len > 256).count();
     assert_eq!(resumed, 3, "a large snapshot and two packs part-way");
     {
         let mut i = inst.borrow_mut();
@@ -3009,11 +3247,24 @@ fn the_copies_flight_holds_the_same_bytes_at_the_workers_part_size() {
     v.now.set(T0 + 60_000);
     let r = v.run();
     let order: Vec<i64> = v.copied.borrow().iter().map(|n| n.0.0).collect();
-    let mut parts: Vec<(String, usize)> = v.state().copying.iter().map(|c| (c.key.clone(), c.parts.len())).collect();
+    let mut parts: Vec<(String, usize)> =
+        v.copy_state().copying.iter().map(|c| (c.key.clone(), c.parts.len())).collect();
     parts.sort();
     let parts: Vec<usize> = parts.into_iter().map(|(_, n)| n).collect();
     assert_eq!(order, [101, 102, 103, 105, 108, 111, 104, 106, 107, 109, 110, 112], "{r:?}");
     assert_eq!((r.packs, r.snapshots, r.tried, parts), (12, 1, 13, vec![]), "{r:?}");
+}
+
+/// Each copy round trip's time on the model clock: `VAULT_IO_TICK`, or vault12's 1.5 s (`Vault::io_tick`).
+fn io_tick() -> u64 {
+    std::env::var("VAULT_IO_TICK").ok().map_or(1_500, |t| t.parse().unwrap())
+}
+
+/// The turns of the copies owed and not yet made: `state/vault`'s `copies` less those `state/copy` names finished,
+/// which the next feed pass removes (`decisions/DECISIONS.md`, "`vault-copy-cron`").
+fn owed_turns(v: &Vault) -> BTreeSet<graftyard_vault::Turn> {
+    let cs = v.copy_state();
+    v.state().copies.iter().filter(|c| !cs.done.contains(*c) && !cs.missed.contains(*c)).map(|c| c.turn()).collect()
 }
 
 /// One seed of `the_copy_scheduler_tries_every_owed_turn_within_10_passes`: a workload drawn from `seed`, run for 24
@@ -3031,8 +3282,8 @@ fn fairness_seed(seed: u64) -> Option<String> {
     let v = Vault::new(&inst);
     v.part.set(256);
     v.tick.set(1_000);
-    v.io_tick.set(std::env::var("VAULT_IO_TICK").ok().map_or(0, |t| t.parse().unwrap()));
-    let feed_ms: u64 = std::env::var("VAULT_FEED_MS").ok().map_or(0, |t| t.parse().unwrap());
+    v.io_tick.set(io_tick());
+    let feed_ms: u64 = std::env::var("VAULT_FEED_MS").ok().map_or(10_000, |t| t.parse().unwrap());
     let pack = |net: i64, k: u64| PackId(Ulid((u128::from(T0) << 80) | (net as u128) << 16 | u128::from(k)));
     // Each chain's next entry index.
     let mut next: BTreeMap<i64, u64> = BTreeMap::new();
@@ -3100,7 +3351,6 @@ fn fairness_seed(seed: u64) -> Option<String> {
         }
         i.feed(T0);
     }
-    let tk = |c: &graftyard_vault::Copy| c.turn();
     let mut run: BTreeMap<graftyard_vault::Turn, u32> = BTreeMap::new();
     let mut large: BTreeMap<String, (usize, u32)> = BTreeMap::new();
     let mut extra_net = 1000i64;
@@ -3117,8 +3367,7 @@ fn fairness_seed(seed: u64) -> Option<String> {
             }
             i.feed(T0 + 60_000 * n);
         }
-        let before = if n == 1 { VaultState::default() } else { v.state() };
-        let owed: BTreeSet<graftyard_vault::Turn> = before.copies.iter().map(tk).collect();
+        let owed: BTreeSet<graftyard_vault::Turn> = if n == 1 { BTreeSet::new() } else { owed_turns(&v) };
         v.feed_tick.set(if rnd(100) < floor_share { 25_000 } else { feed_ms });
         v.now.set(v.now.get().max(T0 + 60_000 * n));
         v.opened.borrow_mut().clear();
@@ -3148,7 +3397,7 @@ fn fairness_seed(seed: u64) -> Option<String> {
         }
         run.retain(|t, _| owed.contains(t));
         // Every large snapshot copying moves: each one's uploaded parts rise within 6 passes.
-        let after = v.state();
+        let after = v.copy_state();
         for c in after.copying.iter().filter(|c| c.len > 256 * 8 && c.key.starts_with("snapshot/")) {
             let (parts, since) = large.entry(c.key.clone()).or_insert((0, 0));
             if c.parts.len() > *parts {
@@ -3170,12 +3419,13 @@ fn fairness_seed(seed: u64) -> Option<String> {
 
 /// The copy scheduler's fairness over random workloads (the lead's gate for `vault-snapshot-turns`, after three
 /// starvation paths in two rows): 0 to 3 large snapshots on one or more chains, small snapshots of low and high chain
-/// ids, 10 to 80 networks owing packs of one to four parts, passes at the copy floor or at the full share, and new
-/// networks, snapshot chains and large snapshots coming owed mid-run. Every turn owed at a pass's start is tried
-/// within 10 passes of it, every large snapshot copying moves at least every 6 passes, and no pass starts more than
-/// `COPIES_PER_PASS` copies. `VAULT_IO_TICK=<ms>` charges each copy's open, put and listing that long and
-/// `VAULT_FEED_MS=<ms>` gives each pass not at the floor a feed step that long (`tests/m7/results/bf87-vault-budget.md`:
-/// main fails 840 seeds at 1500 and 1,811 at 1500 with 10000). `VAULT_FAIR_SEEDS=a..b` runs
+/// ids, 10 to 80 networks owing packs of one to four parts, feed passes of `VAULT_FEED_MS` or of 25 s, and new
+/// networks, snapshot chains and large snapshots coming owed mid-run. Each minute runs the feed invocation and the copy
+/// invocation together (`decisions/DECISIONS.md`, "`vault-copy-cron`"). Every turn owed at a minute's start is tried
+/// within 10 copy passes of it, every large snapshot copying moves at least every 6, and no copy pass starts more than
+/// `COPIES_PER_PASS` copies. Each copy round trip (open, put, listing) takes `VAULT_IO_TICK` (default 1.5 s, vault12's)
+/// and each feed pass not at 25 s a feed step of `VAULT_FEED_MS` (default 10 s); before the split, the one pass's
+/// copies failed 1,811 of 10k seeds at those (`tests/m7/results/bf87-vault-budget.md`). `VAULT_FAIR_SEEDS=a..b` runs
 /// another range (`cargo test --release`; 10k seeds locally). The default run adds the seeds past 200 that the 10k
 /// found failing without a rule of `vault-snapshot-bursts` or `vault-snapshot-big`: 436 without the large-pair rule,
 /// 578 and 1692 with the 5 s floor, 3189, 3543 and 3623 with two small slots on an earlier build, 212 without the

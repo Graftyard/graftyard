@@ -875,7 +875,7 @@ Run `python3 scripts/cost_agents.py` from the repository root. It runs `scripts/
 | Install: `Release` reads by the agents account (edge and member requests) | $0 | $0 | $1 |
 | Agents account: TaskBox Durable Objects (requests, duration upper bound, alarm and box rows) | $0 | $21 | $170 |
 | **Added total** | **$23** | **$364** | **$3,194** |
-| Base total (`scripts/cost.py`, design) | $237 | $1,018 | $9,349 |
+| Base total (`scripts/cost.py`, design) | $237 | $1,018 | $9,350 |
 | Added share of base | 10% | 36% | 34% |
 | Added cost per agent task | $0.0050 | $0.0133 | $0.0175 |
 | MCP cost per session (30 calls) | $0.00008 | $0.00028 | $0.00028 |

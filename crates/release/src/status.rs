@@ -29,8 +29,9 @@ pub fn token_ok(want: &str, header: Option<&str>) -> bool {
     !want.is_empty() && got.len() == want.len() && got.bytes().zip(want.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
 }
 
-/// What the vault's last invocation saw (`workers/vault`, `status`), written to its unlocked `state/status`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What the vault's last invocation saw (`workers/vault`, `status`), written to its unlocked `state/status` by each
+/// feed invocation and to `state/status-copy` by each copy invocation, and answered merged (`merged`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultStatus {
     /// When the invocation ended, ms since the epoch.
     pub at: u64,
@@ -49,6 +50,20 @@ pub struct VaultStatus {
     /// The pass's error, when one stopped it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// When the last copy invocation ended, and its pass's error (`decisions/DECISIONS.md`, "`vault-copy-cron`"):
+    /// `Some(0)` when no copy invocation has written a status, which pages as stale; `None` from a vault built before
+    /// the copies had their own cron, which pages nothing for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_error: Option<String>,
+}
+
+/// The feed invocation's status with the copy invocation's, if it wrote one, as `GET /status` answers them: the copy
+/// side's time and error. Its missed copies are the feed side's to count, once it removes them from what is owed.
+pub fn merged(feed: VaultStatus, copy: Option<VaultStatus>) -> VaultStatus {
+    let (copy_at, copy_error) = copy.map_or((0, None), |c| (c.at, c.error));
+    VaultStatus { copy_at: Some(copy_at), copy_error, ..feed }
 }
 
 /// What `graft-runners`' passes saw (`workers/runners`, the `RunnerBox` named `status`): the last pass, and the newest
@@ -86,9 +101,10 @@ fn alarm(key: impl Into<String>, line: String, repeat: bool) -> Alarm {
     Alarm { key: key.into(), line, repeat }
 }
 
-/// The vault's pages from one read at `now`: unread, stale, trailing the feed past `VAULT_LAG_ALARM_MS` with pages
-/// left unread, a failed pass, and each new total of missed copies or undecodable rows. A healthy or idle vault pages
-/// nothing; a vault that stops passing pages as stale.
+/// The vault's pages from one read at `now`: unread, stale, a copy invocation stale or never seen, a failed copy pass,
+/// trailing the feed past `VAULT_LAG_ALARM_MS` with pages left unread, a failed pass, and each new total of missed
+/// copies or undecodable rows. A healthy or idle vault pages nothing; a vault whose feed or copy cron stops pages as
+/// stale.
 pub fn vault_alarms(read: Result<VaultStatus, String>, now: u64) -> Vec<Alarm> {
     let s = match read {
         Ok(s) => s,
@@ -103,6 +119,19 @@ pub fn vault_alarms(read: Result<VaultStatus, String>, now: u64) -> Vec<Alarm> {
         )];
     }
     let mut out = Vec::new();
+    if let Some(at) = s.copy_at.filter(|at| now.saturating_sub(*at) > VAULT_STALE_MS) {
+        let line = match at {
+            0 => "PAGE graft-ops: no vault copy invocation has finished: is its copy cron set?".to_string(),
+            at => format!(
+                "PAGE graft-ops: vault copy status is {} s old: no copy invocation finished since",
+                now.saturating_sub(at) / 1000
+            ),
+        };
+        out.push(alarm("vault copy stale", line, true));
+    }
+    if let Some(e) = &s.copy_error {
+        out.push(alarm("vault copy error", format!("PAGE graft-ops: the vault's last copy pass failed: {e}"), true));
+    }
     if let Some(l) = s.behind_ms.filter(|l| *l > VAULT_LAG_ALARM_MS) {
         let line = format!("PAGE graft-ops: the vault trails the feed by {} s with feed pages left unread", l / 1000);
         out.push(alarm("vault lag", line, true));
@@ -171,7 +200,7 @@ mod tests {
     const NOW: u64 = 1_000_000_000;
 
     fn vault(at: u64) -> VaultStatus {
-        VaultStatus { at, lag_ms: Some(30_000), behind_ms: None, missed: 0, undecoded: 0, error: None }
+        VaultStatus { at, lag_ms: Some(30_000), ..VaultStatus::default() }
     }
 
     fn keys(a: &[Alarm]) -> Vec<&str> {
@@ -200,6 +229,30 @@ mod tests {
         assert!(vault_alarms(Ok(at_bound), NOW).is_empty());
         let counts = VaultStatus { missed: 6, undecoded: 1, error: Some("401".into()), ..vault(NOW) };
         assert_eq!(keys(&vault_alarms(Ok(counts), NOW)), ["vault error", "vault missed 6", "vault undecoded 1"]);
+    }
+
+    /// `vault-copy-cron`: the copy invocation pages on its own. A vault whose copy cron never fired (no copy status)
+    /// pages stale, as one whose copy status is older than `VAULT_STALE_MS`; a failed copy pass pages its error; a
+    /// fresh copy status pages nothing; a vault from before the split, which has no copy side, pages nothing for it.
+    #[test]
+    fn a_copy_invocation_that_stops_or_fails_pages_on_its_own() {
+        let feed = vault(NOW - 60_000);
+        assert!(vault_alarms(Ok(feed.clone()), NOW).is_empty(), "no copy side: nothing pages for it");
+        let none = merged(feed.clone(), None);
+        assert_eq!(keys(&vault_alarms(Ok(none.clone()), NOW)), ["vault copy stale"]);
+        assert!(vault_alarms(Ok(none), NOW)[0].line.contains("copy cron"));
+        let fresh = merged(feed.clone(), Some(vault(NOW - 30_000)));
+        assert!(vault_alarms(Ok(fresh), NOW).is_empty());
+        let old = merged(feed.clone(), Some(vault(NOW - VAULT_STALE_MS - 1)));
+        assert_eq!(keys(&vault_alarms(Ok(old), NOW)), ["vault copy stale"]);
+        let failed = merged(feed.clone(), Some(VaultStatus { error: Some("401".into()), ..vault(NOW) }));
+        assert_eq!(keys(&vault_alarms(Ok(failed), NOW)), ["vault copy error"]);
+        // The feed side's own fields stand: a copy side's missed count is not the total.
+        let m = merged(VaultStatus { missed: 3, ..feed }, Some(VaultStatus { missed: 9, ..vault(NOW) }));
+        assert_eq!((m.missed, m.copy_at), (3, Some(NOW)));
+        // A status JSON from before the split decodes, with no copy side.
+        let old: VaultStatus = serde_json::from_str(r#"{"at":1,"lag_ms":null,"missed":0,"undecoded":0}"#).unwrap();
+        assert_eq!(old.copy_at, None);
     }
 
     /// An install that committed nothing for 30 minutes: its newest feed object is 30 minutes old, and the vault's
