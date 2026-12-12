@@ -32,6 +32,11 @@ STEPS="start keys image tf init sites genesis ops front vault r0 seal enable4 r1
 # before the roll (meta0); R1 changes only front/, so roll4 is one FrontRoll; then f348's gated journeys. $3 stop.
 LIMIT=5
 [ "$BM7SH_ROW" -ge 11 ] && { STEPS="start keys image tf init sites genesis ops front r0 seal enable4 meta0 r1 roll4 f348 pagescan"; LIMIT=3; }
+# R47_ATTEMPT=13 and up is F349's hosted row (the lead's GO of 2026-12-12): F348's chain to R1, then step 1 (R1 carries
+# F348's bug: a probe breach at 1%, a page, an Abort to R0) and step 2 (R2, a correct front, passes on the probe).
+# $5 on the row, and the chain tears down 3 h after it started, whatever it is doing.
+DEADLINE=""
+[ "$BM7SH_ROW" -ge 13 ] && { STEPS="start keys image tf init sites genesis ops front r0 seal enable4 meta0 r1 f349a f349b pagescan"; LIMIT=5; DEADLINE=${DRILL_DEADLINE:-10800}; }
 mark() { echo "$(date -u +%FT%TZ) $*" | tee -a "$O/marks.log"; }
 phase() {
   if [ -n "${DRILL:-}" ]; then
@@ -82,13 +87,22 @@ chain)
   fi
   # The supervisor restarts an exited service: an ended chain idles instead of starting again.
   [ -f "$O/chain.ended" ] && { [ -f "$O/idle" ] || { mark "chain: already ended; idle"; touch "$O/idle"; }; exec sleep infinity; }
-  rm -f "$O/stop.request"; touch "$O/chain.started"
+  rm -f "$O/stop.request"; touch "$O/chain.started"; c0=$(date +%s)
+  # What is standing, for the lead's watchdog (2026-12-12): the prefix, the attempt and its start, until `down` ends.
+  # What is standing, for the lead's watchdog (2026-12-12): the prefix, the attempt and its start, pushed to the row's
+  # branch before anything is created, and set to none once `down` ends clean.
+  active() {
+    [ -n "${DRILL:-}" ] && return 0
+    echo "$1" >"$REPO/tests/m7/r47/active.txt"
+    git -C "$REPO" add tests/m7/r47/active.txt && git -C "$REPO" commit -q -m "R47 row attempt $BM7SH_ROW: $1" -m "Amp-Thread-ID: https://ampcode.com/threads/${AMP_THREAD_ID:-unknown}" \
+      && git -C "$REPO" push -q origin HEAD >/dev/null 2>&1 && mark "active.txt pushed: $1" || mark "active.txt NOT pushed: $1"
+  }
   killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }
   trap 'exit 143' TERM HUP INT
-  trap 'rc=$?; mark "chain: exit $rc, tearing down"; bash "$0" down; mark "chain: down exit $?"; touch "$O/chain.ended"' EXIT
+  trap 'rc=$?; mark "chain: exit $rc, tearing down"; bash "$0" down; d=$?; mark "chain: down exit $d"; [ $d = 0 ] && active "none: graft-m7h attempt $BM7SH_ROW torn down $(date -u +%FT%TZ)"; touch "$O/chain.ended"' EXIT
   for s in $STEPS; do
     case $s in
-      image | ops | genesis) max=5400 ;; roll4) max=$((12 * 3600)) ;; r1 | r0 | actions) max=3600 ;; *) max=1800 ;;
+      image | ops | genesis) max=5400 ;; roll4) max=$((12 * 3600)) ;; r1 | r0 | actions | f349a) max=3600 ;; f349b) max=7200 ;; *) max=1800 ;;
     esac
     max=${DRILL_MAX:-$max}
     if [ "$s" != start ] && [ "$s" != keys ]; then
@@ -96,6 +110,13 @@ chain)
       [ "$sp" = unknown ] && { mark "chain: spend unreadable before $s"; exit 6; }
       over "$sp" && { mark "chain: \$$sp before $s, past the \$$LIMIT stop"; exit 3; }
     fi
+    # The lead's host guard (2026-12-12): genesis starts only after 45 minutes of host uptime.
+    if [ "$s" = genesis ] && [ -z "${DRILL:-}" ]; then
+      up=$(( $(date +%s) - $(date -d "$(uptime -s)" +%s) ))
+      [ "$up" -ge 2700 ] || { mark "chain: host up ${up} s, under 45 min before genesis"; exit 10; }
+      mark "chain: host up ${up} s (since $(uptime -s)) before genesis"
+    fi
+    [ "$s" = keys ] && active "graft-m7h attempt $BM7SH_ROW standing since $(cat "$O/start.iso" 2>/dev/null || date -u +%FT%TZ), build $(git -C "$REPO" rev-parse --short HEAD), owned by thread ${AMP_THREAD_ID:-unknown} (chain service ${R47_SERVICE:-unknown}); tear down by prefix if that orb is unreachable"
     mark "chain: $s"; phase "$s" >"$O/$s.out" 2>&1 & pid=$!; t0=$(date +%s); t=$t0
     while kill -0 $pid 2>/dev/null; do
       sleep 10
@@ -105,11 +126,12 @@ chain)
         if over "${sp/unknown/0}"; then mark "chain: \$$sp during $s, killed"; killtree $pid; wait $pid; exit 3; fi
       fi
       [ $(( $(date +%s) - t0 )) -ge "$max" ] && { mark "chain: $s ran past $max s, killed"; killtree $pid; wait $pid; exit 7; }
+      [ -n "$DEADLINE" ] && [ $(( $(date +%s) - c0 )) -ge "$DEADLINE" ] && { mark "chain: $DEADLINE s since the chain started, killed during $s"; killtree $pid; wait $pid; exit 9; }
     done
     wait $pid; rc=$?; echo "$s $rc" >>"$O/results"; mark "chain: $s exit $rc"
     [ $rc = 0 ] || exit $rc
   done
   mark "chain: every step passed; down"
-  trap - EXIT; bash "$0" down; mark "chain: down exit $?"; touch "$O/chain.ended"; exec sleep infinity ;;
+  trap - EXIT; bash "$0" down; d=$?; mark "chain: down exit $d"; [ $d = 0 ] && active "none: graft-m7h attempt $BM7SH_ROW torn down $(date -u +%FT%TZ)"; touch "$O/chain.ended"; exec sleep infinity ;;
 *) sed -n '2,20p' "$0"; exit 2 ;;
 esac

@@ -1,4 +1,4 @@
-# F349: a front probe for `FrontRoll` and `McpRoll` (design, 2026-12-11)
+# F349: a front probe for `FrontRoll` and `McpRoll` (design 2026-12-11, built 2026-12-12)
 
 **Proposal:** at each gated step, `graft-ops` sends `GET /api/v3/meta` with no credential through the rolled script's N+1 a few times, the way the Workflows day probes its N+1 (`decisions/DECISIONS.md`, "`workflows-probe`"). It also tells the front that the call is a probe, and the probe's verdict comes before the count. A 200 with GHES's meta body, a version report naming the edge, and the front's own version naming N+1 passes. Anything else breaches. With that, F348's front, which routed every request off git's paths to 404, is breached at 1% on a quiet install. Today it commits unjudged. This note goes to the lead before any code (F349's "Settled by").
 
@@ -16,7 +16,7 @@ Counting more statuses would not help. A real install answers 404 to many correc
 ### What `graft-ops` sends
 
 In a `FrontRoll` or `McpRoll` gated step, `graft-ops` makes `PROBE_MIN` (3) calls per gate read. Each is `GET https://<host>/api/v3/meta` with no credential, over a new `FRONT` service binding to `graft-front`, and carries:
-- `cloudflare-workers-version-overrides: <front script>="<N+1>"` for a `FrontRoll`. For an `McpRoll`, the override names `graft-mcp`'s N+1, the host is `MCP_HOST`, which `graft-front` routes to `MCP`, and the path is `GET /.well-known/oauth-authorization-server`: `graft-mcp` has no `/api/v3/meta` and answers that document with no credential and no edge call (`workers/mcp/src/flow.rs`, `serve`);
+- `cloudflare-workers-version-overrides: <front script>="<N+1>"` for a `FrontRoll`. An `McpRoll`'s probe does not go through the front: `graft-front` deletes any override a request brings and sends only its own pins (`workers/front/src/lib.rs`, `fetch`), so a probe through it could not reach `graft-mcp`'s N+1. It goes over a second binding, `MCP`, straight to `graft-mcp`, with the override naming `graft-mcp`'s N+1, `x-graftyard-front: 1` so `graft-mcp` reports `x-graftyard-mcp-version`, and the path `GET /.well-known/oauth-authorization-server`: `graft-mcp` has no `/api/v3/meta` and answers that document with no credential and no edge call (`workers/mcp/src/flow.rs`, `serve`);
 - `x-graftyard-report-version: 1`, which `graft-front` already honors. It keeps the edge's `x-graftyard-edge-version`, or `graft-mcp`'s `x-graftyard-mcp-version`, on the response and adds `x-graftyard-front-pin`;
 - `x-graftyard-probe: 1`, which is new and explained next.
 
@@ -33,7 +33,7 @@ The front does not report its own version today. It counts by it, under `errors_
 The pure verdict sits in `crates/release/src/gate.rs` beside `judge_probe`:
 
 - `Pending` when fewer than `PROBE_MIN` answers were read, or no call answered within the deadline. That is nothing read, as in `probe_gate`.
-- `Pending` when an answer has no `x-graftyard-front-version`. That is a front deployed before this change, which proves nothing, as `judge_probe` treats an unversioned answer.
+- **No verdict** (`None`) when an answer has no version. That is a front deployed before this change, which proves nothing, so the count judges alone as before F349. The design said `Pending`, as `judge_probe` treats an unversioned answer, but every read of such a front stays unversioned, so `Pending` would hold the roll forever; the Workflows day's `Pending` waits only for its N+1 to load.
 - **`Pass`** only when every answer is status 200 and `x-graftyard-front-version` is present. For a `FrontRoll`: the body parses with `installed_version` equal to `graftyard_wire::ENTERPRISE_VERSION`, the front version is N+1, and `x-graftyard-edge-version` is present. For an `McpRoll`: the body is the server metadata with an `issuer` and `x-graftyard-mcp-version` is N+1.
 - **`Breach`** otherwise: a throw, any other status (F348's 404 included), another body, another version. The why names the status and the first 200 bytes, as `GATE_PROBE` does.
 
@@ -61,7 +61,7 @@ The probe adds 3 requests per gate read to the install: about 1 a minute per rea
 
 - `gate::judge_front_probe` with a test in `crates/release/src/tests/group/errors.rs`, next to `a_workflows_day_is_judged_on_probes_of_its_n_plus_1`. Inputs where wrong and right differ: F348's 404 `Not Found\n` (breach); a 200 meta from N (breach); a 200 with no front version (pending); 2 answers (pending); a 200 with another `installed_version` (breach); 3 good (pass).
 - `ops::next` tests: a `FrontRoll` 1% step on a probe `Pass` with `Starved(0)` counts commits with no alarm; a probe `Breach` pages (`a_front_roll_breach_pages_because_it_carries_no_undo` covers the rest); a breach under `OVERRIDE_SETTLE` waits.
-- `workers/front`: `x-graftyard-front-version` only under `x-graftyard-report-version`, and a probe not counted. Edgeboot-style: serve the front's own build in local workerd beside an edge stub that answers like F348's edge (404 off git's paths) and like a correct one, and send the probe; the existing beds have no front, so this is a new small bed, `tests/frontbed/run.sh`.
+- `workers/front`: `x-graftyard-front-version` only under `x-graftyard-report-version`, and a probe not counted. Edgeboot-style: serve the front's own build in local workerd beside an edge stub that answers like F348's edge (404 off git's paths) and like a correct one, and send the probe; the existing beds have no front, so this is a new small bed, `tests/frontprobe/run.sh`.
 - A plant file per AGENTS.md (one plant id from the lead), with mutants: count the 404 as a pass; skip the version check; judge the count first; take a probe breach under `OVERRIDE_SETTLE`.
 
 ## Hosted row (needs the lead's GO)
@@ -73,4 +73,6 @@ On a sealed test install (graft-m7h's row harness, `BM7SH_ROW`), roll a front-on
 1. The probe judges, and a probe `Pass` turns a starved count into `Pass` (step 2 above). The other option keeps `Starved` and its alarm, using the probe as a breach-only check.
 2. `FrontRoll` and `McpRoll` now; `EdgeRoll` left.
 3. One path (`/api/v3/meta`, no credential). A second, authenticated path costs `graft-ops` a credential.
-4. A new front header `x-graftyard-front-version`, only on requests that ask with `x-graftyard-report-version`. Old fronts read `Pending`, so an install sealed before this change keeps today's behavior on its first front roll, as F337 had it for Workflows.
+4. A new front header `x-graftyard-front-version`, only on requests that ask with `x-graftyard-report-version`. Old fronts give no probe verdict (built as `None`, not `Pending`; see `judge_front_probe` above), so an install sealed before this change keeps today's behavior on its first front roll.
+
+The lead ruled 1 to 4 as proposed (2026-12-11), with the edge probe a named follow-on. Built on branch `f349-probe`: `decisions/DECISIONS.md`, "`front-probe`", holds the evidence.

@@ -1,0 +1,27 @@
+2026-12-12T17:13:34Z
+abe673df7
+spend: graft-m7h $0 since 2026-12-12T17:08:58Z (stop $5)
+day: graft-m7h $3.45 (this attempt $0.0 since 2026-12-12T00:00:00Z + earlier attempts $3.45) (stop $10)
+  graftyard-drain-0: public 80628521d6922e8e672bc7e56cf24f79bb2c7e029bdca260d81cb022922a1edc; --offline-keys: the private half is discarded
+  graftyard-executor-0: public f3bf94ead56537b877317958acd256c3998b9919afbc3da4cf1aac29251a9baa; --offline-keys: the private half is discarded
+wrote unsigned genesis ~/.graft-m7h-15/genesis.unsigned (719 bytes): install 01M9NKQ1P60QKKGCG6JVB1TGB8, 4 sites, system chains Tri on [0, 1, 2]
+not created: graft-front, the edge, graft-ops, and the Workflows script (no M1 bundle exists for them); each must bind every site when it is built
+Tokens: Tri on [0, 1, 2], home 0
+Ids: Tri on [0, 1, 2], home 0
+signed: wrote ~/.graft-m7h-15/genesis.signed (815 bytes), digest e8d3652374ee1b311e6f753cf69a89a042fe77bfa6e6a4ea4fc4b72911549781
+Deployed graft-m7h-edge triggers (0.36 sec)
+Current Version ID: 7fcf05f7-6d30-4d1c-b537-4be34bf6abce
+edge exit 0
+✨ Success! Uploaded secret BED_TOKEN
+meta 503
+install start 2026-12-12T17:14:30Z
+installed: the Release group committed genesis e8d3652374ee1b311e6f753cf69a89a042fe77bfa6e6a4ea4fc4b72911549781 at index 3
+created all 3072 Tokens shard groups
+created all 1024 Names shard groups
+install exit 0 2026-12-12T17:32:00Z
+Deployed graft-m7h-edge triggers (0.52 sec)
+Current Version ID: 6a8c2526-f831-4c6e-99cf-e8e03c54b213
+edge exit 0
+spend: graft-m7h $1.77 since 2026-12-12T17:08:58Z (stop $5)
+day: graft-m7h $5.22 (this attempt $1.77 since 2026-12-12T00:00:00Z + earlier attempts $3.45) (stop $10)
+2026-12-12T17:32:32Z

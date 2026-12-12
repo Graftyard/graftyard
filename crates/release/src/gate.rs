@@ -651,6 +651,117 @@ pub fn judge_probe(n1: VersionId, answers: &[Option<(u16, String)>]) -> Gate {
     if unversioned { Gate::Pending } else { Gate::Pass }
 }
 
+/// A `FrontRoll`'s or `McpRoll`'s N+1 while it runs forward, with its script: a quiet install sends them no traffic, so
+/// `graft-ops` probes this version directly (`judge_front_probe`; F349, DECISIONS "`front-probe`"). `None` for every
+/// other intent.
+pub fn front_probe_version(fold: &ReleaseFold) -> Option<(Script, VersionId)> {
+    let (s, n1, _) = roll_versions(fold)?;
+    matches!(s, Script::Front | Script::Mcp).then_some((s, n1))
+}
+
+/// The path a front probe asks, by the rolled script: the edge's unauthenticated `GET /api/v3/meta` through
+/// `graft-front`, or `graft-mcp`'s own OAuth server metadata, since `graft-mcp` serves no `/api/v3`.
+pub fn front_probe_path(s: Script) -> &'static str {
+    match s {
+        Script::Mcp => "/.well-known/oauth-authorization-server",
+        _ => "/api/v3/meta",
+    }
+}
+
+/// The prefix of every probe breach's why (`judge_probe`, `judge_front_probe`): `ops::next` takes one only once the
+/// deployment is `OVERRIDE_SETTLE` old.
+pub const GATE_PROBE: &str = "GATE_PROBE";
+
+/// The `User-Agent` a front probe sends: GHES refuses a REST request without one with 403 (`graftyard_wire::serve`).
+pub const PROBE_USER_AGENT: &str = "graft-ops-probe";
+
+/// The headers of each front probe call to `script`'s N+1, `version_override` naming it
+/// (`view::version_override`): the override; `PROBE_HEADER`, so `graft-front` leaves it out of `GATE_ERRORS`; a
+/// `User-Agent`, without which the edge answers GHES's 403 to every REST request, as a binding call sends none (F349
+/// attempt 14); and the version report it reads, `x-graftyard-report-version` from `graft-front`, or for `graft-mcp`,
+/// called straight, `x-graftyard-front`.
+pub fn front_probe_headers(script: Script, version_override: &str) -> [(&'static str, String); 4] {
+    let report = if script == Script::Mcp { "x-graftyard-front" } else { "x-graftyard-report-version" };
+    [
+        ("cloudflare-workers-version-overrides", version_override.to_string()),
+        (PROBE_HEADER, "1".to_string()),
+        ("user-agent", PROBE_USER_AGENT.to_string()),
+        (report, "1".to_string()),
+    ]
+}
+
+/// The request header that marks a front probe: `graft-front` counts no `GATE_ERRORS` answer for it.
+pub const PROBE_HEADER: &str = "x-graftyard-probe";
+/// The response header `graft-front` adds with its own version, only on a request that asks with
+/// `x-graftyard-report-version` (a front probe or a test driver), so no client's response changes.
+pub const FRONT_VERSION_HEADER: &str = "x-graftyard-front-version";
+/// GHES's version in `GET /api/v3/meta`'s `installed_version` (`graftyard_wire::ENTERPRISE_VERSION`).
+pub const PROBE_GHES_VERSION: &str = "3.22.0";
+
+/// One front probe's answer as `graft-ops` read it: the status, the body, the version the rolled script reported
+/// (`FRONT_VERSION_HEADER` from `graft-front`, `x-graftyard-mcp-version` from `graft-mcp`), and for a `FrontRoll` the
+/// edge's `x-graftyard-edge-version` behind the front.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProbeAnswer {
+    pub status: u16,
+    pub body: String,
+    pub version: Option<String>,
+    pub edge: Option<String>,
+}
+
+/// A `FrontRoll`'s or `McpRoll`'s probe verdict from `PROBE_MIN` answers, `None` for a call that threw. Each answer
+/// must be 200 with the right body: for a `FrontRoll`, GHES's meta (`installed_version` `PROBE_GHES_VERSION`) with the
+/// edge's version beside it, so the front reached the edge as a client's request does (F348); for an `McpRoll`,
+/// `graft-mcp`'s server metadata (an `issuer`). A throw, any other status (F348's 404 off git's paths), or another body
+/// breaches. Then the rolled script's reported version: N+1 on every answer passes, another version (N's, as an ignored
+/// override gives) breaches, and none on any answer is `None`, no verdict: N+1 predates the version report, so the
+/// roll is judged on `GATE_ERRORS` alone, as before F349. Under `PROBE_MIN` answers is `Pending`.
+pub fn judge_front_probe(script: Script, n1: VersionId, answers: &[Option<ProbeAnswer>]) -> Option<Gate> {
+    if answers.len() < PROBE_MIN {
+        return Some(Gate::Pending);
+    }
+    let n1s = n1.to_string();
+    let mut unversioned = false;
+    for (k, a) in answers.iter().enumerate() {
+        let Some(a) = a else {
+            return Some(Gate::Breach(format!("GATE_PROBE: call {k} to {script:?} N+1 {n1} threw").into()));
+        };
+        let v: serde_json::Value = serde_json::from_str(&a.body).unwrap_or_default();
+        let body_ok = match script {
+            Script::Mcp => v["issuer"].is_string(),
+            _ => v["installed_version"] == PROBE_GHES_VERSION && a.edge.is_some(),
+        };
+        if a.status != 200 || !body_ok || a.version.as_deref().is_some_and(|x| x != n1s) {
+            let body: String = a.body.chars().take(200).collect();
+            return Some(Gate::Breach(
+                format!(
+                    "GATE_PROBE: {script:?} N+1 {n1} answered {} {body} (version {:?}, edge {:?})",
+                    a.status, a.version, a.edge
+                )
+                .into(),
+            ));
+        }
+        unversioned |= a.version.is_none();
+    }
+    (!unversioned).then_some(Gate::Pass)
+}
+
+/// A front or MCP roll's gate from its probe and its `GATE_ERRORS` count. A probe breach breaches, and so does a count
+/// breach whatever the probe read, so a short probe never holds back a breach that clients' 5xx proved. Otherwise a
+/// probe that read too little is pending; on a probe pass a count too small to judge (`Starved`) passes, since the
+/// probe judged N+1 (F349: a quiet install's roll is judged, not committed unjudged). No probe verdict (`None`, an
+/// N+1 from before the version report) leaves the count to judge alone.
+pub fn with_probe(probe: Option<Gate>, count: Gate) -> Gate {
+    match (probe, count) {
+        (Some(probe @ Gate::Breach(_)), _) => probe,
+        (_, count @ Gate::Breach(_)) => count,
+        (None, count) => count,
+        (Some(Gate::Pass), Gate::Starved(_)) => Gate::Pass,
+        (Some(Gate::Pass), count) => count,
+        (Some(probe), _) => probe,
+    }
+}
+
 /// Whether `graft-agents-front` sends its counts: only while its verified view shows a `ControllerRoll` judged on
 /// `GATE_ERRORS` (`roll_versions`), so a front adds no install traffic between rolls.
 pub fn controller_judged(fold: &ReleaseFold) -> bool {

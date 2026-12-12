@@ -1,0 +1,9 @@
+2026-12-12T17:47:16Z roll R1: release roll: intent 01M9NNVGCGXV29RSH2GMSEZ4EP FrontRoll { release: ReleaseId([216, 252, 134, 131, 253, 169, 136, 160, 78, 15, 71, 131, 127, 232, 61, 184, 2, 111, 78, 44, 80, 90, 176, 12, 86, 171, 151, 179, 99, 169, 95, 217]) }, 0 undo(s) {"answer":{"digest":"e68fb7f72bb2d44ef15801e3ac6cb67b3e26fb724eafa7ff9a66e962d4e48677","index":32,"status":201},"intent":"01M9NNVGCGXV29RSH2GMSEZ4EP"} 
+2026-12-12T17:48:17Z {"script":"graft-m7h-front","created_on":"2026-12-12T17:47:14.517908Z","versions":["3481d453 1","7d6f1d67 99"]} {"current":{"next":0,"state":"Running { step: 0 }"}}
+2026-12-12T17:49:19Z {"script":"graft-m7h-front","created_on":"2026-12-12T17:47:14.517908Z","versions":["3481d453 1","7d6f1d67 99"]} {"current":{"next":0,"state":"Running { step: 0 }"}}
+2026-12-12T17:49:20Z PASS step 1: R1 paged on GATE_PROBE
+2026-12-12T17:49:24Z abort1: {"digest":"2789e350c2d7c8447e905d99f6ed176c5a1ad3ccdcd80f4a39188ca9403a3ef1","index":35,"status":201} 
+2026-12-12T17:50:25Z {"script":"graft-m7h-front","created_on":"2026-12-12T17:50:13.197216Z","versions":["7d6f1d67 100"]} {"current":{"next":1,"state":"Aborting { target: ReleaseId([130, 28, 4, 177, 58, 184, 23, 198, 148, 101, 190, 68, 84, 162, 252, 112, 93, 55, 210, 132, 168, 76, 154, 202, 123, 201, 15, 88, 235, 227, 186, 176]) }"}}
+2026-12-12T17:51:26Z {"script":"graft-m7h-front","created_on":"2026-12-12T17:50:13.197216Z","versions":["7d6f1d67 100"]} {"current":null}
+2026-12-12T17:51:27Z GET /api/v3/meta after the Abort: 200
+2026-12-12T17:51:27Z DONE step 1

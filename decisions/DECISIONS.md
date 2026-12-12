@@ -11411,6 +11411,58 @@ before the 1% deployment answered N and were not judged, as above.
 on "the newest Workflow code" [doc], which during a split is unverified. A hosted move that fails on a version the probe
 passed: then the day needs a real move on N+1.
 
+#### `front-probe`: a front or MCP roll is judged by probing N+1 through a version override (2026-12-12)
+
+**Status.** Built on branch `f349-probe` (F349, the lead's rulings of 2026-12-11), native and local workerd, $0.
+Hosted attempt 14 (2026-12-12) breached and paged on F348's front and found the missing `User-Agent`, now fixed;
+attempt 15 (2026-12-12) paged on F348's front again and passed a correct front's roll on the probe.
+
+**Decision.** At each gate read of a `FrontRoll` or `McpRoll`, `graft-ops` makes `PROBE_MIN` (3) calls of N+1 with no
+credential, a version override naming it, and `x-graftyard-probe`, which `graft-front` leaves out of `GATE_ERRORS`'
+count. A `FrontRoll`'s go over a `FRONT` binding to `GET https://<PROBE_HOST>/api/v3/meta` with
+`x-graftyard-report-version`; an `McpRoll`'s go over an `MCP` binding to `graft-mcp`'s
+`GET /.well-known/oauth-authorization-server` with `x-graftyard-front`. `gate::judge_front_probe` passes only when every
+answer is 200 with the right body (GHES's meta with the edge's version beside it, or an `issuer`) and the rolled script
+reports N+1 (`graft-front`'s new `x-graftyard-front-version`, only on a request that asks with
+`x-graftyard-report-version`, or `graft-mcp`'s `x-graftyard-mcp-version`). A throw, another status, body, or version
+breaches; a breach inside `OVERRIDE_SETTLE` waits, as the Workflows probe's does. `gate::with_probe` puts the probe
+first: a probe breach breaches, a count breach breaches whatever the probe read (a probe short of `PROBE_MIN` is
+`Pending` and must not hold back the undo clients' 5xx call for), and a probe pass turns a `Starved` count into a pass. An answer with no version gives
+no probe verdict (`None`), so the count judges alone.
+
+**Why.** On a quiet install a rolled front gets no traffic, so `GATE_ERRORS` read `Starved(0)` 87 times and graft-m7h's
+`FrontRoll` committed 1% and 100% while its front sent every request off git's paths to the edge as an SSH front's,
+which answered 404 (F348, F349). A 404 is not a 5xx, so busy traffic would not have breached either.
+
+**What it beat.** **Counting more statuses.** A real install answers 404 to many correct requests, and a quiet one still
+sends none. **A breach-only probe that leaves `Starved` alarmed.** Every quiet roll would still commit with an alarm,
+which teaches operators to ignore it. **The probe through the front for an `McpRoll`.** `graft-front` deletes any
+override a request brings and sends only its pins, so the probe would reach `graft-mcp`'s deployment split, not N+1.
+**`Pending` for an unversioned answer**, as `workflows-probe` has it. A front sealed before the version report answers
+every probe unversioned, so `Pending` would hold its first roll forever; a Workflows N+1 with no version answers
+unversioned only until it loads. **An authenticated second path.** It costs `graft-ops` a credential.
+
+**Evidence.** [measured, native, $0] `crates/release/src/tests/group/errors.rs`,
+`a_quiet_front_roll_is_judged_on_its_probe_of_n_plus_1` (F348's `404 Not Found`, N's version, a meta with no edge
+version, another `installed_version`, a throw and an HTML body each breach; a breach younger than `OVERRIDE_SETTLE`
+waits and then pages; a correct N+1 with `Starved(0)` counts commits both steps with no alarm) and
+`an_mcp_roll_probe_reads_graft_mcps_own_metadata`. [measured, local workerd, $0] `tests/frontprobe/run.sh`: the front's
+own build reports its version only on a request that asks, passes F348's 404 and a correct meta on unchanged, counts
+a client's request and not a probe, and changes nothing a client sees. `tests/m0carried/plant486.py`, 7 of 7 caught.
+[measured, hosted, F349 attempt 14, 2026-12-12, `tests/m7/results/f349-front-probe-hosted.md`] the override reaches a
+front's N+1 through `FRONT`: every probe after the 1% deployment reported N+1's version, and F348's front breached on
+its own 404 at 1% and paged 63 s after the deployment. The same row found that a binding call carries no
+`User-Agent`, which the edge requires of every REST request (403 otherwise), so a correct front breached too; each
+probe now sends `PROBE_USER_AGENT` (`gate::front_probe_headers`). [measured, hosted, F349 attempt 15, 2026-12-12, the
+same file] with the fix, F348's front paged 61 s after its 1% deployment, and a correct front's `FrontRoll` walked 1%
+(the hour's first day) and 100% on the probe: from `OVERRIDE_SETTLE` past the deployment, 72 reads of 3 probes each
+answered 200 from N+1's version over `Starved(0)` counts, with no breach, page, or alarm. One read 0.3 s after the
+deployment reached N and logged a breach that `OVERRIDE_SETTLE` left unread, as designed.
+
+**Flip.** A hosted front roll that breaks something the probe passed: the probe needs the path that broke. The edge's
+N+1 is judged only on `GATE_ERRORS`, through the front's counts; an `EdgeRoll` probe is the named follow-on (OPEN-
+QUESTIONS F349), to build when a quiet install's edge roll commits a bad edge.
+
 #### `install-release`: `graftyard install` records R0 from the modules it reads back, under the customer key (2026-12-09)
 
 **Status.** Built on branch `r47-ops-gate` (R47's (1), the lead's ruling of 2026-12-09 and its conditions), native

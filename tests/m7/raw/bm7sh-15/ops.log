@@ -1,0 +1,39 @@
+2026-12-12T17:32:40Z
+abe673df7
+spend: graft-m7h $1.79 since 2026-12-12T17:08:58Z (stop $5)
+day: graft-m7h $5.22 (this attempt $1.77 since 2026-12-12T00:00:00Z + earlier attempts $3.45) (stop $10)
+Deployed graft-m7h-bench triggers (0.41 sec)
+Current Version ID: 38c5c27b-7c8f-41b5-865c-4190096c0e57
+✨ Success! Uploaded secret TOKEN
+{"count":1,"keys":{"generation":0,"vendor":null,"executor":"f3bf94ead565","drain":"80628521d692"}}
+keys-1: {"digest":"cb565572d9bc67e4b27f52c0b2acce70a48d016a5e84b6be5df8c656b6b329c0","index":6,"status":201} 
+{"create":"graft-m7h-executor-key","ok":true,"errors":[]}
+{"create":"graft-m7h-drain-key","ok":true,"errors":[]}
+{"mint":"graft-m7h-deploy","ok":true,"id":"39696fa6","errors":[]}
+{"create":"graft-m7h-deploy-token","ok":true,"errors":[]}
+{"mint":"graft-m7h-read","ok":true,"id":"8a3b8c10","errors":[]}
+{"create":"graft-m7h-read-token","ok":true,"errors":[]}
+{"create":"graft-m7h-wrap-key-a","ok":true,"errors":[]}
+{"scripts":{"site/0":"graft-m7h-site-a","site/1":"graft-m7h-site-b","site/2":"graft-m7h-site-c","site/3":"graft-m7h-site-wnam","edge":"graft-m7h-edge","ops":"graft-m7h-ops","workflows":"graft-m7h-workflows","front":"graft-m7h-front"},"releases":"graft-m7h-releases","gate":null,"cron":"* * * * *","test_faults":true}
+Deployed graft-m7h-workflows triggers (1.40 sec)
+Current Version ID: 9973b357-0a69-4424-b325-1c80c5a3e7c8
+Deployed graft-m7h-front triggers (0.40 sec)
+Current Version ID: 7d6f1d67-9c32-4014-9f64-41342a71fb8a
+Deployed graft-m7h-ops triggers (1.75 sec)
+Current Version ID: da8c42c9-8fb6-45af-8650-1f575d45e6ac
+ops cron ["* * * * *"]
+Current Version ID: 22d2f63e-53fc-4fec-8586-d1a25b082330
+site day exit 0
+{"script":"graft-m7h-site-a","created_on":"2026-12-12T17:35:20.008378Z","versions":["6e2eaf0e 100"]}
+{"script":"graft-m7h-site-b","created_on":"2026-12-12T17:35:30.586295Z","versions":["bc8f58d0 100"]}
+{"script":"graft-m7h-site-c","created_on":"2026-12-12T17:35:40.523223Z","versions":["b87b719f 100"]}
+2026-12-12T17:36:00Z
+Deployed graft-m7h-edge triggers (0.28 sec)
+Current Version ID: 619711eb-62cb-4fce-a86d-8b5259472829
+edge exit 0
+{"script":"graft-m7h-workflows","created_on":"2026-12-12T17:33:14.23072Z","versions":["9973b357 100"]}
+{"script":"graft-m7h-ops","created_on":"2026-12-12T17:34:27.63822Z","versions":["da8c42c9 100"]}
+{"script":"graft-m7h-front","created_on":"2026-12-12T17:33:35.75126Z","versions":["7d6f1d67 100"]}
+{"script":"graft-m7h-edge","created_on":"2026-12-12T17:36:22.937203Z","versions":["619711eb 100"]}
+{"count":2,"current":null,"drained":[],"site_release":{},"uploads":[],"enabled":0,"sealed":null}
+2026-12-12T17:36:33Z

@@ -217,6 +217,8 @@ impl Api {
             ops::ring_check_upload(&one["result"], &keys).map_err(|e| format!("{name}: {e}"))?;
         }
         let meta = ops::upload_metadata(&one["result"], main, tag, Some(s));
+        #[cfg(feature = "test-faults")]
+        let meta = f348_bug(meta, s, modules);
         let form = web_sys::FormData::new().map_err(|e| format!("{e:?}"))?;
         form.append_with_str("metadata", &meta.to_string()).map_err(|e| format!("{e:?}"))?;
         for (n, b) in modules {
@@ -230,6 +232,20 @@ impl Api {
         }
         self.api(Method::Post, &format!("/workers/scripts/{name}/versions"), Some(form.into()), false).await.map(|_| ())
     }
+}
+
+/// F349's hosted row (test-faults builds only): a front upload whose modules include `f348.js` gets F348's bug back, the
+/// `EDGE` binding's `{"ssh": true}`, so the edge takes every request through that front as an SSH front's and answers
+/// 404 off git's paths, as graft-m7h's attempt 7 front did. `binding_props` no longer sets it (F348's fix).
+#[cfg(feature = "test-faults")]
+fn f348_bug(mut meta: Value, s: Script, modules: &[(String, Vec<u8>)]) -> Value {
+    if s == Script::Front && modules.iter().any(|(n, _)| n == "f348.js") {
+        for b in meta["bindings"].as_array_mut().into_iter().flatten().filter(|b| b["name"] == "EDGE") {
+            b["props"] = json!({ "ssh": true });
+        }
+        console_log!("graft-ops upload: f348.js, so the front's EDGE binding carries F348's {{ssh: true}}");
+    }
+    meta
 }
 
 pub struct Live<'a> {
@@ -391,6 +407,54 @@ impl<'a> Live<'a> {
         }
         let g = gate::judge_probe(n1, &answers);
         console_log!("graft-ops gate workflows: probes of N+1 {n1} {answers:?} -> {g:?}");
+        g
+    }
+
+    /// A `FrontRoll`'s or `McpRoll`'s probe of N+1 (F349, DECISIONS "`front-probe`"): `PROBE_MIN` unauthenticated
+    /// calls of `gate::front_probe_path`, each with a version override naming N+1 so they reach it at any percentage,
+    /// judged by `gate::judge_front_probe`. A front probe goes over `FRONT` to `PROBE_HOST` and through the front to the
+    /// edge, as a client's request does; an MCP probe goes over `MCP` straight to `graft-mcp`, since `graft-front`
+    /// replaces any override a request brings. `None` without the binding, so the count judges alone.
+    async fn front_probe(&mut self, script: Script, n1: VersionId) -> Option<Gate> {
+        let binding = if script == Script::Mcp { "MCP" } else { "FRONT" };
+        let (Ok(svc), Ok(name)) = (self.env.service(binding), self.api.name(script)) else { return None };
+        let override_ = graftyard_release::view::version_override(name, n1);
+        let host = self.env.var("PROBE_HOST").map(|v| v.to_string()).unwrap_or_else(|_| "front".into());
+        let url = format!("https://{host}{}", gate::front_probe_path(script));
+        let mut answers = Vec::new();
+        for _ in 0..gate::PROBE_MIN {
+            let h = Headers::new();
+            for (k, v) in gate::front_probe_headers(script, &override_) {
+                let _ = h.set(k, &v);
+            }
+            let mut init = RequestInit::new();
+            init.with_headers(h);
+            let Ok(req) = Request::new_with_init(&url, &init) else { return Some(Gate::Pending) };
+            let a = match within(VIEW_CALL, svc.fetch_request(req)).await {
+                Some(Ok(mut r)) => {
+                    let header = |k: &str| r.headers().get(k).ok().flatten();
+                    let version = header(if script == Script::Mcp {
+                        "x-graftyard-mcp-version"
+                    } else {
+                        gate::FRONT_VERSION_HEADER
+                    });
+                    let edge = header("x-graftyard-edge-version");
+                    let status = r.status_code();
+                    Some(gate::ProbeAnswer { status, body: r.text().await.unwrap_or_default(), version, edge })
+                }
+                Some(Err(_)) => None,
+                // No answer within the deadline: nothing was read.
+                None => return Some(Gate::Pending),
+            };
+            answers.push(a);
+        }
+        let g = gate::judge_front_probe(script, n1, &answers);
+        // Each answer's status, versions and body length; a breach's why carries the body's start.
+        let brief: Vec<_> = answers
+            .iter()
+            .map(|a| a.as_ref().map(|a| (a.status, a.version.clone(), a.edge.clone(), a.body.len())))
+            .collect();
+        console_log!("graft-ops gate {script:?}: probes of N+1 {n1} {brief:?} -> {g:?}");
         g
     }
 
@@ -587,7 +651,7 @@ impl Exec for Live<'_> {
     /// A site day's gate from the site's `gate` object (`graftyard_release::gate::judge_site`), N+1's version against
     /// N's over the step, from the current intent's last entry, or N's from the intent's start once N runs nowhere. An
     /// edge, front, MCP, or ops roll's is `errors_gate` (an `OpsRoll`'s on the edge's counts of this script's answers,
-    /// `gate::OpsTally`). Every other intent's gate input (Workflows' site day, a `ContainerDay`'s shards) is not
+    /// `gate::OpsTally`), and a front or MCP roll's also `front_probe`, which judges N+1 when no client calls it. Every other intent's gate input (Workflows' site day, a `ContainerDay`'s shards) is not
     /// counted yet, so it is pending and its step waits. A test install's `GATE` (`pass`, `pending`, or
     /// `breach:<why>`) overrides the reading.
     async fn gate(&mut self, fold: &ReleaseFold) -> Gate {
@@ -599,7 +663,12 @@ impl Exec for Live<'_> {
         }
         if let (Some(roll), Some(c)) = (gate::roll_versions(fold), fold.current.as_deref()) {
             let g = self.errors_gate(fold, c, roll).await;
-            return floor_override(self.env, g);
+            let Some((script, n1)) = gate::front_probe_version(fold) else { return floor_override(self.env, g) };
+            let probe = self.front_probe(script, n1).await;
+            let count = floor_override(self.env, g);
+            let g = gate::with_probe(probe.clone(), count.clone());
+            console_log!("graft-ops gate {script:?} roll: probe {probe:?} count {count:?} -> {g:?}");
+            return g;
         }
         if let Some(n1) = gate::workflows_version(fold) {
             return self.probe_gate(n1).await;

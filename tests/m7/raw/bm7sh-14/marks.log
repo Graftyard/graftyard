@@ -1,0 +1,43 @@
+2026-12-12T15:31:05Z chain: start
+2026-12-12T15:31:15Z chain: start exit 0
+2026-12-12T15:31:17Z active.txt pushed: graft-m7h attempt 14 standing since 2026-12-12T15:31:09Z, build ab3e90817, owned by thread T-01a23b8b-a466-7465-ba7f-6e8f0df509a6 (chain service f349-row14); tear down by prefix if that orb is unreachable
+2026-12-12T15:31:17Z chain: keys
+2026-12-12T15:31:27Z chain: keys exit 0
+2026-12-12T15:31:28Z chain: image
+2026-12-12T15:31:38Z chain: image exit 0
+2026-12-12T15:31:40Z chain: tf
+2026-12-12T15:32:00Z chain: tf exit 0
+2026-12-12T15:32:01Z chain: init
+2026-12-12T15:34:02Z chain: init exit 0
+2026-12-12T15:34:03Z chain: sites
+2026-12-12T15:35:23Z chain: sites exit 0
+2026-12-12T15:35:24Z chain: host up 42145 s (since 2026-12-12 03:52:59) before genesis
+2026-12-12T15:35:24Z chain: genesis
+2026-12-12T15:55:11Z chain: genesis exit 0
+2026-12-12T15:55:14Z chain: ops
+2026-12-12T15:59:05Z chain: ops exit 0
+2026-12-12T15:59:05Z chain: front
+2026-12-12T15:59:55Z chain: front exit 0
+2026-12-12T15:59:56Z chain: r0
+2026-12-12T16:06:21Z chain: r0 exit 0
+2026-12-12T16:06:22Z chain: seal
+2026-12-12T16:07:23Z chain: seal exit 0
+2026-12-12T16:07:25Z chain: enable4
+2026-12-12T16:07:45Z chain: enable4 exit 0
+2026-12-12T16:07:46Z chain: meta0
+2026-12-12T16:07:56Z chain: meta0 exit 0
+2026-12-12T16:07:57Z chain: r1
+2026-12-12T16:09:17Z chain: r1 exit 0
+2026-12-12T16:09:18Z chain: f349a
+2026-12-12T16:12:30Z chain: f349a exit 0
+2026-12-12T16:12:32Z chain: f349b
+2026-12-12T16:30:57Z chain: stop requested during f349b (probe sends no User-Agent: every correct N+1 answers 403 (step 2), stopped by the owning thread)
+2026-12-12T16:30:57Z chain: exit 5, tearing down
+2026-12-12T16:30:57Z down: cronoff exit 0
+2026-12-12T16:30:58Z down: final exit 0
+2026-12-12T16:31:06Z down: revoke exit 0
+2026-12-12T16:33:33Z down: teardown exit 0
+2026-12-12T16:33:36Z down: spend exit 0
+2026-12-12T16:33:36Z chain: down exit 0
+2026-12-12T16:33:38Z active.txt pushed: none: graft-m7h attempt 14 torn down 2026-12-12T16:33:36Z
+2026-12-12T16:33:40Z chain: already ended; idle

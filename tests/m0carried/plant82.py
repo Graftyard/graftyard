@@ -49,8 +49,8 @@ MUTANTS = [
      OPS, 'let start = Timestamp(c.since.0.max(dep.created.0));',
      'let start = c.since;', REL),
     ("a gate breach waits instead of running the undo", OPS,
-     '                && let Gate::Breach(why) = &w.gate\n            {\n                return breach(fold, c, why);',
-     '                && let Gate::Breach(_) = &w.gate\n            {\n                return Action::Wait { until: None, why: "breach".into() };', REL),
+     '                && !unread(*script, split, w, why)\n            {\n                return breach(fold, c, why);',
+     '                && !unread(*script, split, w, why)\n            {\n                return Action::Wait { until: None, why: why.as_ref().into() };', REL),
     ("the first day is not gated", OPS,
      '            if let Gate::Breach(why) = &w.gate {\n                return breach(fold, c, why);\n            }\n            let until = Timestamp(c.since.0.saturating_add(*d));',
      '            let until = Timestamp(c.since.0.saturating_add(*d));', REL),
@@ -94,10 +94,10 @@ MUTANTS = [
     # Two edits in one plant (old and new are lists): the early breach check goes, and the same check runs after the
     # deployment read instead.
     ("a breach waits for a deployment read, so no undo goes in while the API is down", OPS,
-     ['            if *gated\n                && !unread(*script, split, w)\n                && let Gate::Breach(why) = &w.gate\n            {\n                return breach(fold, c, why);\n            }\n            if *gated\n',
+     ['            if *gated\n                && let Gate::Breach(why) = &w.gate\n                && !unread(*script, split, w, why)\n            {\n                return breach(fold, c, why);\n            }\n            if *gated\n',
       '            let have = &dep.split;\n'],
      ['            if *gated\n',
-      '            if *gated\n                && !unread(*script, split, w)\n                && let Gate::Breach(why) = &w.gate\n            {\n                return breach(fold, c, why);\n            }\n            let have = &dep.split;\n'], REL),
+      '            if *gated\n                && let Gate::Breach(why) = &w.gate\n                && !unread(*script, split, w, why)\n            {\n                return breach(fold, c, why);\n            }\n            let have = &dep.split;\n'], REL),
 ]
 
 

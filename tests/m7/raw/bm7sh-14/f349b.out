@@ -1,0 +1,15 @@
+2026-12-12T16:12:32Z
+e20c3d434
+spend: graft-m7h $2.23 since 2026-12-12T15:31:09Z (stop $5)
+day: graft-m7h $3.45 (this attempt $2.23 since 2026-12-12T00:00:00Z + earlier attempts $1.22) (stop $10)
+R2 42811280bf5f30e1be2c5994717f111a78ff562d9b8bda490c5636f914224c7c: ["formats.txt","front/index.js","front/index_bg.wasm","front/marker.js"]
+put bm7sh-r2/formats.txt
+put bm7sh-r2/front/index.js
+put bm7sh-r2/front/index_bg.wasm
+put bm7sh-r2/front/marker.js
+put bm7sh-r2/release.json
+put bm7sh-r2/release.sig
+R2 uploaded by graft-ops after 2 min
+2026-12-12T16:13:46Z
+2026-12-12T16:13:48Z roll R2: release roll: intent 01M9NGGBJ7DTFDBPFVRKD2BEX2 FrontRoll { release: ReleaseId([66, 129, 18, 128, 191, 95, 48, 225, 190, 44, 89, 148, 113, 127, 17, 26, 120, 255, 86, 45, 155, 139, 218, 73, 12, 86, 54, 249, 20, 34, 76, 124]) }, 0 undo(s) {"answer":{"digest":"e1dfaa3fd0ca7fcb9fae9cfe7013a84fffe303a43eb945e6b766ea7b51e84498","index":39,"status":201},"intent":"01M9NGGBJ7DTFDBPFVRKD2BEX2"} 
+2026-12-12T16:14:49Z {"script":"graft-m7h-front","created_on":"2026-12-12T16:14:30.125877Z","versions":["79f1557a 1","60cb44a3 99"]} {"next":0,"state":"Running { step: 0 }"}
