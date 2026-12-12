@@ -3176,8 +3176,6 @@ impl<F: Family> Routes<F> {
             #[cfg(feature = "test-faults")]
             {
                 v["leaseClock"] = lease_clock_pcts(&s.lease_clock);
-                // F361: kept across resets, so each 10 s read carries the last leaderships' phases.
-                v["leadPhases"] = json!(s.lead_phases);
                 // read-memo's hosted count: the fold's stored reads SQLite ran and those the memo answered since the
                 // member's handles opened, beside the events applied (`applySteps`' third column) a driver divides by.
                 let reads = self.host.core.borrow().as_ref().map(|c| F::fold_reads(&c.m.group_fold().fold));
@@ -3274,6 +3272,8 @@ impl<F: Family> Routes<F> {
         #[cfg(feature = "test-faults")]
         {
             v["body"] = json!(if self.host.array_body.get() { "array" } else { "stream" });
+            // F361: each leadership's phases (`host::LeadPhase`).
+            v["leadPhases"] = json!(s.lead_phases);
             v["arrival"] = json!(if self.host.arrivals_mem.borrow().is_mem() { "mem" } else { "sql" });
             v["entrySoft"] = json!(self.host.entry_soft.get());
         }
