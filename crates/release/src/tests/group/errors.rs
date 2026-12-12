@@ -684,6 +684,11 @@ fn a_quiet_front_roll_is_judged_on_its_probe_of_n_plus_1() {
     assert!(breach(&gate::with_probe(Some(Gate::Pass), Gate::Breach("GATE_ERRORS".into()))));
     assert!(breach(&gate::with_probe(judge(&[good.clone(), good.clone(), f348.clone()]), Gate::Starved(0))));
     assert_eq!(gate::with_probe(Some(Gate::Pending), Gate::Pass), Gate::Pending);
+    // A probe short of PROBE_MIN does not hold back a breach clients' 5xx proved, which goes straight to the undo.
+    let count = Gate::Breach("GATE_ERRORS: N+1 5xx".into());
+    assert_eq!(gate::with_probe(Some(Gate::Pending), count.clone()), count);
+    let probe = judge(&[good.clone(), good.clone(), f348.clone()]);
+    assert_eq!(gate::with_probe(probe.clone(), count), probe.unwrap(), "a probe breach is the reason given");
     assert_eq!(gate::with_probe(None, Gate::Starved(0)), Gate::Starved(0));
 
     // The 1% deploy, then F348's N+1: a breach inside OVERRIDE_SETTLE is not taken, past it the roll pages, since a
