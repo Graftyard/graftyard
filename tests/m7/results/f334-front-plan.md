@@ -622,6 +622,12 @@ members p50 2.2 s, so the cache is not what saves a read; the number of reads le
 [inference] (steady state before the transfer: a median of 37 reads an entry, answered within 484 ms p50). Line (a) as
 written measures the first answer only, so it passes while the term still stalls for 15 s behind its second entry.
 
+**Line (a2), added by the lead's ruling of 2026-12-12 after this row, gates the next hosted row with (a).** Every command
+waiting at the new leader's election, and every command admitted in its first 2 s, is answered within 5 s of the
+election (the 5 s is a [guess]). This row fails it: site 1's entry 5013, the backlog's batch, answered 17.8 s after the
+election. So phase 3's routing half passed, and phase 3 is not done against BF-62. The next row judges (a) and (a2) on two transfers and reports each
+leader's clock lag behind its callees beside them (F360), so a slow placement is visible.
+
 **The noFront hand-off.** The edge logged 311 `noFront` answers; the fronts shed in 40 (site a) and 30 (site b) lines.
 F361's second problem stands as filed.
 
