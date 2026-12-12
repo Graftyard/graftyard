@@ -959,6 +959,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "graftyard-groupfront"
+version = "0.1.0"
+dependencies = [
+ "graftyard-lookup",
+ "graftyard-types",
+ "serde_json",
+ "worker",
+]
+
+[[package]]
 name = "graftyard-identity"
 version = "0.1.0"
 dependencies = [

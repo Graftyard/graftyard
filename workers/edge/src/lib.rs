@@ -2610,7 +2610,7 @@ async fn commit(
     let own = std::cell::RefCell::new(Vec::new());
     #[cfg(feature = "test-faults")]
     let trace = trace.or(Some(&own));
-    let r = graftyard_lookup::commit_hedged(
+    let r = graftyard_lookup::front::commit_via_front(
         &c.bindings(),
         ChainId::Repo(repo.id),
         &repo.record,
@@ -5638,6 +5638,8 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
     graftyard_lookup::set_lifeboat(boat);
     graftyard_lookup::set_colo(colo_id(&req));
     graftyard_lookup::set_client();
+    #[cfg(feature = "test-faults")]
+    graftyard_lookup::front::set_audit(env.var("FRONT_AUDIT").is_ok_and(|v| v.to_string() == "1"));
     // A spread read's learner refresh runs after the reply, not inside the read (`cold-write`, B).
     graftyard_lookup::defer_refreshes();
     // F247: the formats this request may send are `FORMATS_ENABLED` plus what the isolate's `Release` view has

@@ -1,0 +1,21 @@
+[package]
+name = "graftyard-groupfront"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# `<site>-front` (`design/DESIGN.md`, Shape, the write path, `group-front`): one script per site that defines the
+# `GroupFront` class, so a group's client calls run in an isolate that never runs a member.
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# Test installs only: `POST /front/abort`, which resets the object as a lost isolate does (P1's reset every 30 s).
+test-faults = ["graftyard-lookup/test-faults"]
+
+[dependencies]
+graftyard-lookup = { path = "../../crates/lookup" }
+graftyard-types.workspace = true
+serde_json.workspace = true
+worker.workspace = true

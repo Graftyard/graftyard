@@ -1436,7 +1436,8 @@ async fn commit_issue_rid(
     };
     let (b, chain) = (c.bindings(), ChainId::Repo(rd.repo.id));
     let mut r =
-        graftyard_lookup::commit_hedged(&b, chain, &rd.repo.record, whole.as_bytes(), c.colo, 60_000, hooks).await;
+        graftyard_lookup::front::commit_via_front(&b, chain, &rd.repo.record, whole.as_bytes(), c.colo, 60_000, hooks)
+            .await;
     // Test installs: which `Authz` the committed reply rendered from (`authz_source`), one Workers Logs line per command.
     #[cfg(feature = "test-faults")]
     if let Some(source) = r.as_ref().ok().and_then(authz_source) {
@@ -2285,7 +2286,7 @@ async fn commit_merge(c: &Ctx<'_>, rd: &Read, cmd: MergeCmd, what: What) -> Resu
         #[cfg(feature = "test-faults")]
         lean: c.lean,
     };
-    let r = graftyard_lookup::commit_hedged(
+    let r = graftyard_lookup::front::commit_via_front(
         &c.bindings(),
         ChainId::Repo(rd.repo.id),
         &rd.repo.record,
