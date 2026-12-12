@@ -1,0 +1,7 @@
+{"uploaded":true,"errors":[]}
+{"put":true,"result":{"schedules":[{"cron":"* * * * *","created_on":"2026-12-12T01:48:26.324284Z","modified_on":"2026-12-12T01:48:26.324284Z"},{"cron":"*/1 * * * *","created_on":"2026-12-12T01:48:26.324284Z","modified_on":"2026-12-12T01:48:26.324284Z"}]},"errors":[]}
+{"get":true,"result":{"schedules":[{"cron":"* * * * *","created_on":"2026-12-12T01:48:26.324284Z","modified_on":"2026-12-12T01:48:26.324284Z"},{"cron":"*/1 * * * *","created_on":"2026-12-12T01:48:26.324284Z","modified_on":"2026-12-12T01:48:26.324284Z"}]}}
+probe exit 0
+delete: {"deleted":true,"errors":[]}
+after delete GET: 404
+exit 0

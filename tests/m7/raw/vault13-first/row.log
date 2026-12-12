@@ -1,0 +1,66 @@
+2026-12-12T02:18:18Z row begins from 4e258e760, stop $3, hard 05:18, repo 65570, owner row in names:671
+2026-12-12T02:18:18Z row repository m2b/bf87k created: repo:65570
+2026-12-12T02:18:18Z SNAP_REPOS=65570
+2026-12-12T02:18:18Z step state
+2026-12-12T02:18:37Z step state exit 0
+2026-12-12T02:18:37Z step image
+2026-12-12T02:18:47Z step image exit 0
+2026-12-12T02:18:47Z step exportbucket
+2026-12-12T02:18:54Z step exportbucket exit 0
+2026-12-12T02:18:54Z step site1
+2026-12-12T02:20:16Z step site1 exit 0
+2026-12-12T02:27:37Z spend: 2026-12-12T02:27:33Z 4e258e760 graft-m2b today $0.02, vault account today $0.0; the row $0.02 (stop $3); now 02:27 (hard stop 05:18) 
+2026-12-12T02:28:46Z spend: 2026-12-12T02:28:44Z 4e258e760 graft-m2b today $0.03, vault account today $0.0; the row $0.03 (stop $3); now 02:28 (hard stop 05:18) 
+2026-12-12T02:29:55Z spend: 2026-12-12T02:29:52Z 4e258e760 graft-m2b today $0.03, vault account today $0.0; the row $0.03 (stop $3); now 02:29 (hard stop 05:18) 
+2026-12-12T02:31:05Z spend: 2026-12-12T02:31:02Z 4e258e760 graft-m2b today $0.04, vault account today $0.0; the row $0.04 (stop $3); now 02:31 (hard stop 05:18) 
+2026-12-12T02:32:14Z spend: 2026-12-12T02:32:11Z 4e258e760 graft-m2b today $0.05, vault account today $0.0; the row $0.05 (stop $3); now 02:32 (hard stop 05:18) 
+2026-12-12T02:33:25Z spend: 2026-12-12T02:33:20Z 4e258e760 graft-m2b today $0.07, vault account today $0.0; the row $0.07 (stop $3); now 02:33 (hard stop 05:18) 
+2026-12-12T02:34:34Z spend: 2026-12-12T02:34:32Z 4e258e760 graft-m2b today $0.08, vault account today $0.0; the row $0.08 (stop $3); now 02:34 (hard stop 05:18) 
+2026-12-12T02:35:43Z spend: 2026-12-12T02:35:41Z 4e258e760 graft-m2b today $0.09, vault account today $0.0; the row $0.09 (stop $3); now 02:35 (hard stop 05:18) 
+2026-12-12T02:36:53Z spend: 2026-12-12T02:36:50Z 4e258e760 graft-m2b today $0.11, vault account today $0.0; the row $0.11 (stop $3); now 02:36 (hard stop 05:18) 
+2026-12-12T02:38:02Z spend: 2026-12-12T02:38:00Z 4e258e760 graft-m2b today $0.12, vault account today $0.0; the row $0.12 (stop $3); now 02:38 (hard stop 05:18) 
+2026-12-12T02:39:13Z spend: 2026-12-12T02:39:09Z 4e258e760 graft-m2b today $0.12, vault account today $0.0; the row $0.12 (stop $3); now 02:39 (hard stop 05:18) 
+2026-12-12T02:40:21Z spend: 2026-12-12T02:40:19Z 4e258e760 graft-m2b today $0.13, vault account today $0.0; the row $0.13 (stop $3); now 02:40 (hard stop 05:18) 
+2026-12-12T02:41:30Z spend: 2026-12-12T02:41:28Z 4e258e760 graft-m2b today $0.14, vault account today $0.0; the row $0.14 (stop $3); now 02:41 (hard stop 05:18) 
+2026-12-12T02:42:39Z spend: 2026-12-12T02:42:37Z 4e258e760 graft-m2b today $0.15, vault account today $0.0; the row $0.15 (stop $3); now 02:42 (hard stop 05:18) 
+2026-12-12T02:43:48Z spend: 2026-12-12T02:43:45Z 4e258e760 graft-m2b today $0.15, vault account today $0.0; the row $0.15 (stop $3); now 02:43 (hard stop 05:18) 
+2026-12-12T02:44:59Z spend: 2026-12-12T02:44:54Z 4e258e760 graft-m2b today $0.16, vault account today $0.0; the row $0.16 (stop $3); now 02:44 (hard stop 05:18) 
+2026-12-12T02:46:09Z spend: 2026-12-12T02:46:06Z 4e258e760 graft-m2b today $0.17, vault account today $0.0; the row $0.17 (stop $3); now 02:46 (hard stop 05:18) 
+2026-12-12T02:47:18Z spend: 2026-12-12T02:47:16Z 4e258e760 graft-m2b today $0.18, vault account today $0.0; the row $0.18 (stop $3); now 02:47 (hard stop 05:18) 
+2026-12-12T02:48:26Z spend: 2026-12-12T02:48:24Z 4e258e760 graft-m2b today $0.19, vault account today $0.0; the row $0.19 (stop $3); now 02:48 (hard stop 05:18) 
+2026-12-12T02:49:35Z spend: 2026-12-12T02:49:33Z 4e258e760 graft-m2b today $0.19, vault account today $0.0; the row $0.19 (stop $3); now 02:49 (hard stop 05:18) 
+2026-12-12T02:50:46Z spend: 2026-12-12T02:50:42Z 4e258e760 graft-m2b today $0.2, vault account today $0.0; the row $0.2 (stop $3); now 02:50 (hard stop 05:18) 
+2026-12-12T02:51:55Z spend: 2026-12-12T02:51:53Z 4e258e760 graft-m2b today $0.22, vault account today $0.0; the row $0.22 (stop $3); now 02:51 (hard stop 05:18) 
+2026-12-12T02:53:09Z spend: 2026-12-12T02:53:04Z 4e258e760 graft-m2b today $0.23, vault account today $0.0; the row $0.23 (stop $3); now 02:53 (hard stop 05:18) 
+2026-12-12T02:54:18Z spend: 2026-12-12T02:54:16Z 4e258e760 graft-m2b today $0.23, vault account today $0.0; the row $0.23 (stop $3); now 02:54 (hard stop 05:18) 
+2026-12-12T02:55:27Z spend: 2026-12-12T02:55:25Z 4e258e760 graft-m2b today $0.24, vault account today $0.0; the row $0.24 (stop $3); now 02:55 (hard stop 05:18) 
+2026-12-12T02:55:28Z step site1b
+2026-12-12T02:56:54Z step site1b exit 0
+2026-12-12T02:56:54Z step edge
+2026-12-12T03:01:17Z step edge exit 0
+2026-12-12T03:01:17Z step vaultrel
+2026-12-12T03:01:19Z step vaultrel exit 0
+2026-12-12T03:01:19Z step vault
+2026-12-12T03:01:30Z step vault exit 0
+2026-12-12T03:03:30Z STOP: the state sampler wrote no sample in 120 s: 
+2026-12-12T03:03:30Z teardown handed to row-teardown-vault13-1797044610
+2026-12-12T03:03:30Z teardown begins
+2026-12-12T03:03:30Z step vaultcronoff
+2026-12-12T03:03:32Z step vaultcronoff exit 0
+2026-12-12T03:03:32Z step vaultsnap
+2026-12-12T03:03:33Z step vaultsnap exit 0
+2026-12-12T03:03:34Z restore plan: ; 0 stuck
+2026-12-12T03:03:34Z owner row: jq: error: Could not open file ~/.graft-vault13/pull/state/vault: No such file or directory fills:  jq: error: Could not open file tests/m7/raw/vault13/restore-plan.json: No such file or directory plan:  
+2026-12-12T03:03:34Z step siteoff
+2026-12-12T03:04:58Z step siteoff exit 0
+2026-12-12T03:04:58Z step revert
+2026-12-12T03:05:06Z step revert exit 0
+2026-12-12T03:05:06Z step vaultoff
+2026-12-12T03:05:08Z step vaultoff exit 0
+2026-12-12T03:05:08Z step exportoff
+2026-12-12T03:05:22Z step exportoff exit 0
+2026-12-12T03:05:22Z step sweep
+2026-12-12T03:06:00Z step sweep exit 0
+reads: {"reads": 0, "from": 1797041898000, "to": 1797044781744}
+2026-12-12T03:06:36Z spend final: 4e258e760 graft-m2b today $0.34, vault account today $0.0; the row $0.34 (stop $3); now 03:06 (hard stop 05:18) 
+2026-12-12T03:06:36Z teardown done
