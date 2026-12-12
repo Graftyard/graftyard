@@ -30,6 +30,7 @@ STOP=${STOP:-9.5}; CHECK_S=${CHECK_S:-120}; ROW_MAX=${ROW_MAX:-21600}
 # ("seedrows=10800,load=16200") overrides `step_max`.
 SUB=$CF_WORKERS_SUBDOMAIN
 export GRAFT_EDGE=https://$P-edge.$SUB.workers.dev GRAFT_TOOLS_EDGE=https://$P-tools-edge.$SUB.workers.dev
+# EDGE_VARS: more `--var K=V` for the edge's deploys (`genesis`, `ops`), such as phase 3's `--var FRONT_AUDIT=ack`.
 # STUB_HOST: one local origin for the edge, the tools edge and the load client, so `cal` runs its own command line at $0
 # against a stand-in (`tests/m7/wp4/load/stub.sh`).
 [ -n "${STUB_HOST:-}" ] && export GRAFT_EDGE=$STUB_HOST/edge GRAFT_TOOLS_EDGE=$STUB_HOST/tools
@@ -151,7 +152,7 @@ siteday)
   ;;
 genesis)
   (cd "$K" && "$G" --config install.toml genesis --out genesis.unsigned --release-key release.pub --offline-keys && "$G" sign genesis.unsigned --out genesis.signed --key customer.key) 2>&1 | tail -n 2 || exit 1
-  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge.log" 2>&1 || { tail -n 5 "$L/edge.log" | scrub; exit 1; }
+  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" ${EDGE_VARS:+$EDGE_VARS} >"$L/edge.log" 2>&1 || { tail -n 5 "$L/edge.log" | scrub; exit 1; }
   echo "edge deployed"
   ;;
 install)
@@ -195,7 +196,7 @@ mint)
   ;;
 ops)
   twice node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
-  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
+  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" ${EDGE_VARS:+$EDGE_VARS} >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
   edgecheck || exit 1
   echo "ops and the edge with --ops deployed"
   ;;

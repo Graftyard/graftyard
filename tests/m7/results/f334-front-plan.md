@@ -475,7 +475,9 @@ direct, 0.70 s later. Stopping the fronts' process mid-load cost nothing: every 
 | P3a-4 | transfer every 60 s | pass: 1,043 equal, 119 `moved`, 0 `notDone` | 0 | 1,200 of 1,200 | 1,162 / 38 | 43 to 52 | 0 of 337 | 3 / 10 |
 | P3b-4 | fronts' process stopped at 120 s | pass: 300 equal, 33 `moved`, 0 `notDone` | 0 | 1,200 of 1,200 | 333 / 867 | 52 | 0 of 82 | 4 / 15 |
 
-- **Line (a), the transfers: 3 of 4 within 2 s, and 0 `dup`.** `transfer.mjs` asked for 5 transfers. The first named
+- **Line (a), the transfers: 3 of 4 within 2 s of the ask, 4 of 4 within 2 s of the election, and 0 `dup`.** The
+  lead accepted 3 of 4 and set the gate at election to answer (2026-12-12): 84, 701, 63 and 503 ms, with no command
+  answered by the old leader through a front after any election (`transfers.py`, `afterLedMs`, `oldFrontAfterLed`). `transfer.mjs` asked for 5 transfers. The first named
   site 2, which the leader refused as a target (`Target(2)`); the script now asks the other site when that happens.
   The other 4 went from site 0 to site 1. The new leader reported leading 0.46 to 1.87 s after each ask. The first
   command it answered came 0.90, 2.57, 0.90 and 0.96 s after (`transfers.py`). Each time, site 0 took the lead back
@@ -503,21 +505,30 @@ One row carries the phase 2 fix's hosted proof and phase 3's, on graft-m7cal's s
   `GROUPFRONT_<n>` bindings before the genesis, as on the calibration row.
 - **Load.** `CAL_STEPS=50:90,50:120`: 90 s at 50/s as the calibration row ran it, then 120 s more at 50/s with the
   leader moved twice, 60 s apart, by `tests/frontbed/transfer.mjs` (`/transfer` to the next site) against the hosted
-  members (`lib.mjs`'s `voter`). `entrypoll.mjs` and `abpoll.mjs` run beside it as before.
+  members (`lib.mjs`'s `voter`), as an orb service beside the chain: `AFTER_START=120` from the load's t0 (its first
+  `watch` line), `EVERY_S=60`, `FOR_S=61`, so the moves land 30 and 90 s into step 2. `entrypoll.mjs` and `abpoll.mjs` run beside it as before.
 - **Lines.**
   1. The phase 2 fix: zero early older reads, and at least 95% answered over the first 90 s with no front shed from
      the older-read tail (the calibration row shed 185).
   2. The read line on the new measure: the leader-clock first-read `rtt` 100 ms or less p50 (`readsplit.py`), `arrive`
      reported.
-  3. Phase 3 (a): each transfer followed within 2 s by a command answered from the new leader (`transfers.py` over the
-     edge's Workers Logs `frontCommit` lines, which this test-faults edge logs with FRONT_AUDIT=1), and zero `dup` rows
-     on every voter after the row.
+  3. Phase 3 (a), fixed by the lead's ruling of 2026-12-12 before the row: for each transfer, two times from the
+     edge's answers (`transfers.py` over the edge's Workers Logs `frontAck` lines, which this test-faults edge logs
+     with `EDGE_VARS='--var FRONT_AUDIT=ack'`: each commit's path, request id and answering member's site and clock,
+     about 200 bytes where FRONT_AUDIT=1's whole commit is 3 to 4 KB): the transfer accepted to the first command answered from the new leader, and the new leader's
+     election (its first `/status` as leader, `transfer.mjs`'s `led`) to that answer. **The gate is election to
+     answer, 2 s or less, on each transfer**; the accepted-to-answer time is reported beside it. A miss whose answers
+     in that gap came through the old site's front fires `group-front`'s phase 3 flip (edges routing to the old site),
+     whatever the election took. Zero `dup` rows on every voter after the row. On the bed, 3 of 4 is accepted: its one
+     miss was a 1.87 s election with no answer from the old leader after it.
   4. Information: the term changes the transfers made and no others, and the answered share over the transfer minutes.
 
   Phase 3 (b), the stopped front, stays on the bed: a hosted front cannot be stopped without a deploy, which is a site
   day.
 - **Guards.** STOP 9.5 on the prefix meter, CAL_STOP_LOAD 4, the chain's EXIT trap running `down`, ROW_MAX 7,200, and an
-  empty read-back. No hosted run starts before the lead's GO.
+  empty read-back; as on the calibration row, 45 minutes of host uptime before `genesis` and `tests/m7/wp4/active.txt`
+  pushed before it (the watchdog reads it). A start that dies before the load on a harness or platform cause may start
+  once more under the same STOP; two on the same cause stop the row. The lead gave GO on 2026-12-12 (T-01a17bda).
 - **Cost.** Expected $3.5 to $4.5, at most $5. The calibration row's third start cost $3.00 with a load of $0.49 for
   90 s at 50/s; 120 s more at the same rate adds about $0.65 of load, so about $3.7. The fronts add about $0.003 for
   10,500 commands (`scripts/cost.py`, FRONT_WALL_S). A start that stops before the load, as the first two calibration

@@ -5639,7 +5639,7 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
     graftyard_lookup::set_colo(colo_id(&req));
     graftyard_lookup::set_client();
     #[cfg(feature = "test-faults")]
-    graftyard_lookup::front::set_audit(env.var("FRONT_AUDIT").is_ok_and(|v| v.to_string() == "1"));
+    graftyard_lookup::front::set_audit(&env.var("FRONT_AUDIT").map(|v| v.to_string()).unwrap_or_default());
     // A spread read's learner refresh runs after the reply, not inside the read (`cold-write`, B).
     graftyard_lookup::defer_refreshes();
     // F247: the formats this request may send are `FORMATS_ENABLED` plus what the isolate's `Release` view has

@@ -3,15 +3,32 @@
 // as `/transfer` takes it), and log each transfer and when the new leader first reports it leads. One JSON line per
 // transfer to stdout; `transfers.py` judges them against the edge's `frontCommit` lines.
 //   MEMBER_FRONT=http://127.0.0.1:8851 M7W4=$B/k EVERY_S=60 FOR_S=300 node tests/frontbed/transfer.mjs [CHAIN]
+// Hosted, against the tools edge's `/member` (no MEMBER_FRONT): M7W4=~/.graft-m7cal P=graft-m7cal GRAFT_TOOLS_EDGE=...
+//   AFTER_START=120 EVERY_S=60 FOR_S=61 node tests/frontbed/transfer.mjs repo:<id> > transfers.jsonl
 import { voter, statuses, sleep } from "../m7/wp4/lib.mjs";
 
 const chain = process.argv[2] ?? "repo:65536";
 const EVERY = Number(process.env.EVERY_S ?? 60) * 1000;
 const FOR = Number(process.env.FOR_S ?? 300) * 1000;
 const FIRST = Number(process.env.FIRST_S ?? 30) * 1000;
-const end = Date.now() + FOR;
 const leading = async () => (await statuses(chain)).filter((s) => s.role === "leader").sort((a, b) => b.term - a.term)[0];
-await sleep(FIRST);
+// A hosted row (AFTER_START set): wait for the load's first `watch` line at minute 0 or later in the row's `cal.jsonl`
+// (`run7.sh cal`; the load's t0, `drive.mjs`), then AFTER_START seconds, so the transfers land in the load's second
+// step (the lead's GO, 2026-12-12).
+if (process.env.AFTER_START) {
+  const { existsSync, readFileSync } = await import("node:fs");
+  const cal = `${process.env.M7W4}/row/cal.jsonl`;
+  const begun = () => existsSync(cal) && readFileSync(cal, "utf8").split("\n").map((l) => { try { return JSON.parse(l); } catch { return {}; } })
+    .find((l) => l.watch && l.watch.min >= 0 && Date.parse(l.at) > Date.now() - 3_600_000);
+  let b;
+  while (!(b = begun())) await sleep(2_000);
+  const t0 = Date.parse(b.at) - b.watch.min * 60_000;
+  console.log(JSON.stringify({ t0, waitUntil: t0 + Number(process.env.AFTER_START) * 1000 }));
+  await sleep(Math.max(0, t0 + Number(process.env.AFTER_START) * 1000 - Date.now()));
+} else {
+  await sleep(FIRST);
+}
+const end = Date.now() + FOR;
 while (Date.now() < end) {
   const from = await leading();
   if (!from) { console.log(JSON.stringify({ at: Date.now(), skipped: "no leader" })); await sleep(5_000); continue; }

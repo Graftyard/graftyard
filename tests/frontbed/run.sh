@@ -48,7 +48,7 @@ edge["main"] = f"{b}/edge/index.js" if what == "down" else f"{b}/edge-front/inde
 edge["vars"] = {k: v for k, v in edge["vars"].items() if k != "FRONT_AUDIT"}
 edge["durable_objects"]["bindings"] = [x for x in edge["durable_objects"]["bindings"] if not x["name"].startswith("GROUPFRONT_")]
 if what != "down":
-    edge["vars"]["FRONT_AUDIT"] = "1"
+    edge["vars"]["FRONT_AUDIT"] = os.environ.get("FRONT_AUDIT", "1")
 if on:
     edge["durable_objects"]["bindings"] += [
         {"name": f"GROUPFRONT_{s['id']}", "class_name": "GroupFront", "script_name": f"cw-front-{s['id']}"} for s in sites]

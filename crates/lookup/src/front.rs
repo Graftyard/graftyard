@@ -188,22 +188,43 @@ pub async fn commit_via_front(
 
 #[cfg(feature = "test-faults")]
 thread_local! {
-    static AUDIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 0 off, 1 every commit whole (`frontCommit`), 2 each commit's path and the member that answered (`frontAck`).
+    static AUDIT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 /// Test installs: log every repository commit's body and result with the path it took (`frontCommit` lines), so the
 /// front bed can ask the leader for each request's outcome afterwards and compare the client's bytes. An edge turns it
-/// on with `FRONT_AUDIT=1`.
+/// on with `FRONT_AUDIT=1`. `FRONT_AUDIT=ack` logs only the path, the request id and the answering member's `ack`
+/// site, index and clock (`frontAck` lines, about 200 bytes against a whole commit's 3 to 4 KB), for a hosted row's
+/// transfer line at 50/s (`tests/frontbed/transfers.py`).
 #[cfg(feature = "test-faults")]
-pub fn set_audit(on: bool) {
-    AUDIT.with(|a| a.set(on));
+pub fn set_audit(mode: &str) {
+    AUDIT.with(|a| {
+        a.set(match mode {
+            "1" => 1,
+            "ack" => 2,
+            _ => 0,
+        })
+    });
 }
 
 #[cfg(feature = "test-faults")]
 fn audit(via: &str, chain: ChainId, body: &[u8], r: &std::result::Result<Value, std::result::Result<Value, String>>) {
-    if AUDIT.with(|a| a.get()) {
-        let line = json!({ "frontCommit": { "via": via, "chain": chain, "body": String::from_utf8_lossy(body), "r": answer_body(r) } });
-        console_log!("{line}");
+    match AUDIT.with(|a| a.get()) {
+        1 => {
+            let line = json!({ "frontCommit": { "via": via, "chain": chain, "body": String::from_utf8_lossy(body), "r": answer_body(r) } });
+            console_log!("{line}");
+        }
+        2 => {
+            let rid = serde_json::from_slice::<Value>(body).ok().and_then(|b| b.get("rid").cloned());
+            let ack = r.as_ref().ok().and_then(|d| d.pointer("/ok/ack"));
+            let at = |k: &str| ack.and_then(|a| a.get(k)).cloned();
+            let line = json!({ "frontAck": {
+                "via": via, "chain": chain, "rid": rid, "site": at("site"), "index": at("index"), "sentAt": at("sentAt"),
+            } });
+            console_log!("{line}");
+        }
+        _ => {}
     }
 }
 
