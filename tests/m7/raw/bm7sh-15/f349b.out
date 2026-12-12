@@ -1,0 +1,23 @@
+2026-12-12T17:51:29Z
+abe673df7
+spend: graft-m7h $2.24 since 2026-12-12T17:08:58Z (stop $5)
+day: graft-m7h $5.69 (this attempt $2.24 since 2026-12-12T00:00:00Z + earlier attempts $3.45) (stop $10)
+R2 3c2c48211c1832e7b3bc293ae198622293df5c1f0092a2adc1c827bdd8ba26cb: ["formats.txt","front/index.js","front/index_bg.wasm","front/marker.js"]
+put bm7sh-r2/formats.txt
+put bm7sh-r2/front/index.js
+put bm7sh-r2/front/index_bg.wasm
+put bm7sh-r2/front/marker.js
+put bm7sh-r2/release.json
+put bm7sh-r2/release.sig
+R2 uploaded by graft-ops after 2 min
+2026-12-12T17:52:43Z
+2026-12-12T17:52:46Z roll R2: release roll: intent 01M9NP5HSWW1KXZTB1KF1F9H8P FrontRoll { release: ReleaseId([60, 44, 72, 33, 28, 24, 50, 231, 179, 188, 41, 58, 225, 152, 98, 34, 147, 223, 92, 31, 0, 146, 162, 173, 193, 200, 39, 189, 216, 186, 38, 203]) }, 0 undo(s) {"answer":{"digest":"7a197e075720763efe5caf6581c827cd81ca35bc89218691279fe4d1087cda7a","index":42,"status":201},"intent":"01M9NP5HSWW1KXZTB1KF1F9H8P"} 
+2026-12-12T17:53:47Z {"script":"graft-m7h-front","created_on":"2026-12-12T17:53:14.737822Z","versions":["e7897030 1","7d6f1d67 99"]} {"next":0,"state":"Running { step: 0 }"}
+2026-12-12T18:53:32Z {"script":"graft-m7h-front","created_on":"2026-12-12T17:53:14.737822Z","versions":["e7897030 1","7d6f1d67 99"]} {"next":1,"state":"Running { step: 1 }"}
+2026-12-12T19:04:41Z roll R2: {"roll": "done", "release": "3c2c48211c1832e7b3bc293ae198622293df5c1f0092a2adc1c827bdd8ba26cb"} 
+{"term":"graft-ops gate Front","lines":150,"distinct":[{"count":2,"first":"2026-12-12T17:53:12Z","last":"2026-12-12T17:53:15Z","example":"graft-m7h-ops: graft-ops gate Front roll: probe Some(Breach(\"GATE_PROBE: Front N+1 e7897030-6899-4453-b330-19c8385cdd34 answered 200 {\\\"installed_version\\\":\\\"3.22.0\\\",\\\"verifiable_password_authentication\\\":false} (version Some(\\\"7d6f1d67-9c32-4014-9f64-41342a71fb8a\\\"), edge Some(\\\"619711eb-62cb-4fce-a86d-8b5259472829\\\"))\")) count Starved(0) -> Breach(\"GATE_PROBE: Front N+1 e7897030-6899-4453-b330-"},{"count":2,"first":"2026-12-12T17:53:12Z","last":"2026-12-12T17:53:15Z","example":"graft-m7h-ops: graft-ops gate Front: probes of N+1 e7897030-6899-4453-b330-19c8385cdd34 [Some((200, Some(\"7d6f1d67-9c32-4014-9f64-41342a71fb8a\"), Some(\"619711eb-62cb-4fce-a86d-8b5259472829\"), 73)), Some((200, Some(\"7d6f1d67-9c32-4014-9f64-41342a71fb8a\"), Some(\"619711eb-62cb-4fce-a86d-8b5259472829\"), 73)), Some((200, Some(\"7d6f1d67-9c32-4014-9f64-41342a71fb8a\"), Some(\"619711eb-62cb-4fce-a86d-8b5259"},{"count":73,"first":"2026-12-12T17:54:12Z","last":"2026-12-12T19:04:21Z","example":"graft-m7h-ops: graft-ops gate Front roll: probe Some(Pass) count Starved(0) -> Pass"},{"count":73,"first":"2026-12-12T17:54:12Z","last":"2026-12-12T19:04:21Z","example":"graft-m7h-ops: graft-ops gate Front: probes of N+1 e7897030-6899-4453-b330-19c8385cdd34 [Some((200, Some(\"e7897030-6899-4453-b330-19c8385cdd34\"), Some(\"619711eb-62cb-4fce-a86d-8b5259472829\"), 73)), Some((200, Some(\"e7897030-6899-4453-b330-19c8385cdd34\"), Some(\"619711eb-62cb-4fce-a86d-8b5259472829\"), 73)), Some((200, Some(\"e7897030-6899-4453-b330-19c8385cdd34\"), Some(\"619711eb-62cb-4fce-a86d-8b5259"}]}
+{"term":"PAGE ","lines":0,"distinct":[]}
+{"term":"ALARM ","lines":0,"distinct":[]}
+2026-12-12T19:06:47Z step 2 after the deployment at 2026-12-12T17:53:14Z (N+1 e7897030): breaches 1, probe reads not all 200 from N+1 {"reads": 74, "all_200_from_n1": 73, "first": "2026-12-12T17:53:15Z", "last": "2026-12-12T19:04:21Z"}
+2026-12-12T19:06:48Z step 2: gate lines 150, Starved verdicts 0, Pass on the probe over Starved(0) 1; PAGE 0; STEP_MIN alarms 0; meta 200; front {"script":"graft-m7h-front","created_on":"2026-12-12T18:53:26.139187Z","versions":["e7897030 100"]}
+2026-12-12T19:06:48Z FAIL step 2

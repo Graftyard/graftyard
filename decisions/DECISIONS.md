@@ -11414,8 +11414,8 @@ passed: then the day needs a real move on N+1.
 #### `front-probe`: a front or MCP roll is judged by probing N+1 through a version override (2026-12-12)
 
 **Status.** Built on branch `f349-probe` (F349, the lead's rulings of 2026-12-11), native and local workerd, $0.
-Hosted attempt 14 (2026-12-12) breached and paged on F348's front and found the missing `User-Agent`, now fixed; the
-correct front's pass waits for a rerun.
+Hosted attempt 14 (2026-12-12) breached and paged on F348's front and found the missing `User-Agent`, now fixed;
+attempt 15 (2026-12-12) paged on F348's front again and passed a correct front's roll on the probe.
 
 **Decision.** At each gate read of a `FrontRoll` or `McpRoll`, `graft-ops` makes `PROBE_MIN` (3) calls of N+1 with no
 credential, a version override naming it, and `x-graftyard-probe`, which `graft-front` leaves out of `GATE_ERRORS`'
@@ -11453,8 +11453,11 @@ a client's request and not a probe, and changes nothing a client sees. `tests/m0
 front's N+1 through `FRONT`: every probe after the 1% deployment reported N+1's version, and F348's front breached on
 its own 404 at 1% and paged 63 s after the deployment. The same row found that a binding call carries no
 `User-Agent`, which the edge requires of every REST request (403 otherwise), so a correct front breached too; each
-probe now sends `PROBE_USER_AGENT` (`gate::front_probe_headers`). A correct front passing on the probe is not yet
-shown hosted.
+probe now sends `PROBE_USER_AGENT` (`gate::front_probe_headers`). [measured, hosted, F349 attempt 15, 2026-12-12, the
+same file] with the fix, F348's front paged 61 s after its 1% deployment, and a correct front's `FrontRoll` walked 1%
+(the hour's first day) and 100% on the probe: from `OVERRIDE_SETTLE` past the deployment, 72 reads of 3 probes each
+answered 200 from N+1's version over `Starved(0)` counts, with no breach, page, or alarm. One read 0.3 s after the
+deployment reached N and logged a breach that `OVERRIDE_SETTLE` left unread, as designed.
 
 **Flip.** A hosted front roll that breaks something the probe passed: the probe needs the path that broke. The edge's
 N+1 is judged only on `GATE_ERRORS`, through the front's counts; an `EdgeRoll` probe is the named follow-on (OPEN-

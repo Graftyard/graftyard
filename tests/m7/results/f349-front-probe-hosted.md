@@ -35,6 +35,65 @@ the attempt, its start and the owning thread), and sets it to `none` once `down`
 knows what is standing when the owning orb is unreachable. The chain does not tear itself down on host loss; the
 watchdog does, by prefix, after two runs without the orb (the lead's rule of 2026-12-12).
 
+## Attempt 15 passed both steps on the fixed probe
+
+`BM7SH_ROW=15` from f349-probe 0780ebcb9 (a9627d742's `User-Agent` fix plus the step 2 check below), started
+17:08:56Z after the host had been up 13.3 h, with `tests/m7/r47/active.txt` pushed before `keys` (17:09:08Z)
+[measured, `tests/m7/raw/bm7sh-15/`]. `PRODUCT=1 bash tests/edgeboot/run.sh` passed on a9627d742 before the start.
+Every step through `r1` passed by 17:47:14Z. **Step 1 breached on N+1's 404 and paged; step 2's correct front
+passed every probe read past `OVERRIDE_SETTLE`, with no page, and its roll ended.** The chain's own step 2 check
+counted one read inside `OVERRIDE_SETTLE` and exited 1; under the lead's ruling below that read does not count, and the
+check now starts past `OVERRIDE_SETTLE`. Spend $2.66; teardown read back empty.
+
+### Step 1: R1 (F348's front) breached on N+1's 404 and paged 61 s after the deployment
+
+| Time (Z) | Gate read (`graft-ops gate Front`) |
+| --- | --- |
+| 17:47:12 | 3 probes answered 200 from N (7d6f1d67): the deployment did not hold N+1 yet, so not taken |
+| 17:47:14.5 | the 1% deployment: 3481d453 (N+1) 1%, 7d6f1d67 (R0) 99% |
+| 17:47:16 | 3 of 3 probes: `404`, `Not Found\n`, front version 3481d453 (N+1); `-> Breach(GATE_PROBE …)`, 2 s after the deployment, inside `OVERRIDE_SETTLE`, so not taken |
+| 17:48:14 | the same `404` breach, 60 s after the deployment |
+| 17:48:15 | `PAGE graft-ops: intent 01M9NNVG…: gate breach (GATE_PROBE: Front N+1 3481d453… answered 404 Not Found …) and no undo left; it needs a Halt or an Abort`, **61 s after the deployment's `created_on`** (attempt 14: 63 s) |
+| 17:49:24 | the customer's `Abort` to R0 committed (201); graft-ops returned the front to 7d6f1d67 at 100% (17:50:13) and ended the intent |
+| 17:51:27 | `GET /api/v3/meta` through the front: 200 |
+
+Both attempts paged on the first gate read past `OVERRIDE_SETTLE` (60 s), one cron minute after the deployment.
+
+### Step 2: R2 (a correct front) passed on the probe through both steps
+
+| Time (Z) | Gate read |
+| --- | --- |
+| 17:52:46 | `release roll R2` (intent 01M9NP5H…, the floor dwells: step 600 s, first day 3600 s) |
+| 17:53:12 | 3 probes answered 200 from N (7d6f1d67): before the 1% deployment, not taken |
+| 17:53:14.7 | the 1% deployment: e7897030 (N+1) 1%, 7d6f1d67 99% |
+| 17:53:15 | 3 of 3 probes: `200` GHES meta, but from N (7d6f1d67): the override had not reached N+1 0.3 s after the deployment. `-> Breach(GATE_PROBE …)` in the log, inside `OVERRIDE_SETTLE`, so not taken and no page |
+| 17:54:12 to 18:53:28 | 61 reads at 1%, each 3 of 3 `200` from e7897030 (N+1); counts `Starved(0)`; `probe Some(Pass) count Starved(0) -> Pass` |
+| 18:53:29 | the first-day dwell met: graft-ops deployed e7897030 at 100% and committed the step |
+| 18:54:13 to 19:04:21 | 12 reads at 100%, each 3 of 3 `200` from e7897030 |
+| 19:04:41 | `release roll R2`: `{"roll": "done"}`; `GET /api/v3/meta`: 200 |
+
+From 17:54:15Z (`OVERRIDE_SETTLE` past the deployment) to the roll's end: **72 probe reads, all 3 of 3 `200` from
+N+1's version, 0 `Breach` verdicts, 0 `PAGE` lines, 0 `STEP_MIN_ENTRIES` or unjudged alarms, 0 `Starved` verdicts**; the 17:54:12Z read, 57 s after the deployment, passed too
+[measured, `tests/m7/r47/probereads.py` and `logs.py` over Workers Logs; `step2-reads.jsonl`, `step2-logs.json`].
+
+**The 17:53:15Z read, the lead's ruling (2026-12-12).** It does not count against step 2's line of no breach:
+`graft-ops` leaves a `GATE_PROBE` breach younger than `OVERRIDE_SETTLE` unread by design (`ops::unread`), and nothing
+paged. The chain's check, as committed for this attempt, started at the deployment's `created_on`, so it counted that
+read (`breaches 1`, 73 of 74 reads from N+1) and exited 1, which tore the row down after the roll had ended. The check
+now starts 61 s after `created_on`; rerun over this attempt's logs it reads 72 of 72 and 0 breaches.
+**Owed, not in this row:** the judge logs such a read as `Breach`, the same word as a breach that pages. `ops::unread`
+knows the deployment's age, so the log line could say `-> Breach (unread: N+1's deployment 0.3 s old, under
+OVERRIDE_SETTLE)`; a reader of Workers Logs would then not need the deployment's time to tell the two apart.
+
+### Teardown and spend
+
+`down` from the chain's EXIT trap at 19:06:51Z: cron off, the deploy token revoked (401 after), teardown exit 0, and
+`active.txt` set to `none` (19:09:20Z). Read-back: `scripts [] containers [] buckets [] queues [] workflows []
+secrets [] tokens []`, no custom domain on the host, no `http_ratelimit` entrypoint; an API read at 19:10Z listed no
+graft-m7h script. **$2.66** on the prefix from 17:08:58Z (`final.usd`, read at 19:06:52Z before teardown; the
+teardown's own read gave $0.41 because the deleted scripts' usage no longer lists under the prefix, as attempt 14's
+gave $0 after $2.23). The UTC day is $6.11 on graft-m7h with attempts 13 and 14.
+
 ## Attempt 14 found that the probe sent no User-Agent
 
 `BM7SH_ROW=14` from f349-probe ab3e90817 (main 7c65d9d56), started 15:31:09Z after the host had been up 11.7 h, with
@@ -88,5 +147,5 @@ host, no `http_ratelimit` entrypoint; an API read at 16:34Z listed no graft-m7h 
 
 ## Owed
 
-Step 2 on a correct front with the User-Agent fix: the row again from the fixed head, attempt 15, under the same $5
-stop. It needs the lead's GO.
+The judge's log label for a probe breach inside `OVERRIDE_SETTLE` (attempt 15, above), a one-line change, not made in
+this row. The edge probe stays the named follow-on (`decisions/OPEN-QUESTIONS.md`, F349).

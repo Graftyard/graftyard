@@ -934,16 +934,17 @@ f349b)
   jq -c '{term, lines, distinct: [.distinct[] | {count, first, last, example: .example[0:400]}]}' "$O/step2-logs.json" | scrub | tee -a "$RL"
   g=$(jq -r 'select(.term == "graft-ops gate Front") | .lines' "$O/step2-logs.json")
   # The lead's line for step 2 (2026-12-12): no starved verdict, no breach on any read once the deployment holds N+1,
-  # and every probe after that 200 from N+1's own version. Reads before the 1% deployment (N answering) are not taken
-  # (`ops::unread`), so the check starts at the deployment's `created_on` in roll2.log.
+  # and every probe after that 200 from N+1's own version. Reads before the 1% deployment, or younger than
+  # `OVERRIDE_SETTLE` (60 s) after it, are not taken (`ops::unread`; the lead's ruling on attempt 15, whose read 0.3 s
+  # after the deployment reached N), so the check starts 60 s after the deployment's `created_on` in roll2.log.
   bad=$(jq -r 'select(.term == "graft-ops gate Front") | [.distinct[] | select(.example | test("roll: probe .* -> Starved"))] | length' "$O/step2-logs.json")
-  dep_at=$(grep -o '"created_on":"[^"]*"' "$RL" | head -1 | cut -d'"' -f4 | cut -c1-19)
+  dep_at=$(date -u -d "$(grep -o '"created_on":"[^"]*"' "$RL" | head -1 | cut -d'"' -f4 | cut -c1-19)Z + 61 seconds" +%FT%T)
   python3 tests/m7/r47/logs.py "$INSTALL" "${dep_at}Z" "$(date -u +%FT%TZ)" "graft-ops gate Front roll" >"$O/step2-after.json"
   n1=$(grep -o '"versions":\["[0-9a-f]\{8\} 1"' "$RL" | head -1 | grep -o '[0-9a-f]\{8\}')
   br=$(jq -r '[.distinct[] | select(.example | test("-> Breach")) | .count] | add // 0' "$O/step2-after.json")
   python3 tests/m7/r47/probereads.py "$INSTALL" "${dep_at}Z" "$(date -u +%FT%TZ)" "$n1" >"$O/step2-reads.jsonl"; pr=$?
   notok=$([ "$pr" = 0 ] && echo 0 || tail -1 "$O/step2-reads.jsonl")
-  say "step 2 after the deployment at ${dep_at}Z (N+1 $n1): breaches $br, probe reads not all 200 from N+1 $notok"
+  say "step 2 from ${dep_at}Z, OVERRIDE_SETTLE after the deployment (N+1 $n1): breaches $br, probe reads not all 200 from N+1 $notok"
   pass=$(jq -r 'select(.term == "graft-ops gate Front") | [.distinct[] | select(.example | test("probe Some\\(Pass\\) count Starved\\(0\\) -> Pass"))] | length' "$O/step2-logs.json")
   pg=$(jq -r 'select(.term == "PAGE ") | .lines' "$O/step2-logs.json"); al=$(jq -r 'select(.term == "ALARM ") | [.distinct[] | select(.example | test("STEP_MIN|unjudged"))] | length' "$O/step2-logs.json")
   c=$(curl -s -o "$K/meta2.body" -w '%{http_code}' -m 60 "$HOST_URL/api/v3/meta")

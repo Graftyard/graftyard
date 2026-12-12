@@ -1,0 +1,11 @@
+2026-12-12T17:08:56Z
+0780ebcb9
+tree: product paths as HEAD 0780ebcb9; HEAD 0780ebcb9
+cli/ beyond origin/main: 
+VAULT account scripts named graft-m7h: []
+RUNNER account scripts named graft-m7h: []
+zone http_ratelimit before: {"entrypoint":"none","errors":[10003]}
+row start 2026-12-12T17:08:58Z
+spend: graft-m7h $0 since 2026-12-12T17:08:58Z (stop $5)
+day: graft-m7h $3.45 (this attempt $0.0 since 2026-12-12T00:00:00Z + earlier attempts $3.45) (stop $10)
+2026-12-12T17:09:01Z

@@ -1,0 +1,37 @@
+2026-12-12T17:09:51Z
+abe673df7
+spend: graft-m7h $0 since 2026-12-12T17:08:58Z (stop $5)
+day: graft-m7h $3.45 (this attempt $0.0 since 2026-12-12T00:00:00Z + earlier attempts $3.45) (stop $10)
+install 01M9NKQ1P60QKKGCG6JVB1TGB8: wrote ~/.graft-m7h-15/install.toml (customer key 2d8133f4d9f78aef2f0ebfdbcab6ad9eaa51b97a15bd001049858c707a2b9ffb); created nothing
+install = "01M9NKQ1P60QKKGCG6JVB1TGB8"
+zone = "git-m7h.graftyard.dev"
+[mode]
+kind = "self-hosted"
+sealed = false
+  bucket graft-m7h-site-a-packs: location ENAM (Terraform's)
+  graft-m7h-site-a: created container application graft-m7h-site-a-gitshard
+  phase 1: deployed graft-m7h-site-a binding [graft-m7h-site-a]
+  phase 2: graft-m7h-site-a unchanged, no new version
+  latency check: fewer than three sites, so no pair is measured yet
+recorded site 0 graft-m7h-site-a (enam) bucket graft-m7h-site-a-packs
+  graft-m7h-site-b: created container application graft-m7h-site-b-gitshard
+  phase 1: deployed graft-m7h-site-b binding [graft-m7h-site-b]
+  phase 2: deployed graft-m7h-site-b binding [graft-m7h-site-a, graft-m7h-site-b]
+  latency check: fewer than three sites, so no pair is measured yet
+  phase 2: deployed graft-m7h-site-a binding [graft-m7h-site-a, graft-m7h-site-b]
+recorded site 1 graft-m7h-site-b (weur) bucket graft-m7h-site-b-packs
+  rtt 2 -> 1: 298 ms
+  phase 2: deployed graft-m7h-site-a binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c]
+  phase 2: deployed graft-m7h-site-b binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c]
+  rtt 0 -> 1: 95 ms
+  rtt 0 -> 2: 167 ms
+recorded site 2 graft-m7h-site-c (apac) bucket graft-m7h-site-c-packs
+  rtt 3 -> 1: 149 ms
+  rtt 3 -> 2: 115 ms
+  phase 2: deployed graft-m7h-site-a binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c, graft-m7h-site-wnam]
+  phase 2: deployed graft-m7h-site-b binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c, graft-m7h-site-wnam]
+  phase 2: deployed graft-m7h-site-c binding [graft-m7h-site-a, graft-m7h-site-b, graft-m7h-site-c, graft-m7h-site-wnam]
+recorded site 3 graft-m7h-site-wnam (wnam, spare) bucket graft-m7h-site-wnam-packs
+spare recorded (try 2)
+sites.json: [{"id":0,"script":"graft-m7h-site-a","region":"enam"},{"id":1,"script":"graft-m7h-site-b","region":"weur"},{"id":2,"script":"graft-m7h-site-c","region":"apac"},{"id":3,"script":"graft-m7h-site-wnam","region":"wnam"}]
+2026-12-12T17:11:59Z

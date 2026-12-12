@@ -1,0 +1,43 @@
+2026-12-12T17:08:56Z chain: start
+2026-12-12T17:09:06Z chain: start exit 0
+2026-12-12T17:09:08Z active.txt pushed: graft-m7h attempt 15 standing since 2026-12-12T17:08:58Z, build 0780ebcb9, owned by thread T-01a23b8b-a466-7465-ba7f-6e8f0df509a6 (chain service f349-row15); tear down by prefix if that orb is unreachable
+2026-12-12T17:09:08Z chain: keys
+2026-12-12T17:09:18Z chain: keys exit 0
+2026-12-12T17:09:19Z chain: image
+2026-12-12T17:09:29Z chain: image exit 0
+2026-12-12T17:09:29Z chain: tf
+2026-12-12T17:09:50Z chain: tf exit 0
+2026-12-12T17:09:51Z chain: init
+2026-12-12T17:12:02Z chain: init exit 0
+2026-12-12T17:12:03Z chain: sites
+2026-12-12T17:13:33Z chain: sites exit 0
+2026-12-12T17:13:34Z chain: host up 48035 s (since 2026-12-12 03:52:59) before genesis
+2026-12-12T17:13:34Z chain: genesis
+2026-12-12T17:32:39Z chain: genesis exit 0
+2026-12-12T17:32:40Z chain: ops
+2026-12-12T17:36:42Z chain: ops exit 0
+2026-12-12T17:36:43Z chain: front
+2026-12-12T17:37:33Z chain: front exit 0
+2026-12-12T17:37:34Z chain: r0
+2026-12-12T17:44:07Z chain: r0 exit 0
+2026-12-12T17:44:08Z chain: seal
+2026-12-12T17:45:08Z chain: seal exit 0
+2026-12-12T17:45:11Z chain: enable4
+2026-12-12T17:45:42Z chain: enable4 exit 0
+2026-12-12T17:45:42Z chain: meta0
+2026-12-12T17:45:52Z chain: meta0 exit 0
+2026-12-12T17:45:54Z chain: r1
+2026-12-12T17:47:14Z chain: r1 exit 0
+2026-12-12T17:47:15Z chain: f349a
+2026-12-12T17:51:27Z chain: f349a exit 0
+2026-12-12T17:51:29Z chain: f349b
+2026-12-12T19:06:51Z chain: f349b exit 1
+2026-12-12T19:06:51Z chain: exit 1, tearing down
+2026-12-12T19:06:51Z down: cronoff exit 0
+2026-12-12T19:06:52Z down: final exit 0
+2026-12-12T19:06:59Z down: revoke exit 0
+2026-12-12T19:09:15Z down: teardown exit 0
+2026-12-12T19:09:18Z down: spend exit 0
+2026-12-12T19:09:18Z chain: down exit 0
+2026-12-12T19:09:20Z active.txt pushed: none: graft-m7h attempt 15 torn down 2026-12-12T19:09:18Z
+2026-12-12T19:09:22Z chain: already ended; idle
