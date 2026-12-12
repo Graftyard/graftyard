@@ -88,9 +88,18 @@ chain)
   # The supervisor restarts an exited service: an ended chain idles instead of starting again.
   [ -f "$O/chain.ended" ] && { [ -f "$O/idle" ] || { mark "chain: already ended; idle"; touch "$O/idle"; }; exec sleep infinity; }
   rm -f "$O/stop.request"; touch "$O/chain.started"; c0=$(date +%s)
+  # What is standing, for the lead's watchdog (2026-12-12): the prefix, the attempt and its start, until `down` ends.
+  # What is standing, for the lead's watchdog (2026-12-12): the prefix, the attempt and its start, pushed to the row's
+  # branch before anything is created, and set to none once `down` ends clean.
+  active() {
+    [ -n "${DRILL:-}" ] && return 0
+    echo "$1" >"$REPO/tests/m7/r47/active.txt"
+    git -C "$REPO" add tests/m7/r47/active.txt && git -C "$REPO" commit -q -m "R47 row attempt $BM7SH_ROW: $1" -m "Amp-Thread-ID: https://ampcode.com/threads/${AMP_THREAD_ID:-unknown}" \
+      && git -C "$REPO" push -q origin HEAD >/dev/null 2>&1 && mark "active.txt pushed: $1" || mark "active.txt NOT pushed: $1"
+  }
   killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }
   trap 'exit 143' TERM HUP INT
-  trap 'rc=$?; mark "chain: exit $rc, tearing down"; bash "$0" down; mark "chain: down exit $?"; touch "$O/chain.ended"' EXIT
+  trap 'rc=$?; mark "chain: exit $rc, tearing down"; bash "$0" down; d=$?; mark "chain: down exit $d"; [ $d = 0 ] && active "none: graft-m7h attempt $BM7SH_ROW torn down $(date -u +%FT%TZ)"; touch "$O/chain.ended"' EXIT
   for s in $STEPS; do
     case $s in
       image | ops | genesis) max=5400 ;; roll4) max=$((12 * 3600)) ;; r1 | r0 | actions | f349a) max=3600 ;; f349b) max=7200 ;; *) max=1800 ;;
@@ -101,6 +110,7 @@ chain)
       [ "$sp" = unknown ] && { mark "chain: spend unreadable before $s"; exit 6; }
       over "$sp" && { mark "chain: \$$sp before $s, past the \$$LIMIT stop"; exit 3; }
     fi
+    [ "$s" = keys ] && active "graft-m7h attempt $BM7SH_ROW standing since $(cat "$O/start.iso" 2>/dev/null || date -u +%FT%TZ), owned by thread ${AMP_THREAD_ID:-unknown} (chain service f349-row); tear down by prefix if that orb is unreachable"
     mark "chain: $s"; phase "$s" >"$O/$s.out" 2>&1 & pid=$!; t0=$(date +%s); t=$t0
     while kill -0 $pid 2>/dev/null; do
       sleep 10
@@ -116,6 +126,6 @@ chain)
     [ $rc = 0 ] || exit $rc
   done
   mark "chain: every step passed; down"
-  trap - EXIT; bash "$0" down; mark "chain: down exit $?"; touch "$O/chain.ended"; exec sleep infinity ;;
+  trap - EXIT; bash "$0" down; d=$?; mark "chain: down exit $d"; [ $d = 0 ] && active "none: graft-m7h attempt $BM7SH_ROW torn down $(date -u +%FT%TZ)"; touch "$O/chain.ended"; exec sleep infinity ;;
 *) sed -n '2,20p' "$0"; exit 2 ;;
 esac

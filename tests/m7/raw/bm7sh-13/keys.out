@@ -1,0 +1,21 @@
+2026-12-12T01:45:30Z
+eb76bb60b
+customer: 71a52fdf0ff7…
+release: 7425959be381…
+executor: 9fcf64f27243…
+drain: eb735f31af02…
+{"create":"graft-m7h-run-service-key","ok":true,"errors":[]}
+run-service public: 76a135bc5031…
+-rw------- bed.token
+drwx------ bf50
+-rw------- bf50.token
+drwx------ bundles
+-rw------- customer.key
+-rw-r--r-- customer.pub
+-rw------- release.key
+-rw-r--r-- release.pub
+drwx------ row
+-rw------- drain.seed
+-rw------- executor.seed
+-rw------- run.seed
+2026-12-12T01:45:32Z
