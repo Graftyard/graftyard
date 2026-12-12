@@ -33,7 +33,7 @@ use graftyard_types::{Index, ReleaseId, SiteId, Timestamp};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::gate::{STUCK_DAY, Verdict};
+use crate::gate::{GATE_PROBE, STUCK_DAY, Verdict};
 use crate::group::{Current, ReleaseFold, RotateStep, Upload, roll_steps, rotate_steps, undo_entry, verify_raw};
 use crate::types::{
     DayTarget, Format, FormatSet, ImageRef, Intent, IntentId, IntentState, ReleaseEntry, ReleaseUploaded, Script,
@@ -811,11 +811,11 @@ pub fn next(fold: &ReleaseFold, w: &World, dwell: Dwell) -> Action {
             // A breach needs no deployment read: the undo is a signed entry, so it goes in while the API is down
             // ("Install operations", the November 2, 2023 class), and its return steps wait for the API. The one
             // exception is a deployment read that shows the gate could not have read N+1: one that lacks N+1, or, for
-            // the Workflows probe, one younger than `OVERRIDE_SETTLE`. A version override naming a version the
+            // a probe's breach, one younger than `OVERRIDE_SETTLE`. A version override naming a version the
             // deployment lacks is ignored and reaches N (R47 row 4), so the step deploys N+1 and the next read judges.
             if *gated
-                && !unread(*script, split, w)
                 && let Gate::Breach(why) = &w.gate
+                && !unread(*script, split, w, why)
             {
                 return breach(fold, c, why);
             }
@@ -1012,13 +1012,15 @@ fn auto_replace(fold: &ReleaseFold, w: &World) -> Option<Action> {
 /// does not justify a shorter wait.
 pub const OVERRIDE_SETTLE: u64 = 60_000;
 
-/// Whether this read of `script`'s deployment shows that the step's gate cannot have judged N+1: the deployment lacks a
-/// version of the step's `split`, or, for the Workflows probe (a version override, `gate::judge_probe`), it is younger
-/// than `OVERRIDE_SETTLE`. A deployment the API did not answer for is not proof either way, so it counts as read.
-fn unread(script: Script, split: &Split, w: &World) -> bool {
+/// Whether this read of `script`'s deployment shows that the step's breach `why` cannot have judged N+1: the deployment
+/// lacks a version of the step's `split`, or the breach is a probe's through a version override (`GATE_PROBE`: the
+/// Workflows day's `gate::judge_probe`, a front or MCP roll's `gate::judge_front_probe`) and the deployment is younger
+/// than `OVERRIDE_SETTLE`. A count breach (`GATE_ERRORS`) read real answers by the version that ran them, so it is taken
+/// at once. A deployment the API did not answer for is not proof either way, so it counts as read.
+fn unread(script: Script, split: &Split, w: &World, why: &str) -> bool {
     let Some(d) = w.deployments.get(&script) else { return false };
     let lacks = split.iter().any(|(v, _)| !d.split.iter().any(|(x, _)| x == v));
-    lacks || (script == Script::Workflows && w.now.0 < d.created.0.saturating_add(OVERRIDE_SETTLE))
+    lacks || (why.starts_with(GATE_PROBE) && w.now.0 < d.created.0.saturating_add(OVERRIDE_SETTLE))
 }
 
 /// A gate breach on a forward step: the intent's first pre-signed undo not yet committed, or, for an intent that

@@ -17,7 +17,10 @@
 //!   mismatch: an override is ignored silently when its version is not in the
 //!   current deployment. Each mismatch is logged as an alarm (`console_error`) and counted. The header is taken off
 //!   the client's response unless the client asked for it with `x-graftyard-report-version`, so no client response
-//!   changes.
+//!   changes. Such a request also gets this front's own version as `x-graftyard-front-version`.
+//! - **The front probe.** `graft-ops` judges a `FrontRoll`'s N+1 by calling it over its `FRONT` binding with a version
+//!   override, `x-graftyard-report-version` and `x-graftyard-probe` (`graftyard_release::gate::judge_front_probe`,
+//!   F349). A request with `x-graftyard-probe` is served as any other but adds nothing to `GATE_ERRORS`' counts.
 //! - **`GATE_ERRORS`'s input.** Each answer is counted by the version it reported, under the script that answered and
 //!   under this front's own version (`graftyard_release::gate::count`): answers and 5xx, calls whose binding threw,
 //!   and answers with no version, which alarm. At most every `FLUSH_MS`, beside a request, the isolate sends what it
@@ -154,6 +157,8 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
         _ => ("EDGE", EDGE_VERSION_HEADER),
     };
     let report = req.headers().has(REPORT_HEADER)?;
+    // `graft-ops`' front probe (F349) is judged on its own answers, so it adds nothing to the `GATE_ERRORS` counts.
+    let probe = req.headers().has(gate::PROBE_HEADER)?;
     let fwd = req.clone_mut()?;
     fwd.headers().set(FRONT_HEADER, "1")?;
     let _ = fwd.headers().delete(OVERRIDE_HEADER);
@@ -163,12 +168,16 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
     let res = match env.service(binding)?.fetch_request(fwd).await {
         Ok(r) => r,
         Err(e) => {
-            count(&env, &ctx, &sites, to, None, None);
+            if !probe {
+                count(&env, &ctx, &sites, to, None, None);
+            }
             return Err(e);
         }
     };
     let ran = res.headers().get(version_header)?;
-    count(&env, &ctx, &sites, to, ran.as_deref(), Some(res.status_code()));
+    if !probe {
+        count(&env, &ctx, &sites, to, ran.as_deref(), Some(res.status_code()));
+    }
     let bad = mismatch(pin, ran.as_deref());
     // F318: each alarm below also pages, once per isolate per script, pin and version (`view::front_alarm`).
     let script = if to == Script::Mcp { "graft-mcp" } else { "edge" };
@@ -207,6 +216,10 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
         headers.set("x-graftyard-front-pin", &pin.map(|v| v.to_string()).unwrap_or_else(|| "none".into()))?;
         headers.set("x-graftyard-front-alarm", if bad { "1" } else { "0" })?;
         headers.set("x-graftyard-front-view", &view::brief())?;
+        // This front's own version, which a `FrontRoll`'s probe judges (`gate::judge_front_probe`).
+        if let Some(v) = own_version(&env) {
+            headers.set(gate::FRONT_VERSION_HEADER, &v)?;
+        }
         let status = res.status_code();
         return Ok(Response::from_body(res.body().clone())?.with_status(status).with_headers(headers));
     }

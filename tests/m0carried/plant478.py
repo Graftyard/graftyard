@@ -42,7 +42,7 @@ MUTANTS = [
      '    let lacks = split.iter().any(|(v, _)| !d.split.iter().any(|(x, _)| x == v));',
      '    let lacks = false;', W),
     ("a probe breaches inside OVERRIDE_SETTLE", OPS,
-     '    lacks || (script == Script::Workflows && w.now.0 < d.created.0.saturating_add(OVERRIDE_SETTLE))',
+     '    lacks || (why.starts_with(GATE_PROBE) && w.now.0 < d.created.0.saturating_add(OVERRIDE_SETTLE))',
      '    lacks', W),
     ("R0 recorded at install gives no running release, so the Workflows day carries no undo", 'crates/release/src/group.rs',
      '                        self.rolled.insert(*s, u.release);', '', W),
