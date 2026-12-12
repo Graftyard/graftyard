@@ -1,0 +1,10 @@
+2026-12-12T03:01:20Z
+4e258e760
+graft-m2b today $0.29, vault account today $0.0; the row $0.29 (stop $3); now 03:01 (hard stop 05:18)
+  graft-m2b-vault13: created in ENAM
+  graft-m2b-vault13: lock rules 5 (35 days on feed/, entries/, snapshot/, pack/, stripped/)
+  graft-m2b-vault13: release b65b69b66e378374f0d882537371ef9db2757a9f39ad345cd3daa0f208a2dc57 deployed, crons ["* * * * *", "*/1 * * * *"], export token jti 01M9M35D8XC0HB0Z7K6A42VH6V scope install holder "vault" exp 1797217283 (2 days)
+vault init exit 0
+{"lock": 200, "errors": [], "rules": [{"prefix": "entries/", "id": "vault-entries-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "feed/", "id": "vault-feed-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "pack/", "id": "vault-pack-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "snapshot/", "id": "vault-snapshot-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}, {"prefix": "stripped/", "id": "vault-stripped-35d", "enabled": true, "condition": {"type": "Age", "maxAgeSeconds": 3024000}}]}
+graft-m2b today $0.29, vault account today $0.0; the row $0.29 (stop $3); now 03:01 (hard stop 05:18)
+lock rules: 5, stripped/ included

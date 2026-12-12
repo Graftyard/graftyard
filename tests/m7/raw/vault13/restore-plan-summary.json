@@ -1,0 +1,1 @@
+{"chains":4030,"stuck":[{"chain":"repo:65570","stuck":"entry 24 lost its inline packs to GC and no snapshot below the cutoff is past it","first":1,"index":69}],"burst_chains_held":30,"row_repo":{"first":97,"index":108,"stuck":null}}
