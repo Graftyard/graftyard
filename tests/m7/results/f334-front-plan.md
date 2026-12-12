@@ -588,6 +588,43 @@ transfers at 4/s did not show this (84 to 701 ms). The site logs do not show whe
 the alarm, the first entry's apply, or the client bound. The next hosted transfer needs the new leader's own lines,
 such as its site's logs 10 s at a time, as the fronts' logs are kept.
 
+### F361's rerun (2026-12-12): line (a) passed, and the 10 s moved to the second entry
+
+Phase 3's one restart under ruling 4 (harness cause), on a fresh graft-m7cal from `3954f63b`: the same chain and
+`CAL_STEPS=50:90,50:120`, CAL_STOP_LOAD 4.5, `transfer.mjs` on the members' clock started once outside any restarting
+service, the per-leadership phase stat (`leadPhases`, F361), the sites' logs from the load's start 10 s at a time, and
+the `voters` step before `down`. Spend $3.60; torn down 18:55:15Z with an empty read-back. Raw:
+`tests/m7/raw/f334-p3/hosted2/`.
+
+| Line | Result |
+| --- | --- |
+| 3. Phase 3 (a): election to first answer from the new leader, 2 s or less | met on 2 of 2: first answer 988 and 882 ms after the transfer began, 82 and 27 ms before `transfer.mjs` first saw the new leader (`afterLedMs` -82, -27), both direct; 0 answers through the old front after the election |
+| `dup` on every voter | 0, 0, 0 |
+| 2. Read: first-read `rtt` p50 | 80 ms (p90 279), 254 reads; `arrive` 1,354 ms p50, offset 1,314 ms |
+| Answered | step 1 (90 s, no transfer) 41.1/s of 50, 506 503s; step 2 (two transfers) 25.1/s, 2,674 503s, all shed |
+
+Each leadership's phases, ms after its election on its own clock (`voters.jsonl`):
+
+| Term | Leader | `Noop` ready | First cut (cmds) | Its reads | First `Events` committed |
+| --- | --- | --- | --- | --- | --- |
+| 3 | site 1, by transfer | 116 | 184 (1) | 127 ms, 3 chains | 731 |
+| 4 | site 0, back home | 123 | 3,587 (1) | 1,000 ms, 3 chains | 5,052 |
+| 5 | site 1, by transfer | 240 | 433 (1) | 237 ms, 3 chains | 453 |
+| 6 | site 0, back home | 206 | 503 (1) | 49 ms, 3 chains | 2,260 |
+
+**The first entry is now one command; the wide batch is the second.** Each new leader's first cut took one command, so
+line (a) passed. The batch behind it took the backlog: on site 1 in term 3, entry 5012 read 102 chains (answered 3.0 s
+after the election) and 5013 read 416 (posted at +3.0 s, answered at +17.8 s, the slowest read 14.8 s). Site 0 back
+home read 137 then 495 (answered at +6.4 s and +9.3 s). Every read's callee took at most 250 ms and almost none
+hedged, so the time is between the new leader's posts and its callees' handlers, as on entry 4925. The `step` field
+splits it: in 5013 the 253 reads that found a cached leader answered p50 12.1 s and the 163 that walked the bootstrap
+members p50 2.2 s, so the cache is not what saves a read; the number of reads leaving one isolate at once is the
+[inference] (steady state before the transfer: a median of 37 reads an entry, answered within 484 ms p50). Line (a) as
+written measures the first answer only, so it passes while the term still stalls for 15 s behind its second entry.
+
+**The noFront hand-off.** The edge logged 311 `noFront` answers; the fronts shed in 40 (site a) and 30 (site b) lines.
+F361's second problem stands as filed.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
