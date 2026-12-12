@@ -217,6 +217,8 @@ impl Api {
             ops::ring_check_upload(&one["result"], &keys).map_err(|e| format!("{name}: {e}"))?;
         }
         let meta = ops::upload_metadata(&one["result"], main, tag, Some(s));
+        #[cfg(feature = "test-faults")]
+        let meta = f348_bug(meta, s, modules);
         let form = web_sys::FormData::new().map_err(|e| format!("{e:?}"))?;
         form.append_with_str("metadata", &meta.to_string()).map_err(|e| format!("{e:?}"))?;
         for (n, b) in modules {
@@ -230,6 +232,20 @@ impl Api {
         }
         self.api(Method::Post, &format!("/workers/scripts/{name}/versions"), Some(form.into()), false).await.map(|_| ())
     }
+}
+
+/// F349's hosted row (test-faults builds only): a front upload whose modules include `f348.js` gets F348's bug back, the
+/// `EDGE` binding's `{"ssh": true}`, so the edge takes every request through that front as an SSH front's and answers
+/// 404 off git's paths, as graft-m7h's attempt 7 front did. `binding_props` no longer sets it (F348's fix).
+#[cfg(feature = "test-faults")]
+fn f348_bug(mut meta: Value, s: Script, modules: &[(String, Vec<u8>)]) -> Value {
+    if s == Script::Front && modules.iter().any(|(n, _)| n == "f348.js") {
+        for b in meta["bindings"].as_array_mut().into_iter().flatten().filter(|b| b["name"] == "EDGE") {
+            b["props"] = json!({ "ssh": true });
+        }
+        console_log!("graft-ops upload: f348.js, so the front's EDGE binding carries F348's {{ssh: true}}");
+    }
+    meta
 }
 
 pub struct Live<'a> {
@@ -435,7 +451,12 @@ impl<'a> Live<'a> {
             answers.push(a);
         }
         let g = gate::judge_front_probe(script, n1, &answers);
-        console_log!("graft-ops gate {script:?}: probes of N+1 {n1} {answers:?} -> {g:?}");
+        // Each answer's status, versions and body length; a breach's why carries the body's start.
+        let brief: Vec<_> = answers
+            .iter()
+            .map(|a| a.as_ref().map(|a| (a.status, a.version.clone(), a.edge.clone(), a.body.len())))
+            .collect();
+        console_log!("graft-ops gate {script:?}: probes of N+1 {n1} {brief:?} -> {g:?}");
         g
     }
 
@@ -644,11 +665,12 @@ impl Exec for Live<'_> {
         }
         if let (Some(roll), Some(c)) = (gate::roll_versions(fold), fold.current.as_deref()) {
             let g = self.errors_gate(fold, c, roll).await;
-            let probe = match gate::front_probe_version(fold) {
-                Some((script, n1)) => self.front_probe(script, n1).await,
-                None => None,
-            };
-            return gate::with_probe(probe, floor_override(self.env, g));
+            let Some((script, n1)) = gate::front_probe_version(fold) else { return floor_override(self.env, g) };
+            let probe = self.front_probe(script, n1).await;
+            let count = floor_override(self.env, g);
+            let g = gate::with_probe(probe.clone(), count.clone());
+            console_log!("graft-ops gate {script:?} roll: probe {probe:?} count {count:?} -> {g:?}");
+            return g;
         }
         if let Some(n1) = gate::workflows_version(fold) {
             return self.probe_gate(n1).await;

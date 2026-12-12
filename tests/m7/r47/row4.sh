@@ -32,6 +32,11 @@ STEPS="start keys image tf init sites genesis ops front vault r0 seal enable4 r1
 # before the roll (meta0); R1 changes only front/, so roll4 is one FrontRoll; then f348's gated journeys. $3 stop.
 LIMIT=5
 [ "$BM7SH_ROW" -ge 11 ] && { STEPS="start keys image tf init sites genesis ops front r0 seal enable4 meta0 r1 roll4 f348 pagescan"; LIMIT=3; }
+# R47_ATTEMPT=13 and up is F349's hosted row (the lead's GO of 2026-12-12): F348's chain to R1, then step 1 (R1 carries
+# F348's bug: a probe breach at 1%, a page, an Abort to R0) and step 2 (R2, a correct front, passes on the probe).
+# $5 on the row, and the chain tears down 3 h after it started, whatever it is doing.
+DEADLINE=""
+[ "$BM7SH_ROW" -ge 13 ] && { STEPS="start keys image tf init sites genesis ops front r0 seal enable4 meta0 r1 f349a f349b pagescan"; LIMIT=5; DEADLINE=${DRILL_DEADLINE:-10800}; }
 mark() { echo "$(date -u +%FT%TZ) $*" | tee -a "$O/marks.log"; }
 phase() {
   if [ -n "${DRILL:-}" ]; then
@@ -82,13 +87,13 @@ chain)
   fi
   # The supervisor restarts an exited service: an ended chain idles instead of starting again.
   [ -f "$O/chain.ended" ] && { [ -f "$O/idle" ] || { mark "chain: already ended; idle"; touch "$O/idle"; }; exec sleep infinity; }
-  rm -f "$O/stop.request"; touch "$O/chain.started"
+  rm -f "$O/stop.request"; touch "$O/chain.started"; c0=$(date +%s)
   killtree() { local c; for c in $(pgrep -P "$1"); do killtree "$c"; done; kill -KILL "$1" 2>/dev/null; }
   trap 'exit 143' TERM HUP INT
   trap 'rc=$?; mark "chain: exit $rc, tearing down"; bash "$0" down; mark "chain: down exit $?"; touch "$O/chain.ended"' EXIT
   for s in $STEPS; do
     case $s in
-      image | ops | genesis) max=5400 ;; roll4) max=$((12 * 3600)) ;; r1 | r0 | actions) max=3600 ;; *) max=1800 ;;
+      image | ops | genesis) max=5400 ;; roll4) max=$((12 * 3600)) ;; r1 | r0 | actions | f349a) max=3600 ;; f349b) max=7200 ;; *) max=1800 ;;
     esac
     max=${DRILL_MAX:-$max}
     if [ "$s" != start ] && [ "$s" != keys ]; then
@@ -105,6 +110,7 @@ chain)
         if over "${sp/unknown/0}"; then mark "chain: \$$sp during $s, killed"; killtree $pid; wait $pid; exit 3; fi
       fi
       [ $(( $(date +%s) - t0 )) -ge "$max" ] && { mark "chain: $s ran past $max s, killed"; killtree $pid; wait $pid; exit 7; }
+      [ -n "$DEADLINE" ] && [ $(( $(date +%s) - c0 )) -ge "$DEADLINE" ] && { mark "chain: $DEADLINE s since the chain started, killed during $s"; killtree $pid; wait $pid; exit 9; }
     done
     wait $pid; rc=$?; echo "$s $rc" >>"$O/results"; mark "chain: $s exit $rc"
     [ $rc = 0 ] || exit $rc
