@@ -3,7 +3,8 @@
 `workers/front/src/lib.rs`, `fetch`; `decisions/DECISIONS.md`, "`front-probe`"): a probe that takes F348's 404, one that
 takes N's version, one that takes a meta that never reached the edge, a quiet roll's starved count left starved after a
 probe pass, a front probe's breach taken inside `OVERRIDE_SETTLE`, a front from before the version report read as
-`Pending`, which would hold its roll forever, a short probe that hides a count breach, a probe with no `User-Agent`, and a front that
+`Pending`, which would hold its roll forever, a short probe that hides a count breach, a probe with no `User-Agent`, a log that labels a breach left unread
+inside `OVERRIDE_SETTLE` as a breach, and a front that
 counts its probes in `GATE_ERRORS`. The last runs tests/frontprobe (it builds the front, about a minute). Uses plant121's `run`. Run from the repository root:
 
     python3 tests/m0carried/plant486.py          # every mutant
@@ -40,6 +41,9 @@ MUTANTS = [
      '', T),
     ("the probe sends no User-Agent, so the edge answers GHES's 403 (attempt 14)", G,
      '        ("user-agent", PROBE_USER_AGENT.to_string()),\n', '        ("x-no-user-agent", PROBE_USER_AGENT.to_string()),\n', T),
+    ("the log labels a breach left unread inside OVERRIDE_SETTLE as a breach (attempt 15)", OPS,
+     '    } else if why.starts_with(GATE_PROBE) && now.0 < d.created.0.saturating_add(OVERRIDE_SETTLE) {',
+     '    } else if why.starts_with(GATE_PROBE) && now.0 < d.created.0 {', T),
     ("graft-front counts its probes in GATE_ERRORS", 'workers/front/src/lib.rs',
      '    if !probe {\n        count(&env, &ctx, &sites, to, ran.as_deref(), Some(res.status_code()));\n    }\n',
      '    count(&env, &ctx, &sites, to, ran.as_deref(), Some(res.status_code()));\n', BED),

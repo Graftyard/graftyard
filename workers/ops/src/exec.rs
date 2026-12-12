@@ -262,11 +262,20 @@ pub struct Live<'a> {
     kill_after: Option<usize>,
     /// `EXEC_PAGED`, taken for this run and put back on drop.
     paged: BTreeMap<String, u64>,
+    /// Each script's deployment as this run last read it, which `ops::run` does before the gate, for `gate_label`.
+    deps: BTreeMap<Script, Deployment>,
 }
 
 thread_local! {
     /// When this isolate last sent each executor page, by key (`Exec::paged`).
     static EXEC_PAGED: std::cell::RefCell<BTreeMap<String, u64>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+impl Live<'_> {
+    /// A gate verdict as the log shows it: a breach `graft-ops` leaves unread says so (`ops::gate_label`).
+    fn label(&self, s: Script, n1: VersionId, g: &Gate) -> String {
+        ops::gate_label(g, n1, self.deps.get(&s), Timestamp(now_ms()))
+    }
 }
 
 impl Drop for Live<'_> {
@@ -342,6 +351,7 @@ impl<'a> Live<'a> {
             token_slot: deploy_slot,
             executor: seed(env, "EXECUTOR_KEY").await?,
             paged: EXEC_PAGED.with(|p| std::mem::take(&mut *p.borrow_mut())),
+            deps: BTreeMap::new(),
             // A drain key is needed only at a site day's drain and undrain; a missing one fails those steps alone.
             drain: seed(env, "DRAIN_KEY").await.ok(),
             #[cfg(feature = "test-faults")]
@@ -406,7 +416,10 @@ impl<'a> Live<'a> {
             answers.push(a);
         }
         let g = gate::judge_probe(n1, &answers);
-        console_log!("graft-ops gate workflows: probes of N+1 {n1} {answers:?} -> {g:?}");
+        console_log!(
+            "graft-ops gate workflows: probes of N+1 {n1} {answers:?} -> {}",
+            self.label(Script::Workflows, n1, &g)
+        );
         g
     }
 
@@ -454,7 +467,8 @@ impl<'a> Live<'a> {
             .iter()
             .map(|a| a.as_ref().map(|a| (a.status, a.version.clone(), a.edge.clone(), a.body.len())))
             .collect();
-        console_log!("graft-ops gate {script:?}: probes of N+1 {n1} {brief:?} -> {g:?}");
+        let label = g.as_ref().map_or("None".into(), |g| format!("Some({})", self.label(script, n1, g)));
+        console_log!("graft-ops gate {script:?}: probes of N+1 {n1} {brief:?} -> {label}");
         g
     }
 
@@ -645,7 +659,9 @@ impl Exec for Live<'_> {
     }
 
     async fn deployment(&mut self, s: Script) -> std::result::Result<Deployment, String> {
-        self.api.deployment(s).await
+        let d = self.api.deployment(s).await?;
+        self.deps.insert(s, d.clone());
+        Ok(d)
     }
 
     /// A site day's gate from the site's `gate` object (`graftyard_release::gate::judge_site`), N+1's version against
@@ -667,7 +683,10 @@ impl Exec for Live<'_> {
             let probe = self.front_probe(script, n1).await;
             let count = floor_override(self.env, g);
             let g = gate::with_probe(probe.clone(), count.clone());
-            console_log!("graft-ops gate {script:?} roll: probe {probe:?} count {count:?} -> {g:?}");
+            console_log!(
+                "graft-ops gate {script:?} roll: probe {probe:?} count {count:?} -> {}",
+                self.label(script, n1, &g)
+            );
             return g;
         }
         if let Some(n1) = gate::workflows_version(fold) {
