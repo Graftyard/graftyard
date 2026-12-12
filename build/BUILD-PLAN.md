@@ -2457,9 +2457,9 @@ Added by the lead (T-01a17bda, 2026-12-03) for `decisions/OPEN-QUESTIONS.md`, F2
 - **Clauses 2 to 6 passed on vault9 and vault10** (`tests/m7/results/bf87-vault-9.md`, `tests/m7/results/bf87-vault-10.md`): the backlog drains, a resumed copy matches its source, the chain's GC state comes from the backfill, the strip, and the extras stay down. vault10's 18 held-back strips wait on GC by design.
 - **The try rule and clause 1 passed on vault13** (`tests/m7/results/bf87-vault-13.md`), the confirmation row for `vault-copy-cron` (`decisions/DECISIONS.md`). No owed turn went more than 2 working copy passes untried, against a limit of 10, under the same 30-chain burst that went 10 to 12 on vault12 (`tests/m7/results/bf87-vault-12.md`). All 278 invocations of both crons ended `ok`. vault10 to vault12 failed the try rule on the single-invocation design (`tests/m7/results/bf87-vault-budget.md`).
 
-**BF-87 is not closed.** **Left:**
-- **The refold read.** BF-87's "every fold still rebuilds from genesis with the same digests" is partial: the leader's digests passed, but the fold audit's independent refold was never read before the $2 stop (`tests/m7/results/bf87.md`). It needs a read on a chain whose inline objects were collected and stripped.
-- **The 35-day lock read, due 2027-01-12.** BF-87's bucket `graft-m2b-vault` stays under its locks until then (`tests/m7/results/bf87.md`, "What stays").
+**The refold read passes (2026-12-12, $0, `tests/m7/results/bf87.md`, "Install side").** BF-87's "every fold still rebuilds from genesis with the same digests" was partial on 2026-12-08: the leader's digests passed, but the fold audit's refold was never read before the $2 stop. On `repo:65560`, whose inline entries 20 to 29 GC collected and the archive stripped, a native refold from genesis over its 93 `archive/` objects alone (`crates/git/examples/refold.rs`) gives the leader's digests in both tiers at all 9 indexes read. Site a's fold audit refolded the chain to 344 on 2026-12-12, and all three voters matched.
+
+**BF-87 is not closed.** **Left:** the 35-day lock read, due 2027-01-12. BF-87's bucket `graft-m2b-vault` stays under its locks until then (`tests/m7/results/bf87.md`, "What stays").
 
 **Acceptance.**
 
