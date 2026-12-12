@@ -1965,6 +1965,13 @@ pub struct Host<F: Family> {
     /// ENTRY_SOFT again.
     #[cfg(feature = "test-faults")]
     pub entry_soft: Cell<usize>,
+    /// Test installs, F361's mechanism check (`/stats?wide=N`): every `DepsWanted` also reads N more distinct `names`
+    /// and `tokens` shards, so a leader's batch is wide at any load. `decide` gets only the chains it asked for.
+    #[cfg(feature = "test-faults")]
+    pub wide: Cell<u16>,
+    /// Test installs, F361: dependency reads this isolate has posted and not yet had answered.
+    #[cfg(feature = "test-faults")]
+    pub deps_in_flight: Cell<u32>,
     /// Test installs, F334's `leader-drain` row (`/stats?work=1`): every input logs a `work` line of what it did
     /// (`work_line`) and every reply a `render` line, each in the invocation that runs it, so Workers Logs joins
     /// them to that invocation's `cpuTimeMs`. A reset object logs none.
@@ -2809,6 +2816,10 @@ impl<F: Family> Host<F> {
             arrivals_mem: RefCell::new(Arrivals::default()),
             #[cfg(feature = "test-faults")]
             entry_soft: Cell::new(raft::ENTRY_SOFT),
+            #[cfg(feature = "test-faults")]
+            wide: Cell::new(0),
+            #[cfg(feature = "test-faults")]
+            deps_in_flight: Cell::new(0),
             #[cfg(feature = "test-faults")]
             work_lines: Cell::new(false),
             #[cfg(feature = "test-faults")]
@@ -4726,6 +4737,11 @@ impl<F: Family> Host<F> {
                 let gate = h.clone();
                 async move {
                     let t0 = now_ms();
+                    #[cfg(feature = "test-faults")]
+                    let in_flight = {
+                        gate.deps_in_flight.set(gate.deps_in_flight.get() + 1);
+                        gate.deps_in_flight.get()
+                    };
                     // F354's stand-in: the read leaves behind the writes before it, then waits its batch's delay.
                     #[cfg(feature = "test-faults")]
                     if let Some(ms) = dep_delay {
@@ -4747,6 +4763,8 @@ impl<F: Family> Host<F> {
                     };
                     let got =
                         read_dep_under(joined, install, chain, read, || crate::release::record_for(env, chain)).await;
+                    #[cfg(feature = "test-faults")]
+                    gate.deps_in_flight.set(gate.deps_in_flight.get().saturating_sub(1));
                     let (dep, row) = match &got {
                         Ok((v, _)) => {
                             let bytes = v.get("value").and_then(Value::as_str).and_then(unhex);
@@ -4786,13 +4804,19 @@ impl<F: Family> Host<F> {
                         row["at"] = got.as_ref().ok().map_or(Value::Null, |(v, _)| v["at"].clone());
                         // F361: how the lookup found the group, a cached leader or a walk from a cold isolate.
                         row["step"] = got.as_ref().ok().map_or(Value::Null, |(_, s)| json!(format!("{s:?}")));
+                        // F361's mechanism check: this isolate's dependency reads in flight when this one was posted.
+                        row["inFlight"] = json!(in_flight);
                         row
                     };
                     (dep, row)
                 }
             };
-            let (deps, reads): (Vec<_>, Vec<_>) = each_at_once(&want.chains, one).await.into_iter().unzip();
-            let deps: Vec<_> = deps.into_iter().flatten().collect();
+            #[cfg(feature = "test-faults")]
+            let chains = wide_chains(&want.chains, h.wide.get());
+            #[cfg(not(feature = "test-faults"))]
+            let chains = want.chains.to_vec();
+            let (deps, reads): (Vec<_>, Vec<_>) = each_at_once(&chains, one).await.into_iter().unzip();
+            let deps: Vec<_> = deps.into_iter().flatten().filter(|(c, _)| want.chains.contains(c)).collect();
             {
                 let mut s = h.stats.borrow_mut();
                 s.dep_reads += 1;
@@ -5712,6 +5736,24 @@ where
     got
 }
 
+/// F361's forced wide batch: `chains`, then `n` more distinct `names` and `tokens` shards not among them, alternating,
+/// so a test leader's dependency reads are as wide as a backlog batch's at any load.
+#[cfg(any(test, feature = "test-faults"))]
+fn wide_chains(chains: &[graftyard_types::ChainId], n: u16) -> Vec<graftyard_types::ChainId> {
+    use graftyard_types::{ChainId, NameShard, TokenShard};
+    let mut out = chains.to_vec();
+    let mut i = 0u16;
+    while out.len() < chains.len() + usize::from(n) && i < graftyard_identity::NAME_SHARDS {
+        for c in [ChainId::Names(NameShard(i)), ChainId::Tokens(TokenShard(i))] {
+            if out.len() < chains.len() + usize::from(n) && !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 /// `read` of every chain, all started at once and awaited together, in `chains` order (`design/DESIGN.md`, "The write
 /// path": "the leader reads each distinct dependency ... once through `fresh`, in parallel").
 async fn each_at_once<T, Fut: std::future::Future<Output = T>>(
@@ -6355,6 +6397,23 @@ mod tests {
         assert!(elect_rows((fr, Term(5), fc), (Role::Follower, Term(5), Index(41)), &none, &first, 600).is_empty());
         let rows = elect_rows((Role::Leader, Term(6), fc), (Role::Leader, Term(6), Index(41)), &none, &first, 700);
         assert_eq!(kinds(&rows), [Elect::FirstCommit as u64]);
+    }
+
+    /// F361's forced wide batch keeps the asked chains first and adds exactly `n` distinct others, skipping any already
+    /// asked.
+    #[test]
+    fn a_wide_batch_adds_n_distinct_chains_after_the_asked_ones() {
+        use graftyard_types::{ChainId, NameShard, TokenShard};
+        let asked = [ChainId::Tokens(TokenShard(0)), ChainId::Names(NameShard(1))];
+        let w = super::wide_chains(&asked, 5);
+        assert_eq!(w[..2], asked);
+        assert_eq!(w.len(), 7);
+        let mut d = w.clone();
+        d.sort();
+        d.dedup();
+        assert_eq!(d.len(), 7, "all distinct: {w:?}");
+        assert_eq!(super::wide_chains(&asked, 0), asked);
+        assert_eq!(super::wide_chains(&[], 420).len(), 420);
     }
 
     /// F361's phase row: a win opens it, the Noop's commit is `ready`, only the term's first cut, want and `Events`

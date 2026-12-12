@@ -1901,6 +1901,11 @@ impl<F: Family> Routes<F> {
                     self.host.disk.set(d);
                     self.host.disk_free_at.set(0);
                 }
+                // F361: `wide=N`, every dependency read batch N chains wider (`Host::wide`); `wide=0` turns it off.
+                #[cfg(feature = "test-faults")]
+                if let Ok(w) = crate::registry::query(&url, "wide") {
+                    self.host.wide.set(w.parse().unwrap_or(0));
+                }
                 // `entry=max`, `entry=soft`, or `entry=<bytes>`: where the leader stops filling an entry
                 // (`Host::entry_soft`).
                 #[cfg(feature = "test-faults")]
