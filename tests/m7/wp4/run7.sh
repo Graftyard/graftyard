@@ -140,11 +140,18 @@ siteday)
   timeout 900 node workers/site/deploy.mjs "$K/sites.json" --skip-build --anchor "$K/install.toml" --image "$(cat "$K/image")" --ssh-off --test-faults \
     --insights "$(store)/$P-INSIGHTS_APP_KEY_A" --edge-origin "$GRAFT_EDGE" --var GRAFTYARD_SPLIT_KEEP=1 --var GRAFTYARD_LAST_PUSH=1 \
     ${SHARD_INSTANCE:+--var "SHARD_INSTANCE=$SHARD_INSTANCE"} >"$L/siteday.log" 2>&1; e=$?
-  tail -n 3 "$L/siteday.log" | scrub | cut -c1-250; exit $e
+  tail -n 3 "$L/siteday.log" | scrub | cut -c1-250; [ $e = 0 ] || exit $e
+  # F334's calibration row (`tests/m7/results/f334-front-plan.md`): FRONTS=1 deploys each site's `<site>-front` script
+  # in the same site day, before the edge binds them (`genesis` and `ops` pass `--fronts`), at FRONT_WINDOW_MS if set.
+  if [ -n "${FRONTS:-}" ]; then
+    timeout 900 node workers/groupfront/deploy.mjs "$K/sites.json" --test-faults ${FRONT_WINDOW_MS:+--var "FRONT_WINDOW_MS=$FRONT_WINDOW_MS"} \
+      >"$L/fronts.log" 2>&1 || { tail -n 5 "$L/fronts.log" | scrub; exit 1; }
+    echo "fronts deployed: $(jq -r '[.[] | select(.link.https == null) | .script + "-front"] | join(" ")' "$K/sites.json")"
+  fi
   ;;
 genesis)
   (cd "$K" && "$G" --config install.toml genesis --out genesis.unsigned --release-key release.pub --offline-keys && "$G" sign genesis.unsigned --out genesis.signed --key customer.key) 2>&1 | tail -n 2 || exit 1
-  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults --anchor "$K/install.toml" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge.log" 2>&1 || { tail -n 5 "$L/edge.log" | scrub; exit 1; }
+  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge.log" 2>&1 || { tail -n 5 "$L/edge.log" | scrub; exit 1; }
   echo "edge deployed"
   ;;
 install)
@@ -188,7 +195,7 @@ mint)
   ;;
 ops)
   twice node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
-  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
+  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
   edgecheck || exit 1
   echo "ops and the edge with --ops deployed"
   ;;
@@ -282,6 +289,14 @@ logs)
   # Every script's Workers Logs since the row started (LOG_FROM), before anything is deleted.
   mkdir -p "$L/logs"; to=$(date -u +%FT%TZ); from=${LOG_FROM:-$(cat "$K/start.iso" 2>/dev/null || date -u -d "-45 min" +%FT%TZ)}
   for s in edge site-a site-b site-c; do timeout 600 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/$s.jsonl" & done
+  # FRONTS=1: each front's `frontBatch` and `frontOutcomes` lines, 10 s at a time from the load's start so the cap of
+  # 2,000 a query keeps every one at 50/s.
+  if [ -n "${FRONTS:-}" ]; then
+    cf=$(grep -m1 '"start"' "$K/row/cal.jsonl" 2>/dev/null | jq -r .at); cf=${cf:-$from}
+    for s in site-a-front site-b-front site-c-front; do
+      timeout 900 python3 tests/m7/wp4/logs.py "$cf" "$to" "$P-$s" "$L/logs/$s.jsonl" 10000 &
+    done
+  fi
   # The shards' /validate events alone, 10 s at a time, so the cap of 2,000 a query keeps every one (`valsteps.py`).
   for s in site-a site-b site-c; do
     timeout 900 python3 tests/m7/wp4/logs.py "$from" "$to" "$P-$s" "$L/logs/validate-$s.jsonl" 10000 /validate &

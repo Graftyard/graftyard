@@ -14,7 +14,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const HOLD_MS = Number(process.env.HOLD_MS ?? 500), FLOOR = Number(process.env.FLOOR ?? 32);
 const KEEP = ["commitMs", "queueMs", "queueSlotMs", "queuePostMs", "heldAtAppend", "cycleMs", "roundMs", "confirmMs",
   "confirmSplit", "depsMs", "appendMs", "applyMs", "entries", "commands", "inputWait", "clientBound", "wasmMemMb",
-  "admission", "shedReads", "foldReads"];
+  "admission", "shedReads", "foldReads", "inbound"];
 const done = () => existsSync(marks) && /chain: (down|done|exit)/.test(readFileSync(marks, "utf8"));
 const started = () => existsSync(marks) && /chain: cal/.test(readFileSync(marks, "utf8"));
 

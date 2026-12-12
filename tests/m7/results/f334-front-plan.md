@@ -86,7 +86,7 @@ bed"). It proves the wiring, the handler counts and the CPU half. The calibratio
 | --- | --- | --- | --- | --- |
 | 0. Design and bed | The DESIGN and DECISIONS edits below; `scripts/cost.py` for the fronts' requests and duration; `tests/frontbed/` as fullbed plus a second workerd with an empty front script; a baseline of today's build | Today's build on the two-process bed matches F0 and F1 (one term, answered share within 5 points). `cpumain.sh` reads each process's main thread separately | A harness that runs both scripts in one process shows one thread at the sum of the two, so the per-process CPU check fails | 3 |
 | 1. Pass-through front | `GroupFront` class and script, `FRONT_<site>` bindings on the edge, routing by the cached leader, fallback to `commit_hedged`. Each command sent as its own `/commit` and held as the edge holds it today (no batching yet) | F1's knobs at 4/s through the front: (a) one term, at least 90% answered; (b) **hard line:** the edge's body for every 2xx through the front equals the edge's render of the leader's own outcome for that request id, read afterwards; (c) **hard line:** zero BF-12 `dup` rows; (d) the front reset every 30 s by a test fault: every command answered, the clients' acknowledged comments all read back, zero `dup` | A front that mints a new request id on re-send makes `dup` rows; one that answers before the leader's outcome fails (d)'s read-back; one with no fallback 503s while reset | 5 |
-| 2. Batching | Batched `/commit_many` per FRONT_WINDOW (50 to 100 ms), the per-command relay of `results`, the fallbacks to `/commit`, and the front's own admission | (a) At 4/s on F1's knobs: the leader's open client-marked handlers (`clientBound.open`) at p99 4 or fewer, against hundreds without the front; answered at least F1's 100%; the (b) and (c) hard lines of phase 1 still hold. (b) At 8/s, the rate where today's build moved leadership 10 times with 49% 503s on this bed: one term, at least 90% answered, the leader's main thread under 95%. (c) Both windows (50 and 100 ms) at 8/s; the plan keeps the one with the higher answered share | A front that still holds one leader call per command keeps `clientBound.open` in the hundreds. One that drops or reorders a batch's results fails the byte line. One that never flushes a partial window stalls at 4/s | 7 |
+| 2. Batching | Batched `/commit_many` per FRONT_WINDOW (50 ms), the per-command relay of `results`, the fallbacks to `/commit`, the front's own admission, and one held `/outcome` per leader for the window's `admitted` tickets (the lead's rerun ruling, 2026-12-12) | (a) At 4/s on F1's knobs: the leader's open client-marked handlers (`clientBound.open`) at p99 4 or fewer, every command answered, the byte and `dup` hard lines of phase 1 held. (b) At 8/s: one term, at least 90% answered, `clientBound.open` p99 under 20. The leader's main thread is information only on this bed: the edge shares its process, and the no-front control sat at 95% at 8/s. The calibration row judges CPU and the flip | A front that still holds one leader call per command keeps `clientBound.open` in the tens. One that drops or reorders a batch's results fails the byte line. One that takes an unresolved older ticket as done fails the read-back line. One that never flushes a partial window stalls at 4/s | 7 |
 | Calibration row (hosted, after phase 2) | Phase 2's build on graft-m7cal's shape, 50/s for 90 s on a 0.45 GB member | Pass lines below. **On a failed flip, stop and bring the lead the trace before phase 3** | | 0.5 |
 | 3. Leader moves and failures | The front follows the leader to its new site: it answers `noFront` when the leader is elsewhere, and the edge re-routes. Re-sends on `NotLeader`. Simulator: a client model through a front in `crates/raft/tests/sim.rs`, with a front reset mid-batch, a leader change under a front and a front on a lost site, over the 2,000-seed sweep. Lifeboat and evaluation keep the front off, so the edge goes direct | (a) Transfer the leader every 60 s during a 4/s load: each transfer is followed within 2 s by commands answered from the new leader, and **(hard line)** zero `dup` rows. (b) Stop the front process mid-load: the edge falls back, at least 90% answered over the minute. The simulator's linearizability check passes on every seed | A front that keeps sending to the old leader stalls after a transfer, and the answered share falls under the line. One that re-sends without the id duplicates, and the simulator fails | 5 |
 | 4. Real reads at the 7 GB storage stand-in | No new mechanism. Reads come off the stand-in (`d` off) and run for real, with storage at `c30+1000,a80-700`. The plants for phases 1 to 3 (480 to 482). edgeboot, both modes. evalbed once to show the evaluation bundle unchanged | At 4/s and 8/s: one term, follower transit p99 under 1 s, at least 90% answered, and the leader's real first dependency read reaching its callee within 100 ms p50 (`/deps_log`, `entrytrace.py`), against today's build on the same bed at 8/s | A front that queues commands past their window makes reads fine but answers fall; one that leaves handlers on the leader fails the 8/s line | 3 |
@@ -168,6 +168,257 @@ are a new edge version. Each new `<site>-front` script is a new script on the si
 operations", Site day, both are site-script-version changes, so the calibration row's install takes them in a site day
 before its load.
 
+## Phase 2 on the bed (2026-12-12): batching works, and the 8/s lines fail
+
+**Phase 2 passes at 4/s and fails both 8/s lines.** The front batches as designed, and every 2xx still equals the
+leader's outcome with zero `dup` rows. But at 8/s the leader still holds p50 21 client handlers with the 50 ms window,
+against 23 without the front, and the group changed leader in every 8/s arm. What the leader holds is not the
+batched `/commit` sends. It is each command's own `/outcome` and `/outcome_by_request`, which the window does not
+batch. Raw: `tests/m7/raw/f334-p2/` (`batches.log.gz` holds each window's `frontBatch` line).
+
+| Arm | Terms | Answered | 503 | cmd p50 / p99 ms | Leader open p50 / p99 | Main CPU p50 / p90 | Windows: commands a window p50 / p99 | Byte and dup lines |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P2-4-w50, 4/s, 50 ms | 1 | 1,080 of 1,200 (as P1: the 120 are the mix's 422s) | 0 | 1,874 / 5,230 | 3 / 13 | 67% / 75% | 961: 1 / 3 (230 as `/commit_many`) | pass, read-back 1,200 of 1,200 |
+| P2-8-down, 8/s, no front | 2 | 1,371 of 2,400 (57%) | 791 | 5,358 / 12,705 | 23 / 36 | 95% / 96% | | control |
+| P2-8-w50, 8/s, 50 ms | 3 | 1,623 (68%) | 539 | 7,470 / 15,345 | 21 / 43 | 97% / 98% | 2,227: 2 / 14, at most 28 | pass, 1,664 equal, 124 `moved`, read-back 1,788 of 1,788 |
+| P2-8-w100, 8/s, 100 ms | 6 | 1,123 (47%) | 1,074 | 9,324 / 114,166 | 18 / 217 | 97% / 100% | 1,458: 3 / 36, at most 64 | pass, 1,166 equal, 80 `moved`, read-back 1,246 of 1,246 |
+
+- **(a) at 4/s passes and its handler line fails.** One term, every command answered, but the leader's open client
+  handlers were p99 13, over the line's 4. At 4/s a 50 ms window holds one command three times in four, so there was
+  little to batch.
+- **(b) at 8/s fails.** 68% answered against the 90% line, two leader changes, the main thread at 97%.
+- **(c) keeps 50 ms.** The 100 ms window answered fewer (47%), changed leader five times, and once sent 64 commands
+  in one `/commit_many`. A bigger batch holds its leader call longer (p99 8.0 s against 3.5 s).
+
+**Why the leader still holds its handlers** [measured counts; inference for the mechanism]. Read mid-arm in P2-8-w50,
+term 23's leader had taken 221 `/commit` and 320 `/commit_many` calls since its object started, against 1,352 `/outcome` and
+1,731 `/outcome_by_request`.
+At 8/s a command's commit took p50 4.4 s, past COMMIT_HOLD (1 s). So most results came back `admitted`, and
+`commit_hedged` then asked `/outcome` for each command on its own, held up to 10 s. While a send stayed open it also
+asked `/outcome_by_request` every COMMIT_RECEIPT. Those are one held leader handler a command, exactly what the
+window was meant to remove. The fronts held a mean of 6.3 leader calls for their windows; the rest of the p50 21 is
+per-command outcome calls. The fronts' windows also carried 6,495 commands for 2,400 client commands, because
+`commit_hedged` sends a command again after a shed or a missed receipt, and each goes through a window again. The
+bed's log holds 74 `inbound shed /commit_many` and 42 `inbound shed /commit` lines over the four arms.
+
+**The bed confounds the CPU line.** The members and the edge share port 8851's process, so "main CPU" is edge plus
+members, and the control was already at 95%. Phase 2's CPU line cannot pass on this bed at 8/s whatever the front
+does. The handler and answered lines are the ones that read the front. The lead made the CPU line information only
+on this bed and left CPU and the flip to the calibration row (the phase 2 row above).
+
+**What would fix it.** The lead chose option 1 (2026-12-12), built so it is correct even when tickets resolve out of
+order; "The rerun with one held outcome per leader" below has its results.
+1. **One held outcome per leader, in the front.** A leader commits entries in order, so the front holds one `/outcome`
+   on the newest ticket it is waiting for. When that answers, every older ticket of the same term is done
+   [inference, to check against `Member::outcome` before building], and the front asks for each
+   with `wait_ms: 0`, a call the leader answers without waiting. That is one held handler per front per leader, with
+   no new route or format, so it stays inside the `group-front` decision's no-format-gate line. It also drops the
+   per-command `/outcome_by_request` asks while the front's window holds the send. About 2 to 3 agent days, then
+   the same bed arms.
+2. **`/outcomes`, one held call for many tickets.** The plan's beaten alternative: a new route, a format version and
+   a two-release gate.
+3. **Run the calibration row as built.** Hosted, the edge runs in its own isolates, so the CPU confound goes away.
+   But the per-command outcome calls would hold the hosted leader too, and the row would likely fail as a phase 2
+   defect, not test the flip.
+
+## The rerun with one held outcome per leader (2026-12-12): both lines fail again, and the work stops
+
+**Option 1 fails the 4/s handler line and the 8/s lines, so the work stops under the lead's rule: no third try.**
+The leader-order assumption held on every read: 0 of 1,149 older reads found a ticket still pending. At 4/s the
+leader took no `/outcome_by_request` at all, but its open handlers still reached p99 7 against the line's 4. At 8/s
+the group changed leader five times. After each change, commands fell back to their own path, and the per-command
+outcome calls came back at about the first try's rate. Raw: `tests/m7/raw/f334-p2/P2b-*` (`routes.json` holds each
+voter's route counts since its object started; `batches.log.gz` now also holds the `frontOutcomes` lines).
+
+| Arm | Terms | Answered | 503 | cmd p50 / p99 ms | Leader open p50 / p99 | Main CPU p50 / p90 | Held answers: older reads, early | Byte and dup lines |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P2b-4, 4/s, 50 ms | 1 | 1,080 of 1,200 (the 120 are the mix's 422s) | 0 | 1,720 / 4,635 | 3 / 7 | 67% / 75% | 92: 194 reads, 0 early | pass, 1,080 equal, 120 `moved`, read-back 1,200 of 1,200 |
+| P2b-4-down, 4/s, no front | 2 | 1,080 of 1,200 | 0 | 1,674 / 2,876 | 4 / 10 | 66% / 76% | | control |
+| P2b-8, 8/s, 50 ms | 7 | 1,140 of 2,400 (47.5%) | 1,082 | 24,505 / 70,398 | 10 / 50 | 96% / 99% | 23: 955 reads (p50 28, at most 218), 0 early | pass, 1,422 via the front and 150 direct, 1,101 equal, 67 `moved`, read-back 1,241 of 1,241 |
+
+The leader's calls by route, counted since its object started:
+
+| Arm, leader | `/commit` | `/commit_many` | `/outcome` | `/outcome_by_request` |
+| --- | --- | --- | --- | --- |
+| P2b-4, term 29 (no change) | 735 | 226 | 442 | 0 |
+| P2b-4-down, term 36 | 1,164 | 0 | 485 | 0 |
+| P2b-8, term 35's leader | 322 | 144 | 1,126 | 1,195 |
+| P2b-8, the other former leader | 371 | 217 | 1,075 | 418 |
+| P2-8-w50 (first try), term 23 | 221 | 320 | 1,352 | 1,731 |
+
+- **(a) at 4/s fails its handler line.** One term, every command answered, the byte and `dup` lines held, and no
+  `/outcome_by_request`. But the leader's open handlers were p99 7, over the line's 4, against 10 without the front.
+  The windows held a mean 3.4 leader calls, and at 4/s a 50 ms window still holds one command three times in four,
+  so most sends are a held `/commit` of one command.
+- **(b) at 8/s fails.** 47.5% answered against the 90% line, five leader changes (the members logged 5 step-downs on
+  `CommitErrors`'s rule and 2 on `Confirm`'s), the main thread at 96%. Until the first change, 45 s into the load, the leader held 11 to 14 open
+  handlers, under the line's 20. After it, p50 10 and p99 50.
+- **The per-command outcome calls came back after the changes** [measured counts; inference for the mechanism]. A
+  held wait that finds `NotLeader` or a new term sends each of its commands back to `commit_hedged`'s own `/outcome`
+  under the same request id, as the lead's rule requires, and each `NotLeader` lookup asks `/outcome_by_request`.
+  Per send, term 35's leader took 2.4 `/outcome` and 2.6 `/outcome_by_request` calls, against 2.5 and 3.2 in the first
+  try. So once the group changed leader under load, the front held about as many leader handlers per command as
+  before.
+- **The older reads run one after another.** At 8/s a held answer was followed by p50 28 and at most 218 reads at
+  `wait_ms: 0`, each a leader call in turn, so a ticket near the end waited for every read before it. 150 commands
+  went direct after FRONT_WAIT (61 s) with no answer from their front.
+- **The order held.** No read found an older ticket pending, at either rate. It is used for speed only: the code
+  keeps an unresolved ticket waiting and re-arms on the newest one, and plant481 kills the builds that take an
+  unresolved older ticket as done or drop the term check.
+
+**Where this leaves phase 2.** The front removes the per-command outcome calls only while the leader stays put, and
+on this bed a saturated shared process moves the leader at 8/s. The lead ran the calibration row on this build as a
+diagnostic (2026-12-12): its result is the next section.
+
+## The calibration row on phase 2's build (2026-12-12): one term at 50/s, the handlers fall; read pass line missed, flip not met
+
+**The leader held term 2 at 50/s with p99 15 open handlers, 95.9% of commands were answered, and the leader shed
+nothing: the first hosted 50/s on one term.** A batch's first read reached its callee p50 477 ms after issue, against
+the pass line's 100 ms: **pass line missed, flip not met (477 ms vs 1 s).** `group-front`'s flip is the first read
+still about 1 s late with fewer than 20 open handlers; the read fell from 1,556 ms on the hedge-hold row as the
+handlers fell from p50 about 240 to 9 (the lead's ruling, 2026-12-12). "Where the 477 ms goes" below splits it.
+Raw: `tests/m7/raw/f334-p2/cal/`.
+
+| Line (at 50/s for 90 s) | Pass line | Phase 2's build | Hedge-hold row (no front), 50/s |
+| --- | --- | --- | --- |
+| First read reaches its callee after issue, p50 (`entrytrace.py`'s `arrive`) | 100 ms or less | **477 ms** (p90 646; idle before the load 17) | 1,556 ms |
+| Leader `clientBound.open`, p99 (10 s polls) | under 20 | 15 (p50 9, peak `high` 19) | p50 about 240, at most 298 |
+| Term | holds | term 2 throughout | term 2 |
+| Commands answered | 95% or more | 4,308 of 4,493, 95.9% (185 503s) | 42.5 a second, 318 503s in 45 s |
+
+- **The fallback load did not come back.** Over the load the leader took 152 `/commit`, 1,385 `/commit_many`, 1,175
+  `/outcome` and 14 `/outcome_by_request`: per send, 0.76 `/outcome` and 0.009 `/outcome_by_request`, against 2.4 and
+  2.6 on the bed's P2b-8 and 2.5 and 3.2 on the first try.
+- **The fronts batched.** Site a's front (the leader's site; b and c took no commands) sent 1,485 windows holding 7,204
+  sends, 1,385 of them as `/commit_many`, p50 4 a window, p99 13, at most 20; a window's send held p50 829 ms, p99
+  1,187. The 7,204 sends for 4,493 commands are `commit_hedged`'s re-sends, as in the first try.
+- **The order held hosted too.** 28 held answers read 1,135 older tickets at `wait_ms: 0` (p50 31 a held answer, at
+  most 188), and none was still pending.
+- **The 503s were the front's own shed.** All 185 answered "group front: overloaded", the front's `inbound-bound`
+  answer; the leader shed nothing.
+- **Other read figures, same polls.** A batch's reads took p50 270 ms from their start to the last answer (hedge-hold
+  900 ms), the leader's `/deps_log` rtt p50 125 ms (375 ms), and 127 of 13,500 reads hedged. `arrive` and `back`
+  compare two machines' clocks, as on the trace row; idle they read 17 and -7 ms.
+- **Cost.** $5.17 on the graft-m7cal prefix over three starts, under STOP 9.5, each torn down with an empty read-back
+  (the meter read $0.01 afterwards). The first start stopped at its site day ($0): the account no longer creates
+  key-value-backed Durable Object namespaces (code 10099), so `workers/groupfront/deploy.mjs` now declares `GroupFront`
+  with `new_sqlite_classes`, as `design/DESIGN.md`, "Stack", already lists it. The second stopped in `users` at 900 of
+  960 users ($2.17): `tokens:800` answered "0 of 3 joined" (`claim unanswered`, F158) for about 45 s, past
+  `users.mjs`'s five tries, which now wait about 3 minutes. The third ran the row ($3.00, load $0.49).
+
+### Where the 477 ms goes (2026-12-12, $0, from the row's raw data)
+
+**Most of the 477 ms is not time a read spends in flight. It is the leader's clock running behind the callees' clocks
+under load.** On the leader's clock alone, a batch's first read takes p50 43 ms from post to answer, and the callee
+answers it in 0 ms on its own clock. `arrive` subtracts the leader's `posted` from the callee's handler start, two
+machines' `Date.now()`. A Worker's `Date.now()` is the time of the isolate's last I/O and does not move while a turn
+runs [doc: https://developers.cloudflare.com/workers/reference/security-model/, "Step 1"]. So on a busy leader, the
+`posted` stamp lags real time by however long the leader's turns have run since its last I/O, and `arrive` absorbs
+that lag. Split out with `tests/m7/wp4/readsplit.py`:
+
+| A batch's first read, p50 | Idle | Under load (50/s) | Hedge-hold row under load | Clock | Tag |
+| --- | --- | --- | --- | --- | --- |
+| `arrive`, leader post to callee handler start (the pass line's measure) | 21 ms | **477 ms** (522 on this split's dedupe) | 1,618 ms | two machines | [measured] |
+| Leader post to answer (`rtt`) | 10 ms | **43 ms** (p90 234) | 115 ms | leader only | [measured] |
+| Callee handler start to reply | 0 ms | 0 ms (p90 90) | 0 ms | callee only | [measured] |
+| One leg of the round trip, (rtt − callee) / 2 | 5 ms | **20 ms** (p90 106) | 50 ms | from the two above | [inference: equal legs] |
+| Leader clock behind the callee's, ((arrive) − (answered − reply)) / 2 | 14 ms | **484 ms** (p90 632) | 1,522 ms | both | [inference: equal legs] |
+| Lower bound on that lag, the callee's reply less the leader's `answered` (the reply was sent before it was received) | 6 ms (the idle skew) | **439 ms** (p10 313) | 1,444 ms | both | [measured, no assumption past the idle skew] |
+
+- **The offset is the leader's, not a callee's.** It is about the same for `names`, `tokens` and `authz` callees on
+  three sites (531, 536 and 452 ms over all reads) and is about 14 ms for the same callees idle. A slow callee or link
+  would differ by callee, and a fixed clock skew would not appear only under load. Every loaded read has a callee
+  handler start later than the leader's own `answered` stamp, which is impossible on one true clock [measured, 13,556
+  of 13,556 reads; idle 899 of 1,161, within the 14 ms skew].
+- **The lag is the leader isolate's long turns** [inference]. A frozen clock lags by the CPU run since the isolate's
+  last I/O, so a 440 ms lag means the leader's isolate runs long stretches between I/O under 50/s. Its own CPU is not
+  in this row's data: Workers Logs sampled the busy minute (55 of site a's minutes hit the 2,000-event cap), and
+  `docost.jsonl` gives only the class total, 340 CPU-seconds in 07:20 across all of site a's `Member` objects, the
+  `names`, `tokens` and `authz` members included. The followers' `/raft` transit, leader stamp to follower handler
+  start, is p50 220 to 450 ms under the load against 70 idle, the same lag seen on another route [measured].
+
+So the real time from a batch's issue to its first callee is about 20 ms one way, and the reads' real cost is the
+rest of the leader's path. The leader's own stats (10 s polls, p50 of the polls, against the hedge-hold row's):
+
+| Leader, under 50/s, p50 | Phase 2's build | Hedge-hold row | What it is | Tag |
+| --- | --- | --- | --- | --- |
+| Command admission to its entry's append (`queueMs`) | 594 ms | 3,094 ms | the wait below plus the cut, reads and decide | [measured, leader clock] |
+| of which waiting for the entries ahead (`queueSlotMs`) | 486 ms | 1,809 ms | one entry in flight; each cycle about 206 ms | [measured] |
+| of which its own entry's cut, reads and decide (`queuePostMs`) | 76 ms | 1,362 ms | | [measured] |
+| A batch's reads, start to last answer (`depsMs.all`) | 286 ms | 1,360 ms | 15 to 33 reads, rtt growing p50 16 to 157 ms with issue order | [measured] |
+| Quorum round (`roundMs`) | 166 ms | 334 ms | | [measured] |
+| Command admission to its reply (`commitMs`) | 772 ms | 3,109 ms | | [measured] |
+| Front window send, the `/commit_many` held at the leader (`frontBatch.ms`) | 829 ms (p99 1,187) | | the leader's `commitMs` plus transit | [measured, front clock] |
+| The front's window wait | 50 ms at most | | FRONT_WINDOW | [doc, the code] |
+
+The leader appends one entry about every 206 ms (`cycleMs`), 39 entries and 770 commands each 10 s, so a command
+waits about 2.4 entries (`queueSlotMs` 486) before its own. Each entry's dependency reads hold the entry in flight
+for p50 286 ms, which is most of the cycle. The reads within a batch leave in one turn and come back spread out:
+the 30th read answers p50 157 ms after posting against 50 for the first [measured], the leader's isolate taking
+answers one after another while it runs at about full CPU [inference].
+
+**What touches what.**
+- **Phases 3 and 4 touch none of the remaining time.** Phase 3 is leader moves and failures; it keeps the 50/s term
+  hold across transfers, which this row did not test. Phase 4 runs the real 7 GB reads; it measures them, it does not
+  speed them up. Both are still needed for BF-62's gate, which runs on 7 GB members [inference from the plan].
+- **The `/read_many` reserve touches `depsMs.all`.** One call per shard site per batch instead of 15 to 33 would cut
+  the in-batch spread (157 ms at the 30th read) and the leader's per-answer turns, so `depsMs.all` towards one round
+  trip plus the callee's work [inference]. It would shorten the cycle and with it `queueSlotMs`. The plan's reserve
+  trigger, "reads over 0.3 s with the front in", reads 286 ms p50 here: on the line, not over it.
+- **None touches the leader isolate's turn length or the one entry in flight.** The long turns behind the clock lag,
+  and the cycle's serial shape, which is the design's "one entry in flight" rule (AGENTS.md, Invariants), stay as they
+  are in every phase of this plan. `/read_many` would shorten the turns that take answers back, a part of them only.
+- **The pass line measured the wrong thing for this question.** A cross-clock `arrive` under load mostly measures the
+  leader's turn length. The calibration line should be the leader's own `depsMs.all` or `rtt` (both on its clock),
+  or `arrive` corrected by the idle-calibrated offset. On `rtt` the first read passes the 100 ms line (43 ms).
+
+**The 185 front sheds are the front's admission bound at its floor, not the leader's.** All 185 came between 77.8 s
+and 89.0 s of the load, when the front logged `front inbound shed /commit: 256 client handlers open at limit 256`
+[measured, ten lines]. The front's handlers each held p50 877 ms, p90 4.4 s; in the last 20 s the p90 rose to 11 to
+14 s, while its held-outcome loop read 142 and then 188 older tickets one after another at `wait_ms: 0` (at 83.6 s and
+96.0 s). Each read is a leader call in turn, so the commands answered by those reads waited behind the whole run of
+them [measured timing; the causal link is inference]. The front took 7,387 client calls in 107 s, 69 a second with
+`commit_hedged`'s re-sends; at its mean hold of 1.7 s that is about 118 open on average (Little's law), and about 60
+at the p50 hold of 0.9 s. So:
+- the bound is not too tight for 50/s as such: INBOUND_FLOOR 256 is about twice the mean need;
+- what filled it is the serial older reads in the tail. Reading the older tickets at once (one `wait_ms: 0` call each,
+  joined, as the leader's dependency reads are) would keep the tail near the window send's 1.2 s p99, and about 80
+  open at 69 calls a second [inference];
+- raising the front's floor to INBOUND_MAX (640) would also have admitted all 185 at these tails [inference: the peak
+  front concurrency estimated from Workers Logs start times and walls is about 270], but it would hide the tail, not
+  fix it.
+
+**The lead's ruling (2026-12-12): the phase 2 fix, then phase 3.**
+1. **The phase 2 fix.** The held-outcome loop reads its older tickets OLDER_READS at a time (8 [guess],
+   `crates/lookup/src/front.rs`) instead of one by one. The leader only counts `/outcome` against its bound and never
+   sheds it, but each read is an open handler while it runs, so 188 at once would put the leader's `clientBound.open`
+   back over 20. It is a new change, not a third try of phase 2 as built. Its bed arms judge the byte, `dup` and early
+   lines only ("The phase 2 fix on the bed" below). Its hosted proof rides on phase 3's row, so there is one row, not two.
+2. **The calibration read line changes measure.** The first read is gated on the leader's own post-to-answer time
+   (`rtt`, 100 ms or less p50), and the cross-clock `arrive` stays a reported diagnostic (`decisions/DECISIONS.md`,
+   "`group-front`"). `depsMs` is not the gate: it measures a whole batch, not the first read. The flip ruling on this
+   row stays "not met".
+3. **Phase 3 as planned**, on top of the fix. The term held at 50/s for the first time; phase 3 keeps it through
+   leader moves.
+4. **`/read_many` stays the reserve.** On the leader's clock, reads sit at the trigger (286 ms against 0.3 s). Phase
+   4's real 7 GB reads decide it.
+5. **The leader's turn length is F360** (`decisions/OPEN-QUESTIONS.md`). Nothing in this plan touches it.
+
+### The phase 2 fix on the bed (2026-12-12): byte, `dup` and early lines hold
+
+**Both arms pass the three lines the lead set for the fix: every 2xx equals the leader's own outcome or differs only
+by later comments, zero `dup` rows, and no older ticket read early.** The throughput lines (answered share, open
+handlers, terms) were **not judged**: the bed's members and edge share one process, and its no-front control sat at
+95% main CPU at 8/s, so the bed cannot say what throughput the fix gives (the lead's ruling, 2026-12-12). They are
+recorded below as information. Raw: `tests/m7/raw/f334-p2/P2c-*`.
+
+| Arm | Byte line | `dup` | Read-back | Early | Older reads (held answers: p50, at most) | Not judged: terms, answered, leader open p50 / p99, main CPU p50 |
+| --- | --- | --- | --- | --- | --- | --- |
+| P2c-4, 4/s | pass: 1,080 equal, 120 `moved` (`comments`, `updated_at`), 0 `notDone` | 0 | 1,200 of 1,200 | 0 of 208 | 113 held: p50 1, at most 9 (P2b-4: p50 1, at most 10) | 1 term, 1,080 of 1,200 (the rest the mix's 422s), 3 / 6, 65% |
+| P2c-8, 8/s | pass: 1,026 equal, 56 `moved`, 0 `notDone`; 1,472 via the front, 135 direct | 0 | 1,141 of 1,141 | 0 of 939 | 96 held: p50 5, at most 85 (P2b-8: p50 28, at most 218) | 5 terms, 1,036 of 2,400, 6 / 89, 96% |
+
+The early rate across the phase 2 rows is now 0 of 2,296 older reads on the bed (P2b and P2c) and 0 of 1,135 hosted.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
@@ -175,7 +426,10 @@ before its load.
 - **Guards.** A $10 stop on the meter, an EXIT trap that tears the install down, and a 2 h wall-clock self-teardown.
   Expected $6 to $8.
 - **It passes when** all of these hold at 50/s:
-  - the leader's first dependency read of a batch reaches its callee within 100 ms p50 (1.75 s on the trace row);
+  - a batch's first dependency read is answered within 100 ms p50 of its post, on the leader's clock (`rtt` in
+    `tests/m7/wp4/readsplit.py`; 43 ms on phase 2's row). The callee-clock `arrive` (1.75 s on the trace row, 477 ms
+    on phase 2's) is reported beside it and not gated: under load it measures the leader's frozen clock ("Where the
+    477 ms goes", the lead's ruling, 2026-12-12);
   - the leader's `clientBound.open` is under 20 at p99;
   - term 2 holds with no leader change;
   - at least 95% of commands are answered.
@@ -184,6 +438,30 @@ before its load.
   goes to the lead before phase 3.
 - **Otherwise,** when the open handlers stay at 20 or more, the batching did not take hold hosted. That is a phase 2
   defect to fix before phase 3, not a flip.
+
+### How the calibration row runs (plan for the lead's GO)
+
+- **Install.** A fresh graft-m7cal from phase 2's branch head, as the hedge-hold row ran (`tests/m7/wp4/run7.sh`'s
+  chain, `prep` to `cal` then `down`, 91 minutes and $3.22 on 2026-12-08). Nothing hosted binds `GROUPFRONT_<n>`
+  today, so no existing install can take the row without its own site day, and graft-m3f's production install is not
+  touched.
+- **Its site day carries the fronts.** With FRONTS=1:
+  - `siteday` deploys the three site scripts as today, then `graft-m7cal-site-{a,b,c}-front` with
+    `workers/groupfront/deploy.mjs` (test-faults, FRONT_WINDOW_MS from phase 2's bed);
+  - `genesis` and `ops` deploy the edge with `--fronts`, which binds `GROUPFRONT_<n>` to each `<site>-front`.
+  So the new scripts and the edge's new bindings ship in the same site day, before the genesis and before any client
+  call, as "Install operations", Site day, requires. `down` deletes every script under the prefix, the fronts
+  included, and the GroupFront namespaces with the rest.
+- **Load.** The hedge-hold row's shape: 960 users, standard-4, `CAL_STEPS=50:90` (90 s at 50/s on a 0.45 GB member),
+  with `entrypoll.mjs` (`/deps_log` and the trace rows every 5 s) and `abpoll.mjs` (each voter's `/stats` every 10 s)
+  beside it.
+- **Guards.** STOP 9.5 on the prefix meter (under the $10 stop, since a read lags by minutes), CAL_STOP_LOAD 4, the
+  chain's EXIT trap running `down`, and ROW_MAX 7,200 (the 2 h self-teardown). The read-back must be empty.
+- **Cost.** Expected $3.5 to $4.5. The hedge-hold row cost $3.22 with its load at $0.74 for 45 s at 50/s and 90 s at
+  100/s; this row's 90 s at 50/s is about the same load. The fronts add one Durable Object request a command and its
+  held wall (`scripts/cost.py`, FRONT_WALL_S 0.12 s): for about 4,500 commands, $0.0007 of requests and $0.001 of
+  duration at `cf.do.requests` and `cf.do.duration`. The plan's first figure, $6 to $8, was set before this chain's
+  measured cost; the guards above do not change with it.
 
 ## The DESIGN and DECISIONS changes (phase 0)
 

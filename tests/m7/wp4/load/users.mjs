@@ -40,7 +40,10 @@ async function commit(chain, op, ...allowed) {
       try { v = JSON.parse(t); } catch { v = null; }
       why = v?.outcome?.refused?.err ?? `${r.status} ${t.slice(0, 200)}`;
     } catch (e) { why = String(e).slice(0, 200); }
-    if (!v?.outcome && i < 4) { await sleep(2000 * (i + 1)); continue; }
+    // A new `names` or `tokens` group can answer 500 "0 of 3 joined" (`claim unanswered`) while its bootstrap claim is
+    // slow; a later request builds it (F158). The F334 P2 calibration row's second start stopped on tokens:800 after
+    // five tries over about 45 s, so a missing outcome is tried for about 3 minutes.
+    if (!v?.outcome && i < 10) { await sleep(Math.min(2000 * (i + 1), 20_000)); continue; }
     if (!v?.outcome?.ok && !allowed.some((a) => String(why).startsWith(a))) throw new Error(`${chain} ${Object.keys(op)[0]}: ${why}`);
     return v.outcome;
   }

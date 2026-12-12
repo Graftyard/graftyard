@@ -8,6 +8,7 @@
 #   B=<same dir> bash tests/frontbed/run.sh up        # restart the bed's process with the edge bound to the fronts
 #   B=<same dir> bash tests/frontbed/run.sh down      # restart it with today's edge config, no fronts
 #   B=<same dir> SAME=1 bash tests/frontbed/run.sh up  # the control: the front scripts inside the members' process
+#   B=<same dir> WINDOW_MS=100 bash tests/frontbed/run.sh up  # the fronts' FRONT_WINDOW in ms (phase 2's arms)
 #   B=<same dir> bash tests/frontbed/run.sh audit     # the front build's edge, no fronts bound: every commit direct and
 #                                                     # logged (`check.mjs` VIA=direct, the byte check's control)
 # `up` builds workers/groupfront (test-faults) into $B/gf and workers/edge into $B/edge-front unless they exist
@@ -37,7 +38,7 @@ if [ "$what" != down ]; then
   build groupfront "$B/gf"; build edge "$B/edge-front"
 fi
 python3 - "$B" "$what" <<'PY'
-import json, sys
+import json, os, sys
 b, what = sys.argv[1], sys.argv[2]
 edge = json.load(open(f"{b}/w-edge0.json"))
 site = json.load(open(f"{b}/w-site0.json"))
@@ -57,12 +58,13 @@ member = [x for x in edge["durable_objects"]["bindings"] if x["name"].split("_")
 for s in sites:
     json.dump({
         "name": f"cw-front-{s['id']}", "main": f"{b}/gf/index.js", "compatibility_date": "2026-10-01",
-        "vars": {"GRAFTYARD_SITES": site["vars"]["GRAFTYARD_SITES"]},
+        "vars": {"GRAFTYARD_SITES": site["vars"]["GRAFTYARD_SITES"],
+                 **({"FRONT_WINDOW_MS": os.environ["WINDOW_MS"]} if os.environ.get("WINDOW_MS") else {})},
         # The other sites' fronts too, for the bed's reset route (`/front/abort`), which resets a chain's every front.
         "durable_objects": {"bindings": [{"name": "GROUPFRONT", "class_name": "GroupFront"}] + member + [
             {"name": f"GROUPFRONT_{t['id']}", "class_name": "GroupFront", "script_name": f"cw-front-{t['id']}"}
             for t in sites if t["id"] != s["id"]]},
-        "migrations": [{"tag": "v1", "new_classes": ["GroupFront"]}],
+        "migrations": [{"tag": "v1", "new_sqlite_classes": ["GroupFront"]}],
     }, open(f"{b}/w-gf{s['id']}.json", "w"))
 # The bed's driver (`w-front.json`) owns the port. With SAME=1 the fronts share its process, so its `/front/abort`
 # goes to site 0's front script, which resets the chain's front on every site; the driver alone sends it to the edge.

@@ -12,6 +12,7 @@ publish.workspace = true
 test-faults = []
 
 [dependencies]
+futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false }
 graftyard-raft = { path = "../raft" }
 graftyard-release = { path = "../release" }
