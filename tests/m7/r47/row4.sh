@@ -110,7 +110,13 @@ chain)
       [ "$sp" = unknown ] && { mark "chain: spend unreadable before $s"; exit 6; }
       over "$sp" && { mark "chain: \$$sp before $s, past the \$$LIMIT stop"; exit 3; }
     fi
-    [ "$s" = keys ] && active "graft-m7h attempt $BM7SH_ROW standing since $(cat "$O/start.iso" 2>/dev/null || date -u +%FT%TZ), owned by thread ${AMP_THREAD_ID:-unknown} (chain service f349-row); tear down by prefix if that orb is unreachable"
+    # The lead's host guard (2026-12-12): genesis starts only after 45 minutes of host uptime.
+    if [ "$s" = genesis ] && [ -z "${DRILL:-}" ]; then
+      up=$(( $(date +%s) - $(date -d "$(uptime -s)" +%s) ))
+      [ "$up" -ge 2700 ] || { mark "chain: host up ${up} s, under 45 min before genesis"; exit 10; }
+      mark "chain: host up ${up} s (since $(uptime -s)) before genesis"
+    fi
+    [ "$s" = keys ] && active "graft-m7h attempt $BM7SH_ROW standing since $(cat "$O/start.iso" 2>/dev/null || date -u +%FT%TZ), build $(git -C "$REPO" rev-parse --short HEAD), owned by thread ${AMP_THREAD_ID:-unknown} (chain service ${R47_SERVICE:-unknown}); tear down by prefix if that orb is unreachable"
     mark "chain: $s"; phase "$s" >"$O/$s.out" 2>&1 & pid=$!; t0=$(date +%s); t=$t0
     while kill -0 $pid 2>/dev/null; do
       sleep 10
