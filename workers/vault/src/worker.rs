@@ -12,16 +12,20 @@
 //!   412 (https://developers.cloudflare.com/r2/buckets/bucket-locks/, Notes); `put_once` and a failed upload's
 //!   completion judge the key by HEAD instead (`taken`): the same object moves on, another one fails. The state is
 //!   written on its etag.
-//! - **Triggers.** The `* * * * *` cron runs passes for up to `POLL_FOR_MS`, one every `POLL_EVERY_MS` while the last
-//!   found nothing left, back to back while it did and the invocation's `PASS_BUDGET_MS` lasts, and none that could
-//!   not end by `INVOCATION_MS` (`next_pass`). The invocation holds `state/vault`'s lease from its first pass to its
-//!   last; one that finds another's live lease ends at once and writes nothing, its status included
-//!   (`decisions/DECISIONS.md`, "`vault-lease`"). Each pass logs one line (`Report::line`), with its time by step, as
-//!   an error when the feed lags past `LAG_ALARM_MS` or a copy was missed.
-//! - **Status.** Each invocation ends by writing what it saw to the unlocked `STATUS_KEY`
-//!   (`graftyard_release::status::VaultStatus`), and `GET /status` with `Authorization: Bearer <STATUS_TOKEN>` answers
-//!   it, so the install's `graft-ops` pages on it through the install's pager (`decisions/DECISIONS.md`,
-//!   "`status-pull`"). It is the only route; every other request, and one without the token, is a 404.
+//! - **Triggers.** Two crons fire every minute, each its own invocation with its own CPU limit, and `controller.cron`
+//!   says which (`decisions/DECISIONS.md`, "`vault-copy-cron`"). `PULL_CRON` runs feed passes for up to
+//!   `POLL_FOR_MS`, one every `POLL_EVERY_MS` while the last found nothing left, back to back while it did and the
+//!   invocation's `PASS_BUDGET_MS` lasts, and none that could not end by `INVOCATION_MS` (`next_pass`); it holds
+//!   `state/vault`'s lease from its first pass to its last. `COPY_CRON` runs one copy pass of `COPY_BUDGET_MS` under
+//!   `state/copy`'s lease. An invocation that finds another's live lease on its state ends at once and writes nothing,
+//!   its status included (`decisions/DECISIONS.md`, "`vault-lease`"). Each pass logs one line (`Report::line`,
+//!   `Report::copy_line`), with its time by step, as an error when the feed lags past `LAG_ALARM_MS` or a copy was
+//!   missed. Any other cron is logged and does nothing.
+//! - **Status.** Each feed invocation ends by writing what it saw to the unlocked `STATUS_KEY`, and each copy invocation
+//!   to `COPY_STATUS_KEY` (`graftyard_release::status::VaultStatus`); `GET /status` with
+//!   `Authorization: Bearer <STATUS_TOKEN>` answers the two merged (`status::merged`), so the install's `graft-ops`
+//!   pages on either through the install's pager (`decisions/DECISIONS.md`, "`status-pull`"). It is the only route;
+//!   every other request, and one without the token, is a 404.
 
 use futures_util::StreamExt;
 use graftyard_types::{ChainId, Digest, Index, NetworkId, Timestamp};
@@ -188,8 +192,8 @@ impl Host for Live {
         self.held(key).await
     }
 
-    async fn state(&self) -> std::result::Result<Option<(Vec<u8>, String)>, String> {
-        let Some(o) = self.bucket.get(crate::STATE_KEY).execute().await.map_err(err)? else { return Ok(None) };
+    async fn state(&self, key: &str) -> std::result::Result<Option<(Vec<u8>, String)>, String> {
+        let Some(o) = self.bucket.get(key).execute().await.map_err(err)? else { return Ok(None) };
         let etag = o.etag();
         let body = match o.body() {
             Some(b) => b.bytes().await.map_err(err)?,
@@ -198,12 +202,17 @@ impl Host for Live {
         Ok(Some((body, etag)))
     }
 
-    async fn put_state(&self, body: &[u8], etag: Option<&str>) -> std::result::Result<Option<String>, String> {
+    async fn put_state(
+        &self,
+        key: &str,
+        body: &[u8],
+        etag: Option<&str>,
+    ) -> std::result::Result<Option<String>, String> {
         let cond = match etag {
             Some(e) => Conditional { etag_matches: Some(e.into()), ..Default::default() },
             None => Conditional { etag_does_not_match: Some("*".into()), ..Default::default() },
         };
-        let put = self.bucket.put(crate::STATE_KEY, body.to_vec()).only_if(cond).execute().await.map_err(err)?;
+        let put = self.bucket.put(key, body.to_vec()).only_if(cond).execute().await.map_err(err)?;
         Ok(put.map(|o| o.etag()))
     }
 
@@ -243,7 +252,7 @@ async fn passes(live: &Live) -> Option<VaultStatus> {
     let mut hold = crate::Hold { holder, start: Timestamp(start), longest: 0 };
     // One budget for the invocation's copies, since the cron's CPU limit is the invocation's (F242).
     let deadline = Timestamp(start + crate::PASS_BUDGET_MS);
-    let mut seen = VaultStatus { at: 0, lag_ms: None, behind_ms: None, missed: 0, undecoded: 0, error: None };
+    let mut seen = VaultStatus::default();
     loop {
         let began = Date::now().as_millis();
         match crate::pass_until(live, &hold, deadline).await {
@@ -286,21 +295,65 @@ async fn passes(live: &Live) -> Option<VaultStatus> {
     }
 }
 
+/// One copy invocation's pass (`crate::copies_until`), and what it saw for `COPY_STATUS_KEY`, or `None` when another
+/// invocation held `state/copy`'s lease.
+async fn copy_pass(live: &Live) -> Option<VaultStatus> {
+    let start = Date::now().as_millis();
+    let holder = start ^ ((worker::js_sys::Math::random() * 4_294_967_296.0) as u64) << 32;
+    let hold = crate::Hold { holder, start: Timestamp(start), longest: u64::MAX };
+    let mut seen = VaultStatus::default();
+    match crate::copies_until(live, &hold, Timestamp(start + crate::COPY_BUDGET_MS)).await {
+        Ok((r, cs)) => {
+            let line = format!("{} wasm_mb={}", r.copy_line(&cs), wasm_mb());
+            if r.missed > 0 {
+                console_error!("{line}")
+            } else {
+                console_log!("{line}")
+            }
+            if r.leased {
+                return None;
+            }
+        }
+        Err(e) => {
+            console_error!("vault copy pass failed: {e}");
+            seen.error = Some(e);
+        }
+    }
+    Some(seen)
+}
+
 #[event(scheduled)]
-async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     let live = match Live::load(&env) {
         Ok(l) => l,
         Err(e) => return console_error!("vault: {e}"),
     };
-    let Some(mut seen) = passes(&live).await else { return };
+    let cron = event.cron();
+    let (seen, key) = match cron.as_str() {
+        crate::PULL_CRON => (passes(&live).await, crate::STATUS_KEY),
+        crate::COPY_CRON => (copy_pass(&live).await, crate::COPY_STATUS_KEY),
+        other => return console_error!("vault: cron {other:?} is neither the feed's nor the copies'"),
+    };
+    let Some(mut seen) = seen else { return };
     seen.at = Date::now().as_millis();
     let body = serde_json::to_vec(&seen).unwrap_or_default();
-    if let Err(e) = live.bucket.put(crate::STATUS_KEY, body).execute().await {
-        console_error!("vault: {} not written: {e}", crate::STATUS_KEY);
+    if let Err(e) = live.bucket.put(key, body).execute().await {
+        console_error!("vault: {key} not written: {e}");
     }
 }
 
-/// `GET /status` with the status token: the last invocation's `VaultStatus`, as stored. Anything else is a 404, so the
+/// A status object as stored, or `None` when there is none or it does not decode.
+async fn read_status(bucket: &Bucket, key: &str) -> Result<Option<VaultStatus>> {
+    let Some(o) = bucket.get(key).execute().await? else { return Ok(None) };
+    let body = match o.body() {
+        Some(b) => b.bytes().await?,
+        None => Vec::new(),
+    };
+    Ok(serde_json::from_slice(&body).ok())
+}
+
+/// `GET /status` with the status token: the last feed invocation's `VaultStatus` with the last copy invocation's merged
+/// in (`status::merged`). Anything else is a 404, so the
 /// route says nothing to a caller without the token.
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
@@ -309,14 +362,12 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     if req.method() != Method::Get || req.path() != "/status" || !status::token_ok(&want, auth.as_deref()) {
         return Response::error("Not Found", 404);
     }
-    let Some(o) = env.bucket("VAULT")?.get(crate::STATUS_KEY).execute().await? else {
+    let bucket = env.bucket("VAULT")?;
+    let Some(feed) = read_status(&bucket, crate::STATUS_KEY).await? else {
         return Response::error("no status yet", 503);
     };
-    let body = match o.body() {
-        Some(b) => b.bytes().await?,
-        None => Vec::new(),
-    };
-    let mut r = Response::from_bytes(body)?;
+    let copy = read_status(&bucket, crate::COPY_STATUS_KEY).await?;
+    let mut r = Response::from_bytes(serde_json::to_vec(&status::merged(feed, copy))?)?;
     r.headers_mut().set("content-type", "application/json")?;
     Ok(r)
 }

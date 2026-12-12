@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use futures_executor::block_on;
 use graftyard_git::export::{self, ChangeBatch, ExportObject};
 use graftyard_types::{ChainId, DbId, Digest, Index, NetworkId, Timestamp, TokenShard, Ulid};
-use graftyard_vault::{Chunks, Copy, Got, Held, Host, PART_BYTES, VaultState, pass};
+use graftyard_vault::{Chunks, Copy, Got, Held, Host, PART_BYTES, VaultState, copies, pass};
 use sha2::{Digest as _, Sha256};
 
 struct Counting;
@@ -76,7 +76,7 @@ async fn io() {
 /// A host that keeps nothing it is handed, as the Workers host hands writes to R2: only the state's etag.
 struct Vault<'a> {
     inst: &'a Install,
-    state: RefCell<Option<Vec<u8>>>,
+    state: RefCell<Vec<Vec<u8>>>,
     etag: Cell<u64>,
 }
 
@@ -133,11 +133,19 @@ impl<'a> Host for Vault<'a> {
     async fn head(&self, _: &str) -> Result<Option<Held>, String> {
         Ok(None)
     }
-    async fn state(&self) -> Result<Option<(Vec<u8>, String)>, String> {
-        Ok(self.state.borrow_mut().take().map(|b| (b, self.etag.get().to_string())))
+    /// `state/vault` as given, once to each pass that reads it (the feed pass, then the copy pass), each its own
+    /// copy as R2 hands each read its own body; no `state/copy`, so the copy pass starts one.
+    async fn state(&self, key: &str) -> Result<Option<(Vec<u8>, String)>, String> {
+        if key == graftyard_vault::COPY_STATE_KEY {
+            return Ok(None);
+        }
+        Ok(self.state.borrow_mut().pop().map(|b| (b, self.etag.get().to_string())))
     }
-    async fn put_state(&self, _: &[u8], etag: Option<&str>) -> Result<Option<String>, String> {
+    async fn put_state(&self, key: &str, _: &[u8], etag: Option<&str>) -> Result<Option<String>, String> {
         io().await;
+        if key == graftyard_vault::COPY_STATE_KEY {
+            return Ok(Some("c".into()));
+        }
         if etag != Some(self.etag.get().to_string().as_str()) {
             return Ok(None);
         }
@@ -197,14 +205,37 @@ fn one_pass_holds_at_most_its_state_and_its_flight_bytes() {
     }
     let inst = Install { page, fill, packs };
     let enc = st.encode();
-    let v = Vault { inst: &inst, state: RefCell::new(Some(enc)), etag: Cell::new(0) };
+    let v = Vault { inst: &inst, state: RefCell::new(vec![enc.clone(), enc]), etag: Cell::new(0) };
     drop(st);
 
     let base = NOW.load(Relaxed);
     PEAK.store(base, Relaxed);
     let (r, st) = block_on(pass(&v)).unwrap();
     let peak = (PEAK.load(Relaxed) - base) / MIB;
-    assert_eq!((r.objects, r.backfilled, r.packs), (2, 30, 6), "the pass did the work: {r:?}");
+    assert_eq!((r.objects, r.backfilled), (2, 30), "the feed pass did the work: {r:?}");
     assert!(st.backfill.is_empty());
-    assert!(peak <= 36, "one pass held {peak} MiB");
+    assert!(peak <= 36, "the feed pass held {peak} MiB");
+    drop(st);
+
+    // `vault-copy-cron`: the copy invocation alone, and both at once, as two crons of one minute may share an isolate.
+    let base = NOW.load(Relaxed);
+    PEAK.store(base, Relaxed);
+    let (c, _) = block_on(copies(&v)).unwrap();
+    let alone = (PEAK.load(Relaxed) - base) / MIB;
+    assert_eq!(c.packs, 6, "the copy pass did the work: {c:?}");
+    assert!(alone <= 36, "the copy pass held {alone} MiB");
+    let enc = {
+        let mut st = VaultState::default();
+        for n in 0..86_000u128 {
+            st.copies.insert(pack(99, n + 2, &n.to_be_bytes()));
+        }
+        st.encode()
+    };
+    *v.state.borrow_mut() = vec![enc.clone(), enc];
+    let base = NOW.load(Relaxed);
+    PEAK.store(base, Relaxed);
+    let (f, c) = block_on(futures_util::future::join(pass(&v), copies(&v)));
+    let both = (PEAK.load(Relaxed) - base) / MIB;
+    assert!(f.is_ok() && c.is_ok());
+    assert!(both <= 72, "a feed pass and a copy pass at once held {both} MiB");
 }

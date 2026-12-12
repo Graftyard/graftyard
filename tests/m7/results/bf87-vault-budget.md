@@ -76,7 +76,7 @@ My recommendation is 1. The feed's size is set by the install, not the vault, an
 
 ## Appendix: sizing option 1, copies in an invocation of their own
 
-This sizing was done at $0 while Ben decides, and nothing in it is built. Under the lead's ruling of 2026-12-11, work on it waits for his choice.
+This sizing was done at $0 before Ben chose option (a) (`FRAME.md`, "Operator decision, 2026-12-11"). What was built is in `decisions/DECISIONS.md`, "`vault-copy-cron`", and its row plan in `tests/m7/results/bf87-vault-13-plan.md`. The built split keeps this shape, with two changes: the copy invocation's budget is a fixed 30 s, and `state/copy` keeps both the copies it finished (`done`) and the ones it gave up on (`missed`) until the feed invocation trims them.
 
 **The trigger is a second cron on the same vault Worker.** One Worker can carry several Cron Triggers. Each one fires the same `scheduled()` handler, and `controller.cron` says which one fired [doc: https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/, "Handle multiple cron triggers"]. Each firing is its own invocation with its own CPU limit [doc: `research/cloudflare.md`, Duration and CPU]. So the vault keeps `* * * * *` for the feed, fills, GC and strip, and gets a second expression for the copies. `*/1 * * * *` should work: it fires every minute too, and `controller.cron` matches the configured string character for character, so the handler can tell the two apart [inference: that Cloudflare accepts two expressions for the same minute is unchecked; an offset such as `30 seconds` is not expressible in cron, so if it refuses, the copies take a different minute pattern].
 

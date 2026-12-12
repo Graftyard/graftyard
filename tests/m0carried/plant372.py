@@ -117,10 +117,7 @@ MUTANTS = [
      'entries?from={}&limit={}&stripped=1', 'entries?from={}&limit={}', VT),
     ("the endpoint 410s a gone entry even when stripped rows are asked for", X,
      '                None if stripped => [&[STRIPPED_ROW][..], &s.encode()].concat(),\n', '', GT),
-    ("the backfill keeps the whole budget though copies are owed", V,
-     'let share = if st.copies.is_empty() && st.copying.is_empty() { 0 } else { COPY_SHARE_MS };\n'
-     '            r.copy_share_ms = r.copy_share_ms.max(share);',
-     'let share = 0;\n            r.copy_share_ms = r.copy_share_ms.max(share);', VT),
+    # "the backfill keeps the whole budget though copies are owed": dropped, `vault-copy-cron` removed the copy share.
     ("a pass runs one copy at a time", V,
      'pub const COPY_PARALLEL: usize = 6;', 'pub const COPY_PARALLEL: usize = 1;', VT),
     ("the vault never walks the chain list, so a quiet chain never reaches it", V,
@@ -134,9 +131,8 @@ MUTANTS = [
     ("a fill holding back feed rows waits behind the walk's fills", V,
      '    fills.sort_by_key(|(c, b)| (b.until.is_none(), fill_rank(*c)));',
      '    fills.sort_by_key(|(c, _)| fill_rank(*c));', VT),
-    ("a feed past the budget leaves the copies no time", V,
-     '    let copy_until = deadline.max(Timestamp(h.now().0.saturating_add(COPY_FLOOR_MS)));',
-     '    let copy_until = deadline;', VT),
+    # "a feed past the budget leaves the copies no time": dropped, `vault-copy-cron` removed the floor: a feed past its
+    # budget no longer takes the copies' time, which run in their own invocation.
     ("a pass reads one fill page at a time", V,
      'pub const FILL_PARALLEL: usize = 6;', 'pub const FILL_PARALLEL: usize = 1;', VT),
     ("a pack of one part goes up as a multipart upload", C,
@@ -184,16 +180,16 @@ MUTANTS = [
     ("two resumed large snapshots hold both slots while a small one waits", V,
      '                        && !(big(slot) && bigs > 0 && small)\n', '', VT),
     ("snapshots never move their own rotation, so every lap starts at the lowest chain ids", V,
-     '                *[&mut st.copy_turn, &mut st.snap_turn][kind] = Some(c.turn());',
-     '                st.copy_turn = Some(c.turn());', VT),
+     '                *[&mut cs.copy_turn, &mut cs.snap_turn][kind] = Some(c.turn());',
+     '                cs.copy_turn = Some(c.turn());', VT),
     ("a resumed copy a slot rule held back goes behind those that ran", V,
-     '    st.copying.splice(0..0, waited);', '    st.copying.extend(waited);', VT),
+     '    cs.copying.splice(0..0, waited);', '    cs.copying.extend(waited);', VT),
     ("a pass starts packs and snapshots past COPIES_PER_PASS", V,
      '            if r.tried >= COPIES_PER_PASS {', '            if false {', VT),
     ("small snapshot copies take only the two slots, so a burst of owed chains runs 10 passes and more", V,
      'pub const SMALL_SNAPSHOT_SLOTS: usize = 3;', 'pub const SMALL_SNAPSHOT_SLOTS: usize = 2;', VT),
-    ("the copy floor stays at 5 s, so a burst at the floor runs 10 passes", V,
-     'pub const COPY_FLOOR_MS: u64 = 7_500;', 'pub const COPY_FLOOR_MS: u64 = 5_000;', VT),
+    # "the copy floor stays at 5 s, so a burst at the floor runs 10 passes": dropped, `vault-copy-cron` removed the
+    # floor; plant484's budget mutant covers the copies' time.
     ("a turn the flight passed over is not carried, so a pack of a whole part waits while resumed copies hold the rest",
      V, '        if let Some(c) = next_of.remove(t).cloned() {', '        if let Some(c) = None::<Copy> {', VT),
     ("packs take every start of a pass, so a snapshot slot that frees late finds none left", V,
