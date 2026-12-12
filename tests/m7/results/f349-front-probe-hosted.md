@@ -34,3 +34,11 @@ zone. A second API read at 03:40Z listed no graft-m7h container application and 
 the attempt, its start and the owning thread), and sets it to `none` once `down` ends clean, so the lead's watchdog
 knows what is standing when the owning orb is unreachable. The chain does not tear itself down on host loss; the
 watchdog does, by prefix, after two runs without the orb (the lead's rule of 2026-12-12).
+
+## Attempt 14 waits for the hosts
+
+The branch was rebased onto main 4e258e76 (f349-probe 09cc32400), and both edgeboot modes passed on it at $0, in
+local workerd (`bash tests/edgeboot/run.sh` and `PRODUCT=1`, 2026-12-12 about 04:10Z). Attempt 14 is not started:
+both self-hosted orb hosts rebooted together at 03:52Z, after this orb's host had also dropped at 02:00Z and 03:38Z,
+so a 45-minute stability gate does not cover a 2.5 h row (the lead's ruling, 2026-12-12). It waits for Ben to look at
+the hosts. Nothing of graft-m7h is standing.
