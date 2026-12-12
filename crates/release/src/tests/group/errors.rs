@@ -633,3 +633,98 @@ fn a_workflows_day_after_install_judges_only_a_deployed_n_plus_1_and_swaps_back_
     assert_eq!(r.extend(&o.g.a, 0, &super::page(&o.g, 0, n_entries)).unwrap(), n_entries as u64);
     assert_eq!(r.fold, o.g.f);
 }
+
+/// F349: a `FrontRoll` on a quiet install is judged on `graft-ops`' probe of N+1, not committed unjudged. F348's front
+/// answered `404 Not Found` to `GET /api/v3/meta` (its edge took every request as an SSH front's), and the 1% step
+/// breaches on it at once, though the count is `Starved(0)`. A correct N+1 passes its 1% step on the probe after the
+/// dwell with no `STEP_MIN_ENTRIES` alarm. N's answer (an override the deployment ignored), a throw, a body that is not
+/// GHES's meta, and a meta that never reached the edge breach; a front from before the version report gives no
+/// verdict, so the count judges alone, as before F349.
+#[test]
+fn a_quiet_front_roll_is_judged_on_its_probe_of_n_plus_1() {
+    let meta = r#"{"verifiable_password_authentication":false,"installed_version":"3.22.0"}"#;
+    let ans = |status: u16, body: &str, version: Option<VersionId>, edge: bool| {
+        Some(gate::ProbeAnswer {
+            status,
+            body: body.into(),
+            version: version.map(|v| v.to_string()),
+            edge: edge.then(|| "e1".to_string()),
+        })
+    };
+    let mut o = Ops::new(G::new());
+    o.deps.insert(Script::Front, Deployment { split: vec![(OLD, 100)], created: T0 });
+    upload(&mut o, 1, &[Script::Front]);
+    o.roll_all(1);
+    upload(&mut o, 2, &[Script::Front]);
+    assert!(matches!(o.roll(2), ops::Roll::Next { intent: Intent::FrontRoll { .. }, .. }));
+    let (v1, v2) = (vid(1, 0), vid(2, 0));
+    assert_eq!(gate::front_probe_version(&o.g.f), Some((Script::Front, v2)));
+    assert_eq!(gate::front_probe_path(Script::Front), "/api/v3/meta");
+    let good = ans(200, meta, Some(v2), true);
+    let judge = |a: &[Option<gate::ProbeAnswer>]| gate::judge_front_probe(Script::Front, v2, a);
+    assert_eq!(judge(&[good.clone(), good.clone(), good.clone()]), Some(Gate::Pass));
+    assert_eq!(judge(&[good.clone(), good.clone()]), Some(Gate::Pending), "under PROBE_MIN");
+    let old = ans(200, meta, None, true);
+    assert_eq!(judge(&[good.clone(), old.clone(), good.clone()]), None, "a front from before the version report");
+    let f348 = ans(404, "Not Found\n", Some(v2), false);
+    for bad in [
+        None,
+        f348.clone(),
+        ans(503, "the owner's cell did not answer", Some(v2), true),
+        ans(200, meta, Some(v1), true),
+        ans(200, r#"{"installed_version":"3.21.0"}"#, Some(v2), true),
+        ans(200, meta, Some(v2), false),
+        ans(200, "<!doctype html>", Some(v2), true),
+    ] {
+        let g = judge(&[good.clone(), old.clone(), bad.clone()]);
+        assert!(g.as_ref().is_some_and(breach), "{bad:?} -> {g:?}");
+    }
+    // The probe decides over a count with no answers; a count breach still breaches; no probe leaves the count.
+    assert_eq!(gate::with_probe(Some(Gate::Pass), Gate::Starved(0)), Gate::Pass);
+    assert!(breach(&gate::with_probe(Some(Gate::Pass), Gate::Breach("GATE_ERRORS".into()))));
+    assert!(breach(&gate::with_probe(judge(&[good.clone(), good.clone(), f348.clone()]), Gate::Starved(0))));
+    assert_eq!(gate::with_probe(Some(Gate::Pending), Gate::Pass), Gate::Pending);
+    assert_eq!(gate::with_probe(None, Gate::Starved(0)), Gate::Starved(0));
+
+    // The 1% deploy, then F348's N+1: a breach inside OVERRIDE_SETTLE is not taken, past it the roll pages, since a
+    // front roll carries no undo.
+    o.act();
+    assert_eq!(o.deps[&Script::Front].split, vec![(v2, 1), (v1, 99)]);
+    o.gate = gate::with_probe(judge(&[f348.clone(), f348.clone(), f348.clone()]), Gate::Starved(0));
+    assert!(breach(&o.gate));
+    assert!(matches!(ops::next(&o.g.f, &o.world(), Dwell::default()), Action::Wait { .. }), "inside OVERRIDE_SETTLE");
+    o.g.at = Timestamp(o.g.at.0 + ops::OVERRIDE_SETTLE);
+    let Action::Page { why, .. } = ops::next(&o.g.f, &o.world(), Dwell::default()) else { panic!("no page") };
+    assert!(why.contains("GATE_PROBE") && why.contains("404"), "{why}");
+
+    // A correct N+1 with no traffic: its 1% step commits after the dwell, and its 100% step after STEP_DWELL with no
+    // alarm, where a starved count alone alarms (attempt 9's "committed unjudged").
+    o.gate = gate::with_probe(judge(&[good.clone(), good.clone(), good.clone()]), Gate::Starved(0));
+    assert_eq!(o.gate, Gate::Pass);
+    o.g.at = Timestamp(o.g.at.0 + ops::FIRST_DAY);
+    assert!(matches!(o.act(), Action::Commit { body: ReleaseEntry::IntentStep { step: 0, .. }, .. }));
+    o.act();
+    assert_eq!(o.deps[&Script::Front].split, vec![(v2, 100)]);
+    o.g.at = Timestamp(o.g.at.0 + ops::STEP_DWELL);
+    o.finish();
+    assert!(o.alarms.is_empty(), "{:?}", o.alarms);
+    assert_eq!(gate::front_probe_version(&o.g.f), None, "the roll is done");
+}
+
+/// F349's `McpRoll` half: `graft-mcp` serves no `/api/v3`, so its probe reads its own OAuth server metadata over
+/// `graft-ops`' `MCP` binding, and judges `graft-mcp`'s reported version.
+#[test]
+fn an_mcp_roll_probe_reads_graft_mcps_own_metadata() {
+    let n1 = vid(2, 0);
+    assert_eq!(gate::front_probe_path(Script::Mcp), "/.well-known/oauth-authorization-server");
+    let md = r#"{"issuer":"https://mcp.example","authorization_endpoint":"https://mcp.example/authorize"}"#;
+    let ans = |status: u16, body: &str, version: Option<VersionId>| {
+        Some(gate::ProbeAnswer { status, body: body.into(), version: version.map(|v| v.to_string()), edge: None })
+    };
+    let judge = |a: &[Option<gate::ProbeAnswer>]| gate::judge_front_probe(Script::Mcp, n1, a);
+    let good = ans(200, md, Some(n1));
+    assert_eq!(judge(&[good.clone(), good.clone(), good.clone()]), Some(Gate::Pass), "no edge version is needed");
+    for bad in [ans(404, "Not Found", Some(n1)), ans(200, md, Some(OLD)), ans(200, "{}", Some(n1))] {
+        assert!(judge(&[good.clone(), good.clone(), bad.clone()]).as_ref().is_some_and(breach), "{bad:?}");
+    }
+}

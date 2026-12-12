@@ -28,8 +28,8 @@ MUTANTS = [
     ("IntentStep leaves `before` at the intent's start", GROUP,
      '                c.before = c.since;\n', '', REL),
     ("a breach at 1% is ignored, as if the 1% step were skipped", OPS,
-     '                && !unread(*script, split, w)\n                && let Gate::Breach(why) = &w.gate\n',
-     '                && !unread(*script, split, w)\n                && *pct != 1\n                && let Gate::Breach(why) = &w.gate\n',
+     '                && let Gate::Breach(why) = &w.gate\n                && !unread(*script, split, w, why)\n',
+     '                && let Gate::Breach(why) = &w.gate\n                && *pct != 1\n                && !unread(*script, split, w, why)\n',
      REL),
 ]
 
