@@ -660,6 +660,12 @@ fn a_quiet_front_roll_is_judged_on_its_probe_of_n_plus_1() {
     let (v1, v2) = (vid(1, 0), vid(2, 0));
     assert_eq!(gate::front_probe_version(&o.g.f), Some((Script::Front, v2)));
     assert_eq!(gate::front_probe_path(Script::Front), "/api/v3/meta");
+    // The edge answers GHES's 403 to a REST request with no User-Agent, and a binding call sends none (attempt 14).
+    let hs = gate::front_probe_headers(Script::Front, "graft-front=\"v\"");
+    let h = |k: &str| hs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+    assert!(h("user-agent").is_some_and(|u| !u.trim().is_empty()), "{hs:?}");
+    assert_eq!(h("cloudflare-workers-version-overrides"), Some("graft-front=\"v\""));
+    assert_eq!((h(gate::PROBE_HEADER), h("x-graftyard-report-version")), (Some("1"), Some("1")));
     let good = ans(200, meta, Some(v2), true);
     let judge = |a: &[Option<gate::ProbeAnswer>]| gate::judge_front_probe(Script::Front, v2, a);
     assert_eq!(judge(&[good.clone(), good.clone(), good.clone()]), Some(Gate::Pass));
@@ -727,6 +733,8 @@ fn an_mcp_roll_probe_reads_graft_mcps_own_metadata() {
         Some(gate::ProbeAnswer { status, body: body.into(), version: version.map(|v| v.to_string()), edge: None })
     };
     let judge = |a: &[Option<gate::ProbeAnswer>]| gate::judge_front_probe(Script::Mcp, n1, a);
+    let hs = gate::front_probe_headers(Script::Mcp, "graft-mcp=\"v\"");
+    assert!(hs.iter().any(|(k, v)| *k == "x-graftyard-front" && v == "1"), "graft-mcp reports only to a front's call");
     let good = ans(200, md, Some(n1));
     assert_eq!(judge(&[good.clone(), good.clone(), good.clone()]), Some(Gate::Pass), "no edge version is needed");
     for bad in [ans(404, "Not Found", Some(n1)), ans(200, md, Some(OLD)), ans(200, "{}", Some(n1))] {

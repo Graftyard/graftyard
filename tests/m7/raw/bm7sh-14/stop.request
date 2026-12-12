@@ -1,0 +1,1 @@
+probe sends no User-Agent: every correct N+1 answers 403 (step 2), stopped by the owning thread

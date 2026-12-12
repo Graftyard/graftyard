@@ -32,6 +32,8 @@ open(f"{b}/.dev.vars", "w").write("FRONT_TOKEN=frontprobe\n")
 open(f"{b}/edge.js", "w").write("""export default { async fetch(req) {
   const u = new URL(req.url);
   if (u.searchParams.has("f348")) return new Response("Not Found\\n", { status: 404 });
+  // GHES's admission (`graftyard_wire::serve`): no User-Agent, 403. graft-ops' binding call sends none of its own.
+  if (!(req.headers.get("user-agent") || "").trim()) return new Response("Request forbidden by administrative rules.", { status: 403 });
   const h = { "content-type": "application/json; charset=utf-8", "x-edge-own": "1" };
   if (req.headers.has("x-graftyard-front")) h["x-graftyard-edge-version"] = "edge-n";
   if (u.pathname !== "/api/v3/meta") return new Response("{}", { status: 404, headers: h });
@@ -59,7 +61,8 @@ p = json.load(sys.stdin)["errorsPending"]
 print(sum(a["answers"] for k, e in p.items() if k == "front" for a in [*e["versions"].values(), e["unversioned"]]))'; }
 # The first count flushes at once (`FLUSH_MS` from 0); later ones within the minute stay pending.
 get warm /api/v3/meta
-probe=(-H 'x-graftyard-report-version: 1' -H 'x-graftyard-probe: 1')
+# graft-ops' probe headers as `gate::front_probe_headers` sends them, with curl's own User-Agent taken off.
+probe=(-A '' -H 'user-agent: graft-ops-probe' -H 'x-graftyard-report-version: 1' -H 'x-graftyard-probe: 1')
 before=$(pending); echo "pending answers after the first request: $before"
 get good /api/v3/meta "${probe[@]}"
 fv=$(hdr good x-graftyard-front-version); ev=$(hdr good x-graftyard-edge-version)
@@ -68,6 +71,8 @@ echo "probe, correct edge: $c front=$fv edge=$ev $(head -c 100 "$B/good.b")"
 [ -n "$fv" ] || fail "no x-graftyard-front-version on a probe"
 [ "$ev" = edge-n ] || fail "no edge version on a probe"
 grep -q '"installed_version":"3.22.0"' "$B/good.b" || fail "not GHES's meta"
+get noua /api/v3/meta -A '' -H 'x-graftyard-report-version: 1' -H 'x-graftyard-probe: 1'
+echo "probe with no User-Agent: $c"; [ "$c" = 403 ] || fail "the stub edge took a request with no User-Agent"
 get bad "/api/v3/meta?f348=1" "${probe[@]}"
 echo "probe, F348's edge: $c front=$(hdr bad x-graftyard-front-version) edge=$(hdr bad x-graftyard-edge-version) $(head -c 40 "$B/bad.b" | tr -d '\n')"
 [ "$c" = 404 ] || fail "want F348's 404 passed on"

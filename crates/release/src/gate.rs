@@ -672,6 +672,24 @@ pub fn front_probe_path(s: Script) -> &'static str {
 /// deployment is `OVERRIDE_SETTLE` old.
 pub const GATE_PROBE: &str = "GATE_PROBE";
 
+/// The `User-Agent` a front probe sends: GHES refuses a REST request without one with 403 (`graftyard_wire::serve`).
+pub const PROBE_USER_AGENT: &str = "graft-ops-probe";
+
+/// The headers of each front probe call to `script`'s N+1, `version_override` naming it
+/// (`view::version_override`): the override; `PROBE_HEADER`, so `graft-front` leaves it out of `GATE_ERRORS`; a
+/// `User-Agent`, without which the edge answers GHES's 403 to every REST request, as a binding call sends none (F349
+/// attempt 14); and the version report it reads, `x-graftyard-report-version` from `graft-front`, or for `graft-mcp`,
+/// called straight, `x-graftyard-front`.
+pub fn front_probe_headers(script: Script, version_override: &str) -> [(&'static str, String); 4] {
+    let report = if script == Script::Mcp { "x-graftyard-front" } else { "x-graftyard-report-version" };
+    [
+        ("cloudflare-workers-version-overrides", version_override.to_string()),
+        (PROBE_HEADER, "1".to_string()),
+        ("user-agent", PROBE_USER_AGENT.to_string()),
+        (report, "1".to_string()),
+    ]
+}
+
 /// The request header that marks a front probe: `graft-front` counts no `GATE_ERRORS` answer for it.
 pub const PROBE_HEADER: &str = "x-graftyard-probe";
 /// The response header `graft-front` adds with its own version, only on a request that asks with

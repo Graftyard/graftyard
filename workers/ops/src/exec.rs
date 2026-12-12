@@ -424,11 +424,9 @@ impl<'a> Live<'a> {
         let mut answers = Vec::new();
         for _ in 0..gate::PROBE_MIN {
             let h = Headers::new();
-            let _ = h.set("cloudflare-workers-version-overrides", &override_);
-            let _ = h.set(gate::PROBE_HEADER, "1");
-            // `graft-front` reports its version (and the edge's) on this header; `graft-mcp` reports its own to a
-            // request from a front.
-            let _ = h.set(if script == Script::Mcp { "x-graftyard-front" } else { "x-graftyard-report-version" }, "1");
+            for (k, v) in gate::front_probe_headers(script, &override_) {
+                let _ = h.set(k, &v);
+            }
             let mut init = RequestInit::new();
             init.with_headers(h);
             let Ok(req) = Request::new_with_init(&url, &init) else { return Some(Gate::Pending) };
