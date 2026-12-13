@@ -2271,6 +2271,89 @@ pub async fn call_hedged(
     dep_read(chain, one, Delay::from, now_ms).await
 }
 
+/// `read-many` (`decisions/DECISIONS.md`): how long a `/read_many` coordinator waits for each read it relays before it
+/// answers that chain with nothing, so the reading leader reads it itself (`read_many_split`) [guess]: DEP_HEDGE, the
+/// longest a direct read waits before its second request.
+pub const RELAY_WAIT: Duration = DEP_HEDGE;
+/// How long a reading leader waits for a coordinator's `/read_many` answer before it reads every chain of the call
+/// itself [guess]: the coordinator's RELAY_WAIT and a round trip on top.
+pub const READ_MANY_WAIT: Duration = Duration::from_millis(1_500);
+/// The most chains one `/read_many` carries [guess]: a steady batch's median of 37 reads over three sites fits one call a
+/// site, and a backlog batch of 420 splits into a few calls a site, each with its own coordinator, so no one member
+/// relays a whole batch.
+pub const READ_MANY_MAX: usize = 64;
+
+/// The `/read_many` calls for a batch's `chains`: by the site of each chain's cached leader (`leader`), in batch order,
+/// at most READ_MANY_MAX a call, each led by its first chain's leader as coordinator. A chain with no cached leader,
+/// the reading leader's own chain (`own`), and a call that would carry one chain are left out, so they are read
+/// directly as before.
+pub fn read_many_groups(
+    chains: &[ChainId],
+    own: Option<ChainId>,
+    leader: impl Fn(ChainId) -> Option<Target>,
+) -> Vec<Vec<(ChainId, Target)>> {
+    let mut by_site: std::collections::BTreeMap<SiteId, Vec<(ChainId, Target)>> = Default::default();
+    for c in chains.iter().copied().filter(|c| Some(*c) != own) {
+        if let Some(t) = leader(c) {
+            by_site.entry(t.site).or_default().push((c, t));
+        }
+    }
+    by_site
+        .into_values()
+        .flat_map(|v| v.chunks(READ_MANY_MAX).map(<[_]>::to_vec).collect::<Vec<_>>())
+        .filter(|g| g.len() > 1)
+        .collect()
+}
+
+/// A `/read_many` body: the coordinator's site, the dependency query `q`, and per chain the member the reading leader
+/// holds as its leader, in `reads` order. The body goes to the first, the coordinator, which reads its own chain and relays `/read` to the rest
+/// on its own site.
+pub fn read_many_body(q: &Value, reads: &[(ChainId, Target)]) -> Value {
+    let site = reads.first().map(|(_, t)| t.site.0);
+    let reads: Vec<Value> = reads.iter().map(|(c, t)| json!({ "chain": c, "member": t.do_name })).collect();
+    json!({ "site": site, "q": q, "reads": reads })
+}
+
+/// What each chain of a `/read_many` takes from the coordinator's answer `r` (`{"results": [{"status", "body"} or
+/// null, ..]}` in `reads` order): its relayed `/read` answer when `relayed` accepts it, else `None`, and the caller
+/// reads that chain itself through `call_hedged`. No answer, an error status (a 404 from a member built before the
+/// route, a lifeboat's 503) or results that do not match the chains asked give `None` for every chain.
+pub fn read_many_split(reads: &[(ChainId, Target)], r: Option<(u16, Value)>, now: u64) -> Vec<Option<Value>> {
+    let results = match &r {
+        Some((200, v)) => v.get("results").and_then(Value::as_array).filter(|rs| rs.len() == reads.len()),
+        _ => None,
+    };
+    let Some(results) = results else { return vec![None; reads.len()] };
+    reads
+        .iter()
+        .zip(results)
+        .map(|((chain, to), one)| {
+            let status = one.get("status").and_then(Value::as_u64)?;
+            let body = one.get("body")?;
+            relayed(*chain, to, status, body).then(|| {
+                learn_leader(*chain, body);
+                note_advert(*chain, body, now);
+                body.clone()
+            })
+        })
+        .collect()
+}
+
+/// Whether a relayed `/read` answer `v` for `chain`, which the coordinator asked of `to`, is one the reading leader
+/// keeps: a 200 with a `value` (a `NotLeader`, and a leader's `overloaded` or `busy`, carry none), from a member not
+/// removed, whose `meta` names `to`'s site as leader at a term no lower than the highest this isolate holds for `chain`. Only a
+/// leader answers a plain `/read`, through `fresh`, so this is the answer a direct read would have kept, and one from a
+/// term this isolate has seen pass is read again directly rather than kept.
+fn relayed(chain: ChainId, to: &Target, status: u64, v: &Value) -> bool {
+    let meta = |k: &str| v.get("meta").and_then(|m| m.get(k));
+    let term = meta("term").and_then(Value::as_u64);
+    status == 200
+        && v.get("value").is_some_and(Value::is_string)
+        && meta("removed").and_then(Value::as_bool) != Some(true)
+        && meta("leader").and_then(Value::as_u64) == Some(u64::from(to.site.0))
+        && term.is_some_and(|t| t >= known_term(chain))
+}
+
 /// `call_hedged`'s rule over any read, sleep and clock: `read()` now, and `read()` again beside it after
 /// `dep_hedge_after(chain)`, unless the hedge is held (`dep_hedge_held`); an answer's time joins the chain's window.
 async fn dep_read<T, E, R, RF, D, DF>(
@@ -3995,6 +4078,77 @@ mod tests {
         assert_eq!(cached_leader(chain), Some(Target { site: SiteId(0), do_name: "a".into() }));
         learn_leader(chain, &json!({ "meta": { "leader": 1 } }));
         assert_eq!(cached_leader(chain).map(|t| t.site), Some(SiteId(1)), "a reply with no term keeps the old rule");
+    }
+
+    /// `read-many`: each chain of a `/read_many` keeps its relayed answer only when that answer is what a direct read
+    /// would have kept from the member asked; one chain's `NotLeader`, an answer from a term below the one this
+    /// isolate holds, or one naming another leader goes back to a direct read for that chain alone, and the others
+    /// keep theirs.
+    #[test]
+    fn read_many_keeps_a_relayed_read_only_from_the_leader_at_the_held_term() {
+        let chain = |n| ChainId::Names(graftyard_types::NameShard(n));
+        let to = |n: u8| Target { site: SiteId(1), do_name: format!("names:{n}#1#f1") };
+        let reads: Vec<_> = (40..45).map(|n| (chain(n), to(n as u8))).collect();
+        KNOWN.with(|k| k.borrow_mut().insert(chain(42), Known { term: 7, ..Default::default() }));
+        let ok = |term: u64, leader: u8| json!({ "status": 200, "body": { "value": "00", "index": 9, "meta": { "term": term, "leader": leader } } });
+        let not_leader = json!({ "status": 200, "body": { "error": { "notLeader": { "term": 4, "leader": 2 } }, "meta": { "term": 4, "leader": 2 } } });
+        // A leader's shed carries its own `meta`, so only the missing `value` tells it from an answer.
+        let mut shed = overloaded_reply(250);
+        shed["meta"] = json!({ "term": 4, "leader": 1 });
+        let shed = json!({ "status": 200, "body": shed });
+        let kept = |results: Value| -> Vec<bool> {
+            read_many_split(&reads, Some((200, json!({ "results": results }))), 0).iter().map(Option::is_some).collect()
+        };
+        assert_eq!(
+            kept(json!([ok(4, 1), not_leader, ok(7, 1), ok(4, 1), ok(4, 1)])),
+            [true, false, true, true, true],
+            "one chain's NotLeader is read again directly; the others keep their relayed answers"
+        );
+        assert_eq!(
+            kept(json!([ok(4, 1), shed, ok(6, 1), ok(4, 2), null])),
+            [true, false, false, false, false],
+            "read again: the leader's shed, term 6 below the held 7, another site's leader, no answer"
+        );
+        assert_eq!(
+            cached_leader(chain(40)).map(|t| t.site),
+            None,
+            "no config held: the kept answer only sets the term"
+        );
+        assert_eq!(KNOWN.with(|k| k.borrow()[&chain(40)].term), 4, "a kept answer teaches its term");
+        let answer = json!({ "results": [ok(4, 1), ok(4, 1)] });
+        assert!(
+            read_many_split(&reads, Some((200, answer)), 0).iter().all(Option::is_none),
+            "results that do not match"
+        );
+        assert!(
+            read_many_split(&reads, Some((404, json!({}))), 0).iter().all(Option::is_none),
+            "a member before the route"
+        );
+        assert!(read_many_split(&reads, None, 0).iter().all(Option::is_none), "no answer in READ_MANY_WAIT");
+    }
+
+    /// `read-many`'s calls: by cached leader's site, coordinated by the call's first chain, never the reading leader's
+    /// own chain, a chain with no cached leader, or a call of one chain, and at most READ_MANY_MAX a call.
+    #[test]
+    fn read_many_groups_by_site_and_coordinates_from_the_batch() {
+        let names = |n| ChainId::Names(graftyard_types::NameShard(n));
+        let own = names(0);
+        let leader = |c: ChainId| match c {
+            ChainId::Names(graftyard_types::NameShard(9)) => None,
+            ChainId::Names(graftyard_types::NameShard(n)) => {
+                let site = SiteId(if n == 5 { 2 } else { (n % 2) as u8 });
+                Some(Target { site, do_name: format!("{c}#1#f{}", site.0) })
+            }
+            _ => None,
+        };
+        let chains: Vec<_> = [0, 3, 2, 9, 5, 4, 1, 6].map(names).to_vec();
+        let g = read_many_groups(&chains, Some(own), leader);
+        let shape: Vec<Vec<ChainId>> = g.iter().map(|c| c.iter().map(|(c, _)| *c).collect()).collect();
+        assert_eq!(shape, vec![[2, 4, 6].map(names).to_vec(), [3, 1].map(names).to_vec()]);
+        assert!(g.iter().all(|c| c.iter().all(|(_, t)| t.site == c[0].1.site)), "one site a call");
+        let wide: Vec<_> = (1..=150).map(|n| names(n * 2)).collect();
+        let g = read_many_groups(&wide, None, leader);
+        assert_eq!(g.iter().map(Vec::len).collect::<Vec<_>>(), [64, 64, 22]);
     }
 
     /// `receipt` driven by hand: `send` answers at `send_at` ms (or never), each `/outcome_by_request` answers `asks` in

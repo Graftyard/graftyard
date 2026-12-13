@@ -1569,7 +1569,7 @@ impl<F: Family> Routes<F> {
         // Inside an injected `down_ms` window the member answers no Raft or edge call; the harness reads still work.
         #[cfg(feature = "test-faults")]
         {
-            let raft_path = matches!(url.path(), "/raft" | "/read" | "/campaign" | "/suspect")
+            let raft_path = matches!(url.path(), "/raft" | "/read" | "/read_many" | "/campaign" | "/suspect")
                 || url.path().starts_with("/commit")
                 || url.path().starts_with("/outcome");
             if raft_path && self.host.down() {
@@ -1776,6 +1776,10 @@ impl<F: Family> Routes<F> {
                 }
                 self.ready_or(|| self.read(body, arrived)).await
             }
+            (Method::Post, "/read_many") => {
+                let body: Value = req.json().await?;
+                self.ready_or(|| self.read_many(body, arrived)).await
+            }
             (Method::Post, "/campaign") => self.ready_or(|| async { self.verdict(None) }).await,
             (Method::Post, "/suspect") => {
                 let body: Value = req.json().await?;
@@ -1900,6 +1904,21 @@ impl<F: Family> Routes<F> {
                     let d = crate::faults::Disk::parse(&d).ok_or_else(|| Error::RustError(format!("bad disk {d}")))?;
                     self.host.disk.set(d);
                     self.host.disk_free_at.set(0);
+                }
+                // `read-many`'s bed arms: `many=0` reads each dependency chain with its own call, `many=1` through
+                // `/read_many` (`Host::read_many`).
+                #[cfg(feature = "test-faults")]
+                if let Ok(m) = crate::registry::query(&url, "many") {
+                    self.host.read_many.set(m != "0");
+                }
+                #[cfg(feature = "test-faults")]
+                if let Ok(k) = crate::registry::query(&url, "known") {
+                    self.host.wide_known.set(k == "1");
+                }
+                // F361: `wide=N`, every dependency read batch N chains wider (`Host::wide`); `wide=0` turns it off.
+                #[cfg(feature = "test-faults")]
+                if let Ok(w) = crate::registry::query(&url, "wide") {
+                    self.host.wide.set(w.parse().unwrap_or(0));
                 }
                 // `entry=max`, `entry=soft`, or `entry=<bytes>`: where the leader stops filling an entry
                 // (`Host::entry_soft`).
@@ -2862,6 +2881,56 @@ impl<F: Family> Routes<F> {
         }
     }
 
+    /// `read-many`'s coordinator (`design/DESIGN.md`, Shape, "The write path"): a reading leader's dependency reads of
+    /// chains whose leaders are on this site, `{"site", "q", "reads": [{"chain", "member"}, ..]}`. Its own chain is
+    /// this member's `/read`, run here; each other is a `/read` relayed to its member on this site within RELAY_WAIT.
+    /// It answers `{"results": [{"status", "body"} | null, ..]}` in `reads` order, each body the member's own `/read`
+    /// answer unchanged, so the reading leader checks each as if it had read that chain itself and reads any it does not
+    /// keep directly. A body naming another site is refused, so a relay never makes an object on the wrong site.
+    async fn read_many(&self, body: Value, arrived: u64) -> Result<Response> {
+        let site = SiteEnv::read(&self.host.env)?.id;
+        if body.get("site").and_then(Value::as_u64) != Some(u64::from(site.0)) {
+            return Response::error("read_many: the reads name another site", 400);
+        }
+        let q = body.get("q").cloned().ok_or_else(|| err("read_many needs q"))?;
+        let reads = body.get("reads").and_then(Value::as_array).cloned().unwrap_or_default();
+        let me = self.host.core.borrow().as_ref().map(|c| c.join.me.do_name.to_string());
+        let (me, q) = (&me, &q);
+        let one = |r: &Value| {
+            let name = r.get("member").and_then(Value::as_str).map(str::to_owned);
+            async move {
+                match name {
+                    Some(n) if Some(&n) == me.as_ref() => match self.read(json!({ "q": q }), arrived).await {
+                        Ok(mut res) => {
+                            let status = res.status_code();
+                            json!({ "status": status, "body": res.json::<Value>().await.unwrap_or(Value::Null) })
+                        }
+                        Err(_) => Value::Null,
+                    },
+                    Some(n) => crate::lookup::relay_read(&self.host.env, &n, q).await,
+                    None => Value::Null,
+                }
+            }
+        };
+        let results = futures_util::future::join_all(reads.iter().map(one)).await;
+        // `read-many`'s flip, test installs: each call's wall on this member's clock, its relays, and the bytes it
+        // relayed. Workers gives no CPU time inside an isolate, so a hosted row joins the `readMany` line to its
+        // invocation's `cpuTimeMs`, the coordinator's added CPU.
+        #[cfg(feature = "test-faults")]
+        {
+            let wall = now_ms().saturating_sub(arrived) as u32;
+            let relays = reads.len().saturating_sub(1) as u32;
+            let bytes = json!(results).to_string().len() as u32;
+            let mut s = self.host.stats.borrow_mut();
+            if s.read_many_served.len() < host::SAMPLES_MAX {
+                s.read_many_served.push([wall, relays, bytes]);
+            }
+            drop(s);
+            console_log!("{}", json!({ "readMany": { "wallMs": wall, "relays": relays, "bytes": bytes } }));
+        }
+        self.reply(json!({ "results": results }))
+    }
+
     /// A stale read (`design/DESIGN.md`, Shape, "The read path", `stale()`): this member's fold at `applied`, with no
     /// lease and no read-index round, answered with `"stale": {"until": ms}` beside the value.
     fn read_stale(&self, q: &Value, until: graftyard_types::Timestamp) -> Result<Response> {
@@ -3151,10 +3220,15 @@ impl<F: Family> Routes<F> {
                 "rowsBy": rows_by_json(&s),
             });
             let mut v = v;
+            v["depRelayed"] = json!({ "kept": s.dep_relayed[0], "direct": s.dep_relayed[1] });
             // F361: each leadership's phases, kept across resets, in the 10 s poll a driver already reads.
             #[cfg(feature = "test-faults")]
             {
                 v["leadPhases"] = json!(s.lead_phases);
+                // `read-many`'s flip: the `/read_many` calls this member coordinated since the last reset.
+                let col = |i: usize| s.read_many_served.iter().map(|r| r[i]).collect::<Vec<_>>();
+                v["readMany"] = json!({ "n": s.read_many_served.len(), "wallMs": percentiles(&col(0)),
+                    "relays": col(1).iter().map(|&r| u64::from(r)).sum::<u64>(), "bytes": percentiles(&col(2)) });
             }
             // `?peers=1`: the per-peer call counts too, a few hundred bytes a peer, so a driver's end read gets them
             // without the raw arrays and trace, which held about 12 MB of a loaded leader's wasm memory at once (F111).

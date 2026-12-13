@@ -593,6 +593,12 @@ pub struct Stats {
     /// Leader: dependency reads that sent a second request after DEP_HEDGE, and those the second answered
     /// (`graftyard_lookup::call_hedged`).
     pub dep_hedges: [u32; 2],
+    /// Leader, `read-many`: dependency reads answered through a `/read_many` relay, and those read directly after one
+    /// (no cached leader, a call of one chain, or a relayed answer not kept).
+    pub dep_relayed: [u32; 2],
+    /// Test installs, `read-many`'s flip: each `/read_many` this member coordinated, as `[wall ms, relays, bytes]`.
+    #[cfg(feature = "test-faults")]
+    pub read_many_served: Vec<[u32; 3]>,
     /// Leader: a command's admission to the append of the entry that carries it, in ms: the wait for the entry in
     /// flight, the cut, and the entry's dep reads. `commit_ms` less this is the entry's confirm and quorum round.
     pub queue_ms: Vec<u32>,
@@ -881,6 +887,9 @@ impl Stats {
         self.deps_ms.clear();
         self.dep_fails.clear();
         self.dep_hedges = [0; 2];
+        self.dep_relayed = [0; 2];
+        #[cfg(feature = "test-faults")]
+        self.read_many_served.clear();
         self.queue_ms.clear();
         self.queue_slot_ms.clear();
         self.queue_post_ms.clear();
@@ -1965,6 +1974,21 @@ pub struct Host<F: Family> {
     /// ENTRY_SOFT again.
     #[cfg(feature = "test-faults")]
     pub entry_soft: Cell<usize>,
+    /// Test installs, F361's mechanism check (`/stats?wide=N`): every `DepsWanted` also reads N more distinct `names`
+    /// and `tokens` shards, so a leader's batch is wide at any load. `decide` gets only the chains it asked for.
+    #[cfg(feature = "test-faults")]
+    pub wide: Cell<u16>,
+    /// Test installs, `read-many`'s bed arms (`/stats?known=1`): `wide`'s extra chains only where this isolate holds a
+    /// cached leader.
+    #[cfg(feature = "test-faults")]
+    pub wide_known: Cell<bool>,
+    /// Test installs, `read-many`'s bed arms (`/stats?many=0`): dependency reads go one call a chain, as before
+    /// `/read_many`. On by default, as in a product build; a reset object reads through `/read_many` again.
+    #[cfg(feature = "test-faults")]
+    pub read_many: Cell<bool>,
+    /// Test installs, F361: dependency reads this isolate has posted and not yet had answered.
+    #[cfg(feature = "test-faults")]
+    pub deps_in_flight: Cell<u32>,
     /// Test installs, F334's `leader-drain` row (`/stats?work=1`): every input logs a `work` line of what it did
     /// (`work_line`) and every reply a `render` line, each in the invocation that runs it, so Workers Logs joins
     /// them to that invocation's `cpuTimeMs`. A reset object logs none.
@@ -2809,6 +2833,14 @@ impl<F: Family> Host<F> {
             arrivals_mem: RefCell::new(Arrivals::default()),
             #[cfg(feature = "test-faults")]
             entry_soft: Cell::new(raft::ENTRY_SOFT),
+            #[cfg(feature = "test-faults")]
+            wide: Cell::new(0),
+            #[cfg(feature = "test-faults")]
+            wide_known: Cell::new(false),
+            #[cfg(feature = "test-faults")]
+            read_many: Cell::new(true),
+            #[cfg(feature = "test-faults")]
+            deps_in_flight: Cell::new(0),
             #[cfg(feature = "test-faults")]
             work_lines: Cell::new(false),
             #[cfg(feature = "test-faults")]
@@ -4718,17 +4750,25 @@ impl<F: Family> Host<F> {
             // (each `names` read p50 1.6 s, the batch's `all` 1.9 s); a draw per read made `all` the max of dozens.
             #[cfg(feature = "test-faults")]
             let dep_delay = h.disk.get().on().then(|| crate::faults::sample(h.disk.get().deps));
-            let one = |chain: graftyard_types::ChainId| {
+            // `relayed`: a `/read_many` answer kept for this chain, with the times its call was posted and answered.
+            let one = |chain: graftyard_types::ChainId, relayed: Option<(Value, u64, u64)>| {
                 let (env, hedges, install, joined) = (&h.env, &h.stats, &h.install_record, joined.as_ref());
                 #[cfg(feature = "test-faults")]
                 let k = k.replace(k.get() + 1);
                 #[cfg(feature = "test-faults")]
                 let gate = h.clone();
                 async move {
-                    let t0 = now_ms();
+                    let t0 = relayed.as_ref().map_or_else(now_ms, |(_, at, _)| *at);
+                    #[cfg(feature = "test-faults")]
+                    let relayed_at = relayed.as_ref().map(|(_, _, done)| *done);
+                    #[cfg(feature = "test-faults")]
+                    let in_flight = {
+                        gate.deps_in_flight.set(gate.deps_in_flight.get() + 1);
+                        gate.deps_in_flight.get()
+                    };
                     // F354's stand-in: the read leaves behind the writes before it, then waits its batch's delay.
                     #[cfg(feature = "test-faults")]
-                    if let Some(ms) = dep_delay {
+                    if let Some(ms) = dep_delay.filter(|_| relayed.is_none()) {
                         gate.disk_gate().await;
                         Delay::from(Duration::from_millis(ms)).await;
                     }
@@ -4745,8 +4785,16 @@ impl<F: Family> Host<F> {
                         }
                         r
                     };
-                    let got =
-                        read_dep_under(joined, install, chain, read, || crate::release::record_for(env, chain)).await;
+                    // `read-many`: a relayed answer this isolate kept is the chain's read; any other chain reads here.
+                    let got = match relayed {
+                        Some((v, _, _)) => Ok((v, crate::lookup::Step::Cached)),
+                        None => {
+                            read_dep_under(joined, install, chain, read, || crate::release::record_for(env, chain))
+                                .await
+                        }
+                    };
+                    #[cfg(feature = "test-faults")]
+                    gate.deps_in_flight.set(gate.deps_in_flight.get().saturating_sub(1));
                     let (dep, row) = match &got {
                         Ok((v, _)) => {
                             let bytes = v.get("value").and_then(Value::as_str).and_then(unhex);
@@ -4781,18 +4829,87 @@ impl<F: Family> Host<F> {
                         row["emitted"] = json!(emitted);
                         row["began"] = json!(began);
                         row["posted"] = json!(t0);
-                        row["answered"] = json!(now_ms());
+                        // A relayed read was answered when its `/read_many` call was, not when the batch's direct
+                        // reads, which it waits beside, ended.
+                        row["answered"] = json!(relayed_at.unwrap_or_else(now_ms));
                         row["hedge"] = json!(how);
                         row["at"] = got.as_ref().ok().map_or(Value::Null, |(v, _)| v["at"].clone());
                         // F361: how the lookup found the group, a cached leader or a walk from a cold isolate.
                         row["step"] = got.as_ref().ok().map_or(Value::Null, |(_, s)| json!(format!("{s:?}")));
+                        // F361's mechanism check: this isolate's dependency reads in flight when this one was posted.
+                        row["inFlight"] = json!(in_flight);
+                        row["relayed"] = json!(relayed_at.is_some());
                         row
                     };
                     (dep, row)
                 }
             };
-            let (deps, reads): (Vec<_>, Vec<_>) = each_at_once(&want.chains, one).await.into_iter().unzip();
-            let deps: Vec<_> = deps.into_iter().flatten().collect();
+            #[cfg(feature = "test-faults")]
+            let chains = {
+                let mut chains = wide_chains(&want.chains, h.wide.get());
+                // `known=1`: the widening takes only chains this isolate has seen lead, so a bed whose shards are not
+                // all created reads chains that exist, as a hosted backlog batch does.
+                if h.wide_known.get() {
+                    let asked = want.chains.len();
+                    let mut i = 0;
+                    chains.retain(|c| {
+                        i += 1;
+                        i <= asked || graftyard_lookup::cached_leader(*c).is_some()
+                    });
+                }
+                chains
+            };
+            #[cfg(not(feature = "test-faults"))]
+            let chains = want.chains.to_vec();
+            // `read-many`: the chains whose cached leaders share a site go as one `/read_many` a site (at most
+            // READ_MANY_MAX chains a call), beside the direct reads of the rest; a chain whose relayed answer is not
+            // kept is read directly once its call answers.
+            #[cfg(feature = "test-faults")]
+            let many = h.read_many.get();
+            #[cfg(not(feature = "test-faults"))]
+            let many = true;
+            let own = joined.as_ref().map(|j| j.chain);
+            let groups = if many {
+                graftyard_lookup::read_many_groups(&chains, own, graftyard_lookup::cached_leader)
+            } else {
+                Vec::new()
+            };
+            let grouped: std::collections::BTreeSet<_> = groups.iter().flatten().map(|(c, _)| *c).collect();
+            let direct: Vec<_> = chains.iter().copied().filter(|c| !grouped.contains(c)).collect();
+            let q = &json!({ "dep": true });
+            let env = &h.env;
+            let relays = futures_util::future::join_all(groups.iter().map(|g| {
+                #[cfg(feature = "test-faults")]
+                let gate = h.clone();
+                async move {
+                    // F354's stand-in, once per call as once per direct read.
+                    #[cfg(feature = "test-faults")]
+                    if let Some(ms) = dep_delay {
+                        gate.disk_gate().await;
+                        Delay::from(Duration::from_millis(ms)).await;
+                    }
+                    let at = now_ms();
+                    let r = crate::lookup::read_many(env, g, q).await;
+                    (r, at, now_ms())
+                }
+            }));
+            let (relayed, mut got) = futures_util::future::join(relays, each_at_once(&direct, |c| one(c, None))).await;
+            let after: Vec<_> = groups
+                .iter()
+                .zip(relayed)
+                .flat_map(|(g, (r, at, done))| {
+                    g.iter().map(|(c, _)| *c).zip(r.into_iter().map(move |v| v.map(|v| (v, at, done))))
+                })
+                .collect();
+            {
+                let kept = after.iter().filter(|(_, v)| v.is_some()).count() as u32;
+                let mut s = h.stats.borrow_mut();
+                s.dep_relayed[0] += kept;
+                s.dep_relayed[1] += after.len() as u32 - kept;
+            }
+            got.extend(futures_util::future::join_all(after.into_iter().map(|(c, v)| one(c, v))).await);
+            let (deps, reads): (Vec<_>, Vec<_>) = got.into_iter().unzip();
+            let deps: Vec<_> = deps.into_iter().flatten().filter(|(c, _)| want.chains.contains(c)).collect();
             {
                 let mut s = h.stats.borrow_mut();
                 s.dep_reads += 1;
@@ -5712,6 +5829,24 @@ where
     got
 }
 
+/// F361's forced wide batch: `chains`, then `n` more distinct `names` and `tokens` shards not among them, alternating,
+/// so a test leader's dependency reads are as wide as a backlog batch's at any load.
+#[cfg(any(test, feature = "test-faults"))]
+fn wide_chains(chains: &[graftyard_types::ChainId], n: u16) -> Vec<graftyard_types::ChainId> {
+    use graftyard_types::{ChainId, NameShard, TokenShard};
+    let mut out = chains.to_vec();
+    let mut i = 0u16;
+    while out.len() < chains.len() + usize::from(n) && i < graftyard_identity::NAME_SHARDS {
+        for c in [ChainId::Names(NameShard(i)), ChainId::Tokens(TokenShard(i))] {
+            if out.len() < chains.len() + usize::from(n) && !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 /// `read` of every chain, all started at once and awaited together, in `chains` order (`design/DESIGN.md`, "The write
 /// path": "the leader reads each distinct dependency ... once through `fresh`, in parallel").
 async fn each_at_once<T, Fut: std::future::Future<Output = T>>(
@@ -6355,6 +6490,23 @@ mod tests {
         assert!(elect_rows((fr, Term(5), fc), (Role::Follower, Term(5), Index(41)), &none, &first, 600).is_empty());
         let rows = elect_rows((Role::Leader, Term(6), fc), (Role::Leader, Term(6), Index(41)), &none, &first, 700);
         assert_eq!(kinds(&rows), [Elect::FirstCommit as u64]);
+    }
+
+    /// F361's forced wide batch keeps the asked chains first and adds exactly `n` distinct others, skipping any already
+    /// asked.
+    #[test]
+    fn a_wide_batch_adds_n_distinct_chains_after_the_asked_ones() {
+        use graftyard_types::{ChainId, NameShard, TokenShard};
+        let asked = [ChainId::Tokens(TokenShard(0)), ChainId::Names(NameShard(1))];
+        let w = super::wide_chains(&asked, 5);
+        assert_eq!(w[..2], asked);
+        assert_eq!(w.len(), 7);
+        let mut d = w.clone();
+        d.sort();
+        d.dedup();
+        assert_eq!(d.len(), 7, "all distinct: {w:?}");
+        assert_eq!(super::wide_chains(&asked, 0), asked);
+        assert_eq!(super::wide_chains(&[], 420).len(), 420);
     }
 
     /// F361's phase row: a win opens it, the Noop's commit is `ready`, only the term's first cut, want and `Events`
