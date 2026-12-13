@@ -801,6 +801,50 @@ One row on graft-m7cal's shape judges `warm-start` and the stale-base fix on the
 - **Cost.** Expected $3.5 to $4.5, at most $5: the `/read_many` row on the same chain cost $4.28. The guess adds no
   request, since a guessed chain rides a call the batch already makes.
 
+### The `warm-start` hosted row (2026-12-13): every line missed; the stop
+
+The plan above, on a fresh graft-m7cal from `23e51aeef` (with `b8ef3362b`'s `active.txt`), the lead's GO of 2026-12-13.
+One start, no restart. Spend $3.79 on the prefix meter (load $1.00); torn down 03:01:40Z with an empty read-back. Raw:
+`tests/m7/raw/f362-warmstart/`.
+
+| Line | Result |
+| --- | --- |
+| Steady: at most 5% of step 1's REST calls over 5 s | **missed**: 33.1% of 6,938 (p50 3.3 s, p90 7.4 s), against 0.7% on the `/read_many` row |
+| (a2), per call, on each transfer | **missed on 2 of 2**: 323 of 473 (68%) at site 1's election, 0 of 487 at site 2's (its first batch answered +15.0 s) |
+| Answered, server failures only, 95% | **missed**: step 1 89.4% (732 sheds), step 2 61.8% (2,902 sheds, 249 unanswered) |
+| (a): election to first answer, 2 s | **missed on 2 of 2**: 4.3 s after site 1 led; none from site 2 before the leader left it |
+| `dup` on every voter | 0, 0, 0 |
+| Leader lag behind its callees (F360), p50 | term 2 (site 0, step 1) 570 ms (p90 875), against 66 on the `/read_many` row; site 0's later terms 0.9 to 2.5 s |
+| Pull request 422s | **0** of 774 (407 and 352 on the `/read_many` row): the stale-base fix holds |
+| Merge 409s | 359 (`BaseModified`), as specified |
+| Per command, p50 / p90 (unjudged) | step 1: branch 19.8 / 31.6 s, comment 3.4 / 7.4, issue 6.4 / 11.6, release 3.5 / 7.6 |
+
+**The two planned transfers made nine leaderships.** After each move off site 0, the new leader's `home` rule moved the
+group back to site 0 (`TransferStarted { why: Home }`, logged 4 times; `crates/raft/src/member/health.rs`, home), and
+the load's next transfer moved it again: terms 3 to 11 in 108 s, site 0 at +11.1, +38.8, +82.4 and +108.2 s. The
+`/read_many` row had the same shape (terms 3 to 6, site 0 at +11.0 and +70.8 s), and on the bed every arm, the control
+included, did too. So (a2) was judged across elections the plan did not count on [measured: `voters.jsonl`
+`leadPhases`].
+
+**The steady step was already worse before any transfer.** In step 1 the leader's own times match the `/read_many`
+row's (commit p50 0.80 to 1.07 s against 0.73 to 1.12, `queueSlotMs` 0.41 to 0.76 s against 0.42 to 0.77), but its clock
+ran p50 570 ms behind its callees against 66, its `Member` objects ran in ORD and MIA against ATL and MIA, the edge's
+`tier` read took p50 664 ms (p90 1.7 s) against 530 (780), and site a's front shed 57 times at 256 open handlers
+against 1 [measured]. Warm-start touches neither the step-1 leader (1 walk in 11,764 reads) nor the edge, so the miss
+is placement and the front's handler cap, not the change; F360's install-to-install variance is [inference] for the
+rest.
+
+**Warm-start did what it was built for where it ran.** Site 1's new leaderships read 1,574 of 1,644, 531 of 538 and
+1,146 of 1,149 chains by relay (walks 70, 7 and 3), against 6 of 502 and 859 of 1,289 on the `/read_many` row (walks 475
+and 428). Site 2's one leadership, a site that had never led, read its first batch of 211 chains directly (122 cached,
+89 walked) and answered it at +15.0 s, its reads waiting on its callees as F361's entry 5013 did; its next batches of
+508 and 189 chains went by relay in 1.2 s.
+
+**The stop.** By the lead's ruling, (a2) missing stops the work; no third row on the tail without a ruling. The
+questions for the lead: the `home` rule's move back during a transfer test (the row's election count is the test's own
+doing, not the load's); the steady step's install variance (a 0.7% and a 33.1% row on the same build family); and a
+first batch on a site that never led, which no cache or guess can warm.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of

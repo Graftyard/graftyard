@@ -17085,7 +17085,7 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 
 ### `warm-start`: a chain with no cached leader rides the batch's `/read_many` on a guess, 2026-12-13
 
-**Status.** Built at $0 on `f362-warmstart` on the lead's GO of 2026-12-13 (T-01a17bda). A hosted row on a cold leader decides it.
+**Status.** Built at $0 on `f362-warmstart` on the lead's GO of 2026-12-13 (T-01a17bda). Its hosted row (2026-12-13, `tests/m7/results/f334-front-plan.md`, "The `warm-start` hosted row") missed every line on a slow install, but site 1's new leaderships walked 70, 7 and 3 chains against the `/read_many` row's 475 and 428, so neither flip fires.
 
 **Decision.**
 - **Guess the site from the siblings.** `read_many_groups` puts each chain with no cached leader, after the cached ones, into the call for the site that leads most of the batch's cached chains of the same kind (`names`, `tokens`, `authz`). It names that chain's member there in the config the isolate holds, else the record's bootstrap member (`graftyard_lookup::guess_member`, the record from the held genesis for a system chain, `held_system_record`). A kind with no cached chain in the batch, or a guess with no member on that site, is read directly as before.

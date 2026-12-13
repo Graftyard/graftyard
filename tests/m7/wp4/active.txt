@@ -1,1 +1,1 @@
-graft-m7cal warm-start hosted row standing since 2026-12-13T01:32:17Z, build 23e51aeef (branch f362-warmstart), owned by thread T-01a23a72-37e7-7107-be29-01e6ae159c16 (chain service m7ws); tear down by prefix if that orb is unreachable
+none: graft-m7cal warm-start hosted row torn down 2026-12-13T03:01:40Z, empty read-back
