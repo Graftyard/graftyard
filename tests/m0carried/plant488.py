@@ -25,6 +25,12 @@ MUTANTS = [
      '                        e.answered = Some(to.clone());\n', '                        let _ = to;\n', LT),
     ("a cold chain is never guessed into a call", L,
      '    for c in cold {\n', '    for c in cold.into_iter().filter(|_| false) {\n', LT),
+    ("a kind with no cached sibling guesses nothing (F362 (c), main before the home guess)", L,
+     '            None => home(c),\n', '            None => home(c).filter(|_| false),\n', LT),
+    ("a guessed site with no cached call is dropped, so a fully cold batch forms no call", L,
+     '        if let Some(t) = site.and_then(|s| guess(c, s)) {\n            by_site.entry(t.site).or_default().push((c, t));\n',
+     '        if let Some(t) = site.and_then(|s| guess(c, s))\n            && let Some(g) = by_site.get_mut(&t.site)\n'
+     '        {\n            g.push((c, t));\n', LT),
 ]
 
 if __name__ == '__main__':

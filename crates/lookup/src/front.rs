@@ -640,7 +640,34 @@ pub async fn front_commit(b: &Bindings<'_>, req: &Value, batch: &Rc<Batch>) -> V
     let hooks = Hooks { first: first.map(str::as_bytes), lookup: lookup.map(str::as_bytes), ..Hooks::default() };
     let site = req.get("site").and_then(Value::as_u64).and_then(|s| u8::try_from(s).ok()).map(SiteId);
     let Some(site) = site else { return json!({ NO_FRONT: true }) };
-    front_answer(&commit_hedged_via(b, chain, &record, body.as_bytes(), colo, 60_000, hooks, Some((batch, site))).await)
+    #[cfg(feature = "test-faults")]
+    let admit = crate::now_ms();
+    let r = commit_hedged_via(b, chain, &record, body.as_bytes(), colo, 60_000, hooks, Some((batch, site))).await;
+    #[cfg(feature = "test-faults")]
+    if let Some(line) = residence(site, admit, crate::now_ms(), &r) {
+        console_log!("{line}");
+    }
+    front_answer(&r)
+}
+
+/// Test installs, F362 (b): one acknowledged command's time in a front (`frontResidence`), split at the leader's turn
+/// that built its entry. `admitAt` and `doneAt` are on the front's clock, when it took the call and when its commit
+/// ended; `entryAt`, `commitAt` and `sentAt` are on the leader's (`Host::ack_json`). So front admit to the turn is
+/// `entryAt - admitAt` and the turn to the reply `doneAt - entryAt`, each across the two clocks, and `sentAt -
+/// entryAt` is the leader's own share on one clock. `None` for a command with no ack (refused, failed, moved).
+#[cfg(feature = "test-faults")]
+fn residence(
+    site: SiteId,
+    admit: u64,
+    done: u64,
+    r: &std::result::Result<Value, std::result::Result<Value, String>>,
+) -> Option<Value> {
+    let ack = r.as_ref().ok()?.pointer("/ok/ack")?;
+    let at = |k: &str| ack.get(k).cloned().unwrap_or(Value::Null);
+    Some(json!({ "frontResidence": {
+        "site": site.0, "admitAt": admit, "doneAt": done, "leader": at("site"), "index": at("index"),
+        "entryAt": at("entryAt"), "commitAt": at("commitAt"), "sentAt": at("sentAt"),
+    } }))
 }
 
 /// The front's answer for its `commit_hedged`'s result: `moved`'s `noFront` as it is, so the edge sends the command

@@ -4891,7 +4891,8 @@ impl<F: Family> Host<F> {
                 #[cfg(not(feature = "test-faults"))]
                 let warm = true;
                 let guess = |c, s| warm.then(|| graftyard_lookup::guess_member(c, s, record(c).as_ref())).flatten();
-                graftyard_lookup::read_many_groups(&chains, own, graftyard_lookup::cached_leader, guess)
+                let home = |c| record(c).map(|r| r.home);
+                graftyard_lookup::read_many_groups(&chains, own, graftyard_lookup::cached_leader, home, guess)
             } else {
                 Vec::new()
             };
