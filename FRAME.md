@@ -636,3 +636,11 @@ The lead brought four questions: how BF-87's vault side closes after vault10 to 
 - **The BF-62 first-write line stays in "Still to pass".** It has not passed: 2.7 to 4.2 s against a 2 s line.
 - **graft-m3f gets a site day** for F355 (`gc-covered-promotion`), F353 and `search-diff`, all merged and not deployed. The lead approves its plan and window; it is not held for the front or the vault split.
 - **Closing M7 stays the operator's call.** M7 now waits on the front and the vault split, weeks rather than days.
+
+### Operator decision, 2026-12-13, BF-62's full rerun at a $140 stop
+
+> "Approve the $140 stop and lift that install's $40 cap; start the BF-62 rerun"
+
+- **BF-62's full-size rerun runs on one install with a $140 stop,** replacing the $130 stop of 2026-12-09 and, like it, an exception to the $40 install day for this row only. The plan and its cost are `tests/m7/results/f334-front-plan.md`, "The BF-62 full-size rerun": about $112 to $137, on main with the per-group front, after phase 4 on the bed.
+- **It aborts itself 10 minutes into the load** (`ABORT_AFTER_MIN=10`) on more than 2 leader changes, under 90% answered, or confirm p50 over 500 ms with a `Confirm` step-down, and tears down; a failing load costs about $28 to $30.
+- **A second full-size start needs the operator again.** The two-row rule applies: a failed row comes back with its analysis, not a rerun.
