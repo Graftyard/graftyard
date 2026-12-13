@@ -860,6 +860,53 @@ home guess, under STOP 9.5.
 - **Guards and cost** as the `warm-start` row's: expected $3.5 to $4.5, `active.txt` pushed before `genesis`, an empty
   read-back.
 
+### The F363 and home-guess hosted row (2026-12-13): steady and first leadership met; (a2) and the answered line missed
+
+The plan above, on a fresh graft-m7cal from `6205829b` (with `2b2920ed`'s `active.txt`), the lead's GO of 2026-12-13.
+One start, no restart. Spend $3.80 on the prefix meter (load $1.26 for 10,501 commands); torn down 07:06:52Z with an
+empty read-back. Raw: `tests/m7/raw/f363-homeguess/`.
+
+| Line | Result |
+| --- | --- |
+| Steady: at most 5% of step 1's REST calls over 5 s | **met**: 0 of 7,892 (p50 2.4 s, p90 3.2 s), against 33.1% on the `warm-start` row |
+| (a2), per call, not counting a site's first leadership | **missed**: site 1's term 3, 327 of 351 (93%, last +8.2 s); site 0's term 5, 310 of 620 (50%, last +49.1 s) |
+| A site's first leadership answered within 15 s | **met**: site 2's term 4 committed its first `Events` entry 3.2 s after the election; its cold batch went as calls (below) |
+| Answered, server failures only, 95% | step 1 **met** at 100.0%; step 2 **missed** at 93.6% (701 503s: 694 front sheds, 3 unanswered) |
+| (a): election to first answer, 2 s | **missed on 2 of 2**: the first answer through the new leader's front came 38.9 s after site 1 led, and none from site 2 before it lost leadership (`transfers.json`) |
+| `dup` on every voter | 0, 0, 0 |
+| F363: no `Home` transfer at 50/s; each planned transfer holds for its step | **met at the first transfer, missed at the second** (below) |
+| Pull request 422s | 0 of 1,676 |
+| Per command, p50 / p90 (unjudged) | step 1: branch 13.6 / 15.9 s, comment 2.4 / 3.2, release 2.4 / 3.3 |
+
+**F363's line.** The first planned transfer (0 to 1, term 3) held for the 61 s until the next one, at about 50
+commands a second: the `home` rule no longer undid it, where on the `warm-start` row it fired 10 s after each election.
+The second (1 to 2, term 4) lost leadership to site 0's term 5 18.2 s after its election. What started term 5 is not
+in the row's data [unverified]: Workers Logs kept 2,000 events per site per 10 s and none of the minute's alarm lines,
+and the trace poll asks for no `Transfer` rows. It is not the `home` rule as F363 measures it: site 2's leader held 207
+and 208 commands in its lanes at its two `/stats` reads (+5 and +15 s), far over `HOME_QUIET_QUEUE` (16) [measured]. Its
+first entries took 3.1 s to commit and its reads waited p50 2.5 s on its callees (below), and every voter received 71 to
+87 `/suspect` reports in the 10 s after the election, so an election that the edges' `suspect` reports started is the
+likelier cause [inference].
+
+**The first leadership.** Site 2 had never led. Its first `DepsWanted` (entry 5441, 201 chains) went as `/read_many`
+calls: 201 of 201 relayed, wall 1.2 s, against the `warm-start` row's entry 5118 (211 chains, 0 relayed, +15.0 s)
+[measured]. Its first `Events` entry committed at +3.2 s, so the home guess did what it was built for. Its leadership
+still ran slow: its dependency reads' callees answered p50 2.5 s after the leader's own clock read their answer
+(204 reads), against 75 to 234 ms on the other terms, so its isolate stalled, F360's shape [inference].
+
+**The front's residence split (F362 (b)), per acknowledged command through a front.** 16,382 `frontResidence` lines
+(11,274 site a, 5,102 site b, 6 site c). Front admit to the leader's turn (`entryAt - admitAt`, across two clocks) p50
+582 / p90 812 ms in step 1 and 698 / 1,122 in step 2; the turn to the reply (`doneAt - entryAt`) 256 / 371 and 284 /
+822; the leader's own entry to commit 145 / 232 and 162 / 249; the total 850 / 1,076 and 972 / 1,906 ms [measured, two
+clocks: within F360's lag]. So about two thirds of a front-routed command's time is before the leader's turn: the
+window, the send and the leader's queue. The load counted 694 front sheds, all in step 2; the sampled front logs show 12 of them on site c's front at +5 to
++20 s of site 2's term.
+
+**Placement and leader lag.** The busiest `Member` objects ran in IAD (5.5 and 2.1 CPU-s), MIA (4.0) and SIN, against
+ORD and MIA on the `warm-start` row. Each leader's lag behind its callees, p50 (p90): term 2 (site 0, step 1) 190 ms
+(401), term 3 (site 1) 75 (223), term 4 (site 2) 2,493 (2,688), term 5 (site 0) 234 (484); 570 ms on the `warm-start`
+row's step 1.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
