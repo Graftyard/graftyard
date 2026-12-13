@@ -40,8 +40,16 @@ export class FakeEdge extends DurableObject {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    // stub.sh's tools edge: every member answers as a leader at term 1 that shed nothing, so the driver's watch runs.
-    if (url.pathname === "/tools/member") return Response.json({ status: 200, v: { role: "leader", term: 1, shedReads: 0, shedBy: { rebuild: 0 } } });
+    // stub.sh's tools edge: every member answers as a leader that shed nothing, so the driver's watch runs. With
+    // STUB_ABORT set, the term moves on every 4 s and `/trace` answers one 900 ms entry confirm and one `Confirm`
+    // step-down a read, so the early abort's three lines all trip (`stub.sh`, ABORT=1).
+    if (url.pathname === "/tools/member") {
+      const { path } = await req.json();
+      const now = Date.now();
+      if (env.STUB_ABORT && path.startsWith("/trace")) return Response.json({ status: 200, v: [[now, 35, 1, 3 + 120_000 * 65536, now % 1e6, 900], [now, 36, 255, 2, 1200, 6]] });
+      const term = env.STUB_ABORT ? 1 + Math.floor(now / 4_000) % 1000 : 1;
+      return Response.json({ status: 200, v: { role: "leader", term, shedReads: 0, shedBy: { rebuild: 0 } } });
+    }
     if (url.pathname.startsWith("/edge/")) {
       const u = new URL(req.url); u.pathname = u.pathname.slice(5);
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();

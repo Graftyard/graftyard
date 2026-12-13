@@ -35,6 +35,9 @@ class Run {
     this.samples = []; this.errors = {}; this.refused = {}; this.inflight = new Set();
     this.pairs = [];
     this.state = "waiting"; this.stopped = false; this.u = 0; this.c = 0; this.opened = 0; this.branches = 0; this.lags = [];
+    // Every call, and those that failed at the server (5xx, 429 or no answer): the driver's early abort reads the
+    // answered share from them while the load runs (`plan.mjs` `earlyAbort`).
+    this.calls = 0; this.failed = 0;
   }
   now() { return Date.now(); }
   note(kind, ms, code, step) { this.samples.push([this.now() - ms, kind, ms, String(code), step]); }
@@ -73,6 +76,8 @@ class Run {
       const r = await this.api(method, path, tok, body);
       this.note(k, r.ms, r.status, step);
       ms += r.ms; last = r.status;
+      this.calls++;
+      if (r.status >= 500 || r.status === 429 || r.status === 0) this.failed++;
       if (r.status >= 400 || r.status === 0) {
         const key = `${k} ${r.status} ${String(r.body?.message ?? r.body ?? "").slice(0, 80)}`;
         this.errors[key] = (this.errors[key] ?? 0) + 1;
@@ -159,7 +164,7 @@ class Run {
   summary() {
     const w = this.slots.waits, l = this.lags, mx = (xs) => (xs.length ? Math.max(...xs) : 0);
     return { i: this.spec.i, state: this.state, startLateMs: this.startLateMs ?? null, cutAtTail: this.cutAtTail ?? null, users: this.users.length,
-      inflight: this.inflight.size, pairs: this.pairs, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
+      inflight: this.inflight.size, calls: this.calls, failed: this.failed, pairs: this.pairs, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
   }
   async flush(done) {
     const chunk = { run: this.spec.run, i: this.spec.i, seq: this.seq = (this.seq ?? 0) + 1, done, samples: this.samples, ...(done ? { summary: this.summary() } : {}) };

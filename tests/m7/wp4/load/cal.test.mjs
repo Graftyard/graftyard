@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, cursorIndex, fitSteps, followPoll, kindOf, perUserPerMin, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, cursorIndex, earlyAbort, fitSteps, followPoll, kindOf, perUserPerMin, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -88,6 +88,21 @@ test("the full row's load stops 5 minutes after MetaDropped, not before", () => 
   u = untilDropped(u.marks, { child: [{ RepoMeta: 1 }, 5], seed: [15, "k"], dropped: true }, 40_000, after);
   assert.equal(untilDropped(u.marks, null, 339_999, after).stop, false);
   assert.equal(untilDropped(u.marks, null, 340_000, after).stop, true);
+});
+
+test("the rerun's early abort takes each of its three lines at its boundary and no other", () => {
+  const ok = { leaders: ["0@2", "1@3", "0@4"], calls: 1000, failed: 100, confirms: [100, 400, 600], trips: ["Confirm"] };
+  assert.deepEqual(earlyAbort(ok), [], "2 changes, 90.0% answered and a 400 ms p50 all hold");
+  assert.deepEqual(earlyAbort({ ...ok, leaders: [...ok.leaders, "2@5"] }), ["3 leader changes"]);
+  assert.deepEqual(earlyAbort({ ...ok, failed: 101 }), ["answered 89.9%"]);
+  assert.deepEqual(earlyAbort({ ...ok, calls: 0, failed: 0 }), ["no calls"]);
+  // Confirm p50 over 500 ms aborts only with a Confirm step-down, and a step-down alone only with the slow p50.
+  const slow = { ...ok, confirms: [400, 501, 900] };
+  assert.deepEqual(earlyAbort(slow), ["confirm p50 501 ms with a Confirm step-down"]);
+  assert.deepEqual(earlyAbort({ ...slow, trips: ["CommitErrors"] }), []);
+  assert.deepEqual(earlyAbort({ ...ok, confirms: [500, 500, 900] }), [], "500 ms is not over 500");
+  assert.deepEqual(earlyAbort({ ...slow, trips: [], leaders: ["0@2"] }), []);
+  assert.equal(earlyAbort({ leaders: ["0@2", "1@3", "2@4", "0@5"], calls: 10, failed: 5, confirms: [900], trips: ["Confirm"] }).length, 3);
 });
 
 test("the slim's share and projected spend", () => {

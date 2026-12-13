@@ -1141,6 +1141,48 @@ The rerun repeats graft-m7full ("The full row's rate and cost") on main with the
 phase 4. At the seed's measured cost, the high end ($137) passes $130 in the slim, which would stop the row in its
 last stage.
 
+### A failing load aborts at 10 minutes
+
+Ten minutes into the load (`ABORT_AFTER_MIN=10`), `drive.mjs` judges the load so far once (`plan.mjs`,
+`earlyAbort`). It aborts on any of these:
+- More than 2 leader changes. The full row plans no transfer, so every change counts.
+- Under 90% of calls answered, where only server failures count against it (5xx, 429, or no answer).
+- Leader confirm p50 over 500 ms together with a `STEP_DOWN` trip whose cause is Confirm.
+
+On an abort, `drive.mjs` stops the clients, marks `ABORT:` with its reasons in `marks.log`, writes an `earlyAbort` line
+to `cal.jsonl`, and exits 10. The chain treats that like any non-zero step exit: run7.sh's EXIT trap saves the logs and
+tears the prefix down. A load that passes the check writes `earlyAbort` with `why: null` and goes on.
+`ABORT=1 bash tests/m7/wp4/load/stub.sh` proves the abort path at $0. It runs a stub load whose leader changes every
+4 s and whose entries confirm in 900 ms, and checks that the abort, the exit 10, the mark and the confirm rows all
+land.
+
+| Abort point | Prefix spend | Basis |
+| --- | --- | --- |
+| Install fails | about $3 | plan |
+| Load start (after seed to 7.0 GB and 960 users) | about $24 | graft-m7full's meter read $23.89 at load start [measured] |
+| The 10-minute check aborts | about $27 to $28 | 10 min at 50/s is 30,000 commands, $3 to $4 at $101 to $130 a million [inference] |
+
+A load that fails the check costs about $28 to $30 with teardown and the meter's lag, against up to $137 for a full
+row. graft-m7full's meter read about $26.3 to $26.5 at 10 minutes of its load, but that load committed only 0.9
+commands a second.
+
+### Every leader entry's confirm time is logged
+
+The full row runs a test-faults build, so the site writes two more trace kinds (`workers/site/src/host.rs`):
+- `EntryConfirm` (35): one row per leader `Events` entry after each storage sync. It records the entry's commands,
+  its bytes, the entries in the transaction, and the transaction's storage time. That is the time the Confirm rule
+  judges.
+- `StepDown` (36): one row per `STEP_DOWN` trip. It records the cause (CommitErrors, Confirm or LoopLag), the target,
+  and for Confirm the p99 and the slow count.
+
+Each watch in `drive.mjs` pulls both kinds from every voter into `entry-confirms.jsonl` in the row's folder.
+`entrypoll.mjs` also pulls them. `tests/m7/wp4/entryconfirm.py` reads either file. It reports confirm p50 and p99 by
+entry size, rank correlations of confirm time with bytes, commands and entries a transaction, and each trip with the
+10 s of entries before it. That shows whether large entries drive the slow confirms.
+
+**The rerun's start command** is graft-m7full's (`tests/m7/results/m7-wp4-bf62.md`, "The hosted row's start
+command") with a fresh prefix and `ABORT_AFTER_MIN=10` added before `bash tests/m7/wp4/run7.sh`.
+
 ## Not in this plan
 
 No seal-batch pricing. `f354-fix1` (`9678d915`) stays held. Lever 2 (render and apply CPU) and 150/s are not needed for

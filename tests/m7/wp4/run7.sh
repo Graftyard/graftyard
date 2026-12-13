@@ -246,9 +246,9 @@ cal)
   [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
   LOAD=$LOAD_URL EDGE=$GRAFT_EDGE REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json \
     N=${CAL_N:-240} STEPS=${CAL_STEPS:-50:45,100:45,200:45,300:30} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
-    STOP_LOAD=${CAL_STOP_LOAD:-7} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
+    STOP_LOAD=${CAL_STOP_LOAD:-7} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") ABORT_AFTER_MIN=${ABORT_AFTER_MIN:-} MARKS=$L/marks.log \
     node tests/m7/wp4/load/drive.mjs run "$D" >"$L/cal.log" 2>&1; e=$?
-  grep -E '"(step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
+  grep -E '"(step|refused|earlyAbort|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;
 load)
   # BF-62's full row (the lead's GO and the operator's $130 stop, 2026-12-09): the `cal` step's Worker load client and
@@ -256,6 +256,9 @@ load)
   # the load holds through `MetaSplit`, the seed and the child's restore, and stops AFTER_MIN (5) after `MetaDropped`
   # (`drive.mjs` UNTIL=dropped). LOAD_S (10800, the plan's 2.4 h and a quarter) bounds it; a load that ends without `MetaDropped` exits 9. Its stop,
   # LOAD_STOP dollars on the prefix since the row's start, is below the chain's STOP so the drain and teardown fit.
+  # ABORT_AFTER_MIN (the BF-62 rerun's 10): that far into the load `drive.mjs` judges the early abort (`plan.mjs`
+  # `earlyAbort`), and on a failing load stops the clients and exits 10, so the chain tears down. Each watch also keeps
+  # every leader entry's storage confirm with its size in $K/row/entry-confirms.jsonl.
   D=$K/row
   twice node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
   main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-bf62cal" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
@@ -264,8 +267,8 @@ load)
     N=${CAL_N:-240} STEPS=${LOAD_RATE:-50}:${LOAD_S:-10800} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
     STOP_LOAD=${LOAD_STOP:-115} USD_PER_M=${USD_PER_M:-101} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
     UNTIL=dropped AFTER_MIN=${AFTER_MIN:-5} STAGE_PAGE=${STAGE_PAGE:-load=50,restore=89} MARKS=$L/marks.log FLUSH_S=${FLUSH_S:-300} \
-    node tests/m7/wp4/load/drive.mjs run "$D" >"$L/load.log" 2>&1; e=$?
-  grep -E '"(split|untilStop|untilFailed|page|step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
+    ABORT_AFTER_MIN=${ABORT_AFTER_MIN:-} node tests/m7/wp4/load/drive.mjs run "$D" >"$L/load.log" 2>&1; e=$?
+  grep -E '"(split|untilStop|untilFailed|earlyAbort|page|step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;
 imagecheck)
   # Before `cal` (the lead's GO for the fourth calibration row): the shard image that runs is the one `build` made from

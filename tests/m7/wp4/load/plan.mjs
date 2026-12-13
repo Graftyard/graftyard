@@ -137,6 +137,25 @@ export function refusedTable(summaries, steps) {
   return out;
 }
 
+/** BF-62's rerun early abort (the lead's ruling, 2026-12-13; `tests/m7/results/f334-front-plan.md`, "The BF-62
+ *  full-size rerun"), judged once, ABORT_AFTER_MIN (10) into the load, over the load so far. `leaders` is each leader
+ *  (`site@term`) the watch saw, in order, the first being the one the load started on; `calls` and `failed` are the
+ *  clients' calls and those that failed at the server (5xx, 429, no answer); `confirms` is each leader `Events`
+ *  entry's storage confirm in ms (`Trace::EntryConfirm`); `trips` is each `STEP_DOWN` trip's cause. Returns the
+ *  reasons to abort, empty when the load goes on. The full row plans no transfer, so every leader change counts. */
+export function earlyAbort({ leaders, calls, failed, confirms, trips }) {
+  const why = [];
+  if (leaders.length - 1 > 2) why.push(`${leaders.length - 1} leader changes`);
+  if (!calls) why.push("no calls");
+  else if ((calls - failed) / calls < 0.9) why.push(`answered ${(((calls - failed) / calls) * 100).toFixed(1)}%`);
+  const p50 = pct(confirms, 0.5);
+  if (p50 !== null && p50 > 500 && trips.includes("Confirm")) why.push(`confirm p50 ${p50} ms with a Confirm step-down`);
+  return why;
+}
+
+/** `Trace::StepDown`'s cause code (`workers/site/src/host.rs`, `step_down_code`) by name. */
+export const STEP_DOWN_WHY = { 1: "CommitErrors", 2: "Confirm", 3: "LoopLag" };
+
 export const pct = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : null; };
 
 /** The per-step table from every client's samples. A sample is `[start ms, kind, ms, status, step]`; `cmd:<kind>`

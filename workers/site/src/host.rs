@@ -1049,6 +1049,34 @@ pub enum Trace {
     /// is in its `Cut` row, so a cut's commands plus its top-ups are what its entry carries.
     #[cfg(feature = "test-faults")]
     TopUp = 34,
+    /// entry-confirm (BF-62's rerun, `tests/m7/results/f334-front-plan.md`): one `Events` entry this member appended
+    /// as leader, at the end of the storage confirm that carried it. `peer` is the entries in that transaction,
+    /// `batch` the entry's commands and bytes (`entry_confirm_batch`), `index` the entry, `ms` the transaction's start to
+    /// `sync()`'s end, the storage `STEP_DOWN`'s confirm rule judges. The `Sync` row at the same time has the
+    /// transaction's statements and bytes.
+    #[cfg(feature = "test-faults")]
+    EntryConfirm = 35,
+    /// A `STEP_DOWN` trip (`raft::Alarm::StepDown`): `peer` the transfer target or 255 for none, `batch` the cause
+    /// (`step_down_code`), and for `Confirm` `index` its p99 and `ms` its slow confirms.
+    #[cfg(feature = "test-faults")]
+    StepDown = 36,
+}
+
+/// `Trace::EntryConfirm`'s `batch`: the entry's commands (16 bits) and bytes (32 bits above them), each saturated.
+#[cfg(any(test, feature = "test-faults"))]
+fn entry_confirm_batch(commands: usize, bytes: usize) -> u64 {
+    (commands as u64).min(0xFFFF) | (bytes as u64).min(0xFFFF_FFFF) << 16
+}
+
+/// `Trace::StepDown`'s cause code: `raft::StepDownWhy` in declaration order, from 1. Append-only, as trace kinds are.
+#[cfg(any(test, feature = "test-faults"))]
+fn step_down_code(w: &raft::StepDownWhy) -> u64 {
+    use raft::StepDownWhy::*;
+    match w {
+        CommitErrors { .. } => 1,
+        Confirm { .. } => 2,
+        LoopLag { .. } => 3,
+    }
 }
 
 /// raft-split: what one `/raft` call carried at each stage of `Routes::raft`. `body` and `envs` are what it decoded,
@@ -1939,6 +1967,10 @@ pub struct Host<F: Family> {
     /// Test installs: the term whose first leader commit has an `Elect::FirstCommit` row.
     #[cfg(feature = "test-faults")]
     first_commit: Cell<u64>,
+    /// Test installs: the `Events` entries this member appended as leader since the last `flush`, as (index, commands,
+    /// bytes), for `Trace::EntryConfirm` once the transaction that carries them is confirmed.
+    #[cfg(feature = "test-faults")]
+    lead_appends: RefCell<Vec<(u64, usize, usize)>>,
     /// Truncations stepped, numbered, with the index each left the log at.
     truncs: RefCell<VecDeque<(u64, u64)>>,
     /// Commands refused `NeedIdBlock`, waiting for the lease loop: request id, command, and their waiters.
@@ -2821,6 +2853,8 @@ impl<F: Family> Host<F> {
             queued_last: Cell::new(None),
             #[cfg(feature = "test-faults")]
             first_commit: Cell::new(0),
+            #[cfg(feature = "test-faults")]
+            lead_appends: RefCell::new(Vec::new()),
             truncs: RefCell::new(VecDeque::new()),
             blocked: RefCell::new(Vec::new()),
             leasing: Cell::new(false),
@@ -3253,6 +3287,23 @@ impl<F: Family> Host<F> {
         });
         #[cfg(feature = "test-faults")]
         let ready_appended_events = ready_events.is_some();
+        // entry-confirm: the leader's own `Events` appends in this step, (index, commands), sized after `persist`.
+        #[cfg(feature = "test-faults")]
+        let lead_events: Vec<(u64, usize)> = if core.m.role() == Role::Leader {
+            let term = core.m.term();
+            ready
+                .writes
+                .iter()
+                .filter_map(|w| match w {
+                    Write::Append(e) if e.term == term && matches!(e.body, EntryBody::Events(_)) => {
+                        Some((e.index.0, e.requests.len()))
+                    }
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         for w in &ready.writes {
             match w {
                 Write::Append(e) => self.queued_last.set(Some(e.index.0)),
@@ -3310,9 +3361,24 @@ impl<F: Family> Host<F> {
         }
         #[cfg(feature = "test-faults")]
         for a in &out.alarms {
-            if let raft::Alarm::TransferStarted { to, why } = a {
-                self.trace(Trace::Transfer, to.0, transfer_why_code(*why), 0, 0);
+            match a {
+                raft::Alarm::TransferStarted { to, why } => {
+                    self.trace(Trace::Transfer, to.0, transfer_why_code(*why), 0, 0)
+                }
+                raft::Alarm::StepDown { why, to } => {
+                    let (p99, slow) = match why {
+                        raft::StepDownWhy::Confirm { p99_ms, slow, .. } => (u64::from(*p99_ms), u64::from(*slow)),
+                        _ => (0, 0),
+                    };
+                    self.trace(Trace::StepDown, to.map_or(255, |s| s.0), step_down_code(why), p99, slow);
+                }
+                _ => {}
             }
+        }
+        #[cfg(feature = "test-faults")]
+        if core.m.role() == Role::Leader {
+            let sized = lead_events.into_iter().map(|(i, n)| (i, n, core.m.entry_len(Index(i)).unwrap_or(0)));
+            self.lead_appends.borrow_mut().extend(sized);
         }
         let (applied, mut stmts, archived) = (store.applied, store.stmts, store.archived);
         #[cfg(feature = "test-faults")]
@@ -3792,6 +3858,8 @@ impl<F: Family> Host<F> {
             let _ = tx.send(());
         }
         let pending = std::mem::take(&mut *self.unconfirmed.borrow_mut());
+        #[cfg(feature = "test-faults")]
+        let lead_appends = std::mem::take(&mut *self.lead_appends.borrow_mut());
         let last = self.queued_last.take();
         let truncs = self.truncs.borrow().back().map_or(0, |t| t.0);
         if !pending.is_empty() {
@@ -3865,6 +3933,18 @@ impl<F: Family> Host<F> {
                         h.loop_lag(),
                     );
                     h.trace_at(synced_at, Trace::Sync, peer, batch, index, ms);
+                    let wall = synced_at.saturating_sub(tx_at);
+                    let n = lead_appends.len().min(255) as u8;
+                    for (index, commands, bytes) in &lead_appends {
+                        h.trace_at(
+                            synced_at,
+                            Trace::EntryConfirm,
+                            n,
+                            entry_confirm_batch(*commands, *bytes),
+                            *index,
+                            wall,
+                        );
+                    }
                 }
                 let sync = synced_at.saturating_sub(began) as u32;
                 let turn = turned.get().map_or(sync, |t: u64| (t.saturating_sub(began) as u32).min(sync));
@@ -6804,6 +6884,25 @@ mod tests {
         for v in [batch, index, ms] {
             assert_eq!(v as f64 as u64, v, "{v} does not survive a JS number");
         }
+    }
+
+    /// entry-confirm: `tests/m7/wp4/entryconfirm.py` unpacks kind 35's `batch` as 16 bits of commands under the
+    /// entry's bytes, and kind 36's cause by `StepDownWhy`'s order; each column saturates and survives a JS number.
+    #[test]
+    fn an_entry_confirm_row_and_a_step_down_code_land_where_the_reader_looks() {
+        use graftyard_raft::StepDownWhy;
+        let b = super::entry_confirm_batch(64, 412_345);
+        assert_eq!((b & 0xffff, b >> 16), (64, 412_345));
+        let b = super::entry_confirm_batch(70_000, usize::MAX);
+        assert_eq!((b & 0xffff, b >> 16), (0xffff, 0xffff_ffff));
+        assert_eq!(b as f64 as u64, b);
+        let codes = [
+            StepDownWhy::CommitErrors { calls: vec![] },
+            StepDownWhy::Confirm { p99_ms: 1_535, slow: 6, of: 23 },
+            StepDownWhy::LoopLag { clamped: 2 },
+        ]
+        .map(|w| super::step_down_code(&w));
+        assert_eq!(codes, [1, 2, 3]);
     }
 
     /// raft-split: a learner's `/raft` call counts what it decoded, the `ReadIndex` asks among its envelopes, and the
