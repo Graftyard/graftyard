@@ -25,6 +25,8 @@ const TAIL_MS = 130_000;
 const START_PAR = 24, START_TRIES = 5;
 /** How often a running client's alarm checks that its run is still in memory (`Bf62Load.alarm`). */
 const WATCHDOG_MS = 60_000;
+/** How long a client keeps each `PATCH git/refs` time for the driver's rolling guard's window. */
+const GUARD_KEEP_MS = 600_000;
 
 class Run {
   constructor(obj, spec) {
@@ -38,6 +40,9 @@ class Run {
     // Every call, and those that failed at the server (5xx, 429 or no answer): the driver's early abort reads the
     // answered share from them while the load runs (`plan.mjs` `earlyAbort`).
     this.calls = 0; this.failed = 0;
+    // `PATCH git/refs` times of the last GUARD_KEEP_MS, `[end, ms]`, for the driver's rolling guard (`plan.mjs`
+    // `rollingGuard`): the rerun's PATCH p50 rose from 4.6 s to 120 s over 10 minutes and nothing in the chain saw it.
+    this.patches = [];
   }
   now() { return Date.now(); }
   note(kind, ms, code, step) { this.samples.push([this.now() - ms, kind, ms, String(code), step]); }
@@ -78,6 +83,11 @@ class Run {
       ms += r.ms; last = r.status;
       this.calls++;
       if (r.status >= 500 || r.status === 429 || r.status === 0) this.failed++;
+      if (k === "patch") {
+        const now = this.now();
+        this.patches.push([now, r.ms]);
+        while (this.patches.length && this.patches[0][0] < now - GUARD_KEEP_MS) this.patches.shift();
+      }
       if (r.status >= 400 || r.status === 0) {
         const key = `${k} ${r.status} ${String(r.body?.message ?? r.body ?? "").slice(0, 80)}`;
         this.errors[key] = (this.errors[key] ?? 0) + 1;
@@ -110,7 +120,11 @@ class Run {
       const m = p?.status === 201 && merge && await call("merge", "PUT", `/pulls/${p.body.number}/merge`, { merge_method: "squash" });
       // A merged PR's head branch is deleted, as GitHub's "automatically delete head branches" does, so the network's
       // refs stay near the branch steps in flight (the lead's ruling, 2026-12-07; `m7-wp4-bf62.md`, "named-refs").
-      if (m?.status === 200 && this.spec.deleteMerged) await call("unref", "DELETE", `/git/refs/heads/${b}`);
+      // A step that made its branch but did not merge it (a step with no merge, or a PR, patch or merge that failed)
+      // deletes it too, as GitHub's would once its PR closed: the rerun of BF-62's full row (graft-m7full2) kept 14,735
+      // `load/*` branches after 40 minutes, 160 made a minute against 4 merged, and the git cache's validate slowed with
+      // them. Its PR, when it opened, stays as an open PR on a deleted head.
+      if (ref.status === 201 && this.spec.deleteMerged) await call("unref", "DELETE", `/git/refs/heads/${b}`);
     } else {
       await call("release", "POST", "/releases", { tag_name: `cal-${this.spec.run}-${g}`, target_commitish: "main", name: `release ${g}` });
     }
@@ -164,7 +178,7 @@ class Run {
   summary() {
     const w = this.slots.waits, l = this.lags, mx = (xs) => (xs.length ? Math.max(...xs) : 0);
     return { i: this.spec.i, state: this.state, startLateMs: this.startLateMs ?? null, cutAtTail: this.cutAtTail ?? null, users: this.users.length,
-      inflight: this.inflight.size, calls: this.calls, failed: this.failed, pairs: this.pairs, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
+      inflight: this.inflight.size, calls: this.calls, failed: this.failed, patches: this.patches, pairs: this.pairs, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
   }
   async flush(done) {
     const chunk = { run: this.spec.run, i: this.spec.i, seq: this.seq = (this.seq ?? 0) + 1, done, samples: this.samples, ...(done ? { summary: this.summary() } : {}) };

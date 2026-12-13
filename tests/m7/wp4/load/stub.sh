@@ -64,15 +64,29 @@ require("fs").writeFileSync(process.argv[1], JSON.stringify(users), { mode: 0o60
 # entries in 900 ms with a `Confirm` step-down, a 90 s step it must cut short, so `cal` exits 10 with an `earlyAbort`
 # line naming the leader changes and the confirm (the fake edge answers well over 90%, so not the answered share), and
 # an ABORT mark. `plan.mjs` `earlyAbort`'s own test covers each line's boundary.
+# GUARD=1: the next full row's rolling guard. The stub's term holds for 60 s, so the early abort at 0.25 minutes
+# passes, then moves every 2 s, so the guard's leader-change line stops the 180 s step: `cal` exits 10 with a `guard`
+# line and a GUARD mark. `plan.mjs` `rollingGuard`'s own test covers each line's boundary.
+[ -n "${GUARD:-}" ] && ABORT=guard
 abort=${ABORT:+0.75}
+[ -n "${GUARD:-}" ] && abort=0.25
 P=$P K=$K L=$L STUB_HOST=http://127.0.0.1:$PORT WRANGLER_BIN=$here/stub.sh STUB_DIR=$S STUB_PORT=$PORT LAG_S=5 \
   STUB_ABORT=${ABORT:-} ABORT_AFTER_MIN=$abort \
-  CAL_N=240 CAL_STEPS=${STUB_STEPS:-$([ -n "$abort" ] && echo 20:90 || echo 20:8,40:8)} CAL_IN_FLIGHT=40 \
+  CAL_N=240 CAL_STEPS=${STUB_STEPS:-$([ -n "${GUARD:-}" ] && echo 20:180 || { [ -n "$abort" ] && echo 20:90; } || echo 20:8,40:8)} CAL_IN_FLIGHT=40 \
   bash "$root/tests/m7/wp4/run7.sh" cal >"$S/cal.out" 2>&1
 e=$?
 echo "run7.sh cal: exit $e"
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+if [ -n "${GUARD:-}" ]; then
+  check "cal exits 10 on the rolling guard" '[ $e = 10 ]'
+  check "the early abort passed" 'jq -e "select(.earlyAbort) | (.earlyAbort.why | length) == 0" "$K/row/cal.jsonl" >/dev/null'
+  check "the guard line names the leader changes" 'jq -e "select(.guard) | .guard.why == [.guard.why[0]] and (.guard.why[0] | test(\"leader changes in 10 min\"))" "$K/row/cal.jsonl" >/dev/null'
+  check "a GUARD mark for the chain" 'grep -q "MARK GUARD:" "$L/marks.log"'
+  check "the load stopped short of its 180 s step" 'jq -e "select(.summary) | .summary.stopped.guard | length == 1" "$K/row/cal.jsonl" >/dev/null'
+  [ $fail = 0 ] || { echo "--- cal.out"; tail -20 "$S/cal.out"; echo "--- cal.log"; tail -20 "$L/cal.log"; }
+  exit $fail
+fi
 if [ -n "$abort" ]; then
   check "cal exits 10 on the early abort" '[ $e = 10 ]'
   check "the earlyAbort line names the leader changes and the confirm" 'jq -e "select(.earlyAbort) | .earlyAbort | (.why | length == 2) and (.why[0] | test(\"leader changes\")) and (.why[1] | test(\"confirm p50 900\")) and .calls > 0" "$K/row/cal.jsonl" >/dev/null'

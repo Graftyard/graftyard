@@ -4921,6 +4921,7 @@ mod tests {
             ("POST", "releases"),
             ("POST", "git/refs"),
             ("PATCH", "git/refs/heads/main"),
+            ("DELETE", "git/refs/heads/main"),
             ("POST", "issues/1/labels"),
             ("PUT", "issues/1/labels"),
             ("DELETE", "issues/1/labels"),
@@ -4934,8 +4935,8 @@ mod tests {
             ("POST", "pulls/2/comments"),
             ("PATCH", "releases/4"),
             ("POST", "git/trees"),
-            ("DELETE", "git/refs/heads/main"),
             ("PATCH", "git/refs"),
+            ("DELETE", "git/refs"),
             ("POST", "labels"),
             ("DELETE", "issues/1/labels/a/b"),
         ] {

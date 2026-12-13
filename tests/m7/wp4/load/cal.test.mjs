@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, cursorIndex, earlyAbort, fitSteps, followPoll, kindOf, perUserPerMin, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, cursorIndex, earlyAbort, rollingGuard, fitSteps, followPoll, kindOf, perUserPerMin, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -35,7 +35,7 @@ test("the mix is row.mjs one(i)'s", () => {
   // steps with a merge, as row.mjs's `else if (r < 90)` makes them.
   assert.deepEqual(count(100), { comment: 7000, issue: 100, "branch+merge": 1400, branch: 500, release: 1000 });
   assert.ok(Math.abs(WRITES_PER_COMMAND - 1.95) < 1e-9);
-  assert.ok(Math.abs(writesPerCommand(true) - 2.1) < 1e-9 && writesPerCommand(false) === WRITES_PER_COMMAND);
+  assert.ok(Math.abs(writesPerCommand(true) - 2.15) < 1e-9 && writesPerCommand(false) === WRITES_PER_COMMAND);
   // The client's order (`cal.mjs`: steps of 37 through the 100): any 60 consecutive commands hold 10 to 14 of the 20 (12 on average)
   // branch steps, where in order (step 1) some 60 hold all 20, and every 100 hold the whole mix.
   for (const [step, lo, hi] of [[37, 10, 14], [1, 0, 20]]) {
@@ -103,6 +103,31 @@ test("the rerun's early abort takes each of its three lines at its boundary and 
   assert.deepEqual(earlyAbort({ ...ok, confirms: [500, 500, 900] }), [], "500 ms is not over 500");
   assert.deepEqual(earlyAbort({ ...slow, trips: [], leaders: ["0@2"] }), []);
   assert.equal(earlyAbort({ leaders: ["0@2", "1@3", "2@4", "0@5"], calls: 10, failed: 5, confirms: [900], trips: ["Confirm"] }).length, 3);
+});
+
+test("the next row's rolling guard takes each of its four lines at its boundary, inside its 10-minute window only", () => {
+  const now = 3_600_000, m = 60_000;
+  // Five leaders first seen inside the window are 4 changes; the first leader is never a change.
+  const leaders = [["0@2", 0], ["1@3", now - 9 * m], ["0@4", now - 8 * m], ["1@5", now - 7 * m], ["2@6", now - 6 * m]];
+  const ok = { now, leaders, answered: [[0, 0, 0], [now - 10 * m, 5000, 1000], [now, 6000, 1150]],
+    confirms: [[now - m, 400], [now - m, 600], [now - m, 100]], trips: [[now - m, "Confirm"]],
+    patches: Array.from({ length: 50 }, (_, i) => [now - m, i < 26 ? 10_000 : 20_000]) };
+  // 4 changes, 85.0% of 1,000, a 400 ms p50 and a 10 s PATCH p50 all hold.
+  const g = rollingGuard(ok);
+  assert.deepEqual(g.why, []);
+  assert.deepEqual([g.changes.length, g.calls, g.failed, g.answered, g.confirmP50, g.patches, g.patchP50], [4, 1000, 150, 85, 400, 50, 10_000]);
+  assert.deepEqual(rollingGuard({ ...ok, leaders: [...leaders, ["0@7", now]] }).why, ["5 leader changes in 10 min"]);
+  // A change at the window's start is outside it.
+  assert.deepEqual(rollingGuard({ ...ok, leaders: [...leaders, ["0@7", now - 10 * m]] }).why, []);
+  assert.deepEqual(rollingGuard({ ...ok, answered: [[0, 0, 0], [now - 10 * m, 5000, 1000], [now, 6000, 1151]] }).why, ["answered 84.9% in 10 min"]);
+  // The failures before the window do not count, and under 1,000 calls in it never trips.
+  assert.deepEqual(rollingGuard({ ...ok, answered: [[0, 0, 0], [now - 10 * m, 5000, 4000], [now, 5999, 4999]] }).why, []);
+  assert.deepEqual(rollingGuard({ ...ok, confirms: [[now - m, 501], [now - m, 900], [now - m, 100]] }).why, ["confirm p50 501 ms with a Confirm step-down in 10 min"]);
+  assert.deepEqual(rollingGuard({ ...ok, confirms: [[now - m, 501], [now - m, 900]], trips: [[now - 11 * m, "Confirm"], [now - m, "LoopLag"]] }).why, []);
+  const slow = Array.from({ length: 50 }, (_, i) => [now - m, i < 25 ? 10_000 : 10_001]);
+  assert.deepEqual(rollingGuard({ ...ok, patches: slow }).why, ["PATCH git/refs p50 10.0 s in 10 min"]);
+  assert.deepEqual(rollingGuard({ ...ok, patches: slow.slice(1) }).why, [], "49 PATCHes are too few");
+  assert.deepEqual(rollingGuard({ ...ok, patches: slow.map(([, ms]) => [now - 10 * m, ms]) }).why, [], "PATCHes that ended at the window's start");
 });
 
 test("the slim's share and projected spend", () => {
@@ -205,11 +230,13 @@ test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 h
   assert.ok(opened > 0 && opened <= n * 5 && opened === samples.filter((s) => s[1] === "issue").length, `issues ${opened}`);
   const order = log.filter((e) => /\/git\/|\/pulls$/.test(e.path)).map((e) => `${e.method} ${e.path.replace(/.*\/repos\/o\/r/, "").replace(/heads\/.*/, "heads/b")}`);
   assert.equal(order[0], "POST /git/refs");
-  // Each merged branch step deletes its head branch, after its merge and only then (`deleteMerged`).
+  // Each branch step that made its branch deletes it last, merged or not (`deleteMerged`), so no step leaves a branch
+  // (graft-m7full2 kept 14,735). Some steps do not merge, so a delete per merge would leave theirs.
   const merges = log.filter((e) => e.method === "PUT" && e.path.endsWith("/merge")).length;
+  const made = log.filter((e) => e.method === "POST" && e.path.endsWith("/git/refs")).length;
   const deletes = log.filter((e) => e.method === "DELETE" && /\/git\/refs\/heads\/load\//.test(e.path));
-  assert.ok(merges > 0 && deletes.length === merges, `merges ${merges}, deletes ${deletes.length}`);
-  assert.equal(samples.filter((s) => s[1] === "unref").length, merges);
+  assert.ok(merges > 0 && made > merges && deletes.length === made, `made ${made}, merges ${merges}, deletes ${deletes.length}`);
+  assert.equal(samples.filter((s) => s[1] === "unref").length, made);
   // The table's 503 count is the edge's.
   const edge503 = log.filter((e) => e.path.endsWith("/releases")).length;
   assert.equal(samples.filter((s) => s[1] === "release").length, edge503);

@@ -17110,3 +17110,22 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 **Flip.**
 - If a hosted row shows guessed chains mostly answered `NotLeader` (`depRelayed`'s direct count near the guessed count), the siblings' site does not predict the leader, and the guess goes.
 - If the new leader's walks on a hosted cold-leader row do not fall against the `/read_many` row's, the walks are not what holds (a2), and F362 stays open.
+
+### `gone-validate`: a human validate reads its body before it queues for a slot, so a caller that went away leaves the queue, 2026-12-13
+
+**Status.** Built at $0 on `bf62-fixes` on the lead's GO of 2026-12-13 (T-01a17bda), after BF-62's full-size rerun on graft-m7full2. Container only (`containers/git/server/main.go`, `handleValidate`, `preReadMax`), so it ships on a site day with the next image.
+
+**Decision.** Before a human (non-agent) validate waits in `validateAdmission`, the server reads up to `preReadMax` (64 KiB [guess]) and one byte more of its body. A body no longer than that is read to its end, so Go's `net/http` cancels the request's context when its caller goes away, and the waiter leaves the queue as an agent's already does. The bytes read go back in front of the rest (`io.MultiReader`), so the tips, the detail and the spool read the body as before. A larger body waits as before, with its first 64 KiB read.
+
+**Why.** Go's `net/http` cancels `r.Context()` on a closed connection only after the handler has read the body to EOF; until then it does not watch the connection [measured: 5 of 5 gone callers stayed queued in a scratch test, and a held retry with no body left]. A human validate waits for its slot with no deadline. So a REST ref write's validate whose caller gave up (the edge's `validate-hedge` after 1 s, the client's 120 s timeout) kept its place and ran later for nobody. On the rerun, site 0's shard (`363cb03d`) held `queue_depth` 11,077 at the stop while its CPU stayed about 0.1 s a minute, its detail validates' p50 went from 326 ms at 19:20 to 51 s at 19:30 and 117 s later, its pack validates stayed p50 100 to 150 ms, and the edge's `apiTiming` showed `validate_tries` 3 with hedges [measured: `~/.cache/bf62r/live/shard-status-0.json`, Workers Logs]. `PATCH git/refs` p50 rose from 4.6 s at 19:28 to the client's 120 s by 19:38. That the queue was the gone callers is [inference], strongly supported by the bed. On the bed (`tests/m7/wp4/refbed/gonebed.py`, the real server on 3 vCPUs, 15,000 refs, callers who give up at 2 s), 30 s at 200 a second then 120 s at 30 a second: main's queue rose to 2,427 and answered 6% of the next 30 s, and the fix held the queue at 407, answered 100% from the next window on, and drained to 0 [measured]. At a steady 200 a second for 90 s, main's queue grew to 14,160, and the fix's held at about 405 and drained to 0 after the load [measured]. A human validate's body is a REST ref write's detail line (about 100 bytes), a `rest:git` object's few-hundred-byte pack, or a push, and only a push can pass 64 KiB.
+
+**What it beat.**
+- **A deadline on a human's wait.** A push's validate may wait on purpose behind a burst of other pushes; a deadline would refuse pushes that the client still waits for. The gone caller is the case to drop, and its connection already says so.
+- **Watching the connection without reading.** Go's `net/http` has no supported way to learn a client went away before the body is read; hijacking the connection would leave the server's HTTP handling.
+- **Reading every body whole.** A 1 MiB buffered push read before its slot would hold memory for every waiter; 64 KiB covers every REST write and most human pushes.
+
+**Evidence.** `TestGateHTTPGoneHumanValidateLeavesTheQueue` (`containers/git/server/gate_test.go`): a human validate whose caller gives up leaves the queue. It fails on main, where the queue never reaches 1 after the caller goes, and passes with the fix. `tests/m0carried/plant357.py` mutant 15 (no pre-read) is CAUGHT. The bed figures above.
+
+**Flip.**
+- If a hosted row shows a shard's human queue growing while its callers still wait (each answered, none canceled), the queue is real load, not gone callers, and the cause is the slots, not this.
+- If a human push over 64 KiB shows the same growth, read its body to its end too, into the spool, before it queues.

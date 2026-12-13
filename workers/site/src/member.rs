@@ -2064,11 +2064,15 @@ impl<F: Family> Routes<F> {
                     .ok()
                     .map(|k| k.split(',').filter_map(|x| x.parse().ok()).collect());
                 let s = self.host.stats.borrow();
-                let rows: Vec<&[u64; 6]> = s
-                    .trace
-                    .iter()
-                    .filter(|r| r[0] > since && kinds.as_ref().is_none_or(|k| k.contains(&r[1])))
-                    .collect();
+                let kept = |r: &[u64; 6]| kinds.as_ref().is_none_or(|k| k.contains(&r[1]));
+                // `after` (a push number, `Stats::trace_pushed`): the rows pushed after it, in push order, with the
+                // last push number to ask from next; a row stamped earlier than one before it is not lost.
+                if let Some(after) = crate::registry::query(&url, "after").ok().and_then(|v| v.parse::<u64>().ok()) {
+                    let rows: Vec<&[u64; 6]> =
+                        crate::host::trace_after(&s.trace, s.trace_pushed, after).filter(|r| kept(r)).collect();
+                    return Response::from_json(&json!({ "pushed": s.trace_pushed, "rows": rows }));
+                }
+                let rows: Vec<&[u64; 6]> = s.trace.iter().filter(|r| r[0] > since && kept(r)).collect();
                 Response::from_json(&rows)
             }
             (Method::Get, "/faults") => self.faults(crate::registry::query(&url, "rid").ok()),

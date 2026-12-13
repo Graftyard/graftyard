@@ -1183,6 +1183,157 @@ entry size, rank correlations of confirm time with bytes, commands and entries a
 **The rerun's start command** is graft-m7full's (`tests/m7/results/m7-wp4-bf62.md`, "The hosted row's start
 command") with a fresh prefix and `ABORT_AFTER_MIN=10` added before `bash tests/m7/wp4/run7.sh`.
 
+## The BF-62 full-size rerun on graft-m7full2 (2026-12-13): stopped at 38 minutes; the git cache's validate queue
+
+The rerun passed the 10-minute check, then its git writes fell behind, and the lead stopped it at 38 minutes of load,
+before the split. The cause was one shard container's validate queue: human validates whose callers had gone stayed
+queued. Ref count did not cause it. Three fixes and an in-chain guard are on `bf62-fixes`, and the next row's plan is
+below. It needs Ben's approval. Times are on the member clock; the orb's clock ran 89.5 s ahead (abpoll's `offsetMs`
+89,522), and every orb-side mark below is corrected for it.
+
+### What the row showed
+
+- **Check and spend.** The load started at 19:19 with $23.95 spent: the seed to 7.0 GB a member cost $20.3, and the
+  install and 960 users the rest. The 10-minute check passed (`earlyAbort`, `why: []`). The meter read $38.15 at
+  19:57, 38 minutes into the load (about $0.37 a minute), and $40.23 after teardown. The teardown read-back was empty
+  [measured].
+- **Git writes fell behind.** `PATCH git/refs` p50 was 4.6 s at 19:28, 28 s at 19:32 and 79 s at 19:35, and hit the
+  client's 120 s timeout by 19:38. `POST git/refs` p50 reached 61 s [measured].
+- **One shard's queue grew.** Site 0's shard object (`363cb03d`) ran its detail validates (the validates REST ref
+  writes send) at p50 326 ms at 19:20, 51 s at 19:30 and 117 s later. Its pack validates on the same container held
+  p50 100 to 150 ms. At the stop it held `queue_depth` 11,077, with `cpu_p99` 0.89 and 218 packs. Sites 1 and 2 held
+  2,488 and 1,464 queued. The edge's `apiTiming` showed `validate_tries` 3, the hedges [measured].
+- **One burst moved the leader.** Confirm spikes led to a pre-vote at 19:27:29.7, and the `home` rule moved the
+  leader back 19 s later (0@2, 1@3, 0@4). That burst is recorded under F360; it is not this row's blocker.
+- **Merges answered `warming`.** 336 merges in the edge's sampled logs answered 503 `warming`, from 19:28 to 19:38: 39,
+  86, 52, 63, 38, 17, 16, 12, 11 and 2 a minute. Site a's `/merge` answered them at p50 15,020 ms, which is
+  `MERGE_WAIT` (15 s) running out. Site a's `shard warm` of the network took 22,975 ms at 19:31:43, against 40 to
+  285 ms before the load [measured].
+- **Leaked refs.** The leader held 31,920 refs at the stop: 14,735 `load/*` branches, 8,176 `refs/pull/*/head`, 1,258
+  `refs/pull/*/merge`, 7,747 `cal-*` tags and 4 others [measured: `/_bed/refs`]. Every `load/*` branch was a leak:
+  a branch step that did not merge kept its branch, and 161 deletes of merged ones answered 503 "too large".
+
+### Validate does not slow with ref count; gone callers fill its queue
+
+The bed runs the real `shard-server` from main, with each ref at its own commit over about 220 packs as the leader
+held them. It sends REST ref writes' detail validates at 15 a second, pack validates at 15 a second, a catch-up every
+2 s and an advertisement every 5 s, on a 4 vCPU orb [measured, `tests/m7/wp4/refbed/loadbed.py`].
+
+| Refs | Run | Detail validate p50 / p99 | Pack validate p50 / p99 | Advertisement p50 | Queue max |
+| --- | --- | --- | --- | --- | --- |
+| 5,000 to 30,000 | 120 s each | 61 to 67 ms / at most 128 ms | about 19 ms | 10 to 33 ms | 3 |
+| 15,000 | 600 s, repack on | 33 ms / 123 ms | 23 ms / 104 ms | 26 ms | 10 |
+| 50,000 | 120 s | 66 ms / 124 ms | 18 ms / 38 ms | 87 to 180 ms | 3 |
+| 90,000 | 120 s | 67 ms / 128 ms | 19 ms / 40 ms | 127 to 250 ms | 1 |
+| 130,000 | 180 s | 21 ms / 32 ms | 8 ms / 17 ms | 169 ms | 0 |
+
+A single named-ref read stays about 2 ms from 1,000 to 90,000 refs. A full ref snapshot grows from 1.7 to 83 ms, and
+push connectivity from 12 to 823 ms. Validate stays under a second at every count the next row reaches. A first 600 s
+bed collapsed to p50 100 s, but it sent `repack=0` on every catch-up and reached 7,476 packs. That was the bed's own
+fault: the hosted site 0 held 218 packs. With repack on, 600 s holds.
+
+The queue is the cause. Go's `net/http` cancels a request's context only after the handler reads the body to its end,
+and a human validate waited for its slot before reading. So a REST ref write's validate whose caller gave up (the
+edge's hedge after 1 s, or the client's 120 s timeout) kept its place, and later ran for nobody (`decisions/DECISIONS.md`,
+`gone-validate`). On the bed, callers give up after 2 s against 3 vCPUs at 15,000 refs [measured,
+`tests/m7/wp4/refbed/gonebed.py`]:
+
+| Arm | Load | Main: queue, answered | `gone-validate`: queue, answered |
+| --- | --- | --- | --- |
+| Steady overload | 200 a second for 90 s | grows to 14,160; 2% then 0% | holds at about 405, drains to 0; 2% then 0% |
+| Burst, then normal | 200 a second for 30 s, then 30 a second for 120 s | 2,427; 6% of the next 30 s, 100% after 60 s | 407; 100% from the next 30 s on |
+
+Both builds answer almost nothing within 2 s under steady overload, since a queue of 405 takes about 2.6 s to drain. Recovery is the line that matters. After a burst, main serves nobody until its gone callers have run out; the fix serves
+the next caller at once. A burst at the hosted row's rate keeps main behind for good, as on site 0.
+
+### The ref count at the split, with the leak fixed
+
+With every branch step deleting its branch (`plan.mjs`, `writesPerCommand` 2.15), the leader keeps tags,
+`refs/pull/*/head` and the `refs/pull/*/merge` of pull requests left open. At the rerun's own pace that is 207 tags,
+218 pull heads and 34 merge refs a minute, about 459 refs a minute [measured over 37.5 minutes]. At the plan's full 46
+commands a second it is at most about 911 a minute: 10% releases, and up to 20% branch steps once each client's issue
+cap is spent [inference from the mix]. The split comes about 90 minutes into the load, so the leader holds **about
+41,000 to 82,000 refs at the split**, and 66,000 to 132,000 by the end of the 55-minute hold. Every count is inside
+the bed's table. Validate stays under 130 ms p99 at all of them, and the advertisement's p50 at or under 250 ms.
+
+### The warming 503s
+
+The gate counts each `warming` 503 against the answered share. They started at 19:28, right after the leader change,
+and fell away from 19:33 while the validate queue still grew. That the merges' catch-up turns waited on the same
+container, whose CPU was busy running validates for gone callers, is [inference]. Site a's 23 s `shard warm` at 19:31
+fits that, but the row did not log each merge's wait split. A catch-up takes no lock a validate holds (`handleRefs`
+takes the writer lock and the network lock shared), so it competes for CPU, not locks. The next row judges this
+directly: the rolling guard stops the row if the answered share falls under 85% in any 10 minutes, and the `refused`
+table names `warming` by step.
+
+One more fact from the bed: a REST `PATCH` to a commit made by `POST git/commits` validates `held` (409) the first time.
+No named ref reaches that commit, so the `named-refs` rule finds it `behind`, the edge catches up, and the validate runs
+again: 893 held directories in 120 s on the bed [measured]. That adds a catch-up's time to each such PATCH. It did not
+make the backlog, since the held retry carries no body and leaves the queue when its caller goes.
+
+### The fixes on `bf62-fixes`
+
+1. **`gone-validate`.** A human validate reads its body, up to 64 KiB, before it waits for a slot
+   (`containers/git/server/main.go`). `TestGateHTTPGoneHumanValidateLeavesTheQueue` fails on main and passes with the
+   fix. plant357 mutant 15 is caught.
+2. **Ref deletes are narrow.** A ref `DELETE` reads only its own rows, as `PATCH` does (`crates/api/src/narrow.rs`).
+   The rerun's 161 branch deletes had read the whole tiers and answered 503 "too large". plant357 mutants 13 and 14
+   are caught.
+3. **Every branch step deletes its branch**, merged or not (`cal.mjs`), so no `load/*` branch leaks.
+4. **The teardown sweeps first.** `run7.sh down` sweeps the shard containers before it saves the logs, and caps the
+   edge-load pull at 300 s. The rerun idled 15 containers for 8 minutes behind the logs save, about $5.
+5. **The trace is pulled by push count.** The site's `/trace?after=N` answers `{pushed, rows}`, and the driver pulls
+   by it (`lib.mjs`, `traceRows`). The rerun's `since` cursor dropped rows stamped before the last row read, among
+   them the LoopLag trip at 19:27:10.98.
+
+### The guard runs inside the chain
+
+The chain's `load` step runs `drive.mjs`. Past `ABORT_AFTER_MIN` (10), after the one-time early abort, each 10 s watch
+judges `rollingGuard` (`plan.mjs`) over the last 10 minutes on the member clock, which it reads from each `/status`
+`now`. It stops the row on any of these:
+- more than 4 leader changes;
+- answered under 85%, of at least 1,000 calls, counting server failures only (5xx, 429, no answer);
+- a Confirm step-down, with confirm p50 over 500 ms;
+- `PATCH git/refs` p50 over 10 s, over at least 50 PATCHes (the rerun's crossed 10 s between 19:28 and 19:32).
+
+On a fire, `drive.mjs` writes a `guard` line to `cal.jsonl` and a `GUARD:` mark with the window's figures to
+`marks.log`, stops the clients, and exits 10, so run7.sh's EXIT trap saves the logs and tears down. Answered counts
+stay monotone across a client's restart. `GUARD=1 bash tests/m7/wp4/load/stub.sh` proves the path at $0. Its stub
+leader holds one term for 60 s, so the early abort passes, then changes every 2 s; the guard stops the 180 s step with
+exit 10, one `guard` line naming the leader changes, and the mark. `cal.test.mjs` checks each line's boundary. No
+side service is needed: the rerun's `guard.mjs` is retired.
+
+### The next row: plan and cost (Ben's approval)
+
+The next row is the rerun again, from `bf62-fixes` once it merges, with a fresh prefix and `ABORT_AFTER_MIN=10`. The
+seed is priced from this row, and the load at the lead's about $0.25 a minute, with this row's measured $0.37 as the
+high end.
+
+| Stage | Low | High | Basis |
+| --- | --- | --- | --- |
+| Install, site day, 960 users | $3.7 | $3.7 | this row: $23.95 at load start less the seed [measured] |
+| Seed to 7.0 GB a member | $20.3 | $20.3 | this row [measured] |
+| Load, about 145 minutes (90 to the split, 55 through the restore) | $36 | $54 | $0.25 to $0.37 a minute [measured on this row; the lead's figure low] |
+| Child restore | $30 | $39 | plan |
+| Slim, and idle while it slims | $13 | $17 | plan |
+| `MetaHalf` check, teardown and the meter's lag | $3 | $3 | this row: $2.1 from 19:57 to the read-back [measured], plus $1 plan |
+| Fronts | $0.5 | $1 | plan |
+| **Total** | **about $107** | **about $138** | |
+
+| Stop point | Prefix spend |
+| --- | --- |
+| The 10-minute check aborts | about $27 to $28 |
+| The guard fires at the split | about $47 to $57 |
+| The row runs to the end | about $107 to $138 |
+
+**The high end is within $2 of the $140 stop.** Ben approved $140 for the rerun (`FRAME.md`, "Operator decision, 2026-12-13, BF-62's full rerun at a $140 stop"),
+and the next row needs his approval again. Under that stop, a load at this row's $0.37 a minute ends in the slim, as the earlier plan warned. The guard costs nothing: it
+runs in the driver that already watches.
+
+**What is left before the row.** Its build must carry `gone-validate`, so the shard image changes, and a site day ships
+it (`AGENTS.md`, Invariants). The plan leaves `MERGE_WAIT`, the hedge and the `named-refs` hold as they are. The guard
+catches a repeat within 10 minutes.
+
 ## Not in this plan
 
 No seal-batch pricing. `f354-fix1` (`9678d915`) stays held. Lever 2 (render and apply CPU) and 150/s are not needed for

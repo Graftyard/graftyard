@@ -6,7 +6,9 @@ dump's budget counts the rows' own bytes again (main's rule, so a 64 KiB-blob ti
 tiers again. F353 (mutants 5 to 8): a credential shard the leader could not read renders 401 again, loses its
 `retry-after`, refuses a push 401, or reads as `Unauthorized` at the edge. F334's search cut (mutants 9 to 12): an
 issue's entry kept across a title change, a changed entry written without its delete, the last `wrote` of a batch
-taken as the entry's text, or a row with no `wrote` taken as having no entry. Plants one mutant at a time, runs the tests that guard it, and restores the file byte for byte. Each line
+taken as the entry's text, or a row with no `wrote` taken as having no entry. Mutants 13 and 14: a ref delete reads the
+whole tiers again, at the edge or on the member (BF-62's full rerun). Mutant 15: a human validate waits for its slot
+with its body unread, so a caller that went away keeps its place (`gone-validate`). Plants one mutant at a time, runs the tests that guard it, and restores the file byte for byte. Each line
 prints CAUGHT, MISSED, or DID NOT COMPILE. Run from the repository root:
 
     python3 tests/m0carried/plant357.py          # every mutant
@@ -31,6 +33,10 @@ PUSH_T = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', '--', 'an_unrea
 IDENT_T = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', '--', 'an_unread_credential_shard']
 TIER = 'workers/site/src/tier.rs'
 SEARCH_T = ['cargo', 'test', '-q', '-p', 'graftyard-site', '--lib', '--', 'search_holds_the_same_index']
+NARROW = 'crates/api/src/narrow.rs'
+NARROW_T = ['cargo', 'test', '-q', '-p', 'graftyard-api', '--test', 'narrow', '--', 'a_write_answer_is_its_rows']
+SERVES_T = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', '--', 'plan_reading_rest_writes_read_their_write_rows']
+GONE_T = ['go', 'test', '-C', 'containers/git/server', '-count=1', '-run', 'TestGateHTTPGoneHumanValidateLeavesTheQueue', '.']
 
 MUTANTS = [
     ("main's budget: a dump counts the rows' own bytes", HOSTED,
@@ -74,6 +80,15 @@ MUTANTS = [
     ("search-diff: a row buffered with no wrote is taken as having had no entry", TIER,
      '            self.0.entry((table.to_owned(), key.to_vec())).or_insert(None);',
      '            self.0.entry((table.to_owned(), key.to_vec())).or_insert(Some(None));', SEARCH_T),
+    # BF-62's full rerun (graft-m7full2): 161 branch deletes read the whole tiers and answered 503 "too large".
+    ("the edge sends a ref delete a whole-tier read again", NARROW,
+     '        ("PATCH" | "DELETE", ["git", "refs", _, ..]) => true,',
+     '        ("PATCH", ["git", "refs", _, ..]) => true,', SERVES_T),
+    ("the member answers a ref delete's write read whole", NARROW,
+     '        ("DELETE", ["git", "refs", reference @ ..]) => {',
+     '        ("DELETE", ["git", "refs", reference @ ..]) if false => {', NARROW_T),
+    ("gone-validate: a human validate waits for its slot with its body unread", 'containers/git/server/main.go',
+     '\t\tio.CopyN(&pre, r.Body, preReadMax+1)', '\t\tio.CopyN(&pre, r.Body, 0)', GONE_T),
 ]
 
 

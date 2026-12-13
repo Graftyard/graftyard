@@ -207,8 +207,8 @@ MUTANTS = [
     # Validates and the additive writers share the lock now (writeLock), so "under the lock" is the lock taken alone,
     # which the ingest and ls-refs behind it wait on, as the shared lock did when writers took it alone.
     ('round 7: validate spools its pack under the network lock', GO,
-     '\t\tvar err error\n\t\tif file, sum, n, err = spool(filepath.Join(data, "spool"), r.Body); err != nil {',
-     '\t\tvar err error\n\t\tl := lock(net)\n\t\tl.RLock()\n\t\tl.RUnlock()\n\t\tl.Lock()\n\t\tdefer l.Unlock()\n\t\tif file, sum, n, err = spool(filepath.Join(data, "spool"), r.Body); err != nil {', ['go', 'TestValidateBodyHoldsNoLock']),
+     '\t\tvar err error\n\t\tif file, sum, n, err = spool(filepath.Join(data, "spool"), body); err != nil {',
+     '\t\tvar err error\n\t\tl := lock(net)\n\t\tl.RLock()\n\t\tl.RUnlock()\n\t\tl.Lock()\n\t\tdefer l.Unlock()\n\t\tif file, sum, n, err = spool(filepath.Join(data, "spool"), body); err != nil {', ['go', 'TestValidateBodyHoldsNoLock']),
     # /refs takes writeLock (shared) after reading its body; the plant takes the lock alone while the body arrives.
     ('round 7: POST /refs reads its body under the lock', GO,
      '\twant, order, err := readRefLines(r.Body, !put)\n\tif err != nil {\n\t\tfail(w, 400, "%v", err)\n\t\treturn\n\t}\n',

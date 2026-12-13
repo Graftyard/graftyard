@@ -21,9 +21,9 @@ while (!started() || done()) {
 // The install's files exist only once `prep` and `seed` ran, so the shared helpers load now.
 const lib = await import(process.cwd() + "/tests/m7/wp4/lib.mjs");
 const chain = `repo:${lib.seed.repo}`;
-// Per site: the last `deps_log` row (`seq`) and trace time read. A voter whose isolate reset keeps its `deps_log`
-// (SQL) but starts a new ring, whose times are all later.
-const after = [0, 0, 0], since = [0, 0, 0];
+// Per site: the last `deps_log` row (`seq`) read, and the trace cursor (`lib.traceRows`). A voter whose isolate reset
+// keeps its `deps_log` (SQL) but starts a new ring.
+const after = [0, 0, 0], traced = [];
 for (;;) {
   const t = Date.now(), last = done();
   const sts = await lib.statuses(chain).catch(() => []);
@@ -37,11 +37,9 @@ for (;;) {
       lib.row(out, { ...head, deps: r.v });
       if (r.v.length < 50) break;
     }
-    const r = await lib.voter(chain, s.site, `/trace?since=${since[s.site]}&kinds=4,12,29,28,32,35,36`, undefined, 30_000).catch((e) => ({ v: String(e).slice(0, 120) }));
-    if (Array.isArray(r.v)) {
-      if (r.v.length) since[s.site] = r.v[r.v.length - 1][0];
-      lib.row(out, { ...head, trace: r.v });
-    } else lib.row(out, { ...head, traceError: r.v });
+    const r = await lib.traceRows(chain, s.site, traced, "4,12,29,28,32,35,36").then((v) => ({ v }), (e) => ({ e: String(e).slice(0, 120) }));
+    if (r.v) lib.row(out, { ...head, trace: r.v });
+    else lib.row(out, { ...head, traceError: r.e });
   }
   if (last) break;
   await sleep(Math.max(0, EVERY - (Date.now() - t)));

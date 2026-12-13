@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -333,6 +334,59 @@ func TestGateAgentRefusedAtOnceWhenTheQueueWillNotDrainInItsWait(t *testing.T) {
 	held()
 	if running := gateRunning(g); running != 0 {
 		t.Fatalf("running = %d at test end, want 0", running)
+	}
+}
+
+// `gone-validate`: a human validate whose caller went away, a REST ref write's detail or a `rest:git` object's small
+// pack, leaves the queue, so the slot does not run it later for no one (on the rerun of BF-62's full row the leader
+// site's container held 11,077 of them). A caller still waiting keeps its place and is answered once a slot frees.
+func TestGateHTTPGoneHumanValidateLeavesTheQueue(t *testing.T) {
+	s := serve(t)
+	call(t, s, "POST", "/init?net=7")
+	oldGate := validateAdmission
+	defer func() { validateAdmission = oldGate }()
+	validateAdmission = newValidateGate(1)
+	held, _, err := validateAdmission.acquire(context.Background(), "7", false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	free := func() { once.Do(held) }
+	// On a failure the queued handlers must still end, or the server's close waits for them.
+	defer free()
+	z := strings.Repeat("0", 40)
+	line := z + " " + z + " refs/heads/x\n"
+	detail := fmt.Sprintf("/validate?net=7&tipsn=0&detailn=%d", len(line))
+	// A pack's bytes as `POST git/trees` sends them: no tips, no detail. Never run, so any bytes do.
+	pack := "/validate?net=7&tipsn=1"
+	post := func(ctx context.Context, path, body string) (int, error) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.URL+path, strings.NewReader(body))
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		io.Copy(io.Discard, r.Body)
+		r.Body.Close()
+		return r.StatusCode, nil
+	}
+	for i := 0; i < 6; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		path, body := detail, line
+		if i%2 == 1 {
+			path, body = pack, "\nPACK"+strings.Repeat("x", 500)
+		}
+		if _, err := post(ctx, path, body); err == nil {
+			t.Fatal("a caller held behind a full gate was answered")
+		}
+		cancel()
+	}
+	waiting := make(chan int, 1)
+	go func() { code, _ := post(context.Background(), detail, line); waiting <- code }()
+	// The six gone callers leave; the live one is the only waiter.
+	waitGateQueue(t, validateAdmission, false, 1)
+	free()
+	if code := <-waiting; code != 200 {
+		t.Fatalf("the caller still waiting got %d, want 200", code)
 	}
 }
 
