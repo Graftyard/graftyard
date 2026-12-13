@@ -798,14 +798,17 @@ impl<C: Command> Member<C> {
         self.own_clock = Some(self.own_clock.map_or(own, |o| o.max(own)));
     }
 
-    /// Whether this leader is quiet enough to hand its group back to `home` (`maybe_hand_off`, `home-quiet`): at most
-    /// `queue` commands wait in admission's lanes (`AdmissionView::queued`), and the entry in flight, if any, holds at
-    /// most half of `entry_soft`. A transfer stalls whatever waits on the leader until the new one serves.
+    /// Whether this leader is quiet enough to hand its group back to `home` (`maybe_hand_off`, `home-quiet`) or to move
+    /// on a `CommitErrors` trip (`busy`, `step-busy`): no command admitted over the last `STEP_DOWN` window found more
+    /// than `queue` commands in admission's lanes, and the entry in flight, if any, holds at most half of `entry_soft`.
+    /// A transfer stalls whatever waits on the leader until the new one serves. The window's peak, not one tick's
+    /// sample: a leader cutting every few hundred ms empties its lanes at each cut, so a one-tick sample read 33 to 89
+    /// commands a second as quiet (F363). A steady load whose lanes stay at or below `queue` between cuts still reads
+    /// quiet, and one burst holds for one window. Read after `prune`, which keeps only the window's admissions.
     pub(super) fn quiet(&self, queue: usize) -> bool {
         let Some(lead) = &self.lead else { return false };
-        let queued: usize = lead.admission.lanes.iter().map(Lane::len).sum();
         let entry = lead.pending.as_ref().and_then(|(i, _)| self.entry_len(*i)).unwrap_or(0);
-        queued <= queue && entry <= self.entry_soft / 2
+        lead.health.admitted.iter().all(|a| a.1 <= queue) && entry <= self.entry_soft / 2
     }
 
     /// What admission sees now, as leader: capacity, queued agent commands and bytes, whether the group is hot and
@@ -960,6 +963,8 @@ impl<C: Command> Member<C> {
                 let until = Timestamp(now.0 + wait.as_millis() as u64);
                 let q = Queued { seq, id, cmd, bytes: len, agent_inline, soft_bytes, until };
                 ad.lanes[class.lane()].push(a.actor, q);
+                let depth = ad.lanes.iter().map(Lane::len).sum();
+                lead.health.admitted.push_back((now, depth));
                 seq
             }
         };

@@ -2533,3 +2533,37 @@ fn an_idle_group_restored_whole_resumes_its_leader_on_one_report() {
     assert!(SITES.iter().all(|s| c.m(*s).not_leader().leader == Some(A)), "every member names A");
     assert!(c.on(B, |m, now| m.read_index(now)).is_ok(), "B queues a read-index read for A");
 }
+
+/// F363: 5 commands every 100 ms step, with appends delivered every 400 ms, so one entry is in flight and the lanes
+/// build to 20 between cuts, as a leader cutting every 200 to 270 ms at 33 to 89 commands a second did on the
+/// `warm-start` hosted row. A one-tick sample reads 15 or fewer at most ticks.
+fn drive_steady(c: &mut Cluster, total: u64, next_id: &mut u128) {
+    let mut t = 0;
+    while t < total {
+        c.advance(100);
+        if let Some(l) = c.leader() {
+            for _ in 0..5 {
+                *next_id += 1;
+                let id = RequestId(graftyard_raft::Ulid(*next_id));
+                let _ = c.on(l, |m, now| m.commit(now, id, put("load", "x")));
+            }
+        }
+        t += 100;
+        if t % 400 == 0 {
+            c.deliver_all();
+        }
+    }
+}
+
+/// home-quiet, F363: a leader under a steady load whose lanes pass HOME_QUIET_QUEUE between cuts defers the transfer
+/// home, though a one-tick sample would read it quiet, and goes home once the load is light. On main's one-tick rule it
+/// moved home under the load (`[(B, A, Home)]`), as the `warm-start` hosted row's leaders did 10 s after each election.
+#[test]
+fn a_steady_load_that_fills_the_lanes_between_cuts_defers_home() {
+    let mut id = 0;
+    let mut c = away_from_home(68, &mut id);
+    drive_steady(&mut c, 60_000, &mut id);
+    assert_eq!(c.leader(), Some(B), "moved home under a steady load: {:?}", started(&c));
+    drive(&mut c, 15_000, true, &mut id, |_| false);
+    assert_eq!(c.leader(), Some(A), "did not return home once the load was light");
+}

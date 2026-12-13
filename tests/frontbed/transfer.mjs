@@ -2,7 +2,7 @@
 // runs, transfer the group's leader to the next site every EVERY_S seconds (`/transfer {"to": site}` on the leader,
 // as `/transfer` takes it), and log each transfer and when the new leader first reports it leads. One JSON line per
 // transfer to stdout; `transfers.py` judges them against the edge's `frontCommit` lines.
-//   MEMBER_FRONT=http://127.0.0.1:8851 M7W4=$B/k EVERY_S=60 FOR_S=300 node tests/frontbed/transfer.mjs [CHAIN]
+//   MEMBER_FRONT=http://127.0.0.1:8851 M7W4=$B/k EVERY_S=60 FOR_S=300 [TO=2] node tests/frontbed/transfer.mjs [CHAIN]
 // Hosted, against the tools edge's `/member` (no MEMBER_FRONT): M7W4=~/.graft-m7cal P=graft-m7cal GRAFT_TOOLS_EDGE=...
 //   AFTER_START=120 EVERY_S=60 FOR_S=61 node tests/frontbed/transfer.mjs repo:<id> > transfers.jsonl
 import { voter, statuses, sleep } from "../m7/wp4/lib.mjs";
@@ -44,7 +44,8 @@ while (Date.now() < end) {
   // The next site, or the one after when the leader refuses it as a target (`TransferError::Target`: drained, unable
   // to follow, or quarantined after a recent reset).
   clockMs = await memberClock();
-  let to = (from.site + 1) % 3;
+  // TO: always this site (a first leadership on a chosen site, F362's (c) repro), else the next one.
+  let to = process.env.TO !== undefined ? Number(process.env.TO) : (from.site + 1) % 3;
   let at = Date.now();
   const ask = (to) => voter(chain, from.site, "/transfer", { to }, 15_000).then((r) => r.v, (e) => ({ error: String(e).slice(0, 200) }));
   let r = await ask(to);

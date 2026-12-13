@@ -30,8 +30,8 @@ const CONFIRM_KEEP: Duration = Duration::from_secs(30);
 const HOME_CALLS: u32 = 5;
 /// After a transfer to `home` is abandoned, the next try waits this long [guess].
 const HOME_RETRY: Duration = Duration::from_secs(60);
-/// The transfer back to `home` waits for a quiet leader (`Member::quiet`): at most this many commands queued [guess]
-/// (`home-quiet`).
+/// The transfer back to `home` waits for a quiet leader (`Member::quiet`): no command admitted in the `STEP_DOWN` window
+/// found more than this many queued [guess] (`home-quiet`, F363).
 pub const HOME_QUIET_QUEUE: usize = 16;
 /// How long the transfer back to `home` waits for a quiet leader after it is first due, before it goes anyway [guess]:
 /// `home` is always regained.
@@ -68,6 +68,9 @@ pub(super) struct LeaderHealth {
     rtts: VecDeque<(Timestamp, SiteId, u32)>,
     /// Per commit this leadership counted in the window: when, and how many entries it committed (`busy`).
     commits: VecDeque<(Timestamp, u64)>,
+    /// Per command this leadership admitted in the window: when, and the commands in admission's lanes with it
+    /// (`quiet`).
+    pub(super) admitted: VecDeque<(Timestamp, usize)>,
     hold_until: Option<Timestamp>,
     probe: Option<LeaderProbe>,
     /// From each follower's AppendEntries replies: its `stepped_down_at` and `boots`.
@@ -286,6 +289,9 @@ impl<C: Command> Member<C> {
         while h.commits.front().is_some_and(|c| c.0 < since) {
             h.commits.pop_front();
         }
+        while h.admitted.front().is_some_and(|t| t.0 < since) {
+            h.admitted.pop_front();
+        }
         while h.confirms.front().is_some_and(|c| c.at < since) {
             h.confirms.pop_front();
         }
@@ -376,9 +382,9 @@ impl<C: Command> Member<C> {
     }
 
     /// step-busy's loaded leader: it committed at least `HOLD_ENTRIES` entries in the `STEP_DOWN` window and is not
-    /// `quiet` (more than HOME_QUIET_QUEUE commands queued, or a large entry in flight), so a transfer would move a
-    /// backlog that keeps committing. A quiet leader on a gray link still commits too, and moves as before.
-    /// Read after `prune`, which keeps only the window's commits.
+    /// `quiet` (an admission in the window found more than HOME_QUIET_QUEUE queued, or a large entry in flight), so a
+    /// transfer would move a backlog that keeps committing. A quiet leader on a gray link still commits too, and moves
+    /// as before. Read after `prune`, which keeps only the window's commits.
     fn busy(&self) -> bool {
         let Some(lead) = &self.lead else { return false };
         let committed: u64 = lead.health.commits.iter().map(|c| c.1).sum();
