@@ -1,7 +1,7 @@
 // F334's single-entry trace row (`tests/m7/results/m7-wp4-bf62.md`, "One leader's speed on BF-62's mix", step 1; the
 // lead's GO, 2026-12-08): from `cal`'s start to the row's end, every EVERY ms (5,000) each voter's new test-faults
 // `/deps_log` rows (each entry's dependency reads with their `DepsWanted` id, post, answer and the callee's clock) and
-// its `Cut` (29), `AppendQueued` (12) and `Applied` (4) trace rows, one JSON line per pull to OUT:
+// its `Cut` (29), `AppendQueued` (12), `Applied` (4), `Reported` (28) and `Transfer` (32) trace rows, one JSON line per pull to OUT:
 // {t, site, role, term, deps: [...]} or {t, site, role, term, trace: [...]}. Read by `entrytrace.py`.
 //   M7W4=~/.graft-m7cal P=graft-m7cal GRAFT_TOOLS_EDGE=... node tests/m7/wp4/entrypoll.mjs OUT
 import { existsSync, readFileSync } from "node:fs";
@@ -36,7 +36,7 @@ for (;;) {
       lib.row(out, { ...head, deps: r.v });
       if (r.v.length < 50) break;
     }
-    const r = await lib.voter(chain, s.site, `/trace?since=${since[s.site]}&kinds=4,12,29`, undefined, 30_000).catch((e) => ({ v: String(e).slice(0, 120) }));
+    const r = await lib.voter(chain, s.site, `/trace?since=${since[s.site]}&kinds=4,12,29,28,32`, undefined, 30_000).catch((e) => ({ v: String(e).slice(0, 120) }));
     if (Array.isArray(r.v)) {
       if (r.v.length) since[s.site] = r.v[r.v.length - 1][0];
       lib.row(out, { ...head, trace: r.v });

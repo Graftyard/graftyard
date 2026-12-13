@@ -2978,12 +2978,27 @@ impl<F: Family> Routes<F> {
                 let colo = raft::Colo(b.get("colo").and_then(Value::as_u64).unwrap_or(0) as u32);
                 let term = raft::Term(b.get("term").and_then(Value::as_u64).unwrap_or(0));
                 let about = site_field(&b, "about", "suspect")?;
+                #[cfg(feature = "test-faults")]
+                let before = self.host.core.borrow().as_ref().map(|c| c.m.suspect_evidence());
                 let v = self.host.input(|m, t| m.suspect(t, colo, about, term))?;
                 #[cfg(feature = "test-faults")]
                 {
                     self.host.elect_asked(about.0, term.0, v == Verdict::Started);
                     let code = VERDICTS.iter().position(|s| *s == verdict_str(v)).unwrap_or(0) as u64;
                     self.host.trace(Trace::Reported, about.0, term.0, u64::from(colo.0), code);
+                    // F363 term 5: whether the report counted, and the evidence `suspect` read for it.
+                    let after = self.host.core.borrow().as_ref().map(|c| c.m.suspect_evidence());
+                    if let (Some(b), Some((appended, progressed, withhold, colos))) = (before, after) {
+                        let now = self.host.now();
+                        let late = now >= progressed.0 + raft::CALL_DEADLINE.as_millis() as u64;
+                        let row = json!({ "suspectReport": {
+                            "about": about.0, "term": term.0, "colo": colo.0, "verdict": verdict_str(v), "now": now,
+                            "appendedAt": appended.0, "progressedAt": progressed.0, "late": late,
+                            "colosBefore": b.3, "colos": colos, "counted": colos > b.3 || withhold.0 > b.2.0,
+                            "withheld": withhold.0 > b.2.0, "withholdUntil": withhold.0,
+                        } });
+                        console_log!("{row}");
+                    }
                 }
                 v
             }
@@ -3053,6 +3068,13 @@ impl<F: Family> Routes<F> {
         #[cfg(feature = "test-faults")]
         {
             v["leadPhases"] = json!(self.host.stats.borrow().lead_phases);
+            // F363 term 5: this voter's own evidence about its leader, on the member clock (`suspect_evidence`).
+            let (appended, progressed, withhold, colos) = c.m.suspect_evidence();
+            // And a leader's dependency reads still out, which hold its frozen batches (`read_deps`).
+            v["evidence"] = json!({
+                "appendedAt": appended.0, "progressedAt": progressed.0, "withholdUntil": withhold.0, "colos": colos,
+                "depsInFlight": self.host.deps_in_flight.get(),
+            });
         }
         v
     }

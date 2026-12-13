@@ -907,6 +907,24 @@ ORD and MIA on the `warm-start` row. Each leader's lag behind its callees, p50 (
 (401), term 3 (site 1) 75 (223), term 4 (site 2) 2,493 (2,688), term 5 (site 0) 234 (484); 570 ms on the `warm-start`
 row's step 1.
 
+### Term 5's cause (the lead's ruling, 2026-12-13)
+
+**The $0 check fits `progress-suspect`.** On the row above no voter applied an entry from +4.4 s to +18.1 s of site 2's
+term (`Applied` trace rows; site 0 applied 5,442 at +18.1 s as term 5's leader). Site 2's leader cut its last batch at
++1.3 s and held 207 and 208 commands queued at +5 and +15 s, and every voter took 71 to 87 `/suspect` reports in the
+10 s after the election [measured]. Both followers therefore went past CALL_DEADLINE without progress, two colos'
+reports could count, and their promises lapsed into site 0's pre-vote [inference: the row logged no verdicts]. The
+leader did not run long turns as far as the data shows (one `cycleMs` sample, 2,094 ms); it stopped cutting, and what
+held its batches is [unverified]. `a_leader_whose_dependency_reads_stall_loses_its_lease_to_two_colos_reports`
+(`crates/raft/tests/leadership.rs`) reproduces the path in the simulator and passes on main: the rule did what it says.
+
+**The row.** The plan above from main's head, with:
+- `Reported` (28) and `Transfer` (32) trace rows in `entrypoll.mjs`;
+- each `/suspect` report's verdict, whether it counted, and the follower's evidence (`suspectReport` log lines);
+- pre-vote and vote sends and answers with their `Deny` code (`/elections`, in `evidencepoll.mjs`);
+- each voter's last accepted append, last progress, withhold and the leader's dependency reads in flight, every 2 s
+  (`/status`'s `evidence`, `evidencepoll.mjs`).
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of

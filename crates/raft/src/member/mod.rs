@@ -1077,6 +1077,13 @@ impl<C: Command> Member<C> {
     pub fn leader(&self) -> Option<SiteId> {
         self.leader
     }
+    /// A follower's own evidence about its leader, for a host's trace: its last accepted AppendEntries
+    /// (`appended_at`), its last one that stored an entry or moved its commit (`progressed_at`, which `suspect`
+    /// reads), when two colos' reports stop its promises until (`withhold_until`), and the colos that reported its
+    /// leader in this term.
+    pub fn suspect_evidence(&self) -> (Timestamp, Timestamp, Timestamp, usize) {
+        (self.appended_at, self.progressed_at, self.withhold_until, self.reports.len())
+    }
     /// The leader this member dropped because its read-index batch went unanswered for CAMPAIGN_DEADLINE (F67 rule 12),
     /// until it hears a leader again. A host answers a read-index read that then fails `NotLeader` naming none as shed,
     /// with this member named for `suspect`, rather than as not its to serve (`decisions/DECISIONS.md`, "`b032-shed`").

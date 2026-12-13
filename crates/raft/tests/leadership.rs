@@ -2567,3 +2567,48 @@ fn a_steady_load_that_fills_the_lanes_between_cuts_defers_home() {
     drive(&mut c, 15_000, true, &mut id, |_| false);
     assert_eq!(c.leader(), Some(A), "did not return home once the load was light");
 }
+
+/// F363's term 5 (the F363 and home-guess hosted row, `tests/m7/results/f334-front-plan.md`): a leader whose
+/// dependency reads go unanswered stops cutting entries, so its followers see no progress for CALL_DEADLINE; two colos'
+/// `suspect` reports then count (`progress-suspect`), the followers withhold, and another voter leads once the
+/// promises lapse. Hosted, site 2's term-4 leader applied nothing from +4.4 s to +18.1 s with 207 commands queued and
+/// lost to site 0 at +18.2 s. This pins that path, which is the rule as written: a leader that commits nothing for its
+/// followers loses its lease to two colos' reports.
+#[test]
+fn a_leader_whose_dependency_reads_stall_loses_its_lease_to_two_colos_reports() {
+    let mut c = Cluster::new(91);
+    c.elect(A);
+    c.sync(A);
+    let term = c.m(A).term();
+    let start = c.now.0;
+    let mut id = 0u128;
+    let mut moved = None;
+    for step in 0..250u64 {
+        c.advance(100);
+        if let Some(l) = c.leader() {
+            id += 1;
+            let rid = RequestId(graftyard_raft::Ulid(id));
+            let _ = c.on(l, |m, now| m.commit(now, rid, KvCmd::PutDep { key: format!("k{id}"), value: "v".into() }));
+        }
+        // A's reads never answer; another leader's answer at once.
+        let asks: Vec<_> = c.deps.drain(..).filter(|(s, _, _)| *s != A).collect();
+        for (s, _, w) in asks {
+            let deps = w.chains.iter().map(|ch| (*ch, common::kv::Kv::default())).collect();
+            c.on(s, |m, now| m.deps_read(now, w.id, deps));
+        }
+        if step % 3 == 0 && c.m(A).role() == Role::Leader {
+            for s in [B, C] {
+                report(&mut c, s, if step % 2 == 0 { LAX } else { NRT }, A);
+            }
+        }
+        c.deliver_all();
+        if let Some(l) = c.leader().filter(|l| *l != A) {
+            moved = Some((l, c.now.0 - start));
+            break;
+        }
+    }
+    let (l, after_ms) = moved.expect("a leader that commits nothing kept its lease");
+    assert!(c.m(l).term() > term);
+    assert!(after_ms <= 20_000, "moved after {after_ms} ms, past the Gray region's 20 s");
+    eprintln!("moved to {l:?} after {after_ms} ms");
+}
