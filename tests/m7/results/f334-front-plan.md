@@ -983,6 +983,63 @@ they start at +3.5 s, after the front had begun routing to it.
 objects ran in MIA (2.9, 2.8 and 2.4 CPU-s), ORD, KIX and ATL. Leader lag behind callees, p50 (p90): term 2 97 ms (283),
 term 3 143 (324), term 4 -52 (96), term 5 261 (356).
 
+## Phase 4 on the bed (2026-12-13, $0): 4/s meets every line; 8/s misses one term and the transit line
+
+**At 4/s every line holds. At 8/s the front answered 93.8% against the control's 79.9%, and its first reads reached
+their callees in 3 ms p50. But the leader moved twice, and follower transit p99 was 1.1 s, so two of 8/s's four lines
+miss.** Both moves at 8/s followed the leaders' own `STEP_DOWN` rules, mostly `Confirm`: storage confirms ran p50
+1,100 ms against the rule's 500 ms, on a members' process at 96% of one thread. That fits the bed's ceiling ("F354 in
+the bed") more than the front [inference]: the control lost its leader too, on the same rules. Raw:
+`tests/m7/raw/f334-p4/` (`arms.sh` ran the arms; `reads.py` gives the first-read figures from each arm's `deps.jsonl.gz`).
+
+The bed: a fresh 451 MB a member fullbed from `7873a97b` (`USERS=480 N=240 COLOS=LAX,ORD`), fronts in their own
+process with a 50 ms window. Each arm ran 300 s of BF-62's mix with storage at `disk=c30+1000,a80-700` and F1's hold and
+floor. The stand-in's `d` was off, so every dependency read ran for real against the bed's shard members. P4-8-down is
+today's edge with no front bound (`run.sh down`) on the same bed and knobs. "First read" is `entrytrace.py`'s `arrive`:
+a batch's first read's handler start, on its callee's clock, less its post on the leader's. Both run on one host's
+clock, so the skew is zero. It covers every batch in the arm's load window, on every leader.
+
+| Arm | Terms (changes) | Answered, server failures only | 503 | cmd p50 / p99 ms | Follower transit p99, max of 3 | First read `arrive` p50 / p90 / p99 ms | Leader open p50 / p99 | Members' main CPU p50 | Byte, `dup`, read-back |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P4-4, front, 4/s | 1 (0) | 1,080 of 1,080 (100%; 120 more are the mix's 422s) | 0 | 1,045 / 2,570 | 844 ms | 1 / 3 / 8 (855 batches) | 1 / 5 | 53% | pass: 1,080 equal, 120 `moved`; 0, 0, 0; 1,200 of 1,200 |
+| P4-8, front, 8/s | 3 (2) | 2,021 of 2,169 (93.8%) | 148 | 4,134 / 22,034 | 1,113 ms | 3 / 14 / 40 (430 batches) | 9 / 27 | 96% | pass: 2,016 equal, 182 `moved`, 0 `notDone`; 0, 0, 0; 2,215 of 2,215 on a quiet re-read |
+| P4-8-down, no front, 8/s | 2 (1) | 1,705 of 2,187 (79.9%) | 482 | 2,878 / 18,537 | 1,663 ms | 1 / 11 / 38 (367 batches) | 11 / 28 | 89% | control |
+
+- **4/s meets every line**: one term, every command answered, follower transit p99 844 ms, and the first read 1 ms
+  p50.
+- **8/s, at least 90% answered: met** at 93.8% (2,021 of 2,169 without the mix's 422s), against the control's 79.9%.
+- **8/s, the first read within 100 ms p50: met** at 3 ms (p99 40), the control's 1 ms. Real reads leave the leader at
+  once on the bed, front or not, so the line that separates the arms is the answered share, not the read.
+- **8/s, one term: missed.** The leader moved at 3:18 and 4:05 into the load (terms 3 and 4). The first move was
+  site 0's `StepDown { why: Confirm }` with a transfer to site 2. The second followed site 2's `Confirm` step-down
+  (p99 1,251 ms) and its `CommitErrors` step-down. Across its members the arm logged 10 `Confirm` step-downs (p99 1,058
+  to 2,093 ms against the rule's 500 ms) and 2 `CommitErrors`, against 1 and 2 in the control, whose one move at 4:10
+  followed them.
+- **8/s, follower transit p99 under 1 s: missed** at 1,007 to 1,113 ms across the three followers. The control ran
+  1,163 to 1,663 ms.
+- **The read-back.** `check.mjs` read 2,195 of 2,215 acknowledged writes during the arm and got a 503 on the other 20,
+  because it ran on the loaded bed. A re-read on the quiet bed with three tries read all 2,215 [measured]. So no
+  acknowledged write was lost.
+- **The plan's wrong builds.** A front that queues commands past their window would show fine reads and falling
+  answers. Here the reads are 3 ms and the answers rise from 79.9% to 93.8%. A front that leaves handlers on the leader
+  would hold the control's open count. The leader held p50 9 against 11, and p99 27 against 28, so this bed separates
+  that build only weakly at 8/s: each step-down sent the front's commands back to their own path (phase 2's rerun).
+
+**Why the leader stepped down [measured counts; inference for the mechanism].** At 8/s the front batched the leader's
+work into fewer, larger entries: 67 entries for 710 commands on the final leader, against 182 for 797 in the control.
+Each confirm then covered more rows, so the leader's storage confirm ran p50 1,100 ms against 343. The bed's stand-in
+charges `c30+1000`, 30 ms plus 1 ms a statement, on a process whose one thread was at 96%. So the confirm rule, which a
+7 GB member's disk is meant to trip only when it is truly slow, fired on the bed's CPU. The answered share still rose,
+because the front kept the per-command calls off the leader. A hosted member does not share its thread with the edge
+and two other sites, so whether larger entries trip `Confirm` hosted is a question for the full row's `confirmMs`, not
+for this bed [inference].
+
+**Plants, edgeboot and evalbed.** Plants 480, 481 and 482 catch 4 of 4, 7 of 7 (mutants 4 to 10) and 4 of 4 on
+`7873a97b`. Edgeboot passes in both modes. Evalbed passes on the same head, so the evaluation bundle is unchanged. Its
+first run failed one check, "no sweep line": the pump's first tick fell in cron period 29952712, which is 7 mod 15, so
+`pump.mjs`'s `due` ran the fold audit's `AUDIT_CRON` and no sweep. The rerun's tick fell in 29952716 and passed every
+check. That is a timing hole in the bed's sweep check, 1 start in 15 [measured: both periods], not in the bundle.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of

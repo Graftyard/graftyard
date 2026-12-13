@@ -1,0 +1,1 @@
+{"arm": "P4-8", "window_s": 345, "leaderSites": [0, 1, 2], "batches": 430, "arriveP50": 3, "arriveP90": 14, "arriveP99": 40, "rttP50": 19, "readsP50": 220, "readsP90": 1262, "nP50": 9, "hedged": 0, "errors": 0}
