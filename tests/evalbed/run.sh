@@ -167,7 +167,10 @@ done
 python3 -c 'import json,sys; v=json.loads(sys.argv[1]); sys.exit(0 if v["claimed"] is not None and v["backlog"] == 0 else 1)' "$st" 2>/dev/null \
   && pass "the pump claimed cron period $(echo "$st" | python3 -c 'import json,sys; print(json.load(sys.stdin)["claimed"])'), backlog 0" \
   || fail "pump status: $st"
-grep -q "sweep" "$B/workerd.log" && pass "the site's scheduled handler ran (its sweep logged)" || fail "no sweep line in workerd's log"
+# The pump's first tick runs the fold audit's job instead of the sweep in one period of 15 (`pump.mjs` `due`), and
+# either job's line shows the site's scheduled handler ran.
+grep -qE "sweep|fold audit" "$B/workerd.log" && pass "the site's scheduled handler ran (its sweep or fold audit logged)" \
+  || fail "no sweep or fold audit line in workerd's log"
 n=$(grep -c "pump: .* failed" "$B/workerd.log"); [ "$n" = 0 ] && pass "no failed pump call" || fail "$n failed pump calls"
 
 echo "== 6. a restart keeps everything"

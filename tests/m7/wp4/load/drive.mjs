@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { config, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, untilDropped, writesPerCommand } from "./plan.mjs";
+import { STEP_DOWN_WHY, config, earlyAbort, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, untilDropped, writesPerCommand } from "./plan.mjs";
 
 const here = dirname(new URL(import.meta.url).pathname);
 const root = join(here, "../../../..");
@@ -127,6 +127,29 @@ const splitState = async () => {
   return v?.split?.state ? { lead: l, dbBytes: v.dbBytes, state: v.split.state } : null;
 };
 if (UNTIL && !env.CHAIN) throw new Error("UNTIL=dropped needs CHAIN");
+// BF-62's rerun (`tests/m7/results/f334-front-plan.md`, "The BF-62 full-size rerun"): ABORT_AFTER_MIN (unset: off)
+// into the load, `earlyAbort` judges the load so far, and on any reason the clients stop and `run` exits 10, so
+// run7.sh's chain tears down. Each watch also pulls every voter's `EntryConfirm` (35) and `StepDown` (36) trace rows
+// to <out>/entry-confirms.jsonl, one line a row: the leader's storage confirm per entry, with its size.
+const ABORT_MS = env.ABORT_AFTER_MIN ? Number(env.ABORT_AFTER_MIN) * 60_000 : null;
+const traceSince = [0, 0, 0], confirms = [], trips = [];
+const pullConfirms = async () => {
+  if (!env.CHAIN || !env.GRAFT_TOOLS_EDGE) return;
+  const { voter } = await import("../lib.mjs");
+  for (const s of [0, 1, 2]) {
+    const r = await voter(env.CHAIN, s, `/trace?since=${traceSince[s]}&kinds=35,36`, undefined, 15_000).then((r) => r.v, () => null);
+    if (!Array.isArray(r) || !r.length) continue;
+    traceSince[s] = r[r.length - 1][0];
+    for (const [at, kind, peer, batch, index, ms] of r) {
+      const row = kind === 35
+        ? { site: s, at, entry: index, inTx: peer, commands: batch % 65536, bytes: Math.floor(batch / 65536), confirmMs: ms }
+        : { site: s, at, stepDown: STEP_DOWN_WHY[batch] ?? batch, to: peer === 255 ? null : peer, p99: index, slow: ms };
+      if (kind === 35 && at >= t0) confirms.push(ms);
+      if (kind === 36 && at >= t0) trips.push(row.stepDown);
+      appendFileSync(join(out, "entry-confirms.jsonl"), JSON.stringify(row) + "\n");
+    }
+  }
+};
 const pageAt = Object.fromEntries((env.STAGE_PAGE ?? "").split(",").filter(Boolean).map((s) => s.split("=")).map(([k, v]) => [k, Number(v)]));
 const page = (msg) => {
   ev({ page: msg });
@@ -144,6 +167,9 @@ const end = t0 + stepsMs(steps);
 let stopped = null, lastSpend = 0, terms = new Set();
 // UNTIL=dropped: the split's marks as first seen, each stage's spend at its start, and the stages already paged.
 let marks = { split: null, seed: null, dropped: null }, stage = "load", stageAt = { load: spend0 }, paged = new Set(), untilStop = null;
+// The early abort's leaders seen (`site@term`), in order, and its verdict once judged.
+const leadersSeen = [];
+let aborted = null;
 // The voters at the load's start and at each step's end: `gates[k]` is each voter's sheds in step k, by gate.
 let atStep = await voters().catch(() => null), lastStep = -1;
 const gates = steps.map(() => null);
@@ -162,6 +188,19 @@ for (;;) {
   }
   const line = { min: +((Date.now() - t0) / 60_000).toFixed(1), states, inflight: ps.reduce((s, p) => s + (p.inflight ?? 0), 0),
     roles: v?.map((x) => [x.role, x.term]) };
+  const lead = v?.filter((x) => x.role === "leader").sort((a, b) => b.term - a.term)[0];
+  if (lead && Date.now() >= t0 && leadersSeen.at(-1) !== `${lead.site}@${lead.term}`) leadersSeen.push(`${lead.site}@${lead.term}`);
+  await pullConfirms().catch(() => undefined);
+  if (ABORT_MS !== null && !aborted && !stopped && Date.now() - t0 >= ABORT_MS) {
+    const calls = ps.reduce((s, p) => s + (p.calls ?? 0), 0), failed = ps.reduce((s, p) => s + (p.failed ?? 0), 0);
+    const why = earlyAbort({ leaders: leadersSeen, calls, failed, confirms, trips });
+    aborted = { at: new Date().toISOString(), why, leaders: leadersSeen, calls, failed, entries: confirms.length, trips };
+    ev({ earlyAbort: aborted });
+    if (why.length) {
+      if (env.MARKS) appendFileSync(env.MARKS, `${new Date().toISOString().replace(/\.\d+Z$/, "Z")} MARK ABORT: ${why.join("; ")}\n`);
+      stopped = { at: aborted.at, abort: why }; await call("/stop", { run, n });
+    } else aborted.why = null;
+  }
   if (UNTIL && !untilStop) {
     const sp = await splitState().catch(() => null);
     const u = untilDropped(marks, sp?.state, Date.now(), AFTER_MS);
@@ -233,3 +272,5 @@ ev({ summary: { run, clients: sums.length, of: n, stopped, terms: [...terms], sp
   errors: Object.fromEntries(Object.entries(errors).sort((a, b) => b[1] - a[1]).slice(0, 25)) } });
 // UNTIL=dropped ends without `MetaDropped` only when its steps or STOP_LOAD ran out first: the row did not split.
 if (UNTIL && !untilStop) { ev({ untilFailed: { marks, stopped } }); process.exitCode = 9; }
+// The early abort stopped the load: exit 10, so the chain tears down.
+if (aborted?.why) process.exitCode = 10;

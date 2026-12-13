@@ -27,7 +27,7 @@ fi
 if [ "${1:-}" = secret ]; then
   tok=$(cat); [ -n "$tok" ] || { echo "no token on stdin"; exit 1; }
   # The deployed config with fake.mjs in front, its FakeEdge, the token as a var, and no global_fetch_strictly_public.
-  jq --arg main "$here/fake.mjs" --arg tok "$tok" '.main = $main | .vars = {TOKEN: $tok, EDGE_DELAY_MS: "100"}
+  jq --arg main "$here/fake.mjs" --arg tok "$tok" --arg abort "${STUB_ABORT:-}" '.main = $main | .vars = {TOKEN: $tok, EDGE_DELAY_MS: "100", STUB_ABORT: $abort}
     | .compatibility_flags = ["nodejs_compat"] | del(.workers_dev, .preview_urls)
     | .durable_objects.bindings += [{name: "EDGE", class_name: "FakeEdge"}]
     | .migrations[0].new_sqlite_classes += ["FakeEdge"]' "$S/deployed.json" >"$S/dev.json"
@@ -60,12 +60,28 @@ node -e '
 const users = Array.from({ length: 720 }, (_, k) => ({ login: `cal-u${k}`, id: 7410001 + k, token: `ghp_stub${String(k).padStart(32, "0")}` }));
 require("fs").writeFileSync(process.argv[1], JSON.stringify(users), { mode: 0o600 });' "$K/row/users.json"
 # run7.sh's own `cal`, with the third row's 240 clients and small steps: the call path, not the load, is what is checked.
+# ABORT=1: the BF-62 rerun's early abort at 0.75 minutes on a stub whose members change term every 4 s and confirm
+# entries in 900 ms with a `Confirm` step-down, a 90 s step it must cut short, so `cal` exits 10 with an `earlyAbort`
+# line naming the leader changes and the confirm (the fake edge answers well over 90%, so not the answered share), and
+# an ABORT mark. `plan.mjs` `earlyAbort`'s own test covers each line's boundary.
+abort=${ABORT:+0.75}
 P=$P K=$K L=$L STUB_HOST=http://127.0.0.1:$PORT WRANGLER_BIN=$here/stub.sh STUB_DIR=$S STUB_PORT=$PORT LAG_S=5 \
-  CAL_N=240 CAL_STEPS=${STUB_STEPS:-20:8,40:8} CAL_IN_FLIGHT=40 bash "$root/tests/m7/wp4/run7.sh" cal >"$S/cal.out" 2>&1
+  STUB_ABORT=${ABORT:-} ABORT_AFTER_MIN=$abort \
+  CAL_N=240 CAL_STEPS=${STUB_STEPS:-$([ -n "$abort" ] && echo 20:90 || echo 20:8,40:8)} CAL_IN_FLIGHT=40 \
+  bash "$root/tests/m7/wp4/run7.sh" cal >"$S/cal.out" 2>&1
 e=$?
 echo "run7.sh cal: exit $e"
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+if [ -n "$abort" ]; then
+  check "cal exits 10 on the early abort" '[ $e = 10 ]'
+  check "the earlyAbort line names the leader changes and the confirm" 'jq -e "select(.earlyAbort) | .earlyAbort | (.why | length == 2) and (.why[0] | test(\"leader changes\")) and (.why[1] | test(\"confirm p50 900\")) and .calls > 0" "$K/row/cal.jsonl" >/dev/null'
+  check "an ABORT mark for the chain" 'grep -q "MARK ABORT:" "$L/marks.log"'
+  check "the load stopped short of its 90 s step" 'jq -e "select(.summary) | .summary.stopped.abort | length == 2" "$K/row/cal.jsonl" >/dev/null'
+  check "entry confirms were kept with their size" 'jq -e "select(.confirmMs) | .bytes == 120000 and .commands == 3" "$K/row/entry-confirms.jsonl" >/dev/null'
+  [ $fail = 0 ] || { echo "--- cal.out"; tail -20 "$S/cal.out"; echo "--- cal.log"; tail -20 "$L/cal.log"; }
+  exit $fail
+fi
 check "cal exits 0" '[ $e = 0 ]'
 check "deploy wrote load.token where run read it" '[ -s "$K/row/load.token" ] && [ ! -e "$K/load.token" ]'
 for x in fit step refused stepUsd summary; do
