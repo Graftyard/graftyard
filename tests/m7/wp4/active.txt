@@ -1,1 +1,1 @@
-none: graft-m7full2 torn down 2026-12-13T20:18:01Z, empty read-back
+standing: graft-m7full3 BF-62 second full-size row from 67b92bfc (plus the pollers start mark and this file), started 2026-12-13T23:49:01Z, STOP 140, ABORT_AFTER_MIN 10, rolling guard in the chain

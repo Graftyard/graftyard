@@ -16,7 +16,9 @@ const KEEP = ["commitMs", "queueMs", "queueSlotMs", "queuePostMs", "heldAtAppend
   "confirmSplit", "depsMs", "appendMs", "applyMs", "entries", "commands", "inputWait", "clientBound", "wasmMemMb",
   "admission", "shedReads", "foldReads", "inbound", "leadPhases"];
 const done = () => existsSync(marks) && /chain: (down|done|exit)/.test(readFileSync(marks, "utf8"));
-const started = () => existsSync(marks) && /chain: cal/.test(readFileSync(marks, "utf8"));
+// START: the chain mark that starts the poll (`cal`; BF-62's full row, which runs no `cal`, polls from `before|load`).
+const START = new RegExp(`chain: (${process.env.START ?? "cal"})\\b`);
+const started = () => existsSync(marks) && START.test(readFileSync(marks, "utf8"));
 
 // The orb clock less Cloudflare's, in ms, from the edge's `Date` header (1 s resolution; the median of five reads).
 async function offset() {
@@ -80,7 +82,8 @@ for (;;) {
       lib.row(out, { t, switchAt, controlAt });
     }
   }
-  const knob = t >= controlAt ? "work=0&hold=off"
+  // KNOB=off (BF-62's full row): the defaults on every read, no `work` lines and no hold.
+  const knob = process.env.KNOB === "off" || t >= controlAt ? "work=0&hold=off"
     : `work=1&${switchAt !== null && t >= switchAt ? `hold=${HOLD_MS}&floor=${FLOOR}` : "hold=off"}`;
   const sts = await lib.statuses(chain).catch(() => []);
   for (const s of sts) {

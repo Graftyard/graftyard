@@ -13,7 +13,9 @@ const EVERY = Number(process.env.EVERY ?? 2000);
 const marks = `${process.env.HOME}/.cache/${(process.env.P ?? "graft-m7cal").replace(/^graft-/, "")}/marks.log`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const done = () => existsSync(marks) && /chain: (down|done|exit)/.test(readFileSync(marks, "utf8"));
-const started = () => existsSync(marks) && /chain: cal/.test(readFileSync(marks, "utf8"));
+// START: the chain mark that starts the poll (`cal`; BF-62's full row, which runs no `cal`, polls from `before|load`).
+const START = new RegExp(`chain: (${process.env.START ?? "cal"})\\b`);
+const started = () => existsSync(marks) && START.test(readFileSync(marks, "utf8"));
 
 while (!started() || done()) {
   if (done()) process.exit(0);
