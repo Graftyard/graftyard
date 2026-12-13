@@ -42,8 +42,10 @@ def main(run):
             if ack:
                 answers.append((ack['sentAt'], ack['site'], c['via']))
     else:
-        # A hosted row: the edge's Workers Logs (`run7.sh logs`), which parse each `FRONT_AUDIT=ack` line into `source`.
-        for line in open(os.path.join(run, 'logs', 'edge.jsonl')):
+        # A hosted row: the edge's Workers Logs (`run7.sh logs`), which parse each `FRONT_AUDIT=ack` line into `source`;
+        # `edge-load.jsonl`, pulled a second at a time, when the row has it, since a minute's pull caps at 2,000 events.
+        logs = os.path.join(run, 'logs', 'edge-load.jsonl')
+        for line in open(logs if os.path.exists(logs) else os.path.join(run, 'logs', 'edge.jsonl')):
             a = (json.loads(line).get('source') or {}).get('frontAck')
             if a and a.get('sentAt') is not None:
                 answers.append((a['sentAt'], a['site'], a['via']))
