@@ -1,1 +1,1 @@
-none: graft-m7cal F363 term-5 row torn down 2026-12-13T09:25:51Z, empty read-back
+standing: graft-m7full2 BF-62 full-size rerun from 89154bc1 (plus this file only), started 2026-12-13T17:54:00Z, STOP 140, ABORT_AFTER_MIN 10
