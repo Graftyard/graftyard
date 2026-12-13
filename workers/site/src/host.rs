@@ -698,6 +698,12 @@ pub struct Stats {
     pub calls: BTreeMap<&'static str, CallTimes>,
     /// Test installs: B0-18's read-index trace, oldest first, each `[at, kind, peer, batch, index, ms]` (`Trace`).
     pub trace: VecDeque<[u64; 6]>,
+    /// Test installs: the rows ever pushed to `trace` in this isolate, never reset, so row i of `trace` is push number
+    /// `trace_pushed - trace.len() + i + 1` and `/trace?after=` reads in push order. A row's `at` is its event's time,
+    /// which can be older than a row pushed before it (an entry's confirm, stamped at its sync), so a puller that kept
+    /// the last `at` lost such rows (the rerun of BF-62's full row).
+    #[cfg(any(test, feature = "test-faults"))]
+    pub trace_pushed: u64,
     /// Test installs: member-to-member calls by modelled hop (`Host::hop`): `[ok, failed for depth, failed otherwise]`.
     pub hops: BTreeMap<u64, [u32; 3]>,
     /// Follower: the last RAFT_IN `/raft` calls of 1 KB or more, each `[at, bytes, body ms, work ms]`: the request
@@ -1060,6 +1066,14 @@ pub enum Trace {
     /// (`step_down_code`), and for `Confirm` `index` its p99 and `ms` its slow confirms.
     #[cfg(feature = "test-faults")]
     StepDown = 36,
+}
+
+/// `/trace?after=`: the rows of `trace` pushed after push number `after`, oldest first, where `pushed` rows were
+/// pushed in all (`Stats::trace_pushed`). Rows the ring dropped are gone; the rest come back whatever their stamps.
+#[cfg(any(test, feature = "test-faults"))]
+pub fn trace_after(trace: &VecDeque<[u64; 6]>, pushed: u64, after: u64) -> impl Iterator<Item = &[u64; 6]> {
+    let first = pushed - trace.len() as u64;
+    trace.iter().skip(after.saturating_sub(first).min(trace.len() as u64) as usize)
 }
 
 /// `Trace::EntryConfirm`'s `batch`: the entry's commands (16 bits) and bytes (32 bits above them), each saturated.
@@ -2974,6 +2988,7 @@ impl<F: Family> Host<F> {
             s.trace.pop_front();
         }
         s.trace.push_back([at, kind as u64, u64::from(peer), batch, index, ms]);
+        s.trace_pushed += 1;
     }
 
     #[cfg(not(feature = "test-faults"))]
@@ -6884,6 +6899,40 @@ mod tests {
         for v in [batch, index, ms] {
             assert_eq!(v as f64 as u64, v, "{v} does not survive a JS number");
         }
+    }
+
+    /// `/trace?after=`: a row pushed after the last one read comes back even when its stamp is older (an entry's
+    /// confirm, stamped at its sync), which a pull by stamp lost; a ring that dropped rows, or was cleared, returns
+    /// what it still holds from the asked push on.
+    #[test]
+    fn a_trace_pull_by_push_number_keeps_a_row_stamped_earlier() {
+        let mut s = super::Stats::default();
+        let push = |s: &mut super::Stats, at: u64| {
+            if s.trace.len() >= 4 {
+                s.trace.pop_front();
+            }
+            s.trace.push_back([at, 35, 0, 0, at, 0]);
+            s.trace_pushed += 1;
+            s.trace_pushed
+        };
+        let ats = |s: &super::Stats, after| {
+            super::trace_after(&s.trace, s.trace_pushed, after).map(|r| r[0]).collect::<Vec<_>>()
+        };
+        push(&mut s, 100);
+        let read = push(&mut s, 300);
+        push(&mut s, 200); // pushed after the read, stamped before the last row read
+        push(&mut s, 400);
+        assert_eq!(ats(&s, read), [200, 400]);
+        assert_eq!(ats(&s, 0), [100, 300, 200, 400]);
+        assert_eq!(ats(&s, s.trace_pushed), Vec::<u64>::new());
+        push(&mut s, 500);
+        push(&mut s, 600); // the ring of 4 dropped 100 and 300
+        assert_eq!(ats(&s, read), [200, 400, 500, 600]);
+        assert_eq!(ats(&s, 1), [200, 400, 500, 600]);
+        s.reset(); // `/stats?reset=1` empties the ring; the push count goes on
+        assert_eq!((ats(&s, read), s.trace_pushed), (Vec::<u64>::new(), 6));
+        push(&mut s, 700);
+        assert_eq!(ats(&s, read), [700]);
     }
 
     /// entry-confirm: `tests/m7/wp4/entryconfirm.py` unpacks kind 35's `batch` as 16 bits of commands under the

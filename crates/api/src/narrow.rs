@@ -78,7 +78,7 @@ pub enum Write {
 pub fn rest_write_serves(method: &str, tail: &[&str]) -> bool {
     match (method, tail) {
         ("POST", ["issues", _, "comments"] | ["issues"] | ["pulls"] | ["releases"] | ["git", "refs"]) => true,
-        ("PATCH", ["git", "refs", _, ..]) => true,
+        ("PATCH" | "DELETE", ["git", "refs", _, ..]) => true,
         ("POST" | "PUT" | "DELETE", ["issues", _, "labels", rest @ ..]) => rest.len() <= 1,
         _ => false,
     }
@@ -108,6 +108,11 @@ pub fn rest_write_plan(r: &Repo<'_>, method: &str, tail: &[&str], body: &Value) 
                 _ => None,
             };
             Err(rest::plan_write_ref(r, reference.as_deref(), body).map_or_else(|x| x, |_| Reply::empty(204)))
+        }
+        // The rerun of BF-62's full row (graft-m7full2): read whole, 161 deletes of the load's branches answered 503
+        // "too large for this edge's tier read" on a 7 GB member. Its plan reads one `ref` row.
+        ("DELETE", ["git", "refs", reference @ ..]) => {
+            Err(rest::plan_delete_ref(r, &reference.join("/")).map_or_else(|x| x, |_| Reply::empty(204)))
         }
         _ => return None,
     })

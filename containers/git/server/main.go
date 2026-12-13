@@ -1158,6 +1158,11 @@ func (g *validateGate) retryAfterLocked() int {
 	return min(60, max(1, n))
 }
 
+// preReadMax: the most of a human validate's body read before its slot (`gone-validate`) [guess]: a REST ref write's
+// detail is one line of about 100 bytes and a `rest:git` object's pack a few hundred; 2,000 live callers queued at
+// once would hold 128 MiB.
+const preReadMax = 64 << 10
+
 func handleValidate(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	// A disk=1 validate on a network this disk does not hold is a missing base too (`hold`).
@@ -1193,6 +1198,20 @@ func handleValidate(w http.ResponseWriter, r *http.Request) {
 	if heldID != "" && !heldRe.MatchString(heldID) {
 		fail(w, 400, "bad held")
 		return
+	}
+	// A human's validate waits for its slot with no deadline, and net/http cancels the request's context on a caller
+	// that went away only once the body has been read to its end. Admitted with its body unread, a REST ref write whose
+	// caller gave up (a client's timeout, a hedge another site won) kept its place and ran: on the rerun of BF-62's full
+	// row the leader site's container held 11,077 queued validates, its ref writes' p50 rose from 0.3 to 117 s, and the
+	// edge's hedges sent each to three sites (`gone-validate`). So a human's body is read first, up to preReadMax and
+	// one byte more: a body no longer than that (a REST ref write's detail, a `rest:git` object's pack, most human
+	// pushes) is read to its end, so the wait below ends when its caller goes. A larger one waits as before, its first
+	// bytes read; they go back in front either way.
+	body := io.Reader(r.Body)
+	if !agent {
+		var pre bytes.Buffer
+		io.CopyN(&pre, r.Body, preReadMax+1)
+		body = io.MultiReader(&pre, r.Body)
 	}
 	release, retryAfter, err := validateAdmission.acquire(r.Context(), net, agent, agentWait(query.Get("slot_ms")))
 	if err != nil {
@@ -1250,7 +1269,7 @@ func handleValidate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			head := make([]byte, n)
-			if _, err := io.ReadFull(r.Body, head); err != nil {
+			if _, err := io.ReadFull(body, head); err != nil {
 				fail(w, 400, "body shorter than tipsn")
 				return
 			}
@@ -1265,7 +1284,7 @@ func handleValidate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			head := make([]byte, n)
-			if _, err := io.ReadFull(r.Body, head); err != nil {
+			if _, err := io.ReadFull(body, head); err != nil {
 				fail(w, 400, "body shorter than detailn")
 				return
 			}
@@ -1294,7 +1313,7 @@ func handleValidate(w http.ResponseWriter, r *http.Request) {
 		// validate behind it (LM-1 round 6: the home shard's ls-refs walls rose from 2.7 to 12 s within a minute at
 		// 0.65 vCPU; `TestValidateBodyHoldsNoLock`).
 		var err error
-		if file, sum, n, err = spool(filepath.Join(data, "spool"), r.Body); err != nil {
+		if file, sum, n, err = spool(filepath.Join(data, "spool"), body); err != nil {
 			fail(w, 500, "%v", err)
 			return
 		}

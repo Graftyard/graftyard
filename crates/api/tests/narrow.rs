@@ -1716,6 +1716,9 @@ fn a_write_plans_over_its_rows_as_over_the_whole_tiers() {
         (rest_write("POST", "git/refs", json!({ "ref": "refs/heads/main", "sha": oid(5).hex() })), false),
         (rest_write("PATCH", "git/refs/heads/b2", json!({ "sha": oid(5).hex() })), false),
         (rest_write("PATCH", "git/refs/heads/gone", json!({ "sha": oid(5).hex() })), false),
+        (rest_write("DELETE", "git/refs/heads/plan", Value::Null), false),
+        (rest_write("DELETE", "git/refs/tags/v1", Value::Null), false),
+        (rest_write("DELETE", "git/refs/heads/gone", Value::Null), false),
         (rest_write("POST", "pulls", json!({ "title": "p", "head": "b4", "base": "main" })), false),
         (rest_write("POST", "pulls", json!({ "title": "p", "head": "o:gone", "base": "main" })), false),
     ];
@@ -1799,6 +1802,16 @@ fn a_write_answer_is_its_rows_not_the_tiers() {
         "no comment row: {:?}",
         meta.iter().map(|r| &r.0).collect::<Vec<_>>()
     );
+    // A branch delete reads its one `ref` row, not the tiers: read whole, the rerun of BF-62's full row answered 161 of
+    // them 503 "too large for this edge's tier read".
+    let v = write_member(&c, rest_write("DELETE", "git/refs/heads/b7", Value::Null), false);
+    let bytes = serde_json::to_vec(&v).unwrap().len();
+    assert!(
+        v.get("whole").is_none() && bytes < ROWS_BYTES_MAX / 100,
+        "a ref delete's write answer is {bytes} bytes: {v}"
+    );
+    let rows = TierRows::from_value(&v).unwrap();
+    assert!(rows.complete && rows.core.iter().any(|(t, _, _)| t == "ref"), "the delete's answer holds its ref row");
     // A fork's head (`heads_by_owner`) and the owner's `Authz` are the edge's: the member cannot plan them.
     let fork = rest_write("POST", "pulls", json!({ "title": "p", "head": "someone:b1", "base": "main" }));
     assert_eq!(write_member(&c, fork, false), json!({ "whole": true }));

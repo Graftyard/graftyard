@@ -8,6 +8,7 @@ import loader, { Bf62Load } from "./cal.mjs";
 export { Bf62Load };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let pushed = 0, first = 0;
 
 export class FakeEdge extends DurableObject {
   constructor(ctx, env) {
@@ -42,13 +43,21 @@ export default {
     const url = new URL(req.url);
     // stub.sh's tools edge: every member answers as a leader that shed nothing, so the driver's watch runs. With
     // STUB_ABORT set, the term moves on every 4 s and `/trace` answers one 900 ms entry confirm and one `Confirm`
-    // step-down a read, so the early abort's three lines all trip (`stub.sh`, ABORT=1).
+    // step-down a read, so the early abort's three lines all trip (`stub.sh`, ABORT=1). With STUB_ABORT=guard the term
+    // holds for the first 60 s of member reads, so the early abort passes, then moves every 2 s, so the rolling guard's
+    // leader-change line trips (`stub.sh`, GUARD=1).
     if (url.pathname === "/tools/member") {
       const { path } = await req.json();
       const now = Date.now();
-      if (env.STUB_ABORT && path.startsWith("/trace")) return Response.json({ status: 200, v: [[now, 35, 1, 3 + 120_000 * 65536, now % 1e6, 900], [now, 36, 255, 2, 1200, 6]] });
-      const term = env.STUB_ABORT ? 1 + Math.floor(now / 4_000) % 1000 : 1;
-      return Response.json({ status: 200, v: { role: "leader", term, shedReads: 0, shedBy: { rebuild: 0 } } });
+      // As a site build with `/trace?after=` answers: the rows pushed since, and the push count.
+      first ||= now;
+      if (env.STUB_ABORT && env.STUB_ABORT !== "guard" && path.startsWith("/trace")) {
+        pushed += 2;
+        return Response.json({ status: 200, v: { pushed, rows: [[now, 35, 1, 3 + 120_000 * 65536, now % 1e6, 900], [now, 36, 255, 2, 1200, 6]] } });
+      }
+      const term = env.STUB_ABORT === "guard" ? (now - first < 60_000 ? 1 : 2 + Math.floor((now - first - 60_000) / 2_000))
+        : env.STUB_ABORT ? 1 + Math.floor(now / 4_000) % 1000 : 1;
+      return Response.json({ status: 200, v: { role: "leader", term, now, shedReads: 0, shedBy: { rebuild: 0 } } });
     }
     if (url.pathname.startsWith("/edge/")) {
       const u = new URL(req.url); u.pathname = u.pathname.slice(5);

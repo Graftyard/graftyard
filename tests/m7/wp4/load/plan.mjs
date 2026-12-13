@@ -41,8 +41,9 @@ export const perUserPerMin = (rate, users, writes) => (rate * writes * 60) / use
 /** Writes a command makes on average under the mix once the issue cap is spent (the most it makes): comment 1, branch
  *  step 5 (ref, tree, commit, `PATCH` ref, PR) plus a merge on 15 of every 20, release 1. 1.95. */
 export const WRITES_PER_COMMAND = 0.7 * 1 + 0.15 * 6 + 0.05 * 5 + 0.1 * 1;
-/** With `deleteMerged`, each merged branch step also deletes its head branch: 0.15 more, 2.10. */
-export const writesPerCommand = (deleteMerged) => WRITES_PER_COMMAND + (deleteMerged ? 0.15 : 0);
+/** With `deleteMerged`, each branch step also deletes its head branch, merged or not (graft-m7full2's 14,735 kept
+ *  branches): 0.2 more, 2.15. */
+export const writesPerCommand = (deleteMerged) => WRITES_PER_COMMAND + (deleteMerged ? 0.2 : 0);
 
 /** The steps a load may run under its stop (the lead's GO for the third calibration row, 2026-12-07): `spent` is the
  *  prefix meter's total since the row's start, users and install included, and each kept step adds its commands at
@@ -151,6 +152,33 @@ export function earlyAbort({ leaders, calls, failed, confirms, trips }) {
   const p50 = pct(confirms, 0.5);
   if (p50 !== null && p50 > 500 && trips.includes("Confirm")) why.push(`confirm p50 ${p50} ms with a Confirm step-down`);
   return why;
+}
+
+/** The rolling guard of BF-62's next full row (the lead's ruling, 2026-12-13, after the rerun on graft-m7full2), judged
+ *  on every watch from the 10-minute check on, over the last `win` ms (10 minutes) on the member clock, `now`:
+ *  - more than 4 leader changes: `leaders` is `[site@term, member ms first seen leading]`, the first the load started
+ *    on, and a change is one first seen in the window;
+ *  - answered under 85% of at least 1,000 calls: `answered` is `[member ms, calls, failed]` samples of the clients'
+ *    running counts (monotone), the window's share from the last sample at or before its start;
+ *  - a `Confirm` step-down in the window with the window's confirm p50 over 500 ms: `confirms` `[member ms, ms]`,
+ *    `trips` `[member ms, cause]`;
+ *  - `PATCH git/refs` p50 over 10 s over at least 50 PATCHes: `patches` `[member ms, ms]`, by its end (the rerun's
+ *    rose from 4.6 s at 19:28 to 120 s by 19:38 while every other line held).
+ *  Returns the reasons to stop, with the window's figures. The orb's clock is converted before the call: the rerun's
+ *  ran 89.5 s ahead of the members'. */
+export function rollingGuard({ now, win = 600_000, leaders, answered, confirms, trips, patches }) {
+  const from = now - win, inWin = ([at]) => at > from && at <= now, why = [];
+  const changes = leaders.filter(([, at], i) => i > 0 && at > from && at <= now).map(([k]) => k);
+  if (changes.length > 4) why.push(`${changes.length} leader changes in 10 min`);
+  const base = [...answered].reverse().find(([at]) => at <= from) ?? answered[0], top = answered.at(-1);
+  const calls = top && base ? top[1] - base[1] : 0, failed = top && base ? top[2] - base[2] : 0;
+  const share = calls ? (calls - failed) / calls : null;
+  if (calls >= 1000 && share < 0.85) why.push(`answered ${(share * 100).toFixed(1)}% in 10 min`);
+  const confirmP50 = pct(confirms.filter(inWin).map(([, ms]) => ms), 0.5);
+  if (trips.some((t) => inWin(t) && t[1] === "Confirm") && confirmP50 > 500) why.push(`confirm p50 ${confirmP50} ms with a Confirm step-down in 10 min`);
+  const ps = patches.filter(inWin).map(([, ms]) => ms), patchP50 = pct(ps, 0.5);
+  if (ps.length >= 50 && patchP50 > 10_000) why.push(`PATCH git/refs p50 ${(patchP50 / 1000).toFixed(1)} s in 10 min`);
+  return { why, changes, calls, failed, answered: share === null ? null : +(share * 100).toFixed(1), confirmP50, patches: ps.length, patchP50 };
 }
 
 /** `Trace::StepDown`'s cause code (`workers/site/src/host.rs`, `step_down_code`) by name. */

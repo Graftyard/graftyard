@@ -66,6 +66,22 @@ export async function voter(chain, site, path, body, deadline = 30_000) {
   try { return await member(chain, site, path, body, deadline, names[site]); }
   catch (e) { VOTERS.delete(chain); throw e; }
 }
+/** A voter's trace rows pushed since the last pull, in push order (`/trace?after=`), and the cursor moved past them:
+ *  `cur[site]` is `{after, since}`. A pull by stamp (`since`, the last row's time) lost rows stamped before a row
+ *  already read, such as an entry's confirm stamped at its sync (the rerun of BF-62's full row). A build without
+ *  `after` answers `since` with an array, so both go. A voter whose isolate reset counts its pushes from 0 again, so a
+ *  count below the cursor pulls from 0. Throws the voter's answer when it is neither. */
+export async function traceRows(chain, site, cur, kinds, deadline = 30_000) {
+  const c = (cur[site] ??= { after: 0, since: 0 });
+  const pull = async (after) => (await voter(chain, site, `/trace?after=${after}&since=${c.since}&kinds=${kinds}`, undefined, deadline)).v;
+  let v = await pull(c.after);
+  if (v && Array.isArray(v.rows) && v.pushed < c.after) v = await pull(0);
+  const rows = Array.isArray(v) ? v : Array.isArray(v?.rows) ? v.rows : null;
+  if (!rows) throw new Error(String(typeof v === "string" ? v : JSON.stringify(v)).slice(0, 120));
+  if (!Array.isArray(v)) c.after = v.pushed;
+  if (rows.length) c.since = Math.max(c.since, ...rows.map((r) => r[0]));
+  return rows;
+}
 export async function statuses(chain) {
   return Promise.all([0, 1, 2].map((s) => voter(chain, s, "/status", undefined, 15_000).then((r) => ({ site: s, ...r.v }), (e) => ({ site: s, error: String(e).slice(0, 100) }))));
 }

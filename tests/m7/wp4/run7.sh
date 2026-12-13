@@ -257,8 +257,10 @@ load)
   # (`drive.mjs` UNTIL=dropped). LOAD_S (10800, the plan's 2.4 h and a quarter) bounds it; a load that ends without `MetaDropped` exits 9. Its stop,
   # LOAD_STOP dollars on the prefix since the row's start, is below the chain's STOP so the drain and teardown fit.
   # ABORT_AFTER_MIN (the BF-62 rerun's 10): that far into the load `drive.mjs` judges the early abort (`plan.mjs`
-  # `earlyAbort`), and on a failing load stops the clients and exits 10, so the chain tears down. Each watch also keeps
-  # every leader entry's storage confirm with its size in $K/row/entry-confirms.jsonl.
+  # `earlyAbort`), and on a failing load stops the clients and exits 10, so the chain tears down. From then on each watch
+  # judges the rolling guard over the last 10 minutes (`plan.mjs` `rollingGuard`: leader changes, answered share, a
+  # Confirm step-down with slow confirms, `PATCH git/refs` p50) and stops the same way. Each watch also keeps every
+  # leader entry's storage confirm with its size in $K/row/entry-confirms.jsonl.
   D=$K/row
   twice node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
   main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-bf62cal" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
@@ -268,7 +270,7 @@ load)
     STOP_LOAD=${LOAD_STOP:-115} USD_PER_M=${USD_PER_M:-101} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
     UNTIL=dropped AFTER_MIN=${AFTER_MIN:-5} STAGE_PAGE=${STAGE_PAGE:-load=50,restore=89} MARKS=$L/marks.log FLUSH_S=${FLUSH_S:-300} \
     ABORT_AFTER_MIN=${ABORT_AFTER_MIN:-} node tests/m7/wp4/load/drive.mjs run "$D" >"$L/load.log" 2>&1; e=$?
-  grep -E '"(split|untilStop|untilFailed|earlyAbort|page|step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
+  grep -E '"(split|untilStop|untilFailed|earlyAbort|guard|page|step|refused|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;
 imagecheck)
   # Before `cal` (the lead's GO for the fourth calibration row): the shard image that runs is the one `build` made from
@@ -315,7 +317,10 @@ logs)
     done
     # The edge's `frontAck` lines a second at a time (about 400 events a second at 50/s), for `transfers.py`'s (a):
     # the minute pull above caps at 2,000 and kept no event from the 26 s after an election (the term-5 row).
-    timeout 1800 python3 tests/m7/wp4/logs.py "$cf" "$to" "$P-edge" "$L/logs/edge-load.jsonl" 1000 &
+    # Capped at EDGE_LOAD_S (300) from the load's start: the rerun of BF-62's full row pulled 38 minutes of it a second
+    # at a time, still going after 8 minutes while the install billed.
+    ce=$(python3 -c 'import sys,datetime as d; a=d.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00")); b=d.datetime.fromisoformat(sys.argv[2].replace("Z","+00:00")); print(min(b, a+d.timedelta(seconds=float(sys.argv[3]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$cf" "$to" "${EDGE_LOAD_S:-300}")
+    timeout 600 python3 tests/m7/wp4/logs.py "$cf" "$ce" "$P-edge" "$L/logs/edge-load.jsonl" 1000 &
   fi
   # F361's rerun: the sites' lines again from the load's start, 10 s at a time, so a minute at 50/s past the cap of
   # 2,000 a query loses none of them.
@@ -340,9 +345,12 @@ down)
   # The feed follower, if the chain left it running.
   [ -f "$K/row/follow.pid" ] && kill -- -"$(cat "$K/row/follow.pid")" 2>/dev/null && echo "follower stopped"
   [ -f "$K/row/seed.json" ] && { bash "$0" voters || echo "voters exit $?"; }
-  bash "$0" logs; echo "last read before teardown: \$$(spend)"
+  # The shard containers first: they bill while idle, and neither the logs nor the voters need them (the rerun of
+  # BF-62's full row idled 15 of them for 8 minutes, about $5, behind the logs save). The sweep goes through the bed
+  # edge, which stays until the scripts go below, after the logs.
   INSTALL=$P GRAFT_EDGE=$GRAFT_EDGE BED_TOKEN_FILE=$K/bed.token timeout 600 python3 tests/fanout/teardown.py --sweep 2>&1 | tail -n 3
   echo "sweep exit ${PIPESTATUS[0]}"
+  bash "$0" logs; echo "last read before teardown: \$$(spend)"
   queues() { api "/queues?per_page=1000" | jq -r --arg p "$P-" '.result[]? | select(.queue_name | startswith($p)) | .queue_id'; }
   for q in $(queues); do for c in $(api "/queues/$q/consumers" | jq -r '.result[]?.consumer_id'); do
     echo "consumer $c: $(api "/queues/$q/consumers/$c" -X DELETE | jq -c .success)"; done; done
