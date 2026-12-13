@@ -2284,18 +2284,40 @@ pub const READ_MANY_WAIT: Duration = Duration::from_millis(1_500);
 pub const READ_MANY_MAX: usize = 64;
 
 /// The `/read_many` calls for a batch's `chains`: by the site of each chain's cached leader (`leader`), in batch order,
-/// at most READ_MANY_MAX a call, each led by its first chain's leader as coordinator. A chain with no cached leader,
-/// the reading leader's own chain (`own`), and a call that would carry one chain are left out, so they are read
-/// directly as before.
+/// at most READ_MANY_MAX a call, each led by its first chain's leader as coordinator. The reading leader's own chain
+/// (`own`) and a call that would carry one chain are left out, so they are read directly as before.
+///
+/// `warm-start`: a chain with no cached leader joins the call to the site that leads most of its kind's cached
+/// siblings in this batch (`guess`, its bootstrap member there), after the cached chains, so the coordinator is always
+/// a cached leader. The guess is only a route: `relayed` keeps its answer only if that member answers as leader, and
+/// any other answer reads the chain directly, as a chain with no guess does.
 pub fn read_many_groups(
     chains: &[ChainId],
     own: Option<ChainId>,
     leader: impl Fn(ChainId) -> Option<Target>,
+    guess: impl Fn(ChainId, SiteId) -> Option<Target>,
 ) -> Vec<Vec<(ChainId, Target)>> {
     let mut by_site: std::collections::BTreeMap<SiteId, Vec<(ChainId, Target)>> = Default::default();
+    let mut cold = Vec::new();
+    // Per chain kind, how many of the batch's cached leaders each site holds.
+    let mut led: HashMap<std::mem::Discriminant<ChainId>, std::collections::BTreeMap<SiteId, usize>> = HashMap::new();
     for c in chains.iter().copied().filter(|c| Some(*c) != own) {
-        if let Some(t) = leader(c) {
-            by_site.entry(t.site).or_default().push((c, t));
+        match leader(c) {
+            Some(t) => {
+                *led.entry(std::mem::discriminant(&c)).or_default().entry(t.site).or_default() += 1;
+                by_site.entry(t.site).or_default().push((c, t));
+            }
+            None => cold.push(c),
+        }
+    }
+    for c in cold {
+        let most = led
+            .get(&std::mem::discriminant(&c))
+            .and_then(|m| m.iter().max_by_key(|(s, n)| (**n, std::cmp::Reverse(**s))));
+        if let Some(t) = most.and_then(|(s, _)| guess(c, *s))
+            && let Some(g) = by_site.get_mut(&t.site)
+        {
+            g.push((c, t));
         }
     }
     by_site
@@ -2303,6 +2325,24 @@ pub fn read_many_groups(
         .flat_map(|v| v.chunks(READ_MANY_MAX).map(<[_]>::to_vec).collect::<Vec<_>>())
         .filter(|g| g.len() > 1)
         .collect()
+}
+
+/// `warm-start`'s guess for `chain` on `site`: the voter there in the config this isolate holds for the chain, else
+/// the record's bootstrap member there (`record`, a system chain's from the held genesis: `held_system_record`). `None`
+/// when neither names a member on `site`.
+pub fn guess_member(chain: ChainId, site: SiteId, record: Option<&PlacementRecord>) -> Option<Target> {
+    let known = KNOWN.with(|k| k.borrow().get(&chain).map(|e| e.voters.clone())).unwrap_or_default();
+    known.into_iter().find(|(s, _)| *s == site).map(|(site, do_name)| Target { site, do_name }).or_else(|| {
+        let m = record?.bootstrap_members(chain).into_iter().find(|m| m.site == site)?;
+        Some(Target { site, do_name: m.do_name.to_string() })
+    })
+}
+
+/// A system chain's record from the genesis this isolate already holds (the cached `Release` view's, or the one it
+/// accepted), with no read; `None` for any other chain or before either is held.
+pub fn held_system_record(chain: ChainId) -> Option<PlacementRecord> {
+    let sc = system_of(chain)?;
+    view::with(|v| v.fold.genesis.clone()).or_else(held_genesis)?.placement(sc).cloned()
 }
 
 /// A `/read_many` body: the coordinator's site, the dependency query `q`, and per chain the member the reading leader
@@ -2330,8 +2370,23 @@ pub fn read_many_split(reads: &[(ChainId, Target)], r: Option<(u16, Value)>, now
         .map(|((chain, to), one)| {
             let status = one.get("status").and_then(Value::as_u64)?;
             let body = one.get("body")?;
+            // `warm-start`: a relayed `NotLeader` teaches its config and leader as a direct one does (`call_opt`), so
+            // the direct read of this chain goes to the leader it names instead of walking the bootstrap members.
+            if let Some(nl) = body.pointer("/error/notLeader") {
+                let stale = stale_answer(*chain, body, nl);
+                learn(*chain, nl);
+                if !stale {
+                    learn_leader(*chain, &json!({ "meta": { "term": nl.get("term"), "leader": nl.get("leader") } }));
+                }
+            }
             relayed(*chain, to, status, body).then(|| {
                 learn_leader(*chain, body);
+                // As `call_opt` keeps the member that answered as leader, so the next batch finds this chain cached.
+                KNOWN.with(|k| {
+                    if let Some(e) = k.borrow_mut().get_mut(chain).filter(|e| e.leader == Some(to.site)) {
+                        e.answered = Some(to.clone());
+                    }
+                });
                 note_advert(*chain, body, now);
                 body.clone()
             })
@@ -4109,11 +4164,7 @@ mod tests {
             [true, false, false, false, false],
             "read again: the leader's shed, term 6 below the held 7, another site's leader, no answer"
         );
-        assert_eq!(
-            cached_leader(chain(40)).map(|t| t.site),
-            None,
-            "no config held: the kept answer only sets the term"
-        );
+        assert_eq!(cached_leader(chain(40)), Some(to(40)), "a kept answer caches the member that answered");
         assert_eq!(KNOWN.with(|k| k.borrow()[&chain(40)].term), 4, "a kept answer teaches its term");
         let answer = json!({ "results": [ok(4, 1), ok(4, 1)] });
         assert!(
@@ -4142,13 +4193,45 @@ mod tests {
             _ => None,
         };
         let chains: Vec<_> = [0, 3, 2, 9, 5, 4, 1, 6].map(names).to_vec();
-        let g = read_many_groups(&chains, Some(own), leader);
+        let g = read_many_groups(&chains, Some(own), leader, |_, _| None);
         let shape: Vec<Vec<ChainId>> = g.iter().map(|c| c.iter().map(|(c, _)| *c).collect()).collect();
         assert_eq!(shape, vec![[2, 4, 6].map(names).to_vec(), [3, 1].map(names).to_vec()]);
         assert!(g.iter().all(|c| c.iter().all(|(_, t)| t.site == c[0].1.site)), "one site a call");
         let wide: Vec<_> = (1..=150).map(|n| names(n * 2)).collect();
-        let g = read_many_groups(&wide, None, leader);
+        let g = read_many_groups(&wide, None, leader, |_, _| None);
         assert_eq!(g.iter().map(Vec::len).collect::<Vec<_>>(), [64, 64, 22]);
+    }
+
+    /// `warm-start`: an uncached chain joins the call to the site leading most of its kind's cached chains, after them,
+    /// as its guessed member there; a wrong guess (the member answers `NotLeader`) is not kept, teaches the leader its
+    /// answer names, and so is read directly at that leader, while the right guess and the cached chains keep theirs.
+    #[test]
+    fn read_many_guesses_a_cold_chain_onto_its_siblings_site_and_rejects_a_wrong_guess() {
+        let names = |n| ChainId::Names(graftyard_types::NameShard(n));
+        let at = |c: ChainId, s: u8| Target { site: SiteId(s), do_name: format!("{c}#1#f{s}") };
+        // 300 and 301 lead on site 1; 302 leads on site 2; 303 (cold) leads on site 2 and 304 (cold) on site 1.
+        let leader = |c: ChainId| match c {
+            ChainId::Names(graftyard_types::NameShard(n @ (300 | 301))) => Some(at(names(n), 1)),
+            ChainId::Names(graftyard_types::NameShard(302)) => Some(at(names(302), 2)),
+            _ => None,
+        };
+        let guess = |c: ChainId, s: SiteId| Some(at(c, s.0));
+        let g = read_many_groups(&[303, 300, 302, 304, 301].map(names), None, leader, guess);
+        assert_eq!(g.len(), 1, "site 2's one cached chain makes no call; both cold chains guess site 1: {g:?}");
+        let call: Vec<_> = g[0].iter().map(|(c, t)| (*c, t.site.0)).collect();
+        assert_eq!(call, [(names(300), 1), (names(301), 1), (names(303), 1), (names(304), 1)], "cached first");
+        let ok =
+            |n: u16| json!({ "status": 200, "body": { "value": "00", "meta": { "term": 3, "leader": 1 } } , "n": n });
+        let m = |s: u8| graftyard_types::Member::new(names(303), SiteId(s), graftyard_types::MemberKind::Full, s, 1);
+        let wrong = json!({ "status": 200, "body": {
+            "error": { "notLeader": { "term": 3, "leader": 2, "config": { "index": 4, "config": { "normal": {
+                "voters": [m(0), m(1), m(2)], "learners": [], "home": 0, "generation": 1 } } } } },
+            "meta": { "term": 3, "leader": 2 } } });
+        let kept = read_many_split(&g[0], Some((200, json!({ "results": [ok(0), ok(1), wrong, ok(3)] }))), 0);
+        let kept: Vec<bool> = kept.iter().map(Option::is_some).collect();
+        assert_eq!(kept, [true, true, false, true], "the wrong guess alone is read again");
+        assert_eq!(cached_leader(names(303)), Some(at(names(303), 2)), "the NotLeader taught 303's leader");
+        assert_eq!(cached_leader(names(304)).map(|t| t.site), Some(SiteId(1)), "the right guess is cached");
     }
 
     /// `receipt` driven by hand: `send` answers at `send_at` ms (or never), each `/outcome_by_request` answers `asks` in

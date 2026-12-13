@@ -1912,6 +1912,10 @@ impl<F: Family> Routes<F> {
                     self.host.read_many.set(m != "0");
                 }
                 #[cfg(feature = "test-faults")]
+                if let Ok(w) = crate::registry::query(&url, "warm") {
+                    self.host.warm_start.set(w != "0");
+                }
+                #[cfg(feature = "test-faults")]
                 if let Ok(k) = crate::registry::query(&url, "known") {
                     self.host.wide_known.set(k == "1");
                 }
