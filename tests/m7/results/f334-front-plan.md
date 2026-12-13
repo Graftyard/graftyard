@@ -845,6 +845,21 @@ questions for the lead: the `home` rule's move back during a transfer test (the 
 doing, not the load's); the steady step's install variance (a 0.7% and a 33.1% row on the same build family); and a
 first batch on a site that never led, which no cache or guess can warm.
 
+### The F363 and home-guess hosted row (the lead's standing GO, 2026-12-13)
+
+One row on graft-m7cal's shape, the `warm-start` row's chain and load, from the head that carries F363 and F362 (c)'s
+home guess, under STOP 9.5.
+- **Lines** ("How the lines are judged"): the steady line against this row's own step 1; (a2) per call, not counting a
+  site's first leadership; a site's first leadership answered within 15 s of its election; the answered line; (a);
+  zero `dup` rows. F363's line: no `TransferStarted { why: Home }` while the leader takes 50/s, and each planned
+  transfer's leader holds until the next transfer or the step's end.
+- **Reported beside them, unjudged:** each `Member` object's colo and each leader's lag behind its callees (F360); on
+  each new leader its walks, its first batch's wall and `depRelayed`; the front's residence split (F362 (b), the
+  lead's ruling): `frontResidence` lines, `entryAt - admitAt` (front admit to the leader's turn) and `doneAt -
+  entryAt` (the turn to the reply), both across two clocks, with `sentAt - entryAt` on the leader's.
+- **Guards and cost** as the `warm-start` row's: expected $3.5 to $4.5, `active.txt` pushed before `genesis`, an empty
+  read-back.
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
