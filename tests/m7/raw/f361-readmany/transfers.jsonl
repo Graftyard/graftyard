@@ -1,0 +1,3 @@
+{"t0":1797119238202,"waitUntil":1797119358202,"clockMs":-92264}
+{"at":1797119358577,"clockMs":-92642,"from":0,"fromTerm":2,"to":1,"answer":{"meta":{"admit":{"retryAfterS":1,"waitMs":268},"configIndex":135,"leader":0,"term":2},"transfer":{"Ok":"15129190263241893254"}},"led":{"at":1797119360088,"term":3}}
+{"at":1797119419352,"clockMs":-92489,"from":0,"fromTerm":4,"to":1,"answer":{"meta":{"admit":{"retryAfterS":1,"waitMs":215},"configIndex":135,"leader":0,"term":4},"transfer":{"Ok":"12926329696344286456"}},"led":{"at":1797119420089,"term":5}}

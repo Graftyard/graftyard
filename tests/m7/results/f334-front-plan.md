@@ -689,6 +689,45 @@ One row on graft-m7cal's shape decides (a2) with `/read_many` in, under the $10 
 - **Cost.** Expected $3.5 to $4.5, at most $5: the rerun on the same chain cost $3.60. `/read_many` adds requests only
   on the coordinators, fewer in all than the per-chain reads it replaces [inference].
 
+### The `/read_many` hosted row (2026-12-12): (a) met on 2 of 2, (a2) missed on 2 of 2; the stop
+
+The plan above, on a fresh graft-m7cal from `02f75cf3` (`3abf74a07` and its `active.txt`), the lead's GO of 2026-12-12.
+The first start died at $0 before the load, `apps init` holding one Cloudflare API connection 15 minutes with no reply,
+and was torn down with an empty read-back; the second, the one restart the guards allow, ran the row. Spend $4.28 on
+the prefix meter (load $1.28); torn down 00:04:40Z with an empty read-back. Raw: `tests/m7/raw/f361-readmany/`.
+
+| Line | Result |
+| --- | --- |
+| (a): election to first answer from the new leader, 2 s or less | **met on 2 of 2**: 268 and 29 ms after `transfer.mjs` saw the new leader (`afterLedMs`), 1,779 and 766 ms after the transfer began, both direct; 0 answers through the old front after the election |
+| (a2): every command waiting at the election or admitted in its first 2 s answered within 5 s of it | **missed on 2 of 2**: 103 of 424 and 92 of 369 (24%); the last answered at +32.1 s and +30.4 s, p50 +12.2 s and +6.5 s |
+| Leader lag behind its callees (F360), p50 / p90 | term 2 (site 0, steady) -8 / 5 ms; term 3 (site 1) 480 / 600; term 4 (site 0) 268 / 513; term 5 (site 1) 231 / 490; term 6 (site 0) 232 / 319 |
+| Answered, of 50/s | step 1 (90 s, no transfer) 43.9/s, 87.8%, 14 503s; step 2 (two transfers) 38.5/s, 77.0%, 582 503s, all shed |
+| Front sheds; `noFront` | 1 (site a), 10 (site b), 0 (site c) shed lines; 312 `noFront` |
+| `dup` on every voter | 0, 0, 0 |
+| Relayed against direct (every logged read) | 38,998 relayed and kept, 2,936 direct (2,886 of them walks to a leader not yet cached) |
+| First-read `rtt` p50 (load) | 440 ms (p90 671); all reads 469 ms |
+
+**`/read_many` did what it was built for.** The wide batches after each election came back in about a round trip:
+- **Site 0's leaderships (terms 4 and 6) read every chain by relay.** Entry 5030's 403 reads answered 1.2 s after their post, with the slowest relayed read at 662 ms. Term 6's batches of 189 and 231 answered in 600 and 652 ms.
+- **The rerun's entry 5013, for comparison,** read 416 chains and answered 14.8 s after its post.
+- **Site 1's leaderships held few cached leaders,** so most of their reads walked the bootstrap members. Their batches of 348 and 365 answered in 2.2 and 3.4 s, with the relayed part of each answered within 478 ms.
+
+**Line (a2) fails on the steady state, not on the batch.** The same 5 s measure fails before any transfer:
+- **Step 1, with no transfer, answered 19% of all commands after more than 5 s** (p50 3.2 s, p90 15.9 s).
+- **Comments, the mix's largest kind, answered p50 3.0 s and p90 4.0 s.** The branch commands answered p50 16.8 s.
+- **By kind and leader, comments waiting at site 0's two elections were all answered within 5 s** (100% and 100%, last at +4.5 s and +4.2 s).
+- **Comments waiting at site 1's two elections were answered within 5 s only 32% and 30% of the time** (last at +14.5 s and +7.9 s). Site 1's leaders ran 230 to 480 ms behind their callees and read mostly by walk.
+- **The rerun, by the same measure,** answered 26%, 0%, 21% and 33% of commands within 5 s of its four elections, and 38% of its step 1 commands took more than 5 s. So `/read_many` moved every number toward the line, but (a2) as written cannot pass while the steady load holds a fifth of commands past 5 s.
+
+**The flip read: the coordinator cost too little to see.**
+- **The leader's own coordinator** (site a's busiest `/read_many` object, 207 of 250 calls) logged 1 to 12 ms of CPU per call, `cpuTimeMs` p50 3, against `readMany` wall p50 29 ms (max 194).
+- **The leader's `cycleMs` p50 per 10 s** read 208 to 352 ms, with one 1,052. Its `queueSlotMs` read 423 to 784 ms, against 182 to 406 and 128 to 1,082 on the rerun. No rise is measurable, so `read-many`'s flip does not fire.
+- **A caveat: Workers Logs kept only 250 `readMany` lines, 245 of them before the load.** Under load the dataset sampled (F360's cap), so the in-load cost is the `abpoll` stats', not per call.
+
+**The stop.** By the lead's ruling, (a2) missing stops the work after this row; no second start on the same cause.
+The next question is the lead's: (a2)'s 5 s against a steady p90 of 15.9 s for every command, or (a2) judged on
+comments, or the steady tail first (the branch commands' 16.8 s p50, and site 1's walks).
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
