@@ -837,12 +837,13 @@ impl IssueCmd {
                 };
                 Ok((one(RepoEvent::IssueOpened { n, capture }), IssueOut::Number(n)))
             }
-            IssueOp::OpenPr { head, base, title, body, draft, head_sha, base_sha } => {
+            IssueOp::OpenPr { head, base, title, body, draft, head_sha, base_sha: _ } => {
                 need(RepoPermission::Read)?;
                 text_ok(title, body)?;
-                if v.ref_value(base) != Some(*base_sha) {
-                    return Err(IssueErr::BaseMissing);
-                }
+                // A base that moved after the edge read it opens at its current tip, as GitHub opens one (F362: every
+                // sampled hosted pull request 422 was this race with a merge). Only a missing base is refused. Loosening
+                // needs no format: a follower's `check` never reads the base, so no committed entry changes.
+                let base_sha = &v.ref_value(base).ok_or(IssueErr::BaseMissing)?;
                 if head.repo == v.tiers.repo {
                     match v.ref_value(&head.branch) {
                         None => return Err(IssueErr::HeadMissing),

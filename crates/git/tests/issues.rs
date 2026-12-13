@@ -401,6 +401,25 @@ fn issue_numbers_are_one_space_and_commands_in_one_entry_see_each_other() {
         base_sha,
     };
     assert_eq!(c.commit(WRITER, again), Err(IssueErr::Exists));
+    // F362: the base moved between the edge's read and `decide`, as when a merge lands. The pull request opens at the
+    // base's current tip, as GitHub's does; only a base that no longer exists is refused.
+    c.push("refs/heads/g", oid(4));
+    c.push("refs/heads/main", oid(5));
+    let stale = |base: &str| IssueOp::OpenPr {
+        head: HeadSpec { repo: REPO, branch: name("refs/heads/g") },
+        base: name(base),
+        title: "t".into(),
+        body: "".into(),
+        draft: false,
+        head_sha: oid(4),
+        base_sha,
+    };
+    assert_eq!(c.commit(WRITER, stale("refs/heads/gone")), Err(IssueErr::BaseMissing));
+    assert_eq!(c.commit(WRITER, stale("refs/heads/main")), Ok(IssueOut::Number(IssueNumber(4))));
+    let row: graftyard_git::tiers::PullRow =
+        graftyard_git::tiers::get_rec(&c.members[0].meta, "pull", &[graftyard_git::tiers::n_key(IssueNumber(4))])
+            .unwrap();
+    assert_eq!(row.base_sha, oid(5), "captured at the base's tip when decided, not the stale read");
     assert_eq!(
         c.commit(READER, IssueOp::Change { n: IssueNumber(9), change: IssueChange::Title("x".into()) }),
         Err(IssueErr::NotFound)

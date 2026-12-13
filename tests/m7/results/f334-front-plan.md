@@ -669,6 +669,38 @@ leader for (36 to 103 a batch); the "all" arms widen to 420 shards, most of whic
   (`read_many_keeps_a_relayed_read_only_from_the_leader_at_the_held_term`) and planted (`tests/m0carried/plant487.py`,
   4 of 4 caught).
 
+### `warm-start` on the bed (2026-12-13, $0): the new leader's walks fall from 56 to 82 to 0 to 24
+
+**On a cold leader, the guess sent almost every chain the new leader had never read through `/read_many`, and its batches
+answered in tens of ms where they had taken 400 ms.** The bed's queue is still its one main thread, so the hosted gain
+is [inference] until a hosted row; what the bed shows is the walks gone. Design: `decisions/DECISIONS.md`,
+"`warm-start`". Raw: the bed's `runs/RM-WS*` and `runs/RM-MAIN` (not committed).
+
+Each arm is the front bed at 4/s for 120 s with F354's stand-in knobs, `wide=420`, `known=1` and `many=1`.
+`tests/frontbed/transfer.mjs` moves the leader from site 0 to site 1 at +61 s and +103 s. `warm=0` turns the guess off;
+the control arm runs the `/read_many` build from main before this change. Each cell covers the new leader's batches
+posted in the 20 s after its election, or until the leader moved back to site 0.
+
+| Arm | Transfer | Reads | Relayed and kept | Walked | Batch wall p50 / p90 / max (ms) | Command p50 / p99 (arm) |
+| --- | --- | --- | --- | --- | --- | --- |
+| main's build (control) | 1st / 2nd | 117 / 322 | 61 / 244 | 56 / 78 | 444 / 665 / 672; 432 / 1,085 / 1,162 | 1,723 / 4,616 |
+| `warm=0`, a | 1st / 2nd | 249 / 523 | 167 / 462 | 82 / 61 | 500 / 962 / 972; 411 / 715 / 818 | 1,599 / 3,298 |
+| `warm=1`, a | 1st / 2nd | 678 / 1,406 | 672 / 1,406 | 6 / 0 | 23 / 285 / 527; 39 / 74 / 128 | 1,642 / 3,476 |
+| `warm=0`, b | 1st / 2nd | 220 / 289 | 149 / 229 | 71 / 60 | 322 / 686 / 953; 389 / 622 / 684 | 1,771 / 7,212 |
+| `warm=1`, b | 1st / 2nd | 154 / 428 | 130 / 428 | 24 / 0 | 248 / 682 / 1,453; 23 / 42 / 48 | 1,683 / 3,868 |
+
+- **The walks go.** Without the guess, the new leader walked 56 to 82 chains after each election. With it, 6 and 24
+  after the first transfer and 0 after the second, when the guess also had the cached chains the first term left.
+- **Wrong guesses were rare.** No chain in any arm was read again at a leader a relayed `NotLeader` named (0 direct
+  reads), so the walks left with the guess on are chains the guess did not place or got wrong. The keep rule is
+  unit-tested and planted (`tests/m0carried/plant488.py`, 4 of 4 caught).
+- **More batches.** With faster batches the new leader cut 40 batches in its 20 s against 15 to 24, so it read more
+  chains in all.
+- **The arm's command times do not move** (p50 1.6 to 1.8 s in every arm): at 4/s the bed's commands do not wait on the
+  new leader's first batches.
+- **Every arm, the control included, made 4 term changes for 2 transfers**: the leader went back to site 0 10 to 21 s
+  after each transfer. It is the bed's own behavior on today's build, not the guess's.
+
 ### The `/read_many` hosted row (plan for the lead's GO)
 
 One row on graft-m7cal's shape decides (a2) with `/read_many` in, under the $10 stop.
@@ -727,6 +759,91 @@ the prefix meter (load $1.28); torn down 00:04:40Z with an empty read-back. Raw:
 **The stop.** By the lead's ruling, (a2) missing stops the work after this row; no second start on the same cause.
 The next question is the lead's: (a2)'s 5 s against a steady p90 of 15.9 s for every command, or (a2) judged on
 comments, or the steady tail first (the branch commands' 16.8 s p50, and site 1's walks).
+
+### How the lines are judged (the lead's ruling, 2026-12-13)
+
+The branch commands' 16.8 s p50 is the composite's sum, not one slow call (`decisions/OPEN-QUESTIONS.md`, F362). A
+branch command runs 5.25 REST calls one after another on average, and each ran p50 2.1 to 3.6 s in step 1, as a comment
+does. Judging a command against 5 s therefore judges how many calls the mix chains, not the server. So from the next
+row on:
+- **The steady line.** In step 1, with no transfer, at most 5% of REST calls take over 5 s. On the `/read_many` row 0.7%
+  of 7,535 did, against 28.3% on F361's rerun.
+- **(a2), per call.** Every REST call waiting at the election, or admitted in its first 2 s, is answered within 5 s of
+  it. On the `/read_many` row site 0's two elections held (458 of 458, 460 of 460) and site 1's missed (43% and 31%,
+  last at +14.5 s and +7.9 s).
+- **Per-command times** are reported beside both lines, unjudged. F360's target of about 3 s p50 per call stays.
+- **The answered line** counts server failures only (5xx, sheds and timeouts) against 95%. The mix's 422s and 409s do
+  not count: step 1's 87.8% is 99.6% without them, and step 2's 76.9% is 88.8%. A 422 or 409 the server should not have
+  answered is a server bug and gets fixed. Every pull request 422 the edge logged was one (`OpenPr` refused a base a
+  merge had moved since the edge read it; F362), and `decide` now opens the pull request at the base's current tip.
+
+### The `warm-start` hosted row (plan for the lead's GO)
+
+One row on graft-m7cal's shape judges `warm-start` and the stale-base fix on the lines of 2026-12-13, under the $10 stop.
+- **Install.** A fresh graft-m7cal from `f362-warmstart`'s head, FRONTS=1, the `/read_many` row's chain (`prep` to
+  `users`, `imagecheck`, `cal`, then `down`), `EDGE_VARS='--var FRONT_AUDIT=ack'`.
+- **Load.** As the `/read_many` row: `CAL_STEPS=50:90,50:120`, CAL_USERS 960, two transfers 60 s apart in step 2 by
+  `tests/frontbed/transfer.mjs`, `entrypoll.mjs` and `abpoll.mjs` beside it, the `voters` step before `down`.
+- **Lines** ("How the lines are judged").
+  1. The steady line: in step 1, at most 5% of REST calls take over 5 s.
+  2. (a2) per call: on each transfer, every REST call waiting at the election or admitted in its first 2 s answered
+     within 5 s of it. The `/read_many` row missed it only at site 1's elections, so those decide.
+  3. The answered line: at least 95% of calls without a server failure (5xx, shed or timeout), the mix's 422s and 409s
+     not counted.
+  4. (a) election to first answer, 2 s or less, kept from phase 3. Zero `dup` rows on every voter.
+  Reported beside them, unjudged: per-command times by kind; each leader's lag behind its callees (F360); on each new
+  leader, its walks, its batch walls and `depRelayed`; the pull request 422 count, expected near 0 with the fix.
+- **`warm-start`'s flip.** Guessed chains answered `NotLeader` (direct reads after a call against relayed reads kept),
+  and the new leaders' walks against the `/read_many` row's 2,886.
+- **Guards.** STOP 9.5 on the prefix meter, CAL_STOP_LOAD 4.5, the chain's EXIT trap running `down`, ROW_MAX 7,200, an
+  empty read-back, `tests/m7/wp4/active.txt` pushed before `genesis`. A start that dies before the load on a harness or
+  platform cause may start once more under the same STOP.
+- **Cost.** Expected $3.5 to $4.5, at most $5: the `/read_many` row on the same chain cost $4.28. The guess adds no
+  request, since a guessed chain rides a call the batch already makes.
+
+### The `warm-start` hosted row (2026-12-13): every line missed; the stop
+
+The plan above, on a fresh graft-m7cal from `23e51aeef` (with `b8ef3362b`'s `active.txt`), the lead's GO of 2026-12-13.
+One start, no restart. Spend $3.79 on the prefix meter (load $1.00); torn down 03:01:40Z with an empty read-back. Raw:
+`tests/m7/raw/f362-warmstart/`.
+
+| Line | Result |
+| --- | --- |
+| Steady: at most 5% of step 1's REST calls over 5 s | **missed**: 33.1% of 6,938 (p50 3.3 s, p90 7.4 s), against 0.7% on the `/read_many` row |
+| (a2), per call, on each transfer | **missed on 2 of 2**: 323 of 473 (68%) at site 1's election, 0 of 487 at site 2's (its first batch answered +15.0 s) |
+| Answered, server failures only, 95% | **missed**: step 1 89.4% (732 sheds), step 2 61.8% (2,902 sheds, 249 unanswered) |
+| (a): election to first answer, 2 s | **missed on 2 of 2**: 4.3 s after site 1 led; none from site 2 before the leader left it |
+| `dup` on every voter | 0, 0, 0 |
+| Leader lag behind its callees (F360), p50 | term 2 (site 0, step 1) 570 ms (p90 875), against 66 on the `/read_many` row; site 0's later terms 0.9 to 2.5 s |
+| Pull request 422s | **0** of 774 (407 and 352 on the `/read_many` row): the stale-base fix holds |
+| Merge 409s | 359 (`BaseModified`), as specified |
+| Per command, p50 / p90 (unjudged) | step 1: branch 19.8 / 31.6 s, comment 3.4 / 7.4, issue 6.4 / 11.6, release 3.5 / 7.6 |
+
+**The two planned transfers made nine leaderships.** After each move off site 0, the new leader's `home` rule moved the
+group back to site 0 (`TransferStarted { why: Home }`, logged 4 times; `crates/raft/src/member/health.rs`, home), and
+the load's next transfer moved it again: terms 3 to 11 in 108 s, site 0 at +11.1, +38.8, +82.4 and +108.2 s. The
+`/read_many` row had the same shape (terms 3 to 6, site 0 at +11.0 and +70.8 s), and on the bed every arm, the control
+included, did too. So (a2) was judged across elections the plan did not count on [measured: `voters.jsonl`
+`leadPhases`].
+
+**The steady step was already worse before any transfer.** In step 1 the leader's own times match the `/read_many`
+row's (commit p50 0.80 to 1.07 s against 0.73 to 1.12, `queueSlotMs` 0.41 to 0.76 s against 0.42 to 0.77), but its clock
+ran p50 570 ms behind its callees against 66, its `Member` objects ran in ORD and MIA against ATL and MIA, the edge's
+`tier` read took p50 664 ms (p90 1.7 s) against 530 (780), and site a's front shed 57 times at 256 open handlers
+against 1 [measured]. Warm-start touches neither the step-1 leader (1 walk in 11,764 reads) nor the edge, so the miss
+is placement and the front's handler cap, not the change; F360's install-to-install variance is [inference] for the
+rest.
+
+**Warm-start did what it was built for where it ran.** Site 1's new leaderships read 1,574 of 1,644, 531 of 538 and
+1,146 of 1,149 chains by relay (walks 70, 7 and 3), against 6 of 502 and 859 of 1,289 on the `/read_many` row (walks 475
+and 428). Site 2's one leadership, a site that had never led, read its first batch of 211 chains directly (122 cached,
+89 walked) and answered it at +15.0 s, its reads waiting on its callees as F361's entry 5013 did; its next batches of
+508 and 189 chains went by relay in 1.2 s.
+
+**The stop.** By the lead's ruling, (a2) missing stops the work; no third row on the tail without a ruling. The
+questions for the lead: the `home` rule's move back during a transfer test (the row's election count is the test's own
+doing, not the load's); the steady step's install variance (a 0.7% and a 33.1% row on the same build family); and a
+first batch on a site that never led, which no cache or guess can warm.
 
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 

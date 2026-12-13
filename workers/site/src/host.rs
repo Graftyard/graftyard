@@ -1986,6 +1986,10 @@ pub struct Host<F: Family> {
     /// `/read_many`. On by default, as in a product build; a reset object reads through `/read_many` again.
     #[cfg(feature = "test-faults")]
     pub read_many: Cell<bool>,
+    /// Test installs, `warm-start`'s bed arms (`/stats?warm=0`): uncached chains are read directly, not guessed into a
+    /// `/read_many`. On by default, as in a product build.
+    #[cfg(feature = "test-faults")]
+    pub warm_start: Cell<bool>,
     /// Test installs, F361: dependency reads this isolate has posted and not yet had answered.
     #[cfg(feature = "test-faults")]
     pub deps_in_flight: Cell<u32>,
@@ -2839,6 +2843,8 @@ impl<F: Family> Host<F> {
             wide_known: Cell::new(false),
             #[cfg(feature = "test-faults")]
             read_many: Cell::new(true),
+            #[cfg(feature = "test-faults")]
+            warm_start: Cell::new(true),
             #[cfg(feature = "test-faults")]
             deps_in_flight: Cell::new(0),
             #[cfg(feature = "test-faults")]
@@ -4870,7 +4876,22 @@ impl<F: Family> Host<F> {
             let many = true;
             let own = joined.as_ref().map(|j| j.chain);
             let groups = if many {
-                graftyard_lookup::read_many_groups(&chains, own, graftyard_lookup::cached_leader)
+                let site = SiteEnv::read(&h.env).ok();
+                let record = |c| {
+                    #[cfg(feature = "test-faults")]
+                    if let Some(r) = site.as_ref().and_then(|s| s.genesis_shortcut(c)) {
+                        return Some(r);
+                    }
+                    let _ = &site;
+                    graftyard_lookup::held_system_record(c)
+                };
+                // `warm-start` is on unless a bed arm turned it off (`/stats?warm=0`).
+                #[cfg(feature = "test-faults")]
+                let warm = h.warm_start.get();
+                #[cfg(not(feature = "test-faults"))]
+                let warm = true;
+                let guess = |c, s| warm.then(|| graftyard_lookup::guess_member(c, s, record(c).as_ref())).flatten();
+                graftyard_lookup::read_many_groups(&chains, own, graftyard_lookup::cached_leader, guess)
             } else {
                 Vec::new()
             };

@@ -17082,3 +17082,25 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 **Flip.**
 - If a coordinating member's own `cycleMs` or `queueSlotMs` rises measurably on a hosted row (its `readMany` lines against its invocations' `cpuTimeMs`), move the fan-out off chain leaders.
 - If a hosted wide batch stays slow with `/read_many` while `depRelayed` shows the calls kept, the count of calls is not the cost, and F361 goes back open.
+
+### `warm-start`: a chain with no cached leader rides the batch's `/read_many` on a guess, 2026-12-13
+
+**Status.** Built at $0 on `f362-warmstart` on the lead's GO of 2026-12-13 (T-01a17bda). Its hosted row (2026-12-13, `tests/m7/results/f334-front-plan.md`, "The `warm-start` hosted row") missed every line on a slow install, but site 1's new leaderships walked 70, 7 and 3 chains against the `/read_many` row's 475 and 428, so neither flip fires.
+
+**Decision.**
+- **Guess the site from the siblings.** `read_many_groups` puts each chain with no cached leader, after the cached ones, into the call for the site that leads most of the batch's cached chains of the same kind (`names`, `tokens`, `authz`). It names that chain's member there in the config the isolate holds, else the record's bootstrap member (`graftyard_lookup::guess_member`, the record from the held genesis for a system chain, `held_system_record`). A kind with no cached chain in the batch, or a guess with no member on that site, is read directly as before.
+- **The keep rule stays the only gate.** A guessed chain's answer is kept only as `read-many` keeps any relayed answer: a 200 with a value whose `meta` names the asked member's site as leader, at a term no lower than the isolate holds. Anything else reads the chain alone through `call_hedged`.
+- **Learn from the miss.** A relayed `NotLeader` teaches its config and, unless stale, its leader, as a direct one does in `call_opt`, so the direct read goes to the named leader instead of walking. A kept relayed answer caches its member (`answered`), so the next batch finds the chain cached. Before this, a kept relayed answer set only the term, and a chain read only by relay never became cached.
+- **Instruments, test installs only.** `/stats?warm=0` turns the guess off for a bed arm.
+
+**Why.** On the `/read_many` hosted row, site 1's leaderships held few cached leaders, so their wide batches walked the bootstrap members: p50 754 to 905 ms a walk, and (a2) per call held 43% and 31% at site 1's elections against 100% at site 0's [measured, `decisions/OPEN-QUESTIONS.md`, F362]. The walked chains were ones the isolate had never seen: only 1 of term 5's 415 walks repeated a term-3 chain. A repository group's `names` and `tokens` shards are placed alike, so the site leading most of a kind's cached chains is the likeliest leader of its uncached ones [inference]. No format version: the route and the keep rule are unchanged, and a wrong guess costs one relay inside a call the batch makes anyway.
+
+**What it beat.**
+- **Copying the old leader's cache to the new one at transfer.** That needs a new field on a Raft message, and so a format version.
+- **A cap on distinct chains.** Same reason as `read-many`'s: it only moves the wait into the next batch.
+
+**Evidence.** `crates/lookup` unit test `read_many_guesses_a_cold_chain_onto_its_siblings_site_and_rejects_a_wrong_guess` (a cold chain joins its siblings' site after them; a wrong guess's `NotLeader` is not kept and teaches the leader it names; the right guess is cached), and `read_many_keeps_a_relayed_read_only_from_the_leader_at_the_held_term` now asserts a kept answer caches its member. `tests/m0carried/plant488.py`'s mutants (4 of 4 caught). The bed arms on a cold leader: `tests/m7/results/f334-front-plan.md`, "`warm-start` on the bed".
+
+**Flip.**
+- If a hosted row shows guessed chains mostly answered `NotLeader` (`depRelayed`'s direct count near the guessed count), the siblings' site does not predict the leader, and the guess goes.
+- If the new leader's walks on a hosted cold-leader row do not fall against the `/read_many` row's, the walks are not what holds (a2), and F362 stays open.
