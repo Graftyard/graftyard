@@ -1,1 +1,1 @@
-standing: graft-m7cal F363 term-5 row from ed790dac (4717a9b7 plus this file only), started 2026-12-13T07:57:43Z, STOP 9.5
+none: graft-m7cal F363 term-5 row torn down 2026-12-13T09:25:51Z, empty read-back

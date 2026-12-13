@@ -925,6 +925,46 @@ held its batches is [unverified]. `a_leader_whose_dependency_reads_stall_loses_i
 - each voter's last accepted append, last progress, withhold and the leader's dependency reads in flight, every 2 s
   (`/status`'s `evidence`, `evidencepoll.mjs`).
 
+### The term-5 row (2026-12-13): no stall; term 5 was the `home` rule after the load ended
+
+The plan above on a fresh graft-m7cal from `ed790dac` (`4717a9b7`'s code and instruments, plus `active.txt`), the
+lead's ruling of 2026-12-13. One start, no restart. Spend $3.68 on the prefix meter; torn down 09:25:51Z with an empty
+read-back. Raw: `tests/m7/raw/f363-term5/`.
+
+| Line | Result |
+| --- | --- |
+| Steady: at most 5% of step 1's REST calls over 5 s | **met**: 0 of 7,861 (p50 2.2 s, p90 2.9 s) |
+| (a2), per call, not counting a site's first leadership | **missed**: site 1's term 3, 329 of 356 (92%, last +7.3 s); term 5 started after the load ended, so it has no calls |
+| A site's first leadership answered within 15 s | **met**: site 2's term 4 committed its `Noop` at +1.0 s; its first batch (entry 5358, 167 chains) went 166 relayed in 1.2 s; every call waiting at its election answered by +9.6 s (171 of 360 within 5 s) |
+| Answered, server failures only, 95% | **met**: step 1 100.0%, step 2 96.6% (382 front sheds, nothing unanswered) |
+| (a): election to first answer, 2 s | **missed on 2 of 2**: the first front-routed answer 10.9 and 7.6 s after each new leader led |
+| `dup` on every voter | 0, 0, 0 |
+| F363: no `Home` transfer at 50/s; each planned transfer holds for its step | **met**: both planned transfers held to the step's end; the one `Home` transfer came 27 s after the load stopped (below) |
+
+**Term 5's cause [measured].** Site 2's term-4 leader logged `Transfer { to: 0, why: Home }` (trace kind 32, cause 4)
+at +56.3 s, and site 0 won term 5 at +56.8 s with both voters' vote granted (`/elections`, no denial). Step 2 ended at
++28.8 s; the last client call started at +51.6 s and ended at +54.6 s, and in the 10 s before the transfer 6 REST calls a
+second started, against 77 a second 30 to 40 s before it, so the leader was quiet by F363's measure [measured]. This is
+the `home` rule as `home-quiet` intends it: a group goes home once its load lets up. No `/suspect` report counted on any
+voter during site 2's term: all 84 `/status` reads of the three voters in it show `colos` 0 and no withhold active
+[measured]. Each follower's last progress stayed under 1 s old for all of site 2's term (every 2 s read). Workers Logs
+kept `suspectReport` lines only from before the load: 1,604 lines from terms 1 and 2, the last 351 s before site 2's
+election, every one `counted: false`, with the 11 `busy` and 1 `started` verdicts in term 1 during the install
+[measured]. Sampling left the logs no lines from term 4.
+
+**The row did not reproduce last row's stall [measured].** Site 2's leader appended and committed throughout: followers'
+commit rose from 5,357 at +1.9 s to 5,501 at +55.7 s, the leader's `depsInFlight` read 0 at every 2 s read, and the most
+any leader held was 1. So this row says nothing about what held last row's frozen batches. Of the three candidates,
+neither a dependency read that never answered nor the isolate missing turns is ruled in or out: last row's leader logged
+no read past +1.3 s (`/deps_log` has its batches' reads only once their entry is used, and none was) and its clock
+trailed its callees by p50 2.5 s, against 52 ms ahead here [measured]. A lookup mark is [inference] the least likely: the
+first batch's reads went by relay, which takes no mark.
+
+**Beside the lines.** The front's residence split, p50 / p90: step 1 admit to turn 580 / 784 ms, turn to reply 290 /
+420, total 879 / 1,087 (7,093 commands); step 2 753 / 1,176, 315 / 2,903, 1,038 / 3,981 (9,886). The busiest `Member`
+objects ran in MIA (2.9, 2.8 and 2.4 CPU-s), ORD, KIX and ATL. Leader lag behind callees, p50 (p90): term 2 97 ms (283),
+term 3 143 (324), term 4 -52 (96), term 5 261 (356).
+
 ## The calibration row (after phase 2, hosted, under the $10 stop)
 
 - **Shape.** Phase 2's build on the existing account: an existing install, or graft-m7cal's shape on it. 50/s of
