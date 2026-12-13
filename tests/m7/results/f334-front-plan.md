@@ -934,10 +934,10 @@ read-back. Raw: `tests/m7/raw/f363-term5/`.
 | Line | Result |
 | --- | --- |
 | Steady: at most 5% of step 1's REST calls over 5 s | **met**: 0 of 7,861 (p50 2.2 s, p90 2.9 s) |
-| (a2), per call, not counting a site's first leadership | **missed**: site 1's term 3, 329 of 356 (92%, last +7.3 s); term 5 started after the load ended, so it has no calls |
+| (a2), per call, not counting a site's first leadership | **met at 90%** (`FRAME.md`, the operator decision of 2026-11-16; the lead's ruling, 2026-12-13): site 1's term 3, 329 of 356 (92%, last +7.3 s); term 5 started after the load ended, so it has no calls. The gap is in F363's row |
 | A site's first leadership answered within 15 s | **met**: site 2's term 4 committed its `Noop` at +1.0 s; its first batch (entry 5358, 167 chains) went 166 relayed in 1.2 s; every call waiting at its election answered by +9.6 s (171 of 360 within 5 s) |
-| Answered, server failures only, 95% | **met**: step 1 100.0%, step 2 96.6% (382 front sheds, nothing unanswered) |
-| (a): election to first answer, 2 s | **missed on 2 of 2**: the first front-routed answer 10.9 and 7.6 s after each new leader led |
+| Answered, server failures only, 95% | **met**: step 1 100.0%, step 2 96.6%, nothing unanswered. Beside it: step 2's 382 503s are the front's sheds. Site c's front, the new leader's site, logged `256 client handlers open at limit 256` for 375 of them from +3.5 to +27.8 s after site 2 led, while a command's step-2 residence in a front ran p90 3,981 ms |
+| (a): election to first answer, 2 s | **met on 2 of 2**: the first answer from the new leader came 158 and 1,723 ms after it led, both direct; through its front, 1,845 and 2,911 ms; 0 answers through the old front after either election (below) |
 | `dup` on every voter | 0, 0, 0 |
 | F363: no `Home` transfer at 50/s; each planned transfer holds for its step | **met**: both planned transfers held to the step's end; the one `Home` transfer came 27 s after the load stopped (below) |
 
@@ -959,6 +959,24 @@ neither a dependency read that never answered nor the isolate missing turns is r
 no read past +1.3 s (`/deps_log` has its batches' reads only once their entry is used, and none was) and its clock
 trailed its callees by p50 2.5 s, against 52 ms ahead here [measured]. A lookup mark is [inference] the least likely: the
 first batch's reads went by relay, which takes no mark.
+
+**(a), measured both ways [measured].** The row's `logs` step pulls the edge's Workers Logs a minute at a time, and
+every minute of the load hit the 2,000-event cap, so its `edge.jsonl` holds no event from the 26 s after site 1 led
+or the 23 s after site 2 did. `transfers.py` read the first answer it could see, 10.9 and 7.6 s after each election,
+both through the front. Re-pulled at $0 a second at a time over the 16 s from each transfer (no second capped;
+`tests/m7/raw/f363-term5/a-repull.jsonl.gz`, `transfers-repull.json`), the new leaders answered:
+
+| Election | First answer, any route | First through the front | Answers in the first 2 s, direct / front |
+| --- | --- | --- | --- |
+| Site 1, term 3 | 158 ms, direct | 1,845 ms (site b's front, entry 5110) | 123 / 72 |
+| Site 2, term 4 | 1,723 ms, direct | 2,911 ms (site c's front, entry 5359) | 80 / 0 |
+
+So (a) is met on 2 of 2 as `transfers.py` judges it, on any route, and the front routed to each new leader within
+1.8 and 2.9 s. The edge sent direct during that gap, and no command went through the old front after either
+election. The `logs` step now also pulls the edge a second at a time from the load's start (`edge-load.jsonl`), and
+`transfers.py` reads that file first, so a later row's (a) is not judged on a capped minute. The sheds are a separate
+matter: they came at site 2's own front, which took the group's whole load while its first leadership caught up, and
+they start at +3.5 s, after the front had begun routing to it.
 
 **Beside the lines.** The front's residence split, p50 / p90: step 1 admit to turn 580 / 784 ms, turn to reply 290 /
 420, total 879 / 1,087 (7,093 commands); step 2 753 / 1,176, 315 / 2,903, 1,038 / 3,981 (9,886). The busiest `Member`

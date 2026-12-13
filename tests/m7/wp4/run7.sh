@@ -310,6 +310,9 @@ logs)
     for s in site-a-front site-b-front site-c-front; do
       timeout 900 python3 tests/m7/wp4/logs.py "$cf" "$to" "$P-$s" "$L/logs/$s.jsonl" 10000 &
     done
+    # The edge's `frontAck` lines a second at a time (about 400 events a second at 50/s), for `transfers.py`'s (a):
+    # the minute pull above caps at 2,000 and kept no event from the 26 s after an election (the term-5 row).
+    timeout 1800 python3 tests/m7/wp4/logs.py "$cf" "$to" "$P-edge" "$L/logs/edge-load.jsonl" 1000 &
   fi
   # F361's rerun: the sites' lines again from the load's start, 10 s at a time, so a minute at 50/s past the cap of
   # 2,000 a query loses none of them.
