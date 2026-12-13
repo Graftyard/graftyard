@@ -644,3 +644,12 @@ The lead brought four questions: how BF-87's vault side closes after vault10 to 
 - **BF-62's full-size rerun runs on one install with a $140 stop,** replacing the $130 stop of 2026-12-09 and, like it, an exception to the $40 install day for this row only. The plan and its cost are `tests/m7/results/f334-front-plan.md`, "The BF-62 full-size rerun": about $112 to $137, on main with the per-group front, after phase 4 on the bed.
 - **It aborts itself 10 minutes into the load** (`ABORT_AFTER_MIN=10`) on more than 2 leader changes, under 90% answered, or confirm p50 over 500 ms with a `Confirm` step-down, and tears down; a failing load costs about $28 to $30.
 - **A second full-size start needs the operator again.** The two-row rule applies: a failed row comes back with its analysis, not a rerun.
+
+### Operator decision, 2026-12-13, BF-62's second full-size row at a $140 stop
+
+> "Approve the next BF-62 row at a $140 stop, site day first"
+
+- **BF-62 gets a second full-size row on one install with a $140 stop,** again an exception to the $40 install day for this row only. The first rerun, graft-m7full2, stopped at $40.23 when every git ref update timed out behind callers that had already given up (`tests/m7/results/f334-front-plan.md`, "The BF-62 full-size rerun on graft-m7full2"). The plan and its cost, about $107 to $138, are in the same file, "The next row: plan and cost".
+- **A site day comes first,** so the git container image with `gone-validate` ships before the seed (`AGENTS.md`, Invariants).
+- **It aborts itself 10 minutes into the load** (`ABORT_AFTER_MIN=10`), and the in-chain rolling guard tears it down on any 10-minute window with more than 4 leader changes, under 85% answered, a `Confirm` trip with p50 over 500 ms, or `PATCH git/refs` p50 over 10 s.
+- **A third full-size start needs the operator again.** The two-row rule applies: if this row fails on the same cause, it comes back with its analysis, not a rerun.
