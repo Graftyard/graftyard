@@ -653,3 +653,11 @@ The lead brought four questions: how BF-87's vault side closes after vault10 to 
 - **A site day comes first,** so the git container image with `gone-validate` ships before the seed (`AGENTS.md`, Invariants).
 - **It aborts itself 10 minutes into the load** (`ABORT_AFTER_MIN=10`), and the in-chain rolling guard tears it down on any 10-minute window with more than 4 leader changes, under 85% answered, a `Confirm` trip with p50 over 500 ms, or `PATCH git/refs` p50 over 10 s.
 - **A third full-size start needs the operator again.** The two-row rule applies: if this row fails on the same cause, it comes back with its analysis, not a rerun.
+
+### Operator decision, 2026-12-14, BF-62's restart on graft-m7full4 at a $140 stop
+
+> "Approve the restart on graft-m7full4 at the $140 stop"
+
+- **BF-62's full-size row restarts on graft-m7full4 with a $140 stop,** again an exception to the $40 install day for this row only. graft-m7full3 seeded 7.02 GB members and then tore down before its load, about $24 spent, when the orb's IPv6 route failed the hook-sink read in `before`. The gate never ran, so that start does not count as a failed row of the gate. The harness fix is on main at `a8b83768`: every chain Node process dials IPv4 first, and a missing sink read reports "no baseline", never a pass.
+- **The row's plan, guard and abort stay as in the 2026-12-13 decision:** a site day first, `ABORT_AFTER_MIN=10`, the in-chain rolling guard, and teardown on any non-zero exit.
+- **Another full-size start needs the operator again.**
