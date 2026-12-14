@@ -1982,6 +1982,7 @@ func handleIngest(w http.ResponseWriter, r *http.Request) {
 	if name, sent, ok, err := adopt(rp, want); ok {
 		if err == nil {
 			err = record(rp, want, name, filepath.Join(rp, "objects"), sent)
+			midxAfterIngest(net, rp)
 		}
 		unlock()
 		io.Copy(io.Discard, r.Body)
@@ -2726,6 +2727,7 @@ func handleIngestBatch(w http.ResponseWriter, r *http.Request) {
 				fail(w, 500, "pack %d: %v", i, err)
 				return
 			}
+			midxAfterIngest(net, rp)
 			results[i] = "done"
 			continue
 		}
@@ -2802,6 +2804,7 @@ func handleIngestSpooledBatch(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return fmt.Errorf("pack %d: %v", i, err)
 				}
+				midxAfterIngest(net, rp)
 				results[i] = "done"
 				adopted++
 				continue
@@ -3040,9 +3043,12 @@ func midxOf(rp string) *midxState {
 	return v.(*midxState)
 }
 
-// midxAfterIngest counts an ingest and, once midxEvery have gone in since the last write started, starts
-// `git multi-pack-index write` in the background unless one runs for the repository (`midx-background`,
-// decisions/DECISIONS.md). In the writer's section it held every other writer of the network, and B0-34 mt7's
+// midxAfterIngest counts an ingest, a pack /validate kept aside and adopted included, and, once midxEvery have gone
+// in since the last write started, starts `git multi-pack-index write` in the background unless one runs for the
+// repository (`midx-background`, decisions/DECISIONS.md). Adopted packs went uncounted until 2026-12-14: on BF-62's
+// graft-m7full4 nearly every pack a catch-up brings was one this shard validated, so with the repack held (`maint-yield`)
+// site 0 reached 2,155 packs that no index covered, and each validate's object lookups read every pack's own index
+// (`midx-adopt`). In the writer's section it held every other writer of the network, and B0-34 mt7's
 // monorepo catch-ups ran 5 to 17.6 s with the time outside every timed step (tests/am1/results/b034-mt7.md). A trigger
 // that finds a write running is skipped, not queued, and the count stays past midxEvery, so the next ingest tries
 // again. git writes the file beside the old one and renames it in, so a reader sees the old index or the new one, and a
@@ -3347,11 +3353,13 @@ func unkeptPacks(rp string) int {
 // every upload, validate, and ingest of the network for its whole run, seconds once the packs reach 100 MB (LM-1
 // round 7, `TestRepackHoldsNoNetworkLock`). Only evict and a fresh init, which delete the repository, wait for it.
 func startRepack(net, rp string) bool {
-	if unkeptPacks(rp) <= repackAt || !repacking.TryLock() {
+	unkept := unkeptPacks(rp)
+	if unkept <= repackAt || !repacking.TryLock() {
 		return false
 	}
-	// Held for moved load or client CPU (maint.go): none starts now, and the next /refs asks again.
-	ctx, end, ok := maintBegin()
+	// Held for moved load or client CPU (maint.go): none starts now, and the next /refs asks again; past maintPackMax
+	// unkept packs it starts anyway.
+	ctx, end, ok := maintBegin(unkept)
 	if !ok {
 		repacking.Unlock()
 		return false
@@ -3526,7 +3534,7 @@ func handleRoll(w http.ResponseWriter, r *http.Request) {
 	defer repacking.Unlock()
 	// A roll's build is maintenance (maint.go): held, it answers 503 and the archive tries the next site's shard
 	// (`promote_moves_on`); a hold that arrives during the build stops it the same way.
-	ctx, end, ok := maintBegin()
+	ctx, end, ok := maintBegin(0)
 	if !ok {
 		fail(w, 503, "maint-held")
 		return

@@ -90,7 +90,7 @@ func handleGc(w http.ResponseWriter, r *http.Request) {
 	// A GC build is maintenance, as a roll's is: one at a time with the repack, and a hold stops it.
 	repacking.Lock()
 	defer repacking.Unlock()
-	ctx, end, ok := maintBegin()
+	ctx, end, ok := maintBegin(0)
 	if !ok {
 		fail(w, 503, "maint-held")
 		return

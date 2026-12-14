@@ -374,3 +374,60 @@ func TestRepackAndFreshInitWaitForAMidxWrite(t *testing.T) {
 		t.Fatalf("%d packs after a fresh init", n)
 	}
 }
+
+// midx-adopt: a pack /validate kept aside counts toward the multi-pack-index when a catch-up adopts it, through /ingest
+// and /ingest-batch alike. Adopted packs went uncounted, and on BF-62's graft-m7full4 nearly every pack a catch-up
+// brought was one the shard validated: site 0 reached 2,155 packs no index covered while its repack was held, and a
+// detail validate over 4,668 uncovered packs took 261 ms against 30 ms with an index on the bed.
+func TestAdoptedPacksCountTowardTheMultiPackIndex(t *testing.T) {
+	s := serve(t)
+	call(t, s, "POST", "/init?net=7")
+	r := newMidxRepo(t, s.URL)
+	rp := repo("7")
+	// Each pack is validated against the disk, so it is kept aside, then adopted by a catch-up: half through /ingest,
+	// half in /ingest-batch's batches of four, each pack thin against the last tip already on the disk.
+	disk := r.prev
+	validated := func() (string, []byte) {
+		r.n++
+		tip := commit(t, r.wt, map[string]string{"f": fmt.Sprintf("%d\n", r.n)})
+		pack := packOfWt(t, r.wt, tip, disk)
+		if code, body := postBody(t, s.URL+"/validate?net=7&tips="+disk, pack); code != 200 {
+			t.Fatalf("validate: %d %s", code, body)
+		}
+		return tip, pack
+	}
+	tip := disk
+	for i := 0; i < midxEvery/2; i++ {
+		var pack []byte
+		tip, pack = validated()
+		code, body := postBody(t, s.URL+"/ingest?net=7&sha256="+sumOf(pack), nil)
+		if code != 200 || !strings.Contains(string(body), `"adopted":true`) {
+			t.Fatalf("ingest %d: %d %s", i, code, body)
+		}
+		disk = tip
+	}
+	for i := midxEvery / 2; i < midxEvery+2; i += 4 {
+		var batch []byte
+		for k := 0; k < 4; k++ {
+			var pack []byte
+			tip, pack = validated()
+			batch = append(append(batch, fmt.Sprintf("%s %d\n", sumOf(pack), len(pack))...), pack...)
+		}
+		code, body := postBody(t, s.URL+"/ingest-batch?net=7", batch)
+		if code != 200 || strings.Contains(string(body), `"later"`) {
+			t.Fatalf("ingest-batch: %d %s", code, body)
+		}
+		disk = tip
+	}
+	midxWait(rp)
+	if got := midxCovers(t, rp); got < midxEvery {
+		t.Fatalf("the multi-pack-index covers %d packs after %d adopted, want at least %d", got, midxEvery+2, midxEvery)
+	}
+	if out := run(t, rp, "", "multi-pack-index", "verify"); strings.Contains(out, "error") {
+		t.Fatalf("verify: %s", out)
+	}
+	putRefs(t, s.URL, tip)
+	if out := run(t, rp, "", "fsck", "--strict", "--no-dangling"); out != "" {
+		t.Fatalf("fsck: %s", out)
+	}
+}

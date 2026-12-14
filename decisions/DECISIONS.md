@@ -8804,8 +8804,8 @@ first shard staged. They keep today's rule: probe, then send once.
 - **Agent validates (mt16):** p50 1,500, p99 5,129.
 - **The straddler** is from `tests/am1/results/b034-mt16.md`, "The kill phase's push p99".
 - **The test.**
-  `workers/edge/src/lib.rs`, `a_human_validate_asks_every_shard_left_beside_a_slow_one_and_the_last_try_keeps_its_wait`,
-  drives `hedged` on a fake clock with mt16's and mt17's cases:
+  `workers/edge/src/lib.rs`, `a_human_validate_asks_one_more_shard_beside_a_slow_one_within_its_budget_and_the_last_try_keeps_its_wait`
+  (renamed with the 2026-12-14 amendment, below), drives `hedged` on a fake clock with mt16's and mt17's cases:
   - mt16: the home answers at 2,087 ms and site b in 250. Hedged, it decides at 1,250 on site b; unhedged, at 2,087
     on the home.
   - mt17: the home never answers and site b takes 1,500 ms. The hedge starts b and c together, and c decides at
@@ -8815,6 +8815,60 @@ first shard staged. They keep today's rule: probe, then send once.
 - **Plants.** `tests/m0carried/plant85.py`: no hedge, a hedged agent, a hedged last try, the passed shard not marked
   cold, the slow try dropped at the hedge, the hedge starting only the next site (mt17's case), and a 422 that does not
   decide.
+
+**Amended 2026-12-14 after BF-62's full-size row on graft-m7full4, by its own flip** (the lead's ruling): one site
+a hedge, and a hedge budget per edge isolate.
+- **What happened.** The row's rolling guard stopped the load 25 minutes in, with PATCH git/refs p50 10.1 s over
+  4,592 writes. The edge's sampled git writes (1 request in 100, 537 lines) show the hedge feeding itself:
+
+  | 5 min from | Writes | 3 tries | Total p50/p90 ms | Sites' validate queues |
+  | --- | --- | --- | --- | --- |
+  | 04:55 | 37 | 5% | 2,545 / 3,475 | |
+  | 05:00 | 122 | 19% | 3,220 / 4,911 | |
+  | 05:05 | 102 | 31% | 3,586 / 7,652 | |
+  | 05:10 | 126 | 47% | 3,785 / 5,564 | 14 / 20 / 6 (05:11) |
+  | 05:15 | 93 | 68% | 5,850 / 24,935 | 329 / 338 / 339 (05:19) |
+  | 05:20 | 57 | 67% | 39,941 / 78,391 | 529 / 526 / 523 (05:20) |
+
+  No write had two tries: every hedge started both sites left. The container's own split stayed small throughout
+  (`v_lock_wait` 0, `v_walk` p50 1 to 14 ms, `v_index` p50 0 to 11 ms), so the time was spent waiting for a slot,
+  which no stage reports [measured, the edge's `apiTiming`; the queues from `/_bed/shard_status`]. Once one site's
+  validates passed 1 s, each slow one put a copy in all three queues, which made the other sites slow too.
+- **The flip line met.** `validate_tries` over 1 on more than 10% of human pushes outside a kill: 19% by 05:00.
+- **What changed.** A hedge starts one more site, not every site left, and that try gets its own hedge, so the last
+  site is reached only through a second slow try. Each edge isolate allows at most `HEDGE_MAX` (10) hedges among its
+  last `HEDGE_WINDOW` (100) human validates; past that, a slow try keeps its whole wait. A fresh isolate can hedge its
+  first ten slow validates, so a kill's straddlers still move. A failed try still moves on at once, and agents, the
+  last-site rule and streamed packs are unchanged. `server-timing` adds `validate_over_budget` (1 when the budget held
+  a hedge back).
+- **The cold mark holds past the budget.** A human try still unanswered at the hedge marks its shard cold whether or
+  not the budget starts another try, and an answer after the hedge keeps it cold (`validate_seen`); only an answer
+  within the hedge warms it. So once a site is slow, this isolate's next validates go first to a site that answers in
+  time, and the slow one is asked last. On the three-server bed (`tests/m7/wp4/refbed/hedgebed.py`) a budget that
+  marked nothing past it kept 90% of validates on the slow home, whose queue reached 3,751 and p50 300 s; a budget that
+  marked it but let late answers warm it again reached 1,038 and p90 136 s. Main's hedge, which marks on every pass,
+  held the home's queue under 31 on the same bed, because a slow 3-try hedge moved the next validates off the home.
+- **What it costs.** mt17's straddler (home never answers, site b slow) now decides at 2,300 ms rather than 1,300,
+  as before the first amendment: the case that widened the hedge. mt16's straddler still decides at 1,250 ms on site b.
+- **What it beat.**
+  - **The cap alone.** Every slow validate still hedges, so a uniformly slow cluster still doubles its queues: on
+    graft-m7full4 that is 68% of writes at two tries instead of three.
+  - **The budget alone.** It bounds how many writes hedge, but each hedge still lands in both other sites' queues, so
+    the extra validates per hedge stay at two.
+  - **A queue-depth gate read from the shard.** It needs a status call before each hedge, or a depth carried on every
+    answer from a container that does not report one per answer today.
+- **Evidence.** `tests/m7/results/bf62-m7full4.md`: the row's table and the $0 three-server bed at 30 validates a
+  second with a slow, unindexed home, where the branch held p50 21 ms, 1.1% over one try and the home's queue at 30 or
+  less, and with `midx-adopt`'s index p50 18 ms, no hedge and a queue of 1.
+- **The test.** `a_human_validate_asks_one_more_shard_beside_a_slow_one_within_its_budget_and_the_last_try_keeps_its_wait`
+  drives `hedged` with mt16's and mt17's cases, a spent budget that keeps the home's whole wait and still moves on from
+  a failure, `HedgeBudget` under 1,000 slow validates (100 hedges, never 11 in a window), a pass past a spent budget
+  that still marks the shard cold, and `validate_seen`'s late answer that keeps it cold.
+  `tests/m0carried/plant85.py` adds a budget that is ignored, a hedge that starts every site left, a window that never
+  slides, one hedge over the budget, no cold mark past the budget, and a late answer that warms the shard.
+- **Flip (this amendment).** Raise `HEDGE_MAX` if a full-size row's kill-phase straddlers miss 3 s with
+  `validate_over_budget` 1. Go back to every site left only with a queue-depth signal that keeps the hedged copies out
+  of a full queue.
 
 **Flip.**
 - **Back the hedge out** if the next full B0-34 row shows any of these:
@@ -8977,6 +9031,58 @@ The test is `TestMaintenanceYieldsToMovedLoad` (`containers/git/server/maint_tes
   1,217 with both reads near the kill phase's before its overdue repack; before this reframe, "a shard whose unkept
   packs pass 751 while held" and "shorten if a held shard's pack count reaches 751" both fired.
 - **Lengthen it** if a site loss outlasts it and the repack that then runs puts the every-clone line under 90%.
+
+**Amended 2026-12-14 after BF-62's full-size row on graft-m7full4: a pack ceiling** (the lead's ask; the clause "left
+to a row that runs merges" above). Past `maintPackMax` (751) unkept packs, a repack starts whatever holds it, moved
+load or client CPU, and a hold does not stop it, as an overdue run. Rolls and GC builds pass no count and keep their
+rule.
+- **What happened.** Site 0's repack waited 635 s on client CPU while its packs reached 2,155 (05:11, the row's probes),
+  then ran and brought them to 942. Its validates had passed 1 s at 05:00, before any queue grew, while their own work
+  (`v_walk`, `v_index`) stayed small, which is the hedge's trigger (`validate-hedge`, amended the same day).
+- **Pack count is the cost, through the multi-pack-index.** On the bed (`tests/m7/wp4/refbed/loadbed.py`, the real
+  server on 3 vCPU, 15,000 refs, BF-62's validate mix at 30 a second, repack held), the same load at three seeded pack
+  counts with no multi-pack-index over the seed: at 220 packs a detail validate took p50 64 ms and the queue stayed
+  under 3; at 1,155, p50 116 ms; at 2,501, p50 512 ms, p90 8.3 s and queue 236; at 3,001, p50 3.7 s and queue 449. With
+  a multi-pack-index over the same 2,501 packs, p50 46 ms and queue 2 [measured]. A single detail validate over 4,668
+  packs took 261 ms without one and 30 ms with one.
+- **Why no index covered them.** The shard writes one every 50 ingests (`MIDX_EVERY`), but a pack this shard had
+  validated, which a catch-up adopts, was not counted (`midx-adopt`, below). On BF-62's mix nearly every pack a catch-up
+  brings home was validated there. On the bed with the catch-up at row rate and the repack held, main's server reached
+  5,000 packs with no index and its validates p50 191 s by 9 minutes; with adoption counted, the index followed the
+  packs (8,805 of 8,830 at the end).
+- **Why a ceiling as well.** With the index, the bed's validates still rose at 8,000 packs (p50 11 s at 9 minutes,
+  queue 540): lookups stay flat, but the pack walk does not. A repack is what bounds that, and holding it 6 to 12
+  minutes at BF-62's rate grows thousands of packs.
+- **What it beat.** A lower `CPU_DEFER_MAX`: it bounds time, not packs, and pack growth follows the push rate. A
+  ceiling on validates (refusing at N packs): the push waits for maintenance the shard can run itself.
+- **The test.** `TestARepackPastThePackCeilingStartsWhateverHoldsIt` (`containers/git/server/maint_test.go`): at the
+  line, client CPU and a hold still defer a start; one pack past it, neither does, and a hold does not stop the run.
+  `tests/m0carried/plant85.py` mutants 11 to 14.
+- **Flip.** Lower `maintPackMax` if a row's validates pass 1 s on a shard under 751 unkept packs with a current index
+  and its queue near 0; raise it if a repack started at the ceiling during a kill puts the every-clone line under 90%.
+
+### `midx-adopt`: an adopted pack counts toward the multi-pack-index, 2026-12-14
+
+**Status.** Built at $0 on `bf62-hedge` (the lead's ask after graft-m7full4). Container only
+(`containers/git/server/main.go`, `/ingest` and `/ingest-batch`'s adopt branches), so it ships on a site day.
+
+**Decision.** A pack /validate kept aside and a catch-up adopted calls `midxAfterIngest`, as an indexed one does, so
+the multi-pack-index is rewritten every `MIDX_EVERY` (50) packs whichever way they arrived.
+
+**Why.** `midx-background` counted only packs a catch-up indexed. On BF-62's mix a write's pack is validated on the
+home shard and adopted there by the next catch-up, so the home's count barely moved and its packs went unindexed
+until a repack, which `maint-yield` held. Every validate's object lookups then read each pack's own index (`maint-yield`,
+amended 2026-12-14, has the bed figures).
+
+**What it beat.** Writing the index on the repack only: that is what the hold defers. An incremental midx chain: it grew
+81 s per 1,000 packs at 7,000 (`midx-background`).
+
+**Evidence.** `TestAdoptedPacksCountTowardTheMultiPackIndex` (`containers/git/server/midxbg_test.go`): 52 validated
+packs adopted through /ingest and /ingest-batch leave an index over at least 50 that verifies, and fsck passes. It fails
+on main. `tests/m0carried/plant85.py` mutants 9 and 10. The bed: `tests/m7/results/bf62-m7full4.md`.
+
+**Flip.** If a row's catch-up `midx_ms` grows past its ingests' time, the writes are too frequent for adopted packs:
+count them at half weight.
 
 ### `exact-prefix`: a fold read by key prefix reads only that prefix's rows, 2026-11-22
 

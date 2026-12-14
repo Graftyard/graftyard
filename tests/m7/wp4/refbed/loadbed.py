@@ -125,6 +125,9 @@ def main():
         rp = f"{DATA}/7.git"
         t0 = time.time()
         main_oid = seed(rp)
+        # MIDX=1: a multi-pack-index over the seeded packs, as a shard's ingests write one every 50 (midxAfterIngest).
+        if os.environ.get("MIDX") == "1":
+            git("multi-pack-index", "write", cwd=rp)
         npacks = len([f for f in os.listdir(f"{rp}/objects/pack") if f.endswith(".pack")])
         nrefs = len(git("for-each-ref", "--format=%(refname)", cwd=rp).splitlines())
         total = int((DETAIL_RATE + PACK_RATE) * DURATION) + 200
