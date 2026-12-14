@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, cursorIndex, earlyAbort, rollingGuard, fitSteps, followPoll, kindOf, perUserPerMin, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
+import { WRITES_PER_COMMAND, config, cursorIndex, earlyAbort, rollingGuard, fitSteps, followPoll, kindOf, perUserPerMin, placementGate, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -128,6 +128,17 @@ test("the next row's rolling guard takes each of its four lines at its boundary,
   assert.deepEqual(rollingGuard({ ...ok, patches: slow }).why, ["PATCH git/refs p50 10.0 s in 10 min"]);
   assert.deepEqual(rollingGuard({ ...ok, patches: slow.slice(1) }).why, [], "49 PATCHes are too few");
   assert.deepEqual(rollingGuard({ ...ok, patches: slow.map(([, ms]) => [now - 10 * m, ms]) }).why, [], "PATCHes that ended at the window's start");
+});
+
+test("the placement gate moves the group off a slow home or leader only", () => {
+  // graft-m7full5's seed: site 0 at 9,281 ms against 3,329 and 2,584. Its home and leader: move to site 2, the fastest.
+  assert.deepEqual(placementGate({ 0: 9281, 1: 3329, 2: 2584 }, 0, 0), { slow: [0], fastest: 2, move: 2 });
+  // A slow site that neither homes nor leads the group stays where it is; so does the group when no site is slow.
+  assert.deepEqual(placementGate({ 0: 2600, 1: 9281, 2: 3300 }, 0, 2), { slow: [1], fastest: 0, move: null });
+  assert.equal(placementGate({ 0: 2879, 1: 2514, 2: 3026 }, 0, 0).move, null);
+  // Over twice the others' median, not at it: 6,000 against a median of 3,000 is not slow; 6,001 is.
+  assert.deepEqual(placementGate({ 0: 6000, 1: 2000, 2: 4000 }, 0, 0).slow, []);
+  assert.deepEqual(placementGate({ 0: 6001, 1: 2000, 2: 4000 }, 1, 0), { slow: [0], fastest: 1, move: 1 });
 });
 
 test("the slim's share and projected spend", () => {

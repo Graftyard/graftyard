@@ -24,7 +24,7 @@ s, m = re.subn(r'^here=.*$', f'here={root}/tests/coldwrite; root={root}', s, fla
 assert n == 1 and m == 1, (n, m)
 open(out, "w").write(s)
 PY
-KEEP=1 EDGES=1 CALL_MS=0,0,0 B=$B P=$P bash "$B/cw-run.sh" || exit 1
+KEEP=1 EDGES=1 CALL_MS=0,0,0 PING_MS=${PING_MS:-0,0,0} B=$B P=$P bash "$B/cw-run.sh" || exit 1
 devpid=$(pgrep -f "wrangler.* dev --port $P" | head -1)
 # The edge routes its API by the request's host (`cw.example`), and Node's and workerd's fetch send the URL's: the
 # front (coldwrite's driver.mjs, which wrangler reloads) sets the URL's host before it forwards.

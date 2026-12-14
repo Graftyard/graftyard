@@ -3,7 +3,7 @@
 # steps under a fresh prefix, then `row.mjs idle` (the stored feed ring across a 30-minute idle window) and
 # `row.mjs write` (the first write after it), F310's route map, and the teardown. One step per call:
 #   bash tests/m7/wp4/run7.sh <step>
-# In order: prep build push init sites appsinit siteday genesis install (its edge-first check first) apps tools mint ops seed pre1 seedrows before
+# In order: prep build push init sites appsinit siteday genesis install (its edge-first check first) apps tools mint ops seed pre1 seedrows placement before
 # split after idle write f310 down, and `users` and `cal` (BF-62's calibration load); `down` runs `voters` first (each
 # voter's dup rows and `leadPhases`). `chain <step> ...` runs them in order, as an
 # orb service:
@@ -217,6 +217,10 @@ ops)
 seed) node tests/m7/wp4/seed.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$SINK" "$K/app-ids" "$K/apps/apps-register.request.json" >"$L/seed.log" 2>&1; e=$?; tail -n 2 "$L/seed.log" | scrub | cut -c1-250; exit $e ;;
 pre1) for x in a1 a2 a3; do node tests/m7/wp4/push.mjs "$GRAFT_EDGE" "$K/row" $x pre1 || exit 1; done 2>&1 | tail -n 3 | cut -c1-250 ;;
 seedrows) node tests/m7/wp4/seedrows.mjs "${SEED_TARGET:-400000000}" >"$L/seedrows.log" 2>&1; e=$?; tail -n 2 "$L/seedrows.log" | scrub | cut -c1-250; exit $e ;;
+# BF-62's pre-load placement gate (`tests/m7/wp4/placement.mjs`; the lead's ruling, 2026-12-14): a site whose
+# seedrows batch p50 is over twice the others' median, when it is the group's home or leader, hands both to the
+# fastest site by the planned move, or a SLOW-SITE mark says why not; it never fails the row.
+placement) MARKS=$L/marks.log node tests/m7/wp4/placement.mjs >"$L/placement.log" 2>&1; tail -n 1 "$L/placement.log" | scrub | cut -c1-300 ;;
 before|after|idle|write) MARKS=$L/marks.log node_row "$step" ;;
 # BF-62's full row: the unloaded slim after `load`, with its idle-pace warning, then `MetaHalf` over every moved row.
 slim|halfcheck) MARKS=$L/marks.log node_row "$step" ;;
@@ -503,5 +507,5 @@ chain)
   done
   mark "chain: done"
   ;;
-*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|before|split|after|idle|write|users|imagecheck|cal|load|slim|halfcheck|follow|f310|logs|down|spend|chain <step>..."; exit 1 ;;
+*) echo "usage: run7.sh prep|build|push|init|sites|appsinit|siteday|genesis|install|apps|tools|mint|ops|seed|pre1|seedrows|placement|before|split|after|idle|write|users|imagecheck|cal|load|slim|halfcheck|follow|f310|logs|down|spend|chain <step>..."; exit 1 ;;
 esac
