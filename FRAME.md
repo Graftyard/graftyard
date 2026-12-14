@@ -669,3 +669,10 @@ The lead brought four questions: how BF-87's vault side closes after vault10 to 
 - **Each BF-62 full-size row now starts as soon as its fix and its $0 bed check pass,** without coming back to the operator first. Each row keeps a $140 stop, an exception to the $40 install day for that row only, with a site day first when the image changes, `ABORT_AFTER_MIN=10` and the in-chain rolling guard.
 - **The account's $180 hard stop still holds,** so at most one full-size row runs per UTC day.
 - **A row that fails on the same cause as the row before it stops the series:** the lead brings the analysis and a fix before the next row, and reports each row's result and spend to the operator.
+
+### Operator decision, 2026-12-14, graft-m7full5 at a $160 stop
+
+> "Raise the stop to $160 for graft-m7full5"
+
+- **graft-m7full5, BF-62's next full-size row, stops at $160** instead of $140, again an exception to the $40 install day for this row only. Its price from graft-m7full4's measured rates is about $135 to $151, so a $140 stop would likely cut it during the restore or the slim. The rest of the 2026-12-14 standing decision holds: it starts on its own at 00:01Z on 2026-12-15, after its site day, with `ABORT_AFTER_MIN=10` and the in-chain rolling guard.
+- **The account's $180 hard stop still holds** for that UTC day. The row's salvage step, which saves the split's moved-row evidence before teardown, fires at $152.
