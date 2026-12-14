@@ -19,18 +19,18 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 MAINT = 'containers/git/server/maint.go'
 GO = ['go', '-C', 'containers/git/server', 'test', '-count=1', '-run',
       'TestMaintenanceYieldsToMovedLoad|TestAnOverdueStartWaitsForClientCPUWithinItsCap', '.']
-BUSY = '\tbusy := cpuP99() > fanoutUp && deferred < cpuDeferMax\n'
+BUSY = '\tbusy := cpuP99() > fanoutUp && deferred < cpuDeferMax && !over\n'
 
 MUTANTS = [
     ("main's rule: client CPU delays an overdue start only one yieldHold past maintDeferMax (mt23's c)", MAINT, BUSY,
-     '\tbusy := cpuP99() > fanoutUp && deferred < maintDeferMax+yieldHold\n', GO),
-    ("client CPU delays a start without end", MAINT, BUSY, '\tbusy := cpuP99() > fanoutUp\n', GO),
+     '\tbusy := cpuP99() > fanoutUp && deferred < maintDeferMax+yieldHold && !over\n', GO),
+    ("client CPU delays a start without end", MAINT, BUSY, '\tbusy := cpuP99() > fanoutUp && !over\n', GO),
     ("client CPU never delays an overdue start", MAINT, BUSY,
-     '\tbusy := cpuP99() > fanoutUp && deferred < maintDeferMax\n', GO),
+     '\tbusy := cpuP99() > fanoutUp && deferred < maintDeferMax && !over\n', GO),
     ("CPU under the line still delays the overdue start", MAINT, BUSY,
-     '\tbusy := cpuP99() > fanoutUp/2 && deferred < cpuDeferMax\n', GO),
+     '\tbusy := cpuP99() > fanoutUp/2 && deferred < cpuDeferMax && !over\n', GO),
     ("the cap is off by one yieldHold (granted one hold early)", MAINT, BUSY,
-     '\tbusy := cpuP99() > fanoutUp && deferred < cpuDeferMax-yieldHold\n', GO),
+     '\tbusy := cpuP99() > fanoutUp && deferred < cpuDeferMax-yieldHold && !over\n', GO),
     ("cpuDeferMax under mt23's measured 617 s wait", MAINT, 'var cpuDeferMax = 12 * time.Minute',
      'var cpuDeferMax = 7 * time.Minute', GO),
 ]

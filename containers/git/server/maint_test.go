@@ -289,7 +289,7 @@ func TestAnOverdueStartWaitsForClientCPUWithinItsCap(t *testing.T) {
 		cpuSamples.Unlock()
 	}
 	begin := func() (func(bool), bool) {
-		_, end, ok := maintBegin()
+		_, end, ok := maintBegin(0)
 		return end, ok
 	}
 	cpu(1)
@@ -366,4 +366,40 @@ func TestAHeldRollAnswers503(t *testing.T) {
 	if code, body := roll(); code != 200 {
 		t.Fatalf("a roll after the hold: %d %.100s", code, body)
 	}
+}
+
+// Past maintPackMax unkept packs a repack starts whatever holds it, moved load or client CPU, and a hold does not stop
+// it. On BF-62's graft-m7full4 site 0's repack waited 635 s on client CPU while its packs reached 2,155 (`maint-yield`,
+// amended 2026-12-14). At the line itself it still yields.
+func TestARepackPastThePackCeilingStartsWhateverHoldsIt(t *testing.T) {
+	if maintPackMax != 751 {
+		t.Fatalf("maintPackMax %d, want the 751 line that slowed merges", maintPackMax)
+	}
+	resetMaint(t, time.Minute, time.Hour)
+	cpuSamples.Lock()
+	cpuSamples.last = []float64{1, 1, 1}
+	cpuSamples.Unlock()
+	if _, _, ok := maintBegin(maintPackMax); ok {
+		t.Fatal("a start at the line under client CPU 1.0")
+	}
+	ctx, end, ok := maintBegin(maintPackMax + 1)
+	if !ok {
+		t.Fatal("a start past the line waited on client CPU")
+	}
+	end(true)
+	maint.Lock()
+	maint.until = maintClock().Add(yieldHold)
+	maint.Unlock()
+	if _, _, ok := maintBegin(maintPackMax); ok {
+		t.Fatal("a start at the line under a hold")
+	}
+	ctx, end, ok = maintBegin(maintPackMax + 1)
+	if !ok {
+		t.Fatal("a start past the line waited on a hold")
+	}
+	s := serve(t)
+	if holdMaint(t, s.URL) || ctx.Err() != nil {
+		t.Fatal("a hold stopped a run started past the line")
+	}
+	end(true)
 }

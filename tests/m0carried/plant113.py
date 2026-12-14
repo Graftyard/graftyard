@@ -30,8 +30,8 @@ MUTANTS = [
      ".map(|(_, _, e)| e.parse().unwrap_or(1)).min() {\n",
      ".map(|(_, _, e)| e.parse().unwrap_or(1)).max() {\n", ED_T),
     ("a 429 starts every site left at once, as a hedge would", ED,
-     "                due = usize::from(!out.hedged && out.started < n);\n",
-     "                due = if out.failed.last().is_some_and(|(_, (s, _))| *s == 429) { n - out.started } else { usize::from(!out.hedged && out.started < n) };\n",
+     "                due = usize::from(out.started < n);\n",
+     "                due = if out.failed.last().is_some_and(|(_, (s, _))| *s == 429) { n - out.started } else { usize::from(out.started < n) };\n",
      ED_T),
 ]
 

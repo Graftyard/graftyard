@@ -3901,23 +3901,39 @@ pub(crate) async fn validate(
     let (head, url) = (&head, &url);
     // An agent's: each try's slot wait from what is left of its bound when the try starts (`slot-bound`).
     let slot_ms = || if agent { agent_slot_ms(budget_left(c)) } else { None };
+    let hedge = validate_hedge(agent);
     let start = |i: usize| {
         let site = sites[i];
         let url = with_slot(shard_url(url, i, n, moved_to(repo, site)), slot_ms());
         async move {
             let body = || Some(js_sys::Uint8Array::from(&head[..]).into());
+            let t0 = now().0;
             let r = validate_on(c, repo, site, &url, &body, detail).await;
             let r = r.map_err(|e| (0, e.to_string())).and_then(|r| r);
-            mark_shard(repo, site, !matches!(r, Ok(_) | Err((422 | 429, _))));
+            let seen = validate_seen(matches!(r, Ok(_) | Err((422 | 429, _))), now().0.saturating_sub(t0), hedge);
+            COLD.with(|m| note(&mut m.borrow_mut(), (repo.id.0.0, site.0), seen, now().0));
             r
         }
     };
-    let passed = |i: usize| COLD.with(|m| note(&mut m.borrow_mut(), (repo.id.0.0, sites[i].0), Seen::Passed, now().0));
-    let t = hedged(n, start, validate_hedge(agent), passed, worker::Delay::from).await;
-    // Which site answered, how many tries started, and whether a hedge started one (`validate-hedge`).
+    if hedge.is_some() {
+        HEDGES.with(|b| b.borrow_mut().validate());
+    }
+    // A try past the hedge marks its shard cold whether or not the budget starts another, so this isolate's next
+    // validates ask a site that answers first (`shard_order`) and none queues behind the slow one. Past the budget the
+    // try keeps its wait. On the bed, a budget that left the slow home unmarked kept 90% of validates on it, its queue
+    // grew to 3,751 and p50 to 300 s, where main's pass moved them off it (`validate-hedge`, amended 2026-12-14).
+    let passed = |i: usize| {
+        COLD.with(|m| {
+            HEDGES.with(|b| pass(&mut m.borrow_mut(), &mut b.borrow_mut(), (repo.id.0.0, sites[i].0), now().0))
+        })
+    };
+    let t = hedged(n, start, hedge, passed, worker::Delay::from).await;
+    // Which site answered, how many tries started, whether a hedge started one, and whether the budget held one back
+    // (`validate-hedge`).
     c.timing.put("validate_site", t.answer.as_ref().map_or(-1.0, |(i, _)| f64::from(sites[*i].0)));
     c.timing.put("validate_tries", t.started as f64);
     c.timing.put("validate_hedge", if t.hedged { 1.0 } else { 0.0 });
+    c.timing.put("validate_over_budget", if t.over_budget { 1.0 } else { 0.0 });
     let mut tries: Vec<_> = t.failed.into_iter().map(|(i, (status, e))| (sites[i], status, e)).collect();
     match t.answer {
         None => {}
@@ -3939,6 +3955,62 @@ const VALIDATE_HEDGE: std::time::Duration = std::time::Duration::from_millis(1_0
 /// was that wait on a full pool shard, so a hedge would start more tries into the same full gates (`slot-bound`).
 fn validate_hedge(agent: bool) -> Option<std::time::Duration> {
     (!agent).then_some(VALIDATE_HEDGE)
+}
+
+/// The most hedges among the last `HEDGE_WINDOW` human validates an isolate started: 10%. On BF-62's full-size row
+/// on graft-m7full4 the share of git writes with three tries went from 5% to 68% in 20 minutes as every slow validate
+/// put a copy in all three sites' queues, and those queues reached 529, 526 and 523 (`validate-hedge`, amended
+/// 2026-12-14). A fresh isolate may hedge `HEDGE_MAX` times before any window fills, so a kill's straddlers still move.
+const HEDGE_WINDOW: u64 = 100;
+const HEDGE_MAX: usize = 10;
+
+/// An isolate's hedge budget (`HEDGE_WINDOW`, `HEDGE_MAX`): `seen` counts the human validates started, and `hedges`
+/// holds the count at each hedge still in the window.
+#[derive(Default)]
+struct HedgeBudget {
+    seen: u64,
+    hedges: std::collections::VecDeque<u64>,
+}
+
+impl HedgeBudget {
+    fn validate(&mut self) {
+        self.seen += 1;
+    }
+
+    /// Spends one hedge if the window has one left.
+    fn take(&mut self) -> bool {
+        while self.hedges.front().is_some_and(|&s| s + HEDGE_WINDOW <= self.seen) {
+            self.hedges.pop_front();
+        }
+        if self.hedges.len() >= HEDGE_MAX {
+            return false;
+        }
+        self.hedges.push_back(self.seen);
+        true
+    }
+}
+
+thread_local! {
+    static HEDGES: std::cell::RefCell<HedgeBudget> = std::cell::RefCell::new(HedgeBudget::default());
+}
+
+/// What a validate try's end tells this isolate about its shard: a failure fails it, and an answer warms it unless a
+/// human try answered only after `hedge`, which passes it (cold, not failed). On the hedge bed a slow home's late
+/// answers cleared the cold mark its hedges set, so the isolate kept sending there and its queue grew to 1,038 once the
+/// budget was spent (`validate-hedge`, amended 2026-12-14).
+fn validate_seen(answered: bool, ms: u64, hedge: Option<std::time::Duration>) -> Seen {
+    match hedge {
+        _ if !answered => Seen::Failed,
+        Some(h) if ms > h.as_millis() as u64 => Seen::Passed,
+        _ => Seen::Answered,
+    }
+}
+
+/// A try of `key`'s shard ran past the hedge: it is marked cold whether or not the budget starts another try, and the
+/// answer is whether one starts.
+fn pass(cold: &mut ColdMap, budget: &mut HedgeBudget, key: (i64, u8), now: u64) -> bool {
+    note(cold, key, Seen::Passed, now);
+    budget.take()
 }
 
 /// What an agent validate's try must leave of the push's AGENT_PUSH_BOUND once its container slot is granted: the
@@ -3968,23 +4040,25 @@ fn with_slot(url: String, slot_ms: Option<u64>) -> String {
 type TryAnswer<A> = std::result::Result<A, (u16, String)>;
 
 /// What `hedged` ended with: the deciding try's index and answer (`None` when every try failed), the tries that
-/// failed before it, in the order they answered, how many tries started, and whether a hedge started one.
+/// failed before it, in the order they answered, how many tries started, whether a hedge started one, and whether
+/// `passed` refused a hedge (the budget was spent).
 struct Hedged<A> {
     answer: Option<(usize, TryAnswer<A>)>,
     failed: Vec<(usize, (u16, String))>,
     started: usize,
     hedged: bool,
+    over_budget: bool,
 }
 
 /// `n` tries, `start(i)` starting try `i`: an answer, or `(status, body)` with status 0 for a failed call. A 200 or
-/// 422 from any try decides and ends the rest; before the hedge any other answer starts the next try at once, as a
-/// failed shard always has, a 429 included: that shard's gate is full, which another site's may not be
-/// (`agent-spill`). With `hedge`, a try that has run that long unanswered while another try is left is
-/// passed: `passed(i)` is told (the edge marks its shard cold) and every try left starts at once beside it, since the
-/// next shard is often slow too, taking the load the passed one dropped (B0-34 mt17's straddler: home unanswered at
-/// 2.8 s, site b past 1 s, site c answered 0.3 s after its start). Every try started keeps running, so a slow shard
-/// that answers first still decides, and the last try keeps its whole wait, so a push never runs out of shards that
-/// would wait (`chain-wait`, G30).
+/// 422 from any try decides and ends the rest; any other answer starts the next try at once, as a failed shard always
+/// has, a 429 included: that shard's gate is full, which another site's may not be (`agent-spill`). With `hedge`, the
+/// try started last that has run that long unanswered while another try is left asks `passed(i)` (the edge marks the
+/// shard cold either way): when it agrees, having spent its hedge budget, the next try starts beside it, with its own
+/// hedge; when it refuses, the try keeps its whole wait. One site a hedge, not every site left: on graft-m7full4
+/// starting every site put each slow validate in all three queues (`validate-hedge`, amended 2026-12-14). Every try
+/// started keeps running, so a slow shard that answers first still decides, and the last try keeps its whole wait, so
+/// a push never runs out of shards that would wait (`chain-wait`, G30).
 async fn hedged<A, F, Fut, P, S, D>(
     n: usize,
     mut start: F,
@@ -3995,7 +4069,7 @@ async fn hedged<A, F, Fut, P, S, D>(
 where
     F: FnMut(usize) -> Fut,
     Fut: std::future::Future<Output = TryAnswer<A>>,
-    P: FnMut(usize),
+    P: FnMut(usize) -> bool,
     S: Fn(std::time::Duration) -> D,
     D: std::future::Future<Output = ()>,
 {
@@ -4003,7 +4077,7 @@ where
     use futures_util::stream::FuturesUnordered;
     let tagged = |i: usize, f: Fut| async move { (i, f.await) };
     let mut running = FuturesUnordered::new();
-    let mut out = Hedged { answer: None, failed: Vec::new(), started: 0, hedged: false };
+    let mut out = Hedged { answer: None, failed: Vec::new(), started: 0, hedged: false, over_budget: false };
     // The try started last and its hedge timer, while a later try is left.
     let mut timer: Option<(usize, std::pin::Pin<Box<D>>)> = None;
     // How many tries to start now.
@@ -4031,17 +4105,19 @@ where
                 out.answer = Some((i, r));
                 return out;
             }
-            // Before the hedge a failed try, or a full gate's 429, starts the next at once; after it every try has
-            // started.
+            // A failed try, or a full gate's 429, starts the next at once.
             Some((i, Err(e))) => {
                 out.failed.push((i, e));
-                due = usize::from(!out.hedged && out.started < n);
+                due = usize::from(out.started < n);
             }
             None => {
                 let (i, _) = timer.take().expect("only a timer or an empty set ends the select without a try");
-                passed(i);
-                out.hedged = true;
-                due = n - out.started;
+                if passed(i) {
+                    out.hedged = true;
+                    due = 1;
+                } else {
+                    out.over_budget = true;
+                }
             }
         }
     }
@@ -6975,19 +7051,21 @@ mod tests {
         assert!(matches!(validate_failed(vec![t(0, 429, "2"), t(1, 422, "bad")]), ShardRefusal::Invalid(_)));
     }
 
-    /// A human validate is never held on one shard past `VALIDATE_HEDGE`: every site left is asked beside it and the
-    /// first deciding answer wins, while the last try keeps its whole wait. mt16's straddling push waited 2,087 ms
-    /// on the shard being torn down (`decisions/DECISIONS.md`, "`validate-hedge`"). Each script entry is when try `i`
-    /// answers after it starts and with what, or `None` for a shard that never answers.
+    /// A human validate is held on one shard past `VALIDATE_HEDGE` only when its isolate's hedge budget is spent: the
+    /// next site is asked beside it, one site a hedge, and the first deciding answer wins, while the last try keeps
+    /// its whole wait. mt16's straddling push waited 2,087 ms on the shard being torn down, and on graft-m7full4
+    /// asking every site left put each slow validate in all three queues (`decisions/DECISIONS.md`,
+    /// "`validate-hedge`"). Each script entry is when try `i` answers after it starts and with what, or `None` for a
+    /// shard that never answers.
     #[test]
-    fn a_human_validate_asks_every_shard_left_beside_a_slow_one_and_the_last_try_keeps_its_wait() {
+    fn a_human_validate_asks_one_more_shard_beside_a_slow_one_within_its_budget_and_the_last_try_keeps_its_wait() {
         use std::cell::Cell;
         use std::rc::Rc;
         use std::time::Duration;
 
         use futures_util::FutureExt;
 
-        use super::{VALIDATE_HEDGE, hedged, validate_hedge};
+        use super::{HEDGE_MAX, HEDGE_WINDOW, HedgeBudget, VALIDATE_HEDGE, hedged, validate_hedge};
         // Wakes itself while pending, so `FuturesUnordered` polls it again on the next tick of the clock.
         struct At(Rc<Cell<u64>>, u64);
         impl std::future::Future for At {
@@ -7001,10 +7079,12 @@ mod tests {
             }
         }
         type Out = (Option<(usize, std::result::Result<(), u16>)>, Vec<(usize, u16)>, usize, Vec<(usize, u64)>, u64);
-        // (deciding try and status, failed tries, tries started, (passed try, ms), ms at the end)
-        let run = |script: &[Option<(u64, u16)>], hedge: Option<Duration>| -> Out {
+        // (deciding try and status, failed tries, tries started, (passed try, ms), ms at the end). `budget`: whether
+        // `passed` agrees to a hedge.
+        let go = |script: &[Option<(u64, u16)>], hedge: Option<Duration>, budget: bool| -> Out {
             let clock = Rc::new(Cell::new(0u64));
             let passed = std::cell::RefCell::new(Vec::new());
+            let refused = Cell::new(0);
             // Each try's answer time is fixed when it starts, not at its first poll.
             let start = |i: usize| {
                 let step = script[i].map(|(after, status)| (At(clock.clone(), clock.get() + after), status));
@@ -7015,8 +7095,15 @@ mod tests {
                 }
             };
             let sleep = |d: Duration| At(clock.clone(), clock.get() + d.as_millis() as u64);
-            let mut f =
-                Box::pin(hedged(script.len(), start, hedge, |i| passed.borrow_mut().push((i, clock.get())), sleep));
+            let pass = |i| {
+                if budget {
+                    passed.borrow_mut().push((i, clock.get()));
+                } else {
+                    refused.set(refused.get() + 1);
+                }
+                budget
+            };
+            let mut f = Box::pin(hedged(script.len(), start, hedge, pass, sleep));
             // Polled a few times per ms: `FuturesUnordered` yields after two of its futures wake themselves, so one
             // poll may not reach a third that is ready.
             for _ in 0..80_000 {
@@ -7024,39 +7111,46 @@ mod tests {
                     let answer = t.answer.map(|(i, r)| (i, r.map_err(|(s, _)| s)));
                     let failed = t.failed.into_iter().map(|(i, (s, _))| (i, s)).collect();
                     assert_eq!(t.hedged, !passed.borrow().is_empty());
+                    assert_eq!(t.over_budget, refused.get() > 0);
                     return (answer, failed, t.started, passed.borrow().clone(), clock.get());
                 }
                 clock.set(clock.get() + 1);
             }
             panic!("the validate never answered");
         };
+        let run = |script: &[Option<(u64, u16)>], hedge| go(script, hedge, true);
         let h = validate_hedge(false);
         assert_eq!(h, Some(VALIDATE_HEDGE));
         assert!(VALIDATE_HEDGE < Duration::from_millis(1_380), "the straddling push must land under 3 s");
         // An agent's validate is never hedged: the container bounds it, and its p50 is 1.5 s.
         assert_eq!(validate_hedge(true), None);
         // mt16's straddler: the home answers at 2,087 ms, site b in 250. Hedged at 1,000, b answers at 1,250, and the
-        // home is passed (marked cold) at the hedge, which starts every site left.
+        // home is passed (marked cold) at the hedge, which starts site b only: c is never asked.
         let kill = [Some((2_087, 200)), Some((250, 200)), Some((300, 200))];
-        assert_eq!(run(&kill, h), (Some((1, Ok(()))), vec![], 3, vec![(0, 1_000)], 1_250));
+        assert_eq!(run(&kill, h), (Some((1, Ok(()))), vec![], 2, vec![(0, 1_000)], 1_250));
         // Unhedged (an agent's), the same push waits the home out.
         assert_eq!(run(&kill, None), (Some((0, Ok(()))), vec![], 1, vec![], 2_087));
-        // mt17's straddler: the home never answers and site b, taking its load, is slow too. The hedge starts b and c
-        // together, so c decides at 1,300 ms, not after a second hedge at 2,300.
+        // With the isolate's budget spent the same push keeps the home's whole wait, and no other site is asked.
+        assert_eq!(go(&kill, h, false), (Some((0, Ok(()))), vec![], 1, vec![], 2_087));
+        // Spent budget still moves on from a failed shard at once, and the next try is held to the budget too.
+        let spent = [Some((1_500, 503)), Some((1_300, 200)), Some((300, 200))];
+        assert_eq!(go(&spent, h, false), (Some((1, Ok(()))), vec![(0, 503)], 2, vec![], 2_800));
+        // mt17's straddler: the home never answers and site b, taking its load, is slow too. Site b gets its own
+        // hedge, so c starts at 2,000 and decides at 2,300 (mt17's 2,294 ms validate, before the hedge widened).
         let mt17 = [None, Some((1_500, 200)), Some((300, 200))];
-        assert_eq!(run(&mt17, h), (Some((2, Ok(()))), vec![], 3, vec![(0, 1_000)], 1_300));
+        assert_eq!(run(&mt17, h), (Some((2, Ok(()))), vec![], 3, vec![(0, 1_000), (1, 2_000)], 2_300));
         // A slow home that still answers first decides: the hedge keeps it running rather than dropping it.
         let slow = [Some((1_100, 200)), Some((500, 200)), Some((500, 200))];
-        assert_eq!(run(&slow, h), (Some((0, Ok(()))), vec![], 3, vec![(0, 1_000)], 1_100));
+        assert_eq!(run(&slow, h), (Some((0, Ok(()))), vec![], 2, vec![(0, 1_000)], 1_100));
         // A failed shard moves on at once, as before, with no hedge spent, and the next try gets its own hedge.
         let failed = [Some((200, 503)), Some((300, 200)), Some((50, 200))];
         assert_eq!(run(&failed, h), (Some((1, Ok(()))), vec![(0, 503)], 2, vec![], 500));
-        // After the hedge every try has started: failures start nothing more, and the last try decides at its time.
+        // A hedged try that fails starts the last site at once; the last try decides at its time.
         let late = [Some((1_500, 503)), Some((400, 503)), Some((2_000, 200))];
-        assert_eq!(run(&late, h), (Some((2, Ok(()))), vec![(1, 503), (0, 503)], 3, vec![(0, 1_000)], 3_000));
+        assert_eq!(run(&late, h), (Some((2, Ok(()))), vec![(1, 503), (0, 503)], 3, vec![(0, 1_000)], 3_400));
         // The pack's 422 from the hedged shard decides; the home is never waited out.
         let bad = [None, Some((100, 422)), Some((150, 200))];
-        assert_eq!(run(&bad, h), (Some((1, Err(422))), vec![], 3, vec![(0, 1_000)], 1_100));
+        assert_eq!(run(&bad, h), (Some((1, Err(422))), vec![], 2, vec![(0, 1_000)], 1_100));
         // The last try is never passed: one site (pinned or Solo), or the last of two, waits all of its time (G30).
         assert_eq!(run(&[Some((5_000, 200))], h), (Some((0, Ok(()))), vec![], 1, vec![], 5_000));
         let two = [None, Some((9_000, 200))];
@@ -7077,6 +7171,60 @@ mod tests {
         // A human's 429 (none is sent today: a human waits for a slot) would move on the same way, hedge or not.
         let human = [Some((100, 429)), Some((300, 200)), Some((50, 200))];
         assert_eq!(run(&human, h), (Some((1, Ok(()))), vec![(0, 429)], 2, vec![], 400));
+
+        // The budget: at most HEDGE_MAX hedges among the last HEDGE_WINDOW human validates, so 10% once a window is
+        // full. A fresh isolate hedges its first ten slow validates, as a kill's straddlers need.
+        assert_eq!((HEDGE_MAX, HEDGE_WINDOW), (10, 100));
+        let mut b = HedgeBudget::default();
+        let mut granted = 0;
+        for k in 0..1_000 {
+            b.validate();
+            // Every validate slow (graft-m7full4 at 05:20): one in ten hedges, never more, in every window.
+            if b.take() {
+                granted += 1;
+            }
+            if k == 9 {
+                assert_eq!(granted, 10, "a fresh isolate's first ten slow validates each hedge");
+            }
+            if k == 50 {
+                assert_eq!(granted, 10, "the eleventh slow validate in a window keeps its wait");
+            }
+        }
+        assert_eq!(granted, 100, "1,000 slow validates hedge 100 times: the window slides");
+        // A spent window opens again only as its hedges leave it: 100 validates after the hedge that filled it.
+        let mut b = HedgeBudget::default();
+        for _ in 0..HEDGE_MAX {
+            b.validate();
+            assert!(b.take());
+        }
+        for _ in 0..90 {
+            b.validate();
+        }
+        assert!(!b.take(), "the tenth hedge was 90 validates ago: still in the window");
+        b.validate();
+        assert!(b.take(), "the first hedge left the window");
+        // A slow try past a spent budget starts nothing but is still marked cold, so the isolate's next validates go
+        // to a site that answers first rather than queue behind it: unmarked, the hedge bed's slow home kept 90% of
+        // them and its queue reached 3,751.
+        let mut spent = HedgeBudget::default();
+        for _ in 0..HEDGE_MAX {
+            spent.validate();
+            assert!(spent.take());
+        }
+        let mut cold = super::ColdMap::new();
+        spent.validate();
+        assert!(!super::pass(&mut cold, &mut spent, (7, 0), 1_000));
+        assert!(cold.get(&(7, 0)).is_some_and(|c| c.until > 1_000 && !c.failed));
+        // Its late answer keeps it cold: a human try answered past the hedge passes its shard, one within it warms it.
+        use super::{Seen, validate_seen};
+        let ms = VALIDATE_HEDGE.as_millis() as u64;
+        assert_eq!(validate_seen(true, ms + 1, h), Seen::Passed);
+        assert_eq!(validate_seen(true, ms, h), Seen::Answered);
+        assert_eq!(validate_seen(false, 10, h), Seen::Failed);
+        // An agent's validate, with no hedge, warms its shard however long it took.
+        assert_eq!(validate_seen(true, 5_000, None), Seen::Answered);
+        super::note(&mut cold, (7, 0), validate_seen(true, ms + 500, h), 2_000);
+        assert!(cold.get(&(7, 0)).is_some_and(|c| c.until > 2_000), "a late answer cleared the cold mark");
     }
 
     /// `slot-bound`, B0-33 h1A: an agent validate's slot wait is what is left of its push's bound less what the

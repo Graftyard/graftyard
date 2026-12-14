@@ -38,6 +38,13 @@ var maintDeferMax = 6 * time.Minute
 // CPU"). A var for the tests.
 var cpuDeferMax = 12 * time.Minute
 
+// maintPackMax: past this many unkept packs a repack starts whatever holds it, moved load or client CPU (751, the line
+// `maint-yield` already watched: merge-tree slowed from 2.0 to 8.7 ms over 751 packs, tests/m2/results/m2-wp6.md). On
+// BF-62's graft-m7full4 site 0's repack waited 635 s on client CPU while its packs reached 2,155, and on the bed at
+// 2,200 packs without a multi-pack-index a validate took p50 512 ms and the queue reached 236, against 64 ms at 220
+// (`decisions/DECISIONS.md`, "`maint-yield`", amended 2026-12-14). A var for the tests.
+var maintPackMax = 751
+
 // maintClock is the hold's clock; the tests step it rather than sleep, so a loaded runner cannot let a hold lapse
 // between two calls the test meant to fall inside it.
 var maintClock = time.Now
@@ -79,8 +86,9 @@ func cpuP99() float64 {
 // been deferred maintDeferMax already, and not client CPU above fanoutUp unless it has been deferred cpuDeferMax. Deferred counts from the first refused start or stopped run since the last completed repack. The
 // caller holds the repack slot, so one run at a time is registered. ok false: start none now. end unregisters the run;
 // reset says a repack ran to its end, which starts the deferral clock over (a roll's build does not: the repack the
-// bound protects would otherwise wait past it behind rolls).
-func maintBegin() (ctx context.Context, end func(reset bool), ok bool) {
+// bound protects would otherwise wait past it behind rolls). unkept is the repack's unkept packs (0 for a roll's or a
+// GC build): past maintPackMax nothing defers the start, and a hold does not stop the run, as an overdue one.
+func maintBegin(unkept int) (ctx context.Context, end func(reset bool), ok bool) {
 	maint.Lock()
 	defer maint.Unlock()
 	now := maintClock()
@@ -88,8 +96,9 @@ func maintBegin() (ctx context.Context, end func(reset bool), ok bool) {
 	if !maint.firstHeld.IsZero() {
 		deferred = now.Sub(maint.firstHeld)
 	}
-	held := now.Before(maint.until) && deferred < maintDeferMax
-	busy := cpuP99() > fanoutUp && deferred < cpuDeferMax
+	over := unkept > maintPackMax
+	held := now.Before(maint.until) && deferred < maintDeferMax && !over
+	busy := cpuP99() > fanoutUp && deferred < cpuDeferMax && !over
 	if held || busy {
 		if maint.firstHeld.IsZero() {
 			maint.firstHeld = now
@@ -101,7 +110,7 @@ func maintBegin() (ctx context.Context, end func(reset bool), ok bool) {
 	}
 	maint.waiting, maint.maxDeferred = time.Time{}, max(maint.maxDeferred, deferred)
 	ctx, cancel := context.WithCancel(context.Background())
-	maint.cancel, maint.overdue = cancel, deferred >= maintDeferMax
+	maint.cancel, maint.overdue = cancel, deferred >= maintDeferMax || over
 	return ctx, func(reset bool) {
 		maint.Lock()
 		maint.cancel, maint.overdue = nil, false
