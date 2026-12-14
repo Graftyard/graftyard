@@ -1,1 +1,1 @@
-standing: graft-m7full4 BF-62 restart from 21508d83 (plus this file only), started 2026-12-14T03:28:49Z, STOP 140, ABORT_AFTER_MIN 10, rolling guard in the chain
+none: graft-m7full4 torn down 2026-12-14T05:35:05Z, empty read-back (GUARD: PATCH git/refs p50 10.1 s at 25 min of load), $36.27 spent
