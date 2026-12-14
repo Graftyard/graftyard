@@ -1,1 +1,1 @@
-standing: graft-m7full3 BF-62 second full-size row from 67b92bfc (plus the pollers start mark and this file), started 2026-12-13T23:49:01Z, STOP 140, ABORT_AFTER_MIN 10, rolling guard in the chain
+none: graft-m7full3 torn down 2026-12-14T01:19:32Z, empty read-back (before step exit 1, orb network error; the load never started)
