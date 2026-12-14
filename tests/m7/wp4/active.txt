@@ -1,1 +1,1 @@
-none: graft-m7full3 torn down 2026-12-14T01:19:32Z, empty read-back (before step exit 1, orb network error; the load never started)
+standing: graft-m7full4 BF-62 restart from 21508d83 (plus this file only), started 2026-12-14T03:28:49Z, STOP 140, ABORT_AFTER_MIN 10, rolling guard in the chain
