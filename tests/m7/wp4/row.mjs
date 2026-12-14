@@ -33,10 +33,13 @@
 //
 //   node tests/m7/wp4/row.mjs <before|split|after|idle|write>
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { EDGE, PREFIX, ROW, W, api, leaderOf, log, row, seed, sleep, statuses, voter } from "./lib.mjs";
 
 const [line] = process.argv.slice(2);
+// What this process dials first (run7.sh's NODE_OPTIONS, `ipv4first`): graft-m7full3's `before` died on IPv6.
+console.log(JSON.stringify({ line, nodeOptions: process.env.NODE_OPTIONS ?? null, execArgv: process.execArgv,
+  dnsOrder: (await import("node:dns")).getDefaultResultOrder() }));
 const C = `repo:${seed.repo}`, R = seed.name, V3 = `/api/v3/repos/${R}`, V1 = `/api/graftyard/v1/repos/${R}`;
 const OUT = `${ROW}/bf62.jsonl`;
 const SINK = process.env.SINK;
@@ -106,7 +109,27 @@ async function childBodies() {
   return null;
 }
 const sqliteFull = async () => (await Promise.all([0, 1, 2].map(size))).map((s) => s.sqliteFull ?? null);
-const sinkDump = async () => (await (await fetch(`${SINK}/dump`)).json());
+// The hook sink's deliveries, 3 tries 2 s then 4 s apart; null when none answered, with the last error in `sinkErr`.
+let sinkErr = null;
+async function sinkDump() {
+  let err;
+  for (let i = 0; i < 3; i++) {
+    if (i) await sleep(2000 * 2 ** (i - 1));
+    try {
+      const r = await fetch(`${SINK}/dump`, { signal: AbortSignal.timeout(30_000) });
+      if (r.ok) return await r.json();
+      err = `${r.status}`;
+    } catch (e) { err = String(e.cause?.code ?? e).slice(0, 120); }
+  }
+  sinkErr = err;
+  return null;
+}
+// A line that got no sink read at all: one `SINK-MISSING` mark (MARKS, the chain's marks.log) and a log line, so the
+// row's check-ins see it and `after` reports its deliveries check as "no baseline", never as a pass.
+const sinkMissing = () => {
+  log(`SINK-MISSING ${line}: ${sinkErr}`);
+  if (process.env.MARKS) appendFileSync(process.env.MARKS, `${new Date().toISOString().replace(/\.\d+Z$/, "Z")} MARK SINK-MISSING: ${line}: ${sinkErr}\n`);
+};
 
 if (line === "before") {
   const b = await bodies();
@@ -114,7 +137,9 @@ if (line === "before") {
   const feed = await api("GET", `${V1}/activity?wait=0`);
   const cl = await clusters();
   const sz0 = (await Promise.all([0, 1, 2].map(size))).map((s) => s.dbBytes);
-  writeFileSync(`${ROW}/before.json`, JSON.stringify({ cursor: feed.body?.cursor, clusters: cl, sink: (await sinkDump()).length, dbBytes: sz0 }));
+  const sink0 = await sinkDump();
+  if (sink0 === null) sinkMissing();
+  writeFileSync(`${ROW}/before.json`, JSON.stringify({ cursor: feed.body?.cursor, clusters: cl, sink: sink0?.length ?? null, dbBytes: sz0 }));
   ev({ bodies: Object.keys(b).length, feed: feed.status, cursor: !!feed.body?.cursor, clusters: cl, sqliteFull: await sqliteFull(),
     sizes: (await Promise.all([0, 1, 2].map(size))).map((s) => ({ dbBytes: s.dbBytes, role: s.role, split: s.split?.state })) });
 } else if (line === "split") {
@@ -268,13 +293,16 @@ if (line === "before") {
   }
   const loadOnly = process.env.LOAD_ONLY === "1";
   const pairs = existsSync(`${ROW}/pairs.json`) ? JSON.parse(readFileSync(`${ROW}/pairs.json`, "utf8")) : [];
-  // Deliveries arrive within seconds; wait until every pair's comment arrived, at most 5 min.
-  let dump = [];
-  for (let t = Date.now(); Date.now() - t < 300_000; await sleep(10_000)) {
-    dump = await sinkDump();
-    if (pairs.every((p) => dump.some((d) => d.event === "issue_comment" && d.comment === p.comment))) break;
+  // Deliveries arrive within seconds; wait until every pair's comment arrived, at most SINK_WAIT_MS (5 min).
+  // A sink read that never answered, here or at `before`, leaves the check with no baseline: it reports so, not a pass.
+  let dump = null;
+  for (let t = Date.now(); Date.now() - t < Number(process.env.SINK_WAIT_MS ?? 300_000); await sleep(10_000)) {
+    dump = (await sinkDump()) ?? dump;
+    if (dump && pairs.every((p) => dump.some((d) => d.event === "issue_comment" && d.comment === p.comment))) break;
   }
-  const order = pairs.map((p) => {
+  if (dump === null) sinkMissing();
+  const noBaseline = dump === null ? "the sink answered no read in this line" : before.sink == null ? "the sink answered no read at before" : null;
+  const order = noBaseline ? [] : pairs.map((p) => {
     const open = dump.find((d) => d.event === "issues" && d.action === "opened" && d.n === p.n);
     const com = dump.find((d) => d.event === "issue_comment" && d.comment === p.comment);
     return { n: p.n, open: open?.seq ?? null, comment: com?.seq ?? null, ok: !!open && !!com && open.seq < com.seq };
@@ -313,7 +341,8 @@ if (line === "before") {
     feed: { status: feed.status, events: feed.body?.events?.length ?? null, cursor: !!feed.body?.cursor, gone, rings,
       ...(follow ? { informational: "ring retention: FEED_RING 10,000 entries (crates/git/src/feed.rs ring_floor)" } : {}) },
     follow,
-    deliveries: { pairs: pairs.length, inOrder: order.filter((o) => o.ok).length, bad: order.filter((o) => !o.ok).slice(0, 10) },
+    deliveries: noBaseline ? { pairs: pairs.length, verdict: "no baseline", why: noBaseline }
+      : { pairs: pairs.length, inOrder: order.filter((o) => o.ok).length, bad: order.filter((o) => !o.ok).slice(0, 10) },
     clusters: { before: before.clusters, after: cl, unchanged: JSON.stringify(before.clusters) === JSON.stringify(cl) },
     lf17: { pushed, checkRun: run && { conclusion: run.conclusion, title: run.output?.title, head: run.head_sha }, verdict: verdict && { verdict: verdict.verdict, last_push: verdict.last_push }, clustersAfterPush: cl2 },
     sqliteFull: st.map((s) => s.sqliteFull ?? null),
