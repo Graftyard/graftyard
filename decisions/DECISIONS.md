@@ -17235,3 +17235,22 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 **Flip.**
 - If a hosted row shows a shard's human queue growing while its callers still wait (each answered, none canceled), the queue is real load, not gone callers, and the cause is the slots, not this.
 - If a human push over 64 KiB shows the same growth, read its body to its end too, into the spool, before it queues.
+
+### `placement-gate`: before BF-62's load, a slow home or leader hands both to the fastest site by the planned move, 2026-12-14
+
+**Status.** Built at $0 on `bf62-placement` on the lead's ruling of 2026-12-14 (T-01a17bda), after graft-m7full5. Bed only (`tests/m7/wp4/placement.mjs`, `run7.sh`'s `placement` step, `plan.mjs` `placementGate`); no site, edge or format change.
+
+**Decision.** Between `seedrows` and `before`, the chain reads each site's `/bench_seed` batch p50 from seedrows' own files. A site is slow when its p50 is over twice the median of the other sites'. When a slow site is the repository group's home or its leader, the gate re-homes the group on the fastest site with `/move` on the leader (the same sites, the new home: `Home`, then the core's hand-off or `Transfer`, then `Done`), the path `tests/am1/runs/transfer.mjs` and G11 use. `home` stays enabled, so the core keeps leadership on the new home. A move not `Done` in `MOVE_S` (300 s), or refused five times the same way, leaves a `SLOW-SITE` mark and the load starts anyway. The three p50s, the slow sites, and the home and leader before and after are one `placement` line in `bf62.jsonl`.
+
+**Why.** graft-m7full5's site 0 seeded at a p50 of 9.3 s a batch against 3.3 and 2.6 s, then took leadership at term 5 two minutes into the load and committed about 600 commands a minute against graft-m7full4's 1,000. The edge shed 25% of calls (`the group's leader shed the command`) and the early abort fired at 10 minutes. On graft-m7full4 the three sites' p50s were 2.9, 2.5 and 3.0 s. The gate moves the load off such a site before it costs a row [inference: the seed rate predicts the leader's commit rate; one row shows it].
+
+**What it beat.**
+- **Disabling `home`.** The core would still elect the slow site and nothing would hold leadership elsewhere.
+- **A transfer alone.** The core hands leadership back to the config's home (`maybe_hand_off`) within a window.
+- **Stopping the row on a slow site.** The move costs about a minute (the `Home` step waits up to 60 s for the new home's shard, `WARM_BEFORE_TRANSFER`); a stop costs the row's seed.
+
+**Evidence.** `cal.test.mjs`, "the placement gate moves the group off a slow home or leader only" (graft-m7full5's p50s move to site 2; a slow follower and an even spread do not move; the 2× boundary both sides). The local bed (`load/bed.sh` with `PING_MS=40,40,40`, `MEMBER_FRONT`) with fake seedrows files: site 0 slow, home and leader, moved home and leader to site 2 (`Home` held on the cold shard, then committed cold after 61 s, then `Done`); site 2 slow on an idle group with no leader, woken by one read and moved to site 0; site 1 slow as a follower, a `SLOW-SITE` mark and no move; an even spread, no mark. With `PING_MS=0` the bed's `Home` step was refused (`under MIN_PAIR_RTT`) and the gate gave up with a `SLOW-SITE` mark after five refusals.
+
+**Flip.**
+- If a hosted row moves the group and its new leader still commits far below graft-m7full4's rate, the seed rate does not predict the leader's, and the gate goes.
+- If a site that seeded at an even p50 leads slowly, the gate measures the wrong thing: measure commits on each site before the load instead.

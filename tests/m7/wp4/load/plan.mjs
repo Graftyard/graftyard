@@ -181,6 +181,19 @@ export function rollingGuard({ now, win = 600_000, leaders, answered, confirms, 
   return { why, changes, calls, failed, answered: share === null ? null : +(share * 100).toFixed(1), confirmP50, patches: ps.length, patchP50 };
 }
 
+/** The pre-load placement gate (`tests/m7/wp4/placement.mjs`; the lead's ruling, 2026-12-14, after graft-m7full5's
+ *  site 0 seeded at 9.3 s a batch against 3.3 and 2.6 s and then led the load at about 600 commands a minute). `p50s`
+ *  is each site's `/bench_seed` batch p50 in ms, by site. A site is slow when its p50 is over twice the median of the
+ *  other sites'. `move` is the fastest site, when a slow site is the group's home or its leader; null otherwise. */
+export function placementGate(p50s, home, leader) {
+  const sites = Object.keys(p50s).map(Number);
+  const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
+  const slow = sites.filter((s) => p50s[s] > 2 * median(sites.filter((o) => o !== s).map((o) => p50s[o])));
+  const fastest = sites.filter((s) => !slow.includes(s)).sort((a, b) => p50s[a] - p50s[b])[0] ?? null;
+  const move = slow.some((s) => s === home || s === leader) ? fastest : null;
+  return { slow, fastest, move };
+}
+
 /** `Trace::StepDown`'s cause code (`workers/site/src/host.rs`, `step_down_code`) by name. */
 export const STEP_DOWN_WHY = { 1: "CommitErrors", 2: "Confirm", 3: "LoopLag" };
 
