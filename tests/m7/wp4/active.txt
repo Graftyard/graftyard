@@ -1,1 +1,1 @@
-standing: graft-m7full5 started 2026-12-14T18:13:33Z from main 60d2401b, STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171)
+none: graft-m7full5 torn down 2026-12-14T20:18:38Z, empty read-back (early abort at 10 min, answered 75.0%: slow site 0 led; $27.60 at the last read)
