@@ -525,7 +525,12 @@ if (line === "before") {
   const comments = per.filter((r) => r.table === "comment");
   const pass = per.every((r) => !r.error && r.failed === 0 && r.notDone === 0 && r.missing + r.twice + r.differ + r.kept === 0)
     && comments.length === 3 && comments.every((r) => r.filled >= seeded.rows);
+  // On a slim that has not ended (run7.sh's `salvage`, a stop during `slim`), `kept` is not counted and the comments
+  // are not all moved, so `pass` cannot hold: `movedPass` says whether every row moved so far reads back from the
+  // child (none missing, twice or different), and `slimDone` whether the pass had ended.
+  const movedPass = per.every((r) => !r.error && r.missing + r.twice + r.differ === 0);
+  const slimDone = per.every((r) => !r.error && r.notDone === 0);
   const sum = Object.fromEntries(cols.map((k) => [k, per.reduce((a, r) => a + (r[k] ?? 0), 0)]));
-  ev({ summary: true, pass, seededRows: seeded.rows, ...sum, pages: per.reduce((a, r) => a + r.pages, 0), errors: per.filter((r) => r.error).length });
+  ev({ summary: true, pass, movedPass, slimDone, seededRows: seeded.rows, ...sum, pages: per.reduce((a, r) => a + r.pages, 0), errors: per.filter((r) => r.error).length });
   if (!pass) process.exit(6);
 } else throw new Error("line: before split after idle write slim halfcheck");

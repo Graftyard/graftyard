@@ -81,6 +81,15 @@ spend() {
   echo unknown
 }
 over() { [ "$1" = unknown ] || python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$STOP"; }
+# The salvage (the chain's `onexit`) can run: SALVAGE_S set, none run yet, the child restored, and the step (`s`)
+# neither `halfcheck` nor `after`. It starts SALVAGE_MARGIN (8) dollars under STOP, so its halfcheck (about $5 to $8
+# at USD_PER_M=171, the lead's ruling, 2026-12-14) fits under the stop: `early` is a read past that once it can run.
+salvageable() {
+  [ -n "${SALVAGE_S:-}" ] && [ ! -f "$K/row/salvage.done" ] && [ "${s:-}" != halfcheck ] && [ "${s:-}" != after ] &&
+    grep -q '"split":{"dropped"' "$K/row/cal.jsonl" 2>/dev/null
+}
+salvage_at() { python3 -c 'import sys; print(round(float(sys.argv[1]) - float(sys.argv[2]), 2))' "$STOP" "${SALVAGE_MARGIN:-8}"; }
+early() { [ "$1" != unknown ] && salvageable && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$(salvage_at)"; }
 step_max() {
   local o; o=$(echo ",${STEP_MAX:-}," | grep -o ",$1=[0-9]*," | tr -dc 0-9); [ -n "$o" ] && { echo "$o"; return; }
   case $1 in
@@ -396,6 +405,12 @@ down)
   ;;
 spend) echo "\$$(spend)" ;;
 stub-ok) sleep 3 ;;
+# The salvage check at $0: `stub-dropped` writes drive.mjs's `MetaDropped` line, and `stub-slim` sets the stub's
+# spend to STUB_SPEND (999, over STOP) and waits STUB_SLEEP (600) seconds, so the chain's next read stops it during
+# the step, as a stop in the slim would.
+stub-dropped) echo '{"split":{"dropped":"2026-12-14T00:00:00Z","lead":0,"dbBytes":1,"min":1}}' >>"$K/row/cal.jsonl" ;;
+stub-slim) echo "${STUB_SPEND:-999}" >"$L/spend.stub"; sleep "${STUB_SLEEP:-600}" ;;
+stub-salvage) sleep 2; echo salvaged ;;
 stub-fail) sleep 3; exit 1 ;;
 stub-hang) sleep 3600 ;;
 # What a chain step's Node sees (the lead's $0 check for `ipv4first`): its NODE_OPTIONS and DNS order, to the step's out.
@@ -428,6 +443,27 @@ chain)
   onexit() {
     rc=$?
     [ -n "$cur" ] && kill -0 "$cur" 2>/dev/null && killtree "$cur"
+    # A stop after the child restored (`MetaDropped`, as drive.mjs's `split` line names it) keeps the split's result:
+    # `salvage` runs `halfcheck` over what has moved before `down` (the lead's ruling, 2026-12-14), for at most
+    # SALVAGE_S seconds and killed by a read over STOP, as a step is. Not once `halfcheck` or `after` has started: the
+    # check already ran or is the step stopped. Any other exit tears down at once. SALVAGE_S unset: no salvage.
+    # SALVAGE_STEP (STUB=1's $0 check) runs another step. A signal during it ends the salvage, not the teardown.
+    if [ ! -f "$L/down.done" ] && [ "$rc" = 3 ] && salvageable; then
+      mark "chain: salvage (halfcheck over the moved rows, at most $SALVAGE_S s) before teardown"
+      trap '[ -n "$cur" ] && killtree "$cur"' INT TERM
+      RUN7_ROOT=$root bash "$run" "${SALVAGE_STEP:-halfcheck}" >"$L/salvage.out" 2>&1 & cur=$!
+      t0=$(date +%s); t=$t0
+      while kill -0 "$cur" 2>/dev/null; do
+        sleep 5
+        [ $(( $(date +%s) - t0 )) -ge "$SALVAGE_S" ] && { mark "chain: salvage ran past $SALVAGE_S s, killed"; killtree "$cur"; break; }
+        if [ $(( $(date +%s) - t )) -ge "$CHECK_S" ]; then
+          t=$(date +%s); sp=$(spend); echo "during salvage: \$$sp" | ts >>"$L/spend.log"
+          over "$sp" && { mark "STOP: spend \$$sp during the salvage (stop \$$STOP), killed"; killtree "$cur"; break; }
+        fi
+      done
+      wait "$cur"; echo "exit $?" >>"$L/salvage.out"; cur=""
+      touch "$K/row/salvage.done"; mark "chain: salvage $(tail -n 1 "$L/salvage.out")"
+    fi
     if [ ! -f "$L/down.done" ]; then
       mark "chain: exit $rc, tearing down"
       RUN7_ROOT=$root bash "$run" down >"$L/down.out" 2>&1; echo "exit $?" >>"$L/down.out"
@@ -442,6 +478,7 @@ chain)
     if [ "$s" != down ]; then
       sp=$(spend); echo "before $s: \$$sp" | ts >>"$L/spend.log"
       over "$sp" && { mark "STOP: spend \$$sp before $s (stop \$$STOP)"; exit 3; }
+      early "$sp" && { mark "STOP: spend \$$sp before $s, past the salvage's \$$(salvage_at) (stop \$$STOP)"; exit 3; }
     fi
     mark "chain: $s"; RUN7_ROOT=$root bash "$run" "$s" >"$L/$s.out" 2>&1 & cur=$!
     t0=$(date +%s); t=$t0; sp0=${sp:-unknown}
@@ -452,6 +489,7 @@ chain)
       if [ $(( $(date +%s) - t )) -ge "$CHECK_S" ]; then
         t=$(date +%s); sp=$(spend); echo "during $s: \$$sp" | ts >>"$L/spend.log"
         over "$sp" && { mark "STOP: spend \$$sp during $s (stop \$$STOP), killed"; exit 3; }
+        early "$sp" && { mark "STOP: spend \$$sp during $s, past the salvage's \$$(salvage_at) (stop \$$STOP), killed"; exit 3; }
         if [ -n "$pg" ] && [ -z "$paged" ] && [ "$sp" != unknown ] && [ "$sp0" != unknown ] &&
           python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) - float(sys.argv[2]) > float(sys.argv[3]) else 1)' "$sp" "$sp0" "$pg"; then
           paged=1; mark "PAGE: $s at \$$(python3 -c 'import sys; print(round(float(sys.argv[1]) - float(sys.argv[2]), 2))' "$sp" "$sp0"), past \$$pg (150% of its plan); prefix \$$sp"
