@@ -4114,7 +4114,7 @@ where
                 let (i, _) = timer.take().expect("only a timer or an empty set ends the select without a try");
                 if passed(i) {
                     out.hedged = true;
-                    due = n - out.started;
+                    due = 1;
                 } else {
                     out.over_budget = true;
                 }
