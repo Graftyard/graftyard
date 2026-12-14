@@ -8,6 +8,8 @@
 set -a; . "$HOME/.env"; set +a
 : "${P:?P, the prefix of the row, is required}"
 export P M7W4=$HOME/.$P START='before|load'
+# IPv4 first, as run7.sh sets for the chain: the orb cannot route a Worker's IPv6 addresses (graft-m7full3).
+case " ${NODE_OPTIONS:-} " in *" --dns-result-order=ipv4first "*) ;; *) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--dns-result-order=ipv4first" ;; esac
 export GRAFT_EDGE=https://$P-edge.$CF_WORKERS_SUBDOMAIN.workers.dev GRAFT_TOOLS_EDGE=https://$P-tools-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
 O=$HOME/.cache/${P#graft-}/polls; mkdir -p "$O"
 EVERY=10000 node tests/m7/wp4/entrypoll.mjs "$O/entry.jsonl" >"$O/entrypoll.log" 2>&1 &

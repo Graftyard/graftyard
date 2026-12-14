@@ -23,6 +23,10 @@ export P=${P:-graft-m7w7}
 L=${L:-$HOME/.cache/${P#graft-}}; K=${K:-$HOME/.$P}; export L K M7W4=$K
 mkdir -p "$L" "$K/row"; chmod 700 "$K"
 export CARGO_INCREMENTAL=0
+# Every Node step (the load driver, row.mjs, the deploys, the pollers started with this environment) dials IPv4 first:
+# graft-m7full3's `before` died on ENETUNREACH when Node tried only a Worker's IPv6 addresses, which the orb cannot
+# route. Added to any NODE_OPTIONS already set.
+case " ${NODE_OPTIONS:-} " in *" --dns-result-order=ipv4first "*) ;; *) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--dns-result-order=ipv4first" ;; esac
 G=$root/target/release/graftyard
 STOP=${STOP:-9.5}; CHECK_S=${CHECK_S:-120}; ROW_MAX=${ROW_MAX:-21600}
 # BF-62's full row (`tests/m7/results/m7-wp4-bf62.md`, "The full row's rate and cost"; FRAME.md, "Operator decision,
@@ -204,7 +208,7 @@ ops)
 seed) node tests/m7/wp4/seed.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$SINK" "$K/app-ids" "$K/apps/apps-register.request.json" >"$L/seed.log" 2>&1; e=$?; tail -n 2 "$L/seed.log" | scrub | cut -c1-250; exit $e ;;
 pre1) for x in a1 a2 a3; do node tests/m7/wp4/push.mjs "$GRAFT_EDGE" "$K/row" $x pre1 || exit 1; done 2>&1 | tail -n 3 | cut -c1-250 ;;
 seedrows) node tests/m7/wp4/seedrows.mjs "${SEED_TARGET:-400000000}" >"$L/seedrows.log" 2>&1; e=$?; tail -n 2 "$L/seedrows.log" | scrub | cut -c1-250; exit $e ;;
-before|after|idle|write) node_row "$step" ;;
+before|after|idle|write) MARKS=$L/marks.log node_row "$step" ;;
 # BF-62's full row: the unloaded slim after `load`, with its idle-pace warning, then `MetaHalf` over every moved row.
 slim|halfcheck) MARKS=$L/marks.log node_row "$step" ;;
 follow)
@@ -394,6 +398,8 @@ spend) echo "\$$(spend)" ;;
 stub-ok) sleep 3 ;;
 stub-fail) sleep 3; exit 1 ;;
 stub-hang) sleep 3600 ;;
+# What a chain step's Node sees (the lead's $0 check for `ipv4first`): its NODE_OPTIONS and DNS order, to the step's out.
+stub-node) node -e 'const dns = require("node:dns"); console.log(JSON.stringify({ nodeOptions: process.env.NODE_OPTIONS, dnsOrder: dns.getDefaultResultOrder() }))' ;;
 chain)
   # Each step runs from a copy of this script taken now, so an edit during the run changes no step.
   # Once only: a supervisor that restarts the service (after a SIGKILL or an orb pause, which no trap sees) must not
