@@ -661,3 +661,11 @@ The lead brought four questions: how BF-87's vault side closes after vault10 to 
 - **BF-62's full-size row restarts on graft-m7full4 with a $140 stop,** again an exception to the $40 install day for this row only. graft-m7full3 seeded 7.02 GB members and then tore down before its load, about $24 spent, when the orb's IPv6 route failed the hook-sink read in `before`. The gate never ran, so that start does not count as a failed row of the gate. The harness fix is on main at `a8b83768`: every chain Node process dials IPv4 first, and a missing sink read reports "no baseline", never a pass.
 - **The row's plan, guard and abort stay as in the 2026-12-13 decision:** a site day first, `ABORT_AFTER_MIN=10`, the in-chain rolling guard, and teardown on any non-zero exit.
 - **Another full-size start needs the operator again.**
+
+### Operator decision, 2026-12-14, BF-62's full-size rows start without asking
+
+> "Just start the new runs when done"
+
+- **Each BF-62 full-size row now starts as soon as its fix and its $0 bed check pass,** without coming back to the operator first. Each row keeps a $140 stop, an exception to the $40 install day for that row only, with a site day first when the image changes, `ABORT_AFTER_MIN=10` and the in-chain rolling guard.
+- **The account's $180 hard stop still holds,** so at most one full-size row runs per UTC day.
+- **A row that fails on the same cause as the row before it stops the series:** the lead brings the analysis and a fix before the next row, and reports each row's result and spend to the operator.
