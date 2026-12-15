@@ -244,7 +244,7 @@ const plan: Milestone[] = [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
       ] },
       { title: 'Still to pass', items: [
-        'The metadata split at full size under 50 commands/s, every moved row checked. Every full-size run so far stopped itself under $40: the leader holds 50/s for several minutes, then slows. A cache fix is being tested at no cost, then another run' + row('BF-62'),
+        'The metadata split at full size under 50 commands/s, every moved row checked. Every full-size run so far stopped itself under $40: the leader holds 50/s for several minutes, then slows. A fix for the slowdown is being tested at no cost, then another run' + row('BF-62'),
         'A first write within 2 s after the metadata group sits idle: 2.7 to 4.2 s now, down from 5.4 s' + row('BF-62'),
         'Old objects deleted after the retention window, from the live log and the archive. All passed except one check on January 12: the archive\'s locked copies gone once their 35-day locks end' + row('BF-87'),
       ] },
