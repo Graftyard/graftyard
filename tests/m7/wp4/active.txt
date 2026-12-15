@@ -1,1 +1,1 @@
-standing: graft-m7full13 started 2026-12-15T21:27:45Z from main 443684f4, STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%; BF-62 budget $500 from m7full8)
+none: graft-m7full13 torn down 2026-12-15T21:45:51Z, empty read-back (siteday: site a front uploaded, then the API answered 10007 "Worker does not exist"; $0)
