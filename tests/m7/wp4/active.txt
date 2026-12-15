@@ -1,1 +1,1 @@
-standing: graft-m7full6 started 2026-12-15T00:03:01Z from main 7baa51ee, STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate)
+none: graft-m7full6 torn down 2026-12-15T01:44:51Z, empty read-back (early abort at 10 min, answered 88.4%: the leader's host, 22% slower seed than the fastest site; $28.03 at the last read)
