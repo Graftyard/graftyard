@@ -1,1 +1,1 @@
-standing: graft-m7full8 started 2026-12-15T15:45:47Z from main 289af3f8, STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%; FRAME.md waives the $180 day stop for this row)
+none: graft-m7full8 torn down 2026-12-15T17:23:04Z, empty read-back (load /start failed: clients 9 and 151 of 240 refused begin, no load ran; $25.88)
