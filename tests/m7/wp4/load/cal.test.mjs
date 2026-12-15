@@ -132,13 +132,14 @@ test("the next row's rolling guard takes each of its four lines at its boundary,
 
 test("the placement gate moves the group off a slow home or leader only", () => {
   // graft-m7full5's seed: site 0 at 9,281 ms against 3,329 and 2,584. Its home and leader: move to site 2, the fastest.
-  assert.deepEqual(placementGate({ 0: 9281, 1: 3329, 2: 2584 }, 0, 0), { slow: [0], fastest: 2, move: 2 });
-  // A slow site that neither homes nor leads the group stays where it is; so does the group when no site is slow.
-  assert.deepEqual(placementGate({ 0: 2600, 1: 9281, 2: 3300 }, 0, 2), { slow: [1], fastest: 0, move: null });
-  assert.equal(placementGate({ 0: 2879, 1: 2514, 2: 3026 }, 0, 0).move, null);
-  // Over twice the others' median, not at it: 6,000 against a median of 3,000 is not slow; 6,001 is.
-  assert.deepEqual(placementGate({ 0: 6000, 1: 2000, 2: 4000 }, 0, 0).slow, []);
-  assert.deepEqual(placementGate({ 0: 6001, 1: 2000, 2: 4000 }, 1, 0), { slow: [0], fastest: 1, move: 1 });
+  assert.deepEqual(placementGate({ 0: 9281, 1: 3329, 2: 2584 }, 0, 0), { slow: [0, 1], fastest: 2, move: 2 });
+  // graft-m7full6's: site 0, the home, 22% over site 1, moves there; site 2 is slow too but neither homes nor leads.
+  assert.deepEqual(placementGate({ 0: 3916, 1: 3196, 2: 5327 }, 0, null), { slow: [0, 2], fastest: 1, move: 1 });
+  // graft-m7full4's, the row that held: site 0, 14.6% over site 1, stays.
+  assert.deepEqual(placementGate({ 0: 2883, 1: 2515, 2: 3034 }, 0, 0), { slow: [2], fastest: 1, move: null });
+  // 15% over the fastest is not slow; past it is.
+  assert.equal(placementGate({ 0: 2300, 1: 2000, 2: 2000 }, 0, 0).move, null);
+  assert.equal(placementGate({ 0: 2301, 1: 2000, 2: 2100 }, 0, 0).move, 1);
 });
 
 test("the slim's share and projected spend", () => {

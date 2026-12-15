@@ -3,7 +3,7 @@
 // minute against graft-m7full4's 1,000, and the edge shed a quarter of the calls. Run between `seedrows` and `before`:
 //   - each site's batch p50 from seedrows' own files (`<row>/seedrows.<site>`, the third field, the batch's ms; 0 is a
 //     top-up batch, not timed), and the group's home and leader from the voters' `/status`;
-//   - `placementGate` (load/plan.mjs): a site is slow when its p50 is over twice the median of the others';
+//   - `placementGate` (load/plan.mjs): a site is slow when its p50 is over 15% above the fastest site's;
 //   - a slow home or leader: the group is re-homed on the fastest site by the planned move (`/move` on the leader with
 //     the same sites and the new home, as tests/am1/runs/transfer.mjs does): `Home` commits the config's new home,
 //     then `Transfer` (or the core's own hand-off to the home) moves leadership, then `Done`. The home stays enabled.
