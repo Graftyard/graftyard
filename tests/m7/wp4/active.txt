@@ -1,1 +1,1 @@
-standing: graft-m7full9 started 2026-12-15T17:39:12Z from main 5a9ecc2f, STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%; BF-62 budget $500 from m7full8)
+none: graft-m7full9 torn down 2026-12-15T17:51:05Z, empty read-back (install: edgecheck got no answer three times in 30 s, nothing reached the edge; $0)
