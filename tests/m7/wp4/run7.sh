@@ -50,6 +50,8 @@ scrub() { sed -e "s/$CLOUDFLARE_ACCOUNT_ID/<acct>/g" -e "s/$SUB/<sub>/g" -e "s/$
 store() { [ -s "$K/store" ] || api /secrets_store/stores | jq -r '.result[0].id' >"$K/store"; cat "$K/store"; }
 tag() { cat "$K/tag" 2>/dev/null || echo none; }
 # A first Worker deploy can upload and then read the new Worker back as 10007 ("does not exist"); a second converges
+# (graft-m7full13's site a front, in `siteday`). Every deploy in setup runs under it, the site day too: before genesis
+# the same scripts and config again change nothing that ran (`tests/m7/wp7/m7b.sh`, `site_day`).
 # (`tests/m7/wp7/m7b.sh`). Hit at `tools` in run 12 and at `ops` in the fourth calibration row's first start.
 twice() { "$@" && return 0; sleep 20; "$@"; }
 # `wrangler secret put` reads the value from stdin, so each `twice` try opens the file again.
@@ -158,21 +160,21 @@ appsinit)
   [ -f "$K/apps/apps-claims.request.json" ]
   ;;
 siteday)
-  timeout 900 node workers/site/deploy.mjs "$K/sites.json" --skip-build --anchor "$K/install.toml" --image "$(cat "$K/image")" --ssh-off --test-faults \
+  twice timeout 900 node workers/site/deploy.mjs "$K/sites.json" --skip-build --anchor "$K/install.toml" --image "$(cat "$K/image")" --ssh-off --test-faults \
     --insights "$(store)/$P-INSIGHTS_APP_KEY_A" --edge-origin "$GRAFT_EDGE" --var GRAFTYARD_SPLIT_KEEP=1 --var GRAFTYARD_LAST_PUSH=1 \
     ${SHARD_INSTANCE:+--var "SHARD_INSTANCE=$SHARD_INSTANCE"} >"$L/siteday.log" 2>&1; e=$?
   tail -n 3 "$L/siteday.log" | scrub | cut -c1-250; [ $e = 0 ] || exit $e
   # F334's calibration row (`tests/m7/results/f334-front-plan.md`): FRONTS=1 deploys each site's `<site>-front` script
   # in the same site day, before the edge binds them (`genesis` and `ops` pass `--fronts`), at FRONT_WINDOW_MS if set.
   if [ -n "${FRONTS:-}" ]; then
-    timeout 900 node workers/groupfront/deploy.mjs "$K/sites.json" --test-faults ${FRONT_WINDOW_MS:+--var "FRONT_WINDOW_MS=$FRONT_WINDOW_MS"} \
+    twice timeout 900 node workers/groupfront/deploy.mjs "$K/sites.json" --test-faults ${FRONT_WINDOW_MS:+--var "FRONT_WINDOW_MS=$FRONT_WINDOW_MS"} \
       >"$L/fronts.log" 2>&1 || { tail -n 5 "$L/fronts.log" | scrub; exit 1; }
     echo "fronts deployed: $(jq -r '[.[] | select(.link.https == null) | .script + "-front"] | join(" ")' "$K/sites.json")"
   fi
   ;;
 genesis)
   (cd "$K" && "$G" --config install.toml genesis --out genesis.unsigned --release-key release.pub --offline-keys && "$G" sign genesis.unsigned --out genesis.signed --key customer.key) 2>&1 | tail -n 2 || exit 1
-  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" ${EDGE_VARS:+$EDGE_VARS} >"$L/edge.log" 2>&1 || { tail -n 5 "$L/edge.log" | scrub; exit 1; }
+  twice timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" ${EDGE_VARS:+$EDGE_VARS} >"$L/edge.log" 2>&1 || { tail -n 5 "$L/edge.log" | scrub; exit 1; }
   echo "edge deployed"
   ;;
 install)
@@ -218,7 +220,7 @@ mint)
   ;;
 ops)
   twice node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
-  timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" ${EDGE_VARS:+$EDGE_VARS} >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
+  twice timeout 900 node tests/m1/integ/deploy-edge.mjs "$K/sites.json" "$P-edge" --test-faults ${FRONTS:+--fronts} --anchor "$K/install.toml" --genesis-signed "$K/genesis.signed" --ops "$P-ops" --var "FORMATS_ENABLED=$(cat "$K/formats.txt")" ${EDGE_VARS:+$EDGE_VARS} >"$L/edge-ops.log" 2>&1 || { tail -n 5 "$L/edge-ops.log" | scrub; exit 1; }
   edgecheck || exit 1
   echo "ops and the edge with --ops deployed"
   ;;
