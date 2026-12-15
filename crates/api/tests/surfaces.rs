@@ -1727,7 +1727,12 @@ fn rest_issue_comment_create_renders_the_issue_comment() {
             self.1.set(self.1.get() + 1);
             graftyard_fold::store::Read::get(self.0, t, k)
         }
-        fn scan(&self, t: &str, from: &[graftyard_fold::Val], n: usize) -> Vec<(graftyard_fold::Key, Vec<graftyard_fold::Val>)> {
+        fn scan(
+            &self,
+            t: &str,
+            from: &[graftyard_fold::Val],
+            n: usize,
+        ) -> Vec<(graftyard_fold::Key, Vec<graftyard_fold::Val>)> {
             let rows = graftyard_fold::store::Read::scan(self.0, t, from, n);
             self.1.set(self.1.get() + rows.len().max(1));
             rows
@@ -1742,8 +1747,11 @@ fn rest_issue_comment_create_renders_the_issue_comment() {
     };
     let few = reads(&mut c);
     for k in 0..300 {
-        c.commit(WRITER, plan_create_issue_comment(&c.repo(0, &h, &dir), "1", &json!({ "body": format!("{k}") })).unwrap())
-            .unwrap();
+        c.commit(
+            WRITER,
+            plan_create_issue_comment(&c.repo(0, &h, &dir), "1", &json!({ "body": format!("{k}") })).unwrap(),
+        )
+        .unwrap();
     }
     assert_eq!(reads(&mut c), few, "a comment's 201 reads as many rows on an issue of 300 comments as of 3");
     let forbidden = render_err(&render(1), &IssueErr::Forbidden).reply();
