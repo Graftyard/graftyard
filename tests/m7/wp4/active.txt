@@ -1,1 +1,1 @@
-none: graft-m7full3 torn down 2026-12-14T01:19:32Z, empty read-back (before step exit 1, orb network error; the load never started)
+standing: graft-m7full7 started 2026-12-15T01:52:17Z from main 6cafdbfc, STOP 150 (salvage at 142, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%)
