@@ -696,3 +696,12 @@ The lead brought four questions: how BF-87's vault side closes after vault10 to 
 
 - **graft-m7full8 starts at once on 2026-12-15** instead of at 00:00Z on 2026-12-16, from main with `comment-by-id` (`aed0f186`, `tests/m7/results/bf62-m7full7.md`), at 50 commands/s with its $160 stop and salvage at $152. That waives the account's $180 hard stop and $200 limit for 2026-12-15 and this row only: the day already carried about $59, so it ends at about $195 to $220.
 - **Every later day returns to the $180 hard stop and the $200 limit.**
+
+### Operator decision, 2026-12-15, $500 for BF-62's full-size rows
+
+> "yes, have $500 for this effort even. GET IT BUILT AND DONE. NO MORE WAITING"
+
+- **BF-62's full-size rows have $500 from graft-m7full8 on,** counted by each row's final spend, graft-m7full8's included. Inside it the account's $180 hard stop, its $200 limit and the one-row-a-day rule do not hold a row back: the next row starts as soon as its fix is on main and the row before it is torn down.
+- **Each row keeps its own stop of $160, with salvage at $152.** A row whose stop would carry the total past $500 does not start; the lead brings the operator the result instead.
+- **A row that fails on the same cause as the row before it stops the series for a lead analysis,** as before. A fix to a new cause goes straight to the next row.
+- **Days and spend outside BF-62's rows keep the $180 hard stop and the $200 limit.**
