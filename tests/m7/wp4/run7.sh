@@ -52,6 +52,8 @@ tag() { cat "$K/tag" 2>/dev/null || echo none; }
 # A first Worker deploy can upload and then read the new Worker back as 10007 ("does not exist"); a second converges
 # (`tests/m7/wp7/m7b.sh`). Hit at `tools` in run 12 and at `ops` in the fourth calibration row's first start.
 twice() { "$@" && return 0; sleep 20; "$@"; }
+# `wrangler secret put` reads the value from stdin, so each `twice` try opens the file again.
+putsecret() { local f=$1; shift; wrangler secret put "$@" <"$f"; }
 # `inbound-bound`'s edge-first read-back (`decisions/DECISIONS.md`): the deployed edge's own reading of a member's shed
 # `/commit` (`/_bed/commit_shed`): four waits of 250 ms on the same member, then 503 `Retry-After: 1`, an Agent write's
 # 429 and an Agent push's `ng`. The sites carry the member half from `sites` on, but serve no client call until
@@ -130,7 +132,7 @@ build)
   echo "built $(tag): cli, site (test-faults), $P-gitshard"
   ;;
 push)
-  (cd tests/m0 && timeout 900 sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx wrangler containers push "$P-gitshard:$(tag)") >"$L/push.log" 2>&1 || { tail -n 5 "$L/push.log" | scrub; exit 1; }
+  (cd tests/m0 && twice timeout 900 sudo -n -E env "PATH=$PATH" "HOME=$HOME" npx wrangler containers push "$P-gitshard:$(tag)") >"$L/push.log" 2>&1 || { tail -n 5 "$L/push.log" | scrub; exit 1; }
   dg=$(grep -o 'sha256:[0-9a-f]*' "$L/push.log" | tail -1); [ -n "$dg" ] || { echo "no digest"; exit 1; }
   echo "registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/$P-gitshard@$dg" >"$K/image"; echo "pushed ${dg:0:20}"
   ;;
@@ -176,7 +178,7 @@ genesis)
 install)
   # `install` goes on to precreate shards, which this row does not want (bed.mjs creates them on first use): it is
   # stopped once the genesis committed.
-  (cd tests/m0 && wrangler secret put BED_TOKEN --name "$P-edge" <"$K/bed.token") >/dev/null 2>&1 || { echo "BED_TOKEN not set"; exit 1; }
+  (cd tests/m0 && twice putsecret "$K/bed.token" BED_TOKEN --name "$P-edge") >"$L/bedtoken.log" 2>&1 || { echo "BED_TOKEN not set"; tail -n 5 "$L/bedtoken.log" | scrub; exit 1; }
   sleep 15
   edgecheck || exit 1
   # F334 row (3)'s first try: the genesis POST answered an empty 404 that the edge never logged, and the same commit
@@ -201,8 +203,8 @@ apps)
   ;;
 tools)
   SITES=$K/sites.json GENESIS=tests/m1/wp7/genesis.json EDGES=$P-tools-edge twice node tests/m1/wp7/deploy-edge.mjs >"$L/toolsedge.log" 2>&1 || { tail -n 5 "$L/toolsedge.log" | scrub; exit 1; }
-  (cd tests/m1/wp7/.gen && wrangler secret put TOKEN -c "$P-tools-edge.jsonc" <"$K/tools.token") 2>&1 | tail -n 1
-  # `twice`, as every other deploy here: graft-m7full10's upload went through and the API then answered "This Worker does
+  (cd tests/m1/wp7/.gen && twice putsecret "$K/tools.token" TOKEN -c "$P-tools-edge.jsonc") >"$L/toolstoken.log" 2>&1 || { echo "tools TOKEN not set"; tail -n 5 "$L/toolstoken.log" | scrub; exit 1; }
+  # Every Cloudflare call in setup runs under `twice` and fails the step on its own exit code: graft-m7full10's upload went through and the API then answered "This Worker does
   # not exist on your account" (10007) for the same script.
   (cd tests/m7/wp4/hooksink && twice wrangler deploy -c wrangler.json --name "$P-hooksink") >"$L/hooksink.log" 2>&1 || { tail -n 5 "$L/hooksink.log" | scrub; exit 1; }
   echo "tools edge and hook sink deployed"
