@@ -80,10 +80,11 @@ pub trait Family: 'static {
     fn memo(_fold: &Self::Fold) -> (usize, usize) {
         (0, 0)
     }
-    /// Test installs: the fold's stored reads SQLite ran and those its read memos answered (`/stats` `foldReads`).
+    /// Test installs, per tier (core, then metadata): the stored reads SQLite ran, those the read memo answered, those
+    /// it had no room to keep, and the rows and bytes it holds now (`/stats` `foldReads`).
     #[cfg(feature = "test-faults")]
-    fn fold_reads(_fold: &Self::Fold) -> (u64, u64) {
-        (0, 0)
+    fn fold_reads(_fold: &Self::Fold) -> Vec<[u64; 5]> {
+        Vec::new()
     }
     /// The fold keeps its own tables beside the log (`crate::tier`): restore does not replay the log into a second
     /// fold to compare, which would write those tables; a tier refuses an entry out of order instead.
@@ -1025,9 +1026,14 @@ impl Family for Repo {
         (c.0 + m.0, c.1 + m.1)
     }
     #[cfg(feature = "test-faults")]
-    fn fold_reads(fold: &git::repo::RepoFold) -> (u64, u64) {
-        let (c, m) = (crate::tier::handle(&*fold.core).read_counts(), crate::tier::handle(&*fold.meta).read_counts());
-        (c.0 + m.0, c.1 + m.1)
+    fn fold_reads(fold: &git::repo::RepoFold) -> Vec<[u64; 5]> {
+        [&*fold.core, &*fold.meta]
+            .map(|t| {
+                let h = crate::tier::handle(t);
+                let ((sql, memo, full), (rows, bytes)) = (h.read_counts(), h.memo_size());
+                [sql, memo, full, rows as u64, bytes as u64]
+            })
+            .into()
     }
     /// Feeds the activity feed's ring each applied entry (`crate::feed`), stores what it took in the input's
     /// transaction (`crate::feedrows`), and marks a gap or an install, which stop the member following until it

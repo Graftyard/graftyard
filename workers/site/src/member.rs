@@ -3284,8 +3284,12 @@ impl<F: Family> Routes<F> {
                 // member's handles opened, beside the events applied (`applySteps`' third column) a driver divides by.
                 let reads = self.host.core.borrow().as_ref().map(|c| F::fold_reads(&c.m.group_fold().fold));
                 let events: u64 = s.apply_steps.iter().map(|x| u64::from(x.2)).sum();
-                v["foldReads"] =
-                    json!({ "sql": reads.map(|r| r.0), "memo": reads.map(|r| r.1), "eventsSinceReset": events });
+                // `full`: SQLite reads the memo had no room to keep (`crate::tier::MEMO_ROWS`); `tiers`: each tier's
+                // [sql, memo, full, memo rows, memo bytes], core then metadata, so a driver sees which memo filled.
+                let t = reads.unwrap_or_default();
+                let sum = |i: usize| t.iter().map(|x| x[i]).sum::<u64>();
+                v["foldReads"] = json!({ "sql": sum(0), "memo": sum(1), "full": sum(2), "tiers": t,
+                    "memoIsolateBytes": crate::tier::memo_isolate_bytes(), "eventsSinceReset": events });
                 // The counted bytes' high-water since the last `high=1` read (`Host::mark_mem`), and now; `high=1`
                 // starts the next one from now, so each 2 s sample shows the peak of the seconds since the one before.
                 v["memHigh"] = json!(s.mem_high);
