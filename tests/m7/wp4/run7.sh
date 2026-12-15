@@ -202,7 +202,9 @@ apps)
 tools)
   SITES=$K/sites.json GENESIS=tests/m1/wp7/genesis.json EDGES=$P-tools-edge twice node tests/m1/wp7/deploy-edge.mjs >"$L/toolsedge.log" 2>&1 || { tail -n 5 "$L/toolsedge.log" | scrub; exit 1; }
   (cd tests/m1/wp7/.gen && wrangler secret put TOKEN -c "$P-tools-edge.jsonc" <"$K/tools.token") 2>&1 | tail -n 1
-  (cd tests/m7/wp4/hooksink && wrangler deploy -c wrangler.json --name "$P-hooksink") >"$L/hooksink.log" 2>&1 || { tail -n 5 "$L/hooksink.log" | scrub; exit 1; }
+  # `twice`, as every other deploy here: graft-m7full10's upload went through and the API then answered "This Worker does
+  # not exist on your account" (10007) for the same script.
+  (cd tests/m7/wp4/hooksink && twice wrangler deploy -c wrangler.json --name "$P-hooksink") >"$L/hooksink.log" 2>&1 || { tail -n 5 "$L/hooksink.log" | scrub; exit 1; }
   echo "tools edge and hook sink deployed"
   ;;
 mint)
