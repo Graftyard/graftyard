@@ -218,7 +218,7 @@ seed) node tests/m7/wp4/seed.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$SINK" "
 pre1) for x in a1 a2 a3; do node tests/m7/wp4/push.mjs "$GRAFT_EDGE" "$K/row" $x pre1 || exit 1; done 2>&1 | tail -n 3 | cut -c1-250 ;;
 seedrows) node tests/m7/wp4/seedrows.mjs "${SEED_TARGET:-400000000}" >"$L/seedrows.log" 2>&1; e=$?; tail -n 2 "$L/seedrows.log" | scrub | cut -c1-250; exit $e ;;
 # BF-62's pre-load placement gate (`tests/m7/wp4/placement.mjs`; the lead's ruling, 2026-12-14): a site whose
-# seedrows batch p50 is over twice the others' median, when it is the group's home or leader, hands both to the
+# seedrows batch p50 is over 15% above the fastest site's, when it is the group's home or leader, hands both to the
 # fastest site by the planned move, or a SLOW-SITE mark says why not; it never fails the row.
 placement) MARKS=$L/marks.log node tests/m7/wp4/placement.mjs >"$L/placement.log" 2>&1; tail -n 1 "$L/placement.log" | scrub | cut -c1-300 ;;
 before|after|idle|write) MARKS=$L/marks.log node_row "$step" ;;
