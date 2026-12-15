@@ -46,7 +46,7 @@ impl DurableObject for GroupFront {
         #[cfg(not(feature = "test-faults"))]
         let window = front::FRONT_WINDOW;
         let batch = front::Batch::new(env.clone(), sites.clone(), window);
-        GroupFront { state, env, sites, batch, bound: Rc::default() }
+        GroupFront { state, env, sites, batch, bound: Rc::new(ClientBound::front()) }
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -68,7 +68,16 @@ impl DurableObject for GroupFront {
                 };
                 gated(&self.bound, "/commit", true, shed, commit).await
             }
-            (Method::Get, "/front/stats") => Response::from_json(&self.bound.sample(graftyard_lookup::now_ms())),
+            (Method::Get, "/front/stats") => {
+                #[allow(unused_mut)]
+                let mut v = self.bound.sample(graftyard_lookup::now_ms());
+                // The isolate's wasm memory, a high-water mark (`front-bound`'s bytes a held call).
+                #[cfg(target_arch = "wasm32")]
+                {
+                    v["wasmMemMb"] = (core::arch::wasm32::memory_size::<0>() as f64 * 65_536.0 / 1e6).into();
+                }
+                Response::from_json(&v)
+            }
             #[cfg(feature = "test-faults")]
             (Method::Post, "/front/abort") => {
                 abort(&self.state, "graftyard group front abort");
@@ -95,7 +104,7 @@ fn abort(state: &State, why: &str) {
 
 /// The script's own fetch: nothing but its class is served, except on a test install `POST /front/abort?chain=C`,
 /// which resets chain C's front on every site this script binds (`GROUPFRONT` and any `GROUPFRONT_<n>`), the front
-/// bed's reset every 30 s (`tests/frontbed/run.sh`).
+/// bed's reset every 30 s (`tests/frontbed/run.sh`), and `GET /front/stats?chain=C`.
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     #[cfg(feature = "test-faults")]
@@ -112,6 +121,17 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             }
         }
         return Response::from_json(&serde_json::json!({ "reset": reset }));
+    }
+    // Test installs: `GET /front/stats?chain=C&site=N` answers site N's front of chain C's `/front/stats` (its client
+    // bound and its isolate's wasm memory) through `GROUPFRONT_<N>`, or this script's own with no such binding: the
+    // front bed's read of `front-bound`'s bytes a held call.
+    #[cfg(feature = "test-faults")]
+    if req.method() == Method::Get && req.path() == "/front/stats" {
+        let url = req.url()?;
+        let q = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned()).unwrap_or_default();
+        let ns =
+            env.durable_object(&format!("GROUPFRONT_{}", q("site"))).or_else(|_| env.durable_object("GROUPFRONT"))?;
+        return ns.get_by_name(&format!("front:{}", q("chain")))?.fetch_with_str("https://front/front/stats").await;
     }
     let _ = (req, env);
     Response::error("not found", 404)

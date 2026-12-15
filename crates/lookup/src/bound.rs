@@ -58,9 +58,19 @@ pub struct ClientBound {
     /// reset object uses the constants again.
     #[cfg(feature = "test-faults")]
     knob: Cell<Option<(u64, u32)>>,
+    /// A group front's bound (`ClientBound::front`): INBOUND_MAX whatever the drain.
+    memory_only: bool,
 }
 
 impl ClientBound {
+    /// A group front's bound (`decisions/DECISIONS.md`, "`front-bound`"): INBOUND_MAX open calls, the memory bound
+    /// alone. INBOUND_HOLD × drain assumes a call ends by COMMIT_RECEIPT, as a member's does; a front call waits for
+    /// its command's outcome, up to FRONT_WAIT, while the leader behind it still has room (graft-m7full12). The leader's
+    /// own bound and admission still shed what it cannot take.
+    pub fn front() -> ClientBound {
+        ClientBound { memory_only: true, ..ClientBound::default() }
+    }
+
     /// Test installs, F334's `leader-drain` A/B row: the bound's hold and floor from now, or the constants with `None`.
     #[cfg(feature = "test-faults")]
     pub fn set_knob(&self, knob: Option<(u64, u32)>) {
@@ -69,6 +79,9 @@ impl ClientBound {
 
     /// The bound at `now`: `inbound_limit` of the drain, at a test install's knob when one is set.
     fn limit(&self, now: u64) -> u32 {
+        if self.memory_only {
+            return INBOUND_MAX;
+        }
         #[cfg(feature = "test-faults")]
         if let Some((hold, floor)) = self.knob.get() {
             return limit_at(self.drain(now), hold, floor);
@@ -239,6 +252,25 @@ mod tests {
         assert_eq!(b.open.get(), 0, "released when the caller goes away");
         // The calls just answered are the next seconds' drain.
         assert!(b.drain(super::now() + 1_000) > 0.0);
+    }
+
+    /// A front's bound is INBOUND_MAX at any drain: graft-m7full12's front shed at 256 open with a drain of about 85
+    /// calls a second while its leader had room, and a member's bound at that drain is still 256.
+    #[test]
+    fn a_fronts_bound_is_the_memory_bound_at_any_drain() {
+        let f = Rc::new(ClientBound::front());
+        let now = 50_000;
+        for sec in 40..50u64 {
+            for _ in 0..85 {
+                f.answer(sec * 1_000);
+            }
+        }
+        assert_eq!(inbound_limit(f.drain(now)), INBOUND_FLOOR, "a member at this drain");
+        let held: Vec<_> = (0..INBOUND_MAX).map(|_| ClientBound::enter(&f, "/commit", now).ok().unwrap()).collect();
+        assert_eq!(f.sample(now)["limit"], INBOUND_MAX);
+        assert!(ClientBound::enter(&f, "/commit", now).is_err(), "past INBOUND_MAX");
+        drop(held);
+        assert!(ClientBound::enter(&f, "/commit", now).is_ok());
     }
 
     /// A shed names itself once a second, with the sheds the lines between left unnamed.

@@ -17293,3 +17293,24 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 `tests/m7/wp4/load/stub.sh` passes through `run7.sh cal` with the changed driver.
 
 **Flip.** If a row starts short and its offered rate falls below the plan, or the failed share grows past 2%, the refusals are not isolated. Find their cause before adding more retries.
+
+### `front-bound`: a group front admits up to INBOUND_MAX open calls at any drain, 2026-12-15
+
+**Status.** Built at $0 on the lead's ruling of 2026-12-15 (T-01a17bda), after graft-m7full12 (`tests/m7/results/bf62-m7full12.md`). `crates/lookup/src/bound.rs` (`ClientBound::front`) and `workers/groupfront/src/lib.rs`. The member's bound is unchanged. It takes no format version, R number or BF/LF row.
+
+**Decision.** A `GroupFront` counts its open `/front/commit` calls under `inbound-bound` as before, and sheds a new one with the same answer, but its limit is INBOUND_MAX (640) at any drain. It no longer uses `max(INBOUND_FLOOR, INBOUND_HOLD × drain)`. The leader's own `inbound-bound` and admission are unchanged, so a command the front passes that the leader cannot take is still shed there, with the same shapes.
+
+**Why.** graft-m7full12's early abort fired at 81.7% answered: 8,026 shed 503s, every one `group front: overloaded`. Site c's front logged `inbound shed /commit: 256 client handlers open at limit 256` from the load's second minute on, 400 to 2,000 sheds a minute. The leader behind it held 12 to 18 client handlers, an admission queue of 0 to 31, and `pressure` false; it shed nothing. Its commit p50 was 1.13 to 1.88 s, past COMMIT_HOLD (1 s), so most commands answered `admitted` and the front held each call until its ticket resolved: the front's call wall p50 was 2.0 to 3.2 s. At a drain of about 85 calls a second the front's limit stayed at the 256 floor, below the 220 to 280 calls that drain holds at that wall. graft-m7full7's front did the same from 03:11, once its leader's commit p50 passed 1 s (wall p50 2.3 to 3.1 s).
+
+INBOUND_HOLD × drain is Little's law for a call that ends by COMMIT_RECEIPT (2 s), past which the edge asks by request id. A member's call does. A front's call does not: the front does the asking itself, and the edge waits up to FRONT_WAIT (61 s). So for a front the drain term measures nothing about memory or the leader, and only memory bounds it.
+
+**Sizing.** INBOUND_MAX was sized for a member: 64 MB of base and 100 KB a handler (`inbound-bound`). The front bed measured a front's own cost at 23 to 26 KB of wasm memory a held call: the front isolate's `wasmMemMb` went from 1.3 MB idle to 9.7 MB at 361 open `/front/commit` calls, and four runs at 50, 272, 326 and 361 open read 24.9, 23.9, 25.7 and 23.2 KB a call [measured, `tests/frontbed/held.mjs`]. At that slope 640 open is about 16 MB, so INBOUND_MAX's 100 KB a handler holds about four times over [inference]. The bed held no more than 361 at once: past that the edge's read before each command was shed by the members (`every member asked shed the read`), so no front call opened for it. `wasmMemMb` counts the Rust heap and not a call's JavaScript objects, so the whole isolate's cost a call is above this figure [unverified]. The front script runs only `GroupFront` objects (`<site>-front`), one per repository group a site's edges sent a command to, so its isolate holds no member, cache or log.
+
+**What it beat.**
+- **A front hold of FRONT_WAIT.** `max(256, 61 s × drain)` reaches INBOUND_MAX at about 11 calls a second, so it is INBOUND_MAX in practice with one more name.
+- **Keeping the drain rule and raising the floor.** Any floor below INBOUND_MAX sheds a slower leader's backlog in the front while the leader has room, which is what failed here.
+- **A larger bound than INBOUND_MAX.** That needs a measured front isolate under load, not one bed read.
+
+**Evidence.** `crates/lookup/src/bound.rs`, `a_fronts_bound_is_the_memory_bound_at_any_drain`: at a drain of 85 a second a member's bound is 256 and a front takes 640 calls and sheds the 641st. The front bed (`tests/frontbed/held.mjs` on `tests/frontbed/run.sh up`, the leader's apply slowed with `/stats?disk=`): every front reported `limit` 640 at a drain of 0 to 16 a second, and no front shed a call in four runs of 640 to 900 POSTs, against the 256 a member's bound gives at that drain.
+
+**Flip.** A front isolate reset on memory, or a front's `wasmMemMb` past 100 MB on a row: the bound comes down by the measured bytes a call. Or a leader that its fronts drive into its own shed while the front's limit is at INBOUND_MAX: the front then holds the leader's backlog for nothing, and the front's bound should follow the leader's answer instead.
