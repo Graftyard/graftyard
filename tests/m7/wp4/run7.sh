@@ -56,12 +56,16 @@ twice() { "$@" && return 0; sleep 20; "$@"; }
 # `/commit` (`/_bed/commit_shed`): four waits of 250 ms on the same member, then 503 `Retry-After: 1`, an Agent write's
 # 429 and an Agent push's `ng`. The sites carry the member half from `sites` on, but serve no client call until
 # `install`'s genesis, which runs only after this passes; `ops` redeploys the edge and checks again.
+# graft-m7full9 failed it three times in 30 s right after `install`'s `secret put BED_TOKEN` made a new edge version,
+# with nothing the edge logged and no status kept: it now tries for about 3 minutes and names each failed answer.
 edgecheck() {
-  local v want='{"waits":[250,250,250,250,null],"human":[503,"1"],"agent":[429,"1"],"push":"agent admission full, retry after 1s","done":true}'
-  for _ in 1 2 3; do
-    v=$(curl -s -m 30 -H "x-bed-token: $(cat "$K/bed.token")" "$GRAFT_EDGE/_bed/commit_shed" | jq -cS 'del(.error)' 2>/dev/null)
-    [ "$v" = "$(echo "$want" | jq -cS .)" ] && { echo "edgecheck: the edge takes a shed /commit as overloaded"; return 0; }
-    sleep 10
+  local v r want='{"waits":[250,250,250,250,null],"human":[503,"1"],"agent":[429,"1"],"push":"agent admission full, retry after 1s","done":true}'
+  for k in 1 2 3 4 5 6 7 8 9; do
+    r=$(curl -s -m 30 -w '\n%{http_code}' -H "x-bed-token: $(cat "$K/bed.token")" "$GRAFT_EDGE/_bed/commit_shed")
+    v=$(echo "$r" | sed '$d' | jq -cS 'del(.error)' 2>/dev/null)
+    [ "$v" = "$(echo "$want" | jq -cS .)" ] && { echo "edgecheck: the edge takes a shed /commit as overloaded (try $k)"; return 0; }
+    echo "edgecheck try $k: HTTP $(echo "$r" | tail -1), $(echo "$r" | sed '$d' | tr -d '\n' | cut -c1-160)"
+    sleep 20
   done
   echo "edgecheck: the edge does not take a shed /commit as overloaded: ${v:-no answer}"; return 1
 }
