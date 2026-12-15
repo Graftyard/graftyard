@@ -1,1 +1,1 @@
-standing: graft-m7full11 started 2026-12-15T18:13:37Z from main b9c6bc22, STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%; BF-62 budget $500 from m7full8)
+none: graft-m7full11 torn down 2026-12-15T18:25:05Z, empty read-back (sites: site c latency probe refused workers.dev enable, 500 10013 on all 3 tries; $0)
