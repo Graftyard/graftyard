@@ -192,9 +192,10 @@ struct Inner {
     /// Test installs and the leaderprof bed: whether reads use the memo (`set_memo`).
     #[cfg(feature = "test-faults")]
     memo_on: bool,
-    /// Test installs: stored reads that ran in SQLite, and those the memo answered (`/stats` `foldReads`).
+    /// Test installs: stored reads that ran in SQLite, those the memo answered, and those it had no room to keep
+    /// (`/stats` `foldReads`).
     #[cfg(feature = "test-faults")]
-    counts: std::cell::Cell<(u64, u64)>,
+    counts: std::cell::Cell<(u64, u64, u64)>,
 }
 
 /// A handle on one tier's tables. Clones share the tables and the write buffer, so the fold, the snapshot writer, and
@@ -643,7 +644,7 @@ impl TierSql {
             #[cfg(feature = "test-faults")]
             memo_on: true,
             #[cfg(feature = "test-faults")]
-            counts: std::cell::Cell::new((0, 0)),
+            counts: std::cell::Cell::new((0, 0, 0)),
         })));
         let named = t.0.borrow().stored_named();
         if let Some(rows) = named
@@ -669,9 +670,10 @@ impl TierSql {
         *i.memo.borrow_mut() = Memo::fresh();
     }
 
-    /// Test installs: (stored reads SQLite ran, stored reads the memo answered) since the handle opened.
+    /// Test installs: (stored reads SQLite ran, stored reads the memo answered, SQLite reads the memo had no room to
+    /// keep) since the handle opened.
     #[cfg(feature = "test-faults")]
-    pub fn read_counts(&self) -> (u64, u64) {
+    pub fn read_counts(&self) -> (u64, u64, u64) {
         self.0.borrow().counts.get()
     }
 
@@ -907,8 +909,14 @@ impl Inner {
 
     #[cfg(feature = "test-faults")]
     fn count(&self, hit: bool) {
-        let (sql, memo) = self.counts.get();
-        self.counts.set(if hit { (sql, memo + 1) } else { (sql + 1, memo) });
+        let (sql, memo, full) = self.counts.get();
+        self.counts.set(if hit { (sql, memo + 1, full) } else { (sql + 1, memo, full) });
+    }
+
+    #[cfg(feature = "test-faults")]
+    fn count_full(&self) {
+        let (sql, memo, full) = self.counts.get();
+        self.counts.set((sql, memo, full + 1));
     }
 
     /// `stored_get`, answered from the memo when it holds the row.
@@ -930,6 +938,9 @@ impl Inner {
             let bytes = v.as_ref().map_or(8, |s| row_bytes(&k.1, s));
             if m.room(1, bytes) {
                 m.gets.insert(k, v.clone());
+            } else {
+                #[cfg(feature = "test-faults")]
+                self.count_full();
             }
         }
         v
@@ -953,6 +964,9 @@ impl Inner {
             let bytes = v.iter().map(|(k, s)| row_bytes(k, s)).sum::<usize>();
             if m.room(v.len().max(1), bytes) {
                 m.prefixes.insert(k, v.clone());
+            } else {
+                #[cfg(feature = "test-faults")]
+                self.count_full();
             }
         }
         v

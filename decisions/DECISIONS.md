@@ -17257,3 +17257,19 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 - If a hosted row moves the group and its new leader still commits far below graft-m7full4's rate, the seed rate does not predict the leader's, and the gate goes.
 - If a site that seeded at an even p50 leads slowly, the gate measures the wrong thing: measure commits on each site before the load instead.
 - If a leader on the fastest site still sheds at 50 a second, the leader's rate, not its placement, is the limit: lower the row's rate or raise the leader's admission.
+
+### `comment-by-id`: a new comment's reply and payloads read its own row, not the issue's comments, 2026-12-15
+
+**Status.** Built at $0 on `bf62-memo` on the lead's ruling of 2026-12-15 (T-01a17bda) to fix the leader's decay before the next BF-62 row. Shared code (`crates/api/src/view.rs`, `Repo::comment_of`; `rest.rs`, `issue_comment_created`; `graphql.rs`, `addComment`'s edge; `webhooks.rs`, `Subject::Comment`). Every member and edge built from it renders the same bytes, so it needs no format; it ships to members on a site day and to the edge on its deploy. The bed and hosted evidence: `tests/m7/results/bf62-m7full7.md`.
+
+**Decision.** The leader renders a new issue comment's 201, `addComment`'s `commentEdge` and an `issue_comment` webhook's `comment` by reading two rows: the comment's `comment_by_issue` mark under its issue, then its `comment` row. It no longer lists the issue's comments to find the new one. A comment that is not on the issue's conversation, or is gone, still renders as not found, as the list did.
+
+**Why.** On graft-m7full7 the leader's SQL fold reads per applied event rose every minute: 18, 21, 26, 32, 44, 49, 56, 71, 87 and 101. Memo hits per event held at about 17. Its commits fell from about 970 a minute to about 500 from minute 8, and m7full6 shows the same climb (17 to 53 in 9 minutes). The load posts 70% comments over 196 issues, about 120 comments an issue by minute 14, and each comment's 201 read every comment of its issue: natively 4, 104, 204, 304 and 404 metadata reads at 2 to 402 comments. The memo cannot help: the transaction after each entry drops it, and each 201 reads a longer list.
+
+**What it beat.**
+- **An evicting read memo.** The memo filled on the bed only because of the scan, and with the fix it never passed 15 metadata rows. Evicting would answer some repeat reads, but each comment's scan grows by one row and the memo clears after every transaction, so the reads would still grow with history. `MEMO_ROWS` and `MEMO_ISOLATE_BYTES` stay as they are.
+- **A comment-count cap in the load.** That hides the cost from the row. It does not take the cost off a real busy issue.
+
+**Evidence.** `crates/api/tests/surfaces.rs`, `rest_issue_comment_create_renders_the_issue_comment`: the 201 on an issue of 300 more comments reads as many metadata rows as on one of 3. Without the fix it reads 611. The kept REST fixtures (`issue-comment-created-*`) are unchanged byte for byte. On `tests/m7/wp4/load/fullbed.sh` at 20 a second for 20 minutes, main's leader went from 71 to 1,234 SQL reads per event and from about 700 to about 520 commits a minute, and its metadata memo filled and refused up to 827 reads an event. With the fix it read 9.3 to 9.8 per event, flat through minute 20, held about 630 commits a minute, and its memo never passed 15 metadata rows or refused a read (`tests/m7/results/bf62-m7full7.md`, "The bed shows the same decay, and the fix removes it").
+
+**Flip.** If a bed or row at 50 a second still shows the leader's SQL reads per event rising with history, another read grows with it: find it from `/stats` `foldReads` (per tier, with the memo's rows and the reads it had no room to keep) and fix that read.

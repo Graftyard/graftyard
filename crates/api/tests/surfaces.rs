@@ -1719,6 +1719,33 @@ fn rest_issue_comment_create_renders_the_issue_comment() {
             &reply,
         );
     }
+    // `comment-by-id`: the 201 reads the new comment by its id, not every comment on the issue. Scanned, the leader's
+    // reads per comment grew with the issue's comments on graft-m7full7 (18 to 101 a comment over 14 minutes).
+    struct Counted<'a>(&'a MemStore, std::cell::Cell<usize>);
+    impl graftyard_fold::store::Read for Counted<'_> {
+        fn get(&self, t: &str, k: &[graftyard_fold::Val]) -> Option<Vec<graftyard_fold::Val>> {
+            self.1.set(self.1.get() + 1);
+            graftyard_fold::store::Read::get(self.0, t, k)
+        }
+        fn scan(&self, t: &str, from: &[graftyard_fold::Val], n: usize) -> Vec<(graftyard_fold::Key, Vec<graftyard_fold::Val>)> {
+            let rows = graftyard_fold::store::Read::scan(self.0, t, from, n);
+            self.1.set(self.1.get() + rows.len().max(1));
+            rows
+        }
+    }
+    let reads = |c: &mut Chain| {
+        let op = plan_create_issue_comment(&c.repo(0, &h, &dir), "1", &json!({ "body": "later" })).unwrap();
+        let out = c.commit(WRITER, op).unwrap();
+        let meta = Counted(&c.members[0].meta, std::cell::Cell::new(0));
+        assert_eq!(render_ok(&render(1), &ack(out), &c.members[0].core, &meta).reply().status, 201);
+        meta.1.get()
+    };
+    let few = reads(&mut c);
+    for k in 0..300 {
+        c.commit(WRITER, plan_create_issue_comment(&c.repo(0, &h, &dir), "1", &json!({ "body": format!("{k}") })).unwrap())
+            .unwrap();
+    }
+    assert_eq!(reads(&mut c), few, "a comment's 201 reads as many rows on an issue of 300 comments as of 3");
     let forbidden = render_err(&render(1), &IssueErr::Forbidden).reply();
     assert_eq!(
         (forbidden.status, forbidden.value()["message"].clone()),
