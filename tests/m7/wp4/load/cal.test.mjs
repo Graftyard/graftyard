@@ -190,7 +190,7 @@ test("summarize counts per step", () => {
 
 const WRANGLER = process.env.WRANGLER_CLI ?? resolve(here, "../../../m0/node_modules/wrangler/wrangler-dist/cli.js");
 
-test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 has no wrangler (npm install there)", timeout: 240_000 }, async (t) => {
+test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 has no wrangler (npm install there)", timeout: 360_000 }, async (t) => {
   const { unstable_dev } = await import(WRANGLER);
   const dir = mkdtempSync(join(tmpdir(), "bf62cal-"));
   const cfg = config({ name: "bf62cal-test", main: resolve(here, "fake.mjs"), flags: ["nodejs_compat"] });
@@ -268,4 +268,48 @@ test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 h
   assert.equal((await post("/forget", { run: "rt", n })).chunks, keys.length);
   assert.ok((await post("/progress", { run: "rt", n })).every((p) => p.state === "idle"));
   assert.deepEqual((await (await w.fetch("/list?prefix=runs/rt/", { headers: H })).json()).keys, [], "forget leaves no chunk");
+
+  // graft-m7full8's `/start`: clients 9 and 151 of 240 refused every `begin` on their objects and nothing ran. A planted
+  // refusal (`failBegin[i]`, the tries of client i it refuses) that clears on a fresh object starts every client
+  // (client 3 on its first fresh object, client 1 on its second); one that never clears, on 2 of 100 clients, starts 98 (START_MIN), each sending a larger share, so the
+  // fleet's offered rate is still the plan's; on 3 of 100 nothing runs.
+  const many = Array.from({ length: 200 }, (_, k) => ({ login: `m${k}`, token: `ghp_secretmany${String(k).padStart(4, "0")}` }));
+  const short = async (run, failBegin, n, steps) => {
+    const r = await w.fetch("/start", { method: "POST", headers: H, body: JSON.stringify({ spec: { run, n, t0: Date.now() + 25_000, steps,
+      edge: `http://${w.address}:${w.port}/edge`, repo: "o/r", main: "a".repeat(40), users: many, issues: 50, firstIssue: 4, issueCap: 0,
+      maxInFlight: 40, deleteMerged: true, failBegin } }) });
+    return { status: r.status, body: await r.json() };
+  };
+  const cleared = await short("rc", { 1: 6, 3: 5 }, 4, [[4, 3]]);
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.deepEqual(cleared.body.clients, [[0, "rc-0"], [1, "rc-1.2"], [2, "rc-2"], [3, "rc-3.1"]]);
+  assert.deepEqual(cleared.body.failed, []);
+  await post("/forget", { run: "rc", n: 4, clients: cleared.body.clients });
+
+  const never = { 9: 99, 51: 99 }, steps2 = [[20, 20]];
+  const s2 = await short("rs", never, 100, steps2);
+  assert.equal(s2.status, 200, JSON.stringify(s2.body));
+  assert.equal(s2.body.started, 98);
+  assert.deepEqual(s2.body.failed.map((f) => f[0]), [9, 51]);
+  const c2 = s2.body.clients;
+  for (let k = 0; k < 120; k++) {
+    await new Promise((r) => setTimeout(r, 1_000));
+    ps = await post("/progress", { run: "rs", n: 100, clients: c2 });
+    if (ps.every((p) => p.state === "done")) break;
+  }
+  assert.equal(ps.length, 98);
+  assert.ok(ps.every((p) => p.state === "done"), JSON.stringify(ps.map((p) => p.state)));
+  const { keys: k2 } = await (await w.fetch("/list?prefix=runs/rs/", { headers: H })).json();
+  const ch2 = [];
+  for (const k of k2) ch2.push(JSON.parse(gunzipSync(Buffer.from(await (await w.fetch(`/get?key=${encodeURIComponent(k)}`, { headers: H })).arrayBuffer())).toString()));
+  assert.ok(ch2.filter((c) => c.done).every((c) => c.summary.sending === 98), "each client spaced its sends over the 98 that started");
+  const t2 = summarize(ch2.flatMap((c) => c.samples), steps2);
+  // 98 clients at 20/98 a second each offer 20 a second; spaced over the 100 planned, the 98 would offer 19.6.
+  assert.ok(Math.abs(t2[0].offeredPerS - 20) <= 20 * 0.1, JSON.stringify(t2[0]).slice(0, 200));
+  await post("/forget", { run: "rs", n: 100, clients: c2 });
+
+  const s3 = await short("rf", { 1: 99, 2: 99, 3: 99 }, 100, [[4, 3]]);
+  assert.equal(s3.status, 500, JSON.stringify(s3.body));
+  assert.equal(s3.body.started, 97);
+  assert.ok((await post("/progress", { run: "rf", n: 100 })).every((p) => p.state === "idle"), "a refused start leaves no client armed");
 });

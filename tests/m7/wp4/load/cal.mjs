@@ -20,9 +20,14 @@ import { kindOf, shedReason, stepAt, stepsMs, usersFor } from "./plan.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 const TAIL_MS = 130_000;
-/** `/start`'s begins at once, and the tries of each [guess: well under the account's subrequest limits, and a refusal
- *  that clears within a few seconds]. */
+/** `/start`'s begins at once, and the tries of each on its first object [guess: well under the account's subrequest
+ *  limits, and a refusal that clears within a few seconds]. */
 const START_PAR = 24, START_TRIES = 5;
+/** A client whose first object still refused its `begin` tries again on a fresh one, this many times, after 1, 2 and
+ *  4 s: graft-m7full8's clients 9 and 151 refused all five tries on theirs ("internal error"). */
+const FRESH_TRIES = 3;
+/** The share of clients that must start for the load to run; the rest of the rate goes to those that did. */
+const START_MIN = 0.98;
 /** How often a running client's alarm checks that its run is still in memory (`Bf62Load.alarm`). */
 const WATCHDOG_MS = 60_000;
 /** How long a client keeps each `PATCH git/refs` time for the driver's rolling guard's window. */
@@ -140,7 +145,10 @@ class Run {
     const saver = (async () => { while (this.live()) { await sleep(this.spec.flushMs ?? 30_000); if (this.live()) await this.flush(false).catch((e) => this.err(e)); } })();
     // Each client sends at rate / n a second, evenly spaced from a random phase, so the fleet's sends do not line up.
     await sleep(this.t0 - this.now());
-    let next = this.now() + Math.random() * 1000 * this.spec.n / this.spec.steps[0][0];
+    // Spaced over the clients that started (`/start`'s `sending`), so the fleet still offers each step's rate. `/start`
+    // may set it after t0 (graft-m7full8's took 44 s of the driver's 30), so `Bf62Load.sending` also moves it live.
+    this.sending ??= (await this.obj.ctx.storage.get("sending")) ?? this.spec.n;
+    let next = this.now() + Math.random() * 1000 * this.sending / this.spec.steps[0][0];
     while (this.live()) {
       const s = stepAt(next, this.t0, this.spec.steps);
       if (!s) break;
@@ -157,10 +165,10 @@ class Run {
         const p = this.command(g, at, s.k).catch((e) => this.err(e));
         this.inflight.add(p); void p.finally(() => this.inflight.delete(p));
       } else this.note("skipped", 0, "cap", s.k);
-      next += 1000 * this.spec.n / s.rate;
+      next += 1000 * this.sending / s.rate;
       // A client that fell more than 2 s behind its schedule resumes from now: the sends it missed count as skipped.
       if (this.now() - next > 2000) {
-        const missed = Math.floor((this.now() - next) * s.rate / (1000 * this.spec.n));
+        const missed = Math.floor((this.now() - next) * s.rate / (1000 * this.sending));
         for (let k = 0; k < missed; k++) this.note("skipped", 0, "late", s.k);
         next = this.now();
       }
@@ -177,7 +185,7 @@ class Run {
   }
   summary() {
     const w = this.slots.waits, l = this.lags, mx = (xs) => (xs.length ? Math.max(...xs) : 0);
-    return { i: this.spec.i, state: this.state, startLateMs: this.startLateMs ?? null, cutAtTail: this.cutAtTail ?? null, users: this.users.length,
+    return { i: this.spec.i, sending: this.sending ?? null, state: this.state, startLateMs: this.startLateMs ?? null, cutAtTail: this.cutAtTail ?? null, users: this.users.length,
       inflight: this.inflight.size, calls: this.calls, failed: this.failed, patches: this.patches, pairs: this.pairs, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
   }
   async flush(done) {
@@ -193,6 +201,8 @@ class Run {
 /** A load client, running one spec from its alarm. */
 export class Bf62Load extends DurableObject {
   async begin(spec) {
+    // Tests only: a planted refusal of client i's first `failBegin[i]` tries (`cal.test.mjs`).
+    if ((spec.failBegin?.[spec.i] ?? 0) > spec.attempt) throw new Error("internal error; planted");
     await this.ctx.storage.deleteAll();
     this.run = null;
     await this.ctx.storage.put("spec", spec);
@@ -222,6 +232,8 @@ export class Bf62Load extends DurableObject {
   }
   /** Kept in storage, so the watchdog never starts a stopped run again. */
   async stop() { if (this.run) this.run.stopped = true; await this.ctx.storage.put("stopped", true); }
+  /** The clients that started, which `go` spaces its sends over. */
+  async sending(n) { await this.ctx.storage.put("sending", n); if (this.run) this.run.sending = n; }
   async forget() { this.run = null; await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll(); }
 }
 
@@ -231,45 +243,63 @@ export default {
   async fetch(req, env) {
     if (req.headers.get("authorization") !== `Bearer ${env.TOKEN}`) return new Response("unauthorized", { status: 401 });
     const url = new URL(req.url);
-    const stub = (run, i) => env.LOAD.get(env.LOAD.idFromName(`${run}-${i}`));
+    const stub = (name) => env.LOAD.get(env.LOAD.idFromName(name));
     const all = (n, f) => Promise.all(Array.from({ length: n }, (_, i) => f(i)));
+    // The clients a route reaches: `/start`'s `clients` ([i, object name]), or every `<run>-<i>` of n.
+    const clients = ({ run, n, clients: c }) => c ?? Array.from({ length: n }, (_, i) => [i, `${run}-${i}`]);
+    const each = (b, f) => { const c = clients(b); return all(c.length, (k) => f(c[k][0], stub(c[k][1]))); };
     try {
       switch (url.pathname) {
         case "/start": {
-          // Each client's `begin` alone, START_PAR at once, each tried START_TRIES times on a fresh stub: the F334 row's
+          // Each client's `begin` alone, START_PAR at once, each tried START_TRIES times on its object: the F334 row's
           // four `/start`s each failed on one of 240 begins at once ("internal error", the rest canceled), and one
-          // refusal failed them all (`tests/m7/results/m7-wp4-bf62.md`, "F334 reproduction, first try").
+          // refusal failed them all (`tests/m7/results/m7-wp4-bf62.md`, "F334 reproduction, first try"). A client whose
+          // object still refuses tries FRESH_TRIES fresh objects (`<run>-<i>.<k>`), its refused ones forgotten so none
+          // runs. If START_MIN of the clients started, the load runs on them, each sending a larger share so the fleet
+          // still offers the rate (`sending`); below it, nothing runs.
           const { spec } = await req.json();
-          const failed = [];
+          const started = [], failed = [];
           let next = 0;
           await all(Math.min(START_PAR, spec.n), async () => {
             for (let i = next++; i < spec.n; i = next++) {
-              for (let k = 0; ; k++) {
-                try { await stub(spec.run, i).begin({ ...spec, i }); break; }
-                catch (e) { if (k + 1 >= START_TRIES) { failed.push([i, String(e).slice(0, 120)]); break; } await sleep(500 * (k + 1)); }
+              let err = null, attempt = 0;
+              for (let f = 0; f <= FRESH_TRIES && err !== undefined; f++) {
+                if (f) await sleep(1000 * 2 ** (f - 1));
+                const name = f ? `${spec.run}-${i}.${f}` : `${spec.run}-${i}`;
+                for (let k = 0; k < (f ? 1 : START_TRIES); k++) {
+                  try { await stub(name).begin({ ...spec, i, attempt: attempt++ }); started.push([i, name]); err = undefined; break; }
+                  catch (e) { err = e; if (!f && k + 1 < START_TRIES) await sleep(500 * (k + 1)); }
+                }
+                if (err !== undefined) await stub(name).forget().catch(() => undefined);
               }
+              if (err !== undefined) failed.push([i, String(err).slice(0, 120)]);
             }
           });
-          if (failed.length) return json({ error: `${failed.length} of ${spec.n} clients did not start`, failed: failed.slice(0, 5) }, 500);
-          return json({ started: spec.n });
+          started.sort((a, b) => a[0] - b[0]);
+          const why = { started: started.length, of: spec.n, failed: failed.sort((a, b) => a[0] - b[0]).slice(0, 10) };
+          if (started.length < Math.floor(spec.n * START_MIN)) {
+            await all(started.length, (k) => stub(started[k][1]).forget().catch(() => undefined));
+            return json({ error: `${failed.length} of ${spec.n} clients did not start`, ...why }, 500);
+          }
+          if (failed.length) await all(started.length, (k) => stub(started[k][1]).sending(started.length));
+          return json({ ...why, clients: started });
         }
         case "/progress": {
-          const { run, n } = await req.json();
-          return json(await all(n, (i) => stub(run, i).progress().catch((e) => ({ i, state: `unreachable ${String(e).slice(0, 80)}` }))));
+          return json(await each(await req.json(), (i, o) => o.progress().catch((e) => ({ i, state: `unreachable ${String(e).slice(0, 80)}` }))));
         }
-        case "/stop": { const { run, n } = await req.json(); await all(n, (i) => stub(run, i).stop().catch(() => undefined)); return json({ stopped: n }); }
+        case "/stop": { const b = await req.json(); await each(b, (_, o) => o.stop().catch(() => undefined)); return json({ stopped: clients(b).length }); }
         case "/forget": {
           // Each client's state and its run's chunks, which the driver has collected by now: the third calibration row's
           // teardown, emptying 2,000-odd chunks one DELETE at a time, ran out its 600 s and left the bucket.
-          const { run, n } = await req.json();
-          await all(n, (i) => stub(run, i).forget().catch(() => undefined));
+          const b = await req.json(), { run } = b;
+          await each(b, (_, o) => o.forget().catch(() => undefined));
           let cursor, gone = 0;
           do {
             const l = await env.BUCKET.list({ prefix: `runs/${run}/`, cursor, limit: 1000 });
             if (l.objects.length) { await env.BUCKET.delete(l.objects.map((o) => o.key)); gone += l.objects.length; }
             cursor = l.truncated ? l.cursor : undefined;
           } while (cursor);
-          return json({ forgot: n, chunks: gone });
+          return json({ forgot: clients(b).length, chunks: gone });
         }
         case "/list": {
           const prefix = url.searchParams.get("prefix") ?? "";

@@ -161,7 +161,9 @@ const spec = { run, n, t0, steps, edge: env.EDGE, repo: env.REPO, main: env.MAIN
   deleteMerged: DELETE_MERGED, flushMs: Number(env.FLUSH_S ?? 30) * 1000 };
 ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.toFixed(1), maxInFlight: spec.maxInFlight, deleteMerged: DELETE_MERGED, spend: spend0,
   until: UNTIL ? { afterMin: AFTER_MS / 60_000, stagePage: pageAt } : undefined } });
-await call("/start", { spec }, 300_000);
+// The clients that started (`cal.mjs` `/start`): every route after reaches these objects. A short start is logged.
+const st = await call("/start", { spec }, 300_000), clients = st.clients;
+if (st.failed?.length) ev({ startShort: { started: st.started, of: st.of, failed: st.failed } });
 const end = t0 + stepsMs(steps);
 let stopped = null, lastSpend = 0, terms = new Set();
 // UNTIL=dropped: the split's marks as first seen, each stage's spend at its start, and the stages already paged.
@@ -177,7 +179,7 @@ let atStep = await voters().catch(() => null), lastStep = -1;
 const gates = steps.map(() => null);
 for (;;) {
   await sleep(10_000);
-  const ps = await call("/progress", { run, n }).catch((e) => [{ state: `progress ${String(e).slice(0, 80)}` }]);
+  const ps = await call("/progress", { run, n, clients }).catch((e) => [{ state: `progress ${String(e).slice(0, 80)}` }]);
   const states = {};
   for (const p of ps) states[p.state] = (states[p.state] ?? 0) + 1;
   const v = await voters().catch(() => null);
@@ -210,7 +212,7 @@ for (;;) {
     ev({ earlyAbort: aborted });
     if (why.length) {
       if (env.MARKS) appendFileSync(env.MARKS, `${new Date().toISOString().replace(/\.\d+Z$/, "Z")} MARK ABORT: ${why.join("; ")}\n`);
-      stopped = { at: aborted.at, abort: why }; await call("/stop", { run, n });
+      stopped = { at: aborted.at, abort: why }; await call("/stop", { run, n, clients });
     } else aborted.why = null;
   }
   if (ABORT_MS !== null && aborted && !stopped && !guarded) {
@@ -222,7 +224,7 @@ for (;;) {
       if (env.MARKS) appendFileSync(env.MARKS, `${new Date().toISOString().replace(/\.\d+Z$/, "Z")} MARK GUARD: ${g.why.join("; ")} | member-clock window to ` +
         `${new Date(memberNow).toISOString()}: ${g.changes.length} leader changes [${g.changes.join(" ")}], answered ${g.answered}% of ${g.calls} (${g.failed} failed), ` +
         `confirm p50 ${g.confirmP50} ms, PATCH p50 ${g.patchP50} ms over ${g.patches}\n`);
-      stopped = { at: guarded.at, guard: g.why }; await call("/stop", { run, n });
+      stopped = { at: guarded.at, guard: g.why }; await call("/stop", { run, n, clients });
     }
   }
   if (UNTIL && !untilStop) {
@@ -231,11 +233,11 @@ for (;;) {
     for (const k of ["split", "seed", "dropped"]) if (u.marks[k] !== null && marks[k] === null) ev({ split: { [k]: new Date(u.marks[k]).toISOString(), lead: sp?.lead, dbBytes: sp?.dbBytes, min: +((u.marks[k] - t0) / 60_000).toFixed(1) } });
     marks = u.marks; line.split = sp && { dbBytes: sp.dbBytes, lead: sp.lead, stage: u.stage };
     if (u.stage !== stage) { stage = u.stage; stageAt[stage] = null; lastSpend = 0; }
-    if (u.stop) { untilStop = { at: new Date().toISOString(), afterDroppedMin: +((Date.now() - marks.dropped) / 60_000).toFixed(1) }; await call("/stop", { run, n }); ev({ untilStop }); }
+    if (u.stop) { untilStop = { at: new Date().toISOString(), afterDroppedMin: +((Date.now() - marks.dropped) / 60_000).toFixed(1) }; await call("/stop", { run, n, clients }); ev({ untilStop }); }
   }
   if (Date.now() - lastSpend > 60_000) {
     lastSpend = Date.now(); line.spend = spend();
-    if (line.spend !== null && line.spend >= STOP_LOAD && !stopped) { stopped = { at: new Date().toISOString(), usd: line.spend }; await call("/stop", { run, n }); line.stopLoad = stopped; }
+    if (line.spend !== null && line.spend >= STOP_LOAD && !stopped) { stopped = { at: new Date().toISOString(), usd: line.spend }; await call("/stop", { run, n, clients }); line.stopLoad = stopped; }
     if (UNTIL && line.spend !== null) {
       stageAt[stage] ??= line.spend;
       const used = +(line.spend - stageAt[stage]).toFixed(2);
@@ -247,7 +249,7 @@ for (;;) {
   if (ps.every((p) => p.state === "done" || p.state === "idle" || String(p.state).startsWith("failed"))) break;
   // After UNTIL's stop every client ends within its tail (130 s); one that does not is not waited for past 5 minutes.
   if (untilStop && Date.now() - Date.parse(untilStop.at) > 300_000) { ev({ timeout: "clients not done 5 min after the stop", states }); break; }
-  if (Date.now() > end + 600_000) { ev({ timeout: "clients not done 10 min after the last step" }); await call("/stop", { run, n }); break; }
+  if (Date.now() > end + 600_000) { ev({ timeout: "clients not done 10 min after the last step" }); await call("/stop", { run, n, clients }); break; }
 }
 
 // Collect every client's chunks, then forget the run (the spec held the tokens).
@@ -260,7 +262,7 @@ await Promise.all(Array.from({ length: Math.min(16, n) }, async () => {
     for (const k of keys.sort()) chunks.push(JSON.parse(gunzipSync(await call(`/get?key=${encodeURIComponent(k)}`)).toString()));
   }
 }));
-await call("/forget", { run, n });
+await call("/forget", { run, n, clients });
 const samples = chunks.flatMap((c) => c.samples), sums = chunks.filter((c) => c.done).map((c) => c.summary);
 writeFileSync(join(out, "cal-samples.json.gz"), gzipSync(JSON.stringify(samples)));
 // Each opened issue and its first comment, for row.mjs `after`'s delivery order.

@@ -17273,3 +17273,23 @@ Each of these is read, not guessed: the first stays `pending` and waits, the oth
 **Evidence.** `crates/api/tests/surfaces.rs`, `rest_issue_comment_create_renders_the_issue_comment`: the 201 on an issue of 300 more comments reads as many metadata rows as on one of 3. Without the fix it reads 611. The kept REST fixtures (`issue-comment-created-*`) are unchanged byte for byte. On `tests/m7/wp4/load/fullbed.sh` at 20 a second for 20 minutes, main's leader went from 71 to 1,234 SQL reads per event and from about 700 to about 520 commits a minute, and its metadata memo filled and refused up to 827 reads an event. With the fix it read 9.3 to 9.8 per event, flat through minute 20, held about 630 commits a minute, and its memo never passed 15 metadata rows or refused a read (`tests/m7/results/bf62-m7full7.md`, "The bed shows the same decay, and the fix removes it").
 
 **Flip.** If a bed or row at 50 a second still shows the leader's SQL reads per event rising with history, another read grows with it: find it from `/stats` `foldReads` (per tier, with the memo's rows and the reads it had no room to keep) and fix that read.
+
+### `start-retry`: a client that refuses its `begin` starts on a fresh object, and the load runs at 98% of its clients, 2026-12-15
+
+**Status.** Built at $0 on the lead's ruling of 2026-12-15 (T-01a17bda), after graft-m7full8. Load client only (`tests/m7/wp4/load/cal.mjs` `/start`, `drive.mjs`); no Graftyard code.
+
+**Decision.**
+- A client whose `begin` its object refuses five times tries up to three fresh objects (`<run>-<i>.1` to `.3`), after 1, 2 and 4 s. Each refused object is forgotten, so none runs.
+- If at least 98% of the clients started (235 of 240), the load runs on them. Each spaces its sends over the clients that started (`sending`), so the fleet still offers the planned rate. `/start` names the clients that started, every later route reaches those objects, and the driver logs the short start (`startShort`).
+- Below 98% nothing runs, and `/start` answers 500 as before.
+
+**Why.** graft-m7full8's `/start` failed when clients 9 and 151 of 240 refused all five tries on their objects ("internal error"), so a seeded $23.62 row ran no load. The same refusal stopped the F334 row's first try on 2026-12-07.
+
+**Evidence.** `tests/m7/wp4/load/cal.test.mjs`, "the client in workerd", with a planted refusal (`failBegin`):
+- A refusal that clears starts client 3 on its first fresh object and client 1 on its second.
+- One that never clears, on 2 of 100 clients, starts 98, and they offer 20 a second as planned. Spaced over the 100 planned, they failed the rate check.
+- On 3 of 100, nothing runs.
+
+`tests/m7/wp4/load/stub.sh` passes through `run7.sh cal` with the changed driver.
+
+**Flip.** If a row starts short and its offered rate falls below the plan, or the failed share grows past 2%, the refusals are not isolated. Find their cause before adding more retries.
