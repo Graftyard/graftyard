@@ -970,9 +970,9 @@ pub fn issue_comment_created(
         return Reply::error(500, "Internal Server Error", "rest");
     };
     let id = CommentId(id);
-    let found = after.item(IssueNumber(n)).zip(after.comments_of(IssueNumber(n)).into_iter().find(|(c, _)| *c == id));
+    let found = after.item(IssueNumber(n)).zip(after.comment_of(IssueNumber(n), id));
     match found {
-        Some((it, (id, row))) => {
+        Some((it, row)) => {
             let v = issue_comment_json(after, &it, id, &row);
             let loc = v["url"].as_str().unwrap_or_default().to_owned();
             Reply::json(201, v).with("location", loc)

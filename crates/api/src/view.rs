@@ -312,6 +312,14 @@ impl Repo<'_> {
             .collect()
     }
 
+    /// Comment `id` as `comments_of(n)` lists it, read by its `comment_by_issue` mark and its row: two reads, where
+    /// finding it in `comments_of` read every comment on the issue (`decisions/DECISIONS.md`, "`comment-by-id`").
+    pub fn comment_of(&self, n: IssueNumber, id: CommentId) -> Option<CommentRow> {
+        self.meta.get("comment_by_issue", &[n_key(n), int(id.0.0)])?;
+        let row: CommentRow = get_rec(self.meta, "comment", &[int(id.0.0)])?;
+        matches!(row.on, CommentTarget::Issue(_)).then_some(row)
+    }
+
     pub fn reviews_of(&self, n: IssueNumber) -> Vec<(DbId, ReviewRow)> {
         self.meta
             .prefix("review_by_pull", &[n_key(n)])

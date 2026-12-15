@@ -149,7 +149,7 @@ pub fn payload(r: &Repo<'_>, w: &Webhook, hook: Option<(HookId, &HookRow)>, at: 
         }
         Subject::Comment { n, id, actor } => {
             let it = r.item(*n)?;
-            let row = r.comments_of(*n).into_iter().find(|(c, _)| c == id)?.1;
+            let row = r.comment_of(*n, *id)?;
             let comment = crate::rest::issue_comment_json(r, &it, *id, &row);
             envelope(r, *actor, with_action(obj(json!({ "issue": issue(r, &it), "comment": comment }))))
         }

@@ -830,8 +830,8 @@ impl Obj for Edge<'_> {
         }
         let _ = a;
         let it = self.r.item(self.n)?;
-        let (id, row) = self.r.comments_of(self.n).into_iter().find(|(id, _)| id.0 == self.id)?;
-        Some(obj(crate::gql::comment(self.r, id.0, row, it.is_pull(), self.n)))
+        let row = self.r.comment_of(self.n, graftyard_git::issues::CommentId(self.id))?;
+        Some(obj(crate::gql::comment(self.r, self.id, row, it.is_pull(), self.n)))
     }
 }
 
