@@ -1,1 +1,1 @@
-standing: graft-m7full7 started 2026-12-15T01:52:17Z from main 6cafdbfc, STOP 150 (salvage at 142, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%)
+none: graft-m7full7 torn down 2026-12-15T03:28:00Z, empty read-back (rolling guard at 84.7%: the leader on the fastest site fell from about 970 to about 500 commits a minute at minute 8; $29.86)
