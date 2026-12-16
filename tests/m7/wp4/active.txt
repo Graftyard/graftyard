@@ -1,1 +1,1 @@
-none: graft-m7full17 torn down 2026-12-16T12:50:40Z, empty read-back, $36.97 at the last read (rolling guard at 12:38:35Z: PATCH git/refs p50 10.1 s in 10 min; one leader term, the busy git shard queued at CPU under the fanout line; next: fanout-queue, main 12be8825)
+standing: graft-m7full18 started 2026-12-16T14:04:49Z from main 12be8825 (fanout-queue, OUTCOMES_MAX 8), STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%; BF-62 budget $500 from m7full8, $207.40 spent)
