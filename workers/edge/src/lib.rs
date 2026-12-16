@@ -5673,9 +5673,19 @@ async fn bed(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Response> {
             let at = qp("shard").and_then(|v| v.parse::<u8>().ok()).map(SiteId);
             let mut init = RequestInit::new();
             init.with_method(if inner == "/status" { Method::Get } else { Method::Post });
-            shard_at(c, &repo, at)?
-                .fetch_with_request(Request::new_with_init(&shard_at_url(inner, &repo), &init)?)
-                .await
+            // `/_bed/shard_status?shard=S&pool=N`: site S's hot-pool shard `git#<S>#pool:<N>` instead, with the
+            // network's `?repo=`, so a row reads a pool slot's load, procs and maintenance as a first shard's (F367).
+            let stub = match (inner, qp("pool").and_then(|v| v.parse::<u32>().ok())) {
+                ("/status", Some(pool)) => {
+                    let site = graftyard_git::shard_site(&repo.placed(), at);
+                    let region = c.sites.get(site).ok_or("unknown site")?.region;
+                    c.env
+                        .durable_object(&format!("SHARD_{}", site.0))?
+                        .get_by_name_with_location_hint(&format!("git#{}#pool:{pool}", site.0), region.hint())?
+                }
+                _ => shard_at(c, &repo, at)?,
+            };
+            stub.fetch_with_request(Request::new_with_init(&shard_at_url(inner, &repo), &init)?).await
         }
         _ => text(c.rid, 404, "not found\n"),
     }
