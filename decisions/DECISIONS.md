@@ -17417,3 +17417,31 @@ So the front drained about 32 tickets a second a leader member, whatever the lea
 | 3,901 | 1.41 to 1.48 | 0.56 to 0.57 |
 
 **Flip.** A row or bed where a reply's render cost still grows with the open items, or a load whose open items reach the tens of thousands in one term: keep the count in a derived index instead ("What it beat").
+
+### `fanout-queue`: a network steps k on its shards' queue as well as their CPU, 2026-12-16
+
+**Status.** Built at $0 on the lead's ruling of 2026-12-16 (T-01a17bda), after graft-m7full17 (`tests/m7/results/bf62-m7full17.md`). `crates/git/src/shard.rs` (`FANOUT_QUEUE`, `fanout`) only, so it changes no row, reply byte, digest or log, needs no format version, and ships to members on a site day.
+
+**Decision.** `fanout` counts the larger warm site's load as high when its most loaded shard's CPU p99 is above `FANOUT_UP` (0.75) **or** its validates waiting or running, per shard (`queue_depth / k`), are above `FANOUT_QUEUE` (64 [guess]). Held `FANOUT_UP_FOR` (3 min), a high load steps k as before: to `ceil(k x cpu / FANOUT_UP)` when that is more than k + 1, so a queue at CPU under the line steps one. The step down still reads CPU only, so a queue never holds k down.
+
+**Why.** On graft-m7full17 the leader site's first shard queued its validates while its CPU sat under the line, so k stayed 1 for the whole load and the rolling guard stopped the row on PATCH git/refs p50 10.1 s [measured, `tests/m7/results/bf62-m7full17.md`]:
+- Shard 0's queue went 1, 6, 32, 692, 1,012, 992, 991 at 12:16 to 12:39Z, at cpu_p99 0.59 to 0.65. Its `/validate` wall p50 went 47 ms, 235 ms, 4.5 s, 24 s, 63 s and 74 s, p90 about 119 s. Shards 1 and 2 ran 0.6 to 2 s.
+- m7full16's shard 0 ran at 0.88 to 0.98 and stepped k from 1 to 7 [measured, `tests/m7/results/bf62-m7full16.md`].
+- The queue is the container's own: `validating` counts each client validate from arrival to answer, ahead of `validateAdmission`'s slots (`min(16, max(4, 2 x NumCPU))`, 8 on a 4-vCPU shard). With one network on the shard, `netShare` does not cap it.
+- Not lock wait: every sampled REST ref write's `v_lock_wait` was 0 ms, and a validate takes the network's lock shared. Not catch-up I/O or maintenance: the shard's `/status` showed no repack or catch-up running in any probe and `deferred_s` 0, its `/catchup` calls took p50 1.0 to 1.5 s about 20 times in 5 minutes, and only one git process (`index-pack`) was running at a queue of 692.
+- So the limit was the shard's 8 validate slots and the walls of what ran in them: a REST ref write's validate runs `rev-list`, `cat-file` and `merge-base` per update against a growing repository, mostly waiting on the disk with little CPU, and its wall in the shard object went from about 0.5 s to 1.2 to 5.7 s at 12:12 to 12:24. Those slots are per shard: another shard of the network has its own 8 and its own disk, so a step that moves pushes there relieves the queue [inference from the code and the row; a bed has not shown it].
+
+At 64 a shard, the queue's line on this row would have held from about 12:25, so k would have stepped at about 12:28, against the guard's stop at 12:38 [inference: the probe read the queue every 3 to 7 minutes, 32 at 12:22 and 692 at 12:30].
+
+**What it beat.**
+- **More validate slots.** Raises what one shard takes but not what the network takes, and slots are the shard's memory and its disk's concurrency, which k spreads over more disks.
+- **A ceil formula on the queue, as on CPU.** One step a `FANOUT_UP_FOR` takes a queue of 1,000 at k 1 to k 2 at 3 minutes and k 3 at 6, without granting the pool 8 slots at once on a queue that may be a burst.
+- **The queue in the step down too.** Keeps k up after the CPU falls while a few validates wait. A queue that holds above the line steps k up again.
+
+**Evidence.**
+- `crates/git/tests/agent_load.rs`, `a_queue_bound_shard_steps_k_at_cpu_under_the_line`: at CPU 0.6, a queue of 4 x FANOUT_QUEUE on one warm site steps k 1 to 2 at FANOUT_UP_FOR and not a millisecond before, and 2 to 3 one FANOUT_UP_FOR later; the same queue over 4 shards holds k at 4; a queue at CPU 0.1 does not hold an hour's step down.
+- `tests/am1/wp1/plant.py`, mutants 20 and 21: `fanout` reading CPU only, and the queue summed rather than per shard, are each caught by that test.
+
+**Flip.** A row where k steps on the queue and the queue does not fall: then the slots are not per shard, and the cause is on the network (its lock, its catch-up or its refs), which fanning out does not fix. Or a row where the queue line steps k on bursts that clear within FANOUT_UP_FOR: raise the line.
+
+**The archive alarm's scan line, not changed.** m7full17's leader logged `archive scans stored 2..=N` once a minute, growing from 0.4 MB at 12:11 to 50.3 MB at 12:41. The line is `alarm_steps::note_scan`'s diagnostic (`probe-steps`), which runs `SUM(length(row))` over the stored log above the last archive. `SUM(length(row))` reads index pages and blob headers, not blobs: on a scratch SQLite log of 8,630 rows and 51.8 MB it took 5.5 to 6.8 ms [measured, `sqlite3` 3.54 on tmpfs]. The archive's own view reads only the rows since its last view (`LogTally`, F172), and its due walk (`due_keep`) stops at the first entry younger than `LOG_KEEP` while the log is under its cap, so it reads one row on a young log. Storing `2..=N` each minute is by design: the log is not archived until it nears `LOG_MAX_BYTES` (2 GiB) or `LOG_KEEP`, so the range starts at the last archive. The leader's alarms within 3 s of each scan line from 12:21 to 12:40 took 0 to 22 ms of CPU [measured, Workers Observability], so the line did not cause the stalls. At a full-length row's 2 GiB that sum would read about 260 times the pages, about 1.5 s by the same scaling [inference], so a row that runs past an hour should carry the line's range in a tally as `LogTally` keeps the view's.

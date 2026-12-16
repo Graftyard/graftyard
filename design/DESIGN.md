@@ -627,7 +627,7 @@ pub const LOG_MAX_BYTES: u64 = 2 << 30;                          // [guess]
 /// idle warm pool shards (`HOT_POOL`) both warm sites' ledgers granted. `fanout` is pure; the leader keeps `Fanout`.
 pub struct NetworkLoad { pub cpu_p99: f32 /* most loaded of the site's k, less derived work (A31) */, pub queue_depth: u32 }
 pub fn fanout(loads: [&NetworkLoad; 2], k: u8, now: Timestamp, f: &mut Fanout) -> u8;   // at most FANOUT_MAX
-pub const FANOUT_MAX: u8 = 8;  // up 3 min > 0.75 (or to ceil(k x cpu / 0.75)), down 1 h < 0.4 [guess]
+pub const FANOUT_MAX: u8 = 8;  // up 3 min > 0.75 (or to ceil(k x cpu / 0.75)), or one step at FANOUT_QUEUE (64) validates queued per shard at any CPU (`fanout-queue`); down 1 h < 0.4 CPU [guess]
 /// Lazy test merges, one compute per (PR, base tip), run on a head push, on Actions dispatch for a `pull_request`-family event
 /// (`demand`, which `ActionsTrigger` calls), and on a single-PR read, GraphQL or REST, by a writer or CI token with no current merge,
 /// at most once per PR per 30 s. List fields never compute; the shard counts each PR a list read rendered without one.
