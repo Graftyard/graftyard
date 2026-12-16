@@ -1539,6 +1539,58 @@ fn rest_pull_create_is_create_pull_request_s_command_and_renders_the_pull_reques
         Some("https://ghes.example.com/api/v3/repos/o/r/pulls/1")
     );
     keep_rest_as("pull-created", "POST", "/repos/{owner}/{repo}/pulls", &reply);
+    // `count-open`: the 201's repositories count the open items without reading them. Read, the leader's cost per
+    // pull request grew with the open pull requests on graft-m7full16 (363 to 940 us natively at 276 to 3,476).
+    struct Counted<'a>(&'a MemStore, std::cell::Cell<usize>);
+    impl graftyard_fold::store::Read for Counted<'_> {
+        fn get(&self, t: &str, k: &[graftyard_fold::Val]) -> Option<Vec<graftyard_fold::Val>> {
+            self.1.set(self.1.get() + 1);
+            graftyard_fold::store::Read::get(self.0, t, k)
+        }
+        fn scan(
+            &self,
+            t: &str,
+            from: &[graftyard_fold::Val],
+            n: usize,
+        ) -> Vec<(graftyard_fold::Key, Vec<graftyard_fold::Val>)> {
+            let rows = graftyard_fold::store::Read::scan(self.0, t, from, n);
+            self.1.set(self.1.get() + rows.len().max(1));
+            rows
+        }
+        fn count(&self, t: &str, prefix: &[graftyard_fold::Val]) -> usize {
+            self.1.set(self.1.get() + 1);
+            graftyard_fold::store::Read::count(self.0, t, prefix)
+        }
+    }
+    let mut branch = 0;
+    let mut opened = |c: &mut Chain| {
+        branch += 1;
+        let b = format!("refs/heads/g{branch}");
+        c.push(&b, oid(3));
+        let body = json!({ "title": "t", "head": format!("g{branch}"), "base": "main" });
+        let out = c.commit(WRITER, plan_create_pull(&c.repo(0, &h, &dir), &body).unwrap()).unwrap();
+        let meta = Counted(&c.members[0].meta, std::cell::Cell::new(0));
+        let reply = render_ok(&render, &ack(out), &c.members[0].core, &meta).reply();
+        assert_eq!(reply.status, 201);
+        (meta.1.get(), reply.value()["base"]["repo"]["open_issues_count"].clone())
+    };
+    let (few, open) = opened(&mut c);
+    assert_eq!(open, json!(2), "pull requests 1 and 2");
+    for _ in 0..150 {
+        c.commit(
+            WRITER,
+            IssueOp::OpenIssue {
+                title: "i".into(),
+                body: "".into(),
+                labels: Default::default(),
+                assignees: Default::default(),
+            },
+        )
+        .unwrap();
+        opened(&mut c);
+    }
+    c.commit(WRITER, IssueOp::Close { n: IssueNumber(3) }).unwrap();
+    assert_eq!(opened(&mut c), (few, json!(302)), "153 pull requests and 150 issues, issue 3 closed");
     // The same head and base again: `decide` refuses `Exists`, rendered as GitHub's text Renovate looks for.
     let again = c.commit(WRITER, op).unwrap_err();
     let dup = render_err(&render, &again).reply();

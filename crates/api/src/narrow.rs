@@ -302,6 +302,10 @@ impl Read for Recorder<'_> {
         self.keep(table, &out);
         out
     }
+    /// Counted without reading the rows while a selection runs, which keeps none; otherwise the rows, kept.
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        if self.paused.get() { self.inner.count(table, prefix) } else { self.prefix(table, prefix).len() }
+    }
 }
 
 /// The member's directory while it records: it knows no account, and a selection by login (`by_login`) makes the read

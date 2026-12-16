@@ -242,10 +242,13 @@ pub const BATCH_BYTES: usize = 100_000;
 /// ms goes"); every read is an open handler on the leader while it runs, so all at once would put its
 /// `clientBound.open` back over 20.
 pub const OLDER_READS: usize = 8;
-/// The most tickets one `/outcomes` carries (`decisions/DECISIONS.md`, "`front-outcomes`") [guess]: BATCH_MAX, so one
-/// answer renders no more replies than one `/commit_many` already does, and a front's whole bound (INBOUND_MAX, 640) is
-/// ten calls at once, about the OLDER_READS (8) leader handlers the per-ticket reads held.
-pub const OUTCOMES_MAX: usize = BATCH_MAX;
+/// The most tickets one `/outcomes` carries (`decisions/DECISIONS.md`, "`front-outcomes`"): the leader renders every
+/// reply of one call in one invocation, holding its isolate's one thread, so the cap bounds that hold. At 64,
+/// graft-m7full16's leader rendered 3 to 5 ms a ticket and its largest calls held the thread 0.6 to 1.5 s, which held
+/// its storage confirms and commits behind them until its followers chose another leader [measured,
+/// `tests/m7/results/bf62-m7full16.md`]. At 8 a call holds it about 40 ms at that cost; the calls still go at once,
+/// so a held answer's reads stay one round trip and the leader runs its own work between them.
+pub const OUTCOMES_MAX: usize = 8;
 /// How long a front waits for a `/outcomes` answer before it reads that call's tickets one `/outcome` each
 /// [guess]: RECEIPT_OPEN, past the longest leader handler seen, since one call renders up to OUTCOMES_MAX replies.
 pub const OUTCOMES_WAIT: Duration = RECEIPT_OPEN;

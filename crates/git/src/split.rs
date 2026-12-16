@@ -618,6 +618,10 @@ impl Read for Filled<'_> {
             })
             .collect()
     }
+    /// Filling a row changes no key, so the parent's count stands.
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        self.meta.count(table, prefix)
+    }
     fn prefix(&self, table: &str, prefix: &[Val]) -> Vec<(Vec<Val>, Vec<Val>)> {
         self.meta
             .prefix(table, prefix)

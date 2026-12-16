@@ -207,12 +207,13 @@ impl Repo<'_> {
     }
 
     /// Open issues and pull requests, as GitHub's `open_issues_count` counts them: a count over every open item, so a
-    /// selection (`Directory::pick`).
+    /// selection (`Directory::pick`). Counted, not read: a pull request's 201 read every open item's row
+    /// (`decisions/DECISIONS.md`, "`count-open`").
     pub fn issue_count(&self) -> usize {
         let count = || {
             [IssueKind::Issue, IssueKind::PullRequest]
                 .iter()
-                .map(|k| self.meta.prefix("issue_order", &order_key(*k, true, IssueNumber(0))[..2]).len())
+                .map(|k| self.meta.count("issue_order", &order_key(*k, true, IssueNumber(0))[..2]))
                 .sum()
         };
         self.dir.pick("issue_count", &mut || Pick { total: count(), ..Pick::default() }).total

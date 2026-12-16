@@ -1154,6 +1154,35 @@ impl L {
             json!(pa.len() == 1 && pb.len() == 1 && pa[0].0 == key.to_vec() && pb[0].0 == vec![graftyard_git::tiers::ref_key(&feature)]),
         );
 
+        // count (`count-open`): `count` is `prefix`'s length over stored rows, the memo, a buffered new row, a buffered
+        // delete of a stored row and a buffered delete of an absent one, before and after their transaction.
+        let n = |f: &RepoFold, p: &[Val]| (Read::count(&*f.core, "ref", p), Read::prefix(&*f.core, "ref", p).len());
+        let stored_n = n(&fold, &[]);
+        let memo_n = n(&fold, &[]);
+        let mut h = tier::handle(&*fold.core).clone();
+        let one_ref = Read::prefix(&*fold.core, "ref", &[]).into_iter().next().map(|(k, _)| k);
+        let new_key = vec![Val::Text("refs/heads/zz-count".into())];
+        h.put("ref", new_key.clone(), graftyard_fold::Stored { written: Index(9), cols: vec![Val::Int(1)] });
+        if let Some(k) = &one_ref {
+            Store::delete(&mut h, "ref", k);
+        }
+        Store::delete(&mut h, "ref", &[Val::Text("refs/heads/zz-absent".into())]);
+        let buffered_n = n(&fold, &[]);
+        let under = n(&fold, &new_key);
+        let mut stmts = Vec::new();
+        h.seal(&mut stmts);
+        let sealed_n = n(&fold, &[]);
+        for (q, a) in stmts {
+            sql.exec(q, a)?;
+        }
+        h.flushed();
+        let flushed_n = n(&fold, &[]);
+        out.insert(
+            "count".into(),
+            json!(stored_n.0 == stored_n.1 && memo_n == stored_n && one_ref.is_some() && buffered_n.0 == buffered_n.1
+                && buffered_n.0 == stored_n.0 && under == (1, 1) && sealed_n == buffered_n && flushed_n == buffered_n),
+        );
+
         // refused: on a fresh member, so the lost read marks nothing the other cases use.
         let lost = member(&sql, &storage, "t", true, &first)?;
         tier::handle(&*lost.core).fail_next_read();
