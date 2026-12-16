@@ -1758,6 +1758,10 @@ impl<F: Family> Routes<F> {
                 let body: Value = req.json().await?;
                 self.ready_or(|| self.outcome(body)).await
             }
+            (Method::Post, "/outcomes") => {
+                let body: Value = req.json().await?;
+                self.ready_or(|| self.outcomes(body)).await
+            }
             (Method::Post, "/outcome_by_request") => {
                 let body = match self.decode::<CommitReq<F>>(&req.bytes().await?) {
                     Ok(b) => b,
@@ -2657,6 +2661,29 @@ impl<F: Family> Routes<F> {
             Some(Err(_)) => Response::error("member reset", 503),
             None => self.reply(json!({ "pending": host::ticket_json(&ticket) })),
         }
+    }
+
+    /// `front-outcomes` (`decisions/DECISIONS.md`): many tickets' `/outcome` at `wait_ms: 0` in one handler, for a group
+    /// front's held-outcome loop. `{"tickets": [t, ..]}` answers `{"results": [r, ..]}` in the same order, each `r` what
+    /// `/outcome` with `wait_ms: 0` gives for that ticket: `{"done": ..}` or `{"pending": t}`.
+    async fn outcomes(&self, body: Value) -> Result<Response> {
+        let tickets = body.get("tickets").and_then(Value::as_array).ok_or_else(|| err("outcomes needs tickets"))?;
+        let mut results = Vec::with_capacity(tickets.len());
+        for t in tickets {
+            let ticket = self.host.current(host::ticket_from(t)?);
+            let now = self
+                .host
+                .core
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.m.outcome(ticket))
+                .filter(|o| !host::needs_block::<F>(o));
+            results.push(match now {
+                Some(o) => json!({ "done": self.done(&o).await }),
+                None => json!({ "pending": host::ticket_json(&ticket) }),
+            });
+        }
+        self.reply(json!({ "results": results }))
     }
 
     async fn outcome_by_request(&self, body: CommitReq<F>) -> Result<Response> {
@@ -4696,6 +4723,7 @@ mod tests {
             "/commit",
             "/commit_many",
             "/outcome",
+            "/outcomes",
             "/outcome_by_request",
             "/campaign",
             "/suspect",

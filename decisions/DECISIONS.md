@@ -17314,3 +17314,44 @@ INBOUND_HOLD × drain is Little's law for a call that ends by COMMIT_RECEIPT (2 
 **Evidence.** `crates/lookup/src/bound.rs`, `a_fronts_bound_is_the_memory_bound_at_any_drain`: at a drain of 85 a second a member's bound is 256 and a front takes 640 calls and sheds the 641st. The front bed (`tests/frontbed/held.mjs` on `tests/frontbed/run.sh up`, the leader's apply slowed with `/stats?disk=`): every front reported `limit` 640 at a drain of 0 to 16 a second, and no front shed a call in four runs of 640 to 900 POSTs, against the 256 a member's bound gives at that drain.
 
 **Flip.** A front isolate reset on memory, or a front's `wasmMemMb` past 100 MB on a row: the bound comes down by the measured bytes a call. Or a leader that its fronts drive into its own shed while the front's limit is at INBOUND_MAX: the front then holds the leader's backlog for nothing, and the front's bound should follow the leader's answer instead.
+
+### `front-outcomes`: a group front reads its older tickets with one `/outcomes` a OUTCOMES_MAX, not eight `/outcome` at a time, 2026-12-15
+
+**Status.** Built at $0 on the lead's GO of 2026-12-15 (T-01a17bda), after graft-m7full14 (`tests/m7/results/bf62-m7full14.md`). It amends `front-outcome-wait`'s older reads. `workers/site/src/member.rs` (`/outcomes`), `crates/lookup/src/front.rs` (`Outcomes::run`, `outcomes_body`, `outcomes_split`). It takes no format version, R number or BF/LF row: a front falls back to `/outcome` on a member built before the route, and the route ships to members in the row's site day.
+
+**Decision.**
+- **A leader route `POST /outcomes`.** It takes `{"tickets": [t, ..]}` and answers `{"results": [r, ..]}` in the same order, in one handler. Each `r` is what `/outcome` with `wait_ms: 0` answers for that ticket: `{"done": ..}` with the reply rendered as `/outcome` renders it, or `{"pending": t}`. It never waits. `/outcome` is unchanged, so a command on its own path asks as before.
+- **The front's older reads.** When the held `/outcome` answers, the front sends every older waiting ticket in `/outcomes` calls of at most OUTCOMES_MAX (BATCH_MAX, 64 [guess]) tickets, all the calls at once, and maps each result through the same `Read::of` as before. So a `pending` stays waiting and counts `early`, and `NotLeader` or another term goes `Own`, as in `front-outcome-wait`.
+- **The fallback.** No answer within OUTCOMES_WAIT (RECEIPT_OPEN, 8 s), a 404 from a member built before the route, any other status, or a `results` list of the wrong length: that call's tickets are read one `/outcome` each, OLDER_READS (8) at a time, as before. A ticket is never taken from another ticket's result.
+- **The bounds.** The member's `inbound-bound` never sheds `/outcomes`, and counts it, as for `/outcome`. A lifeboat member refuses it, as every write route. Test installs' F74 trace gives it route code 17.
+
+**Why.** graft-m7full14 aborted at 73.0% answered, with 10,461 failed calls. Site c's front sat at its bound of 640 open calls from the load's third minute and shed 9,375 calls. Its leader had room the whole time: 9 to 16 open client handlers, an admission queue of 0 to 72, `pressure` false, commit p50 0.98 to 1.28 s. The front's own logs give the cause [measured, `tests/m7/results/bf62-m7full14.md`]:
+- **The older reads were the front's time.** From the load's second minute, each of the 47 held answers found 515 to 581 older tickets waiting. The next held answer came 16.4 to 18.6 s later, which is 250 to 267 ms for each serial round of eight `/outcome` calls.
+- **A call's time in the front matched.** 29,217 `frontResidence` lines: front admit to the command's entry p50 16.7 to 18.7 s in minutes 2 to 8, the entry to its commit about 210 ms. The reply was built 0 to 200 ms after the commit that its ack names, and one `commitAt` covered up to 66 entries. So the leader had committed most commands long before the front read them.
+- **The sends were fine.** 6,369 `/commit_many` calls of about four commands each answered in p50 1.1 s.
+So the front drained about 32 tickets a second a leader member, whatever the leader's rate. One `/outcomes` a OUTCOMES_MAX makes a held answer's reads one round trip.
+
+**What it beat.**
+- **A larger OLDER_READS.** Each read is an open leader handler. 64 at once holds 64 handlers for each round trip, where one `/outcomes` holds one.
+- **Taking the older tickets as done when the newest answers.** Still wrong for the reasons `front-outcome-wait` gives, and plant481 kills it.
+- **A format version and a two-release gate for the route** (`group-front`, "What it beat"). A front needs only the 404 fallback: a member built before the route answers 404, and the front then reads as before. A member never calls `/outcomes`, so no mixed-release member pair changes.
+
+**Evidence.** `crates/lookup/src/front.rs`, `an_outcomes_answer_is_each_tickets_own_or_read_one_by_one`: results map to their own tickets by position, and a 404, no answer, a short list or a shed body falls back. The front bed, at $0 (`tests/frontbed/held.mjs` on `tests/frontbed/run.sh up`, the leader's apply slowed with `/stats?disk=a24000-26000`, this branch's site build, the old front from main `284775c7` and the new one built the same way). Each pair ran the two fronts back to back on one seeded bed. The figure that matters is a command's wait after its own commit, from the earliest `commitAt` the front saw for its entry or a later one to `doneAt` [measured]:
+
+| Pair | Members' call hold | Front | Open peak | Older tickets a held answer | Commit to done p50 / p90 ms | Front total p50 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| E (1,000 POSTs over 20 s) | 0 | old | 313 | 1 to 166 | 2,007 / 4,352 | 8,028 |
+| E | 0 | new | 640 | 1 to 576 | 828 / 1,643 | 11,091 |
+| C (700 over 20 s) | 0 | old | 269 | 29 to 129 | 2,018 / 9,019 | 5,369 |
+| C | 0 | new | 188 | 4 to 108 | 780 / 4,034 | 2,874 |
+| B (1,000 over 30 s) | 150 ms | old | 202 | 1 to 99 | 3,761 / 7,702 | 6,709 |
+| B | 150 ms | new | 106 | 2 to 48 | 359 / 1,995 | 2,362 |
+| A (700 over 20 s) | 250 ms | old | 215 | 3 to 176 | 6,341 / 10,715 | 10,153 |
+| A | 250 ms | new | 171 | 1 to 138 | 1,417 / 2,150 | 4,041 |
+
+- In every pair the new front answered a committed command 2.4 to 10 times sooner. In pair E it held 640 open calls, and one held answer read 576 older tickets in nine `/outcomes` calls (mean 136 ms each), where the old front's 166 took 21 rounds of eight.
+- A `/outcomes` call took a mean of 115 to 383 ms an arm on the members, and an old `/outcome` read 101 to 454 ms.
+- 0 early in every arm, as before.
+- The bed's leader commits an entry 74 to 318 ms (p50) after building it, but the slowed apply takes seconds to reach it, so "front total" is mostly the bed's queue, not the front: pair E's new arm took more calls (816 against 656 answered 201) and so queued longer. The bed reached 640 open only in pair E's new arm; the old arm of that pair peaked at 313. A hosted row is the test of the whole front at 50/s.
+
+**Flip.** A row whose front holds its calls well past its leader's commit time while the leader has room, with `/outcomes` answering: then the held `/outcome` itself, not the older reads, is the front's time, and the front should hold its waits on the leader's ticket stream instead. Or a leader whose `/outcomes` handler takes past CALL_DEADLINE at OUTCOMES_MAX tickets: the cap comes down.
