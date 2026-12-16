@@ -1,1 +1,1 @@
-standing: graft-m7full16 started 2026-12-16T04:30:31Z from main 6b02dfb3 (detail-fanout), STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%; BF-62 budget $500 from m7full8, $129.01 spent)
+none: graft-m7full16 torn down 2026-12-16T06:42:51Z, empty read-back, $41.42 at the last read before teardown (load guard stop at 06:27:12Z, 5 leader changes in 10 min; PATCH git/refs p50 7.1 s)
