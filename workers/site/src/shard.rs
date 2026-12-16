@@ -222,6 +222,16 @@ fn pool_slots(net: NetworkId) -> Vec<u16> {
     })
 }
 
+/// A first shard's forward of a client's call to a pool shard (`forward-ends`): `url` and `init` with the caller's
+/// signal, derived through `AbortSignal.any` as `ShardHost::send` derives it, so a caller that goes away ends the pool
+/// shard's request, and with it that shard's container call.
+fn forward_request(url: &str, init: &RequestInit, signal: &AbortSignal) -> Result<Request> {
+    let ri = web_sys::RequestInit::from(init);
+    let s: &web_sys::AbortSignal = signal;
+    ri.set_signal(Some(&web_sys::AbortSignal::any(&js_sys::Array::of1(s))));
+    Ok(web_sys::Request::new_with_str_and_init(url, &ri)?.into())
+}
+
 /// Storage key of the site's `PoolLedger`, on the ledger object (`crate::fanout::ledger_name`).
 const LEDGER_KEY: &str = "pool_ledger";
 
@@ -1424,8 +1434,13 @@ impl DurableObject for GitShard {
                         init.with_method(Method::Post).with_body(body());
                         #[cfg(feature = "test-faults")]
                         let t0 = now_ms();
+                        // The forward carries this request's signal (`forward-ends`), so a caller that gives up the
+                        // validate (the edge's hedge, a gone client) ends the pool shard's container call too, as it
+                        // ends this shard's own (`container-calls-end`). Without it the pool shard's validate ran on
+                        // for nobody: on graft-m7full18 `git#0#pool:4` held pack validates p50 117 s at about 3 a
+                        // second while its siblings answered in 0.5 to 1 s (OPEN-QUESTIONS F367).
                         let r = match crate::fanout::stub(&self.env, &site.sites, site.id, &name) {
-                            Ok(s) => s.fetch_with_request(Request::new_with_init(fwd.as_str(), &init)?).await,
+                            Ok(s) => s.fetch_with_request(forward_request(fwd.as_str(), &init, &signal)?).await,
                             Err(e) => Err(e),
                         };
                         // Test installs: one line per forward, so a row counts each pool shard's validates by kind and
@@ -1995,7 +2010,7 @@ impl DurableObject for GitShard {
                         let mut init = RequestInit::new();
                         init.with_method(Method::Post).with_body(Some(wasm_bindgen::JsValue::from_str(&text)));
                         if let Ok(st) = crate::fanout::stub(&self.env, &site.sites, site.id, &name)
-                            && let Ok(r) = st.fetch_with_request(Request::new_with_init(fwd.as_str(), &init)?).await
+                            && let Ok(r) = st.fetch_with_request(forward_request(fwd.as_str(), &init, &signal)?).await
                             && r.status_code() == 200
                         {
                             return Ok(r);

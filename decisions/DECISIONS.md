@@ -17445,3 +17445,17 @@ At 64 a shard, the queue's line on this row would have held from about 12:25, so
 **Flip.** A row where k steps on the queue and the queue does not fall: then the slots are not per shard, and the cause is on the network (its lock, its catch-up or its refs), which fanning out does not fix. Or a row where the queue line steps k on bursts that clear within FANOUT_UP_FOR: raise the line.
 
 **The archive alarm's scan line, not changed.** m7full17's leader logged `archive scans stored 2..=N` once a minute, growing from 0.4 MB at 12:11 to 50.3 MB at 12:41. The line is `alarm_steps::note_scan`'s diagnostic (`probe-steps`), which runs `SUM(length(row))` over the stored log above the last archive. `SUM(length(row))` reads index pages and blob headers, not blobs: on a scratch SQLite log of 8,630 rows and 51.8 MB it took 5.5 to 6.8 ms [measured, `sqlite3` 3.54 on tmpfs]. The archive's own view reads only the rows since its last view (`LogTally`, F172), and its due walk (`due_keep`) stops at the first entry younger than `LOG_KEEP` while the log is under its cap, so it reads one row on a young log. Storing `2..=N` each minute is by design: the log is not archived until it nears `LOG_MAX_BYTES` (2 GiB) or `LOG_KEEP`, so the range starts at the last archive. The leader's alarms within 3 s of each scan line from 12:21 to 12:40 took 0 to 22 ms of CPU [measured, Workers Observability], so the line did not cause the stalls. At a full-length row's 2 GiB that sum would read about 260 times the pages, about 1.5 s by the same scaling [inference], so a row that runs past an hour should carry the line's range in a tally as `LogTally` keeps the view's.
+
+### `forward-ends`: a first shard's forward to a pool shard ends with its caller, 2026-12-16
+
+**Status.** Built at $0 on the lead's ruling of 2026-12-16 (T-01a17bda), for F367 (`decisions/OPEN-QUESTIONS.md`). Site script only (`workers/site/src/shard.rs`, `forward_request`); it ships on a site day.
+
+**Decision.** A first shard forwards a client's validate, and a predict, to a pool shard with the incoming request's signal, derived through `AbortSignal.any` as `ShardHost::send` derives a container call's (`container-calls-end`). A caller that gives up ends the forward, the pool shard's request, and so its container call.
+
+**Why.** The forward was a plain `Request` with no signal, so when the edge's hedge or a client gave up, the pool shard's container validate ran on for nobody. On graft-m7full18 `git#0#pool:4` ran its validates p50 117 s at about 3 a second while its siblings answered in 0.5 to 1 s [measured, Workers Observability]. On a scratch bed in local workerd (a front, a first object, a pool object, a held port), 10 of 10 forwards whose caller gave up after 1.5 s stayed open without the signal and 0 of 10 with it [measured].
+
+**What it beat.** A deadline on the forward: it would end a slow call that a caller still waits for, and still run on for one that left.
+
+**Evidence.** The scratch bed above, which shows the platform's behaviour and not this code: no committed bed gives up a forwarded validate, so a mutant that drops the signal has no test to catch it and `tests/m0carried/plant357.py` carries none. The next full row reads the pool shards' walls through `/_bed/shard_status?pool=N`.
+
+**Flip.** A caller that gives up while a pool shard's validate is about to commit its answer to the network's disk state: a validate commits nothing, so none is known.
