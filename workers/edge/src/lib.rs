@@ -3688,7 +3688,16 @@ impl std::fmt::Display for ShardRefusal {
 /// through changed 502, which moves the push to the next shard, rather than refusing it `unpacker error`: on B0-32
 /// m3fpc1 and m3fr13, 4 pushes' bodies reached a pool shard's container with pack bytes where their detail lines
 /// had been framed (`decisions/OPEN-QUESTIONS.md`, G35).
-fn validate_url(repo: &Repo, head: &[u8], tipsn: usize, agent: bool, pack: &[u8], base: Option<&str>) -> String {
+/// `pack` is the buffered pack, or `None` for a pack that streams after the head (`validate_streamed`), whose trailer
+/// is not known yet and which never fans out.
+fn validate_url(
+    repo: &Repo,
+    head: &[u8],
+    tipsn: usize,
+    agent: bool,
+    pack: Option<&[u8]>,
+    base: Option<&str>,
+) -> String {
     use sha2::{Digest as _, Sha256};
     let sum = |b: &[u8]| Digest(Sha256::digest(b).into()).hex();
     let record = serde_json::to_string(&repo.record).unwrap_or_default();
@@ -3699,7 +3708,7 @@ fn validate_url(repo: &Repo, head: &[u8], tipsn: usize, agent: bool, pack: &[u8]
         url.push_str(&format!("&detailn={detailn}"));
     }
     url.push_str(&format!("&headsum={}", sum(head)));
-    if !pack.is_empty() {
+    if let Some(pack) = pack.filter(|p| !p.is_empty()) {
         url.push_str(&format!("&packsum={}", sum(pack)));
     }
     if agent {
@@ -3710,8 +3719,13 @@ fn validate_url(repo: &Repo, head: &[u8], tipsn: usize, agent: bool, pack: &[u8]
         let b: String = url::form_urlencoded::byte_serialize(b.as_bytes()).collect();
         url.push_str(&format!("&basehead={b}"));
     }
-    if let Some(t) = pack.len().checked_sub(20).and_then(|at| <[u8; 20]>::try_from(&pack[at..]).ok()) {
+    let trailer = pack.and_then(|p| p.len().checked_sub(20).and_then(|at| <[u8; 20]>::try_from(&p[at..]).ok()));
+    if let Some(t) = trailer {
         url.push_str(&format!("&trailer={}", graftyard_git::refs::ObjectId(t).hex()));
+    } else if pack.is_some_and(<[u8]>::is_empty) && detailn > 0 {
+        // A detail-only validate (a REST ref write) has no trailer: its id is the head's SHA-256 cut to 20 bytes, the
+        // same on every re-send, which the shard picks its fan-out shard on as on a pack's trailer (`detail-fanout`).
+        url.push_str(&format!("&detailid={}", &sum(head)[..40]));
     }
     url
 }
@@ -3890,7 +3904,7 @@ pub(crate) async fn validate(
     }
     let tipsn = head.len();
     head.extend_from_slice(detail.as_bytes());
-    let url = validate_url(repo, &head, tipsn, agent, pack, base);
+    let url = validate_url(repo, &head, tipsn, agent, Some(pack), base);
     head.extend_from_slice(pack);
     #[cfg(feature = "test-faults")]
     let pinned = c.shard;
@@ -4146,7 +4160,7 @@ async fn validate_streamed(
     }
     let tipsn = head.len();
     head.extend_from_slice(detail.as_bytes());
-    let url = validate_url(repo, &head, tipsn, agent, &[], base);
+    let url = validate_url(repo, &head, tipsn, agent, None, base);
     let chunks = futures_util::stream::once(std::future::ready(Ok(head)))
         .chain(pack)
         .map(|c| c.map(|b| js_sys::Uint8Array::from(&b[..]).into()).map_err(|e| wasm_bindgen::JsValue::from_str(&e)));
@@ -6910,7 +6924,7 @@ mod tests {
             u.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect::<Vec<_>>()
         };
         let tip = [b'a'; 41];
-        let pairs = q(&validate_url(&repo, &tip, 41, true, &pack, None));
+        let pairs = q(&validate_url(&repo, &tip, 41, true, Some(&pack), None));
         let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         assert_eq!(get("trailer"), Some("01".repeat(20)));
         assert_eq!(
@@ -6925,13 +6939,27 @@ mod tests {
         let hex = |b: &[u8]| graftyard_types::Digest(<sha2::Sha256 as sha2::Digest>::digest(b).into()).hex();
         assert_eq!((get("headsum"), get("packsum")), (Some(hex(&tip)), Some(hex(&pack))));
         let head = b"\nabcdefghi";
-        let pairs = q(&validate_url(&repo, head, 1, false, &[], None));
+        let pairs = q(&validate_url(&repo, head, 1, false, Some(&[]), None));
         assert!(pairs.iter().any(|(k, v)| k == "detailn" && v == "9"));
         assert!(pairs.iter().any(|(k, v)| k == "headsum" && *v == hex(head)));
         assert!(!pairs.iter().any(|(k, _)| k == "class" || k == "trailer" || k == "packsum" || k == "basehead"));
+        // A detail-only validate names its head instead, so the shard fans it out as it does a pack (`detail-fanout`):
+        // the first 20 bytes of the head's SHA-256, so a re-send of the same write picks the same shard and another
+        // write to the same ref (another new tip) a shard of its own.
+        assert_eq!(pairs.iter().find(|(k, _)| k == "detailid").map(|(_, v)| v.clone()), Some(hex(head)[..40].into()));
+        let other = q(&validate_url(&repo, b"\nabcdefghj", 1, false, Some(&[]), None));
+        let id = |p: &[(String, String)]| p.iter().find(|(k, _)| k == "detailid").map(|(_, v)| v.clone());
+        assert_ne!(id(&other), id(&pairs));
+        // A pack's push keeps its trailer and no detail id, detail or not.
+        let pairs = q(&validate_url(&repo, &tip, 20, false, Some(&pack), None));
+        assert!(pairs.iter().any(|(k, _)| k == "trailer") && !pairs.iter().any(|(k, _)| k == "detailid"));
+        // A streamed pack's head has detail too, but its pack follows unread: no trailer and no detail id, so the
+        // shard validates it itself.
+        let pairs = q(&validate_url(&repo, head, 1, true, None, None));
+        assert!(!pairs.iter().any(|(k, _)| k == "trailer" || k == "detailid" || k == "packsum"));
         // A workspace fork's push names its base's default branch, encoded, for the merge base (`fork-mode`).
         let base = "refs/namespaces/9/refs/heads/a&b";
-        let pairs = q(&validate_url(&repo, head, 1, false, &[], Some(base)));
+        let pairs = q(&validate_url(&repo, head, 1, false, Some(&[]), Some(base)));
         assert!(pairs.iter().any(|(k, v)| k == "basehead" && v == base));
     }
 

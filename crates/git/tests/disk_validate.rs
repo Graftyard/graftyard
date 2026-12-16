@@ -237,10 +237,14 @@ fn only_a_caught_up_running_container_validates_on_its_disk() {
 /// A push the network's first shard forwarded to a pool shard never waits there for a catch-up: it comes back and the
 /// first shard validates it. B0-32 m3fr11's 10 slowest burst validates each waited 15 s on a pool shard's catch-up
 /// and then took 131 to 244 ms on the first shard. The first shard, and a pool shard asked with no forward, still wait.
+/// A forwarded detail-only validate waits on the pool shard (`detail-fanout`): graft-m7full15's first shard held its
+/// REST ref writes at p50 117 s.
 #[test]
 fn a_pool_shard_sends_a_push_that_needs_a_catch_up_back() {
-    assert_eq!(on_catch_up(true), OnCatchUp::Back);
-    assert_eq!(on_catch_up(false), OnCatchUp::Wait);
+    assert_eq!(on_catch_up(true, false), OnCatchUp::Back);
+    assert_eq!(on_catch_up(false, false), OnCatchUp::Wait);
+    assert_eq!(on_catch_up(true, true), OnCatchUp::Wait);
+    assert_eq!(on_catch_up(false, true), OnCatchUp::Wait);
 }
 
 /// A caller's catch-up is the first to start after it: one running when it arrives may have read the head before
