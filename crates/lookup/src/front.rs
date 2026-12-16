@@ -248,7 +248,7 @@ pub const OLDER_READS: usize = 8;
 /// its storage confirms and commits behind them until its followers chose another leader [measured,
 /// `tests/m7/results/bf62-m7full16.md`]. At 8 a call holds it about 40 ms at that cost; the calls still go at once,
 /// so a held answer's reads stay one round trip and the leader runs its own work between them.
-pub const OUTCOMES_MAX: usize = 8;
+pub const OUTCOMES_MAX: usize = 32;
 /// How long a front waits for a `/outcomes` answer before it reads that call's tickets one `/outcome` each
 /// [guess]: RECEIPT_OPEN, past the longest leader handler seen, since one call renders up to OUTCOMES_MAX replies.
 pub const OUTCOMES_WAIT: Duration = RECEIPT_OPEN;
@@ -609,11 +609,13 @@ impl Outcomes {
                 // answer costs one round trip whatever the backlog. A leader built before the route (404) or any
                 // answer `outcomes_split` cannot read is read one `/outcome` a ticket, OLDER_READS at a time.
                 let parts = older.chunks(OUTCOMES_MAX).collect::<Vec<_>>();
+                #[cfg(feature = "test-faults")]
+                let sent = js_sys::Date::now();
                 let many = futures_util::future::join_all(parts.iter().map(|part| {
                     let body = outcomes_body(part).to_string();
                     let (bind, target) = (&bind, &target);
                     async move {
-                        post_by(
+                        let r = post_by(
                             bind,
                             target.site,
                             &target.do_name,
@@ -622,10 +624,19 @@ impl Outcomes {
                             OUTCOMES_WAIT,
                             SentBy::Ask,
                         )
-                        .await
+                        .await;
+                        #[cfg(feature = "test-faults")]
+                        let r = (r, js_sys::Date::now() - sent);
+                        r
                     }
                 }))
                 .await;
+                // Test installs: how long each `/outcomes` call of this held answer took, send to answer, in the
+                // front's clock: calls queued behind the isolate's open-connection limit answer in steps.
+                #[cfg(feature = "test-faults")]
+                let (many, ms) = many.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
+                #[cfg(feature = "test-faults")]
+                let total = js_sys::Date::now() - sent;
                 for (part, r) in parts.iter().zip(many) {
                     let rs = match outcomes_split(r, part.len()) {
                         Some(rs) => rs,
@@ -649,7 +660,7 @@ impl Outcomes {
                 #[cfg(feature = "test-faults")]
                 if n > 0 {
                     let e = waits.borrow().early - early;
-                    console_log!("{}", json!({ "frontOutcomes": { "site": target.site.0, "older": n, "early": e } }));
+                    console_log!("{}", json!({ "frontOutcomes": { "site": target.site.0, "older": n, "early": e, "callMs": ms, "readMs": total } }));
                 }
             }
         }
