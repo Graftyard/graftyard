@@ -59,6 +59,13 @@ pub trait Store {
     fn prefix(&self, table: &str, prefix: &[Val]) -> Vec<(Key, Stored)> {
         prefix_by_scan(prefix, |from, n| self.scan(table, from, n))
     }
+    /// How many rows `prefix` would answer. A store that can count without reading the rows does (the site's
+    /// `TierSql`, one `COUNT(*)`): `Repo::issue_count` read every open item's row for each reply that renders a
+    /// repository, and a pull request's 201 cost grew with the open pull requests (`decisions/DECISIONS.md`,
+    /// "`count-open`").
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        Store::prefix(self, table, prefix).len()
+    }
     /// Told of each row `apply` (`crate::tier::Writer`) or `seed` changes, with its old and new value, before the
     /// change: a host keeps a derived index of the tier this way without reading the row again.
     fn wrote(&mut self, _table: &str, _key: &[Val], _old: Option<&Stored>, _new: Option<&Stored>) {}
@@ -130,6 +137,9 @@ impl Store for Box<dyn TierStore> {
     }
     fn prefix(&self, table: &str, prefix: &[Val]) -> Vec<(Key, Stored)> {
         (**self).prefix(table, prefix)
+    }
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        (**self).count(table, prefix)
     }
     fn wrote(&mut self, table: &str, key: &[Val], old: Option<&Stored>, new: Option<&Stored>) {
         (**self).wrote(table, key, old, new)
@@ -206,6 +216,11 @@ impl Store for MemStore {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     }
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        self.check(table);
+        let Some(t) = self.0.get(table) else { return 0 };
+        t.range(prefix.to_vec()..).take_while(|(k, _)| k.starts_with(prefix)).count()
+    }
 }
 
 /// `prefix` over a store that can only `scan`: batches from `prefix` until a key leaves it. Each batch past the first
@@ -250,6 +265,11 @@ pub trait Read {
     /// `Store::prefix`, which reads no row past the prefix; this default reads whole batches with `scan`.
     fn prefix(&self, table: &str, prefix: &[Val]) -> Vec<(Key, Vec<Val>)> {
         prefix_by_scan(prefix, |from, n| self.scan(table, from, n))
+    }
+
+    /// `prefix(..).len()`; a view over a store forwards to the store's own `Store::count`.
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        self.prefix(table, prefix).len()
     }
 }
 
@@ -324,6 +344,20 @@ impl<R: Read + ?Sized> Read for Overlay<'_, R> {
         }
         merged.into_iter().collect()
     }
+
+    /// The base's count, moved by each overlay write under `prefix` that adds or removes a row.
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        let lo = (table.to_owned(), prefix.to_vec());
+        let under = |((t, k), _): &(&(String, Key), _)| t == table && k.starts_with(prefix);
+        let mine = self.over.range(lo..).take_while(under);
+        mine.fold(self.base.count(table, prefix), |n, ((_, k), v)| {
+            match (self.base.get(table, k).is_some(), v.is_some()) {
+                (false, true) => n + 1,
+                (true, false) => n - 1,
+                _ => n,
+            }
+        })
+    }
 }
 
 impl<R: Read + ?Sized> Rows for Overlay<'_, R> {
@@ -397,9 +431,9 @@ mod tests {
         }
     }
 
-    /// `prefix` on a store and on an overlay over it answers exactly the rows `prefix_by_scan` finds, for two-column
-    /// keys whose first column repeats, under any mix of the overlay's puts and deletes, including writes just outside
-    /// the prefix.
+    /// `prefix` on a store and on an overlay over it answers exactly the rows `prefix_by_scan` finds, and `count` their
+    /// number, for two-column keys whose first column repeats, under any mix of the overlay's puts and deletes,
+    /// including writes just outside the prefix, deletes of absent rows, and puts over present ones.
     #[test]
     fn prefix_is_the_scanned_rows_under_the_prefix() {
         let mut x: u64 = 11;
@@ -434,6 +468,8 @@ mod tests {
             assert_eq!(Read::prefix(&base, "t", &p), scan_base, "store, prefix {p:?}");
             let scan_over = prefix_by_scan(&p, |f, n| o.scan("t", f, n));
             assert_eq!(o.prefix("t", &p), scan_over, "overlay, prefix {p:?}");
+            assert_eq!(Read::count(&base, "t", &p), scan_base.len(), "store count, prefix {p:?}");
+            assert_eq!(o.count("t", &p), scan_over.len(), "overlay count, prefix {p:?}");
         }
     }
 }

@@ -173,6 +173,10 @@ impl Read for Writer<'_> {
         assert!(self.known(table), "table {table} is not in the {:?} tier", self.schema.tier);
         self.store.prefix(table, prefix).into_iter().map(|(k, s)| (k, s.cols)).collect()
     }
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        assert!(self.known(table), "table {table} is not in the {:?} tier", self.schema.tier);
+        self.store.count(table, prefix)
+    }
 }
 
 impl Rows for Writer<'_> {
@@ -204,6 +208,9 @@ impl<S: Store + ?Sized> Read for S {
     }
     fn prefix(&self, table: &str, prefix: &[Val]) -> Vec<(Key, Vec<Val>)> {
         Store::prefix(self, table, prefix).into_iter().map(|(k, s)| (k, s.cols)).collect()
+    }
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        Store::count(self, table, prefix)
     }
 }
 

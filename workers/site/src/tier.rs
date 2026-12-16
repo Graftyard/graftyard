@@ -52,14 +52,16 @@ pub const MEMO_ISOLATE_BYTES: usize = 8 << 20;
 
 thread_local!(static MEMO_TOTAL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
-/// Stored answers read since the tier's tables last changed outside its buffers: `sql_get`'s by (table, key) and
-/// `sql_prefix`'s by (table, prefix), each without the buffered writes, which every read merges on top.
+/// Stored answers read since the tier's tables last changed outside its buffers: `sql_get`'s by (table, key), and
+/// `sql_prefix`'s and `sql_count`'s by (table, prefix), each without the buffered writes, which every read merges on
+/// top.
 #[derive(Default)]
 struct Memo {
     /// `crate::txn::generation()` when the memo started.
     generation: u64,
     gets: HashMap<(String, Key), Option<Stored>>,
     prefixes: HashMap<(String, Key), Vec<(Key, Stored)>>,
+    counts: HashMap<(String, Key), usize>,
     rows: usize,
     bytes: usize,
 }
@@ -972,6 +974,52 @@ impl Inner {
         v
     }
 
+    /// How many stored rows `stored_prefix` would answer, in one `COUNT(*)` over the primary key's range, answered
+    /// from the memo when it holds the prefix.
+    fn sql_count(&self, table: &str, prefix: &[Val]) -> usize {
+        let k: (String, Key) = (table.to_owned(), prefix.to_vec());
+        if self.memo_ok()
+            && let Some(v) = self.memo().counts.get(&k).copied()
+        {
+            #[cfg(feature = "test-faults")]
+            self.count(true);
+            return v;
+        }
+        #[cfg(feature = "test-faults")]
+        self.count(false);
+        let n = self.arity(table);
+        if n == 0 {
+            return self.sql_prefix(table, prefix).len();
+        }
+        let m = prefix.len().min(n);
+        let q = format!("SELECT COUNT(*) FROM \"{}\"{}", self.name(table), prefix_eq(m));
+        let got = self
+            .sql
+            .exec(&self.query(q), prefix[..m].iter().map(to_sql).collect::<Vec<_>>())
+            .and_then(|c| c.raw().next().transpose());
+        let v = match got {
+            Ok(Some(r)) => match r.first() {
+                Some(SqlStorageValue::Integer(c)) => *c as usize,
+                _ => 0,
+            },
+            Ok(None) => 0,
+            Err(e) => {
+                self.refused("a fold count", table, e);
+                return 0;
+            }
+        };
+        if self.memo_ok() {
+            let mut m = self.memo();
+            if m.room(1, 8) {
+                m.counts.insert(k, v);
+            } else {
+                #[cfg(feature = "test-faults")]
+                self.count_full();
+            }
+        }
+        v
+    }
+
     fn stored_get(&self, table: &str, key: &[Val]) -> Option<Stored> {
         let n = self.arity(table);
         assert_eq!(key.len(), n, "a {table} key has {n} columns");
@@ -1204,6 +1252,26 @@ impl Store for TierSql {
             }
         }
         merged.into_iter().collect()
+    }
+
+    /// The stored count under `prefix`, moved by each buffered write under it, newest batch last, that adds or removes
+    /// a row: no row under the prefix is read but the buffered ones' stored values.
+    fn count(&self, table: &str, prefix: &[Val]) -> usize {
+        let inner = self.0.borrow();
+        let lo = (table.to_owned(), prefix.to_vec());
+        let mut mine: BTreeMap<&Key, bool> = BTreeMap::new();
+        for b in inner.sealed.iter().chain(std::iter::once(&inner.open)) {
+            for ((_, k), v) in b.range(lo.clone()..).take_while(|((t, k), _)| t == table && k.starts_with(prefix)) {
+                mine.insert(k, v.is_some());
+            }
+        }
+        let stored = inner.sql_count(table, prefix);
+        mine.into_iter().fold(stored, |n, (k, now)| match (inner.sql_get(table, k).is_some(), now) {
+            (false, true) => n + 1,
+            // Saturating: a refused read answers no row, and a member never panics ("Storage loss").
+            (true, false) => n.saturating_sub(1),
+            _ => n,
+        })
     }
 
     /// One `DELETE` for the stored rows, run at once: only `end_snapshot` clears, and only undo tables, which no
