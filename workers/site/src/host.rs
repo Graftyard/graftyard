@@ -1264,6 +1264,7 @@ pub const ROUTES: &[&str] = &[
     "/place",
     "/learners",
     "/record",
+    "/outcomes",
 ];
 
 /// m41-held: query codes in `Trace::ReadQuery`, code `i + 1` for a query `read_query_code` names `READ_QUERIES[i]`, 0 for

@@ -223,12 +223,20 @@ mod tests {
         }
         assert_eq!(b.shed.get(), 3);
         let mut more = Vec::new();
-        for path in
-            ["/raft", "/campaign", "/suspect", "/outcome", "/outcome_by_request", "/status", "/stats", "/entries"]
-        {
+        for path in [
+            "/raft",
+            "/campaign",
+            "/suspect",
+            "/outcome",
+            "/outcomes",
+            "/outcome_by_request",
+            "/status",
+            "/stats",
+            "/entries",
+        ] {
             more.push(ClientBound::enter(&b, path, now).unwrap_or_else(|_| panic!("{path} refused")));
         }
-        assert_eq!(b.open.get(), INBOUND_FLOOR + 8, "exempt client calls still count");
+        assert_eq!(b.open.get(), INBOUND_FLOOR + 9, "exempt client calls still count");
         // The handler of a shed call is never polled: it would read the body and step the command.
         let ran = Cell::new(false);
         let handler = async {
@@ -240,7 +248,7 @@ mod tests {
         // A member's or consumer's `/commit` (no client mark) is neither refused nor counted.
         let r = gated(&b, "/commit", false, |_| "shed", async { "handled" }).now_or_never().unwrap();
         assert_eq!(r, "handled");
-        assert_eq!(b.open.get(), INBOUND_FLOOR + 8);
+        assert_eq!(b.open.get(), INBOUND_FLOOR + 9);
         // Under the bound again, a new command goes through and is counted while its handler runs.
         drop(more);
         drop(held);

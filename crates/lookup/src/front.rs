@@ -236,11 +236,33 @@ pub const FRONT_WINDOW: Duration = Duration::from_millis(50);
 /// next one [guess]: the bytes at about one held handler's worth on the leader (INBOUND_MAX's 100 KB a handler).
 pub const BATCH_MAX: usize = 64;
 pub const BATCH_BYTES: usize = 100_000;
-/// How many older tickets a front's held-outcome loop reads at once at `wait_ms: 0` after a held answer (`Outcomes`)
-/// [guess]. One at a time, the calibration row's runs of 142 and 188 held their commands 11 to 14 s and filled the
-/// front's bound (`tests/m7/results/f334-front-plan.md`, "Where the 477 ms goes"); every read is an open handler on the
-/// leader while it runs, so all at once would put its `clientBound.open` back over 20.
+/// How many older tickets a front's held-outcome loop reads at once at `wait_ms: 0` after a held answer when the
+/// leader has no `/outcomes` (`outcomes`' fallback) [guess]. One at a time, the calibration row's runs of 142 and 188
+/// held their commands 11 to 14 s and filled the front's bound (`tests/m7/results/f334-front-plan.md`, "Where the 477
+/// ms goes"); every read is an open handler on the leader while it runs, so all at once would put its
+/// `clientBound.open` back over 20.
 pub const OLDER_READS: usize = 8;
+/// The most tickets one `/outcomes` carries (`decisions/DECISIONS.md`, "`front-outcomes`") [guess]: BATCH_MAX, so one
+/// answer renders no more replies than one `/commit_many` already does, and a front's whole bound (INBOUND_MAX, 640) is
+/// ten calls at once, about the OLDER_READS (8) leader handlers the per-ticket reads held.
+pub const OUTCOMES_MAX: usize = BATCH_MAX;
+/// How long a front waits for a `/outcomes` answer before it reads that call's tickets one `/outcome` each
+/// [guess]: RECEIPT_OPEN, past the longest leader handler seen, since one call renders up to OUTCOMES_MAX replies.
+pub const OUTCOMES_WAIT: Duration = RECEIPT_OPEN;
+
+/// One `/outcomes` body: `{"tickets": [t, ..]}`, oldest first.
+pub fn outcomes_body(tickets: &[Ticket]) -> Value {
+    json!({ "tickets": tickets.iter().map(Ticket::json).collect::<Vec<_>>() })
+}
+
+/// Each of `n` tickets' `/outcome` answer from the leader's answer `r` to their `/outcomes`, or `None` when they must
+/// be read one `/outcome` a ticket: no answer, a 404 from a leader built before the route, any other status, or
+/// `results` that do not number `n`.
+pub fn outcomes_split(r: Option<(u16, Value)>, n: usize) -> Option<Vec<Option<(u16, Value)>>> {
+    let (200, v) = r? else { return None };
+    let rs = v.get("results")?.as_array()?;
+    (rs.len() == n).then(|| rs.iter().map(|r| Some((200, r.clone()))).collect())
+}
 
 /// Whether a `/commit` body may share a `/commit_many`: a restore's re-apply never does, since a gated voter takes it
 /// only as its own `/commit` (`decisions/DECISIONS.md`, "`group-front`"), and neither does a body past
@@ -580,8 +602,38 @@ impl Outcomes {
                 let early = waits.borrow().early;
                 #[cfg(feature = "test-faults")]
                 let n = older.len();
-                for part in older.chunks(OLDER_READS) {
-                    let rs = futures_util::future::join_all(part.iter().map(|t| ask(t, 0))).await;
+                // `front-outcomes`: every older ticket in one `/outcomes` call a OUTCOMES_MAX, the calls at once, so one held
+                // answer costs one round trip whatever the backlog. A leader built before the route (404) or any
+                // answer `outcomes_split` cannot read is read one `/outcome` a ticket, OLDER_READS at a time.
+                let parts = older.chunks(OUTCOMES_MAX).collect::<Vec<_>>();
+                let many = futures_util::future::join_all(parts.iter().map(|part| {
+                    let body = outcomes_body(part).to_string();
+                    let (bind, target) = (&bind, &target);
+                    async move {
+                        post_by(
+                            bind,
+                            target.site,
+                            &target.do_name,
+                            "/outcomes",
+                            body.as_bytes(),
+                            OUTCOMES_WAIT,
+                            SentBy::Ask,
+                        )
+                        .await
+                    }
+                }))
+                .await;
+                for (part, r) in parts.iter().zip(many) {
+                    let rs = match outcomes_split(r, part.len()) {
+                        Some(rs) => rs,
+                        None => {
+                            let mut rs = Vec::with_capacity(part.len());
+                            for few in part.chunks(OLDER_READS) {
+                                rs.extend(futures_util::future::join_all(few.iter().map(|t| ask(t, 0))).await);
+                            }
+                            rs
+                        }
+                    };
                     for (t, r) in part.iter().zip(rs) {
                         let r = Read::of(r, t.term);
                         waits.borrow_mut().record(t.seq, &r, true);
@@ -761,6 +813,32 @@ mod tests {
         let big =
             format!(r#"{{"rid":"01A","cmd":{{"push":"{}"}}}}"#, "a".repeat(graftyard_raft::admit::INLINE_MAX_HOT));
         assert!(!batchable(big.as_bytes()));
+    }
+
+    /// `/outcomes` carries the tickets oldest first, and its answer gives each ticket the `/outcome` answer at its
+    /// own position, never another's. Anything else, including a leader built before the route (404), a short list
+    /// or no answer, sends those tickets one `/outcome` each.
+    #[test]
+    fn an_outcomes_answer_is_each_tickets_own_or_read_one_by_one() {
+        let ts = [ticket(9, 3), ticket(9, 4), ticket(9, 6)];
+        assert_eq!(
+            outcomes_body(&ts),
+            json!({ "tickets": [
+                { "term": 9, "boot": "7", "seq": 3 }, { "term": 9, "boot": "7", "seq": 4 }, { "term": 9, "boot": "7", "seq": 6 }
+            ] })
+        );
+        let pending = json!({ "pending": { "term": 9, "boot": "7", "seq": 4 } });
+        let r = json!({ "results": [{ "done": { "ok": 3 } }, pending.clone(), { "done": { "ok": 6 } }] });
+        let rs = outcomes_split(Some((200, r)), 3).unwrap();
+        let reads = ts.iter().zip(rs).map(|(t, r)| Read::of(r, t.term)).collect::<Vec<_>>();
+        assert_eq!(
+            reads,
+            [Read::Done(json!({ "done": { "ok": 3 } })), Read::Pending, Read::Done(json!({ "done": { "ok": 6 } }))]
+        );
+        assert_eq!(outcomes_split(Some((404, json!("not found"))), 3), None, "a leader built before the route");
+        assert_eq!(outcomes_split(None, 3), None);
+        assert_eq!(outcomes_split(Some((200, json!({ "results": [pending] }))), 3), None, "fewer results than tickets");
+        assert_eq!(outcomes_split(Some((200, json!({ "busy": true }))), 3), None);
     }
 
     fn ticket(term: u64, seq: u64) -> Ticket {
