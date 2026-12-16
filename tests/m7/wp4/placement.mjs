@@ -3,7 +3,8 @@
 // minute against graft-m7full4's 1,000, and the edge shed a quarter of the calls. Run between `seedrows` and `before`:
 //   - each site's batch p50 from seedrows' own files (`<row>/seedrows.<site>`, the third field, the batch's ms; 0 is a
 //     top-up batch, not timed), and the group's home and leader from the voters' `/status`;
-//   - `placementGate` (load/plan.mjs): a site is slow when its p50 is over 15% above the fastest site's;
+//   - `placementGate` (load/plan.mjs): a site is slow when its p50 is over 15% above the fastest site's, or its p90 is
+//     over twice the lowest site's (graft-m7full19), and a site slow on its p90 is never the one moved to;
 //   - a slow home or leader: the group is re-homed on the fastest site by the planned move (`/move` on the leader with
 //     the same sites and the new home, as tests/am1/runs/transfer.mjs does): `Home` commits the config's new home,
 //     then `Transfer` (or the core's own hand-off to the home) moves leadership, then `Done`. The home stays enabled.
@@ -20,10 +21,10 @@ const MOVE_S = Number(process.env.MOVE_S ?? 300);
 const mark = (m) => { log(m); if (process.env.MARKS) appendFileSync(process.env.MARKS, `${new Date().toISOString().replace(/\.\d+Z$/, "Z")} MARK ${m}\n`); };
 const out = (v) => row(`${ROW}/bf62.jsonl`, { line: "placement", at: new Date().toISOString(), ...v });
 
-const p50s = Object.fromEntries([0, 1, 2].map((s) => {
-  const ms = readFileSync(`${ROW}/seedrows.${s}`, "utf8").trim().split("\n").map((l) => Number(l.split(" ")[2])).filter((ms) => ms > 0);
-  return [s, pct(ms, 0.5)];
-}));
+const batches = Object.fromEntries([0, 1, 2].map((s) => [s,
+  readFileSync(`${ROW}/seedrows.${s}`, "utf8").trim().split("\n").map((l) => Number(l.split(" ")[2])).filter((ms) => ms > 0)]));
+const p50s = Object.fromEntries([0, 1, 2].map((s) => [s, pct(batches[s], 0.5)]));
+const p90s = Object.fromEntries([0, 1, 2].map((s) => [s, pct(batches[s], 0.9)]));
 const homeOf = (st) => st?.config?.config?.normal?.home ?? st?.config?.config?.joint?.new?.home ?? null;
 async function roles() {
   const names = await voters(chain, true);
@@ -34,10 +35,10 @@ async function roles() {
 }
 
 const before = await roles();
-const gate = placementGate(p50s, before.home, before.leader);
-log(`placement: p50s ${JSON.stringify(p50s)}, ${JSON.stringify(gate)}, home ${before.home}, leader ${before.leader}@${before.term}`);
+const gate = placementGate(p50s, before.home, before.leader, 0.15, p90s);
+log(`placement: p50s ${JSON.stringify(p50s)}, p90s ${JSON.stringify(p90s)}, ${JSON.stringify(gate)}, home ${before.home}, leader ${before.leader}@${before.term}`);
 if (gate.move === null) {
-  out({ p50s, ...gate, before, after: before, moved: false });
+  out({ p50s, p90s, ...gate, before, after: before, moved: false });
   if (gate.slow.length) mark(`SLOW-SITE: site ${gate.slow.join(",")} (p50 ${gate.slow.map((s) => p50s[s]).join(",")} ms), neither home nor leader; no move`);
   process.exit(0);
 }
@@ -62,7 +63,7 @@ for (const until = Date.now() + MOVE_S * 1000; Date.now() < until && !done;) {
 }
 const after = await roles();
 const moved = done && after.home === gate.move && after.leader === gate.move;
-out({ p50s, ...gate, before, after: { leader: after.leader, term: after.term, home: after.home }, moved, steps });
+out({ p50s, p90s, ...gate, before, after: { leader: after.leader, term: after.term, home: after.home }, moved, steps });
 mark(moved
   ? `placement: site ${gate.slow.join(",")} slow (p50 ${gate.slow.map((s) => p50s[s]).join(",")} ms); home and leader moved to site ${gate.move}`
   : `SLOW-SITE: site ${gate.slow.join(",")} slow (p50 ${gate.slow.map((s) => p50s[s]).join(",")} ms); the move to site ${gate.move} did not finish in ${MOVE_S} s (home ${after.home}, leader ${after.leader}); the load goes on`);

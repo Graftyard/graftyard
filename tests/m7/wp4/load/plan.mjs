@@ -186,12 +186,19 @@ export function rollingGuard({ now, win = 600_000, leaders, answered, confirms, 
  *  is each site's `/bench_seed` batch p50 in ms, by site. A site is slow when its p50 is over `margin` (15%) above the
  *  fastest site's: the leader's commit rate followed its site's seed p50 on three rows (2.88 s, 1,005 commands a
  *  minute; 3.92 s, 809; 9.30 s, 605), and only the first held 90% answered at 50 a second, so a home 22% over the
- *  fastest already costs the row (graft-m7full6). `move` is the fastest site, when a slow site is the group's home or
- *  its leader; null otherwise. */
-export function placementGate(p50s, home, leader, margin = 0.15) {
+ *  fastest already costs the row (graft-m7full6).
+ *  `p90s`, when given, is the same batches' p90: a site whose p90 is over `tail` (2) times the lowest site's is slow
+ *  too, whatever its p50, and is never the fastest. graft-m7full19's site 2 seeded at the lowest p50 (2,773 ms) with a
+ *  p90 of 14,542 ms (47 batches over 8 s, against 2 and 2 on the other sites), the gate moved home and leader there,
+ *  and that leader's storage held its entries for 20 to 57 s at a time under load (`tests/m7/results/bf62-m7full19.md`).
+ *  The worst p90 over the lowest on m7full12 to m7full18 was 1.68 (m7full14). `move` is the fastest site, when a slow
+ *  site is the group's home or its leader; null otherwise. */
+export function placementGate(p50s, home, leader, margin = 0.15, p90s = null, tail = 2) {
   const sites = Object.keys(p50s).map(Number);
-  const fastest = [...sites].sort((a, b) => p50s[a] - p50s[b])[0] ?? null;
-  const slow = sites.filter((s) => p50s[s] > (1 + margin) * p50s[fastest]);
+  const low90 = p90s ? Math.min(...sites.map((s) => p90s[s])) : null;
+  const tailSlow = (s) => p90s !== null && p90s[s] > tail * low90;
+  const fastest = sites.filter((s) => !tailSlow(s)).sort((a, b) => p50s[a] - p50s[b])[0] ?? null;
+  const slow = sites.filter((s) => tailSlow(s) || p50s[s] > (1 + margin) * p50s[fastest]);
   const move = slow.some((s) => s === home || s === leader) ? fastest : null;
   return { slow, fastest, move };
 }

@@ -17459,3 +17459,20 @@ At 64 a shard, the queue's line on this row would have held from about 12:25, so
 **Evidence.** The scratch bed above, which shows the platform's behaviour and not this code: no committed bed gives up a forwarded validate, so a mutant that drops the signal has no test to catch it and `tests/m0carried/plant357.py` carries none. The next full row reads the pool shards' walls through `/_bed/shard_status?pool=N`.
 
 **Flip.** A caller that gives up while a pool shard's validate is about to commit its answer to the network's disk state: a validate commits nothing, so none is known.
+
+### `placement-tail`: the placement gate counts a site with a long seed tail as slow and never moves onto it, 2026-12-16
+
+**Status.** Built at $0 on the lead's ruling of 2026-12-16 (T-01a17bda), after graft-m7full19 (`tests/m7/results/bf62-m7full19.md`). Bed only (`tests/m7/wp4/load/plan.mjs` `placementGate`, `tests/m7/wp4/placement.mjs`); it adds to `placement-gate` and changes no product code.
+
+**Decision.** `placementGate` also takes each site's seed batch p90. A site whose p90 is over `tail` (2) times the lowest site's is slow whatever its p50, and the fastest site, the one a move goes to, is chosen among the sites that are not. The p50 rule is unchanged.
+
+**Why.** On graft-m7full19 site 2 had the lowest seed p50 (2,773 ms against 3,531 and 3,439) and a p90 of 14,542 ms against 4,474 and 4,277, with 47 batches over 8 s against 2 and 2. The p50 rule moved home and leader there. Under load that leader's storage confirm ran p50 82 to 92 ms against m7full18's 14 to 18, it logged `sync slow: 2115ms`, its output gate held 1,002 to 1,613 transactions up to 24 s old, and it cut no entry for 7 to 57 s at a time, four times in eight minutes. Site c's front shed in each gap and the row aborted at 86.0% answered [measured]. On m7full12 to m7full18 no site had a batch over 8 s and the worst p90 over the lowest was 1.68 (m7full14), so the line at 2 moves none of them.
+
+**What it beat.**
+- **Waiting for equal digests or a caught-up replaced voter before the load.** Neither was the cause: every member was at applied 4,839 to 4,841 before the load, the digest split is the per-site read time, and the replaced voter's appends ran as fast as the other follower's.
+- **A product change to `STEP_DOWN`'s `Confirm` trip.** Its line is a p99 over 500 ms with 6 slow confirms in 10 s; between bursts this storage confirmed at 82 to 92 ms. Lowering the line would move leaders on ordinary storage too, and one row is not enough evidence for a product threshold.
+- **Dropping the gate.** m7full5's and m7full6's slow homes cost those rows; the gate still pays for itself on the p50.
+
+**Evidence.** `tests/m7/wp4/load/cal.test.mjs`, "the placement gate counts a site with a long seed tail as slow and never moves onto it": m7full19's numbers move to site 2 under the p50 rule alone and stay on site 0 with the p90s; a tail-slow home moves to the fastest site without one; m7full14's spread decides as before; 2.0× stays and just over it moves. The case fails on main's gate.
+
+**Flip.** A row whose seed tail is over 2× on one site and whose leader there commits as fast as m7full18's: then the tail is the seed's, not the storage's, and the line rises. Or a row whose leader stalls the same way on a site without the tail: then the seed does not predict it, and the fix belongs in the product's `STEP_DOWN`.
