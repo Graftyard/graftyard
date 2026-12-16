@@ -1,1 +1,1 @@
-standing: graft-m7full14 started 2026-12-15T21:55:21Z from main 284775c7, STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%; BF-62 budget $500 from m7full8)
+none: graft-m7full14 torn down 2026-12-15T23:37:17Z, empty read-back (early abort at 73.0% answered: front sheds at 640 open while the leader had room; $27.62)
