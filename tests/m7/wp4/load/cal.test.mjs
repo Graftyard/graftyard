@@ -142,6 +142,23 @@ test("the placement gate moves the group off a slow home or leader only", () => 
   assert.equal(placementGate({ 0: 2301, 1: 2000, 2: 2100 }, 0, 0).move, 1);
 });
 
+test("the placement gate counts a site with a long seed tail as slow and never moves onto it", () => {
+  // graft-m7full19's seed: site 2 had the lowest p50 and a p90 3.4 times the lowest. The p50 rule moved home and leader
+  // there; with p90s the gate keeps them on site 0, which is within 15% of site 1.
+  const p50s = { 0: 3531, 1: 3439, 2: 2773 }, p90s = { 0: 4474, 1: 4277, 2: 14542 };
+  assert.deepEqual(placementGate(p50s, 0, 0), { slow: [0, 1], fastest: 2, move: 2 });
+  assert.deepEqual(placementGate(p50s, 0, 0, 0.15, p90s), { slow: [2], fastest: 1, move: null });
+  // The same tail on the home moves the group to the fastest site without one.
+  assert.deepEqual(placementGate(p50s, 2, 2, 0.15, p90s), { slow: [2], fastest: 1, move: 1 });
+  // graft-m7full14's, the widest tail of the rows that held (5,292 against 3,155): no site is tail-slow, and the p50
+  // rule alone decides.
+  assert.deepEqual(placementGate({ 0: 4371, 1: 3026, 2: 2623 }, 0, 0, 0.15, { 0: 5292, 1: 3888, 2: 3155 }),
+    placementGate({ 0: 4371, 1: 3026, 2: 2623 }, 0, 0));
+  // Twice the lowest p90 is not slow; past it is.
+  assert.deepEqual(placementGate({ 0: 3000, 1: 3000, 2: 3000 }, 2, 2, 0.15, { 0: 4000, 1: 4000, 2: 8000 }).move, null);
+  assert.deepEqual(placementGate({ 0: 3000, 1: 3000, 2: 3000 }, 2, 2, 0.15, { 0: 4000, 1: 4000, 2: 8001 }).move, 0);
+});
+
 test("the slim's share and projected spend", () => {
   const rows = 2_330_000, at = (k) => [{ Int: 2 ** 40 + k }];
   assert.equal(slimShare(null, rows), 0);
