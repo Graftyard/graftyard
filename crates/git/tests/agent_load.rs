@@ -8,7 +8,8 @@ use graftyard_git::prsync::{
     Budgets, MERGE_EST_MS, MergeAnswer, MergeBudget, MergeCause, TEST_MERGE_BUDGET, budgeted, instance_vcpu,
 };
 use graftyard_git::{
-    FANOUT_DOWN_FOR, FANOUT_MAX, FANOUT_UP_FOR, Fanout, HOT_POOL, NetworkLoad, clone_cache_buckets, fanout, pool_grants,
+    FANOUT_DOWN_FOR, FANOUT_MAX, FANOUT_QUEUE, FANOUT_UP_FOR, Fanout, HOT_POOL, NetworkLoad, clone_cache_buckets,
+    fanout, pool_grants,
 };
 use std::collections::BTreeMap;
 
@@ -64,6 +65,34 @@ fn fanout_steps_up_after_three_minutes_above_and_down_after_an_hour_below() {
         assert_eq!(fanout([&mid, &mid], 3, Timestamp(m * MIN), &mut f), 3);
     }
     let _ = FANOUT_UP_FOR;
+}
+
+/// `fanout-queue`: graft-m7full17's first shard queued to about 1,000 validates at cpu_p99 0.6 and k never moved. A
+/// queue over FANOUT_QUEUE per shard on either warm site, held FANOUT_UP_FOR, steps k by one at that CPU; the line is
+/// per shard, so a queue spread over enough shards stops stepping, and a queue never holds a step down.
+#[test]
+fn a_queue_bound_shard_steps_k_at_cpu_under_the_line() {
+    let q = |queue_depth: u32| NetworkLoad { cpu_p99: 0.6, queue_depth };
+    let (deep, idle) = (q(4 * FANOUT_QUEUE), q(0));
+    let up = FANOUT_UP_FOR.as_millis() as u64;
+    let mut f = Fanout::default();
+    assert_eq!(fanout([&idle, &deep], 1, Timestamp(0), &mut f), 1, "the queue on the other warm site counts");
+    assert_eq!(fanout([&idle, &deep], 1, Timestamp(up - 1), &mut f), 1, "not before FANOUT_UP_FOR");
+    assert_eq!(fanout([&idle, &deep], 1, Timestamp(up), &mut f), 2, "one step, not ceil(4 x queue)");
+    // 4 x FANOUT_QUEUE over 2 shards is still over the line: the step restarts the clock, then k steps again.
+    assert_eq!(fanout([&idle, &deep], 2, Timestamp(up + 1), &mut f), 2);
+    assert_eq!(fanout([&idle, &deep], 2, Timestamp(2 * up + 1), &mut f), 3);
+    // Over 4 shards the same queue is exactly FANOUT_QUEUE a shard, which is not above it: k holds.
+    let mut f = Fanout::default();
+    for m in 0..=10 {
+        assert_eq!(fanout([&deep, &deep], 4, Timestamp(m * MIN), &mut f), 4, "per shard, not the sum");
+    }
+    // A queue at CPU under FANOUT_DOWN does not hold the step down, which reads CPU only.
+    let cool = NetworkLoad { cpu_p99: 0.1, queue_depth: 2 * FANOUT_QUEUE };
+    let mut f = Fanout::default();
+    let down = FANOUT_DOWN_FOR.as_millis() as u64;
+    assert_eq!(fanout([&cool, &cool], 3, Timestamp(0), &mut f), 3);
+    assert_eq!(fanout([&cool, &cool], 3, Timestamp(down), &mut f), 2, "step down on CPU alone");
 }
 
 #[test]

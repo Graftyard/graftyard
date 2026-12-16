@@ -90,6 +90,11 @@ pub struct NetworkLoad {
 /// k steps up once the larger load stays above this for `FANOUT_UP_FOR` [guess].
 pub const FANOUT_UP: f32 = 0.75;
 pub const FANOUT_UP_FOR: Duration = Duration::from_secs(180);
+/// k also steps up once the larger warm site's validates waiting or running per shard (`queue_depth / k`) stay above
+/// this for `FANOUT_UP_FOR`, whatever the CPU (`fanout-queue`) [guess]: on graft-m7full17 a first shard's queue went
+/// from 32 to 692 between 12:22 and 12:30 at cpu_p99 0.59 to 0.65, so k stayed 1 and its validates waited 74 s at p50
+/// (`tests/m7/results/bf62-m7full17.md`). At 64 k would have stepped at about 12:25.
+pub const FANOUT_QUEUE: u32 = 64;
 /// k steps down once the larger load stays below this for `FANOUT_DOWN_FOR` [guess].
 pub const FANOUT_DOWN: f32 = 0.4;
 pub const FANOUT_DOWN_FOR: Duration = Duration::from_secs(3600);
@@ -104,13 +109,15 @@ pub struct Fanout {
 }
 
 /// The k both warm sites hold, from the larger of their two loads, so the second warm site holds k shards when the
-/// first is lost (`design/DESIGN.md`, Shape, `fanout`). Up one step past `FANOUT_UP` for `FANOUT_UP_FOR`, or to
-/// `ceil(k x cpu / FANOUT_UP)` when that is more; down one step past `FANOUT_DOWN` for `FANOUT_DOWN_FOR`; at most
-/// FANOUT_MAX and at least 1. Pure: no API call, no clock but `now`.
+/// first is lost (`design/DESIGN.md`, Shape, `fanout`). Up one step past `FANOUT_UP` CPU or `FANOUT_QUEUE` per shard
+/// for `FANOUT_UP_FOR`, or to `ceil(k x cpu / FANOUT_UP)` when that is more, so a queue alone steps one; down one step
+/// past `FANOUT_DOWN` CPU for `FANOUT_DOWN_FOR`; at most FANOUT_MAX and at least 1. Pure: no API call, no clock but
+/// `now`.
 pub fn fanout(loads: [&NetworkLoad; 2], k: u8, now: Timestamp, f: &mut Fanout) -> u8 {
     let k = k.clamp(1, FANOUT_MAX);
     let cpu = loads[0].cpu_p99.max(loads[1].cpu_p99);
-    f.high_since = if cpu > FANOUT_UP { Some(f.high_since.unwrap_or(now)) } else { None };
+    let queue = loads[0].queue_depth.max(loads[1].queue_depth) / u32::from(k);
+    f.high_since = if cpu > FANOUT_UP || queue > FANOUT_QUEUE { Some(f.high_since.unwrap_or(now)) } else { None };
     f.low_since = if cpu < FANOUT_DOWN { Some(f.low_since.unwrap_or(now)) } else { None };
     let held = |since: Option<Timestamp>, d: Duration| since.is_some_and(|t| now.0 >= t.0 + d.as_millis() as u64);
     let next = if held(f.high_since, FANOUT_UP_FOR) {

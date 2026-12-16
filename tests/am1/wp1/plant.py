@@ -83,6 +83,13 @@ MUTANTS = [
      '        want.max(k + 1).min(FANOUT_MAX)', '        want.max(k + 1)', GIT),
     ('fanout from one site, not the larger load', H,
      '    let cpu = loads[0].cpu_p99.max(loads[1].cpu_p99);', '    let cpu = loads[0].cpu_p99;', GIT),
+    # `fanout-queue`: a queue-bound shard steps k by one at any CPU, per shard, and never holds the step down.
+    ('fanout reads CPU only: a queue-bound shard never steps (graft-m7full17)', H,
+     '    f.high_since = if cpu > FANOUT_UP || queue > FANOUT_QUEUE {',
+     '    f.high_since = if cpu > FANOUT_UP {', GIT),
+    ('fanout queue summed over the k shards, not per shard', H,
+     '    let queue = loads[0].queue_depth.max(loads[1].queue_depth) / u32::from(k);',
+     '    let queue = loads[0].queue_depth.max(loads[1].queue_depth);', GIT),
     ('owner share not enforced', H,
      '        let more = u16::from(a.3.saturating_sub(out[i])).min(share(a.1).saturating_sub(*used)).min(left);',
      '        let more = u16::from(a.3.saturating_sub(out[i])).min(left);', GIT),
