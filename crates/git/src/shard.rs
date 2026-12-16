@@ -403,7 +403,7 @@ pub enum CatchupAnswer {
 /// holds, whose answer `warm_step` reads) asks whether the slot may be stepped to: warm once its container runs, holds a
 /// cursor for its own disk, and no rehydrate of the network is under way, which is a rehydrate finished, at once and
 /// whatever its catch-up takes. A slot behind the head is safe to step to: a forwarded push it lacks a base for comes
-/// back to the first shard (`on_catch_up`). Every other caller waits for a catch-up as before. Waiting as well, a
+/// back to the first shard, and a forwarded ref write waits there for its catch-up (`on_catch_up`). Every other caller waits for a catch-up as before. Waiting as well, a
 /// rehydrated slot under B0-34's load answered cold to 34 of 59 warms (its catch-ups took 1 to 14 s against the warm's
 /// 2 s), and k stepped to 3 at 888 s of 900 (LM-1 round 36, T-01a1ccdd's trace).
 pub fn catchup_answer(caller: Caller, running: bool, cursor: bool, rehydrating: bool) -> CatchupAnswer {
@@ -1085,14 +1085,20 @@ pub enum OnCatchUp {
     Back,
 }
 
-/// A pool shard (`pool`, a push the network's first shard forwarded) never waits for a catch-up: it sends the push
-/// back. The first shard, or a pool shard asked directly, waits. A pool shard's catch-up runs behind the first
-/// shard's, both ingesting the burst's own packs: on B0-32 m3fr11 two pool shards held 10 burst pushes 15 s for the
-/// catch-up after the running one (each ingesting 37 to 495 packs, 4.4 to 21 s), answered `warming`, and the first
-/// shard then validated each in 131 to 244 ms. Those 10 were the burst's whole validate tail: p99 15.8 s, against
-/// 1.3 s for the rest (`tests/am1/results/lm1-rows-m3f.md`, "m3fr11 after the run").
-pub fn on_catch_up(pool: bool) -> OnCatchUp {
-    if pool { OnCatchUp::Back } else { OnCatchUp::Wait }
+/// A pool shard (`pool`, a push the network's first shard forwarded) never waits for a catch-up on a push with a
+/// pack: it sends the push back. The first shard, or a pool shard asked directly, waits. A pool shard's catch-up runs
+/// behind the first shard's, both ingesting the burst's own packs: on B0-32 m3fr11 two pool shards held 10 burst
+/// pushes 15 s for the catch-up after the running one (each ingesting 37 to 495 packs, 4.4 to 21 s), answered
+/// `warming`, and the first shard then validated each in 131 to 244 ms. Those 10 were the burst's whole validate tail:
+/// p99 15.8 s, against 1.3 s for the rest (`tests/am1/results/lm1-rows-m3f.md`, "m3fr11 after the run").
+///
+/// A forwarded detail-only validate (`detail_only`, a REST ref write) waits on the pool shard too (`detail-fanout`).
+/// The container holds every such write whose new tip reaches a commit no named ref reaches (`behind`), so every
+/// `PATCH` to the commit `POST git/commits` just made waits for a catch-up wherever it runs. Sent back, each took a
+/// second hop to the first shard, whose container held 846 to 925 queued validates at p50 117 s on graft-m7full15
+/// while the site's six pool shards ran theirs at p50 0.45 to 0.96 s (`tests/m7/results/bf62-m7full15.md`).
+pub fn on_catch_up(pool: bool, detail_only: bool) -> OnCatchUp {
+    if pool && !detail_only { OnCatchUp::Back } else { OnCatchUp::Wait }
 }
 
 /// How often a leading member catches up every Full site's first shard of its network while it applies entries

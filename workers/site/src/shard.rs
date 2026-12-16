@@ -1319,8 +1319,11 @@ impl DurableObject for GitShard {
                 let on_disk = graftyard_git::validate_on(derived, running, cursor) == graftyard_git::ValidateOn::Disk;
                 let from = jobs.start_from();
                 // A pool shard never waits for a catch-up on a push the first shard forwarded: it answers 409 and the
-                // first shard validates it (`graftyard_git::on_catch_up`).
-                let back = graftyard_git::on_catch_up(q(&url, "pool").is_some()) == graftyard_git::OnCatchUp::Back;
+                // first shard validates it. A forwarded REST ref write (`detailid`) waits for its catch-up there
+                // (`graftyard_git::on_catch_up`, `detail-fanout`).
+                let detail_only = q(&url, "detailid").is_some();
+                let back = graftyard_git::on_catch_up(q(&url, "pool").is_some(), detail_only)
+                    == graftyard_git::OnCatchUp::Back;
                 let sent_back = || Response::error("validate: this pool shard needs a catch-up first", 409);
                 if !on_disk && back {
                     return sent_back();
@@ -1337,7 +1340,8 @@ impl DurableObject for GitShard {
                 let body = || req.inner().body().map(wasm_bindgen::JsValue::from);
                 // `fanout`: the network's first shard forwards a push to the one of the k that rendezvous on its id
                 // picks (`graftyard_git::push_validator`), which validates it on its own disk. The push id is the
-                // pack's trailer, its own SHA-1, the same on every re-send, which the caller names (`trailer`). A pool
+                // pack's trailer, its own SHA-1, the same on every re-send, which the caller names (`trailer`), or for
+                // a REST ref write, which has no pack, its head's SHA-256 cut to 20 bytes (`detailid`). A pool
                 // shard never forwards (`via`). One that cannot answer leaves the push to the first shard: the body
                 // is gone with the forward, so the caller sends it again with `via` (`x-graft-fanout-failed`). The
                 // first shard is index 0 of a one-shard `count` here: each network has its own first-shard object, so
@@ -1398,7 +1402,9 @@ impl DurableObject for GitShard {
                         }
                     });
                 }
-                let trailer = q(&url, "trailer").and_then(|t| graftyard_git::refs::ObjectId::parse_hex(t.as_bytes()));
+                let trailer = q(&url, "trailer")
+                    .or_else(|| q(&url, "detailid"))
+                    .and_then(|t| graftyard_git::refs::ObjectId::parse_hex(t.as_bytes()));
                 if !slots.is_empty()
                     && q(&url, "via").is_none()
                     && !derived
@@ -1416,10 +1422,20 @@ impl DurableObject for GitShard {
                         }
                         let mut init = RequestInit::new();
                         init.with_method(Method::Post).with_body(body());
+                        #[cfg(feature = "test-faults")]
+                        let t0 = now_ms();
                         let r = match crate::fanout::stub(&self.env, &site.sites, site.id, &name) {
                             Ok(s) => s.fetch_with_request(Request::new_with_init(fwd.as_str(), &init)?).await,
                             Err(e) => Err(e),
                         };
+                        // Test installs: one line per forward, so a row counts each pool shard's validates by kind and
+                        // the share that came back (`detail-fanout`).
+                        #[cfg(feature = "test-faults")]
+                        console_log!(
+                            "{}",
+                            json!({ "fanoutFwd": { "net": net.0.0, "to": name, "detail": detail_only, "id": q(&url, "detailid"),
+                                "status": r.as_ref().map_or(0, |r| r.status_code()), "ms": now_ms() - t0 } })
+                        );
                         match r {
                             Ok(r) if matches!(r.status_code(), 200 | 422 | 429) => {
                                 POOL_COLD.with(|m| m.borrow_mut().remove(&name));

@@ -33,10 +33,14 @@ MUTANTS = [
      '            Either::Right(_) if !busy() => return Receipt::Missed { report: true },',
      '            Either::Right((Some(_), _)) => {}\n            Either::Right(_) if !busy() => return Receipt::Missed { report: true },',
      REPORTED),
-    ('a pool shard waits for its catch-up, as on main', SHARD,
-     '    if pool { OnCatchUp::Back } else { OnCatchUp::Wait }', '    OnCatchUp::Wait', POOL),
+    ('a pool shard waits for its catch-up on a pack too, as on main', SHARD,
+     '    if pool && !detail_only { OnCatchUp::Back } else { OnCatchUp::Wait }', '    OnCatchUp::Wait', POOL),
     ('the first shard sends a push back too', SHARD,
-     '    if pool { OnCatchUp::Back } else { OnCatchUp::Wait }', '    OnCatchUp::Back', POOL),
+     '    if pool && !detail_only { OnCatchUp::Back } else { OnCatchUp::Wait }', '    OnCatchUp::Back', POOL),
+    # `detail-fanout`: a pool shard sends a forwarded REST ref write back too, as before it, so each PATCH pays a hop.
+    ('a pool shard sends a forwarded ref write back', SHARD,
+     '    if pool && !detail_only { OnCatchUp::Back } else { OnCatchUp::Wait }',
+     '    if pool { OnCatchUp::Back } else { OnCatchUp::Wait }', POOL),
 ]
 
 

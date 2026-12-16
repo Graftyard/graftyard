@@ -202,6 +202,37 @@ fn deletes_and_creates_check_their_expects_in_order_inside_one_entry() {
     assert_eq!(refs_of(&o), [RefOutcome::Rejected(RejectReason::Stale)]);
 }
 
+/// Two REST ref writes to one branch, each validated against the same old tip on a different fan-out shard
+/// (`detail-fanout`), never both apply: the group's `decide` compares each write's expect with the fold and the
+/// earlier commands of its entry, so the second is `Stale` whether it lands in the same entry or a later one, and the
+/// branch holds the first's tip. No shard's answer orders them; the group does.
+#[test]
+fn two_ref_writes_from_one_old_tip_never_both_apply() {
+    let patch = |new| {
+        let mut p = push(vec![up("refs/heads/b", Some(oid(1)), Some(oid(new)))], Atomicity::PerRef, who(OWNER, 1));
+        p.pack = None;
+        p.request = rid();
+        p
+    };
+    // Both in one entry: admitted before either is decided.
+    let mut g = group();
+    commit(&mut g, push(vec![up("refs/heads/b", None, Some(oid(1)))], Atomicity::PerRef, who(OWNER, 1)));
+    let (x, y) = (patch(2), patch(3));
+    let (tx, ty) = (g.admit(x.request, x).unwrap(), g.admit(y.request, y).unwrap());
+    g.run();
+    let outs = [tx, ty].map(|t| refs_of(g.resolved(t).expect("resolved")).to_vec());
+    assert_eq!(outs, [vec![RefOutcome::Ok], vec![RefOutcome::Rejected(RejectReason::Stale)]]);
+    assert_eq!(g.refs().get("refs/heads/b"), Some(&oid(2).hex()));
+    // In two entries, the later first.
+    let mut g = group();
+    commit(&mut g, push(vec![up("refs/heads/b", None, Some(oid(1)))], Atomicity::PerRef, who(OWNER, 1)));
+    let (_, o) = commit(&mut g, patch(3));
+    assert_eq!(refs_of(&o), [RefOutcome::Ok]);
+    let (_, o) = commit(&mut g, patch(2));
+    assert_eq!(refs_of(&o), [RefOutcome::Rejected(RejectReason::Stale)]);
+    assert_eq!(g.refs().get("refs/heads/b"), Some(&oid(3).hex()));
+}
+
 #[test]
 fn ten_thousand_refs_commit_atomically_and_ten_thousand_and_one_are_refused_whole() {
     let mut g = group();
