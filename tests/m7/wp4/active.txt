@@ -1,1 +1,1 @@
-standing: graft-m7full15 started 2026-12-16T00:29:44Z from main 5365c81c, STOP 160 (salvage at 152, SALVAGE_S 3000, USD_PER_M 171, placement gate at 15%; BF-62 budget $500 from m7full8)
+none: graft-m7full15 torn down 2026-12-16T03:05:33Z, empty read-back, $47.31 at the last read before teardown (load guard stop at 02:46:42Z, PATCH git/refs p50 10.1 s: detail-only validates queued on the first shard's container)
