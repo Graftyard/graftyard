@@ -239,12 +239,12 @@ const plan: Milestone[] = [
         'Cloning over SSH from an install restored from a lifeboat export after its source was torn down: 25 of 25 chains byte for byte, a kept key cloned at the latest commit and checked clean, a key removed after the cutoff was refused, and the route returned to production in 51 s' + row('BM-7'),
         'A sealed self-hosted install keeps working: every deploy tool refused, and git, pull requests, Actions and a full four-site-day release still ran with no page' + row('BM-7'),
         'Restoring or resetting one repository to a chosen point: done in 15 s with every member equal, including across a metadata split and a member replaced mid-reset' + row('BF-89, BF-63'),
+        'The metadata split at full size, met at 90%: 320,453 commands in 108 minutes at 50/s, 97% of calls answered, and all 7,490,073 moved rows checked with none lost or doubled. 2.7% of metadata writes were refused with a retry' + row('BF-62'),
       ] },
       { title: 'Passed on a local test bed', items: [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
       ] },
       { title: 'Still to pass', items: [
-        'The metadata split at full size under 50 commands/s, every moved row checked. Every full-size run so far stopped itself under $40: the leader holds 50/s for several minutes, then slows. A fix for the slowdown held steady on a test bed; another run is next' + row('BF-62'),
         'A first write within 2 s after the metadata group sits idle: 2.7 to 4.2 s now, down from 5.4 s' + row('BF-62'),
         'Old objects deleted after the retention window, from the live log and the archive. All passed except one check on January 12: the archive\'s locked copies gone once their 35-day locks end' + row('BF-87'),
       ] },
