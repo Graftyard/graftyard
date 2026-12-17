@@ -3819,22 +3819,24 @@ fn moved_to(repo: &Repo, site: SiteId) -> bool {
     COLD.with(|m| moved(&m.borrow(), repo.id.0.0, repo.placed().home, site, now().0))
 }
 
-/// `sites` with the ones marked cold at `now` moved to the end, keeping the order within each part.
-fn warm_first(sites: Vec<SiteId>, cold: impl Fn(SiteId) -> bool) -> Vec<SiteId> {
-    let (warm, cold): (Vec<_>, Vec<_>) = sites.into_iter().partition(|s| !cold(*s));
-    warm.into_iter().chain(cold).collect()
+/// `validate_sites` for `repo`, with the shards this isolate holds cold (`cold_order`) last.
+fn shard_order(repo: &Repo, pinned: Option<SiteId>) -> Vec<SiteId> {
+    let sites = validate_sites(&repo.placed(), repo.network(), pinned);
+    COLD.with(|m| cold_order(&m.borrow(), repo.id.0.0, sites, now().0))
 }
 
-/// `validate_sites` for `repo`, with the shards this isolate saw cold in the last `COLD_SHARD_MS` last.
-fn shard_order(repo: &Repo, pinned: Option<SiteId>) -> Vec<SiteId> {
-    let t = now().0;
-    let net = repo.id.0.0;
-    COLD.with(|m| {
-        let m = m.borrow();
-        warm_first(validate_sites(&repo.placed(), repo.network(), pinned), |s| {
-            m.get(&(net, s.0)).is_some_and(|c| c.until > t)
-        })
-    })
+/// `sites` with the marked shards after the unmarked ones, each part in record order, while any mark is live; with
+/// none live, `sites` as given. A mark lapsed while another is live keeps its shard behind: only an answer clears a
+/// mark (`note`), and a shard behind the others is tried only after them, so its mark lapses while theirs renew with
+/// each slow try. Counted warm once it lapsed, it went first again: on graft-m7full20 site c's pass lapsed while the
+/// warm pair kept passing 1 s, and each isolate then sent site c its first tries until one passed the hedge, where
+/// they waited p50 84 s behind its merges (`cold-lapse`).
+fn cold_order(m: &ColdMap, net: i64, mut sites: Vec<SiteId>, now: u64) -> Vec<SiteId> {
+    let mark = |s: &SiteId| m.get(&(net, s.0));
+    if sites.iter().any(|s| mark(s).is_some_and(|c| c.until > now)) {
+        sites.sort_by_key(|s| mark(s).is_some());
+    }
+    sites
 }
 
 /// Records a try's answer on `site`: `failed` marks it cold, else it is warm again.
@@ -6552,7 +6554,7 @@ mod tests {
         CommitFail, Cut, NO_REPO_OWNER, ReadBasis, Repo, ShardRefusal, bed_u64, beside_rows, bound_at_send, capped,
         chained, client_push_id, commit_result, fivexx_line, gate_ng, git_class, gunzip, lean_asked, ls_refs_at_edge,
         merge_hold_asked, read_basis, reopened, repo_owner_of, route_kind, shard_fail_line, shard_refusal, shard_url,
-        streamed_site, test_retain_asked, validate_failed, validate_sites, validate_timing, validate_url, warm_first,
+        streamed_site, test_retain_asked, validate_failed, validate_sites, validate_timing, validate_url,
     };
 
     /// F169: only a fresh leader read that finds no `RepoOwner` row is the absence the export answers 404, which a
@@ -7418,17 +7420,43 @@ mod tests {
         assert!(!moved(&m, net, home, SiteId(2), 1_001));
     }
 
-    /// A shard seen cold goes last and the rest keep their order: the home first among the warm ones, and the cold
-    /// ones in their own order. With none cold the order is unchanged.
+    /// A marked shard goes after the unmarked ones, each part in record order, and a lapsed mark keeps its shard
+    /// there while another mark is live. graft-m7full20: home 0 and its warm site 1 passed the hedge every few seconds,
+    /// and site 2, passed once, went first when its mark lapsed.
     #[test]
-    fn a_cold_shard_is_tried_last_and_the_rest_keep_their_order() {
-        let s = |v: &[u8]| v.iter().map(|&i| SiteId(i)).collect::<Vec<_>>();
-        let ids = |v: Vec<SiteId>| v.into_iter().map(|s| s.0).collect::<Vec<_>>();
-        assert_eq!(ids(warm_first(s(&[2, 0, 1]), |x| x.0 == 2)), [0, 1, 2]);
-        assert_eq!(ids(warm_first(s(&[2, 0, 1]), |x| x.0 == 0)), [2, 1, 0]);
-        assert_eq!(ids(warm_first(s(&[2, 0, 1]), |x| x.0 != 1)), [1, 2, 0]);
-        assert_eq!(ids(warm_first(s(&[2, 0, 1]), |_| false)), [2, 0, 1]);
-        assert_eq!(ids(warm_first(s(&[2, 0, 1]), |_| true)), [2, 0, 1]);
+    fn a_marked_shard_stays_behind_the_unmarked_ones_until_every_mark_lapsed() {
+        use super::{COLD_SHARD_MS, ColdMap, Seen, cold_order, note};
+        let net = 7;
+        let order = |m: &ColdMap, sites: &[u8], t: u64| {
+            cold_order(m, net, sites.iter().map(|&i| SiteId(i)).collect(), t)
+                .into_iter()
+                .map(|s| s.0)
+                .collect::<Vec<_>>()
+        };
+        let mut m = ColdMap::new();
+        assert_eq!(order(&m, &[2, 0, 1], 1_000), [2, 0, 1], "no mark: record order");
+        note(&mut m, (net, 0), Seen::Passed, 1_000);
+        assert_eq!(order(&m, &[2, 0, 1], 1_001), [2, 1, 0]);
+        note(&mut m, (net, 2), Seen::Failed, 1_000);
+        assert_eq!(order(&m, &[2, 0, 1], 1_001), [1, 2, 0], "the marked keep record order");
+        assert_eq!(order(&m, &[2, 0, 1], 1_000 + COLD_SHARD_MS), [2, 0, 1], "every mark lapsed: record order");
+        // m7full20: site 2's pass lapses while 0 and 1 renew theirs.
+        let mut m = ColdMap::new();
+        note(&mut m, (net, 2), Seen::Passed, 1_000);
+        note(&mut m, (net, 0), Seen::Passed, 1_000 + COLD_SHARD_MS - 5);
+        note(&mut m, (net, 1), Seen::Passed, 1_000 + COLD_SHARD_MS - 5);
+        let lapsed = 1_000 + COLD_SHARD_MS;
+        assert_eq!(order(&m, &[0, 1, 2], lapsed), [0, 1, 2], "a lapsed mark stays behind the live ones' record order");
+        note(&mut m, (net, 1), Seen::Answered, lapsed);
+        assert_eq!(order(&m, &[0, 1, 2], lapsed), [1, 0, 2], "an answer puts its shard first");
+        // Both warm sites slow and site 2 fast: their marks lapse unrenewed, and the home is asked again.
+        let mut m = ColdMap::new();
+        note(&mut m, (net, 0), Seen::Passed, 1_000);
+        note(&mut m, (net, 1), Seen::Passed, 1_000);
+        assert_eq!(order(&m, &[0, 1, 2], 1_001), [2, 0, 1]);
+        assert_eq!(order(&m, &[0, 1, 2], lapsed), [0, 1, 2]);
+        note(&mut m, (net, 0), Seen::Passed, lapsed);
+        assert_eq!(order(&m, &[0, 1, 2], lapsed + 1), [2, 0, 1], "the home passed again");
     }
 
     fn gzip(b: &[u8]) -> Vec<u8> {
