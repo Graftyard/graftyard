@@ -50,6 +50,8 @@
 # Stops: $8 on the graft-m7h prefix from the row's start (the lead's GO), read before each phase and every 5 minutes in
 # the roll loop; at the stop graft-ops' cron goes off and the row tears down. A roll step held 30 minutes stops the row.
 # A 5xx is recorded once, never retried in a loop.
+# Each phase's block exits with its step's own code, so `logto`'s pipe and row4.sh's `results` carry it: attempt 7
+# (bm7sh-10) logged `seed exit 1` and `actions exit 1` while its results read 0, because the block ended in that echo.
 set -uo pipefail
 PH=${1:?phase}
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -585,8 +587,8 @@ tags)
     summary; echo "edge FORMATS_ENABLED has 20.2: $(live "$INSTALL-edge" FORMATS_ENABLED | tr , '\n' | grep -cx 20.2)"; stops
   } 2>&1 | logto ;;
 seed) { stops || exit 1; echo "{\"edge\": \"$EDGE\", \"bed\": \"$W/bed.token\"}" >"$K/bed.json"
-  J seed "$HOST_URL" "$EDGE" "$W/bed.token" "$K"; echo "seed exit $?"; } 2>&1 | logto ;;
-before) { stops || exit 1; J keys "$HOST_URL" "$K" before; echo "exit $?"; } 2>&1 | logto ;;
+  J seed "$HOST_URL" "$EDGE" "$W/bed.token" "$K"; rc=$?; echo "seed exit $rc"; exit $rc; } 2>&1 | logto ;;
+before) { stops || exit 1; J keys "$HOST_URL" "$K" before; rc=$?; echo "exit $rc"; exit $rc; } 2>&1 | logto ;;
 enable)
   { stops || exit 1
     v=$(summary); echo "$v"
@@ -600,18 +602,19 @@ after)
   { stops || exit 1
     echo "edge FORMATS_ENABLED has 20.2: $(live "$INSTALL-edge" FORMATS_ENABLED | tr , '\n' | grep -cx 20.2) (want 0)"
     # POINTER_TTL is 5 s: an isolate's view takes the entry within seconds. Up to six tries 10 s apart, each logged.
-    for i in 1 2 3 4 5 6; do J keys "$HOST_URL" "$K" after && { echo "after: passed on try $i"; break; }; sleep 10; done
+    rc=1; for i in 1 2 3 4 5 6; do J keys "$HOST_URL" "$K" after && { echo "after: passed on try $i"; rc=0; break; }; sleep 10; done
+    exit $rc
   } 2>&1 | logto ;;
-git) { stops || exit 1; J git "$HOST_URL" "$K"; echo "exit $?"; } 2>&1 | logto ;;
-j2) { stops || exit 1; J j2 "$HOST_URL" "$K"; echo "exit $?"; } 2>&1 | logto ;;
-j4) { stops || exit 1; J j4 "$HOST_URL" "$K"; echo "exit $?"; } 2>&1 | logto ;;
+git) { stops || exit 1; J git "$HOST_URL" "$K"; rc=$?; echo "exit $rc"; exit $rc; } 2>&1 | logto ;;
+j2) { stops || exit 1; J j2 "$HOST_URL" "$K"; rc=$?; echo "exit $rc"; exit $rc; } 2>&1 | logto ;;
+j4) { stops || exit 1; J j4 "$HOST_URL" "$K"; rc=$?; echo "exit $rc"; exit $rc; } 2>&1 | logto ;;
 actions)
   # One job on an unmodified actions/runner 2.338.2 in the orb, registered through the repository's admin route as
   # BF-54's runners were (the lead's ruling 1). hosted-run.mjs reads graft-m1's state, so its steps run here inline.
   { stops || exit 1
     node tests/m7/hosted/bm7sh-actions.mjs "$HOST_URL" "$K" "$HOME/.cache/bm7/runner" tests/m4/wp3/workflows/02-short.yml 2>&1 |
       sed -e "s#$EDGE#<edge>#g"
-    echo "actions exit ${PIPESTATUS[0]}"
+    rc=${PIPESTATUS[0]}; echo "actions exit $rc"; exit $rc
   } 2>&1 | logto ;;
 revoke)
   { f=$K/$DEPLOY_NAME.json
