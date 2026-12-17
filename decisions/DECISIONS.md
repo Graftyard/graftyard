@@ -17476,3 +17476,25 @@ At 64 a shard, the queue's line on this row would have held from about 12:25, so
 **Evidence.** `tests/m7/wp4/load/cal.test.mjs`, "the placement gate counts a site with a long seed tail as slow and never moves onto it": m7full19's numbers move to site 2 under the p50 rule alone and stay on site 0 with the p90s; a tail-slow home moves to the fastest site without one; m7full14's spread decides as before; 2.0× stays and just over it moves. The case fails on main's gate.
 
 **Flip.** A row whose seed tail is over 2× on one site and whose leader there commits as fast as m7full18's: then the tail is the seed's, not the storage's, and the line rises. Or a row whose leader stalls the same way on a site without the tail: then the seed does not predict it, and the fix belongs in the product's `STEP_DOWN`.
+
+### `cold-lapse`: a shard whose cold mark lapsed stays behind the unmarked ones while another mark is live, 2026-12-17
+
+**Status.** Built at $0 on the lead's ruling of 2026-12-17 (T-01a17bda), after graft-m7full20 (`tests/m7/results/bf62-m7full20.md`). Edge only (`workers/edge/src/lib.rs`, `shard_order` and `cold_order`), so it ships on an edge day. It amends `warm-order` and `validate-hedge`'s cold mark and keeps the 2026-12-14 amendment: a pass the budget refused still marks its site.
+
+**Decision.** While any of a network's shards holds a live cold mark in this isolate, `cold_order` puts every shard that holds a mark, live or lapsed, after the unmarked ones, each part in `validate_sites`' order. Once every mark has lapsed the order is `validate_sites`' own, so a slow home is asked again. Only an answer within the hedge clears a mark, as before.
+
+**Why.** A cold shard goes last, and a shard tried last is not tried while an earlier one answers, so its mark is never renewed and lapses `COLD_SHARD_MS` after its own pass, while the sites before it renew theirs with each slow try. Counted warm once it lapsed, it went first, and stayed first for every validate the isolate started until one of them passed the hedge and marked it again. On graft-m7full20 site c, the leader's site with no pool slot and every merge, took that wave: its first-try validates in 23:45 to 23:48 and 00:00 to 00:03 had wall p50 84 s and p10 1.4 s (1,327 calls, 830 with no status), arriving up to 17 in one second, while its first-try `/objects` in the same minutes ran p50 2.4 s [measured, Workers Observability]. That the bursts are isolates' lapsed marks is [inference]: no row logs an isolate's marks.
+
+**What it beat.** On the hedge bed (`tests/m7/wp4/refbed/hedgebed.py`: six isolates with their own marks and budgets, 30 detail validates a second for 180 s, a pool shard behind each of the warm pair taking half their validates, each server at 70% of one core; p50 / p99 ms):
+
+| Case | main | `cold-lapse` | `probe` | `cold-warm-pair` |
+| --- | --- | --- | --- | --- |
+| graft-m7full20's shape: both warm sites at 1,000 packs, 11 merges a second on site 2 | 3,518 / 24,856; site 2's first tries p50 20.2 s | 1,481 / 7,798; 3.2 s | 134 / 3,887; 2.0 s | 9,631 / 25,153; none |
+| Both warm sites slow, 1,500 packs, site 2 idle | 87 / 7,259 | 21 / 2,131 | 56 / 4,645 | 29,938 / 97,979, 91.6% answered |
+| Slow home, 2,500 packs | 20 / 1,049 | 20 / 1,042 | 20 / 1,036 | 20 / 1,051 |
+
+[measured, 2026-12-17]. `cold-warm-pair` (cold marks reorder only the warm pair, built on branch `cold-warm-pair`, not merged) regressed both slow cases. `probe` (main's order, and a first try on a site whose mark lapsed hedges past the budget) did best on m7full20's shape, but it spends hedges the budget would refuse, the amplification graft-m7full4 measured, and it is worse than this rule when both warm sites are slow. Ranking cold sites by when their mark was set does not reach the cause: cold sites were never ordered against each other, only the lapse moved one.
+
+**Evidence.** `a_marked_shard_stays_behind_the_unmarked_ones_until_every_mark_lapsed` (`workers/edge/src/lib.rs`): m7full20's lapse keeps site 2 last, an answer puts its shard first, both warm sites passed put the fast third site first, and once every mark lapsed the record order returns. `tests/m0carried/plant85.py` mutants 17 to 19 (a lapsed mark counted warm, the order kept after every mark lapsed, marks ignored) are caught. The bed's numbers are above; the earlier pair-rule bed timed a try's answer from the validate's start, not the try's own, and is superseded.
+
+**Flip.** A row where a shard whose mark lapsed is fast again while another mark stays live for minutes, so validates wait on the slow sites ahead of it: then a lapsed mark needs a probe, as `probe` sends, bounded so it cannot amplify. Or a row where every mark stays live for the whole load, so the record order never returns to a home that recovered.

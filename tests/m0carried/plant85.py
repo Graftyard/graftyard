@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """`validate-hedge`: planted bugs in a human push's validate hedge (`workers/edge/src/lib.rs` `hedged` and
 `validate_hedge`, `HedgeBudget`; `decisions/DECISIONS.md`, "`validate-hedge`"), and in the multi-pack-index count of
-adopted packs (`containers/git/server/main.go`, `midxAfterIngest`'s callers; "`midx-adopt`") and maintenance's pack
+adopted packs (`containers/git/server/main.go`, `midxAfterIngest`'s callers; "`midx-adopt`"), the order cold marks
+make (`cold_order`; "`cold-lapse`") and maintenance's pack
 ceiling (`containers/git/server/maint.go`, `maintPackMax`; "`maint-yield`"). Plants one mutant at a time, runs
 the test that guards it, and restores the file byte for byte. Each line prints CAUGHT, MISSED, or DID NOT COMPILE. Never run it under
 `timeout`: a kill leaves the mutant in place. Run from the repository root:
@@ -17,6 +18,7 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 LIB = 'workers/edge/src/lib.rs'
 ED = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', '--', 'a_human_validate']
+CL = ['cargo', 'test', '-q', '-p', 'graftyard-edge', '--lib', '--', 'a_marked_shard_stays_behind']
 # `midx-adopt`: the same row's other half, a validated pack's adoption counted toward the multi-pack-index.
 GIT = 'containers/git/server/main.go'
 GO = ['go', '-C', 'containers/git/server', 'test', '-count=1', '-run', 'TestAdoptedPacksCountTowardTheMultiPackIndex', '.']
@@ -64,6 +66,13 @@ MUTANTS = [
      'cancel, deferred >= maintDeferMax || over\n', 'cancel, deferred >= maintDeferMax\n', GOM),
     ("the ceiling counts at the line, not past it", MAINT,
      '\tover := unkept > maintPackMax\n', '\tover := unkept >= maintPackMax\n', GOM),
+    # `cold-lapse` (graft-m7full20): a shard whose mark lapsed stays behind the unmarked ones while another is live.
+    ("a lapsed mark counts as warm, so site c goes first again while the warm pair keeps passing", LIB,
+     '        sites.sort_by_key(|s| mark(s).is_some());', '        sites.sort_by_key(|s| mark(s).is_some_and(|c| c.until > now));', CL),
+    ("the order keeps a cold shard last after every mark lapsed, so a slow home is never asked again", LIB,
+     '    if sites.iter().any(|s| mark(s).is_some_and(|c| c.until > now)) {', '    if !sites.is_empty() {', CL),
+    ("marks are ignored: a passed shard is tried first", LIB,
+     '        sites.sort_by_key(|s| mark(s).is_some());', '        sites.sort_by_key(|_| false);', CL),
 ]
 
 
