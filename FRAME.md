@@ -705,3 +705,11 @@ The lead brought four questions: how BF-87's vault side closes after vault10 to 
 - **Each row keeps its own stop of $160, with salvage at $152.** A row whose stop would carry the total past $500 does not start; the lead brings the operator the result instead.
 - **A row that fails on the same cause as the row before it stops the series for a lead analysis,** as before. A fix to a new cause goes straight to the next row.
 - **Days and spend outside BF-62's rows keep the $180 hard stop and the $200 limit.**
+
+### Operator decision, 2026-12-17, BF-62 met at 90% if halfcheck passes
+
+> "Count BF-62 as met at 90% if halfcheck passes; no more rows"
+
+- **BF-62 is met at 90% on graft-m7full20** (main `35442d81`, `tests/m7/results/bf62-m7full20.md`) if that row's `MetaHalf` check over every moved row passes. The load ran to its own stop, 320,453 commands in 108 minutes, and 97.06% of all calls and 97.27% of metadata writes were answered. 8,503 of 311,756 metadata writes answered 503, against the gate's "no metadata write gets 503". Those are refused writes a client retries, not lost ones, so the 90% rule (2026-11-16) applies; a lost or doubled half would still fail the row.
+- **No more BF-62 rows.** `cold-lapse` (main `dddc2dd1`) is measured on hedgebed only. The 503s are recorded as BF-62's gap in `decisions/OPEN-QUESTIONS.md`, beside F368.
+- **If halfcheck fails, BF-62 is not met,** and the lead brings the operator the result.
