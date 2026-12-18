@@ -3136,6 +3136,9 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
     if let Some(r) = crate::environments::repo_route(c, req, &rd, who.as_ref(), tail).await? {
         return Ok(r);
     }
+    if let Some(r) = crate::deploy_keys::repo_route(c, req, &rd, who.as_ref(), tail).await? {
+        return Ok(r);
+    }
     if let Some(r) = crate::deployments::repo_route(c, req, &rd, who.as_ref(), tail, query, host).await? {
         return Ok(r);
     }

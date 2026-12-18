@@ -8,7 +8,7 @@
 //! instead, so a revocation earlier in the same entry binds the commands after it.
 
 use graftyard_raft::Enc;
-use graftyard_types::{AccountId, ChainId, CredentialKey, CredentialShard, NameShard, TokenShard};
+use graftyard_types::{AccountId, ChainId, CredentialKey, CredentialShard, NameShard, RepoId, TokenShard};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
@@ -35,6 +35,14 @@ pub enum Credential {
     /// An SSH key, by its fingerprint: a push over SSH (M6-WP2). The SSH front authenticated the client's signature
     /// with this key; the leader re-reads the key's row on its `fingerprint_shard` once per entry, as for a token.
     Ssh(Fingerprint),
+    /// A deploy key of `repo`, by its fingerprint (`decisions/DECISIONS.md`, "`deploy-keys`"): the SSH front
+    /// authenticated it, and its actor is the user who added it. It reaches only `repo`, at the level of the
+    /// repository's `deploy_key` row (`crate::access::permission`), and the leader re-reads its `Tokens` row, which must
+    /// name `repo`, once per entry.
+    DeployKey {
+        fingerprint: Fingerprint,
+        repo: RepoId,
+    },
 }
 
 /// A web sign-in session on the `Identity` chain. Its time part is when it was issued.
@@ -92,7 +100,7 @@ impl Credential {
     pub fn wire(&self) -> ([u8; 32], Option<graftyard_types::Ulid>) {
         match self {
             Credential::Stored(h) => (*h, None),
-            Credential::Stateless(_) | Credential::Ssh(_) => ([0; 32], None),
+            Credential::Stateless(_) | Credential::Ssh(_) | Credential::DeployKey { .. } => ([0; 32], None),
             Credential::Session(s) => ([0; 32], Some(s.0)),
         }
     }
@@ -124,6 +132,9 @@ impl Principal {
             Credential::Stateless(c) => Some(CredentialKey::Jti { shard: jti_shard(&c.jti), jti: c.jti.0 }),
             Credential::Session(s) => Some(CredentialKey::Session { issued: s.0.time() }),
             Credential::Ssh(f) => Some(CredentialKey::SshKey { shard: fingerprint_shard(f), fingerprint: f.0 }),
+            Credential::DeployKey { fingerprint: f, repo } => {
+                Some(CredentialKey::DeployKey { shard: fingerprint_shard(f), fingerprint: f.0, repo: *repo })
+            }
         };
         CredentialShard { account, key }
     }
@@ -242,7 +253,10 @@ pub fn credential_chains(cred: &CredentialShard, own: Option<ChainId>) -> SmallV
     }
     match cred.key {
         Some(
-            CredentialKey::Token { shard, .. } | CredentialKey::Jti { shard, .. } | CredentialKey::SshKey { shard, .. },
+            CredentialKey::Token { shard, .. }
+            | CredentialKey::Jti { shard, .. }
+            | CredentialKey::SshKey { shard, .. }
+            | CredentialKey::DeployKey { shard, .. },
         ) => push(ChainId::Tokens(shard)),
         Some(CredentialKey::Session { .. }) | None => {}
     }
@@ -340,6 +354,20 @@ pub fn check_credential(
                 Some(_) => {}
             }
         }
+        // A deploy key's row must name the repository the credential names, and the account that added it.
+        Some(CredentialKey::DeployKey { shard, fingerprint, repo }) => {
+            let fp = Fingerprint(fingerprint);
+            if fingerprint_shard(&fp) != shard {
+                return Err(CredentialRefusal::WrongShard);
+            }
+            match on_tokens(shard, own, deps, |r| r.ssh_key(&fp))? {
+                None => return Err(CredentialRefusal::NoToken),
+                Some(k) if k.repo != Some(repo) || Some(k.account) != cred.account => {
+                    return Err(CredentialRefusal::WrongAccount);
+                }
+                Some(_) => {}
+            }
+        }
         // A session names its account; without one it is nobody's.
         Some(CredentialKey::Session { issued }) => match row {
             None => return Err(CredentialRefusal::NoToken),
@@ -373,6 +401,12 @@ pub(crate) fn encode_cred(e: &mut Enc, c: &CredentialShard) {
         CredentialKey::Session { issued } => {
             e.u8(3);
             enc::at(e, *issued);
+        }
+        CredentialKey::DeployKey { shard, fingerprint, repo } => {
+            e.u8(4);
+            e.u16(shard.0);
+            e.0.extend_from_slice(fingerprint);
+            enc::repo(e, *repo);
         }
     });
 }

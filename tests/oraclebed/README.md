@@ -8,23 +8,39 @@ against a hosted install, under "LR-4" below.
 
 ## Local results, 2026-12-18
 
-This tree, F371 and F372 built on main `95db89e8`: product site, test-faults edge, git 2.56.0, gh 2.106.0,
-@octokit/rest 22.0.1, Terraform 1.17.1 with integrations/github 6.13.0. The install comes up in about 2 minutes, and the
-oracles take about 6 minutes more.
+This tree, G32's deploy keys built on main `041fac49`: product site, test-faults edge, git 2.56.0 for `t/` and 2.56.1
+for the rest, gh 2.106.0, @octokit/rest 22.0.1, Terraform 1.17.1 with integrations/github 6.13.0. The install comes up
+in about 2 minutes, and the oracles take about 7 minutes more.
 
 | Oracle | Result | What fails |
 | --- | --- | --- |
 | clients | 29 pass, 0 fail | |
-| `t/` | 412 pass, 14 fail, 97 n/a, 8 skip | The 14 M1-WP6 left as harness limits or tests that follow an n/a test: t5539 #3, t5541 #29, #35 and #36, t5550's 8 dumb-HTTP followers, and t5551 #5 (response headers) and #16. None is new. t5702 #60 runs `git upload-pack` locally and did not print its result line in this run (413 passed in the run before) |
+| `t/` | 413 pass, 14 fail, 97 n/a, 8 skip | The 14 M1-WP6 left as harness limits or tests that follow an n/a test: t5539 #3, t5541 #29, #35 and #36, t5550's 8 dumb-HTTP followers, and t5551 #5 (response headers) and #16. None is new |
 | gh | 35 ok, 0 fail | `gh issue close -r "not planned"`, `reopen`, `gh pr close` and `reopen` (F371), and `repos/{o}/{r}/readme` (F372), beside `release list`, `issue lock`, `unlock`, `comment --edit-last` and `issue list -m` (F166, F152 to F154) |
 | Octokit | 20 ok, 0 fail | `getContent` of a file and of the root, `getBranch`, `getReadme`, and a file created, updated and deleted through contents (F372) |
 | Terraform | init, apply, a clean plan and destroy | `github_repository_file` beside the label and the issue (F372) |
-| validate.py | 86 cases, 0 fail | 39 REST and 47 GraphQL cases from 170 exchanges over 61 routes, against `ghes-3.22.json` and the SDL |
+| ssh | 14 ok, 0 fail | G32's deploy keys: `gh repo deploy-key add`, `list` and `delete`, then git over a local `graft-sshd` (below) |
+| validate.py | 92 cases, 0 fail | 44 REST and 48 GraphQL cases from 178 exchanges over 66 routes, against `ghes-3.22.json` and the SDL, the `deploy-key` replies among them |
 | L0-11 byte diff | 208 replies, 0 differ | |
 | wasm traps | 0 | |
 
+### The ssh oracle
+
+`ssh.sh` runs on local installs only. `run.sh` adds a workerd socket (`SSHE`, default 8819) that serves the edge with
+the props a site's `EDGE` binding gives an SSH front (`{"ssh": true}`). `ssh.sh` builds `graft-sshd` from
+`containers/ssh/server` and runs it on `SSHP` (default 8822) against that socket, with a static `/slots` answer in
+place of `keys.graft`. Unmodified gh adds a read-only key and a write key to `ob/r`. Then git over SSH:
+- clones with each key;
+- the read-only key's push is refused;
+- the write key's push lands and reads back over REST;
+- its push to `ob/main` and its read of a new private `ob/ssh-private` are refused;
+- after `gh repo deploy-key delete`, the deleted key is refused and the other still reads.
+
 ### What the oracles found
 
+- **G32, built here.** SSH refused every deploy key, and `rest:deploy-keys` was not served
+  (`decisions/DECISIONS.md`, "`deploy-keys`"). Its first run also found that `POST /keys` with a key the repository
+  already holds answered 201 with the old key, where GHES answers 422 "key is already in use"; fixed.
 - **F373, fixed here.** A depth-1 clone within about 10 s of a push failed "did not receive expected object". The
   git cache's composed answer left out objects that a chain part not yet in the head held
   (`containers/git/server/compose.go`, `missingFromHead`). Hosted runs the same code.

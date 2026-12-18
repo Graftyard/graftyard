@@ -95,7 +95,7 @@ pub fn tier_of(e: &RepoEvent) -> TierSet {
         RepoEvent::Watchers(_) => TierSet::METADATA,
         RepoEvent::Split(x) => crate::split::tiers(x),
         RepoEvent::ActionsSecret { .. } | RepoEvent::ActionsVariable { .. } => TierSet::CORE,
-        RepoEvent::Environment { .. } => TierSet::CORE,
+        RepoEvent::Environment { .. } | RepoEvent::DeployKey { .. } => TierSet::CORE,
         RepoEvent::WorkflowJob(_) | RepoEvent::Assigned { .. } | RepoEvent::Milestones(_) => TierSet::METADATA,
         RepoEvent::Gc(_) => TierSet::CORE,
         RepoEvent::SiteAdmin { .. } => TierSet::CORE,
@@ -229,6 +229,9 @@ pub const CORE: Schema = Schema {
         // M7-WP14's deployments (`crate::environments::REPO_FORMAT_ENVIRONMENTS`): each environment's protection rules
         // by name (`RepoEvent::Environment`).
         t("environment", &["name"]),
+        // M8-WP4 (G32, `crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS`): each deploy key by fingerprint
+        // (`RepoEvent::DeployKey`), which `authorize` reads.
+        t("deploy_key", &["fingerprint"]),
     ],
 };
 
@@ -1195,6 +1198,7 @@ impl RepoTiers {
                 }
                 crate::environments::write_core(w, ev)
             }
+            RepoEvent::DeployKey { .. } => crate::deploy_keys::write_core(w, ev),
             RepoEvent::WorkflowJob(_) | RepoEvent::Assigned { .. } | RepoEvent::Milestones(_) => {}
             RepoEvent::SiteAdmin { admin, action, reason, until } => {
                 use crate::issues::SiteAdminAction as A;

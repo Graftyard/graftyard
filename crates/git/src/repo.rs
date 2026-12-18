@@ -25,6 +25,7 @@ use crate::agent::{
     Source, TrailerKey,
 };
 use crate::blob::BlobRef;
+use crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS;
 use crate::issues::MergeMethod;
 use crate::issues::{
     AssetId, AssetRecord, BranchRule, CheckConclusion, CheckRunUpdate, CheckSource, CheckSuiteUpdate, CommentEvent,
@@ -563,6 +564,13 @@ pub enum RepoEvent {
     /// tables of both tiers to their state at `to` (`crate::repair`; `decisions/DECISIONS.md`, "`reset-to`"). A `To`'s
     /// updates are a push's.
     Reset(crate::repair::ResetEvent),
+    // M8-WP4 (G32), format `crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS`: tag `crate::deploy_keys::DEPLOY_KEY_TAG`.
+    /// Core. SHARED's `DeployKey`: a deploy key's row (`crate::deploy_keys`), by fingerprint. `record: None` deletes it.
+    DeployKey {
+        fingerprint: graftyard_identity::Fingerprint,
+        record: Option<crate::deploy_keys::DeployKeyRecord>,
+        actor: Option<AccountId>,
+    },
 }
 
 impl RepoEvent {
@@ -1209,7 +1217,8 @@ impl Fold for RepoFold {
             | RepoEvent::Hook { actor, .. }
             | RepoEvent::ActionsSecret { actor, .. }
             | RepoEvent::ActionsVariable { actor, .. }
-            | RepoEvent::Environment { actor, .. } => by(actor),
+            | RepoEvent::Environment { actor, .. }
+            | RepoEvent::DeployKey { actor, .. } => by(actor),
             RepoEvent::Milestones(
                 crate::issues::MilestoneEvent::Defined { actor, .. } | crate::issues::MilestoneEvent::Set { actor, .. },
             ) => by(actor),
@@ -1485,6 +1494,8 @@ impl Push {
             REPO_FORMAT_OBJECTS
         } else if matches!(self.actor.credential, Credential::Ssh(_)) {
             REPO_FORMAT_SSH
+        } else if matches!(self.actor.credential, Credential::DeployKey { .. }) {
+            REPO_FORMAT_DEPLOY_KEYS
         } else if self.base_owner.is_some() {
             REPO_FORMAT_FORK_MODE
         } else if self.leases && self.validated() {
@@ -1878,6 +1889,7 @@ impl Push {
             REPO_FORMAT_TEST,
             REPO_FORMAT_FORK_MODE,
             REPO_FORMAT_OBJECTS,
+            REPO_FORMAT_DEPLOY_KEYS,
         ];
         if !reads.contains(&format) {
             return Err(WireError::Format(format));
@@ -1906,9 +1918,14 @@ impl Push {
         ];
         let mut actor = if format == REPO_FORMAT_SSH {
             decode_ssh_principal(&mut d)?
+        } else if format == REPO_FORMAT_DEPLOY_KEYS {
+            decode_deploy_key_principal(&mut d)?
         } else {
             decode_principal(&mut d, stateless.contains(&format))?
         };
+        if matches!(actor.credential, Credential::DeployKey { .. }) && format != REPO_FORMAT_DEPLOY_KEYS {
+            return Err(WireError::Malformed("a deploy key rides only in format 32.69"));
+        }
         if [REPO_FORMAT_TASKS, REPO_FORMAT_LEASES, REPO_FORMAT_FORK_MODE, REPO_FORMAT_OBJECTS].contains(&format) {
             decode_task_claim(&mut d, &mut actor)?;
         }
@@ -2134,6 +2151,12 @@ fn encode_principal(e: &mut Enc, p: &Principal) {
             e.u8(3);
             e.0.extend_from_slice(&f.0);
         }
+        // Only a 32.69 push carries it (`crate::deploy_keys`).
+        Credential::DeployKey { fingerprint, repo } => {
+            e.u8(4);
+            e.0.extend_from_slice(&fingerprint.0);
+            e.u64(repo.0.0 as u64);
+        }
     }
     e.count(p.sso_orgs.len());
     for o in &p.sso_orgs {
@@ -2289,8 +2312,8 @@ pub fn principal_bytes(p: &Principal) -> Vec<u8> {
 pub fn principal_from_bytes(b: &[u8]) -> Result<Principal, WireError> {
     let mut d = Dec(b);
     let mut p = decode_principal(&mut d, true)?;
-    // Only a push carries an SSH key's principal (format 32.26).
-    if matches!(p.credential, Credential::Ssh(_)) {
+    // Only a push carries an SSH key's or a deploy key's principal (formats 32.26 and 32.69).
+    if matches!(p.credential, Credential::Ssh(_) | Credential::DeployKey { .. }) {
         return Err(WireError::Malformed("an SSH key's principal outside a push"));
     }
     if !d.0.is_empty() {
@@ -2337,6 +2360,7 @@ fn per_ref_agent(format: Format) -> bool {
         || format == REPO_FORMAT_LEASES
         || format == REPO_FORMAT_FORK_MODE
         || format == REPO_FORMAT_SSH
+        || format == REPO_FORMAT_DEPLOY_KEYS
 }
 
 /// A format-32.26 principal: a user's, with credential tag 3 and the key's fingerprint. Any other actor or credential
@@ -2346,6 +2370,16 @@ fn decode_ssh_principal(d: &mut Dec) -> Result<Principal, WireError> {
     match (p.actor, &p.credential) {
         (Actor::User(_), Credential::Ssh(_)) => Ok(p),
         _ => Err(WireError::Malformed("format 32.26 carries a user's SSH key")),
+    }
+}
+
+/// A format-32.69 principal: a deploy key's, with credential tag 4 and its adder as the actor. Any other actor or
+/// credential is malformed there, and tag 4 is malformed in every other form.
+fn decode_deploy_key_principal(d: &mut Dec) -> Result<Principal, WireError> {
+    let p = decode_principal(d, false)?;
+    match (p.actor, &p.credential) {
+        (Actor::User(_), Credential::DeployKey { .. }) => Ok(p),
+        _ => Err(WireError::Malformed("format 32.69 carries a deploy key")),
     }
 }
 
@@ -2365,6 +2399,10 @@ fn decode_principal(d: &mut Dec, stateless: bool) -> Result<Principal, WireError
         1 => Credential::Session(graftyard_identity::WebSessionId(graftyard_types::Ulid(d.u128()?))),
         2 if stateless => Credential::Stateless(Box::new(decode_claims(d)?)),
         3 => Credential::Ssh(graftyard_identity::Fingerprint(d.take(32)?.try_into().expect("32"))),
+        4 => Credential::DeployKey {
+            fingerprint: graftyard_identity::Fingerprint(d.take(32)?.try_into().expect("32")),
+            repo: RepoId(graftyard_types::DbId(d.u64()? as i64)),
+        },
         _ => return Err(WireError::Malformed("credential tag")),
     };
     let n = d.u32()? as usize;
@@ -2536,6 +2574,10 @@ impl Record for RepoEvent {
             RepoEvent::Deployment(d) => return tagged(out, crate::deployments::DEPLOYMENT_TAG, d),
             RepoEvent::RestoredTo(r) => return tagged(out, crate::repair::RESTORED_TAG, r),
             RepoEvent::Reset(r) => return tagged(out, crate::repair::RESET_TAG, r),
+            // M8-WP4 (G32).
+            RepoEvent::DeployKey { fingerprint, record, actor } => {
+                return tagged(out, crate::deploy_keys::DEPLOY_KEY_TAG, &(fingerprint, record, actor));
+            }
         };
         e.u8(0);
         e.u128(push.0.0);

@@ -39,6 +39,13 @@ pub enum CredentialKey {
         shard: TokenShard,
         fingerprint: [u8; 32],
     },
+    /// A deploy key's row on `fingerprint_shard(fingerprint)`, which must name `repo` (`decisions/DECISIONS.md`,
+    /// "`deploy-keys`"). Added last, so the variants before it keep their serde positions.
+    DeployKey {
+        shard: TokenShard,
+        fingerprint: [u8; 32],
+        repo: crate::ids::RepoId,
+    },
 }
 
 impl CredentialShard {

@@ -76,6 +76,11 @@ pub trait RepoAccess {
     fn visibility(&self) -> Visibility;
     /// The user's `Collaborator` row.
     fn collaborator(&self, user: UserId) -> Option<RepoPermission>;
+    /// The level of the repository's `deploy_key` row for this fingerprint: `Read` for a read-only key, `Admin` for a
+    /// write key (`decisions/DECISIONS.md`, "`deploy-keys`"). `None` when the repository has no such key.
+    fn deploy_key(&self, _fingerprint: &crate::tokens::Fingerprint) -> Option<RepoPermission> {
+        None
+    }
 }
 
 /// The caller's permission on the repository, or `None`. `authz` holds the folds the leader or edge read: the owner's
@@ -84,6 +89,10 @@ pub trait RepoAccess {
 pub fn permission(p: &Principal, authz: &[&dyn AuthzRead], repo: &dyn RepoAccess) -> Option<RepoPermission> {
     if let (Actor::App { .. }, Credential::Stateless(c)) = (p.actor, &p.credential) {
         return app_permission(c, authz, repo);
+    }
+    // A deploy key reaches only its own repository, at its row's level; its adder's own access never applies.
+    if let Credential::DeployKey { fingerprint, repo: r } = &p.credential {
+        return if *r == repo.repo() { repo.deploy_key(fingerprint) } else { None };
     }
     let user = match p.actor {
         Actor::User(u) => u,

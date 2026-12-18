@@ -14,9 +14,12 @@
 //! - `GET /api/graftyard/v1/meta/ssh` lists both host-key slots as the sites' registries read them from Secrets Store,
 //!   and the active one from the `Release` view, so a rotation needs no new edge version (BF-46, BF-51).
 //! - `DELETE /user/keys/{id}` (GHES's "Delete a public SSH key") removes the key's `Tokens` row, then its listing.
+//! - A deploy key (G32, `decisions/DECISIONS.md`, "`deploy-keys`"): once repository format 32.69 is enabled, a key
+//!   row with `repo` set is a caller too, as `Credential::DeployKey` under the user who added it, which reaches only
+//!   that repository at its `deploy_key` row's level. Before, such a row is no caller, as it always was.
 
 use graftyard_identity::{Actor, Credential, Fingerprint, Principal, ScopeSet, UserId, fingerprint_shard};
-use graftyard_types::{AccountId, ChainId, Digest};
+use graftyard_types::{AccountId, ChainId, Digest, RepoId};
 use graftyard_wire::Reply;
 use js_sys::{Function, Object, Reflect, Uint8Array};
 use serde_json::{Value, json};
@@ -43,18 +46,27 @@ pub fn front_path(path: &str) -> bool {
 }
 
 #[derive(serde::Deserialize)]
-struct KeyRow {
-    account: AccountId,
-    repo: Option<Value>,
+pub(crate) struct KeyRow {
+    pub account: AccountId,
+    pub repo: Option<RepoId>,
 }
 
-/// The key's `Tokens` row on its `fingerprint_shard`, read through `fresh`: `Some(account)` for a user's key, `None`
-/// for an unknown or removed one and for a deploy key, which never acts as a user.
-async fn key_owner(c: &Ctx<'_>, fp: &Fingerprint) -> std::result::Result<Option<AccountId>, String> {
+/// The key's `Tokens` row on its `fingerprint_shard`, read through `fresh`, or `None` for an unknown or removed key.
+pub(crate) async fn key_row(c: &Ctx<'_>, fp: &Fingerprint) -> std::result::Result<Option<KeyRow>, String> {
     let v =
         crate::system_read(c, ChainId::Tokens(fingerprint_shard(fp)), json!({ "sshKey": Digest(fp.0).hex() })).await?;
-    let row: Option<KeyRow> = serde_json::from_value(v["sshKey"].clone()).map_err(|e| e.to_string())?;
-    Ok(row.filter(|r| r.repo.is_none()).map(|r| r.account))
+    serde_json::from_value(v["sshKey"].clone()).map_err(|e| e.to_string())
+}
+
+/// The caller a key row stands for: its user for a user's key, and for a deploy key, once 32.69 is enabled, its
+/// adder through `Credential::DeployKey`, which reaches only the key's repository. `None` for any other row.
+async fn key_owner(c: &Ctx<'_>, fp: &Fingerprint) -> std::result::Result<Option<(AccountId, Credential)>, String> {
+    let deploy_keys = c.cfg.enabled.contains(&graftyard_git::deploy_keys::REPO_FORMAT_DEPLOY_KEYS);
+    Ok(key_row(c, fp).await?.and_then(|r| match r.repo {
+        None => Some((r.account, Credential::Ssh(*fp))),
+        Some(repo) if deploy_keys => Some((r.account, Credential::DeployKey { fingerprint: *fp, repo })),
+        Some(_) => None,
+    }))
 }
 
 fn fingerprint(s: &str) -> Option<Fingerprint> {
@@ -65,15 +77,16 @@ fn fingerprint(s: &str) -> Option<Fingerprint> {
 pub async fn principal(c: &Ctx<'_>, req: &Request) -> Result<Option<Principal>> {
     let Some(fp) = req.headers().get(KEY_HEADER)?.as_deref().and_then(fingerprint) else { return Ok(None) };
     let owner = key_owner(c, &fp).await.map_err(Error::RustError)?;
-    Ok(owner.map(|a| Principal {
+    Ok(owner.map(|(a, credential)| Principal {
         actor: Actor::User(UserId(a)),
         scopes: ScopeSet(1),
-        credential: Credential::Ssh(fp),
+        credential,
         sso_orgs: smallvec::SmallVec::new(),
     }))
 }
 
-/// `GET /_graftyard/ssh/key?fp=<hex>`, a front's only: 200 for a user's key, 404 for none, 503 when the read failed,
+/// `GET /_graftyard/ssh/key?fp=<hex>`, a front's only: 200 for a user's key (and a deploy key once 32.69 is enabled),
+/// 404 for none, 503 when the read failed,
 /// which `graft-sshd` retries.
 pub async fn key(c: &Ctx<'_>, req: &Request) -> Result<Response> {
     if !c.ssh_front {
@@ -83,7 +96,7 @@ pub async fn key(c: &Ctx<'_>, req: &Request) -> Result<Response> {
     let fp = url.query_pairs().find(|(k, _)| k == "fp").and_then(|(_, v)| fingerprint(&v));
     let Some(fp) = fp else { return crate::text(c.rid, 400, "fp is 64 hex characters\n") };
     match key_owner(c, &fp).await {
-        Ok(Some(a)) => crate::text(c.rid, 200, &json!({ "account": a.0.0 }).to_string()),
+        Ok(Some((a, _))) => crate::text(c.rid, 200, &json!({ "account": a.0.0 }).to_string()),
         Ok(None) => crate::text(c.rid, 404, "no such key\n"),
         Err(e) => crate::text(c.rid, 503, &format!("the key's row did not answer; retry ({e})\n")),
     }

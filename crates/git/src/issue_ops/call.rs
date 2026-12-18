@@ -226,6 +226,10 @@ impl IssueCall {
         if self.op.is_environment() {
             return crate::environments::REPO_FORMAT_ENVIRONMENTS;
         }
+        // M8-WP4 (G32) likewise: a deploy-key command is never an agent, task, or lease command.
+        if self.op.is_deploy_key() {
+            return crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS;
+        }
         // Piece 2 likewise.
         if self.op.is_deployment() {
             return crate::deployments::REPO_FORMAT_DEPLOYMENTS;
@@ -505,6 +509,7 @@ impl<'de> Deserialize<'de> for IssueCall {
             REPO_FORMAT_PULL_CREATE,
             crate::environments::REPO_FORMAT_ENVIRONMENTS,
             crate::deployments::REPO_FORMAT_DEPLOYMENTS,
+            crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS,
         ];
         if !reads.iter().any(|r| f == serde_json::json!([r.family, r.version])) {
             return Err(serde::de::Error::custom(format!("issue command format {f} is not one this release reads")));
@@ -528,9 +533,11 @@ impl<'de> Deserialize<'de> for IssueCall {
         // 32.23 carries an App's claims, or none for a user, as 32.16 does.
         // M7-WP14's environment format carries what 32.23 does.
         // M7-WP14's deployment format carries what 32.23 does.
+        // M8-WP4's deploy-key format carries what 32.23 does.
         let secrets = fmt(crate::secrets::REPO_FORMAT_SECRETS)
             || fmt(crate::environments::REPO_FORMAT_ENVIRONMENTS)
-            || fmt(crate::deployments::REPO_FORMAT_DEPLOYMENTS);
+            || fmt(crate::deployments::REPO_FORMAT_DEPLOYMENTS)
+            || fmt(crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS);
         // 32.29 carries an App's claims, or none for a user, as 32.16 does.
         let routes = fmt(REPO_FORMAT_ROUTES);
         // 32.52 carries what 32.29 does.
@@ -642,6 +649,13 @@ impl IssueCall {
             d.push(install);
         }
         super::with_head_names(&mut d, &self.op, fold.tiers().repo);
+        // A deploy key's add reads its fingerprint's `Tokens` row, the commit point that must name this repository.
+        if let IssueOp::AddDeployKey { fingerprint, .. } = &self.op {
+            let t = ChainId::Tokens(graftyard_identity::fingerprint_shard(fingerprint));
+            if !d.contains(&t) {
+                d.push(t);
+            }
+        }
         d
     }
 
