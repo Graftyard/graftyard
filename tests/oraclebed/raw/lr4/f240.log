@@ -1,0 +1,13 @@
+2026-12-18T16:33:41.904Z l10a = 7410001
+2026-12-18T16:34:06.096Z l10b = 7410002
+2026-12-18T16:34:30.575Z l10c = 7410003
+2026-12-18T16:35:03.182Z App l10-agent = 327680, installation 7410021 on l10org, ThirdParty confine refs/heads/claude/**, kid 41
+2026-12-18T16:35:20.483Z l10org/mono = repo:393216, main 304f3bb02f6378b3c8f7d391cfe18721c13c858e
+2026-12-18T16:35:55.405Z 136 commits in 17 sessions, 6 squashed, 118 expected; 0.26 s a commit at 8 at once; admission 429s 0, base retries 0, merge retries 2, fetch retries 0
+2026-12-18T16:36:19.528Z 241 commits in 27 sessions, 13 squashed, 245 expected; 0.24 s a commit at 8 at once; admission 429s 0, base retries 0, merge retries 4, fetch retries 0
+2026-12-18T16:36:38.846Z 330 commits in 37 sessions, 18 squashed, 331 expected; 0.24 s a commit at 8 at once; admission 429s 0, base retries 0, merge retries 5, fetch retries 0
+2026-12-18T16:37:02.734Z 450 commits in 47 sessions, 23 squashed, 446 expected; 0.23 s a commit at 8 at once; admission 429s 0, base retries 0, merge retries 6, fetch retries 0
+2026-12-18T16:37:23.371Z 542 commits in 57 sessions, 30 squashed, 555 expected; 0.23 s a commit at 8 at once; admission 429s 0, base retries 0, merge retries 6, fetch retries 0
+2026-12-18T16:37:38.633Z agent admission: {"sessions":0,"waits":0,"seconds":0,"maxWaits":0,"maxSeconds":0,"after":{}}
+2026-12-18T16:37:38.634Z push: 600 commits, 59 sessions, 33 squash merges, 633 expected, kinds {"forged":66,"run":200,"claude":240,"notes":94}; admission 429s 0, base retries 0, merge retries 7
+f240: exit 0, "error processing acks" 0, fetch retries 0, merged 33

@@ -84,5 +84,32 @@ front, and `validate.py` reads what the front recorded. The seed is `seed.mjs` w
 - G35: Workers Logs on the sites and the edge, from `up` to the end, for `body changed in transit` and `bad update
   line`. Pass is 0 of each.
 
-**Cost.** About $1.50 to $3 [inference]: the install up about an hour with three sites and their git shards, a few
-thousand requests and a few hundred pushes.
+## LR-4 results, 2026-12-18
+
+**Every oracle passes against a hosted install, and none of F285, F240 or G35 reproduced.** The run on graft-m8lr4,
+from main `e823b343` plus this change (`5776e8cf8`), cost $0.39 on the prefix by its last read before teardown. The
+account meter moved $0.85 from 15:33Z to the end, both runs included. Both installs were torn down and read back
+empty, and the sweep found no shard running. Raw logs, scrubbed, are in `raw/lr4/`.
+
+| Oracle | Hosted result |
+| --- | --- |
+| clients | 29 pass, 0 fail |
+| `t/` | 413 pass, the same 14 M1-WP6 fails as the bed (each not-ok line matches), 97 n/a, 8 skip |
+| gh | 35 ok, 0 fail, `gh issue close -r "not planned"` among them, on 32.68 |
+| Octokit | 20 ok, 0 fail |
+| Terraform | init, apply, a clean plan and destroy |
+| validate.py | 86 cases from 169 exchanges over 61 routes, 0 fail |
+| L0-11 byte diff | 208 replies, 0 differ |
+| F285 | capbed's control round, 16 capa clients uncapped, 48 pushes of 512 KiB beside capb: 0 "did not receive expected object". capb's one failure was a client connection timeout after 300 s, not a git error |
+| F240 | 600 commits, 59 base fetches 8 at once beside 33 squash merges: 0 "error processing acks", 0 fetch retries |
+| G35 | Workers Logs on the three sites and the edge, 16:06 to 16:38Z: 0 `body changed in transit`, 0 `bad update line` |
+
+Two things the first run found, both harness causes and both fixed here:
+- **Compressed replies.** The front passed the client's `Accept-Encoding` on, Cloudflare compressed what local workerd
+  does not, and validate read 27 replies as no JSON. The front now asks for no encoding on recorded paths.
+- **The hosts line.** A second oracle run beside that run's F240 step pointed the edge's name at the local front for
+  every process on the orb, so l010's push met the local CA. While a `HOSTED` run.sh is up, nothing else may use the
+  edge's name. The second run ran its steps one after another.
+
+Spend for the second run: up and genesis in 5.5 minutes, the oracles in 12.5 minutes, then F285, F240 and G35 in 12
+minutes.

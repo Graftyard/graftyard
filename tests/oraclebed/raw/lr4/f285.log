@@ -1,0 +1,89 @@
+seeded bf86capa/r (repo 196608)
+seeded bf86capb/r (repo 262144)
+{"round": 0, "kind": "control", "b_pushes": 11, "b_failed": 1, "b_p50": 3483.4016495005926, "b_p99": 5294.714889998431, "a_offered": 25165824, "a_admitted": 25165824, "a_pushes": 48, "a_refused": 0, "a_refusals_named": 0, "a_admitted_windows": [25165824], "a_admitted_per_min": 25165824, "a_refused_bytes": 0, "a_refused_pushes": 0, "a_rejected_lines": 0}
+{
+ "egress": null,
+ "p99_rank": {
+  "control": 1
+ },
+ "slowest3": {
+  "control": [
+   4755,
+   4756,
+   5295
+  ]
+ },
+ "p95": {
+  "control": 5295
+ },
+ "overlap": {
+  "control admitted=0 refused=0": {
+   "n": 3,
+   "slowest_ms": 3652
+  },
+  "control admitted=11 refused=0": {
+   "n": 1,
+   "slowest_ms": 4755
+  },
+  "control admitted=12 refused=0": {
+   "n": 1,
+   "slowest_ms": 3209
+  },
+  "control admitted=16 refused=0": {
+   "n": 5,
+   "slowest_ms": 300019
+  },
+  "control admitted=3 refused=0": {
+   "n": 1,
+   "slowest_ms": 3138
+  }
+ },
+ "cap_bytes": 2097152,
+ "cap_pushes": 3,
+ "push_bytes": 524288,
+ "bound_one_push": 2621440,
+ "counter_windows": [],
+ "capask_ms": null,
+ "capask_p90_ms": null,
+ "isolates_by_header": 0,
+ "pushes": {
+  "control": 10
+ },
+ "p50": {
+  "control": 3483.5
+ },
+ "p99": {
+  "control": 5295
+ },
+ "round_p99": {
+  "control": [
+   5295
+  ]
+ },
+ "capped_offered_per_min": [],
+ "capped_admitted_windows": [],
+ "capped_admitted_per_min": [],
+ "control_admitted_per_round": [
+  25165824
+ ],
+ "refused_by": {
+  "bytes": 0,
+  "pushes": 0
+ },
+ "b_failed": 1,
+ "a_refused": 0,
+ "a_refusals_named": 0,
+ "a_rejected_lines": 0,
+ "refusal_sample": "",
+ "b_errors": [
+  "fatal: unable to access 'https://graft-m8lr4-src-edge.<sub>.workers.dev/bf86capb/r.git/': Connection timed out after 300007 milliseconds"
+ ],
+ "capped_over_base": null,
+ "fails": [
+  "no capped window in the counter's record",
+  "capa was never refused at ten times its cap",
+  "capb's push p99 under capped load is past 120% of base"
+ ]
+}
+FAIL: no capped window in the counter's record; capa was never refused at ten times its cap; capb's push p99 under capped load is past 120% of base
+f285: "did not receive expected object" 0; capb failed 1; capa failed in control 0
