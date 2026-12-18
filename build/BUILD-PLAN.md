@@ -2537,7 +2537,7 @@ It also carries L0-10 from LM-3 (AM3-WP5; `decisions/DECISIONS.md`, "`l010-at-bm
 
 Added by the operator on 2026-12-18 (`FRAME.md`, "Operator decision, 2026-12-18, M7 closes after one combined sealed row, and M8 is added"). M7 proves each feature on test installs, but no milestone covered a production install, documentation, a security review, scale at 2,000 developers, or availability over time, and 192 open rows in `decisions/OPEN-QUESTIONS.md` named no open package. M8 is the last milestone. It ends when a paying customer could run on Graftyard. Its rows are this plan's own, numbered LR-n. The design's tables have no such rows, so each one cites the claim it checks.
 
-WP1 to WP4 and WP8 start at once and cost $0 or a few dollars of hosted checks under the standing caps. WP5 and WP7 need small hosted rows. WP6, WP9 and WP10 each start only after the operator approves a costed plan.
+WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted checks under the standing caps. WP5 and WP7 need small hosted rows. WP6, WP9 and WP10 each start only after the operator approves a costed plan.
 
 ### M8-WP1. Records that match the evidence
 
@@ -2549,7 +2549,7 @@ WP1 to WP4 and WP8 start at once and cost $0 or a few dollars of hosted checks u
 
 ### M8-WP2. M7's carry-overs
 
-**Build.** BF-87's 35-day lock read on graft-m2b-vault2 on or after 2027-01-12 (`tests/m7/results/bf87-vault-rerun-plan.md`, "The 35-day read"). F302: the first write after idle within 2 s, or the operator's acceptance of the measured time. F303: restore chains the vault holds only from a snapshot. F311: a restore keeps removed GPG keys, emails, second factors and SSO links removed. BF-86's SCIM clause counted now that `name-install` is on main. B0-28 on Rust in a local bed (M7-WP17). The roughly 25 open rows whose fix is built and owes one hosted check, such as F178 and F353.
+**Build.** BF-87's 35-day lock read on graft-m2b-vault2 on or after 2027-01-12 (`tests/m7/results/bf87-vault-rerun-plan.md`, "The 35-day read"). F302: the first write after idle within 2 s, or the operator's acceptance of the measured time. F303: restore chains the vault holds only from a snapshot. F311: a restore keeps removed GPG keys, emails, second factors and SSO links removed. BF-86's SCIM clause counted now that `name-install` is on main. B0-28 on Rust in a local bed (M7-WP17). The roughly 25 open rows whose fix is built and owes one hosted check, such as F178 and F353. Import limits: a pack over `INLINE_MAX` rides the import route (today a request naming a `pack_file` is refused, `workers/edge/src/import.rs`), and an archive file over `BLOB_MAX` or the plan's body limit imports (F256).
 
 | Row | Measurement | Pass | Fail |
 | --- | --- | --- | --- |
@@ -2619,15 +2619,37 @@ WP1 to WP4 and WP8 start at once and cost $0 or a few dollars of hosted checks u
 | --- | --- | --- | --- |
 | LR-10 | The published documents | Each is published and linked from the site | Any is missing |
 
+### M8-WP12. Operator tooling
+
+Added on 2026-12-18 after M8-WP8's documentation found steps an operator could not take with the product alone (`docs/admin-guide.md`, "Known gaps in this guide"). LR-8 cannot pass while an install from the docs needs a harness script.
+
+**Build.**
+
+- A sendable bootstrap: `admin bootstrap`, `mint-key rotate` and `mint-key step` write their `PutCode` and `PutVerifyingKey` requests as files `graftyard import send` commits through the import route.
+- First-account creation and a site-admin grant: the login claim, the signup's follow-ups, `Open`, and `SetMember` as an admin of the install account's org, as request files for the import route.
+- The page after the sign-in link (F55): `POST /login/oauth/link` from a browser sets the session cookie and moves to `/`, and the link opens a page that posts it.
+- An operator route or tool for the `Release` group's `/view` pages, so `release roll`, `release entry --entries` and `leave-evaluation` run without a scratch Worker.
+- A release-folder builder and signer, with the R0 build steps and `formats.txt` documented.
+- `placement set`'s route, or its removal.
+- Account and token creation without the mock page, clear of F62, which M8-WP4 owns.
+- A runner registration path a docs reader can follow: the key pair, the registration call and the JIT config in one command.
+- `graftyard apps rotate`, or the Rotation runbook's `McpAppKey`, `McpClientSecret` and `InsightsAppKey` rows rewritten to the steps that exist.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-12 | Each tool above, run by hand against a local install (`tests/importbed/run.sh` with `KEEP=1`) | Each tool works against a local install, with no harness script | Any step needs a harness script or a test-only route |
+
+**Depends on.** M8-WP8.
+
 ### M8-WP11. Milestone 8 gate
 
 **Build.** Nothing new.
 
-**Depends on.** M8-WP1 to M8-WP10.
+**Depends on.** M8-WP1 to M8-WP10, and M8-WP12.
 
 | Row | Gate (Pass) |
 | --- | --- |
-| LR-11 | LR-1 to LR-10 pass, and a paying customer could run on the production install with the docs, the support policy and the published terms |
+| LR-11 | LR-1 to LR-10 and LR-12 pass, and a paying customer could run on the production install with the docs, the support policy and the published terms |
 
 ## Work packages per milestone
 
@@ -2645,8 +2667,8 @@ WP1 to WP4 and WP8 start at once and cost $0 or a few dollars of hosted checks u
 | M6 | M6-WP1 to M6-WP4 | 4 |
 | AM4 | AM4-WP1 to AM4-WP4 | 4 |
 | M7 | M7-WP1 to M7-WP17 | 17 |
-| M8 | M8-WP1 to M8-WP11 | 11 |
-| Total | | 102 |
+| M8 | M8-WP1 to M8-WP12 | 12 |
+| Total | | 103 |
 
 ## Coverage table
 
