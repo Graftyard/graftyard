@@ -21,6 +21,8 @@
 #   --restore-cmd CMD        CONFORMANCE_HOST in their environment. M1-WP8 wires these to its fault tool
 # Environment: CONFORMANCE_TOKEN (write) and CONFORMANCE_RO_TOKEN (read-only) for the slots' owner, or
 #   --tokens FILE with "<token> <hash>" lines as tests/m1/wp6/mktok.py writes them (line 2 writer, line 3 read-only).
+#   CONFORMANCE_ADMIN_TOKEN, the slots' owner, lets the front set each slot's default branch to its server
+#   repository's HEAD (front/main.go, setHead); unset, the slots keep theirs.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=${GRAFT_REPO:-$(cd "$HERE/../../../.." && pwd)}
@@ -103,6 +105,7 @@ run_one() {
       env GIT_TEST_HTTPD=true LIB_HTTPD_PATH="$HERE/httpd" LIB_HTTPD_MODULE_PATH="$OUT/empty-modules" \
         LIB_HTTPD_PORT=$port CONFORMANCE_FRONT="$OUT/front" CONFORMANCE_HOST="$HOST" \
         CONFORMANCE_TOKEN="$CONFORMANCE_TOKEN" CONFORMANCE_RO_TOKEN="$CONFORMANCE_RO_TOKEN" \
+        CONFORMANCE_ADMIN_TOKEN="${CONFORMANCE_ADMIN_TOKEN:-}" \
         CONFORMANCE_SLOTS="$slots" CONFORMANCE_EVENTS="$OUT/events.tsv" CONFORMANCE_GIT_VERSION="$v" \
         timeout 3600 sh "./$t.sh" --verbose-log >/dev/null 2>&1
     cp "test-results/$t.out" "$OUT/$v-$t.out" 2>/dev/null

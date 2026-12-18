@@ -27,6 +27,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"net/http"
@@ -46,6 +47,7 @@ type slot struct {
 	name  string // owner/repo on the host
 	local string // the local repository it mirrors, "" when unused
 	state string // that repository's refs when last mirrored
+	head  string // the default branch the front last set on the host
 	used  time.Time
 }
 
@@ -53,6 +55,7 @@ type front struct {
 	host     *url.URL
 	token    string
 	roToken  string
+	admin    string // the slots' owner, for their default branch (setHead); "" leaves it as the host has it
 	gitBin   string
 	syncHome string
 	root     string
@@ -103,7 +106,7 @@ func (f *front) event(kind, method, uri string, status int, detail string) {
 }
 
 func (f *front) redact(s string) string {
-	for _, t := range []string{f.token, f.roToken} {
+	for _, t := range []string{f.token, f.roToken, f.admin} {
 		if t != "" {
 			s = strings.ReplaceAll(s, t, "<token>")
 		}
@@ -120,6 +123,11 @@ func (f *front) git(dir string, args ...string) (string, error) {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)
 		}
+	}
+	// The mirror trusts what the front's own proxy trusts: a local install's host carries a local CA's certificate
+	// (`tests/oraclebed`), and git's test-lib unsets every GIT_* variable, so GIT_SSL_CAINFO cannot come from outside.
+	if v, ok := os.LookupEnv("SSL_CERT_FILE"); ok {
+		env = append(env, "GIT_SSL_CAINFO="+v)
 	}
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
@@ -226,7 +234,34 @@ func (f *front) slotFor(local string) (*slot, error) {
 		return s, fmt.Errorf("mirroring %s into %s: %v: %s", local, s.name, err, f.redact(lastLines(out, 6)))
 	}
 	s.local, s.state = local, state
+	f.setHead(s, local)
 	return s, nil
+}
+
+// setHead points the slot's default branch, which the host advertises as HEAD, at the branch the local repository's
+// HEAD names, as git-http-backend serves the server repository's own HEAD (t5812's repository is on `master`, the
+// slots start on `main`). It needs the owner's token, CONFORMANCE_ADMIN_TOKEN; without it the slot keeps its default.
+func (f *front) setHead(s *slot, local string) {
+	ref, err := f.git(local, "symbolic-ref", "-q", "HEAD")
+	b := strings.TrimPrefix(strings.TrimSpace(ref), "refs/heads/")
+	if f.admin == "" || err != nil || b == "" || b == s.head {
+		return
+	}
+	u := *f.host
+	u.Path = "/api/v3/repos/" + s.name
+	body, _ := json.Marshal(map[string]string{"default_branch": b})
+	req, _ := http.NewRequest(http.MethodPatch, u.String(), bytes.NewReader(body))
+	req.Header.Set("Authorization", "token "+f.admin)
+	req.Header.Set("Content-Type", "application/json")
+	status := 0
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		resp.Body.Close()
+		status = resp.StatusCode
+	}
+	f.event("default-branch", "PATCH", s.name, status, b)
+	if status == 200 {
+		s.head = b
+	}
 }
 
 func (f *front) mirrorBack(s *slot, local string) {
@@ -459,6 +494,7 @@ func main() {
 		host:     host,
 		token:    os.Getenv("CONFORMANCE_TOKEN"),
 		roToken:  os.Getenv("CONFORMANCE_RO_TOKEN"),
+		admin:    os.Getenv("CONFORMANCE_ADMIN_TOKEN"),
 		gitBin:   envOr("CONFORMANCE_SYNC_GIT", "/usr/bin/git"),
 		syncHome: filepath.Join(*root, "front-home"),
 		root:     *root,
