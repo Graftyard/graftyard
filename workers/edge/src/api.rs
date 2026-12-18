@@ -2527,6 +2527,11 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
         install,
     ))
     .await;
+    if let (Some(g), Ok(Some(Ok((_, _, r, _, _))))) = (&guess, &found)
+        && g != r
+    {
+        c.timing.put("resolve_guess_miss", 1.0);
+    }
     if let (Some(u), Ok(Some(Ok((_, _, r, _, _))))) = (link, &found)
         && guess.as_ref() != Some(r)
     {
@@ -3037,6 +3042,11 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
     .await;
     let who = who?;
     let found = found.transpose()?;
+    if let (Some(g), Some(Ok(Some(r)))) = (&wguess, &found)
+        && g != r
+    {
+        c.timing.put("resolve_guess_miss", 1.0);
+    }
     if let (Some(u), Some(Ok(Some(r)))) = (link, &found)
         && wguess.as_ref() != Some(r)
     {

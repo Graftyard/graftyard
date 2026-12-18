@@ -29,6 +29,16 @@
 //           `cacheRead`/`fivexx` lines are read by step2.sh from Workers Logs)
 //   f138    a task created by m3-member (write on the scratch repository, named by no other row of it): its 201 reply,
 //           a GET and the list name the requester's login `m3-member`, never `ghost`
+//   cold10  F302 again (step 2b): COLD_WRITES (10) issue comments, each after WRITE_GAP_S (300) s with no request; before
+//           each odd write's gap one `/_bed/terminate`, so its isolate is new, and none before an even one. Each write
+//           is one curl with no retry of its own: per try, its DNS, connect, TLS and first-byte times; a try whose
+//           connect fails is tried once more and the write is marked `retried` (left out of the figures). Server-timing
+//           as `cold`, plus `resolve_guess_miss` and `token_guess_miss`. An isolate never seen before is `new`
+//   r29b    R29 again with no member `/status` read between the abort and the purge: the purge is the group's first
+//           request; afterwards each voter's `/elections` rows since the row began and its `/status`
+//   f178b   F178's hosted check: one clone to fill the clone cache, then three clones each with `x-graft-cache-fail`
+//           `manifest`, `entry` and `chain` (and the bed token), then one with none; each upload-pack POST's status,
+//           `retry-after` and `x-graft-clone-cache`. Every answer is 200 or 503 with `Retry-After`, never a 500
 //   clean   the row's repositories and fork deleted
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -251,6 +261,146 @@ if (line === "f161") {
     const c = await api("POST", `${V1}/tasks/${encodeURIComponent(t.body.id)}/cancel`, admin);
     ev({ cancel: c.status });
   }
+  verdict();
+} else if (line === "cold10") {
+  // The bed token and the admin token go to curl through 0600 files only (`-H @file`), never argv.
+  const bed = readFileSync(`${process.env.HOME}/.graft-m4a/bed.token`, "utf8").trim();
+  const tmp = execFileSync("mktemp", ["-d"]).toString().trim();
+  writeFileSync(`${tmp}/auth`, `authorization: token ${admin}\naccept: application/vnd.github+json\ncontent-type: application/json\nuser-agent: graftyard-m8s2b/1\n`, { mode: 0o600 });
+  writeFileSync(`${tmp}/bed`, `x-bed-token: ${bed}\n`, { mode: 0o600 });
+  const W = "%{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{http_code} %{num_connects}";
+  const curl = (args) => {
+    try {
+      return { rc: 0, out: execFileSync("curl", ["-s", "--connect-timeout", "10", "-m", "120", "-w", W, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString() };
+    } catch (e) {
+      return { rc: e.status ?? -1, out: String(e.stdout ?? "") };
+    }
+  };
+  const ms = (s) => Math.round(Number(s) * 1000);
+  try {
+    const iss = await api("POST", `/api/v3/repos/${S.repo}/issues`, admin, { title: "F302 cold writes, step 2b" });
+    ev({ issue: iss.status, number: iss.body?.number });
+    if (iss.status !== 201) { check(false, `the issue's create is 201 (${iss.status})`); verdict(); }
+    const n = Number(process.env.COLD_WRITES ?? 10), gap = Number(process.env.WRITE_GAP_S ?? 300);
+    const seen = new Set();
+    for (let i = 1; i <= n; i++) {
+      let terminated = null;
+      if (i % 2 === 1) {
+        const t = curl(["-o", "/dev/null", "-X", "POST", "-H", `@${tmp}/bed`, `${EDGE}/_bed/terminate`]);
+        terminated = t.out.trim().split(" ")[5] ?? null;
+      }
+      await sleep(gap * 1000);
+      writeFileSync(`${tmp}/body`, JSON.stringify({ body: `cold write ${i}` }));
+      const tries = [];
+      let r;
+      for (let k = 0; k < 2; k++) {
+        const t0 = Date.now();
+        r = curl(["-o", `${tmp}/out`, "-D", `${tmp}/hdr`, "-X", "POST", "-H", `@${tmp}/auth`, "--data-binary", `@${tmp}/body`,
+          `${EDGE}/api/v3/repos/${S.repo}/issues/${iss.body.number}/comments`]);
+        const [dns, connect, tls, first, total, code, conns] = r.out.trim().split(" ");
+        tries.push({ rc: r.rc, wallMs: Date.now() - t0, dnsMs: ms(dns), connectMs: ms(connect), tlsMs: ms(tls), firstByteMs: ms(first), totalMs: ms(total), code: Number(code), conns: Number(conns) });
+        // Only a connect that failed is tried again (curl 6, 7 or 28 with no TLS done); anything else is the answer.
+        if (!([6, 7, 28].includes(r.rc) && Number(tls) === 0)) break;
+      }
+      const h = Object.fromEntries((existsSync(`${tmp}/hdr`) ? readFileSync(`${tmp}/hdr`, "utf8") : "").split(/\r?\n/)
+        .map((l) => l.match(/^([^:]+):\s*(.*)$/)).filter(Boolean).map((m) => [m[1].toLowerCase(), m[2]]));
+      const st = timing(h);
+      const isolate = h["x-graft-rate-isolate"] ?? null;
+      const last = tries.at(-1);
+      ev({ write: i, terminated, status: last.code, retried: tries.length > 1, tries, clientMs: last.totalMs, isolate,
+        isolateNew: isolate !== null && !seen.has(isolate), colo: h["x-graft-colo"] ?? null, cfRay: h["cf-ray"] ?? null,
+        resolve_guess: st.resolve_guess ?? null, resolve_guess_miss: st.resolve_guess_miss ?? null, token_guess: st.token_guess ?? null,
+        token_guess_miss: st.token_guess_miss ?? null, auth: st.auth ?? null, resolve: st.resolve ?? null, total: st.total ?? null,
+        timing: h["server-timing"] ?? null });
+      if (isolate) seen.add(isolate);
+      check(last.code === 201, `cold write ${i} answers 201 (${last.code} in ${last.totalMs} ms, ${tries.length} tries)`);
+    }
+  } finally {
+    execFileSync("rm", ["-rf", tmp]);
+  }
+  verdict();
+} else if (line === "r29b") {
+  const t0 = Date.now();
+  const name = `${S.name}-r29b`;
+  const c = await create(name);
+  check(c.status === 201, `the R29 repository's create is 201 (${c.status})`);
+  if (c.status !== 201) verdict();
+  const id = c.body.id, chain = `repo:${id}`;
+  const d = await api("DELETE", `/api/v3/repos/m3org/${name}`, admin);
+  ev({ delete: d.status });
+  check(d.status === 204, "DELETE 204");
+  await sleep(5000);
+  const lead = await leaderOf(chain).catch(() => null);
+  const ab = lead === null ? null : await voter(chain, lead, "/abort", {}, 15_000).then((r) => r.v ?? r, (e) => String(e).slice(0, 120));
+  ev({ leader: lead, abort: ab, abortedAt: new Date().toISOString() });
+  // No request of any kind to the group until the purge: no `/status`, no read, no `/campaign`.
+  await sleep(60_000);
+  const tp = Date.now();
+  let pr = await api("POST", `/api/graftyard/v1/admin/repos/${id}/purge`, admin, { early: true });
+  ev({ purge: pr.status, ms: Date.now() - tp, body: pr.body });
+  for (let i = 0; pr.status === 409 && i < 4; i++) {
+    await sleep(15_000);
+    pr = await api("POST", `/api/graftyard/v1/admin/repos/${id}/purge`, admin, { early: true });
+    ev({ purge: pr.status, try: i + 2, body: pr.body });
+  }
+  check(pr.status === 200, `the purge of a leaderless quiet group passes with no /campaign (${pr.status})`);
+  // Afterwards: each voter's election rows since the row began (`host::Elect`; kind 6 `Asked` with peer 255 is a
+  // `/campaign`), and its status. A purged member may answer neither.
+  const sts = await statuses(chain).catch((e) => [{ error: String(e).slice(0, 120) }]);
+  ev({ after: sts.map((s) => ({ site: s.site, role: s.role ?? null, leader: s.leader ?? null, term: s.term ?? null, commit: s.commit ?? null, error: s.error })) });
+  for (const site of [0, 1, 2]) {
+    const e = await voter(chain, site, `/elections?since=${t0}`, undefined, 15_000).then((r) => r.v?.rows ?? r.v, (x) => String(x).slice(0, 120));
+    ev({ site, elections: e });
+  }
+  writeFileSync(P("r29b.json"), JSON.stringify({ id, abortedLeader: lead, purge: pr.body }));
+  verdict();
+} else if (line === "f178b") {
+  const bed = readFileSync(`${process.env.HOME}/.graft-m4a/bed.token`, "utf8").trim();
+  // Each upload-pack POST's answer, from git's curl trace (written 0600 in the clone's own temp dir, then removed).
+  const posts = (trace) => {
+    const out = [];
+    let cur = null;
+    for (const l of trace.split("\n")) {
+      if (/=> Send header: POST \S*git-upload-pack/.test(l)) { cur = { status: null }; out.push(cur); continue; }
+      const m = cur && l.match(/<= Recv header: (.*)$/);
+      if (!m) continue;
+      const hl = m[1].trim();
+      const s = hl.match(/^HTTP\/[\d.]+ (\d+)/);
+      if (s) cur.status = Number(s[1]);
+      const kv = hl.match(/^(retry-after|x-graft-clone-cache|x-graft-compose):\s*(.*)$/i);
+      if (kv) cur[kv[1].toLowerCase()] = kv[2];
+    }
+    return out;
+  };
+  const clone = (fail) => {
+    const g = new Git(S.repo).as(admin);
+    const trace = `${g.dir}/.trace`;
+    const env = { GIT_TRACE_CURL: trace, GIT_TRACE_CURL_NO_DATA: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: fail ? `x-graft-cache-fail: ${fail}` : "x-graft-m8s2b: 1" };
+    const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, env);
+    if (fail) { process.env.GIT_CONFIG_COUNT = "2"; process.env.GIT_CONFIG_KEY_1 = "http.extraHeader"; process.env.GIT_CONFIG_VALUE_1 = `x-bed-token: ${bed}`; }
+    const t = Date.now();
+    const r = g.clone();
+    const ms = Date.now() - t;
+    for (const k of [...Object.keys(env), "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1"]) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    const p = existsSync(trace) ? posts(readFileSync(trace, "utf8")) : [];
+    execFileSync("rm", ["-rf", g.dir]);
+    const row = { fail, ok: r.ok, ms, posts: p, err: r.ok ? undefined : r.out.split("\n").find((l) => /fatal|error/.test(l))?.slice(0, 200) };
+    ev(row);
+    return row;
+  };
+  clone(null);
+  await sleep(10_000);
+  const warm = clone(null);
+  check(warm.posts.some((p) => p["x-graft-clone-cache"] === "hit"), `the clone after the fill reads the cache (${warm.posts.map((p) => p["x-graft-clone-cache"]).join(",")})`);
+  for (const fail of ["manifest", "entry", "chain"]) {
+    const r = clone(fail);
+    const bad = r.posts.filter((p) => !(p.status === 200 || (p.status === 503 && p["retry-after"])));
+    check(r.posts.length > 0 && bad.length === 0, `a clone with the ${fail} read failed gets 200 or 503 with Retry-After, never a 500 (${r.posts.map((p) => `${p.status}${p["retry-after"] ? `/ra${p["retry-after"]}` : ""}`).join(",")})`);
+  }
+  const after = clone(null);
+  check(after.ok, "a clone with no fault after them succeeds");
   verdict();
 } else if (line === "clean") {
   const names = [S?.name, S && `${S.name}-g26`].filter(Boolean);

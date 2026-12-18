@@ -12,7 +12,7 @@
 #             flag kept, nothing added); site a's flags read back equal
 #   f161      a repository create within 2 minutes of the site day (step2.mjs f161), the row's scratch repository
 #   edge      edge day from this tree: the live FORMATS_ENABLED and every plain var unchanged, read back equal
-#   f158 idle cold f327 g26 r28 r29 f178 f138     step2.mjs's lines
+#   f158 idle cold f327 g26 r28 r29 f178 f138 cold10 r29b f178b     step2.mjs's lines
 #   validate  validate.py over f327's replies (GHES, default ~/s2/ghes: crates/api/gh/README.md's pinned files and venv)
 #   logs      the edge's Workers Logs since `site`: F178's `cacheRead` and upload-pack `fivexx` lines, F128's
 #             tieroff503.py counts, and every /campaign the members logged during r29
@@ -22,7 +22,9 @@
 #   cost      graft-m4a since `site`
 #   chain     the steps above in order from a copy of this script, each into $O/<step>.out, stopping at the first
 #             that fails; the cap ($O/cap, else $3) is read before each step and every CHECK_EVERY (120) s inside one;
-#             END_BY (ISO) is the hard end. Any non-zero exit runs `down`.
+#             END_BY (ISO) is the hard end. Any non-zero exit runs `down`. STEPS replaces the list (step 2b:
+#             `state site f161 edge cold10 r29b f178b logs clean teardown traps cost`), and S2_TAG the out dir
+#             (tests/m8/raw/<S2_TAG>, default step2) and the driver's (~/s2/<S2_TAG>-run).
 #   down      clean, then teardown, each whatever the one before answered (no edge-back: the days add nothing)
 #
 # Needs ~/.env, ~/.graft-m4a (the lead's 2026-12-05 tarball), BUILD_LOG (this tree's `worker-build --release
@@ -33,8 +35,8 @@ REPO=${S2_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$REPO"
 set -a; . "$HOME/.env"; set +a
 source tests/am1/lf13/env-m4a.sh
 export TREE=$REPO BUILD_LOG=${BUILD_LOG:-/home/user/wp2tmp/s2-site-build.log} WEB=${WEB:-$REPO/web/dist/client} GHES=${GHES:-$HOME/s2/ghes}
-O=$REPO/tests/m8/raw/step2; mkdir -p "$O"
-D=$HOME/s2/run; mkdir -p "$D"; chmod 700 "$D"
+O=$REPO/tests/m8/raw/${S2_TAG:-step2}; mkdir -p "$O"
+D=$HOME/s2/${S2_TAG:+$S2_TAG-}run; mkdir -p "$D"; chmod 700 "$D"
 W=$HOME/.graft-m4a
 WD=graft-m4a-edge.$CF_WORKERS_SUBDOMAIN.workers.dev
 B="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
@@ -110,7 +112,7 @@ edge)
     echo "bed route: $(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST -H @- "$GRAFT_EDGE/_bed/fault?off=1" < <(printf 'x-bed-token: %s\n' "$(cat "$W/bed.token")"))"
     [ "$rc" = 0 ] && [ "$ev" = 0 ] && [ "$same" = yes ]
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
-f161 | f158 | idle | cold | f327 | g26 | r28 | r29 | f178 | f138)
+f161 | f158 | idle | cold | f327 | g26 | r28 | r29 | f178 | f138 | cold10 | r29b | f178b)
   { spend || exit 3
     # F138's create needs graftyard-agent and graftyard-workspace installed on m3org with agents on (kill.mjs install,
     # the kill row's install half; no agents-account script runs). `clean` uninstalls them.
@@ -118,9 +120,9 @@ f161 | f158 | idle | cold | f327 | g26 | r28 | r29 | f178 | f138)
       touch "$O/f138.installed"
       node tests/am3/hosted/kill.mjs install "$W/kill/agents" "$W/kill/app-ids" || { echo "install failed"; exit 1; }
     fi
-    [ "$STEP" = r29 ] && date -u +%FT%TZ >"$O/r29.from"
+    case $STEP in r29 | r29b) date -u +%FT%TZ >"$O/r29.from" ;; esac
     drive "$STEP"; rc=$?
-    [ "$STEP" = r29 ] && date -u +%FT%TZ >"$O/r29.to"
+    case $STEP in r29 | r29b) date -u +%FT%TZ >"$O/r29.to" ;; esac
     cp "$D/$STEP.jsonl" "$O/$STEP.jsonl" 2>/dev/null
     exit $rc
   } 2>&1 | log; exit "${PIPESTATUS[0]}" ;;
@@ -164,8 +166,8 @@ chain)
   trap 'rc=$?; if [ $rc != 0 ]; then mark "chain: exit $rc, tearing down"; bash "$run" down; mark "chain: down exit $?"; fi; touch "$O/chain.ended"' EXIT
   cap=$(row_cap); mark "chain: row cap \$$cap"
   # A row's FAIL is a result, not a reason to stop: only the days, the setup create and the teardown stop the chain.
-  for s in state site f161 edge f158 idle cold f327 g26 r28 r29 f178 f138 validate logs clean teardown traps cost; do
-    case $s in site) max=1800 ;; edge) max=2400 ;; cold) max=1500 ;; idle) max=900 ;; f158 | r29 | f178) max=900 ;; *) max=600 ;; esac
+  for s in ${STEPS:-state site f161 edge f158 idle cold f327 g26 r28 r29 f178 f138 validate logs clean teardown traps cost}; do
+    case $s in site) max=1800 ;; edge) max=2400 ;; cold) max=1500 ;; cold10) max=4200 ;; r29b | f178b) max=900 ;; idle) max=900 ;; f158 | r29 | f178) max=900 ;; *) max=600 ;; esac
     if [ "$s" != teardown ] && [ "$s" != cost ] && [ "$s" != clean ]; then
       c=$(row_cap); [ "$c" = "$cap" ] || { mark "chain: row cap now \$$c (was \$$cap)"; cap=$c; }
       sp=$(cost); echo "$(date -u +%FT%TZ) before $s: \$$sp (cap \$$cap)" >>"$O/spend.log"

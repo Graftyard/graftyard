@@ -1523,6 +1523,32 @@ fn lean_asked(header: bool, token: Option<&str>, secret: Option<&str>) -> bool {
     header && matches!((token, secret), (Some(t), Some(s)) if t == s)
 }
 
+/// F178's fault on a test install: the clone-cache read `x-graft-cache-fail` names, only with the bed token.
+#[cfg_attr(not(feature = "test-faults"), allow(dead_code))]
+fn cache_fail_asked(
+    header: Option<&str>,
+    token: Option<&str>,
+    secret: Option<&str>,
+) -> Option<graftyard_git::compose::CacheRead> {
+    use graftyard_git::compose::CacheRead;
+    let read =
+        [CacheRead::Manifest, CacheRead::Entry, CacheRead::Chain].into_iter().find(|r| Some(r.name()) == header)?;
+    lean_asked(true, token, secret).then_some(read)
+}
+
+/// The R2 error `x-graft-cache-fail` stands in for on `read`, or `None` when this request asks no fault there.
+fn cache_fault(c: &Ctx<'_>, read: graftyard_git::compose::CacheRead) -> Option<String> {
+    #[cfg(feature = "test-faults")]
+    return (c.cache_fail == Some(read)).then(|| {
+        format!("get: We encountered an internal error. Please try again. (10001) (x-graft-cache-fail {})", read.name())
+    });
+    #[cfg(not(feature = "test-faults"))]
+    {
+        let _ = (c, read);
+        None
+    }
+}
+
 /// BF-85's retention hook, test installs only: the header that asks for a short `retain_until` (`Ctx::test_retain_ms`).
 const TEST_RETAIN_HEADER: &str = "x-graft-test-retain-ms";
 
@@ -2448,6 +2474,11 @@ pub(crate) async fn authenticate_only(c: &Ctx<'_>, req: &Request) -> Result<Opti
     };
     let (read_class, decided, alone) = (c.read_class.get(), c.decided.get(), c.leader_reads.get());
     let row = rcache::through_bound(&rcache::TOKENS, hash, at, read_class, decided, alone, &c.timing, read).await?;
+    if let (Some(g), Some(r)) = (guessed, row.as_ref())
+        && g != r.account
+    {
+        c.timing.put("token_guess_miss", 1.0);
+    }
     if let (Some(u), Some(r)) = (colo_url, row.as_ref())
         && guessed != Some(r.account)
     {
@@ -2880,6 +2911,10 @@ struct Ctx<'a> {
     /// v2 `ls-refs` goes to the shard as before `b034-reads`. True for every other request.
     #[cfg(feature = "test-faults")]
     ls_refs_edge: bool,
+    /// F178's hosted check (`cache_fail_asked`): `x-graft-cache-fail: manifest|entry|chain` with the bed token makes
+    /// that clone-cache R2 read fail as R2's 10001 did on graft-m6a, so a row sees what the client gets.
+    #[cfg(feature = "test-faults")]
+    cache_fail: Option<graftyard_git::compose::CacheRead>,
     /// The leader-sync A/B's arm B (`lean_asked`): this request's repository commits are lean.
     #[cfg(feature = "test-faults")]
     lean: bool,
@@ -3052,6 +3087,8 @@ impl<'a> Ctx<'a> {
             place_fail: false,
             #[cfg(feature = "test-faults")]
             ls_refs_edge: true,
+            #[cfg(feature = "test-faults")]
+            cache_fail: None,
             #[cfg(feature = "test-faults")]
             lean: false,
             #[cfg(feature = "test-faults")]
@@ -4622,7 +4659,7 @@ fn chain_sets<'a>(c: &'a Ctx<'a>, repo: &Repo) -> colo::ChainSets<'a> {
 /// and neither is no entry. `chain_open` in `server-timing`: the manifest's chain checks, recorded whether the manifest
 /// served or was declined (`chain-open`). The manifest's tail stays in its entry's body, never held whole (`hit-gate`).
 async fn clone_hit(c: &Ctx<'_>, repo: &Repo, k: &CloneKey) -> Result<Option<Hit>> {
-    use graftyard_git::compose::{Lookup, clone_lookup};
+    use graftyard_git::compose::{CacheRead, Lookup, clone_lookup};
     let cache = R2(c.env.bucket(&format!("BUCKET_{}", repo.placed().home.0))?);
     let chain = chain_r2(c, repo)?;
     let chain: Vec<&R2> = chain.iter().collect();
@@ -4631,6 +4668,9 @@ async fn clone_hit(c: &Ctx<'_>, repo: &Repo, k: &CloneKey) -> Result<Option<Hit>
     let (net, sets) = (repo.network(), chain_sets(c, repo));
     let manifest_key = k.manifest_key().to_string();
     let manifest = async {
+        if let Some(e) = cache_fault(c, CacheRead::Manifest) {
+            return Err(format!("{manifest_key}: {e}"));
+        }
         let o = cache.0.get(&manifest_key).execute().await.map_err(|e| format!("{manifest_key}: {e}"))?;
         Ok(o.filter(|o| o.size() <= graftyard_git::compose::TAIL_ANSWER_MAX).and_then(|o| {
             match o.body()?.response_body().ok()? {
@@ -4640,12 +4680,19 @@ async fn clone_hit(c: &Ctx<'_>, repo: &Repo, k: &CloneKey) -> Result<Option<Hit>
         }))
     };
     let check = |(body, size)| async move {
+        if let Some(e) = cache_fault(c, CacheRead::Chain) {
+            return Err(e);
+        }
         api::timed(c, "chain_open", graftyard_git::host::manifest_check(&chain, net, body, size, &sets))
             .await
             .map_err(|e| e.0)
     };
     let entry = || async {
-        graftyard_git::host::cached_response(&cache, &k.r2_key(0).to_string(), h.clone()).await.map_err(|e| e.0)
+        let key = k.r2_key(0).to_string();
+        if let Some(e) = cache_fault(c, CacheRead::Entry) {
+            return Err(format!("{key}: {e}"));
+        }
+        graftyard_git::host::cached_response(&cache, &key, h.clone()).await.map_err(|e| e.0)
     };
     let failed = |read, why: String| worker::console_log!("{}", cache_read_line(repo.id.0.0, read, &why));
     Ok(match clone_lookup(manifest, check, entry, failed).await {
@@ -4743,8 +4790,12 @@ async fn upload_pack(c: &Ctx<'_>, repo: &Repo, front: UploadFront) -> Result<Res
             && let worker::ResponseBody::Stream(b) = r.body().clone()
         {
             let sets = chain_sets(c, repo);
-            let checked =
-                api::timed(c, "chain_open", graftyard_git::host::manifest_answer(&chain, net, b, n, h, &sets));
+            let checked = async {
+                if let Some(e) = cache_fault(c, graftyard_git::compose::CacheRead::Chain) {
+                    return Err(graftyard_git::StoreError(e));
+                }
+                api::timed(c, "chain_open", graftyard_git::host::manifest_answer(&chain, net, b, n, h, &sets)).await
+            };
             let failed = |read, e: graftyard_git::StoreError| {
                 worker::console_log!("{}", cache_read_line(repo.id.0.0, read, &e.0));
             };
@@ -6033,6 +6084,12 @@ async fn serve(
             env.secret("BED_TOKEN").ok().map(|s| s.to_string()).as_deref(),
         ),
         #[cfg(feature = "test-faults")]
+        cache_fail: cache_fail_asked(
+            req.headers().get("x-graft-cache-fail")?.as_deref(),
+            req.headers().get("x-bed-token")?.as_deref(),
+            env.secret("BED_TOKEN").ok().map(|s| s.to_string()).as_deref(),
+        ),
+        #[cfg(feature = "test-faults")]
         lean: lean_asked(
             req.headers().has("x-graft-lean")?,
             req.headers().get("x-bed-token")?.as_deref(),
@@ -6626,11 +6683,11 @@ mod tests {
     use graftyard_types::{AccountId, DbId, NetworkId, PlacementName, PlacementRecord, RepoId, SiteId, Timestamp};
 
     use super::{
-        CommitFail, Cut, NO_REPO_OWNER, ReadBasis, Repo, ShardRefusal, bed_u64, beside_rows, bound_at_send, capped,
-        chained, client_push_id, commit_result, fivexx_line, gate_ng, git_class, git_failed, gunzip, lean_asked,
-        ls_refs_at_edge, merge_hold_asked, read_basis, reopened, repo_owner_of, route_kind, shard_fail_line,
-        shard_refusal, shard_url, streamed_site, test_retain_asked, validate_failed, validate_sites, validate_timing,
-        validate_url,
+        CommitFail, Cut, NO_REPO_OWNER, ReadBasis, Repo, ShardRefusal, bed_u64, beside_rows, bound_at_send,
+        cache_fail_asked, capped, chained, client_push_id, commit_result, fivexx_line, gate_ng, git_class, git_failed,
+        gunzip, lean_asked, ls_refs_at_edge, merge_hold_asked, read_basis, reopened, repo_owner_of, route_kind,
+        shard_fail_line, shard_refusal, shard_url, streamed_site, test_retain_asked, validate_failed, validate_sites,
+        validate_timing, validate_url,
     };
 
     /// F169: only a fresh leader read that finds no `RepoOwner` row is the absence the export answers 404, which a
@@ -6773,6 +6830,12 @@ mod tests {
         assert!(ls_refs_at_edge(Some("shard"), None, Some("bed")), "no token");
         assert!(ls_refs_at_edge(Some("shard"), Some("bed"), None), "an install with no bed token");
         assert!(ls_refs_at_edge(Some("edge"), Some("bed"), Some("bed")), "only `shard` turns it off");
+        use graftyard_git::compose::CacheRead;
+        assert_eq!(cache_fail_asked(Some("entry"), Some("bed"), Some("bed")), Some(CacheRead::Entry), "F178's fault");
+        assert_eq!(cache_fail_asked(Some("chain"), Some("bed"), Some("bed")), Some(CacheRead::Chain));
+        assert_eq!(cache_fail_asked(Some("entry"), Some("guess"), Some("bed")), None, "a wrong token faults nothing");
+        assert_eq!(cache_fail_asked(Some("entry"), Some("bed"), None), None, "an install with no bed token");
+        assert_eq!(cache_fail_asked(Some("tier"), Some("bed"), Some("bed")), None, "only a clone-cache read");
         assert!(lean_asked(true, Some("bed"), Some("bed")), "the A/B's arm B");
         assert!(!lean_asked(false, Some("bed"), Some("bed")), "off by default, the token alone switches nothing");
         assert!(!lean_asked(true, Some("guess"), Some("bed")), "a wrong token");
