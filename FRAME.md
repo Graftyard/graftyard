@@ -736,3 +736,9 @@ The five open points in `docs/support-policy.md` take the lead's recommended def
 3. **Security notices for self-hosted.** Self-hosted operators get the notice the same day the managed fix ships, with the fixed release attached, not before managed is patched.
 4. **Support channel.** One support email address. Response targets: critical (an outage, data loss, or a security issue) within 4 business hours; everything else within 2 business days.
 5. **BYOC retention.** `retention=customer` keeps every release a BYOC customer ever ran, not only retire-phase releases.
+
+### Operator decision, 2026-12-18, LR-3 takes an internal threat-model review
+
+> "Skip the outside firm for now, use the internal review"
+
+LR-3's review of `design/threat-model.md` is an internal adversarial review by a fresh-context reviewer that has not seen M8-WP3's work, not an outside firm. LR-3 still passes only with no open finding rated high or critical. An outside review can be added later, for example before the first paying customer, as a costed plan for the operator.
