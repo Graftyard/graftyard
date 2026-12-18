@@ -3029,6 +3029,59 @@ fn journey_3_label_then_issue_then_both_lists() {
     assert!(next(&paged).unwrap().contains("page=2"));
 }
 
+/// F390: `GET .../issues` filters by `assignee` (a login, `*`, `none`), `creator`, `mentioned` (the body or a
+/// comment), `milestone` (a number, `*`, `none`) and `since`, as GHES 3.22's list does; a login no account claims
+/// matches nothing, and a `milestone` or `since` GHES cannot read is 422. M8-WP2's agents row read `?assignee=` and got
+/// every issue: an unassigned one listed under the bot.
+#[test]
+fn issue_list_filters_by_assignee_creator_mention_and_milestone() {
+    use graftyard_api::rest::{list_issues, plan_create_milestone};
+    let mut c = seeded();
+    let (h, dir) = (host(), Dir::new(WRITER));
+    // #4 by alice mentions bob in its body; bob's comment on #1 mentions alice; #4 joins milestone 1.
+    let body = "cc @bob, not bob@x.io or @bobby".into();
+    c.commit(WRITER, IssueOp::OpenIssue { title: "ping".into(), body, labels: smallvec![], assignees: smallvec![] })
+        .unwrap();
+    let on = CommentTarget::Issue(IssueNumber(1));
+    c.commit(READER, IssueOp::Comment { on, body: "@alice look".into(), reply_to: None }).unwrap();
+    c.commit(WRITER, plan_create_milestone(&json!({ "title": "v1" })).unwrap()).unwrap();
+    c.commit(WRITER, IssueOp::SetMilestone { n: IssueNumber(4), milestone: Some(1) }).unwrap();
+    let r = c.repo(0, &h, &dir);
+    let nums = |q: &str| -> Vec<i64> {
+        let reply = list_issues(&r, q);
+        assert_eq!(reply.status, 200, "{q}");
+        reply.value().as_array().unwrap().iter().map(|i| i["number"].as_i64().unwrap()).collect()
+    };
+    // #1 is alice's; nobody holds #2, #3 or #4.
+    assert_eq!(nums("state=all&assignee=alice"), [1]);
+    assert_eq!(nums("state=all&assignee=bob"), Vec::<i64>::new());
+    assert_eq!(nums("state=all&assignee=*"), [1]);
+    assert_eq!(nums("state=all&assignee=none"), [4, 3, 2]);
+    assert_eq!(nums("state=all&assignee=graftyard-agent%5Bbot%5D"), Vec::<i64>::new(), "an unknown login: none");
+    // bob opened #1 and #3, alice #2 and #4.
+    assert_eq!(nums("state=all&creator=bob"), [3, 1]);
+    assert_eq!(nums("creator=alice"), [4, 2]);
+    // `@bob` in #4's body (not `bob@x.io`); `@alice` in a comment on #1.
+    assert_eq!(nums("state=all&mentioned=bob"), [4]);
+    assert_eq!(nums("state=all&mentioned=ALICE"), [1]);
+    assert_eq!(nums("state=all&milestone=1"), [4]);
+    assert_eq!(nums("state=all&milestone=*"), [4]);
+    assert_eq!(nums("state=all&milestone=none"), [3, 2, 1]);
+    assert_eq!(nums("state=all&milestone=2"), Vec::<i64>::new());
+    // Filters compose with each other and with `labels`.
+    assert_eq!(nums("state=all&creator=bob&assignee=none"), [3]);
+    assert_eq!(nums("labels=bug&assignee=alice"), [1]);
+    for bad in ["milestone=v1", "since=yesterday"] {
+        assert_eq!(list_issues(&r, bad).status, 422, "{bad}");
+    }
+    // `since` keeps an item updated at or after it: #4's own stamp keeps it, a millisecond later drops it.
+    let four = r.item(IssueNumber(4)).unwrap().row.updated;
+    assert!(nums(&format!("state=all&since={}", graftyard_wire::iso(four))).contains(&4));
+    assert!(!nums(&format!("state=all&since={}", graftyard_wire::iso(Timestamp(four.0 + 1000)))).contains(&4));
+    assert_eq!(nums("state=all&since=2000-01-01T00:00:00Z").len(), 4);
+    keep_rest("issues-assignee", "/repos/{owner}/{repo}/issues", &list_issues(&r, "assignee=alice"));
+}
+
 /// Journey 2's review: `gh pr review --approve` sends `addPullRequestReview` with `event: APPROVE`, a `Review` at the
 /// pull request's head whose payload names the review the leader holds after the entry. The author's own approval
 /// is refused, and a review with no event (a pending one) is not planned.

@@ -1,0 +1,33 @@
+2026-12-18T23:35:20Z
+53bff3eb2
+box namespaces before: [{"id":"d63af01299e34ca09a3495cf465c2ccc","name":"graft-agents-m4a-controller_TaskBox","class":"TaskBox"},{"id":"fe6d174e68b845efb0876d6fa638271a","name":"graft-agents-m4a-controller_OrgSlots","class":"OrgSlots"}]
+  d63af01299e34ca09a3495cf465c2ccc objects: 0
+  fe6d174e68b845efb0876d6fa638271a objects: 0
+box alarm lines in 60 s before: 0
+2026-12-18T23:36:24.070Z {"delete":"m3-fork/fork-m8ag-stopped","status":404}
+2026-12-18T23:36:24.715Z {"delete":"m3-fork/fork-m8ag-big","status":404}
+2026-12-18T23:36:25.061Z {"delete":"m3-fork/fork-m8ag-big2","status":404}
+2026-12-18T23:36:27.560Z {"delete":"m3org-agents/fork-m8ag","status":404}
+2026-12-18T23:36:29.227Z {"delete":"m3org/fork-m8ag-x","status":404}
+2026-12-18T23:36:29.768Z {"delete":"m3org/fork-m8ag-big","status":404}
+2026-12-18T23:36:30.339Z {"delete":"m3org/fork-m8ag-big2","status":404}
+2026-12-18T23:36:30.852Z {"delete":"m3org/fork-m8ag","status":404}
+2026-12-18T23:36:32.424Z {"mode":"in_repo","was":"in_repo","status":200,"body":{"agents_enabled":true,"code_mode":false,"workspace":"in_repo","workspace_org":"m3org-agents"}}
+2026-12-18T23:36:33.017Z {"policy":404}
+fork teardown exit 0
+runner buckets: []
+jq: error (at <stdin>:0): Cannot index array with string ("status")
+jq: error (at <stdin>:0): Cannot index array with string ("status")
+agents container applications: [{"app":"graft-agents-m4a-controller-taskbox","running":0}]
+{"delete_app":true,"errors":[]}
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+agents apps after: []
+kill-row teardown exit 0
+box namespaces after: []
+graft-runners Sandboxes running: 0
+shardkill deployed: https://graft-m4a-shardkill.<sub>.workers.dev
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+shardkill deleted: True
+sweep exit 0

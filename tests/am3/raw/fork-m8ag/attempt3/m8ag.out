@@ -1,0 +1,16 @@
+live_settings: WARNING (F297) graft-m4a-ops: /settings disagrees with the deployed version ac4cd9a5: {"settings_only":["VERSION"],"deployed_only":[]}; reading the deployed version
+{"script":"graft-m4a-ops","created_on":"2026-11-25T14:56:05.928151Z","versions":["ac4cd9a5 100"]} []
+row since 2026-12-18T22:16:42Z: graft-m4a $0.19, graft-agents-m4a- $0, graft-runners $0.0, total $0.19 (stop $0.50)
+m8ag: state exit 0
+{"script":"graft-agents-m4a-controller","created_on":"2026-12-18T23:26:35.881413Z","versions":["2296b533 100"]}
+{"script":"graft-agents-m4a-front","created_on":"2026-12-18T23:26:24.167054Z","versions":["ea7eec04 100"]}
+{"script":"graft-agents-m4a-ops","created_on":"2026-12-18T23:26:51.158688Z","versions":["7be4302f 100"]}
+m8ag: agents2 exit 0
+row since 2026-12-18T22:16:42Z: graft-m4a $0.21, graft-agents-m4a- $0, graft-runners $0.0, total $0.21 (stop $0.50)
+2026-12-18T23:35:19.361Z {"create":"m3org/fork-m8ag","status":422}
+repo exit 1
+m8ag: repo exit 0
+m8ag: teardown (repo failed)
+teardown exit 0
+row since 2026-12-18T22:16:42Z: graft-m4a $0.22, graft-agents-m4a- $0, graft-runners $0.0, total $0.22 (stop $0.50)
+m8ag exit 1

@@ -1,17 +1,17 @@
 # M8-WP2 agents row on graft-m4a: F143 and A57
 
-**Neither row closed anything. Both attempts failed on harness faults, not on the product, and cost $0.16 together
-against the $0.50 stop.** Attempt 2 did reach F143's real check: three `graftyard-agent[bot]` assignments in a fresh
+**The row closed nothing. Three attempts failed on three harness faults, each a different one, and cost $0.22
+together against the $0.50 stop.** Attempt 2 did reach F143's real check: three `graftyard-agent[bot]` assignments in a fresh
 in-repo repository each created their task in 9.9 to 13.2 s, against 30 s. One of them came 75 s after the bot was
 unassigned. But the driver's check that the bot held no issue before that assignment read a filter the edge does not
-serve, so the verdict was FAIL and A57 never ran. A third attempt, for the `f143` and `a57` steps only, waits on the
-lead's GO.
+serve, so the verdict was FAIL and A57 never ran. Attempt 3 then could not create its repository, because attempt 2's
+deleted repository still held the name (F391, a GHES difference). A fourth attempt waits on the lead's GO.
 
 The row ran on 2026-12-18 under the lead's GO, on graft-m4a and the runner account with a $0.50 stop and no site or
 edge day. It ran `tests/am3/hosted/m8ag.sh`, fh10's chain with the lines `f143` and `a57` of `tests/am3/hosted/fork.mjs`.
 Both attempts tore down by prefix and read back clean: runner scripts `["graft-runners"]`, no `graft-agents-m4a-`
 secret, bucket or container application, both Apps uninstalled from m3org, no shard container running. Raw output is
-in `tests/am3/raw/fork-m8ag/attempt{1,2}/` and `tests/am3/raw/kill-m8ag/attempt{1,2}/`.
+in `tests/am3/raw/fork-m8ag/attempt{1,2,3}/` and `tests/am3/raw/kill-m8ag/attempt{1,2,3}/`.
 
 ## Attempt 1: no harness image, $0.03
 
@@ -63,7 +63,25 @@ hold the three timings and the unassign's 200. The lost agents2 summary held onl
 in `m8ag.out` and the sub-step logs. A57 never ran, so nothing of it was lost. From now on, commits go from a separate
 worktree while a row runs.
 
+## Attempt 3: the repository name, $0.22 in all
+
+23:30 to 23:38Z, from main `53bff3eb2`, the steps `state agents2 repo f143 a57` (the lead's GO). `state` and `agents2`
+passed. `repo`'s `POST /orgs/m3org/repos` for `fork-m8ag` answered 422 at 23:35:21Z (Workers Logs). Attempt 2's
+teardown had deleted `m3org/fork-m8ag` with a 204 at 23:10:22Z. f143 and a57 did not run. The teardown read back clean:
+runner scripts `["graft-runners"]`, no runner bucket, no `graft-agents-m4a-` secret or container application, no
+agents or shardkill script on the install account, no shard container running.
+
+The 422 is the product's, as designed: a deleted repository's name entry is `Deleted { repo, retain_until }`, and
+`free_for` (`crates/identity/src/authz.rs`) counts it taken for 90 days so an undelete can restore the name. GHES frees
+the name at delete. Filed as F391, for the lead's decision.
+
+The driver no longer depends on it: `fork-row.sh` takes `REPO_SUFFIX`, and each attempt names its repositories with
+its own suffix.
+
 ## Next
 
-A third attempt runs `f143` and `a57` alone, after `state` and `agents2`, with the fixed driver. It needs the lead's
-GO.
+A fourth attempt runs `state agents2 repo f143 a57` with `REPO_SUFFIX=-a4-<UTC time>`, after the lead's GO, within the
+remaining $0.28. No local bed drives these steps. The agents half needs the runner account's Containers, the Apps'
+webhooks and the install's edge, and `ctlboot` only boots the controller. So the dry pass is the driver's own checks:
+`node --check`, and the f143 assignee check run against `list_issues` natively (F390's test reads the same
+`assignees` an unassign leaves).

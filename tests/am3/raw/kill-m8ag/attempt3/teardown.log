@@ -1,0 +1,19 @@
+2026-12-18T23:36:33Z
+53bff3eb2
+2026-12-18T23:36:33.634Z delete m3org/kill-m8ag: 404
+2026-12-18T23:36:34.802Z PATCH /orgs/m3org/agents: 200 {"agents_enabled":false,"code_mode":false,"workspace":"in_repo","workspace_org":"m3org-agents"}
+2026-12-18T23:36:35.218Z installation 7190003 uninstalled from m3org
+2026-12-18T23:36:35.647Z installation 7190004 uninstalled from m3org
+objects deleted: 7
+{"delete":"graft-agents-m4a-releases","ok":true,"errors":[]}
+row token and secret files shredded
+runner scripts: ["graft-runners"]
+runner store secrets named graft-agents-m4a-: []
+runner buckets: []
+jq: error (at <stdin>:0): Cannot index array with string ("status")
+jq: error (at <stdin>:0): Cannot index array with string ("status")
+agents container applications: [{"app":"graft-agents-m4a-controller-taskbox","running":0}]
+{"delete_app":true,"errors":[]}
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+agents apps after: []

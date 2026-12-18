@@ -1806,9 +1806,91 @@ pub fn commit_not_found(reference: &str) -> Reply {
     Reply::error(422, &format!("No commit found for SHA: {reference}"), "rest/commits/commits#get-a-commit")
 }
 
+/// Who an issue list's `assignee` or `milestone` asks for: GHES's `*` (any) and `none`, or one.
+#[derive(Clone, Copy)]
+enum Want<T> {
+    Any,
+    No,
+    One(Option<T>),
+}
+
+/// `GET .../issues`' row filters past `state` and `labels` (F390): `assignee` and `creator` by login (a login no
+/// account claims matches nothing), `mentioned` by an `@login` in the body or a comment, `milestone` by number, and
+/// `since`, items updated at or after it.
+struct IssueFilter {
+    assignee: Option<Want<graftyard_types::AccountId>>,
+    creator: Option<Option<graftyard_types::AccountId>>,
+    mentioned: Option<String>,
+    milestone: Option<Want<u32>>,
+    since: Option<Timestamp>,
+}
+
+impl IssueFilter {
+    /// `None` for a value GHES refuses: a `milestone` that is not a number, `*` or `none`, or a `since` that is not
+    /// ISO 8601.
+    fn parse(r: &Repo<'_>, query: &str) -> Option<IssueFilter> {
+        let get = |k: &str| param(query, k).map(unpercent);
+        let user = |l: &str| r.dir.by_login(l);
+        let assignee = get("assignee").map(|a| match a.as_str() {
+            "*" => Want::Any,
+            "none" => Want::No,
+            l => Want::One(user(l)),
+        });
+        let milestone = match get("milestone").as_deref() {
+            None => None,
+            Some("*") => Some(Want::Any),
+            Some("none") => Some(Want::No),
+            Some(m) => Some(Want::One(Some(m.parse().ok()?))),
+        };
+        let since = match get("since") {
+            None => None,
+            Some(s) => Some(graftyard_wire::parse_iso(&s)?),
+        };
+        Some(IssueFilter {
+            assignee,
+            creator: get("creator").map(|l| user(&l)),
+            mentioned: get("mentioned").map(|l| l.to_lowercase()),
+            milestone,
+            since,
+        })
+    }
+
+    fn keeps(&self, r: &Repo<'_>, n: IssueNumber, row: &IssueRow) -> bool {
+        fn want<T: PartialEq>(w: Want<T>, have: &[T]) -> bool {
+            match w {
+                Want::Any => !have.is_empty(),
+                Want::No => have.is_empty(),
+                Want::One(one) => one.is_some_and(|o| have.contains(&o)),
+            }
+        }
+        self.since.is_none_or(|s| row.updated >= s)
+            && self.creator.is_none_or(|c| c.is_some() && c == row.author)
+            && self.assignee.is_none_or(|w| want(w, &r.assignees_of(n)))
+            && self.milestone.is_none_or(|w| want(w, graftyard_git::tiers::issue_milestone(r.meta, n).as_slice()))
+            && self
+                .mentioned
+                .as_deref()
+                .is_none_or(|l| mentions(&row.body, l) || r.comments_of(n).iter().any(|(_, c)| mentions(&c.body, l)))
+    }
+}
+
+/// Whether `text` mentions `login` (lowercase) as GitHub writes one: `@login`, not inside a word or an email address,
+/// and not followed by more login characters.
+fn mentions(text: &str, login: &str) -> bool {
+    let lower = text.to_lowercase();
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    lower.match_indices('@').any(|(i, _)| {
+        let rest = &lower[i + 1..];
+        !lower[..i].chars().next_back().is_some_and(word)
+            && rest.starts_with(login)
+            && !rest[login.len()..].chars().next().is_some_and(|c| word(c) || c == '[')
+    })
+}
+
 /// `GET /repos/{owner}/{repo}/issues`: issues and pull requests in `state` (default open), with every one of the
-/// comma-separated `labels`, sorted by `sort` (`created`, the default, `updated`, or `comments`) in `direction`
-/// (default `desc`), paged. One read of the fresh tiers, so an issue committed before the read is in it (journey 3).
+/// comma-separated `labels` and each of `IssueFilter`'s filters, sorted by `sort` (`created`, the default, `updated`,
+/// or `comments`) in `direction` (default `desc`), paged. One read of the fresh tiers, so an issue committed before
+/// the read is in it (journey 3).
 pub fn list_issues(r: &Repo<'_>, query: &str) -> Reply {
     let state = match param(query, "state") {
         None | Some("open") => StateFilter::Open,
@@ -1829,10 +1911,14 @@ pub fn list_issues(r: &Repo<'_>, query: &str) -> Reply {
     if !matches!(sort, None | Some("created" | "updated" | "comments")) {
         return Reply::error(422, "Validation Failed", ISSUES_DOC);
     }
+    let Some(filter) = IssueFilter::parse(r, query) else {
+        return Reply::error(422, "Validation Failed", ISSUES_DOC);
+    };
     let page = Page::parse(query);
     // Filter, sort, then page, over every item: a selection (`crate::narrow`).
     // With no label filter, the sort keys are all on the `issue` row, so the selection reads the `issue` table in a
-    // few scans and no `pull` or `pull_head` row; with labels, every item as before.
+    // few scans and no `pull` or `pull_head` row; with labels, every item as before. The other filters read only the
+    // rows they name, for the items that reach them.
     let mut select = || {
         let mut all: Vec<(IssueNumber, IssueRow)> = Vec::new();
         if want.is_empty() {
@@ -1849,6 +1935,7 @@ pub fn list_issues(r: &Repo<'_>, query: &str) -> Reply {
                 all.extend(r.list(kind, state, None, usize::MAX, &has).0.into_iter().map(|i| (i.n, i.row)));
             }
         }
+        all.retain(|(n, row)| filter.keeps(r, *n, row));
         match sort {
             Some("updated") => all.sort_by_key(|(n, row)| (row.updated, *n)),
             Some("comments") => all.sort_by_key(|(n, row)| (row.comments, *n)),

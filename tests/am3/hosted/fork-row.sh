@@ -38,6 +38,9 @@ if [ -z "${CF_SECRETS_STORE_ID:-}" ]; then
 fi
 : "${CF_SECRETS_STORE_ID:?export CF_SECRETS_STORE_ID, as M4-WP4 requires (the install account has no single store)}"
 TAG=${1:?tag}; STEP=${2:?step}
+# REPO_SUFFIX: the repositories' own suffix, so an attempt never needs an earlier one's name freed (m8ag attempt 3:
+# a deleted repository holds its name, F391). Logs and state stay under TAG.
+RS=${REPO_SUFFIX:-}
 REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO"
 O=$REPO/tests/am3/raw/fork-$TAG; mkdir -p "$O"
 D=$REPO/tests/m4/raw/wp3/fork/$TAG; mkdir -p "$D"
@@ -135,17 +138,17 @@ agents)
   { spend
     for s in init register keys infra taskbox controller front FRONTB probe-deploy install hook; do
       if [ $s = FRONTB ]; then
-        HARNESS_REPO=m3org/fork-$TAG HARNESS_PUSHES=2 FRONTB=1 bash tests/am3/hosted/kill-row.sh "$TAG" taskbox >/dev/null 2>&1
+        HARNESS_REPO=m3org/fork-$TAG$RS HARNESS_PUSHES=2 FRONTB=1 bash tests/am3/hosted/kill-row.sh "$TAG" taskbox >/dev/null 2>&1
         echo "kill-row FRONTB taskbox exit $?"; s=controller
       fi
-      HARNESS_REPO=m3org/fork-$TAG HARNESS_PUSHES=2 bash tests/am3/hosted/kill-row.sh "$TAG" $s >/dev/null 2>&1; e=$?
+      HARNESS_REPO=m3org/fork-$TAG$RS HARNESS_PUSHES=2 bash tests/am3/hosted/kill-row.sh "$TAG" $s >/dev/null 2>&1; e=$?
       echo "kill-row $s exit $e"; [ $e -eq 0 ] || break
     done
   } 2>&1 | log ;;
 repo | reader | big | forks | stopped | cross | j2forks | j2 | forksgone | siteclones | leader | lf9 | lf10 | b036 | a3 | a3inrepo | l012 | promptfork | f164 | f143 | a57)
   { spend | tee /dev/stderr | grep -q "^STOP" && { echo "not run: past the stop"; exit 3; }
     [ "$STEP" = a3 ] && date +%s%3N >"$O/a3.t0"
-    PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs "$STEP" "$O" "fork-$TAG" "$K/ctrl.token" "$FRONT_URL"; echo "$STEP exit $?"
+    PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs "$STEP" "$O" "fork-$TAG$RS" "$K/ctrl.token" "$FRONT_URL"; echo "$STEP exit $?"
   } 2>&1 | log ;;
 teardown)
   # A cancelled task's box keeps its alarm (F145) and its storage, so the row deletes them with the controller's
@@ -159,7 +162,7 @@ teardown)
     CLOUDFLARE_ACCOUNT_ID=$CLOUDFLARE_RUNNER_ACCOUNT_ID CLOUDFLARE_API_TOKEN=$CLOUDFLARE_RUNNER_API_TOKEN \
       timeout 60 npx --prefix tests/m0 wrangler tail $AP-controller --format json >"$O/teardown-ctail.json" 2>/dev/null
     echo "box alarm lines in 60 s before: $(grep -c 'graft-controller: alarm\|alarm:' "$O/teardown-ctail.json")"
-    PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs teardown "$O" "fork-$TAG"; echo "fork teardown exit $?"
+    PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs teardown "$O" "fork-$TAG$RS"; echo "fork teardown exit $?"
     bash tests/am3/hosted/kill-row.sh "$TAG" teardown 2>&1 | tail -8; echo "kill-row teardown exit ${PIPESTATUS[0]}"
     left=$(dons); echo "box namespaces after: $left"
     [ "$left" = "[]" ] || echo "TEARDOWN FAILED: TaskBox storage and alarms remain: $left"
@@ -237,7 +240,7 @@ agents2)
   { spend | tee /dev/stderr | grep -q "^STOP" && { echo "not run: past the stop"; exit 3; }
     P=$AP; RSTORE=$(cat "$W/runner-store")
     TB_SLOTS="{\"AGENT_APP_KEY\": [\"$P-AGENTS_APP_KEY_A\", \"$P-AGENTS_APP_KEY_B\"], \"WORKSPACE_APP_KEY\": [\"$P-WORKSPACE_APP_KEY_A\", \"$P-WORKSPACE_APP_KEY_B\"]}"
-    export HARNESS_REPO=m3org/fork-$TAG HARNESS_PUSHES=2 WEBHOOK_URL=$FRONT_URL/
+    export HARNESS_REPO=m3org/fork-$TAG$RS HARNESS_PUSHES=2 WEBHOOK_URL=$FRONT_URL/
     day() { ROW=kill TB=1 bash tests/am3/hosted/lf7-day.sh "$TAG" "$@"; }
     kr() { bash tests/am3/hosted/kill-row.sh "$TAG" "$@"; }
     runner() { CLOUDFLARE_ACCOUNT_ID=$CLOUDFLARE_RUNNER_ACCOUNT_ID CLOUDFLARE_API_TOKEN=$CLOUDFLARE_RUNNER_API_TOKEN "$@"; }
@@ -437,7 +440,7 @@ pinhold)
     done
     tail -2 "$O/pinhold-deploys.txt"; echo "c2 at 100%: ${top:0:8} (c1 was ${v0:0:8})"
     [ "$pct" = 100 ] && [ "$top" != "$v0" ] || { echo "STOP: c2 never reached 100%"; exit 3; }
-    PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs held "$O" "fork-$TAG" "$K/ctrl.token" "$FRONT_URL"; echo "held exit $?"
+    PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs held "$O" "fork-$TAG$RS" "$K/ctrl.token" "$FRONT_URL"; echo "held exit $?"
     for id in $(jq -r '.[]' "$O/held.json"); do
       for i in $(seq 1 30); do b=$(box "$id"); [ "$(echo "$b" | jq -r .version)" = "$top" ] && [ "$(echo "$b" | jq -r .running)" = true ] && break; sleep 10; done
       echo "task $id: $(echo "$b" | jq -c '{state: .box.task.state, version: (.version // "" | .[0:8]), running, hold: .box.hold}')"
@@ -468,7 +471,7 @@ pinhold)
     day unblock >/dev/null 2>&1; echo "deploy token unblocked at $(date -u +%T): the undo deploys c1"
     for i in $(seq 1 30); do c=$(view 0 | jq -c '{count, current: (.current != null), controller_pin}'); [ "$(echo "$c" | jq -r .current)" = false ] && break; sleep 20; done
     echo "after: $c; $(deployment $AP-controller "$RB" rapi)"
-    PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs free "$O" "fork-$TAG" "$K/ctrl.token" "$FRONT_URL"; echo "free exit $?"
+    PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs free "$O" "fork-$TAG$RS" "$K/ctrl.token" "$FRONT_URL"; echo "free exit $?"
     spend
   } 2>&1 | log ;;
 f319)
