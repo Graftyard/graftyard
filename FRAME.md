@@ -713,3 +713,14 @@ The lead brought four questions: how BF-87's vault side closes after vault10 to 
 - **BF-62 is met at 90% on graft-m7full20** (main `35442d81`, `tests/m7/results/bf62-m7full20.md`) if that row's `MetaHalf` check over every moved row passes. The load ran to its own stop, 320,453 commands in 108 minutes, and 97.06% of all calls and 97.27% of metadata writes were answered. 8,503 of 311,756 metadata writes answered 503, against the gate's "no metadata write gets 503". Those are refused writes a client retries, not lost ones, so the 90% rule (2026-11-16) applies; a lost or doubled half would still fail the row.
 - **No more BF-62 rows.** `cold-lapse` (main `dddc2dd1`) is measured on hedgebed only. The 503s are recorded as BF-62's gap in `decisions/OPEN-QUESTIONS.md`, beside F368.
 - **If halfcheck fails, BF-62 is not met,** and the lead brings the operator the result.
+
+### Operator decision, 2026-12-18, M7 closes after one combined sealed row, and M8 is added
+
+> "Yes to all three: run the sealed row, close M7, add M8 and start the $0 packages"
+
+The lead's close-out audit (2026-12-17) found two things. First, the plan ends at M7 with 192 open rows in `decisions/OPEN-QUESTIONS.md` that name no open package. Second, BM-7's self-hosted clause was recorded as passed above ("Row 4 has passed (attempt 7)") although that attempt's own logs show `seed exit 1` and `actions exit 1` (`tests/m7/raw/bm7sh-10/seed.log`, `actions.log`). Its `results` file read 0 for both, because those phases ended in the echo of the code, a harness fault fixed on main `10b4c57c`.
+
+- **That record is withdrawn.** Attempt 7 passed the seal, the release roll and the format enable. It did not pass the journeys or the Actions job, and its edge and front rolls were committed without being judged (F349). Attempts 9 and 15 passed the front roll alone.
+- **M7 closes when one combined sealed row passes.** The row runs on graft-m7h: seal, a release roll on real gates with an edge probe judging the `EdgeRoll` (F349's named follow-on, built first at $0), `FormatsEnable`, the journeys and an Actions job, all in one chain whose every step exits with its own code. It stops at $5 on the prefix and keeps the $10 row cap. The lead closes M7 on its pass and brings a failure to the operator.
+- **What leaves M7 for M8.** BF-87's 35-day lock read, due 2027-01-12, becomes M8-WP2's. So does the first write after idle within 2 s: it is F302's question, not BF-62's.
+- **M8, launch readiness, is the last milestone** (`build/BUILD-PLAN.md`, "Milestone 8"). It gives every open row a package, or marks it as backlog, and it ends when a paying customer could run on Graftyard. Its $0 packages start now: M8-WP1, WP2, WP3, WP4 and WP8. The 2,000-developer scale run (WP6), the production install (WP9) and the commercial and legal work (WP10) each start only after the operator approves a costed plan. The standing caps hold for every other hosted row.

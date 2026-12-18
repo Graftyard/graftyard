@@ -10,7 +10,7 @@ This plan splits the build order in `design/DESIGN.md` ("Build order from zero")
 - Each work package names the Shape types and functions it builds and the section that specifies them. Read that section before you write code. `design/SHARED.md` holds the wire surfaces, their tiers, and their oracles. Where `design/SHARED.md` and `design/DESIGN.md` disagree, `design/DESIGN.md` wins.
 - A work package with no gate row is a prerequisite. Its acceptance names the part of a later gate it must carry.
 - The design lists some rows under Milestone 0 that need code from later milestones. For example, the byte diff row needs REST. AM1's gate says "the base's agent rows rerun on real code", so this plan reads the Milestone 0 runs of agent rows as runs on prototype code [inference]. Each such row belongs to a Milestone 0 work package. The later gate that reruns it names it by id.
-- The milestones run in this order: M0, M1, M2, M3, AM1 (built with M2 and M3), M4, M5, AM2 (after M5), AM3 (after M5), M6, AM4 (after M6), M7. This is where the design puts the agent milestones ("AM1, with base 2 and 3", "AM2, after base 5", "AM3, after base 5", "AM4, after base 6").
+- The milestones run in this order: M0, M1, M2, M3, AM1 (built with M2 and M3), M4, M5, AM2 (after M5), AM3 (after M5), M6, AM4 (after M6), M7, M8. This is where the design puts the agent milestones ("AM1, with base 2 and 3", "AM2, after base 5", "AM3, after base 5", "AM4, after base 6").
 - Row ids are this plan's, numbered in table order. B0-nn is the base Milestone 0 table. BM-n is the base "Milestones 1 to 7" table. BF-n is the base table of rows added after the final pass: BF-1 to BF-9 from the final pass, BF-10 to BF-53 from the implementability walk, and BF-54 onward from the third walk. L0-nn is the layer "Milestone 0 rows" table. LM-n is the layer "Milestones" table. LF-n is the layer table of rows added after the final pass: LF-1 to LF-11 from the implementability walk, and LF-12 onward from the third walk. An LF row whose milestone is 0 belongs to a Milestone 0 work package. The coverage table at the end lists every row once.
 - The tables of milestones (BM and LM) have a Gate column and no Pass or Fail column. For those rows, Pass is the gate text, and Fail is any result that does not meet it.
 - `decisions/OPEN-QUESTIONS.md` lists the open questions, risks, and unverified claims that each work package depends on. Do not assume an answer to any of them.
@@ -2529,6 +2529,104 @@ Added by the lead (T-01a17bda, 2026-12-08) under `FRAME.md`, "Operator decision,
 
 It also carries L0-10 from LM-3 (AM3-WP5; `decisions/DECISIONS.md`, "`l010-at-bm7`"): 10,000 replayed agent commits on the restored install's source, resolved before the vault restore to the chosen cutoff and again after it, as one run. Pass: 100% resolve to a session or PR before and after. Fail: any lost.
 
+**State (2026-12-18).** Every BM-7 clause but one has passed on a hosted test install. The two restores passed (M7-WP7), the SSH key after each restore passed (F309), the `Solo` to `Tri` move passed (M7-WP5, BF-64), and L0-10 passed (M7-WP7, graft-m7r2). The self-hosted clause is not met. Attempt 7 of R47's sealed row (`tests/m7/raw/bm7sh-10/`) failed its seed and its Actions job, and `results` read 0 for both because those phases ended in the echo of the code (fixed on main `10b4c57c`). Its edge and front rolls also committed without being judged (F349). M7 closes when one combined sealed row passes. That row runs seal, a release roll on real gates with an edge probe judging the `EdgeRoll`, `FormatsEnable`, the journeys and an Actions job in one chain, at a $5 stop (`FRAME.md`, "Operator decision, 2026-12-18, M7 closes after one combined sealed row, and M8 is added"). BF-87's lock read and F302's first write after idle move to M8-WP2.
+
+## Milestone 8: launch readiness
+
+Added by the operator on 2026-12-18 (`FRAME.md`, "Operator decision, 2026-12-18, M7 closes after one combined sealed row, and M8 is added"). M7 proves each feature on test installs, but no milestone covered a production install, documentation, a security review, scale at 2,000 developers, or availability over time, and 192 open rows in `decisions/OPEN-QUESTIONS.md` named no open package. M8 is the last milestone. It ends when a paying customer could run on Graftyard. Its rows are this plan's own, numbered LR-n. The design's tables have no such rows, so each one cites the claim it checks.
+
+WP1 to WP4 and WP8 start at once and cost $0 or a few dollars of hosted checks under the standing caps. WP5 and WP7 need small hosted rows. WP6, WP9 and WP10 each start only after the operator approves a costed plan.
+
+### M8-WP1. Records that match the evidence
+
+**Build.** A state and an evidence path for every row of the coverage table, and a script that fails CI when a row has neither or when its evidence path does not exist. Correct the coverage table's counts and `decisions/OPEN-QUESTIONS.md`'s `## Counts`. Mark each row that later runs settled as closed. Mark each open row that no M8 package owns as post-launch backlog, naming why it does not block launch. Bring `README.md`'s status and the site's `asOf` up to date.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-1 | The new script over this plan and `decisions/OPEN-QUESTIONS.md` | Every coverage row has a state and an existing evidence path, and every open question row has an owning package or a backlog mark | Any row without one |
+
+### M8-WP2. M7's carry-overs
+
+**Build.** BF-87's 35-day lock read on graft-m2b-vault2 on or after 2027-01-12 (`tests/m7/results/bf87-vault-rerun-plan.md`, "The 35-day read"). F302: the first write after idle within 2 s, or the operator's acceptance of the measured time. F303: restore chains the vault holds only from a snapshot. F311: a restore keeps removed GPG keys, emails, second factors and SSO links removed. BF-86's SCIM clause counted now that `name-install` is on main. B0-28 on Rust in a local bed (M7-WP17). The roughly 25 open rows whose fix is built and owes one hosted check, such as F178 and F353.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-2 | Each item above, by its own gate or its open question's close condition | Each passes, or the operator accepts its gap in `FRAME.md` | Any left with neither |
+
+### M8-WP3. Security fixes and review
+
+**Build.** F57 (the OIDC client secret wrapped, not plaintext, on the `Authz` chain), F265 (classic tokens' GraphQL mutations scope-checked), F220 to F222 (two-factor enforced on writes, with no admin or collaborator gap), a written threat model, and the fuzzers in `crates/identity/fuzz` run.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-3 | The fixes' tests. The fuzzers for 24 hours each. A review of the threat model, by an outside firm if the operator funds one | No open finding rated high or critical | Any |
+
+### M8-WP4. Git and client correctness
+
+**Build.** F240 (a v2 fetch errors while merges land), G35 (garbled push bodies get 422), F285 (pushes fail on a missing object under load), F166 and F152 to F154 (`gh release list`, `gh issue lock`, `gh issue comment --edit-last`, `gh issue list -m`), and one harness that runs every GHES oracle against one install: git's `t/`, `clients.sh`, gh, Terraform, Octokit, `validate.py` on every served route, and the L0-11 byte diff.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-4 | The harness against one hosted install, at a $5 stop | Every oracle passes, and the fixed rows' reproductions pass | Any oracle fails |
+
+### M8-WP5. Backups the operator can trust
+
+**Build.** F343 (graft-m3f's export feed stopped silently for six days) with its watchdog shown paging on a hosted install, F352 (a chain unrestorable after inline GC with no later snapshot), and a restore drill on the production install once M8-WP9 has one.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-5 | A stopped feed on a hosted test install, then the drill on the production install | The stop pages within its bound, and the drill restores every chain byte for byte | Any silent stop or lost chain |
+
+### M8-WP6. Scale and cost at 2,000 developers
+
+**Build.** A load run of `design/DESIGN.md`, "Scale", at its 2,000-developer tier, with the bill read from the account. Starts only on the operator's approval of a costed plan.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-6 | That run, with the bill read for its whole span | Commit and read latency meet the design's lines, and the bill lands within the operator's margin of `scripts/cost.py` | Either misses |
+
+### M8-WP7. SLO soak
+
+**Build.** A multi-day run on a production-shaped install at steady mixed load, read from `SLO_STREAM` (`design/DESIGN.md`, "Downtime", "SLOs").
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-7 | Three days or more at about $40 a day | Reads, writes and web each stay inside their SLO budgets | Any budget spent |
+
+### M8-WP8. Documentation
+
+**Build.** A user guide, the admin guide and the 413 runbook that `decisions/DECISIONS.md` already cites, a GHES migration guide tested on a real `ghe-migrator` archive (F253), an on-call runbook, and a version and support policy.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-8 | Someone who has not seen the repository installs a self-hosted install from the docs alone, at about $2 | The install serves a push, a pull request and an Actions job | Any step needs knowledge the docs lack |
+
+### M8-WP9. Production install and cutover
+
+**Build.** A production install on its own accounts with its vault and lifeboat. `ssh.graftyard.dev` moved off graft-m3f (R35). graft-m3f's unreachable repositories traced (F331, F355, F357, F358). Starts only on the operator's approval of a costed plan, since it runs continuously.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-9 | The install after its first site day, with LR-5's drill | It serves `ssh.graftyard.dev` and passes the drill | Either fails |
+
+### M8-WP10. Commercial and legal
+
+**Build.** Terms of service, a privacy policy, a data processing agreement, SLA text and pricing. This is the operator's work. `FRAME.md`, "Out of scope", excludes contract pricing today, so it needs an operator decision first.
+
+| Row | Measurement | Pass | Fail |
+| --- | --- | --- | --- |
+| LR-10 | The published documents | Each is published and linked from the site | Any is missing |
+
+### M8-WP11. Milestone 8 gate
+
+**Build.** Nothing new.
+
+**Depends on.** M8-WP1 to M8-WP10.
+
+| Row | Gate (Pass) |
+| --- | --- |
+| LR-11 | LR-1 to LR-10 pass, and a paying customer could run on the production install with the docs, the support policy and the published terms |
+
 ## Work packages per milestone
 
 | Milestone | Work packages | Count |
@@ -2545,7 +2643,8 @@ It also carries L0-10 from LM-3 (AM3-WP5; `decisions/DECISIONS.md`, "`l010-at-bm
 | M6 | M6-WP1 to M6-WP4 | 4 |
 | AM4 | AM4-WP1 to AM4-WP4 | 4 |
 | M7 | M7-WP1 to M7-WP17 | 17 |
-| Total | | 91 |
+| M8 | M8-WP1 to M8-WP11 | 11 |
+| Total | | 102 |
 
 ## Coverage table
 
