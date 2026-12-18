@@ -1979,10 +1979,10 @@ fn decide_factor(
             if rows.holds.contains(org) == *on {
                 return done(SmallVec::new());
             }
-            // GHES refuses to require two factors for an owner who has none: the edge writes the hold first.
-            if *on && !rows.enabled() {
-                return Err(IdentityErr::NeedFactor);
-            }
+            // F221: a hold binds only `RemoveFactor` of the last factor, so it is written for every admin of a
+            // requiring org whether or not they have a factor yet: one who adds a factor later is held from the
+            // start. GHES's refusal of an owner without a factor who turns the requirement on is the edge's
+            // (`signin::org_two_factor`). Dropping a refusal, so no committed entry meets a new one.
             done(smallvec![ev(if *on { FactorEvent::Held { org: *org } } else { FactorEvent::Released { org: *org } })])
         }
         IdentityOp::FailAttempt { hash } => {

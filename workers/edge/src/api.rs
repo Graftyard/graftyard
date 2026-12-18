@@ -698,8 +698,9 @@ pub(crate) async fn read_repo(
             && let Some(a) = authz.as_ref()
         {
             let public = may_read(c, &repo, &core, Some(a), None) == graftyard_identity::Decision::Allow;
+            let open = (public, crate::signin::member_of(a, &core, viewer));
             let root = graftyard_git::tiers::fork(&core).map(|f| f.network.root());
-            match crate::signin::barred(c, viewer, public, repo.owner, crate::signin::requires(a), root).await {
+            match crate::signin::barred(c, viewer, open, repo.owner, crate::signin::requires(a), root).await {
                 Ok(false) => {}
                 Ok(true) => return Ok(Err(Reply::not_found())),
                 Err(e) => return Ok(Err(read_failed("the two-factor check's read failed; retry", &e))),

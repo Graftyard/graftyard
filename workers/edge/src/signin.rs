@@ -591,6 +591,10 @@ async fn settings(c: &Ctx<'_>, req: &mut Request, method: &Method, rest: &[&str]
         Ok(None) => {
             notify_factor(c, me, &fold, &notice.0, notice.1).await;
             let fold = identity_fold(c, me).await.ok().flatten().unwrap_or(fold);
+            if !fold.factors().enabled() {
+                let holds: Vec<AccountId> = fold.factors().holds.iter().copied().collect();
+                leave_collaborations(c, &who, me, &holds).await?;
+            }
             Ok(Reply::json(
                 200,
                 json!({ "security": security_json(&fold, session_of(&who).as_ref()), "recovery_codes": codes }),
@@ -837,11 +841,10 @@ async fn org_two_factor(c: &Ctx<'_>, req: &mut Request, method: &Method, org: &s
     }
     // Holds first, so an owner cannot drop the last factor in the gap; releases after.
     let admins: Vec<UserId> = members.iter().filter(|(_, r)| *r == OrgRole::Admin).map(|(u, _)| *u).collect();
+    // F221: every admin, with a factor or not, so one who adds a factor later is held from the start.
     if on {
         for u in &admins {
-            if has_factor(c, u.0).await.unwrap_or(false)
-                && let Err(x) = identity(c, u.0, OPERATOR, IdentityOp::HoldForOrg { org: o, on: true }).await
-            {
+            if let Err(x) = identity(c, u.0, OPERATOR, IdentityOp::HoldForOrg { org: o, on: true }).await {
                 return Ok(x);
             }
         }
@@ -889,7 +892,11 @@ async fn remove_collaborators(c: &Ctx<'_>, who: &Principal, a: &AuthzFold) -> Re
     for name in names {
         let Ok(Ok(rd)) = crate::api::read_core(c, &org, &name, Some(who)).await else { continue };
         for u in crate::collab::collaborators(&rd) {
+            // F222: a collaborator who keeps one is held, so dropping it later removes them (`leave_collaborations`).
             if has_factor(c, u).await.unwrap_or(true) {
+                if let Some(o) = a.owner {
+                    hold(c, u, o).await;
+                }
                 continue;
             }
             let op = graftyard_git::issue_ops::IssueOp::RemoveCollaborator { user: u };
@@ -911,10 +918,18 @@ thread_local! {
 
 /// Whether `account` has a second factor: from this isolate's read at most `READ_CACHE` old, else a fresh read.
 pub(crate) async fn has_factor(c: &Ctx<'_>, account: AccountId) -> std::result::Result<bool, String> {
+    factor_read(c, account, false).await
+}
+
+/// `has_factor`, never from the isolate's cache when `fresh`: a write's check (F220), so a member who dropped their
+/// last factor is refused their next write, not one `READ_CACHE` later, and one who just added one can accept an
+/// invitation at once.
+pub(crate) async fn factor_read(c: &Ctx<'_>, account: AccountId, fresh: bool) -> std::result::Result<bool, String> {
     let now = crate::now();
     let ttl = READ_CACHE.as_millis() as u64;
-    if let Some(v) =
-        FACTORS.with(|m| m.borrow().get(&account).filter(|(t, _)| now.0.saturating_sub(t.0) <= ttl).map(|(_, v)| *v))
+    if !fresh
+        && let Some(v) = FACTORS
+            .with(|m| m.borrow().get(&account).filter(|(t, _)| now.0.saturating_sub(t.0) <= ttl).map(|(_, v)| *v))
     {
         return Ok(v);
     }
@@ -934,21 +949,25 @@ pub(crate) fn requires(a: &AuthzFold) -> bool {
     a.opened == Some(AccountKind::Org) && a.policy().two_factor_required
 }
 
-/// Whether the read gate bars `who` from a repository the gate already allowed, for want of a second factor: the
-/// repository is not public (`public`: an anonymous caller is allowed too), its owner requires two factors
-/// (`owner_requires`) or, for a fork (`root`, its network's root), the root's owner does, and the caller is a user
-/// without one. GHES refuses such a member the org's resources and keeps the membership (F220); an App is not barred,
-/// as GHES requires two factors of people. A fork owned by a collaborator's own account is covered through `root`.
+/// Whether the read gate bars `who` from a repository the gate already allowed, for want of a second factor: its
+/// owner requires two factors (`owner_requires`) or, for a fork (`root`, its network's root), the root's owner does,
+/// and the caller is a user without one. GHES refuses such a member the org's resources and keeps the membership
+/// (F220); an App is not barred, as GHES requires two factors of people. A fork owned by a collaborator's own account
+/// is covered through `root`. A read of a public repository (`public`: an anonymous caller is allowed too) is never
+/// barred. A write (`c.write`) is, there too, when the caller is the owner's member or the repository's collaborator
+/// (`member`), whose write rights come from the org; and it reads the caller's factors fresh, so their first write
+/// after they drop the last one is refused.
 pub(crate) async fn barred(
     c: &Ctx<'_>,
     who: Option<&Principal>,
-    public: bool,
+    (public, member): (bool, bool),
     owner_id: AccountId,
     owner_requires: bool,
     root: Option<RepoId>,
 ) -> std::result::Result<bool, String> {
     let Some(Actor::User(u)) = who.map(|p| p.actor) else { return Ok(false) };
-    if public {
+    let write = c.write.get();
+    if public && !(write && member) {
         return Ok(false);
     }
     let mut binds = owner_requires;
@@ -961,7 +980,59 @@ pub(crate) async fn barred(
     if !binds {
         return Ok(false);
     }
-    Ok(!has_factor(c, u.0).await?)
+    Ok(!factor_read(c, u.0, write).await?)
+}
+
+/// Whether `user` is `a`'s org member or a collaborator in `core` (`barred`'s `member`).
+pub(crate) fn member_of(a: &AuthzFold, core: &dyn graftyard_fold::Read, user: Option<&Principal>) -> bool {
+    let Some(Actor::User(u)) = user.map(|p| p.actor) else { return false };
+    a.role(u).is_some() || graftyard_git::issue_ops::collaborator(core, u.0).is_some()
+}
+
+/// Records that `account` must keep a factor for `org` (`IdentityOp::HoldForOrg`): an admin of a requiring org, which
+/// `RemoveFactor` refuses the last factor while they are its only admin, or an outside collaborator, whom dropping the
+/// last factor removes (`dropped_last`). Every path that makes either writes one (F221, F222), with or without a factor
+/// yet, so one added later is held from the start. A failed write is logged: the requirement's `PUT` writes it again.
+pub(crate) async fn hold(c: &Ctx<'_>, account: AccountId, org: AccountId) {
+    match identity(c, account, OPERATOR, IdentityOp::HoldForOrg { org, on: true }).await {
+        Ok(None) => {}
+        Ok(Some(e)) => worker::console_error!("HoldForOrg on {}: {e}", account.0.0),
+        Err(r) => worker::console_error!("HoldForOrg on {}: {}", account.0.0, r.status),
+    }
+}
+
+/// F222: GHES removes an outside collaborator who drops their last factor from a requiring org's repositories. For
+/// each org `holds` names that still requires two factors and that `account` is not a member of, `account` leaves
+/// every repository (at most `REMOVE_REPOS_MAX`) it collaborates on, under its own credential, which GHES's
+/// `DELETE .../collaborators/{username}` allows for oneself. Read with no read gate, which would bar it now.
+async fn leave_collaborations(c: &Ctx<'_>, who: &Principal, account: AccountId, holds: &[AccountId]) -> Result<()> {
+    for org in holds {
+        let Ok(Some(a)) = crate::ident::authz_of(c, *org).await else { continue };
+        if !requires(&a) || a.role(UserId(account)).is_some() {
+            continue;
+        }
+        let login = crate::ident::login(c, *org).await.unwrap_or_default();
+        let names: Vec<String> = a
+            .names
+            .iter()
+            .filter(|(_, e)| matches!(e, graftyard_identity::RepoEntry::Live { .. }))
+            .map(|(k, _)| k.as_str().to_owned())
+            .take(REMOVE_REPOS_MAX)
+            .collect();
+        for name in names {
+            let Ok(Ok(rd)) = crate::api::read_as_host(c, &login, &name).await else { continue };
+            if !crate::collab::collaborators(&rd).contains(&account) {
+                continue;
+            }
+            let op = graftyard_git::issue_ops::IssueOp::RemoveCollaborator { user: account };
+            let rid = graftyard_types::RequestId(Ulid::new(crate::now(), crate::rand10()));
+            let r = crate::api::commit_issue_as(c, &rd, who, op, graftyard_api::hosted::What::Deleted, rid).await?;
+            if r.status >= 300 {
+                worker::console_error!("F222: {login}/{name} kept {}: {}", account.0.0, r.status);
+            }
+        }
+    }
+    Ok(())
 }
 
 // ---- routing ----

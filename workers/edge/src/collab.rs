@@ -408,8 +408,18 @@ pub async fn user_invitation(c: &Ctx<'_>, req: &mut Request, id: Option<&str>) -
         }
         (m @ (Method::Patch | Method::Delete), Some(i)) => {
             let accept = m == Method::Patch;
-            let op = IssueOp::AnswerInvitation { id: InvitationId(DbId(i)), accept };
             let doc = if accept { "accept-a-repository-invitation" } else { "decline-a-repository-invitation" };
+            // F222: in an org that requires two factors, GHES has "all outside collaborators ... enable two-factor
+            // authentication before accepting", and holds the collaborator so dropping it later removes them.
+            let requiring = rd.dir.authz.as_ref().filter(|a| crate::signin::requires(a)).map(|_| rd.repo.owner);
+            if accept && let Some(org) = requiring {
+                if !crate::signin::factor_read(c, me, true).await.unwrap_or(false) {
+                    let m = "You must enable two-factor authentication before accepting this invitation.";
+                    return Ok(Reply::error(403, m, &format!("rest/collaborators/invitations#{doc}")));
+                }
+                crate::signin::hold(c, me, org).await;
+            }
+            let op = IssueOp::AnswerInvitation { id: InvitationId(DbId(i)), accept };
             commit_deleted(c, &rd, &who, op, &format!("rest/collaborators/invitations#{doc}")).await?
         }
         _ => Reply::not_found(),
@@ -667,6 +677,11 @@ pub async fn org_route(c: &Ctx<'_>, req: &mut Request, p: &str) -> Result<Reply>
             }
             if m == Method::Delete {
                 return Ok(Reply::empty(204));
+            }
+            // F221: an invitation accepted as admin of an org that requires two factors holds it, as the membership
+            // `PUT` does.
+            if role == graftyard_identity::OrgRole::Admin && crate::signin::requires(&a) {
+                crate::signin::hold(c, me, o).await;
             }
             Reply::json(200, crate::ident::membership_json(c, org, o, &me_login().await, me, role))
         }

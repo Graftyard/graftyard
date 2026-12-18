@@ -1400,19 +1400,13 @@ pub async fn membership(c: &Ctx<'_>, req: &mut Request, method: Method, org: &st
                 Err(x) => return Ok(x),
             };
             // M7-WP10 (F221): an admin added to an org that requires two factors holds it, as those holding it when
-            // the requirement turned on do, so they cannot drop their last factor while they are its only admin.
+            // the requirement turned on do, so they cannot drop their last factor while they are its only admin. With
+            // a factor or not: one added later is held from the start.
             if refused(&done).is_none()
                 && role == Some(graftyard_identity::OrgRole::Admin)
                 && crate::signin::requires(&a)
-                && crate::signin::has_factor(c, u).await.unwrap_or(false)
             {
-                let cmd = graftyard_identity::IdentityCmd {
-                    cred: graftyard_types::CredentialShard::NONE,
-                    op: graftyard_identity::IdentityOp::HoldForOrg { org: o, on: true },
-                };
-                if let Ok(v) = serde_json::to_value(&cmd) {
-                    let _ = commit_owner(c, ChainId::Identity(u), u, v).await;
-                }
+                crate::signin::hold(c, u, o).await;
             }
             Ok(match (refused(&done).as_deref(), role) {
                 (None, Some(r)) => Reply::json(200, membership_json(c, org, o, user, u, r)),

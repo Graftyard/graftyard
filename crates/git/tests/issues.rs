@@ -1194,6 +1194,13 @@ fn collaborators_and_org_grants_never_overlap_and_acceptance_grants_in_one_entry
     assert_eq!(c.commit(OWNER, cancel), Err(IssueErr::NotFound), "withdrawn once");
     let late = IssueOp::AnswerInvitation { id: InvitationId(id3), accept: true };
     assert_eq!(c.commit(103, late), Err(IssueErr::NotFound), "a withdrawn invitation grants nothing");
+    // F222: a collaborator removes themselves, as GHES 3.22 allows; another non-admin cannot remove them.
+    let IssueOut::Id(id4) = c.commit(OWNER, invite(103, RepoPermission::Write)).unwrap() else { panic!() };
+    c.commit(103, IssueOp::AnswerInvitation { id: InvitationId(id4), accept: true }).unwrap();
+    let leave = IssueOp::RemoveCollaborator { user: AccountId(DbId(103)) };
+    assert_eq!(c.commit(READER, leave.clone()), Err(IssueErr::Forbidden), "a collaborator removes no one else");
+    c.commit(103, leave.clone()).unwrap();
+    assert_eq!(c.commit(103, leave), Err(IssueErr::NotFound), "removed once");
     let core = &c.members[0].core;
     assert_eq!(graftyard_git::issue_ops::collaborator(core, AccountId(DbId(READER))), Some(RepoPermission::Maintain));
     assert_eq!(graftyard_git::issue_ops::collaborator(core, AccountId(DbId(103))), None, "declined");

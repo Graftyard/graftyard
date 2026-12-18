@@ -276,11 +276,12 @@ fn the_only_admin_of_a_requiring_org_keeps_a_factor() {
     member(&mut w, org, owner, OrgRole::Admin);
     user(&mut w, owner, "owner");
     let hold = |on| IdentityCmd { cred: OPS, op: IdentityOp::HoldForOrg { org, on } };
-    assert_eq!(refused(w.identity_cmd(owner, hold(true))), IdentityErr::NeedFactor);
+    // F221: a hold is written for an admin before they have a factor, so one added later is held from the start.
+    w.identity_cmd(owner, hold(true)).unwrap();
+    assert!(factors(&mut w, owner).factors().holds.contains(&org));
     let (_, codes) = recovery_set();
     w.identity_cmd(owner, first(owner, totp(), &codes)).unwrap();
     let id = factors(&mut w, owner).factors().totp().unwrap().0;
-    w.identity_cmd(owner, hold(true)).unwrap();
     // A member cannot set the requirement; the owner can.
     user(&mut w, second, "second");
     member(&mut w, org, second, OrgRole::Member);

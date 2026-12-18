@@ -12,6 +12,10 @@
 //   5. the sole owner cannot remove their last factor while the requirement is on;
 //   6. the member adds a factor and reads again; promoted to admin (F221's hold), then made the only admin, the
 //      member cannot remove their last factor either;
+//   6b. F220 to F222 (M8-WP3): a member who drops their last factor is refused their next write at once, not a
+//      READ_CACHE later, and their write is refused even where they could read; a collaborator without a factor
+//      cannot accept an invitation to a requiring org's repository; one with a factor can, and dropping it later
+//      removes them;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -254,6 +258,50 @@ const lastM = await ui("DELETE", "settings/security/two-factor", { cookie: m.coo
 check(lastM.status === 422 && /only owner/.test(lastM.json?.message ?? ""), `admin promoted later removes the last factor: ${lastM.status}`);
 const ownerFree = await ui("DELETE", "settings/security/two-factor", { cookie: ownerCookie, body: { proof: { code: codes[4] } } });
 check(ownerFree.status === 200, `a former owner may remove theirs: ${ownerFree.status}`);
+
+// ---- 6b. F220 to F222 ----
+// A second member, scoder, with a factor and a Write grant: writes, drops the factor, and the next write is refused.
+const CODER = 7300005, OUTSIDER = 7300006;
+for (const [a, login] of [[CODER, "scoder"], [OUTSIDER, "soutsider"]]) {
+  LOGINS[a] = login;
+  for (const ch of new Set([`names:${accountShard(a)}`, `names:${loginShard(login)}`])) await mk(ch);
+  await commit(`names:${accountShard(a)}`, { PutAccount: { id: a, suspended: false, sessions_not_before: 0 } });
+  await commit(`names:${accountShard(a)}`, { InitPlacement: { owner: a, record: TRI } }, "RecordExists");
+  await commit(`names:${loginShard(login)}`, { ClaimLogin: { login, kind: "User", account: a } });
+  await commit(`names:${accountShard(a)}`, { SetAccountLogin: { account: a, login } });
+  await commit(`authz:${a}`, { Open: { kind: "User", enterprise: null } });
+  await commit(`identity:${a}`, { Create: { login, kind: "User", created: Date.now() } }, "AlreadyCreated");
+  await commit(`identity:${a}`, { SetPassword: { hash: passwordHash(PASSWORD) } });
+  const t = token();
+  await mk(`tokens:${t.shard}`).catch(() => {});
+  await commit(`tokens:${t.shard}`, { Store: { hash: t.hash, kind: "Pat", account: a, scopes: 1, expires: null } });
+  pats[a] = t.text;
+}
+await commit(`authz:${ORG}`, { SetMember: { user: CODER, role: "Member" } });
+await commit(`authz:${ORG}`, { SetGrant: { repo: repoId, user: CODER, permission: "Write" } });
+const coder = await signIn(CODER);
+const coderTotp = await addTotp(coder.cookie);
+const ccodes = coderTotp.r.json?.recovery_codes ?? [];
+const issue = (pat, title) => http("POST", "/api/v3/repos/sorg/priv/issues", { pat, body: { title } });
+const w1 = await issue(pats[CODER], "with a factor");
+check(coderTotp.r.status === 200 && w1.status === 201, `member with a factor writes: factor ${coderTotp.r.status}, issue ${w1.status}`);
+const dropped = await ui("DELETE", "settings/security/two-factor", { cookie: coder.cookie, body: { proof: { code: ccodes[0] } } });
+const w2 = await issue(pats[CODER], "no factor");
+check(dropped.status === 200 && w2.status === 404, `F220: the next write after dropping the factor, inside READ_CACHE: ${dropped.status}, issue ${w2.status}`);
+// F222: an outside collaborator without a factor cannot accept; with one they can, and dropping it removes them.
+const inv2 = await http("PUT", "/api/v3/repos/sorg/priv/collaborators/soutsider", { pat: pats[MEMBER], body: { permission: "push" } });
+const invs2 = await http("GET", "/api/v3/user/repository_invitations?repo=sorg/priv", { pat: pats[OUTSIDER] });
+const inv2Id = invs2.json?.[0]?.id;
+const early2 = await http("PATCH", `/api/v3/user/repository_invitations/${inv2Id}?repo=sorg/priv`, { pat: pats[OUTSIDER] });
+check([201, 204].includes(inv2.status) && early2.status === 403, `F222: accepting without a factor: invite ${inv2.status}, accept ${early2.status}`);
+const outsider = await signIn(OUTSIDER);
+const outTotp = await addTotp(outsider.cookie);
+const ocodes = outTotp.r.json?.recovery_codes ?? [];
+const acc2 = await http("PATCH", `/api/v3/user/repository_invitations/${inv2Id}?repo=sorg/priv`, { pat: pats[OUTSIDER] });
+const listed = async () => (await http("GET", "/api/v3/repos/sorg/priv/collaborators", { pat: pats[MEMBER] })).json?.some?.((u) => u.login === "soutsider");
+check(outTotp.r.status === 200 && acc2.status === 204 && await listed(), `F222: with a factor the collaborator accepts: ${acc2.status}`);
+const outDrop = await ui("DELETE", "settings/security/two-factor", { cookie: outsider.cookie, body: { proof: { code: ocodes[0] } } });
+check(outDrop.status === 200 && !(await listed()), `F222: dropping the last factor removes the collaborator: ${outDrop.status}, still listed ${await listed()}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

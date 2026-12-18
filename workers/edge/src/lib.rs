@@ -880,7 +880,7 @@ async fn fresh_gate_on(
     repo.fix(crate::forks::network(owner.as_ref().ok().and_then(Option::as_ref), repo.id, &core));
     let access = graftyard_git::issue_ops::Access { repo: repo.id, owner: repo.owner, core: &core };
     // M7-WP10: whether the repository is public, and whether its owner requires two factors, from the same fold.
-    let two_factor = std::cell::Cell::new((true, false));
+    let two_factor = std::cell::Cell::new(((true, false), false));
     // F324: whether the owner's `Authz` holds the repository as a fork whose first touch has not landed.
     let pending = std::cell::Cell::new(false);
     let decide = |owner| {
@@ -893,7 +893,7 @@ async fn fresh_gate_on(
         }
         let public =
             graftyard_identity::authorize_read(None, None, &folds, &access) == graftyard_identity::Decision::Allow;
-        two_factor.set((public, signin::requires(&owner)));
+        two_factor.set(((public, signin::member_of(&owner, &core, who)), signin::requires(&owner)));
         Ok(graftyard_identity::authorize_read(who, fields.as_ref(), &folds, &access))
     };
     let (d, stamp) = reopened(held.map(|(t, _)| t), at, decide(owner), fresh, decide).await.map_err(GateFail::Read)?;

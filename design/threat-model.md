@@ -34,7 +34,12 @@ The attackers considered: a stranger on the network; a signed-in user reaching p
 
 ## Two factors in an org that requires them
 
-GHES 3.22's rule is that a member without a second factor keeps the membership but cannot reach the org's resources, an outside collaborator without one is removed, and the sole owner cannot drop their last factor [doc: GHES 3.22, "Requiring two-factor authentication in your organization"]. Graftyard's rules for that, and what M8-WP3 changed in them (F220 to F222), are in `decisions/DECISIONS.md`, "`second-factors`".
+GHES 3.22's rule is that a member without a second factor keeps the membership but cannot reach the org's resources, an outside collaborator without one is removed, and the sole owner cannot drop their last factor [doc: GHES 3.22, "Requiring two-factor authentication in your organization"]. Graftyard keeps that rule as follows (`decisions/DECISIONS.md`, "`second-factors`"):
+
+- **Reads** of the org's non-public repositories are refused to a member or collaborator without a factor, from an `Identity` read at most `READ_CACHE` old.
+- **Writes** to any of the org's repositories are refused to them from a fresh read of the writer's `Identity`, so the first write after a factor goes is refused (F220). The check is the edge's, not `decide`'s: a write already past the gate when the factor goes still commits.
+- **Admins.** Every admin is held (`HoldForOrg`) whatever path made them admin, and `RemoveFactor` refuses the only admin's last factor (F221).
+- **Collaborators** need a factor to accept, and one who drops their last factor leaves the org's repositories (F222). If that removal fails partway, the collaborator stays gated, not removed.
 
 ## App keys: the install never holds an App's private key
 

@@ -1706,7 +1706,12 @@ impl IssueCmd {
                 Ok((one(RepoEvent::Invitation(ev)), IssueOut::Done))
             }
             IssueOp::RemoveCollaborator { user } => {
-                need(RepoPermission::Admin)?;
+                // GHES 3.22: "the authenticated user must either be an administrator of the repository or target
+                // themselves for removal". F222's removal of a collaborator who dropped their last factor is their
+                // own. It refuses nothing it did not refuse before, so committed history replays unchanged.
+                if me != Some(*user) {
+                    need(RepoPermission::Admin)?;
+                }
                 if collaborator(v.core(), *user).is_none() {
                     return Err(IssueErr::NotFound);
                 }
