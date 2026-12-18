@@ -1,6 +1,6 @@
 //! `graftyard import ghes <archive>` (`design/SHARED.md`, `rest:migrations`; `build/BUILD-PLAN.md`, M7-WP6): reads a
-//! `ghe-migrator` archive (a tar.gz of `<kind>_NNNNNN.json` record files and `repositories/<owner>/<repo>.git`), checks
-//! the install's plan against the repository's pack, and writes request files in order. `graftyard import send` signs
+//! `ghe-migrator` archive (a tar.gz of `<kind>_NNNNNN.json` record files and `repositories/<owner>/<repo>.git`) and
+//! writes request files in order. `graftyard import send` signs
 //! each with the customer key and commits it through the edge's import route (`send`; `decisions/DECISIONS.md`,
 //! "`import-route`"). Each run writes the next stage, from what it is given:
 //!
@@ -15,29 +15,28 @@
 //!    account and emails for the re-issue notice the operator sends (`accounts::reissue`), then `requests.json`, the
 //!    repository's steps (`graftyard_git::migration::plan`), one `RepoCmd::Import` each.
 //!
-//! The preflight (`design/DESIGN.md`, \"Review resolutions\", CF-ACT-12) refuses before anything is written when the
-//! pack, or any of the archive's files, is larger than the plan's request body limit
-//! (`graftyard_git::smart::Plan::body_limit`), or a file is larger than `BLOB_MAX`. A pack up to `INLINE_MAX` rides
-//! inline in its step; a larger one is written beside the requests and its step names the file, which the import route
-//! refuses until a route places packs.
+//! A pack up to `INLINE_MAX` rides inline in its git step. A larger one is written beside the requests as
+//! `<owner>_<repo>.pack` and its step names the file (`pack_file`); `import send` signs its SHA-256 with the step's
+//! position and uploads it in pieces, and the edge sets the step's pack to the `PackRef::Stored` it placed. Nothing is
+//! sent in one request body, so neither the plan's body limit nor `BLOB_MAX` bounds a pack or a file (F256), and the
+//! plan preflight that refused an archive by them is gone (`decisions/DECISIONS.md`, "`import-uploads`").
 //!
 //! Files (F254): each attachment, release asset and LFS object is written once as `blobs/<sha256>` beside the
 //! requests. Its step names the blob with its SHA-256 and size and no site, and lists the files in `blob_files`;
-//! `import send` places each through the import route first, and the edge sets each `BlobRef`'s `sites` from the
-//! buckets that hold it before it commits the step, which `decide` refuses with a blob that names no site.
+//! `import send` uploads each through the import route first, in pieces, and the edge sets each `BlobRef`'s `sites` from
+//! the buckets that hold it before it commits the step, which `decide` refuses with a blob that names no site.
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use graftyard_git::blob::{BLOB_MAX, BlobRef};
+use graftyard_git::blob::BlobRef;
 use graftyard_git::import::ImportCmd;
 use graftyard_git::migration::{self, Accounts, Git, Records};
 use graftyard_git::pack::INLINE_MAX;
 use graftyard_git::refs::{ObjectId, RefName};
 use graftyard_git::repo::{RepoCmd, RepoEvent};
-use graftyard_git::smart::Plan;
 use graftyard_types::{AccountId, ChainId, DbId, Digest, RepoId, RequestId, SiteSet, Ulid};
 use serde_json::{Value, json};
 use sha2::Digest as _;
@@ -56,7 +55,6 @@ pub struct Opts<'a> {
     pub source: &'a str,
     /// The repository's id here, once it is `Live` on its owner's chain (stage 3).
     pub repo: Option<RepoId>,
-    pub plan: Plan,
     /// `{"login": account id}` for the archive's users and orgs that had accounts here before the import (`map`).
     pub accounts: Option<&'a Path>,
     /// `{"login": account id}` for the ones stage 1's claims created.
@@ -68,40 +66,6 @@ pub struct Opts<'a> {
     /// install.toml, whose default placement record a new account copies (stage 2).
     pub config: &'a Path,
     pub out: &'a Path,
-}
-
-pub fn parse_plan(s: &str) -> Res<Plan> {
-    match s {
-        "pro" => Ok(Plan::Pro),
-        "business" => Ok(Plan::Business),
-        "enterprise" => Ok(Plan::Enterprise),
-        _ => Err(format!("--plan {s:?}: pro, business or enterprise")),
-    }
-}
-
-/// The plan preflight: the pack must fit in one request on the install's plan.
-pub fn preflight(pack_bytes: u64, plan: Plan) -> Res<()> {
-    let limit = plan.body_limit();
-    if pack_bytes > limit {
-        return Err(format!(
-            "the repository's pack is {pack_bytes} bytes, over the {plan:?} plan's {limit}-byte request limit: import on \
-             a larger plan (Enterprise takes up to 5 GB) or split the repository's history"
-        ));
-    }
-    Ok(())
-}
-
-/// The plan preflight for one archive file: it is placed in one request, so it must fit the plan's body limit and
-/// `BLOB_MAX`, the largest blob the edge places without a multipart upload (F256).
-pub fn preflight_file(path: &str, bytes: u64, plan: Plan) -> Res<()> {
-    let limit = plan.body_limit().min(BLOB_MAX);
-    if bytes > limit {
-        return Err(format!(
-            "{path} is {bytes} bytes, over the {limit}-byte limit for one file on the {plan:?} plan: no multipart \
-             upload places a larger file yet (F256); remove it from the archive or import without it"
-        ));
-    }
-    Ok(())
 }
 
 /// One archive file: its path in the archive and its bytes.
@@ -121,7 +85,7 @@ impl Accounts for Map {
 
 /// The archive's record files, its files (`attachments/`, `release_assets/`, and LFS objects under
 /// `migration::lfs_dir`) with their bytes, and its repositories' bare git directories unpacked under `scratch`.
-fn read_archive(path: &Path, scratch: &Path, source: &str, plan: Plan) -> Res<(Records, Files)> {
+fn read_archive(path: &Path, scratch: &Path, source: &str) -> Res<(Records, Files)> {
     let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(f));
     let mut records = Records::default();
@@ -135,7 +99,6 @@ fn read_archive(path: &Path, scratch: &Path, source: &str, plan: Plan) -> Res<(R
         let joined = parts.join("/");
         let file = entry.header().entry_type().is_file();
         if file && (matches!(parts.as_slice(), ["attachments" | "release_assets", _, ..]) || joined.starts_with(&lfs)) {
-            preflight_file(&joined, entry.size(), plan)?;
             let mut body = Vec::new();
             entry.read_to_end(&mut body).map_err(|e| format!("{joined}: {e}"))?;
             files.insert(joined, body);
@@ -242,10 +205,9 @@ fn write(o: &Opts, name: &str, requests: &[Value]) -> Res<PathBuf> {
 }
 
 fn run(o: &Opts, known: &accounts::Logins, claimed: &accounts::Logins, scratch: &Path) -> Res<()> {
-    let (records, files) = read_archive(o.archive, scratch, o.source, o.plan)?;
+    let (records, files) = read_archive(o.archive, scratch, o.source)?;
     let bare: PathBuf = scratch.join("repositories").join(format!("{}.git", o.source));
     let (mut git_data, pack) = if bare.is_dir() { bundle(&bare)? } else { (Git::default(), Vec::new()) };
-    preflight(pack.len() as u64, o.plan)?;
     migration::repository(&records, o.source)?;
     std::fs::create_dir_all(o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
     let ids = accounts::Ids { known, claimed };
@@ -357,7 +319,7 @@ fn run(o: &Opts, known: &accounts::Logins, claimed: &accounts::Logins, scratch: 
     let path = write(o, "requests.json", &requests)?;
     println!(
         "{}: {total} steps for repo:{} ({} issues, {} pull requests of which {} merged, {} comments, {} reviews, {} \
-         releases, {} hooks); pack {} bytes, within the {:?} plan's {}",
+         releases, {} hooks); pack {} bytes",
         path.display(),
         repo.0.0,
         p.issues,
@@ -367,14 +329,12 @@ fn run(o: &Opts, known: &accounts::Logins, claimed: &accounts::Logins, scratch: 
         p.reviews,
         p.releases,
         p.hooks,
-        pack.len(),
-        o.plan,
-        o.plan.body_limit()
+        pack.len()
     );
     if !files.is_empty() {
         println!(
             "{}: {} files ({} release assets, {} attachments, {} LFS objects; {blob_bytes} bytes); {} attachment links \
-             rewritten{}. Place each blob a step's blob_files names and set its BlobRef's sites before sending the step",
+             rewritten{}. `import send` uploads each before the step that names it",
             blob_dir.display(),
             files.len(),
             p.assets,
@@ -395,7 +355,7 @@ fn run(o: &Opts, known: &accounts::Logins, claimed: &accounts::Logins, scratch: 
         println!("imported as ghost (no account here): {}", p.ghosts.join(", "));
     }
     if let Some(path) = placed {
-        println!("{}: over INLINE_MAX; place it and set the git step's pack before sending it", path.display());
+        println!("{}: over INLINE_MAX; `import send` uploads it before the git step that names it", path.display());
     }
     Ok(())
 }
@@ -485,7 +445,6 @@ mod tests {
             archive: &archive(&dir, false),
             source: "octo/tool",
             repo: None,
-            plan: Plan::Pro,
             accounts: None,
             claimed: None,
             host: Some("graftyard.test"),
@@ -571,7 +530,6 @@ mod tests {
             archive: &archive(&dir, true),
             source: "octo/tool",
             repo: Some(RepoId(DbId(7))),
-            plan: Plan::Pro,
             accounts: Some(&accounts),
             claimed: None,
             host: Some("graftyard.test"),
@@ -598,24 +556,5 @@ mod tests {
             .collect();
         assert_eq!(names, ["a.png"], "the attachment with its file imports, the other is left out");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn the_preflight_refuses_a_file_over_the_blob_limit_and_takes_one_at_it() {
-        assert!(preflight_file("a", BLOB_MAX.min(100_000_000), Plan::Pro).is_ok());
-        let e = preflight_file("attachments/x/a.bin", 100_000_001, Plan::Pro).unwrap_err();
-        assert!(e.contains("attachments/x/a.bin") && e.contains("F256"), "{e}");
-        assert!(preflight_file("a", BLOB_MAX, Plan::Enterprise).is_ok());
-        assert!(preflight_file("a", BLOB_MAX + 1, Plan::Enterprise).is_err(), "BLOB_MAX holds on every plan");
-    }
-
-    #[test]
-    fn the_preflight_refuses_a_pack_over_the_plan_limit_and_takes_one_at_it() {
-        assert!(preflight(100_000_000, Plan::Pro).is_ok());
-        let e = preflight(100_000_001, Plan::Pro).unwrap_err();
-        assert!(e.contains("Pro") && e.contains("100000000"), "{e}");
-        assert!(preflight(100_000_001, Plan::Business).is_ok());
-        assert!(preflight(200_000_001, Plan::Business).is_err());
-        assert!(preflight(4_000_000_000, Plan::Enterprise).is_ok());
     }
 }

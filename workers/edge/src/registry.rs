@@ -421,7 +421,7 @@ async fn finish(
 }
 
 /// The tee's part size: `PART_BYTES` rounded down to a whole number of SHA-256 blocks, at least R2's 5 MiB minimum.
-fn part_size(c: &Ctx<'_>) -> usize {
+pub(crate) fn part_size(c: &Ctx<'_>) -> usize {
     (c.cfg.part.max(5 << 20)) / 64 * 64
 }
 

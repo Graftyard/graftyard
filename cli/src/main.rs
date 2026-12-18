@@ -338,8 +338,7 @@ enum RestoreCmd {
 enum ImportCmd {
     /// Maps one repository of a `ghe-migrator` archive, its users, orgs, teams and keys into request files, in stages:
     /// login claims, then the accounts and the repository's create, then (with --repo) the owner's teams and
-    /// `legacy_id` rows and the repository's import steps. Checks the install's plan against the pack first. Creates
-    /// nothing in Cloudflare.
+    /// `legacy_id` rows and the repository's import steps. Creates nothing in Cloudflare.
     Ghes {
         /// The archive: the tar.gz `ghe-migrator export` writes.
         archive: PathBuf,
@@ -350,9 +349,6 @@ enum ImportCmd {
         /// created beforehand); without it the run writes the claims or the accounts stage.
         #[arg(long)]
         repo: Option<i64>,
-        /// The install's zone plan: pro, business or enterprise.
-        #[arg(long, default_value = "pro")]
-        plan: String,
         /// JSON `{"login": account id}` for the archive's users and orgs that already have accounts here, which the
         /// import maps to instead of creating.
         #[arg(long)]
@@ -372,7 +368,8 @@ enum ImportCmd {
         out: PathBuf,
     },
     /// Signs one of `import ghes`'s request files with the customer key and sends it to the edge's import route: the
-    /// files its steps name first, then its requests in order. Rerun after a failure; requests already committed join.
+    /// files and packs its steps name first, uploaded in pieces, then its requests in order. Rerun after a failure;
+    /// requests already committed join, and an upload goes on from where the edge's ends.
     Send {
         /// The request file, such as import/requests.json.
         file: PathBuf,
@@ -1438,12 +1435,11 @@ fn run(cli: Cli) -> Res<()> {
                 },
             )
         }
-        Cmd::Import { cmd: ImportCmd::Ghes { archive, source, repo, plan, accounts, claimed, host, strict, out } } => {
+        Cmd::Import { cmd: ImportCmd::Ghes { archive, source, repo, accounts, claimed, host, strict, out } } => {
             import::ghes(&import::Opts {
                 archive: &archive,
                 source: &source,
                 repo: repo.map(|r| graftyard_types::RepoId(graftyard_types::DbId(r))),
-                plan: import::parse_plan(&plan)?,
                 accounts: accounts.as_deref(),
                 claimed: claimed.as_deref(),
                 host: host.as_deref(),

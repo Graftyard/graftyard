@@ -1147,3 +1147,50 @@ fn a_real_ghes_export_maps_and_comes_back() {
         }
     }
 }
+
+/// F256: a pack over `INLINE_MAX` is placed by the import route's upload and the git step names it as a
+/// `PackRef::Stored`, which the step commits like an inline one: the refs move, the shards' catch-up finds the pack in
+/// the entry (`packs_of`), and the leader keeps it with the step's files for its `Committed` markers (`marked`).
+#[test]
+fn a_git_step_naming_a_stored_pack_commits_and_keeps_it_for_the_markers() {
+    let mut w = world();
+    let first = Index(w.repo.members[0].last_index().0 + 1);
+    let stored = PackRef::Stored {
+        id: graftyard_git::PackId(Ulid(77 << 80)),
+        checksum: Digest([5; 32]),
+        bytes: graftyard_git::INLINE_MAX as u64 + 1,
+        sites: graftyard_types::SiteSet::of([SiteId(0), SiteId(1)]),
+    };
+    let mut g = git();
+    g.pack = Some(stored.clone());
+    let p = plan(&archive(), SRC, REPO, Ulid(77), &Who, g, Some(HERE), 8).expect("the archive maps");
+    let mut cmds = Vec::new();
+    for b in p.steps {
+        let request = w.rid();
+        let c = RepoCmd::Import(ImportCmd { batch: b, request });
+        w.commit(c.clone()).expect("each step commits");
+        cmds.push(c);
+    }
+    let git_step = cmds
+        .iter()
+        .find(|c| matches!(c, RepoCmd::Import(i) if i.batch.items.iter().any(|it| matches!(it.event, RepoEvent::Refs { .. }))))
+        .expect("a git step");
+    let l = w.repo.leader();
+    let last = w.repo.members[l.0 as usize].last_index();
+    let named: Vec<PackRef> = entries(&w, first, last)
+        .iter()
+        .flat_map(|e| match &e.body {
+            EntryBody::Events(evs) => graftyard_git::repo::packs_of(evs),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(named, std::slice::from_ref(&stored), "the committed entry names the stored pack");
+    assert_eq!(w.get("refs/heads/main"), Some(oid(30)), "the refs moved");
+    let RepoCmd::Import(kept) = git_step.marked().expect("the leader keeps the stored pack") else { unreachable!() };
+    assert!(
+        kept.batch.items.iter().all(|i| matches!(&i.event, RepoEvent::Refs { pack: Some(p), .. } if *p == stored)),
+        "only the git step's Refs, with its pack"
+    );
+    let files = cmds.iter().filter_map(RepoCmd::marked).count();
+    assert!(files >= 2, "the steps with files are kept too: {files}");
+}

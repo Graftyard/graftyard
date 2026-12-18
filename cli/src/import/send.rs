@@ -1,7 +1,10 @@
 //! `graftyard import send <file>` (`design/DESIGN.md`, "Install operations", Import; `decisions/DECISIONS.md`,
 //! "`import-route`"): signs one of `graftyard import ghes`'s request files with the customer key and sends it to the
-//! edge's `POST /api/graftyard/v1/release/import`, the files its steps name first, then the requests in pages of at
-//! most `IMPORT_PAGE_MAX` and `IMPORT_PAGE_BYTES`, in file order. Each run signs anew; the edge draws every request's
+//! edge's `POST /api/graftyard/v1/release/import`, the files and packs its steps name first, then the requests in pages
+//! of at most `IMPORT_PAGE_MAX` and `IMPORT_PAGE_BYTES`, in file order. Each file and each pack over `INLINE_MAX` (a git
+//! step's `pack_file`, which the signed file names with its step's position) goes in upload calls of at most
+//! `UPLOAD_PIECE` bytes each, read from disk a piece at a time, so neither the plan's request body limit nor `BLOB_MAX`
+//! bounds it (F256); a rerun goes on from where the edge's upload ends (its 409 names the offset). Each run signs anew; the edge draws every request's
 //! id from the requests and their positions, so a rerun after a failure joins what the earlier run committed. Writes
 //! each request's answer, in file order, to `--out`, with the requests' digest and, once every request has an answer,
 //! when the send completed.
@@ -22,6 +25,10 @@ use sha2::Digest as _;
 use crate::config::{InstallToml, Res, hex, now, read_private_key};
 
 pub const IMPORT_PATH: &str = "/api/graftyard/v1/release/import";
+/// The most bytes of a file or pack one upload call carries [guess: under every plan's 100 MB body limit and the
+/// edge's 90% cap, and well over the edge's 16 MiB part so each call puts several parts]. `GRAFTYARD_UPLOAD_PIECE`
+/// sets another, for an edge whose `EDGE_CAP_BYTES` is lower (`tests/importbed`).
+pub const UPLOAD_PIECE: u64 = 64 << 20;
 /// One call's wait: up to `IMPORT_PAGE_MAX` commits in turn, each up to the lookup's two `LOOKUP_FOR` [guess].
 const CALL_FOR: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -59,6 +66,71 @@ fn blobs(dir: &Path, reqs: &[Value]) -> Res<Vec<(RepoId, Digest, PathBuf)>> {
         }
     }
     Ok(out)
+}
+
+/// The packs the git steps name (`pack_file`, beside the request file): each one's repository, its step's position,
+/// its SHA-256 (read from disk a piece at a time) and path.
+fn packs(dir: &Path, reqs: &[Value]) -> Res<Vec<(RepoId, u32, Digest, PathBuf)>> {
+    let mut out = Vec::new();
+    for (k, r) in reqs.iter().enumerate() {
+        let Some(f) = r.get("pack_file") else { continue };
+        let Ok(ChainId::Repo(repo)) = serde_json::from_value::<ChainId>(r["chain"].clone()) else {
+            return Err(format!("request {k} names a pack but is not on a repository chain"));
+        };
+        let path = dir.join(f.as_str().ok_or_else(|| format!("request {k}: pack_file is not a path"))?);
+        out.push((repo, k as u32, sha256_file(&path)?, path));
+    }
+    Ok(out)
+}
+
+fn sha256_file(path: &Path) -> Res<Digest> {
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut h = sha2::Sha256::new();
+    std::io::copy(&mut f, &mut h).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Digest(h.finalize().into()))
+}
+
+/// Sends one file or pack to `url` (`?repo=N`) in upload calls of at most `piece` bytes, from where the edge's upload
+/// ends; the last call's answer.
+fn upload(
+    agent: &ureq::Agent,
+    url: &str,
+    signed: &[u8],
+    repo: RepoId,
+    sha: Digest,
+    path: &Path,
+    piece: u64,
+) -> Res<Value> {
+    use std::io::{Read as _, Seek as _};
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let total = f.metadata().map_err(|e| format!("{}: {e}", path.display()))?.len();
+    let mut at = 0u64;
+    let mut restarts = 0;
+    loop {
+        let n = piece.min(total - at);
+        let end = at + n == total;
+        let mut body = (signed.len() as u32).to_be_bytes().to_vec();
+        body.extend_from_slice(signed);
+        f.seek(std::io::SeekFrom::Start(at)).map_err(|e| format!("{}: {e}", path.display()))?;
+        (&mut f).take(n).read_to_end(&mut body).map_err(|e| format!("{}: {e}", path.display()))?;
+        let u = format!(
+            "{url}?repo={}&sha256={}&bytes={total}&at={at}{}",
+            repo.0.0,
+            sha.hex(),
+            if end { "&end=1" } else { "" }
+        );
+        let (status, v) = post(agent, &u, Body::Bytes(&body))?;
+        match status {
+            200 => return Ok(v),
+            202 => at = v["at"].as_u64().ok_or_else(|| format!("{}: 202 with no offset: {v}", path.display()))?,
+            // The edge's upload ends elsewhere: an earlier run's, or none. Go on from there.
+            409 if restarts < 3 => {
+                at = v["at"].as_u64().ok_or_else(|| format!("{}: 409 with no offset: {v}", path.display()))?;
+                restarts += 1;
+            }
+            _ => return Err(format!("placing {} from byte {at}: {status} {v}", path.display())),
+        }
+    }
 }
 
 /// The requests from `from` that fit one call: at most `IMPORT_PAGE_MAX`, and `IMPORT_PAGE_BYTES` of text unless one
@@ -107,6 +179,7 @@ pub fn send(config: &Path, o: &SendOpts) -> Res<()> {
     let texts = texts(&reqs);
     let dir = o.file.parent().unwrap_or(Path::new("."));
     let files = blobs(dir, &reqs)?;
+    let pack_files = packs(dir, &reqs)?;
     let name = o.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let file = ImportFile {
         install: anchor.install,
@@ -114,6 +187,7 @@ pub fn send(config: &Path, o: &SendOpts) -> Res<()> {
         name: name.clone(),
         requests: texts.iter().map(|t| request_digest(t.as_bytes())).collect(),
         blobs: files.iter().map(|(r, d, _)| (*r, *d)).collect(),
+        packs: pack_files.iter().map(|(r, k, d, _)| (*r, *k, *d)).collect(),
     };
     let signed = file.sign(&seed);
     let digest = file.digest().hex();
@@ -134,17 +208,20 @@ pub fn send(config: &Path, o: &SendOpts) -> Res<()> {
     let to = o.to.unwrap_or(reqs.len()).min(reqs.len());
     // The files every step up to `to` names, before any step: the edge refuses a step whose file no bucket holds.
     let wanted: BTreeSet<(RepoId, Digest)> = blobs(dir, &reqs[..to])?.into_iter().map(|(r, d, _)| (r, d)).collect();
-    for (repo, oid, path) in files.iter().filter(|(r, d, _)| wanted.contains(&(*r, *d))) {
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut body = (signed.len() as u32).to_be_bytes().to_vec();
-        body.extend_from_slice(&signed);
-        body.extend_from_slice(&bytes);
-        let (status, v) = post(&agent, &format!("{url}?repo={}", repo.0.0), Body::Bytes(&body))?;
-        if status != 200 {
-            write(&placed, &outcomes)?;
-            return Err(format!("placing {}: {status} {v}", path.display()));
-        }
-        placed.insert(oid.hex(), v["blob"].clone());
+    let piece = std::env::var("GRAFTYARD_UPLOAD_PIECE").ok().and_then(|v| v.parse().ok()).unwrap_or(UPLOAD_PIECE);
+    let sent = files
+        .iter()
+        .filter(|(r, d, _)| wanted.contains(&(*r, *d)))
+        .map(|(r, d, p)| (*r, *d, p, "blob"))
+        .chain(pack_files.iter().filter(|(_, k, _, _)| (*k as usize) < to).map(|(r, _, d, p)| (*r, *d, p, "pack")));
+    for (repo, oid, path, what) in sent {
+        match upload(&agent, &url, &signed, repo, oid, path, piece) {
+            Ok(v) => placed.insert(oid.hex(), v[what].clone()),
+            Err(e) => {
+                write(&placed, &outcomes)?;
+                return Err(e);
+            }
+        };
     }
     let mut from = 0;
     while from < to {
@@ -256,14 +333,16 @@ mod tests {
         send(&config, &opts).unwrap();
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 3);
-        assert!(seen[0].0.starts_with(&format!("POST {IMPORT_PATH}?repo=7 ")), "{}", seen[0].0);
-        // The file call: the signed file's length, the signed file, the bytes.
+        let sum5 = Digest(sha2::Sha256::digest(b"apng!").into()).hex();
+        let call = format!("POST {IMPORT_PATH}?repo=7&sha256={sum5}&bytes=5&at=0&end=1 ");
+        assert!(seen[0].0.starts_with(&call), "{}", seen[0].0);
+        // The upload call: the signed file's length, the signed file, the bytes.
         let b = &seen[0].1;
         let n = u32::from_be_bytes(b[..4].try_into().unwrap()) as usize;
         assert_eq!(&b[4 + n..], b"apng!");
         let f = ImportFile::verify(&b[4..4 + n], &graftyard_release::public_key(&SEED)).unwrap();
         assert_eq!(f.blobs, vec![(RepoId(DbId(7)), Digest(sha2::Sha256::digest(b"apng!").into()))]);
-        assert_eq!(f.name, "requests.json");
+        assert_eq!((f.name.as_str(), f.packs.len()), ("requests.json", 0), "a file with no pack signs none");
         let pages: Vec<Value> = seen[1..].iter().map(|(_, b)| serde_json::from_slice(b).unwrap()).collect();
         assert_eq!((pages[0]["from"].as_u64(), pages[1]["from"].as_u64()), (Some(0), Some(32)));
         let all: Vec<&str> =
@@ -278,6 +357,68 @@ mod tests {
         let out: Value = serde_json::from_slice(&std::fs::read(dir.join("requests.sent.json")).unwrap()).unwrap();
         assert_eq!(out["outcomes"].as_array().unwrap().len(), 40);
         assert_eq!((out["digest"].as_str(), out["completed"].is_u64()), (Some(f.digest().hex().as_str()), true));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A git step's pack over `INLINE_MAX` is signed with its step's position and uploaded in pieces read from disk
+    /// before any request, each piece from where the edge's upload ends: a 409 naming another offset moves the next
+    /// piece there, so a rerun after a failure sends only the rest.
+    #[test]
+    fn a_pack_goes_signed_for_its_step_in_pieces_from_where_the_edge_upload_ends() {
+        let dir = scratch();
+        let config = install(&dir);
+        let pack: Vec<u8> = (0..2_500u32).map(|i| (i * 7) as u8).collect();
+        std::fs::write(dir.join("o_r.pack"), &pack).unwrap();
+        let sha = Digest(sha2::Sha256::digest(&pack).into());
+        let reqs = vec![
+            json!({ "chain": "repo:7", "op": "Import", "cmd": { "k": 0 } }),
+            json!({ "chain": "repo:7", "op": "Import", "cmd": { "k": 1 }, "pack_file": "o_r.pack" }),
+        ];
+        let file = dir.join("requests.json");
+        std::fs::write(&file, serde_json::to_string(&reqs).unwrap()).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        // An earlier run's upload holds the first 1,000 bytes, so the edge answers a piece from 0 with 409.
+        let (url, _rx) = serve(6, move |s| {
+            log.lock().unwrap().push((s.line.clone(), s.body.clone()));
+            let Some(q) = s.line.split(' ').nth(1).and_then(|p| p.split_once("&at=")) else {
+                return (200, json!({ "outcomes": [{ "done": { "ok": {} } }, { "done": { "ok": {} } }] }).to_string());
+            };
+            let from: u64 = q.1.split('&').next().unwrap().parse().unwrap();
+            let n = (s.body.len() - 4 - u32::from_be_bytes(s.body[..4].try_into().unwrap()) as usize) as u64;
+            match (from, q.1.contains("&end=1")) {
+                (0, _) => (409, json!({ "at": 1000 }).to_string()),
+                (_, false) => (202, json!({ "at": from + n }).to_string()),
+                (_, true) => (200, json!({ "pack": { "bytes": from + n } }).to_string()),
+            }
+        });
+        // Pieces of 1,024: 0 (refused, 409 at 1,000), then 1,000 and 2,024 to the end.
+        let agent = ureq::AgentBuilder::new().build();
+        let signed = b"signed file".to_vec();
+        let v =
+            upload(&agent, &format!("{url}{IMPORT_PATH}"), &signed, RepoId(DbId(7)), sha, &dir.join("o_r.pack"), 1024);
+        assert_eq!(v.unwrap()["pack"]["bytes"], json!(2500));
+        let calls: Vec<(String, Vec<u8>)> = seen.lock().unwrap().drain(..).collect();
+        let at: Vec<&str> =
+            calls.iter().map(|(l, _)| l.split("&at=").nth(1).unwrap().split(' ').next().unwrap()).collect();
+        assert_eq!(at, ["0", "1000", "2024&end=1"], "a 409 moves the next piece to the edge's offset");
+        assert!(calls[0].0.contains(&format!("?repo=7&sha256={}&bytes=2500&", sha.hex())), "{}", calls[0].0);
+        for ((_, b), from) in calls.iter().zip([0usize, 1000, 2024]) {
+            assert_eq!(&b[..4 + signed.len()], [&(signed.len() as u32).to_be_bytes()[..], &signed].concat());
+            assert_eq!(&b[4 + signed.len()..], &pack[from..(from + 1024).min(2500)], "the piece from byte {from}");
+        }
+        // `send` signs the pack with its step's position and uploads it (from 0, then from the 409's 1,000, whole)
+        // before the requests.
+        let opts = SendOpts { file: &file, key: &dir.join("customer.key"), edge: Some(&url), to: None, out: None };
+        send(&config, &opts).unwrap();
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        let b = &calls[0].1;
+        let n = u32::from_be_bytes(b[..4].try_into().unwrap()) as usize;
+        let f = ImportFile::verify(&b[4..4 + n], &graftyard_release::public_key(&SEED)).unwrap();
+        assert_eq!(f.packs, vec![(RepoId(DbId(7)), 1, sha)]);
+        assert!(calls[1].0.contains("&at=1000&end=1 "), "{}", calls[1].0);
+        assert!(calls[2].0.starts_with(&format!("POST {IMPORT_PATH} ")), "then the requests: {}", calls[2].0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

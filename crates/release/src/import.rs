@@ -6,8 +6,11 @@
 //! sent again, whole or in part, joins each committed row instead of committing it again.
 //!
 //! Stored form: `b"graftyard/import-file/1"`, the install's ULID (16 bytes, big-endian), the signing time (u64 ms),
-//! the file's name (u16 length, UTF-8), a count (u32) and each request's SHA-256 (32 bytes), then the customer key's
-//! Ed25519 signature (64 bytes) over everything before it.
+//! the file's name (u16 length, UTF-8), a count (u32) and each request's SHA-256 (32 bytes), a count (u32) and each
+//! file's repository (i64) and SHA-256, then the customer key's Ed25519 signature (64 bytes) over everything before it.
+//! A file whose git steps name packs (`ImportFile::packs`) is `b"graftyard/import-file/2"`, with a count (u32) and each
+//! pack's repository (i64), its step's position (u32) and its SHA-256 after the files. A file that names no pack keeps
+//! the `/1` form byte for byte, so every file signed before packs still verifies.
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use graftyard_types::{DbId, Digest, RepoId, Timestamp, Ulid};
@@ -16,6 +19,8 @@ use sha2::Digest as _;
 use crate::{InstallId, KeyId};
 
 pub const IMPORT_DOMAIN: &[u8] = b"graftyard/import-file/1";
+/// The domain of a file that signs packs (`ImportFile::packs`).
+pub const IMPORT_DOMAIN_PACKS: &[u8] = b"graftyard/import-file/2";
 /// The domain of a file's digest and of the request ids drawn from it.
 pub const IMPORT_RID_DOMAIN: &[u8] = b"graftyard/import-rid/1";
 /// How long after its signing the edge takes a file: half of `graftyard_raft::REQUEST_RETENTION` (48 h), so every
@@ -45,6 +50,9 @@ pub struct ImportFile {
     pub requests: Vec<Digest>,
     /// Each file a request names, by its repository and SHA-256.
     pub blobs: Vec<(RepoId, Digest)>,
+    /// Each pack over `INLINE_MAX` a git step names (`pack_file`): its repository, the step's position, and the pack's
+    /// SHA-256. The import route uploads only these, and fills only that step with one.
+    pub packs: Vec<(RepoId, u32, Digest)>,
 }
 
 /// The SHA-256 of one request's JSON text.
@@ -55,7 +63,7 @@ pub fn request_digest(text: &[u8]) -> Digest {
 impl ImportFile {
     /// The bytes the signature covers.
     pub fn signed_bytes(&self) -> Vec<u8> {
-        let mut out = IMPORT_DOMAIN.to_vec();
+        let mut out = if self.packs.is_empty() { IMPORT_DOMAIN } else { IMPORT_DOMAIN_PACKS }.to_vec();
         out.extend_from_slice(&self.install.0.0.to_be_bytes());
         out.extend_from_slice(&self.issued.0.to_be_bytes());
         out.extend_from_slice(&(self.name.len() as u16).to_be_bytes());
@@ -68,6 +76,14 @@ impl ImportFile {
         for (r, d) in &self.blobs {
             out.extend_from_slice(&r.0.0.to_be_bytes());
             out.extend_from_slice(&d.0);
+        }
+        if !self.packs.is_empty() {
+            out.extend_from_slice(&(self.packs.len() as u32).to_be_bytes());
+            for (r, k, d) in &self.packs {
+                out.extend_from_slice(&r.0.0.to_be_bytes());
+                out.extend_from_slice(&k.to_be_bytes());
+                out.extend_from_slice(&d.0);
+            }
         }
         out
     }
@@ -86,7 +102,11 @@ impl ImportFile {
         let sig = ed25519_dalek::Signature::from_bytes(bytes[body.len()..].try_into().expect("64 bytes"));
         let vk = VerifyingKey::from_bytes(&customer.0).map_err(|_| "not an Ed25519 key")?;
         vk.verify_strict(body, &sig).map_err(|_| "the customer key's signature does not verify")?;
-        let rest = body.strip_prefix(IMPORT_DOMAIN).ok_or("not a graftyard/import-file/1")?;
+        let (rest, packed) = match (body.strip_prefix(IMPORT_DOMAIN), body.strip_prefix(IMPORT_DOMAIN_PACKS)) {
+            (Some(r), _) => (r, false),
+            (_, Some(r)) => (r, true),
+            _ => return Err("not a graftyard/import-file/1 or /2".into()),
+        };
         let take = |r: &mut &[u8], n: usize| -> Result<Vec<u8>, String> {
             let (a, b) = r.split_at_checked(n).ok_or("truncated")?;
             *r = b;
@@ -103,19 +123,36 @@ impl ImportFile {
         }
         let requests = take(&mut r, n * 32)?.as_chunks::<32>().0.iter().map(|c| Digest(*c)).collect();
         let b = u32::from_be_bytes(take(&mut r, 4)?.try_into().expect("4")) as usize;
-        if r.len() != b * 40 {
-            return Err(format!("{b} files in {} bytes", r.len()));
+        let files =
+            take(&mut r, b.checked_mul(40).ok_or("too many files")?).map_err(|_| format!("{b} files, truncated"))?;
+        let repo = |c: &[u8]| RepoId(DbId(i64::from_be_bytes(c[..8].try_into().expect("8"))));
+        let blobs =
+            files.as_chunks::<40>().0.iter().map(|c| (repo(c), Digest(c[8..].try_into().expect("32")))).collect();
+        let mut packs = Vec::new();
+        if packed {
+            let n = u32::from_be_bytes(take(&mut r, 4)?.try_into().expect("4")) as usize;
+            let all = take(&mut r, n.checked_mul(44).ok_or("too many packs")?)
+                .map_err(|_| format!("{n} packs, truncated"))?;
+            packs = all
+                .as_chunks::<44>()
+                .0
+                .iter()
+                .map(|c| {
+                    (
+                        repo(c),
+                        u32::from_be_bytes(c[8..12].try_into().expect("4")),
+                        Digest(c[12..].try_into().expect("32")),
+                    )
+                })
+                .collect();
+            if packs.is_empty() {
+                return Err("a graftyard/import-file/2 that names no pack".into());
+            }
         }
-        let blobs = r
-            .as_chunks::<40>()
-            .0
-            .iter()
-            .map(|c| {
-                let repo = RepoId(DbId(i64::from_be_bytes(c[..8].try_into().expect("8"))));
-                (repo, Digest(c[8..].try_into().expect("32")))
-            })
-            .collect();
-        Ok(ImportFile { install, issued, name, requests, blobs })
+        if !r.is_empty() {
+            return Err(format!("{} bytes past the file's end", r.len()));
+        }
+        Ok(ImportFile { install, issued, name, requests, blobs, packs })
     }
 
     /// Whether the edge takes the file now: signed for this install, and no older than `IMPORT_FRESH_MS` nor newer
@@ -157,6 +194,16 @@ impl ImportFile {
         Ulid::new(Timestamp(0), h.finalize()[..10].try_into().expect("10 bytes"))
     }
 
+    /// The pack the file signed for the step at position `k`: its repository and SHA-256.
+    pub fn pack_at(&self, k: usize) -> Option<(RepoId, Digest)> {
+        self.packs.iter().find(|(_, at, _)| *at as usize == k).map(|(r, _, d)| (*r, *d))
+    }
+
+    /// The position of the step whose pack the file signed as (`repo`, `sha256`).
+    pub fn pack_step(&self, repo: RepoId, sha256: Digest) -> Option<usize> {
+        self.packs.iter().find(|(r, _, d)| (*r, *d) == (repo, sha256)).map(|(_, k, _)| *k as usize)
+    }
+
     /// Checks one call's page: `texts` are the requests at `from`, `from + 1`, ..., each the text the file signed
     /// there, at most `IMPORT_PAGE_MAX` of them and `IMPORT_PAGE_BYTES` in all unless there is only one.
     pub fn page(&self, from: usize, texts: &[&[u8]]) -> Result<(), String> {
@@ -191,6 +238,7 @@ mod tests {
             name: "owner.json".into(),
             requests: texts.iter().map(|t| request_digest(t.as_bytes())).collect(),
             blobs: vec![(RepoId(DbId(42)), Digest([3; 32])), (RepoId(DbId(-1)), Digest([4; 32]))],
+            packs: Vec::new(),
         }
     }
 
@@ -208,6 +256,40 @@ mod tests {
         let mut long = b.clone();
         long.insert(b.len() - 64, 0);
         assert!(ImportFile::verify(&long, &public_key(&[9; 32])).is_err(), "trailing bytes");
+    }
+
+    /// A file that names no pack is the `/1` form byte for byte as signed before packs existed, so an earlier file still
+    /// verifies; one that names packs is `/2` and signs each pack's repository, step and SHA-256.
+    #[test]
+    fn a_file_signs_its_packs_and_one_without_keeps_the_first_form() {
+        let one = file(&["a", "b"]);
+        let mut first = IMPORT_DOMAIN.to_vec();
+        first.extend_from_slice(&one.install.0.0.to_be_bytes());
+        first.extend_from_slice(&one.issued.0.to_be_bytes());
+        first.extend_from_slice(&10u16.to_be_bytes());
+        first.extend_from_slice(b"owner.json");
+        first.extend_from_slice(&2u32.to_be_bytes());
+        one.requests.iter().for_each(|d| first.extend_from_slice(&d.0));
+        first.extend_from_slice(&2u32.to_be_bytes());
+        for (r, d) in &one.blobs {
+            first.extend_from_slice(&r.0.0.to_be_bytes());
+            first.extend_from_slice(&d.0);
+        }
+        assert_eq!(one.signed_bytes(), first, "the /1 form as signed before packs");
+        let two = ImportFile { packs: vec![(RepoId(DbId(42)), 1, Digest([5; 32]))], ..one.clone() };
+        let b = two.sign(&[9; 32]);
+        assert!(b.starts_with(IMPORT_DOMAIN_PACKS));
+        assert_eq!(ImportFile::verify(&b, &public_key(&[9; 32])), Ok(two.clone()));
+        assert_eq!((two.pack_at(1), two.pack_at(0)), (Some((RepoId(DbId(42)), Digest([5; 32]))), None));
+        assert_eq!(two.pack_step(RepoId(DbId(42)), Digest([5; 32])), Some(1));
+        assert_eq!(two.pack_step(RepoId(DbId(43)), Digest([5; 32])), None, "another repository's");
+        assert_eq!(two.pack_step(RepoId(DbId(42)), Digest([6; 32])), None, "other bytes");
+        assert_eq!(two.rid(1), one.rid(1), "a pack changes no request id");
+        for at in [b.len() - 64 - 1, b.len() - 64 - 33] {
+            let mut t = b.clone();
+            t[at] ^= 1;
+            assert!(ImportFile::verify(&t, &public_key(&[9; 32])).is_err(), "byte {at} of the pack altered");
+        }
     }
 
     #[test]

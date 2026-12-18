@@ -2994,7 +2994,8 @@ impl Record for RepoCmd {
 impl RepoCmd {
     /// What the committing leader's marker puts read after an `Acked` (`workers/site`, `Family::after_ok`), or `None`
     /// when they put nothing: a push's stored pack ref, without any inline bytes, and the blob an issue command's
-    /// member confirmed, without its reply render. A leader host keeps this with each open ticket in place of the
+    /// member confirmed, without its reply render, and an import step's archive files and stored pack, without its
+    /// other items. A leader host keeps this with each open ticket in place of the
     /// whole command, which held each render and inline pack a second time beside the core's copy
     /// (`tests/m0/results/admitted-bytes.md`).
     pub fn marked(&self) -> Option<RepoCmd> {
@@ -3006,6 +3007,16 @@ impl RepoCmd {
                     crate::issue_ops::call::IssueCall::new(op, c.actor.clone(), c.request, serde_json::Value::Null);
                 slim.confirmed = c.confirmed;
                 Some(RepoCmd::Issue(Box::new(slim)))
+            }
+            RepoCmd::Import(c) => {
+                let keep = |e: &RepoEvent| {
+                    crate::import::blob_of(e).is_some()
+                        || matches!(e, RepoEvent::Refs { pack: Some(PackRef::Stored { .. }), .. })
+                };
+                let items: Vec<_> = c.batch.items.iter().filter(|i| keep(&i.event)).cloned().collect();
+                let batch = crate::import::ImportBatch { import: c.batch.import, step: c.batch.step, items };
+                (!batch.items.is_empty())
+                    .then(|| RepoCmd::Import(crate::import::ImportCmd { batch, request: c.request }))
             }
             _ => None,
         }

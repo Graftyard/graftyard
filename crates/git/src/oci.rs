@@ -8,6 +8,9 @@
 //! client named against the bytes' SHA-256 and completes the parts only when they agree, and only once two buckets in
 //! two regions hold them (`crate::store::durable_sites`) is a `BlobRecord` written at `blob_key`. Only a blob with a
 //! record is served. Generic over `Multipart`, so `mem::MemBucket` tests it natively and `host::R2` runs it on the edge.
+//!
+//! The import route uploads an archive file or a pack the same way (`workers/edge/src/import.rs`, F256): its state
+//! names its own keys (`Keys`) and the completed object's custom metadata, and `finish` writes no registry record.
 
 use graftyard_types::{AccountId, Digest, Region, SiteId};
 use serde::{Deserialize, Serialize};
@@ -113,6 +116,16 @@ pub struct Up {
     pub failed: bool,
 }
 
+/// An upload's own keys, for one that is not the registry's: the state at `state` and its tail at `state` plus
+/// `.tail` in the home bucket, the bytes completing at `data` (an import's `R2Key::Blob` or `R2Key::Pack`), and the
+/// multipart upload id journaled at `journal` in each bucket (an `R2Key::Upload` for a pack, which the sweeper aborts).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keys {
+    pub state: String,
+    pub data: String,
+    pub journal: String,
+}
+
 /// An upload between requests.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UploadState {
@@ -129,6 +142,12 @@ pub struct UploadState {
     /// Bytes in the tail object, past `bytes`.
     pub tail: u64,
     pub ups: Vec<Up>,
+    /// `None` for the registry's keys under `oci/<owner>/`, which `finish` records as a `BlobRecord`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<Keys>,
+    /// The completed object's custom metadata.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meta: Vec<(String, String)>,
 }
 
 impl UploadState {
@@ -144,7 +163,25 @@ impl UploadState {
             h: H0,
             tail: 0,
             ups,
+            keys: None,
+            meta: Vec::new(),
         }
+    }
+
+    fn state_key(&self) -> String {
+        self.keys.as_ref().map_or_else(|| upload_key(self.owner, &self.id), |k| k.state.clone())
+    }
+
+    fn tail_key(&self) -> String {
+        self.keys.as_ref().map_or_else(|| tail_key(self.owner, &self.id), |k| format!("{}.tail", k.state))
+    }
+
+    fn data_key(&self) -> String {
+        self.keys.as_ref().map_or_else(|| data_key(self.owner, &self.id), |k| k.data.clone())
+    }
+
+    fn journal_key(&self) -> String {
+        self.keys.as_ref().map_or_else(|| journal_key(self.owner, &self.id), |k| k.journal.clone())
     }
 
     /// Every byte the upload holds: the client's next chunk starts here.
@@ -181,6 +218,13 @@ pub struct Appended {
     tail: Vec<u8>,
 }
 
+impl Appended {
+    /// The bytes past the last whole part, which `save` keeps as the tail.
+    pub fn tail(&self) -> u64 {
+        self.tail.len() as u64
+    }
+}
+
 /// The buckets an upload is teed to, with their regions, home first.
 pub struct Tee<'a, B> {
     pub buckets: &'a [(SiteId, Region, &'a B)],
@@ -205,12 +249,12 @@ impl<B: Multipart> Tee<'_, B> {
     async fn put_part(&self, st: &mut UploadState, part: &B::Part) -> Result<(), Refused> {
         let n = st.bytes / st.part + 1;
         let n = u16::try_from(n).map_err(|_| Refused::Store("over 65,535 parts".into()))?;
-        let (data, journal) = (data_key(st.owner, &st.id), journal_key(st.owner, &st.id));
+        let (data, journal, meta) = (st.data_key(), st.journal_key(), &st.meta);
         let puts = st.ups.iter().map(|u| async {
             let b = self.bucket(u.site).filter(|_| !u.failed)?;
             let id = match &u.id {
                 Some(id) => id.clone(),
-                None => b.start_upload(&data, &journal, &[]).await.ok()?.ok()?,
+                None => b.start_upload(&data, &journal, meta).await.ok()?.ok()?,
             };
             let etag = b.put_part(&data, &id, n, part).await.ok();
             Some((id, etag))
@@ -239,14 +283,14 @@ impl<B: Multipart> Tee<'_, B> {
     /// Aborts every bucket's multipart upload and deletes the state, the tail and the journals: the end of an upload
     /// that left no blob.
     pub async fn abort(&self, home: &B, st: &UploadState) {
-        let data = data_key(st.owner, &st.id);
+        let data = st.data_key();
         for u in &st.ups {
             if let (Some(id), Some(b)) = (&u.id, self.bucket(u.site)) {
                 let _ = b.abort_upload(&data, id).await;
-                let _ = b.delete(&[journal_key(st.owner, &st.id)]).await;
+                let _ = b.delete(&[st.journal_key()]).await;
             }
         }
-        let _ = home.delete(&[upload_key(st.owner, &st.id), tail_key(st.owner, &st.id)]).await;
+        let _ = home.delete(&[st.state_key(), st.tail_key()]).await;
     }
 
     /// Adds one request body: whole parts go to the buckets as they fill, and what is left past the last one is the
@@ -303,9 +347,9 @@ impl<B: Multipart> Tee<'_, B> {
     pub async fn save(&self, home: &B, st: &mut UploadState, a: &Appended) -> Result<(), StoreError> {
         st.tail = a.tail.len() as u64;
         if !a.tail.is_empty() {
-            home.put(&tail_key(st.owner, &st.id), &a.tail).await?;
+            home.put(&st.tail_key(), &a.tail).await?;
         }
-        home.put(&upload_key(st.owner, &st.id), &serde_json::to_vec(st).expect("state")).await
+        home.put(&st.state_key(), &serde_json::to_vec(st).expect("state")).await
     }
 
     /// The bytes past the last whole part, from the tail object.
@@ -313,7 +357,7 @@ impl<B: Multipart> Tee<'_, B> {
         if st.tail == 0 {
             return Ok(Vec::new());
         }
-        let t = home.get(&tail_key(st.owner, &st.id)).await?.ok_or_else(|| StoreError("the tail is gone".into()))?;
+        let t = home.get(&st.tail_key()).await?.ok_or_else(|| StoreError("the tail is gone".into()))?;
         if t.len() as u64 != st.tail {
             return Err(StoreError("the tail is not the state's length".into()));
         }
@@ -338,7 +382,7 @@ impl<B: Multipart> Tee<'_, B> {
             self.abort(home, st).await;
             return Err(Refused::Digest { got });
         }
-        let (data, journal) = (data_key(st.owner, &st.id), journal_key(st.owner, &st.id));
+        let (data, journal) = (st.data_key(), st.journal_key());
         let mut p = B::Part::with_capacity(a.tail.len());
         p.push(&a.tail);
         let whole = st.bytes == 0;
@@ -347,7 +391,7 @@ impl<B: Multipart> Tee<'_, B> {
                 return (u.site, PutOutcome::Failed(String::new()));
             };
             let r = if whole {
-                match b.put_whole(&data, &p, want, &[]).await {
+                match b.put_whole(&data, &p, want, &st.meta).await {
                     Ok(PutNew::Created) => Ok(()),
                     Ok(PutNew::Exists(_)) => Err(StoreError("the data key exists".into())),
                     Err(e) => Err(e),
@@ -376,6 +420,10 @@ impl<B: Multipart> Tee<'_, B> {
             }
         };
         let record = BlobRecord { key: data, bytes: total, sites: sites.clone() };
+        if st.keys.is_some() {
+            let _ = home.delete(&[st.state_key(), st.tail_key()]).await;
+            return Ok(record);
+        }
         let bytes = serde_json::to_vec(&record).expect("record");
         let mut kept = Vec::new();
         for s in &sites {
@@ -386,7 +434,7 @@ impl<B: Multipart> Tee<'_, B> {
             kept.push((*s, if ok { PutOutcome::Created } else { PutOutcome::Failed(String::new()) }));
         }
         self.held(kept.into_iter())?;
-        let _ = home.delete(&[upload_key(st.owner, &st.id), tail_key(st.owner, &st.id)]).await;
+        let _ = home.delete(&[st.state_key(), st.tail_key()]).await;
         Ok(record)
     }
 
@@ -526,6 +574,39 @@ mod tests {
         let r = block_on(tee.append(&bed.b[0], &mut st, chunks(&body, 100), 2 * PART as u64)).unwrap();
         assert!(matches!(r, Err(Refused::TooLarge(n)) if n == 2 * PART as u64));
         assert!(st.bytes <= 2 * PART as u64, "no part past the cap was put");
+    }
+
+    /// An upload with its own keys (an import's) completes at its data key with its metadata, in parts or whole,
+    /// keeps its state between requests at its state key, and leaves no registry record and nothing of the upload.
+    #[test]
+    fn an_upload_with_its_own_keys_completes_at_its_data_key_with_no_record() {
+        for len in [PART / 2, 3 * PART + 9] {
+            let body = bytes(len, 4);
+            let bed = Bed::new();
+            let bs = bed.tee();
+            let tee = Tee { buckets: &bs, copies: Copies::TwoRegions };
+            let home = &bed.b[0];
+            let mut st = UploadState::new(OWNER, "import", "f1", PART, &[SiteId(0), SiteId(1), SiteId(2)]);
+            let keys =
+                Keys { state: "import/7/f1".into(), data: "blob/7/f1".into(), journal: "import/7/f1.journal".into() };
+            st.keys = Some(keys);
+            st.meta = vec![("chain".into(), "repo:7".into())];
+            let half = len / 2;
+            let a = block_on(tee.append(home, &mut st, chunks(&body[..half], 100), u64::MAX)).unwrap().unwrap();
+            block_on(tee.save(home, &mut st, &a)).unwrap();
+            let mut st: UploadState =
+                serde_json::from_slice(&block_on(home.get("import/7/f1")).unwrap().unwrap()).unwrap();
+            let a = block_on(tee.append(home, &mut st, chunks(&body[half..], 100), u64::MAX)).unwrap().unwrap();
+            let r = block_on(tee.finish(home, &mut st, a, sha(&body))).unwrap();
+            assert_eq!((r.key.as_str(), r.bytes, r.sites.len()), ("blob/7/f1", len as u64, 3));
+            for b in &bed.b {
+                assert_eq!(block_on(b.get("blob/7/f1")).unwrap().as_deref(), Some(&body[..]));
+                let info = block_on(b.head("blob/7/f1")).unwrap().unwrap();
+                assert_eq!(info.meta("chain"), Some("repo:7"), "{len}: the state's metadata");
+                assert_eq!(block_on(b.list("oci/")).unwrap(), Vec::new(), "{len}: no registry record");
+                assert_eq!(block_on(b.list("import/")).unwrap(), Vec::new(), "{len}: no state, tail or journal");
+            }
+        }
     }
 
     /// One bucket failing its parts leaves two in two regions, which is a blob; two failing is a refusal.

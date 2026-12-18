@@ -1632,8 +1632,8 @@ impl Family for Repo {
     }
     /// The committing leader marks the stored pack an ok push names, in each bucket its `sites` names, as
     /// `graftyard_git::mark_committed`, and the blob an ok asset upload or LFS `verify` names, as
-    /// `graftyard_git::blob::mark_blob`, and each archive file an import step names (F254). A push whose every ref was
-    /// refused marks nothing.
+    /// `graftyard_git::blob::mark_blob`, and each archive file and the stored pack an import step names (F254, F256).
+    /// A push whose every ref was refused marks nothing.
     async fn after_ok(
         env: worker::Env,
         chain: ChainId,
@@ -1643,30 +1643,34 @@ impl Family for Repo {
     ) -> usize {
         use git::repo::{RepoCmd, RepoOut};
         let ChainId::Repo(repo) = chain else { return 0 };
-        let mark = match (&cmd, &acked.out) {
+        let (packs, blobs): (Vec<&git::PackRef>, Vec<git::blob::BlobRef>) = match (&cmd, &acked.out) {
             (RepoCmd::Push(p), RepoOut::Push(o)) if o.refs.iter().any(|(_, o)| *o == git::repo::RefOutcome::Ok) => {
                 match &p.pack {
-                    Some(pack @ git::PackRef::Stored { .. }) => Ok(pack),
+                    Some(pack @ git::PackRef::Stored { .. }) => (vec![pack], Vec::new()),
                     _ => return 0,
                 }
             }
             // The blob the member confirmed, whose sites are the buckets that hold it; the edge's names none for a
             // `verify`.
             (RepoCmd::Issue(c), RepoOut::Issue(_)) => match c.confirmed {
-                Some(d) => Err(vec![d.blob()]),
+                Some(d) => (Vec::new(), vec![d.blob()]),
                 None => return 0,
             },
-            // F254: the archive files an import step named, which the driver placed before it sent the step.
+            // F254 and F256: the archive files and the stored pack an import step named, which the driver placed
+            // before it sent the step.
             (RepoCmd::Import(c), RepoOut::Import(o)) if o.changed => {
-                let blobs: Vec<_> =
-                    c.batch.items.iter().filter_map(|i| git::import::blob_of(&i.event).copied()).collect();
-                if blobs.is_empty() {
-                    return 0;
-                }
-                Err(blobs)
+                let events = c.batch.items.iter().map(|i| &i.event);
+                let packs = events.clone().filter_map(|e| match e {
+                    git::repo::RepoEvent::Refs { pack: Some(p @ git::PackRef::Stored { .. }), .. } => Some(p),
+                    _ => None,
+                });
+                (packs.collect(), events.filter_map(|e| git::import::blob_of(e).copied()).collect())
             }
             _ => return 0,
         };
+        if packs.is_empty() && blobs.is_empty() {
+            return 0;
+        }
         let Ok(site) = crate::SiteEnv::read(&env) else { return 1 };
         let buckets: Vec<(graftyard_types::SiteId, git::host::R2)> = site
             .sites
@@ -1675,25 +1679,15 @@ impl Family for Repo {
             .filter_map(|s| env.bucket(&format!("BUCKET_{}", s.id.0)).ok().map(|b| (s.id, git::host::R2(b))))
             .collect();
         let refs: Vec<(graftyard_types::SiteId, &git::host::R2)> = buckets.iter().map(|(s, b)| (*s, b)).collect();
-        match mark {
-            Ok(pack) => {
-                git::mark_committed(
-                    &refs,
-                    network.unwrap_or(graftyard_types::NetworkId::of_root(repo)),
-                    pack,
-                    chain,
-                    acked.index,
-                )
-                .await
-            }
-            Err(blobs) => {
-                let mut failed = 0;
-                for b in &blobs {
-                    failed += git::blob::mark_blob(&refs, repo, b, chain, acked.index).await;
-                }
-                failed
-            }
+        let network = network.unwrap_or(graftyard_types::NetworkId::of_root(repo));
+        let mut failed = 0;
+        for pack in packs {
+            failed += git::mark_committed(&refs, network, pack, chain, acked.index).await;
         }
+        for b in &blobs {
+            failed += git::blob::mark_blob(&refs, repo, b, chain, acked.index).await;
+        }
+        failed
     }
     /// A `Promoted` names its pack too, so the sweeper repairs its marker as any other (`crate::archive`).
     /// A GC run's live and cruft packs too: one whose marker put failed is marked from this row, never taken for an

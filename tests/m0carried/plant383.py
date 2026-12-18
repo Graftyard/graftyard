@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """M7-WP6 (`crates/git/src/import.rs`, `crates/git/src/tiers.rs`, `cli/src/import.rs`; BF-65): the import keeps
 issue numbers and moves the counter past the largest, records a merged pull request with no `Merged` event, fills
-`legacy_id`, refuses events outside the import set, and the plan preflight refuses a pack over the plan's limit. Plants
-383 to 387, and two more for a missing attachment file (skipped, or refused under `--strict`), one mutant at a time; runs the tests that should catch each and restores the file byte for byte. Run from
+`legacy_id`, and refuses events outside the import set. Plants
+383 to 386 (387 dropped), and two more for a missing attachment file (skipped, or refused under `--strict`), one mutant at a time; runs the tests that should catch each and restores the file byte for byte. Run from
 the repository root:
 
     python3 tests/m0carried/plant383.py          # every mutant
@@ -37,10 +37,7 @@ MUTANTS = [
      '                        close_core(w, *n, state);\n                    }\n                }\n                if let Some(top) = top {',
      '                        let _ = state;\n                        close_core(w, *n, PrState::Closed { at: m.at, final_head: capture.head_sha });\n'
      '                    }\n                }\n                if let Some(top) = top {', IMPORT),
-    # 387
-    ("the preflight lets a pack one byte over the plan's limit through", C,
-     '    if pack_bytes > limit {',
-     '    if pack_bytes > limit + 1 {', CLI),
+    # 387 dropped (F256, `import-uploads`): no plan preflight is left to plant; a pack rides the import route in pieces.
     # Added with the lead's ruling on missing attachment files (2026-12-05, branch `m7-import-skip`).
     ("a missing attachment file fails the import again instead of being skipped", 'crates/git/src/migration.rs',
      '            Some(path) if !git.files.contains_key(path) => {',

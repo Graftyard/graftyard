@@ -125,14 +125,17 @@ impl<B: Bucket> BlobStore<'_, B> {
 
     /// LFS `verify`: the blob the transfer placed earlier, as a `DurableBlob` again, once a HEAD of every bucket shows
     /// the key with SHA-256 `oid` and `bytes` in two sites in two regions. A bucket that errs, lacks the key, or holds
-    /// other bytes does not count, so `verify` fails while only one bucket holds the object (BF-25).
+    /// other bytes does not count, so `verify` fails while only one bucket holds the object (BF-25). A multipart copy
+    /// carries no SHA-256 of its own (`ObjectInfo::sha256`), so it counts by its `sha256` custom metadata, which the
+    /// import route's upload writes only on bytes whose SHA-256 it checked before it completed them
+    /// (`crate::oci::Tee::finish`).
     pub async fn confirm(&self, repo: RepoId, oid: Digest, bytes: u64) -> Result<DurableBlob, BlobError> {
         let key = R2Key::Blob { repo, oid }.to_string();
         let mut results = Vec::new();
         for (site, bucket) in self.buckets {
             let region = self.sites.get(*site).ok_or(PlaceError::UnknownSite(*site))?.region;
             let outcome = match bucket.head(&key).await {
-                Ok(Some(o)) if o.sha256 == Some(oid) && o.size == bytes => PutOutcome::ExistedSame,
+                Ok(Some(o)) if sha256_of(&o) == Some(oid) && o.size == bytes => PutOutcome::ExistedSame,
                 Ok(Some(_)) => PutOutcome::ExistedOther,
                 Ok(None) => PutOutcome::Failed("absent".into()),
                 Err(StoreError(e)) => PutOutcome::Failed(e),
@@ -163,6 +166,11 @@ impl<B: Bucket> BlobStore<'_, B> {
         }
         last.map_or(Ok(None), Err)
     }
+}
+
+/// The SHA-256 an object carries: R2's own for a single put, else a multipart copy's `sha256` custom metadata.
+pub fn sha256_of(o: &crate::bucket::ObjectInfo) -> Option<Digest> {
+    o.sha256.or_else(|| o.meta("sha256").and_then(Digest::parse_hex))
 }
 
 /// After `Acked`, the leader puts the blob's create-only `Committed` marker in each bucket its `sites` names, as for a

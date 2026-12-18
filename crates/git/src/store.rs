@@ -174,6 +174,34 @@ impl<B: Bucket> PackStore<'_, B> {
         self.place(p).await
     }
 
+    /// The import route's pack (`workers/edge/src/import.rs`, F256), placed by an upload across requests: the sites
+    /// whose bucket holds `pack/<network>/<id>` with `bytes` and SHA-256 `checksum` (R2's own for a whole put, the
+    /// `sha256` custom metadata for a multipart one, `crate::blob::sha256_of`), once two in two regions do. A bucket
+    /// that errs, lacks the key, or holds other bytes does not count.
+    pub async fn confirm(
+        &self,
+        network: NetworkId,
+        id: PackId,
+        checksum: Digest,
+        bytes: u64,
+    ) -> Result<SiteSet, PlaceError> {
+        let key = R2Key::Pack { network, id }.to_string();
+        let mut results = Vec::new();
+        for (site, bucket) in self.buckets {
+            let region = self.sites.get(*site).ok_or(PlaceError::UnknownSite(*site))?.region;
+            let outcome = match bucket.head(&key).await {
+                Ok(Some(o)) if crate::blob::sha256_of(&o) == Some(checksum) && o.size == bytes => {
+                    PutOutcome::ExistedSame
+                }
+                Ok(Some(_)) => PutOutcome::ExistedOther,
+                Ok(None) => PutOutcome::Failed("absent".into()),
+                Err(StoreError(e)) => PutOutcome::Failed(e),
+            };
+            results.push((*site, region, outcome));
+        }
+        durable_sites(&results, self.copies)
+    }
+
     /// A placed pack's `.idx` beside it in each bucket of `sites`, create-only, with the pack's chain and, for a
     /// promotion, its range as `from` and `to`. Derived: a failed put is not an error.
     async fn put_idx(
@@ -881,6 +909,36 @@ mod tests {
             idx_range: None,
             inline_max: INLINE_MAX,
         }
+    }
+
+    /// The import route's pack counts in a bucket by its size and SHA-256, R2's own or a multipart copy's `sha256`
+    /// metadata, and only two buckets in two regions make it durable.
+    #[test]
+    fn an_uploaded_pack_is_confirmed_by_size_and_sha256_in_two_regions() {
+        let sites = tri();
+        let (a, b, c) = (MemBucket::default(), MemBucket::default(), MemBucket::default());
+        let bk = [(SiteId(0), &a), (SiteId(1), &b), (SiteId(2), &c)];
+        let store = PackStore { sites: &sites, buckets: &bk, copies: Copies::TwoRegions };
+        let id = PackId(Ulid(77 << 80));
+        let key = R2Key::Pack { network: NET, id }.to_string();
+        let pack = b"PACK an import's objects";
+        let sum = Digest(Sha256::digest(pack).into());
+        a.plant(&key, pack, Timestamp(1), &[]);
+        assert!(block_on(store.confirm(NET, id, sum, pack.len() as u64)).is_err(), "one bucket");
+        // A multipart copy: no SHA-256 of its own, its `sha256` metadata instead.
+        let meta = [("sha256".to_owned(), sum.hex())];
+        let up = block_on(b.start_upload(&key, "journal", &meta)).unwrap().unwrap();
+        use crate::bucket::{Multipart as _, PartBuf as _};
+        let mut part = crate::mem::MemPart::with_capacity(pack.len());
+        part.push(pack);
+        let etag = block_on(b.put_part(&key, &up, 1, &part)).unwrap();
+        block_on(b.complete_upload(&key, &up, "journal", &[(1, etag)])).unwrap();
+        assert_eq!(block_on(b.head(&key)).unwrap().unwrap().sha256, None, "a multipart copy has no SHA-256 of its own");
+        let held = block_on(store.confirm(NET, id, sum, pack.len() as u64)).unwrap();
+        assert_eq!(held, SiteSet::of([SiteId(0), SiteId(1)]));
+        assert!(block_on(store.confirm(NET, id, sum, pack.len() as u64 + 1)).is_err(), "the size is checked");
+        let other = Digest(Sha256::digest(b"other").into());
+        assert!(block_on(store.confirm(NET, id, other, pack.len() as u64)).is_err(), "the SHA-256 is checked");
     }
 
     #[test]

@@ -202,7 +202,7 @@ impl Config {
 /// Every site's bucket, by its `BUCKET_<n>` binding, which the edge binds for every site of `GRAFTYARD_SITES` in its
 /// own account. An `Https` site, in another account, has no binding and holds no pack this edge writes: a managed
 /// cell's table lists the front's sites that way, for `Names` and `Tokens` only (`design/DESIGN.md`, "Managed cells").
-fn buckets(env: &Env, sites: &SiteTable) -> Result<Vec<(SiteId, R2)>> {
+pub(crate) fn buckets(env: &Env, sites: &SiteTable) -> Result<Vec<(SiteId, R2)>> {
     sites
         .0
         .iter()
@@ -4246,10 +4246,10 @@ where
 /// fails once the pack streams, without a 422 or 429, is `Unavailable`, which the push answers 503 `Retry-After`, as
 /// when every shard failed. Sent to the first shard only, a big push during B0-34's home-shard stall would answer
 /// 503 with the other sites' shards never asked (`tests/am1/results/lm1-memory.md`, round 18c).
-async fn validate_streamed(
+pub(crate) async fn validate_streamed(
     c: &Ctx<'_>,
     repo: &Repo,
-    pack: graftyard_git::PipeReader,
+    pack: impl futures_util::Stream<Item = std::result::Result<Vec<u8>, String>> + 'static,
     tips: &[String],
     detail: &str,
     agent: bool,
