@@ -1,0 +1,14 @@
+{
+ "commands": [
+  "pr close 2"
+ ],
+ "operation": "PullRequestClose",
+ "query": "mutation PullRequestClose($input:ClosePullRequestInput!){closePullRequest(input: $input){pullRequest{id}}}",
+ "user_agent": "GitHub CLI v2.106.0 Agent/amp",
+ "variables": {
+  "input": {
+   "pullRequestId": "PR_1"
+  }
+ },
+ "source": "gh 2.106.0 through tests/oraclebed's HTTPS front (out/exchanges.jsonl), M8-WP4, 2026-12-18; ids are the capture's placeholders"
+}

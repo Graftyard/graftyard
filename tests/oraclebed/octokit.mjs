@@ -25,6 +25,22 @@ await check("users.getAuthenticated", async () => ((await o.rest.users.getAuthen
 await check("repos.get", async () => ((await o.rest.repos.get({ owner, repo })).data.full_name === `${owner}/${repo}` ? null : "full_name"));
 await check("repos.listBranches", async () => ((await o.rest.repos.listBranches({ owner, repo })).data.length ? null : "no branch"));
 await check("repos.getContent", async () => ((await o.rest.repos.getContent({ owner, repo, path: "a" })).data.type === "file" ? null : "not a file"));
+// F372: a branch, the README, a directory, and a file written, updated and deleted through contents.
+await check("repos.getBranch", async () => ((await o.rest.repos.getBranch({ owner, repo, branch: "main" })).data.commit.sha ? null : "sha"));
+// gh.sh pushed `README.md` to main before this oracle runs.
+await check("repos.getReadme", async () => ((await o.rest.repos.getReadme({ owner, repo })).data.path === "README.md" ? null : "path"));
+await check("repos.getContent of the root", async () => (Array.isArray((await o.rest.repos.getContent({ owner, repo, path: "" })).data) ? null : "not a list"));
+await check("repos.createOrUpdateFileContents, update and deleteFile", async () => {
+  const path = "octokit/f.txt";
+  const made = await o.rest.repos.createOrUpdateFileContents({ owner, repo, path, message: "add", content: Buffer.from("one\n").toString("base64") });
+  if (made.status !== 201) return `create ${made.status}`;
+  const got = await o.rest.repos.getContent({ owner, repo, path });
+  if (Buffer.from(got.data.content, "base64").toString() !== "one\n") return "content";
+  const upd = await o.rest.repos.createOrUpdateFileContents({ owner, repo, path, message: "update", content: Buffer.from("two\n").toString("base64"), sha: got.data.sha });
+  if (upd.status !== 200) return `update ${upd.status}`;
+  await o.rest.repos.deleteFile({ owner, repo, path, message: "rm", sha: upd.data.content.sha });
+  try { await o.rest.repos.getContent({ owner, repo, path }); return "still there"; } catch (e) { return e.status === 404 ? null : `status ${e.status}`; }
+});
 const made = [];
 await check("issues.create x35", async () => {
   for (let i = 0; i < 35; i++) made.push((await o.rest.issues.create({ owner, repo, title: `octokit ${i}` })).data.number);

@@ -15,8 +15,9 @@ use graftyard_raft::{EntryBody, Fold, Format, LogEntry, PREV_ZERO, Term, digest}
 use graftyard_types::{AccountId, DbId, Index, RepoId, Tier, Timestamp};
 use serde_json::Value;
 
-/// The newest repository format: M8-WP4's GraphQL lock change and comment edit
-/// (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT`, 32.67), which adds no tag, after M7-WP17's reset
+/// The newest repository format: M8-WP4's GraphQL close and reopen
+/// (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE`, 32.68), which adds no tag, after M8-WP4's GraphQL lock
+/// change and comment edit (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT`, 32.67), which adds no tag, after M7-WP17's reset
 /// (`graftyard_git::repair::REPO_FORMAT_RESET`, 32.66, `Reset` tag 62), after M7-WP17's `RestoredTo` (`graftyard_git::repair::REPO_FORMAT_RESTORE`, 32.65, `RestoredTo` tag 61), after BF-63's child reseed (`graftyard_git::split::REPO_FORMAT_RESEED`, 32.64), which adds
 /// no tag, after M7-WP14's deployments, piece 2 (`graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS`,
 /// 32.63, `Deployment` tag 60), after F324's pending fork's first touch
@@ -35,7 +36,7 @@ use serde_json::Value;
 /// (`graftyard_git::repo::REPO_FORMAT_SITE_ADMIN`, tag 53) and M7-WP12's object GC
 /// (`graftyard_git::gc::REPO_FORMAT_GC`, tag 52). Each takes main's newest plus one when it merges, so this,
 /// `first_version` and the golden rows move with it. 32.40 and 32.42 were retired unused.
-const NEWEST: u16 = graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT.version;
+const NEWEST: u16 = graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE.version;
 
 /// The first format version a kind can be committed at, by wire tag: the version that introduced it
 /// (`crate::repo::RepoEvent`'s comments). Tags 0 to 26, Milestones 1 and 2, from version 1.

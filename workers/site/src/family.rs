@@ -962,6 +962,8 @@ impl Family for Repo {
             git::repair::REPO_FORMAT_RESET,
             // F152, F153: GraphQL's lock change and comment edit, whose payloads only a member of this release renders.
             git::issue_ops::call::REPO_FORMAT_GQL_EDIT,
+            // F371: GraphQL's close and reopen, whose payloads only a member of this release renders.
+            git::issue_ops::call::REPO_FORMAT_GQL_STATE,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).

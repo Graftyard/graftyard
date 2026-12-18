@@ -959,6 +959,125 @@ func handleUIReadme(w http.ResponseWriter, r *http.Request) {
 		"text": string(content)})
 }
 
+// contentsMaxEntries is the most entries a directory's contents answer [doc: GHES 3.22 REST, "Get repository content":
+// "This API has an upper limit of 1,000 files for a directory"].
+const contentsMaxEntries = 1000
+
+// contentEntry is one path of /ui/contents. Content is set only on the file the request names, at most blobMaxBytes
+// (GHES's 1 MB limit for the default media type); a larger one says Large.
+type contentEntry struct {
+	Type    string         `json:"type"`
+	Path    string         `json:"path"`
+	Sha     string         `json:"sha"`
+	Size    int64          `json:"size"`
+	Mode    string         `json:"mode"`
+	Content *[]byte        `json:"content,omitempty"`
+	Large   bool           `json:"large,omitempty"`
+	Target  string         `json:"target,omitempty"`
+	URL     string         `json:"url,omitempty"`
+	Entries []contentEntry `json:"entries,omitempty"`
+}
+
+func contentKind(e treeEntry) string {
+	switch {
+	case e.typ == "tree":
+		return "dir"
+	case e.typ == "commit":
+		return "submodule"
+	case e.mode == "120000":
+		return "symlink"
+	}
+	return "file"
+}
+
+// submoduleURL is the url .gitmodules at commit c gives the submodule at path p, or "".
+func submoduleURL(rp, c, p string) string {
+	out, err := git(rp, nil, nil, "config", "--blob", c+":.gitmodules", "-z", "--get-regexp", `^submodule\..*\.path$`)
+	if err != nil {
+		return ""
+	}
+	for _, rec := range strings.Split(string(out), "\x00") {
+		k, v, _ := strings.Cut(rec, "\n")
+		if v == p {
+			name := strings.TrimSuffix(strings.TrimPrefix(k, "submodule."), ".path")
+			u, _ := git(rp, nil, nil, "config", "--blob", c+":.gitmodules", "--get", "submodule."+name+".url")
+			return strings.TrimSpace(string(u))
+		}
+	}
+	return ""
+}
+
+// handleUIContents is `rest:repos`' contents read (F372): path P at commit C as a file with its bytes, a symlink with
+// its target, a submodule with its url, or a directory ("" the root) with its entries, in ls-tree order. A listing
+// types a submodule "file", as GHES does [doc: GHES 3.22 REST, "Get repository content"]. A path C lacks answers 404
+// that is not "no commit ", so the shard does not catch up for it.
+func handleUIContents(w http.ResponseWriter, r *http.Request) {
+	net, rp, ok := netParam(w, r, true)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	c, p := q.Get("commit"), q.Get("path")
+	if !hexRe.MatchString(c) || !uiPath(p) {
+		fail(w, 400, "bad commit or path")
+		return
+	}
+	l := lock(net)
+	l.RLock()
+	defer l.RUnlock()
+	if commitOf(rp, c) == "" {
+		fail(w, 404, "no commit %s", c)
+		return
+	}
+	e := treeEntry{typ: "tree", path: p}
+	if p != "" {
+		var found bool
+		var err error
+		if e, found, err = entryAt(rp, c, p); err != nil {
+			fail(w, 500, "%v", err)
+			return
+		} else if !found {
+			fail(w, 404, "%s is not a path at %s", p, c)
+			return
+		}
+	}
+	out := contentEntry{Type: contentKind(e), Path: p, Sha: e.oid, Size: e.size, Mode: e.mode}
+	switch out.Type {
+	case "dir":
+		es, err := listDir(rp, c, p)
+		if err != nil {
+			fail(w, 500, "%v", err)
+			return
+		}
+		out.Size, out.Entries = 0, []contentEntry{}
+		for _, x := range es[:min(len(es), contentsMaxEntries)] {
+			kind := contentKind(x)
+			if kind == "submodule" {
+				kind = "file"
+			}
+			out.Entries = append(out.Entries, contentEntry{Type: kind, Path: x.path, Sha: x.oid, Size: x.size, Mode: x.mode})
+		}
+	case "submodule":
+		out.URL = submoduleURL(rp, c, p)
+	case "symlink", "file":
+		if e.size > blobMaxBytes {
+			out.Large = true
+			break
+		}
+		b, err := git(rp, nil, nil, "cat-file", "blob", e.oid)
+		if err != nil {
+			fail(w, 500, "%v", err)
+			return
+		}
+		if out.Type == "symlink" {
+			out.Target = string(b)
+		} else {
+			out.Content = &b
+		}
+	}
+	jsonOut(w, out)
+}
+
 // handleUIBlob is the text of regular file P at commit C, for the Actions trigger's workflow reads.
 func handleUIBlob(w http.ResponseWriter, r *http.Request) {
 	net, rp, ok := netParam(w, r, true)
@@ -1130,6 +1249,10 @@ type objectsReq struct {
 	BaseTree string        `json:"base_tree"`
 	Entries  []objectEntry `json:"entries"`
 	Raw      []byte        `json:"raw"`
+	// Commit, on a tree write, is a commit's raw bytes after its `tree` line: the write then also writes that commit
+	// of the new tree, in the same quarantine, and answers the commit as `oid` and the tree as `tree` (a contents write,
+	// F372).
+	Commit []byte `json:"commit"`
 }
 
 // objectEntry is one entry of a tree write: sha null deletes the path, content writes a blob for it.
@@ -1172,14 +1295,17 @@ func handleObjects(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.RemoveAll(qd)
 	env := []string{"GIT_OBJECT_DIRECTORY=" + qd, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + filepath.Join(rp, "objects")}
-	var id string
+	var id, tree string
 	var listing []byte
 	switch req.Kind {
 	case "blob":
 		id, err = writeObject(rp, env, "blob", req.Content)
 	case "tree":
 		id, err = writeTree(rp, env, qd, req.BaseTree, req.Entries)
-		if err == nil {
+		if err == nil && len(req.Commit) > 0 {
+			tree = id
+			id, err = writeRaw(rp, env, "commit", append([]byte("tree "+tree+"\n"), req.Commit...))
+		} else if err == nil {
 			listing, err = git(rp, env, nil, "ls-tree", "-l", "-z", "--end-of-options", id)
 		}
 	case "commit", "tag":
@@ -1206,7 +1332,11 @@ func handleObjects(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "%v", err)
 		return
 	}
-	jsonOut(w, map[string]any{"oid": id, "pack": pack, "listing": listing})
+	out := map[string]any{"oid": id, "pack": pack, "listing": listing}
+	if tree != "" {
+		out["tree"] = tree
+	}
+	jsonOut(w, out)
 }
 
 // missingObject is an id a write names that the disk does not hold.

@@ -1348,6 +1348,7 @@ async fn commit_issue_rid(
     let rest_edit = matches!(what, What::IssueCommentUpdated { .. } | What::IssueLocked);
     let rest_label = matches!(what, What::LabelUpdated { .. });
     let gql_edit = matches!(&what, What::Graphql { field, .. } if graphql::GQL_EDITS.contains(&field.as_str()));
+    let gql_state = matches!(&what, What::Graphql { field, .. } if graphql::GQL_STATES.contains(&field.as_str()));
     let render =
         Render { host: c.cfg.host.clone(), isolation: false, dir: rd.dir.clone(), what, doc: doc.map(Into::into) };
     // M7-WP13: a site admin whose read went through on an unlock writes as `Actor::SiteAdmin` (32.46), and the leader
@@ -1370,6 +1371,8 @@ async fn commit_issue_rid(
     call.rest_edit = rest_edit && IssueCall::edit_mark(&call.op);
     // 32.67 (F152, F153) for GraphQL's lock change and comment edit, which the edge routes only once it is enabled.
     call.gql_edit = gql_edit && IssueCall::edit_mark(&call.op);
+    // 32.68 (F371) for GraphQL's close and reopen, likewise.
+    call.gql_state = gql_state && IssueCall::state_mark(&call.op);
     // 32.36 (F137) for a REST label update, likewise.
     call.rest_label = rest_label && IssueCall::label_mark(&call.op);
     // Format 32.8, once `FormatsEnable` enabled it, only for a command that can write an agent event: a pull request
@@ -2452,6 +2455,11 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
     let target = target.filter(|_| {
         gql_edit_on || !gq.roots().is_ok_and(|r| r.iter().any(|(f, _)| graphql::GQL_EDITS.contains(&f.as_str())))
     });
+    // F371: `closeIssue`, `reopenIssue`, `closePullRequest` and `reopenPullRequest` likewise, once 32.68 is enabled.
+    let gql_state_on = c.cfg.enabled.contains(&graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE);
+    let target = target.filter(|_| {
+        gql_state_on || !gq.roots().is_ok_and(|r| r.iter().any(|(f, _)| graphql::GQL_STATES.contains(&f.as_str())))
+    });
     // A merge reads only the rows it plans from, and its logins while the git cache plans it: neither needs the
     // other, and only the leader's render reads them (the `Plan::Merge` arm). Every other request reads both tiers
     // and its logins first.
@@ -3250,6 +3258,63 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
             },
             None => rest::commit_not_found(reference),
         },
+        // F372's `rest:repos` contents and `rest:branches`' one-branch read: the path's entry from the git cache at the
+        // ref the fold resolves, a branch's tip commit as `commits/{ref}` reads it.
+        (Method::Get, ["contents", path @ ..]) => {
+            use graftyard_api::contents as k;
+            match k::at(&r, query) {
+                Some((reference, sha)) => {
+                    match contents_entry(c, &rd, sha, &crate::ui::decode(&path.join("/"))).await {
+                        Ok(Some(e)) => k::get(&r, &reference, &e),
+                        Ok(None) => Reply::error(404, "Not Found", k::DOC),
+                        Err(x) => x,
+                    }
+                }
+                None => Reply::error(404, "Not Found", k::DOC),
+            }
+        }
+        (Method::Get, ["readme"]) => {
+            use graftyard_api::contents as k;
+            match k::at(&r, query) {
+                Some((reference, sha)) => {
+                    let q = [("commit", sha.hex()), ("path", String::new())];
+                    match crate::ui::shard_json(c, &rd, "readme", &q).await {
+                        Ok(x) => k::readme(&r, &reference, &x),
+                        Err(x) if x.status == 404 => Reply::error(404, "Not Found", k::README_DOC),
+                        Err(x) => x,
+                    }
+                }
+                None => Reply::error(404, "Not Found", k::README_DOC),
+            }
+        }
+        // `branches/{branch}/protection` and its `required_signatures` are the arms below.
+        (Method::Get, ["branches", branch @ ..])
+            if !branch.is_empty()
+                && !matches!(branch, [.., "protection"] | [.., "protection", "required_signatures"]) =>
+        {
+            let name = crate::ui::decode(&branch.join("/"));
+            let tip = graftyard_git::refs::RefName::parse(format!("refs/heads/{name}").as_bytes())
+                .ok()
+                .and_then(|full| r.ref_value(&full));
+            match tip {
+                Some(sha) => match commit_object(c, &rd.repo, sha).await {
+                    Ok(Some(raw)) => graftyard_api::contents::branch(&r, &name, sha, &raw),
+                    Ok(None) => Reply::error(404, "Branch not found", graftyard_api::contents::BRANCH_DOC),
+                    Err(e) => unavailable(&format!("the git cache: {e}")),
+                },
+                None => Reply::error(404, "Branch not found", graftyard_api::contents::BRANCH_DOC),
+            }
+        }
+        (m @ (Method::Put | Method::Delete), ["contents", path @ ..])
+            if !path.is_empty() && c.cfg.enabled.contains(&graftyard_git::repo::REPO_FORMAT_OBJECTS) =>
+        {
+            let who = match need(&who) {
+                Ok(w) => w,
+                Err(x) => return Ok(x),
+            };
+            let path = crate::ui::decode(&path.join("/"));
+            write_file(c, &rd, &r, &who, &path, &body(req.bytes().await?), m == Method::Delete).await?
+        }
         (Method::Post, ["labels"]) => {
             let who = match need(&who) {
                 Ok(w) => w,
@@ -3718,7 +3783,7 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
                 _ => None,
             };
             match rest::plan_write_ref(&r, reference.as_deref(), &held_body(req, &mut write_body).await?) {
-                Ok((u, force)) => crate::agents::write_ref(c, &rd, &r, &who, u, force).await?,
+                Ok((u, force)) => crate::agents::write_ref(c, &rd, &r, &who, u, force, c.rid).await?,
                 Err(x) => x,
             }
         }
@@ -4128,6 +4193,124 @@ async fn write_object(
         }
         Ok(Ok(PushOutcome::NotLeader(_)) | Err(_)) => unavailable("the repository's group has no leader; retry"),
         Err(e) => unavailable(&format!("the object's pack: {e}")),
+    })
+}
+
+/// Path `path` of commit `sha` as the git cache's `/ui/contents` answers it (F372), `Ok(None)` when the commit holds
+/// no such path.
+async fn contents_entry(
+    c: &Ctx<'_>,
+    rd: &Read,
+    sha: graftyard_git::refs::ObjectId,
+    path: &str,
+) -> std::result::Result<Option<graftyard_api::contents::Entry>, Reply> {
+    match crate::ui::shard_json(c, rd, "contents", &[("commit", sha.hex()), ("path", path.to_owned())]).await {
+        Ok(v) => {
+            serde_json::from_value(v).map(Some).map_err(|e| unavailable(&format!("the git cache's contents: {e}")))
+        }
+        Err(x) if x.status == 404 => Ok(None),
+        Err(x) => Err(x),
+    }
+}
+
+/// F372's `PUT` and `DELETE contents/{path}`: the git cache writes the new tree and its commit on the branch's tip in
+/// one quarantine (`graftyard_api::contents::plan_write`), the pack commits as `rest:git`'s object write does
+/// (`write_object`), and the branch moves from that tip to the commit as `PATCH git/refs` moves it
+/// (`crate::agents::write_ref`), so `decide` checks the caller's Write and the branch's rules. A branch that moved in
+/// between answers 409, as GHES answers a conflict.
+async fn write_file(
+    c: &Ctx<'_>,
+    rd: &Read,
+    r: &View<'_>,
+    who: &Principal,
+    path: &str,
+    body: &Value,
+    delete: bool,
+) -> Result<Reply> {
+    use graftyard_api::contents as k;
+    let doc = if delete { k::DELETE_DOC } else { k::PUT_DOC };
+    let (branch, tip) = match k::write_branch(r, body, doc) {
+        Ok(x) => x,
+        Err(x) => return Ok(x),
+    };
+    let existing = match contents_entry(c, rd, tip, path).await {
+        Ok(e) => e,
+        Err(x) => return Ok(x),
+    };
+    let login = match who.actor {
+        Actor::User(u) | Actor::SiteAdmin(u) => crate::ident::login(c, u.0).await.unwrap_or_default(),
+        Actor::App { app, .. } => bot_login(c, app).await.unwrap_or_default(),
+        Actor::Anonymous => String::new(),
+    };
+    let id = match who.actor {
+        Actor::User(u) | Actor::SiteAdmin(u) => u.0.0.0,
+        Actor::App { app, .. } => app.0.0,
+        Actor::Anonymous => 0,
+    };
+    let fold = match who.actor {
+        Actor::User(u) | Actor::SiteAdmin(u) if body["committer"].is_null() => {
+            match crate::ui::identity_fold(c, u.0).await {
+                Ok(f) => f,
+                Err(e) => return Ok(unavailable(&format!("the caller's identity: {e}"))),
+            }
+        }
+        _ => None,
+    };
+    let email = graftyard_api::git_objects::default_email(fold.as_ref().map(|f| f.email()), id, &login, &c.cfg.host);
+    let writer = graftyard_api::git_objects::Writer { login: &login, email: &email, at: crate::now() };
+    let w = match k::plan_write(path, body, branch, tip, existing.as_ref(), delete, &writer) {
+        Ok(w) => w,
+        Err(x) => return Ok(x),
+    };
+    let mut s = url::form_urlencoded::Serializer::new(String::new());
+    s.append_pair("repo", &rd.repo.id.0.0.to_string());
+    if rd.repo.network().root() != rd.repo.id {
+        s.append_pair("net", &rd.repo.network().0.0.to_string());
+    }
+    let url = format!("https://shard/objects?{}", s.finish());
+    let fail = |e: String| read_failed("the git cache did not answer; retry", &e);
+    let sent = serde_json::to_vec(&w.job)?;
+    let mut res = match crate::shard_read(c, &rd.repo, &url, Method::Post, "version=2", Some(&sent)).await {
+        Ok(res) => res,
+        Err(e) => return Ok(fail(e.to_string())),
+    };
+    let text = res.text().await.unwrap_or_default();
+    match res.status_code() {
+        200 => {}
+        422 => return Ok(Reply::error(422, text.trim(), doc)),
+        s => return Ok(fail(format!("{s} {text}"))),
+    }
+    let out: k::Written = match serde_json::from_str(&text) {
+        Ok(o) => o,
+        Err(e) => return Ok(fail(e.to_string())),
+    };
+    let Some(commit) = graftyard_git::refs::ObjectId::parse_hex(out.oid.as_bytes()) else {
+        return Ok(fail(format!("the git cache's commit id {}", out.oid)));
+    };
+    match crate::commit_objects(c, &rd.repo, who, out.pack.as_deref().unwrap_or_default()).await {
+        Ok(Ok(PushOutcome::Ok(_))) => {}
+        Ok(Ok(PushOutcome::Refused(x))) if x.status == 403 => {
+            return Ok(Reply::error(403, "Resource not accessible by integration", doc));
+        }
+        Ok(Ok(PushOutcome::Refused(x))) => return Ok(crate::agents::ref_refused(x.status, &x.err, doc)),
+        Ok(Ok(PushOutcome::Full(f))) => return Ok(Reply::secondary_rate_limit(f.retry_after_s)),
+        Ok(Ok(PushOutcome::NotLeader(_)) | Err(_)) => {
+            return Ok(unavailable("the repository's group has no leader; retry"));
+        }
+        Err(e) => return Ok(unavailable(&format!("the file's pack: {e}"))),
+    }
+    // Its own request id: under the object write's, the leader would answer this entry with that one's outcome
+    // (`/outcome_by_request`), which moved no ref, as `push_init` found for `auto_init`.
+    let u = graftyard_git::refs::RefUpdate { name: w.branch.clone(), expect: Some(w.tip), new: Some(commit) };
+    let rid = graftyard_types::RequestId(graftyard_types::Ulid::new(crate::now(), crate::rand10()));
+    let moved = crate::agents::write_ref(c, rd, r, who, u, false, rid).await?;
+    // The branch moved since the write read it: GHES's conflict. Any other refusal is the ref write's own.
+    Ok(match moved.status {
+        200 | 201 => k::written(r, path, &w, &out),
+        422 if moved.value()["message"] == "Update is not a fast forward" => {
+            Reply::error(409, &format!("{path} does not match {}", w.tip.hex()), doc)
+        }
+        _ => moved,
     })
 }
 

@@ -12,6 +12,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod contents;
 pub mod deployments;
 pub mod enterprise_admin;
 pub mod environments;

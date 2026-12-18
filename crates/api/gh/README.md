@@ -48,6 +48,10 @@ for `issue unlock`, `issue comment --edit-last` and `issue list -m`: `IssueByNum
 `CommentUpdate-1.json` and `IssueSearch-milestone.json`. `LockLockable-1.json` was never captured, because the capture
 server answered `locked: true`; it is written from gh 2.102.1's `pkg/cmd/issue/lock/lock.go`, and its `source` says so.
 
+M8-WP4 (format 32.68, `decisions/DECISIONS.md`, "`gql-state`") added F371's close and reopen documents, which gh 2.106.0
+sent through `tests/oraclebed`'s HTTPS front for `issue close`, `issue reopen`, `pr close` and `pr reopen`:
+`IssueClose-1.json`, `IssueReopen-1.json`, `PullRequestClose-1.json` and `PullRequestReopen-1.json`.
+
 ## The oracle
 
 `decisions/DECISIONS.md`, "L0-11's oracle is the pinned GHES 3.22 descriptions and github.com", sets the oracle. These

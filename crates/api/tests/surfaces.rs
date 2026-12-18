@@ -2903,6 +2903,69 @@ fn gh_lock_unlock_comment_edit_and_milestone_search_through_its_own_documents() 
     assert_eq!(v["errors"][0]["type"], json!("INVALID_QUERY"), "{v}");
 }
 
+/// F371 (M8-WP4), through gh 2.106.0's own documents: `gh issue close -r "not planned"` sends `closeIssue` with
+/// `stateReason`, `gh issue reopen` sends `reopenIssue`, and `gh pr close` and `gh pr reopen` send `closePullRequest`
+/// and `reopenPullRequest`. Each commits REST's `State` change and renders its payload from `&Acked`; REST reads the
+/// same state and reason. A reader cannot close what another account opened, an issue's id does not name a pull
+/// request, and a `stateReason` outside `IssueClosedStateReason` is refused before anything is planned.
+#[test]
+fn gh_close_and_reopen_issues_and_pulls_through_their_own_documents() {
+    use graftyard_api::rest::get_issue;
+    let mut c = seeded();
+    let (h, dir) = (host(), Dir::new(WRITER));
+    let id = |c: &Chain, ty, n| NodeId::scoped(ty, REPO, c.repo(0, &h, &dir).item(IssueNumber(n)).unwrap().row.id.0);
+    let (issue, pull) = (id(&c, NodeType::Issue, 1).encode(), id(&c, NodeType::PullRequest, 2).encode());
+    let req = |f: &str, input: Value| {
+        let d = doc(f);
+        (d.query.clone(), json!({ "input": input }).as_object().cloned())
+    };
+    let run = |c: &mut Chain, who: i64, f: &str, input: Value| -> Result<Value, IssueErr> {
+        let (q, vars) = req(f, input);
+        let req = Request::parse(&q, vars.clone(), None).unwrap();
+        assert_eq!(route(&req).unwrap(), Some(Target::Id(REPO.0.0)), "{f}");
+        let p = plan(&req, &c.repo(0, &h, &dir)).unwrap();
+        let Plan::Issue(op) = p.plan.clone() else { panic!() };
+        let out = c.commit(who, *op)?;
+        let reply = render(&req, &p, &ack(out), &c.repo(0, &h, &dir));
+        assert!(reply.get("errors").is_none(), "{f}: {reply}");
+        keep(&format!("{f}-m8wp4"), &doc(f), &vars, &reply);
+        Ok(reply)
+    };
+    let rest = |c: &Chain, n: &str| {
+        let v = get_issue(&c.repo(0, &h, &dir), n).value().clone();
+        (v["state"].clone(), v["state_reason"].clone())
+    };
+
+    let reply = run(&mut c, WRITER, "IssueClose-1", json!({ "issueId": issue, "stateReason": "NOT_PLANNED" })).unwrap();
+    assert_eq!(reply["data"]["closeIssue"]["issue"]["id"], json!(issue));
+    assert_eq!(rest(&c, "1"), (json!("closed"), json!("not_planned")));
+    // bob (a reader) opened #1, so he may reopen it; he did not open #2.
+    let reply = run(&mut c, READER, "IssueReopen-1", json!({ "issueId": issue })).unwrap();
+    assert_eq!(reply["data"]["reopenIssue"]["issue"]["id"], json!(issue));
+    assert_eq!(rest(&c, "1"), (json!("open"), json!("reopened")));
+    assert_eq!(
+        run(&mut c, READER, "PullRequestClose-1", json!({ "pullRequestId": pull })).unwrap_err(),
+        IssueErr::Forbidden
+    );
+    let reply = run(&mut c, WRITER, "PullRequestClose-1", json!({ "pullRequestId": pull })).unwrap();
+    assert_eq!(reply["data"]["closePullRequest"]["pullRequest"]["id"], json!(pull));
+    assert_eq!(rest(&c, "2").0, json!("closed"));
+    run(&mut c, WRITER, "PullRequestReopen-1", json!({ "pullRequestId": pull })).unwrap();
+    assert_eq!(rest(&c, "2").0, json!("open"));
+
+    // An issue's id names no pull request, and a pull request's no issue; a bad reason is refused.
+    let r = c.repo(0, &h, &dir);
+    for (f, input, ty) in [
+        ("PullRequestClose-1", json!({ "pullRequestId": issue }), "NOT_FOUND"),
+        ("IssueClose-1", json!({ "issueId": pull }), "NOT_FOUND"),
+        ("IssueClose-1", json!({ "issueId": issue, "stateReason": "WONTFIX" }), "UNPROCESSABLE"),
+    ] {
+        let (q, vars) = req(f, input);
+        let e = plan(&Request::parse(&q, vars, None).unwrap(), &r).unwrap_err();
+        assert_eq!(e["errors"][0]["type"], json!(ty), "{f}: {e}");
+    }
+}
+
 /// Journey 3 (`design/DESIGN.md`, "Commit and read paths"): `gh label create bug` is a `DefineLabel` whose 201 is the
 /// label the leader holds after the entry, a taken name answers gh's `already_exists`, and an issue opened with the
 /// label is in `GET /repos/o/r/issues?labels=bug&sort=updated` from the next read, newest update first.
@@ -4885,4 +4948,148 @@ fn an_imported_ghost_author_renders_ghes_ghost_and_none_stays_null() {
     assert_eq!(v["data"]["repository"]["issue"]["author"]["login"], json!("ghost"), "{v}");
     let named = graftyard_api::hosted::accounts(&c.members[0].core, &c.members[0].meta);
     assert!(!named.contains(&ghost), "no login is read for GHOST");
+}
+
+/// F372 (M8-WP4): `GET contents/{path}` as a file, a directory and a symlink, `GET readme`, `GET branches/{branch}`
+/// with the branch's rule, and `PUT` and `DELETE contents/{path}`'s plans and 201 and 200. Each reply is kept for
+/// `crates/api/gh/validate.py` against GHES 3.22's response schemas.
+#[test]
+fn contents_readme_branch_and_file_writes_render_ghes_shapes() {
+    use graftyard_api::contents::{self as k, Entry, Written};
+    use graftyard_api::git_objects::Writer;
+    let c = seeded();
+    let (h, dir) = (host(), Dir::new(WRITER));
+    let r = c.repo(0, &h, &dir);
+    let api = "https://ghes.example.com/api/v3/repos/o/r";
+    // `?ref=` names the branch; without it the default branch reads.
+    assert_eq!(k::at(&r, "ref=f"), Some(("f".into(), oid(2))));
+    assert_eq!(k::at(&r, ""), Some(("main".into(), oid(1))));
+    assert_eq!(k::at(&r, "ref=nope"), None);
+
+    let blob = "45b983be36b73c0788dc9cbcb76cbb80fc7bb057";
+    let file = Entry {
+        kind: "file".into(),
+        path: "d/a b.txt".into(),
+        sha: blob.into(),
+        size: 3,
+        mode: "100644".into(),
+        content: Some(b"hi\n".to_vec()),
+        ..Entry::default()
+    };
+    let got = k::get(&r, "main", &file);
+    let v = got.value();
+    assert_eq!((got.status, v["type"].clone(), v["content"].clone()), (200, json!("file"), json!("aGkK\n")));
+    assert_eq!(v["url"], json!(format!("{api}/contents/d/a%20b.txt?ref=main")), "a segment is encoded, `/` kept");
+    assert_eq!(v["name"], json!("a b.txt"));
+    assert_eq!(v["download_url"], json!("https://ghes.example.com/o/r/raw/main/d/a%20b.txt"));
+    keep_rest("contents-file", "/repos/{owner}/{repo}/contents/{path}", &got);
+    let large = k::get(&r, "main", &Entry { content: None, large: true, ..file.clone() });
+    assert_eq!(large.status, 403, "over 1 MB is the Git Data API's");
+
+    let dir_entry = Entry {
+        kind: "dir".into(),
+        path: "d".into(),
+        entries: vec![
+            Entry { content: None, ..file.clone() },
+            Entry {
+                kind: "dir".into(),
+                path: "d/e".into(),
+                sha: "a".repeat(40),
+                mode: "040000".into(),
+                ..Entry::default()
+            },
+        ],
+        ..Entry::default()
+    };
+    let got = k::get(&r, "main", &dir_entry);
+    let list = got.value().as_array().unwrap().clone();
+    assert_eq!(list.len(), 2);
+    assert!(list[0].get("content").is_none(), "a listing carries no bytes");
+    assert_eq!((list[1]["type"].clone(), list[1]["size"].clone()), (json!("dir"), json!(0)));
+    assert_eq!(list[1]["git_url"], json!(format!("{api}/git/trees/{}", "a".repeat(40))));
+    assert_eq!(list[1]["download_url"], Value::Null);
+    keep_rest("contents-dir", "/repos/{owner}/{repo}/contents/{path}", &got);
+    let link = Entry { kind: "symlink".into(), path: "l".into(), target: "d/a b.txt".into(), ..file.clone() };
+    let got = k::get(&r, "main", &link);
+    assert_eq!(got.value()["target"], json!("d/a b.txt"));
+    keep_rest("contents-symlink", "/repos/{owner}/{repo}/contents/{path}", &got);
+
+    let got = k::readme(
+        &r,
+        "main",
+        &json!({ "name": "README.md", "path": "README.md", "sha": blob, "size": 3, "text": "hi\n" }),
+    );
+    assert_eq!((got.value()["path"].clone(), got.value()["content"].clone()), (json!("README.md"), json!("aGkK\n")));
+    keep_rest("readme", "/repos/{owner}/{repo}/readme", &got);
+
+    // `seeded` protects main with the `ci` check; `f` has no rule.
+    let raw = format!(
+        "tree {}\nauthor A <a@a> 1700000000 +0000\ncommitter A <a@a> 1700000000 +0000\n\none\n",
+        "b".repeat(40)
+    );
+    let got = k::branch(&r, "main", oid(1), raw.as_bytes());
+    let v = got.value();
+    assert_eq!((v["name"].clone(), v["protected"].clone()), (json!("main"), json!(true)));
+    assert_eq!(v["protection"]["required_status_checks"]["contexts"], json!(["ci"]));
+    assert_eq!(v["commit"]["sha"], json!(oid(1).hex()));
+    keep_rest("branch-protected", "/repos/{owner}/{repo}/branches/{branch}", &got);
+    let got = k::branch(&r, "f", oid(2), raw.as_bytes());
+    assert_eq!(
+        (
+            got.value()["protected"].clone(),
+            got.value()["protection"]["required_status_checks"]["enforcement_level"].clone()
+        ),
+        (json!(false), json!("off"))
+    );
+
+    // `PUT`: a new path is a create (201), its blob id git's own; an existing one needs its sha.
+    let who =
+        Writer { login: "mona", email: "7+mona@users.noreply.ghes.example.com", at: Timestamp(1_700_000_000_000) };
+    let main = name("refs/heads/main");
+    let body = json!({ "message": "add x", "content": "eAo=" });
+    let w = k::plan_write("d/x.txt", &body, main.clone(), oid(1), None, false, &who).unwrap();
+    assert_eq!(w.blob, Some(("587be6b4c3f93f93c489c0111bba5596147a26cb".into(), 2)), "git hash-object of \"x\\n\"");
+    assert_eq!(w.job["base_tree"], json!(oid(1).hex()));
+    let tail = String::from_utf8(graftyard_git::pack::b64::decode(w.job["commit"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(
+        tail,
+        format!(
+            "parent {}\nauthor mona <7+mona@users.noreply.ghes.example.com> 1700000000 +0000\ncommitter mona \
+             <7+mona@users.noreply.ghes.example.com> 1700000000 +0000\n\nadd x",
+            oid(1).hex()
+        )
+    );
+    let out = Written { oid: oid(9).hex(), tree: "c".repeat(40), pack: None };
+    let got = k::written(&r, "d/x.txt", &w, &out);
+    assert_eq!(got.status, 201);
+    assert_eq!(got.value()["content"]["sha"], json!("587be6b4c3f93f93c489c0111bba5596147a26cb"));
+    assert_eq!(got.value()["commit"]["tree"]["sha"], json!("c".repeat(40)));
+    assert_eq!(got.value()["commit"]["parents"][0]["sha"], json!(oid(1).hex()));
+    keep_rest_as("contents-put", "PUT", "/repos/{owner}/{repo}/contents/{path}", &got);
+    let old = Entry { content: None, ..file.clone() };
+    let refuse = |b: Value, e: Option<&Entry>, del: bool| {
+        k::plan_write("d/a b.txt", &b, main.clone(), oid(1), e, del, &who).unwrap_err().status
+    };
+    assert_eq!(refuse(body.clone(), Some(&old), false), 422, "an update without sha");
+    assert_eq!(refuse(json!({ "message": "m", "content": "eAo=", "sha": "0".repeat(40) }), Some(&old), false), 409);
+    assert_eq!(refuse(json!({ "message": "m", "sha": blob }), None, true), 404, "nothing to delete");
+    assert_eq!(refuse(json!({ "content": "eAo=" }), None, false), 422, "no message");
+    let w = k::plan_write(
+        "d/a b.txt",
+        &json!({ "message": "m", "content": "eAo=", "sha": blob }),
+        main.clone(),
+        oid(1),
+        Some(&old),
+        false,
+        &who,
+    )
+    .unwrap();
+    assert_eq!(k::written(&r, "d/a b.txt", &w, &out).status, 200, "an update is 200");
+    // `DELETE`: the entry's sha null; the reply's content is null.
+    let w = k::plan_write("d/a b.txt", &json!({ "message": "rm", "sha": blob }), main, oid(1), Some(&old), true, &who)
+        .unwrap();
+    assert_eq!(w.job["entries"][0]["sha"], Value::Null);
+    let got = k::written(&r, "d/a b.txt", &w, &out);
+    assert_eq!((got.status, got.value()["content"].clone()), (200, Value::Null));
+    keep_rest_as("contents-delete", "DELETE", "/repos/{owner}/{repo}/contents/{path}", &got);
 }

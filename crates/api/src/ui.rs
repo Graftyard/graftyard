@@ -243,7 +243,7 @@ pub fn rest_commits(r: &Repo<'_>, n: &str, shard: &Value, query: &str) -> Reply 
 }
 
 /// A path with each segment percent-encoded, as GHES writes file URLs.
-fn url_path(p: &str) -> String {
+pub(crate) fn url_path(p: &str) -> String {
     p.split('/')
         .map(|s| {
             s.bytes()
