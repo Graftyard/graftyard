@@ -709,6 +709,25 @@ enum ReleaseCmd {
         #[arg(long)]
         entries: Option<PathBuf>,
     },
+    /// Builds and signs a release folder: each `--build <folder>=<dir>` copied under its folder (site, edge, front, ops,
+    /// workflows, vault, mcp, agents-front, controller), `formats.txt`, `release.json` listing every file's SHA-256,
+    /// and `release.sig` under the release key. Prints R, the release id.
+    Build {
+        /// `<folder>=<dir>`, such as `site=workers/site/build`; repeat for each script.
+        #[arg(long = "build", value_parser = parse_build)]
+        builds: Vec<(String, PathBuf)>,
+        /// The formats the release reads, one `family.version` per line in order (`workers/site/formats.txt`).
+        #[arg(long)]
+        formats: PathBuf,
+        #[arg(long)]
+        label: String,
+        /// The release-signing private key: a 64-hex-character seed or a PEM PRIVATE KEY.
+        #[arg(long)]
+        key: PathBuf,
+        /// A new folder.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Reads every committed `Release` entry under an install-scoped export token (`graftyard vault token`) and
     /// writes the file `release roll --entries`, `release entry --entries` and `leave-evaluation` take.
     Entries {
@@ -1166,6 +1185,12 @@ enum PlacementCmd {
     },
 }
 
+fn parse_build(s: &str) -> Res<(String, PathBuf)> {
+    let (folder, dir) =
+        s.split_once('=').ok_or_else(|| format!("{s:?}: <folder>=<dir>, such as site=workers/site/build"))?;
+    Ok((folder.to_owned(), PathBuf::from(dir)))
+}
+
 fn parse_region(s: &str) -> Res<Region> {
     serde_json::from_value(serde_json::Value::String(s.to_ascii_lowercase()))
         .map_err(|_| format!("{s:?} is not a region: enam, wnam, weur, eeur, apac, or oc"))
@@ -1393,6 +1418,9 @@ fn run(cli: Cli) -> Res<()> {
             release::entry(config, &spec, &out, prev.as_deref(), keys.as_deref(), entries.as_deref())
         }
         Cmd::Release { cmd: ReleaseCmd::Post { input, edge } } => release::post(config, &input, edge.as_deref()),
+        Cmd::Release { cmd: ReleaseCmd::Build { builds, formats, label, key, out } } => {
+            release::build(&builds, &formats, &label, &key, &out)
+        }
         Cmd::Release { cmd: ReleaseCmd::Entries { token_file, edge, out } } => {
             release::entries(config, &token_file, edge.as_deref(), &out)
         }

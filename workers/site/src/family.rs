@@ -2615,7 +2615,8 @@ impl Family for Ids {
 
 #[cfg(test)]
 mod tests {
-    use super::{Family, Names, Repo};
+    use super::{Authz, Family, Identity, Ids, Names, Network, Repo, Tokens};
+    use graftyard_raft::Format;
 
     /// F251: `{"solo": site}` names every owner whose record is `Solo` on that site, and none whose record is `Solo`
     /// elsewhere, `Tri` with the site among its three, or moving with a `Solo` record behind it.
@@ -2764,6 +2765,38 @@ mod tests {
     #[test]
     fn only_a_test_faults_site_routes_the_gc_window_hook() {
         assert_eq!(Repo::route_paths().contains(&"/bench_seed"), cfg!(feature = "test-faults"));
+    }
+
+    /// `workers/site/formats.txt` is every format this build's families read, one `family.version` line each in
+    /// `FormatSet` order: the `formats.txt` `graftyard release build` puts in a release folder, which the `Release`
+    /// group checks every site, spare and lifeboat against before a `FormatsEnable`. The test register's format is a
+    /// test-faults build's alone, so it is not listed. `UPDATE=1` rewrites it.
+    #[test]
+    fn formats_txt_lists_what_the_site_reads() {
+        let all = [
+            Repo::reads(),
+            Names::reads(),
+            Tokens::reads(),
+            Authz::reads(),
+            Identity::reads(),
+            Network::reads(),
+            Ids::reads(),
+            crate::actions::Actions::reads(),
+            crate::release::Release::reads(),
+        ];
+        let mut v: Vec<Format> = all.into_iter().flatten().collect();
+        v.sort_unstable();
+        v.dedup();
+        let text: String = v.iter().map(|f| format!("{}.{}\n", f.family, f.version)).collect();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("formats.txt");
+        if std::env::var_os("UPDATE").is_some() {
+            std::fs::write(&path, &text).expect("formats.txt is writable");
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap_or_default(),
+            text,
+            "workers/site/formats.txt is stale: rerun this test with UPDATE=1"
+        );
     }
 
     #[test]

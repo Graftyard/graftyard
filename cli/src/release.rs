@@ -463,6 +463,77 @@ pub fn answer_line(a: &Answer) -> Value {
     }
 }
 
+/// The release folders a script's build goes in (`graftyard_release::ops::folder`, and `vault/` for the vault Worker).
+pub const BUILD_FOLDERS: [&str; 9] =
+    ["site", "edge", "front", "ops", "workflows", "vault", "mcp", "agents-front", "controller"];
+
+/// `graftyard release build`: a release folder from each script's build, `formats.txt` and a label: every file copied
+/// under its script's folder, `release.json` listing each with its SHA-256 (sorted by name, keys sorted, no spaces, as
+/// the test installs' `mkrel` wrote it), and `release.sig`, the release key's raw 64-byte Ed25519 signature over
+/// `release.json`. Prints R, the SHA-256 of `release.json`. Refuses a `formats.txt` the group would not take and an
+/// `out` that exists, so a signed folder is never changed in place.
+pub fn build(builds: &[(String, std::path::PathBuf)], formats: &Path, label: &str, key: &Path, out: &Path) -> Res<()> {
+    use sha2::Digest as _;
+    let text = fs::read(formats).map_err(|e| format!("{}: {e}", formats.display()))?;
+    let reads = String::from_utf8_lossy(&text)
+        .lines()
+        .map(|l| {
+            let (f, v) = l.split_once('.').ok_or_else(|| format!("formats.txt: {l:?} is not family.version"))?;
+            Ok(Format {
+                family: f.parse().map_err(|_| format!("formats.txt: {l:?}"))?,
+                version: v.parse().map_err(|_| format!("formats.txt: {l:?}"))?,
+            })
+        })
+        .collect::<Res<Vec<_>>>()?;
+    if FormatSet::new(reads).file().as_bytes() != text.as_slice() {
+        return Err(format!(
+            "{}: not in the group's form (sorted by family then version, one per line, each ending in a newline)",
+            formats.display()
+        ));
+    }
+    let seed = read_private_key(key)?;
+    fs::create_dir(out).map_err(|e| format!("{}: {e} (a release folder is built once)", out.display()))?;
+    let mut files = vec![("formats.txt".to_string(), text)];
+    for (folder, dir) in builds {
+        if !BUILD_FOLDERS.contains(&folder.as_str()) {
+            return Err(format!("{folder}: not a release folder ({})", BUILD_FOLDERS.join(", ")));
+        }
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        names.sort();
+        for p in names.into_iter().filter(|p| p.is_file()) {
+            let n = p.file_name().expect("a file").to_string_lossy();
+            files.push((format!("{folder}/{n}"), fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?));
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Some(w) = files.windows(2).find(|w| w[0].0 == w[1].0) {
+        return Err(format!("{} is given twice", w[0].0));
+    }
+    let mut listed = Vec::new();
+    for (n, b) in &files {
+        let p = out.join(n);
+        fs::create_dir_all(p.parent().expect("under out")).map_err(|e| format!("{}: {e}", p.display()))?;
+        fs::write(&p, b).map_err(|e| format!("{}: {e}", p.display()))?;
+        listed.push(serde_json::json!({ "name": n, "sha256": crate::config::hex(&sha2::Sha256::digest(b)) }));
+    }
+    let record = serde_json::to_vec(&serde_json::json!({ "files": listed, "label": label })).expect("json");
+    fs::write(out.join("release.json"), &record).map_err(|e| format!("{}: {e}", out.display()))?;
+    fs::write(out.join("release.sig"), graftyard_release::sign_record(&seed, &record).0)
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "release {} ({label}): {} files and formats.txt under {}, signed by release key {}",
+        crate::config::hex(&sha2::Sha256::digest(&record)),
+        files.len() - 1,
+        out.display(),
+        graftyard_release::public_key(&seed).hex()
+    );
+    Ok(())
+}
+
 /// `GET /api/graftyard/v1/release/entries` (`workers/edge/src/release.rs`, `read`), which an install-scoped export token
 /// reads.
 pub const ENTRIES_PATH: &str = "/api/graftyard/v1/release/entries";
@@ -809,6 +880,76 @@ mod tests {
         let r = roll(&config, &"00".repeat(32), &entries, &ckey, 3_600, None, Some(&dir.join("x")), None, None);
         assert!(r.is_err(), "{r:?}");
         assert!(!dir.join("x").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `release build`: the folder it writes passes `graft-ops`' bundle check and the vault's, its id is the SHA-256
+    /// of `release.json`, a `formats.txt` out of order is refused, and a folder is never rebuilt in place.
+    #[test]
+    fn release_build_writes_a_folder_graft_ops_and_the_vault_take() {
+        let dir = scratch();
+        let config = install_toml(&dir, &CUSTOMER);
+        let unsigned = make_genesis(&dir, &config, "genesis.unsigned");
+        let signed = dir.join("genesis.signed");
+        sign(&unsigned, &signed, &key_file(&dir, "customer.key", &CUSTOMER, false), None).unwrap();
+        let mut fold = ReleaseFold::default();
+        let t = InstallToml::load(&config).unwrap();
+        let ev = fold.decide(&t.anchor().unwrap(), Timestamp(1), &fs::read(&signed).unwrap()).unwrap();
+        fold.apply(&ev, Timestamp(1));
+        let mut builds = Vec::new();
+        for (folder, files) in
+            [("site", &["index.js", "index_bg.wasm"][..]), ("edge", &["index.js"]), ("vault", &["entry.js"])]
+        {
+            let d = dir.join(format!("b-{folder}"));
+            fs::create_dir_all(&d).unwrap();
+            for f in files {
+                fs::write(d.join(f), format!("{folder} {f}")).unwrap();
+            }
+            builds.push((folder.to_string(), d));
+        }
+        let formats = dir.join("formats.txt");
+        fs::write(&formats, "17.3\n32.1\n").unwrap();
+        let rkey = key_file(&dir, "release.key", &[3; 32], false);
+        let out = dir.join("r1");
+        build(&builds, &formats, "r1", &rkey, &out).unwrap();
+        let record = fs::read(out.join("release.json")).unwrap();
+        let sig = Signature(fs::read(out.join("release.sig")).unwrap().try_into().unwrap());
+        let rec: Value = serde_json::from_slice(&record).unwrap();
+        let names: Vec<&str> = rec["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["edge/index.js", "formats.txt", "site/index.js", "site/index_bg.wasm", "vault/entry.js"]);
+        let files: Vec<(String, Vec<u8>)> =
+            names.iter().map(|n| (n.to_string(), fs::read(out.join(n)).unwrap())).collect();
+        let c = graftyard_release::ops::check_bundle(
+            &fold,
+            &record,
+            sig,
+            &files,
+            &[Script::Edge],
+            graftyard_release::ops::Account::Install,
+        )
+        .unwrap();
+        assert_eq!(c.release, ReleaseId(sha2::Sha256::digest(&record).into()));
+        assert_eq!(c.reads, FormatSet::new([Format { family: 17, version: 3 }, Format { family: 32, version: 1 }]));
+        assert_eq!(c.scripts[&Script::Edge], vec![("index.js".to_string(), b"edge index.js".to_vec())]);
+        let v = graftyard_release::ops::check_vault(&graftyard_release::public_key(&[3; 32]), &record, sig, &files)
+            .unwrap();
+        assert_eq!(v.modules, vec![("entry.js".to_string(), b"vault entry.js".to_vec())]);
+        // Under another key the bundle check refuses it.
+        let other = dir.join("r1-other");
+        build(&builds, &formats, "r1", &key_file(&dir, "other.key", &[4; 32], false), &other).unwrap();
+        let osig = Signature(fs::read(other.join("release.sig")).unwrap().try_into().unwrap());
+        let r = graftyard_release::ops::check_bundle(
+            &fold,
+            &record,
+            osig,
+            &files,
+            &[],
+            graftyard_release::ops::Account::Install,
+        );
+        assert!(r.is_err());
+        assert!(build(&builds, &formats, "r1", &rkey, &out).unwrap_err().contains("built once"));
+        fs::write(&formats, "32.1\n17.3\n").unwrap();
+        assert!(build(&builds, &formats, "r2", &rkey, &dir.join("r2")).unwrap_err().contains("group's form"));
         fs::remove_dir_all(&dir).unwrap();
     }
 
