@@ -862,7 +862,8 @@ pub fn set_shard_url(url: Option<String>) {
 }
 
 /// The seam's base URL (`set_shard_url`). While it is set, `ShardHost` counts its container as running, starts, stops,
-/// and times out none, and sends every container request to `{base}{path}`.
+/// and times out none, and sends every container request to `{base}{path}`, with `{object}` in `base` replaced by the
+/// shard object's name (`crate::shard::seam_url`).
 pub fn shard_url() -> Option<String> {
     SHARD_URL.with(|u| u.borrow().clone())
 }
@@ -898,6 +899,8 @@ impl ShardHost<'_> {
             worker::AbortSignal::from(worker::web_sys::AbortSignal::any(&js_sys::Array::of1(s)))
         });
         if let Some(base) = shard_url() {
+            let id = self.state.id();
+            let base = crate::shard::seam_url(&base, &id.name().unwrap_or_else(|| id.to_string()));
             let url = format!("{}{path}", base.trim_end_matches('/'));
             let req = worker::Fetch::Request(Request::new_with_init(&url, init).map_err(worker_err)?);
             return match &signal {

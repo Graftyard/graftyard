@@ -121,6 +121,20 @@ fn start_cap_is_count_plus_hot_pool() {
     assert!(!may_start(32, 25));
 }
 
+/// F285: a seam URL with `{object}` sends each shard object to its own server, so a pool shard and its network's first
+/// shard never share a disk; one without it is one server for every object, which leases no pool.
+#[test]
+fn a_seam_with_object_gives_each_shard_object_its_own_server() {
+    let base = "http://127.0.0.1:8840/o/{object}";
+    let first = seam_url(base, "git#0#net:131072");
+    let pool = seam_url(base, "git#0#pool:7");
+    assert_eq!(first, "http://127.0.0.1:8840/o/git%230%23net%3A131072");
+    assert_ne!(first, pool);
+    assert!(!seam_shares_disk(base));
+    assert_eq!(seam_url("http://127.0.0.1:8840", "git#0#pool:7"), "http://127.0.0.1:8840");
+    assert!(seam_shares_disk("http://127.0.0.1:8840"));
+}
+
 /// F250's seam: a flagged install's object with no container serves from a loopback `shard-server`; the container
 /// binding, a clear flag, or any address off the host keeps the container.
 #[test]
