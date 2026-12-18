@@ -36,9 +36,12 @@ use graftyard_vault::{STATE_KEY, VaultState};
 use serde_json::{Value, json};
 
 use graftyard_identity::stateless::SigningSecret;
+use graftyard_identity::email::EmailEvent;
+use graftyard_identity::factors::FactorEvent;
+use graftyard_identity::gpg::GpgEvent;
 use graftyard_identity::{
     AuthzCmd, AuthzEvent, AuthzOp, CredentialEvent, Ed25519Public, IdentityCmd, IdentityEvent, IdentityOp, Kid,
-    NamesEvent, SessionEvent, TeamEvent, TokensCmd, TokensEvent, TokensOp,
+    NamesEvent, RestoreRemove, SessionEvent, SsoEvent, TeamEvent, TokensCmd, TokensEvent, TokensOp,
 };
 use graftyard_raft::{EntryBody, LogEntry};
 use graftyard_release::InstallId;
@@ -425,9 +428,10 @@ fn bytes_of(cmds: &[String]) -> Vec<Vec<u8>> {
 /// Step 4's commands: for each `Tokens`, `Authz` and `Identity` chain the plan restores, the operator command for
 /// every revocation-class event in the rows past the cutoff, as JSON text in log order. A `LifeboatRevoked` row needs none: no `LifeboatAdd` is restored, so no lifeboat accepts any lifeboat token, and the
 /// main edge never does. On `Identity`, a credential's removal from the list `GET /user/keys` and the token list read,
-/// an MCP grant's revocation, and a session's end; a GPG key's, address's or second factor's removal and an SSO unlink
-/// have no operator command and are not re-applied (`decisions/DECISIONS.md`, "`restore-reapply-identity`"). A row
-/// past the cutoff that does not decode fails the restore, since it may hold a revocation.
+/// an MCP grant's revocation, and a session's end; and a GPG key's, address's or second factor's removal and an SSO
+/// unlink, which only the account commits, as `RestoreRemove` (Identity 0x14.12, F311; `decisions/DECISIONS.md`,
+/// "`restore-reapply-identity`"). A row past the cutoff that does not decode fails the restore, since it may hold a
+/// revocation.
 pub fn reapply(p: &Plan) -> Res<BTreeMap<ChainId, Vec<String>>> {
     let mut out = BTreeMap::<ChainId, Vec<String>>::new();
     const OP: CredentialShard = CredentialShard::NONE;
@@ -486,6 +490,19 @@ pub fn reapply(p: &Plan) -> Res<BTreeMap<ChainId, Vec<String>>> {
                                     IdentityOp::RevokeMcpGrant { grant: grant.id }
                                 }
                                 IdentityEvent::Session(SessionEvent::Ended { id }) => IdentityOp::SignOut { id: *id },
+                                // F311: what only the account removes, re-applied by the operator (0x14.12).
+                                IdentityEvent::Gpg(GpgEvent::Removed { key_id }) => {
+                                    IdentityOp::RestoreRemove(RestoreRemove::Gpg { key_id: *key_id })
+                                }
+                                IdentityEvent::Email(EmailEvent::Removed(a)) => {
+                                    IdentityOp::RestoreRemove(RestoreRemove::Email(a.clone()))
+                                }
+                                IdentityEvent::Factor(FactorEvent::Removed { id }) => {
+                                    IdentityOp::RestoreRemove(RestoreRemove::Factor { id: *id })
+                                }
+                                IdentityEvent::Sso(SsoEvent::Unlinked { org }) => {
+                                    IdentityOp::RestoreRemove(RestoreRemove::SsoLink { org: *org })
+                                }
                                 _ => return None,
                             };
                             Some(serde_json::to_string(&IdentityCmd { cred: OP, op }).expect("json"))
@@ -1307,8 +1324,8 @@ mod tests {
             ),
         );
         // identity:31 past the cutoff: an SSH key unlisted (after its `RemoveSshKey` on tokens:5), a grant revoked, a
-        // session ended; and what is not re-applied: a credential added, a grant moved a generation, a session
-        // started, a GPG key removed, an SSO unlink.
+        // session ended, and F311's four: a GPG key, an address and a second factor removed and an SSO unlink; and what
+        // is not re-applied: a credential added, a grant moved a generation, a session started, a factor spent.
         let id31 = ChainId::Identity(AccountId(DbId(31)));
         let grant = |revoked| IdentityEvent::McpGrant {
             grant: McpGrant {
@@ -1322,6 +1339,7 @@ mod tests {
         };
         let (key6, sess) = (CredentialRef::SshKey(Fingerprint([6; 32])), WebSessionId(Ulid(55)));
         let idr = |i, evs| ev::<IdentityEvent>(i, 200_000 + i, 0x14, evs);
+        let addr = graftyard_identity::email::Address::parse("lost@example.com").unwrap();
         p.chains.insert(
             id31,
             cp(
@@ -1343,6 +1361,18 @@ mod tests {
                     idr(6, vec![IdentityEvent::Session(SessionEvent::Ended { id: sess })]),
                     idr(7, vec![IdentityEvent::Gpg(graftyard_identity::gpg::GpgEvent::Removed { key_id: 9 })]),
                     idr(8, vec![IdentityEvent::Sso(SsoEvent::Unlinked { org: OrgId(AccountId(DbId(40))) })]),
+                    idr(
+                        9,
+                        vec![
+                            IdentityEvent::Factor(FactorEvent::Spent {
+                                id: 2,
+                                spend: graftyard_identity::factors::Spend::Step(7),
+                            }),
+                            IdentityEvent::Factor(FactorEvent::Removed { id: 1 }),
+                            IdentityEvent::Factor(FactorEvent::Removed { id: 3 }),
+                        ],
+                    ),
+                    idr(10, vec![IdentityEvent::Email(EmailEvent::Removed(addr.clone()))]),
                 ],
             ),
         );
@@ -1376,6 +1406,11 @@ mod tests {
                 json!({ "RemoveCredential": { "credential": { "SshKey": ([6u8; 32]) } } }),
                 json!({ "RevokeMcpGrant": { "grant": 3 } }),
                 json!({ "SignOut": { "id": sess } }),
+                json!({ "RestoreRemove": { "Gpg": { "key_id": 9 } } }),
+                json!({ "RestoreRemove": { "SsoLink": { "org": 40 } } }),
+                json!({ "RestoreRemove": { "Factor": { "id": 1 } } }),
+                json!({ "RestoreRemove": { "Factor": { "id": 3 } } }),
+                json!({ "RestoreRemove": { "Email": "lost@example.com" } }),
             ]
         );
         // The unlisting commits only once the key's row is gone from tokens:5, which an earlier class restores.

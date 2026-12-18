@@ -8,8 +8,9 @@
       repositories on the same shard (`REPOS`), and `tokens:0`'s verifying keys 1 and 2. Then the cutoff, and after it
       one more row on each: a `RevokeJti` (revocation-class), a lease, an owner change, and key 3. Finding 3's account
       (`USER`) has its `Account` and `Placement` rows on that `Names` shard, a PAT and two SSH keys on `tokens:7`, and
-      its `identity:<USER>` chain listing all three; after the cutoff its `late` key is removed on `tokens:7`, then
-      from the `Identity` list. Each chain's committed rows, read from a follower's `/log_rows`, go into <dir>/vault as the vault Worker stores
+      its `identity:<USER>` chain listing all three, two GPG keys, two verified addresses and a TOTP seed; after the
+      cutoff its `late` key is removed on `tokens:7`, then from the `Identity` list, and the account itself removes its
+      `late` GPG key and address and the seed (F311). Each chain's committed rows, read from a follower's `/log_rows`, go into <dir>/vault as the vault Worker stores
       them (`entries/<chain>/<from>-<to>`, framed, and an empty `state/vault`), and the cutoff, every row's SHA-256, the
       repositories and the time their rows are written into <dir>/source.json; `run.sh` writes those rows and packs
       (`workers/vault/examples/restorebed.rs`).
@@ -25,7 +26,8 @@
       none; the repository that names it answers writes `held` and is the report's only held chain, and the other
       repository takes a write. Step 4: the `jti` revoked after the cutoff is revoked again; `tokens:0` holds keys 1
       and 2 retired at the cutoff and the new key apply wrote, not the source's key 3; the late SSH key is gone from
-      `tokens:7` and from `GET /user/keys` under the PAT, which lists the kept one; and the edge refuses re-apply
+      `tokens:7` and from `GET /user/keys` under the PAT, which lists the kept one; the late GPG key and address stay
+      removed, re-applied by `RestoreRemove` with the seed's removal (F311); and the edge refuses re-apply
       commands that are not the manifest's. Step 5: every chain but the held one answered `opened`, takes the write
       after its restore, and refuses a gated write no longer; a rerun's re-apply commands joined their first rows (the
       index after them is the one `gated` saw). Exits 1 on any failure.
@@ -152,7 +154,8 @@ class Bed:
         return None
 
     def commit(self, chain, site, cmd):
-        r = self.call(site, f"{chain}#1#f{site}", "/commit", {"rid": rid(), "cmd": cmd})
+        # Serialized here, so the driver passes a GPG key id above 2^53 through unrounded.
+        r = self.call(site, f"{chain}#1#f{site}", "/commit", json.dumps({"rid": rid(), "cmd": cmd}))
         done = r["body"].get("done") or r["body"] if isinstance(r["body"], dict) else {}
         if r["status"] != 200 or "ok" not in done:
             sys.exit(f"{chain}: the commit did not commit: {r}")
@@ -180,7 +183,12 @@ def cmds(chain, after_cutoff=False):
         return [{"to": "repo:5"}]
     if chain == IDENTITY:
         if after_cutoff:
-            return [{"cred": OPERATOR, "op": {"RemoveCredential": {"credential": {"SshKey": SSH["late"][1]}}}}]
+            # F311: the account's own removals of a GPG key, an address and its second factor, which only it commits.
+            own = {"account": USER, "key": None}
+            return [{"cred": OPERATOR, "op": {"RemoveCredential": {"credential": {"SshKey": SSH["late"][1]}}}},
+                    {"cred": own, "op": {"Gpg": {"Remove": {"key_id": GPG["late"][1]}}}},
+                    {"cred": own, "op": {"Email": {"Remove": EMAIL["late"]}}},
+                    {"cred": own, "op": {"RemoveFactor": {"id": 1, "proof": [1, {"Step": 5}]}}}]
         return [{"cred": OPERATOR, "op": {"CountsCursor": {"through": int(time.time() * 1000)}}}]
     # After the cutoff the repository changes owner on the same shard: the restore must read the first owner.
     return [{"cred": OPERATOR, "op": {"RepoOwner": {"repo": REPO, "owner": OWNER2 if after_cutoff else OWNER}}}]
@@ -188,6 +196,13 @@ def cmds(chain, after_cutoff=False):
 
 PAT = pat_on(7)
 SSH = {n: ssh_key_on(7) for n in ("keep", "late")}
+# F311: two GPG keys (the identity crate's fixtures, by armored text and key id) and two verified addresses on
+# `IDENTITY`, and a TOTP seed with its recovery set. After the cutoff the account removes the `late` key and address
+# and the seed; the restore must keep them removed.
+_FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/identity/tests/fixtures")
+GPG = {"keep": (open(f"{_FIX}/gpg-devon.asc").read(), 0xEB5D300FFCCB431B),
+       "late": (open(f"{_FIX}/gpg-mona.asc").read(), 0x67963F9E586A0DDA)}
+EMAIL = {"keep": "kept@restorebed.example", "late": "lost@restorebed.example"}
 
 
 def setup(chain, rec):
@@ -202,9 +217,20 @@ def setup(chain, rec):
         return [op({"PutAccount": {"id": USER, "suspended": False, "sessions_not_before": 0}}),
                 op({"InitPlacement": {"owner": USER, "record": rec}})]
     if chain == IDENTITY:
+        own = lambda o: {"cred": {"account": USER, "key": None}, "op": o}
+        exp = int(time.time() * 1000) + 86_400_000
+        code = lambda a: list(hashlib.sha256(a.encode()).digest())
+        emails = [c for a in EMAIL.values() for c in (
+            op({"Email": {"Add": a}}),
+            op({"Email": {"Issue": {"hash": code(a), "code": {"code": {"Verify": a}, "expires": exp}}}}),
+            op({"Email": {"Use": {"hash": code(a), "password": None}}}))]
+        recovery = [list(hashlib.sha256(bytes([i])).digest()) for i in range(16)]
         return [op({"Create": {"login": "restorebed", "kind": "User", "created": int(time.time() * 1000)}}),
                 op({"AddCredential": {"credential": {"Token": {"hash": PAT[1], "kind": "Pat"}}, "title": "bed"}})] + [
-            op({"AddKey": {"fingerprint": k[1], "key": k[0], "title": n}}) for n, k in SSH.items()]
+            op({"AddKey": {"fingerprint": k[1], "key": k[0], "title": n}}) for n, k in SSH.items()] + [
+            own({"Gpg": {"Add": {"name": n, "armored": k[0]}}}) for n, k in GPG.items()] + emails + [
+            own({"AddFactor": {"kind": {"Totp": {"seed": list(b"12345678901234567890")}}, "recovery": recovery,
+                               "proof": None}})]
     return []
 
 
@@ -512,6 +538,19 @@ def reapplied(bed, src, rep, judge):
         row = bed.read("tokens:7", lead, {"sshKey": fp})
         judge((row.get("value", {}).get("sshKey") is None) == (name == "late"),
               f"tokens:7: the {name} SSH key's row is {'gone' if name == 'late' else 'there'} ({row.get('value')})")
+    # F311: the GPG key and the address the account removed after the cutoff stay removed: `RestoreRemove`
+    # (Identity 0x14.12) committed each again, with the factor's and its recovery set's.
+    lead = lead_of(bed, IDENTITY)
+    want = [{"RestoreRemove": {"Gpg": {"key_id": GPG["late"][1]}}}, {"RestoreRemove": {"Email": EMAIL["late"]}},
+            {"RestoreRemove": {"Factor": {"id": 1}}}, {"RestoreRemove": {"Factor": {"id": 2}}}]
+    sent = [json.loads(c)["op"] for c in rep["reapply"].get(IDENTITY, [])]
+    judge(all(w in sent for w in want), f"{IDENTITY}: apply re-applies the GPG key's, address's and factor's removals "
+                                        f"({[list(c)[0] for c in sent]})")
+    gpg = bed.read(IDENTITY, lead, {"gpg": True})["value"]
+    judge(sorted(int(k["key_id"]) for k in gpg["keys"]) == [GPG["keep"][1]],
+          f"{IDENTITY}: lists the kept GPG key and not the one removed after the cutoff ({gpg['keys'] and [k['key_id'] for k in gpg['keys']]})")
+    judge(gpg["verified"] == [EMAIL["keep"]],
+          f"{IDENTITY}: the address removed after the cutoff is gone, the kept one verified ({gpg['verified']})")
     status, keys = get_json(f"{bed.base}/api/v3/user/keys", src["pat"])
     listed = sorted(x.get("key") for x in keys) if status == 200 and isinstance(keys, list) else keys
     judge(listed == [src["ssh"]["keep"]],

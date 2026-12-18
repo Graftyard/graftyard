@@ -1,6 +1,6 @@
 // restorebed's site entry (`run.sh`): the site script's own build (`workers/site`, test-faults) with three driver routes
 // in front. `POST /call {site, name, path, body}` is one call to a member on that site's `Member` binding, answered as
-// `{status, body}`; `GET /raw?site=&name=&path=` is one GET whose binary answer comes back as hex (a `/log_rows`
+// `{status, body}`, a string `body` sent as is; `GET /raw?site=&name=&path=` is one GET whose binary answer comes back as hex (a `/log_rows`
 // page); `GET /bucket?site=&prefix=` lists site `site`'s bucket under `prefix`, each object's key, size, SHA-256 and
 // custom metadata, as R2 holds them. Every other request goes to the site script unchanged, and the members' answers
 // are the product's.
@@ -41,8 +41,9 @@ export default class extends site {
     }
     if (url.pathname !== "/call") return super.fetch(req);
     const { site: s, name, path, body } = await req.json();
+    // A string body goes as is: JSON numbers above 2^53, such as a GPG key id, would round in JS.
     const r = await this.env[`MEMBER_${s}`].getByName(name).fetch(`https://member${path}`,
-      body === undefined || body === null ? {} : { method: "POST", body: JSON.stringify(body) });
+      body === undefined || body === null ? {} : { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
     const t = await r.text();
     let v = t;
     try { v = JSON.parse(t); } catch {}

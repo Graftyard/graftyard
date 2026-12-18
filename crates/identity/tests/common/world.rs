@@ -129,6 +129,7 @@ impl World {
                     graftyard_identity::IDENTITY_FORMAT_V9,
                     graftyard_identity::IDENTITY_FORMAT_V10,
                     graftyard_identity::IDENTITY_FORMAT_V11,
+                    graftyard_identity::IDENTITY_FORMAT_V12,
                 ],
                 IdentityFold::new(account),
             );

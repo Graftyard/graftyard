@@ -313,3 +313,67 @@ fn the_only_admin_of_a_requiring_org_keeps_a_factor() {
     w.authz_cmd(org, set(owner, false)).unwrap();
     w.identity_cmd(owner, rm2).unwrap();
 }
+
+/// F311 (Identity 0x14.12): a whole-install restore re-applies what only the account removes. The operator's
+/// `RestoreRemove` takes a GPG key, an address, the last TOTP seed (with its recovery set) and an SSO link off every
+/// member with no proof, as the account's own removals did; the account itself and another account are refused, and a
+/// rerun on rows already gone changes nothing.
+#[test]
+fn a_restore_removes_again_what_only_the_account_removes() {
+    use graftyard_identity::email::{Address, EmailOp};
+    use graftyard_identity::gpg::GpgOp;
+    use graftyard_identity::{OrgId, RestoreRemove};
+    use graftyard_raft::Command as _;
+    let mut w = World::default();
+    let install = install_account();
+    let u = acct(0, 2, 2);
+    open(&mut w, install);
+    user(&mut w, u, "alice");
+    let own = |op| IdentityCmd { cred: as_user(u), op };
+    let gpg = include_str!("fixtures/gpg-mona.asc");
+    w.identity_cmd(u, own(IdentityOp::Gpg(GpgOp::Add { name: "laptop".into(), armored: gpg.into() }))).unwrap();
+    let (lost, kept) = (Address::parse("lost@example.com").unwrap(), Address::parse("kept@example.com").unwrap());
+    for a in [&lost, &kept] {
+        w.identity_cmd(u, own(IdentityOp::Email(EmailOp::Add(a.clone())))).unwrap();
+    }
+    let (_, set) = recovery_set();
+    w.identity_cmd(u, first(u, totp(), &set)).unwrap();
+    let org = OrgId(install);
+    w.identity_cmd(u, own(IdentityOp::LinkSso { org, subject: graftyard_types::Digest([5; 32]) })).unwrap();
+    let f = factors(&mut w, u);
+    let totp_id = f.factors().totp().unwrap().0;
+    assert!(f.factors().recovery().is_some() && f.sso.contains_key(&org));
+
+    let all = [
+        RestoreRemove::Gpg { key_id: 0x67963F9E586A0DDA },
+        RestoreRemove::Email(lost.clone()),
+        RestoreRemove::Factor { id: totp_id },
+        RestoreRemove::SsoLink { org },
+    ];
+    let restore = |r: &RestoreRemove| IdentityCmd { cred: OPS, op: IdentityOp::RestoreRemove(r.clone()) };
+    assert_eq!(restore(&all[0]).format(), graftyard_identity::IDENTITY_FORMAT_V12);
+    // Only the operator: the account's own credential, or another account's, is refused.
+    let other = acct(0, 2, 3);
+    user(&mut w, other, "mallory");
+    for cred in [as_user(u), as_user(other)] {
+        let cmd = IdentityCmd { cred, op: IdentityOp::RestoreRemove(all[2].clone()) };
+        assert_eq!(refused(w.identity_cmd(u, cmd)), IdentityErr::Forbidden);
+    }
+    for r in &all {
+        w.identity_cmd(u, restore(r)).unwrap();
+    }
+    let g = w.identity(u);
+    let folds: Vec<IdentityFold> = [common::A, common::B, common::C].iter().map(|s| g.m(*s).group_fold().fold.clone()).collect();
+    assert!(folds.iter().all(|f| *f == folds[0]), "every member applied the same removals");
+    let f = &folds[0];
+    assert!(f.gpg().keys.is_empty(), "the GPG key is gone");
+    assert_eq!(f.email().addresses.keys().collect::<Vec<_>>(), [&kept], "only the kept address is left");
+    assert!(f.factors().factors.is_empty() && !f.factors().enabled(), "the seed and its recovery set are gone");
+    assert!(!f.sso.contains_key(&org), "the SSO link is gone");
+    // A rerun of the same commands commits with no event, so the fold stays as it is.
+    let before = f.clone();
+    for r in &all {
+        w.identity_cmd(u, restore(r)).unwrap();
+    }
+    assert_eq!(factors(&mut w, u), before, "a rerun on rows already gone changes nothing");
+}

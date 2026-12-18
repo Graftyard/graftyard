@@ -394,6 +394,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         git::repair::RestoreErr,
         // M7-WP17 (`REPO_FORMAT_RESET`): inside `RepoEvent::Reset`.
         git::repair::ResetEvent,
+        // F311 (Identity 0x14.12): inside `IdentityOp::RestoreRemove`.
+        id::RestoreRemove,
     }
 }
 

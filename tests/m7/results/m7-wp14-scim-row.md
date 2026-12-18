@@ -1,6 +1,8 @@
 # M7-WP14: BF-86's SCIM clause, hosted on graft-m4a against Okta's provisioning
 
-**Verdict: the row's cases pass, but the clause stays open.** Okta's own provisioning engine created, updated,
+**Counted (2026-12-18, M8-WP2):** the install-path fix is on main as `2d75cd21c` (`graftyard admin name-install`, `cli/src/admin.rs`, `name_install_requests`), and it writes the same two ops the seed wrote, `ClaimLogin {ghe, Org, 1}` then `SetAccountLogin {1, ghe}`, so the evidence below carries over and BF-86's SCIM clause counts, with no rerun.
+
+**Verdict as of 2026-12-08: the row's cases pass, but the clause stays open.** Okta's own provisioning engine created, updated,
 deactivated and reactivated a user through the deployed edge's `/api/v3/scim/v2/enterprises/ghe/Users`. That user
 signed in by Okta SAML with SCIM on, and a hard delete held. S1 and S3 to S10 pass, `validate.py` checked 18 replies
 with 0 failures, there were 0 wasm traps, and the read-back is clean. BF-86's SCIM clause still **does not count as

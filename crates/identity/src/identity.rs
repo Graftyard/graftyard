@@ -71,6 +71,11 @@ pub const IDENTITY_FORMAT_V10: Format = Format { family: 0x14, version: 10 };
 /// M7-WP14 (`design/SHARED.md`, "Instance LDAP"): `IdentityOp::LdapSignIn`, an LDAP sign-in that binds the account
 /// to its directory entry's DN on first use. Sent only once `FormatsEnable` enabled it.
 pub const IDENTITY_FORMAT_V11: Format = Format { family: 0x14, version: 11 };
+/// F311 (`decisions/DECISIONS.md`, "`restore-reapply-identity`"): `IdentityOp::RestoreRemove`, a whole-install restore's
+/// re-applied GPG key, address or second factor removal or SSO unlink, the operator's only. It writes events members
+/// read since 0x14.1, 0x14.5, 0x14.6 and 0x14.7, so the format guards the op alone. Only `graftyard restore apply`
+/// sends it, and only once `FormatsEnable` enabled it.
+pub const IDENTITY_FORMAT_V12: Format = Format { family: 0x14, version: 12 };
 
 /// The audit log keeps this many entries in the fold; the archive keeps them all [guess].
 pub const AUDIT_KEEP: usize = 1_000;
@@ -1000,6 +1005,22 @@ pub enum IdentityOp {
         install: AccountId,
         subject: Digest,
     },
+    // ---- format 0x14.12 (F311) ----
+    /// A whole-install restore's step 4 (`decisions/DECISIONS.md`, "`restore-reapply-identity`"): a removal the account
+    /// made after the cutoff, committed again by the operator, which no other op lets remove these. It writes the event
+    /// the account's own removal wrote; a row already gone writes nothing, so a rerun is a no-op.
+    RestoreRemove(RestoreRemove),
+}
+
+/// What `IdentityOp::RestoreRemove` removes. Wire tags: add variants at the end only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RestoreRemove {
+    Gpg { key_id: u64 },
+    Email(crate::email::Address),
+    /// A second factor, with no proof: the account spent one when it removed it. Removing the last TOTP seed or
+    /// WebAuthn key also removes the recovery set, as `RemoveFactor` does.
+    Factor { id: u32 },
+    SsoLink { org: OrgId },
 }
 
 /// The longest action and reason an `AdminAudit` line carries [guess: an action name and a sentence].
@@ -1222,6 +1243,27 @@ impl Record for IdentityCmd {
                 enc::account(&mut e, *install);
                 e.0.extend_from_slice(&subject.0);
             }
+            IdentityOp::RestoreRemove(r) => {
+                e.u8(41);
+                match r {
+                    RestoreRemove::Gpg { key_id } => {
+                        e.u8(0);
+                        e.u64(*key_id);
+                    }
+                    RestoreRemove::Email(a) => {
+                        e.u8(1);
+                        e.str(a.as_str());
+                    }
+                    RestoreRemove::Factor { id } => {
+                        e.u8(2);
+                        e.u32(*id);
+                    }
+                    RestoreRemove::SsoLink { org } => {
+                        e.u8(3);
+                        enc::account(&mut e, org.0);
+                    }
+                }
+            }
         }
     }
 }
@@ -1348,6 +1390,7 @@ impl Command for IdentityCmd {
             IdentityOp::ImportGpg { .. } => IDENTITY_FORMAT_V8,
             IdentityOp::SamlSignIn { .. } => IDENTITY_FORMAT_V10,
             IdentityOp::LdapSignIn { .. } => IDENTITY_FORMAT_V11,
+            IdentityOp::RestoreRemove(_) => IDENTITY_FORMAT_V12,
             _ => IDENTITY_FORMAT,
         }
     }
@@ -1637,6 +1680,12 @@ impl Command for IdentityCmd {
                     })),
                 }
             }
+            IdentityOp::RestoreRemove(r) => {
+                if !self.cred.is_operator() {
+                    return Err(IdentityErr::Forbidden);
+                }
+                restore_remove(f, r)
+            }
         }
     }
     fn replay(&self, events: &[IdentityEvent]) -> IdentityOut {
@@ -1647,6 +1696,43 @@ impl Command for IdentityCmd {
             _ => IdentityOut::Done,
         }
     }
+}
+
+/// Format 0x14.12's `RestoreRemove`, the operator's: the events the account's own removal wrote, or none for a row
+/// already gone. A factor's removal drops the recovery set with the last TOTP seed or WebAuthn key, as `RemoveFactor`
+/// does, and skips its sole-admin hold: the account's removal passed it before the cutoff's restore.
+fn restore_remove(
+    f: &IdentityFold,
+    r: &RestoreRemove,
+) -> Result<(SmallVec<[IdentityEvent; 4]>, IdentityOut), IdentityErr> {
+    let mut evs = SmallVec::new();
+    match r {
+        RestoreRemove::Gpg { key_id } if f.gpg().keys.contains_key(key_id) => {
+            evs.push(IdentityEvent::Gpg(GpgEvent::Removed { key_id: *key_id }));
+        }
+        RestoreRemove::Email(a) if f.email().addresses.contains_key(a) => {
+            evs.push(IdentityEvent::Email(EmailEvent::Removed(a.clone())));
+        }
+        RestoreRemove::Factor { id } => {
+            let rows = f.factors();
+            if let Some(row) = rows.factors.get(id) {
+                evs.push(IdentityEvent::Factor(FactorEvent::Removed { id: *id }));
+                let others =
+                    rows.factors.iter().any(|(i, r)| i != id && !matches!(r.kind, FactorKind::Recovery { .. }));
+                if !matches!(row.kind, FactorKind::Recovery { .. })
+                    && !others
+                    && let Some((rec, _)) = rows.recovery()
+                {
+                    evs.push(IdentityEvent::Factor(FactorEvent::Removed { id: rec }));
+                }
+            }
+        }
+        RestoreRemove::SsoLink { org } if f.sso.contains_key(org) => {
+            evs.push(IdentityEvent::Sso(SsoEvent::Unlinked { org: *org }));
+        }
+        _ => {}
+    }
+    Ok((evs, IdentityOut::Done))
 }
 
 /// `IdentityOp::Email`'s `decide`. The account itself adds and removes addresses and sets delivery; the operator (the
