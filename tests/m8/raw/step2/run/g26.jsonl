@@ -1,0 +1,9 @@
+{"at":"2026-12-18T17:57:04.643Z","check":"the G26 repository's create is 201 (201)","ok":true}
+{"at":"2026-12-18T17:57:07.091Z","check":"clone","ok":true}
+{"at":"2026-12-18T17:57:10.781Z","push":true}
+{"at":"2026-12-18T17:57:10.782Z","check":"push dev and a tag","ok":true}
+{"at":"2026-12-18T17:57:12.782Z","patch":200,"default_branch":"dev"}
+{"at":"2026-12-18T17:57:12.782Z","check":"PATCH default_branch=dev","ok":true}
+{"at":"2026-12-18T17:57:19.462Z","dev":"c53e25fda56676bea743950831316a3acad3fba5","v0":{"head":"refs/heads/dev","sha":"c53e25fda56676bea743950831316a3acad3fba5","ok":true},"v2":{"head":"refs/heads/dev","sha":"c53e25fda56676bea743950831316a3acad3fba5","ok":true,"peeled":true}}
+{"at":"2026-12-18T17:57:19.462Z","check":"v0 info/refs names dev as HEAD","ok":true}
+{"at":"2026-12-18T17:57:19.462Z","check":"v2 ls-refs (symrefs, peel) names dev as HEAD","ok":true}

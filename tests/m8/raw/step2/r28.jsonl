@@ -1,0 +1,7 @@
+{"at":"2026-12-18T17:57:35.257Z","what":"up","configIndex":69,"learners":[{"site":0,"slot":0,"generation":2,"doName":"repo:65674#2#l0"},{"site":0,"slot":1,"generation":2,"doName":"repo:65674#2#l1"}]}
+{"at":"2026-12-18T17:57:39.194Z","what":"none","configIndex":73,"learners":[]}
+{"at":"2026-12-18T17:57:44.100Z","what":"again","configIndex":77,"learners":[{"site":0,"slot":0,"generation":3,"doName":"repo:65674#3#l0"},{"site":0,"slot":1,"generation":3,"doName":"repo:65674#3#l1"}]}
+{"at":"2026-12-18T17:57:44.101Z","check":"learners placed","ok":true}
+{"at":"2026-12-18T17:57:44.101Z","check":"learners dropped to none","ok":true}
+{"at":"2026-12-18T17:57:44.101Z","check":"the re-added learner is at a new generation (2 then 3)","ok":true}
+{"at":"2026-12-18T17:57:44.102Z","check":"no re-added learner reuses a dropped learner's object name","ok":true}

@@ -1,0 +1,12 @@
+2026-12-18T18:12:17Z
+d8544897a
+Successfully deleted graft-agents-lf8-front
+🪵  Logs were written to "~/.config/.wrangler/logs/wrangler-2026-12-18_18-12-21_119.log"
+Successfully deleted graft-agents-lf8-controller
+Successfully deleted graft-lf8-feed
+{"delete":"graft-agents-lf8-AGENT_APP_KEY","ok":true}
+{"delete":"graft-agents-lf8-WEBHOOK_SECRET","ok":true}
+throwaway keys, forgeries and tokens shredded
+install scripts named graft-lf8-: []
+runner scripts: ["graft-runners"]
+runner store secrets named graft-agents-lf8-: []

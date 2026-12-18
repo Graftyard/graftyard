@@ -1,0 +1,10 @@
+{"at":"2026-12-18T18:00:44.054Z","collaborator":422}
+{"at":"2026-12-18T18:00:44.363Z","permission":200,"value":"write"}
+{"at":"2026-12-18T18:00:46.601Z","create":201,"id":"01a28a50-4422-86af-820e-2ae0761b7c95","requester":"m3-member"}
+{"at":"2026-12-18T18:00:46.601Z","check":"m3-member's task create is 201 (201 )","ok":true}
+{"at":"2026-12-18T18:00:46.601Z","check":"the create's reply names the requester (m3-member)","ok":true}
+{"at":"2026-12-18T18:00:47.747Z","get":200,"requester":"m3-member"}
+{"at":"2026-12-18T18:00:47.748Z","check":"a GET by another user names the requester (m3-member)","ok":true}
+{"at":"2026-12-18T18:00:48.631Z","list":200,"requester":"m3-member"}
+{"at":"2026-12-18T18:00:48.631Z","check":"the list names the requester (m3-member)","ok":true}
+{"at":"2026-12-18T18:00:49.861Z","cancel":200}

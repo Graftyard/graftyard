@@ -27,10 +27,15 @@ const control = JSON.parse(readFileSync(`${dir}/control.json`, "utf8"));
 const cold = JSON.parse(readFileSync(`${dir}/cold.json`, "utf8"));
 const held = history.length;
 
+// A workers.dev error page (HTML, not the feed's JSON) is asked again: M8-WP2's A55 rerun lost its loop to one.
 async function lf8(path, body) {
-  const r = await fetch(`${feed}${path}`, { method: body ? "POST" : "GET", headers: { "x-lf8-token": feedToken,
-    "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-  return r.json();
+  for (let i = 0; ; i++) {
+    const r = await fetch(`${feed}${path}`, { method: body ? "POST" : "GET", headers: { "x-lf8-token": feedToken,
+      "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const t = await r.text();
+    try { return JSON.parse(t); } catch (e) { if (i >= 5) throw new Error(`${path}: ${r.status} ${t.slice(0, 80)}`); }
+    await sleep(2000);
+  }
 }
 async function hook() {
   const body = JSON.stringify({ action: "opened", issue: { number: 1 }, sampler: "lf8" });
@@ -75,7 +80,9 @@ if (mode === "main") {
   const base = h.after;
   if (base?.index !== held || !base?.controller) throw new Error(`the front did not take the history: ${JSON.stringify(base)}`);
   const tally = {};
-  for (const f of forgeries) {
+  // CASES (a regex over `<class>/<case>`, such as `^order/replay`) serves only those forgeries: A55's rerun.
+  const only = process.env.CASES ? new RegExp(process.env.CASES) : null;
+  for (const f of forgeries.filter((f) => !only || only.test(`${f.class}/${f.case}`))) {
     const r = await serve(`${f.class}-${f.k}`);
     const a = r.after ?? {};
     const same = a.index === base.index && a.controller === base.controller;

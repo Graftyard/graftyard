@@ -1,0 +1,40 @@
+2026-12-18T17:27:07Z chain: row cap $3
+2026-12-18T17:27:10Z chain: state
+2026-12-18T17:27:30Z chain: state exit 0
+2026-12-18T17:27:31Z chain: site
+2026-12-18T17:30:35Z chain: site exit 0
+2026-12-18T17:30:36Z chain: f161
+2026-12-18T17:31:06Z chain: f161 exit 0
+2026-12-18T17:31:09Z chain: edge
+2026-12-18T17:32:19Z chain: edge exit 0
+2026-12-18T17:32:21Z chain: f158
+2026-12-18T17:34:01Z chain: f158 exit 0
+2026-12-18T17:34:03Z chain: idle
+2026-12-18T17:40:40Z chain: idle exit 0
+2026-12-18T17:40:42Z chain: cold
+2026-12-18T17:56:14Z chain: cold exit 0
+2026-12-18T17:56:15Z chain: f327
+2026-12-18T17:56:45Z chain: f327 exit 0
+2026-12-18T17:56:47Z chain: g26
+2026-12-18T17:57:27Z chain: g26 exit 0
+2026-12-18T17:57:28Z chain: r28
+2026-12-18T17:57:48Z chain: r28 exit 0
+2026-12-18T17:57:49Z chain: r29
+2026-12-18T17:59:50Z chain: r29 exit 0
+2026-12-18T17:59:51Z chain: f178
+2026-12-18T18:00:31Z chain: f178 exit 0
+2026-12-18T18:00:34Z chain: f138
+2026-12-18T18:00:54Z chain: f138 exit 0
+2026-12-18T18:00:56Z chain: validate
+2026-12-18T18:01:06Z chain: validate exit 0
+2026-12-18T18:01:08Z chain: logs
+2026-12-18T18:01:18Z chain: logs exit 0
+2026-12-18T18:01:18Z chain: clean
+2026-12-18T18:01:38Z chain: clean exit 0
+2026-12-18T18:01:38Z chain: teardown
+2026-12-18T18:02:28Z chain: teardown exit 0
+2026-12-18T18:02:29Z chain: traps
+2026-12-18T18:03:29Z chain: traps exit 0
+2026-12-18T18:03:29Z chain: cost
+2026-12-18T18:03:39Z chain: cost exit 0
+2026-12-18T18:03:39Z chain: done

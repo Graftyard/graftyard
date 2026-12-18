@@ -1,0 +1,8 @@
+{"at":"2026-12-18T17:32:29.436Z","cut":"name","name":"s2k-name-12181732","status":503,"message":"x-graft-kill: stopped after name"}
+{"at":"2026-12-18T17:32:29.436Z","check":"the create cut after name answers the kill's 503","ok":true}
+{"at":"2026-12-18T17:32:32.149Z","cut":"repo_owner","name":"s2k-repoowner-12181732","status":503,"message":"x-graft-kill: stopped after repo_owner"}
+{"at":"2026-12-18T17:32:32.149Z","check":"the create cut after repo_owner answers the kill's 503","ok":true}
+{"at":"2026-12-18T17:33:36.825Z","cut":"name","name":"s2k-name-12181732","finishedAfterMs":67389,"status":200,"id":65675,"default_branch":"main"}
+{"at":"2026-12-18T17:33:36.825Z","check":"Audit finishes the create cut after name (GET 200 with a default branch)","ok":true}
+{"at":"2026-12-18T17:33:58.072Z","cut":"repo_owner","name":"s2k-repoowner-12181732","finishedAfterMs":85923,"status":200,"id":65676,"default_branch":"main"}
+{"at":"2026-12-18T17:33:58.072Z","check":"Audit finishes the create cut after repo_owner (GET 200 with a default branch)","ok":true}

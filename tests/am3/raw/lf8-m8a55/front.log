@@ -1,0 +1,6 @@
+2026-12-18T18:05:50Z
+d8544897a
+Current Version ID: 38a2f9a1-e6cc-4109-abfe-b6b86ea40813
+✨ Success! Uploaded secret FRONT_TOKEN
+{"script":"graft-agents-lf8-front","created_on":"2026-12-18T18:06:32.341381Z","versions":["41a0abbd 100"]}
+front built from d8544897a, workers/agents-front unchanged from origin/main: yes

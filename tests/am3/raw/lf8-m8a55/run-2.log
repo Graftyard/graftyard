@@ -1,0 +1,15 @@
+2026-12-18T18:08:47Z
+d8544897a
+{"loaded":true,"history":10,"pages":302}
+<anonymous_script>:1
+<!DOCTYPE html>
+^
+
+SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+    at JSON.parse (<anonymous>)
+    at parseJSONFromBytes (node:internal/deps/undici/undici:3240:19)
+    at successSteps (node:internal/deps/undici/undici:7204:27)
+    at readAllBytes (node:internal/deps/undici/undici:4696:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+
+Node.js v26.13.1

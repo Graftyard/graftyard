@@ -1,0 +1,8 @@
+2026-12-18T18:01:18Z
+d8544897a
+VERDICT clean PASS deletes sent
+2026-12-18T18:01:32.246Z PATCH /orgs/m3org/agents: 200 {"agents_enabled":false,"code_mode":false,"workspace":"in_repo","workspace_org":"m3org-agents"}
+2026-12-18T18:01:32.728Z installation 7190003 uninstalled from m3org
+2026-12-18T18:01:33.213Z installation 7190004 uninstalled from m3org
+uninstall exit 0
+2026-12-18T18:01:33Z

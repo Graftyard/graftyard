@@ -2478,6 +2478,9 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
         (Some(graphql::Target::Name { owner, name }), true) => Box::pin(crate::merge_guess(c, owner, name)).await,
         _ => (None, None),
     };
+    if c.write.get() {
+        crate::put_guess(c, guess.as_ref(), link.as_ref());
+    }
     // The caller's token and the repository are read at once: neither read needs the other.
     let find = async {
         match &target {
@@ -2998,6 +3001,9 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
         (graftyard_wire::RepoPath::Name { owner, name }, true) => Box::pin(crate::merge_guess(c, owner, name)).await,
         _ => (None, None),
     };
+    if c.write.get() {
+        crate::put_guess(c, wguess.as_ref(), link.as_ref());
+    }
     let guess = wguess.clone().zip(merge_of);
     let find = async {
         match &at {

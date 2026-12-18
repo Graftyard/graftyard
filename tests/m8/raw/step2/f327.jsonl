@@ -1,0 +1,4 @@
+{"at":"2026-12-18T17:56:22.241Z","fork":202,"full_name":"m3-member/s2-12181730-fork","ms":4893}
+{"at":"2026-12-18T17:56:22.248Z","check":"the fork answers 202 (202)","ok":true}
+{"at":"2026-12-18T17:56:40.394Z","get":200,"parent":"m3org/s2-12181730","parent_clone_url":"https://graft-m4a-edge.<sub>.workers.dev/m3org/s2-12181730.git"}
+{"at":"2026-12-18T17:56:40.394Z","check":"the fork's GET names a full `parent` (clone_url)","ok":true}

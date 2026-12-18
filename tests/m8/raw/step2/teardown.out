@@ -1,0 +1,10 @@
+2026-12-18T18:01:38Z
+d8544897a
+git#0#net:65674 200
+git#0#net:65678 200
+git#0#net:65677 200
+{"torn_down": 9, "codes": {"200": 9}}
+sweep: no shard container running
+shardkill deleted: True
+sweep exit 0
+2026-12-18T18:02:19Z

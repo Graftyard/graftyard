@@ -1,0 +1,7 @@
+{"at":"2026-12-18T17:58:04.195Z","check":"the R29 repository's create is 201 (201)","ok":true}
+{"at":"2026-12-18T17:58:06.332Z","delete":204}
+{"at":"2026-12-18T17:58:06.332Z","check":"DELETE 204","ok":true}
+{"at":"2026-12-18T17:58:12.495Z","leader":0,"abort":{"aborted":true,"at":1797616693864}}
+{"at":"2026-12-18T17:59:13.046Z","before":[{"site":0,"role":"leader","leader":0,"commit":38,"last":38},{"site":1,"role":"follower","leader":0,"commit":38,"last":38},{"site":2,"role":"follower","leader":0,"commit":37,"last":38}]}
+{"at":"2026-12-18T17:59:40.628Z","purge":200,"body":{"objects":19,"repo":65678,"retired":["repo:65678#1#f1","repo:65678#1#f0","repo:65678#1#f2","repo:65678#2#f1"],"secondPassAt":1797616500000,"unexported":[]}}
+{"at":"2026-12-18T17:59:40.629Z","check":"the purge of a leaderless quiet group passes with no /campaign (200)","ok":true}

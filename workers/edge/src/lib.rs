@@ -634,6 +634,19 @@ async fn merge_guess(c: &Ctx<'_>, owner: &str, repo: &str) -> (Option<Repo>, Opt
     (colo::match_link(&url).await, Some(url))
 }
 
+/// `merge_guess`'s answer as `resolve_guess` in `server-timing`, as a git request's: 1 this isolate's entries, 2 the
+/// data center's link entry, 0 none (F302's cold-write row splits its first writes by it).
+fn put_guess(c: &Ctx<'_>, guess: Option<&Repo>, link: Option<&String>) {
+    c.timing.put(
+        "resolve_guess",
+        match (guess, link) {
+            (Some(_), None) => 1.0,
+            (Some(_), Some(_)) => 2.0,
+            _ => 0.0,
+        },
+    );
+}
+
 /// `owner/repo` from this isolate's login, `Placement` and `Authz` entries at any age (`rcache::last`): a guess.
 fn held_repo(owner: &str, repo: &str) -> Option<Repo> {
     let name = RepoName::parse(repo).ok()?;
@@ -2408,6 +2421,18 @@ pub(crate) async fn authenticate_only(c: &Ctx<'_>, req: &Request) -> Result<Opti
         _ => None,
     };
     let known = held.or(guessed);
+    if c.write.get() {
+        c.timing.put(
+            "token_guess",
+            if held.is_some() {
+                1.0
+            } else if guessed.is_some() {
+                2.0
+            } else {
+                0.0
+            },
+        );
+    }
     let read = async {
         let token = async {
             let chain = ChainId::Tokens(tok.shard());
