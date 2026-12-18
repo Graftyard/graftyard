@@ -351,13 +351,8 @@ async fn repo_get(
             }
         }
         ["readme"] => {
-            let reference = url::form_urlencoded::parse(query.as_bytes())
-                .find(|(k, _)| k == "ref")
-                .map(|(_, v)| v.into_owned())
-                .or_else(|| v.settings().map(|s| s.default_branch.display()));
-            let Some(sha) = reference.and_then(|x| graftyard_api::rest::resolve(&v, &x)) else {
-                return Ok(Reply::not_found());
-            };
+            // REST's readme reference: `ref`, else the default branch, `main` with no settings row.
+            let Some((_, sha)) = graftyard_api::contents::at(&v, query) else { return Ok(Reply::not_found()) };
             match shard_json(c, &rd, "readme", &[("commit", sha.hex()), ("path", String::new())]).await {
                 Ok(x) => Reply::json(200, x),
                 Err(x) => x,

@@ -37,7 +37,7 @@
 // not as expected, or (with LATE_ABSENT=1, after the restore) any late sha is not `missing`.
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pushAdmitted } from "./l010-admit.mjs";
 
@@ -173,9 +173,9 @@ async function push(refspec, token) {
 // A session's push, off the event loop so sessions push at once: `<sha>:<ref>` to the URL, so neither the working
 // tree's HEAD (other sessions commit meanwhile) nor a remote-tracking ref is touched. An HTTP 429 from admission is
 // waited out and retried, counted in `state.admission`.
-function gitAsync(args, token) {
+function gitAsync(args, token, env = {}) {
   return new Promise((ok, no) => execFile("git", ["-c", "credential.helper=", "-c", `credential.helper=${join(OUT, "cred.sh")}`, ...args], {
-    cwd: WT, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", L010_TOKEN: token ?? "" }, timeout: 300_000, maxBuffer: 1 << 26,
+    cwd: WT, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", L010_TOKEN: token ?? "", ...env }, timeout: 300_000, maxBuffer: 1 << 26,
   }, (e, out, err) => e ? no(Object.assign(e, { stderr: err })) : ok(out)));
 }
 // Agent admission (a full agent share's `ng ... agent admission full, retry after Ns`, or an HTTP 429) is waited out
@@ -305,14 +305,21 @@ if (MODE === "setup") {
     // By URL, so concurrent fetches never race on `refs/remotes/origin/main`.
     // A read: retried, and counted (`state.fetchRetries`). Hosted, one answered "fatal: error processing acks: 4" (a
     // v2 response-end packet inside the acknowledgments section) while main moved under eight sessions.
+    // L010_FETCH_TRACE=1 (LR-4's F240 line): each base fetch traces its HTTP headers, and a failed one logs the edge's
+    // request ids (`x-github-request-id`) so its Workers Logs lines can be found.
+    const trace = process.env.L010_FETCH_TRACE ? join(OUT, `trace-${s.sid}`) : null;
+    const tenv = trace ? { GIT_TRACE_CURL: trace, GIT_TRACE_CURL_NO_DATA: "1" } : {};
     for (let i = 0; ; i++) {
-      try { await gitAsync(["fetch", "-q", "--no-write-fetch-head", `${EDGE}/${FULL}.git`, `+refs/heads/main:${baseRef}`], a); break; } catch (e) {
+      try { await gitAsync(["fetch", "-q", "--no-write-fetch-head", `${EDGE}/${FULL}.git`, `+refs/heads/main:${baseRef}`], a, tenv); break; } catch (e) {
         if (i >= 4) throw e;
         state.fetchRetries = (state.fetchRetries ?? 0) + 1;
-        log(`base fetch ${s.sid} retried: ${String(e.stderr ?? e.message).trim().slice(0, 200)}`);
+        const ids = trace && existsSync(trace)
+          ? [...new Set(readFileSync(trace, "utf8").match(/x-github-request-id: [0-9A-F:]+/gi) ?? [])].join(" ") : "";
+        log(`base fetch ${s.sid} retried: ${String(e.stderr ?? e.message).trim().slice(0, 200)}${ids ? ` (${ids})` : ""}`);
         await sleep(2000 * (i + 1));
       }
     }
+    if (trace) rmSync(trace, { force: true });
     s.base = git(["rev-parse", baseRef], a).trim();
     git(["update-ref", "-d", baseRef], a);
     s.tip = s.base;

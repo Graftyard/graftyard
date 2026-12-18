@@ -1,0 +1,6 @@
+row up: $0 (stop $4.85)
+row oracles: $0.01 (stop $1000)
+row oracles: $0.04 (stop $1000)
+row f285: $0.24 (stop $1000)
+before teardown: $0.39
+after teardown: $0 (a read after the scripts are gone drops their usage; the row's cost is the read before)

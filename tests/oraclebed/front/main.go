@@ -2,7 +2,8 @@
 // local-CA certificate and forwards every request to the install's edge over loopback HTTP, with its Host kept. Every
 // REST and GraphQL exchange an oracle makes is appended to -log as one JSON line (method, path, status, request and
 // reply bodies when JSON), so `cases.py` can hand each served route to `crates/api/gh/validate.py`. git's bodies
-// stream through unrecorded.
+// stream through unrecorded. For LR-4 the target is a hosted edge (`-to https://<host> -dial <ip>:443`), so the
+// oracles reach it through the same recording front.
 //
 //	front -listen 127.0.0.1:443 -cert tls.pem -key tls.key -to http://127.0.0.1:8807 -log exchanges.jsonl
 package main
@@ -14,12 +15,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 const maxBody = 8 << 20
@@ -54,6 +57,7 @@ func main() {
 	key := flag.String("key", "", "key")
 	to := flag.String("to", "", "the edge's loopback URL")
 	logPath := flag.String("log", "", "exchanges, one JSON line each")
+	dial := flag.String("dial", "", "the address every upstream connection dials (a hosted edge's IP:443, since /etc/hosts points its name here)")
 	flag.Parse()
 	target, err := url.Parse(*to)
 	if err != nil || target.Host == "" {
@@ -68,11 +72,27 @@ func main() {
 	var mu sync.Mutex
 	p := httputil.NewSingleHostReverseProxy(target)
 	p.FlushInterval = -1
+	// Never the environment's proxy: the target is loopback, or a hosted edge reached directly at -dial.
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	if *dial != "" {
+		d := &net.Dialer{Timeout: 30 * time.Second}
+		t.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return d.DialContext(ctx, network, *dial)
+		}
+	}
+	p.Transport = t
 	base := p.Director
 	p.Director = func(r *http.Request) {
 		host := r.Host
 		base(r)
 		r.Host = host
+		// A recorded exchange asks for no encoding of its own, so the transport asks for gzip and hands back plain
+		// bytes to record and pass on: Cloudflare compresses what workerd locally does not, and LR-4's first hosted
+		// validate read 27 compressed replies as no JSON.
+		if recorded(r.URL.Path) {
+			r.Header.Del("Accept-Encoding")
+		}
 		r.Header.Set("X-Forwarded-Proto", "https")
 	}
 	p.ModifyResponse = func(resp *http.Response) error {

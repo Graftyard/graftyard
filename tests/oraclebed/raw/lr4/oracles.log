@@ -1,0 +1,9 @@
+install up: https://graft-m8lr4-src-edge.<sub>.workers.dev, seeded: seeded ob with r, main, bf16 and users ob-w, ob-ro, ob-rev, Tri on sites 0,1,2
+PASS  clients (29 pass, 0 fail)
+FAIL  t (run, pass, fail, n/a, skip: 524,413,14,97,8; ~/.cache/m8lr4/ob/out/t.log)
+PASS  gh (35 ok, 0 fail)
+PASS  octokit (20 ok, 0 fail)
+PASS  tf (ok init;ok apply;ok plan after apply: no changes;ok destroy;)
+PASS  validate (39 REST cases and 47 GraphQL cases from 169 exchanges over 61 routes; 5 exchanges on paths GHES 3.22 does not describe; 47 GraphQL replies, 39 REST replies, 0 LFS replies, and 0 webhook payloads checked, 0 failed)
+PASS  bytediff (208 replies compared against ~/.cache/m8lr4/ob/out/bytediff-a, 0 differ, 0 unavailable (a 5xx ~/.cache/m8lr4/ob/out/bytediff-a never answered))
+FAIL: 1

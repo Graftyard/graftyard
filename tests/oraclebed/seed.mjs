@@ -11,7 +11,10 @@ import { writeFileSync } from "node:fs";
 
 const [EDGE, BED, OUT] = process.argv.slice(2);
 const OP = { account: null, key: null };
-const SOLO = { name: "Solo", sites: [0], home: 0, generation: 1, moving_from: null, at: 1 };
+// An evaluation install's owners are Solo on site 0; a hosted one's (`run.sh`'s HOSTED, OB_PLACEMENT=tri) Tri.
+const SOLO = process.env.OB_PLACEMENT === "tri"
+  ? { name: "Tri", sites: [0, 1, 2], home: 0, generation: 1, moving_from: null, at: 1 }
+  : { name: "Solo", sites: [0], home: 0, generation: 1, moving_from: null, at: 1 };
 const USERS = [
   { id: 7260001, login: "ob", name: "owner" },
   { id: 7260002, login: "ob-w", name: "writer", perm: "Write" },
@@ -38,17 +41,24 @@ function token() {
   return { text: `ghp_${secret}${tail.join("")}`, hash: [...h], shard: h.readUInt32BE(0) % 3072 };
 }
 
+// An answer that is not JSON (a hosted group's first use answering 503 while it starts) is tried 3 more times, as
+// tests/m7/wp11/seed.mjs does.
 async function commit(chain, op, ...allowed) {
-  const r = await fetch(`${EDGE}/_bed/identity`, {
-    method: "POST", headers: { "x-bed-token": BED },
-    body: JSON.stringify({ chain, create: chain.startsWith("names:") || chain.startsWith("tokens:"), cmd: { cred: OP, op } }),
-  });
-  const t = await r.text();
-  let v; try { v = JSON.parse(t); } catch { throw new Error(`${chain} ${Object.keys(op)[0]}: ${r.status} ${t.slice(0, 400)}`); }
-  if (!v.outcome?.ok && !allowed.some((a) => JSON.stringify(v.outcome ?? {}).includes(a))) {
-    throw new Error(`${chain} ${Object.keys(op)[0]}: ${JSON.stringify(v).slice(0, 400)}`);
+  for (let i = 0; ; i++) {
+    const r = await fetch(`${EDGE}/_bed/identity`, {
+      method: "POST", headers: { "x-bed-token": BED },
+      body: JSON.stringify({ chain, create: chain.startsWith("names:") || chain.startsWith("tokens:"), cmd: { cred: OP, op } }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const t = await r.text();
+    let v; try { v = JSON.parse(t); } catch { v = null; }
+    if (!v && i < 3) { await new Promise((ok) => setTimeout(ok, 3000 * (i + 1))); continue; }
+    if (!v) throw new Error(`${chain} ${Object.keys(op)[0]}: ${r.status} ${t.slice(0, 400)}`);
+    if (!v.outcome?.ok && !allowed.some((a) => JSON.stringify(v.outcome ?? {}).includes(a))) {
+      throw new Error(`${chain} ${Object.keys(op)[0]}: ${JSON.stringify(v).slice(0, 400)}`);
+    }
+    return v.outcome;
   }
-  return v.outcome;
 }
 
 const lines = [];
@@ -80,4 +90,4 @@ for (const name of REPOS) {
 for (const u of USERS.filter((u) => u.revoke)) await commit(`tokens:${u.tok.shard}`, { Revoke: { hash: u.tok.hash } });
 writeFileSync(`${OUT}/tokens.txt`, lines.join("\n") + "\n", { mode: 0o600 });
 writeFileSync(`${OUT}/seed.json`, JSON.stringify({ login: owner.login, repos: ids, users: USERS.map((u) => u.login) }), { mode: 0o600 });
-console.log(`seeded ${owner.login} with ${REPOS.join(", ")} and users ${USERS.slice(1).map((u) => u.login).join(", ")}, Solo on site 0`);
+console.log(`seeded ${owner.login} with ${REPOS.join(", ")} and users ${USERS.slice(1).map((u) => u.login).join(", ")}, ${SOLO.name} on sites ${SOLO.sites}`);
