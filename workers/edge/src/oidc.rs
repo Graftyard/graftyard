@@ -228,7 +228,11 @@ pub async fn instance_auth(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
                         Ok(w) => w,
                         Err(r) => return crate::agents::respond(c, r),
                     };
-                    InstanceAuth::OidcWith(OidcWithConfig { issuer: IdUrl(issuer.into()), client: client.into(), secret })
+                    InstanceAuth::OidcWith(OidcWithConfig {
+                        issuer: IdUrl(issuer.into()),
+                        client: client.into(),
+                        secret,
+                    })
                 }
                 Some("saml") => match crate::saml::config_of(c, &b) {
                     Ok(a) => a,

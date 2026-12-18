@@ -2505,9 +2505,7 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
     };
     // F265: a mutation by a classic token stored with named scopes asks what a REST repository write asks, before any
     // plan or commit. A query asks nothing here: a private repository's read asks `repo` in the read gate.
-    if mutation
-        && let Some(have) = c.classic.get().filter(|s| !s.allows(crate::usertok::GRAPHQL_WRITE.scopes))
-    {
+    if mutation && let Some(have) = c.classic.get().filter(|s| !s.allows(crate::usertok::GRAPHQL_WRITE.scopes)) {
         let field = gq.roots().ok().and_then(|r| r.into_iter().next()).map(|(f, _)| f).unwrap_or_default();
         return Ok(crate::usertok::graphql_scope_refusal(&field, crate::usertok::GRAPHQL_WRITE, have, &c.cfg.host));
     }
