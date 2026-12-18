@@ -8,6 +8,9 @@ mention `@m7yw` (who watches before the import) and link `#N`, a release, a prot
 a webhook on push, issues, issue_comment and pull_request, collaborator `m7yw` (read), team `core`, and
 `.github/workflows/ci.yml` on `main`; and files (F254): an image attached to #1's comment, whose body links it, a log
 attached to #4 by `m7yz`, the release's asset `tool.tgz`, and one LFS object under the bare repository's `lfs/objects`.
+F256: `main`'s first commit holds `data.bin`, 7,000,000 incompressible bytes, so the repository's pack is over
+`INLINE_MAX` and over one 5 MiB part, and `tool.tgz` is 12,000,000 bytes, over the bed's 6,000,000-byte body cap
+(`run.sh`); both are seeded, so a rerun writes the same archive.
 
     python3 tests/importbed/archive.py <out dir> <hook url>
 
@@ -21,6 +24,7 @@ import subprocess
 import sys
 import tarfile
 import io
+import random
 
 OUT, HOOK = sys.argv[1], sys.argv[2]
 HOST = "https://ghes.m7y.example"
@@ -53,6 +57,8 @@ open(os.path.join(work, ".github", "workflows", "ci.yml"), "w").write(
     "on: [push, pull_request]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n")
 os.makedirs(os.path.join(work, "src"))
 open(os.path.join(work, "src", "lib.rs"), "w").write("pub fn one() {}\n")
+data = random.Random(256).randbytes(7_000_000)
+open(os.path.join(work, "data.bin"), "wb").write(data)
 git("add", "-A", cwd=work)
 git("commit", "-q", "-m", "one", cwd=work)
 c1 = git("rev-parse", "HEAD", cwd=work)
@@ -143,7 +149,7 @@ releases = [{"type": "release", "url": r("/releases/tag/v1.0#release-8001"), "re
 # F254: an attachment on #1's comment (its body links it) and one on #4 by `m7yz` (ghost); a release asset; an LFS
 # object where `git lfs fetch --all` puts it in the bare repository (Graftyard's extension).
 files = {"attachments/1b2c/shot.png": b"\x89PNG m7y shot", "attachments/3d4e/log.txt": b"m7y log\n",
-         "release_assets/5f60/tool.tgz": b"m7y tool tarball"}
+         "release_assets/5f60/tool.tgz": b"m7y tool tarball" + random.Random(257).randbytes(12_000_000)}
 lfs_bytes = b"m7y lfs object bytes\n"
 lfs_oid = hashlib.sha256(lfs_bytes).hexdigest()
 files[f"repositories/{SRC}.git/lfs/objects/{lfs_oid[:2]}/{lfs_oid[2:4]}/{lfs_oid}"] = lfs_bytes
@@ -193,7 +199,8 @@ expect = {
                          "user": login(c["user"]) if login(c["user"]) in known else "ghost"} for c in comments],
                        key=lambda c: c["created_at"]),
     "release": {"tag_name": "v1.0", "created_at": "2019-03-06T00:00:00Z", "author": "m7ya",
-                "assets": [{"name": "tool.tgz", "sha256": hashlib.sha256(files["release_assets/5f60/tool.tgz"]).hexdigest()}]},
+                "assets": [{"name": "tool.tgz", "sha256": hashlib.sha256(files["release_assets/5f60/tool.tgz"]).hexdigest(),
+                            "bytes": len(files["release_assets/5f60/tool.tgz"])}]},
     # F254: each file by its bytes' SHA-256, with its archive path, name and content type where it has one.
     "files": [{"path": p, "sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b)} for p, b in files.items()],
     "attachments": [{"name": a["asset_name"], "content_type": a["asset_content_type"],
@@ -201,6 +208,8 @@ expect = {
                     for a in attachments],
     "lfs": [{"oid": lfs_oid, "size": len(lfs_bytes)}],
     "refs": {"refs/heads/main": c3, "refs/heads/fix": c2, "refs/heads/idea": c4, "refs/tags/v1.0": c3},
+    # F256: `data.bin`'s blob id, which a clone of the imported repository must hold at `main`.
+    "data_bin": git("hash-object", "data.bin", cwd=work),
     # Every archive id a `legacy_id` row maps, read off the records above: the repository's by kind and number
     # (`graftyard_git::import::LegacyKind`; a hook, a rule and an attachment by their place in their file, a milestone
     # by its number; a comment or review with the number it is on), and the owner's `Authz` rows by URL, each user and org (not `m7yz`, who has no record) and the

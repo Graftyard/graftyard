@@ -6,7 +6,10 @@
 # each have a control that fires), a trust anchor on the edge (`GRAFTYARD_INSTALL` and `GRAFTYARD_CUSTOMER_KEY`, from a
 # customer seed drawn into <dir>/customer.key once), and `drive.mjs` as its driver: `graftyard import ghes` of
 # `archive.py`'s archive, every stage sent with `graftyard import send` through the edge's import route, then BF-65's
-# checks and the `rest:migrations` round trip.
+# checks and the `rest:migrations` round trip. F256: the edge's body cap is lowered to IMPORT_CAP (6,000,000 bytes, the
+# product's own `EDGE_CAP_BYTES` knob) and `import send` uploads in 5 MiB pieces (`GRAFTYARD_UPLOAD_PIECE`, one R2
+# part), so the archive's 7 MB pack and 12 MB release asset each ride the import route in pieces, as a pack or a file
+# over the plan's body limit does on a hosted install.
 #   bash tests/importbed/run.sh              # build site, edge and the CLI, serve, import, check, stop
 #   B=<dir> bash tests/importbed/run.sh      # reuse builds in <dir>/{site,edge}; KEEP=1 leaves the bed up
 set -uo pipefail
@@ -23,7 +26,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey 
 from cryptography.hazmat.primitives import serialization as s
 k = K.from_private_bytes(bytes.fromhex(open(sys.argv[1]).read().strip()))
 print(k.public_key().public_bytes(s.Encoding.Raw, s.PublicFormat.Raw).hex())' "$IMPORT_KEY") || exit 1
-export IMPORT_PUB=$pub EDGE_VARS="{\"GRAFTYARD_INSTALL\": \"$IMPORT_INSTALL\", \"GRAFTYARD_CUSTOMER_KEY\": \"$pub\"}"
+export IMPORT_CAP=6000000 GRAFTYARD_UPLOAD_PIECE=5242880
+export IMPORT_PUB=$pub EDGE_VARS="{\"GRAFTYARD_INSTALL\": \"$IMPORT_INSTALL\", \"GRAFTYARD_CUSTOMER_KEY\": \"$pub\", \"EDGE_CAP_BYTES\": \"$IMPORT_CAP\"}"
 export IMPORT_HOST=mb.example
 export DRIVER="d() { node $here/drive.mjs \"\$1\" \"\$2/bed.token\" \"\$2/row\" --mk; }; d"
 exec bash "$root/tests/migbed/run.sh"

@@ -36,15 +36,12 @@ trial import of a copy of each repository and check it before you move anyone.
 
 ## Limits today
 
-- **Repositories whose git pack is over 1 MiB cannot be imported yet.** A pack up to `INLINE_MAX` (1 MiB) rides inside
-  its import step. A larger one is written beside the requests as `<owner>_<repo>.pack`, and the edge's import route
-  refuses any step that names a pack file: "no route places a pack yet" (`workers/edge/src/import.rs`). This rules
-  out most real repositories until that route exists.
-- A file over 100 MB (`BLOB_MAX`), or over the zone plan's body limit (100 MB on Pro), cannot be imported, and the
-  preflight refuses the whole archive (`decisions/OPEN-QUESTIONS.md`, F256). GHES itself takes release assets up to
-  2 GB.
-- The preflight also refuses before writing anything when the repository's pack is over the plan's body limit
-  (`--plan`, default `pro`).
+- A pack up to `INLINE_MAX` (1 MiB) rides inside its import step. A larger one is written beside the requests as
+  `<owner>_<repo>.pack`, and `graftyard import send` uploads it to the edge in pieces before the git step that names
+  it, as it does each attachment, release asset and LFS object. Neither the zone plan's body limit nor `BLOB_MAX`
+  bounds a pack or a file (`decisions/DECISIONS.md`, "`import-uploads`"); a piece is 64 MiB.
+- A pack must commit within an hour of its upload (`PACK_COMMIT_WINDOW`). Send `requests.json` again if its git step
+  failed later than that: the pack goes up again under a new id.
 - An attachment whose file the archive lacks is left out and listed with the record that named it. Pass `--strict` to
   refuse the import instead.
 - One run imports one repository (`--source owner/name`). Run it once per repository.

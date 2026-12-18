@@ -26,7 +26,7 @@
 //   node tests/importbed/drive.mjs <edge> <bed token file> <out dir> [--mk]
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,6 +48,27 @@ const MAPPED = [{ id: 7600003, login: "m7yc" }, { id: 7600004, login: "m7yw" }];
 const SRC = "m7yo/tool";
 const HOOK = `${EDGE}/m7y-hook`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The CLI and git run synchronously (`spawnSync`, `execFileSync`) and block the event loop, so a keep-alive socket
+// workerd closed meanwhile is still pooled when the next fetch goes out, and that fetch fails before any answer
+// ("other side closed", EPIPE). Such a fetch is sent again on a new socket, twice at most. A read the edge shed (503,
+// "retry") is sent again as `api`'s GETs are: a GET, or LFS's batch, which reads.
+const fetch0 = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  const read = (init?.method ?? "GET") === "GET" || String(url).endsWith("/info/lfs/objects/batch");
+  for (let i = 0, lost = 0; ; i++) {
+    let r;
+    try {
+      r = await fetch0(url, init);
+    } catch (e) {
+      if (lost++ >= 2 || !["UND_ERR_SOCKET", "EPIPE", "ECONNRESET"].includes(e?.cause?.code)) throw e;
+      await sleep(500);
+      continue;
+    }
+    if (r.status !== 503 || !read || i >= 4) return r;
+    await r.arrayBuffer();
+    await sleep(3000 * (i + 1));
+  }
+};
 mkdirSync(OUT, { recursive: true });
 const J = join(OUT, "bf65.jsonl");
 const statePath = join(OUT, "state.json");
@@ -112,7 +133,7 @@ async function api(method, path, who, body, raw = false) {
     const url = path.startsWith("http") ? path : `${EDGE}${path.startsWith("/api/") ? "" : "/api/v3"}${path}`;
     const r = await fetch(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body),
       redirect: "manual", signal: AbortSignal.timeout(300_000) });
-    if (r.status >= 500 && i < 4 && method === "GET") { await sleep(3000 * (i + 1)); continue; }
+    if (r.status >= 500 && i < 4 && (method === "GET" || method === "PUT")) { await sleep(3000 * (i + 1)); continue; }
     if (raw) return { status: r.status, headers: r.headers, bytes: Buffer.from(await r.arrayBuffer()) };
     const t = await r.text();
     let b; try { b = t ? JSON.parse(t) : null; } catch { b = t.slice(0, 300); }
@@ -266,6 +287,17 @@ const t0 = Date.now();
 const steps = await send("requests.json");
 check("every import step commits", steps.outs.every((o) => o && !o.refused),
   { steps: steps.outs.length, seconds: Math.round((Date.now() - t0) / 1000) });
+// F256: the repository's pack is over `INLINE_MAX`, so its git step names a pack file, which `import send` uploaded in
+// pieces through the import route and the step committed as a stored pack; the release asset is over the edge's body
+// cap and went the same way.
+const sentFile = JSON.parse(readFileSync(join(OUT, "import", "requests.json.sent.json"), "utf8"));
+const packStep = steps.reqs.findIndex((q) => q.pack_file);
+const stored = Object.values(sentFile.placed ?? {}).filter((v) => v?.stored);
+const packBytes = packStep < 0 ? 0 : statSync(join(OUT, "import", steps.reqs[packStep].pack_file)).size;
+check("the git step names a pack file over INLINE_MAX, placed as a stored pack, and commits",
+  packStep >= 0 && packBytes > (1 << 20) && stored.length === 1 && stored[0].stored.bytes === packBytes
+  && !!steps.outs[packStep] && !steps.outs[packStep].refused,
+  { step: packStep, pack_bytes: packBytes, stored: stored.map((v) => ({ bytes: v.stored.bytes, sites: v.stored.sites })) });
 
 // R14's route: the same files signed again and sent again commit nothing new. Each committed request joins its row
 // (the same entry index as the first send); a step committed again would be refused "imported twice" or take a new
@@ -364,9 +396,11 @@ for (const x of assets) {
   const r = await fetch(`${EDGE}/api/v3/repos/${SRC}/releases/assets/${x.id}`, { headers: {
     accept: "application/octet-stream", authorization: `token ${st.users.m7yc.token}`, "user-agent": "graftyard-importbed" } });
   const b = Buffer.from(await r.arrayBuffer());
-  Object.assign(x, { status: r.status, ok: r.status === 200 && sha(b) === x.want });
+  Object.assign(x, { status: r.status, bytes: b.length, ok: r.status === 200 && sha(b) === x.want });
 }
-check("the release's asset downloads byte for byte", assets.length > 0 && assets.every((a) => a.ok), { assets });
+// F256: `tool.tgz` is over the bed's body cap (`EDGE_CAP_BYTES`), so it reached the buckets only in upload pieces.
+check("the release's asset downloads byte for byte", assets.length > 0 && assets.every((a) => a.ok)
+  && expect.release.assets.every((w) => w.bytes > Number(process.env.IMPORT_CAP ?? 0)), { cap: process.env.IMPORT_CAP, assets });
 const atts = [];
 for (const a of expect.attachments) {
   const path = `/${SRC}/files/${a.sha256}/${a.name}`;
@@ -404,6 +438,38 @@ for (const [name, want] of Object.entries(expect.refs)) {
   refs[name] = r.body?.object?.sha === want ? "same" : { status: r.status, sha: r.body?.object?.sha, want };
 }
 check("the bundle's branches and tag are the archive's", Object.values(refs).every((v) => v === "same"), { refs });
+
+// F256: a clone of the imported repository reads the stored pack's objects back from the git cache: every branch and
+// tag at the archive's commit, and `data.bin` (the bytes that put the pack over `INLINE_MAX`) in `main`'s tree.
+{
+  const dir = mkdtempSync(join(tmpdir(), "importbed-clone-"));
+  writeFileSync(join(dir, ".tok"), st.users.m7yc.token, { mode: 0o600 });
+  writeFileSync(join(dir, ".cred.sh"), `#!/bin/sh\n[ "$1" = get ] || exit 0\necho username=x\necho "password=$(cat "${dir}/.tok")"\n`, { mode: 0o700 });
+  const git = (args, cwd = join(dir, "c.git")) => execFileSync("git", ["-c", "credential.helper=", "-c",
+    `credential.helper=${dir}/.cred.sh`, ...args], { cwd, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).toString().trim();
+  let got = {};
+  // As `api`'s GETs: a member that just applied the import may shed a read (503), so a failed clone is tried again.
+  for (let i = 0; i < 5; i++) {
+    got = {};
+    rmSync(join(dir, "c.git"), { recursive: true, force: true });
+    try {
+      git(["clone", "-q", "--mirror", `${EDGE}/${SRC}.git`, join(dir, "c.git")], dir);
+      for (const name of Object.keys(expect.refs)) got[name] = git(["rev-parse", `${name}^{commit}`]);
+      got.data_bin = git(["rev-parse", "refs/heads/main:data.bin"]);
+      got.fsck = git(["fsck", "--no-dangling"]) === "" ? "clean" : "dirty";
+      break;
+    } catch (e) {
+      got.error = String(e.stderr ?? e).slice(0, 300);
+      got.tries = i + 1;
+      await sleep(3000 * (i + 1));
+    }
+  }
+  rmSync(dir, { recursive: true, force: true });
+  check("a clone gets the imported commits and the big pack's blob",
+    Object.entries(expect.refs).every(([n, w]) => got[n] === w) && got.data_bin === expect.data_bin && got.fsck === "clean",
+    { got: Object.fromEntries(Object.entries(got).map(([k, v]) => [k, String(v).slice(0, 12)])), want: expect.data_bin.slice(0, 12) });
+}
 
 // `legacy_id` resolves every id (BF-65's Pass column): the repository's metadata rows and the owner's `Authz` rows,
 // read through `/_bed/identity` (test-faults), are exactly the archive's ids (`expect.legacy`, from the archive's own
@@ -493,15 +559,23 @@ if (!st.pushed) {
   const git = (args, cwd = join(dir, "wt")) => execFileSync("git", ["-c", "credential.helper=", "-c", `credential.helper=${dir}/.cred.sh`,
     "-c", "user.name=m7yc", "-c", "user.email=m7yc@m7y.example", ...args], { cwd, stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).toString().trim();
-  try {
-    git(["clone", "-q", `${EDGE}/${SRC}.git`, join(dir, "wt")], dir);
-    writeFileSync(join(dir, "wt", "CONTROL.md"), "pushed after the import\n");
-    git(["add", "CONTROL.md"]);
-    git(["commit", "-q", "-m", "control push after the import"]);
-    git(["push", "-q", "origin", "HEAD:refs/heads/main"]);
-    st.pushed = git(["rev-parse", "HEAD"]);
-  } catch (e) {
-    st.pushed = `failed: ${String(e.stderr ?? e).slice(0, 300)}`;
+  // A member that just applied the import may shed the clone's or the push's lookup (503, "retry"): try again, as
+  // `api`'s GETs do. A push the edge refused for any other reason fails the check.
+  for (let i = 0; i < 5; i++) {
+    rmSync(join(dir, "wt"), { recursive: true, force: true });
+    try {
+      git(["clone", "-q", `${EDGE}/${SRC}.git`, join(dir, "wt")], dir);
+      writeFileSync(join(dir, "wt", "CONTROL.md"), "pushed after the import\n");
+      git(["add", "CONTROL.md"]);
+      git(["commit", "-q", "-m", "control push after the import"]);
+      git(["push", "-q", "origin", "HEAD:refs/heads/main"]);
+      st.pushed = git(["rev-parse", "HEAD"]);
+      break;
+    } catch (e) {
+      st.pushed = `failed: ${String(e.stderr ?? e).slice(0, 300)}`;
+      if (!/error: 503|retry/.test(st.pushed)) break;
+      await sleep(3000 * (i + 1));
+    }
   }
   save();
   rmSync(dir, { recursive: true, force: true });
