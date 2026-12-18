@@ -724,3 +724,15 @@ The lead's close-out audit (2026-12-17) found two things. First, the plan ends a
 - **M7 closes when one combined sealed row passes.** The row runs on graft-m7h: seal, a release roll on real gates with an edge probe judging the `EdgeRoll` (F349's named follow-on, built first at $0), `FormatsEnable`, the journeys and an Actions job, all in one chain whose every step exits with its own code. It stops at $5 on the prefix and keeps the $10 row cap. The lead closes M7 on its pass and brings a failure to the operator.
 - **What leaves M7 for M8.** BF-87's 35-day lock read, due 2027-01-12, becomes M8-WP2's. So does the first write after idle within 2 s: it is F302's question, not BF-62's.
 - **M8, launch readiness, is the last milestone** (`build/BUILD-PLAN.md`, "Milestone 8"). It gives every open row a package, or marks it as backlog, and it ends when a paying customer could run on Graftyard. Its $0 packages start now: M8-WP1, WP2, WP3, WP4 and WP8. The 2,000-developer scale run (WP6), the production install (WP9) and the commercial and legal work (WP10) each start only after the operator approves a costed plan. The standing caps hold for every other hosted row.
+
+### Operator decision, 2026-12-18, the version and support policy
+
+> "Go with your defaults for all five support-policy points"
+
+The five open points in `docs/support-policy.md` take the lead's recommended defaults:
+
+1. **Support window.** BYOC supports the current release and the two before it (N, N-1, N-2). Self-hosted supports N and N-1. Managed supports only the current release. A release stays supported for at least 90 days after the release that replaces it ships.
+2. **Version labels.** The SHA-256 release id stays the only identifier an install trusts. Every release also carries a date label, `YYYY.MM.N`, such as `2027.01.1`, for people to name it.
+3. **Security notices for self-hosted.** Self-hosted operators get the notice the same day the managed fix ships, with the fixed release attached, not before managed is patched.
+4. **Support channel.** One support email address. Response targets: critical (an outage, data loss, or a security issue) within 4 business hours; everything else within 2 business days.
+5. **BYOC retention.** `retention=customer` keeps every release a BYOC customer ever ran, not only retire-phase releases.
