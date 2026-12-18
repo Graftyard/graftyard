@@ -1,9 +1,9 @@
 //! `graftyard admin bootstrap` and `graftyard mint-key rotate | step` (`design/DESIGN.md`, "Install operations",
 //! First admin and the rotation table's `MintWrapKey` row; `design/SHARED.md`, "Instance sign-in in installs").
 //!
-//! Neither command has an operator route to send its command to yet (`decisions/OPEN-QUESTIONS.md`, R14), so each
-//! writes the command its leader decides as a request file, as `placement set` does, and the secret it drew to a new
-//! file of mode 0600. No secret reaches stdout or argv.
+//! Each writes the command its leader decides as a request file, a JSON array that `graftyard import send` signs with
+//! the customer key and commits through the import route (`decisions/OPEN-QUESTIONS.md`, R14), and the secret it drew
+//! to a new file of mode 0600. No secret reaches stdout or argv.
 //!
 //! - `admin bootstrap` draws a sign-in link and plans `PutCode { kind: SignInLink }` on the link's code shard, as the
 //!   operator. The edge's `POST /login/oauth/link` spends it once (`UseCode`) and starts a `SignInMethod::Link`
@@ -210,11 +210,6 @@ pub fn repo_ask(config: &Path, a: &RepoAskArgs<'_>) -> Res<()> {
     Ok(())
 }
 
-fn write_request(path: &Path, v: &Value) -> Res<()> {
-    std::fs::write(path, serde_json::to_string_pretty(v).expect("json") + "\n")
-        .map_err(|e| format!("{}: {e}", path.display()))
-}
-
 fn tokens_request(chain: ChainId, op: &str, cmd: &TokensCmd, note: &str) -> Value {
     json!({ "kind": "graftyard.tokens.command", "chain": chain, "op": op, "cmd": cmd, "note": note })
 }
@@ -246,10 +241,12 @@ pub fn bootstrap(account: i64, link_out: &Path, out: &Path) -> Res<()> {
          /login/oauth/link with `link` in the body.",
         SIGN_IN_LINK_TTL.as_secs()
     );
-    write_request(out, &tokens_request(chain, "PutCode (SignInLink)", &cmd, &note))?;
+    crate::apps::write_requests(out, &[tokens_request(chain, "PutCode (SignInLink)", &cmd, &note)])?;
     println!("sign-in link for account {}: secret in {} (mode 0600)", account.0.0, link_out.display());
     println!(
-        "no operator route yet (R14): wrote the PutCode request for the Tokens leader on {chain} to {}",
+        "wrote the PutCode request for {chain} to {}; send it with `graftyard import send {} --key <customer key>`, \
+         then open https://<host>/login/oauth/link and paste the link",
+        out.display(),
         out.display()
     );
     Ok(())
@@ -291,14 +288,14 @@ pub fn rotate(kid: u32, secret_out: &Path, out: &Path) -> Res<()> {
     let key = seed.public();
     let cmd = TokensCmd { cred: CredentialShard::NONE, op: TokensOp::PutVerifyingKey { kid, key, retired: None } };
     let note = "Commit as the operator, then run `mint-key step` to learn when the secret may switch.";
-    write_request(out, &tokens_request(ChainId::Tokens(TokenShard(0)), "PutVerifyingKey", &cmd, note))?;
+    crate::apps::write_requests(out, &[tokens_request(ChainId::Tokens(TokenShard(0)), "PutVerifyingKey", &cmd, note)])?;
     println!(
         "kid {}: public {}; MintWrapKey text in {} (mode 0600)",
         kid.0,
         crate::config::hex(&key.0),
         secret_out.display()
     );
-    println!("wrote the PutVerifyingKey request for tokens:0 to {}", out.display());
+    println!("wrote the PutVerifyingKey request for tokens:0 to {}; send it with `graftyard import send`", out.display());
     Ok(())
 }
 
@@ -341,11 +338,16 @@ pub fn step(a: &StepArgs<'_>) -> Res<()> {
         ),
         (RotationStep::Retire { kid, at }, Some(cmd)) => {
             let note = "Commit as the operator; the key verifies until `retired`.";
-            write_request(
+            crate::apps::write_requests(
                 a.out,
-                &tokens_request(ChainId::Tokens(TokenShard(0)), "PutVerifyingKey (retire)", &cmd, note),
+                &[tokens_request(ChainId::Tokens(TokenShard(0)), "PutVerifyingKey (retire)", &cmd, note)],
             )?;
-            println!("retire kid {} at {} ms: wrote the request for tokens:0 to {}", kid.0, at.0, a.out.display());
+            println!(
+                "retire kid {} at {} ms: wrote the request for tokens:0 to {}; send it with `graftyard import send`",
+                kid.0,
+                at.0,
+                a.out.display()
+            );
         }
         (RotationStep::Retire { .. }, None) => unreachable!("a retire step plans its command"),
     }
@@ -485,6 +487,19 @@ mod tests {
         // Under a user's credential it is refused: only the operator puts a sign-in link.
         let as_user = TokensCmd { cred: CredentialShard { account: Some(account), key: None }, ..cmd };
         assert_eq!(decide(&mut TokensFold::new(shard), &as_user), Err(TokensErr::Forbidden));
+        // The file is a request array `graftyard import send` takes, its one request on the link's own shard.
+        let dir = std::env::temp_dir().join(format!("graftyard-bootstrap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (secret, req) = (dir.join("link.secret"), dir.join("bootstrap.json"));
+        bootstrap(7_100_003, &secret, &req).unwrap();
+        let reqs: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&req).unwrap()).unwrap();
+        let link = std::fs::read_to_string(&secret).unwrap();
+        let (want_chain, want) = bootstrap_request(account, link.trim());
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(serde_json::from_value::<ChainId>(reqs[0]["chain"].clone()).unwrap(), want_chain);
+        assert_eq!(serde_json::from_value::<TokensCmd>(reqs[0]["cmd"].clone()).unwrap(), want);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -498,7 +513,9 @@ mod tests {
         assert_eq!(std::fs::metadata(&secret).unwrap().permissions().mode() & 0o777, 0o600);
         let (kid, seed) = graftyard_ops::unwrap(&std::fs::read_to_string(&secret).unwrap()).unwrap();
         assert_eq!(kid, Kid(2));
-        let r: Value = serde_json::from_str(&std::fs::read_to_string(&req).unwrap()).unwrap();
+        // An array, as `graftyard import send` takes a request file.
+        let r: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&req).unwrap()).unwrap();
+        let r = &r[0];
         let cmd: TokensCmd = serde_json::from_value(r["cmd"].clone()).unwrap();
         assert_eq!(cmd.op, TokensOp::PutVerifyingKey { kid: Kid(2), key: seed.public(), retired: None });
         assert_eq!(r["chain"], json!("tokens:0"));

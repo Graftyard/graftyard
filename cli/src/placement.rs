@@ -1,10 +1,16 @@
 //! `graftyard placement set <owner|default> <name> --sites ...` (`design/DESIGN.md`, "Usage (caller's view)"; Shape,
 //! "Sites and placement", `PlacementRecord` and `Placement::new`).
 //!
-//! It builds the record, runs `validate_record` (`Placement::new`'s checks for a multi-site record, `Placement::solo`
+//! It builds the record and runs `validate_record` (`Placement::new`'s checks for a multi-site record, `Placement::solo`
 //! with the install's signed `evaluation` flag for `Solo`) against the install's site table and the `Rtt` rows
-//! `sites add` recorded, and emits the `Names` command the `Names` leader on `account_shard(owner)` would decide. With
-//! no hosted `Names` group yet, it writes that command as a request file and says so.
+//! `sites add` recorded.
+//!
+//! - `default` records it in `install.toml` as `default_placement`, the record `graftyard import ghes` and `admin
+//!   account` give each account they create. It writes no request: the genesis already wrote the install account's
+//!   own record (`InitPlacement` on `account_shard(1)`, which refuses a second one with `RecordExists`).
+//! - An account id writes that owner's `InitPlacement` as a request file `graftyard import send` commits. It takes only
+//!   an owner with no record yet; moving an owner that has one (`MovePlacement` and the move Workflow) has no operator
+//!   tool (`build/BUILD-PLAN.md`, M8-WP12).
 
 use std::path::Path;
 
@@ -105,12 +111,10 @@ pub fn build(
         "install": t.install,
         "chain": ChainId::Names(shard),
         "op": format!("InitPlacement ({op_name})"),
-        "owner": owner_id.0.0,
-        "record": record,
+        "cmd": cmd,
         "command_hex": hex(&bytes),
-        "note": "No Names group is hosted yet (M1-WP7 hosting). This is the command the Names leader on `chain` \
-                 decides. It is unsigned: Names commands carry a CredentialShard, not a signature, and the design \
-                 names no operator credential for `placement set` (R14).",
+        "note": "Commit as the operator with `graftyard import send`, which the customer key signs. Refused \
+                 RecordExists once the owner has a record.",
     });
     Ok(Emitted { record, request })
 }
@@ -121,22 +125,27 @@ pub fn set(config: &Path, owner: &str, name: &str, sites: &[String], home: Optio
     let ids = sites.iter().map(|s| parse_site(&t, s)).collect::<Res<Vec<_>>>()?;
     let home = home.map(|h| parse_site(&t, h)).transpose()?;
     let e = build(&t, owner, name, &ids, home)?;
-    std::fs::write(out, serde_json::to_string_pretty(&e.request).expect("json") + "\n")
-        .map_err(|err| format!("{}: {err}", out.display()))?;
     println!(
         "placement {owner} {name:?} on sites {:?} home {} passed Placement::new's checks",
         ids.iter().map(|s| s.0).collect::<Vec<_>>(),
         e.record.home.0
     );
-    println!(
-        "no hosted Names group yet: wrote the request for the Names leader on {} to {}",
-        e.request["chain"].as_str().unwrap_or(""),
-        out.display()
-    );
     if owner == "default" {
         t.default_placement = Some(e.record);
         t.save(config)?;
+        println!(
+            "recorded as default_placement in {}: the record `import ghes` and `admin account` give new accounts",
+            config.display()
+        );
+        return Ok(());
     }
+    let chain = e.request["chain"].as_str().unwrap_or("").to_owned();
+    crate::apps::write_requests(out, &[e.request])?;
+    println!(
+        "wrote the InitPlacement request for {chain} to {}; send it with `graftyard import send {} --key <customer key>`",
+        out.display(),
+        out.display()
+    );
     Ok(())
 }
 
@@ -199,6 +208,13 @@ mod tests {
         assert_eq!(e.record.sites.as_slice(), &[SiteId(0), SiteId(1), SiteId(2)]);
         assert_eq!(e.request["chain"], json!(ChainId::Names(account_shard(install_account())).to_string()));
         assert!(e.request["command_hex"].as_str().unwrap().len() > 20);
+        // An owner's request is what the import route takes: a chain and a `NamesCmd` its leader decides.
+        let e = build(&t, "7100003", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), None).unwrap();
+        let owner = AccountId(DbId(7_100_003));
+        let cmd: NamesCmd = serde_json::from_value(e.request["cmd"].clone()).unwrap();
+        assert_eq!(cmd.op, NamesOp::InitPlacement { owner, record: e.record.clone() });
+        let chain: ChainId = serde_json::from_value(e.request["chain"].clone()).unwrap();
+        assert_eq!(chain, ChainId::Names(account_shard(owner)));
     }
 
     #[test]

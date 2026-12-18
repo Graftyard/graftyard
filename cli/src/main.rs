@@ -1116,7 +1116,8 @@ enum MintKeyCmd {
 
 #[derive(Subcommand)]
 enum PlacementCmd {
-    /// Checks a record with `Placement::new`'s rules and writes the request for the Names leader.
+    /// Checks a record with `Placement::new`'s rules. `default` records it in install.toml as the record new accounts
+    /// get; an account id writes that owner's `InitPlacement` request for `graftyard import send`.
     Set {
         /// `default` for the install account's record, or an account id.
         owner: String,
