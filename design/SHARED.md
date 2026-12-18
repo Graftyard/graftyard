@@ -1111,7 +1111,7 @@ Graftyard ships one signed release in every mode. `design/DESIGN.md`, "Deploymen
 - Graftyard publishes under its own key, or its own product prefix, so one product's publisher cannot sign for another.
 - The release record gains `product` and `phase` fields. The phase (enable, retire, or none) feeds the compatibility check, so only a retire phase sets `compatibility.rollbackBarrier`. Recovery after a barrier is roll-forward only.
 - `comparedWith` is computed per release line, so a customer pinned at N-2 keeps its rollback.
-- Every retire-phase release is retagged `retention=customer` (finding 15).
+- Every retire-phase release is retagged `retention=customer` (finding 15), and so is every release a BYOC install ever ran (`FRAME.md`, "Operator decision, 2026-12-18, the version and support policy").
 
 **Release timing per mode.**
 
