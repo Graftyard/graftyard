@@ -484,14 +484,15 @@ export type UiPaths = {
       responses: { 200: Json<NotificationSettings>; 422: Invalid };
     };
   };
-  // Sets the viewer's password (at least 8 characters); `code` from an authenticator app
-  // or a recovery code once the account has a second factor. No page uses it yet.
+  // Sets the viewer's password (at least 8 characters) from a signed-in browser only;
+  // `current_password` once the account has one, and `code` from an authenticator app or a
+  // recovery code once the account has a second factor. A token gets 403. No page uses it yet.
   "/settings/password": {
     parameters: NoParams;
     put: {
       parameters: NoParams;
-      requestBody: Body<{ password: string; code?: string }>;
-      responses: { 204: Empty; 422: Invalid };
+      requestBody: Body<{ password: string; current_password?: string; code?: string }>;
+      responses: { 204: Empty; 403: Failed; 422: Invalid };
     };
   };
   "/login/session": {

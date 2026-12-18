@@ -194,3 +194,42 @@ fn an_mcp_scoped_token_acts_only_within_its_write_scope() {
     assert!(scope_allows(Some(&pat), "PUT", &format!("{repo}/pulls/2/merge"), None));
     assert!(scope_allows(None, "POST", "/api/v3/user/keys", None));
 }
+
+/// LR-3's review: a `ghu_` acts within its App's permissions, and a limited token makes no credential for its account.
+/// The row `issue_pair` stores carries the App's `permissions` beside its `app` and `client`, so `token_allows` holds a
+/// write to what the App may do on top of the user's own permission: an App with `issues: write` cannot use a user's
+/// `ghu_` to administer a repository the user administers. A row with only `app` and `client`, as stored before,
+/// was limited by nothing. And neither such a `ghu_` nor a `github_pat_` may mint a token or add a key
+/// (`acts_on_account`), while a `ghp_`'s row and a session (no row) may.
+#[test]
+fn a_ghu_acts_within_its_apps_permissions_and_no_limited_token_makes_a_credential() {
+    use graftyard_identity::{Access, AppId, ClientId, PermissionSet, acts_on_account, token_allows};
+    let (admin, org) = (acct(0, 2, 1), acct(0, 9, 1));
+    let repo = Repo { owner: org, visibility: Visibility::Private, collaborators: vec![] };
+    let app = AppId(DbId(900));
+    let perms = |p: &[(&str, Access)]| PermissionSet(p.iter().map(|(k, a)| (Box::from(*k), *a)).collect());
+    let ghu = TokenFields {
+        app: Some(app),
+        client: Some(ClientId::for_app(app)),
+        permissions: Some(perms(&[("issues", Access::Write), ("metadata", Access::Read)])),
+        ..Default::default()
+    };
+    let admin_needs = [("administration", Access::Write)];
+    assert_eq!(token_allows(Some(&ghu), &admin_needs, &repo), Decision::Forbidden, "administration is not the App's");
+    assert_eq!(token_allows(Some(&ghu), &[("contents", Access::Write)], &repo), Decision::Forbidden);
+    assert_eq!(token_allows(Some(&ghu), &[("issues", Access::Write)], &repo), Decision::Allow, "the App's own");
+    let before = TokenFields { permissions: None, ..ghu.clone() };
+    assert_eq!(token_allows(Some(&before), &admin_needs, &repo), Decision::Allow, "the row as stored before");
+
+    let pat = TokenFields {
+        resource_owner: Some(admin),
+        repos: Some(RepoScope::Selected(smallvec![REPO])),
+        permissions: Some(perms(&[("metadata", Access::Read)])),
+        ..Default::default()
+    };
+    assert!(!acts_on_account(Some(&ghu)), "an App's ghu_");
+    assert!(!acts_on_account(Some(&before)), "an App's ghu_ stored before");
+    assert!(!acts_on_account(Some(&pat)), "a github_pat_");
+    let gho = TokenFields { client: Some(ClientId::for_app(app)), ..Default::default() };
+    assert!(acts_on_account(Some(&gho)) && acts_on_account(None), "a gho_ and a ghp_ or a session");
+}

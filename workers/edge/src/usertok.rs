@@ -51,6 +51,14 @@ pub fn reaches(c: &Ctx<'_>, repo: &dyn graftyard_identity::RepoAccess) -> Option
     }
 }
 
+/// LR-3's review: the answer to a limited token (a `github_pat_` or an App's `ghu_`) on a route that makes a credential
+/// for its account, or `None` (`graftyard_identity::acts_on_account`). 403, as GitHub answers a fine-grained token on
+/// a route its permissions do not reach.
+pub fn account_refusal(c: &Ctx<'_>) -> Option<Reply> {
+    (!graftyard_identity::acts_on_account(c.token_fields.borrow().as_ref()))
+        .then(|| Reply::error(403, "Resource not accessible by personal access token", "rest"))
+}
+
 fn rand_u64() -> u64 {
     let b = crate::rand10();
     u64::from_le_bytes(b[..8].try_into().expect("8"))
@@ -68,16 +76,21 @@ fn draw_pair() -> std::result::Result<(OpaqueToken, OpaqueToken), Reply> {
 }
 
 /// Stores a new `ghu_`/`ghr_` pair for `account` and the App, then lists the `ghu_` on the account's `Identity`
-/// chain. Returns the OAuth answer's fields.
+/// chain. Returns the OAuth answer's fields. The `ghu_` carries the App's `permissions` as its row's, so every write's
+/// leader (`graftyard_identity::token_allows`) holds it to what both the user and the App may do (LR-3's review: it
+/// carried none, so it acted with all of the user's rights) [doc: GHES 3.22, "Authenticating with a GitHub App on
+/// behalf of a user": the token "can only access resources that both the user and the app can access"].
 pub async fn issue_pair(
     c: &Ctx<'_>,
     account: AccountId,
     app: AppId,
     client: ClientId,
+    permissions: PermissionSet,
 ) -> std::result::Result<Value, Reply> {
     let (u, r) = draw_pair()?;
     let now = crate::now().0;
-    let fields = TokenFields { app: Some(app), client: Some(client), ..TokenFields::default() };
+    let fields =
+        TokenFields { app: Some(app), client: Some(client), permissions: Some(permissions), ..TokenFields::default() };
     let cmd = json!({ "cred": { "account": null, "key": null }, "op": { "StorePair": {
         "user": u.hash(), "refresh": r.hash(), "account": account, "scopes": 1,
         "user_expires": now + USER_TOKEN_TTL_MS, "refresh_expires": now + REFRESH_TOKEN_TTL_MS, "fields": fields } } });
@@ -96,7 +109,13 @@ pub async fn issue_pair(
 
 /// `grant_type=refresh_token`: the `ghr_` is spent by revoking its pair, then a new pair is stored. A `ghr_` that is
 /// unknown, revoked, lapsed, or another client's is `bad_refresh_token`.
-pub async fn refresh(c: &Ctx<'_>, client: ClientId, app: AppId, text: &str) -> std::result::Result<Value, Reply> {
+pub async fn refresh(
+    c: &Ctx<'_>,
+    client: ClientId,
+    app: AppId,
+    permissions: PermissionSet,
+    text: &str,
+) -> std::result::Result<Value, Reply> {
     let bad = || {
         Reply::json(
             200,
@@ -125,7 +144,7 @@ pub async fn refresh(c: &Ctx<'_>, client: ClientId, app: AppId, text: &str) -> s
         // `AlreadyRevoked`: another refresh spent it first.
         return Err(bad());
     }
-    issue_pair(c, AccountId(graftyard_types::DbId(account)), app, client).await
+    issue_pair(c, AccountId(graftyard_types::DbId(account)), app, client, permissions).await
 }
 
 /// `POST /api/graftyard/v1/user/tokens` with `{"owner": login, "repositories": [name], "permissions": {"contents":
@@ -136,6 +155,9 @@ pub async fn create_fine_grained(c: &Ctx<'_>, req: &mut Request) -> Result<Reply
         return Ok(Reply::error(401, "Requires authentication", "rest"));
     };
     let graftyard_identity::Actor::User(me) = who.actor else { return Ok(Reply::error(403, "Forbidden", "rest")) };
+    if let Some(r) = account_refusal(c) {
+        return Ok(r);
+    }
     let body: Value = req.json().await.unwrap_or(Value::Null);
     let Some(owner) = body["owner"].as_str() else { return Ok(Reply::error(422, "owner is required", "rest")) };
     let Some(owner_id) = crate::account_of(c, owner).await.map_err(Error::RustError)? else {

@@ -983,11 +983,12 @@ pub async fn access_token(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
     }
     // BF-31: an App's `ghr_` for a new pair (`crate::usertok`), after the client secret checked above.
     if refresh {
-        let Client::Registered { app: Some(app), .. } = k else {
+        let Client::Registered { app: Some(app), permissions, .. } = k else {
             return Ok(oauth_error(json_wanted, "unsupported_grant_type", "Only a GitHub App's tokens refresh."));
         };
         let text = f.get("refresh_token").cloned().unwrap_or_default();
-        return Ok(match crate::usertok::refresh(c, client, app, &text).await {
+        let permissions = permissions.unwrap_or_default();
+        return Ok(match crate::usertok::refresh(c, client, app, permissions, &text).await {
             Ok(v) => oauth_reply(json_wanted, 200, v),
             Err(x) => x,
         });
@@ -1040,8 +1041,9 @@ pub async fn access_token(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
         return Ok(oauth_error(json_wanted, "authorization_pending", "The authorization request is still pending."));
     };
     // An App's code yields a `ghu_` and its `ghr_` (`crate::usertok`); an OAuth app's, a `gho_`.
-    if let Client::Registered { app: Some(app), .. } = k {
-        return Ok(match crate::usertok::issue_pair(c, account, app, client).await {
+    if let Client::Registered { app: Some(app), permissions, .. } = k {
+        let permissions = permissions.unwrap_or_default();
+        return Ok(match crate::usertok::issue_pair(c, account, app, client, permissions).await {
             Ok(v) => oauth_reply(json_wanted, 200, v),
             Err(x) => x,
         });

@@ -130,6 +130,9 @@ pub async fn add(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
         Ok(x) => x,
         Err(r) => return Ok(r),
     };
+    if let Some(r) = crate::usertok::account_refusal(c) {
+        return Ok(r);
+    }
     if !c.cfg.enabled.contains(&IDENTITY_FORMAT_V2) {
         return Ok(crate::api::unavailable("SSH keys need record format 20.2, which FormatsEnable has not enabled"));
     }

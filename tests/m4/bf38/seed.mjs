@@ -18,8 +18,16 @@ const must = (what, r, ...ok) => {
   return r.body;
 };
 
-// The admin's web password, under the admin's own PAT (`PUT /_t/ui/settings/password`).
-must("password", await api("PUT", "/_t/ui/settings/password", admin, { password }), 204);
+// The admin's web password. A token may no longer set it (LR-3's review, `decisions/DECISIONS.md`, "`token-limits`"):
+// only a signed-in browser with the current password does, so the seed checks that `BF38_PASSWORD` already signs in.
+// On an install where it does not, set it once from the web app's settings, signed in by `graftyard admin bootstrap`.
+const me = must("user", await api("GET", "/api/v3/user", admin), 200);
+const signin = await fetch(`${EDGE}/_t/ui/login/session`, {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-graftyard-web": "1" },
+  body: JSON.stringify({ login: me.login, password }),
+});
+if (signin.status !== 200) throw new Error(`BF38_PASSWORD does not sign ${me.login} in (${signin.status}); set it in the web app first`);
 
 // A create can outlast the client's timeout (161 s on graft-m4a); the retry then finds the repository made.
 const made = await api("POST", "/api/v3/orgs/m3org/repos", admin, { name, private: true, auto_init: true });

@@ -35,6 +35,9 @@ pub async fn mint(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
         return Ok(Reply::error(401, "Requires authentication", "rest"));
     };
     let Actor::User(me) = who.actor else { return Ok(Reply::error(403, "Forbidden", "rest")) };
+    if let Some(r) = crate::usertok::account_refusal(c) {
+        return Ok(r);
+    }
     let body: Value = req.json().await.unwrap_or(Value::Null);
     let Some(host) = body["host"].as_str() else { return Ok(Reply::error(422, "host is required", "rest")) };
     let Some(anchor) = c.anchor else { return Ok(crate::api::unavailable("no trust anchor")) };

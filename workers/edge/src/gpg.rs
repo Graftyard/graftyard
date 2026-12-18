@@ -142,6 +142,9 @@ fn invalid(message: &str) -> Reply {
 
 /// `POST /user/gpg_keys` with `{name, armored_public_key}`: 201 with the key once its entry committed.
 async fn add(c: &Ctx<'_>, req: &mut Request, a: AccountId, cred: Value) -> Result<Reply> {
+    if let Some(r) = crate::usertok::account_refusal(c) {
+        return Ok(r);
+    }
     let body: Value = req.json().await.unwrap_or(Value::Null);
     let armored = body["armored_public_key"].as_str().unwrap_or_default().to_owned();
     let name = body["name"].as_str().unwrap_or_default().to_owned();

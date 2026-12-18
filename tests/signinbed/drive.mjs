@@ -17,6 +17,8 @@
 //      READ_CACHE later, and their write is refused even where they could read; a collaborator without a factor
 //      cannot accept an invitation to a requiring org's repository; one with a factor can, and dropping it later
 //      removes them;
+//   6c. LR-3's review: a token is refused the password route (403), a session must send the current password, and a
+//      github_pat_ cannot mint another token or add an SSH key (403);
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -311,6 +313,59 @@ const listed = async () => (await http("GET", "/api/v3/repos/sorg/priv/collabora
 check(outTotp.r.status === 200 && acc2.status === 204 && await listed(), `F222: with a factor the collaborator accepts: ${acc2.status}`);
 const outDrop = await ui("DELETE", "settings/security/two-factor", { cookie: outsider.cookie, body: { proof: { code: ocodes[0] } } });
 check(outDrop.status === 200 && !(await listed()), `F222: dropping the last factor removes the collaborator: ${outDrop.status}, still listed ${await listed()}`);
+
+// ---- 6c. LR-3's review: who may change the password or make a credential ----
+// A token never sets the account's password; a session must send the current one. A fine-grained token (a narrow
+// github_pat_ minted by the PAT) cannot mint another or add a key, while the classic PAT can.
+const NEWPW = "LR-3 review new password";
+const exchange0 = (body) => http("POST", "/login/oauth/access_token", { body, form: true });
+const byToken = await ui("PUT", "settings/password", { pat: pats[OUTSIDER], body: { password: NEWPW } });
+const o2 = await signIn(OUTSIDER);
+const noCurrent = await ui("PUT", "settings/password", { cookie: o2.cookie, body: { password: NEWPW } });
+const wrongCurrent = await ui("PUT", "settings/password", { cookie: o2.cookie, body: { password: NEWPW, current_password: "not it at all" } });
+const oldStill = await ui("POST", "login/session", { body: { login: "soutsider", password: PASSWORD } });
+check(byToken.status === 403 && noCurrent.status === 422 && wrongCurrent.status === 422 && oldStill.status === 200,
+  `password: by PAT ${byToken.status}, session without current ${noCurrent.status}, wrong current ${wrongCurrent.status}, old still signs in ${oldStill.status}`);
+const withCurrent = await ui("PUT", "settings/password", { cookie: o2.cookie, body: { password: NEWPW, current_password: PASSWORD } });
+const newIn = await ui("POST", "login/session", { body: { login: "soutsider", password: NEWPW } });
+check(withCurrent.status === 204 && newIn.status === 200, `password with the current one: ${withCurrent.status}, new signs in ${newIn.status}`);
+const mint = (pat, permissions) => http("POST", "/api/graftyard/v1/user/tokens", { pat,
+  body: { owner: "sorg", repositories: ["priv"], permissions, name: "lr3" } });
+// smember: an admin with a factor by now; scoder dropped theirs and is barred from the repository (F220).
+const narrow = await mint(pats[MEMBER], { metadata: "read" });
+const wider = await mint(narrow.json?.token, { administration: "admin", contents: "admin" });
+const keyByNarrow = await http("POST", "/api/v3/user/keys", { pat: narrow.json?.token,
+  body: { title: "lr3", key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxyM3Jldmlld2tleWJ5dGVzMDEyMzQ1Njc4OWFiY2Rl lr3" } });
+check(narrow.status === 201 && wider.status === 403 && keyByNarrow.status === 403,
+  `a github_pat_ makes no credential: the PAT mints one (${narrow.status}), it mints a wider one ${wider.status}, adds a key ${keyByNarrow.status}`);
+
+// A ghu_ is held to its App's permissions: an App with `issues: write` only, authorized by the org owner through the
+// device flow by smember (an org admin with a factor), creates an issue in the private repository but is refused the
+// collaborator invite smember could make.
+const appSlug = `lr3-${Date.now().toString(36)}`;
+const appShard = (tag, body) => `names:${shard(tag, body)}`;
+await mk(appShard("graftyard/names/app-slug/", Buffer.from(appSlug))).catch(() => {});
+const claimed = await commit(appShard("graftyard/names/app-slug/", Buffer.from(appSlug)), { ClaimSlug: { slug: appSlug, owner: ORG } });
+const appId = claimed?.ok?.out?.App;
+const appClient = `Iv1.${appId.toString(16).padStart(16, "0")}`;
+await commit(`authz:${ORG}`, { PutApp: { record: { id: appId, slug: appSlug, name: appSlug, client: appClient, keys: [],
+  permissions: { issues: "Write", metadata: "Read" }, events: [], webhook: null, webhook_secret: null,
+  client_secrets: [], callbacks: [], public: true } } });
+await mk(appShard("graftyard/names/app/", be64(appId))).catch(() => {});
+await commit(appShard("graftyard/names/app/", be64(appId)), { RegisterApp: { app: appId, owner: ORG } });
+await mk(appShard("graftyard/names/client/", Buffer.from(appClient))).catch(() => {});
+await commit(appShard("graftyard/names/client/", Buffer.from(appClient)), { RegisterClient: { client: appClient, owner: ORG, app: appId } });
+const appDev = await http("POST", "/login/device/code", { body: { client_id: appClient }, form: true });
+const appOk = await ui("POST", "login/device/authorize", { cookie: m.cookie, body: { user_code: appDev.json?.user_code, decision: "authorize" } });
+const appTok = await exchange0({ client_id: appClient, device_code: appDev.json?.device_code, grant_type: "urn:ietf:params:oauth:grant-type:device_code" });
+const ghu = appTok.json?.access_token;
+const ghuIssue = await http("POST", "/api/v3/repos/sorg/priv/issues", { pat: ghu, body: { title: "by the App" } });
+const ghuAdmin = await http("PUT", "/api/v3/repos/sorg/priv/collaborators/soutsider", { pat: ghu, body: { permission: "admin" } });
+const ghuMint = await mint(ghu, { metadata: "read" });
+const ghuPw = await ui("PUT", "settings/password", { pat: ghu, body: { password: NEWPW } });
+check(appOk.json?.status === "authorized" && /^ghu_/.test(ghu ?? "") && ghuIssue.status === 201 && ghuAdmin.status === 403
+  && ghuMint.status === 403 && ghuPw.status === 403,
+  `a ghu_ within its App's issues: write: token ${/^ghu_/.test(ghu ?? "")}, issue ${ghuIssue.status}, invite ${ghuAdmin.status}, mint ${ghuMint.status}, password ${ghuPw.status}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

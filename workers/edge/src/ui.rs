@@ -231,19 +231,32 @@ async fn sign_in(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
     respond(c, r)
 }
 
-/// `PUT /_t/ui/settings/password` with `{password}`, under the account's own credential: `SetPassword` with a new
-/// PBKDF2 hash. 204 after its quorum. An account with a second factor also sends `code`, which `Confirm` spends first
+/// `PUT /_t/ui/settings/password` with `{password, current_password}`, under the account's own web session only:
+/// `SetPassword` with a new PBKDF2 hash. 204 after its quorum. A token is refused 403 (LR-3's review: a narrow token
+/// or an App's `ghu_` must not become the account's password). An account that has a password sends it as
+/// `current_password`, and one with a second factor also sends `code`, which `Confirm` spends first
 /// (`crate::signin::confirm`), so a stolen session alone cannot take the account.
 async fn set_password(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
     let Some(who) = crate::authenticate(c, req).await? else {
         return respond(c, Reply::error(401, "Requires authentication", DOC));
     };
-    let Actor::User(me) = who.actor else { return respond(c, Reply::error(403, "Only a user has a password", DOC)) };
+    let (Actor::User(me), Credential::Session(_)) = (who.actor, &who.credential) else {
+        return respond(c, Reply::error(403, "A password changes only from a signed-in browser", DOC));
+    };
     let b: Value = req.json().await.unwrap_or(Value::Null);
     let Some(p) = b["password"].as_str().filter(|p| p.chars().count() >= graftyard_identity::password::PASSWORD_MIN)
     else {
         return respond(c, Reply::error(422, "password must be at least 8 characters", DOC));
     };
+    let held = match identity_fold(c, me.0).await {
+        Ok(f) => f.and_then(|f| f.password).map(|h| h.0),
+        Err(e) => return respond(c, unavailable(&e)),
+    };
+    if let Some(h) = held
+        && !b["current_password"].as_str().is_some_and(|cur| graftyard_identity::password::verify_password(cur, &h))
+    {
+        return respond(c, Reply::error(422, "Your current password is incorrect.", DOC));
+    }
     if let Err(x) = crate::signin::confirm(c, &who, me.0, b["code"].as_str()).await {
         return respond(c, x);
     }

@@ -509,6 +509,22 @@ impl WriteScope {
     }
 }
 
+/// Whether a stored token whose row carries `fields` may act on its account itself, the routes that make a credential:
+/// minting another token (`POST /api/graftyard/v1/user/tokens`, a lifeboat token) or adding an SSH or GPG key. A
+/// token whose row is limited (a `github_pat_`'s owner, repositories or permissions, or any App's `ghu_`) may not, so
+/// it can never make a credential wider than itself (LR-3's review: a `metadata: read` `github_pat_` stored a
+/// `github_pat_` with `administration: admin` on every repository). A `ghp_` or `gho_` is limited by its classic
+/// scopes (`ScopeSet::allows`) instead, and a web session by nothing here.
+pub fn acts_on_account(fields: Option<&TokenFields>) -> bool {
+    fields.is_none_or(|f| {
+        f.app.is_none()
+            && f.permissions.is_none()
+            && f.resource_owner.is_none()
+            && f.repos.is_none()
+            && f.write.is_none()
+    })
+}
+
 /// Whether a token whose row carries `fields` may make this request: always, unless the row is an MCP-scoped token's
 /// (`write` set), whose need must be within `write`. A `POST /api/graphql`'s need is `gql`, the highest
 /// `WriteScope::graphql_need` of its root fields, or `None` when one is out of reach or the request did not parse;
