@@ -290,16 +290,9 @@ func TestKeyLookup(t *testing.T) {
 	}
 }
 
-// A v0 fetch is refused with what to set; a command that is not upload-pack or receive-pack, or a path outside
-// owner/repo, runs nothing.
+// A command that is not upload-pack or receive-pack, or a path outside owner/repo, runs nothing.
 func TestRefusals(t *testing.T) {
 	b := newBed(t)
-	c := exec.Command("git", "-c", "protocol.version=0", "clone", "git@127.0.0.1:acme/app.git", filepath.Join(b.dir, "v0"))
-	c.Env = append(os.Environ(), "GIT_SSH_COMMAND="+b.sshCmd)
-	out, err := c.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "protocol v2 only") {
-		t.Fatalf("a v0 clone was not refused with its reason: %v\n%s", err, out)
-	}
 	for _, cmd := range []string{"ls /", "git-upload-pack '../../etc'", "git-receive-pack 'a/b/c'"} {
 		args := append(strings.Fields(b.sshCmd)[1:], "git@127.0.0.1", cmd)
 		out, err := exec.Command("ssh", args...).CombinedOutput()
@@ -317,6 +310,78 @@ func TestRefusals(t *testing.T) {
 			t.Fatalf("%q parsed as %q %q %v", cmd, svc, path, ok)
 		}
 	}
+}
+
+// A protocol v0 fetch over SSH through the stateless edge (G32): a clone, a fetch whose negotiation takes several
+// rounds of haves (the client holds 60 commits the edge lacks, so rounds of 16, 32 and more go by before it gives up
+// or hears common), a shallow clone and a deepen, and an `ls-remote`. Each ends with the edge's objects whole, and
+// v1 takes the same path.
+func TestV0Fetch(t *testing.T) {
+	b := newBed(t)
+	v0 := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := b.git(dir, append([]string{"-c", "protocol.version=0"}, args...)...)
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return out
+	}
+	bare := filepath.Join(b.edge.root, "acme", "app.git")
+	edgeCommit := func(msg string) string {
+		t.Helper()
+		seed := filepath.Join(b.dir, "edge-seed")
+		if _, err := os.Stat(seed); err != nil {
+			run(t, b.dir, nil, "git", "clone", "-q", bare, seed)
+		}
+		os.WriteFile(filepath.Join(seed, msg+".txt"), []byte(msg+"\n"), 0o644)
+		run(t, seed, nil, "git", "add", "-A")
+		run(t, seed, []string{"GIT_AUTHOR_NAME=s", "GIT_AUTHOR_EMAIL=s@x", "GIT_COMMITTER_NAME=s", "GIT_COMMITTER_EMAIL=s@x"},
+			"git", "commit", "-qm", msg)
+		run(t, seed, nil, "git", "push", "-q", "origin", "main")
+		return strings.TrimSpace(run(t, seed, nil, "git", "rev-parse", "HEAD"))
+	}
+	url := "git@127.0.0.1:acme/app.git"
+	work := filepath.Join(b.dir, "v0")
+	v0(b.dir, "clone", "-q", url, work)
+	if _, err := os.Stat(filepath.Join(work, "f19.txt")); err != nil {
+		t.Fatalf("the v0 clone has no seeded file: %v", err)
+	}
+	// 60 local commits the edge never saw, on a branch git sends as haves, then one new commit on the edge.
+	run(t, work, nil, "git", "checkout", "-qb", "local")
+	for i := 0; i < 60; i++ {
+		b.git(work, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("local %d", i))
+	}
+	run(t, work, nil, "git", "checkout", "-q", "main")
+	want := edgeCommit("one")
+	out := v0(work, "fetch", "origin")
+	if got := strings.TrimSpace(run(t, work, nil, "git", "rev-parse", "origin/main")); got != want {
+		t.Fatalf("v0 fetch: origin/main is %s, want %s\n%s", got, want, out)
+	}
+	run(t, work, nil, "git", "fsck", "--strict")
+	// v1 rides the same path.
+	want = edgeCommit("two")
+	if out, err := b.git(work, "-c", "protocol.version=1", "fetch", "origin"); err != nil {
+		t.Fatalf("v1 fetch: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(run(t, work, nil, "git", "rev-parse", "origin/main")); got != want {
+		t.Fatalf("v1 fetch: origin/main is %s, want %s", got, want)
+	}
+	// A shallow clone, then a deepen by one: the edge's shallow list is relayed once, not once per round.
+	shallow := filepath.Join(b.dir, "v0-shallow")
+	v0(b.dir, "clone", "-q", "--depth", "1", url, shallow)
+	if n := strings.TrimSpace(run(t, shallow, nil, "git", "rev-list", "--count", "HEAD")); n != "1" {
+		t.Fatalf("a depth-1 clone holds %s commits", n)
+	}
+	v0(shallow, "fetch", "-q", "--deepen", "1", "origin")
+	if n := strings.TrimSpace(run(t, shallow, nil, "git", "rev-list", "--count", "origin/main")); n != "2" {
+		t.Fatalf("after --deepen 1, origin/main reaches %s commits, want 2", n)
+	}
+	run(t, shallow, nil, "git", "fsck")
+	if out := v0(b.dir, "ls-remote", url); !strings.Contains(out, want+"\trefs/heads/main") {
+		t.Fatalf("v0 ls-remote: %s", out)
+	}
+	// An up-to-date fetch wants nothing and sends a bare flush.
+	v0(work, "fetch", "origin")
 }
 
 // An upload-pack that ends at EOF before any request, or a receive-pack before any command, still exits 0, as git's own

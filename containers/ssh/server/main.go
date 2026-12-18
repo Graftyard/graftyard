@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -551,14 +552,12 @@ func stripPreamble(b []byte) []byte {
 	return b
 }
 
-// uploadPack serves protocol v2 only: the capability advertisement from the edge's `info/refs`, then each command
-// request (up to its flush) as one stateless `git-upload-pack` POST, until the client sends a bare flush or closes.
-// v0 fetch over SSH holds a negotiation the stateless HTTP requests do not, so it is refused with what to set.
+// uploadPack serves protocol v2: the capability advertisement from the edge's `info/refs`, then each command request
+// (up to its flush) as one stateless `git-upload-pack` POST, until the client sends a bare flush or closes. v0 and v1
+// go through `uploadPackV0`.
 func (s *server) uploadPack(fp, path, proto string, ch ssh.Channel) uint32 {
 	if !wantsV2(proto) {
-		fmt.Fprint(ch.Stderr(), "ERROR: Graftyard serves fetch over SSH in protocol v2 only; use git 2.26 or later, or set "+
-			"protocol.version=2 (git sends GIT_PROTOCOL=version=2)\r\n")
-		return 128
+		return s.uploadPackV0(fp, path, proto, ch)
 	}
 	r, err := s.request("GET", path+"/info/refs?service=git-upload-pack", fp, proto, "", nil)
 	if err != nil || r.StatusCode != 200 {
@@ -613,6 +612,160 @@ func (s *server) uploadPack(fp, path, proto string, ch ssh.Channel) uint32 {
 			return 128
 		}
 	}
+}
+
+// uploadPackV0 serves a protocol v0 or v1 fetch (G32). Over SSH its negotiation is stateful: one upload-pack reads
+// the wants, then round after round of haves, and remembers which it has in common. The edge answers stateless
+// smart-HTTP requests, so each round becomes the POST git's own HTTP client sends (fetch-pack.c, `find_common` under
+// `stateless_rpc`): the wants block, every have an earlier answer called common, then the round's new haves, ending
+// at its flush or `done`. `relayV0` hands back each answer as the stateful upload-pack would have written it.
+// Negotiating this way needs `multi_ack_detailed`, which git has sent since 1.6.6; a client without it is refused.
+func (s *server) uploadPackV0(fp, path, proto string, ch ssh.Channel) uint32 {
+	r, err := s.request("GET", path+"/info/refs?service=git-upload-pack", fp, proto, "", nil)
+	if err != nil || r.StatusCode != 200 {
+		return refuse(ch, r, err)
+	}
+	adv, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil {
+		return refuse(ch, nil, err)
+	}
+	if _, err := ch.Write(stripPreamble(adv)); err != nil {
+		return 128
+	}
+	advertised := time.Now()
+	in := bufio.NewReaderSize(ch, 64<<10)
+	// The wants block: want lines, the client's shallow lines, deepen and filter, and its flush.
+	var head bytes.Buffer
+	lines, deepen := 0, false
+	for {
+		at := head.Len()
+		n, err := readPkt(in, &head)
+		if err == io.EOF && head.Len() == 0 {
+			log.Printf("upload-pack: EOF before a request after %s", time.Since(advertised).Round(time.Millisecond))
+			return 0
+		}
+		if err != nil {
+			return 128
+		}
+		if n == 0 {
+			break
+		}
+		line := head.Bytes()[at+4:]
+		if lines == 0 && !bytes.Contains(append(bytes.TrimSuffix(line, []byte("\n")), ' '), []byte(" multi_ack_detailed ")) {
+			fmt.Fprint(ch.Stderr(), "ERROR: Graftyard serves a protocol v0 fetch over SSH with multi_ack_detailed only; "+
+				"use git 1.6.6 or later, or protocol v2\r\n")
+			return 128
+		}
+		lines++
+		deepen = deepen || bytes.HasPrefix(line, []byte("deepen"))
+	}
+	// A bare flush: the client wants nothing (`ls-remote`, or a fetch with everything already there).
+	if lines == 0 {
+		return 0
+	}
+	post := func(body []byte) (*http.Response, uint32) {
+		r, err := s.request("POST", path+"/git-upload-pack", fp, proto, "application/x-git-upload-pack-request",
+			bytes.NewReader(body))
+		if err != nil || r.StatusCode != 200 {
+			return nil, refuse(ch, r, err)
+		}
+		return r, 0
+	}
+	// A deepening fetch reads the shallow list right after its wants; the wants alone get it, as git's HTTP client
+	// asks for it.
+	if deepen {
+		r, code := post(head.Bytes())
+		if r == nil {
+			return code
+		}
+		_, err := io.Copy(ch, r.Body)
+		r.Body.Close()
+		if err != nil {
+			return 128
+		}
+	}
+	common := map[string]bool{}
+	var replay bytes.Buffer
+	for rounds := 1; ; rounds++ {
+		var round bytes.Buffer
+		done := false
+		for !done {
+			at := round.Len()
+			n, err := readPkt(in, &round)
+			if err != nil {
+				return 128
+			}
+			if n == 0 {
+				break
+			}
+			done = string(bytes.TrimSuffix(round.Bytes()[at+4:], []byte("\n"))) == "done"
+		}
+		if done {
+			// git's HTTP client ends its `done` request with a flush too.
+			round.WriteString("0000")
+		}
+		r, code := post(slices.Concat(head.Bytes(), replay.Bytes(), round.Bytes()))
+		if r == nil {
+			return code
+		}
+		ok, err := relayV0(ch, r.Body, deepen, common, &replay)
+		r.Body.Close()
+		if err != nil || !ok {
+			return 128
+		}
+		if done {
+			log.Printf("upload-pack v0: %d rounds, %d common haves", rounds, len(common))
+			return 0
+		}
+	}
+}
+
+// relayV0 copies one stateless answer to the client as the stateful upload-pack would have sent it. It drops the
+// shallow list a deepening fetch gets again in every answer after its first. It records each have this answer newly
+// calls common in `common` and appends it to `replay` for the next request; a repeated `ACK <oid> common` for a
+// replayed have goes on to the client, which takes it as git's HTTP client does. The negotiation part ends at a NAK, at the final `ACK <oid>` that answers a `done`,
+// or at an ERR. Whatever follows, a `done` answer's pack, is copied as it comes. It reports false after an ERR.
+func relayV0(ch io.Writer, body io.Reader, deepen bool, common map[string]bool, replay *bytes.Buffer) (bool, error) {
+	br := bufio.NewReaderSize(body, 64<<10)
+	if deepen {
+		for {
+			var skip bytes.Buffer
+			n, err := readPkt(br, &skip)
+			if err != nil {
+				return false, err
+			}
+			if n == 0 {
+				break
+			}
+		}
+	}
+	for {
+		var raw bytes.Buffer
+		n, err := readPkt(br, &raw)
+		if err != nil {
+			return false, err
+		}
+		line := ""
+		if n > 4 {
+			line = strings.TrimSuffix(string(raw.Bytes()[4:]), "\n")
+		}
+		if oid, ok := strings.CutSuffix(strings.TrimPrefix(line, "ACK "), " common"); ok && strings.HasPrefix(line, "ACK ") && !common[oid] {
+			common[oid] = true
+			fmt.Fprintf(replay, "%04xhave %s\n", 4+len("have \n")+len(oid), oid)
+		}
+		if _, err := ch.Write(raw.Bytes()); err != nil {
+			return false, err
+		}
+		if strings.HasPrefix(line, "ERR ") {
+			return false, nil
+		}
+		if line == "NAK" || strings.HasPrefix(line, "ACK ") && !strings.Contains(line[4:], " ") {
+			break
+		}
+	}
+	_, err := io.Copy(ch, br)
+	return err == nil, err
 }
 
 // receivePack serves v0 receive-pack, as git speaks it over every transport: the edge's advertisement, then one
