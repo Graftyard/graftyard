@@ -19,7 +19,7 @@
 //   j2        BF-79 b: journey 2 from each j2 fork with gh through a local socket proxy; in the odd cells the proxy
 //             holds gh's `mergePullRequest` at the edge (test-faults `x-graft-merge-hold-ms`) and the line pushes to
 //             the fork during the hold
-//   lf9 | b036 | a3 | a3inrepo | l012      the fork-mode lines (see each)
+//   lf9 | b036 | a3 | a3inrepo | l012 | f143 | a57      the fork-mode lines, F143's assignments and A57's timed reads (see each)
 //   lf10      LF-10: m3-reader (read on the private base only) reads a3's session URL from the draft's trailer
 //   held | free  F299's pinned hold: HELD_N held fork-mode tasks started (ids in <out>/held.json), then released
 //   teardown  forks and repositories deleted (j2's with m3-admin), the org's mode back to in_repo
@@ -592,6 +592,51 @@ if (line === "repo") {
     ev({ anonymous: anon.status });
     check(anon.status === 404, `an anonymous read of the private base's session URL is 404 (${anon.status})`);
   }
+} else if (line === "f143") {
+  // F143 (M8-WP2): three assignments of graftyard-agent[bot], in-repo, each creating its task within 30 s: the first in
+  // this fresh repository; one right after the bot was unassigned from every issue and the site's webhook directory
+  // (`DIR_FOR_MS`, 30 s) had time to read none; and an ordinary one. Each task is cancelled once created.
+  await setMode("in_repo");
+  const one = async (what) => {
+    const iss = await api("POST", `${V3}/issues`, admin, { title: `F143 ${what}`, body: "do it" });
+    const n = iss.body?.number;
+    const t0 = Date.now();
+    const as = await api("POST", `${V3}/issues/${n}/assignees`, admin, { assignees: [BOT_LOGIN] });
+    const t = await until(`${what}'s task`, async () => {
+      const r = await api("GET", `${V1}/tasks?issue_number=${n}&per_page=10`, admin);
+      return (Array.isArray(r.body) ? r.body : []).find((x) => x.kind === "graftyard_run");
+    }, 60_000, 1000);
+    const ms = t ? Date.now() - t0 : null;
+    ev({ assignment: what, issue: n, assign: as.status, task: t?.id ?? null, ms });
+    check(!!t && ms <= 30_000, `${what}: the task is created within 30 s (${ms ?? "none in 60 s"} ms)`);
+    if (t) ev({ cancel: t.id, status: (await api("POST", `${V1}/tasks/${encodeURIComponent(t.id)}/cancel`, admin)).status });
+    return n;
+  };
+  const first = await one("first in a fresh repository");
+  await api("DELETE", `${V3}/issues/${first}/assignees`, admin, { assignees: [BOT_LOGIN] });
+  const open = await api("GET", `${V3}/issues?state=all&assignee=${encodeURIComponent(BOT_LOGIN)}&per_page=100`, admin);
+  ev({ unassigned_everywhere: Array.isArray(open.body) ? open.body.length === 0 : open.status, wait_ms: 75_000 });
+  check(Array.isArray(open.body) && open.body.length === 0, "the bot is assigned to no issue");
+  await sleep(75_000);
+  await one("right after the bot was unassigned from every issue");
+  await one("ordinary");
+} else if (line === "a57") {
+  // A57 (M8-WP2): GET release/errors read from the agents account (the probe Worker, under graftyard-agent's JWT) as
+  // the agents graft-ops reads it, A57_READS times; each read's wall inside the account against `GATE_READ_MS` (5 s).
+  const reads = [];
+  for (let i = 0; i < Number(process.env.A57_READS ?? 10); i++) {
+    const r = await fetch(`${PROBE}/probe`, { method: "POST", signal: AbortSignal.timeout(60_000),
+      headers: { "x-probe-token": readFileSync(`${K}/probe.token`, "utf8").trim(), "content-type": "application/json" },
+      body: JSON.stringify({ since: Date.now() - 3_600_000, flushes: [] }) });
+    const v = await r.json().catch(() => null);
+    reads.push({ status: v?.before?.status ?? r.status, ms: v?.before?.ms ?? null });
+    await sleep(3000);
+  }
+  ev({ reads });
+  const ok = reads.filter((x) => x.status === 200 && x.ms !== null && x.ms < 5000);
+  const ms = reads.map((x) => x.ms).filter((x) => x !== null).sort((a, b) => a - b);
+  ev({ ms_sorted: ms });
+  check(ok.length === reads.length, `${ok.length} of ${reads.length} release/errors reads 200 within GATE_READ_MS (5 s), max ${ms.at(-1)} ms`);
 } else if (line === "promptfork") {
   // LM-3 clause 3 in fork mode (the lead's ruling, 2026-12-05: "prompt-only tasks included" covers both modes): a
   // prompt-only task created by m3-admin over the task API, not held, runs to its draft on the base from the workspace
@@ -869,7 +914,7 @@ if (line === "repo") {
     ev({ forker_pat: "revoked" });
   }
 } else {
-  console.error("line: repo reader big forks stopped cross j2forks j2 forksgone siteclones leader lf9 lf10 held free b036 a3 a3inrepo l012 teardown");
+  console.error("line: repo reader big forks stopped cross j2forks j2 forksgone siteclones leader lf9 lf10 held free b036 a3 a3inrepo l012 promptfork f164 f143 a57 teardown");
   process.exit(2);
 }
 if (!["repo", "teardown", "forksgone", "free"].includes(line)) verdict();

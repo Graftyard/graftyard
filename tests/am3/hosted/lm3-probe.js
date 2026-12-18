@@ -60,7 +60,8 @@ export default {
     }
     const { since, flushes } = await req.json();
     const base = `https://${env.GRAFTYARD_HOST}${PATH}`;
-    const read = () => call(env, auth, "GET", `${base}?since=${since}`);
+    // A57: each read's wall inside the agents account, from the request to the edge's last byte.
+    const read = async () => { const t = Date.now(); const r = await call(env, auth, "GET", `${base}?since=${since}`); return { ...r, ms: Date.now() - t }; };
     const out = { before: await read(), flushes: [] };
     for (const f of flushes) {
       const post = await call(env, auth, "POST", base, { counts: f.counts });

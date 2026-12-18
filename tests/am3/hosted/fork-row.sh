@@ -16,7 +16,7 @@
 #              32.39, and AM4-WP3's 18.17, 20.4 and 17.4, so this one edge day also serves LF-18 (lead, 2026-12-03)
 #   agents     the kill row's agents half under this tag (as inrepo-row.sh)
 #   repo | reader | big | forks | stopped | cross | j2forks | j2 | forksgone | siteclones | leader | lf9 | lf10 | b036 | a3 |
-#   a3inrepo | l012 | promptfork | f164      `fork.mjs <line>` (promptfork: LM-3 clause 3 in fork mode; f164: cancel
+#   a3inrepo | l012 | promptfork | f164 | f143 | a57      `fork.mjs <line>` (promptfork: LM-3 clause 3 in fork mode; f164: cancel
 #              to stop under 5 s, from Workers Logs)
 #   alarms     F299: each timed-out pointer read since a3.t0 and when the box's next alarm came (runner account)
 #   f305       F305: the edge's `workspace_base:` and `graftyard_task:` lines and its token requests since a3.t0
@@ -142,7 +142,7 @@ agents)
       echo "kill-row $s exit $e"; [ $e -eq 0 ] || break
     done
   } 2>&1 | log ;;
-repo | reader | big | forks | stopped | cross | j2forks | j2 | forksgone | siteclones | leader | lf9 | lf10 | b036 | a3 | a3inrepo | l012 | promptfork | f164)
+repo | reader | big | forks | stopped | cross | j2forks | j2 | forksgone | siteclones | leader | lf9 | lf10 | b036 | a3 | a3inrepo | l012 | promptfork | f164 | f143 | a57)
   { spend | tee /dev/stderr | grep -q "^STOP" && { echo "not run: past the stop"; exit 3; }
     [ "$STEP" = a3 ] && date +%s%3N >"$O/a3.t0"
     PROBE_URL=$PROBE_URL node tests/am3/hosted/fork.mjs "$STEP" "$O" "fork-$TAG" "$K/ctrl.token" "$FRONT_URL"; echo "$STEP exit $?"
