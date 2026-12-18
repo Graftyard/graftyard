@@ -22,3 +22,18 @@ the first one that carries these changes; it has no label yet.
   or collaborator without one cannot write to any of its repositories; every admin is held to keep a factor however
   they became admin; an outside collaborator needs a factor to accept an invitation, and leaves the org's repositories
   on dropping their last one (F220 to F222).
+- **OIDC sign-in needs Identity 0x14.14.** An OIDC sign-in now binds the account to the ID token's issuer and subject,
+  so an identity-provider user who sets another user's `preferred_username` is refused. Until the format is enabled,
+  OIDC sign-in answers 503. Each account binds on its next OIDC sign-in (F383, `decisions/DECISIONS.md`,
+  "`oidc-subject`").
+- **Limited tokens stay limited.** A fine-grained token or a GitHub App's user token can no longer mint a token, add an
+  SSH or GPG key, or set the account's password, and an App's user token reaches only what the App may reach. A user
+  token issued before this version keeps its old reach until it lapses, within 8 hours (F380 to F382,
+  `decisions/DECISIONS.md`, "`token-limits`").
+- **Changing a password needs the current one.** `PUT /_t/ui/settings/password` takes only a signed-in browser and the
+  current password (F380).
+- **A restore re-applies suspensions, demotions, App key removals and password changes made after its cutoff.** An
+  account whose password changed after the cutoff cannot sign in by password on the restored install until it resets
+  it (F379, `decisions/DECISIONS.md`, "`restore-reapply`").
+- **The sign-in rate rule covers the web app's password form.** The install module's default `graftyard_login` rule
+  now also matches `/_t/ui/login/`; run `terraform apply` to take it (F386).

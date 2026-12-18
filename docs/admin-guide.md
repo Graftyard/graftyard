@@ -439,6 +439,13 @@ Read these before a release roll that enables the formats they name. `docs/relea
 - **Web sessions (Identity 0x14.13, F374).** Once the edge enables 0x14.13, every session started before it stops
   working, and everyone signs in once again. The new cookie carries a secret the log keeps only as a hash, so a copy
   of the log no longer holds a live session (`decisions/DECISIONS.md`, "`session-hash`").
+- **OIDC subject binding (Identity 0x14.14, F383).** Enable 0x14.14 before you rely on OIDC sign-in: until then it
+  answers 503. Each account binds to the issuer and subject of the first ID token that signs it in after that, so
+  before you enable it, check at the identity provider that users cannot set their own `preferred_username`, or that
+  no two users hold the same one (`decisions/DECISIONS.md`, "`oidc-subject`").
+- **Restores lock out changed passwords (F379).** After a whole-install restore, an account whose password changed
+  after the cutoff signs in by SSO or resets its password; tell those users before you open the install
+  (`decisions/DECISIONS.md`, "`restore-reapply`").
 
 ## Teardown
 
