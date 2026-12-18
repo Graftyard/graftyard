@@ -156,7 +156,11 @@ pub fn send(config: &Path, o: &SendOpts) -> Res<()> {
         }
         if status != 200 {
             write(&placed, &outcomes)?;
-            return Err(format!("requests {from} to {}: {status} {}", end - 1, v["message"].as_str().unwrap_or("")));
+            // A 503 carries the outcomes so far, the last of them the error that stopped the call.
+            let why = v["message"].as_str().map(String::from).or_else(|| {
+                v["outcomes"].as_array()?.iter().rev().find_map(|o| o["done"]["error"].as_str().map(String::from))
+            });
+            return Err(format!("requests {from} to {}: {status} {}", end - 1, why.unwrap_or_default()));
         }
         from = end;
     }
