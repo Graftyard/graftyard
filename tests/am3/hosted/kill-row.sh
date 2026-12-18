@@ -74,6 +74,8 @@ taskbox)
       runner npx --prefix tests/m0 wrangler containers push $P-sandbox:kill-$TAG 2>&1 | grep -E "digest|Pushed image" | tail -2
     dig=$(docker image inspect $P-sandbox:kill-$TAG --format '{{index .RepoDigests 0}}' 2>/dev/null | sed 's/.*@//')
     [ -n "$dig" ] || dig=$(docker image inspect $P-sandbox:kill-$TAG --format '{{.Id}}')
+    # m8ag attempt 1: docker refused the socket, the digest came back empty, and the controller deploy failed on it.
+    [ -n "$dig" ] || echo "TASKBOX FAILED: no harness image was built"
     img=registry.cloudflare.com/$CLOUDFLARE_RUNNER_ACCOUNT_ID/$P-sandbox@$dig
     jq -n --arg a "$app" --arg w "$ws" --arg store $RSTORE --arg host "$EDGE_HOST" --arg p "$P-" --arg img "$img" \
       '{agent_app_id: ($a|tonumber), workspace_app_id: ($w|tonumber), store: $store,
@@ -89,7 +91,8 @@ taskbox)
     # TB_EXTRA (LF-19): keys merged over the file, such as `slots`, `org_concurrency`, or a whole `harness`.
     [ -n "${TB_EXTRA:-}" ] && jq --argjson x "$TB_EXTRA" '. + $x' "$K/taskbox.json" >"$K/tb.tmp" && mv "$K/tb.tmp" "$K/taskbox.json"
     jq -c . "$K/taskbox.json"
-  } 2>&1 | log ;;
+  } 2>&1 | log
+  if grep -q "TASKBOX FAILED" "$L"; then exit 2; fi ;;
 controller)
   # The image dir is the build context: deploy.mjs resolves the Dockerfile against the repository root.
   day controller ;;

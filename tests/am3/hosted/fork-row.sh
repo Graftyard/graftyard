@@ -252,10 +252,10 @@ agents2)
     for appn in graftyard-agent graftyard-workspace; do
       node -e "import('./tests/am1/hosted/lib.mjs').then(async ({must}) => { const [r] = JSON.parse(require('fs').readFileSync('$K/agents/agents-rotate-$appn.request.json')); const o = await must(r.chain, r.cmd); console.log('PutApp ($appn) on ' + r.chain + ': ' + JSON.stringify(o?.ok ? 'ok' : o)); })"
     done
-    TB_EXTRA="{\"slots\": $TB_SLOTS}" kr taskbox >/dev/null 2>&1; echo "taskbox exit $?"
+    TB_EXTRA="{\"slots\": $TB_SLOTS}" kr taskbox >/dev/null 2>&1; e=$?; echo "taskbox exit $e"; [ $e -eq 0 ] || exit 1
     day controller >/dev/null 2>&1; echo "controller exit $?"
     FRONT_SLOTS=$P-AGENTS_APP_KEY_A,$P-AGENTS_APP_KEY_B day front >/dev/null 2>&1; echo "front exit $?"
-    FRONTB=1 TB_EXTRA="{\"slots\": $TB_SLOTS}" kr taskbox >/dev/null 2>&1; echo "taskbox (front) exit $?"
+    FRONTB=1 TB_EXTRA="{\"slots\": $TB_SLOTS}" kr taskbox >/dev/null 2>&1; e=$?; echo "taskbox (front) exit $e"; [ $e -eq 0 ] || exit 1
     jq -c '{slots, agents_front, harness}' "$K/taskbox.json"
     day controller >/dev/null 2>&1; echo "controller (front) exit $?"
     OPS_EXTRA="{\"webhook_secret\": \"$P-AGENTS_WEBHOOK_SECRET_A\", \"workspace_app_id\": $WS, \"slots\": $TB_SLOTS}" \
