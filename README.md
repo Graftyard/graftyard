@@ -36,6 +36,7 @@ Milestone 7 (breadth and modes) has one row left: the self-hosted clause of BM-7
 ## Repository layout
 
 ```
+docs/          operator and user guides: admin guide, on-call and 413 runbooks, GHES migration, user guide
 design/        the design of record, the shared specification, the agent layer, and the glossary
 build/         BUILD-PLAN.md: work packages, their order, and the gate that finishes each
 decisions/     why each choice was made, what would reverse it, and open questions
@@ -62,6 +63,17 @@ history/       the verbatim record of the original design run
 6. `decisions/DECISIONS.md` and `decisions/OPEN-QUESTIONS.md`: settled choices and the questions that remain.
 
 `design/GLOSSARY.md` defines terms such as site, group, fold, `decide`, and site day. `AGENTS.md` holds the rules for the coding agents that build Graftyard.
+
+## Using and running an install
+
+[docs/README.md](docs/README.md) lists the guides:
+
+- [Admin guide](docs/admin-guide.md): installing BYOC and self-hosted, the seal, releases, the vault and lifeboat, restore, paging, and the revocation and rotation runbooks.
+- [On-call runbook](docs/on-call.md): what each page means and what to do.
+- [413 runbook](docs/runbook-413.md): pushes too large for HTTPS.
+- [GHES migration guide](docs/ghes-migration.md): `graftyard import ghes`, not yet run on a real `ghe-migrator` archive.
+- [User guide](docs/user-guide.md): git, gh, the web app, Actions, the lifeboat, and the agent API.
+- [Version and support policy](docs/support-policy.md): a draft for the operator.
 
 ## Building and checking
 

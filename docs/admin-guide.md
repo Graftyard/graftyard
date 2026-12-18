@@ -1,0 +1,386 @@
+# Admin guide
+
+This guide is for the operator of a BYOC or self-hosted Graftyard install: someone who holds the customer key, the
+Cloudflare accounts, and the pager. It covers installing, the seal, shipping releases, the vault and lifeboat,
+restore, repository repair, paging, and the revocation and rotation runbooks that `design/DESIGN.md`, "Install
+operations", names.
+
+Graftyard is not ready for production use (`README.md`, "Status"). Parts of the install still need tools that only the
+test harnesses have; each such step is marked **Gap**, with what the harness does today.
+
+## Concepts you need first
+
+- **Install.** One Cloudflare account holds three site scripts (one per region), their spares, the edge, `graft-front`,
+  `graft-ops`, and a Workflows script. A vault account and, for hosted runners, a runner account sit beside it.
+  `install.toml`, which `graftyard init` writes, records the install's id, mode, host, and accounts. Every CLI command
+  reads it (`--config`).
+- **Customer key.** An Ed25519 key you keep offline. It signs the genesis, `Keys`, `Halt`, `Resume`, `Abort`,
+  `SiteLost`, restores, imports, and repository resets (`design/DESIGN.md`, "Install operations", Keys). Make it with
+  `openssl genpkey -algorithm ed25519 -out customer.key` and `openssl pkey -in customer.key -pubout -out customer.pub`.
+  Every `--key` flag takes this PEM file or a 64-hex-digit seed.
+- **Release key.** Signs releases. BYOC gets the vendor's public half. Self-hosted holds both halves, because it signs
+  its own releases.
+- **The `Release` group.** A signed log of install-level entries: the genesis, keys, release uploads, intents, site
+  modes, format enables. `graft-ops` executes what it says. Every entry binds the digest of the one before it, so a
+  post with a stale digest answers 409 naming the current one; `graftyard sign --prev <digest>` rebinds and re-signs.
+- **Sealed.** After `graftyard seal`, the deploy tools refuse the install, and only `graft-ops` creates script
+  versions. Nothing adds or changes a binding or a variable after the seal (`decisions/OPEN-QUESTIONS.md`, F337), so
+  everything in "What the seal checks" below is final.
+
+## Installing BYOC or self-hosted
+
+`deploy/install/README.md` is the step-by-step runbook and is the authority for the order. This section adds what that
+runbook assumes and corrects it where it lags the CLI.
+
+### What you need
+
+- An install account with Workers Paid, Containers and R2 on, and the container vCPU quota request filed on day 0.
+  A separate vault account. A separate runner account if you want hosted runners. `graftyard init` refuses any two
+  that are the same.
+- A zone on Pro or higher for the install's host. The host may not be or end in `github.com`, `ghe.com`, or
+  `localhost` (`design/SHARED.md`, "Hostnames and endpoints"). Pushes over the plan's body limit fail; see the
+  [413 runbook](runbook-413.md).
+- `CLOUDFLARE_API_TOKEN` (install account), `CLOUDFLARE_VAULT_API_TOKEN` (vault account) and, for hosted runners,
+  `CLOUDFLARE_RUNNER_API_TOKEN`, each with the permissions `deploy/install/README.md`, "Before you start", lists, plus
+  `CLOUDFLARE_ACCOUNT_ID` for the Node deploy tools.
+- Terraform 1.7 or later, Rust with `worker-build`, Node 24 with Wrangler (`npx --prefix tests/m0 wrangler`), Docker
+  for the git shard image, Python 3, and `cargo build --release -p graftyard` for the CLI.
+
+### The order
+
+1. Terraform creates the zone, buckets, queues, rate rules and custom domains (`deploy/install/`, `example.tfvars`).
+2. `graftyard init --account <id> --zone <host> --customer-key customer.pub --mode self-hosted --vault-account <id>
+   [--runner-account <id>]`. Use `--mode byoc` for BYOC. It creates nothing in Cloudflare.
+3. Build and push the git shard image (`containers/git`) to the account's registry, pinned by digest, then run
+   `graftyard sites add --script <name> --region <region> --image <image>` for each of the three sites and
+   `graftyard sites add-spare --regions <r1,r2> --image <image>` for the spares.
+4. Deploy the site scripts with `node workers/site/deploy.mjs <sites.json> --anchor install.toml ...` as
+   `deploy/install/README.md` step 4 shows. Write `sites.json` from a site script's `GRAFTYARD_SITES` variable.
+5. `graftyard genesis --out genesis.unsigned --release-key release.pub` (BYOC adds `--vendor-key vendor.pub`). It
+   writes the drain and executor private keys into the `graft-ops-<install>` Secrets Store and keeps no copy. Sign it
+   offline with `graftyard sign genesis.unsigned --out genesis.signed --key customer.key`, deploy the edge, then
+   `graftyard install --genesis genesis.signed --edge https://<host>`.
+6. Deploy Workflows, `graft-ops` (with its executor file), and `graft-front`, as `deploy/install/README.md` step 6
+   shows. Redeploy the sites and edge with `--ops` once `graft-ops` exists.
+7. Operator-CLI resources: `graftyard oidc bic-rule`, `graftyard oidc check`, optionally `graftyard ssh spectrum`,
+   `graftyard vault init`, `graftyard runners init`, `graftyard admin name-install`, and the first site admin (below).
+8. Record R0: `graftyard install --genesis genesis.signed --edge https://<host> --release <R0 folder> --executor
+   executor.json --key customer.key`. It reads every deployed script back and refuses unless each matches the folder
+   byte for byte.
+9. `graftyard seal --executor executor.json` (add `--no-actions` only for an install that will never run Actions).
+
+### Where `deploy/install/README.md` lags the CLI
+
+- **`vault init` needs more flags than the README shows.** The command is
+  `graftyard vault init --account <vault account> --key customer.key --release <release folder> --release-key
+  release.pub [--status-token-file <file>]`. The release folder must hold `release.json`, `release.sig`, and the
+  `vault/` modules `release.json` lists. Pass `--status-token-file` so `graft-ops` can read the vault's status; without
+  it the vault has no status route and nothing pages when it stops.
+- **`alerts init` does not create a Workers Logs alert.** It tests your destination and writes it as `PAGER_DEST` into
+  the Secrets Store you name: `graftyard alerts init --dest @dest.json --store <store id>`. Paging works only if
+  `graft-ops` is deployed with `"pages"` and `"pager_dest"` in its executor file, and every site, the edge, and
+  `graft-front` with `--pages <dataset>`. All of these are bindings, so they must be in place before the seal. See
+  "Paging" below.
+- **`admin bootstrap` takes flags**: `--account <id> --link-out <file>`. See "The first site admin".
+
+### Secrets `graft-ops` needs before its deploy
+
+Write each into the account's Secrets Store with your own Wrangler login, the value on stdin, never on the command
+line: `npx --prefix tests/m0 wrangler secrets-store secret create <store id> --name <name> --scopes workers --remote`.
+
+| Secret | Value | Bound as |
+| --- | --- | --- |
+| Deploy token | A token with only Workers Scripts Edit, Containers Edit, and Secrets Store Edit | `deploy_token` in the executor file |
+| Read token | Workers R2 Storage Read, Account Analytics Read, Workers Scripts Read, and Workers Containers Read | `read_token` (or `slots`) |
+| Drain and executor keys | Written by `graftyard genesis` as `graftyard-drain-0` and `graftyard-executor-0` | `drain_key`, `executor_key` |
+| `SecretsWrapKey` slot A | JSON `{"slot": 0, "key": "<64 hex>"}` | the fourth argument of `workers/ops/deploy.mjs` |
+| `MintWrapKey` | The text `graftyard mint-key rotate --kid 1 --secret-out <file>` writes | the third argument of `workers/ops/deploy.mjs` |
+| Run-service key | A 32-byte Ed25519 seed in hex; its public half goes to the edge as `RUN_SERVICE_PUBLIC` | the sites' `--run-key <store id>/<name>` |
+
+`mint-key rotate` also writes the `PutVerifyingKey` request for `tokens:0`, which must commit before anything verifies
+a token signed with that key. **Gap:** the request file is one JSON object, and `graftyard import send` takes only a
+JSON array ("expected a sequence"). The import route accepts `Tokens` requests, so the object wrapped in an array may
+go through; no install has run that. The hosted sealed row ran without a real `MintWrapKey` and enabled no job-token
+format (`tests/m7/hosted/bm7sh.sh`).
+
+Without the read token's Workers Containers Read, the vCPU alarm pages a 403 every minute
+(`decisions/OPEN-QUESTIONS.md`, F279).
+
+### Building a release folder
+
+`graftyard install --release`, `vault init`, `vault upgrade`, and every release roll take a release folder. `graft-ops`
+expects the same layout in the release bucket, one prefix per release:
+
+```
+<label>/release.json   {"files": [{"name": "...", "sha256": "..."}], "label": "..."}, every other file listed
+<label>/release.sig    the raw 64-byte Ed25519 signature of release.json under the release key
+<label>/formats.txt    the formats this release reads, one family.version per line
+<label>/site/ edge/ front/ ops/ workflows/ vault/   each tool's build output
+```
+
+The release id R is the SHA-256 of `release.json`.
+
+**Gap:** no Graftyard command builds or signs this folder. The test installs do it with `mkrel` in
+`tests/m7/hosted/bm7sh.sh` (Python to list the files, `openssl pkeyutl -sign -rawin` to sign), and the list of formats
+in `formats.txt` comes from the harness, not from the build. A self-hosted operator signs with their own release key
+the same way.
+
+### The first site admin
+
+A site admin is an admin of the install account's own org, account 1 (`workers/edge/src/enterprise_admin.rs`,
+`site_admins`). Name that org first:
+
+```
+graftyard admin name-install --login <login>
+graftyard import send name-install.json --key customer.key
+```
+
+Then draw a one-time sign-in link for the person:
+
+```
+graftyard admin bootstrap --account <their account id> --link-out link.secret
+```
+
+**Gap:** three things stop this from producing a working site admin today.
+
+1. The person needs an account id, and no CLI command creates an account. Accounts come from signup (only with
+   email set up), SAML or LDAP sign-in, SCIM, or a site admin's `POST /api/v3/admin/users`, which needs a site admin.
+2. `admin bootstrap` writes `bootstrap.request.json` as one JSON object; `graftyard import send` refuses it ("expected a
+   sequence"). The import route itself takes `Tokens` requests, so wrapping the object in a JSON array may go through;
+   this has not been run against an install.
+3. No command adds the person to the install account's org as an admin. `POST /login/oauth/link` with the link spends
+   it and answers a session id, but sets no cookie, and no page follows it (`decisions/OPEN-QUESTIONS.md`, F55).
+
+The test installs seed accounts, tokens, and the install-org admin with the test-faults edge's `/_bed/identity` route,
+which a product build does not have (`decisions/OPEN-QUESTIONS.md`, R14).
+
+Once a site admin exists, they choose the sign-in method with `PUT /api/graftyard/v1/admin/instance-auth`
+(`{"type": "builtin"}`, `"oidc"`, `"saml"`, or `"ldap"`), and put Cloudflare Access in front of the console with
+`graftyard admin access --account <id> --host <host> --email <address>`.
+
+## What the seal checks, and what you must choose before it
+
+`deploy/install/README.md`, "What the seal checks", lists every binding and variable the seal requires. Choose these
+before you seal too, because nothing changes them afterwards:
+
+- Paging: `PAGES` on every script, `TRAFFIC` on the edge, and `pages`, `pager_dest`, `traffic`, `vault_status` and
+  `runners_status` in the executor file.
+- `slots` in the executor file, if you want `Rotate` for the deploy token, read token, or `MintWrapKey`. Without both
+  slots bound, those secrets cannot rotate after the seal.
+- The edge's `PLAN` (`pro`, `business`, or `enterprise`) and `EDGE_CAP_BYTES`.
+- The web assets (`--web` on the edge deploy).
+- Features with no format: the sites' `GRAFTYARD_ARTIFACTS_V4` and `GRAFTYARD_INLINE_GC`, the edge's
+  `GRAFTYARD_ARTIFACTS` and `GRAFTYARD_MIGRATIONS` (the REST migrations export).
+- SSH (`--ssh` on the site and edge deploys) and email (`--email`).
+
+## Shipping a release: site days and the release roll
+
+Every new script version, including a changed secret binding, variable, or container config, ships as a signed
+intent that `graft-ops` executes (`design/DESIGN.md`, "Install operations", Site day and Release roll). `graft-ops`
+runs every 5 minutes and takes the next action each time.
+
+1. The release service (or, self-hosted, you) puts the signed release folder into the release bucket. `graft-ops`
+   verifies it, uploads every script as a version, and commits `ReleaseUploaded`.
+2. You run `graftyard release roll <R> --entries <pages.json> --key <intent key>`. It signs and submits the next
+   intent that has not finished, one at a time. Rerun it after each `IntentDone`. Pass `--vault-account`,
+   `--vault-release` and `--release-key` so it also upgrades the vault Worker at the end; without them it prints the
+   vault step as owed, which you then run as `graftyard vault upgrade`.
+3. The order is: each member site's `SiteDay`, one a day (drain, 1%, 10%, 50%, 100%, undrain, then a first day at 1%
+   lead); each spare's day; the Workflows day; `EdgeRoll`, `OpsRoll`, `FrontRoll`, `McpRoll`; the vault; then a
+   `ContainerDay` for each site whose images changed. Each forward step dwells 2 hours by default and is gated on the
+   new version's apply lag, exceptions, ack rate, and step-downs against the old one. A breach runs the intent's
+   pre-signed rollback with no human.
+
+`--entries` is the `Release` group's entries as a member's `/view` answers them from position 0. **Gap:** no product
+route gives an operator those pages. `GET /api/graftyard/v1/release/entries` answers only an App JWT of the install's
+`graftyard-agent`. The test installs read them through a scratch Worker bound to the sites and the `relview` tool
+(`tests/m6/hosted/bf50-edge.ts`, `tests/m3/hosted/tools`). The same gap blocks `release entry --entries` and
+`leave-evaluation`.
+
+### Enabling a format
+
+A release that writes a new record format writes it only after the `Release` group enables it, once every site, spare,
+and registered lifeboat reports a release that reads it (`design/SHARED.md`, "Record formats and the two-release
+rule"). `design/DESIGN.md` calls this `graftyard formats enable`; that command does not exist. Build it as an entry:
+
+```
+echo '{"FormatsEnable": {"format": "20.2", "release_key": "release.key"}}' > fe.json
+graftyard release entry fe.json --out fe.unsigned --prev <last digest> [--keys <latest Keys entry>] [--entries pages.json]
+graftyard sign fe.unsigned --out fe.signed --key customer.key
+graftyard release post fe.signed --edge https://<host>
+```
+
+The spec's `release_key` is the release key's private half, so only a self-hosted operator, or the vendor with you,
+can build one. Formats 16.3 and 17.3 (audit) also need `--entries`, which checks the edge's release reads them first.
+Features tied to formats turn on by themselves once their formats are enabled (`decisions/DECISIONS.md`,
+"`flags-follow-enabled`"), including Actions' `push` and `pull_request` triggers and the activity feed.
+
+### A drained site, a lost site, and a spare
+
+- `graft-ops` drains a site on its own when both other sites see it burning its error budget, and undrains it when it
+  recovers. A site a human drained (a `SiteMode` signed by an intent key) is undrained only by a human: sign
+  `{"SiteMode": {"site": <n>, "mode": "Normal"}}` with the same kind of key and post it.
+- A site lost for good: sign `{"SiteLost": {"site": <n>}}` with the customer key and post it. `graft-ops` signs
+  `ReplaceMember` onto the spare and starts one Workflow per group. Once the site is back and healthy for 24 hours,
+  sign `{"Intent": {"intent": {"RestorePlacement": {"site": <n>}}}}` to move groups home.
+
+## The vault
+
+The vault is a Worker in its own account that pulls the install's change feed and copies every chain's entries and
+packs into a bucket with 35-day lock rules (`design/DESIGN.md`, "Install operations", Vault). It is required in every
+mode.
+
+- Create it with `graftyard vault init` (flags above). It mints an install-scoped export token signed by the customer
+  key and stores it only as the Worker's secret.
+- Upgrade it with `graftyard vault upgrade --account <id> --release <folder> --release-key release.pub`, or let
+  `release roll` do it.
+- Read export tokens for other tools with `graftyard vault token --key customer.key --scope install --out <file>`
+  (also `owner:<id>` or `repo:<id>`).
+- The vault account's token can remove the lock rules and delete every object. Keep it away from the install's
+  operators.
+
+## The lifeboat
+
+A lifeboat is a read-only copy of the install on your own hosts, running workerd, for when Cloudflare is down
+(`design/DESIGN.md`, "Install operations", Lifeboat). Two hosts are recommended for BYOC and self-hosted.
+
+1. On the host: `graftyard lifeboat init --host <lifeboat host> --key customer.key --dir <dir> --genesis genesis.signed`.
+   It makes the host's key and registers it with a customer-signed `LifeboatAdd`.
+2. Put `feed.json` in `<dir>`: `{"FEED_URL", "FEED_BUCKET", "FEED_KEY_ID", "FEED_SECRET", "FEED_REGION"}` for an R2
+   token that can only read the export bucket.
+3. `graftyard lifeboat bundle --dir <dir> --builds <release builds> --release <R> --state <state dir> --out <out>
+   [--git <lifeboat-git build> --git-data <dir> --blob-root <dir>] [--tls-key <pem> --tls-chain <pem>]`, then run the
+   `start.sh` it writes beside `graft-blob`.
+4. Use disks that honor cache flushes. `start.sh` refuses to start with an open-file limit under 65,536 (or 4 per
+   chain), with under 3 times the repository bytes free for git, or with a different workerd than the release pinned.
+   A workerd version change starts from a fresh state directory.
+5. Developers opt in with `graftyard lifeboat enroll` (see the [user guide](user-guide.md)).
+6. Retire a host with `graftyard lifeboat remove --host <host> --key customer.key`. A lifeboat that sends no decoder
+   report for 7 days pages, and a registered lifeboat that runs an old release blocks every format enable.
+
+The lifeboat alarms in its own log when its lag passes 5 minutes or a pack stays unserved for an hour. These are log
+lines on the host, not pager pages; watch them with your own log tooling.
+
+## Restore
+
+A whole-install restore builds a new install from the vault, or from a lifeboat export after a Cloudflare-wide loss.
+The restored install has a new install id; the source may still be live (`design/DESIGN.md`, "Install operations",
+Whole-install restore).
+
+1. Pick the cutoff: a minute before the compromise, or the source's last cursor after a loss.
+2. `graftyard init` a new install, and create its sites as for a new install.
+3. `graftyard genesis --restore-from vault:<vault account> --cutoff <time> --out genesis.unsigned --release-key
+   release.pub`, then sign it and `graftyard install` it.
+4. `graftyard restore plan --cutoff <time>` with `VAULT_S3_URL`, `VAULT_S3_KEY_ID` and `VAULT_S3_SECRET` for a read
+   token on the vault bucket. It reports each chain's index at the cutoff and the chains that cannot reach it.
+5. `graftyard restore apply --genesis genesis.signed --key customer.key --mint-key <file>`. It places every pack,
+   posts each chain's rows, re-applies every revocation newer than the cutoff, and opens writes only when every chain
+   is at its index. Rerun it after any failure. Put the `--mint-key` file's text into `graft-ops`'s `MintWrapKey`.
+
+After a Cloudflare-wide loss, export a lifeboat first with
+`graftyard lifeboat export --admin <admin socket> --out <dir>`, then pass `--dir <dir>` to `restore plan` and
+`restore apply` and use `--restore-from lifeboat:<host>`.
+
+Changing a restore path's code runs `bash tests/restorebed/run.sh` first (`AGENTS.md`).
+
+## Repairing one repository
+
+| Need | Command |
+| --- | --- |
+| Put back refs as they were at a time | `graftyard admin repo-restore <owner/name> --refs refs/heads/main --to <time> --reason <why> --key customer.key [--token-file <file>]` |
+| Reset a repository's whole content to a time | `graftyard admin repo-reset <owner/name> --to <time> --reason <why> --key customer.key [--token-file <file>]` |
+| Bring back a deleted repository or account before its retention ends | `graftyard admin undelete <owner/name or login> --reason <why> --edge https://<host> --token-file <site admin token>` |
+| Delete packs no chain names | `graftyard packs orphans <network ids> --edge https://<host> --token <export token file>`; rerun with `--delete --expect orphans.json` |
+
+`graft-ops` carries out `repo-restore` and `repo-reset`; a refusal pages.
+
+## Paging and alerts
+
+Every component writes a `PAGE` line to Workers Logs and one point to the `pages` Analytics Engine dataset.
+`graft-ops`'s pager reads that dataset every minute and sends each new page to your destination: PagerDuty, Slack, or a
+webhook. A page that keeps firing repeats at most hourly. The [on-call runbook](on-call.md) lists every page.
+
+1. Write the destination as JSON, for example `{"kind": "pagerduty", "routing_key": "...", "heartbeat":
+   "https://..."}`, or `{"kind": "slack", "url": "..."}`, or `{"kind": "webhook", "url": "..."}`.
+2. `graftyard alerts init --dest @dest.json --store <store id>` sends a test page and the heartbeat, then writes
+   `PAGER_DEST`.
+3. Deploy `graft-ops` with `"pages": "<dataset>"` and `"pager_dest": "PAGER_DEST"` in its executor file, and every site,
+   the edge, and `graft-front` with `--pages <dataset>`, before the seal.
+4. Point your monitoring at the heartbeat URL and alert when it goes silent. The pager calls it only after a run that
+   read and sent everything, so a broken pager shows as a missing heartbeat.
+
+Add `"vault_status": {"url": "<vault URL>", "token": "<secret name>"}` and `"runners_status"` to the executor file so
+the vault and hosted runners page too.
+
+### SLOs
+
+The edge streams one row per minute per journey. `graftyard slo query --bucket <warehouse bucket> --since
+YYYY-MM-DD` with `GRAFTYARD_BASIN_SQL_TOKEN` reports bad minutes against the monthly budgets: reads 4.3 minutes,
+writes 21.6, web pages and Actions job starts 43.2 (`design/DESIGN.md`, "Downtime", SLOs). `graftyard slo sql --since
+YYYY-MM-DD` prints the query.
+
+## Revocation runbook: removing the vendor
+
+For BYOC, when you need the vendor out (`design/DESIGN.md`, "Install operations", Revocation runbook):
+
+1. Revoke the vendor's token on the release bucket in the Cloudflare dashboard.
+2. Halt the current intent with the customer key:
+
+   ```
+   echo '{"Halt": {"intent": "<intent ulid>"}}' > halt.json
+   graftyard release entry halt.json --out halt.unsigned --prev <last digest>
+   graftyard sign halt.unsigned --out halt.signed --key customer.key
+   graftyard release post halt.signed --edge https://<host>
+   ```
+
+   A 409 names the current digest; `graftyard sign halt.signed --out halt.signed2 --key customer.key --prev <digest>`
+   rebinds it.
+3. Sign `Keys` with no vendor key at the next generation: `{"Keys": {"vendor": null}}` with `--keys <latest signed
+   genesis or Keys entry>`, then sign and post it.
+4. Finish the halted intent: `{"Resume": {"intent": "<ulid>", "undo": []}}` to continue, or
+   `{"Abort": {"intent": "<ulid>", "target": "<release id>"}}` to go back. `graft-ops` executes either with your
+   deploy token. A breach while halted still rolls back on its own.
+
+From then on, every vendor-signed entry is refused.
+
+## Rotation runbook
+
+Each rotatable secret has two Secrets Store slots, both bound at install (`design/DESIGN.md`, "Install operations",
+Rotation runbook). Write the new value into the idle slot with your own Wrangler login, then sign
+`{"Intent": {"intent": {"Rotate": {"secret": "<name>", "slot": <0 or 1>}}}}` with the customer key (or the vendor key,
+BYOC) and post it. `graft-ops` checks the new value works, switches, and commits `IntentDone`. A `Rotate` it cannot do
+pages and waits for your `Abort`.
+
+| Secret | How you make the new value |
+| --- | --- |
+| `DeployToken`, `ReadToken` | A new account-owned token in the dashboard |
+| `MintWrapKey` | `graftyard mint-key rotate --kid <current + 1> --secret-out <file>`, then `graftyard mint-key step` to learn when to switch and retire. **Gap:** its `PutVerifyingKey` and retire request files are single objects `import send` refuses |
+| `SshHostKeys` | `node deploy/ssh-front/hostkeys.mjs <store id> <A or B> <public JSON> --sites sites.json` |
+| `ActionsOidcKey` | `node deploy/actions-oidc/oidckey.mjs <store id> <A or B> --sites sites.json --active <A or B>` |
+| `SecretsWrapKey` | A new 32-byte key in the idle slot |
+| `AgentsAppKey`, `WorkspaceAppKey` | `graftyard agents rotate --app <graftyard-agent or graftyard-workspace> --app-id <id>`, then commit its `PutApp` |
+| `McpAppKey`, `McpClientSecret`, `InsightsAppKey` | **Gap:** DESIGN names `graftyard apps rotate`, which does not exist |
+| `HostedRunnersAppKey` | No `Rotate`: add a key to the App, write it over the runner account's one slot, and remove the old key after 24 hours |
+| Export token | `graftyard vault token`, given to the vault Worker; revoke the old `jti` after the next pull |
+| Lifeboat key | `graftyard lifeboat remove`, then `graftyard lifeboat init` |
+
+The deploy and read tokens and `MintWrapKey` rotate only if the executor file's `slots` bound both slots before the
+seal. The customer, vendor, release, drain, executor, and ring keys rotate by a new `Keys` entry.
+
+## Teardown
+
+`deploy/install/README.md`, "Teardown", gives the order: Terraform state for the zone, queue consumers before scripts,
+the export bucket emptied, then the vault account.
+
+## Known gaps in this guide
+
+These steps have no product tool today; each says what the test installs use instead.
+
+| Step | Gap | Test installs use |
+| --- | --- | --- |
+| Release folder | No builder or signer | `mkrel` in `tests/m7/hosted/bm7sh.sh` |
+| `release roll`, `release entry --entries`, `leave-evaluation` | No route gives an operator the group's `/view` pages | A scratch bench Worker and `relview` |
+| First site admin | No account creation, bootstrap request not sendable, no install-org admin command, no page after the link | `/_bed/identity` on a test-faults edge |
+| `MintWrapKey` | Its `PutVerifyingKey` request is a single object `import send` refuses | No job tokens on the sealed row |
+| Rotating MCP and Insights App keys | `graftyard apps rotate` does not exist | Nothing |
+| `placement set` | Writes a request no route takes; it still writes `default_placement` into install.toml, which an import needs | `default_placement` from the file |

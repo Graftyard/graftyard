@@ -1,0 +1,232 @@
+# User guide
+
+Graftyard looks like GitHub Enterprise Server 3.22 to the tools you already use. `git`, `gh`, GitHub Desktop, VS Code,
+Terraform, Octokit, and Actions runners work against it unchanged. This guide covers what is specific to a Graftyard
+install: signing in, tokens, git over HTTPS and SSH, gh, Actions, the lifeboat, the agent features, and the places
+Graftyard behaves differently from GitHub.
+
+Replace `git.example.com` below with your install's host.
+
+## Signing in
+
+Your administrator chooses how people sign in, and you may see one of these:
+
+- **Password.** Open `https://git.example.com/login`. If the install has email set up, you can create your own
+  account at `/signup` and reset a forgotten password from the sign-in page. Without email, your administrator
+  creates your account.
+- **SAML, OIDC, or LDAP.** Sign in with your company identity. Your first sign-in creates your account, named by your
+  identity provider's username.
+
+Turn on two-factor authentication at `/settings/security`: an authenticator app, a security key, and recovery codes
+are supported. A session lasts 14 days.
+
+## Tokens
+
+Git and gh need a token, not your password.
+
+- **gh** gets its own token when you run `gh auth login` (below). This is the easiest way.
+- **Fine-grained personal access tokens** (`github_pat_...`) are issued by
+  `POST /api/graftyard/v1/user/tokens` with `{"owner": "<login>", "repositories": ["<name>"], "permissions":
+  {"contents": "read"}}`, called with a token you already have. **Gap:** the web settings page for tokens is not built;
+  the token page in the web app is a mock (`decisions/OPEN-QUESTIONS.md`, F62).
+- A site admin can issue a token for you with GHES's `POST /api/v3/admin/users/{login}/authorizations`; it lists as
+  an impersonation by that admin.
+
+A revoked token stops working for writes at once and for reads within 10 seconds.
+
+## gh
+
+```
+gh auth login --hostname git.example.com --git-protocol https
+```
+
+gh opens the device flow: it prints a code, you open `https://git.example.com/login/device`, sign in, enter the code,
+and approve "GitHub CLI". gh then stores the token; `gh auth setup-git --hostname git.example.com` makes it git's
+credential helper for the host. After that, the usual commands work:
+
+```
+gh repo clone octo/tool
+gh pr create --fill
+gh pr list
+gh issue create --title "..." --body "..."
+gh api user
+```
+
+Set `GH_HOST=git.example.com` or pass `--hostname` when you use gh with more than one host.
+
+## git over HTTPS
+
+HTTPS is the default and needs nothing beyond a token:
+
+```
+git clone https://git.example.com/octo/tool.git
+git push origin main
+```
+
+With gh set up as above, git asks gh for the token. Otherwise, use any credential helper, with your login as the user
+name and the token as the password.
+
+**Large pushes.** One HTTPS push is limited to about 90 MB on most installs. A larger push fails with a
+`Push refused: over N MB` message, or with git's bare `HTTP 413`. The [413 runbook](runbook-413.md) explains both and
+how to get the push through: SSH if the install has it, or several smaller pushes.
+
+## git over SSH
+
+SSH is off unless your administrator turned it on. When it is on:
+
+1. Add your public key: `gh ssh-key add ~/.ssh/id_ed25519.pub --title laptop`, or
+   `gh api -X POST user/keys -f title=laptop -f key="$(cat ~/.ssh/id_ed25519.pub)"`.
+2. Clone with `git clone git@git.example.com:octo/tool.git`. Your administrator tells you if SSH uses another host
+   name.
+
+SSH has no push size limit.
+
+## The web app
+
+Open `https://git.example.com/` in a browser. You can browse code, blame, commits, branches, and compare views; read and
+review pull requests with their diffs, checks, and merge requirements; work with issues, labels, milestones, and
+releases; follow Actions runs and their live logs; and manage repository settings, branch protection, rules, webhooks,
+deploy keys, environments, and Actions secrets.
+
+Some pages are not served yet. Each page region loads on its own, so a region whose data is not served shows an error
+and the rest of the page works. Marking files as viewed, resolving review threads from the web, and the token pages
+are among them (`decisions/OPEN-QUESTIONS.md`, F62).
+
+## Actions
+
+Workflows in `.github/workflows/` run as on GHES, on runners your organization registers or on hosted runners if the
+install has them.
+
+- `push` and `pull_request` triggers run once your administrator has enabled their formats. Until then, a repository
+  admin starts a workflow with `POST /api/graftyard/v1/repos/{owner}/{repo}/actions/dispatch`
+  `{"workflow": ".github/workflows/ci.yml", "ref": "main"}`.
+- **Registering a runner.** A repository admin registers an ephemeral runner with
+  `POST /api/graftyard/v1/repos/{owner}/{repo}/actions/runners` `{"labels": ["self-hosted"], "key": "<RSA public key,
+  SPKI DER, base64>"}` (add `"scope": "owner"` for all of the owner's repositories), and builds the runner's
+  `--jitconfig` from the answer with its private key. `crates/actions/examples/jitconfig.rs` does both halves. GHES's
+  registration-token flow (`config.sh --url ... --token ...`) is not served; this route stands in for it.
+- Read runs with `gh api repos/{owner}/{repo}/actions/runs/{id}` and `.../jobs/{id}/logs`, and in the web app.
+- `upload-artifact@v4` and `download-artifact@v4` pinned by SHA fail until an org admin approves the pin map, as on
+  GHES. `actions/attest-build-provenance` does not work, because its toolkit accepts only github.com issuers.
+- OIDC tokens for cloud providers come from `https://git.example.com/_services/token`.
+
+## The lifeboat
+
+If your organization runs a lifeboat, it is a read-only copy of the install that keeps serving clones, fetches, and
+reads when Cloudflare is down. Enroll once while the main host is up:
+
+```
+graftyard lifeboat enroll --host lifeboat.example.com --edge https://git.example.com \
+  --token-file ~/.config/graftyard/token --gh-config ~/.config/gh --out ~/.config/graftyard/lifeboat.token
+```
+
+`--token-file` holds your own token; it is read from the file, never the command line. The command writes a
+`lifeboat:read` token into gh's `hosts.yml` for the lifeboat host and into the `--out` file for a git credential
+helper. The main host refuses that token, and the lifeboat answers it only after about a minute. Running `enroll`
+again revokes your earlier lifeboat tokens. During an outage, clone or fetch from `https://lifeboat.example.com/...`.
+The lifeboat lags the main host by about 30 seconds and reports its lag in the `X-Graftyard-Lifeboat-Lag` header.
+
+## Where Graftyard differs from GitHub
+
+`design/SHARED.md`, "Known deviations from GitHub", lists each with the test that proves it. In short:
+
+- One HTTPS push has a size cap (above). An `--atomic` push may update at most 10,000 refs.
+- `refs/pull/N/head` and `refs/pull/N/merge` move within seconds of a push, not at once.
+- A webhook gets one delivery attempt by default; a hook may opt in to automatic retries for 3 days.
+- A revoked token keeps working for reads for up to 10 seconds.
+- Notifications, feeds, `/issues`, and `/user/repos` lag a write by a few seconds.
+- `mergeable` stays `null` until the test merge is computed, and while the install is over its test-merge budget.
+- During a signed stale-read drill, reads may miss a just-acknowledged write and writes get 503.
+- Residency rules can refuse a transfer or a cross-org pull request with a 422 that names the rule.
+
+## The agent features
+
+Graftyard adds features for AI coding agents under `https://git.example.com/api/graftyard/v1`. Nothing changes for a
+client that does not use them: no GHES response or default changes (`design/AGENT-LAYER.md`, "GHES compatibility").
+Each feature answers 503 until your administrator enables its format.
+
+Bodies are JSON with snake_case fields, lists take `per_page` (at most 100) and return a `Link` header, and errors use
+GitHub's error body. `design/AGENT-LAYER.md`, "API reference", has every field.
+
+### Leases
+
+A lease says "I am working on these paths" so other people and agents see it before they collide.
+
+```
+gh api -X POST https://git.example.com/api/graftyard/v1/repos/octo/tool/leases --input - <<'EOF'
+{"paths": ["pkg/auth/**"], "mode": "shared", "ttl_seconds": 600, "intent": "Rework session refresh"}
+EOF
+```
+
+`gh api` sends a relative path to `/api/v3`, so these routes need the full URL. `curl` with
+`Authorization: token <token>` works too.
+
+- `mode` is `shared` (the default) or `exclusive`. An exclusive lease that overlaps another holder's exclusive lease
+  answers 409 with the conflicts. A shared lease never refuses anything; its answer lists overlaps.
+- `ttl_seconds` is 60 to 3600 (default 600). Renew with `POST .../leases/{id}/renew`, release with
+  `DELETE .../leases/{id}`, and list with `GET .../leases?paths=...`.
+- A fenced block whose info string is `graftyard-plan` in a draft pull request's body becomes a shared lease held by
+  its author:
+
+  ````
+  ```graftyard-plan
+  paths: pkg/auth/**, docs/auth.md
+  intent: Rework session refresh
+  ```
+  ````
+
+- A repository admin can set `leases: agents_exclusive` in the agent policy; then an agent's push into another
+  holder's exclusive lease is refused with a message naming the lease.
+
+### The activity feed
+
+```
+GET /api/graftyard/v1/repos/{owner}/{repo}/activity?cursor=<c>&wait=25&paths=pkg/**
+```
+
+A long poll that answers lease, task, agent push, verdict, and agent pull request events after `cursor`, waiting up to
+`wait` seconds (at most 25) for the first. Keep the returned `cursor` for the next call. A 410 means the cursor is too
+old; start again from `oldest_cursor`. It needs read access to the repository's contents.
+
+### Tasks
+
+The task API tracks work handed to an agent, with GitHub's agent task states.
+
+- `POST /api/graftyard/v1/repos/{owner}/{repo}/tasks` with `{"issue_number": 12}` or `{"prompt": "..."}` creates a
+  task that Graftyard's own agent runs; it needs write access and the org's `agents_enabled`. An outside agent records
+  its own work with `{"kind": "external", "session": "<name>", "summary": "..."}`.
+- `GET .../tasks`, `GET .../tasks/{id}`, `PATCH .../tasks/{id}` (the task's App only), `POST .../tasks/{id}/cancel`,
+  and `GET .../tasks/{id}/log`.
+- Task pages are at `https://git.example.com/{owner}/{repo}/_graftyard/sessions/{id}`.
+
+### Coordination reads
+
+- `GET .../overlaps?ref=<branch>` (or `pr=`, or `paths=`) lists other open work touching the same files, with each
+  one's lease and verdict.
+- `GET .../provenance?ref=main&path=<file>&line=<n>` says which pull request and agent session wrote a line.
+- `Accept: application/vnd.graftyard.agent+json` on a pull request or issue read adds `graftyard_trust` (hidden text in
+  the body, and whether the author can push), `graftyard_overlaps`, `graftyard_agent`, and `graftyard_provenance`.
+
+### Settings and the session header
+
+- A repository admin reads and writes the agent policy at `GET` and `PUT .../agents/policy`: `ci` (`approve` holds an
+  agent's workflow runs for a writer's approval; `auto_read_only` runs them with a read-only token), extra protected
+  paths, extra human approvals, and the lease rule.
+- An org admin sets `agents_enabled`, the workspace (`fork` or `in_repo`), and Code Mode at `GET` and
+  `PATCH /api/graftyard/v1/orgs/{org}/agents`.
+- A held run is approved with `POST .../actions/runs/{id}/approve` or in the web app.
+- Sending `X-Graftyard-Agent-Session: <session>` on a git or API request (for git, `git -c
+  http.extraHeader="X-Graftyard-Agent-Session: <session>" push`) marks the actor as an agent in the audit log. It
+  grants nothing.
+
+### MCP
+
+If the install runs it, Graftyard's MCP server is at `https://mcp.git.example.com`, with its own OAuth sign-in and
+consent page. An org admin can turn on Code Mode at `mcp.<host>/codemode`.
+
+### What agents are not allowed to do
+
+When an org installs `graftyard-agent` or an admin flags a third-party App as an agent, that App's tokens cannot
+approve, merge, mark ready for review, bypass rules, dispatch or re-run workflows, rename, release, or change hooks and
+deploy keys. Its pushes must stay under its branch prefix and outside protected paths. Merges of its pull requests wait
+for the `graftyard/agent-gate` status. Each refusal names the rule.

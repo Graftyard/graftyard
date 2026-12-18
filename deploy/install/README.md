@@ -86,11 +86,14 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    - `graftyard oidc bic-rule --zone <zone id> --host <host>`, then `graftyard oidc check --edge https://<host>`.
    - For SSH, `graftyard ssh spectrum --account <install account> --zone <zone id> --hostname ssh.<host> --edge
      <edge>` (optional; Enterprise or the Spectrum add-on).
-   - `graftyard vault init --account <vault account> ...` with `CLOUDFLARE_VAULT_API_TOKEN`.
+   - `graftyard vault init --account <vault account> --key <customer key> --release <release folder> --release-key
+     <release public key> --status-token-file <file>` with `CLOUDFLARE_VAULT_API_TOKEN`; the folder holds
+     `release.json`, `release.sig` and the `vault/` modules it lists.
    - `graftyard runners init --account <runner account> ...` with `CLOUDFLARE_RUNNER_API_TOKEN`.
    - `graftyard admin name-install --login <login>`, then `graftyard import send name-install.json --key <customer
      key>`: the install account's login, which SCIM's `{enterprise}` names.
-   - `graftyard admin bootstrap` for the first site admin.
+   - `graftyard admin bootstrap --account <id> --link-out <file>` for the first site admin; `docs/admin-guide.md`,
+     "The first site admin", says what it does not do yet.
 8. **R0.** `graftyard install --genesis genesis.signed --edge https://<host> --release <R0 folder> --executor
    executor.json --key customer.key`, with the install's `CLOUDFLARE_API_TOKEN`. R0's folder is the signed release
    the deploy tools just deployed (`release.json`, `release.sig`, `formats.txt`, and `site/`, `edge/`, `front/`,
@@ -173,8 +176,9 @@ it again to change a bucket, queue, custom domain or rate rule.
 
 Not in this module:
 
-- The `PAGE` alert on Workers Logs. The provider has no resource for it, and `graftyard alerts init` (M7-WP12) will
-  create it.
+- Paging. `graftyard alerts init --dest <destination JSON> --store <store id>` tests the destination and writes it as
+  `PAGER_DEST`; `graft-ops`'s pager sends every `PAGE` there once its executor file binds `pages` and `pager_dest`
+  (`docs/admin-guide.md`, "Paging and alerts").
 - The vault account's bucket, which `graftyard vault init` creates.
 - Containers and scripts. No Terraform resource covers them.
 - The Actions OIDC rule, which `oidc bic-rule` owns. It sits in `http_config_settings`, a phase this module leaves
