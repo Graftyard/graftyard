@@ -19,7 +19,7 @@ in about 2 minutes, and the oracles take about 7 minutes more.
 | gh | 35 ok, 0 fail | `gh issue close -r "not planned"`, `reopen`, `gh pr close` and `reopen` (F371), and `repos/{o}/{r}/readme` (F372), beside `release list`, `issue lock`, `unlock`, `comment --edit-last` and `issue list -m` (F166, F152 to F154) |
 | Octokit | 20 ok, 0 fail | `getContent` of a file and of the root, `getBranch`, `getReadme`, and a file created, updated and deleted through contents (F372) |
 | Terraform | init, apply, a clean plan and destroy | `github_repository_file` beside the label and the issue (F372) |
-| ssh | 14 ok, 0 fail | G32's deploy keys: `gh repo deploy-key add`, `list` and `delete`, then git over a local `graft-sshd` (below) |
+| ssh | 14 ok, 0 fail | G32's deploy keys: `gh repo deploy-key add`, `list` and `delete`, then git over a local `graft-sshd` (below). With v0 fetch since: 17 ok, 0 fail, run alone (`ONLY=ssh`) |
 | validate.py | 92 cases, 0 fail | 44 REST and 48 GraphQL cases from 178 exchanges over 66 routes, against `ghes-3.22.json` and the SDL, the `deploy-key` replies among them |
 | L0-11 byte diff | 208 replies, 0 differ | |
 | wasm traps | 0 | |
@@ -34,10 +34,13 @@ place of `keys.graft`. Unmodified gh adds a read-only key and a write key to `ob
 - the read-only key's push is refused;
 - the write key's push lands and reads back over REST;
 - its push to `ob/main` and its read of a new private `ob/ssh-private` are refused;
+- protocol v0: a clone, a fetch past 40 local commits the edge lacks (3 negotiation rounds), and a shallow clone;
 - after `gh repo deploy-key delete`, the deleted key is refused and the other still reads.
 
 ### What the oracles found
 
+- **G32's v0 half, built here.** A fetch over SSH without protocol v2 was refused; `graft-sshd` now serves it as the
+  stateless rounds git's HTTP client sends (`decisions/DECISIONS.md`, "`ssh-v0`").
 - **G32, built here.** SSH refused every deploy key, and `rest:deploy-keys` was not served
   (`decisions/DECISIONS.md`, "`deploy-keys`"). Its first run also found that `POST /keys` with a key the repository
   already holds answered 201 with the old key, where GHES answers 422 "key is already in use"; fixed.
