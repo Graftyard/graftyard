@@ -245,8 +245,9 @@ pub fn tag(r: &Repo<'_>, sha: &ObjectId, o: &Object) -> Reply {
     )
 }
 
-/// `GET /git/ref/{ref}`: one ref by its name under `refs/`, 404 when there is none.
+/// `GET /git/ref/{ref}`: one ref by its name under `refs/`, 404 when there is none. Octokit sends `heads%2Fmain`.
 pub fn get_ref(r: &Repo<'_>, reference: &str) -> Reply {
+    let reference = crate::rest::unpercent(reference);
     let Ok(name) = RefName::parse(format!("refs/{reference}").as_bytes()) else { return not_found("refs") };
     match r.ref_value(&name) {
         Some(sha) => Reply::json(200, crate::rest::ref_json(r, &name, &sha)),
@@ -256,7 +257,7 @@ pub fn get_ref(r: &Repo<'_>, reference: &str) -> Reply {
 
 /// `GET /git/matching-refs/{ref}`: every ref whose name starts with `refs/{ref}`, in name order, `[]` when none does.
 pub fn matching_refs(r: &Repo<'_>, prefix: &str) -> Reply {
-    let want = format!("refs/{prefix}");
+    let want = format!("refs/{}", crate::rest::unpercent(prefix));
     let refs = crate::rest::refs_under(r, &want).into_iter().filter_map(|(short, sha)| {
         RefName::parse(format!("{want}{short}").as_bytes()).ok().map(|n| crate::rest::ref_json(r, &n, &sha))
     });
