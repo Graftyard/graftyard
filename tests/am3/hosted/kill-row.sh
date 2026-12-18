@@ -70,6 +70,9 @@ taskbox)
     # REAL=1: LM-3's real-harness case (`tests/am3/results/lm3-kill-real.md`): the Claude Code image, the model arm on
     # the operator's token proxy, and the model key the lead stored in the runner store.
     ctx=tests/am3/hosted/kill; [ -n "${REAL:-}" ] && ctx=tests/am3/hosted/kill/claude
+    # An orb's docker socket is root:docker and the orb user is not in the group (m8ag attempt 1): grant the user
+    # access for this boot. The ACL is local and goes with the orb.
+    docker info >/dev/null 2>&1 || sudo -n setfacl -m "u:$(id -un):rw" /var/run/docker.sock
     (cd $ctx && DOCKER_BUILDKIT=0 docker build -q -t $P-sandbox:kill-$TAG . >/dev/null) &&
       runner npx --prefix tests/m0 wrangler containers push $P-sandbox:kill-$TAG 2>&1 | grep -E "digest|Pushed image" | tail -2
     dig=$(docker image inspect $P-sandbox:kill-$TAG --format '{{index .RepoDigests 0}}' 2>/dev/null | sed 's/.*@//')
