@@ -1,0 +1,33 @@
+2026-12-18T09:55:22Z chain: start
+2026-12-18T09:55:32Z chain: start exit 0
+2026-12-18T09:55:34Z active.txt pushed: graft-m7h attempt 17 standing since 2026-12-18T09:55:25Z, build 2fbad778f, owned by thread T-01a287e9-5bbc-771c-a6f1-97b216b652e8 (chain service r47-row17); tear down by prefix if that orb is unreachable
+2026-12-18T09:55:34Z chain: keys
+2026-12-18T09:55:44Z chain: keys exit 0
+2026-12-18T09:55:45Z chain: image
+2026-12-18T09:56:05Z chain: image exit 0
+2026-12-18T09:56:07Z chain: tf
+2026-12-18T09:56:27Z chain: tf exit 0
+2026-12-18T09:56:28Z chain: init
+2026-12-18T09:58:29Z chain: init exit 0
+2026-12-18T09:58:30Z chain: sites
+2026-12-18T09:59:50Z chain: sites exit 0
+2026-12-18T09:59:52Z chain: host up 11304 s (since 2026-12-18 06:51:28) before genesis
+2026-12-18T09:59:52Z chain: genesis
+2026-12-18T10:16:10Z chain: genesis exit 0
+2026-12-18T10:16:12Z chain: ops
+2026-12-18T10:19:43Z chain: ops exit 0
+2026-12-18T10:19:45Z chain: front
+2026-12-18T10:20:35Z chain: front exit 0
+2026-12-18T10:20:36Z chain: vault
+2026-12-18T10:20:46Z chain: vault exit 0
+2026-12-18T10:20:48Z chain: r0
+2026-12-18T10:41:29Z chain: r0 exit 1
+2026-12-18T10:41:29Z chain: exit 1, tearing down
+2026-12-18T10:41:30Z down: cronoff exit 0
+2026-12-18T10:41:31Z down: final exit 0
+2026-12-18T10:41:39Z down: revoke exit 0
+2026-12-18T10:44:29Z down: teardown exit 0
+2026-12-18T10:44:33Z down: spend exit 0
+2026-12-18T10:44:33Z chain: down exit 0
+2026-12-18T10:44:35Z active.txt pushed: none: graft-m7h attempt 17 torn down 2026-12-18T10:44:33Z
+2026-12-18T10:44:37Z chain: already ended; idle

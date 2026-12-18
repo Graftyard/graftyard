@@ -726,6 +726,11 @@ r0)
     # The rest through `install --release`: the read-back of every deployed module against R0, then R0 already
     # uploaded, then every site's SiteRelease (the three again, which changes nothing, and the spare's).
     out=$(install_r0 "$d"); echo "$out" | tail -8
+    # Attempt 17: a TLS connect to the API stalled 20 minutes and failed the row. `install` resumes where it stopped, so
+    # a connection failure (never a refusal) gets one more run.
+    if ! echo "$out" | grep -q 'recorded with every site' && echo "$out" | grep -q 'Connection Failed'; then
+      echo "install --release: connection failure, once more"; out=$(install_r0 "$d"); echo "$out" | tail -8
+    fi
     echo "$out" | grep -q 'recorded with every site' || { echo "FAIL install --release"; exit 1; }
     v=$(summary); echo "after install --release: $v"
     echo "$v" | jq -e --arg r "${R0:0:8}" '[.site_release[]] | length == 4 and all(. == $r)' >/dev/null \
