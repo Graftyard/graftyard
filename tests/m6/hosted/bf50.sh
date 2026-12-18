@@ -30,7 +30,7 @@ pages() {
   for i in 1 2 3; do
     r=$(bench /view "{\"sites\":[0,1,2,3],\"skip\":${1:-null}}")
     echo "$r" | jq -e 'type == "array"' >/dev/null 2>&1 && break
-    echo "bench /view read $i answered: $(echo "$r" | head -c 200)" >&2
+    { echo "bench /view read $i at $(date -u +%FT%TZ) answered ${#r} bytes, in full:"; echo "$r"; echo "-- end of read $i"; } >&2
     [ "$i" = 3 ] || sleep 5
   done
   echo "$r" | jq -c '[.[] | select(.error == null)] | max_by([.pages[].entries[]] | length) | .pages' >"$K/pages.json"

@@ -661,6 +661,12 @@ teardown)
     for n in deploy-token executor-key drain-key run-service-key read-token wrap-key-a; do
       id=$(secret_id "$INSTALL-$n"); [ -n "$id" ] && api "/secrets_store/stores/$STORE/secrets/$id" -X DELETE | jq -c --arg n "$n" '{secret: $n, deleted: .success}'
     done
+    # C25 (main bdb07f24): a genesis without --offline-keys names its seeds graftyard-<install id>-drain-0 and
+    # -executor-0 in the account's one store. This row's genesis is offline, so none is expected; any is removed.
+    GID=graftyard-$(sed -nE 's/^install *= *"([^"]*)".*/\1/p' "$W/install.toml" | tr 'A-Z' 'a-z')-
+    for id in $(api "/secrets_store/stores/$STORE/secrets?per_page=100" | jq -r --arg g "$GID" '.result[] | select(.name | startswith($g)) | .id'); do
+      api "/secrets_store/stores/$STORE/secrets/$id" -X DELETE | jq -c '{c25_secret_deleted: .success}'
+    done
     # Every token the install minted, by prefix; a list that fails or a token left fails the phase.
     left=""; sweep_tokens "$INSTALL" || left=1
     for f in "$K/$DEPLOY_NAME.json" "$K/$INSTALL-read.json"; do [ -s "$f" ] && shred -u "$f"; done
@@ -672,7 +678,7 @@ teardown)
       --argjson buckets "$(api "/r2/buckets?per_page=1000" | jq -c --arg p "$INSTALL" '[.result.buckets[] | select(.name | startswith($p)) | .name]')" \
       --argjson queues "$(api "/queues?per_page=1000" | jq -c --arg p "$INSTALL" '[.result[] | select(.queue_name | startswith($p)) | .queue_name]')" \
       --argjson workflows "$(api "/workflows?per_page=100" | jq -c --arg p "$INSTALL" '[.result[] | select(.name | startswith($p)) | .name]')" \
-      --argjson secrets "$(api "/secrets_store/stores/$STORE/secrets?per_page=100" | jq -c --arg p "$INSTALL" '[.result[] | select(.name | startswith($p)) | .name]')" \
+      --argjson secrets "$(api "/secrets_store/stores/$STORE/secrets?per_page=100" | jq -c --arg p "$INSTALL" --arg g "$GID" '[.result[] | select((.name | startswith($p)) or (.name | startswith($g))) | .name]')" \
       --argjson tokens "$(tokens | jq -c --arg p "$INSTALL" '[.[] | select(.name | startswith($p)) | .name]')" '$ARGS.named')
     echo "read-back: $(jq -r 'to_entries | map("\(.key) \(.value | tojson)") | join(" ")' <<<"$rb")"
     jq -e 'all(.[]; . == [])' >/dev/null 2>&1 <<<"$rb" || { echo "STOP: the read-back is not empty or did not answer"; left=1; }
