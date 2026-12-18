@@ -1,8 +1,10 @@
-# cargo-fuzz target for `graftyard_identity::saml::verify_response` (`design/SHARED.md`, "Instance SAML"). Not a
+# cargo-fuzz targets for the parsers in `graftyard-identity` that take bytes from outside the install: SAML responses,
+# LDAP replies, WebAuthn registrations and assertions, `ghs_` tokens, armored GPG keys and OIDC ID tokens. Not a
 # workspace member: the empty `[workspace]` keeps it standalone, so `cargo build --workspace` never builds libfuzzer.
 # Needs nightly and cargo-fuzz, from this directory:
 #
 #     cargo +nightly fuzz run saml_response ../tests/saml
+#     cargo +nightly fuzz run <target> seeds/<target>    # the others; `seeds/gen.py` writes their seeds
 #
 # The stable stand-in that CI runs is `fuzzed_responses_never_panic` in `crates/identity/tests/saml.rs`.
 [package]
@@ -18,6 +20,11 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 graftyard-identity = { path = ".." }
 graftyard-types = { path = "../../types" }
+# The targets' own checks and input shaping, at the versions `graftyard-identity` uses.
+base64 = "0.22"
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "alloc"] }
+serde_json = "1"
+sha2 = "0.10"
 
 [[bin]]
 name = "saml_response"
@@ -27,3 +34,38 @@ doc = false
 bench = false
 
 [workspace]
+
+[[bin]]
+name = "ldap_reply"
+path = "fuzz_targets/ldap_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webauthn"
+path = "fuzz_targets/webauthn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ghs_token"
+path = "fuzz_targets/ghs_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gpg_key"
+path = "fuzz_targets/gpg_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oidc_id_token"
+path = "fuzz_targets/oidc_id_token.rs"
+test = false
+doc = false
+bench = false
