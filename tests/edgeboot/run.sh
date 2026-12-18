@@ -153,6 +153,16 @@ for r in "GET /api/graftyard/v1/admin/smime-roots 503" "POST /api/graftyard/v1/a
   echo "$m $p: $c $(head -c 100 "$B/body" | tr -d '\n')"
   [ "$c" = "$want" ] || { echo "  FAIL: want $want before 0x12.28"; ok=0; }
 done
+# F57's OIDC routes: the instance-auth `PUT` of an OIDC config asks a token first (401), and the sign-in start and its
+# callback read the install's `Authz` with no member bound (503), never a 500 or a trap.
+for r in "PUT /api/graftyard/v1/admin/instance-auth 401" "GET /login/oidc 503" "GET /login/oidc/callback?code=c&state=s 503"; do
+  m=${r%% *}; p=${r#* }; want=${p##* }; p=${p% *}
+  c=$(curl -s -m 90 -X $m -o "$B/body" -w '%{http_code}' -H 'content-type: application/json' \
+    --data '{"type":"oidc","issuer":"https://idp.example","client":"c","secret":"s"}' "http://127.0.0.1:$P$p")
+  [ "$m" = GET ] && c=$(curl -s -m 90 -o "$B/body" -w '%{http_code}' "http://127.0.0.1:$P$p")
+  echo "$m $p: $c $(head -c 100 "$B/body" | tr -d '\n')"
+  [ "$c" = "$want" ] || { echo "  FAIL: want $want"; ok=0; }
+done
 # BF-85's retention hook: a product edge refuses `x-graft-test-retain-ms` with 400 before any read, so a driver pointed
 # at it never deletes for 90 days by mistake; a test-faults edge takes it with the bed token and goes on (401 here, no
 # token for the delete itself).

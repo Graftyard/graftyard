@@ -35,7 +35,7 @@ use crate::{
     AUTHZ_FORMAT, AUTHZ_FORMAT_V2, AUTHZ_FORMAT_V3, AUTHZ_FORMAT_V4, AUTHZ_FORMAT_V11, AUTHZ_FORMAT_V12,
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
-    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28,
+    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28, AUTHZ_FORMAT_V29,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2681,6 +2681,11 @@ impl AuthzCmd {
                 if matches!(a, InstanceAuth::LdapWith(_)) && s.scim().on {
                     return Err(AuthzErr::ScimNeedsSaml);
                 }
+                // F57: a client secret is stored only wrapped (`OidcWith`, 0x12.29). Followers' `check` keeps no such
+                // rule, so a bare `Oidc` committed before this release replays unchanged.
+                if matches!(a, InstanceAuth::Oidc(_)) {
+                    return Err(AuthzErr::BadRecord);
+                }
                 // A site admin: an admin of the install's own org. The operator and finishers name no account.
                 if !actor.is_some_and(|u| s.is_admin(u)) {
                     return Err(AuthzErr::Forbidden);
@@ -3510,6 +3515,7 @@ impl Command for AuthzCmd {
             AuthzOp::SetTenantAppKey { .. } => AUTHZ_FORMAT_V23,
             AuthzOp::SetInstanceAuth(InstanceAuth::SamlWith { .. }) => AUTHZ_FORMAT_V24,
             AuthzOp::SetInstanceAuth(InstanceAuth::LdapWith(_)) => AUTHZ_FORMAT_V26,
+            AuthzOp::SetInstanceAuth(InstanceAuth::OidcWith(_)) => AUTHZ_FORMAT_V29,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,

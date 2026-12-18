@@ -2270,6 +2270,9 @@ impl Family for Authz {
             id::AUTHZ_FORMAT_V27,
             // F227's S/MIME roots on the install's chain, which the edge sends only once `FormatsEnable` enabled it.
             id::AUTHZ_FORMAT_V28,
+            // F57's `SetInstanceAuth(OidcWith)`, the client secret wrapped, which the edge sends only once `FormatsEnable`
+            // enabled it.
+            id::AUTHZ_FORMAT_V29,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`): a transfer's

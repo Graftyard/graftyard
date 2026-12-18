@@ -18,12 +18,14 @@
 //!   (`crate::ldap::config_of`), commits `SetInstanceAuth` under the caller's stored token; the leader admits only a
 //!   site admin, an admin of the install's own org. `GET` reads it, with the secret and the certificate left out.
 //!
-//! The client secret is stored as `OidcConfig.secret`, which SHARED calls ciphertext; this install stores the bytes
-//! the admin sent, because no wrap key for it exists yet [inference] (see the results file's design notes).
+//! F57: the client secret is wrapped by `graft-ops` under `SecretsWrapKey` before the command leaves the edge, as
+//! LDAP's search password is, so the install's `Authz` chain holds only `OidcWith`'s `Wrapped` (Authz 0x12.29; an
+//! OIDC `PUT` is 503 until it is enabled). The callback has `graft-ops` unwrap it for the one token request. A bare
+//! `Oidc` committed before stays readable, its plaintext secret used as before until a site admin sets OIDC again.
 
 use graftyard_identity::oidc::{nonce_for, pkce_challenge, verify_id_token};
 use graftyard_identity::{
-    AuthzRead, InstanceAuth, OidcConfig, SignInMethod, Url as IdUrl, WebSessionId, install_account,
+    AuthzRead, InstanceAuth, OidcWithConfig, SignInMethod, Url as IdUrl, WebSessionId, install_account,
 };
 use graftyard_types::{AccountId, ChainId};
 use graftyard_wire::Reply;
@@ -85,10 +87,11 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Option<
         Ok(a) => a,
         Err(e) => return respond(c, crate::api::unavailable(&e)),
     };
-    let InstanceAuth::Oidc(cfg) = auth else {
-        return respond(c, Reply::error(404, "This install does not sign in with OIDC.", "graftyard/oidc"));
+    let (issuer, client) = match &auth {
+        InstanceAuth::OidcWith(cfg) => (cfg.issuer.0.as_ref(), cfg.client.as_ref()),
+        InstanceAuth::Oidc(cfg) => (cfg.issuer.0.as_ref(), cfg.client.as_ref()),
+        _ => return respond(c, Reply::error(404, "This install does not sign in with OIDC.", "graftyard/oidc")),
     };
-    let issuer = cfg.issuer.0.as_ref();
     let disc = match discovery(issuer).await {
         Ok(d) => d,
         Err(e) => return respond(c, crate::api::unavailable(&format!("the OIDC issuer: {e}"))),
@@ -102,7 +105,7 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Option<
         let mut to = url::Url::parse(ep).map_err(|e| e.to_string())?;
         to.query_pairs_mut()
             .append_pair("response_type", "code")
-            .append_pair("client_id", &cfg.client)
+            .append_pair("client_id", client)
             .append_pair("redirect_uri", &redirect)
             .append_pair("scope", "openid profile")
             .append_pair("state", &state)
@@ -128,12 +131,19 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Option<
     let Some(token_ep) = disc["token_endpoint"].as_str() else {
         return respond(c, crate::api::unavailable("the issuer names no token_endpoint"));
     };
-    let secret = String::from_utf8(cfg.secret.to_vec()).unwrap_or_default();
+    let secret = match &auth {
+        InstanceAuth::OidcWith(cfg) => match crate::ldap::unwrap(c, &cfg.secret).await {
+            Ok(s) => s,
+            Err(e) => return respond(c, crate::api::unavailable(&e)),
+        },
+        InstanceAuth::Oidc(cfg) => String::from_utf8(cfg.secret.to_vec()).unwrap_or_default(),
+        _ => unreachable!("an OIDC config"),
+    };
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("grant_type", "authorization_code")
         .append_pair("code", &code)
         .append_pair("redirect_uri", &redirect)
-        .append_pair("client_id", &cfg.client)
+        .append_pair("client_id", client)
         .append_pair("client_secret", &secret)
         .append_pair("code_verifier", &verifier)
         .finish();
@@ -154,7 +164,7 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Option<
         Ok(j) => j.to_string().into_bytes(),
         Err(e) => return respond(c, crate::api::unavailable(&format!("the issuer's JWKS: {e}"))),
     };
-    let ident = match verify_id_token(id_token, &jwks, issuer, &cfg.client, &nonce_for(&state), crate::now()) {
+    let ident = match verify_id_token(id_token, &jwks, issuer, client, &nonce_for(&state), crate::now()) {
         Ok(i) => i,
         Err(e) => return respond(c, Reply::error(401, &format!("the id_token was refused: {e}"), "graftyard/oidc")),
     };
@@ -192,6 +202,9 @@ pub async fn instance_auth(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
             Ok(InstanceAuth::Oidc(o)) => {
                 Reply::json(200, json!({ "type": "oidc", "issuer": o.issuer.0.as_ref(), "client": o.client.as_ref() }))
             }
+            Ok(InstanceAuth::OidcWith(o)) => {
+                Reply::json(200, json!({ "type": "oidc", "issuer": o.issuer.0.as_ref(), "client": o.client.as_ref() }))
+            }
             Ok(InstanceAuth::Builtin) => Reply::json(200, json!({ "type": "builtin" })),
             Ok(a) if a.saml().is_some() => Reply::json(200, crate::saml::config_json(&a).expect("a SAML config")),
             Ok(InstanceAuth::LdapWith(l)) => Reply::json(200, crate::ldap::config_json(&l)),
@@ -208,11 +221,14 @@ pub async fn instance_auth(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
                     else {
                         return crate::agents::respond(c, Reply::error(422, "issuer, client, and secret", "graftyard"));
                     };
-                    InstanceAuth::Oidc(OidcConfig {
-                        issuer: IdUrl(issuer.into()),
-                        client: client.into(),
-                        secret: secret.as_bytes().into(),
-                    })
+                    if let Err(r) = crate::ident::enabled(c, graftyard_identity::AUTHZ_FORMAT_V29) {
+                        return crate::agents::respond(c, r);
+                    }
+                    let secret = match crate::hooks::wrap(c, secret).await {
+                        Ok(w) => w,
+                        Err(r) => return crate::agents::respond(c, r),
+                    };
+                    InstanceAuth::OidcWith(OidcWithConfig { issuer: IdUrl(issuer.into()), client: client.into(), secret })
                 }
                 Some("saml") => match crate::saml::config_of(c, &b) {
                     Ok(a) => a,

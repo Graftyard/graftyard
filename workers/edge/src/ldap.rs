@@ -48,18 +48,19 @@ pub(crate) async fn config(c: &Ctx<'_>) -> std::result::Result<Option<LdapWithCo
     })
 }
 
-/// `graft-ops` opens the search user's password. It lives only in this request.
-async fn unwrap(c: &Ctx<'_>, w: &Wrapped) -> std::result::Result<String, String> {
+/// `graft-ops` opens a wrapped secret: the search user's password, or the OIDC client secret (`crate::oidc`). It lives
+/// only in this request.
+pub(crate) async fn unwrap(c: &Ctx<'_>, w: &Wrapped) -> std::result::Result<String, String> {
     let mut init = RequestInit::new();
     init.with_method(Method::Post).with_body(Some(serde_json::to_string(w).map_err(|e| e.to_string())?.into()));
     let mut r = c.ops("https://graft-ops/unwrap", init).await.map_err(|_| "graft-ops did not answer".to_owned())?;
     if r.status_code() != 200 {
-        return Err(format!("graft-ops did not unwrap the search password ({})", r.status_code()));
+        return Err(format!("graft-ops did not unwrap the secret ({})", r.status_code()));
     }
     let v: Value = r.json().await.map_err(|e| e.to_string())?;
     let hex = v["secret"].as_str().ok_or("graft-ops answered no secret")?;
     let bytes = graftyard_lookup::unhex(hex).ok_or("graft-ops answered no hex")?;
-    String::from_utf8(bytes).map_err(|_| "the search password is not UTF-8".to_owned())
+    String::from_utf8(bytes).map_err(|_| "the unwrapped secret is not UTF-8".to_owned())
 }
 
 async fn write_all(s: &mut Socket, mut b: &[u8]) -> std::io::Result<()> {

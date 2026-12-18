@@ -559,6 +559,8 @@ id::InstanceAuth 3 Ldap 0301610161
 id::InstanceAuth 4 SamlWith 04016101610000
 # M7-WP14: an LDAP config (Authz 0x12.26).
 id::InstanceAuth 5 LdapWith 0501610100016100000161
+# F57: an OIDC config with its client secret wrapped (Authz 0x12.29).
+id::InstanceAuth 6 OidcWith 06016101610101010101010101010101010100
 id::SignInMethod 0 Password 00
 id::SignInMethod 1 Saml 01
 id::SignInMethod 2 Oidc 02

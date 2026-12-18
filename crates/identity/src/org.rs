@@ -129,6 +129,18 @@ pub enum InstanceAuth {
     /// M7-WP14, Authz format 0x12.26: GHES's LDAP sign-in (`design/SHARED.md`, "Instance LDAP";
     /// `crate::ldap`). The edge writes it for every LDAP config it is sent; the bare `Ldap` stays readable.
     LdapWith(Box<LdapWithConfig>),
+    /// F57, Authz format 0x12.29: `Oidc` with its client secret wrapped by `graft-ops` under `SecretsWrapKey`, so no
+    /// fold or snapshot holds it in the clear. The edge writes it for every OIDC config it is sent; a bare `Oidc`
+    /// committed before stays readable, and `decide` refuses a new one (`AuthzErr::BadRecord`).
+    OidcWith(OidcWithConfig),
+}
+
+/// The OIDC client an install signs in through, its secret wrapped (`InstanceAuth::OidcWith`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OidcWithConfig {
+    pub issuer: Url,
+    pub client: Box<str>,
+    pub secret: crate::sealed::Wrapped,
 }
 
 /// How the edge reaches the directory [doc: GHES 3.22's "Using LDAP", Encryption].
@@ -166,7 +178,8 @@ pub struct SamlConfig {
 pub struct OidcConfig {
     pub issuer: Url,
     pub client: Box<str>,
-    /// Ciphertext of the client secret.
+    /// The client secret as the admin sent it: plaintext (F57). Only entries committed before Authz 0x12.29 hold one;
+    /// `OidcWith` wraps it.
     pub secret: Box<[u8]>,
 }
 
@@ -193,7 +206,7 @@ impl InstanceAuth {
         match self {
             InstanceAuth::Builtin => SignInMethod::Password,
             InstanceAuth::Saml(_) | InstanceAuth::SamlWith { .. } => SignInMethod::Saml,
-            InstanceAuth::Oidc(_) => SignInMethod::Oidc,
+            InstanceAuth::Oidc(_) | InstanceAuth::OidcWith(_) => SignInMethod::Oidc,
             InstanceAuth::Ldap(_) | InstanceAuth::LdapWith(_) => SignInMethod::Ldap,
         }
     }
@@ -347,6 +360,14 @@ pub(crate) fn instance_auth(e: &mut Enc, a: &InstanceAuth) {
                 e.str(b);
             }
             e.str(&c.uid_attr);
+        }
+        InstanceAuth::OidcWith(c) => {
+            e.u8(6);
+            apps::url(e, &c.issuer);
+            e.str(&c.client);
+            e.u8(c.secret.slot);
+            e.0.extend_from_slice(&c.secret.nonce);
+            e.bytes(&c.secret.ciphertext);
         }
     }
 }

@@ -413,12 +413,14 @@ pub enum Actor { User(UserId), App { app: AppId, installation: InstallationId },
 pub struct Principal { pub actor: Actor, pub scopes: ScopeSet, pub credential: Credential,
                        pub sso_orgs: SmallVec<[OrgId; 2]> }   // from the token or the session
 /// Install scope only, chosen at launch as GHES offers: built-in accounts, SAML, or OIDC, and LDAP at T1. An
-/// `AuthzEvent::InstanceAuth` entry on the install's own `Authz` chain; secrets inside the configs are to be
-/// ciphertext, but no wrap key exists yet and the OIDC client secret is stored in plaintext (F57).
+/// `AuthzEvent::InstanceAuth` entry on the install's own `Authz` chain; secrets inside the configs are `Wrapped` under
+/// `SecretsWrapKey` by `graft-ops`. A bare `Oidc`, whose secret is plaintext, is refused from Authz 0x12.29 on, and
+/// one committed before stays readable (F57; `decisions/DECISIONS.md`, "`oidc-wrapped`").
 pub enum InstanceAuth { Builtin, Saml(SamlConfig), Oidc(OidcConfig), Ldap(LdapConfig),
                         SamlWith { config: SamlConfig, username_attribute: Option<Box<str>> },   // tag 4, Authz 0x12.24
-                        LdapWith(LdapWithConfig) }   // tag 5, Authz 0x12.26: host, port, Plain | Ldaps | StartTls,
+                        LdapWith(LdapWithConfig),   // tag 5, Authz 0x12.26: host, port, Plain | Ldaps | StartTls,
                         // the search user's DN and its password `Wrapped`, the bases, and `uid_attr`
+                        OidcWith(OidcWithConfig) }   // tag 6, Authz 0x12.29: issuer, client, the secret `Wrapped`
 pub struct SamlConfig { pub sso_url: Url, pub issuer: Box<str>, pub certificate: Box<[u8]> /* the IdP's, DER */ }
 /// An OAuth client id, 20 characters as GitHub's: 20 hex digits for an OAuth app, and for a GitHub App `Iv1.` and its
 /// App id in 16 hex digits, unique with no claim of its own [inference: GitHub's are `Iv1.` and 16 random hex digits].

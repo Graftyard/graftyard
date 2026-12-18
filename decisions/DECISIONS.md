@@ -17550,3 +17550,21 @@ At 64 a shard, the queue's line on this row would have held from about 12:25, so
 **Evidence.** [measured, $0] `crates/git/tests/shard.rs`, `a_seam_with_object_gives_each_shard_object_its_own_server`; capbed `KINDS=control ROUNDS=8 CLIENTS=16` twice through the router: 491 `capb` pushes, 0 failed, 0 "bases no pack provides", against 4 failures in round 7 before. F7: Desktop 562197e5, `app/src/main-process/main.ts`, `possibleProtocols`, and `app/src/lib/parse-app-url.ts`.
 
 **Flip.** A hosted push that fails "did not receive expected object" (F285's hosted reproduction in LR-4): then the cause is not only the shared disk, and the catch-up's rehydrate is read again. A Desktop release that registers another scheme or path (F7).
+
+### `oidc-wrapped`: the OIDC client secret is stored wrapped under `SecretsWrapKey`, and a bare `Oidc` is refused from Authz 0x12.29 on, 2026-12-18
+
+**Status.** M8-WP3 (F57), built at $0: Authz 0x12.29 (`AUTHZ_FORMAT_V29`), `InstanceAuth::OidcWith` (wire tag 6). Not hosted; no install has enabled OIDC with a real IdP. No new chain, store, Durable Object class, account or outside dependency: the secret rides the `graft-ops` `/wrap` and `/unwrap` calls LDAP's search password already makes.
+
+**Decision.** `PUT /api/graftyard/v1/admin/instance-auth` with `type: "oidc"` has `graft-ops` wrap the client secret under `SecretsWrapKey` before the command leaves the edge and commits `SetInstanceAuth(OidcWith)`, whose config holds a `Wrapped`; it answers 503 until 0x12.29 is enabled. The callback has `graft-ops` unwrap it for the one token request. `SetInstanceAuth`'s `decide` refuses a bare `Oidc` with `BadRecord`. A bare `Oidc` committed before stays readable and is used as before, its secret in the clear, until a site admin sets OIDC again.
+
+**Why.** F57: SHARED says secrets inside `InstanceAuth` configs are ciphertext, but the edge stored the bytes the admin sent, so every member, snapshot, export and vault copy of the install's `Authz` chain held the client secret [measured, `tests/m3/results/m3-rows.md`]. LDAP's search password (`ldap-client`) already showed the path: the same wrap key and the same calls, so nothing new is trusted.
+
+**Activation.** The refusal is `decide`'s only. Followers' `check` keeps no rule on `InstanceAuth`'s secret, so a bare `Oidc` entry committed by an older leader verifies and applies on every follower and view of this release (`AGENTS.md`, "Conventions"; "`restore-gate-from`"). A bare `Oidc` command stays format 2, which every member reads; once the edge enables 0x12.29 it never sends one, and a leader of this release refuses one from an older edge. An old-release leader could still commit a bare `Oidc` from an old edge in a roll's window, which replays as above. The format is the activation point, as it was for `RESERVED_NEW`.
+
+**What it beat.**
+- **Rewriting committed `Oidc` entries, or a migration op that wraps the old secret in place:** a committed entry is never rewritten, and the old bytes stay in every snapshot and archive anyway. A site admin who set OIDC before rotates the secret at the IdP and sets it again (`design/threat-model.md`).
+- **A wrap key of its own for instance-auth secrets:** a second Secrets Store slot and rotation path for one value, with no gain over `SecretsWrapKey`'s existing slots.
+
+**Evidence.** [measured, native, $0] `crates/identity/tests/wp3.rs`, `a_plaintext_oidc_secret_is_refused_and_one_committed_before_still_replays`: a bare `Oidc` is refused `BadRecord` at format 2, `OidcWith` commits at 0x12.29, the fold holds no plaintext secret, every entry verifies on a fresh follower, and a bare `Oidc` event passes `check` and applies. It fails with the refusal removed. `crates/git/tests/wire_tags.golden`, `InstanceAuth 6 OidcWith`. `bash tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` on the edge's own wasm: the OIDC `PUT` without a token, `/login/oidc` and its callback answer 401, 503 and 503, never a 500 or a trap.
+
+**Flip.** If an IdP needs a secret over what `graft-ops`' `/wrap` takes, or a client authenticates with `private_key_jwt` instead, the config holds a wrapped key and the edge signs the assertion; the format then takes a new variant.

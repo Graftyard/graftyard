@@ -8,7 +8,7 @@ use common::acct;
 use common::world::{FreshLeader, OPS, World};
 use graftyard_identity::{
     AccountKind, AuthzCmd, AuthzErr, AuthzFold, AuthzOp, AuthzOut, AuthzRead, IdBlock, InstanceAuth, InvitationId,
-    Invitee, NameKey, NamesCmd, NamesOp, OidcConfig, OrgRole, SignInMethod, Url, UserId, account_shard,
+    Invitee, NameKey, NamesCmd, NamesOp, OidcConfig, OidcWithConfig, OrgRole, SignInMethod, Url, UserId, account_shard,
 };
 use graftyard_raft::CommitError;
 use graftyard_types::{AccountId, ChainId, CredentialShard, DbId, Digest, Timestamp};
@@ -171,11 +171,7 @@ fn only_a_site_admin_writes_instance_auth_and_the_next_sign_in_follows_it() {
     let before: AuthzFold = w.authz(install).fresh_leader();
     assert_eq!(before.instance_auth(), InstanceAuth::Builtin);
     assert!(before.instance_auth().admits(SignInMethod::Password));
-    let oidc = InstanceAuth::Oidc(OidcConfig {
-        issuer: Url("https://idp.example/".into()),
-        client: "graftyard".into(),
-        secret: vec![1, 2, 3].into(),
-    });
+    let oidc = oidc_with("https://idp.example/", "graftyard");
     let set = |cred| AuthzCmd { cred, op: AuthzOp::SetInstanceAuth(oidc.clone()) };
     assert_eq!(refused(w.authz_cmd(install, set(as_user(user)))), AuthzErr::Forbidden, "a member, not an admin");
     assert_eq!(refused(w.authz_cmd(install, set(OPS))), AuthzErr::Forbidden, "the operator is not a site admin");
@@ -188,6 +184,72 @@ fn only_a_site_admin_writes_instance_auth_and_the_next_sign_in_follows_it() {
     let other = acct(0, 9, 7);
     org(&mut w, other, admin);
     assert_eq!(refused(w.authz_cmd(other, set(as_user(admin)))), AuthzErr::NotInstall);
+}
+
+/// An OIDC config as the edge sends it from Authz 0x12.29: the client secret `Wrapped` by `graft-ops` (F57).
+fn oidc_with(issuer: &str, client: &str) -> InstanceAuth {
+    let secret = graftyard_identity::sealed::Wrapped { slot: 0, nonce: [7; 12], ciphertext: vec![9; 28].into() };
+    InstanceAuth::OidcWith(OidcWithConfig { issuer: Url(issuer.into()), client: client.into(), secret })
+}
+
+/// F57: a site admin's OIDC config with its client secret in the clear (`Oidc`) is refused `BadRecord`, and the
+/// wrapped one (`OidcWith`, 0x12.29) commits, so no new entry puts a plaintext secret on the install's chain. A bare
+/// `Oidc` committed before the refusal still passes a follower's `check` and applies, and every entry of the chain,
+/// that one replayed into its fold, verifies on a fresh follower: the refusal is `decide`'s only, its activation the
+/// format (`AGENTS.md`, "Conventions").
+#[test]
+fn a_plaintext_oidc_secret_is_refused_and_one_committed_before_still_replays() {
+    use graftyard_identity::{AUTHZ_FORMAT_V29, AuthzEvent};
+    use graftyard_raft::{Command as _, Fold as _, Scratch as _};
+    let mut w = World::default();
+    let install = install_account();
+    let admin = acct(0, 2, 1);
+    org(&mut w, install, admin);
+    let plain = InstanceAuth::Oidc(OidcConfig {
+        issuer: Url("https://idp.example/".into()),
+        client: "graftyard".into(),
+        secret: b"the-client-secret".to_vec().into(),
+    });
+    let set = |a: &InstanceAuth| AuthzCmd { cred: as_user(admin), op: AuthzOp::SetInstanceAuth(a.clone()) };
+    assert_eq!(set(&plain).format(), graftyard_identity::AUTHZ_FORMAT_V2, "a bare Oidc keeps its old format");
+    assert_eq!(refused(w.authz_cmd(install, set(&plain))), AuthzErr::BadRecord);
+    let wrapped = oidc_with("https://idp.example/", "graftyard");
+    assert_eq!(set(&wrapped).format(), AUTHZ_FORMAT_V29);
+    w.authz_cmd(install, set(&wrapped)).unwrap();
+    let leader: AuthzFold = w.authz(install).fresh_leader();
+    assert_eq!(leader.instance_auth(), wrapped);
+    assert_eq!(leader.instance_auth().method(), SignInMethod::Oidc);
+    let bytes = graftyard_raft::codec::to_bytes(&leader);
+    assert!(!bytes.windows(17).any(|b| b == b"the-client-secret"), "no plaintext secret in the fold");
+
+    // Every committed entry, the refusal's included, verifies on a fresh follower that replays the log from its start.
+    let g = w.authz(install);
+    let m = g.m(g.leader().unwrap());
+    let reads = g.reads.clone();
+    let mut fold = graftyard_raft::GroupFold::new(AuthzFold::new(install));
+    assert_eq!(m.log_base().index.0, 0, "the whole log is in memory");
+    for (i, e) in m.log().iter().enumerate() {
+        let view = graftyard_raft::FoldView {
+            fold: &fold.fold,
+            id_block: fold.id_block(),
+            unapplied: &[],
+            index: e.index,
+            prev: if i == 0 { graftyard_raft::PREV_ZERO } else { m.digests()[i - 1] },
+            boot: m.digests()[0],
+            reads: &reads,
+            release: g.config(common::B).release,
+        };
+        graftyard_raft::verify(e, &view).unwrap_or_else(|r| panic!("entry {:?}: {r:?}", e.index));
+        fold.apply(e);
+    }
+    assert_eq!(fold.fold, leader);
+
+    // A bare `Oidc` an older leader committed: a follower of this release checks and applies it as before.
+    let mut f = leader.clone();
+    let ev = AuthzEvent::InstanceAuth(plain.clone());
+    assert!(f.scratch().check(&ev).is_ok(), "a follower refuses a committed bare Oidc");
+    f.apply(&ev);
+    assert_eq!(f.instance_auth(), plain);
 }
 
 /// The `Account` row is read on every write: a web session issued before `sessions_not_before` is refused (sign out
@@ -337,11 +399,7 @@ fn a_sign_in_takes_only_the_method_instance_auth_names() {
         op: IdentityOp::SignIn { id: WebSessionId(Ulid::new(Timestamp(9_000), [n; 10])), method, install },
     };
     w.identity_cmd(admin, sign_in(1, SignInMethod::Password)).unwrap();
-    let oidc = InstanceAuth::Oidc(OidcConfig {
-        issuer: Url("https://idp/".into()),
-        client: "g".into(),
-        secret: vec![1].into(),
-    });
+    let oidc = oidc_with("https://idp/", "g");
     w.authz_cmd(install, AuthzCmd { cred: as_user(admin), op: AuthzOp::SetInstanceAuth(oidc) }).unwrap();
     assert_eq!(refused(w.identity_cmd(admin, sign_in(2, SignInMethod::Password))), IdentityErr::WrongMethod);
     w.identity_cmd(admin, sign_in(3, SignInMethod::Oidc)).unwrap();
