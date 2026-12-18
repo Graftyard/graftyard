@@ -1,0 +1,89 @@
+{
+ "ids": {
+  "root": 65572,
+  "forkA": 65573,
+  "forkB": 65574
+ },
+ "aReads": [
+  {
+   "status": 503,
+   "parent": null,
+   "created_at": null,
+   "msAfter202": 18250,
+   "branches": 503
+  },
+  {
+   "status": 503,
+   "parent": null,
+   "created_at": null,
+   "msAfter202": 25317,
+   "branches": 503
+  },
+  {
+   "status": 503,
+   "parent": null,
+   "created_at": null,
+   "msAfter202": 32613,
+   "branches": 503
+  },
+  {
+   "status": 503,
+   "parent": null,
+   "created_at": null,
+   "msAfter202": 39976,
+   "branches": 503
+  },
+  {
+   "status": 503,
+   "parent": null,
+   "created_at": null,
+   "msAfter202": 46947,
+   "branches": 503
+  },
+  {
+   "status": 503,
+   "parent": null,
+   "created_at": null,
+   "msAfter202": 54146,
+   "branches": 503
+  },
+  {
+   "status": 503,
+   "parent": null,
+   "created_at": null,
+   "msAfter202": 61471,
+   "branches": 503
+  },
+  {
+   "status": 200,
+   "fork": true,
+   "parent": "m2b/s4x",
+   "created_at": "1970-01-01T00:00:00Z",
+   "msAfter202": 70999,
+   "branches": 1
+  },
+  {
+   "status": 200,
+   "fork": true,
+   "parent": "m2b/s4x",
+   "created_at": "2026-12-18T12:08:31Z",
+   "msAfter202": 74588,
+   "branches": 1
+  }
+ ],
+ "bReads": [
+  {
+   "status": 200,
+   "fork": true,
+   "parent": "m2b/s4x",
+   "created_at": "2026-12-18T12:08:44Z",
+   "msAfter202": 10209,
+   "branches": 1
+  }
+ ],
+ "running": [
+  "git#2#net:65572",
+  "git#1#net:65572",
+  "git#0#net:65572"
+ ]
+}

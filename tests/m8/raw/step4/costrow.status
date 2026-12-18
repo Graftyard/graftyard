@@ -1,0 +1,13 @@
+edge: graft-m2b-edge serves eef143d4 at 100% (rev 4c3b99710), as tests/m8/raw/step4/edge.log deployed
+2026-12-18T12:07:01Z meter (account, run) 3.54 0 before cmd, expected +$0.3, stop $1000 account, $1.47 run
+2026-12-18T12:08:06Z meter (account, run) 4.01 0.0
+2026-12-18T12:09:02Z cmd ended: exit 1
+site fault off: 200
+git#2#net:65572 200
+git#1#net:65572 200
+git#0#net:65572 200
+{"torn_down": 3, "codes": {"200": 3}}
+sweep: no shard container running
+2026-12-18T12:09:31Z sweep exit 0 (kept: none)
+2026-12-18T12:09:33Z meter (account, run) 4.83 0.01 after cmd and the sweep
+DONE

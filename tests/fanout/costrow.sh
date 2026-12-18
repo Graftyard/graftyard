@@ -5,6 +5,8 @@
 # STOP - 0.5 every a1.mjs is stopped. After: the row's own end, then a sweep, then the meter.
 #   ROW=b034|b033 TAG=<tag> ACCT_FROM=<iso> STOP=120 [RUN_FROM=<iso> RUN_STOP=25] EXPECT=2.5 EDGE_LOG=tests/am1/raw/runs/fanout-mNN-edge.log [IMG=sha256:..]
 #   [POOL_PROBE=2:7] bash tests/fanout/costrow.sh   -> tests/fanout/raw/costrow-<tag>.status
+# ROW=cmd runs CMD (a shell command; its output to tests/fanout/raw/cmd-<tag>.log) as the row, and the stop kills what
+# matches CMD_KILL (a pkill -f pattern), as M8-WP2's steps run their own drivers (tests/m8/wp2/).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 source ${ROWS_ENV:-tests/m3/rows/env.sh}
@@ -47,6 +49,8 @@ case $ROW in
         EDGE_LOG=$EDGE_LOG bash tests/fanout/b034.sh "$TAG" & ;;
   b033) done_file=$R/rows-$TAG.status; done_mark=B033DONE
         STOP_USD=$STOP RUN_STOP_USD=${RUN_STOP:-1e9} bash tests/fanout/b033.sh "$TAG" & ;;
+  cmd) done_file=$R/cmd-$TAG.status; done_mark=CMDDONE
+        ( bash -c "${CMD:?}" >>"$R/cmd-$TAG.log" 2>&1; echo "exit $?" >>"$done_file"; echo CMDDONE >>"$done_file" ) & ;;
   *) s "unknown ROW $ROW"; echo DONE >> "$ST"; exec sleep infinity ;;
 esac
 ( while ! grep -q "^$done_mark\$\|$done_mark\$" "$done_file" 2>/dev/null; do
@@ -54,7 +58,8 @@ esac
     if over "$u" 0.5; then
       # The seeds, the drain and the warm bill too (graft-m1's B0-34 seeds its own networks): every step stops.
       s "STOP: meter $u within \$0.5 of a stop, a1.mjs and the b034 steps stopped"; pkill -f "a1.mjs b0-3[34] "
-      pkill -f "tests/fanout/b034(seed|drain|warm)\.mjs"; pkill -f "tests/fanout/b034\.sh"; echo "$done_mark" >> "$done_file"; break; fi
+      pkill -f "tests/fanout/b034(seed|drain|warm)\.mjs"; pkill -f "tests/fanout/b034\.sh"
+      [ -n "${CMD_KILL:-}" ] && pkill -f "$CMD_KILL"; echo "$done_mark" >> "$done_file"; break; fi
   done ) &
 w=$!
 until grep -q "$done_mark\$" "$done_file" 2>/dev/null; do sleep 10; done
