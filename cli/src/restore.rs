@@ -22,12 +22,13 @@
 //! refused: its record and config are in no row it holds (F303).
 //!
 //! Step 4 (`decisions/DECISIONS.md`, "`restore-reapply`"): `restore apply` reads every row the vault holds past the
-//! cutoff on the `Tokens` and `Authz` chains and turns each revocation-class event in them into the operator command
-//! that commits it again: a token, `jti` or SSH key revocation, an org member's removal, a team member's removal, an
-//! uninstall. It rotates the installation-token signing key on `tokens:0`: a new key one `kid` above the restored ones,
-//! whose `MintWrapKey` text it writes to `--mint-key` (mode 0600) and reads again on a rerun, and every older `kid`
-//! retired at the cutoff. The customer signs each chain's commands in the manifest, and the edge commits them after the
-//! chain's rows.
+//! cutoff on the `Tokens`, `Authz`, `Identity` and `Names` chains and turns what they revoked into the operator commands
+//! that commit it again (`reapply`): a token, `jti` or SSH key revocation, an org member's removal or an admin's
+//! demotion, a grant's or team member's removal, an uninstall, an App's or OAuth app's keys and secrets, an account's
+//! suspension or sign-out everywhere, and a password change (LR-3). It rotates the installation-token signing key on
+//! `tokens:0`: a new key one `kid` above the restored ones, whose `MintWrapKey` text it writes to `--mint-key` (mode
+//! 0600) and reads again on a rerun, and every older `kid` retired at the cutoff. The customer signs each chain's
+//! commands in the manifest, and the edge commits them after the chain's rows.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -42,12 +43,14 @@ use graftyard_vault::{STATE_KEY, VaultState};
 use serde_json::{Value, json};
 
 use graftyard_identity::email::EmailEvent;
+use graftyard_identity::email::Secret;
 use graftyard_identity::factors::FactorEvent;
 use graftyard_identity::gpg::GpgEvent;
 use graftyard_identity::stateless::SigningSecret;
 use graftyard_identity::{
-    AuthzCmd, AuthzEvent, AuthzOp, CredentialEvent, Ed25519Public, IdentityCmd, IdentityEvent, IdentityOp, Kid,
-    NamesEvent, RestoreRemove, SessionEvent, SsoEvent, TeamEvent, TokensCmd, TokensEvent, TokensOp,
+    AccountRow, AppId, AppRecord, AuthzCmd, AuthzEvent, AuthzOp, ClientId, CredentialEvent, Ed25519Public, IdentityCmd,
+    IdentityEvent, IdentityOp, Kid, NamesCmd, NamesEvent, NamesOp, OAuthAppRecord, OrgRole, RestoreRemove,
+    SessionEvent, SsoEvent, TeamEvent, TokensCmd, TokensEvent, TokensOp, UserId,
 };
 use graftyard_raft::{EntryBody, LogEntry};
 use graftyard_release::InstallId;
@@ -492,97 +495,240 @@ fn bytes_of(cmds: &[String]) -> Vec<Vec<u8>> {
     cmds.iter().map(|c| c.as_bytes().to_vec()).collect()
 }
 
-/// Step 4's commands: for each `Tokens`, `Authz` and `Identity` chain the plan restores, the operator command for
-/// every revocation-class event in the rows past the cutoff, as JSON text in log order. A `LifeboatRevoked` row needs none: no `LifeboatAdd` is restored, so no lifeboat accepts any lifeboat token, and the
-/// main edge never does. On `Identity`, a credential's removal from the list `GET /user/keys` and the token list read,
-/// an MCP grant's revocation, and a session's end; and a GPG key's, address's or second factor's removal and an SSO
-/// unlink, which only the account commits, as `RestoreRemove` (Identity 0x14.12, F311; `decisions/DECISIONS.md`,
-/// "`restore-reapply-identity`"). A row past the cutoff that does not decode fails the restore, since it may hold a
-/// revocation.
+/// Step 4's commands: for each `Tokens`, `Authz`, `Identity` and `Names` chain the plan restores, the operator commands
+/// that commit again what the rows past the cutoff revoked, as JSON text. A `LifeboatRevoked` row needs none: no
+/// `LifeboatAdd` is restored, so no lifeboat accepts any lifeboat token, and the main edge never does.
+///
+/// Per event, in log order: on `Tokens`, a token, `jti` or SSH key revocation. On `Authz`, an org member's removal, an
+/// org admin's demotion (a role change away from `Admin` for a user who is an admin at that point, starting from the
+/// role at the cutoff), a user's or team's repository grant removal, a team member's removal, and an uninstall. On
+/// `Identity`, a credential's removal from the list `GET /user/keys` and the token list read, an MCP grant's
+/// revocation, and a session's end; and a GPG key's, address's or second factor's removal and an SSO unlink, which
+/// only the account commits, as `RestoreRemove` (Identity 0x14.12, F311; `decisions/DECISIONS.md`,
+/// "`restore-reapply-identity`").
+///
+/// Per chain, against its state at the cutoff (`at_cutoff`; a state its rows do not show counts as none): on `Names`,
+/// one `PutAccount` per account whose row moved past the cutoff, suspended if it was at the cutoff or was suspended
+/// after it, with the latest `sessions_not_before`, and never an unsuspension. On `Authz`, after the per-event
+/// commands, each App the cutoff holds, in id order, closed if it was deleted past the cutoff, else put again with only
+/// the keys and client secrets every record past the cutoff kept; then each OAuth app the same way, by client id, with
+/// its client secrets. On `Identity`, after the per-event commands, a password change past the cutoff sets the password
+/// to `!restore`, which no password verifies, so the account resets it: the change may be the owner's or an attacker's.
+///
+/// A row past the cutoff that does not decode fails the restore, since it may hold a revocation.
 pub fn reapply(p: &Plan) -> Res<BTreeMap<ChainId, Vec<String>>> {
     let mut out = BTreeMap::<ChainId, Vec<String>>::new();
     const OP: CredentialShard = CredentialShard::NONE;
     for (c, cp) in &p.chains {
-        for row in &cp.after {
-            let cmds: Vec<String> = match c {
-                ChainId::Tokens(_) => {
-                    let e = graftyard_raft::codec::from_bytes::<LogEntry<TokensEvent>>(row)
-                        .map_err(|e| format!("{c}: a row past the cutoff does not decode: {e}"))?;
-                    let EntryBody::Events(evs) = e.body else { continue };
-                    evs.iter()
-                        .filter_map(|ev| {
-                            let op = match ev {
-                                TokensEvent::Revoked { hash } => TokensOp::Revoke { hash: *hash },
-                                TokensEvent::SshKeyRemoved { fingerprint } => {
-                                    TokensOp::RemoveSshKey { fingerprint: *fingerprint }
-                                }
-                                TokensEvent::JtiRevoked { jti, exp } => TokensOp::RevokeJti { jti: *jti, exp: *exp },
-                                _ => return None,
-                            };
-                            Some(serde_json::to_string(&TokensCmd { cred: OP, op }).expect("json"))
-                        })
-                        .collect()
+        let cmds: Vec<String> = match c {
+            ChainId::Tokens(_) => after::<TokensEvent>(c, cp)?
+                .iter()
+                .filter_map(|ev| {
+                    let op = match ev {
+                        TokensEvent::Revoked { hash } => TokensOp::Revoke { hash: *hash },
+                        TokensEvent::SshKeyRemoved { fingerprint } => {
+                            TokensOp::RemoveSshKey { fingerprint: *fingerprint }
+                        }
+                        TokensEvent::JtiRevoked { jti, exp } => TokensOp::RevokeJti { jti: *jti, exp: *exp },
+                        _ => return None,
+                    };
+                    Some(serde_json::to_string(&TokensCmd { cred: OP, op }).expect("json"))
+                })
+                .collect(),
+            ChainId::Names(_) => {
+                // Only an account with a row at the cutoff: one created after it is not restored at all.
+                let mut at = BTreeMap::<AccountId, AccountRow>::new();
+                for ev in at_cutoff::<NamesEvent>(cp) {
+                    if let NamesEvent::Account { id, suspended, sessions_not_before } = ev {
+                        at.insert(id, AccountRow { suspended, sessions_not_before });
+                    }
                 }
-                ChainId::Authz(_) => {
-                    let e = graftyard_raft::codec::from_bytes::<LogEntry<AuthzEvent>>(row)
-                        .map_err(|e| format!("{c}: a row past the cutoff does not decode: {e}"))?;
-                    let EntryBody::Events(evs) = e.body else { continue };
-                    evs.iter()
-                        .filter_map(|ev| {
-                            let op = match ev {
-                                AuthzEvent::Member { user, role: None } => {
-                                    AuthzOp::SetMember { user: *user, role: None }
-                                }
-                                AuthzEvent::Team(TeamEvent::Member { team, user, on: false }) => {
-                                    AuthzOp::SetTeamMember { team: *team, user: *user, on: false }
-                                }
-                                AuthzEvent::Installation { id, row: None, .. } => AuthzOp::Uninstall { id: *id },
-                                _ => return None,
-                            };
-                            Some(serde_json::to_string(&AuthzCmd { cred: OP, op }).expect("json"))
-                        })
-                        .collect()
+                let mut now = BTreeMap::<AccountId, AccountRow>::new();
+                for ev in after::<NamesEvent>(c, cp)? {
+                    if let NamesEvent::Account { id, suspended, sessions_not_before } = ev
+                        && let Some(was) = at.get(&id).copied()
+                    {
+                        let r = now.entry(id).or_insert(was);
+                        r.suspended |= suspended;
+                        r.sessions_not_before = r.sessions_not_before.max(sessions_not_before);
+                    }
                 }
-                ChainId::Identity(_) => {
-                    let e = graftyard_raft::codec::from_bytes::<LogEntry<IdentityEvent>>(row)
-                        .map_err(|e| format!("{c}: a row past the cutoff does not decode: {e}"))?;
-                    let EntryBody::Events(evs) = e.body else { continue };
-                    evs.iter()
-                        .filter_map(|ev| {
-                            let op = match ev {
-                                IdentityEvent::Credential(CredentialEvent::Removed { credential }) => {
-                                    IdentityOp::RemoveCredential { credential: *credential }
-                                }
-                                IdentityEvent::McpGrant { grant, revoked: true } => {
-                                    IdentityOp::RevokeMcpGrant { grant: grant.id }
-                                }
-                                IdentityEvent::Session(SessionEvent::Ended { id }) => IdentityOp::SignOut { id: *id },
-                                // F311: what only the account removes, re-applied by the operator (0x14.12).
-                                IdentityEvent::Gpg(GpgEvent::Removed { key_id }) => {
-                                    IdentityOp::RestoreRemove(RestoreRemove::Gpg { key_id: *key_id })
-                                }
-                                IdentityEvent::Email(EmailEvent::Removed(a)) => {
-                                    IdentityOp::RestoreRemove(RestoreRemove::Email(a.clone()))
-                                }
-                                IdentityEvent::Factor(FactorEvent::Removed { id }) => {
-                                    IdentityOp::RestoreRemove(RestoreRemove::Factor { id: *id })
-                                }
-                                IdentityEvent::Sso(SsoEvent::Unlinked { org }) => {
-                                    IdentityOp::RestoreRemove(RestoreRemove::SsoLink { org: *org })
-                                }
-                                _ => return None,
-                            };
-                            Some(serde_json::to_string(&IdentityCmd { cred: OP, op }).expect("json"))
-                        })
-                        .collect()
+                now.into_iter()
+                    .filter(|(id, r)| at.get(id) != Some(r))
+                    .map(|(id, r)| {
+                        let op = NamesOp::PutAccount {
+                            id,
+                            suspended: r.suspended,
+                            sessions_not_before: r.sessions_not_before,
+                        };
+                        serde_json::to_string(&NamesCmd { cred: OP, op }).expect("json")
+                    })
+                    .collect()
+            }
+            ChainId::Authz(_) => {
+                let mut roles = BTreeMap::<UserId, Option<OrgRole>>::new();
+                let mut apps = BTreeMap::<AppId, AppRecord>::new();
+                let mut oauth = BTreeMap::<ClientId, OAuthAppRecord>::new();
+                for ev in at_cutoff::<AuthzEvent>(cp) {
+                    match ev {
+                        AuthzEvent::Member { user, role } => {
+                            roles.insert(user, role);
+                        }
+                        AuthzEvent::App { app, record: Some(r) } => {
+                            apps.insert(app, *r);
+                        }
+                        AuthzEvent::App { app, record: None } => {
+                            apps.remove(&app);
+                        }
+                        AuthzEvent::OAuthApp { client, record: Some(r) } => {
+                            oauth.insert(client, r);
+                        }
+                        AuthzEvent::OAuthApp { client, record: None } => {
+                            oauth.remove(&client);
+                        }
+                        _ => {}
+                    }
                 }
-                _ => break,
-            };
-            out.entry(*c).or_default().extend(cmds);
-        }
+                // What each App and OAuth app the cutoff holds keeps through every record past it; `None` once deleted.
+                let mut kept: BTreeMap<AppId, Option<AppRecord>> =
+                    apps.iter().map(|(a, r)| (*a, Some(r.clone()))).collect();
+                let mut kept_oauth: BTreeMap<ClientId, Option<OAuthAppRecord>> =
+                    oauth.iter().map(|(c, r)| (*c, Some(r.clone()))).collect();
+                let mut ops = Vec::new();
+                for ev in after::<AuthzEvent>(c, cp)? {
+                    match ev {
+                        AuthzEvent::Member { user, role: None } => {
+                            roles.insert(user, None);
+                            ops.push(AuthzOp::SetMember { user, role: None });
+                        }
+                        AuthzEvent::Member { user, role: Some(r) } => {
+                            if roles.get(&user) == Some(&Some(OrgRole::Admin)) && r != OrgRole::Admin {
+                                roles.insert(user, Some(r));
+                                ops.push(AuthzOp::SetMember { user, role: Some(r) });
+                            }
+                        }
+                        AuthzEvent::Grant { repo, grantee, permission: None } => {
+                            ops.push(AuthzOp::SetGrant { repo, user: grantee, permission: None });
+                        }
+                        AuthzEvent::TeamGrant { repo, team, permission: None } => {
+                            ops.push(AuthzOp::SetTeamGrant { repo, team, permission: None });
+                        }
+                        AuthzEvent::Team(TeamEvent::Member { team, user, on: false }) => {
+                            ops.push(AuthzOp::SetTeamMember { team, user, on: false });
+                        }
+                        AuthzEvent::Installation { id, row: None, .. } => ops.push(AuthzOp::Uninstall { id }),
+                        AuthzEvent::App { app, record } => {
+                            if let Some(k) = kept.get_mut(&app) {
+                                match (k.as_mut(), record) {
+                                    (Some(k), Some(r)) => {
+                                        k.keys.retain(|key| r.keys.contains(key));
+                                        k.client_secrets.retain(|s| r.client_secrets.contains(s));
+                                    }
+                                    _ => *k = None,
+                                }
+                            }
+                        }
+                        AuthzEvent::OAuthApp { client, record } => {
+                            if let Some(k) = kept_oauth.get_mut(&client) {
+                                match (k.as_mut(), record) {
+                                    (Some(k), Some(r)) => k.client_secrets.retain(|s| r.client_secrets.contains(s)),
+                                    _ => *k = None,
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                for (app, k) in kept {
+                    match k {
+                        None => ops.push(AuthzOp::CloseApp { app }),
+                        Some(k) if k != apps[&app] => ops.push(AuthzOp::PutApp { record: Box::new(k) }),
+                        Some(_) => {}
+                    }
+                }
+                for (client, k) in kept_oauth {
+                    match k {
+                        None => ops.push(AuthzOp::DeleteOAuthApp { client }),
+                        Some(k) if k != oauth[&client] => ops.push(AuthzOp::PutOAuthApp { record: k }),
+                        Some(_) => {}
+                    }
+                }
+                ops.into_iter().map(|op| serde_json::to_string(&AuthzCmd { cred: OP, op }).expect("json")).collect()
+            }
+            ChainId::Identity(_) => {
+                let evs = after::<IdentityEvent>(c, cp)?;
+                let mut ops: Vec<IdentityOp> = evs
+                    .iter()
+                    .filter_map(|ev| {
+                        Some(match ev {
+                            IdentityEvent::Credential(CredentialEvent::Removed { credential }) => {
+                                IdentityOp::RemoveCredential { credential: *credential }
+                            }
+                            IdentityEvent::McpGrant { grant, revoked: true } => {
+                                IdentityOp::RevokeMcpGrant { grant: grant.id }
+                            }
+                            IdentityEvent::Session(SessionEvent::Ended { id }) => IdentityOp::SignOut { id: *id },
+                            // F311: what only the account removes, re-applied by the operator (0x14.12).
+                            IdentityEvent::Gpg(GpgEvent::Removed { key_id }) => {
+                                IdentityOp::RestoreRemove(RestoreRemove::Gpg { key_id: *key_id })
+                            }
+                            IdentityEvent::Email(EmailEvent::Removed(a)) => {
+                                IdentityOp::RestoreRemove(RestoreRemove::Email(a.clone()))
+                            }
+                            IdentityEvent::Factor(FactorEvent::Removed { id }) => {
+                                IdentityOp::RestoreRemove(RestoreRemove::Factor { id: *id })
+                            }
+                            IdentityEvent::Sso(SsoEvent::Unlinked { org }) => {
+                                IdentityOp::RestoreRemove(RestoreRemove::SsoLink { org: *org })
+                            }
+                            _ => return None,
+                        })
+                    })
+                    .collect();
+                // LR-3: `verify_password` refuses any hash not in its own form, so neither password signs in.
+                if evs.iter().any(|ev| matches!(ev, IdentityEvent::Credential(CredentialEvent::Password { .. }))) {
+                    ops.push(IdentityOp::SetPassword { hash: Secret("!restore".into()) });
+                }
+                ops.into_iter().map(|op| serde_json::to_string(&IdentityCmd { cred: OP, op }).expect("json")).collect()
+            }
+            // Nothing is re-applied on the other chains. `Repo` and `RepoMeta`: a collaborator's removal past the
+            // cutoff is not, because the repository chain's commands need a user credential and the operator holds
+            // none (LR-3's open finding). `Actions`: a runner's deletion past the cutoff is not either. `Network`
+            // records forks only and `Ids` id blocks, neither of which revokes anything. `Release` is not restored:
+            // the restore genesis carries the customer's current `Keys` and no `LifeboatAdd`.
+            _ => continue,
+        };
+        out.entry(*c).or_default().extend(cmds);
     }
     out.retain(|_, v| !v.is_empty());
     Ok(out)
+}
+
+/// The events in a chain's rows past the cutoff, in log order. A row that does not decode fails the restore, since it
+/// may hold a revocation.
+fn after<E: serde::de::DeserializeOwned>(c: &ChainId, cp: &graftyard_vault::restore::ChainPlan) -> Res<Vec<E>> {
+    let mut evs = Vec::new();
+    for row in &cp.after {
+        let e = graftyard_raft::codec::from_bytes::<LogEntry<E>>(row)
+            .map_err(|e| format!("{c}: a row past the cutoff does not decode: {e}"))?;
+        if let EntryBody::Events(more) = e.body {
+            evs.extend(more);
+        }
+    }
+    Ok(evs)
+}
+
+/// The events in a chain's rows at or before the cutoff that decode, in log order: its state at the cutoff as far as
+/// those rows show it. A chain that starts from a snapshot may lack earlier rows; what they set counts as none.
+fn at_cutoff<E: serde::de::DeserializeOwned>(cp: &graftyard_vault::restore::ChainPlan) -> Vec<E> {
+    cp.rows
+        .iter()
+        .filter_map(|row| graftyard_raft::codec::from_bytes::<LogEntry<E>>(row).ok())
+        .flat_map(|e| match e.body {
+            EntryBody::Events(evs) => evs,
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
 /// Step 4's key rotation on `tokens:0`: publish `new` one `kid` above every restored one, then retire each restored
@@ -1687,6 +1833,193 @@ mod tests {
         }
         assert!(!m.reapplies(t5, &bytes_of(&again[&org])));
         assert_eq!(m.reapply.len(), 4);
+    }
+
+    /// LR-3: what the rows past the cutoff took away stays away, against each chain's state at the cutoff. `Names`: a
+    /// suspension and a sign-out-everywhere come back as `PutAccount`, and an unsuspension of an account suspended at
+    /// the cutoff does not. `Authz`: an admin's demotion, and a user's and a team's grant removal, in log order, then
+    /// an App put again with only the keys and client secrets every later record kept, a deleted App closed, an OAuth
+    /// app put again with its kept secrets and a deleted one deleted; an add or promotion past the cutoff is not
+    /// re-applied. `Identity`: a password change past the cutoff locks the password.
+    #[test]
+    fn suspensions_demotions_app_keys_and_password_changes_past_the_cutoff_are_reapplied() {
+        use graftyard_identity::{
+            AppKey, ClientId, PermissionSet, RsaPublic, SecretHash, Slug, TeamId, UserId, WebSessionId,
+        };
+        use graftyard_types::{AccountId, DbId, NameShard, RepoId, Ulid};
+        use graftyard_vault::restore::{ChainPlan, Plan};
+        use smallvec::smallvec;
+        fn ev<E: serde::Serialize>(i: u64, at: u64, family: u16, evs: Vec<E>) -> Vec<u8> {
+            codec::to_bytes(&LogEntry::<E> {
+                term: Term(2),
+                index: Index(i),
+                prev: Digest([0; 32]),
+                format: Format { family, version: 1 },
+                tiers: TierSet::CORE,
+                at: Timestamp(at),
+                requests: Default::default(),
+                extend: None,
+                body: EntryBody::Events(evs.into_iter().collect()),
+            })
+        }
+        let cp = |rows, after| ChainPlan {
+            snapshot: vec![],
+            below: vec![],
+            first: Index(1),
+            rows,
+            packs: vec![],
+            rolled: vec![],
+            after,
+            stuck: None,
+        };
+        let mut p = Plan::default();
+
+        // names:3. At the cutoff A is live, B signed in from 200 on, and C suspended. Past it A is suspended and then
+        // unsuspended, B signs out everywhere at 400, and C is unsuspended.
+        let (a, b, cc) = (AccountId(DbId(51)), AccountId(DbId(52)), AccountId(DbId(53)));
+        let acct = |id, suspended, at| NamesEvent::Account { id, suspended, sessions_not_before: Timestamp(at) };
+        let nm = |i, evs| ev::<NamesEvent>(i, 200_000 + i, 0x10, evs);
+        let names = ChainId::Names(NameShard(3));
+        p.chains.insert(
+            names,
+            cp(
+                vec![row(1, 1), nm(2, vec![acct(a, false, 100), acct(b, false, 200), acct(cc, true, 50)])],
+                vec![
+                    nm(3, vec![acct(a, true, 100)]),
+                    nm(4, vec![acct(b, false, 400)]),
+                    nm(5, vec![acct(cc, false, 50)]),
+                    nm(6, vec![acct(a, false, 100)]),
+                    // D is created after the cutoff, so it is not restored and nothing is re-applied for it.
+                    nm(7, vec![acct(AccountId(DbId(54)), true, 900)]),
+                ],
+            ),
+        );
+
+        // authz:60. At the cutoff U is an admin, App X holds keys k1 and k2 and secrets s1 and s2, App Y is live, and
+        // OAuth apps O (secrets s1 and s2) and Q are registered.
+        let (u, w) = (UserId(AccountId(DbId(31))), UserId(AccountId(DbId(32))));
+        let (x, y) = (graftyard_identity::AppId(DbId(71)), graftyard_identity::AppId(DbId(72)));
+        let (repo, team) = (RepoId(DbId(81)), TeamId(DbId(4)));
+        let key = |n: u8| AppKey { id: DbId(n.into()), public: RsaPublic(vec![n; 4].into()), created: Timestamp(5) };
+        let (s1, s2) = (SecretHash([1; 32]), SecretHash([2; 32]));
+        let app = |id: graftyard_identity::AppId, keys: Vec<AppKey>, secrets: Vec<SecretHash>| AppRecord {
+            id,
+            slug: Slug::parse(&format!("app-{}", id.0.0)).unwrap(),
+            name: "An App".into(),
+            client: ClientId::for_app(id),
+            keys: keys.into_iter().collect(),
+            permissions: PermissionSet::default(),
+            events: smallvec![],
+            webhook: None,
+            webhook_secret: None,
+            client_secrets: secrets.into_iter().collect(),
+            callbacks: smallvec![],
+            public: true,
+        };
+        let (o, q) =
+            (ClientId::parse("0123456789abcdef0001").unwrap(), ClientId::parse("0123456789abcdef0002").unwrap());
+        let oauth = |client, secrets: Vec<SecretHash>| OAuthAppRecord {
+            client,
+            name: "An OAuth app".into(),
+            callbacks: smallvec![],
+            client_secrets: secrets.into_iter().collect(),
+            device_flow: false,
+        };
+        let put_app = |r: AppRecord| AuthzEvent::App { app: r.id, record: Some(Box::new(r)) };
+        let put_oauth = |r: OAuthAppRecord| AuthzEvent::OAuthApp { client: r.client, record: Some(r) };
+        let az = |i, evs| ev::<AuthzEvent>(i, 200_000 + i, 0x12, evs);
+        let org = ChainId::Authz(AccountId(DbId(60)));
+        p.chains.insert(
+            org,
+            cp(
+                vec![
+                    row(1, 1),
+                    az(
+                        2,
+                        vec![
+                            AuthzEvent::Member { user: u, role: Some(OrgRole::Admin) },
+                            put_app(app(x, vec![key(1), key(2)], vec![s1, s2])),
+                            put_app(app(y, vec![key(5)], vec![s1])),
+                            put_oauth(oauth(o, vec![s1, s2])),
+                            put_oauth(oauth(q, vec![s1])),
+                        ],
+                    ),
+                ],
+                vec![
+                    az(3, vec![AuthzEvent::Member { user: u, role: Some(OrgRole::Member) }]),
+                    // W is added as an admin past the cutoff and demoted: neither comes back.
+                    az(4, vec![AuthzEvent::Member { user: w, role: Some(OrgRole::Admin) }]),
+                    az(5, vec![AuthzEvent::Member { user: w, role: Some(OrgRole::Member) }]),
+                    az(6, vec![put_app(app(x, vec![key(2)], vec![s1, s2]))]),
+                    az(7, vec![put_app(app(x, vec![key(2), key(3)], vec![s2]))]),
+                    az(8, vec![AuthzEvent::App { app: y, record: None }]),
+                    az(
+                        9,
+                        vec![
+                            AuthzEvent::Grant {
+                                repo,
+                                grantee: w,
+                                permission: Some(graftyard_identity::RepoPermission::Write),
+                            },
+                            AuthzEvent::Grant { repo, grantee: u, permission: None },
+                            AuthzEvent::TeamGrant { repo, team, permission: None },
+                        ],
+                    ),
+                    az(10, vec![put_oauth(oauth(o, vec![s2, SecretHash([3; 32])]))]),
+                    az(11, vec![AuthzEvent::OAuthApp { client: q, record: None }]),
+                ],
+            ),
+        );
+
+        // identity:51: a password set before the cutoff and changed past it, and a session ended past it.
+        let id51 = ChainId::Identity(a);
+        let pw = |h: &str| IdentityEvent::Credential(CredentialEvent::Password { hash: Secret(h.into()) });
+        let sess = WebSessionId(Ulid(55));
+        let idr = |i, evs| ev::<IdentityEvent>(i, 200_000 + i, 0x14, evs);
+        p.chains.insert(
+            id51,
+            cp(
+                vec![row(1, 1), idr(2, vec![pw("$pbkdf2-sha256$old")])],
+                vec![
+                    idr(3, vec![pw("$pbkdf2-sha256$new")]),
+                    idr(4, vec![IdentityEvent::Session(SessionEvent::Ended { id: sess })]),
+                ],
+            ),
+        );
+
+        let again = reapply(&p).unwrap();
+        assert_eq!(again.keys().copied().collect::<Vec<_>>(), vec![org, id51, names]);
+        let op = json!({ "account": null, "key": null });
+        assert!(again.values().flatten().all(|s| serde_json::from_str::<Value>(s).unwrap()["cred"] == op));
+        let parsed = |c: ChainId| -> Vec<Value> {
+            again[&c].iter().map(|s| serde_json::from_str::<Value>(s).unwrap()["op"].clone()).collect()
+        };
+        assert_eq!(
+            parsed(names),
+            vec![
+                json!({ "PutAccount": { "id": 51, "suspended": true, "sessions_not_before": 100 } }),
+                json!({ "PutAccount": { "id": 52, "suspended": false, "sessions_not_before": 400 } }),
+            ]
+        );
+        let kept_x = serde_json::to_value(app(x, vec![key(2)], vec![s2])).unwrap();
+        let kept_o = serde_json::to_value(oauth(o, vec![s2])).unwrap();
+        assert_eq!(
+            parsed(org),
+            vec![
+                json!({ "SetMember": { "user": 31, "role": "Member" } }),
+                json!({ "SetGrant": { "repo": 81, "user": 31, "permission": null } }),
+                json!({ "SetTeamGrant": { "repo": 81, "team": 4, "permission": null } }),
+                json!({ "PutApp": { "record": kept_x } }),
+                json!({ "CloseApp": { "app": 72 } }),
+                json!({ "PutOAuthApp": { "record": kept_o } }),
+                json!({ "DeleteOAuthApp": { "client": "0123456789abcdef0002" } }),
+            ]
+        );
+        assert_eq!(
+            parsed(id51),
+            vec![json!({ "SignOut": { "id": sess } }), json!({ "SetPassword": { "hash": "!restore" } })]
+        );
+        assert!(!graftyard_identity::password::verify_password("", "!restore"));
     }
 
     /// F239: a rerun posts only the chains the last run's report does not show at their index under the same signed

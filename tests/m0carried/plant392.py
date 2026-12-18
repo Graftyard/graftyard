@@ -21,11 +21,11 @@ TC = ['cargo', 'test', '-q', '-p', 'graftyard', '--bin', 'graftyard', 'revocatio
 TM = ['cargo', 'test', '-q', '-p', 'graftyard-release', '--lib', 'a_manifest_verifies_only']
 MUTANTS = [
     ("a jti revoked after the cutoff is not revoked again", C,
-     '                                TokensEvent::JtiRevoked { jti, exp } => TokensOp::RevokeJti { jti: *jti, exp: *exp },\n',
+     '                        TokensEvent::JtiRevoked { jti, exp } => TokensOp::RevokeJti { jti: *jti, exp: *exp },\n',
      '', TC),
     ("an org member removed after the cutoff stays a member", C,
-     '                                AuthzEvent::Member { user, role: None } => {',
-     '                                AuthzEvent::Member { user, role: Some(_) } => {', TC),
+     '                        AuthzEvent::Member { user, role: None } => {\n                            roles.insert(user, None);\n                            ops.push(AuthzOp::SetMember { user, role: None });\n',
+     '                        AuthzEvent::Member { user, role: None } => {\n                            roles.insert(user, None);\n', TC),
     ("a key whose retire time is past the cutoff keeps signing until then", C,
      '        if retired.is_none_or(|r| r > cutoff) {', '        if retired.is_none() {', TC),
     ("the new key may reuse a restored kid", C,
