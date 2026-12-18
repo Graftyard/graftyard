@@ -87,6 +87,12 @@ func main() {
 		host := r.Host
 		base(r)
 		r.Host = host
+		// A recorded exchange asks for no encoding of its own, so the transport asks for gzip and hands back plain
+		// bytes to record and pass on: Cloudflare compresses what workerd locally does not, and LR-4's first hosted
+		// validate read 27 compressed replies as no JSON.
+		if recorded(r.URL.Path) {
+			r.Header.Del("Accept-Encoding")
+		}
 		r.Header.Set("X-Forwarded-Proto", "https")
 	}
 	p.ModifyResponse = func(resp *http.Response) error {
