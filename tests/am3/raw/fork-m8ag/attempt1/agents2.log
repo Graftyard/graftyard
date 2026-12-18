@@ -1,0 +1,27 @@
+2026-12-18T22:16:54Z
+aa76b2b33
+row since 2026-12-18T22:16:42Z: graft-m4a $0, graft-agents-m4a- $0, graft-runners $0, total $0 (stop $0.50)
+init exit 0
+register exit 0
+keys exit 0
+infra exit 0
+app ids 3801088 3866624
+  graft-agents-m4a-AGENTS_APP_KEY_B: written to Secrets Store <runner-store>; no copy kept
+rotate graftyard-agent exit 0
+  graft-agents-m4a-WORKSPACE_APP_KEY_B: written to Secrets Store <runner-store>; no copy kept
+rotate graftyard-workspace exit 0
+PutApp (graftyard-agent) on authz:1: "ok"
+PutApp (graftyard-workspace) on authz:1: "ok"
+taskbox exit 0
+controller exit 0
+front exit 0
+taskbox (front) exit 0
+{"slots":{"AGENT_APP_KEY":["graft-agents-m4a-AGENTS_APP_KEY_A","graft-agents-m4a-AGENTS_APP_KEY_B"],"WORKSPACE_APP_KEY":["graft-agents-m4a-WORKSPACE_APP_KEY_A","graft-agents-m4a-WORKSPACE_APP_KEY_B"]},"agents_front":"graft-agents-m4a-front","harness":["python3","/harness.py","graft-m4a-edge.<sub>.workers.dev","m3org/fork-m8ag","2","15"]}
+controller (front) exit 0
+{"script":"graft-agents-m4a-ops","created_on":"2026-12-18T22:21:13.054658Z","versions":["ca24826b 100"]}
+{"graft-agents-m4a-ops":["* * * * *"]}
+{"at": "22:30:54Z", "fired": "22:30:49Z", "resets": 0}
+ops exit 0
+probe-deploy exit 0
+install exit 0
+hook exit 2

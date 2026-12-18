@@ -1,0 +1,8 @@
+2026-12-18T22:20:10Z
+aa76b2b33
+Error: Command failed: npx --prefix <checkout>/tests/m0 wrangler deploy -c graft-agents-m4a-controller.jsonc
+    at genericNodeError (node:internal/errors:999:15)
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:993:11)
+✨ Success! Uploaded secret STATUS_TOKEN
+{"script":"graft-agents-m4a-controller","created_on":"2026-12-18T22:19:30.779071Z","versions":["72190e95 100"]}

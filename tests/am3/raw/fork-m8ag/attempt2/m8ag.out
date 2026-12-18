@@ -1,0 +1,26 @@
+live_settings: WARNING (F297) graft-m4a-ops: /settings disagrees with the deployed version ac4cd9a5: {"settings_only":["VERSION"],"deployed_only":[]}; reading the deployed version
+{"script":"graft-m4a-ops","created_on":"2026-11-25T14:56:05.928151Z","versions":["ac4cd9a5 100"]} []
+row since 2026-12-18T22:16:42Z: graft-m4a $0.06, graft-agents-m4a- $0, graft-runners $0.0, total $0.06 (stop $0.50)
+m8ag: state exit 0
+
+m8ag: agents2 exit 0
+deploy token unblocked
+after: {"count":690,"current":false,"controller_pin":null,"rolled":"dba825d3"}
+{"script":"graft-agents-m4a-controller","created_on":"2026-12-18T23:06:02.038982Z","versions":["8285eb84 100"]}
+m8ag: roll exit 0
+controller deployment: [["8285eb84-6c78-46ac-90dd-0ede565c3e6b",100]]
+front: {"agentsFront":"41d4048f-5ed6-4cc5-925c-0898cc326226","view":{"controller":null,"index":0,"failing":false}}
+pin PASS: controller 8285eb84-6c78-46ac-90dd-0ede565c3e6b at 100%, view pin none, front pin none
+m8ag: pin exit 0
+2026-12-18T23:06:55.653Z {"main":"8ef2073412972cc4b71acc1b927e06d1f9ea31e4","branches":5}
+2026-12-18T23:07:03.911Z {"ws_org":"m3org-agents","installation":7190005}
+repo exit 0
+m8ag: repo exit 0
+2026-12-18T23:09:12.038Z {"cancel":"01a28b6a-996e-87de-91f4-0323a4fd9223","status":200}
+VERDICT f143 FAIL the bot is assigned to no issue
+f143 exit 1
+m8ag: f143 exit 0
+m8ag: teardown (f143 failed)
+teardown exit 0
+row since 2026-12-18T22:16:42Z: graft-m4a $0.16, graft-agents-m4a- $0, graft-runners $0.0, total $0.16 (stop $0.50)
+m8ag exit 1

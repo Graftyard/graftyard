@@ -1,0 +1,10 @@
+2026-12-18T22:31:09Z
+aa76b2b33
+{"status":200,"url":"https://graft-agents-m4a-front.<runner-sub>.workers.dev/","secret":"********","events":null}
+signed ping 1: 502
+signed ping 2: 502
+signed ping 3: 502
+signed ping 4: 502
+signed ping 5: 502
+signed ping 6: 502
+HOOK CHECK FAILED: the controller refuses the row's webhook secret

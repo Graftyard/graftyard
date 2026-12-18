@@ -613,10 +613,14 @@ if (line === "repo") {
     return n;
   };
   const first = await one("first in a fresh repository");
-  await api("DELETE", `${V3}/issues/${first}/assignees`, admin, { assignees: [BOT_LOGIN] });
-  const open = await api("GET", `${V3}/issues?state=all&assignee=${encodeURIComponent(BOT_LOGIN)}&per_page=100`, admin);
-  ev({ unassigned_everywhere: Array.isArray(open.body) ? open.body.length === 0 : open.status, wait_ms: 75_000 });
-  check(Array.isArray(open.body) && open.body.length === 0, "the bot is assigned to no issue");
+  const del = await api("DELETE", `${V3}/issues/${first}/assignees`, admin, { assignees: [BOT_LOGIN] });
+  // Each issue's own `assignees`, not `?assignee=`: the edge's issue list does not filter by assignee (F390), so m8ag
+  // attempt 2's check counted issue 1 whoever held it.
+  const all = await api("GET", `${V3}/issues?state=all&per_page=100`, admin);
+  const held = Array.isArray(all.body)
+    ? all.body.filter((i) => (i.assignees ?? []).some((a) => a.login === BOT_LOGIN)).map((i) => i.number) : null;
+  ev({ unassign: del.status, issues: all.body?.length ?? all.status, bot_assigned_to: held, wait_ms: 75_000 });
+  check(del.status === 200 && Array.isArray(held) && held.length === 0, "the bot is assigned to no issue");
   await sleep(75_000);
   await one("right after the bot was unassigned from every issue");
   await one("ordinary");

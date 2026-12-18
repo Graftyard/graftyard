@@ -1,0 +1,9 @@
+2026-12-18T22:49:33Z
+aa76b2b33
+{"script":"graft-m4a-site-a","created_on":"2026-12-18T19:32:26.484193Z","versions":["4d6acc69 100"]} []
+{"script":"graft-m4a-site-b","created_on":"2026-12-18T19:31:48.306389Z","versions":["4db54407 100"]} []
+{"script":"graft-m4a-site-c","created_on":"2026-12-18T19:32:09.047068Z","versions":["9b5d4dac 100"]} []
+{"script":"graft-m4a-edge","created_on":"2026-12-18T19:37:31.079471Z","versions":["14d0101b 100"]} ["FORMATS_ENABLED=59, fork formats missing: []"]
+live_settings: WARNING (F297) graft-m4a-ops: /settings disagrees with the deployed version ac4cd9a5: {"settings_only":["VERSION"],"deployed_only":[]}; reading the deployed version
+{"script":"graft-m4a-ops","created_on":"2026-11-25T14:56:05.928151Z","versions":["ac4cd9a5 100"]} []
+row since 2026-12-18T22:16:42Z: graft-m4a $0.06, graft-agents-m4a- $0, graft-runners $0.0, total $0.06 (stop $0.50)

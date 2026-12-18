@@ -1,0 +1,16 @@
+2026-12-18T22:33:33Z
+aa76b2b33
+2026-12-18T22:33:34.761Z delete m3org/kill-m8ag: 404
+2026-12-18T22:33:36.038Z PATCH /orgs/m3org/agents: 200 {"agents_enabled":false,"code_mode":false,"workspace":"in_repo","workspace_org":"m3org-agents"}
+2026-12-18T22:33:36.469Z installation 7190003 uninstalled from m3org
+2026-12-18T22:33:36.883Z installation 7190004 uninstalled from m3org
+objects deleted: 0
+{"delete":"graft-agents-m4a-releases","ok":true,"errors":[]}
+row token and secret files shredded
+runner scripts: ["graft-runners"]
+runner store secrets named graft-agents-m4a-: []
+runner buckets: []
+agents container applications: []
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+agents apps after: []

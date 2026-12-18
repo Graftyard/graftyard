@@ -1,0 +1,6 @@
+2026-12-18T22:17:36Z
+aa76b2b33
+{"count":683,"prev":"ce8574a8c22cc5154842c69469cf78a9b9a25b72124c0981ce04c0eaec1cab3e"}
+wrote unsigned Keys to ~/.graft-m4a/kill/keys.unsigned, prev ce8574a8c22cc5154842c69469cf78a9b9a25b72124c0981ce04c0eaec1cab3e
+{"digest":"6c22c2c40732afc0bc46616afdd9ceeedfdcc9995df7744a026a8b56bd38e129","index":1700,"status":201}
+{"count":684,"keys":{"agents_executor":"f93c372232e25ba4c2ad1a902eb6cf6b595f7affc04f0bc8de355c6168955b35","customer":"031923da25f100f1e0586087cd86b749be1ae6d26a75f4fa8cc6112f2dd882bd","drain":"477de5269050c38534d965f1a4d95c17f2f0fe1a4089bfa51c0b598d8c67c70b","executor":"d387253b7e8b191191dfd4508252587bf37f0dcad90ed180e2b8b42d85aaef1b","generation":44,"release":"dbde3befb57425850c8dc215410af552b1a23eede0ecc7c42dd2299076f3893f","vendor":null}}

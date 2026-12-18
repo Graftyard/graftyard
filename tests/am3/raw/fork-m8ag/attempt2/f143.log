@@ -1,0 +1,17 @@
+2026-12-18T23:07:04Z
+9d9798432
+row since 2026-12-18T22:16:42Z: graft-m4a $0.1, graft-agents-m4a- $0, graft-runners $0.0, total $0.1 (stop $0.50)
+2026-12-18T23:07:11.215Z {"mode":"in_repo","was":"in_repo","status":200,"body":{"agents_enabled":true,"code_mode":false,"workspace":"in_repo","workspace_org":"m3org-agents"}}
+2026-12-18T23:07:26.656Z {"assignment":"first in a fresh repository","issue":1,"assign":201,"task":"01a28b69-0513-8f54-b399-658ec371cde1","ms":13160}
+2026-12-18T23:07:26.656Z {"check":"first in a fresh repository: the task is created within 30 s (13160 ms)","ok":true}
+2026-12-18T23:07:27.818Z {"cancel":"01a28b69-0513-8f54-b399-658ec371cde1","status":200}
+2026-12-18T23:07:30.249Z {"unassigned_everywhere":false,"wait_ms":75000}
+2026-12-18T23:07:30.249Z {"check":"the bot is assigned to no issue","ok":false}
+2026-12-18T23:08:56.764Z {"assignment":"right after the bot was unassigned from every issue","issue":2,"assign":201,"task":"01a28b6a-662f-843e-99fa-940635ee3ba6","ms":9922}
+2026-12-18T23:08:56.764Z {"check":"right after the bot was unassigned from every issue: the task is created within 30 s (9922 ms)","ok":true}
+2026-12-18T23:08:58.077Z {"cancel":"01a28b6a-662f-843e-99fa-940635ee3ba6","status":200}
+2026-12-18T23:09:10.934Z {"assignment":"ordinary","issue":3,"assign":201,"task":"01a28b6a-996e-87de-91f4-0323a4fd9223","ms":11007}
+2026-12-18T23:09:10.935Z {"check":"ordinary: the task is created within 30 s (11007 ms)","ok":true}
+2026-12-18T23:09:12.038Z {"cancel":"01a28b6a-996e-87de-91f4-0323a4fd9223","status":200}
+VERDICT f143 FAIL the bot is assigned to no issue
+f143 exit 1
