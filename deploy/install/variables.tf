@@ -114,8 +114,8 @@ variable "rate_rules" {
     },
     {
       ref                 = "graftyard_login"
-      description         = "Sign-in, OAuth, and device-flow token exchange"
-      paths               = ["/login/"]
+      description         = "Sign-in, OAuth, and device-flow token exchange, and the web app's password and second-factor sign-in"
+      paths               = ["/login/", "/_t/ui/login/"]
       period              = 60
       requests_per_period = 300
       mitigation_timeout  = 60

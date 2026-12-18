@@ -307,6 +307,6 @@ Not in this module:
 - The Actions OIDC rule, which `oidc bic-rule` owns. It sits in `http_config_settings`, a phase this module leaves
   alone.
 
-The two default rate rules, `/api/graftyard/v1/release/` and `/login/`, are guesses
-(`decisions/OPEN-QUESTIONS.md`, F238). A Pro zone allows two rules, each counted by IP per data center over at most
-60 s.
+The two default rate rules, `/api/graftyard/v1/release/` and the sign-in paths `/login/` and `/_t/ui/login/`, are
+guesses (`decisions/OPEN-QUESTIONS.md`, F238). A Pro zone allows two rules, each counted by IP per data center over at
+most 60 s.
