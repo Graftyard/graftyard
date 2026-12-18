@@ -2411,6 +2411,8 @@ impl Family for Identity {
             id::IDENTITY_FORMAT_V12,
             // F374's `SessionHashed`, likewise.
             id::IDENTITY_FORMAT_V13,
+            // LR-3's `OidcSignIn`, likewise.
+            id::IDENTITY_FORMAT_V14,
         ]
     }
     /// A leader's alarm right after it applies entries runs the `Counts` consumer (`crate::activity`).

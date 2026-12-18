@@ -1229,6 +1229,91 @@ fn an_imported_login_signs_in_by_saml_and_a_second_subject_is_refused() {
     assert_eq!(refused(w.identity_cmd(m7ya, saml(6, ours, None))), IdentityErr::Suspended);
 }
 
+/// LR-3's review (Identity 0x14.14): an OIDC sign-in binds the account to the ID token's issuer and subject. An IdP
+/// user who sets `preferred_username` to the admin's login gets a token whose username maps to the admin's account,
+/// as the edge reads it, but another subject, so it is refused `OtherSubject` and starts no session; the first subject
+/// signs in again. Only the edge sends it, under `OidcWith` only, and the whole history verifies on a fresh follower.
+#[test]
+fn an_oidc_sign_in_binds_its_subject_and_another_with_the_same_username_is_refused() {
+    use graftyard_identity::oidc::subject_digest;
+    use graftyard_identity::{IdentityEvent, OrgId, SsoEvent};
+    use graftyard_raft::{Command, EntryBody};
+    use graftyard_types::Ulid;
+    let mut w = World::default();
+    let install = install_account();
+    let admin = acct(0, 2, 1);
+    org(&mut w, install, admin);
+    created(&mut w, admin, "admin");
+    let sid = |n: u8| WebSessionId(Ulid::new(Timestamp(9_000), [n; 10]));
+    let oidc = |n: u8, subject: [u8; 32]| IdentityCmd {
+        cred: OPS,
+        op: IdentityOp::OidcSignIn { id: sid(n), install, subject: Digest(subject) },
+    };
+    let issuer = "https://idp.example";
+    let (ours, theirs) = (subject_digest(issuer, "admin-77"), subject_digest(issuer, "attacker-77"));
+    assert_ne!(subject_digest(issuer, "a\0b"), subject_digest("https://idp.example\0a", "b"), "the parts stay apart");
+    assert_eq!(oidc(0, ours).format(), graftyard_identity::IDENTITY_FORMAT_V14);
+    assert_eq!(refused(w.identity_cmd(admin, oidc(1, ours))), IdentityErr::WrongMethod, "Builtin takes no OIDC");
+    w.authz_cmd(install, AuthzCmd { cred: as_user(admin), op: AuthzOp::SetInstanceAuth(oidc_with(issuer, "g")) })
+        .unwrap();
+    let mine = IdentityCmd { cred: as_user(admin), op: oidc(2, ours).op };
+    assert_eq!(refused(w.identity_cmd(admin, mine)), IdentityErr::Forbidden, "only the edge signs in by OIDC");
+
+    let first = w.identity_cmd(admin, oidc(3, ours)).unwrap();
+    let g = w.identity(admin);
+    let e = g.m(g.leader().unwrap()).entry_at(first.index).unwrap();
+    let EntryBody::Events(evs) = &e.body else { panic!("no events") };
+    assert_eq!(
+        evs.as_slice(),
+        [
+            IdentityEvent::Sso(SsoEvent::Linked { org: OrgId(install), subject: Digest(ours) }),
+            IdentityEvent::Session(graftyard_identity::SessionEvent::Started {
+                id: sid(3),
+                method: SignInMethod::Oidc
+            }),
+        ]
+    );
+    // The review's attack: `sub=attacker-77`, `preferred_username=admin`.
+    assert_eq!(refused(w.identity_cmd(admin, oidc(4, theirs))), IdentityErr::OtherSubject);
+    // And through `SessionHashed`, as the edge sends it once 0x14.13 is on.
+    let hashed = |n: u8, subject| IdentityCmd {
+        cred: OPS,
+        op: IdentityOp::SessionHashed { hash: [n; 32], op: Box::new(oidc(n, subject).op) },
+    };
+    assert_eq!(refused(w.identity_cmd(admin, hashed(5, theirs))), IdentityErr::OtherSubject);
+    w.identity_cmd(admin, hashed(6, ours)).unwrap();
+    let f: IdentityFold = w.identity(admin).fresh_leader();
+    assert_eq!(f.sso.get(&OrgId(install)), Some(&Digest(ours)));
+    assert!(f.sessions.contains_key(&sid(3)) && f.sessions.contains_key(&sid(6)));
+    assert!(!f.sessions.contains_key(&sid(4)) && !f.sessions.contains_key(&sid(5)), "no session for the other subject");
+
+    let put = NamesOp::PutAccount { id: admin, suspended: true, sessions_not_before: Timestamp(0) };
+    w.names_cmd(ChainId::Names(account_shard(admin)), NamesCmd { cred: OPS, op: put }).unwrap();
+    assert_eq!(refused(w.identity_cmd(admin, oidc(7, ours))), IdentityErr::Suspended);
+
+    // Every committed entry verifies on a fresh follower that replays the log from its start.
+    let g = w.identity(admin);
+    let m = g.m(g.leader().unwrap());
+    let reads = g.reads.clone();
+    let mut fold = graftyard_raft::GroupFold::new(IdentityFold::new(admin));
+    assert_eq!(m.log_base().index.0, 0, "the whole log is in memory");
+    for (i, e) in m.log().iter().enumerate() {
+        let view = graftyard_raft::FoldView {
+            fold: &fold.fold,
+            id_block: fold.id_block(),
+            unapplied: &[],
+            index: e.index,
+            prev: if i == 0 { graftyard_raft::PREV_ZERO } else { m.digests()[i - 1] },
+            boot: m.digests()[0],
+            reads: &reads,
+            release: g.config(common::B).release,
+        };
+        graftyard_raft::verify(e, &view).unwrap_or_else(|r| panic!("entry {:?}: {r:?}", e.index));
+        fold.apply(e);
+    }
+    assert_eq!(fold.fold, w.identity(admin).fresh_leader());
+}
+
 /// M7-WP14: a SAML assertion's replay row (Tokens 0x11.7). The edge puts it before the sign-in; the same assertion again
 /// is `Exists`, the row cannot be spent as a code, and it lapses after `SAML_ASSERTION_TTL`.
 #[test]

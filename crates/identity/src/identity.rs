@@ -82,6 +82,11 @@ pub const IDENTITY_FORMAT_V12: Format = Format { family: 0x14, version: 12 };
 /// history replays unchanged. The edge sends it, and refuses a cookie whose session has no hash, only once
 /// `FormatsEnable` enabled it.
 pub const IDENTITY_FORMAT_V13: Format = Format { family: 0x14, version: 13 };
+/// LR-3's review: `IdentityOp::OidcSignIn`, an OIDC sign-in that binds the account to its ID token's issuer and
+/// subject on first use, as `LdapSignIn` binds a DN, so another IdP user whose `preferred_username` names the same
+/// login is refused. Its refusals are its own op's, which no earlier entry holds. The edge sends it for every OIDC
+/// sign-in, so an install signs in by OIDC only once `FormatsEnable` enabled it.
+pub const IDENTITY_FORMAT_V14: Format = Format { family: 0x14, version: 14 };
 
 /// The audit log keeps this many entries in the fold; the archive keeps them all [guess].
 pub const AUDIT_KEEP: usize = 1_000;
@@ -1060,6 +1065,15 @@ pub enum IdentityOp {
         hash: [u8; 32],
         op: Box<IdentityOp>,
     },
+    // ---- format 0x14.14 (LR-3) ----
+    /// An OIDC sign-in the edge verified (`crate::oidc::verify_id_token`): `SignIn`'s rule for `SignInMethod::Oidc`,
+    /// then the token's issuer and subject (`crate::oidc::subject_digest`) under the install's org, bound on the first
+    /// sign-in and `OtherSubject` for another subject later, as `LdapSignIn`.
+    OidcSignIn {
+        id: WebSessionId,
+        install: AccountId,
+        subject: Digest,
+    },
 }
 
 /// What `IdentityOp::RestoreRemove` removes. Wire tags: add variants at the end only.
@@ -1325,6 +1339,12 @@ impl Record for IdentityCmd {
                 e.0.extend_from_slice(hash);
                 IdentityCmd { cred: self.cred, op: (**op).clone() }.encode(e.0);
             }
+            IdentityOp::OidcSignIn { id, install, subject } => {
+                e.u8(43);
+                e.u128(id.0.0);
+                enc::account(&mut e, *install);
+                e.0.extend_from_slice(&subject.0);
+            }
         }
     }
 }
@@ -1362,7 +1382,8 @@ impl IdentityCmd {
                 IdentityOp::SignIn { install, .. }
                 | IdentityOp::UseFactor { install, .. }
                 | IdentityOp::SamlSignIn { install, .. }
-                | IdentityOp::LdapSignIn { install, .. },
+                | IdentityOp::LdapSignIn { install, .. }
+                | IdentityOp::OidcSignIn { install, .. },
                 Some(a),
             ) => {
                 smallvec![ChainId::Authz(*install), ChainId::Names(account_shard(a))]
@@ -1456,6 +1477,7 @@ impl Command for IdentityCmd {
             IdentityOp::LdapSignIn { .. } => IDENTITY_FORMAT_V11,
             IdentityOp::RestoreRemove(_) => IDENTITY_FORMAT_V12,
             IdentityOp::SessionHashed { .. } => IDENTITY_FORMAT_V13,
+            IdentityOp::OidcSignIn { .. } => IDENTITY_FORMAT_V14,
             _ => IDENTITY_FORMAT,
         }
     }
@@ -1491,7 +1513,8 @@ impl Command for IdentityCmd {
             let id = match &**op {
                 IdentityOp::SignIn { id, .. }
                 | IdentityOp::SamlSignIn { id, .. }
-                | IdentityOp::LdapSignIn { id, .. } => *id,
+                | IdentityOp::LdapSignIn { id, .. }
+                | IdentityOp::OidcSignIn { id, .. } => *id,
                 IdentityOp::UseFactor { session, .. } => *session,
                 _ => return Err(IdentityErr::Forbidden),
             };
@@ -1614,6 +1637,26 @@ impl Command for IdentityCmd {
                 }
                 if !f.sessions.contains_key(id) {
                     evs.push(IdentityEvent::Session(SessionEvent::Started { id: *id, method: SignInMethod::Ldap }));
+                }
+                Ok((evs, IdentityOut::Done))
+            }
+            IdentityOp::OidcSignIn { id, install, subject } => {
+                // Only the edge, after it verified the ID token, signs in by OIDC.
+                if !self.cred.is_operator() {
+                    return Err(IdentityErr::Forbidden);
+                }
+                sign_in_allowed(account, SignInMethod::Oidc, *install, deps)?;
+                let org = OrgId(*install);
+                let mut evs = SmallVec::new();
+                match f.sso.get(&org) {
+                    // One issuer and subject per account: another IdP user with the same `preferred_username` is not
+                    // this account.
+                    Some(held) if held != subject => return Err(IdentityErr::OtherSubject),
+                    Some(_) => {}
+                    None => evs.push(IdentityEvent::Sso(SsoEvent::Linked { org, subject: *subject })),
+                }
+                if !f.sessions.contains_key(id) {
+                    evs.push(IdentityEvent::Session(SessionEvent::Started { id: *id, method: SignInMethod::Oidc }));
                 }
                 Ok((evs, IdentityOut::Done))
             }

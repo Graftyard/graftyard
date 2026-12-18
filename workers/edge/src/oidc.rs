@@ -24,7 +24,7 @@
 //! `Oidc` committed before stays readable, its plaintext secret used as before until a site admin sets OIDC again.
 
 use graftyard_identity::oidc::{nonce_for, pkce_challenge, verify_id_token};
-use graftyard_identity::{AuthzRead, InstanceAuth, OidcWithConfig, SignInMethod, Url as IdUrl, install_account};
+use graftyard_identity::{AuthzRead, InstanceAuth, OidcWithConfig, Url as IdUrl, install_account};
 use graftyard_types::{AccountId, ChainId};
 use graftyard_wire::Reply;
 use serde_json::{Value, json};
@@ -171,21 +171,29 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Option<
     else {
         return respond(c, Reply::error(403, "no account has this identity's login", "graftyard/oidc"));
     };
-    respond(c, sign_in(c, account).await?)
+    let subject = graftyard_types::Digest(graftyard_identity::oidc::subject_digest(issuer, &ident.sub));
+    respond(c, sign_in(c, account, subject).await?)
 }
 
-async fn sign_in(c: &Ctx<'_>, account: AccountId) -> Result<Reply> {
+/// LR-3's review: the sign-in binds the account to the token's issuer and subject (`OidcSignIn`, Identity 0x14.14), so
+/// an IdP user who sets another user's `preferred_username` is refused. Until 0x14.14 is enabled no OIDC sign-in
+/// starts: a `SignIn` would trust the username alone.
+async fn sign_in(c: &Ctx<'_>, account: AccountId, subject: graftyard_types::Digest) -> Result<Reply> {
+    if !c.cfg.enabled.contains(&graftyard_identity::IDENTITY_FORMAT_V14) {
+        return Ok(crate::api::unavailable(
+            "OIDC sign-in needs record format 20.14, which FormatsEnable has not enabled",
+        ));
+    }
     let session = crate::ui::NewSession::new(c);
-    let op = graftyard_identity::IdentityOp::SignIn {
-        id: session.id,
-        method: SignInMethod::Oidc,
-        install: install_account(),
-    };
+    let op = graftyard_identity::IdentityOp::OidcSignIn { id: session.id, install: install_account(), subject };
     let cmd = graftyard_identity::IdentityCmd { cred: graftyard_types::CredentialShard::NONE, op: session.op(op) };
     Ok(match crate::ident::commit_owner(c, ChainId::Identity(account), account, serde_json::to_value(&cmd)?).await {
         Ok(d) if d.get("ok").is_some() => {
             Reply::json(201, json!({ "account": account.0.0, "session": session.id.0.to_string(), "method": "Oidc" }))
                 .with("set-cookie", session.cookie(account))
+        }
+        Ok(d) if crate::ident::refused(&d).as_deref() == Some("OtherSubject") => {
+            Reply::error(403, "Another user already owns the account.", "graftyard/oidc")
         }
         Ok(d) => Reply::json(403, json!({ "message": format!("the sign-in was refused: {}", d["refused"]["err"]) })),
         Err(x) => x,

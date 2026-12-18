@@ -100,6 +100,19 @@ pub struct OidcIdentity {
     pub username: String,
 }
 
+/// What an account's OIDC binding holds (`IdentityOp::OidcSignIn`): the SHA-256 of the issuer and the subject, which
+/// OpenID Connect makes unique together and never reassigned [doc: OpenID Connect Core 1.0, 2, `sub`]. The
+/// `preferred_username` that picks the login is neither: any IdP user may set it.
+pub fn subject_digest(issuer: &str, sub: &str) -> [u8; 32] {
+    let mut h = sha2::Sha256::new();
+    h.update(b"graftyard/oidc/subject\0");
+    // The issuer's length first, so no issuer and subject pair reads as another.
+    h.update((issuer.len() as u64).to_be_bytes());
+    h.update(issuer.as_bytes());
+    h.update(sub.as_bytes());
+    h.finalize().into()
+}
+
 /// The `nonce` the edge sends for a sign-in whose `state` is `state`: the SHA-256 of it in hex, so the callback can
 /// check the token's nonce from the state alone.
 pub fn nonce_for(state: &str) -> String {

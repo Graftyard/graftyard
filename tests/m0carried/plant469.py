@@ -28,7 +28,9 @@ MUTANTS = [
     ("an entry whose uid is not the login counts", LDAP,
      '                if !uid.eq_ignore_ascii_case(&self.login) {\n', '                if false {\n', T),
     ("a second DN is accepted for a held login", ID,
+     '                    // One DN per account, as one `NameID` per account in SAML.\n'
      '                    Some(held) if held != subject => return Err(IdentityErr::OtherSubject),\n',
+     '                    // One DN per account, as one `NameID` per account in SAML.\n'
      '                    Some(held) if held != subject => {}\n', T),
     ("a user's own credential signs in by LDAP", ID,
      '                // Only the edge, after the directory bound as the user\'s entry, signs in by LDAP.\n'
