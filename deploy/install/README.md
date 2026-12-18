@@ -92,8 +92,9 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    - `graftyard runners init --account <runner account> ...` with `CLOUDFLARE_RUNNER_API_TOKEN`.
    - `graftyard admin name-install --login <login>`, then `graftyard import send name-install.json --key <customer
      key>`: the install account's login, which SCIM's `{enterprise}` names.
-   - `graftyard admin bootstrap --account <id> --link-out <file>` for the first site admin; `docs/admin-guide.md`,
-     "The first site admin", says what it does not do yet.
+   - `graftyard placement set default tri --sites A,B,C`, then the first site admin with `graftyard admin account`
+     and `graftyard admin bootstrap`, each file sent with `graftyard import send` (`docs/admin-guide.md`, "The first
+     site admin").
 8. **R0.** `graftyard install --genesis genesis.signed --edge https://<host> --release <R0 folder> --executor
    executor.json --key customer.key`, with the install's `CLOUDFLARE_API_TOKEN`. R0's folder is the signed release
    the deploy tools just deployed (`release.json`, `release.sig`, `formats.txt`, and `site/`, `edge/`, `front/`,

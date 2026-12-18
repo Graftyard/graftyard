@@ -82,6 +82,9 @@ runbook assumes and corrects it where it lags the CLI.
   `graft-front` with `--pages <dataset>`. All of these are bindings, so they must be in place before the seal. See
   "Paging" below.
 - **`admin bootstrap` takes flags**: `--account <id> --link-out <file>`. See "The first site admin".
+- **`placement set default` comes before the first account.** It records `default_placement` in `install.toml`, the
+  record every account `admin account` and `import ghes` create gets. Genesis already wrote the install account's own
+  record, so it sends nothing.
 
 ### Secrets `graft-ops` needs before its deploy
 
@@ -98,10 +101,8 @@ line: `npx --prefix tests/m0 wrangler secrets-store secret create <store id> --n
 | Run-service key | A 32-byte Ed25519 seed in hex; its public half goes to the edge as `RUN_SERVICE_PUBLIC` | the sites' `--run-key <store id>/<name>` |
 
 `mint-key rotate` also writes the `PutVerifyingKey` request for `tokens:0`, which must commit before anything verifies
-a token signed with that key. **Gap:** the request file is one JSON object, and `graftyard import send` takes only a
-JSON array ("expected a sequence"). The import route accepts `Tokens` requests, so the object wrapped in an array may
-go through; no install has run that. The hosted sealed row ran without a real `MintWrapKey` and enabled no job-token
-format (`tests/m7/hosted/bm7sh.sh`).
+a token signed with that key. Send it with `graftyard import send <request file> --key customer.key --edge
+https://<host>`.
 
 Without the read token's Workers Containers Read, the vCPU alarm pages a 403 every minute
 (`decisions/OPEN-QUESTIONS.md`, F279).
@@ -118,12 +119,22 @@ expects the same layout in the release bucket, one prefix per release:
 <label>/site/ edge/ front/ ops/ workflows/ vault/   each tool's build output
 ```
 
-The release id R is the SHA-256 of `release.json`.
+The release id R is the SHA-256 of `release.json`. `graftyard release build` writes and signs the folder from each
+script's build:
 
-**Gap:** no Graftyard command builds or signs this folder. The test installs do it with `mkrel` in
-`tests/m7/hosted/bm7sh.sh` (Python to list the files, `openssl pkeyutl -sign -rawin` to sign), and the list of formats
-in `formats.txt` comes from the harness, not from the build. A self-hosted operator signs with their own release key
-the same way.
+```
+graftyard release build --label r0 --key release.key --out r0 \
+  --formats workers/site/formats.txt \
+  --build site=workers/site/build --build edge=workers/edge/build --build front=workers/front/build \
+  --build ops=workers/ops/build --build workflows=<dir with entry.mjs and move.mjs> --build vault=workers/vault/build
+```
+
+Each build is the folder `worker-build --release --out-dir <dir>` wrote in that Worker's directory (`index.js` and
+`index_bg.wasm`; the vault's is `entry.js` and `index_bg.wasm`). The Workflows script is plain JavaScript: copy
+`workers/workflows/entry.mjs` and `move.mjs` into one folder. R0 must hold the very files the deploy tools uploaded,
+because `install --release` compares every module byte for byte; build R0 from the same build folders you deployed
+from. `workers/site/formats.txt` is every format the site build reads, and a site test fails when it falls behind the
+code. A BYOC operator gets the folder from the vendor; a self-hosted operator signs with their own release key.
 
 ### The first site admin
 
@@ -132,27 +143,35 @@ A site admin is an admin of the install account's own org, account 1 (`workers/e
 
 ```
 graftyard admin name-install --login <login>
-graftyard import send name-install.json --key customer.key
+graftyard import send name-install.json --key customer.key --edge https://<host>
 ```
 
-Then draw a one-time sign-in link for the person:
+Then create the person's account in two runs, because the login claim assigns the account id:
 
 ```
-graftyard admin bootstrap --account <their account id> --link-out link.secret
+graftyard admin account --login <their login> --out claim.json
+graftyard import send claim.json --key customer.key --edge https://<host>
+# claim.sent.json's outcomes[0].ok.out.Account is the new id
+graftyard admin account --login <their login> --id <id> --site-admin --token-out admin.pat --out account.json
+graftyard import send account.json --key customer.key --edge https://<host>
 ```
 
-**Gap:** three things stop this from producing a working site admin today.
+The second run writes the signup's rows, opens the account, makes it an admin of the install account's org, and with
+`--token-out` draws a personal access token whose text goes only to that file (mode 0600). `--scopes
+repo,workflow,admin:org,site_admin` stores the token with named classic scopes, which needs Tokens format 17.6 enabled;
+without `--scopes` the token acts as `repo` and no classic scope limits it. The person can now use git, gh and the
+API with the token, and create other users with `POST /api/v3/admin/users`.
 
-1. The person needs an account id, and no CLI command creates an account. Accounts come from signup (only with
-   email set up), SAML or LDAP sign-in, SCIM, or a site admin's `POST /api/v3/admin/users`, which needs a site admin.
-2. `admin bootstrap` writes `bootstrap.request.json` as one JSON object; `graftyard import send` refuses it ("expected a
-   sequence"). The import route itself takes `Tokens` requests, so wrapping the object in a JSON array may go through;
-   this has not been run against an install.
-3. No command adds the person to the install account's org as an admin. `POST /login/oauth/link` with the link spends
-   it and answers a session id, but sets no cookie, and no page follows it (`decisions/OPEN-QUESTIONS.md`, F55).
+For a browser session, draw a one-time sign-in link:
 
-The test installs seed accounts, tokens, and the install-org admin with the test-faults edge's `/_bed/identity` route,
-which a product build does not have (`decisions/OPEN-QUESTIONS.md`, R14).
+```
+graftyard admin bootstrap --account <id> --link-out link.secret
+graftyard import send bootstrap.request.json --key customer.key --edge https://<host>
+```
+
+The person opens `https://<host>/login/oauth/link`, pastes the link, and is signed in with a session cookie. The link
+works once and lives 15 minutes from its commit. Every sign-in method admits it, so it also recovers a site admin
+when SAML, OIDC or LDAP is down.
 
 Once a site admin exists, they choose the sign-in method with `PUT /api/graftyard/v1/admin/instance-auth`
 (`{"type": "builtin"}`, `"oidc"`, `"saml"`, or `"ldap"`), and put Cloudflare Access in front of the console with
@@ -191,21 +210,27 @@ runs every 5 minutes and takes the next action each time.
    new version's apply lag, exceptions, ack rate, and step-downs against the old one. A breach runs the intent's
    pre-signed rollback with no human.
 
-`--entries` is the `Release` group's entries as a member's `/view` answers them from position 0. **Gap:** no product
-route gives an operator those pages. `GET /api/graftyard/v1/release/entries` answers only an App JWT of the install's
-`graftyard-agent`. The test installs read them through a scratch Worker bound to the sites and the `relview` tool
-(`tests/m6/hosted/bf50-edge.ts`, `tests/m3/hosted/tools`). The same gap blocks `release entry --entries` and
-`leave-evaluation`.
+`--entries` is the `Release` group's committed entries. Write the file with an install-scoped export token, which the
+customer key signs offline:
+
+```
+graftyard vault token --key customer.key --holder operator --days 1 --out operator.token
+graftyard release entries --token-file operator.token --edge https://<host> --out entries.json
+```
+
+`release entries` checks every entry against your trust anchor before it writes the file, and prints the last
+digest, which `release entry --prev` takes. The same file serves `release entry --entries` and `leave-evaluation`.
+Revoke the token's `jti` when you are done with it, as for any export token.
 
 ### Enabling a format
 
 A release that writes a new record format writes it only after the `Release` group enables it, once every site, spare,
 and registered lifeboat reports a release that reads it (`design/SHARED.md`, "Record formats and the two-release
-rule"). `design/DESIGN.md` calls this `graftyard formats enable`; that command does not exist. Build it as an entry:
+rule"). Build it as an entry:
 
 ```
 echo '{"FormatsEnable": {"format": "20.2", "release_key": "release.key"}}' > fe.json
-graftyard release entry fe.json --out fe.unsigned --prev <last digest> [--keys <latest Keys entry>] [--entries pages.json]
+graftyard release entry fe.json --out fe.unsigned --prev <last digest> [--entries entries.json]
 graftyard sign fe.unsigned --out fe.signed --key customer.key
 graftyard release post fe.signed --edge https://<host>
 ```
@@ -354,12 +379,12 @@ pages and waits for your `Abort`.
 | Secret | How you make the new value |
 | --- | --- |
 | `DeployToken`, `ReadToken` | A new account-owned token in the dashboard |
-| `MintWrapKey` | `graftyard mint-key rotate --kid <current + 1> --secret-out <file>`, then `graftyard mint-key step` to learn when to switch and retire. **Gap:** its `PutVerifyingKey` and retire request files are single objects `import send` refuses |
+| `MintWrapKey` | `graftyard mint-key rotate --kid <current + 1> --secret-out <file>`, then `graftyard mint-key step` to learn when to switch and retire. Send each request file it writes with `graftyard import send` |
 | `SshHostKeys` | `node deploy/ssh-front/hostkeys.mjs <store id> <A or B> <public JSON> --sites sites.json` |
 | `ActionsOidcKey` | `node deploy/actions-oidc/oidckey.mjs <store id> <A or B> --sites sites.json --active <A or B>` |
 | `SecretsWrapKey` | A new 32-byte key in the idle slot |
 | `AgentsAppKey`, `WorkspaceAppKey` | `graftyard agents rotate --app <graftyard-agent or graftyard-workspace> --app-id <id>`, then commit its `PutApp` |
-| `McpAppKey`, `McpClientSecret`, `InsightsAppKey` | **Gap:** DESIGN names `graftyard apps rotate`, which does not exist |
+| `McpAppKey`, `McpClientSecret`, `InsightsAppKey` | **Gap:** DESIGN names `graftyard apps rotate`, which is not built yet (`build/BUILD-PLAN.md`, M8-WP12) |
 | `HostedRunnersAppKey` | No `Rotate`: add a key to the App, write it over the runner account's one slot, and remove the old key after 24 hours |
 | Export token | `graftyard vault token`, given to the vault Worker; revoke the old `jti` after the next pull |
 | Lifeboat key | `graftyard lifeboat remove`, then `graftyard lifeboat init` |
@@ -374,13 +399,9 @@ the export bucket emptied, then the vault account.
 
 ## Known gaps in this guide
 
-These steps have no product tool today; each says what the test installs use instead.
+These steps have no product tool today.
 
 | Step | Gap | Test installs use |
 | --- | --- | --- |
-| Release folder | No builder or signer | `mkrel` in `tests/m7/hosted/bm7sh.sh` |
-| `release roll`, `release entry --entries`, `leave-evaluation` | No route gives an operator the group's `/view` pages | A scratch bench Worker and `relview` |
-| First site admin | No account creation, bootstrap request not sendable, no install-org admin command, no page after the link | `/_bed/identity` on a test-faults edge |
-| `MintWrapKey` | Its `PutVerifyingKey` request is a single object `import send` refuses | No job tokens on the sealed row |
-| Rotating MCP and Insights App keys | `graftyard apps rotate` does not exist | Nothing |
-| `placement set` | Writes a request no route takes; it still writes `default_placement` into install.toml, which an import needs | `default_placement` from the file |
+| Rotating MCP and Insights App keys | `graftyard apps rotate` is not built (`build/BUILD-PLAN.md`, M8-WP12) | Nothing |
+| Moving an owner's placement | `placement set <id>` writes only an owner's first record; a move needs `MovePlacement` and the move Workflow, which no operator tool starts | Nothing |

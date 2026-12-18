@@ -31,6 +31,8 @@ Git and gh need a token, not your password.
   the token page in the web app is a mock (`decisions/OPEN-QUESTIONS.md`, F62).
 - A site admin can issue a token for you with GHES's `POST /api/v3/admin/users/{login}/authorizations`; it lists as
   an impersonation by that admin.
+- The install's first site admin gets a token from the operator, who creates the account with `graftyard admin
+  account --token-out` ([admin guide](admin-guide.md), "The first site admin").
 
 A revoked token stops working for writes at once and for reads within 10 seconds.
 
@@ -100,11 +102,20 @@ install has them.
 - `push` and `pull_request` triggers run once your administrator has enabled their formats. Until then, a repository
   admin starts a workflow with `POST /api/graftyard/v1/repos/{owner}/{repo}/actions/dispatch`
   `{"workflow": ".github/workflows/ci.yml", "ref": "main"}`.
-- **Registering a runner.** A repository admin registers an ephemeral runner with
-  `POST /api/graftyard/v1/repos/{owner}/{repo}/actions/runners` `{"labels": ["self-hosted"], "key": "<RSA public key,
-  SPKI DER, base64>"}` (add `"scope": "owner"` for all of the owner's repositories), and builds the runner's
-  `--jitconfig` from the answer with its private key. `crates/actions/examples/jitconfig.rs` does both halves. GHES's
-  registration-token flow (`config.sh --url ... --token ...`) is not served; this route stands in for it.
+- **Registering a runner.** A repository admin registers an ephemeral runner with the operator CLI, with their token
+  in a file:
+
+  ```
+  graftyard runners register --edge https://git.example.com --token-file my.token --repo <owner>/<repo> \
+    --labels self-hosted,linux,x64 --name ci-1 --out ci-1.jitconfig
+  ./run.sh --jitconfig "$(cat ci-1.jitconfig)"      # in an actions/runner folder
+  ```
+
+  It draws the runner's key on your machine, registers it through
+  `POST /api/graftyard/v1/repos/{owner}/{repo}/actions/runners`, and writes the `--jitconfig` value, key included, to
+  a new 0600 file. `--owner-scope` registers it for all of the owner's repositories, which needs an owner admin. The
+  runner takes one job; register again for the next. GHES's registration-token flow (`config.sh --url ... --token
+  ...`) is not served; this route stands in for it.
 - Read runs with `gh api repos/{owner}/{repo}/actions/runs/{id}` and `.../jobs/{id}/logs`, and in the web app.
 - `upload-artifact@v4` and `download-artifact@v4` pinned by SHA fail until an org admin approves the pin map, as on
   GHES. `actions/attest-build-provenance` does not work, because its toolkit accepts only github.com issuers.

@@ -57,7 +57,7 @@ trial import of a copy of each repository and check it before you move anyone.
   credential (`decisions/DECISIONS.md`, "`import-route`").
 - `default_placement` in `install.toml`, which the accounts stage needs whenever it creates an account. Write it with
   `graftyard placement set default tri --sites <site,site,site>`, naming the install's sites by letter, id, or
-  script. The request file it also writes has no route; only the `install.toml` change matters.
+  script.
 - The archive: the `tar.gz` that `ghe-migrator export` writes, with `repositories/<owner>/<repo>.git` as a bare
   repository. To carry LFS objects, run `git lfs fetch --all` in that bare repository before you pack the archive;
   `ghe-migrator` does not export them.
