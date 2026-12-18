@@ -2947,18 +2947,20 @@ fn an_object_stays_whole_until_the_vault_holds_a_snapshot_past_what_it_strips() 
     let plan = graftyard_vault::restore::plan(&objects(&v), &BTreeMap::new(), Timestamp(run_at)).unwrap();
     assert_eq!((plan.chains[&r1].first, plan.chains[&r1].stuck.as_deref()), (Index(1), None));
 
-    // The next snapshot past them is copied; the next pass strips the object.
+    // The next snapshot past them, of both tiers (a restore installs both, `restore-snapshot`), is copied; the next
+    // pass strips the object.
     let later = v.now.get() + DAY;
     {
         let mut i = inst.borrow_mut();
         let snap = i.snapshot(r1, 33, 2);
+        let meta = i.snapshot_meta(r1, 33, 2);
         i.add(r1, entry(33, later, vec![push(33, None)]));
-        i.add(r1, entry(34, later, vec![archived(&snap)]));
+        i.add(r1, entry(34, later, vec![archived(&snap), archived(&meta)]));
         i.feed(later);
     }
     v.now.set(later + 1_000);
     v.drain();
-    assert_eq!(v.keys("snapshot/").len(), 1);
+    assert_eq!(v.keys("snapshot/").len(), 2);
     assert_eq!(v.keys("stripped/"), vec![format!("stripped/{}", feed[0])]);
     let plan = graftyard_vault::restore::plan(&objects(&v), &BTreeMap::new(), Timestamp(later + 1_000)).unwrap();
     assert_eq!((plan.chains[&r1].first, plan.chains[&r1].stuck.as_deref()), (Index(34), None));
