@@ -9,12 +9,13 @@
 # - every site schedule `[]` after, and the checks the smoke needs: `SSH_KILL` on each site, `meta/ssh` with slot A,
 #   and `/ssh_status` answering for each site through the tools edge.
 # It stops first if the account's spend for the UTC day is past $150 (the lead's rule, 2026-11-26) or does not read.
-# One-shot per tag: an orb service that reruns it does nothing. Steps: `images`, `deploy`, or `all`.
+# One-shot per tag: an orb service that reruns it does nothing. Steps: `images`, `deploy`, or `all`. FORMATS_ADD
+# (comma-separated) appends formats a GO names to the edge's live FORMATS_ENABLED.
 #   bash tests/m6/hosted/b024a-day.sh <tag> [all|images|deploy]   -> tests/m6/raw/b024a/day-<tag>[-<step>].log
 # `deploy` alone needs IMG and SIMG (digest-pinned), as `images` prints them.
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
-T=${1:?tag}; STEP=${2:-all}
+T=${1:?tag}; STEP=${2:-all}; FORMATS_ADD=${FORMATS_ADD:-}
 O=tests/m6/raw/b024a; mkdir -p "$O"
 L=$O/day-$T$([ "$STEP" = all ] || echo "-$STEP").log
 [ -e "$L" ] && exec sleep infinity
@@ -51,6 +52,8 @@ pushed() { WR containers push "$1" 2>&1 | grep -oE 'sha256:[0-9a-f]{64}' | tail 
     : "${IMG:?}" "${SIMG:?}"
     F=$(live_formats); echo "live FORMATS_ENABLED: $F"
     [ -n "$F" ] || { echo "no live FORMATS_ENABLED: stop"; exit 1; }
+    # FORMATS_ADD: formats a GO names, appended to the live list (G32's day: 32.69).
+    for f in ${FORMATS_ADD//,/ }; do [[ ",$F," == *",$f,"* ]] || F="$F,$f"; done; echo "deploy FORMATS_ENABLED: $F"
     node workers/site/deploy.mjs ~/.graft-m3f/sites.json --test-faults --anchor ~/.graft-m3f/install.toml \
       --image "$IMG" --vars ~/.graft-m3f/site-vars.json --ssh "$STORE" --ssh-image "$SIMG" --edge graft-m3f-edge \
       --export-bucket graft-m3f-export 2>&1 | grep -E "Current Version|Deployed|rror|exit" | tail -8
