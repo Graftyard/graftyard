@@ -788,8 +788,9 @@ impl Member {
     /// step 2): a restored chain's voter on this site, joined from the rows' entry 1 and last config, and fed the rows by
     /// the importer, only under the customer's manifest for this install's restore genesis. A chain posted in pages
     /// takes each on top of what the voter holds, the importer resuming from its last row (`restore-pages`), and starts
-    /// no campaign until it holds the manifest's index. Its group elects once the importer's promise lapses. Answers
-    /// what the member holds, or the halt.
+    /// no campaign until it holds the manifest's index. A chain the manifest names a base for installs that snapshot
+    /// first and answers `installing` until it holds the base's `to` (`restore-snapshot`). Its group elects once the
+    /// importer's promise lapses. Answers what the member holds, or the halt.
     async fn restore(&self, mut req: Request) -> Result<Response> {
         let body: crate::lifeboat::RestoreReq = req.json().await?;
         let site = SiteEnv::read(&self.env)?;
@@ -810,7 +811,10 @@ impl Member {
         };
         let (index, hold) = (page.index, page.hold);
         let held_now = self.hosts.borrow().as_ref().map_or(0, |h| each!(h, x => crate::lifeboat::held(x)));
-        if let Err(e) = crate::lifeboat::page_follows(held_now, body.from) {
+        // A chain that starts from a snapshot (`restore-snapshot`) takes its first rows past the base's `to`, once its
+        // install holds it: until then the page waits below.
+        let installing = page.base.as_ref().is_some_and(|b| held_now < b.to.0);
+        if !installing && let Err(e) = crate::lifeboat::page_follows(held_now, body.from) {
             return Response::from_json(&json!({ "held": held_now, "message": e })).map(|r| r.with_status(409));
         }
         if self.hosts.borrow().is_none() {
@@ -862,10 +866,27 @@ impl Member {
         let h = self.hosts.borrow().clone().expect("built above");
         let v = each!(&h, x => {
             let before = crate::lifeboat::held(x);
-            // Step 5: the gate closes before the first row is stored, so no write lands between the rows and it.
+            // Step 5: the gate closes before the first row is stored, so no write lands between the rows and it. With
+            // the index recorded, the voter starts no campaign until it holds it (`crate::lifeboat::restoring`).
             if before == 0 {
                 crate::lifeboat::set_restore_gated(x, true)?;
                 crate::lifeboat::set_restore_index(x, index)?;
+            }
+            // A snapshot chain's voter installs the base before any row: the call starts (or wakes) the install and
+            // answers `installing` until the voter holds `to`; a later call brings the rows.
+            if let Some(b) = page.base.as_ref().filter(|b| before < b.to.0) {
+                let src = match crate::lifeboat::base_source(b, &page.join) {
+                    Ok(s) => s,
+                    Err(e) => return Response::error(e, 422),
+                };
+                crate::lifeboat::install_base(x, src, b.at.0)?;
+                let held = crate::lifeboat::held(x);
+                return Response::from_json(&json!({
+                    "held": held,
+                    "installing": held < b.to.0,
+                    "halt": null,
+                    "restoreGated": crate::lifeboat::restore_gated(x),
+                }));
             }
             let mut v = crate::lifeboat::import(x, page.rows).await?;
             // Past the index once the group elected: its first `Noop` follows the rows.

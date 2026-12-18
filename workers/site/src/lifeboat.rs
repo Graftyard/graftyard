@@ -12,6 +12,11 @@
 //! - **Import.** `Importer::feed` runs through the host's own `step`, so its writes go through the same transaction
 //!   and output gate as a `/raft` call; the member's answers to the importer are dropped there. The importer resumes
 //!   from the member's last stored entry after a reset.
+//! - **Restore from a snapshot.** A restored repository chain whose manifest names a base (`decisions/DECISIONS.md`,
+//!   "`restore-snapshot`") joins from the base's signed head rows, closes its gate, and installs the base's snapshot
+//!   through the importer (`install_base`) and `crate::load`'s install job, which loads both tiers from the site buckets
+//!   the CLI copied them into. Until it holds the base's `to` it answers `installing` and takes no row; then it takes
+//!   rows from `to + 1` as any restored voter does. No request row below `to` is rebuilt.
 //! - **Halt.** A row that does not chain, that `verify` refuses, or that the install served stripped because GC deleted
 //!   its inline packs (`Halt::Stripped`, F347) halts the chain: the halt is stored, alarmed, and
 //!   answered to every later `/import` until a person clears it (`/import` with `{"clear": true}` is not built), and
@@ -20,6 +25,8 @@
 use std::rc::Rc;
 
 use graftyard_raft::import::{Halt, IMPORTER, Importer, record_of};
+use graftyard_raft::{InstallSource, Term};
+use graftyard_release::restore::Base;
 use graftyard_types::{AccountId, ChainId, MemberKind, SiteId};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -182,6 +189,8 @@ pub struct RestorePage {
     pub end: u64,
     pub index: u64,
     pub hold: bool,
+    /// The snapshot the chain starts from, which its voters install before any row.
+    pub base: Option<Base>,
 }
 
 /// Whether a voter holding `held` rows takes a page from `from`: only one that starts at or below its next row, so
@@ -237,7 +246,41 @@ pub fn restore_rows(
         return Err(format!("the rows from {} are not a page the manifest signed for {}", req.from, req.chain));
     }
     let join = m.join_rows(req.chain, req.from, &rows, &head)?.into_iter().map(<[u8]>::to_vec).collect();
-    Ok(RestorePage { rows, join, end, index: index.0, hold: m.held(req.chain) })
+    Ok(RestorePage { rows, join, end, index: index.0, hold: m.held(req.chain), base: m.base(req.chain).cloned() })
+}
+
+/// The `InstallSource` a restored voter installs for `base` (`decisions/DECISIONS.md`, "`restore-snapshot`"): its
+/// snapshot's tiers with no archive, entry `to`'s term and digest, the id block, and the config `join` (the base's signed
+/// head rows) last commits, as of `to`.
+pub fn base_source(base: &Base, join: &[Vec<u8>]) -> std::result::Result<InstallSource, String> {
+    let config = graftyard_raft::import::config_of(join).ok_or("the base's head rows hold no config")?;
+    let core = base.snapshot.first().ok_or("the base names no snapshot")?;
+    Ok(InstallSource {
+        core: core.as_str().into(),
+        metadata: base.snapshot.get(1).map(|k| k.as_str().into()),
+        archives: Default::default(),
+        through: base.to,
+        through_term: Term(base.term),
+        through_digest: base.digest,
+        config,
+        id_block: base.id_block,
+    })
+}
+
+/// Starts (or wakes) the install of `src` on a restored voter: the importer steps it in as an `InstallSnapshot`, and the
+/// member's `Out::install` goes to the family's loader with entry `through`'s time `at`, which no job with no archive
+/// reads (`crate::load::want_at`). The member's answer to the importer goes nowhere, as `import` drops it. A repeat of
+/// the running install only wakes its job; one after a failed job starts it again.
+pub fn install_base<F: Family>(h: &Rc<Host<F>>, src: InstallSource, at: u64) -> Result<()> {
+    let (_, mut out) = h.step(|m, t| Importer::new().install(m, t, src))?;
+    out.messages.retain(|e| e.to != IMPORTER);
+    out.early.retain(|e| e.to != IMPORTER);
+    let wanted = std::mem::take(&mut out.install);
+    let _ = h.dispatch(out, None);
+    for w in wanted {
+        F::install_wanted(h, w, Some(at));
+    }
+    Ok(())
 }
 
 const RESTORE_HELD_KEY: &str = "restore_held";
@@ -411,6 +454,7 @@ mod tests {
             held: Vec::new(),
             reapply: Vec::new(),
             pages: Vec::new(),
+            bases: Vec::new(),
         };
         let req = |m: &RestoreManifest, key: &[u8; 32], rows: &[Vec<u8>]| RestoreReq {
             chain,
@@ -422,7 +466,7 @@ mod tests {
         };
         let page = |rows: &[Vec<u8>], hold| {
             let end = rows.len() as u64;
-            Ok(RestorePage { rows: rows.to_vec(), join: rows.to_vec(), end, index: 3, hold })
+            Ok(RestorePage { rows: rows.to_vec(), join: rows.to_vec(), end, index: 3, hold, base: None })
         };
         let good = m(anchor.install, cutoff, 3);
         assert_eq!(restore_rows(&req(&good, &seed, &rows[..3]), &anchor, cutoff), page(&rows[..3], false));
@@ -444,7 +488,14 @@ mod tests {
         let ok = |from, part: &[Vec<u8>]| restore_rows(&at(from, part, &head), &anchor, cutoff);
         assert_eq!(
             ok(2, &rows[1..3]),
-            Ok(RestorePage { rows: rows[1..3].to_vec(), join: head.to_vec(), end: 3, index: 3, hold: false }),
+            Ok(RestorePage {
+                rows: rows[1..3].to_vec(),
+                join: head.to_vec(),
+                end: 3,
+                index: 3,
+                hold: false,
+                base: None
+            }),
             "the last page"
         );
         assert_eq!(ok(1, &rows[..1]).map(|p| p.end), Ok(1), "the first page");
@@ -473,6 +524,78 @@ mod tests {
         assert!(refused(req(&good, &[6; 32], &rows[..3])), "another key signed it");
         assert!(refused(req(&m(InstallId(Ulid(8 << 80)), cutoff, 3), &seed, &rows[..3])), "another install");
         assert!(refused(req(&m(anchor.install, Timestamp(cutoff.0 + 1), 3), &seed, &rows[..3])), "another cutoff");
+    }
+
+    /// `restore-snapshot`: a voter of a chain the manifest names a base for takes a page only from past the base's `to`,
+    /// joins from the base's signed head, and installs the source `base_source` builds: the snapshot's two tiers, no
+    /// archive, entry `to`'s term and digest, the id block, and the head's config as of its own index.
+    #[test]
+    fn a_snapshot_chains_voter_refuses_rows_at_or_below_its_base() {
+        use graftyard_raft::{GroupConfig, LogEntry, codec};
+        use graftyard_release::restore::Base;
+        use graftyard_types::{DbId, IdBlock, PlacementName, PlacementRecord, RepoId, SiteId};
+        let (seed, chain) = ([5u8; 32], ChainId::Repo(RepoId(DbId(65561))));
+        let anchor = Anchor { install: InstallId(Ulid(9 << 80)), customer: public_key(&seed) };
+        let cutoff = Timestamp(1_800_000_000_000);
+        let rec = PlacementRecord {
+            name: PlacementName::Tri,
+            sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+            home: SiteId(0),
+            generation: 1,
+            moving_from: None,
+            at: Timestamp(1_000),
+        };
+        let one = graftyard_raft::bootstrap::<graftyard_git::repo::RepoEvent>(chain, &rec).unwrap();
+        let mut cfg: LogEntry<graftyard_git::repo::RepoEvent> = one.clone();
+        cfg.index = Index(150);
+        let head = vec![codec::to_bytes(&one), codec::to_bytes(&cfg)];
+        let rows: Vec<Vec<u8>> = (201..=203u8).map(|i| vec![i; 40]).collect();
+        let sum = |r: &[u8]| Digest(Sha256::digest(r).into());
+        let key = |t: &str| format!("snapshot/{chain}/{t}/{:020}-{:020}-{}", 0, 200, "ab".repeat(32));
+        let base = Base {
+            to: Index(200),
+            term: 3,
+            digest: Digest([6; 32]),
+            at: Timestamp(1_799_000_000_000),
+            id_block: IdBlock::whole(0, 77),
+            snapshot: vec![key("core"), key("metadata")],
+            head: vec![(Index(1), sum(&head[0])), (Index(150), sum(&head[1]))],
+        };
+        let m = RestoreManifest {
+            install: anchor.install,
+            cutoff,
+            chains: vec![(chain, Index(203), sum(&rows[2]))],
+            held: Vec::new(),
+            reapply: Vec::new(),
+            pages: Vec::new(),
+            bases: vec![(chain, base.clone())],
+        };
+        let req = |from, rows: &[Vec<u8>], head: &[Vec<u8>]| RestoreReq {
+            chain,
+            rows: rows.iter().map(|r| hex(r)).collect(),
+            manifest: hex(&m.sign(&seed)),
+            owner: None,
+            from,
+            head: head.iter().map(|r| hex(r)).collect(),
+        };
+        let page = restore_rows(&req(201, &rows, &head), &anchor, cutoff).unwrap();
+        assert_eq!(
+            (page.end, page.index, page.join.clone(), page.base.as_ref()),
+            (203, 203, head.clone(), Some(&base))
+        );
+        // Rows at or below `to`: the same last row claimed from 200, or rows from entry 1.
+        let at_to = [vec![200u8; 40]].into_iter().chain(rows.clone()).collect::<Vec<_>>();
+        let e = restore_rows(&req(200, &at_to, &head), &anchor, cutoff).unwrap_err();
+        assert!(e.contains("starts from a snapshot at 200"), "{e}");
+        assert!(restore_rows(&req(201, &rows, &head[..1]), &anchor, cutoff).is_err(), "no config row in the head");
+        assert!(restore_rows(&req(201, &rows, &[head[1].clone(), head[0].clone()]), &anchor, cutoff).is_err());
+        // The install source: both tiers, no archive, entry 200's term and digest, the head's config at 150.
+        let src = super::base_source(&base, &page.join).unwrap();
+        assert_eq!((&*src.core, src.metadata.as_deref()), (key("core").as_str(), Some(key("metadata").as_str())));
+        assert!(src.archives.is_empty());
+        assert_eq!((src.through, src.through_term.0, src.through_digest), (Index(200), 3, Digest([6; 32])));
+        assert_eq!(src.id_block, base.id_block);
+        assert!(matches!(src.config, (Index(150), GroupConfig::Normal(_))), "{:?}", src.config.0);
     }
 
     /// A hold is set only when the voter first takes its rows, and cleared by any manifest that does not hold the
@@ -504,6 +627,7 @@ mod tests {
             held: vec![other],
             reapply: vec![(chain, reapply_digest(&texts))],
             pages: Vec::new(),
+            bases: Vec::new(),
         };
         let signed = m.sign(&seed);
         let open = |key: &[u8; 32], bytes: &[u8]| OpenReq {

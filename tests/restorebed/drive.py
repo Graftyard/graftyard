@@ -45,9 +45,10 @@ import zlib
 A = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 OPERATOR = {"account": None, "key": None}
 REPO, OWNER, OWNER2 = 900123, 4242, 4343
-# Two repositories on REPO's `Names` shard, restored from the vault with their packs: the second names a pack the vault
-# lacks (`workers/vault/examples/restorebed.rs`).
-REPOS = [900446, 900891]
+# Three repositories on REPO's `Names` shard, restored from the vault with their packs: the second names a pack the
+# vault lacks; the third starts from a snapshot at 5 of both its tiers, its entries 3 and 5 held stripped
+# (`workers/vault/examples/restorebed.rs`, `restore-snapshot`).
+REPOS = [900446, 900891, 900925]
 CHAINS = ["tokens:7", "ids", "tokens:0"]
 # What the source wrote that step 4 checks: each verifying key by kid, and the `jti` revoked after the cutoff.
 KEYS, LATE = {}, {}
@@ -128,9 +129,9 @@ class Bed:
                                      data=json.dumps({"site": site, "name": name, "path": path, "body": body}).encode())
         return json.load(urllib.request.urlopen(req, timeout=120))
 
-    def rows(self, chain, site):
-        """The committed rows a follower answers from `/log_rows`, as stored."""
-        q = urllib.parse.urlencode({"site": site, "name": f"{chain}#1#f{site}", "path": "/log_rows?from=1"})
+    def rows(self, chain, site, first=1):
+        """The committed rows a follower answers from `/log_rows`, as stored, from `first`."""
+        q = urllib.parse.urlencode({"site": site, "name": f"{chain}#1#f{site}", "path": f"/log_rows?from={first}"})
         r = json.load(urllib.request.urlopen(f"{self.base}/raw?{q}", timeout=60))
         b = bytes.fromhex(r["hex"])
         frames = []
@@ -141,7 +142,7 @@ class Bed:
             frames.append(body)
             b = b[4 + n + 32:]
         head = json.loads(frames[0])
-        assert head["first"] == 1, head
+        assert head["first"] == first, head
         return frames[1:]
 
     def role(self, chain, site):
@@ -425,8 +426,11 @@ def repos(bed, out, plan, rep, judge):
         if lead is None:
             continue
         follower = next(s for s in (0, 1, 2) if s != lead)
-        rows = [hashlib.sha256(r).hexdigest() for r in bed.rows(chain, follower)]
-        judge(rows[:w["index"]] == w["rows"], f"{chain}: rows 1 to {w['index']} are the vault's, byte for byte")
+        if "snapshot" in w:
+            snapshot(bed, chain, w, lead, rep[chain], judge)
+        else:
+            rows = [hashlib.sha256(r).hexdigest() for r in bed.rows(chain, follower)]
+            judge(rows[:w["index"]] == w["rows"], f"{chain}: rows 1 to {w['index']} are the vault's, byte for byte")
         cmd = {"consumerCursor": {"consumer": "Notify", "through": w["index"], "request": rid()}}
         r = bed.call(lead, f"{chain}#1#f{lead}", "/commit", {"rid": cmd["consumerCursor"]["request"], "cmd": cmd})
         body = r["body"] if isinstance(r["body"], dict) else {}
@@ -439,6 +443,27 @@ def repos(bed, out, plan, rep, judge):
             judge("ok" in (body.get("done") or {}), f"{chain}: a write after the restore commits ({body.get('done') or body})")
         st = bed.call(lead, f"{chain}#1#f{lead}", "/status")["body"]
         judge(st.get("commit", 0) >= w["index"], f"{chain}: the leader serves at commit {st.get('commit')}")
+
+
+def snapshot(bed, chain, w, lead, answer, judge):
+    """`restore-snapshot`: the chain whose rows start past a snapshot (entries 3 and 5 held stripped) installed both tiers
+    at `to` on every voter, then took rows `to`+1 to its index, which are the vault's byte for byte; each tier's fold
+    digest at the index is the source's; and the CLI waited out the voters' install."""
+    to, index = w["snapshot"]["to"], w["index"]
+    # A leader serves no `/log_rows`: each follower's rows.
+    for site in (s for s in (0, 1, 2) if s != lead):
+        rows = bed.rows(chain, site, to + 1)
+        judge([r.hex() for r in rows[:index - to]] == w["hex"][to:index],
+              f"{chain}: site {site}'s rows {to + 1} to {index} are the vault's, byte for byte, from the install at {to}")
+    # The leader's two tiers at the index (`/read {"tiers"}` is a leader's read) fold to the source's at the cutoff.
+    t = bed.read(chain, lead, {"tiers": True, "at": index}).get("value") or {}
+    got = {k: (t.get(k) or {}).get("at") for k in ("core", "metadata")}
+    judge(got == w["fold"], f"{chain}: the leader's two tiers at {index} fold to the source's ({got})")
+    for key in w["snapshot"]["keys"]:
+        judge(all(any(o["key"] == key for o in bucket(bed, s, key)) for s in (0, 1, 2)),
+              f"{chain}: {key.split('/')[2]} snapshot at {to} copied into every site bucket")
+    calls = answer["answer"].get("installCalls")
+    judge(isinstance(calls, int) and calls >= 1, f"{chain}: apply sent the call {calls} times through the install")
 
 
 def lead_of(bed, chain):

@@ -5,24 +5,32 @@
 //! rows as `entries/` pages and the held packs under `pack/` in `vault`, and the chains, packs, and their SHA-256s to
 //! `out`.
 //!
-//!     cargo run -q -p graftyard-vault --example restorebed -- <vault dir> <at ms> <repo> <held repo> <out.json>
+//! The third, `snap`, starts from a snapshot (`decisions/DECISIONS.md`, "`restore-snapshot`"): entry 1, an `IdBlock` at
+//! 2, a push with an inline pack at 3, one with a stored pack at 4 and another inline one at 5, then pushes with stored
+//! packs at 6 and 7. The vault holds its rows only as `stripped/`, entries 3 and 5 without their inline packs (as
+//! after the install's GC, F230), so they cannot be replayed, and a snapshot of both tiers at 5, which
+//! `graftyard_fold::SnapshotJob` writes from the repository's own fold of entries 1 to 5. `out` also names its `to`,
+//! each row's hex, and both tiers' fold digests after entry 7, the source's fold at the cutoff.
+//!
+//!     cargo run -q -p graftyard-vault --example restorebed -- <vault dir> <at ms> <repo> <held repo> <snap repo> \
+//!         <out.json>
 
 use graftyard_git::pack::{PackId, PackRef};
 use graftyard_git::refs::{ObjectId, RefName, RefUpdate};
-use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent};
+use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent, RepoFold};
 use graftyard_git::{R2Key, export};
-use graftyard_raft::{EntryBody, LogEntry, Term, TierSet, bootstrap, codec, digest};
+use graftyard_raft::{EntryBody, Fold as _, LogEntry, Term, TierSet, bootstrap, codec, digest};
 use graftyard_types::{
-    ChainId, DbId, Digest, Index, NetworkId, PlacementName, PlacementRecord, RepoId, RequestId, SiteId, SiteSet,
-    Timestamp, Ulid,
+    AccountId, ChainId, DbId, Digest, IdBlock, Index, NetworkId, PlacementName, PlacementRecord, ReleaseId, RepoId,
+    RequestId, SiteId, SiteSet, Tier, Timestamp, Ulid,
 };
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let [_, vault, at, repo, held, out] = args.as_slice() else {
-        panic!("usage: restorebed <vault dir> <at ms> <repo> <held repo> <out.json>")
+    let [_, vault, at, repo, held, snap, out] = args.as_slice() else {
+        panic!("usage: restorebed <vault dir> <at ms> <repo> <held repo> <snap repo> <out.json>")
     };
     let vault = std::path::PathBuf::from(vault);
     let at: u64 = at.parse().unwrap();
@@ -108,5 +116,130 @@ fn main() {
             }),
         );
     }
+    let (chain, v) = snapshot_chain(&write, RepoId(DbId(snap.parse().unwrap())), at);
+    chains.insert(chain, v);
     std::fs::write(out, serde_json::to_string_pretty(&json!({ "chains": chains })).unwrap()).unwrap();
+}
+
+/// The owner `tests/restorebed/drive.py` commits every vault repository's `RepoOwner` row for (`OWNER`).
+const OWNER: i64 = 4242;
+/// The snapshot chain's snapshot index: entry 5, itself a stripped row.
+const TO: u64 = 5;
+
+/// The snapshot chain: its rows under `stripped/` with entries 3 and 5 stripped, its packs, and a snapshot of both
+/// tiers at `TO` built from its own fold. Answers its chain and what `drive.py` checks.
+fn snapshot_chain(write: &dyn Fn(&str, &[u8]), r: RepoId, at: u64) -> (String, serde_json::Value) {
+    let sum = |b: &[u8]| Digest(Sha256::digest(b).into());
+    let (chain, network) = (ChainId::Repo(r), NetworkId::of_root(r));
+    let record = PlacementRecord {
+        name: PlacementName::Tri,
+        sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+        home: SiteId(0),
+        generation: 1,
+        moving_from: None,
+        at: Timestamp(at),
+    };
+    let mut rows: Vec<LogEntry<RepoEvent>> = vec![bootstrap(chain, &record).unwrap()];
+    let next = |rows: &Vec<LogEntry<RepoEvent>>, body| {
+        let prev = rows.last().unwrap();
+        LogEntry {
+            term: Term(2),
+            index: Index(prev.index.0 + 1),
+            prev: digest(prev),
+            format: REPO_FORMAT_V1,
+            tiers: TierSet::CORE,
+            at: Timestamp(at),
+            requests: Default::default(),
+            extend: None,
+            body,
+        }
+    };
+    let refs = |k: usize, pack| {
+        EntryBody::Events(vec![RepoEvent::Refs {
+            push: RequestId(Ulid((u128::from(at) << 80) | 0xee00 | k as u128)),
+            actor: None,
+            updates: vec![RefUpdate {
+                name: RefName::parse(format!("refs/heads/s{k}").as_bytes()).unwrap(),
+                expect: None,
+                new: Some(ObjectId([k as u8 + 1; 20])),
+            }],
+            pack,
+        }])
+    };
+    let mut planted = Vec::new();
+    let mut stored_pack = |k: usize, index: usize| {
+        let bytes = format!("PACK {k} of snapshot repo {}, as pushed", r.0.0).into_bytes();
+        let pid = PackId(Ulid((u128::from(at) << 80) | 0xdd00 | k as u128));
+        let key = R2Key::Pack { network, id: pid };
+        write(&key.to_string(), &bytes);
+        planted.push(json!({
+            "pack": key.to_string(),
+            "marker": R2Key::committed(key).unwrap().to_string(),
+            "sha256": sum(&bytes).hex(),
+            "bytes": bytes.len(),
+            "index": index,
+            "inVault": true,
+        }));
+        Some(PackRef::Stored { id: pid, checksum: sum(&bytes), bytes: bytes.len() as u64, sites: SiteSet(3) })
+    };
+    let inline = |k: usize| Some(PackRef::Inline(format!("PACK inline {k}, collected by GC").into_bytes()));
+    rows.push(next(&rows, EntryBody::IdBlock(IdBlock::whole(0, 4242).unwrap())));
+    rows.push(next(&rows, refs(3, inline(3))));
+    rows.push(next(&rows, refs(4, stored_pack(4, 4))));
+    rows.push(next(&rows, refs(5, inline(5))));
+    rows.push(next(&rows, refs(6, stored_pack(6, 6))));
+    rows.push(next(&rows, refs(7, stored_pack(7, 7))));
+    // The source's fold through `TO`, both tiers snapshotted there as a member's writer does, then on to the last row.
+    let mut fold = RepoFold::new(r, AccountId(DbId(OWNER)));
+    for e in &rows[..TO as usize] {
+        fold.apply_entry(e);
+    }
+    let mut keys = Vec::new();
+    for tier in [Tier::Core, Tier::Metadata] {
+        let (store, schema) = match tier {
+            Tier::Core => (&mut *fold.core, graftyard_git::tiers::CORE),
+            Tier::Metadata => (&mut *fold.meta, graftyard_git::tiers::METADATA),
+        };
+        let mut job =
+            graftyard_fold::SnapshotJob::begin(store, schema, chain, ReleaseId([0; 32]), REPO_FORMAT_V1).unwrap();
+        let fold_digest = job.want(store);
+        let mut frames = Vec::new();
+        while let Some(f) = job.next(store, 500) {
+            frames.push(f);
+        }
+        graftyard_fold::end_snapshot(store, &schema);
+        let key = R2Key::Snapshot { chain, tier, from: Index(0), to: Index(TO), digest: fold_digest };
+        write(&key.to_string(), &graftyard_fold::encode_frames(&frames));
+        keys.push(key.to_string());
+    }
+    for e in &rows[TO as usize..] {
+        fold.apply_entry(e);
+    }
+    let stored: Vec<Vec<u8>> = rows.iter().map(codec::to_bytes).collect();
+    // The vault's copy: entries 3 and 5 as `STRIPPED_ROW` rows, the rest whole, under `stripped/` (the original gone).
+    let mut page = Vec::new();
+    for (n, row) in stored.iter().enumerate() {
+        if n == 2 || n == 4 {
+            let (cut, _) = graftyard_git::inline::strip(row).unwrap();
+            export::frame(&mut page, &[&[graftyard_vault::STRIPPED_ROW][..], &cut.encode()].concat());
+        } else {
+            export::frame(&mut page, row);
+        }
+    }
+    write(&format!("{}entries/{chain}/{:020}-{:020}", graftyard_vault::STRIPPED, 1, stored.len()), &page);
+    let tiers = |t: Tier| match t {
+        Tier::Core => graftyard_fold::fold_digest(&*fold.core, t).hex(),
+        Tier::Metadata => graftyard_fold::fold_digest(&*fold.meta, t).hex(),
+    };
+    let v = json!({
+        "repo": r.0.0,
+        "index": stored.len(),
+        "held": false,
+        "rows": stored.iter().map(|b| sum(b).hex()).collect::<Vec<_>>(),
+        "packs": planted,
+        "snapshot": { "to": TO, "keys": keys },
+        "hex": stored.iter().map(|b| b.iter().map(|x| format!("{x:02x}")).collect::<String>()).collect::<Vec<_>>(),
+        "fold": { "core": tiers(Tier::Core), "metadata": tiers(Tier::Metadata) },
+    });
+    (chain.to_string(), v)
 }

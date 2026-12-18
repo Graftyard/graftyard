@@ -17,6 +17,13 @@
 //! its last row, and a voter starts no campaign until it holds the index. The page that ends at the index is the
 //! chain's last, and the call then goes on as for a chain posted whole.
 //!
+//! A repository chain that starts from a snapshot (`decisions/DECISIONS.md`, "`restore-snapshot`") has its base in the
+//! manifest: the snapshot's `to`, entry `to`'s term, digest and time, the id block, the snapshot keys, and its head
+//! rows, entry 1 and its last config row at or below `to`, which every page carries as `"head"`. Its rows start at
+//! `to + 1`. Each voter joins from the head, closes its gate and installs the snapshot from the site buckets the CLI
+//! copied it into; while any voter still loads it the call answers 202 `{"installing": true}` and the caller sends it
+//! again, and once every voter holds `to` the rows go as for any chain.
+//!
 //! Step 4 rides on the same call (`decisions/DECISIONS.md`, "`restore-reapply`"): `"reapply"` lists, as JSON text, the
 //! revocation-class commands to commit on the chain after its rows, which the edge takes only when their digest is the
 //! one the manifest signed for the chain. Once a voter leads, it commits each as the operator under a request id drawn
@@ -31,7 +38,8 @@
 //! Answers 200 `{"chain", "index", "voters": [..], "leader", "held", "reapplied": [..], "opened"}` once a voter leads and every
 //! re-apply command has an outcome (`ok` or `refused`, such as a token already revoked), `held` when the manifest holds
 //! the chain read-only for a missing pack (`decisions/DECISIONS.md`, "`restore-packs`"); 202 with the same and no
-//! leader when every voter holds the rows but no election finished inside the call (run it again); 422 for a manifest,
+//! leader when every voter holds the rows but no election finished inside the call (run it again), or with
+//! `"installing": true` while a voter loads the chain's snapshot (send it again); 422 for a manifest,
 //! rows or re-apply commands the check refuses; 503 when a voter did not take the rows or a command reached no outcome.
 
 use graftyard_lookup::{Bindings, post_within};
@@ -140,6 +148,16 @@ pub async fn restore(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
     };
     let fed = feed(&b, &voters, &bytes).await;
     let names: Vec<Value> = voters.iter().map(|m| json!({ "site": m.site.0, "member": m.do_name })).collect();
+    // A chain that starts from a snapshot (`restore-snapshot`): while any voter still loads it, the call answers 202
+    // `installing` and the caller sends it again; the rows go once every voter holds the base's `to`.
+    // A voter that refused or did not answer fails the call as below.
+    if fed.iter().any(|v| v["installing"] == json!(true)) && fed.iter().all(|v| v.get("status").is_none()) {
+        let to = manifest.base(body.chain).map(|b| b.to.0);
+        return answer(
+            202,
+            json!({ "chain": body.chain, "index": index.0, "installing": true, "to": to, "voters": names, "fed": fed }),
+        );
+    }
     // A voter past the page's end holds it: one past the index has elected and committed its term's `Noop` (or more)
     // since an earlier run.
     let failed: Vec<&Value> = fed.iter().filter(|v| v["held"].as_u64().is_none_or(|h| h < end)).collect();
@@ -197,11 +215,14 @@ pub async fn restore(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
     )
 }
 
-/// Sends the body to every voter at once. Each answer is the member's `{"held", "halt"}`, or the status and text it
-/// answered.
+/// Sends the body to every voter at once. Each answer is the member's `{"held", "halt"}`, its `{"held", "installing"}`
+/// while it loads a snapshot chain's base, or the status and text it answered.
 async fn feed(b: &Bindings<'_>, voters: &[graftyard_types::Member], body: &[u8]) -> Vec<Value> {
     let calls = voters.iter().map(|m| async move {
         match post_within(b, m.site, &m.do_name, "/restore", body, FEED_FOR).await {
+            Some((200, v)) if v["installing"] == json!(true) => {
+                json!({ "site": m.site.0, "held": v["held"], "installing": true })
+            }
             Some((200, v)) => json!({ "site": m.site.0, "held": v["held"], "halt": v["halt"] }),
             Some((s, v)) => json!({ "site": m.site.0, "status": s, "answer": v }),
             None => json!({ "site": m.site.0, "status": null, "answer": "no answer" }),

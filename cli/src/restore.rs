@@ -15,6 +15,12 @@
 //! that took it. A chain with a pack that is missing, does not match, or did not reach two regions is held read-only by
 //! the manifest and listed in the report.
 //!
+//! A repository chain whose rows start from a snapshot (`decisions/DECISIONS.md`, "`restore-snapshot`"), because rows
+//! below it are stripped (F230) and cannot be replayed, restores from that snapshot when the vault holds every row from
+//! entry 1 to it: the manifest signs the chain's base (`base`), read from those rows, and `restore apply` copies the
+//! snapshot objects into the site buckets before any row, as it copies packs. A chain the vault holds no entry 1 for is
+//! refused: its record and config are in no row it holds (F303).
+//!
 //! Step 4 (`decisions/DECISIONS.md`, "`restore-reapply`"): `restore apply` reads every row the vault holds past the
 //! cutoff on the `Tokens` and `Authz` chains and turns each revocation-class event in them into the operator command
 //! that commits it again: a token, `jti` or SSH key revocation, an org member's removal, a team member's removal, an
@@ -46,7 +52,7 @@ use graftyard_identity::{
 use graftyard_raft::{EntryBody, LogEntry};
 use graftyard_release::InstallId;
 use graftyard_release::accept_genesis;
-use graftyard_release::restore::{Pages, RestoreManifest, reapply_digest};
+use graftyard_release::restore::{Base, Pages, RestoreManifest, reapply_digest};
 use graftyard_types::{AccountId, ChainId, Digest, Index, RepoId};
 use graftyard_types::{CredentialShard, TokenShard};
 use sha2::{Digest as _, Sha256};
@@ -67,6 +73,11 @@ const RESTORE_CALL_FOR: std::time::Duration = std::time::Duration::from_secs(180
 const S3_CALL_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 /// How many times a vault read is sent before it fails the command.
 const S3_TRIES: usize = 3;
+/// How long `restore apply` sends a snapshot chain's call again while its voters answer `installing`
+/// (`decisions/DECISIONS.md`, "`restore-snapshot`"), and how long it waits between calls [guess: a repository's two
+/// tiers load at a few MB a second, `workers/site/src/load.rs`'s batches].
+const INSTALL_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+const INSTALL_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 /// The most row bytes `restore apply` posts in one call (`decisions/DECISIONS.md`, "`restore-pages`"): a chain with more
 /// goes in pages. Hex doubles them on the wire, and the edge holds the body, its text and the rows at once, so a page
 /// stays well inside an isolate's 128 MB and the zone's 100 MB request body [inference from `research/cloudflare.md`].
@@ -377,11 +388,69 @@ pub fn page_ends(rows: &[Vec<u8>], page_bytes: usize) -> Vec<u64> {
     ends
 }
 
+/// The base a snapshot chain's voters install (`decisions/DECISIONS.md`, "`restore-snapshot`"), from the rows the vault
+/// holds below its snapshot (`ChainPlan::below`, 1 to `to`, whole or stripped): entry `to`'s term, digest (a stripped
+/// row's own `StrippedRow::digest`) and time, the last `IdBlock` at or below `to`, and the head rows its voters join
+/// from, entry 1 and the last config row at or below `to`, each with the bytes to post. A chain whose rows below are not
+/// all held, so with no entry 1 (F303), is refused.
+pub fn base(c: ChainId, cp: &graftyard_vault::restore::ChainPlan) -> Res<(Base, Vec<Vec<u8>>)> {
+    use graftyard_git::inline::StrippedRow;
+    use graftyard_raft::{Term, codec};
+    let to = cp.first.0.checked_sub(1).filter(|t| *t > 0).ok_or_else(|| format!("{c} starts at entry 1"))?;
+    if cp.below.len() as u64 != to {
+        return Err(format!(
+            "{c} starts from a snapshot at {to} and the vault holds no entry 1 for it: its record and config are in no \
+             row the vault holds, so it is not restored (F303)"
+        ));
+    }
+    if !matches!(c, ChainId::Repo(_) | ChainId::RepoMeta(_)) {
+        return Err(format!("{c} starts from a snapshot at {to}: only a repository chain does"));
+    }
+    // Each row below as its entry and digest: a stripped row decodes to the entry without its inline packs.
+    let entry = |row: &[u8]| -> Res<(graftyard_raft::LogEntry<graftyard_git::repo::RepoEvent>, Digest)> {
+        if row.first() == Some(&graftyard_vault::STRIPPED_ROW) {
+            return StrippedRow::decode(&row[1..]).and_then(|s| s.entry());
+        }
+        let e: graftyard_raft::LogEntry<graftyard_git::repo::RepoEvent> =
+            codec::from_bytes(row).map_err(|e| format!("{c}: a row below the snapshot: {e}"))?;
+        let d = graftyard_raft::digest(&e);
+        Ok((e, d))
+    };
+    let mut id_block = None;
+    for (n, row) in cp.below.iter().enumerate() {
+        // Only a row of `IdBlock`'s size can be one; a large row is a push, never decoded here.
+        if row.len() < 4096 && row.first() != Some(&graftyard_vault::STRIPPED_ROW) {
+            let (e, _) = entry(row)?;
+            if e.index.0 != n as u64 + 1 {
+                return Err(format!("{c}: row {} holds entry {}", n + 1, e.index.0));
+            }
+            if let EntryBody::IdBlock(b) = e.body {
+                id_block = Some(b);
+            }
+        }
+    }
+    let (top, digest) = entry(&cp.below[to as usize - 1])?;
+    if top.index.0 != to {
+        return Err(format!("{c}: row {to} holds entry {}", top.index.0));
+    }
+    let config = graftyard_raft::import::last_config(&cp.below).ok_or_else(|| format!("{c}: no config row below"))?;
+    let mut rows = vec![cp.below[0].clone()];
+    if config > 0 {
+        rows.push(cp.below[config].clone());
+    }
+    let head = rows.iter().zip([0, config]).map(|(r, i)| (Index(i as u64 + 1), Digest(Sha256::digest(r).into())));
+    let Term(term) = top.term;
+    let snapshot = cp.snapshot.iter().map(ToString::to_string).collect();
+    let b = Base { to: Index(to), term, digest, at: top.at, id_block, snapshot, head: head.collect() };
+    Ok((b, rows))
+}
+
 /// The manifest the customer signs for `p` (`graftyard_release::restore`): every chain the plan restores, with its
 /// index at the cutoff and the SHA-256 of that row, and the chains `held` read-only for a pack step 3 did not copy.
-/// Refuses a plan with a stuck chain, and (step 2's rule) a chain whose rows do not start at entry 1: restoring one
-/// from a snapshot is not built yet. `reapply` is each chain's step 4 commands, whose digest it signs. A chain whose
-/// rows exceed `page_bytes` gets its page ends signed (`page_ends`).
+/// Refuses a plan with a stuck chain. A repository chain whose rows start from a snapshot gets its base signed (`base`),
+/// and one the vault holds no entry 1 for is refused. `reapply` is each chain's step 4 commands, whose digest it signs.
+/// A chain whose rows exceed `page_bytes` gets its page ends signed (`page_ends`); a snapshot chain goes whole from
+/// `to + 1`, its head on every call.
 pub fn manifest(
     p: &Plan,
     install: InstallId,
@@ -390,19 +459,17 @@ pub fn manifest(
     reapply: &BTreeMap<ChainId, Vec<String>>,
     page_bytes: usize,
 ) -> Res<RestoreManifest> {
-    let (mut chains, mut pages) = (Vec::new(), Vec::new());
+    let (mut chains, mut pages, mut bases) = (Vec::new(), Vec::new(), Vec::new());
     for (c, cp) in &p.chains {
         if let Some(why) = &cp.stuck {
             return Err(format!("{c} cannot be restored to the cutoff: {why}"));
         }
-        if cp.first != Index(1) {
-            return Err(format!(
-                "{c} starts from a snapshot at {}: a snapshot restore is not built yet",
-                cp.first.0 - 1
-            ));
-        }
         let last = cp.rows.last().ok_or_else(|| format!("{c} has no rows"))?;
         chains.push((*c, cp.index(), Digest(Sha256::digest(last).into())));
+        if cp.first != Index(1) {
+            bases.push((*c, base(*c, cp)?.0));
+            continue;
+        }
         let ends = page_ends(&cp.rows, page_bytes);
         if ends.len() > 1 {
             let config = graftyard_raft::import::last_config(&cp.rows).map_or(1, |i| i as u64 + 1);
@@ -418,7 +485,7 @@ pub fn manifest(
         .filter(|(_, cmds)| !cmds.is_empty())
         .map(|(c, cmds)| (*c, reapply_digest(&bytes_of(cmds))))
         .collect();
-    Ok(RestoreManifest { install, cutoff, chains, held, reapply, pages })
+    Ok(RestoreManifest { install, cutoff, chains, held, reapply, pages, bases })
 }
 
 fn bytes_of(cmds: &[String]) -> Vec<Vec<u8>> {
@@ -695,11 +762,48 @@ fn copy_pack(
     Ok(Ok(true))
 }
 
-/// Step 3: every pack the plan's chains name, copied from the vault into the site buckets. Answers, for each chain
-/// with a pack that did not reach two regions, why, and the number of packs copied.
+/// A snapshot chain's objects (`ChainPlan::snapshot`), each copied from the vault into the site buckets create-only with
+/// its SHA-256, as `copy_pack` copies a pack, to the content sites of the chain's owner's record (`content`) or every
+/// bucket: `Err` names why one did not reach two regions, which holds the chain, as a missing pack does. A snapshot
+/// key names its fold digest, which the voters' install checks the loaded rows against.
+fn copy_snapshot(
+    src: &Source,
+    dst: &Sites,
+    cp: &graftyard_vault::restore::ChainPlan,
+    content: Option<graftyard_types::SiteSet>,
+) -> Res<Result<usize, String>> {
+    for k in &cp.snapshot {
+        let key = k.to_string();
+        let Some(body) = src.get(&key)? else { return Ok(Err(format!("{key} is not in the vault"))) };
+        let results: Vec<(SiteId, Region, PutOutcome)> = dst
+            .buckets
+            .iter()
+            .filter(|(site, ..)| content.is_none_or(|c| c.contains(*site)))
+            .map(|(s, r, b)| (*s, *r, put_new(&dst.of(b), &key, &body, &[])))
+            .collect();
+        if let Err(e) = durable_sites(&results, Copies::TwoRegions) {
+            let why: Vec<String> = results.iter().map(|(s, _, o)| format!("site {}: {o:?}", s.0)).collect();
+            return Ok(Err(format!("{key}: {e} ({})", why.join("; "))));
+        }
+    }
+    Ok(Ok(cp.snapshot.len()))
+}
+
+/// Step 3: every pack the plan's chains name, copied from the vault into the site buckets, and each snapshot chain's
+/// snapshot objects (`copy_snapshot`). Answers, for each chain with a pack or a snapshot object that did not reach two
+/// regions, why, and the number of packs copied.
 pub fn copy_packs(p: &Plan, src: &Source, dst: &Sites) -> Res<(BTreeMap<ChainId, Vec<String>>, usize)> {
     let (mut held, mut copied) = (BTreeMap::new(), 0);
     for (c, cp) in &p.chains {
+        if !cp.snapshot.is_empty() {
+            let content = match c {
+                ChainId::Repo(r) | ChainId::RepoMeta(r) => content_sites(p, graftyard_types::NetworkId::of_root(*r)),
+                _ => None,
+            };
+            if let Err(why) = copy_snapshot(src, dst, cp, content)? {
+                held.entry(*c).or_insert_with(Vec::new).push(why);
+            }
+        }
         for n in &cp.packs {
             match copy_pack(src, dst, *c, n, cp.rolled.contains(&n.id), content_sites(p, n.network))? {
                 Ok(true) => copied += 1,
@@ -750,7 +854,7 @@ pub fn apply(config: &Path, src: &Source, o: &ApplyOpts<'_>) -> Res<()> {
     }
     let (p, _) = read_plan(src, cutoff)?;
     // Step 3 before the rows: the manifest names the chains whose packs did not all land.
-    let (held, copied) = if p.chains.values().any(|c| !c.packs.is_empty()) {
+    let (held, copied) = if p.chains.values().any(|c| !c.packs.is_empty() || !c.snapshot.is_empty()) {
         copy_packs(&p, src, &Sites::from_env(&t)?)?
     } else {
         (BTreeMap::new(), 0)
@@ -959,7 +1063,9 @@ fn earlier(out: &Path, signed: &str) -> serde_json::Map<String, Value> {
 /// last config row), and with the re-apply commands, which the edge checks on every page: the first page always, then
 /// from the first page past what every voter holds, as the first page's answer reports it, so a rerun sends no page
 /// twice, then each page to the last, which elects, re-applies and opens as a whole chain's call does. A page the edge
-/// does not answer 202 ends the chain's call with that answer, to which `"pages"` adds how many calls were made.
+/// does not answer 202 ends the chain's call with that answer, to which `"pages"` adds how many calls were made. A
+/// snapshot chain goes whole from its base's `to + 1`, with the base's head, sent again while its voters answer
+/// `installing`; `"installCalls"` counts the calls.
 #[allow(clippy::too_many_arguments)]
 fn post_chain(
     c: &ChainId,
@@ -983,6 +1089,32 @@ fn post_chain(
             "head": head.iter().map(|r| hex(r)).collect::<Vec<_>>(),
         })
     };
+    // A snapshot chain (`restore-snapshot`) goes whole from `to + 1` with its base's head rows. Its voters answer
+    // `installing` while they load the snapshot: the call is sent again every INSTALL_EVERY, up to INSTALL_FOR, and the
+    // rows go in once every voter holds `to`.
+    if m.base(*c).is_some() {
+        let head = match base(*c, cp) {
+            Ok((_, head)) => head,
+            Err(e) => return (422, json!({ "error": e })),
+        };
+        let head: Vec<&Vec<u8>> = head.iter().collect();
+        let b = body(cp.first.0, &cp.rows, &head, open);
+        let mut calls = 0u64;
+        loop {
+            let (status, mut v) = call(&b);
+            calls += 1;
+            let waiting = status == 202 && v["installing"] == json!(true);
+            if !waiting || calls * INSTALL_EVERY.as_secs() >= INSTALL_FOR.as_secs() {
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("installCalls".into(), json!(calls));
+                }
+                return (status, v);
+            }
+            if !cfg!(test) {
+                std::thread::sleep(INSTALL_EVERY);
+            }
+        }
+    }
     let Some((_, pages)) = m.pages.iter().find(|(x, _)| x == c) else {
         return call(&body(1, &cp.rows, &[], open));
     };
@@ -1187,6 +1319,7 @@ mod tests {
         });
         let cp = |first: u64, rows: Vec<Vec<u8>>| ChainPlan {
             snapshot: vec![],
+            below: vec![],
             first: Index(first),
             rows,
             packs: vec![],
@@ -1214,14 +1347,132 @@ mod tests {
         snap.chains.insert(tokens, cp(3, vec![row(3, 3)]));
         assert!(
             manifest(&snap, install, Timestamp(1), vec![], &BTreeMap::new(), PAGE_BYTES)
-                .is_err_and(|e| e.contains("starts from a snapshot at 2"))
+                .is_err_and(|e| e.contains("starts from a snapshot at 2 and the vault holds no entry 1"))
         );
+        snap.chains.get_mut(&tokens).unwrap().below = vec![row(1, 1), row(2, 2)];
+        assert!(
+            manifest(&snap, install, Timestamp(1), vec![], &BTreeMap::new(), PAGE_BYTES)
+                .is_err_and(|e| e.contains("only a repository chain does"))
+        );
+        assert_eq!(m.bases, vec![], "a manifest with no snapshot chain names no base: it is /4");
         let mut stuck = p.clone();
         stuck.chains.get_mut(&tokens).unwrap().stuck = Some("entry 2 is not in the vault".into());
         assert!(
             manifest(&stuck, install, Timestamp(1), vec![], &BTreeMap::new(), PAGE_BYTES)
                 .is_err_and(|e| e.contains("entry 2 is not in the vault"))
         );
+    }
+
+    /// `restore-snapshot`: a repository chain whose rows start past a snapshot at 5, entry 4 held stripped (its inline
+    /// pack gone to GC), gets its base from the rows the vault holds below: entry 5's term, digest and time, the id
+    /// block entry 3 committed, the snapshot keys, and entry 1 and the config row 2 as the signed head; entry 4's digest
+    /// is the stripped row's own. The manifest becomes /5. A chain with no entry 1 in the vault is refused. `post_chain`
+    /// sends the rows from 6 with the head, and again while the voters answer `installing`.
+    #[test]
+    fn a_snapshot_chains_base_comes_from_the_rows_below_with_a_stripped_one() {
+        use graftyard_git::refs::{ObjectId, RefName, RefUpdate};
+        use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent};
+        use graftyard_types::{DbId, IdBlock, PlacementName, PlacementRecord, RepoId, RequestId, SiteId, Tier, Ulid};
+        use graftyard_vault::restore::{ChainPlan, Plan};
+        let chain = ChainId::Repo(RepoId(DbId(65561)));
+        let rec = PlacementRecord {
+            name: PlacementName::Tri,
+            sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+            home: SiteId(0),
+            generation: 1,
+            moving_from: None,
+            at: Timestamp(1_000),
+        };
+        let mut log: Vec<LogEntry<RepoEvent>> = vec![graftyard_raft::bootstrap(chain, &rec).unwrap()];
+        let next = |log: &Vec<LogEntry<RepoEvent>>, body| {
+            let prev = log.last().unwrap();
+            LogEntry {
+                term: Term(2),
+                index: Index(prev.index.0 + 1),
+                prev: graftyard_raft::digest(prev),
+                format: REPO_FORMAT_V1,
+                tiers: TierSet::CORE,
+                at: Timestamp(2_000 + prev.index.0),
+                requests: Default::default(),
+                extend: None,
+                body,
+            }
+        };
+        // Entry 2 re-commits entry 1's config, so the head is entry 1 and the config row 2.
+        let EntryBody::Config(cfg) = log[0].body.clone() else { unreachable!() };
+        log.push(next(&log, EntryBody::Config(cfg)));
+        let block = IdBlock::whole(0, 9).unwrap();
+        log.push(next(&log, EntryBody::IdBlock(block)));
+        let push = RepoEvent::Refs {
+            push: RequestId(Ulid(7)),
+            actor: None,
+            updates: vec![RefUpdate {
+                name: RefName::parse(b"refs/heads/a").unwrap(),
+                expect: None,
+                new: Some(ObjectId([1; 20])),
+            }],
+            pack: Some(graftyard_git::pack::PackRef::Inline(b"PACK inline".to_vec())),
+        };
+        log.push(next(&log, EntryBody::Events(vec![push])));
+        for _ in 5..=7 {
+            log.push(next(&log, EntryBody::Noop));
+        }
+        let stored: Vec<Vec<u8>> = log.iter().map(codec::to_bytes).collect();
+        let (cut, _) = graftyard_git::inline::strip(&stored[3]).unwrap();
+        let mut below = stored[..5].to_vec();
+        below[3] = [&[graftyard_vault::STRIPPED_ROW][..], &cut.encode()].concat();
+        let snap = |tier| R2Key::Snapshot { chain, tier, from: Index(0), to: Index(5), digest: Digest([4; 32]) };
+        let cp = ChainPlan {
+            snapshot: vec![snap(Tier::Core), snap(Tier::Metadata)],
+            below: below.clone(),
+            first: Index(6),
+            rows: stored[5..].to_vec(),
+            packs: vec![],
+            rolled: vec![],
+            after: vec![],
+            stuck: None,
+        };
+        let (b, head) = base(chain, &cp).unwrap();
+        assert_eq!((b.to, b.term, b.at), (Index(5), 2, log[4].at));
+        assert_eq!(b.digest, graftyard_raft::digest(&log[4]), "entry 5's digest");
+        assert_eq!(b.id_block, Some(block), "the id block entry 3 committed");
+        assert_eq!(b.snapshot, vec![snap(Tier::Core).to_string(), snap(Tier::Metadata).to_string()]);
+        assert_eq!(head, vec![stored[0].clone(), stored[1].clone()], "entry 1 and the config row 2");
+        let sum = |r: &[u8]| Digest(Sha256::digest(r).into());
+        assert_eq!(b.head, vec![(Index(1), sum(&stored[0])), (Index(2), sum(&stored[1]))]);
+        // The stripped row's digest is the whole entry's, so a base at 4 takes it from the stripped row.
+        let at4 = ChainPlan { below: below[..4].to_vec(), first: Index(5), ..cp.clone() };
+        assert_eq!(base(chain, &at4).unwrap().0.digest, graftyard_raft::digest(&log[3]));
+
+        let mut p = Plan::default();
+        p.chains.insert(chain, cp.clone());
+        let install = InstallId(Ulid(42));
+        let m = manifest(&p, install, Timestamp(9_000), vec![], &BTreeMap::new(), 1).unwrap();
+        assert_eq!(m.chain(chain), Some((Index(7), sum(&stored[6]))));
+        assert_eq!(m.base(chain), Some(&b));
+        assert!(m.pages.is_empty(), "a snapshot chain goes whole from to + 1, however small the pages");
+        let signed = m.sign(&[7; 32]);
+        assert!(signed.starts_with(graftyard_release::restore::MANIFEST_DOMAIN_5));
+        assert_eq!(RestoreManifest::verify(&signed, &graftyard_release::public_key(&[7; 32])), Ok(m.clone()));
+        // The vault holds no entry 1: refused, by name (F303).
+        let mut lost = p.clone();
+        lost.chains.get_mut(&chain).unwrap().below = Vec::new();
+        assert!(
+            manifest(&lost, install, Timestamp(9_000), vec![], &BTreeMap::new(), PAGE_BYTES)
+                .is_err_and(|e| e.contains("holds no entry 1") && e.contains("F303"))
+        );
+
+        // Two `installing` answers, then the rows are taken: the same body each time, rows from 6, the head.
+        let mut bodies = Vec::new();
+        let (status, v) = post_chain(&chain, &cp, &m, "aa", None, &BTreeMap::new(), None, |b| {
+            bodies.push(b.clone());
+            if bodies.len() < 3 { (202, json!({ "installing": true })) } else { (200, json!({ "index": 7 })) }
+        });
+        assert_eq!((status, v["installCalls"].clone()), (200, json!(3)));
+        assert!(bodies.windows(2).all(|w| w[0] == w[1]));
+        assert_eq!(bodies[0]["from"], json!(6));
+        assert_eq!(bodies[0]["rows"], json!(stored[5..].iter().map(|r| hex(r)).collect::<Vec<_>>()));
+        assert_eq!(bodies[0]["head"], json!([hex(&stored[0]), hex(&stored[1])]));
     }
 
     /// Step 4: every revocation-class event past the cutoff becomes the operator command that commits it again, in log
@@ -1253,6 +1504,7 @@ mod tests {
         }
         let cp = |rows, after| ChainPlan {
             snapshot: vec![],
+            below: vec![],
             first: Index(1),
             rows,
             packs: vec![],
@@ -1594,6 +1846,7 @@ mod tests {
         let mut p = Plan::default();
         let cp = ChainPlan {
             snapshot: vec![],
+            below: vec![],
             first: Index(1),
             rows: rows.clone(),
             packs: vec![],
@@ -1689,6 +1942,7 @@ mod tests {
         let (ok, bad) = (ChainId::Repo(RepoId(DbId(77))), ChainId::Repo(RepoId(DbId(78))));
         let plan = |packs, rolled| ChainPlan {
             snapshot: vec![],
+            below: vec![],
             first: Index(1),
             rows: vec![],
             packs,

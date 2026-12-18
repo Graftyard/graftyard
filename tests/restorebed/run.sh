@@ -6,9 +6,11 @@
 #      the `Names` shard of one repository, each written to before a cutoff and once after it (a `RevokeJti`, an id
 #      lease, a third verifying key, and the repository's owner changing), and one account's `Identity` chain, whose
 #      SSH key removed after the cutoff must stay unlisted. Each chain's committed rows go into a vault bucket on disk as the vault Worker
-#      writes `entries/` pages (`drive.py source`). Beside them, two repository chains on that `Names` shard as the vault
-#      holds them (`workers/vault/examples/restorebed.rs`): one whose rows name a stored pack the vault holds, and one
-#      whose rows name one it holds and one it lacks, with their `RepoOwner` rows written before the cutoff.
+#      writes `entries/` pages (`drive.py source`). Beside them, three repository chains on that `Names` shard as the
+#      vault holds them (`workers/vault/examples/restorebed.rs`): one whose rows name a stored pack the vault holds, one
+#      whose rows name one it holds and one it lacks, and one that starts from a snapshot of both tiers at 5, built
+#      from the repository's own fold, its entries 3 and 5 held stripped (`restore-snapshot`), each with its `RepoOwner`
+#      row written before the cutoff.
 #   2. The destination: a new install (`graftyard init`, its own customer key), a restore genesis naming the cutoff
 #      (`graftyard genesis --restore-from vault:bed --cutoff`), signed and installed through the edge's own build
 #      (workers/edge, test-faults) behind `front.mjs`, which must create no system chain itself. Then `graftyard restore
@@ -25,7 +27,9 @@
 # the index, each pack
 # the vault held sits in all three site buckets with its SHA-256 and a `Committed` marker naming its chain and row,
 # the repository whose pack is missing answers its writes `held` and is listed in the report while the other takes
-# writes, apply exits non-zero for the held chain, the `jti` revoked after the cutoff is revoked again, `tokens:0`'s
+# writes, the snapshot chain's two snapshot objects sit in all three site buckets, its followers hold rows 6 to its index
+# byte for byte above the installed snapshot, its leader's two tiers fold to the source's at the index, and it takes a
+# write, apply exits non-zero for the held chain, the `jti` revoked after the cutoff is revoked again, `tokens:0`'s
 # restored keys retire at the cutoff beside the new key apply drew, `GET /user/keys` lists the kept SSH key and not the
 # one removed after the cutoff, the edge refuses re-apply commands the manifest did
 # not sign, every chain but the held one answers `opened` and the rerun's re-apply commands joined their first rows, and

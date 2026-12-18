@@ -15,7 +15,8 @@
 //!   before it as `Halt::Stripped`, the chain named and stuck until a snapshot past it, never `Undecodable` (F347).
 //! - **Snapshots.** A range archived out of every source's log comes as an `InstallSnapshot` from the importer
 //!   (`install`); the host loads the objects it copied, calls `Member::install`, and the importer goes on from
-//!   `through`.
+//!   `through`. A whole-install restore of a chain whose rows start past a snapshot does the same with no archive
+//!   (`decisions/DECISIONS.md`, "`restore-snapshot`"): its source's config is `config_of` the signed head rows.
 //! - **The record.** No export object carries a chain's `PlacementRecord`, which the member's config needs. `record_of`
 //!   rebuilds it from entry 1, the bootstrap `Config`, and keeps it only if `bootstrap` of it is entry 1's bytes.
 
@@ -240,6 +241,14 @@ pub fn restore_voters<R: AsRef<[u8]>>(
         GroupConfig::Joint { .. } => return Err(format!("{chain} is under a joint config")),
     };
     Ok((record, voters))
+}
+
+/// The last config row among `rows` with its index: a restore that starts a chain from a snapshot names it in the
+/// `InstallSource` its voters install (`config`), the committed config as of the snapshot's `to`.
+pub fn config_of<R: AsRef<[u8]>>(rows: &[R]) -> Option<(Index, GroupConfig)> {
+    let e = codec::from_bytes::<LogEntry<Opaque>>(rows[last_config(rows)?].as_ref()).ok()?;
+    let EntryBody::Config(c) = e.body else { return None };
+    Some((e.index, c))
 }
 
 /// The position in `rows` of the last config row, which `restore_voters` reads the voters from: a restore that posts a

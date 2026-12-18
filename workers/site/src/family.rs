@@ -235,7 +235,8 @@ pub trait Family: 'static {
     }
     /// The member must install a snapshot before it can follow (`Out::install`): a family that hosts it loads one
     /// (`crate::load::want`). A family that does not never names an install source, so its members are never sent one.
-    fn install_wanted(_host: &std::rc::Rc<crate::host::Host<Self>>, _w: raft::InstallWanted)
+    /// `at` is entry `through`'s time when the source has no archive to read it from (a restore's base).
+    fn install_wanted(_host: &std::rc::Rc<crate::host::Host<Self>>, _w: raft::InstallWanted, _at: Option<u64>)
     where
         Self: Sized,
     {
@@ -1718,8 +1719,8 @@ impl Family for Repo {
     async fn truncated(host: &std::rc::Rc<crate::host::Host<Self>>, to: raft::Index) {
         crate::load::set_source(host, to).await;
     }
-    fn install_wanted(host: &std::rc::Rc<crate::host::Host<Self>>, w: raft::InstallWanted) {
-        crate::load::want(host, w);
+    fn install_wanted(host: &std::rc::Rc<crate::host::Host<Self>>, w: raft::InstallWanted, at: Option<u64>) {
+        crate::load::want_at(host, w, at);
     }
     fn restored(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::load::restored(host);

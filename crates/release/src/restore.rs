@@ -18,19 +18,32 @@
 //! it ends in a row the customer signed, as it takes a whole chain, and every page joins the same voters: each carries
 //! entry 1 and that config row, both signed page ends.
 //!
+//! And, for a repository chain that starts from a snapshot (`decisions/DECISIONS.md`, "`restore-snapshot`"), its base:
+//! the snapshot's `to`, entry `to`'s term, digest and time, the id block committed at or below it, the snapshot's object
+//! keys (each names its tier's fold digest), and the SHA-256 and index of the head rows its voters join from, entry 1
+//! and its last config row at or below `to`. Its voters install the snapshot before any row, and take rows only from
+//! `to + 1`.
+//!
 //! Stored form: `b"graftyard/restore-manifest/4"`, the install's ULID (16 bytes, big-endian), the cutoff (u64), a
 //! count (u32), each chain as its text form (u16 length, UTF-8), index (u64) and SHA-256 (32 bytes), a count (u32) of
 //! held chains and each as its text form, a count (u32) of chains with commands to re-apply and each as its text form
 //! and the commands' digest (32 bytes), a count (u32) of paged chains and each as its text form, its last config row's
 //! index (u64), a count (u32) of its page ends and each as index (u64) and SHA-256 (32 bytes), then the customer key's
-//! Ed25519 signature (64 bytes) over everything before it.
+//! Ed25519 signature (64 bytes) over everything before it. A manifest that names a snapshot chain is
+//! `b"graftyard/restore-manifest/5"`: the same, then before the signature a count (u32, at least 1) of bases and each
+//! as its chain's text form, `to` (u64), term (u64), entry digest (32 bytes), time (u64), an id block flag (u8) and,
+//! when 1, its base (i64) and length (u32), a count (u16) of snapshot keys and each as text (u16 length, UTF-8), and a
+//! count (u8, 1 or 2) of head rows and each as index (u64) and SHA-256 (32 bytes). A manifest with no snapshot chain
+//! stays `/4`, byte for byte.
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use graftyard_types::{ChainId, Digest, Index, Timestamp, Ulid};
+use graftyard_types::{ChainId, DbId, Digest, IdBlock, Index, Timestamp, Ulid};
 
 use crate::{InstallId, KeyId};
 
 pub const MANIFEST_DOMAIN: &[u8] = b"graftyard/restore-manifest/4";
+/// The domain of a manifest that names a snapshot chain's base.
+pub const MANIFEST_DOMAIN_5: &[u8] = b"graftyard/restore-manifest/5";
 /// The domain of the statement that opens writes (step 5): the customer signs it once every chain answered at its index.
 pub const OPEN_DOMAIN: &[u8] = b"graftyard/restore-open/1";
 /// The domain of a chain's re-apply digest.
@@ -50,6 +63,26 @@ pub struct RestoreManifest {
     pub reapply: Vec<(ChainId, Digest)>,
     /// Each chain posted in more than one page. A chain posted whole is not listed.
     pub pages: Vec<(ChainId, Pages)>,
+    /// Each repository chain that starts from a snapshot, and its base. None makes the manifest `/4`.
+    pub bases: Vec<(ChainId, Base)>,
+}
+
+/// A snapshot chain's base: what its voters install before any row, and the rows they join from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Base {
+    /// The snapshot's index: the chain's rows start at `to + 1`.
+    pub to: Index,
+    /// Entry `to`'s term, digest (`graftyard_raft::digest`) and time.
+    pub term: u64,
+    pub digest: Digest,
+    pub at: Timestamp,
+    /// The id block committed at or below `to`.
+    pub id_block: Option<IdBlock>,
+    /// The snapshot's object keys, core first: each names its tier's fold digest at `to`.
+    pub snapshot: Vec<String>,
+    /// The index and SHA-256 of each row the voters join from: entry 1, then the last config row at or below `to` when
+    /// it is another row.
+    pub head: Vec<(Index, Digest)>,
 }
 
 /// A paged chain's signed rows below its index.
@@ -118,7 +151,7 @@ pub fn reapply_digest(cmds: &[Vec<u8>]) -> Digest {
 impl RestoreManifest {
     /// The bytes the signature covers.
     pub fn signed_bytes(&self) -> Vec<u8> {
-        let mut out = MANIFEST_DOMAIN.to_vec();
+        let mut out = if self.bases.is_empty() { MANIFEST_DOMAIN } else { MANIFEST_DOMAIN_5 }.to_vec();
         out.extend_from_slice(&self.install.0.0.to_be_bytes());
         out.extend_from_slice(&self.cutoff.0.to_be_bytes());
         out.extend_from_slice(&(self.chains.len() as u32).to_be_bytes());
@@ -154,6 +187,37 @@ impl RestoreManifest {
                 out.extend_from_slice(&d.0);
             }
         }
+        if self.bases.is_empty() {
+            return out;
+        }
+        out.extend_from_slice(&(self.bases.len() as u32).to_be_bytes());
+        for (c, b) in &self.bases {
+            let c = c.to_string();
+            out.extend_from_slice(&(c.len() as u16).to_be_bytes());
+            out.extend_from_slice(c.as_bytes());
+            out.extend_from_slice(&b.to.0.to_be_bytes());
+            out.extend_from_slice(&b.term.to_be_bytes());
+            out.extend_from_slice(&b.digest.0);
+            out.extend_from_slice(&b.at.0.to_be_bytes());
+            match b.id_block {
+                None => out.push(0),
+                Some(k) => {
+                    out.push(1);
+                    out.extend_from_slice(&k.base().0.to_be_bytes());
+                    out.extend_from_slice(&k.len().to_be_bytes());
+                }
+            }
+            out.extend_from_slice(&(b.snapshot.len() as u16).to_be_bytes());
+            for k in &b.snapshot {
+                out.extend_from_slice(&(k.len() as u16).to_be_bytes());
+                out.extend_from_slice(k.as_bytes());
+            }
+            out.push(b.head.len() as u8);
+            for (i, d) in &b.head {
+                out.extend_from_slice(&i.0.to_be_bytes());
+                out.extend_from_slice(&d.0);
+            }
+        }
         out
     }
 
@@ -171,7 +235,11 @@ impl RestoreManifest {
         let sig = ed25519_dalek::Signature::from_bytes(bytes[body.len()..].try_into().expect("64 bytes"));
         let vk = VerifyingKey::from_bytes(&customer.0).map_err(|_| "not an Ed25519 key")?;
         vk.verify_strict(body, &sig).map_err(|_| "the customer key's signature does not verify")?;
-        let mut r = Cursor(body.strip_prefix(MANIFEST_DOMAIN).ok_or("not a graftyard/restore-manifest/4")?);
+        let (mut r, v5) = match (body.strip_prefix(MANIFEST_DOMAIN), body.strip_prefix(MANIFEST_DOMAIN_5)) {
+            (Some(b), _) => (Cursor(b), false),
+            (_, Some(b)) => (Cursor(b), true),
+            _ => return Err("not a graftyard/restore-manifest/4 or /5".into()),
+        };
         let install = InstallId(Ulid(u128::from_be_bytes(r.take(16)?.try_into().expect("16"))));
         let cutoff = Timestamp(r.u64()?);
         let n = r.u32()? as usize;
@@ -217,10 +285,16 @@ impl RestoreManifest {
                 .collect::<Result<Vec<_>, String>>()?;
             pages.push((c, Pages { config, ends }));
         }
+        let bases = if v5 { r.bases(&chains)? } else { Vec::new() };
         if !r.0.is_empty() {
             return Err("trailing bytes".into());
         }
-        Ok(RestoreManifest { install, cutoff, chains, held, reapply, pages })
+        Ok(RestoreManifest { install, cutoff, chains, held, reapply, pages, bases })
+    }
+
+    /// The base the manifest names for `chain`, a chain that starts from a snapshot.
+    pub fn base(&self, chain: ChainId) -> Option<&Base> {
+        self.bases.iter().find(|(c, _)| *c == chain).map(|(_, b)| b)
     }
 
     /// The index and row hash the manifest names for `chain`.
@@ -252,6 +326,21 @@ impl RestoreManifest {
         head: &'r [Vec<u8>],
     ) -> Result<Vec<&'r [u8]>, String> {
         use sha2::Digest as _;
+        // A snapshot chain's rows start past its base, and every page joins from the base's signed head.
+        if let Some(b) = self.base(chain) {
+            if from <= b.to.0 {
+                return Err(format!("{chain} starts from a snapshot at {}: post its rows from {}", b.to.0, b.to.0 + 1));
+            }
+            if head.len() != b.head.len() {
+                return Err(format!("{chain}'s head is not the {} rows its base names", b.head.len()));
+            }
+            for ((i, d), row) in b.head.iter().zip(head) {
+                if *d != Digest(sha2::Sha256::digest(row).into()) {
+                    return Err(format!("the head's row {} is not the one the manifest signed for {chain}", i.0));
+                }
+            }
+            return Ok(head.iter().map(Vec::as_slice).collect());
+        }
         let Some((_, p)) = self.pages.iter().find(|(c, _)| *c == chain) else {
             return if from == 1 && head.is_empty() {
                 Ok(rows.iter().map(Vec::as_slice).collect())
@@ -301,6 +390,62 @@ impl<'a> Cursor<'a> {
     fn u64(&mut self) -> Result<u64, String> {
         Ok(u64::from_be_bytes(self.take(8)?.try_into().expect("8")))
     }
+    fn u16(&mut self) -> Result<u16, String> {
+        Ok(u16::from_be_bytes(self.take(2)?.try_into().expect("2")))
+    }
+    fn text(&mut self) -> Result<String, String> {
+        let len = self.u16()? as usize;
+        String::from_utf8(self.take(len)?.to_vec()).map_err(|_| "a key that is not UTF-8".into())
+    }
+    /// A `/5` manifest's bases: at least one, each of a repository chain the manifest names at an index at or past its
+    /// `to`, with a core snapshot key, and a head of entry 1 and at most one config row at or below `to`.
+    fn bases(&mut self, chains: &[(ChainId, Index, Digest)]) -> Result<Vec<(ChainId, Base)>, String> {
+        let n = self.u32()? as usize;
+        if n == 0 || n > chains.len() {
+            return Err(format!("{n} snapshot chains of {} in a /5 manifest", chains.len()));
+        }
+        let mut out = Vec::with_capacity(n.min(1024));
+        for _ in 0..n {
+            let c = self.chain()?;
+            let to = Index(self.u64()?);
+            let term = self.u64()?;
+            let digest = Digest(self.take(32)?.try_into().expect("32"));
+            let at = Timestamp(self.u64()?);
+            let id_block = match self.take(1)?[0] {
+                0 => None,
+                1 => {
+                    let base = DbId(i64::from_be_bytes(self.take(8)?.try_into().expect("8")));
+                    Some(IdBlock::new(base, self.u32()?).ok_or("not an id block")?)
+                }
+                f => return Err(format!("id block flag {f}")),
+            };
+            let k = self.u16()? as usize;
+            let snapshot = (0..k).map(|_| self.text()).collect::<Result<Vec<_>, String>>()?;
+            let h = self.take(1)?[0] as usize;
+            let head = (0..h)
+                .map(|_| Ok((Index(self.u64()?), Digest(self.take(32)?.try_into().expect("32")))))
+                .collect::<Result<Vec<_>, String>>()?;
+            if !matches!(c, ChainId::Repo(_) | ChainId::RepoMeta(_)) {
+                return Err(format!("{c} is no repository chain: only those start from a snapshot"));
+            }
+            if !chains.iter().any(|(x, i, _)| *x == c && *i >= to) {
+                return Err(format!("{c}'s base at {} is past its index, or it names no such chain", to.0));
+            }
+            if !snapshot.first().is_some_and(|k| k.contains("/core/")) {
+                return Err(format!("{c}'s base names no core snapshot first"));
+            }
+            let heads_ok = match head.as_slice() {
+                [(one, _)] => *one == Index(1),
+                [(one, _), (cfg, _)] => *one == Index(1) && Index(1) < *cfg && *cfg <= to,
+                _ => false,
+            };
+            if !heads_ok || to == Index(0) {
+                return Err(format!("{c}'s base is not entry 1 and its config row below a snapshot past 0"));
+            }
+            out.push((c, Base { to, term, digest, at, id_block, snapshot, head }));
+        }
+        Ok(out)
+    }
     fn chain(&mut self) -> Result<ChainId, String> {
         let len = u16::from_be_bytes(self.take(2)?.try_into().expect("2")) as usize;
         std::str::from_utf8(self.take(len)?)
@@ -312,7 +457,7 @@ impl<'a> Cursor<'a> {
 
 #[cfg(test)]
 mod tests {
-    use graftyard_types::{AccountId, DbId, RepoId, TokenShard};
+    use graftyard_types::{AccountId, RepoId, TokenShard};
 
     use super::*;
     use crate::public_key;
@@ -333,6 +478,7 @@ mod tests {
                 ChainId::Repo(RepoId(DbId(42))),
                 Pages { config: Index(40), ends: vec![(Index(40), Digest([4; 32])), (Index(80), Digest([5; 32]))] },
             )],
+            bases: Vec::new(),
         };
         let b = m.sign(&[9; 32]);
         assert_eq!(RestoreManifest::verify(&b, &public_key(&[9; 32])), Ok(m.clone()));
@@ -413,5 +559,92 @@ mod tests {
         let sig = ed25519_dalek::Signer::sign(&SigningKey::from_bytes(&[9; 32]), &longer);
         longer.extend_from_slice(&sig.to_bytes());
         assert_eq!(RestoreManifest::verify(&longer, &public_key(&[9; 32])), Err("trailing bytes".into()));
+    }
+
+    /// A manifest that names no snapshot chain is `/4`, byte for byte as before `restore-snapshot`: its SHA-256 is the
+    /// one main's code signed for the same fields.
+    #[test]
+    fn a_manifest_with_no_snapshot_chain_is_the_same_v4_bytes() {
+        use sha2::Digest as _;
+        let r42 = ChainId::Repo(RepoId(DbId(42)));
+        let m = RestoreManifest {
+            install: InstallId(Ulid(7 << 80)),
+            cutoff: Timestamp(1_800_000_000_000),
+            chains: vec![
+                (ChainId::Tokens(TokenShard(3)), Index(9), Digest([1; 32])),
+                (r42, Index(120), Digest([2; 32])),
+            ],
+            held: vec![r42],
+            reapply: vec![(ChainId::Tokens(TokenShard(3)), reapply_digest(&[b"a".to_vec()]))],
+            pages: vec![(r42, Pages { config: Index(40), ends: vec![(Index(40), Digest([4; 32]))] })],
+            bases: Vec::new(),
+        };
+        let b = m.sign(&[9; 32]);
+        assert!(b.starts_with(MANIFEST_DOMAIN));
+        let sum: [u8; 32] = sha2::Sha256::digest(&b).into();
+        let hex: String = sum.iter().map(|x| format!("{x:02x}")).collect();
+        assert_eq!(hex, "91cc7b21089f38093604af17821067e36d8a92bc6c3c3765e3b8a25d0e3843bb");
+        assert_eq!(RestoreManifest::verify(&b, &public_key(&[9; 32])), Ok(m));
+    }
+
+    /// A snapshot chain's base makes the manifest `/5` and round-trips under the key; every field is signed, rows at or
+    /// below the base's `to` are refused, and a page joins only from the base's signed head.
+    #[test]
+    fn a_snapshot_chains_base_is_signed_in_a_v5_manifest() {
+        let sum = |b: &[u8]| Digest(<sha2::Sha256 as sha2::Digest>::digest(b).into());
+        let (r42, t3) = (ChainId::Repo(RepoId(DbId(42))), ChainId::Tokens(TokenShard(3)));
+        let base = Base {
+            to: Index(200),
+            term: 3,
+            digest: Digest([6; 32]),
+            at: Timestamp(1_799_000_000_000),
+            id_block: IdBlock::whole(0, 77),
+            snapshot: vec![
+                format!("snapshot/{r42}/core/{:020}-{:020}-{}", 0, 200, "ab".repeat(32)),
+                format!("snapshot/{r42}/metadata/{:020}-{:020}-{}", 0, 200, "cd".repeat(32)),
+            ],
+            head: vec![(Index(1), sum(b"one")), (Index(150), sum(b"cfg"))],
+        };
+        let m = RestoreManifest {
+            install: InstallId(Ulid(7 << 80)),
+            cutoff: Timestamp(1_800_000_000_000),
+            chains: vec![(t3, Index(9), Digest([1; 32])), (r42, Index(230), Digest([2; 32]))],
+            held: Vec::new(),
+            reapply: Vec::new(),
+            pages: Vec::new(),
+            bases: vec![(r42, base.clone())],
+        };
+        let b = m.sign(&[9; 32]);
+        assert!(b.starts_with(MANIFEST_DOMAIN_5));
+        assert_eq!(RestoreManifest::verify(&b, &public_key(&[9; 32])), Ok(m.clone()));
+        assert_eq!(m.base(r42), Some(&base));
+        assert_eq!(m.base(t3), None);
+        // Every byte of the base is signed.
+        let tail = m.signed_bytes().len() - RestoreManifest { bases: Vec::new(), ..m.clone() }.signed_bytes().len();
+        for at in (b.len() - 64 - tail..b.len() - 64).step_by(7) {
+            let mut x = b.clone();
+            x[at] ^= 1;
+            assert!(RestoreManifest::verify(&x, &public_key(&[9; 32])).is_err(), "byte {at}");
+        }
+        // The rows start past `to`, and each page joins from the signed head of entry 1 and the config row.
+        let head = [b"one".to_vec(), b"cfg".to_vec()];
+        let page = [b"x".to_vec()];
+        assert_eq!(m.join_rows(r42, 201, &page, &head), Ok(vec![&b"one"[..], &b"cfg"[..]]));
+        assert!(m.join_rows(r42, 200, &page, &head).is_err(), "a row at the snapshot's to");
+        assert!(m.join_rows(r42, 1, &page, &head).is_err(), "rows from entry 1");
+        assert!(m.join_rows(r42, 201, &page, &head[..1]).is_err(), "a head without the config row");
+        assert!(m.join_rows(r42, 201, &page, &[b"one".to_vec(), b"old".to_vec()]).is_err(), "another config");
+        // A base the reader refuses: no core key first, a head row past `to`, a chain that is no repository's, a base
+        // past the chain's index. Each is signed, so only its shape fails.
+        let bad = |f: &dyn Fn(&mut RestoreManifest)| {
+            let mut x = m.clone();
+            f(&mut x);
+            RestoreManifest::verify(&x.sign(&[9; 32]), &public_key(&[9; 32])).is_err()
+        };
+        assert!(bad(&|x| x.bases[0].1.snapshot.reverse()), "metadata first");
+        assert!(bad(&|x| x.bases[0].1.head[1].0 = Index(201)), "a config row past to");
+        assert!(bad(&|x| x.bases[0].1.head.clear()), "no head");
+        assert!(bad(&|x| x.bases[0].0 = t3), "a Tokens chain");
+        assert!(bad(&|x| x.bases[0].1.to = Index(231)), "past the chain's index");
     }
 }

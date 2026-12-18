@@ -66,7 +66,12 @@ fn push(i: u64, pack: Option<PackRef>) -> RepoEvent {
 /// A snapshot object as a member writes it: a frame stream of `rows` rows of `chain`'s core tier at `to`, ten to a
 /// frame, whose trailer folds to the digest its key names. `rows` 0 is an empty tier.
 fn snapshot_object(chain: ChainId, to: u64, rows: u64) -> (R2Key, Vec<u8>) {
-    let schema = graftyard_git::tiers::CORE;
+    tier_object(chain, Tier::Core, to, rows)
+}
+
+/// `snapshot_object` of either tier.
+fn tier_object(chain: ChainId, tier: Tier, to: u64, rows: u64) -> (R2Key, Vec<u8>) {
+    let schema = if tier == Tier::Core { graftyard_git::tiers::CORE } else { graftyard_git::tiers::METADATA };
     let table = schema.tables.iter().find(|t| !t.key.is_empty()).unwrap().name;
     let all: Vec<Row> = (0..rows)
         .map(|n| Row {
@@ -93,7 +98,7 @@ fn snapshot_object(chain: ChainId, to: u64, rows: u64) -> (R2Key, Vec<u8>) {
         all.chunks(10).map(|c| SnapshotFrame::Rows { table: table.into(), rows: c.to_vec() }).collect();
     frames.push(SnapshotFrame::End(SnapshotTrailer {
         chain,
-        tier: Tier::Core,
+        tier,
         to: Index(to),
         term: Term(1),
         entry: Digest([9; 32]),
@@ -103,7 +108,7 @@ fn snapshot_object(chain: ChainId, to: u64, rows: u64) -> (R2Key, Vec<u8>) {
         format: Format { family: 0x20, version: 1 },
         rows,
     }));
-    (R2Key::Snapshot { chain, tier: Tier::Core, from: Index(0), to: Index(to), digest }, encode_frames(&frames))
+    (R2Key::Snapshot { chain, tier, from: Index(0), to: Index(to), digest }, encode_frames(&frames))
 }
 
 /// The install, as its followers, buckets, and feed hold it. `first` is a chain's first stored index (archived and
@@ -129,6 +134,13 @@ impl Install {
     /// Writes `snapshot_object` and answers its key.
     fn snapshot(&mut self, chain: ChainId, to: u64, rows: u64) -> R2Key {
         let (key, body) = snapshot_object(chain, to, rows);
+        self.snapshots.insert(key.clone(), body);
+        key
+    }
+
+    /// Writes `tier_object` of the metadata tier and answers its key.
+    fn snapshot_meta(&mut self, chain: ChainId, to: u64, rows: u64) -> R2Key {
+        let (key, body) = tier_object(chain, Tier::Metadata, to, rows);
         self.snapshots.insert(key.clone(), body);
         key
     }
@@ -1619,8 +1631,9 @@ fn a_restore_takes_each_chain_to_the_cutoff_from_what_the_vault_holds() {
     let net1 = NetworkId(DbId(1));
     let pack = |n: u128| PackId(Ulid((u128::from(T0) << 80) | n));
     let bytes = |n: u128| format!("PACK pack {n} of repo 1").into_bytes();
-    // repo:6 was archived below 21 and dropped, with a snapshot at 15 standing in.
+    // repo:6 was archived below 21 and dropped, with a snapshot of both tiers at 15 standing in.
     let snap = inst.borrow_mut().snapshot(r6, 15, 2);
+    let snap_meta = inst.borrow_mut().snapshot_meta(r6, 15, 2);
     let ids = ChainId::Identity(AccountId(DbId(7100002)));
     {
         let mut i = inst.borrow_mut();
@@ -1682,7 +1695,7 @@ fn a_restore_takes_each_chain_to_the_cutoff_from_what_the_vault_holds() {
 
     // repo:6 starts from its snapshot: the vault holds its rows from 21, and 16..20 nowhere.
     let six = &p.chains[&r6];
-    assert_eq!((six.snapshot.clone(), six.first), (vec![snap], Index(16)));
+    assert_eq!((six.snapshot.clone(), six.first), (vec![snap, snap_meta], Index(16)));
     assert_eq!(six.stuck.as_deref(), Some("entry 16 is not in the vault"));
 }
 
@@ -1985,12 +1998,39 @@ fn a_collected_inline_entry_leaves_its_vault_object_a_restore_window_after_the_i
     assert_eq!(plan(&objects).chains[&ids].stuck, None, "another chain in the object restores as before");
     let snap =
         |to| R2Key::Snapshot { chain: r1, tier: Tier::Core, from: Index(0), to: Index(to), digest: Digest([4; 32]) };
+    let meta = |to| R2Key::Snapshot {
+        chain: r1,
+        tier: Tier::Metadata,
+        from: Index(0),
+        to: Index(to),
+        digest: Digest([5; 32]),
+    };
     objects.insert(snap(3).to_string(), Vec::new());
+    objects.insert(meta(3).to_string(), Vec::new());
     assert!(plan(&objects).chains[&r1].stuck.is_some(), "a snapshot below a stripped entry does not do");
+    // `restore-snapshot`: a start needs both tiers at one `to`, which the install loads; a core snapshot alone does not
+    // do, and the newest `to` with both is taken.
     objects.insert(snap(5).to_string(), Vec::new());
+    let stuck = plan(&objects).chains[&r1].stuck.clone().unwrap_or_default();
+    assert!(stuck.contains("past entry 4 has both tiers at one index (the newest, at 5, lacks one)"), "{stuck}");
+    objects.insert(meta(5).to_string(), Vec::new());
+    objects.insert(snap(6).to_string(), Vec::new());
     let one = plan(&objects).chains[&r1].clone();
     assert_eq!((one.first, one.index(), one.stuck.as_deref()), (Index(6), Index(7), None));
+    assert_eq!(one.snapshot, vec![snap(5), meta(5)], "core first, at the newest `to` with both tiers, not 6");
     assert_eq!(one.rows, inst.borrow().logs[&r1][5..7].to_vec());
+    // The vault holds rows 1 to 5, entries 2 and 4 stripped, from which the restore's base is read.
+    assert_eq!(one.below.len(), 5);
+    let cut: Vec<usize> = (0..5).filter(|n| one.below[*n][0] == graftyard_vault::STRIPPED_ROW).collect();
+    assert_eq!(cut, vec![1, 3], "entries 2 and 4 are held stripped");
+    assert_eq!(one.below[4], inst.borrow().logs[&r1][4], "entry 5 is whole");
+    // A snapshot at the chain's own index leaves no row to post: it is no start.
+    let mut top = objects.clone();
+    top.retain(|k, _| !k.starts_with("snapshot/"));
+    top.insert(snap(7).to_string(), Vec::new());
+    top.insert(meta(7).to_string(), Vec::new());
+    let stuck = plan(&top).chains[&r1].stuck.clone().unwrap_or_default();
+    assert!(stuck.contains("at the chain's index 7"), "{stuck}");
     // While the original is still beside its stripped copy, its whole rows win: the chain restores from entry 1.
     objects.insert(feed[0].clone(), original);
     let whole = plan(&objects).chains[&r1].clone();

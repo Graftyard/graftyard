@@ -36,7 +36,7 @@ MUTANTS = [
     ("any 410 counts as the install's GC", V,
      '            (410, true) => Gc {', '            (410, _) => Gc {', VT),
     ("the restore takes a snapshot below a stripped entry", R,
-     'matches!(keys[0], R2Key::Snapshot { to, .. } if to.0 >= c)', 'matches!(keys[0], R2Key::Snapshot { .. })', VT),
+     'if *to < top && cut.is_none_or(|c| to.0 >= c) {', 'if *to < top {', VT),
 ]
 
 if __name__ == '__main__':

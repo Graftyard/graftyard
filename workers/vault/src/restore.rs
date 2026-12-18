@@ -13,6 +13,12 @@
 //!
 //! A `stripped/` row (`crate::STRIPPED_ROW`) is an entry whose inline packs the install's GC deleted (F230): no restore
 //! applies it, so its chain starts from a snapshot above its last one, as below a gap in entry 1.
+//!
+//! A chain starts only from a snapshot its voters can install (`decisions/DECISIONS.md`, "`restore-snapshot`"): a core
+//! and a metadata tier object at the same `to`, below the chain's index at the cutoff so at least one row follows it. A newer `to` that lacks a tier is passed over for an
+//! older one that has both, and a chain with none is stuck, saying why. When the vault holds every row from entry 1 to
+//! that `to`, whole or stripped, the plan keeps them (`ChainPlan::below`): the restore's base, its record, config and
+//! id block, comes from them.
 
 use std::collections::BTreeMap;
 
@@ -40,6 +46,10 @@ pub struct PackNeed {
 pub struct ChainPlan {
     /// The snapshot keys to install below `first` (core first), when `first` is past 1.
     pub snapshot: Vec<R2Key>,
+    /// Rows 1 to the snapshot's `to`, whole or `STRIPPED_ROW`, when `first` is past 1 and the vault holds every one;
+    /// empty otherwise. The restore takes the base its voters install from them, and replays none; `packs` names the
+    /// stored packs they name too, which the snapshot's fold serves.
+    pub below: Vec<Vec<u8>>,
     /// The first row's index: 1, or the snapshot's `to` plus one.
     pub first: Index,
     /// The rows, `first` on, each at or before the cutoff.
@@ -79,6 +89,49 @@ fn header(row: &[u8]) -> Option<(Index, Timestamp, Format)> {
     let ((_, index, _, format, _, at), _) =
         postcard::take_from_bytes::<(Term, Index, Digest, Format, u8, Timestamp)>(rest).ok()?;
     Some((index, at, format))
+}
+
+/// The snapshot a chain whose rows start past entry 1 installs: of `chain`'s snapshot keys with a `to` at or past the
+/// last stripped entry `cut` and below `top`, the newest `to` with both a core and a metadata object, core first, which
+/// the install's loader needs both of at `to` (`workers/site/src/load.rs`, `finish_install`). Or why there is none.
+fn installable(keys: &[R2Key], chain: ChainId, top: Index, cut: Option<u64>) -> Result<Vec<R2Key>, String> {
+    use graftyard_types::Tier;
+    let mut by_to: BTreeMap<Index, Vec<R2Key>> = BTreeMap::new();
+    let mut at_top = false;
+    for k in keys {
+        if let R2Key::Snapshot { chain: c, to, .. } = k
+            && *c == chain
+        {
+            at_top |= *to == top;
+            if *to < top && cut.is_none_or(|c| to.0 >= c) {
+                by_to.entry(*to).or_default().push(k.clone());
+            }
+        }
+    }
+    let has = |ks: &[R2Key], t: Tier| ks.iter().any(|k| matches!(k, R2Key::Snapshot { tier, .. } if *tier == t));
+    let newest = by_to.keys().next_back().copied();
+    for (_, mut ks) in by_to.into_iter().rev() {
+        if has(&ks, Tier::Core) && has(&ks, Tier::Metadata) {
+            ks.sort_by_key(|k| !matches!(k, R2Key::Snapshot { tier: Tier::Core, .. }));
+            return Ok(ks);
+        }
+    }
+    Err(match (newest, cut) {
+        (Some(to), _) => format!(
+            "no snapshot below the cutoff{} has both tiers at one index (the newest, at {}, lacks one)",
+            cut.map(|c| format!(" past entry {c}")).unwrap_or_default(),
+            to.0
+        ),
+        // A restored chain's rows end at a row the manifest signs, so a snapshot at the chain's own index is no start.
+        (None, _) if at_top => format!(
+            "the only snapshot past the stripped entries is at the chain's index {}, with no row after it to post",
+            top.0
+        ),
+        (None, Some(c)) => {
+            format!("entry {c} lost its inline packs to GC and no snapshot below the cutoff is past it")
+        }
+        (None, None) => "no entry 1 and no snapshot below the cutoff".into(),
+    })
 }
 
 /// Plans a restore to `cutoff` from a vault bucket: `objects` is every key under `feed/`, `entries/`, `stripped/`,
@@ -140,6 +193,7 @@ pub fn plan(
     for (chain, rows) in held.into_iter().filter(|(c, _)| *c != ChainId::Release) {
         let mut p = ChainPlan {
             snapshot: Vec::new(),
+            below: Vec::new(),
             first: Index(1),
             rows: Vec::new(),
             packs: Vec::new(),
@@ -179,24 +233,19 @@ pub fn plan(
         if top == Index(0) && rows.contains_key(&1) {
             continue;
         }
-        // Where the rows start: 1 if the vault holds it, else the newest snapshot at or before the cutoff's index, which
-        // must be at or past the last stripped entry.
+        // Where the rows start: 1 if the vault holds it, else the newest snapshot the voters can install below the
+        // cutoff's index, which must be at or past the last stripped entry.
         if !rows.contains_key(&1) || cut.is_some() {
-            let past =
-                |keys: &Vec<R2Key>| cut.is_none_or(|c| matches!(keys[0], R2Key::Snapshot { to, .. } if to.0 >= c));
-            match export::snapshot_at(&snapshots, chain, top) {
-                _ if cut.is_some() && !export::snapshot_at(&snapshots, chain, top).is_some_and(|k| past(&k)) => {
-                    p.stuck = p.stuck.or(Some(format!(
-                        "entry {} lost its inline packs to GC and no snapshot below the cutoff is past it",
-                        cut.unwrap_or_default()
-                    )));
-                }
-                Some(keys) => {
-                    let R2Key::Snapshot { to, .. } = keys[0] else { unreachable!("snapshot_at returns snapshots") };
+            match installable(&snapshots, chain, top, cut) {
+                Ok(keys) => {
+                    let R2Key::Snapshot { to, .. } = keys[0] else { unreachable!("installable returns snapshots") };
                     p.first = Index(to.0 + 1);
                     p.snapshot = keys;
+                    if (1..=to.0).all(|i| rows.contains_key(&i)) {
+                        p.below = (1..=to.0).map(|i| rows[&i].clone()).collect();
+                    }
                 }
-                None => p.stuck = p.stuck.or(Some("no entry 1 and no snapshot below the cutoff".into())),
+                Err(why) => p.stuck = p.stuck.or(Some(why)),
             }
         }
         for i in p.first.0..=top.0 {
@@ -213,14 +262,23 @@ pub fn plan(
         }
         if let ChainId::Repo(r) | ChainId::RepoMeta(r) = chain {
             let network = networks.get(&r).copied().unwrap_or(NetworkId::of_root(r));
-            for row in &p.rows {
-                if header(row).is_none_or(|h| h.2.family != REPO_FAMILY) {
+            // A chain from a snapshot needs the packs its rows below name too: the snapshot's fold serves the refs
+            // they pushed. A stripped row names its stored packs as the whole one did.
+            for row in p.below.iter().chain(&p.rows) {
+                let e = if row.first() == Some(&STRIPPED_ROW) {
+                    graftyard_git::inline::StrippedRow::decode(&row[1..]).and_then(|s| s.entry()).map(|(e, _)| e)
+                } else if header(row).is_none_or(|h| h.2.family != REPO_FAMILY) {
                     continue;
-                }
-                let Ok(e) = codec::from_bytes::<LogEntry<RepoEvent>>(row) else {
+                } else {
+                    codec::from_bytes::<LogEntry<RepoEvent>>(row).map_err(|e| e.to_string())
+                };
+                let Ok(e) = e else {
                     p.stuck = p.stuck.or(Some(format!("a repository row of {chain} does not decode")));
                     continue;
                 };
+                if e.format.family != REPO_FAMILY {
+                    continue;
+                }
                 let EntryBody::Events(evs) = &e.body else { continue };
                 for (id, checksum, bytes) in stored_packs(evs) {
                     p.packs.push(PackNeed { network, id, checksum, bytes, index: e.index });

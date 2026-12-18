@@ -4233,7 +4233,7 @@ impl<F: Family> Host<F> {
         #[cfg(not(feature = "test-faults"))]
         let _ = deps_used;
         for w in installs {
-            F::install_wanted(self, w);
+            F::install_wanted(self, w, None);
         }
         if !marks.is_empty()
             && let Some((chain, network)) = self.core.borrow().as_ref().map(|c| {

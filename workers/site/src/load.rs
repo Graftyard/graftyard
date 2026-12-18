@@ -341,11 +341,14 @@ pub(crate) async fn read_whole(
 
 // ---- jobs ----
 
-/// The leader sent `InstallSnapshot`: start loading it, keep loading the running job (`next_job`), or ignore a late one.
+/// The leader sent `InstallSnapshot` (or a restore's importer did, `crate::lifeboat::install_base`): start loading it,
+/// keep loading the running job (`next_job`), or ignore a late one.
 /// The leader re-sends it every CALL_DEADLINE while the load runs; a repeat of the running one only wakes it. The
 /// job answers the round it started for: if the leader has moved on, its next `InstallSnapshot` finds the member
 /// holding `through` and is answered at once (`Member::on_install`).
-pub fn want(h: &Rc<Host<Repo>>, w: InstallWanted) {
+/// `at` is entry `through`'s time for a source with no archive, whose job reads no entry: the install's request
+/// retention is measured from it. A restore that starts a chain from a snapshot names it from the signed base.
+pub fn want_at(h: &Rc<Host<Repo>>, w: InstallWanted, at: Option<u64>) {
     let sql = h.state.storage().sql();
     let running = load_job(&sql).ok().flatten();
     let same = running.as_ref().is_some_and(|j| match &j.kind {
@@ -361,7 +364,7 @@ pub fn want(h: &Rc<Host<Repo>>, w: InstallWanted) {
     // Whether the job takes this request's round (`newest`): not when it is a late delivery the job ignores.
     let start = || -> Result<bool> {
         let chain = h.core.borrow().as_ref().map(|c| c.join.chain).ok_or_else(|| err("not joined"))?;
-        let job = match next_job(running.clone(), install_job(chain, &w)?) {
+        let job = match next_job(running.clone(), install_job(chain, &w, at)?) {
             Next::Ignore => return Ok(false),
             Next::Extend(j) => j,
             Next::Restart(j, why) => {
@@ -393,7 +396,7 @@ fn tier_load(key: Option<String>) -> Result<TierLoad> {
     Ok(TierLoad { key, to, site: None, size: 0, offset: 0, restore: None, restored: false })
 }
 
-fn install_job(chain: ChainId, w: &InstallWanted) -> Result<Job> {
+fn install_job(chain: ChainId, w: &InstallWanted, at: Option<u64>) -> Result<Job> {
     let s = &w.install.source;
     let archives = s
         .archives
@@ -412,14 +415,19 @@ fn install_job(chain: ChainId, w: &InstallWanted) -> Result<Job> {
         .collect::<Result<Vec<_>>>()?;
     let tiers = [tier_load(Some(s.core.to_string()))?, tier_load(s.metadata.as_ref().map(|k| k.to_string()))?];
     let next = archives.first().map_or(s.through.0 + 1, |a| a.from);
-    Ok(new_job(
+    let mut job = new_job(
         Kind::Install { from: w.from, install: Box::new(w.install.clone()) },
         chain,
         s.through.0,
         tiers,
         archives,
         next,
-    ))
+    );
+    // With no archive the job applies no entry, so it never reads entry `through`'s time itself.
+    if job.archives.is_empty() {
+        job.through_at = at;
+    }
+    Ok(job)
 }
 
 /// What a new install source does to the running job (`next_job`).
@@ -1261,7 +1269,13 @@ fn finish_install(
             f.ring.skip(repo, &owner, core, (through, graftyard_types::Timestamp(at)));
         }
     }
-    match h.input(|m, t| m.install(t, w, gf))? {
+    let (r, mut out) = h.step(|m, t| m.install(t, w, gf))?;
+    // A restore's install answers the importer, which is no member (`crate::lifeboat::install_base`): dropped, as
+    // `crate::lifeboat::import` drops the importer's answers.
+    out.messages.retain(|e| e.to != raft::import::IMPORTER);
+    out.early.retain(|e| e.to != raft::import::IMPORTER);
+    let _ = h.dispatch(out, None);
+    match r {
         Ok(()) => v["installed"] = json!(true),
         // Not the term or leader of the request it answers (a restart, an election): the loaded tables stay, and the
         // install is tried again once the leader's next `InstallSnapshot` updated `load_want`.
