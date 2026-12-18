@@ -1,0 +1,8 @@
+2026-12-18T12:25:50Z
+45ad1ba98
+meta/ssh {"active":"A","A":["SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU","SHA256:XEJXBQhWR7JnZrQ0K8JvhuazZ7BMsMec7l5DuWaTGic","SHA256:qgOnPPlr4FnCbHdtT/gSRHICS06iqIZHIalt6zvxvHI"]}
+ssh-keyscan SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU SHA256:XEJXBQhWR7JnZrQ0K8JvhuazZ7BMsMec7l5DuWaTGic SHA256:qgOnPPlr4FnCbHdtT/gSRHICS06iqIZHIalt6zvxvHI 
+fingerprints: the same before and after
+slot A SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU served by ssh.graftyard.dev
+slot A SHA256:XEJXBQhWR7JnZrQ0K8JvhuazZ7BMsMec7l5DuWaTGic served by ssh.graftyard.dev
+slot A SHA256:qgOnPPlr4FnCbHdtT/gSRHICS06iqIZHIalt6zvxvHI served by ssh.graftyard.dev

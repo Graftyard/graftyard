@@ -1,0 +1,7 @@
+2026-12-18T12:25:32Z
+45ad1ba98
+2026-12-18T12:25:41.446Z new PATs written
+setup.ts --pats exit 0
+member GET /user: {"login":"m3-member","id":7100002}
+admin GET /user: {"login":"m3-admin","id":7100003}
+a bad PAT: 401

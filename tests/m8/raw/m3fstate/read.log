@@ -1,0 +1,31 @@
+2026-12-18T12:19:41Z
+45ad1ba98
+sites: [{"id":0,"script":"graft-m3f-site-a","region":"enam"},{"id":1,"script":"graft-m3f-site-b","region":"weur"},{"id":2,"script":"graft-m3f-site-c","region":"apac"}]
+install: 2 keys; install "01M79DGV5P3MW57AHRM1EGVD34"
+hostkeys: active A, slot A 3 keys
+site vars: {"SHARD_INSTANCE":"standard-4"}
+genesis records: ["ids","names","release","tokens"]
+meta/ssh {"active":"A","A":["SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU","SHA256:XEJXBQhWR7JnZrQ0K8JvhuazZ7BMsMec7l5DuWaTGic","SHA256:qgOnPPlr4FnCbHdtT/gSRHICS06iqIZHIalt6zvxvHI"]}
+ssh-keyscan SHA256:TMEOnXhyIwFeNgR39+c4dKwYPTRbXGjPtP2AM3twOoU SHA256:XEJXBQhWR7JnZrQ0K8JvhuazZ7BMsMec7l5DuWaTGic SHA256:qgOnPPlr4FnCbHdtT/gSRHICS06iqIZHIalt6zvxvHI 
+~/.graft-m3f: ~/.graft-m3f:
+total 32
+drwx------ .
+drwxr-xr-x ..
+-rw------- genesis-records.json
+-rw------- install.toml
+drwx------ m3
+-rw------- site-vars.json
+-rw------- sites.json
+drwx------ ssh
+ 
+~/.graft-m3f/m3: ~/.graft-m3f/m3:
+total 12
+drwx------ .
+drwx------ ..
+-rw------- m3.json
+ 
+~/.graft-m3f/ssh: ~/.graft-m3f/ssh:
+total 12
+drwx------ .
+drwx------ ..
+-rw------- hostkeys.json

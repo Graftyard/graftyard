@@ -1,0 +1,9 @@
+2026-12-18T12:23:14Z
+45ad1ba98
+before graft-m3f-tools-edge 4107d715
+secret put exit 0
+deploy 13a907ce exit 0
+after graft-m3f-tools-edge 13a907ce
+whoami with the new token: 401
+whoami with no token: 401
+2026-12-18T12:24:16Z recheck 30 s after the deploy (the first check ran before the new version had reached the edge): whoami with the new token: 200, with no token: 401

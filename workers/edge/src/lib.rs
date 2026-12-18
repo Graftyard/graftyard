@@ -6540,8 +6540,24 @@ async fn serve(
     match (r, lease) {
         (Ok(r), Some(l)) => rate::git_end(&c, l, r),
         (Ok(r), None) => Ok(r),
-        (Err(e), _) => text(rid, 500, &format!("{e}\n")),
+        (Err(e), _) => {
+            let e = e.to_string();
+            let (status, retry) = git_failed(&e);
+            let res = text(rid, status, &format!("{e}\n"))?;
+            if let Some(s) = retry {
+                res.headers().set("retry-after", s)?;
+            }
+            Ok(res)
+        }
     }
+}
+
+/// A git route's error as its status and `Retry-After`: a chain with no group yet is 503 with 5 s, as REST answers it
+/// (`api::unavailable`); any other error stays 500. F324's window: a fork whose edge died after its commit point has
+/// no `Names` row until the `Audit` consumer finishes it (61 s on graft-m2b), and its first read answered a bare 500
+/// (`decisions/DECISIONS.md`, "`fork-pending`").
+fn git_failed(e: &str) -> (u16, Option<&'static str>) {
+    if graftyard_lookup::is_no_group(e) { (503, Some("5")) } else { (500, None) }
 }
 
 #[cfg(test)]
@@ -6552,9 +6568,10 @@ mod tests {
 
     use super::{
         CommitFail, Cut, NO_REPO_OWNER, ReadBasis, Repo, ShardRefusal, bed_u64, beside_rows, bound_at_send, capped,
-        chained, client_push_id, commit_result, fivexx_line, gate_ng, git_class, gunzip, lean_asked, ls_refs_at_edge,
-        merge_hold_asked, read_basis, reopened, repo_owner_of, route_kind, shard_fail_line, shard_refusal, shard_url,
-        streamed_site, test_retain_asked, validate_failed, validate_sites, validate_timing, validate_url,
+        chained, client_push_id, commit_result, fivexx_line, gate_ng, git_class, git_failed, gunzip, lean_asked,
+        ls_refs_at_edge, merge_hold_asked, read_basis, reopened, repo_owner_of, route_kind, shard_fail_line,
+        shard_refusal, shard_url, streamed_site, test_retain_asked, validate_failed, validate_sites, validate_timing,
+        validate_url,
     };
 
     /// F169: only a fresh leader read that finds no `RepoOwner` row is the absence the export answers 404, which a
@@ -7859,6 +7876,17 @@ mod tests {
         graftyard_fold::Store::put(&mut gone, "deleted", Vec::new(), row);
         let access = graftyard_git::issue_ops::Access { repo, owner, core: &gone };
         assert!(!super::may_push(&user(71), None, &folds, &access, &gone), "a deleted repository");
+    }
+
+    /// F324's window on graft-m2b (2026-12-18): a fork whose edge died after its commit point has no group until the
+    /// `Audit` consumer finishes it, and its git read answered a bare 500. A no-group error is now 503 with
+    /// `Retry-After: 5`, as REST answers it; any other route error stays 500 with none.
+    #[test]
+    fn a_git_read_of_a_chain_with_no_group_is_a_retryable_503() {
+        let hosted = r#"repo:65573: 0 of 3 joined ([Some((409, Object {"refused": Object {"source": String("names:631: no group")}}))]); repo:65573: no group"#;
+        assert_eq!(git_failed(hosted), (503, Some("5")));
+        assert_eq!(git_failed("shard 0: connection reset"), (500, None));
+        assert_eq!(git_failed("no group yet, but not the lookup's error"), (500, None));
     }
 
     /// An owner's `Authz` read its members shed keeps the shed reason through the read gate, so the git and LFS gates

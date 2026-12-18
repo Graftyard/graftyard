@@ -15236,7 +15236,19 @@ plant362 mutants 56 (no member is covered) and 57 (an unmarked root read covers 
 
 **Evidence.** [measured, native and local workerd, $0] `crates/identity/tests/wp3.rs`, `a_pending_fork_holds_its_row_from_its_commit_point_until_fork_done`, `committed_pending_fork_history_verifies_on_a_fresh_follower`, `a_fold_with_no_pending_fork_keeps_its_bytes`; `crates/identity/tests/audit.rs`, the fork plan's `first` and `ForkDone`; `crates/git/tests/lifecycle.rs`, `a_settings_row_before_a_pending_forks_first_touch_keeps_the_fork` (the lead's probe), `a_pending_fork_takes_no_client_write_until_its_first_touch`, `a_detached_pending_forks_first_touch_writes_after_a_settings_row`, `a_first_touch_has_its_own_wire_form`, `committed_history_with_a_pending_first_touch_verifies_on_a_fresh_follower`; `tests/f324bed/run.sh` in local workerd, 20 of 20 (every write kind 404 while pending, over HTTPS and SSH; the pending `GET` as a fork with `parent`, `source`, `trunk` and `public`; the `Audit` consumer's finish; writes after it); its 404 replies validate against `ghes-3.22.json`, and its `GET` fails only on `parent`'s schema, which every fork renders (F327); plant459, 10 of 10.
 
-**Flip.** Drop the edge's own check if the chain's refusal alone answers every write kind 404 with no extra round trip. Render a pending fork's other routes from the row too if a client reads them before the first touch.
+**Amendment (the lead's ruling (b) on F324, 2026-12-18, T-01a17bda).** A client write in the pending window answers
+404, except while the fork's `Names` row is not yet written after an edge death, when every request answers a
+retryable 503 until the `Audit` consumer finishes it (61 s on graft-m2b, 2026-12-18). M8-WP2 step 4
+(`tests/m8/results/m8-wp2-step4-forks.md`) killed the edge after the commit point (`x-graft-kill: after_fork`): until
+the finisher's first step wrote `RepoOwnerIn` on the fork's `Names` shard, the edge could not resolve the repository
+(`names:631: no group`), so it never read the `ForkPending` row. A `PATCH` and every `GET` answered 503, nothing
+committed, and the first 200 read `fork: true` with its parent [measured]. REST's 503 already carried `Retry-After: 5`
+(`api::unavailable`). The git read answered a bare 500, and now answers 503 with `Retry-After: 5` (`git_failed`,
+`workers/edge/src/lib.rs`, `a_git_read_of_a_chain_with_no_group_is_a_retryable_503`). That change rides the next edge
+day. It beat resolving a repository with no `Names` row through the owner's `Authz`, which would add a second resolve
+path for a crash case alone.
+
+**Flip.** Drop the edge's own check if the chain's refusal alone answers every write kind 404 with no extra round trip. Render a pending fork's other routes from the row too if a client reads them before the first touch. Resolve a pending fork through its owner's `Authz` (the amendment's rejected option) if a hosted window after an edge death runs over 5 minutes, or a client treats the 503 as final.
 
 ### `saml-verifier`: instance SAML verifies its responses with Graftyard's own verifier on `roxmltree` and `rsa`, RSA-SHA256 only, and keeps replay state in `Tokens` code rows, 2026-12-05
 

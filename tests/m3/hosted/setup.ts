@@ -11,14 +11,16 @@
 // Writes <out>/m3.json (ids, the App id, the installation id, the client id) and <out>/m3-tokens.txt (mode 0600).
 // The App's private key and client secret are made by `openssl` and `crypto` into <out>, mode 0600; no secret reaches
 // argv or stdout. Idempotent: rows that exist are kept.
+// `--pats` mints only new member and admin PATs into <out>/m3-tokens.txt (replacing it) and touches nothing else: a
+// rebuilt state's rotation (tests/m8/wp2/m3fstate.sh), where rerunning `PutApp` would replace the App's key.
 //
-//   node tests/m3/hosted/setup.ts --out ~/.graft-m3h
+//   node tests/m3/hosted/setup.ts --out ~/.graft-m3h [--pats]
 
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-const { values: opt } = parseArgs({ options: { out: { type: "string" } } });
+const { values: opt } = parseArgs({ options: { out: { type: "string" }, pats: { type: "boolean" } } });
 if (!opt.out) throw new Error("usage: setup.ts --out DIR");
 mkdirSync(opt.out, { recursive: true, mode: 0o700 });
 const ROOT = new URL("./", import.meta.url).pathname;
@@ -96,7 +98,24 @@ function token(): { text: string; hash: number[]; shard: number } {
   return { text: `ghp_${secret}${tail.join("")}`, hash: [...h], shard: h.readUInt32BE(0) % 3072 };
 }
 
+// One new PAT each for m3-member and m3-admin, stored on their `Tokens` shards and listed on their `Identity` chains.
+async function pats() {
+  const lines: string[] = [];
+  for (const [who, acct] of [["member", MEMBER], ["admin", ADMIN]] as const) {
+    const t = token();
+    await must(`tokens:${t.shard}`, { cred: OP, op: { Store: { hash: t.hash, kind: "Pat", account: acct, scopes: 1, expires: null } } });
+    await must(`identity:${acct}`, { cred: OP, op: { AddCredential: { credential: { Token: { hash: t.hash, kind: "Pat" } }, title: `${who} PAT` } } });
+    lines.push(`${who} ${t.text}`);
+  }
+  writeFileSync(`${opt.out}/m3-tokens.txt`, lines.join("\n") + "\n", { mode: 0o600 });
+}
+
 const ORG = 7100001, MEMBER = 7100002, ADMIN = 7100003;
+if (opt.pats) {
+  await pats();
+  log("new PATs written");
+  process.exit(0);
+}
 const accounts: [number, string, string][] = [[ORG, "m3org", "Org"], [MEMBER, "m3-member", "User"], [ADMIN, "m3-admin", "User"]];
 for (const [a, login, kind] of accounts) {
   await must(`names:${accountShard(a)}`, { cred: OP, op: { PutAccount: { id: a, suspended: false, sessions_not_before: 0 } } });
@@ -162,14 +181,5 @@ Object.assign(state, { org: ORG, member: MEMBER, admin: ADMIN, client });
 writeFileSync(statePath, JSON.stringify(state, null, 2));
 
 const tokPath = `${opt.out}/m3-tokens.txt`;
-if (!existsSync(tokPath)) {
-  const lines: string[] = [];
-  for (const [who, acct] of [["member", MEMBER], ["admin", ADMIN]] as const) {
-    const t = token();
-    await must(`tokens:${t.shard}`, { cred: OP, op: { Store: { hash: t.hash, kind: "Pat", account: acct, scopes: 1, expires: null } } });
-    await must(`identity:${acct}`, { cred: OP, op: { AddCredential: { credential: { Token: { hash: t.hash, kind: "Pat" } }, title: `${who} PAT` } } });
-    lines.push(`${who} ${t.text}`);
-  }
-  writeFileSync(tokPath, lines.join("\n") + "\n", { mode: 0o600 });
-}
+if (!existsSync(tokPath)) await pats();
 log("done");

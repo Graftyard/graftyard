@@ -1,9 +1,9 @@
 # M8-WP2 hosted step 4: the fork format day on graft-m2b
 
-**F332 passes and closes. F324's write half passes, but its pending read fails on the path where the edge dies after
-the commit point.** The fork's `GET` answered 503 for 61 s, not 200 with `fork: true`, until the `Audit` consumer
-finished the fork. On the ordinary path, where the edge finishes in band, the fork's first ready read was right. F324
-stays open with that gap.
+**F332 and F324 close.** No shard ran under a fork's own id. On the ordinary path, where the edge finishes the fork in
+band, the fork's first ready read was right. On the path where the edge dies after the commit point, every request
+answered a retryable 503 for 61 s until the `Audit` consumer finished the fork, and nothing committed. The lead's
+ruling (b) accepted that window, with `Retry-After` on the git read too (below).
 
 Step 4 of `tests/m8/results/m8-wp2-hosted-plan.md` ran on 2026-12-18 from 11:52 to 12:13Z under the lead's GO, with
 a $1.50 stop. It cost $0.06 on graft-m2b (`spend` in `tests/m8/raw/step4/sweep.log`). It made no Terraform or zone
@@ -49,7 +49,11 @@ itself before its pending `GET` ("the finisher's steps before its first touch, a
 this window [measured from the logs and the code]. On the ordinary path the edge starts the finish in band, and the
 window is the few seconds before `RepoOwnerIn` commits [inference: fork B's first read at 10 s was already finished].
 
-A possible fix is to have the edge resolve a repository with no `Names` row through the owner's `Authz`, whose live
-name entry and `ForkPending` row commit in the same entry as the 202, and render the pending fork from them. This is
-not built. It needs the lead's ruling: build it, or accept a retryable 503 in the window, which GHES's asynchronous
-fork permits [doc, https://docs.github.com/en/enterprise-server@3.22/rest/repos/forks#create-a-fork].
+**The lead's ruling (b), 2026-12-18.** Accept the retryable 503 in that window: no wrong `fork: false` read and no
+early commit happened hosted, and the other fix, resolving a repository with no `Names` row through the owner's
+`Authz`, would add a second resolve path for a crash case alone. REST's 503 already carried `Retry-After: 5`
+(`api::unavailable`). The git read answered a bare 500 (`fork A first read` in `forkrow.jsonl`). It now answers 503
+with `Retry-After: 5` (`git_failed` in `workers/edge/src/lib.rs`, the native test
+`a_git_read_of_a_chain_with_no_group_is_a_retryable_503`). That change rides the next edge day. The ruling is recorded
+as `fork-pending`'s amendment in `decisions/DECISIONS.md`. Its flip is a hosted window over 5 minutes, or a client that
+treats the 503 as final.

@@ -1,0 +1,10 @@
+2026-12-18T12:24:20Z
+45ad1ba98
+before graft-m3f-edge febcba9f
+secret put exit 0
+deploy a4470c58 exit 0
+after graft-m3f-edge a4470c58
+/_bed/log with the new token: 500
+/_bed/log with no token: 404
+GET /api/v3/meta: 200
+2026-12-18T12:25:26Z recheck: /_bed/log above read repo:65536 (m3org/j4, retired 2026-11-24, install-m3f.md), whose read is the 500; the bed token itself: /_bed/fault?off=1 with the new token 200, with no token 404

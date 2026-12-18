@@ -16,7 +16,8 @@ const TOOLS_TOKEN = readFileSync(process.env.TOOLS_TOKEN_FILE ?? `${MAIN}/tests/
 export const BED = readFileSync(process.env.BED_TOKEN_FILE ?? `${process.env.HOME}/.graft-wp6/bed.token`, "utf8").trim();
 export const state = JSON.parse(readFileSync(`${M3H}/m3.json`, "utf8"));
 export const tokens = Object.fromEntries(readFileSync(`${M3H}/m3-tokens.txt`, "utf8").trim().split("\n").map((l) => l.split(" ")));
-const PEM = readFileSync(`${M3H}/app.pem`, "utf8");
+// Read on the first App JWT only: a rebuilt state holds no `app.pem` (tests/am1/results/install-m3f.md).
+let PEM = null;
 export const OP = { account: null, key: null };
 export const log = (m) => console.log(scan(`${new Date().toISOString()} ${m}`));
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -148,6 +149,7 @@ export function appJwt(app = state.app) {
   const now = Math.floor(Date.now() / 1000);
   const h = b64u(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const p = b64u(JSON.stringify({ iat: now - 30, exp: now + 540, iss: String(app) }));
+  PEM ??= readFileSync(`${M3H}/app.pem`, "utf8");
   const s = createSign("RSA-SHA256").update(`${h}.${p}`).sign(PEM);
   return secret(`${h}.${p}.${b64u(s)}`);
 }
