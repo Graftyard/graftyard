@@ -177,6 +177,24 @@ func missingFromChain(net, rp string, objs []string, g gitRun) ([]string, error)
 	return missingIn(composeObjects(net), rp, objs, g)
 }
 
+// missingFromHead keeps the objects none of head h's packs holds, once each: an object directory of links to them.
+func missingFromHead(net string, h chainHead, rp string, objs []string, g gitRun) ([]string, error) {
+	dir, err := os.MkdirTemp(composeDir(net), "plan-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	os.MkdirAll(filepath.Join(dir, "pack"), 0o755)
+	for _, p := range h.packs() {
+		for _, ext := range []string{"pack", "idx"} {
+			if err := os.Link(chainFile(net, p, ext), filepath.Join(dir, "pack", "pack-"+p+"."+ext)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return missingIn(dir, rp, objs, g)
+}
+
 // missingIn keeps the objects the packs of object directory `dir` do not hold, once each.
 func missingIn(dir, rp string, objs []string, g gitRun) ([]string, error) {
 	var in bytes.Buffer
@@ -772,7 +790,10 @@ func composePlan(net, rp, want string, includeTag bool) (*composed, string) {
 	if len(objs) > composeDiffMax {
 		return nil, "over the diff cap"
 	}
-	objs, err = missingFromChain(net, rp, append([]string{want + " "}, objs...), m.git)
+	// Missing from the packs this answer sends, the head's, not from every pack on disk: a step writes its part before
+	// the head that names it, so a miss planned in between counted the part's objects as sent and the client got the
+	// want's commit alone, "did not receive expected object" (oraclebed, t5539 #8).
+	objs, err = missingFromHead(net, h, rp, append([]string{want + " "}, objs...), m.git)
 	if err != nil {
 		return nil, err.Error()
 	}

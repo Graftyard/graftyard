@@ -555,6 +555,28 @@ pub fn local_shard_url(url: &str, evaluation: bool, container: bool) -> Option<&
     (evaluation && !container && loopback).then_some(url)
 }
 
+/// The seam URL one shard object's container calls go to: `base` with `{object}` replaced by the object's name, percent
+/// encoded, so a bed's router gives each object its own `shard-server` and disk, as hosted each object has its own
+/// container (`tests/shardrouter`). A `base` without `{object}` is one server for every object of the script.
+pub fn seam_url(base: &str, object: &str) -> String {
+    let mut enc = String::new();
+    for b in object.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    base.replace("{object}", &enc)
+}
+
+/// Whether every shard object of the script shares one `shard-server` and its disk (`seam_url`). Such a site leases
+/// no pool shards: a pool shard's rehydrate wipes the network's repository, which there is the first shard's too, and
+/// pushes it was validating failed "did not receive expected object" (F285).
+pub fn seam_shares_disk(base: &str) -> bool {
+    !base.contains("{object}")
+}
+
 /// The policy has no `max_instances`, so a shard object starts its container only while its index is under the cap.
 pub fn may_start(shard: u16, count: u16) -> bool {
     shard < count + HOT_POOL

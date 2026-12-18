@@ -2,7 +2,8 @@
 # capbed: BF-86's tenant-caps clause in local workerd, at $0 (`build/BUILD-PLAN.md`, M7-WP14; `decisions/DECISIONS.md`,
 # "`push-caps`"): "one account pushing at 10 times its byte cap while another pushes normally". Three site scripts of
 # the site's own build (test-faults) each serve their `GitShard`s from a local `shard-server` (containers/git/server)
-# through the test-faults `SHARD_URL` seam, since Cloudflare Containers do not run in this orb's local workerd (README).
+# per object, through `tests/shardrouter` and the test-faults `SHARD_URL` seam, since Cloudflare Containers do not
+# run in this orb's local workerd (README).
 # Five edge scripts of the edge's own build (test-faults): 0 to 3 with `PUSH_CAPS` capping account `capa`, 4 with none.
 # `seed.mjs` makes two owners, `capa` and `capb`, each with one repository and a PAT; `driver.py` pushes with real git,
 # capb one 64 KiB push a second throughout, in rounds of base (capb alone), onex (capa at its cap, uncapped edge),
@@ -26,11 +27,14 @@ for w in site edge; do
   fi
 done
 (cd "$root/containers/git/server" && go build -o "$B/shard-server" .) || exit 1
+(cd "$root/tests/shardrouter" && go build -o "$B/shardrouter" .) || exit 1
 ln -sfn "$B/site" "$B/out"
+# Each shard object gets its own shard-server and disk, as hosted each has its own container (`tests/shardrouter`):
+# on one server per site, a pool shard's rehydrate wiped the disk its first shard validated on (F285).
 pids=()
 for s in 0 1 2; do
   mkdir -p "$B/data$s"
-  GRAFT_DATA="$B/data$s" GRAFT_LISTEN="127.0.0.1:$((SP + s))" "$B/shard-server" >"$B/shard$s.log" 2>&1 &
+  "$B/shardrouter" -listen "127.0.0.1:$((SP + s))" -root "$B/data$s" -server "$B/shard-server" >"$B/shard$s.log" 2>&1 &
   pids+=($!)
 done
 python3 - "$B" "$root" "$SP" "$CAP_BYTES" "$CAP_PUSHES" <<'PY'
@@ -57,7 +61,7 @@ for s in sites:
     json.dump({
         "name": s["script"], "main": f"{b}/site.mjs", "compatibility_date": "2026-10-01",
         "vars": {"SITE_ID": str(me), "GRAFTYARD_SITES": json.dumps(sites), "GRAFTYARD_GENESIS": json.dumps(genesis),
-                 "SHARD_URL": f"http://127.0.0.1:{sp + me}"},
+                 "SHARD_URL": f"http://127.0.0.1:{sp + me}/o/{{object}}"},
         "durable_objects": {"bindings": [
             {"name": f"{n}_{t['id']}", "class_name": c, **({} if t["id"] == me else {"script_name": t["script"]})}
             for n, c in classes for t in sites]},

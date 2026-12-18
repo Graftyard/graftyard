@@ -20,6 +20,11 @@ pub(crate) fn respond(c: &Ctx<'_>, r: Reply) -> Result<Response> {
         // Set-Cookie is the one header a reply repeats (a session and a device cookie).
         if *k == "set-cookie" { h.append(k, v)? } else { h.set(k, v)? }
     }
+    // A JSON reply names its type, as `graftyard_wire::finish` gives every REST reply; without it the task list went
+    // out with none, and a proxy that sniffs one in made the L0-11 byte diff flip (`tests/oraclebed`).
+    if matches!(r.body, Body::Json(_)) && r.header("content-type").is_none() {
+        h.set("content-type", "application/json; charset=utf-8")?;
+    }
     let resp = match r.body {
         Body::Json(v) => Response::from_bytes(serde_json::to_vec(&v)?)?,
         Body::Bytes(b) => Response::from_bytes(b)?,

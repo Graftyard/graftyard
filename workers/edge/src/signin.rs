@@ -611,8 +611,14 @@ fn first_party(id: &str) -> (&'static str, Vec<graftyard_identity::Url>) {
         Some(F::GhCli) => ("GitHub CLI", lo()),
         Some(F::Gcm) => ("Git Credential Manager", lo()),
         Some(F::VsCode) => ("Visual Studio Code", lo()),
-        Some(F::DesktopProd | F::DesktopDev) => {
+        // Desktop sends no `redirect_uri` and reads the code from any `<scheme>://oauth?code=&state=` it registered; a
+        // release build registers `x-github-desktop-auth` and a dev build only `x-github-desktop-dev-auth` (desktop
+        // 562197e5, `app/src/main-process/main.ts`, `possibleProtocols`; `app/src/lib/parse-app-url.ts`, F7).
+        Some(F::DesktopProd) => {
             ("GitHub Desktop", vec![graftyard_identity::Url("x-github-desktop-auth://oauth".into())])
+        }
+        Some(F::DesktopDev) => {
+            ("GitHub Desktop", vec![graftyard_identity::Url("x-github-desktop-dev-auth://oauth".into())])
         }
         None => ("", Vec::new()),
     }
@@ -972,5 +978,30 @@ pub(crate) async fn serve(c: &Ctx<'_>, req: &mut Request, method: &Method, segs:
         }
         (Method::Get | Method::Put, ["orgs", org, "two-factor"]) => org_two_factor(c, req, method, org).await,
         _ => Ok(Reply::not_found()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_party;
+    use graftyard_wire::FirstPartyClient as F;
+
+    /// F7: GitHub Desktop sends no `redirect_uri`, so the seeded callback is where the code goes, and a build answers
+    /// only on the scheme it registered: `x-github-desktop-auth` for a release, `x-github-desktop-dev-auth` for a
+    /// build with the dev client id, which is any build made without GitHub's own secret (desktop `app/app-info.ts`,
+    /// `__DEV_SECRETS__`; `app/src/main-process/main.ts`, `possibleProtocols`).
+    #[test]
+    fn each_desktop_client_redirects_to_the_scheme_its_build_registers() {
+        let cb = |c: F| first_party(c.client_id()).1.into_iter().map(|u| u.0.to_string()).collect::<Vec<_>>();
+        assert_eq!(cb(F::DesktopProd), ["x-github-desktop-auth://oauth"]);
+        assert_eq!(cb(F::DesktopDev), ["x-github-desktop-dev-auth://oauth"]);
+        assert!(graftyard_identity::redirect_allowed(
+            &first_party(F::DesktopDev.client_id()).1,
+            "x-github-desktop-dev-auth://oauth"
+        ));
+        assert!(!graftyard_identity::redirect_allowed(
+            &first_party(F::DesktopDev.client_id()).1,
+            "x-github-desktop-auth://oauth"
+        ));
     }
 }

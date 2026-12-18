@@ -881,6 +881,10 @@ impl GitShard {
         let b: Value = req.json().await?;
         let net = NetworkId(DbId(b["network"].as_i64().ok_or("network")?));
         let slots = match path {
+            // A seam whose shard objects share one disk has no pool (`graftyard_git::seam_shares_disk`, F285).
+            "/pool/grant" if graftyard_git::host::shard_url().is_some_and(|u| graftyard_git::seam_shares_disk(&u)) => {
+                Vec::new()
+            }
             "/pool/grant" => {
                 let owner = b["owner"].as_u64().ok_or("owner")?;
                 let want = b["want"].as_u64().ok_or("want")?.min(u64::from(graftyard_git::FANOUT_MAX)) as u8;

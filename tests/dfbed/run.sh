@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# dfbed: `detail-fanout` in local workerd, at $0 (`decisions/DECISIONS.md`, "`detail-fanout`"). Three site scripts of the
-# site's own build (test-faults), each serving its `GitShard`s from one local `shard-server` (containers/git/server)
-# through the test-faults `SHARD_URL` seam, as tests/capbed does, and one edge script of the edge's own build
-# (test-faults). `seed.mjs` (capbed's) makes owner `capa` with repository `r` and a PAT; `driver.py` pushes `main`
-# with git, asks the repository leader for k (`/bench_seed {"fanout": K}`), then makes REST ref writes as BF-62's load
-# does (`POST git/refs` at main, `POST git/trees` and `git/commits`, `PATCH git/refs` to that commit) and races pairs
-# of PATCHes from one old tip to two new commits. Every shard object of a site shares its site's shard-server, so the
-# spread is counted per shard object, from the first shard's test-faults `fanoutFwd` lines in workerd's log.
-# Pass (the driver's docstring): REST ref writes reach at least two pool shards, their forwards come back (409 or
-# 503) under 10%, no race lets both writes of a pair apply, and workerd logs no wasm trap.
+# dfbed: `detail-fanout` in local workerd, at $0 (`decisions/DECISIONS.md`, "`detail-fanout`"). Three site scripts of
+# the site's own build (test-faults), each serving each `GitShard` from its own local `shard-server`
+# (containers/git/server) through `tests/shardrouter` and the test-faults `SHARD_URL` seam, as tests/capbed does, and
+# one edge script of the edge's own build (test-faults). `seed.mjs` (capbed's) makes owner `capa` with repository `r`
+# and a PAT; `driver.py` pushes `main` with git, asks the repository leader for k (`/bench_seed {"fanout": K}`), then
+# makes REST ref writes as BF-62's load does (`POST git/refs` at main, `POST git/trees` and `git/commits`, `PATCH
+# git/refs` to that commit) and races pairs of PATCHes from one old tip to two new commits. The spread is counted per
+# shard object, from the first shard's test-faults `fanoutFwd` lines in workerd's log. Pass (the driver's docstring):
+# REST ref writes reach at least two pool shards, their forwards come back (409 or 503) under 10%, no race lets both
+# writes of a pair apply, and workerd logs no wasm trap.
 #   bash tests/dfbed/run.sh                 # build, serve, seed, drive, stop
 #   B=<dir> bash tests/dfbed/run.sh         # reuse builds in <dir>/{site,edge}
 # Needs worker-build, go, git, python3 and tests/m0's wrangler. Run from the repository root.
@@ -25,13 +25,14 @@ for w in site edge; do
   fi
 done
 (cd "$root/containers/git/server" && go build -o "$B/shard-server" .) || exit 1
+(cd "$root/tests/shardrouter" && go build -o "$B/shardrouter" .) || exit 1
 ln -sfn "$B/site" "$B/out"
 # Each run seeds from nothing: the members' storage and the shard servers' disks of an earlier run go.
 rm -rf "$B/state" "$B"/data[012]
 pids=()
 for s in 0 1 2; do
   mkdir -p "$B/data$s"
-  GRAFT_DATA="$B/data$s" GRAFT_LISTEN="127.0.0.1:$((SP + s))" "$B/shard-server" >"$B/shard$s.log" 2>&1 &
+  "$B/shardrouter" -listen "127.0.0.1:$((SP + s))" -root "$B/data$s" -server "$B/shard-server" >"$B/shard$s.log" 2>&1 &
   pids+=($!)
 done
 python3 - "$B" "$root" "$SP" <<'PY'
@@ -55,7 +56,7 @@ for s in sites:
     json.dump({
         "name": s["script"], "main": f"{b}/site.mjs", "compatibility_date": "2026-10-01",
         "vars": {"SITE_ID": str(me), "GRAFTYARD_SITES": json.dumps(sites), "GRAFTYARD_GENESIS": json.dumps(genesis),
-                 "SHARD_URL": f"http://127.0.0.1:{sp + me}"},
+                 "SHARD_URL": f"http://127.0.0.1:{sp + me}/o/{{object}}"},
         "durable_objects": {"bindings": [
             {"name": f"{n}_{t['id']}", "class_name": c, **({} if t["id"] == me else {"script_name": t["script"]})}
             for n, c in classes for t in sites]},

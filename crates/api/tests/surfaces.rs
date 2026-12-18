@@ -4477,6 +4477,8 @@ tagger Junio C Hamano <gitster@pobox.com> 1401300269 -0700\n\nGit 2.0\n";
     assert_eq!((one.status, one.value()["object"]["sha"].as_str().unwrap()), (200, oid(1).hex().as_str()));
     assert_eq!(one.value()["node_id"], graftyard_git::pack::b64::encode(b"03:Ref7:refs/heads/main"));
     assert_eq!(g::get_ref(&r, "heads/nope").status, 404);
+    // Octokit's `git.getRef` sends the ref as one percent-encoded segment.
+    assert_eq!(g::get_ref(&r, "heads%2Fmain").value()["ref"], "refs/heads/main");
     let names = |p: &str| -> Vec<String> {
         g::matching_refs(&r, p)
             .value()
@@ -4488,6 +4490,7 @@ tagger Junio C Hamano <gitster@pobox.com> 1401300269 -0700\n\nGit 2.0\n";
     };
     assert_eq!(names("heads/main"), ["refs/heads/main", "refs/heads/main2"]);
     assert_eq!(names("heads/feature"), ["refs/heads/feature/a"]);
+    assert_eq!(names("heads%2Ffeature"), ["refs/heads/feature/a"]);
     assert_eq!(names("heads/nope"), Vec::<String>::new());
     for (case, path, reply) in [
         ("git-commit", "/repos/{owner}/{repo}/git/commits/{commit_sha}", &commit),

@@ -1015,3 +1015,38 @@ func TestBaseFlagRebuildsTheChainOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("the new base is missing: %v", err)
 	}
 }
+
+// A step writes its part into the chain's directory before it writes the head that names it. A miss planned in between
+// reads the old head, so the want's own pack must hold every object the old head's packs lack, the new part's among
+// them: answered against every pack on disk, a depth-1 clone soon after a push got the commit alone and failed "did
+// not receive expected object" (oraclebed, t5539 #8).
+func TestAMissDuringAStepCountsOnlyTheHeadsPacks(t *testing.T) {
+	s := serve(t)
+	call(t, s, "POST", "/init?net=7")
+	wt := t.TempDir()
+	history(t, wt, 10, 20, 2)
+	pushTip(t, wt)
+	compose(t, s.URL, "&start=1")
+	old, _ := os.ReadFile(filepath.Join(composeDir("7"), "head.json"))
+	commit(t, wt, map[string]string{"d/new.txt": "new\n"})
+	tip := pushTip(t, wt)
+	compose(t, s.URL, "")
+	// The step's part is on disk; the head is the one before it, as between the step's pack and its head.
+	if err := os.WriteFile(filepath.Join(composeDir("7"), "head.json"), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	up := s.URL + "/upload-pack?net=7"
+	r, b := uploadV2(t, up, fetchBody(tip))
+	if c := r.Header.Get("x-graft-compose"); c != "composed" {
+		t.Fatalf("x-graft-compose %q", c)
+	}
+	cloneInto(t, b, tip, run(t, wt, "", "rev-parse", "HEAD^{tree}"))
+	r, b = tailAnswer(t, up, fetchBody(tip))
+	if r.Header.Get("x-graft-compose") != "tail" {
+		t.Fatalf("tail=1 answered %d %q", r.StatusCode, r.Header.Get("x-graft-compose"))
+	}
+	_, c := uploadV2(t, up, fetchBody(tip))
+	if !bytes.Equal(b, c) {
+		t.Fatalf("the tail answer differs from the composed one")
+	}
+}

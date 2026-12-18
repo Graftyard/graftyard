@@ -34,7 +34,10 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../.."))
 OWNER = os.environ.get("BYTEDIFF_OWNER", "wp6")
 REPOS = os.environ.get("BYTEDIFF_REPOS", "wp6j wp3m main").split()
 VOLATILE = {"x-github-request-id", "date", "cf-ray", "server-timing", "report-to", "nel", "server", "alt-svc",
-            "cf-cache-status", "content-length", "x-graft-timing"}
+            "cf-cache-status", "content-length", "x-graft-timing",
+            # A test-faults edge's per-request instruments (`workers/edge/src/api.rs`), which a product edge never sends:
+            # which members a read tried, its trace, the shard's timing and the isolate (`tests/oraclebed`).
+            "x-graft-spread", "x-graft-trace", "x-graft-shard-timing", "x-graft-rate-isolate"}
 
 
 def redact(s):
