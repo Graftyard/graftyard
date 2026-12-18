@@ -1,0 +1,52 @@
+bed up on 8794 in /tmp/f302bed/PD
+seeded cw/r (repo 65536), install account 1
+KEEP: dev pid 490708
+seeded reader cw2, issue #1 with comment 131072, label plain
+info-refs-upload: base 200 retry-after - | head 200 retry-after - | identical | 000eversion 2 001bagent=git/graftyard-m1 0013ls-refs=unborn 0027fetch=shallow wa
+ls-refs: base 200 retry-after - | head 200 retry-after - | identical | 0000
+fetch: base 503 retry-after 2 | head 503 retry-after 2 | identical | git cache: 503 this object has no container 
+info-refs-receive: base 200 retry-after - | head 200 retry-after - | identical | 001f# service=git-receive-pack 000000f40000000000000000000000000000000000000000 
+rest-repo: base 200 retry-after - | head 200 retry-after - | identical | {"allow_auto_merge":false,"allow_forking":false,"allow_merge_commit":true,"allow
+rest-pulls: base 200 retry-after - | head 200 retry-after - | identical | []
+rest-pull-1: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issues: base 200 retry-after - | head 200 retry-after - | identical | [{"assignee":null,"assignees":[],"author_association":"OWNER","body":null,"close
+rest-issue-1: base 200 retry-after - | head 200 retry-after - | identical | {"assignee":null,"assignees":[],"author_association":"OWNER","body":null,"closed
+rest-issue-comment: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-comments: base 200 retry-after - | head 200 retry-after - | identical | [{"author_association":"OWNER","body":"by the owner","created_at":"2026-12-18T09
+rest-issue-events: base 200 retry-after - | head 200 retry-after - | identical | []
+rest-issue-1-labels: base 200 retry-after - | head 200 retry-after - | identical | []
+rest-issue-1-events: base 200 retry-after - | head 200 retry-after - | identical | []
+rest-issue-1-timeline: base 200 retry-after - | head 200 retry-after - | identical | [{"actor":{"avatar_url":"https://cw.example/identicons/cw.png","events_url":"htt
+rest-issue-comment-1: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-event-1: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-1-patch-title: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-1-patch-two: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-comment-1-edit: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-comment-1-delete: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-1-lock: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-1-unlock: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-1-assignee: base 204 retry-after - | head 204 retry-after - | identical | 
+rest-label-get: base 200 retry-after - | head 200 retry-after - | identical | {"archived_at":null,"archived_by":null,"color":"ededed","default":false,"descrip
+rest-label-missing: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-label-update: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-label-delete-missing: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-label-delete-reader: base 403 retry-after - | head 403 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest/issues
+rest-issue-comment-delete-reader: base 403 retry-after - | head 403 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest/issues
+rest-repo-assignee: base 204 retry-after - | head 204 retry-after - | identical | 
+rest-repo-assignee-reader: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-milestones: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-milestone-1: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-milestone-create: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-milestone-delete: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+rest-issue-1-patch-milestone: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest","mess
+app-access-tokens: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest/apps/a
+app-org-installation: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest/apps/a
+app-repo-installation: base 404 retry-after - | head 404 retry-after - | identical | {"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest/apps/a
+rest-label-write: base 201 retry-after - | head 201 retry-after - | identical | {"archived_at":null,"archived_by":null,"color":"ffffff","default":false,"descrip
+graphql: base 200 retry-after - | head 200 retry-after - | identical | {"data":{"repository":{"name":"r"}}}
+graphql-milestones: base 200 retry-after - | head 200 retry-after - | identical | {"errors":[{"message":"Field 'milestones' doesn't exist on type 'Repository'","p
+graphql-milestone-1: base 200 retry-after - | head 200 retry-after - | identical | {"errors":[{"message":"Field 'milestone' doesn't exist on type 'Repository'","pa
+graphql-update-issue: base 200 retry-after - | head 200 retry-after - | identical | {"errors":[{"message":"a mutation runs through plan","type":"unsupported"}]}
+graphql-create-issue-milestone: base 200 retry-after - | head 200 retry-after - | identical | {"data":{"createIssue":null},"errors":[{"message":"milestoneId is not served","p
+graphql-item-milestones: base 200 retry-after - | head 200 retry-after - | identical | {"data":{"repository":{"issues":{"nodes":[{"milestone":null,"number":1}]},"pullR
+47 request pairs, 0 unexpected differences

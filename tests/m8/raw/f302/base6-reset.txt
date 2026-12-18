@@ -1,0 +1,112 @@
+edge 0 advertisement 200
+edge 0 setup write: 404 in 332 ms; depth before the commit 3
+  server-timing: auth;dur=72, resolve;dur=116, authz;dur=0, tier;dur=140, logins;dur=2, rcread;dur=6, rcshare;dur=0, rcwait;dur=0, total;dur=295
+  spread: 72 tokens:750 F0:72:ok call:ok; 71 names:174 F0:71:ok call:ok; 72 names:438 F0:72:ok call:ok; 79 names:174 F0:79:ok call:ok; 115 authz:7000001 F1:115:ok use; 86 names:24 F0:86:ok call:ok; 85 authz:1 overlap leader:ok; 140 repo:65536 F1:140:ok use
+    d1 + -35..  57  s1 /status      repo:65536#1#f1 200
+    d1 +  29..  91  s0 /read        tokens:750#1#f0 200
+    d1 +  29..  92  s0 /read        names:174#1#f0 200
+    d1 +  29..  92  s0 /read        names:438#1#f0 200
+    d1 +  29.. 104  s0 /read        names:174#1#f0 200
+    d1 +  34.. 137  s1 /read        authz:7000001#1#f1 200
+    d2 + 154.. 230  s0 /read        names:24#1#f0 200
+    d2 + 154.. 232  s0 /read        authz:1#1#f0 200
+    d2 + 154.. 283  s1 /read        repo:65536#1#f1 200
+    d2 + 164.. 353  s2 /read        authz:1#1#f2 200
+    d3 + 321.. 414  s1 /status      authz:7000001#1#f1 200
+edge 0 warm write: 404 in 277 ms; depth before the commit 3
+  server-timing: auth;dur=70, resolve;dur=104, authz;dur=0, tier;dur=106, logins;dur=0, rcread;dur=6, rcshare;dur=0, rcwait;dur=0, total;dur=268
+  spread: 70 tokens:750 F0:69:ok call:ok; 70 names:174 F0:70:ok call:ok; 71 names:438 F0:71:ok call:ok; 78 names:174 F0:78:ok call:ok; 103 authz:7000001 F1:103:ok use; 69 names:24 F0:68:ok call:ok; 106 repo:65536 F1:106:ok use; 159 authz:1 F2:159:ok use
+    d1 +   7..  70  s0 /read        tokens:750#1#f0 200
+    d1 +   7..  71  s0 /read        names:174#1#f0 200
+    d1 +   8..  71  s0 /read        names:438#1#f0 200
+    d1 +   8..  81  s0 /read        names:174#1#f0 200
+    d1 +   8.. 106  s1 /read        authz:7000001#1#f1 200
+    d2 + 114.. 211  s1 /read        repo:65536#1#f1 200
+    d2 + 115.. 177  s0 /read        names:24#1#f0 200
+    d2 + 115.. 271  s2 /read        authz:1#1#f2 200
+    d3 + 274.. 426  s2 /status      authz:1#1#f2 200
+edge 1 first write after reset: 404 in 883 ms; depth before the commit 9
+  server-timing: auth;dur=168, resolve;dur=337, authz;dur=0, tier;dur=534, logins;dur=0, rcread;dur=6, rcshare;dur=0, rcwait;dur=0, total;dur=872
+  spread: 91 tokens:750 F0:91:ok call:ok; 91 names:438 F0:91:ok call:ok; 77 names:174 F0:77:ok call:ok; 168 names:174 F0:64:ok call:ok; 77 authz:7000001 overlap leader:ok; 104 names:24 F0:104:ok call:ok; 104 authz:1 overlap leader:ok; 345 repo:65536 F2:179:nl F0:68:nl F1:97:nl elect; 534 repo:65536 F1:111:ok use
+    d1 +   6..  88  s0 /read        tokens:750#1#f0 200
+    d1 +   6..  89  s0 /read        names:438#1#f0 200
+    d2 +  97.. 170  s0 /read        names:174#1#f0 200
+    d3 + 201.. 263  s0 /read        names:174#1#f0 200
+    d4 + 268.. 337  s0 /read        authz:7000001#1#f0 200
+    d4 + 268.. 429  s2 /read        authz:7000001#1#f2 200
+    d5 + 357.. 441  s0 /read        names:24#1#f0 200
+    d5 + 357.. 442  s0 /read        authz:1#1#f0 200
+    d5 + 357.. 524  s2 /read        authz:1#1#f2 200
+    d5 + 359.. 515  s2 /read        repo:65536#1#f2 200
+    d6 + 523.. 587  s0 /read        repo:65536#1#f0 200
+    d7 + 591.. 684  s1 /read        repo:65536#1#f1 200
+    d8 + 691.. 762  s0 /read        repo:65536#1#f0 200
+    d9 + 765.. 868  s1 /read        repo:65536#1#f1 200
+edge 2 first write after reset: 404 in 989 ms; depth before the commit 9
+  server-timing: auth;dur=186, resolve;dur=368, authz;dur=0, tier;dur=589, logins;dur=0, rcread;dur=6, rcshare;dur=0, rcwait;dur=0, total;dur=961
+  spread: 108 tokens:750 F0:108:ok call:ok; 105 names:438 F0:105:ok call:ok; 78 names:174 F0:78:ok call:ok; 170 names:174 F0:66:ok call:ok; 93 authz:7000001 overlap leader:ok; 102 names:24 F0:102:ok call:ok; 103 authz:1 overlap leader:ok; 342 repo:65536 F2:179:nl F0:66:nl F1:97:nl elect; 589 repo:65536 F2:167:ok use
+    d1 +  24.. 116  s0 /read        tokens:750#1#f0 200
+    d1 +  24.. 118  s0 /read        names:438#1#f0 200
+    d2 + 129.. 202  s0 /read        names:174#1#f0 200
+    d3 + 233.. 295  s0 /read        names:174#1#f0 200
+    d4 + 299.. 384  s0 /read        authz:7000001#1#f0 200
+    d4 + 299.. 463  s2 /read        authz:7000001#1#f2 200
+    d5 + 408.. 488  s0 /read        names:24#1#f0 200
+    d5 + 408.. 489  s0 /read        authz:1#1#f0 200
+    d5 + 408.. 572  s2 /read        authz:1#1#f2 200
+    d5 + 409.. 565  s2 /read        repo:65536#1#f2 200
+    d6 + 571.. 633  s0 /read        repo:65536#1#f0 200
+    d7 + 637.. 730  s1 /read        repo:65536#1#f1 200
+    d8 + 734.. 807  s0 /read        repo:65536#1#f0 200
+    d9 + 813.. 974  s2 /read        repo:65536#1#f2 200
+edge 3 first write after reset: 404 in 886 ms; depth before the commit 9
+  server-timing: auth;dur=174, resolve;dur=335, authz;dur=0, tier;dur=534, logins;dur=0, rcread;dur=6, rcshare;dur=0, rcwait;dur=0, total;dur=870
+  spread: 91 tokens:750 F0:91:ok call:ok; 91 names:438 F0:91:ok call:ok; 82 names:174 F0:82:ok call:ok; 167 names:174 F0:65:ok call:ok; 76 authz:7000001 overlap leader:ok; 138 names:24 F0:138:ok call:ok; 138 authz:1 overlap leader:ok; 349 repo:65536 F0:74:nl F1:113:nl F2:162:nl elect; 534 repo:65536 F1:107:ok use
+    d1 +  10..  92  s0 /read        tokens:750#1#f0 200
+    d1 +  10..  93  s0 /read        names:438#1#f0 200
+    d2 + 101.. 178  s0 /read        names:174#1#f0 200
+    d3 + 203.. 265  s0 /read        names:174#1#f0 200
+    d4 + 271.. 341  s0 /read        authz:7000001#1#f0 200
+    d4 + 272.. 371  s1 /read        authz:7000001#1#f1 200
+    d5 + 346.. 410  s0 /read        repo:65536#1#f0 200
+    d5 + 347.. 466  s0 /read        names:24#1#f0 200
+    d5 + 347.. 467  s0 /read        authz:1#1#f0 200
+    d5 + 347.. 510  s2 /read        authz:1#1#f2 200
+    d6 + 435.. 528  s1 /read        repo:65536#1#f1 200
+    d7 + 534.. 687  s2 /read        repo:65536#1#f2 200
+    d8 + 695.. 767  s0 /read        repo:65536#1#f0 200
+    d9 + 772.. 872  s1 /read        repo:65536#1#f1 200
+edge 4 first write after reset: 404 in 903 ms; depth before the commit 9
+  server-timing: auth;dur=170, resolve;dur=345, authz;dur=0, tier;dur=538, logins;dur=0, rcread;dur=6, rcshare;dur=0, rcwait;dur=0, total;dur=884
+  spread: 91 tokens:750 F0:91:ok call:ok; 91 names:438 F0:91:ok call:ok; 79 names:174 F0:79:ok call:ok; 173 names:174 F0:70:ok call:ok; 68 authz:7000001 F0:68:nl leader; 81 authz:7000001 overlap leader:ok; 98 names:24 F0:98:ok call:ok; 98 authz:1 overlap leader:ok; 345 repo:65536 F2:181:nl F0:66:nl F1:98:nl elect; 538 repo:65536 F1:109:ok use
+    d1 +   8..  92  s0 /read        tokens:750#1#f0 200
+    d1 +   9..  93  s0 /read        names:438#1#f0 200
+    d2 + 100.. 173  s0 /read        names:174#1#f0 200
+    d3 + 203.. 266  s0 /read        names:174#1#f0 200
+    d4 + 274.. 336  s0 /read        authz:7000001#1#f0 200
+    d4 + 274.. 350  s0 /read        authz:7000001#1#f0 200
+    d5 + 368.. 537  s2 /read        authz:1#1#f2 200
+    d5 + 369.. 446  s0 /read        names:24#1#f0 200
+    d5 + 369.. 447  s0 /read        authz:1#1#f0 200
+    d5 + 370.. 526  s2 /read        repo:65536#1#f2 200
+    d6 + 535.. 597  s0 /read        repo:65536#1#f0 200
+    d7 + 601.. 696  s1 /read        repo:65536#1#f1 200
+    d8 + 701.. 776  s0 /read        repo:65536#1#f0 200
+    d9 + 783.. 884  s1 /read        repo:65536#1#f1 200
+edge 5 first write after reset: 404 in 962 ms; depth before the commit 9
+  server-timing: auth;dur=169, resolve;dur=356, authz;dur=0, tier;dur=590, logins;dur=0, rcread;dur=6, rcshare;dur=0, rcwait;dur=0, total;dur=947
+  spread: 90 tokens:750 F0:90:ok call:ok; 90 names:438 F0:90:ok call:ok; 79 names:174 F0:79:ok call:ok; 168 names:174 F0:65:ok call:ok; 72 authz:7000001 F0:72:nl leader; 98 authz:7000001 overlap leader:ok; 117 names:24 F0:117:ok call:ok; 116 authz:1 overlap leader:ok; 345 repo:65536 F2:179:nl F0:67:nl F1:99:nl elect; 590 repo:65536 F2:168:ok use
+    d1 +   8..  91  s0 /read        tokens:750#1#f0 200
+    d1 +   8..  92  s0 /read        names:438#1#f0 200
+    d2 +  99.. 172  s0 /read        names:174#1#f0 200
+    d3 + 202.. 264  s0 /read        names:174#1#f0 200
+    d4 + 267.. 330  s0 /read        authz:7000001#1#f0 200
+    d4 + 267.. 360  s0 /read        authz:7000001#1#f0 200
+    d5 + 385.. 547  s2 /read        authz:1#1#f2 200
+    d5 + 386.. 473  s0 /read        names:24#1#f0 200
+    d5 + 386.. 475  s0 /read        authz:1#1#f0 200
+    d5 + 387.. 539  s2 /read        repo:65536#1#f2 200
+    d6 + 543.. 607  s0 /read        repo:65536#1#f0 200
+    d7 + 611.. 704  s1 /read        repo:65536#1#f1 200
+    d8 + 711.. 782  s0 /read        repo:65536#1#f0 200
+    d9 + 787.. 948  s2 /read        repo:65536#1#f2 200

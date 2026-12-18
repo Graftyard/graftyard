@@ -1,0 +1,146 @@
+diff --git a/workers/edge/src/api.rs b/workers/edge/src/api.rs
+index 9df20714e..cf54c0fed 100644
+--- a/workers/edge/src/api.rs
++++ b/workers/edge/src/api.rs
+@@ -1232,7 +1232,7 @@ async fn route(c: &Ctx<'_>, req: &mut Request, host: &Host, e: Endpoint<'_>, m:
+             (Method::Patch | Method::Delete, ["user", "repository_invitations", id]) => {
+                 crate::collab::user_invitation(c, req, Some(id)).await
+             }
+-            _ => rest_repo(c, req, host, p, &query).await,
++            _ => Box::pin(rest_repo(c, req, host, p, &query)).await,
+         },
+         Endpoint::Graphql => graphql_post(c, req, host).await,
+         Endpoint::Uploads(p) => upload(c, req, host, p, &query).await,
+@@ -2941,17 +2941,17 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query:
+     // `resolve` names the same repository and record, and reads again otherwise. Serial, the resolve was a REST
+     // merge's third stage at 500 agents, p50 452 and p99 861 ms (`merge-p99`); with no guess, 15 of 332 merges paid a
+     // front median of 530 ms against 121 (`merge-front`).
+-    let (guess, link) = match (&at, merge_of) {
+-        (graftyard_wire::RepoPath::Name { owner, name }, Some(of)) => {
+-            let (g, link) = crate::merge_guess(c, owner, name).await;
+-            (g.map(|g| (g, of)), link)
+-        }
++    // F302 prototype: every write, not only a merge, takes the guess (this isolate's entries, else the data center's
++    // link entry), so a new isolate's `resolve` starts its login, `Placement` and `Authz` reads at once.
++    let (wguess, link) = match (&at, c.write.get()) {
++        (graftyard_wire::RepoPath::Name { owner, name }, true) => Box::pin(crate::merge_guess(c, owner, name)).await,
+         _ => (None, None),
+     };
++    let guess = wguess.clone().zip(merge_of);
+     let find = async {
+         match &at {
+             graftyard_wire::RepoPath::Name { owner, name } => {
+-                Some(crate::resolve_on(c, owner, name, guess.as_ref().map(|(g, _)| g)).await)
++                Some(crate::resolve_on(c, owner, name, wguess.as_ref()).await)
+             }
+             graftyard_wire::RepoPath::Id(_) => None,
+         }
+@@ -2962,15 +2962,26 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query:
+         let authz = timed(c, "authz_ahead", crate::authz_read_as(c, g.owner, &g.record, false));
+         Some(futures_util::future::join(rows, authz).await)
+     };
+-    if let graftyard_wire::RepoPath::Name { owner, name } = &at {
+-        crate::wake_ahead(c, crate::held_repo(owner, name));
+-    }
+-    let (who, found, ahead) =
+-        futures_util::future::join3(timed(c, "auth", authenticate(c, req)), timed(c, "resolve", find), ahead).await;
++    crate::wake_ahead(c, wguess.clone());
++    // F302 prototype: a write's install `Authz` (read beside `tier` in `read_repo`, held per request) starts with the
++    // front: it is addressed by the genesis record and needs nothing the front reads.
++    let install = async {
++        if c.write.get() {
++            crate::install_authz(c).await;
++        }
++    };
++    // Boxed: inline, the fourth arm took the edge past wasm's 1 MiB stack, as `beside` did.
++    let (who, found, ahead, ()) = Box::pin(futures_util::future::join4(
++        timed(c, "auth", authenticate(c, req)),
++        timed(c, "resolve", find),
++        ahead,
++        install,
++    ))
++    .await;
+     let who = who?;
+     let found = found.transpose()?;
+     if let (Some(u), Some(Ok(Some(r)))) = (link, &found)
+-        && guess.as_ref().map(|(g, _)| g) != Some(r)
++        && wguess.as_ref() != Some(r)
+     {
+         c.ctx.wait_until(crate::colo::put_link(u, r.clone()));
+     }
+diff --git a/workers/edge/src/colo.rs b/workers/edge/src/colo.rs
+index e7bcb0bc4..1d77da13f 100644
+--- a/workers/edge/src/colo.rs
++++ b/workers/edge/src/colo.rs
+@@ -242,6 +242,27 @@ pub(crate) fn link_url(login: &graftyard_identity::LoginKey, name: &graftyard_id
+ /// How long the data center keeps a link guess. A moved or renamed repository costs one read again until it lapses.
+ const LINK_KEEP: Duration = Duration::from_secs(3600);
+ 
++/// F302 prototype: the data center's key for a token's account guess: a SHA-256 of the key version and the stored
++/// token's hash (never the token). Its value is the account the token's row last named, a guess that only lets
++/// `authenticate` start the account read beside the token read; the row read is always made and decides.
++pub(crate) fn token_url(hash: &[u8; 32]) -> String {
++    let mut h = Sha256::new();
++    h.update(b"graftyard-colo-token\0");
++    h.update([KEY_VERSION]);
++    h.update(hash);
++    format!("{ORIGIN}/token/{}", graftyard_lookup::hex(&h.finalize()))
++}
++
++/// The data center's account guess for a token.
++pub(crate) async fn match_token(url: &str) -> Option<i64> {
++    match_text(url).await?.trim().parse().ok()
++}
++
++/// Puts the account a token's row named as its guess.
++pub(crate) async fn put_token(url: String, account: i64) {
++    put_text(url, account.to_string(), LINK_KEEP).await;
++}
++
+ /// The data center's link guess at `url`.
+ pub(crate) async fn match_link(url: &str) -> Option<crate::Repo> {
+     let v: serde_json::Value = serde_json::from_str(&match_text(url).await?).ok()?;
+diff --git a/workers/edge/src/lib.rs b/workers/edge/src/lib.rs
+index 8b34e87e8..a6caf7fea 100644
+--- a/workers/edge/src/lib.rs
++++ b/workers/edge/src/lib.rs
+@@ -2340,7 +2340,9 @@ pub(crate) async fn account_row(
+ /// `Tokens` shard, never a cache, or a `ghs_` token verified offline (`ident::stateless`). The leader re-reads the
+ /// row, or the `jti` row, at `decide` either way.
+ pub(crate) async fn authenticate(c: &Ctx<'_>, req: &Request) -> Result<Option<Principal>> {
+-    let who = authenticate_only(c, req).await?;
++    // Boxed (F302 prototype): its stored-token read grew, and inline in every caller's future the edge trapped on
++    // wasm's 1 MiB stack on every request.
++    let who = Box::pin(authenticate_only(c, req)).await?;
+     // Rate limits count once per request, against the caller found here (`rate::count`): a spent window fails, so
+     // the handler stops and `api::serve` answers the 403.
+     rate::count(c, who.as_ref(), req).await?;
+@@ -2369,7 +2371,15 @@ pub(crate) async fn authenticate_only(c: &Ctx<'_>, req: &Request) -> Result<Opti
+     // F237: the account row's `suspended` comes with it, in the same entry, so a deleted or suspended account's token
+     // is no caller on reads too. A token's account never changes, so once this isolate has seen the token both rows
+     // are read at once; only its first read here waits for the token row to name the account.
+-    let known = rcache::last(&rcache::TOKENS, &hash).map(|r| r.account);
++    let held = rcache::last(&rcache::TOKENS, &hash).map(|r| r.account);
++    // F302 prototype: a write on an isolate that never saw the token takes the data center's account guess, so the
++    // account read starts beside the token read; the guess is kept only if the row names the same account.
++    let colo_url = (held.is_none() && !colo_off(c)).then(|| colo::token_url(&hash));
++    let guessed = match &colo_url {
++        Some(u) if c.write.get() => Box::pin(colo::match_token(u)).await,
++        _ => None,
++    };
++    let known = held.or(guessed);
+     let read = async {
+         let token = async {
+             let chain = ChainId::Tokens(tok.shard());
+@@ -2394,6 +2404,11 @@ pub(crate) async fn authenticate_only(c: &Ctx<'_>, req: &Request) -> Result<Opti
+     };
+     let (read_class, decided, alone) = (c.read_class.get(), c.decided.get(), c.leader_reads.get());
+     let row = rcache::through_bound(&rcache::TOKENS, hash, at, read_class, decided, alone, &c.timing, read).await?;
++    if let (Some(u), Some(r)) = (colo_url, row.as_ref())
++        && guessed != Some(r.account)
++    {
++        c.ctx.wait_until(Box::pin(colo::put_token(u, r.account)));
++    }
+     // A `ghr_` only refreshes (`usertok`), and a lapsed token is no caller: `decide` sees no clock. Checked on every
+     // use, so a cached row lapses at its `expires`.
+     let row = row.filter(|r| !r.revoked && !r.suspended && usertok::usable(r.kind, r.expires, now()));

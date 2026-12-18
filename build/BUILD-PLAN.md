@@ -2555,6 +2555,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 | --- | --- | --- | --- |
 | LR-2 | Each item above, by its own gate or its open question's close condition | Each passes, or the operator accepts its gap in `FRAME.md` | Any left with neither |
 
+**Progress (2026-12-18, $0).** F311 is closed: Identity 0x14.12's `RestoreRemove`, with restorebed and vaultbed passing (`decisions/DECISIONS.md`, "`restore-reapply-identity`"). BF-86's SCIM clause counts on the row's Okta evidence, since `name-install` (`2d75cd21c`) writes the two ops the row seeded (F335 (6)). F302's options are compared in `tests/m8/results/m8-wp2-f302-options.md`: the recommendation is (1), a parallel `resolve` on data-center guesses at $0 a month, whose local prototype cut a new isolate's serial member rounds from 9 to 4; it waits on the lead's choice. The rows owing one hosted check are planned as four steps, about $3.20 against stops of $6.50, in `tests/m8/results/m8-wp2-hosted-plan.md`; they wait on the lead's GO.
+
 ### M8-WP3. Security fixes and review
 
 **Build.** F57 (the OIDC client secret wrapped, not plaintext, on the `Authz` chain), F265 (classic tokens' GraphQL mutations scope-checked), F220 to F222 (two-factor enforced on writes, with no admin or collaborator gap), a written threat model, and the fuzzers in `crates/identity/fuzz` run.
