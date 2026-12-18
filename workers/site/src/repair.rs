@@ -127,11 +127,18 @@ async fn archived(h: &Rc<Host<Repo>>, key: &str) -> Result<Vec<Entry>> {
     for s in sites {
         let Some(o) = h.env.bucket(&format!("BUCKET_{}", s.0))?.get(key).execute().await? else { continue };
         let b = o.body().ok_or_else(|| err("no body"))?.bytes().await?;
-        check_archive_header(&b).map_err(|e| err(e.to_string()))?;
-        let (rs, _, _) = decode_archive_some(&b[ARCHIVE_HEADER..]);
-        return rs.into_iter().map(|r| codec::from_bytes::<Entry>(r).map_err(|e| err(e.to_string()))).collect();
+        return archive_entries(&b).map_err(|e| err(format!("{key}: {e}")));
     }
     Err(err(format!("{key} is in no bucket")))
+}
+
+/// The entries of an archive object's bytes, in either format: a stripped row (`ARCHIVE_FORMAT_STRIPPED`, a chain with
+/// GC on at a site with `GRAFTYARD_INLINE_GC`) keeps the entry's index and `at`, which is all `index_at` reads. B0-28's
+/// bed: read as stored rows, every stripped object failed "codec version 252", and no restore past one could run.
+fn archive_entries(b: &[u8]) -> std::result::Result<Vec<Entry>, String> {
+    let format = check_archive_header(b).map_err(|e| e.to_string())?;
+    let (rs, _, _) = decode_archive_some(&b[ARCHIVE_HEADER..]);
+    rs.into_iter().map(|r| git::inline::archived_entry(format, r).map(|(e, _)| e)).collect()
 }
 
 /// The network shard's `/reach` over `targets`: its cursor and the objects it found missing. The network's own
@@ -541,4 +548,48 @@ async fn record_to(h: &Rc<Host<Repo>>, entry: u64, to: Index) -> Result<Value> {
         Some(Err(_)) => json!({ "failed": "member reset" }),
         None => json!({ "failed": "the To did not commit in 10 s" }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use graftyard_git::log_archive::archive_object_in;
+    use graftyard_raft::{EntryBody, LogEntry, Term, TierSet};
+    use graftyard_types::{ChainId, DbId, Digest, RepoId, RequestId, Ulid};
+
+    use super::*;
+
+    /// Both archive formats read back to the same indexes and times: the stored one, and the stripped one whose rows
+    /// begin with the entry's digest and an inline pack's reference.
+    #[test]
+    fn index_at_reads_a_stripped_archive_as_a_stored_one() {
+        let chain = ChainId::Repo(RepoId(DbId(65536)));
+        let rows: Vec<_> = (5..8u64)
+            .map(|i| {
+                let e: Entry = LogEntry {
+                    term: Term(2),
+                    index: Index(i),
+                    prev: Digest([i as u8; 32]),
+                    format: git::repo::REPO_FORMAT_V1,
+                    tiers: TierSet::CORE,
+                    at: Timestamp(1_000 * i),
+                    requests: Default::default(),
+                    extend: None,
+                    body: EntryBody::Events(vec![git::repo::RepoEvent::Refs {
+                        push: RequestId(Ulid(i as u128)),
+                        actor: None,
+                        updates: Vec::new(),
+                        pack: Some(git::PackRef::Inline(format!("PACK {i}").into_bytes())),
+                    }]),
+                };
+                (Index(i), e.at, codec::to_bytes(&e))
+            })
+            .collect();
+        let want: Vec<(u64, u64)> = rows.iter().map(|(i, at, _)| (i.0, at.0)).collect();
+        for stripped in [false, true] {
+            let ((obj, _), inline) = archive_object_in(chain, &rows, stripped).unwrap();
+            assert_eq!(inline.len(), if stripped { 3 } else { 0 });
+            let got: Vec<(u64, u64)> = archive_entries(&obj).unwrap().iter().map(|e| (e.index.0, e.at.0)).collect();
+            assert_eq!(got, want, "stripped: {stripped}");
+        }
+    }
 }
