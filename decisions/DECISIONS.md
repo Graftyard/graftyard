@@ -14422,7 +14422,7 @@ separated; `capa`'s load is under 1% of it.
 
 **Flip.**
 - **More routes.** A client that relies on another route's refusal: add its GHES sentence to `classic_need`.
-- **GraphQL.** A classic token's GraphQL mutations are not scope-checked yet (F265); if one is relied on, map each root field to its REST twin's need, as `WriteScope::graphql_need` does for MCP tokens.
+- **GraphQL.** Built in M8-WP3 (2026-12-18, F265): every mutation the edge serves writes a repository, so a mutation by a classic token stored with named scopes asks `public_repo` or `repo` before any read or commit, and `createRepository` asks `create_need`; a refusal is GitHub's GraphQL `INSUFFICIENT_SCOPES` at 200 with both headers (`usertok::graphql_scope_refusal`). If the edge serves a mutation that writes no repository (a user's or an org's), give it its REST twin's need there.
 - **A PAT settings page.** When it exists it stores the scopes ticked, through the same `scopes_of`.
 
 ### `import-accounts`: an import's accounts are signups the CLI stages, and its `legacy_id` rows for accounts, teams and repositories are one trailing table on the owner's `Authz` chain keyed by archive URL, 2026-12-04

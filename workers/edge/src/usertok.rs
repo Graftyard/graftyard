@@ -245,6 +245,30 @@ pub fn create_need(private: bool, doc: &'static str) -> Need {
     Need { scopes: if private { &["repo"] } else { &["public_repo", "repo"] }, doc }
 }
 
+/// F265: a GraphQL mutation by a classic token stored with named scopes. Every mutation the edge serves writes one
+/// repository, so it asks what a REST write to one asks: `public_repo` or `repo`; a private repository also needs
+/// `repo` to be seen at all (`authorize_read`), and `createRepository` asks `create_need` [doc: GHES 3.22, "Scopes for
+/// OAuth apps", `public_repo`: "read/write access to code ... for public repositories"].
+pub const GRAPHQL_WRITE: Need = Need { scopes: &["public_repo", "repo"], doc: "graphql" };
+
+/// GitHub's GraphQL answer to a token without the scope `field` needs: 200 with an `INSUFFICIENT_SCOPES` error naming
+/// the scope asked and the scopes held, and the same headers as `scope_refusal` [measured on api.github.com by GitHub's
+/// users, `cli/cli#12585` and `community#152306`: status 200, `X-Accepted-OAuth-Scopes`, and this message; unverified
+/// for GHES 3.22]. No `data`: the operation does not run.
+pub fn graphql_scope_refusal(field: &str, need: Need, have: graftyard_identity::ScopeSet, host: &str) -> Reply {
+    let list = |v: &[&str]| v.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
+    let message = format!(
+        "Your token has not been granted the required scopes to execute this query. The '{field}' field requires one \
+         of the following scopes: [{}], but your token has only been granted the: [{}] scopes. Please modify your \
+         token's scopes at: https://{host}/settings/tokens.",
+        list(&need.scopes[..1]),
+        list(&have.names()),
+    );
+    Reply::json(200, json!({ "errors": [{ "type": "INSUFFICIENT_SCOPES", "message": message }] }))
+        .with("x-accepted-oauth-scopes", graftyard_identity::ScopeSet::accepted(need.scopes))
+        .with("x-oauth-scopes", have.header())
+}
+
 /// A push that changes a path under `.github/workflows/` needs `workflow`, as GitHub refuses one from an OAuth app or a
 /// classic token without it [doc: GHES 3.22, "Scopes for OAuth apps", `workflow`]. `paths` are each update's changed
 /// paths (`validate`'s detail).

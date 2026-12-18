@@ -131,15 +131,16 @@ pub async fn create(c: &Ctx<'_>, req: &mut Request, via: Via, body: Value) -> Re
         Ok(s) => s,
         Err(r) => return Ok(r),
     };
-    // M7-WP16: over REST, a classic token stored with named scopes creates a public repository with `public_repo` or
-    // `repo`, and a private one with `repo` (`crate::usertok::create_need`), before the name commits. GraphQL is not
-    // scope-checked yet (`decisions/OPEN-QUESTIONS.md`, F265).
+    // M7-WP16: a classic token stored with named scopes creates a public repository with `public_repo` or `repo`, and a
+    // private one with `repo` (`crate::usertok::create_need`), before the name commits; over GraphQL too (F265), with
+    // GraphQL's refusal.
     let private = settings.visibility != graftyard_identity::Visibility::Public;
     let need = crate::usertok::create_need(private, doc);
-    if !matches!(via, Via::Graphql { .. })
-        && let Some(have) = c.classic.get().filter(|s| !s.allows(need.scopes))
-    {
-        return Ok(crate::usertok::scope_refusal(need, have));
+    if let Some(have) = c.classic.get().filter(|s| !s.allows(need.scopes)) {
+        return Ok(match via {
+            Via::Graphql { .. } => crate::usertok::graphql_scope_refusal("createRepository", need, have, &c.cfg.host),
+            _ => crate::usertok::scope_refusal(need, have),
+        });
     }
     // Managed: repository creations an hour into one owner (`crate::rate::creates_spent`), before its `Authz` write.
     if let Some(r) = crate::rate::creates_spent(c, owner).await {

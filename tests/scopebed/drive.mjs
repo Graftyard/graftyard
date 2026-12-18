@@ -8,6 +8,7 @@
 //   (`GET /orgs/korg/teams`) and write (`POST /orgs/korg/teams`), a key add (`POST /user/keys`), a workflow push (git
 //   receive-pack of a commit adding `.github/workflows/ci.yml`), and a repository delete (`DELETE /repos/korg/r-<t>`,
 //   a repository made for it), then `GET /user` for its `X-OAuth-Scopes`.
+// F265: each token also sends gh's GraphQL `IssueCreate` to the private repository and a public `createRepository`.
 // Each answer is checked against what the token's scopes allow: within them it works (2xx, or the push's `ok`); outside
 // them it is 403 with `X-Accepted-OAuth-Scopes` naming what it needs (a private repository's read is 404, as GHES hides
 // one from a token without `repo`), and a refused push is git's `ng`. `old` reaches everything `repo` did before. The
@@ -164,6 +165,21 @@ const WANT_HEADER = {
   readorg: "read:org", public: "public_repo", repo: "repo",
   all: "admin:org, admin:public_key, delete_repo, repo, workflow", imp: "read:user", old: "repo",
 };
+// F265: whether a public repository's GraphQL create works: `public_repo` or `repo`.
+const MAY_CREATE = { readorg: 0, public: 1, repo: 1, all: 1, imp: 0, old: 1 };
+async function graphql(tok, query, variables) {
+  const r = await fetch(`${F}/api/graphql`, { method: "POST", body: JSON.stringify({ query, variables }), headers: {
+    authorization: `token ${tok}`, "content-type": "application/json", "user-agent": "scopebed", "x-cw-host": "1" } });
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: r.status, json, text, h: (k) => r.headers.get(k) };
+}
+const idOf = async (q) => (await graphql(T.all, q)).json?.data;
+const privId = (await idOf("{ repository(owner: \"korg\", name: \"priv\") { id } }"))?.repository?.id;
+// The org's node id in the legacy spelling, which `NodeId::parse` takes: base64 of `012:Organization<id>`.
+const orgNode = Buffer.from(`012:Organization${ORG}`).toString("base64");
+check(Boolean(privId), `korg/priv's node id over GraphQL: ${privId}`);
 let n = 0;
 for (const [name, tok] of Object.entries(T)) {
   const may = MAY[name];
@@ -204,6 +220,20 @@ for (const [name, tok] of Object.entries(T)) {
   const del = await http("DELETE", `/repos/korg/r-${name}`, { tok });
   if (may[6]) works(del, "repository delete", 204); else refused(del, "delete_repo", "repository delete");
   if (name === "repo") keep("refused_delete", "DELETE", "/repos/{owner}/{repo}", del);
+  // F265: gh's `IssueCreate` mutation, and `createRepository` of a public repository, over GraphQL ask what REST asks:
+  // `public_repo` or `repo`. Refused, GitHub answers 200 with an `INSUFFICIENT_SCOPES` error and the scope headers.
+  const gq = await graphql(tok, "mutation IssueCreate($input: CreateIssueInput!) { createIssue(input: $input) { issue { id } } }",
+    { input: { repositoryId: privId, title: `g ${name}` } });
+  const insufficient = (r) => r.status === 200 && r.json?.errors?.[0]?.type === "INSUFFICIENT_SCOPES" && !r.json?.data
+    && r.h("x-accepted-oauth-scopes") === "public_repo, repo" && r.h("x-oauth-scopes") === WANT_HEADER[name];
+  if (may[1]) check(gq.status === 200 && gq.json?.data?.createIssue?.issue?.id, `${name} GraphQL createIssue: ${gq.text.slice(0, 120)}`);
+  else if (name === "public") check(gq.status === 200 && gq.json?.errors?.[0]?.type === "NOT_FOUND", `${name} GraphQL createIssue hidden: ${gq.text.slice(0, 120)}`);
+  else check(insufficient(gq), `${name} GraphQL createIssue refused: ${gq.status} ${gq.text.slice(0, 160)} [${gq.h("x-accepted-oauth-scopes")}]`);
+  if (name === "readorg") keep("graphql_refused", "POST", "/graphql", gq);
+  const cr = await graphql(tok, "mutation RepositoryCreate($input: CreateRepositoryInput!) { createRepository(input: $input) { repository { id } } }",
+    { input: { name: `g-${name}`, visibility: "PUBLIC", ownerId: orgNode } });
+  if (MAY_CREATE[name]) check(cr.status === 200 && cr.json?.data?.createRepository?.repository?.id, `${name} GraphQL createRepository: ${cr.text.slice(0, 120)}`);
+  else check(insufficient(cr), `${name} GraphQL createRepository refused: ${cr.status} ${cr.text.slice(0, 160)}`);
   const me = await http("GET", "/user", { tok });
   check(me.status === 200 && me.h("x-oauth-scopes") === WANT_HEADER[name],
     `${name} GET /user X-OAuth-Scopes: [${me.h("x-oauth-scopes")}], want [${WANT_HEADER[name]}]`);

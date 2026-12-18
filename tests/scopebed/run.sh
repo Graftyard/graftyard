@@ -34,7 +34,7 @@ d = edit(d, "    return env[`EDGE${n}`].fetch(req);\n",
 open(f"{b}/driver.mjs", "w").write(d)
 r = open(f"{cw}/run.sh").read()
 r = edit(r, '32.12,32.14,18.3"', '32.12,32.14,18.3,17.2,17.6,32.13,20.2,18.12,20.9,32.29"')
-r = edit(r, '"CALL_MS": call_ms[me]}', f'"CALL_MS": call_ms[me], "SHARD_ORIGIN": "http://127.0.0.1:{gp}"}}')
+r = edit(r, '"PING_MS": ping_ms[me]}', f'"PING_MS": ping_ms[me], "SHARD_ORIGIN": "http://127.0.0.1:{gp}"}}')
 r = edit(r, 'here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)', f"here={cw}; root={root}")
 r = edit(r, 'B=${B:-$(mktemp -d)}; cp "$here"/site.mjs "$here"/driver.mjs "$B/"', 'B=${B:-$(mktemp -d)}')
 r = edit(r, 'node "$here/seed.mjs" "$F" cw-bed "$B" || { tail -30 "$B/dev.log"; exit 1; }\n', "")

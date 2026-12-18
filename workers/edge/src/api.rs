@@ -386,7 +386,10 @@ pub(crate) async fn read_new(
     name: &str,
     viewer: Option<&Principal>,
 ) -> Result<std::result::Result<Read, Reply>> {
-    read_repo(c, repo, owner, name, viewer, None, Rows::All, Gate::Readers).await
+    // No read gate: the repository has no settings until `InitRepo` commits, so it reads as private, and a classic
+    // token with `public_repo` alone, which may create a public one, would be hidden from it (F265). The creator
+    // passed `CreateRepo`'s check, and `InitRepo`'s `decide` checks them again.
+    read_repo(c, repo, owner, name, viewer, None, Rows::All, Gate::Invitees).await
 }
 
 /// `o/r` resolved, then its tiers and the owner's `Authz` read through `fresh`. `Ok(Err(reply))` when the repository
@@ -2499,6 +2502,14 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
         let m = r.value()["message"].clone();
         return Ok(Reply::json(r.status, json!({ "message": m, "status": r.status.to_string() })));
     };
+    // F265: a mutation by a classic token stored with named scopes asks what a REST repository write asks, before any
+    // plan or commit. A query asks nothing here: a private repository's read asks `repo` in the read gate.
+    if mutation
+        && let Some(have) = c.classic.get().filter(|s| !s.allows(crate::usertok::GRAPHQL_WRITE.scopes))
+    {
+        let field = gq.roots().ok().and_then(|r| r.into_iter().next()).map(|(f, _)| f).unwrap_or_default();
+        return Ok(crate::usertok::graphql_scope_refusal(&field, crate::usertok::GRAPHQL_WRITE, have, &c.cfg.host));
+    }
     let (owner, name, rd, found) = match found? {
         None => {
             let viewer = match who.actor {

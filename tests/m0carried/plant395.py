@@ -39,8 +39,8 @@ MUTANTS = [
      'need(&["delete_repo"], graftyard_api::repos::DOC_DELETE)', 'need(&["repo"], graftyard_api::repos::DOC_DELETE)',
      EDGE_TEST),
     ("a refusal names the token's own scopes as what it needs", EDGE,
-     '.with("x-accepted-oauth-scopes", graftyard_identity::ScopeSet::accepted(need.scopes))',
-     '.with("x-accepted-oauth-scopes", have.header())', EDGE_TEST),
+     '    Reply::error(403, &message, need.doc)\n        .with("x-accepted-oauth-scopes", graftyard_identity::ScopeSet::accepted(need.scopes))',
+     '    Reply::error(403, &message, need.doc)\n        .with("x-accepted-oauth-scopes", have.header())', EDGE_TEST),
 ]
 
 if __name__ == '__main__':
