@@ -1,0 +1,18 @@
+2026-12-18T22:30:26.610Z ok create private m3-member/g32-223006
+2026-12-18T22:30:30.319Z ok add read-only deploy key
+2026-12-18T22:30:33.401Z ok add write deploy key
+2026-12-18T22:30:34.284Z ok list deploy keys: 2
+2026-12-18T22:30:35.220Z ok the same key again: 422
+2026-12-18T22:30:38.855Z ok clone over SSH, read-only key
+2026-12-18T22:30:41.830Z ok read-only key's push is refused
+2026-12-18T22:30:53.912Z ok clone over SSH, write key
+2026-12-18T22:30:56.889Z ok write key's push
+2026-12-18T22:30:57.357Z ok the push read back over HTTPS
+2026-12-18T22:31:05.694Z ok v0 clone over SSH
+2026-12-18T22:31:15.099Z ok v0 fetch over SSH past 40 local commits
+2026-12-18T22:31:20.213Z ok v0 shallow clone over SSH
+2026-12-18T22:31:21.759Z ok delete the write key
+2026-12-18T22:31:22.990Z ok the deleted key is refused
+2026-12-18T22:31:24.754Z ok the read-only key still reads
+2026-12-18T22:31:26.564Z ok delete the read-only key
+2026-12-18T22:31:26.567Z fails: 0

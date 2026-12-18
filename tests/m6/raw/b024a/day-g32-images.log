@@ -1,0 +1,18 @@
+2026-12-18T22:09:26Z
+head 8e3410b44
+account today: $10.78
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+sha256:6d1dd16a70aea41dd4f004807d08f7ad89c6603db0f22fa78e049379de351a19
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+sha256:aedb012e08d27d9c34168b70b26159acaea0369e8ba3614d51c22728dae33637
+IMG=registry.cloudflare.com/<cf-account-id>/graft-m3f-gitshard@sha256:6d1dd16a70aea41dd4f004807d08f7ad89c6603db0f22fa78e049379de351a19
+SIMG=registry.cloudflare.com/<cf-account-id>/graft-m3f-sshfront@sha256:aedb012e08d27d9c34168b70b26159acaea0369e8ba3614d51c22728dae33637
+2026-12-18T22:10:41Z
+2026-12-18T22:10:41Z
+DONE

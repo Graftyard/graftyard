@@ -37,6 +37,9 @@ place of `keys.graft`. Unmodified gh adds a read-only key and a write key to `ob
 - protocol v0: a clone, a fetch past 40 local commits the edge lacks (3 negotiation rounds), and a shallow clone;
 - after `gh repo deploy-key delete`, the deleted key is refused and the other still reads.
 
+The same steps ran hosted on graft-m3f through `ssh.graftyard.dev` (`tests/m8/hosted/g32-smoke.sh`, 17 of 17,
+2026-12-18; `tests/am1/results/install-m3f.md`, the G32 day).
+
 ### What the oracles found
 
 - **G32's v0 half, built here.** A fetch over SSH without protocol v2 was refused; `graft-sshd` now serves it as the
