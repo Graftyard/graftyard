@@ -1,7 +1,7 @@
 # M8-WP2 hosted step 3: graft-m3f's site day, an hour of pushes and a leader reset
 
-**F171, F172, F173 and F341 close; F318 moves to an m2b vault day; the post-site-day audit that never starts on
-m3f is filed as F377.** The sweep wakes one member per idle chain. A leader's archive alarm stays flat as its stored log
+**F171, F172, F173 and F341 close; F318 moves to an m2b vault day; F377, the post-site-day audit that never starts on
+a test install, is filed and closed as test-install only.** The sweep wakes one member per idle chain. A leader's archive alarm stays flat as its stored log
 grows, at 172 and at 7,026 entries. A leader reset under anonymous reads shed none of the reads around it, and an
 idle install's `Member` rows stayed flat across the day. The export feed wrote 183 objects with no repeat. No round in
 the push hour ran over 10 s, so the feed lease's case was read only from the backstop night (F341's caveat below).
@@ -50,7 +50,7 @@ of about 63 times. On the lead's ruling, F171 closes on this evidence.
 isolate's `Release` view's `SiteRelease` rows, and m3f's view holds none: its release keys are lost, so no
 `SiteRelease` was ever committed there (`install-m3f.md`). A changed fingerprint is the only trigger, so on m3f, and
 on any install whose site days run outside `graft-ops`, no site day starts an audit, and only the backstop covers a
-reset member's lost report. Filed as its own row.
+reset member's lost report. Filed as F377 and closed as test-install only on the lead's ruling: a product install commits `SiteRelease` at genesis and on every `graft-ops` roll, so its site days start the audit; test installs keep the daily backstop.
 
 ## F172: the archive alarm stays flat as the log grows (closed)
 

@@ -51,6 +51,8 @@ Files in `~/.graft-m3f`: `install.toml`, `customer.key` and `release.key` with t
 
 ## Site-day log
 
+A test-install site day (`workers/site/deploy.mjs`, outside `graft-ops`) does not start the export feed's audit: graft-m3f's `Release` view holds no `SiteRelease`, so the feed sees no site day and only its daily backstop re-probes the chains whose reports a reset member lost (F377).
+
 graft-m3f is shared by merge-p99 and rehydrate-batch. A site day resets every member, and a new image or `SHARD_INSTANCE` restarts the shards, so the other thread's run breaks. Before a site day or edge day, read this table. Then add a row, commit, and push it on `main` (or message the other thread if you cannot push), and wait until the other thread's last row says `done`. Add `done` and the new versions when you finish. Short runs that do not deploy need no row.
 
 | Start (UTC) | Thread | What | Site a / b / c, edge | State |
