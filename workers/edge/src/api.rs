@@ -1236,7 +1236,7 @@ async fn route(c: &Ctx<'_>, req: &mut Request, host: &Host, e: Endpoint<'_>, m: 
             (Method::Patch | Method::Delete, ["user", "repository_invitations", id]) => {
                 crate::collab::user_invitation(c, req, Some(id)).await
             }
-            _ => rest_repo(c, req, host, p, &query).await,
+            _ => Box::pin(rest_repo(c, req, host, p, &query)).await,
         },
         Endpoint::Graphql => graphql_post(c, req, host).await,
         Endpoint::Uploads(p) => upload(c, req, host, p, &query).await,
@@ -2472,15 +2472,23 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
     if c.write.get() {
         c.owner_authz.replace(Some(Vec::new()));
     }
+    // `colo-resolve` (F302): a mutation by name takes the guess `rest_repo`'s writes take, this isolate's entries,
+    // else the data center's link entry, so a new isolate's `resolve` starts its reads at once.
+    let (guess, link) = match (&target, c.write.get()) {
+        (Some(graphql::Target::Name { owner, name }), true) => Box::pin(crate::merge_guess(c, owner, name)).await,
+        _ => (None, None),
+    };
     // The caller's token and the repository are read at once: neither read needs the other.
     let find = async {
         match &target {
             None => Ok::<_, Error>(None),
-            Some(graphql::Target::Name { owner, name }) => Ok(Some(match resolve(c, owner, name).await? {
-                Ok(Some(repo)) => Ok((owner.clone(), name.clone(), repo, None, None)),
-                Ok(None) => Err(None),
-                Err(e) => Err(Some(e)),
-            })),
+            Some(graphql::Target::Name { owner, name }) => {
+                Ok(Some(match crate::resolve_on(c, owner, name, guess.as_ref()).await? {
+                    Ok(Some(repo)) => Ok((owner.clone(), name.clone(), repo, None, None)),
+                    Ok(None) => Err(None),
+                    Err(e) => Err(Some(e)),
+                }))
+            }
             // A node id names the repository by id: it is resolved once, by `repo_named`, not again by its name. A
             // merge's tier read needs only the repository, so it runs alongside the name's reads.
             Some(graphql::Target::Id(id)) => {
@@ -2501,11 +2509,26 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
             }
         }
     };
-    if let Some(graphql::Target::Name { owner, name }) = &target {
-        crate::wake_ahead(c, crate::held_repo(owner, name));
+    crate::wake_ahead(c, guess.clone());
+    // `colo-resolve`: a mutation's install `Authz`, which `read_repo` reads beside `tier`, starts with the front: it is
+    // addressed by the genesis record and needs nothing the front reads.
+    let install = async {
+        if c.write.get() {
+            crate::install_authz(c).await;
+        }
+    };
+    // Boxed: inline, the third arm took the edge past wasm's 1 MiB stack, as `rest_repo`'s did.
+    let (who, found, ()) = Box::pin(futures_util::future::join3(
+        timed(c, "auth", authenticate(c, req)),
+        timed(c, "resolve", find),
+        install,
+    ))
+    .await;
+    if let (Some(u), Ok(Some(Ok((_, _, r, _, _))))) = (link, &found)
+        && guess.as_ref() != Some(r)
+    {
+        c.ctx.wait_until(crate::colo::put_link(u, r.clone()));
     }
-    let (who, found) =
-        futures_util::future::join(timed(c, "auth", authenticate(c, req)), timed(c, "resolve", find)).await;
     let Some(who) = who? else {
         let r = crate::refused(c);
         let m = r.value()["message"].clone();
@@ -2969,17 +2992,17 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
     // `resolve` names the same repository and record, and reads again otherwise. Serial, the resolve was a REST
     // merge's third stage at 500 agents, p50 452 and p99 861 ms (`merge-p99`); with no guess, 15 of 332 merges paid a
     // front median of 530 ms against 121 (`merge-front`).
-    let (guess, link) = match (&at, merge_of) {
-        (graftyard_wire::RepoPath::Name { owner, name }, Some(of)) => {
-            let (g, link) = crate::merge_guess(c, owner, name).await;
-            (g.map(|g| (g, of)), link)
-        }
+    // `colo-resolve` (F302): every write, not only a merge, takes the guess (this isolate's entries, else the data center's
+    // link entry), so a new isolate's `resolve` starts its login, `Placement` and `Authz` reads at once.
+    let (wguess, link) = match (&at, c.write.get()) {
+        (graftyard_wire::RepoPath::Name { owner, name }, true) => Box::pin(crate::merge_guess(c, owner, name)).await,
         _ => (None, None),
     };
+    let guess = wguess.clone().zip(merge_of);
     let find = async {
         match &at {
             graftyard_wire::RepoPath::Name { owner, name } => {
-                Some(crate::resolve_on(c, owner, name, guess.as_ref().map(|(g, _)| g)).await)
+                Some(crate::resolve_on(c, owner, name, wguess.as_ref()).await)
             }
             graftyard_wire::RepoPath::Id(_) => None,
         }
@@ -2990,15 +3013,26 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
         let authz = timed(c, "authz_ahead", crate::authz_read_as(c, g.owner, &g.record, false));
         Some(futures_util::future::join(rows, authz).await)
     };
-    if let graftyard_wire::RepoPath::Name { owner, name } = &at {
-        crate::wake_ahead(c, crate::held_repo(owner, name));
-    }
-    let (who, found, ahead) =
-        futures_util::future::join3(timed(c, "auth", authenticate(c, req)), timed(c, "resolve", find), ahead).await;
+    crate::wake_ahead(c, wguess.clone());
+    // `colo-resolve`: a write's install `Authz` (read beside `tier` in `read_repo`, held per request) starts with the
+    // front: it is addressed by the genesis record and needs nothing the front reads.
+    let install = async {
+        if c.write.get() {
+            crate::install_authz(c).await;
+        }
+    };
+    // Boxed: inline, the fourth arm took the edge past wasm's 1 MiB stack, as `beside` did.
+    let (who, found, ahead, ()) = Box::pin(futures_util::future::join4(
+        timed(c, "auth", authenticate(c, req)),
+        timed(c, "resolve", find),
+        ahead,
+        install,
+    ))
+    .await;
     let who = who?;
     let found = found.transpose()?;
     if let (Some(u), Some(Ok(Some(r)))) = (link, &found)
-        && guess.as_ref().map(|(g, _)| g) != Some(r)
+        && wguess.as_ref() != Some(r)
     {
         c.ctx.wait_until(crate::colo::put_link(u, r.clone()));
     }

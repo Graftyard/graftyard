@@ -242,6 +242,27 @@ pub(crate) fn link_url(login: &graftyard_identity::LoginKey, name: &graftyard_id
 /// How long the data center keeps a link guess. A moved or renamed repository costs one read again until it lapses.
 const LINK_KEEP: Duration = Duration::from_secs(3600);
 
+/// `colo-resolve` (F302): the data center's key for a token's account guess: a SHA-256 of the key version and the stored
+/// token's hash (never the token). Its value is the account the token's row last named, a guess that only lets
+/// `authenticate` start the account read beside the token read; the row read is always made and decides.
+pub(crate) fn token_url(hash: &[u8; 32]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"graftyard-colo-token\0");
+    h.update([KEY_VERSION]);
+    h.update(hash);
+    format!("{ORIGIN}/token/{}", graftyard_lookup::hex(&h.finalize()))
+}
+
+/// The data center's account guess for a token.
+pub(crate) async fn match_token(url: &str) -> Option<i64> {
+    match_text(url).await?.trim().parse().ok()
+}
+
+/// Puts the account a token's row named as its guess.
+pub(crate) async fn put_token(url: String, account: i64) {
+    put_text(url, account.to_string(), LINK_KEEP).await;
+}
+
 /// The data center's link guess at `url`.
 pub(crate) async fn match_link(url: &str) -> Option<crate::Repo> {
     let v: serde_json::Value = serde_json::from_str(&match_text(url).await?).ok()?;

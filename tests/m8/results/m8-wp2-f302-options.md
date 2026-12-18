@@ -1,6 +1,6 @@
 # M8-WP2: F302, which option gets the first write after idle under 2 s
 
-**Choice brought to the lead: option (1), a parallel `resolve` on data-center guesses.** It costs $0 a month at any
+**The lead chose (1) on 2026-12-18, and it is built (`decisions/DECISIONS.md`, "`colo-resolve`"), with the GraphQL path, a native test and plant 491; its cold-write row rides step 2.** Choice brought to the lead: option (1), a parallel `resolve` on data-center guesses. It costs $0 a month at any
 install size, about 2 to 3 agent days to build from the prototype, and one hosted cold-write row of about $0.10 under
 the lead's GO. On run 11's stage times it projects 1.6 to 1.8 s at the client; on run 12's, 2.0 to 2.3 s, at the 90%
 line (2.2 s). A warm isolate cannot be pinned on Workers, and keeping members awake instead costs $750 to $2,500 a month

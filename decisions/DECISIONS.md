@@ -17615,3 +17615,48 @@ At 64 a shard, the queue's line on this row would have held from about 12:25, so
 **Evidence.** [measured, native, $0] `crates/identity/tests/wp3.rs`, `a_plaintext_oidc_secret_is_refused_and_one_committed_before_still_replays`: a bare `Oidc` is refused `BadRecord` at format 2, `OidcWith` commits at 0x12.29, the fold holds no plaintext secret, every entry verifies on a fresh follower, and a bare `Oidc` event passes `check` and applies. It fails with the refusal removed. `crates/git/tests/wire_tags.golden`, `InstanceAuth 6 OidcWith`. `bash tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` on the edge's own wasm: the OIDC `PUT` without a token, `/login/oidc` and its callback answer 401, 503 and 503, never a 500 or a trap.
 
 **Flip.** If an IdP needs a secret over what `graft-ops`' `/wrap` takes, or a client authenticates with `private_key_jwt` instead, the config holds a wrapped key and the edge signs the assertion; the format then takes a new variant.
+
+### `colo-resolve`: a write on a new isolate starts its identity reads at once on data-center guesses, 2026-12-18
+
+**Status.** The lead's GO for F302's option (1) (T-01a17bda, 2026-12-18), built at $0 on branch `f302-colo` from the
+M8-WP2 prototype (`tests/m8/raw/f302/proto.diff`). Edge only. No format version, R number, repository change, new
+class or new account. Not measured hosted: its cold-write row rides M8-WP2's step 2 on graft-m4a.
+
+**Decision.** Every write, REST or a GraphQL mutation by name, guesses the way only a REST merge did (`merge-front`):
+- **The repository.** `merge_guess`: this isolate's login, `Placement` and `Authz` entries at any age, else the data
+  center's link entry (`colo::link_url`). `resolve` starts its login, `Placement` and `Authz` reads at once on it
+  (`chained`), and `wake_ahead` wakes the guessed group. A write whose fresh `resolve` names another repository puts
+  its answer in the link entry after the reply, as a merge did.
+- **The token's account.** A write on an isolate that holds no row for its token reads the data center's account
+  guess (`colo::token_url`: a SHA-256 of the key version and the stored token hash, never the token; the value is an
+  account id). The account row's read then starts beside the token read (`token_then_account`). A token row that names
+  another account drops the guessed row and reads its own, and the guess is replaced after the reply.
+- **The install's `Authz`.** A write's `install_authz` read, which `read_repo` makes beside `tier`, starts with the
+  front: it is addressed by the genesis record and needs nothing the front reads.
+
+A guess never answers a read. The token row is still read on every write, so revocation timing is unchanged. A wrong
+guess costs one extra member read. Read-class requests are unchanged.
+
+**Why.** F302. A new edge isolate after idle ran its token, account, login, `Placement` and owner-`Authz` reads one
+after another: run 12's `resolve` took 2,257 ms where its reads, run at once, take 1,169 ms
+(`tests/m8/results/m8-wp2-f302-options.md`). The Cache API is shared by every isolate in a data center and costs
+nothing a call (`research/cloudflare.md`, Cache API row), so a new isolate there starts from the last one's answers.
+
+**What it beat.**
+1. **A warm edge isolate** (F302's option 2): Workers offers no way to keep one, and keeping members awake instead costs
+   $751 to $2,493 a month at 50 developers.
+2. **Accepting 2.7 to 4.2 s** (option 3): the lead chose to build first and accept what stays over 2.2 s.
+3. **Keeping the account guess in the isolate only**: a new isolate holds nothing, which is F302's whole case.
+
+**Evidence.**
+- The prototype in `tests/coldwrite`'s bed: 9 serial edge-to-member rounds before the commit down to 4, the first write
+  after a reset of every member 883 to 989 ms down to 405 to 473 ms [measured locally]; `tests/plaindiff` 47 pairs, 0
+  unexpected differences.
+- `workers/edge/src/lib.rs`, `a_tokens_account_guess_starts_the_account_read_and_answers_only_for_the_rows_account`: a
+  right guess starts the account read before the token answers and reads once; a wrong one reads the row's own
+  account after; no guess reads after; an unknown token reads none. Plant 491.
+- `tests/edgeboot` with test-faults and `PRODUCT=1`.
+
+**Flip.** If the hosted cold-write row shows a write on a new isolate in a data center with earlier traffic still
+reading serially (no guess taken), or wrong guesses costing more than they save (a `colo` account guess that misses on
+more than one write in ten), drop the account guess and keep the repository guess, which `merge-front` measured.

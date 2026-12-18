@@ -392,6 +392,34 @@ pub(crate) async fn resolve_on(
     Ok(r)
 }
 
+/// `authenticate_only`'s token read and its account's row: with a `known` account (this isolate's entry, or the data
+/// center's guess, `colo-resolve`) the account read starts beside the token read, and is kept only when the token row
+/// names that account; otherwise the row's own account is read after it. A guess never answers for another account.
+async fn token_then_account<T, R, E, FT, FA>(
+    known: Option<i64>,
+    token: FT,
+    account_of: impl Fn(&T) -> i64,
+    read: impl Fn(i64) -> FA,
+) -> std::result::Result<Option<(T, R)>, E>
+where
+    FT: std::future::Future<Output = std::result::Result<Option<T>, E>>,
+    FA: std::future::Future<Output = R>,
+{
+    let (row, early) = match known {
+        Some(a) => {
+            let (t, r) = futures_util::future::join(token, read(a)).await;
+            (t?, Some((a, r)))
+        }
+        None => (token.await?, None),
+    };
+    let Some(row) = row else { return Ok(None) };
+    let acct = match early {
+        Some((a, r)) if a == account_of(&row) => r,
+        _ => read(account_of(&row)).await,
+    };
+    Ok(Some((row, acct)))
+}
+
 /// This isolate's last login and `Placement` answers for `owner`, at any age: `resolve`'s guess.
 fn held_guess(owner: &str) -> Option<(AccountId, PlacementRecord)> {
     let l = Login::parse(owner).ok()?;
@@ -589,8 +617,8 @@ async fn named(
         .map(|r| Repo::new(RepoId(DbId(r)), account, record)))
 }
 
-/// A REST merge's guess at `owner/repo` (`api::rest_repo`), which it reads ahead on and keeps only if its own fresh
-/// `resolve` names the same repository and record: this isolate's `rcache` entries at any age, as `resolve`'s own
+/// A write's guess at `owner/repo` (`api::rest_repo`, `api::graphql_post`; `colo-resolve`), which a REST merge reads
+/// ahead on and every write's `resolve` starts its reads on, keeping each only if its own fresh read names the same: this isolate's `rcache` entries at any age, as `resolve`'s own
 /// guess (`held_guess`), else the data center's link entry (`beside`). With the link entry's key when this isolate
 /// held no guess, for `put_link` once the resolve answers. A guess never answers a read, so its age does not matter
 /// (`merge-front`); on main it was the isolate's entries within `READ_CACHE` only.
@@ -2340,7 +2368,9 @@ pub(crate) async fn account_row(
 /// `Tokens` shard, never a cache, or a `ghs_` token verified offline (`ident::stateless`). The leader re-reads the
 /// row, or the `jti` row, at `decide` either way.
 pub(crate) async fn authenticate(c: &Ctx<'_>, req: &Request) -> Result<Option<Principal>> {
-    let who = authenticate_only(c, req).await?;
+    // Boxed (`colo-resolve`): its stored-token read grew, and inline in every caller's future the edge trapped on
+    // wasm's 1 MiB stack on every request.
+    let who = Box::pin(authenticate_only(c, req)).await?;
     // Rate limits count once per request, against the caller found here (`rate::count`): a spent window fails, so
     // the handler stops and `api::serve` answers the 403.
     rate::count(c, who.as_ref(), req).await?;
@@ -2369,7 +2399,15 @@ pub(crate) async fn authenticate_only(c: &Ctx<'_>, req: &Request) -> Result<Opti
     // F237: the account row's `suspended` comes with it, in the same entry, so a deleted or suspended account's token
     // is no caller on reads too. A token's account never changes, so once this isolate has seen the token both rows
     // are read at once; only its first read here waits for the token row to name the account.
-    let known = rcache::last(&rcache::TOKENS, &hash).map(|r| r.account);
+    let held = rcache::last(&rcache::TOKENS, &hash).map(|r| r.account);
+    // `colo-resolve` (F302): a write on an isolate that never saw the token takes the data center's account guess, so the
+    // account read starts beside the token read; the guess is kept only if the row names the same account.
+    let colo_url = (held.is_none() && !colo_off(c)).then(|| colo::token_url(&hash));
+    let guessed = match &colo_url {
+        Some(u) if c.write.get() => Box::pin(colo::match_token(u)).await,
+        _ => None,
+    };
+    let known = held.or(guessed);
     let read = async {
         let token = async {
             let chain = ChainId::Tokens(tok.shard());
@@ -2377,23 +2415,19 @@ pub(crate) async fn authenticate_only(c: &Ctx<'_>, req: &Request) -> Result<Opti
             Ok::<_, Error>(serde_json::from_value::<Option<TokenRow>>(v["token"].clone())?)
         };
         let of = |a: i64| account_row(c, AccountId(DbId(a)));
-        let (row, early) = match known {
-            Some(a) => {
-                let (t, r) = futures_util::future::join(token, of(a)).await;
-                (t?, Some((a, r)))
-            }
-            None => (token.await?, None),
-        };
-        let Some(mut row) = row else { return Ok(None) };
-        let acct = match early {
-            Some((a, r)) if a == row.account => r,
-            _ => of(row.account).await,
+        let Some((mut row, acct)) = token_then_account(known, token, |r: &TokenRow| r.account, of).await? else {
+            return Ok(None);
         };
         row.suspended = !graftyard_identity::edge::account_acts(acct.map_err(Error::RustError)?.as_ref());
         Ok::<_, Error>(Some(row))
     };
     let (read_class, decided, alone) = (c.read_class.get(), c.decided.get(), c.leader_reads.get());
     let row = rcache::through_bound(&rcache::TOKENS, hash, at, read_class, decided, alone, &c.timing, read).await?;
+    if let (Some(u), Some(r)) = (colo_url, row.as_ref())
+        && guessed != Some(r.account)
+    {
+        c.ctx.wait_until(Box::pin(colo::put_token(u, r.account)));
+    }
     // A `ghr_` only refreshes (`usertok`), and a lapsed token is no caller: `decide` sees no clock. Checked on every
     // use, so a cached row lapses at its `expires`.
     let row = row.filter(|r| !r.revoked && !r.suspended && usertok::usable(r.kind, r.expires, now()));
@@ -7622,6 +7656,36 @@ mod tests {
     /// changes the answer: a moved account reads its record and name again, a moved record its name, a guessed read
     /// that failed or answered for the old account counts for nothing, and a login that no longer resolves answers
     /// `None` even when the guessed name read found a repository.
+    #[test]
+    fn a_tokens_account_guess_starts_the_account_read_and_answers_only_for_the_rows_account() {
+        use futures_util::FutureExt;
+        // What ran, in order: an account read when it starts, the token row when it answers.
+        let log = std::cell::RefCell::new(Vec::<String>::new());
+        let read = |a: i64| {
+            log.borrow_mut().push(format!("account {a}"));
+            async move { format!("row of {a}") }
+        };
+        let run = |known: Option<i64>, row: Option<i64>| {
+            log.borrow_mut().clear();
+            let token = async {
+                log.borrow_mut().push("token".into());
+                Ok::<_, ()>(row)
+            };
+            let got = super::token_then_account(known, token, |r: &i64| *r, read).now_or_never().unwrap();
+            (got, log.borrow().clone())
+        };
+        let ok = |a: i64| Ok(Some((a, format!("row of {a}"))));
+        // A right guess: the account read starts before the token row answers, and is the only one.
+        assert_eq!(run(Some(7), Some(7)), (ok(7), vec!["account 7".into(), "token".into()]));
+        // A wrong guess (a stale or poisoned data-center entry): its row is dropped and the token row's own account is
+        // read, so a suspended flag never comes from another account.
+        assert_eq!(run(Some(9), Some(7)), (ok(7), vec!["account 9".into(), "token".into(), "account 7".into()]));
+        // No guess: the account is read after the token names it.
+        assert_eq!(run(None, Some(7)), (ok(7), vec!["token".into(), "account 7".into()]));
+        // An unknown token is no caller, and with no guess no account is read.
+        assert_eq!(run(None, None), (Ok(None), vec!["token".into()]));
+    }
+
     #[test]
     fn resolve_starts_its_three_reads_at_once_on_a_held_guess_and_keeps_only_what_the_chain_confirms() {
         let names = |a: u8, r: u8| Ok(Some(u32::from(a) * 100 + u32::from(r)));
