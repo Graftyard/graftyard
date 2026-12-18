@@ -130,14 +130,21 @@ pub async fn entries(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
 /// AM3-WP1): the group's committed entries after index `after` (0 reads from the genesis, index 1), at most `per_page`
 /// (default 30, at most 100), each `{index, entry, at}` with `entry` the stored bytes in base64 and `at` the time of the
 /// entry it committed in, which the agents view checks it at. A `Link` `rel="next"` names the next page while more
-/// remain. Only an App JWT of the install's `graftyard-agent` reads it (`ident::graftyard_agent`); the bytes are
-/// signed entries, which carry no secret. Any `Release` member answers from what it applied (`/view`), with no
+/// remain. An App JWT of the install's `graftyard-agent` reads it (`ident::graftyard_agent`), and so does an
+/// install-scoped export token the customer key signed (`graftyard vault token`), which `graftyard release entries`
+/// sends for the operator's `--entries` file (`build/BUILD-PLAN.md`, M8-WP12); the bytes are signed entries, which
+/// carry no secret. Any `Release` member answers from what it applied (`/view`), with no
 /// read-index round, so the agents view, which replays and checks every entry itself and never moves backward
 /// (`graftyard_release::agents::AgentsReleaseView`), may read one entry behind the group and catches up on its next
 /// read. 503 when no member answered.
 async fn read(c: &Ctx<'_>, req: &Request) -> Result<Response> {
     use base64::Engine as _;
-    if let Err(r) = crate::ident::graftyard_agent(c, req).await {
+    let operator = match crate::export::claims(c, req, true).await? {
+        Ok(Some(claims)) => claims.scope == graftyard_release::Scope::Install,
+        Ok(None) => false,
+        Err(e) => return answer(503, json!({ "message": e })),
+    };
+    if !operator && let Err(r) = crate::ident::graftyard_agent(c, req).await {
         return crate::agents::respond(c, r);
     }
     let url = req.url()?;

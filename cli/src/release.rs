@@ -463,6 +463,66 @@ pub fn answer_line(a: &Answer) -> Value {
     }
 }
 
+/// `GET /api/graftyard/v1/release/entries` (`workers/edge/src/release.rs`, `read`), which an install-scoped export token
+/// reads.
+pub const ENTRIES_PATH: &str = "/api/graftyard/v1/release/entries";
+
+/// Every committed entry, as `page(after)` answers the route's pages (`graftyard_release::agents::parse_page`), as one
+/// `/view`-shaped answer `{"count", "entries": [[hex, at], ...]}` that `replay` reads. Each page must continue the
+/// last, so a member that answered from elsewhere is caught here rather than in `replay`.
+pub fn collect_entries(mut page: impl FnMut(u64) -> Res<Vec<u8>>) -> Res<Value> {
+    let mut entries = Vec::new();
+    loop {
+        let after = entries.len() as u64;
+        let rows = graftyard_release::agents::parse_page(&page(after)?)?;
+        if rows.is_empty() {
+            break;
+        }
+        for (i, (index, bytes, at)) in rows.into_iter().enumerate() {
+            if index.0 != after + 1 + i as u64 {
+                return Err(format!("the page after {after} answered entry {} at position {i}", index.0));
+            }
+            entries.push(serde_json::json!([crate::config::hex(&bytes), at.0]));
+        }
+    }
+    Ok(serde_json::json!({ "count": entries.len(), "entries": entries }))
+}
+
+/// `graftyard release entries`: reads every committed entry under the export token in `token_file` and writes the
+/// file `release roll`, `release entry --entries` and `leave-evaluation` take, after replaying it against this
+/// install's anchor.
+pub fn entries(config: &Path, token_file: &Path, edge: Option<&str>, out: &Path) -> Res<()> {
+    let t = InstallToml::load(config)?;
+    let token = fs::read_to_string(token_file).map_err(|e| format!("{}: {e}", token_file.display()))?;
+    let edge = edge.map(String::from).unwrap_or_else(|| format!("https://{}", t.zone));
+    let per = graftyard_release::agents::ENTRIES_PER_PAGE;
+    let v = collect_entries(|after| {
+        let url = format!("{}{ENTRIES_PATH}?after={after}&per_page={per}", edge.trim_end_matches('/'));
+        let r = ureq::get(&url)
+            .set("authorization", &format!("Bearer {}", token.trim()))
+            .set("user-agent", "graftyard-cli")
+            .call();
+        match r {
+            Ok(r) => {
+                let mut b = Vec::new();
+                std::io::Read::read_to_end(&mut r.into_reader(), &mut b).map_err(|e| format!("{url}: {e}"))?;
+                Ok(b)
+            }
+            Err(ureq::Error::Status(code, r)) => Err(format!("{url}: {code} {}", r.into_string().unwrap_or_default())),
+            Err(e) => Err(format!("{url}: {e}")),
+        }
+    })?;
+    fs::write(out, serde_json::to_vec(&v).expect("json")).map_err(|e| format!("{}: {e}", out.display()))?;
+    let r = replay(&t, out)?;
+    println!(
+        "{} entries, checked against this install's anchor, to {}; the last digest is {}",
+        v["count"],
+        out.display(),
+        r.fold.last.map(|d| d.hex()).unwrap_or_default()
+    );
+    Ok(())
+}
+
 /// The group's committed entries from a file of `/view` answers (`{"count", "entries": [[hex, at], ...]}`, one answer
 /// or a list of them, from position 0), replayed against this install's anchor: what `release roll` decides on. Every
 /// entry passes the group's own `check`, so a file another install wrote, or one with an entry changed, is refused.
@@ -716,6 +776,31 @@ mod tests {
         let ReleaseEntry::Intent(i) = e.body else { panic!("not an intent") };
         assert_eq!(i.intent, graftyard_release::Intent::SiteDay { target: DayTarget::Site(SiteId(0)), release: rid });
         assert!(i.undo.is_empty(), "no site reports a release yet, so there is no N to roll back to");
+
+        // `release entries` builds the same file from the route's pages (two entries a page here), and a page that
+        // skips an index is refused.
+        use base64::Engine as _;
+        let page = |after: u64, skip: bool| {
+            let rows: Vec<Value> = log
+                .iter()
+                .enumerate()
+                .skip(after as usize + usize::from(skip))
+                .take(2)
+                .map(|(i, (b, at))| {
+                    let e = base64::engine::general_purpose::STANDARD.encode(b);
+                    json!({ "index": i as u64 + 1, "entry": e, "at": at.0 })
+                })
+                .collect();
+            Ok(serde_json::to_vec(&rows).unwrap())
+        };
+        let paged = collect_entries(|after| page(after, false)).unwrap();
+        assert_eq!(
+            paged,
+            view(&log).as_object().map(|o| json!({ "count": o["count"], "entries": o["entries"] })).unwrap()
+        );
+        fs::write(dir.join("paged.json"), serde_json::to_vec(&paged).unwrap()).unwrap();
+        assert_eq!(replay(&t, &dir.join("paged.json")).unwrap().fold.last, last);
+        assert!(collect_entries(|after| page(after, true)).unwrap_err().contains("answered entry"));
 
         // One entry changed in the file: the replay refuses it, and nothing is signed.
         let mut bad = log.clone();

@@ -100,7 +100,7 @@ async fn lifeboat_claims(c: &Ctx<'_>, req: &Request, url: &Url, route: &Route) -
 /// The token's claims once it verifies and its `jti` is not revoked; `None` otherwise, and `Err` when the `jti` row did
 /// not answer. `read_class`: a read may take a not-revoked answer up to READ_CACHE old, so a revocation is honored
 /// within READ_CACHE; the `DELETE` reads it fresh.
-async fn claims(
+pub(crate) async fn claims(
     c: &Ctx<'_>,
     req: &Request,
     read_class: bool,

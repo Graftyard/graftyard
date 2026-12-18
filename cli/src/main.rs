@@ -709,6 +709,17 @@ enum ReleaseCmd {
         #[arg(long)]
         entries: Option<PathBuf>,
     },
+    /// Reads every committed `Release` entry under an install-scoped export token (`graftyard vault token`) and
+    /// writes the file `release roll --entries`, `release entry --entries` and `leave-evaluation` take.
+    Entries {
+        /// A file holding the token.
+        #[arg(long)]
+        token_file: PathBuf,
+        #[arg(long)]
+        edge: Option<String>,
+        #[arg(long, default_value = "entries.json")]
+        out: PathBuf,
+    },
     /// Posts one signed entry and prints the answer.
     Post {
         input: PathBuf,
@@ -1382,6 +1393,9 @@ fn run(cli: Cli) -> Res<()> {
             release::entry(config, &spec, &out, prev.as_deref(), keys.as_deref(), entries.as_deref())
         }
         Cmd::Release { cmd: ReleaseCmd::Post { input, edge } } => release::post(config, &input, edge.as_deref()),
+        Cmd::Release { cmd: ReleaseCmd::Entries { token_file, edge, out } } => {
+            release::entries(config, &token_file, edge.as_deref(), &out)
+        }
         Cmd::Release {
             cmd:
                 ReleaseCmd::Roll {
