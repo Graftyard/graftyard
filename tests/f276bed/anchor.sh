@@ -66,6 +66,7 @@ python3 - "$B" "$root" "$SP" <<'PY'
 import json, os, re, sys
 b, root, sp = sys.argv[1], sys.argv[2], int(sys.argv[3])
 bf89 = os.environ.get("BF89") == "1"
+b028 = os.environ.get("B028") == "1"
 toml = "".join(l + "\n" for l in open(f"{b}/k/install.toml").read().splitlines() if l not in ("sites = []", "rtt = []"))
 sites = json.load(open(f"{root}/tests/m3/finish/sites4.json"))[:3]
 for s in sites:
@@ -90,15 +91,24 @@ for s in sites:
                  "SHARD_URL": f"http://127.0.0.1:{sp + me}", "GRAFTYARD_GC": "1", "GRAFTYARD_ROLLUP": "1",
                  # BF89=1, BF-89's driver (tests/m7/wp17): search after a reset (`GRAFTYARD_ACTIVITY`), and the split's
                  # kept rows. Off otherwise: tests/f337bed needs ACTIVITY unset, so its switch turns on through the view.
-                 **({"GRAFTYARD_ACTIVITY": "1", "GRAFTYARD_SPLIT_KEEP": "1"} if bf89 else {}), **trust},
+                 **({"GRAFTYARD_ACTIVITY": "1", "GRAFTYARD_SPLIT_KEEP": "1"} if bf89 else {}),
+                 # B028=1, B0-28's bed run (`b028.mjs`): GC expires, and a chain with GC on archives at its cruft keep
+                 # with its inline packs under their own keys (`GRAFTYARD_INLINE_GC`, the design's GC-on retention).
+                 **({"GRAFTYARD_GC_EXPIRE": "1", "GRAFTYARD_INLINE_GC": "1"} if b028 else {}), **trust},
         "durable_objects": {"bindings": [
             {"name": f"{n}_{t['id']}", "class_name": c, **({} if t["id"] == me else {"script_name": t["script"]})}
             for n, c in classes for t in sites]},
         "r2_buckets": buckets,
+        # The script's own `SITE` binding, as `workers/site/deploy.mjs` gives a site past its first deploy: a promotion
+        # runs in its own invocation through it (`crate::archive::in_band`), and without it no range promotes or archives.
+        "services": [{"binding": "SITE", "service": s["script"]}],
         "migrations": [{"tag": "v1", "new_sqlite_classes": [c for _, c in classes]}],
     }, open(f"{b}/w-site{me}.json", "w"))
 # As the hosted row's edge day: tests/m7/wp4/formats.txt plus 32.64 and the reset's 32.66 (and 32.65, the restore's).
-formats = ",".join(open(f"{root}/tests/m7/wp4/formats.txt").read().split() + ["32.64", "32.65", "32.66"])
+# B028=1 adds 32.53, GC's push guard, so every push carries `walked` once GC expires (an expiring `Collect` refuses one
+# without it).
+formats = ",".join(open(f"{root}/tests/m7/wp4/formats.txt").read().split() + ["32.64", "32.65", "32.66"]
+                   + (["32.53"] if b028 else []))
 json.dump({
     "name": "f276-edge", "main": f"{b}/edge/index.js", "compatibility_date": "2026-10-01",
     "vars": {"PLAN": "pro", "SSH_OPTION": "off", "EDGE_CAP_BYTES": "80000000", "FORMATS_ENABLED": formats,
