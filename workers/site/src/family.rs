@@ -965,6 +965,9 @@ impl Family for Repo {
             git::issue_ops::call::REPO_FORMAT_GQL_EDIT,
             // F371: GraphQL's close and reopen, whose payloads only a member of this release renders.
             git::issue_ops::call::REPO_FORMAT_GQL_STATE,
+            // G32: deploy keys' rows and commands, and a push under a deploy key (`decisions/DECISIONS.md`,
+            // "`deploy-keys`").
+            git::deploy_keys::REPO_FORMAT_DEPLOY_KEYS,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).

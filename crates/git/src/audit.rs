@@ -92,7 +92,7 @@ pub fn actor(
     let access = match &p.actor.credential {
         Credential::Stateless(_) => Some(AccessType::ServerToServer),
         Credential::Stored(_) => token.and_then(|t| AccessType::of_kind(t.kind)),
-        Credential::Session(_) | Credential::Ssh(_) => None,
+        Credential::Session(_) | Credential::Ssh(_) | Credential::DeployKey { .. } => None,
     };
     let app = match p.actor.actor {
         Actor::App { app, .. } => Some(app),

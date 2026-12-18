@@ -428,6 +428,19 @@ pub enum IssueOp<B = DurableBlob> {
     DeleteDeployment {
         id: DbId,
     },
+    // ---- M8-WP4, G32 (`crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS`) ----
+    /// `POST /repos/{o}/{r}/keys`, after the key's `Tokens` row names this repository and the caller: the
+    /// `deploy_key` row. Admin only. The key is its type and base64 blob, which must hash to `fingerprint`.
+    AddDeployKey {
+        fingerprint: graftyard_identity::Fingerprint,
+        key: Box<str>,
+        title: Box<str>,
+        read_only: bool,
+    },
+    /// `DELETE /repos/{o}/{r}/keys/{id}`, after the key's `Tokens` row is removed. Admin only.
+    DeleteDeployKey {
+        fingerprint: graftyard_identity::Fingerprint,
+    },
 }
 
 impl<B> IssueOp<B> {
@@ -516,6 +529,10 @@ impl<B> IssueOp<B> {
             O::CreateDeployment(d) => O::CreateDeployment(d),
             O::CreateDeploymentStatus(s) => O::CreateDeploymentStatus(s),
             O::DeleteDeployment { id } => O::DeleteDeployment { id },
+            O::AddDeployKey { fingerprint, key, title, read_only } => {
+                O::AddDeployKey { fingerprint, key, title, read_only }
+            }
+            O::DeleteDeployKey { fingerprint } => O::DeleteDeployKey { fingerprint },
         })
     }
 
@@ -550,6 +567,11 @@ impl<B> IssueOp<B> {
     /// Whether this is an environment command (`crate::environments::REPO_FORMAT_ENVIRONMENTS`).
     pub fn is_environment(&self) -> bool {
         matches!(self, IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. })
+    }
+
+    /// Whether this is a deploy-key command (`crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS`).
+    pub fn is_deploy_key(&self) -> bool {
+        matches!(self, IssueOp::AddDeployKey { .. } | IssueOp::DeleteDeployKey { .. })
     }
 
     /// Whether this is a deployment command (`crate::deployments::REPO_FORMAT_DEPLOYMENTS`).
@@ -683,6 +705,7 @@ impl IssueCmd {
             | IssueOp::PutActionsVariable { .. }
             | IssueOp::DeleteActionsVariable { .. } => TierSet::CORE,
             IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => TierSet::CORE,
+            IssueOp::AddDeployKey { .. } | IssueOp::DeleteDeployKey { .. } => TierSet::CORE,
             // `Settings` writes the metadata tier's `retention` too.
             IssueOp::InitRepo(_) => both,
             // A task's core row changes on every task command, and its metadata row on a create, a `pr`, or a summary.
@@ -1871,6 +1894,51 @@ impl IssueCmd {
                 crate::environments::environment(v.core(), name).ok_or(IssueErr::NotFound)?;
                 Ok((crate::environments::delete_events(v.core(), name, me), IssueOut::Done))
             }
+            IssueOp::AddDeployKey { fingerprint, key, title, read_only } => {
+                use crate::deploy_keys as dk;
+                need(RepoPermission::Admin)?;
+                // A deploy key is a user's credential: its pushes name the user who added it.
+                let added_by = me.ok_or(IssueErr::Forbidden)?;
+                if graftyard_identity::key_fingerprint(key) != Some(*fingerprint) || chars(title) > dk::TITLE_MAX {
+                    return Err(IssueErr::Invalid(
+                        "a deploy key is its type and blob, under a title of 1,024 characters",
+                    ));
+                }
+                // The commit point names this repository and this adder (`decisions/DECISIONS.md`, "`deploy-keys`").
+                let claimed = deps.iter().any(|(c, d)| match d {
+                    IdentityDep::Tokens(t)
+                        if *c == ChainId::Tokens(graftyard_identity::fingerprint_shard(fingerprint)) =>
+                    {
+                        graftyard_identity::TokensRead::ssh_key(t, fingerprint)
+                            .is_some_and(|r| r.repo == Some(v.tiers.repo) && r.account == added_by)
+                    }
+                    _ => false,
+                });
+                if !claimed {
+                    return Err(IssueErr::Invalid("the key's Tokens row does not name this repository"));
+                }
+                // Already listed: a retry after the row committed, which answers the row as it stands.
+                if dk::deploy_key(v.core(), fingerprint).is_some() {
+                    return Ok((SmallVec::new(), IssueOut::Created));
+                }
+                if dk::deploy_keys(v.core()).len() >= dk::DEPLOY_KEYS_MAX {
+                    return Err(IssueErr::Invalid("a repository has at most 1,000 deploy keys"));
+                }
+                let record = dk::DeployKeyRecord {
+                    key: key.clone(),
+                    title: title.clone(),
+                    read_only: *read_only,
+                    added_by,
+                    created: v.at,
+                };
+                let ev = RepoEvent::DeployKey { fingerprint: *fingerprint, record: Some(record), actor: me };
+                Ok((one(ev), IssueOut::Created))
+            }
+            IssueOp::DeleteDeployKey { fingerprint } => {
+                need(RepoPermission::Admin)?;
+                crate::deploy_keys::deploy_key(v.core(), fingerprint).ok_or(IssueErr::NotFound)?;
+                Ok((one(RepoEvent::DeployKey { fingerprint: *fingerprint, record: None, actor: me }), IssueOut::Done))
+            }
             // An App's deployment and status are its bot account's, as GHES shows `github-actions[bot]`.
             IssueOp::CreateDeployment(d) => {
                 need(RepoPermission::Write)?;
@@ -2121,6 +2189,8 @@ impl IssueCmd {
             }
             // GHES's App permission for `PUT` and `DELETE /environments/{name}`.
             IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => smallvec![w("administration")],
+            // GHES's App permission for `POST /keys` and `DELETE /keys/{key_id}`.
+            IssueOp::AddDeployKey { .. } | IssueOp::DeleteDeployKey { .. } => smallvec![w("administration")],
             // GHES's App permission for the deployment and deployment status writes.
             IssueOp::CreateDeployment(_) | IssueOp::CreateDeploymentStatus(_) | IssueOp::DeleteDeployment { .. } => {
                 smallvec![w("deployments")]
@@ -2205,6 +2275,10 @@ fn agent_refusal<B>(op: &IssueOp<B>, v: &RepoView<'_>) -> Option<crate::agent::A
         // deployed [inference: DESIGN's agent rules keep host-owned state from agents].
         IssueOp::CreateDeployment(_) | IssueOp::CreateDeploymentStatus(_) | IssueOp::DeleteDeployment { .. } => {
             Some(AgentRefusal::new(AgentRule::Rules, "refused: agents may not write deployments"))
+        }
+        // DESIGN, Shape, "Agent load and agent safety": an `Agent` may not make deploy-key edits.
+        IssueOp::AddDeployKey { .. } | IssueOp::DeleteDeployKey { .. } => {
+            Some(AgentRefusal::new(AgentRule::Rules, "refused: agents may not edit deploy keys"))
         }
         IssueOp::PutRelease { .. } | IssueOp::DeleteRelease { .. } | IssueOp::PutAsset { .. } => {
             Some(AgentRefusal::of(AgentRule::Release))
@@ -2302,6 +2376,9 @@ impl RepoAccess for Access<'_> {
     }
     fn collaborator(&self, user: UserId) -> Option<RepoPermission> {
         collaborator(self.core, user.0)
+    }
+    fn deploy_key(&self, fingerprint: &graftyard_identity::Fingerprint) -> Option<RepoPermission> {
+        crate::deploy_keys::deploy_key(self.core, fingerprint).map(|r| r.permission())
     }
 }
 

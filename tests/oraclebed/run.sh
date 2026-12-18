@@ -12,6 +12,7 @@
 #   4. Octokit       `octokit.mjs`: @octokit/rest against /api/v3, pagination included
 #   5. Terraform     `tf/`: integrations/github's issue label, issue and repository file on ob/r: apply, a second
 #                    plan with no changes, destroy
+#   5b. ssh          `ssh.sh`, local installs only: G32's deploy keys through gh, then real git over a local graft-sshd
 #   6. validate.py   every REST and GraphQL exchange the client oracles made, through `cases.py`, against the pinned GHES
 #                    3.22 OpenAPI and SDL (`crates/api/gh/validate.py`)
 #   7. L0-11         `tests/am1/hosted/bytediff.py` twice over ob/r, which must not differ except ids and times
@@ -31,10 +32,10 @@
 # repository root.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
-P=${P:-8817}; PP=${PP:-8782}; BP=${BP:-8818}; SP=${SP:-8843}
+P=${P:-8817}; PP=${PP:-8782}; BP=${BP:-8818}; SP=${SP:-8843}; SSHE=${SSHE:-8819}; SSHP=${SSHP:-8822}
 WD=$root/tests/m0/node_modules/.bin/workerd
 GHES=${GHES:-/tmp/ghes}; PY=$GHES/.venv/bin/python
-ONLY=${ONLY:-clients t gh octokit tf validate bytediff}
+ONLY=${ONLY:-clients t gh octokit tf ssh validate bytediff}
 [ -x "$WD" ] || { echo "no workerd under tests/m0 (npm ci in tests/m0)"; exit 1; }
 [ -f "$GHES/ghes-3.22.json" ] && [ -x "$PY" ] || { echo "no GHES descriptions or venv under $GHES (crates/api/gh/README.md)"; exit 1; }
 HOST=oraclebed.test
@@ -95,12 +96,17 @@ print(",".join(f"{a}.{b}" for a, b in sorted(s)))')
   --pump 127.0.0.1:$PP --blob 127.0.0.1:$BP --blob-root "$B/run/blob" --shard "$B/shard-server" \
   --shard-listen 127.0.0.1:$SP --shard-data "$B/run/git" --workerd "$WD" --state "$B/run/state" \
   --formats "$FORMATS" --out "$B/run/config.capnp" || exit 1
-python3 - "$B/run/config.capnp" <<'PY'
+python3 - "$B/run/config.capnp" $SSHE <<'PY'
 import sys
 p = sys.argv[1]; t = open(p).read()
 i = t.index("const edge :Workerd.Worker")
 j = t.index("  bindings = [\n", i) + len("  bindings = [\n")
-open(p, "w").write(t[:j] + '    (name = "BED_TOKEN", text = "oraclebed-bed"),\n' + t[j:])
+t = t[:j] + '    (name = "BED_TOKEN", text = "oraclebed-bed"),\n' + t[j:]
+# A site's SSH front reaches the edge over an `EDGE` binding whose props are {"ssh": true} (`workers/site/ssh.mjs`);
+# this socket stands in for it, so a local graft-sshd's calls are a front's.
+k = t.index("  sockets = [\n") + len("  sockets = [\n")
+t = t[:k] + '    (name = "sshfront", address = "127.0.0.1:%s", http = (), service = (name = "edge", props = (json = "{\\"ssh\\": true}"))),\n' % sys.argv[2] + t[k:]
+open(p, "w").write(t)
 PY
 { WORKERD=$WD setsid "$B/run/start.sh" >"$B/workerd.log" 2>&1 & SPID=$!; }
 for _ in $(seq 120); do curl -s -m 2 -o /dev/null "$F/api/v3/meta" -H "host: $HOST" && break; sleep 0.5; done
@@ -176,6 +182,10 @@ if want tf; then
   fi
   TERRAFORM=$TFB GITHUB_TOKEN=$(tok owner) bash "$here/tf/run.sh" $HOST ob r "$B/tfwork" >"$O/tf.log" 2>&1
   rc=$?; result tf $rc "$(grep -E '^(ok|FAIL)' "$O/tf.log" | tr '\n' ';' | cut -c1-200)"
+fi
+if want ssh && [ -z "${HOSTED:-}" ]; then
+  GH_TOKEN_OWNER=$(tok owner) bash "$here/ssh.sh" $HOST ob/r ob/main $SSHE $SSHP "$B/ssh" >"$O/ssh.log" 2>&1
+  rc=$?; result ssh $rc "$(grep -c '^ok' "$O/ssh.log") ok, $(grep -c '^FAIL' "$O/ssh.log") fail"
 fi
 # After the client oracles and before the byte diff, so it sees every exchange a client made and none of bytediff.py's,
 # which replays captured gh documents with placeholder variables (`repo:o/r`, `PR_1`).

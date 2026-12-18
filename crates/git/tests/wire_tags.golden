@@ -68,6 +68,8 @@ git::repo::RepoEvent 59 Environment 3b01610000
 git::repo::RepoEvent 60 Deployment 3c00020101010101010101010101010101010101010101016101610161016100016100000200000101
 git::repo::RepoEvent 61 RestoredTo 3d0101000161
 git::repo::RepoEvent 62 Reset 3e0001010161
+# G32 (32.69): tag 63, the next after main's last when it merges.
+git::repo::RepoEvent 63 DeployKey 3f01010101010101010101010101010101010101010101010101010101010101010000
 git::issue_ops::IssueOp<git::blob::BlobRef> 0 OpenIssue 00016101610000
 git::issue_ops::IssueOp<git::blob::BlobRef> 1 OpenPr 01020000016101610001010101010101010101010101010101010101010101010101010101010101010101010101010101
 git::issue_ops::IssueOp<git::blob::BlobRef> 2 Close 0201
@@ -127,6 +129,9 @@ git::issue_ops::IssueOp<git::blob::BlobRef> 55 DeleteEnvironment 370161
 git::issue_ops::IssueOp<git::blob::BlobRef> 56 CreateDeployment 38016101610161000161000000
 git::issue_ops::IssueOp<git::blob::BlobRef> 57 CreateDeploymentStatus 3902000161016101610000
 git::issue_ops::IssueOp<git::blob::BlobRef> 58 DeleteDeployment 3a02
+# G32 (32.69): a deploy key's add and delete.
+git::issue_ops::IssueOp<git::blob::BlobRef> 59 AddDeployKey 3b01010101010101010101010101010101010101010101010101010101010101010161016100
+git::issue_ops::IssueOp<git::blob::BlobRef> 60 DeleteDeployKey 3c0101010101010101010101010101010101010101010101010101010101010101
 id::AuthzEvent 0 Opened 000000
 id::AuthzEvent 1 Member 010200
 id::AuthzEvent 2 Grant 02020200
@@ -386,6 +391,8 @@ types::CredentialKey 0 Token 000101010101010101010101010101010101010101010101010
 types::CredentialKey 1 Session 0101
 types::CredentialKey 2 Jti 02011a3030303030303030303030303030303030303030303030303031
 types::CredentialKey 3 SshKey 03010101010101010101010101010101010101010101010101010101010101010101
+# G32 (32.69): a deploy key's row, which must name its repository.
+types::CredentialKey 4 DeployKey 0401010101010101010101010101010101010101010101010101010101010101010102
 types::Tier 0 core 00
 types::Tier 1 metadata 01
 types::MemberKind 0 full 00

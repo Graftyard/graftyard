@@ -199,8 +199,8 @@ func (s *server) watch(every time.Duration) {
 var errRefused = errors.New("graft-sshd: key refused")
 
 // authenticate asks the edge for the key's `Tokens` row on its `fingerprint_shard` (read through `fresh`). Only the
-// user `git` is served, as on github.com. An unknown, removed, or deploy key is 404, which is final; anything else is
-// retried for `lookupBudget`.
+// user `git` is served, as on github.com. An unknown or removed key is 404, as is a deploy key before repository format
+// 32.69 is enabled, which is final; anything else is retried for `lookupBudget`.
 func (s *server) authenticate(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 	if meta.User() != "git" {
 		return nil, errRefused

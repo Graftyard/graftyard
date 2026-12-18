@@ -60,6 +60,7 @@ mod cache;
 mod cell;
 mod collab;
 mod colo;
+mod deploy_keys;
 mod deployments;
 mod enterprise_admin;
 mod environments;
@@ -3425,11 +3426,13 @@ async fn receive_pack_body(
         walked: None,
     };
     // A push under a `ghs_` token is format 32.7, sent only once `FormatsEnable` enabled it (M3-WP4); one whose token
-    // carries a `task` claim is 32.12 (AM1-WP3), on the same terms; one over SSH is 32.26 (M6-WP2).
+    // carries a `task` claim is 32.12 (AM1-WP3), on the same terms; one over SSH is 32.26 (M6-WP2), and one with a
+    // deploy key 32.69 (G32).
     let late = [
         graftyard_git::repo::REPO_FORMAT_STATELESS,
         graftyard_git::repo::REPO_FORMAT_TASKS,
         graftyard_git::repo::REPO_FORMAT_SSH,
+        graftyard_git::deploy_keys::REPO_FORMAT_DEPLOY_KEYS,
     ];
     let f = graftyard_raft::Command::format(&push);
     if late.contains(&f) && !c.cfg.enabled.contains(&f) {

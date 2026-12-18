@@ -15,6 +15,7 @@ pub mod clone;
 pub mod commit_fetch;
 pub mod compose;
 pub mod controller;
+pub mod deploy_keys;
 pub mod deployments;
 pub mod email;
 pub mod environments;

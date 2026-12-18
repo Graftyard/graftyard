@@ -970,6 +970,10 @@ pub(crate) async fn barred(
     root: Option<RepoId>,
 ) -> std::result::Result<bool, String> {
     let Some(Actor::User(u)) = who.map(|p| p.actor) else { return Ok(false) };
+    // A deploy key is no member's sign-in: GHES's two-factor requirement binds people, not keys.
+    if who.is_some_and(|p| matches!(p.credential, graftyard_identity::Credential::DeployKey { .. })) {
+        return Ok(false);
+    }
     let write = c.write.get();
     if public && !(write && member) {
         return Ok(false);

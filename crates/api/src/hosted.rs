@@ -226,6 +226,8 @@ impl TierRows {
         c.extend(core.get("fork", &[]).map(|cols| ("fork".to_owned(), Vec::new(), cols)));
         // M7-WP14 residency: a detached fork's parent and cut, for `fork: true`, `parent`, and the pull request 422.
         c.extend(core.get("detached", &[]).map(|cols| ("detached".to_owned(), Vec::new(), cols)));
+        // G32: each deploy key's row, which `authorize` reads for a deploy key's caller (`deploy-keys`).
+        c.extend(core.prefix("deploy_key", &[]).into_iter().map(|(k, cols)| ("deploy_key".to_owned(), k, cols)));
         c
     }
 
@@ -848,6 +850,11 @@ pub enum What {
     },
     /// `DELETE /repos/{o}/{r}/deployments/{id}` (format 32.63): 204, or 422 for an active deployment among others.
     DeploymentDeleted,
+    /// `POST /repos/{o}/{r}/keys` (G32, format 32.69): 201 with GHES's `deploy-key` as the entry left it. Only an edge
+    /// that enabled 32.69 sends it, and only to members that read 32.69.
+    DeployKey {
+        fingerprint: graftyard_identity::Fingerprint,
+    },
 }
 
 /// The render request an issue command carries to its leader.
@@ -1029,6 +1036,12 @@ pub fn render_ok(render: &Render, acked: &Acked<IssueOut>, core: &dyn Read, meta
             WireReply::of(&crate::deployments::status_created(acked, &r, *deployment))
         }
         What::DeploymentDeleted => WireReply::of(&Reply::empty(204)),
+        What::DeployKey { fingerprint } => {
+            WireReply::of(&match graftyard_git::deploy_keys::deploy_key(core, fingerprint) {
+                Some(rec) => Reply::json(201, crate::deploy_keys::deploy_key(&r, fingerprint, &rec)),
+                None => Reply::not_found(),
+            })
+        }
     }
 }
 
@@ -1076,6 +1089,7 @@ pub fn render_err(render: &Render, e: &IssueErr) -> WireReply {
         What::IssueUpdated { .. } => WireReply::of(&crate::rest::issue_edit_refused(e)),
         What::IssueCommentUpdated { .. } => WireReply::of(&crate::rest::issue_comment_edit_refused(e)),
         What::IssueLocked => WireReply::of(&crate::rest::issue_lock_refused(e)),
+        What::DeployKey { .. } => WireReply::of(&crate::deploy_keys::refused(e)),
         What::Environment { .. } => WireReply::of(&match e {
             IssueErr::Invalid(m) => Reply::error(422, m, crate::environments::DOC),
             e => crate::webhooks::refused(e),
