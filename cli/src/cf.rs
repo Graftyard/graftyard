@@ -7,10 +7,23 @@ use serde_json::{Value, json};
 
 use crate::config::Res;
 
+/// Time to open a connection, TLS included, to the API.
+const CONNECT_FOR: Duration = Duration::from_secs(20);
+/// Longest silence on an open connection: the API answers a script upload (a 25 MB module) within about a minute.
+const READ_FOR: Duration = Duration::from_secs(120);
+/// Tries per call, with 2, 4, 8 and 16 s between them.
+const TRIES: u32 = 5;
+
 pub struct Cf {
     base: String,
     account: String,
     token: String,
+    /// Every call's connect and read bounds, and its retries (`call_url`). With no bound, one black-holed TLS
+    /// connection hung `install --release` for about 20 minutes, until the kernel gave up (R47 row, attempt 17).
+    agent: ureq::Agent,
+    /// Tries per call, and the wait before the first retry, doubled each time.
+    pub(crate) tries: u32,
+    pub(crate) backoff: Duration,
     /// How often and how long `prepare_image` polls: Wrangler's 2 s and 15 minutes (`IMAGE_PREPARATION_*`).
     pub(crate) prep_poll: Duration,
     pub(crate) prep_deadline: Duration,
@@ -38,10 +51,19 @@ impl Cf {
     }
 
     pub fn with(base: &str, account: &str, token: &str) -> Cf {
+        Cf::with_timeouts(base, account, token, CONNECT_FOR, READ_FOR)
+    }
+
+    /// `with`, bounded by `connect` to open a connection and `read` for any one read or write on it: a bound on
+    /// silence, not on the whole answer, so a large download that keeps arriving is not cut off.
+    pub(crate) fn with_timeouts(base: &str, account: &str, token: &str, connect: Duration, read: Duration) -> Cf {
         Cf {
             base: base.trim_end_matches('/').into(),
             account: account.into(),
             token: token.into(),
+            agent: ureq::AgentBuilder::new().timeout_connect(connect).timeout_read(read).timeout_write(read).build(),
+            tries: TRIES,
+            backoff: Duration::from_secs(2),
             prep_poll: Duration::from_secs(2),
             prep_deadline: Duration::from_secs(900),
         }
@@ -63,7 +85,56 @@ impl Cf {
         headers: &[(&str, &str)],
         body: Option<(&str, &[u8])>,
     ) -> Res<Value> {
-        let mut req = ureq::request(method, url).set("authorization", &format!("Bearer {}", self.token));
+        // GET, PUT, DELETE and PATCH (the CLI's one PATCH sets a secret's value) leave the same state when sent twice,
+        // so any failure is retried. A POST creates, so it is sent again only when it never reached the API (no
+        // connection) or the API said it did nothing (429).
+        let idempotent = matches!(method, "GET" | "PUT" | "DELETE" | "PATCH");
+        let mut wait = self.backoff;
+        let mut tries = 1;
+        let (status, text) = loop {
+            let last = tries >= self.tries;
+            match self.once(method, url, headers, body) {
+                Ok((status, text)) => {
+                    let again = status == 429 || (idempotent && matches!(status, 500 | 502 | 503 | 504));
+                    if !again || last {
+                        break (status, text);
+                    }
+                    eprintln!(
+                        "{method} {path}: HTTP {status}; try {} of {} in {} s",
+                        tries + 1,
+                        self.tries,
+                        wait.as_secs()
+                    );
+                }
+                Err((sent, e)) => {
+                    if last || (sent && !idempotent) {
+                        let note = if sent && !idempotent { " (not resent: it may have been applied)" } else { "" };
+                        return Err(format!("{method} {path}: {e}{note}"));
+                    }
+                    eprintln!("{method} {path}: {e}; try {} of {} in {} s", tries + 1, self.tries, wait.as_secs());
+                }
+            }
+            std::thread::sleep(wait);
+            wait *= 2;
+            tries += 1;
+        };
+        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if !(200..300).contains(&status) || v["success"] == json!(false) {
+            return Err(format!("{method} {path}: HTTP {status}: {}", errors(&v, &text)));
+        }
+        Ok(v)
+    }
+
+    /// One try: the status and the whole body, or the error and whether the request may have reached the API (false
+    /// only for a failed lookup or a connection or TLS handshake that never completed).
+    fn once(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<(&str, &[u8])>,
+    ) -> Result<(u16, String), (bool, String)> {
+        let mut req = self.agent.request(method, url).set("authorization", &format!("Bearer {}", self.token));
         for (k, v) in headers {
             req = req.set(k, v);
         }
@@ -77,16 +148,17 @@ impl Cf {
             let mut s = String::new();
             std::io::Read::read_to_string(&mut r.into_reader(), &mut s).map(|_| s)
         };
-        let (status, text) = match r {
-            Ok(r) => (r.status(), read(r).map_err(|e| format!("{method} {path}: {e}"))?),
-            Err(ureq::Error::Status(code, r)) => (code, read(r).unwrap_or_default()),
-            Err(e) => return Err(format!("{method} {path}: {e}")),
-        };
-        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if !(200..300).contains(&status) || v["success"] == json!(false) {
-            return Err(format!("{method} {path}: HTTP {status}: {}", errors(&v, &text)));
+        match r {
+            Ok(r) => {
+                let status = r.status();
+                read(r).map(|t| (status, t)).map_err(|e| (true, e.to_string()))
+            }
+            Err(ureq::Error::Status(code, r)) => Ok((code, read(r).unwrap_or_default())),
+            Err(e) => {
+                let unsent = matches!(e.kind(), ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed);
+                Err((!unsent, e.to_string()))
+            }
         }
-        Ok(v)
     }
 
     fn json(&self, method: &str, path: &str, headers: &[(&str, &str)], body: &Value) -> Res<Value> {
@@ -517,6 +589,80 @@ mod tests {
 
     use super::*;
     use crate::genesis::tests::serve;
+
+    /// A listener that accepts every connection and answers none of the first `stall`: each reads nothing back, as a
+    /// black-holed connection does. Later ones get `{"success": true}`. Returns its address and the connection count.
+    fn stalled(stall: usize) -> (std::net::SocketAddr, Arc<Mutex<usize>>) {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(0));
+        let n = seen.clone();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let k = {
+                    let mut c = n.lock().unwrap();
+                    *c += 1;
+                    *c - 1
+                };
+                if k < stall {
+                    held.push(s);
+                    continue;
+                }
+                let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+                let mut len = 0;
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                    if h.trim_end().is_empty() {
+                        break;
+                    }
+                }
+                r.read_exact(&mut vec![0; len]).unwrap();
+                let b = r#"{"success": true, "result": {}}"#;
+                write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{b}", b.len()).unwrap();
+            }
+        });
+        (addr, seen)
+    }
+
+    /// The R47 row's hang (attempt 17): a connection that goes silent. A GET is bounded by the read timeout and sent
+    /// again, so the call succeeds on the next connection; a POST that may have reached the API is not sent twice; and
+    /// a TLS handshake that never answers is bounded too and retried, since no request was sent on it.
+    #[test]
+    fn a_silent_connection_is_bounded_and_only_what_is_safe_is_sent_again() {
+        let (read, connect) = (Duration::from_millis(300), Duration::from_millis(300));
+        let cf = |addr: std::net::SocketAddr, scheme: &str| {
+            let mut cf = Cf::with_timeouts(&format!("{scheme}://{addr}"), "a", "t", connect, read);
+            cf.backoff = Duration::from_millis(10);
+            cf.tries = 3;
+            cf
+        };
+
+        let (addr, seen) = stalled(1);
+        let t = Instant::now();
+        cf(addr, "http").scripts().unwrap();
+        assert_eq!(*seen.lock().unwrap(), 2, "the GET went out again on a new connection");
+        assert!(t.elapsed() >= read && t.elapsed() < read * 4, "bounded by the read timeout: {:?}", t.elapsed());
+
+        let (addr, seen) = stalled(1);
+        let e = cf(addr, "http").create_bucket("b", "enam", None).unwrap_err();
+        assert!(e.contains("not resent"), "{e}");
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*seen.lock().unwrap(), 1, "a POST that may have been applied is sent once");
+
+        let (addr, seen) = stalled(usize::MAX);
+        let t = Instant::now();
+        let e = cf(addr, "https").create_bucket("b", "enam", None).unwrap_err();
+        assert!(e.contains("tls"), "{e}");
+        assert_eq!(*seen.lock().unwrap(), 3, "a handshake that never finished sent nothing, so even a POST is retried");
+        assert!(t.elapsed() < read * 3 + Duration::from_secs(2), "each try is bounded: {:?}", t.elapsed());
+    }
 
     const IMAGE: &str =
         "registry.cloudflare.com/acct/git@sha256:1111111111111111111111111111111111111111111111111111111111111111";
