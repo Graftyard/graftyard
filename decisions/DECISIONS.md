@@ -17520,3 +17520,21 @@ At 64 a shard, the queue's line on this row would have held from about 12:25, so
 **Activation.** None needed: no refusal is new, and a 32.67 entry exists only once `FormatsEnable` enabled it, after every member reads it.
 
 **Flip.** A gh or Octokit release whose capture sends another lock or comment-edit mutation, or a `search` qualifier GHES documents that a client sends: serve it the same way, under the next format if its payload needs a new render arm.
+
+### `seam-object`: a bed's shard seam names the shard object, and a seam shared by every object leases no pool, 2026-12-18
+
+**Status.** M8-WP4's F285 (`build/BUILD-PLAN.md`), the lead's task of 2026-12-18 (T-01a17bda), built at $0. It closes F285, a harness cause, and F7 (`decisions/OPEN-QUESTIONS.md`). No format, no new command.
+
+**Decision.**
+- **F285.** `SHARD_URL` (the test-faults and evaluation seam, `graftyard_git::host::set_shard_url`) may hold `{object}`, which `graftyard_git::seam_url` replaces with the shard object's name, percent encoded. `tests/shardrouter` starts one `shard-server` per object at `/o/<object>/`, and capbed and dfbed use it, so each object has its own disk, as hosted each has its own container. A seam with no `{object}` is one server for every object (the evaluation install's `shard-server`), and there `/pool/grant` grants no slot (`graftyard_git::seam_shares_disk`).
+- **F7.** GitHub Desktop's seeded `FirstPartyClient` callbacks are `x-github-desktop-auth://oauth` for a release build and `x-github-desktop-dev-auth://oauth` for a dev build (`workers/edge/src/signin.rs`, `first_party`), the schemes Desktop registers and reads the code from.
+
+**Why.** In every bed all of a site's shard objects ran on one `shard-server`, so a pool shard shared `<net>.git` with the network's first shard. A pool shard's catch-up met "bases no pack provides", rehydrated with `/init?fresh=1`, and wiped the repository a validate on the first shard was using; that push failed "did not receive expected object" [measured: capbed round 7, 4 failures, `/init?fresh=1` in the shard-server log at each]. Hosted, each object has its own container and disk, so this is not the hosted cause.
+
+**What it beat.**
+- **Guarding `/init?fresh=1` in `shard-server`** while a validate runs: it fixes a state only beds reach, and hosted code would carry the guard.
+- **Serializing pool catch-up behind validates**: the same, and it would hide a real hosted catch-up race if one existed.
+
+**Evidence.** [measured, $0] `crates/git/tests/shard.rs`, `a_seam_with_object_gives_each_shard_object_its_own_server`; capbed `KINDS=control ROUNDS=8 CLIENTS=16` twice through the router: 491 `capb` pushes, 0 failed, 0 "bases no pack provides", against 4 failures in round 7 before. F7: Desktop 562197e5, `app/src/main-process/main.ts`, `possibleProtocols`, and `app/src/lib/parse-app-url.ts`.
+
+**Flip.** A hosted push that fails "did not receive expected object" (F285's hosted reproduction in LR-4): then the cause is not only the shared disk, and the catch-up's rehydrate is read again. A Desktop release that registers another scheme or path (F7).
