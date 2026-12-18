@@ -48,39 +48,41 @@ oracles take about 6 minutes more.
   `IssueSearch` asks `repo:o/r` and `PullRequestStatusChecks` asks node `PR_1`. Their refusals are the right answers.
   `validate` runs before the byte diff, so it checks only what a real client sent.
 
-## LR-4: the hosted plan
+## LR-4: the hosted run
 
-Nothing here has run. It waits on the lead's GO, the stop below and an install.
+The lead gave its GO on 2026-12-18: prefix `graft-m8lr4`, a $5 or 2-hour stop, workers.dev only, no Terraform and no
+zone call, and teardown by sweep.
 
-**Install.** A fresh small install from main with the test-faults edge: one site, the edge and one git shard, as BF-83's
-graft-m7r was. No other thread's install changes. The genesis goes in by `graftyard release post` with no `Tokens` and
-`Names` precreate (F306's $1.48), as `tests/m7/results/f309-window-plan.md` plans its source. Every format this tree
-knows is enabled at genesis, as the bed's bundle is. The seed is `seed.mjs` through the hosted edge's
-`/_bed/identity`.
+**Driver.** `lr4.sh` runs `build`, `push`, then `row`. `row` runs `up`, `genesis`, `oracles`, `f285`, `f240` and
+`g35`, and tears down on every way out. The install is `tests/m7/wp7/m7t.sh`'s source under the new prefix:
+- three sites (a, b, c in enam, weur, apac);
+- the test-faults edge on workers.dev with `--ssh-off`;
+- `FORMATS_ENABLED` set to every format the site build reads (`workers/site/formats.txt`, 32.68 among them), less the
+  test format 127.1.
 
-**Work before the run, at $0.** `run.sh` gets a `HOSTED=<host>` mode that skips the bed's build, install, `/etc/hosts`
-line and front, and points every oracle at the host. validate.py then reads the exchanges from a recording proxy that
-the client oracles go through, the same `front/` with the host as its target.
+The genesis goes in by `release post` with no `Tokens` or `Names` precreate (F306's $1.48), as `f309.sh` posts its
+source. The meter is `tests/fanout/acctcost.py` on the prefix, read every 5 minutes. The row stops and tears down past
+$5, past 2 hours from `up`, or when a step passes its own limit, which is how a hung Cloudflare call ends (the stall
+rule: report, no retry). `down` is `tests/m7/wp7/teardown.sh`: `teardown.py --sweep`, then every script, container
+application, bucket and queue under the prefix, read back empty.
 
-**Run.** Every oracle as above, then the open rows' reproductions:
+**Oracles hosted.** `run.sh` with `HOSTED=<edge host>` skips the build and the install. It adds the hosts line for the
+edge's own name and runs the recording front on 127.0.0.1:443, with a local CA certificate for that name. The front
+forwards to the edge's real address (`-dial <ip>:443`), so every oracle, git's `t/` included, goes through the same
+front, and `validate.py` reads what the front recorded. The seed is `seed.mjs` with Tri placements. Proven locally on
+2026-12-18 against a kept bed behind a stand-in TLS front (`HOSTED_DIAL`, `HOSTED_CA`):
+- clients 29 of 29, gh 35, Octokit 20, and Terraform apply, a clean plan and destroy;
+- validate 0 of 87 cases failed, and the byte diff 0 of 208 differ;
+- `t/` 412 pass with the same 14 M1-WP6 fails as the bed run.
 
-- F285: capbed's control round, 16 clients for one round, against the hosted edge. Pass is 0 "did not receive
-  expected object".
-- F240: l010's base fetches 8 at once beside squash merges, with each fetch's request id. Pass is 0 "error processing
-  acks".
-- G35: the same window's Workers Logs. Pass is 0 `body changed in transit` lines.
+**Reproductions.**
+- F285: capbed's control round, 16 capa clients uncapped beside capb, through the hosted edge (`HOSTED=1
+  KINDS=control`). Pass is no push failing "did not receive expected object".
+- F240: l010's sessions, 8 at once, each starting with a base fetch of `main` while half the pull requests are
+  squash-merged (`N=600` commits). With `L010_FETCH_TRACE=1`, a failed fetch logs its `x-github-request-id`s. Pass is 0
+  "error processing acks".
+- G35: Workers Logs on the sites and the edge, from `up` to the end, for `body changed in transit` and `bad update
+  line`. Pass is 0 of each.
 
-**Cost.** About $1.50 to $3 [inference]:
-
-- The install and seed, about 35 minutes up, about $0.30. graft-m7r-src without its precreate cost $0.20 to $0.30 for
-  35 minutes.
-- The oracles and reproductions, about 20 minutes of client traffic: a few thousand requests and a few hundred pushes,
-  under $0.50.
-- One git shard container up for the hour, about $0.50.
-- Teardown with `tests/fanout/teardown.py --sweep`, so no shard stays up (K8).
-
-**Stop.** $5, read with `tests/fanout/acctcost.py` every 15 minutes. The run stops and tears down at $5 or at 2 hours,
-whichever comes first.
-
-**Pass.** Every oracle passes, and the three reproductions pass. F240 and G35 close as not reproduced if neither shows
-here either, with both the local and the hosted evidence (the lead's ruling of 2026-12-18).
+**Cost.** About $1.50 to $3 [inference]: the install up about an hour with three sites and their git shards, a few
+thousand requests and a few hundred pushes.

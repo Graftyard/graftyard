@@ -19,6 +19,11 @@
 #   bash tests/oraclebed/run.sh                    # build, install, run every oracle, stop
 #   PREBUILT=<dir> bash tests/oraclebed/run.sh     # site/ (product) and edge/ (test-faults) from <dir>
 #   ONLY="clients gh" bash tests/oraclebed/run.sh  # some oracles; KEEP=1 leaves the install up
+#   HOSTED=<host> BED_TOKEN_FILE=<f> bash tests/oraclebed/run.sh   # LR-4: an installed hosted edge, no build or install
+# HOSTED names a hosted test-faults edge (`tests/oraclebed/lr4.sh` brings one up). The front then listens for that name
+# on 127.0.0.1:443 (an /etc/hosts line) and forwards to the edge's own address (HOSTED_DIAL, default the name's first
+# IPv4 at 443), so every oracle still goes through the recording front. The seed's placement is Tri (OB_PLACEMENT),
+# HOSTED_CA adds a CA the front trusts upstream (the local test of this mode), and workerd's trap count is not read.
 # Needs evalbed's tools (worker-build, go, git, python3 with cryptography, tests/m0's workerd), gh, node with
 # tests/m0/wp15's node_modules (@octokit/rest), terraform (TERRAFORM, else fetched into the bed), git 2.56.0 built under
 # ~/.graft-wp6/src (conformance/run.sh builds it), the GHES descriptions under GHES (default /tmp/ghes, with a .venv
@@ -35,22 +40,31 @@ ONLY=${ONLY:-clients t gh octokit tf validate bytediff}
 HOST=oraclebed.test
 B=${B:-$(mktemp -d)}; mkdir -p "$B/k" "$B/run" "$B/out" "$B/builds/evaluation"; chmod 700 "$B/k" "$B/run"
 K=$B/k; O=$B/out
+if [ -n "${HOSTED:-}" ]; then
+  HOST=$HOSTED
+  DIAL=${HOSTED_DIAL:-$(getent ahostsv4 "$HOST" | awk 'NR == 1 { print $1 }'):443}
+  [ "$DIAL" != ":443" ] || { echo "cannot resolve $HOST"; exit 1; }
+  BED=$(cat "${BED_TOKEN_FILE:?HOSTED needs BED_TOKEN_FILE}") || exit 1
+fi
 build() { (cd "$root/workers/$1" && worker-build --release --out-dir "$B/builds/$1" "${@:2}") >"$B/build-$1.log" 2>&1 \
   || { tail -20 "$B/build-$1.log"; exit 1; }; }
-if [ -n "${PREBUILT:-}" ]; then cp -r "$PREBUILT/site" "$PREBUILT/edge" "$B/builds/"
-else build site; build edge --features test-faults; fi
-cp "$root"/workers/evaluation/*.mjs "$B/builds/evaluation/"
-(cd "$root/containers/git/server" && go build -o "$B/shard-server" .) || exit 1
 (cd "$here/front" && go build -o "$B/front" .) || exit 1
+if [ -z "${HOSTED:-}" ]; then
+  if [ -n "${PREBUILT:-}" ]; then cp -r "$PREBUILT/site" "$PREBUILT/edge" "$B/builds/"
+  else build site; build edge --features test-faults; fi
+  cp "$root"/workers/evaluation/*.mjs "$B/builds/evaluation/"
+  (cd "$root/containers/git/server" && go build -o "$B/shard-server" .) || exit 1
+  (cd "$root" && cargo build -q -p graftyard -p graftyard-lifeboat --bin graftyard --bin graft-blob) || exit 1
+fi
 cd "$root" || exit 1
-cargo build -q -p graftyard -p graftyard-lifeboat --bin graftyard --bin graft-blob || exit 1
 CLI=$root/target/debug/graftyard
 C=(--config "$K/install.toml")
 F=http://127.0.0.1:$P; E=https://$HOST
 
 NO_PROXY="${NO_PROXY:-${no_proxy:-}}"; NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost,127.0.0.1,$HOST"
 export NO_PROXY no_proxy="$NO_PROXY"
-getent hosts $HOST >/dev/null || echo "127.0.0.1 $HOST # oraclebed" | sudo -n tee -a /etc/hosts >/dev/null \
+[ "$(getent ahostsv4 $HOST | awk 'NR == 1 { print $1 }')" = 127.0.0.1 ] \
+  || echo "127.0.0.1 $HOST # oraclebed" | sudo -n tee -a /etc/hosts >/dev/null \
   || { echo "cannot add $HOST to /etc/hosts (sudo -n)"; exit 1; }
 SPID="" FPID=""
 cleanup() {
@@ -63,7 +77,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# ---- the install: evalbed's, with every format this tree knows enabled ----
+# ---- the install: evalbed's, with every format this tree knows enabled (hosted: already up) ----
+install() {
 for k in customer release; do
   openssl genpkey -algorithm ed25519 -out "$K/$k.key" 2>/dev/null; openssl pkey -in "$K/$k.key" -pubout -out "$K/$k.pub" 2>/dev/null
 done
@@ -90,6 +105,8 @@ PY
 { WORKERD=$WD setsid "$B/run/start.sh" >"$B/workerd.log" 2>&1 & SPID=$!; }
 for _ in $(seq 120); do curl -s -m 2 -o /dev/null "$F/api/v3/meta" -H "host: $HOST" && break; sleep 0.5; done
 "$CLI" "${C[@]}" install --genesis "$K/genesis.signed" --edge "$F" >"$B/install.log" 2>&1 || { tail -30 "$B/install.log" "$B/workerd.log"; exit 1; }
+}
+if [ -n "${HOSTED:-}" ]; then F=$E; else install; BED=oraclebed-bed; fi
 
 # ---- the HTTPS host: a local CA, its certificate for $HOST, the front on 443 ----
 # Python 3.14's ssl refuses a chain whose certificates carry no Authority Key Identifier, so both name their keys.
@@ -100,16 +117,21 @@ openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=$HOST -
 printf 'subjectAltName=DNS:%s\nauthorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\nextendedKeyUsage=serverAuth\n' $HOST >"$K/san.ext"
 openssl x509 -req -in "$K/tls.csr" -CA "$K/ca.pem" -CAkey "$K/ca.key" -CAcreateserial -days 2 -extfile "$K/san.ext" \
   -out "$K/tls.pem" 2>/dev/null || exit 1
-cat /etc/ssl/certs/ca-certificates.crt "$K/ca.pem" >"$K/bundle.pem" 2>/dev/null || cp "$K/ca.pem" "$K/bundle.pem"
+cat /etc/ssl/certs/ca-certificates.crt "$K/ca.pem" ${HOSTED_CA:-} >"$K/bundle.pem" 2>/dev/null || cp "$K/ca.pem" "$K/bundle.pem"
 # Port 443 needs root here (a bed directory on a nosuid tmpfs ignores file capabilities), so only the front runs under
 # `sudo -n`, and writes its log as this user through the shell's redirection.
 : >"$O/exchanges.jsonl"
-sudo -n "$B/front" -listen 127.0.0.1:443 -cert "$K/tls.pem" -key "$K/tls.key" -to "$F" -log /dev/stdout \
-  >>"$O/exchanges.jsonl" 2>"$B/front.log" & FPID=$!
+if [ -n "${HOSTED:-}" ]; then up=(-to "https://$HOST" -dial "$DIAL"); else up=(-to "$F"); fi
+sudo -n env SSL_CERT_FILE="$K/bundle.pem" "$B/front" -listen 127.0.0.1:443 -cert "$K/tls.pem" -key "$K/tls.key" "${up[@]}" \
+  -log /dev/stdout >>"$O/exchanges.jsonl" 2>"$B/front.log" & FPID=$!
 export SSL_CERT_FILE=$K/bundle.pem GIT_SSL_CAINFO=$K/bundle.pem CURL_CA_BUNDLE=$K/bundle.pem NODE_EXTRA_CA_CERTS=$K/ca.pem
 for _ in $(seq 40); do curl -s -m 2 -o /dev/null "$E/api/v3/meta" && break; sleep 0.25; done
 
-node "$here/seed.mjs" "$F" oraclebed-bed "$K" >"$B/seed.log" 2>&1 || { cat "$B/seed.log"; tail -30 "$B/workerd.log"; exit 1; }
+# A bed whose $K/tokens.txt is already there (a rerun against the same hosted install) keeps its seed.
+[ -n "${HOSTED:-}" ] && export OB_PLACEMENT=${OB_PLACEMENT:-tri}
+if [ ! -s "$K/tokens.txt" ]; then
+  node "$here/seed.mjs" "$F" "$BED" "$K" >"$B/seed.log" 2>&1 || { cat "$B/seed.log"; tail -30 "$B/workerd.log" 2>/dev/null; exit 1; }
+else echo "seed kept from $K/tokens.txt" >"$B/seed.log"; fi
 tok() { awk -v n="$1" '$1 == n { print $2 }' "$K/tokens.txt"; }
 # git's t/ clones its slots anonymously, as Apache serves its test repositories, so the owner makes them public.
 for s in main bf16; do
@@ -173,5 +195,7 @@ if want bytediff; then
   rc=$?; result bytediff $rc "$(tail -1 "$O/bytediff.log")"
 fi
 
-n=$(grep -c 'out of bounds\|RuntimeError\|panicked' "$B/workerd.log"); echo "wasm traps: $n"; [ "$n" = 0 ] || fails=$((fails + 1))
+if [ -z "${HOSTED:-}" ]; then
+  n=$(grep -c 'out of bounds\|RuntimeError\|panicked' "$B/workerd.log"); echo "wasm traps: $n"; [ "$n" = 0 ] || fails=$((fails + 1))
+fi
 [ $fails = 0 ] && echo PASS || { echo "FAIL: $fails"; exit 1; }
