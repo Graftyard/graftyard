@@ -7,7 +7,7 @@ Graftyard's credentials are only as strong as the chain that records them and th
 | Asset | Where it lives | Who must never read it |
 | --- | --- | --- |
 | Stored tokens (`ghp_`, `gho_`, `ghu_`, `github_pat_`, `ghr_`) | Only their SHA-256 hash, on a `Tokens` shard (`design/SHARED.md`, "Stored tokens") | Anyone with a copy of the log: members, snapshots, exports, the vault, a lifeboat |
-| Web sessions | A `WebSessionId` row on the account's `Identity` chain; the cookie carries the account and the id | Another site on the user's browser |
+| Web sessions | A `WebSessionId` row on the account's `Identity` chain with the SHA-256 of a secret only the cookie carries (Identity 0x14.13); the cookie carries the account, the id and the secret | Another site on the user's browser; anyone with a copy of the log, for the secret |
 | Passwords and second factors | PBKDF2-SHA256 hashes (100,000 rounds) and TOTP seeds and WebAuthn public keys on `Identity` (`crates/identity/src/password.rs`, `crate::factors`) | Anyone with a copy of the log, for the seeds |
 | Instance sign-in secrets (OIDC client secret, LDAP search password) | `Wrapped` under `SecretsWrapKey` on the install's `Authz` chain (F57, `decisions/DECISIONS.md`, "`oidc-wrapped`") | Anyone with a copy of the log |
 | The installation-token signing key | An Ed25519 seed in `MintWrapKey`, wrapped by AES-256-GCM, unwrapped only in `graft-ops` (`design/DESIGN.md`, "Install operations", the rotation table) | The edge, members, the vendor |
@@ -25,12 +25,12 @@ The attackers considered: a stranger on the network; a signed-in user reaching p
 - **Installation tokens are stateless.** A `ghs_` is an Ed25519 JWS over its claims: at most 1 h (24 h for the Actions App), revoked by `jti`, or wholesale by `not_before` on uninstall. `authorize` intersects its claims with the installation's current row, so a token cannot outlive a narrowed selection (`design/SHARED.md`, "Installation tokens are stateless").
 - **Residual risk.** A stored token is a bearer secret, so one copied from a client acts until it is revoked. There is no binding to a device or address, as on GHES.
 
-## Sessions: cookie theft is the risk, cross-site use is not
+## Sessions: cookie theft is the risk, cross-site use and a leaked log are not
 
-- **The cookie** is `__Host-gy_session=<account>.<session ulid>`, `Secure`, `HttpOnly`, `SameSite=Strict`, 14 days (`workers/edge/src/ui.rs`, `session_cookie`). The ULID's 80 random bits come from `crypto.getRandomValues`. The edge accepts the cookie only on a request that carries `x-graftyard-web: 1`, or on a WebSocket upgrade whose `Origin` is the edge's own host, so a cross-site form cannot use it (`web_request`).
+- **The cookie** is `__Host-gy_session=<account>.<session ulid>.<secret>`, `Secure`, `HttpOnly`, `SameSite=Strict`, 14 days (`workers/edge/src/ui.rs`, `NewSession`). The secret is 32 bytes from `crypto.getRandomValues`, and the `Identity` chain keeps only its SHA-256, so a copy of the log names sessions but signs none in, as a stored token's copy yields only its hash (F374, `decisions/DECISIONS.md`, "`session-hash`"). The edge accepts the cookie only on a request that carries `x-graftyard-web: 1`, or on a WebSocket upgrade whose `Origin` is the edge's own host, so a cross-site form cannot use it (`web_request`).
 - **A session ends** on sign-out, on its revocation from the sessions list, at a SAML assertion's `SessionNotOnOrAfter`, on suspension, or on sign-out everywhere (`sessions_not_before` on the `Account` row, which every write reads).
 - **A stolen session alone cannot take the account.** A new password and every factor change spend a current second factor first (`decisions/DECISIONS.md`, "`second-factors`"). A sign-in from a browser without the device cookie mails a notice.
-- **Residual risk.** The cookie's value is not signed or encrypted; it names a session row, which is the secret. Anyone who reads a member's `Identity` fold reads its session ids, so a leaked log of an `Identity` chain yields live sessions until they end. The fix, storing a hash of the session id as tokens store theirs, is not built (`decisions/OPEN-QUESTIONS.md`, F374).
+- **Residual risk.** Until an install enables Identity 0x14.13, its sessions have no hash and its log still names live ones; the edge day that enables it ends them all. A cookie stolen from a browser acts until the session ends or is revoked, as on GHES.
 
 ## Two factors in an org that requires them
 
@@ -68,7 +68,6 @@ None of these is rated high or critical by this model; LR-3's review rates them.
 
 | Finding | Rating here | Row |
 | --- | --- | --- |
-| A leaked `Identity` log yields live session ids | Medium: the log is ciphertext only in R2's own encryption, and the vault's reader is the customer | F374 |
 | A bare `Oidc` committed before Authz 0x12.29 keeps its secret in the log | Low: no install has enabled OIDC with a real IdP, and the fix is to rotate at the IdP | F57, closed |
 | REST routes outside `classic_need` ask nothing of a classic token | Low: as before M7-WP16, and each such route still checks the user's own permission | `classic-scopes`, Flip |
-| One fuzz target exists, `saml_response`; LDAP's replies (`ldap::take_message`), WebAuthn's (`webauthn::register`, `assert`), `ghs_` tokens (`stateless::parse`), GPG keys (`gpg::parse`) and OIDC ID tokens (`oidc::verify_id_token`) take outside bytes and have none | Medium until fuzzed | F375 |
+| LDAP's replies (`ldap::take_message`), WebAuthn's (`webauthn::register`, `assert`), `ghs_` tokens (`stateless::parse`), GPG keys (`gpg::parse`) and OIDC ID tokens (`oidc::verify_id_token`) take outside bytes; each now has a fuzz target beside `saml_response`, and none has run its 24 hours yet | Medium until the 24 h run ends clean | F375 |

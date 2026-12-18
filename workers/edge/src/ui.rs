@@ -3,7 +3,7 @@
 //! Nothing here answers a GHES 3.22 path: `/_t` is reserved, the shell answers only a browser's `GET` of a path
 //! nothing else claims, and the cookie counts only on a request that also carries `x-graftyard-web: 1`.
 
-use graftyard_identity::{Actor, Credential, Principal, ScopeSet, UserId, WebSessionId};
+use graftyard_identity::{Actor, Credential, IdentityCmd, IdentityOp, Principal, ScopeSet, UserId, WebSessionId};
 use graftyard_types::{AccountId, ChainId, DbId, Ulid};
 use graftyard_wire::{Host, Reply};
 use serde_json::{Value, json};
@@ -57,7 +57,7 @@ fn web_request(header: Option<&str>, upgrade: Option<&str>, origin: Option<&str>
 /// lands in HTML a cross-origin page cannot read, and for the App manifest flow's page (`crate::manifest`), which
 /// writes only on a post with this host's `Origin`. `SameSite=Strict` keeps the cookie off a cross-site request.
 pub(crate) async fn cookie_session(c: &Ctx<'_>, req: &Request) -> Result<Option<Principal>> {
-    let Some((account, id)) = cookie(req)? else { return Ok(None) };
+    let Some((account, id, secret)) = cookie(req)? else { return Ok(None) };
     let Ok(Some(rec)) = crate::placement(c, account).await else { return Ok(None) };
     let fold = graftyard_lookup::read_spread(
         &c.bindings(),
@@ -74,8 +74,11 @@ pub(crate) async fn cookie_session(c: &Ctx<'_>, req: &Request) -> Result<Option<
     else {
         return Ok(None);
     };
-    // M7-WP14: a SAML session ends at its assertion's `SessionNotOnOrAfter` when that is sooner than the cookie.
-    if !f.sessions.contains_key(&id) || f.session_until(id).is_some_and(|t| crate::now() >= t) {
+    // F374: the cookie's secret must hash to the session's row; a session from before 0x14.13 has none and counts
+    // only until the edge enables 0x14.13. M7-WP14: a SAML session ends at its assertion's `SessionNotOnOrAfter` when
+    // that is sooner than the cookie.
+    let legacy = !c.cfg.enabled.contains(&graftyard_identity::IDENTITY_FORMAT_V13);
+    if !f.session_signs_in(id, secret.as_deref(), legacy) || f.session_until(id).is_some_and(|t| crate::now() >= t) {
         return Ok(None);
     }
     let row = crate::system_read(
@@ -97,14 +100,69 @@ pub(crate) async fn cookie_session(c: &Ctx<'_>, req: &Request) -> Result<Option<
     }
 }
 
-/// The cookie's account and session: `<account>.<session ulid>`.
-fn cookie(req: &Request) -> Result<Option<(AccountId, WebSessionId)>> {
+/// A session cookie's account, session and secret (F374). A cookie from before 0x14.13 has no secret.
+type SessionCookie = (AccountId, WebSessionId, Option<Vec<u8>>);
+
+/// The cookie `<account>.<session ulid>.<secret>`, the secret 32 bytes in base64url.
+fn cookie(req: &Request) -> Result<Option<SessionCookie>> {
     let Some(h) = req.headers().get("cookie")? else { return Ok(None) };
     let v = h.split(';').filter_map(|kv| kv.trim().split_once('=')).find(|(k, _)| *k == COOKIE).map(|(_, v)| v);
-    Ok(v.and_then(|v| {
-        let (a, s) = v.split_once('.')?;
-        Some((AccountId(DbId(a.parse().ok()?)), WebSessionId(s.parse::<Ulid>().ok()?)))
-    }))
+    Ok(v.and_then(parse_cookie))
+}
+
+fn parse_cookie(v: &str) -> Option<SessionCookie> {
+    let mut it = v.splitn(3, '.');
+    let account = AccountId(DbId(it.next()?.parse().ok()?));
+    let id = WebSessionId(it.next()?.parse::<Ulid>().ok()?);
+    let secret = match it.next() {
+        None => None,
+        Some(s) => Some(graftyard_identity::webauthn::unb64url(s).filter(|b| b.len() == 32)?),
+    };
+    Some((account, id, secret))
+}
+
+/// A session a sign-in is about to start (F374): its id, and once the edge enabled 0x14.13 a 32-byte secret that only
+/// the cookie carries, whose hash the sign-in's entry stores (`IdentityOp::SessionHashed`).
+pub(crate) struct NewSession {
+    pub(crate) id: WebSessionId,
+    secret: Option<[u8; 32]>,
+}
+
+impl NewSession {
+    pub(crate) fn new(c: &Ctx<'_>) -> NewSession {
+        let id = WebSessionId(Ulid::new(crate::now(), crate::rand10()));
+        let secret = c.cfg.enabled.contains(&graftyard_identity::IDENTITY_FORMAT_V13).then(|| {
+            let mut s = [0u8; 32];
+            s[..10].copy_from_slice(&crate::rand10());
+            s[10..20].copy_from_slice(&crate::rand10());
+            s[20..30].copy_from_slice(&crate::rand10());
+            s[30..].copy_from_slice(&crate::rand10()[..2]);
+            s
+        });
+        NewSession { id, secret }
+    }
+
+    /// `op`, the sign-in that starts this session, wrapped to store the secret's hash when there is a secret.
+    pub(crate) fn op(&self, op: graftyard_identity::IdentityOp) -> graftyard_identity::IdentityOp {
+        match &self.secret {
+            Some(s) => graftyard_identity::IdentityOp::SessionHashed {
+                hash: graftyard_identity::session_hash(s),
+                op: Box::new(op),
+            },
+            None => op,
+        }
+    }
+
+    /// The session cookie for this session once its sign-in committed.
+    pub(crate) fn cookie(&self, account: AccountId) -> String {
+        let secret = self.secret.map(|s| format!(".{}", graftyard_identity::webauthn::b64url(&s))).unwrap_or_default();
+        format!(
+            "{COOKIE}={}.{}{secret}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
+            account.0.0,
+            self.id.0,
+            SESSION_DAYS * 86_400
+        )
+    }
 }
 
 /// `POST /_t/ui/login/session` with `{login, password}`: checks the password against the account's `Identity` fold,
@@ -145,19 +203,17 @@ async fn sign_in(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
         Ok(None) => {}
         Err(x) => return respond(c, x),
     }
-    let id = WebSessionId(Ulid::new(crate::now(), crate::rand10()));
+    let session = NewSession::new(c);
     let install = graftyard_identity::install_account();
-    let graftyard_identity::finish::Step::Identity(chain, cmd) =
-        graftyard_identity::edge::sign_in(account, id, graftyard_identity::SignInMethod::Password, install)
-    else {
-        unreachable!("an Identity step")
-    };
-    let r = match crate::ident::commit_owner(c, chain, account, serde_json::to_value(&cmd)?).await {
+    let op = IdentityOp::SignIn { id: session.id, method: graftyard_identity::SignInMethod::Password, install };
+    let cmd = IdentityCmd { cred: graftyard_types::CredentialShard::NONE, op: session.op(op) };
+    let r = match crate::ident::commit_owner(c, ChainId::Identity(account), account, serde_json::to_value(&cmd)?).await
+    {
         Ok(d) => match crate::ident::refused(&d).as_deref() {
             None => {
                 let login = crate::ident::login(c, account).await.unwrap_or_else(|| login.to_owned());
                 let mut r = Reply::json(200, json!({ "login": login, "two_factor": false, "attempt": "" }))
-                    .with("set-cookie", session_cookie(account, id));
+                    .with("set-cookie", session.cookie(account));
                 // M7-WP9's sign-in notice, as the second step sends it (`crate::signin::two_factor`).
                 if let Some(f) = &fold
                     && let Some(set) = crate::signin::notify_sign_in(c, req, account, f, &login, "a password")
@@ -173,16 +229,6 @@ async fn sign_in(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
         Err(x) => x,
     };
     respond(c, r)
-}
-
-/// The session cookie for a session `SignIn` or `UseFactor` committed.
-pub(crate) fn session_cookie(account: AccountId, id: WebSessionId) -> String {
-    format!(
-        "{COOKIE}={}.{}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={}",
-        account.0.0,
-        id.0,
-        SESSION_DAYS * 86_400
-    )
 }
 
 /// `PUT /_t/ui/settings/password` with `{password}`, under the account's own credential: `SetPassword` with a new

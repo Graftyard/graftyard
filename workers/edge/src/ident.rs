@@ -1125,22 +1125,24 @@ pub async fn sign_in_link(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
         Some("CodeUsed") | Some("NoCode") | Some("WrongCode") => return Ok(bad_credentials()),
         Some(_) => return Ok(crate::api::unavailable(&format!("the link did not commit: {done}"))),
     }
-    let id = graftyard_identity::WebSessionId(graftyard_types::Ulid::new(now(), crate::rand10()));
-    let graftyard_identity::finish::Step::Identity(chain, cmd) =
-        graftyard_identity::edge::sign_in(account, id, graftyard_identity::SignInMethod::Link, install)
-    else {
-        unreachable!("an Identity step")
+    let session = crate::ui::NewSession::new(c);
+    let op = graftyard_identity::IdentityOp::SignIn {
+        id: session.id,
+        method: graftyard_identity::SignInMethod::Link,
+        install,
     };
-    let done = commit_owner(c, chain, account, serde_json::to_value(&cmd)?).await;
+    let cmd = graftyard_identity::IdentityCmd { cred: graftyard_types::CredentialShard::NONE, op: session.op(op) };
+    let done = commit_owner(c, ChainId::Identity(account), account, serde_json::to_value(&cmd)?).await;
     Ok(match done {
         Ok(d) if refused(&d).is_none() && browser => {
             let page = "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=/\">\
                         <title>Signed in</title><p>Signed in. <a href=\"/\">Continue</a>.</p>\n";
             Reply::bytes(200, "text/html; charset=utf-8", page.as_bytes().to_vec())
-                .with("set-cookie", crate::ui::session_cookie(account, id))
+                .with("set-cookie", session.cookie(account))
         }
         Ok(d) if refused(&d).is_none() => {
-            Reply::json(201, json!({ "account": account.0.0, "session": id.0.to_string(), "method": "Link" }))
+            Reply::json(201, json!({ "account": account.0.0, "session": session.id.0.to_string(), "method": "Link" }))
+                .with("set-cookie", session.cookie(account))
         }
         Ok(d) => Reply::json(403, json!({ "message": format!("the sign-in was refused: {}", d["refused"]["err"]) })),
         Err(x) => x,

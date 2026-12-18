@@ -38,7 +38,7 @@ use worker::*;
 use crate::Ctx;
 use crate::api::unavailable;
 use crate::ident::{Client, client_of, code_shard, commit_owner, commit_system, refused};
-use crate::ui::{DOC, identity_fold, session_cookie};
+use crate::ui::{DOC, identity_fold};
 
 const OPERATOR: CredentialShard = CredentialShard::NONE;
 /// A browser that has signed in here before carries this, so a sign-in from it sends no new-device notice.
@@ -200,10 +200,15 @@ async fn two_factor(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
         }
         return Ok(invalid("Two-factor authentication failed."));
     };
-    let session = WebSessionId(Ulid::new(now, crate::rand10()));
-    let op =
-        IdentityOp::UseFactor { attempt: hash, id, spend, session, install: graftyard_identity::install_account() };
-    match identity(c, account, OPERATOR, op).await {
+    let session = crate::ui::NewSession::new(c);
+    let op = IdentityOp::UseFactor {
+        attempt: hash,
+        id,
+        spend,
+        session: session.id,
+        install: graftyard_identity::install_account(),
+    };
+    match identity(c, account, OPERATOR, session.op(op)).await {
         Err(x) => Ok(x),
         Ok(Some(e)) => Ok(match e.as_str() {
             "Suspended" => Reply::error(401, "Incorrect username or password.", DOC),
@@ -212,8 +217,7 @@ async fn two_factor(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
         }),
         Ok(None) => {
             let login = crate::ident::login(c, account).await.unwrap_or_else(|| login.to_owned());
-            let mut r =
-                Reply::json(200, json!({ "login": login })).with("set-cookie", session_cookie(account, session));
+            let mut r = Reply::json(200, json!({ "login": login })).with("set-cookie", session.cookie(account));
             if let Some(set) = notify_sign_in(c, req, account, &fold, &login, kind_word(rows, id)) {
                 r.headers.push(("set-cookie", set));
             }

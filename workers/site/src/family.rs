@@ -2406,6 +2406,8 @@ impl Family for Identity {
             id::IDENTITY_FORMAT_V11,
             // F311's `RestoreRemove`, which only `graftyard restore apply` sends.
             id::IDENTITY_FORMAT_V12,
+            // F374's `SessionHashed`, likewise.
+            id::IDENTITY_FORMAT_V13,
         ]
     }
     /// A leader's alarm right after it applies entries runs the `Counts` consumer (`crate::activity`).

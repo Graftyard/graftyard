@@ -68,7 +68,7 @@ pub use authz::{
 pub use cache::{IDENTITY_BUDGET_PER_ISOLATE, IdentityCache, Lookup, READ_CACHE, RequestClass};
 pub use credential::{
     Actor, BaseRows, Credential, CredentialRefusal, IdentityDep, NetworkRows, OrgId, Own, Principal, UserId,
-    WebSessionId, check_credential, credential_chains,
+    WebSessionId, check_credential, credential_chains, session_hash,
 };
 /// What a `Release` dep carries (`IdentityDep::Release`), for crates that read deps without linking the release crate.
 pub use graftyard_release::{ReleaseRows, RepoResetRow};
@@ -76,9 +76,9 @@ pub use identity::{
     ADMIN_AUDIT_MAX, AUDIT_KEEP, AccountCapture, AuditEvent, CredentialEvent, CredentialRef, GrantRow, IDENTITY_FORMAT,
     IDENTITY_FORMAT_V2, IDENTITY_FORMAT_V3, IDENTITY_FORMAT_V4, IDENTITY_FORMAT_V5, IDENTITY_FORMAT_V6,
     IDENTITY_FORMAT_V7, IDENTITY_FORMAT_V8, IDENTITY_FORMAT_V9, IDENTITY_FORMAT_V10, IDENTITY_FORMAT_V11,
-    IDENTITY_FORMAT_V12, IdentityCmd, IdentityErr, IdentityEvent, IdentityFold, IdentityMore, IdentityOp, IdentityOut,
-    IdentityScratch, McpGrant, McpRows, RecordAt, RestoreRemove, SessionEvent, SsoEvent, ThreadId, ThreadRow,
-    UserRecord, UserRows, WatchRow, admin_audit_line, key_fingerprint,
+    IDENTITY_FORMAT_V12, IDENTITY_FORMAT_V13, IdentityCmd, IdentityErr, IdentityEvent, IdentityFold, IdentityMore,
+    IdentityOp, IdentityOut, IdentityScratch, McpGrant, McpRows, RecordAt, RestoreRemove, SessionEvent, SsoEvent,
+    ThreadId, ThreadRow, UserRecord, UserRows, WatchRow, admin_audit_line, key_fingerprint,
 };
 pub use ids::{IdBlock, IdCursor, IdsCmd, IdsErr, IdsEvent, IdsFold, IdsScratch};
 pub use manifest::{ManifestCode, ManifestRows};

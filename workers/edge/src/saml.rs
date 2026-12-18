@@ -18,8 +18,8 @@
 //! formats it writes. The edge calls no IdP.
 
 use graftyard_identity::saml::{Idp, SamlError, Sp, replay_hash, subject_digest, verify_response};
-use graftyard_identity::{AccountKind, AuthzRead, InstanceAuth, Login, WebSessionId, install_account};
-use graftyard_types::{AccountId, ChainId, Digest};
+use graftyard_identity::{AccountKind, AuthzRead, IdentityCmd, IdentityOp, InstanceAuth, Login, install_account};
+use graftyard_types::{AccountId, ChainId, CredentialShard, Digest};
 use graftyard_wire::Reply;
 use serde_json::{Value, json};
 use sha2::Digest as _;
@@ -230,13 +230,17 @@ async fn consume(
         },
         Err(x) => return Ok(x),
     }
-    let session = WebSessionId(graftyard_types::Ulid::new(crate::now(), crate::rand10()));
-    let cmd = json!({ "cred": crate::mail::OPERATOR, "op": { "SamlSignIn": {
-        "id": session, "install": install_account(), "subject": Digest(subject_digest(id)),
-        "until": id.session_not_on_or_after } } });
+    let session = crate::ui::NewSession::new(c);
+    let op = IdentityOp::SamlSignIn {
+        id: session.id,
+        install: install_account(),
+        subject: Digest(subject_digest(id)),
+        until: id.session_not_on_or_after,
+    };
+    let cmd = serde_json::to_value(IdentityCmd { cred: CredentialShard::NONE, op: session.op(op) })?;
     Ok(match crate::ident::commit_owner(c, ChainId::Identity(account), account, cmd).await {
         Ok(d) => match crate::ident::refused(&d).as_deref() {
-            None => signed_in(account, session),
+            None => signed_in(account, &session),
             Some("OtherSubject") => Reply::error(403, "Another user already owns the account.", DOC),
             Some("Suspended") => Reply::error(403, "This account is suspended.", DOC),
             Some(e) => Reply::error(403, &format!("the sign-in was refused: {e}"), DOC),
@@ -269,11 +273,11 @@ pub(crate) async fn account_for(c: &Ctx<'_>, login: &Login) -> std::result::Resu
 
 /// 200 with the session cookie and a page that moves to `/`: a redirect from the ACS's cross-site POST would not carry
 /// the `SameSite=Strict` cookie on its first request.
-fn signed_in(account: AccountId, session: WebSessionId) -> Reply {
+fn signed_in(account: AccountId, session: &crate::ui::NewSession) -> Reply {
     let page = "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=/\">\
                 <title>Signed in</title><p>Signed in. <a href=\"/\">Continue</a>.</p>\n";
     Reply::bytes(200, "text/html; charset=utf-8", page.as_bytes().to_vec())
-        .with("set-cookie", crate::ui::session_cookie(account, session))
+        .with("set-cookie", session.cookie(account))
         .with("x-graftyard-account", account.0.0.to_string())
 }
 

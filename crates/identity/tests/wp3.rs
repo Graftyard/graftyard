@@ -1283,3 +1283,87 @@ fn a_saml_assertion_is_taken_once() {
     assert!(f.code(&hash, Timestamp(row.expires.0 - 1)).is_some());
     assert!(f.code(&hash, Timestamp(row.expires.0)).is_none(), "it lapses at its time");
 }
+
+/// F374 (Identity 0x14.13): a session started through `SessionHashed` signs in only with the secret whose hash its
+/// entry stored, so its id alone, which any copy of the log holds, does not; nothing in the fold or its bytes is the
+/// secret. A session from before 0x14.13 signs in from its id only while the edge has not enabled 0x14.13, and every
+/// committed entry, the old sign-in's included, verifies on a fresh follower. The op wraps sign-ins only.
+#[test]
+fn a_hashed_session_needs_its_secret_and_one_committed_before_still_replays() {
+    use graftyard_identity::{IDENTITY_FORMAT_V13, IdentityEvent, session_hash};
+    use graftyard_raft::{Command as _, Fold as _, Scratch as _};
+    use graftyard_types::Ulid;
+    let mut w = World::default();
+    let install = install_account();
+    let admin = acct(0, 2, 1);
+    org(&mut w, install, admin);
+    created(&mut w, admin, "admin");
+    let sid = |n: u8| WebSessionId(Ulid::new(Timestamp(9_000), [n; 10]));
+    let sign_in = |n: u8| IdentityOp::SignIn { id: sid(n), method: SignInMethod::Password, install };
+    // A session an older edge started: no hash.
+    w.identity_cmd(admin, IdentityCmd { cred: OPS, op: sign_in(1) }).unwrap();
+    let secret = [0x5a_u8; 32];
+    let hashed = IdentityCmd {
+        cred: OPS,
+        op: IdentityOp::SessionHashed { hash: session_hash(&secret), op: Box::new(sign_in(2)) },
+    };
+    assert_eq!(hashed.format(), IDENTITY_FORMAT_V13);
+    w.identity_cmd(admin, hashed.clone()).unwrap();
+    // A repeat starts nothing and stores no second hash.
+    w.identity_cmd(admin, hashed).unwrap();
+    // Only sign-ins are wrapped.
+    let wrap = |op| IdentityCmd { cred: OPS, op: IdentityOp::SessionHashed { hash: [1; 32], op: Box::new(op) } };
+    assert_eq!(refused(w.identity_cmd(admin, wrap(IdentityOp::SignOut { id: sid(1) }))), IdentityErr::Forbidden);
+    // The wrapped sign-in keeps the sign-in's own refusals.
+    let other = IdentityOp::SignIn { id: sid(3), method: SignInMethod::Password, install: acct(0, 9, 1) };
+    assert_eq!(refused(w.identity_cmd(admin, wrap(other))), IdentityErr::NotInstall);
+
+    let f: IdentityFold = w.identity(admin).fresh_leader();
+    assert!(f.session_signs_in(sid(2), Some(&secret), false), "the cookie's secret signs in");
+    assert!(!f.session_signs_in(sid(2), None, true), "the id alone never does, even before 0x14.13 is enabled");
+    assert!(!f.session_signs_in(sid(2), Some(&[0x5b; 32]), false), "nor another secret");
+    assert!(f.session_signs_in(sid(1), None, true), "an old session counts until the edge enables 0x14.13");
+    assert!(!f.session_signs_in(sid(1), None, false), "and not after");
+    assert!(!f.session_signs_in(sid(3), Some(&secret), true), "a refused sign-in started nothing");
+    let bytes = graftyard_raft::codec::to_bytes(&f);
+    assert!(!bytes.windows(32).any(|b| b == secret), "no secret in the fold");
+
+    // Signing out drops the hash with the session.
+    w.identity_cmd(admin, IdentityCmd { cred: as_user(admin), op: IdentityOp::SignOut { id: sid(2) } }).unwrap();
+    let f: IdentityFold = w.identity(admin).fresh_leader();
+    assert!(!f.session_signs_in(sid(2), Some(&secret), false));
+    assert_eq!(f.factors().more.more, Default::default(), "no hash left behind");
+
+    // Every committed entry verifies on a fresh follower that replays the log from its start.
+    let g = w.identity(admin);
+    let m = g.m(g.leader().unwrap());
+    let reads = g.reads.clone();
+    let mut fold = graftyard_raft::GroupFold::new(IdentityFold::new(admin));
+    assert_eq!(m.log_base().index.0, 0, "the whole log is in memory");
+    for (i, e) in m.log().iter().enumerate() {
+        let view = graftyard_raft::FoldView {
+            fold: &fold.fold,
+            id_block: fold.id_block(),
+            unapplied: &[],
+            index: e.index,
+            prev: if i == 0 { graftyard_raft::PREV_ZERO } else { m.digests()[i - 1] },
+            boot: m.digests()[0],
+            reads: &reads,
+            release: g.config(common::B).release,
+        };
+        graftyard_raft::verify(e, &view).unwrap_or_else(|r| panic!("entry {:?}: {r:?}", e.index));
+        fold.apply(e);
+    }
+    assert_eq!(fold.fold, w.identity(admin).fresh_leader());
+
+    // A follower refuses a hash for a session the chain does not list, and a second hash for one it does.
+    let mut f = IdentityFold::new(admin);
+    assert!(f.scratch().check(&IdentityEvent::SessionHash { id: sid(7), hash: [2; 32] }).is_err());
+    f.apply(&IdentityEvent::Session(graftyard_identity::SessionEvent::Started {
+        id: sid(7),
+        method: SignInMethod::Password,
+    }));
+    assert!(f.scratch().check(&IdentityEvent::SessionHash { id: sid(7), hash: [2; 32] }).is_ok());
+    f.apply(&IdentityEvent::SessionHash { id: sid(7), hash: [2; 32] });
+    assert!(f.scratch().check(&IdentityEvent::SessionHash { id: sid(7), hash: [3; 32] }).is_err());
+}

@@ -156,9 +156,22 @@ crate::compat::tail_serde!(FactorRows {
 /// Format 0x14.10 (M7-WP14): when each session a SAML sign-in started ends, the assertion's `SessionNotOnOrAfter` when
 /// it is sooner than the cookie's 14 days (`design/SHARED.md`, "Instance SAML"). A session with no row ends with its
 /// cookie.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Then 0x14.13's `SessionHashes` as a trailing part, so a fold with no hashed session keeps 0x14.10's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionRows {
     pub until: BTreeMap<crate::credential::WebSessionId, Timestamp>,
+    pub more: SessionHashes,
+}
+
+crate::compat::tail_serde!(SessionRows {
+    until: BTreeMap<crate::credential::WebSessionId, Timestamp>,
+} more: SessionHashes);
+
+/// Format 0x14.13 (F374): the SHA-256 of each session's secret, which only its cookie carries, so a copy of the log
+/// names a session but cannot sign it in (`IdentityFold::session_live`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionHashes {
+    pub hashes: BTreeMap<crate::credential::WebSessionId, [u8; 32]>,
 }
 
 impl FactorRows {

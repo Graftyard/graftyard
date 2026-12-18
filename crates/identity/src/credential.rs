@@ -41,6 +41,13 @@ pub enum Credential {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct WebSessionId(pub graftyard_types::Ulid);
 
+/// What the `Identity` chain keeps of a session's secret (F374, format 0x14.13): its SHA-256 under a domain tag, as a
+/// stored token's hash is kept. The secret is 32 random bytes the edge draws and puts only in the cookie.
+pub fn session_hash(secret: &[u8]) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::new().chain_update(b"graftyard/session/").chain_update(secret).finalize().into()
+}
+
 /// SHARED's `Actor`, cut to what Milestone 3 authenticates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Actor {

@@ -197,7 +197,8 @@ when SAML, OIDC or LDAP is down.
 
 Once a site admin exists, they choose the sign-in method with `PUT /api/graftyard/v1/admin/instance-auth`
 (`{"type": "builtin"}`, `"oidc"`, `"saml"`, or `"ldap"`), and put Cloudflare Access in front of the console with
-`graftyard admin access --account <id> --host <host> --email <address>`.
+`graftyard admin access --account <id> --host <host> --email <address>`. If you set an OIDC client secret before
+Authz 0x12.29, rotate it at your identity provider and set it again ("Upgrade notes" below).
 
 ## What the seal checks, and what you must choose before it
 
@@ -426,6 +427,18 @@ pages and waits for your `Abort`.
 
 The deploy and read tokens and `MintWrapKey` rotate only if the executor file's `slots` bound both slots before the
 seal. The customer, vendor, release, drain, executor, and ring keys rotate by a new `Keys` entry.
+
+## Upgrade notes
+
+Read these before a release roll that enables the formats they name. `docs/release-notes.md` lists each release's.
+
+- **OIDC client secret (Authz 0x12.29, F57).** If you set an OIDC client secret before this version, rotate it at your
+  identity provider. Then set OIDC again with `PUT /api/graftyard/v1/admin/instance-auth`, so the install stores the
+  new secret wrapped. The old secret stays readable in the `Authz` chain's history, in every snapshot, export, vault
+  object and lifeboat copy made before (`decisions/DECISIONS.md`, "`oidc-wrapped`").
+- **Web sessions (Identity 0x14.13, F374).** Once the edge enables 0x14.13, every session started before it stops
+  working, and everyone signs in once again. The new cookie carries a secret the log keeps only as a hash, so a copy
+  of the log no longer holds a live session (`decisions/DECISIONS.md`, "`session-hash`").
 
 ## Teardown
 

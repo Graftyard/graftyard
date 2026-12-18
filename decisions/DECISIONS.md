@@ -17660,3 +17660,25 @@ nothing a call (`research/cloudflare.md`, Cache API row), so a new isolate there
 **Flip.** If the hosted cold-write row shows a write on a new isolate in a data center with earlier traffic still
 reading serially (no guess taken), or wrong guesses costing more than they save (a `colo` account guess that misses on
 more than one write in ten), drop the account guess and keep the repository guess, which `merge-front` measured.
+
+### `session-hash`: a web session's cookie carries a secret whose SHA-256 the `Identity` chain keeps, from Identity 0x14.13 on, 2026-12-18
+
+**Status.** M8-WP3 (F374), the lead's ruling of 2026-12-18 that session ids are credentials, built at $0: Identity 0x14.13 (`IDENTITY_FORMAT_V13`), `IdentityOp::SessionHashed` (wire tag 28) and `IdentityEvent::SessionHash` (wire tag 14). Not hosted. No new chain, store, Durable Object class, account, key or outside dependency.
+
+**Decision.**
+- **The cookie.** Every sign-in the edge starts (password, a second factor's step, SAML, LDAP, OIDC and the bootstrap link) draws a session id and, once the edge enables 0x14.13, 32 random bytes, and sets `__Host-gy_session=<account>.<session ulid>.<secret>` with the secret in base64url (`workers/edge/src/ui.rs`, `NewSession`).
+- **The chain.** The sign-in commits as `SessionHashed { hash, op }`, where `op` is the sign-in and `hash` is the SHA-256 of `graftyard/session/` and the secret (`graftyard_identity::session_hash`). `decide` runs `op` as it always did, then adds `SessionHash { id, hash }` to the same entry when `op` started the session. It refuses any inner op that is not a sign-in, `Forbidden`. A follower's `check` refuses a hash for a session the fold does not list, and a second hash for one it does. A sign-out drops the hash with the session.
+- **The check.** The edge accepts a cookie only when the session is listed and the cookie's secret hashes to its row (`IdentityFold::session_signs_in`). A session with a row is never accepted from its id alone. A session with no row, started before 0x14.13, is accepted from its id until the edge enables 0x14.13, and never after.
+
+**Why.** F374: the `Identity` fold keyed each live session by its id, which was the cookie's whole secret, so every copy of the log, which members, snapshots, exports, the vault and a lifeboat hold, held every live session for up to 14 days. A stored token's copy holds only its hash (`design/SHARED.md`, "Stored tokens"); a session is now kept the same way.
+
+**Activation.** `SessionHashed` and `SessionHash` are new, so no entry before 0x14.13 meets their refusals, and every committed `SignIn`, `UseFactor`, `SamlSignIn` and `LdapSignIn` replays unchanged (`AGENTS.md`, "Conventions"). The edge sends the new op only once 0x14.13 is enabled, and from the same switch it refuses a session with no hash, so the format is the activation point for both: an install's people sign in once again after the edge day that enables 0x14.13, as GHES's users do after a session reset.
+
+**What it beat.**
+- **Signing the cookie with an install key:** a new secret on every edge, a rotation, and a copy of the log would still name every live session, so a leaked key and a leaked log together would sign anyone in.
+- **Keying the fold by the hash instead of the id:** the sessions list, revoke and `SessionUntil` all name sessions by id, and the id carries the issue time `sessions_not_before` compares; a second map beside the id kept every one of them.
+- **Hashing old sessions in place:** a committed entry is never rewritten, and the old ids stay in every snapshot and archive anyway.
+
+**Evidence.** [measured, native, $0] `crates/identity/tests/wp3.rs`, `a_hashed_session_needs_its_secret_and_one_committed_before_still_replays`: a hashed session signs in with its secret and not from its id alone or with another secret; an old session counts only before 0x14.13; no secret is in the fold's bytes; a sign-out drops the hash; every committed entry, the old sign-in's included, verifies on a fresh follower; a follower refuses a hash for an unlisted session and a second hash. It fails with the id-alone case accepted, and with the hash left out of the entry. `crates/git/tests/wire_tags.golden`, `IdentityEvent 14 SessionHash` and `IdentityOp 28 SessionHashed`. `tests/signinbed` (Identity 0x14.13 enabled): the session id alone and the id with another secret answer 401, the cookie answers 200.
+
+**Flip.** If a browser or proxy truncates a cookie this long (about 100 bytes), the secret moves to a second cookie. If session sign-ins must survive the edge day that enables 0x14.13, the edge accepts an old session until its 14 days end, and F374's exposure stays that long.

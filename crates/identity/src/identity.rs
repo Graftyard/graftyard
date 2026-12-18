@@ -76,6 +76,12 @@ pub const IDENTITY_FORMAT_V11: Format = Format { family: 0x14, version: 11 };
 /// read since 0x14.1, 0x14.5, 0x14.6 and 0x14.7, so the format guards the op alone. Only `graftyard restore apply`
 /// sends it, and only once `FormatsEnable` enabled it.
 pub const IDENTITY_FORMAT_V12: Format = Format { family: 0x14, version: 12 };
+/// F374 (`decisions/DECISIONS.md`, "`session-hash`"): `IdentityOp::SessionHashed`, a sign-in whose session the chain
+/// keeps with the SHA-256 of a secret only its cookie carries (`IdentityEvent::SessionHash`), so a copy of the log
+/// holds no live session. Its refusals are its own op's and event's, which no entry before it holds, so committed
+/// history replays unchanged. The edge sends it, and refuses a cookie whose session has no hash, only once
+/// `FormatsEnable` enabled it.
+pub const IDENTITY_FORMAT_V13: Format = Format { family: 0x14, version: 13 };
 
 /// The audit log keeps this many entries in the fold; the archive keeps them all [guess].
 pub const AUDIT_KEEP: usize = 1_000;
@@ -195,6 +201,12 @@ pub enum IdentityEvent {
     SessionUntil {
         id: WebSessionId,
         until: Timestamp,
+    },
+    /// Format 0x14.13 (F374): the SHA-256 of session `id`'s secret (`crate::session_hash`), in the entry that starts
+    /// it. Never the secret itself.
+    SessionHash {
+        id: WebSessionId,
+        hash: [u8; 32],
     },
 }
 
@@ -462,6 +474,11 @@ impl Record for IdentityEvent {
                 e.u128(id.0.0);
                 enc::at(&mut e, *until);
             }
+            IdentityEvent::SessionHash { id, hash } => {
+                e.u8(22);
+                e.u128(id.0.0);
+                e.0.extend_from_slice(hash);
+            }
             IdentityEvent::Session(s) => {
                 e.u8(5);
                 match s {
@@ -639,6 +656,21 @@ impl IdentityFold {
         self.factors().more.until.get(&id).copied()
     }
 
+    /// Whether a cookie naming session `id` with `secret` signs in (F374): the session is listed and `secret` hashes
+    /// to the row its sign-in stored (format 0x14.13). A session with no row, started before 0x14.13 or by an edge
+    /// that did not send it, signs in from its id alone only while `legacy`, that is until the edge enables 0x14.13,
+    /// because its id is in every copy of this log.
+    pub fn session_signs_in(&self, id: WebSessionId, secret: Option<&[u8]>, legacy: bool) -> bool {
+        if !self.sessions.contains_key(&id) {
+            return false;
+        }
+        match (self.factors().more.more.hashes.get(&id), secret) {
+            (Some(h), Some(s)) => crate::credential::session_hash(s) == *h,
+            (Some(_), None) => false,
+            (None, _) => legacy,
+        }
+    }
+
     /// A live grant of this account.
     pub fn live_grant(&self, id: GrantId) -> Option<&McpGrant> {
         self.grants().get(&id).filter(|r| r.live()).map(|r| &r.grant)
@@ -676,6 +708,9 @@ impl IdentityFold {
             IdentityEvent::SessionUntil { id, until } => {
                 self.more.more.more.more.more.more.more.until.insert(*id, *until);
             }
+            IdentityEvent::SessionHash { id, hash } => {
+                self.more.more.more.more.more.more.more.more.hashes.insert(*id, *hash);
+            }
             IdentityEvent::Record(r) => self.more.more.write(r, set),
             IdentityEvent::Email(ev) => self.more.more.more.more.write(ev, set.at),
             IdentityEvent::Gpg(ev) => self.more.more.more.more.more.write(ev),
@@ -707,6 +742,7 @@ impl IdentityFold {
             IdentityEvent::Session(SessionEvent::Ended { id }) => {
                 self.sessions.remove(id);
                 self.more.more.more.more.more.more.more.until.remove(id);
+                self.more.more.more.more.more.more.more.more.hashes.remove(id);
             }
             IdentityEvent::Sso(SsoEvent::Linked { org, subject }) => {
                 self.sso.insert(*org, *subject);
@@ -765,6 +801,12 @@ impl Scratch for IdentityScratch<'_> {
             // Format 0x14.10: an end time only for a session this chain lists.
             IdentityEvent::SessionUntil { id, .. } if !f.sessions.contains_key(id) => {
                 Err(format!("{id:?} has no session to end").into())
+            }
+            // Format 0x14.13: one hash, for a session this chain lists.
+            IdentityEvent::SessionHash { id, .. }
+                if !f.sessions.contains_key(id) || f.factors().more.more.hashes.contains_key(id) =>
+            {
+                Err(format!("{id:?} is not a listed session without a hash").into())
             }
             // A grant is created at generation 0, moves only one generation forward, and stays revoked.
             IdentityEvent::McpGrant { grant, revoked } => match f.grants().get(&grant.id) {
@@ -1010,6 +1052,14 @@ pub enum IdentityOp {
     /// made after the cutoff, committed again by the operator, which no other op lets remove these. It writes the event
     /// the account's own removal wrote; a row already gone writes nothing, so a rerun is a no-op.
     RestoreRemove(RestoreRemove),
+    // ---- format 0x14.13 (F374) ----
+    /// A sign-in (`SignIn`, `UseFactor`, `SamlSignIn` or `LdapSignIn`, decided as it is) whose new session the chain
+    /// keeps with `hash`, the SHA-256 of a secret only its cookie carries (`crate::session_hash`). Any other inner op
+    /// is `Forbidden`.
+    SessionHashed {
+        hash: [u8; 32],
+        op: Box<IdentityOp>,
+    },
 }
 
 /// What `IdentityOp::RestoreRemove` removes. Wire tags: add variants at the end only.
@@ -1270,6 +1320,11 @@ impl Record for IdentityCmd {
                     }
                 }
             }
+            IdentityOp::SessionHashed { hash, op } => {
+                e.u8(42);
+                e.0.extend_from_slice(hash);
+                IdentityCmd { cred: self.cred, op: (**op).clone() }.encode(e.0);
+            }
         }
     }
 }
@@ -1295,6 +1350,9 @@ impl IdentityCmd {
     /// install's `Authz` chain and the account's `Account` row.
     fn extra_deps(&self, fold: &IdentityFold) -> SmallVec<[ChainId; 2]> {
         let account = fold.account;
+        if let IdentityOp::SessionHashed { op, .. } = &self.op {
+            return IdentityCmd { cred: self.cred, op: (**op).clone() }.extra_deps(fold);
+        }
         match (&self.op, account) {
             (IdentityOp::AddCredential { credential, .. } | IdentityOp::RemoveCredential { credential }, _) => {
                 smallvec![ChainId::Tokens(credential.shard())]
@@ -1397,6 +1455,7 @@ impl Command for IdentityCmd {
             IdentityOp::SamlSignIn { .. } => IDENTITY_FORMAT_V10,
             IdentityOp::LdapSignIn { .. } => IDENTITY_FORMAT_V11,
             IdentityOp::RestoreRemove(_) => IDENTITY_FORMAT_V12,
+            IdentityOp::SessionHashed { .. } => IDENTITY_FORMAT_V13,
             _ => IDENTITY_FORMAT,
         }
     }
@@ -1425,6 +1484,25 @@ impl Command for IdentityCmd {
         // this branch.
         if let IdentityOp::AdminAudit { admin, admin_login, action, reason } = &self.op {
             return decide_admin_audit(self, s.at, deps, *admin, admin_login, action, reason);
+        }
+        // Format 0x14.13 (F374): the sign-in decided as it is, then its new session's hash in the same entry. A sign-in
+        // that starts no session (a repeat) adds none. No entry before 0x14.13 holds this op.
+        if let IdentityOp::SessionHashed { hash, op } = &self.op {
+            let id = match &**op {
+                IdentityOp::SignIn { id, .. }
+                | IdentityOp::SamlSignIn { id, .. }
+                | IdentityOp::LdapSignIn { id, .. } => *id,
+                IdentityOp::UseFactor { session, .. } => *session,
+                _ => return Err(IdentityErr::Forbidden),
+            };
+            let (mut evs, out) = IdentityCmd { cred: self.cred, op: (**op).clone() }.decide(s, deps)?;
+            let started = evs
+                .iter()
+                .any(|e| matches!(e, IdentityEvent::Session(SessionEvent::Started { id: i, .. }) if *i == id));
+            if started {
+                evs.push(IdentityEvent::SessionHash { id, hash: *hash });
+            }
+            return Ok((evs, out));
         }
         // The account itself, or the operator and finishers, who name neither an account nor a key.
         if self.cred.account.is_some_and(|a| a != account) || (self.cred.account.is_none() && !self.cred.is_operator())
@@ -1668,6 +1746,7 @@ impl Command for IdentityCmd {
             | IdentityOp::Confirm { .. }
             | IdentityOp::FailAttempt { .. } => decide_factor(self, f, account, deps),
             IdentityOp::AdminAudit { .. } => unreachable!("decide's 0x14.9 branch above"),
+            IdentityOp::SessionHashed { .. } => unreachable!("decide's 0x14.13 branch above"),
             IdentityOp::ImportGpg { name, armored } => {
                 if !self.cred.is_operator() {
                     return Err(IdentityErr::Forbidden);

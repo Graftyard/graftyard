@@ -5,7 +5,8 @@
 //   2. a TOTP factor is added under the session and the first one answers 16 recovery codes;
 //   3. a password then owes a second step: no session, a wrong code counts, a recovery code and a TOTP code each sign
 //      in once and a replay of either is refused; the sessions list marks the current one, revokes another (its
-//      cookie then signs nothing in) but not the one in use; `GET /orgs/sorg` shows the policy to members only;
+//      cookie then signs nothing in) but not the one in use; the session id without its cookie's secret signs nothing
+//      in (F374); `GET /orgs/sorg` shows the policy to members only;
 //   4. members and collaborators read the private repository; the owner turns the requirement on; the collaborator
 //      without a factor is removed (GHES), the member stays a member but is refused the repository (404), the owner
 //      still reads it;
@@ -207,6 +208,14 @@ check(revoked.status === 204 && gone.status === 401 && !(Array.isArray(relist.js
   `another session revoked: ${revoked.status}, its cookie then ${gone.status}`);
 const twice = await ui("DELETE", `settings/sessions/${sid(sessionOf(byRecovery))}`, { cookie: ownerCookie });
 check(twice.status === 422, `the same session again: ${twice.status}`);
+// F374 (Identity 0x14.13): the cookie carries a secret after the session id, and the id alone, which a copy of the
+// Identity log holds, signs nothing in; nor does the id with another secret.
+const [acct, idPart, secret] = ownerCookie.split("=")[1].split(".");
+const idOnly = await ui("GET", "settings/security", { cookie: `__Host-gy_session=${acct}.${idPart}` });
+const forgedSecret = await ui("GET", "settings/security", { cookie: `__Host-gy_session=${acct}.${idPart}.${"A".repeat(43)}` });
+const withSecret = await ui("GET", "settings/security", { cookie: ownerCookie });
+check(secret?.length === 43 && idOnly.status === 401 && forgedSecret.status === 401 && withSecret.status === 200,
+  `F374: the session id alone ${idOnly.status}, with another secret ${forgedSecret.status}, with its own ${withSecret.status}`);
 
 // ---- 3c. GET /orgs/{org} ----
 const orgAs = (pat) => http("GET", "/api/v3/orgs/sorg", { pat });

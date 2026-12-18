@@ -24,9 +24,7 @@
 //! `Oidc` committed before stays readable, its plaintext secret used as before until a site admin sets OIDC again.
 
 use graftyard_identity::oidc::{nonce_for, pkce_challenge, verify_id_token};
-use graftyard_identity::{
-    AuthzRead, InstanceAuth, OidcWithConfig, SignInMethod, Url as IdUrl, WebSessionId, install_account,
-};
+use graftyard_identity::{AuthzRead, InstanceAuth, OidcWithConfig, SignInMethod, Url as IdUrl, install_account};
 use graftyard_types::{AccountId, ChainId};
 use graftyard_wire::Reply;
 use serde_json::{Value, json};
@@ -177,15 +175,17 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, path: &str) -> Result<Option<
 }
 
 async fn sign_in(c: &Ctx<'_>, account: AccountId) -> Result<Reply> {
-    let id = WebSessionId(graftyard_types::Ulid::new(crate::now(), crate::rand10()));
-    let graftyard_identity::finish::Step::Identity(chain, cmd) =
-        graftyard_identity::edge::sign_in(account, id, SignInMethod::Oidc, install_account())
-    else {
-        unreachable!("an Identity step")
+    let session = crate::ui::NewSession::new(c);
+    let op = graftyard_identity::IdentityOp::SignIn {
+        id: session.id,
+        method: SignInMethod::Oidc,
+        install: install_account(),
     };
-    Ok(match crate::ident::commit_owner(c, chain, account, serde_json::to_value(&cmd)?).await {
+    let cmd = graftyard_identity::IdentityCmd { cred: graftyard_types::CredentialShard::NONE, op: session.op(op) };
+    Ok(match crate::ident::commit_owner(c, ChainId::Identity(account), account, serde_json::to_value(&cmd)?).await {
         Ok(d) if d.get("ok").is_some() => {
-            Reply::json(201, json!({ "account": account.0.0, "session": id.0.to_string(), "method": "Oidc" }))
+            Reply::json(201, json!({ "account": account.0.0, "session": session.id.0.to_string(), "method": "Oidc" }))
+                .with("set-cookie", session.cookie(account))
         }
         Ok(d) => Reply::json(403, json!({ "message": format!("the sign-in was refused: {}", d["refused"]["err"]) })),
         Err(x) => x,

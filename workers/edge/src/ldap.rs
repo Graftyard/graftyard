@@ -19,8 +19,10 @@ use std::time::Duration;
 use graftyard_identity::ldap::subject_digest;
 use graftyard_identity::ldap::{LDAP_BASES_MAX, LDAP_WITHIN_S, LdapFail, LdapSettings, LdapUser, SignIn, Step};
 use graftyard_identity::sealed::Wrapped;
-use graftyard_identity::{InstanceAuth, LdapEncryption, LdapWithConfig, Login, WebSessionId, install_account};
-use graftyard_types::{AccountId, ChainId, Digest};
+use graftyard_identity::{
+    IdentityCmd, IdentityOp, InstanceAuth, LdapEncryption, LdapWithConfig, Login, install_account,
+};
+use graftyard_types::{AccountId, ChainId, CredentialShard, Digest};
 use graftyard_wire::Reply;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -163,12 +165,16 @@ pub(crate) async fn sign_in(c: &Ctx<'_>, cfg: &LdapWithConfig, login: &str, pass
         Ok(a) => a,
         Err(x) => return Ok(x),
     };
-    let session = WebSessionId(graftyard_types::Ulid::new(crate::now(), crate::rand10()));
-    let cmd = json!({ "cred": crate::mail::OPERATOR, "op": { "LdapSignIn": {
-        "id": session, "install": install_account(), "subject": Digest(subject_digest(&user.dn)) } } });
+    let session = crate::ui::NewSession::new(c);
+    let op = IdentityOp::LdapSignIn {
+        id: session.id,
+        install: install_account(),
+        subject: Digest(subject_digest(&user.dn)),
+    };
+    let cmd = serde_json::to_value(IdentityCmd { cred: CredentialShard::NONE, op: session.op(op) })?;
     Ok(match crate::ident::commit_owner(c, ChainId::Identity(account), account, cmd).await {
         Ok(d) => match crate::ident::refused(&d).as_deref() {
-            None => signed_in(account, session, login.as_str()),
+            None => signed_in(account, &session, login.as_str()),
             Some("Suspended") => wrong(),
             Some("OtherSubject") => Reply::error(403, "Another user already owns the account.", DOC),
             Some("NeedFactor") => Reply::error(
@@ -183,9 +189,9 @@ pub(crate) async fn sign_in(c: &Ctx<'_>, cfg: &LdapWithConfig, login: &str, pass
     })
 }
 
-fn signed_in(account: AccountId, session: WebSessionId, login: &str) -> Reply {
+fn signed_in(account: AccountId, session: &crate::ui::NewSession, login: &str) -> Reply {
     Reply::json(200, json!({ "login": login, "two_factor": false, "attempt": "" }))
-        .with("set-cookie", crate::ui::session_cookie(account, session))
+        .with("set-cookie", session.cookie(account))
 }
 
 /// The admin route's LDAP half (`crate::oidc::instance_auth`): `{"type": "ldap", "host", "port"?, "encryption":

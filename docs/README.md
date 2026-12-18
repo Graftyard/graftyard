@@ -6,7 +6,8 @@ These guides describe Graftyard as the code on `main` builds it. Where the code 
 
 | Guide | For | What it covers |
 | --- | --- | --- |
-| [Admin guide](admin-guide.md) | The operator of a BYOC or self-hosted install | Installing, sealing, site days and release rolls, formats, the vault and lifeboat, restore, repository repair, paging, SLOs, and the revocation and rotation runbooks |
+| [Admin guide](admin-guide.md) | The operator of a BYOC or self-hosted install | Installing, sealing, site days and release rolls, formats, the vault and lifeboat, restore, repository repair, paging, SLOs, and the revocation and rotation runbooks, and upgrade notes |
+| [Release notes](release-notes.md) | Operators and people signing in | What each release changes and what to do |
 | [413 runbook](runbook-413.md) | The operator and whoever answers developers | Why a large HTTPS push fails, what git shows, and the ways to push it |
 | [On-call runbook](on-call.md) | Whoever holds the pager | What each `PAGE` line means and what to do |
 | [GHES migration guide](ghes-migration.md) | The operator moving repositories from GitHub Enterprise Server | `graftyard import ghes` stage by stage, and its limits |
