@@ -740,6 +740,25 @@ enum ReleaseCmd {
         #[arg(long, default_value = "entries.json")]
         out: PathBuf,
     },
+    /// Enables every format a `formats.txt` lists that the group has not: one `FormatsEnable` each, signed with the
+    /// release key's half and the customer key, posted in order. The group refuses a format until every site, spare
+    /// and lifeboat reports a release that reads it, and this checks that first. Rerun-safe.
+    EnableFormats {
+        /// The formats to enable, one `family.version` per line, such as the release's `formats.txt`.
+        #[arg(long)]
+        formats: PathBuf,
+        /// An install-scoped export token (`graftyard vault token`), to read the group's entries.
+        #[arg(long)]
+        token_file: PathBuf,
+        /// The release-signing private key.
+        #[arg(long)]
+        release_key: PathBuf,
+        /// The customer private key.
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        edge: Option<String>,
+    },
     /// Posts one signed entry and prints the answer.
     Post {
         input: PathBuf,
@@ -1442,6 +1461,9 @@ fn run(cli: Cli) -> Res<()> {
             release::entry(config, &spec, &out, prev.as_deref(), keys.as_deref(), entries.as_deref())
         }
         Cmd::Release { cmd: ReleaseCmd::Post { input, edge } } => release::post(config, &input, edge.as_deref()),
+        Cmd::Release { cmd: ReleaseCmd::EnableFormats { formats, token_file, release_key, key, edge } } => {
+            release::enable_formats(config, &formats, &token_file, &release_key, &key, edge.as_deref())
+        }
         Cmd::Release { cmd: ReleaseCmd::Build { builds, formats, label, key, out } } => {
             release::build(&builds, &formats, &label, &key, &out)
         }

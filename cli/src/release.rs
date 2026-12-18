@@ -443,6 +443,61 @@ pub fn entry(
     Ok(())
 }
 
+/// `graftyard release enable-formats`: every format in `formats` (a `formats.txt`) the group has not enabled, each as
+/// a `FormatsEnable` signed with the release key's half and the customer key, posted in file order and each bound to
+/// the digest the one before it committed. Reads the group's entries through the same route and token as `release
+/// entries`, and checks each format against the group's own rule on that replay first, so a format some site or
+/// lifeboat does not read yet stops the run before anything is posted for it. Formats the edge decodes are checked
+/// against the edge's release as `release entry` checks them. Idempotent: a rerun posts only what is still off.
+pub fn enable_formats(
+    config: &Path,
+    formats: &Path,
+    token_file: &Path,
+    release_key: &Path,
+    customer_key: &Path,
+    edge: Option<&str>,
+) -> Res<()> {
+    let t = InstallToml::load(config)?;
+    let anchor = t.anchor()?;
+    let edge = edge.map(String::from).unwrap_or_else(|| format!("https://{}", t.zone));
+    let text = fs::read_to_string(formats).map_err(|e| format!("{}: {e}", formats.display()))?;
+    let want = text.lines().filter(|l| !l.trim().is_empty()).map(|l| format(l.trim())).collect::<Res<Vec<_>>>()?;
+    let rkey = read_private_key(release_key)?;
+    let ckey = read_private_key(customer_key)?;
+    let tmp = std::env::temp_dir().join(format!("graftyard-enable-{}.json", crate::config::hex(&random::<6>())));
+    entries(config, token_file, Some(&edge), &tmp)?;
+    let mut fold = replay(&t, &tmp)?.fold;
+    let _ = fs::remove_file(&tmp);
+    let todo: Vec<Format> = want.into_iter().filter(|f| !fold.enabled.contains(f)).collect();
+    if todo.is_empty() {
+        println!("every format in {} is enabled", formats.display());
+        return Ok(());
+    }
+    for f in &todo {
+        if EDGE_DECODES.contains(f) {
+            edge_reads(&fold, *f)?;
+        }
+        let bound = Bound { install: anchor.install, group: ChainId::Release, prev: fold.last, parent: None };
+        let mut e = SignedEntry::unsigned(bound, ReleaseEntry::FormatsEnable { format: *f });
+        e.sigs.push((
+            graftyard_release::public_key(&rkey),
+            graftyard_release::sign_record(&rkey, &graftyard_release::formats_enable_message(*f)),
+        ));
+        e.sign(&ckey);
+        let bytes = e.encode();
+        let ev = fold
+            .decide(&anchor, now(), &bytes)
+            .map_err(|r| format!("FormatsEnable {f}: {r}; nothing posted for it"))?;
+        match post_entry(&edge, &bytes)? {
+            Answer::Created { index, .. } => println!("FormatsEnable {f}: committed at index {index}"),
+            a => return Err(format!("FormatsEnable {f}: {}", answer_line(&a))),
+        }
+        fold.apply(&ev, now());
+    }
+    println!("enabled {} formats; the edge and sites turn on what they gate within a minute", todo.len());
+    Ok(())
+}
+
 /// Posts a signed entry's bytes and prints the edge's answer as one JSON line.
 pub fn post(config: &Path, input: &Path, edge: Option<&str>) -> Res<()> {
     let t = InstallToml::load(config)?;
@@ -1365,6 +1420,50 @@ mod tests {
         let no173 = try_enable(&mut fold, &rkey, "17.3", "e173").unwrap_err();
         assert!(no173.contains("does not read it"), "every site reads 17.3, the edge does not: {no173}");
         assert!(!fold.enabled.contains(&f173));
+
+        // `release enable-formats` against an edge running the group: it reads the entries under a token, enables what
+        // is off in file order on a chain of digests, skips what is on, and stops before posting a format some reader
+        // lacks. A rerun posts nothing.
+        let group = std::sync::Arc::new(std::sync::Mutex::new((fold, log.borrow().clone())));
+        let g = group.clone();
+        let (url, _rx) = serve(64, move |s| {
+            use base64::Engine as _;
+            let mut g = g.lock().unwrap();
+            if s.line.starts_with("GET ") {
+                assert!(s.headers.iter().any(|(k, v)| k == "authorization" && v == "Bearer tok"), "the token goes");
+                let after: usize = s.line.split("after=").nth(1).unwrap().split('&').next().unwrap().parse().unwrap();
+                let rows: Vec<Value> = g.1.iter().enumerate().skip(after).take(100).map(|(i, (b, at))| {
+                    json!({ "index": i + 1, "entry": base64::engine::general_purpose::STANDARD.encode(b), "at": at.0 })
+                }).collect();
+                return (200, serde_json::to_string(&rows).unwrap());
+            }
+            let at = Timestamp(g.1.last().unwrap().1.0 + 60_000);
+            match g.0.decide(&anchor, at, &s.body) {
+                Ok(ev) => {
+                    g.0.apply(&ev, at);
+                    g.1.push((s.body.clone(), at));
+                    (201, json!({ "index": g.1.len(), "digest": ev.digest().hex() }).to_string())
+                }
+                Err(e) => (422, json!({ "message": e.to_string(), "refusal": e.variant() }).to_string()),
+            }
+        });
+        let token = dir.join("operator.token");
+        fs::write(&token, "tok\n").unwrap();
+        let list = dir.join("formats.txt");
+        fs::write(&list, "17.5\n17.3\n32.1\n").unwrap();
+        // 17.3: every site reads it, the edge does not, so nothing is posted; 32.1 after it is never reached.
+        let e = enable_formats(&config, &list, &token, &rkey, &ckey, Some(&url)).unwrap_err();
+        assert!(e.contains("17.3") && e.contains("does not read it"), "{e}");
+        let before = group.lock().unwrap().1.len();
+        fs::write(&list, "17.5\n32.1\n").unwrap();
+        enable_formats(&config, &list, &token, &rkey, &ckey, Some(&url)).unwrap();
+        {
+            let g = group.lock().unwrap();
+            assert!(g.0.enabled.contains(&Format { family: 32, version: 1 }));
+            assert_eq!(g.1.len(), before + 1, "17.5 was on already; only 32.1 posted");
+        }
+        enable_formats(&config, &list, &token, &rkey, &ckey, Some(&url)).unwrap();
+        assert_eq!(group.lock().unwrap().1.len(), before + 1, "a rerun posts nothing");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

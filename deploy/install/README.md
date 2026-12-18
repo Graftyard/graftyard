@@ -108,6 +108,9 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    scripts. Then it reads every site's, the edge's and `graft-ops`' settings and refuses, naming each gap, unless each
    holds what "What the seal checks" lists. Pass `--no-actions` for an install that will never run Actions. After
    sealing, `workers/*/deploy.mjs` and `deploy-edge.mjs` refuse this install's `--anchor`, and so does `sites add`.
+10. **Formats.** `graftyard release enable-formats --formats <R0 folder>/formats.txt --token-file <export token>
+    --release-key release.key --key customer.key --edge https://<host>`. Until then only pushes and clones work
+    (`docs/admin-guide.md`, "Enabling a format").
 
 ### What the seal checks
 

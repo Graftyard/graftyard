@@ -71,6 +71,9 @@ runbook assumes and corrects it where it lags the CLI.
    executor.json --key customer.key`. It reads every deployed script back and refuses unless each matches the folder
    byte for byte.
 9. `graftyard seal --executor executor.json` (add `--no-actions` only for an install that will never run Actions).
+10. Enable R0's formats, so pull requests, Actions and the rest of what R0 can do turn on. A new install enables only
+    format 32.1 (pushes and clones) until you do; until then creating a pull request answers 404, and other writes
+    answer 503 naming the format they need. See "Enabling a format".
 
 ### Where `deploy/install/README.md` lags the CLI
 
@@ -233,7 +236,20 @@ Revoke the token's `jti` when you are done with it, as for any export token.
 
 A release that writes a new record format writes it only after the `Release` group enables it, once every site, spare,
 and registered lifeboat reports a release that reads it (`design/SHARED.md`, "Record formats and the two-release
-rule"). Build it as an entry:
+rule"). On a new install, once `install --release` recorded R0 and you sealed, enable every format R0 reads in one
+command, with an install-scoped export token to read the group:
+
+```
+graftyard vault token --key customer.key --holder operator --days 1 --out operator.token
+graftyard release enable-formats --formats r0/formats.txt --token-file operator.token --release-key release.key \
+  --key customer.key --edge https://<host>
+```
+
+It posts one `FormatsEnable` per format not yet enabled, in the file's order, and stops before any format a site,
+spare or lifeboat does not read yet. Rerun it after a failure; it skips what is on. After a later release, run it
+again with that release's `formats.txt` once every site reports the release.
+
+To enable one format by hand, build it as an entry:
 
 ```
 echo '{"FormatsEnable": {"format": "20.2", "release_key": "release.key"}}' > fe.json
