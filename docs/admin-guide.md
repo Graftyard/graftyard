@@ -51,37 +51,39 @@ runbook assumes and corrects it where it lags the CLI.
 
 ### The order
 
+0. Build the site and vault Workers, push the git shard image, find the account's Secrets Store, and store the
+   run-service key (`deploy/install/README.md`, step 0).
 1. Terraform creates the zone, buckets, queues, rate rules and custom domains (`deploy/install/`, `example.tfvars`).
 2. `graftyard init --account <id> --zone <host> --customer-key customer.pub --mode self-hosted --vault-account <id>
    [--runner-account <id>]`. Use `--mode byoc` for BYOC. It creates nothing in Cloudflare.
-3. Build and push the git shard image (`containers/git`) to the account's registry, pinned by digest, then run
-   `graftyard sites add --script <name> --region <region> --image <image>` for each of the three sites and
-   `graftyard sites add-spare --regions <r1,r2> --image <image>` for the spares.
+3. Run `graftyard sites add --script <name> --region <region> --image <image>` for each of the three sites and
+   `graftyard sites add-spare --prefix <spare prefix> --regions <r1,r2> --image <image>` for the spares, with the
+   digest-pinned image from step 0. Write `sites.json` from the last spare's `GRAFTYARD_SITES` variable.
 4. Deploy the site scripts with `node workers/site/deploy.mjs <sites.json> --anchor install.toml ...` as
-   `deploy/install/README.md` step 4 shows. Write `sites.json` from a site script's `GRAFTYARD_SITES` variable.
+   `deploy/install/README.md` step 4 shows.
 5. `graftyard genesis --out genesis.unsigned --release-key release.pub` (BYOC adds `--vendor-key vendor.pub`). It
    writes the drain and executor private keys into the account's Secrets Store and keeps no copy. Sign it
    offline with `graftyard sign genesis.unsigned --out genesis.signed --key customer.key`, deploy the edge, then
-   `graftyard install --genesis genesis.signed --edge https://<host>`.
-6. Deploy Workflows, `graft-ops` (with its executor file), and `graft-front`, as `deploy/install/README.md` step 6
-   shows. Redeploy the sites and edge with `--ops` once `graft-ops` exists.
+   `graftyard install --genesis genesis.signed --edge https://<edge>.<workers subdomain>.workers.dev`. The host
+   serves nothing until step 6's second Terraform apply, so until then every `--edge` is the edge's `workers.dev` URL.
+6. Write `graft-ops`' secrets and its executor file, send `mint-key rotate`'s `PutVerifyingKey` request, deploy
+   Workflows, `graft-ops` and `graft-front`, redeploy the sites and edge with `--ops`, and apply Terraform again for
+   the host's custom domain, all as `deploy/install/README.md` step 6 shows.
 7. Operator-CLI resources: `graftyard oidc bic-rule`, `graftyard oidc check`, optionally `graftyard ssh spectrum`,
-   `graftyard vault init`, `graftyard runners init`, `graftyard admin name-install`, and the first site admin (below).
-8. Record R0: `graftyard install --genesis genesis.signed --edge https://<host> --release <R0 folder> --executor
-   executor.json --key customer.key`. It reads every deployed script back and refuses unless each matches the folder
-   byte for byte.
+   `graftyard vault init` (with step 8's R0 folder), `graftyard runners init` for hosted runners only, `graftyard
+   admin name-install`, and the first site admin (below).
+8. Build R0 from the deployed modules and record it: `graftyard install --genesis genesis.signed --edge
+   https://<host> --release r0 --executor executor.json --key customer.key`. It reads every deployed script back and
+   refuses unless each matches the folder byte for byte. See "Building a release folder".
 9. `graftyard seal --executor executor.json` (add `--no-actions` only for an install that will never run Actions).
 10. Enable R0's formats, so pull requests, Actions and the rest of what R0 can do turn on. A new install enables only
-    format 32.1 (pushes and clones) until you do; until then creating a pull request answers 404, and other writes
-    answer 503 naming the format they need. See "Enabling a format".
+    format 32.1 (pushes and clones) until you do; until then a REST `POST /pulls` answers 404, and other writes,
+    gh's GraphQL pull request create among them, answer 503 naming the format they need. See "Enabling a format".
 
 ### Where `deploy/install/README.md` lags the CLI
 
-- **`vault init` needs more flags than the README shows.** The command is
-  `graftyard vault init --account <vault account> --key customer.key --release <release folder> --release-key
-  release.pub [--status-token-file <file>]`. The release folder must hold `release.json`, `release.sig`, and the
-  `vault/` modules `release.json` lists. Pass `--status-token-file` so `graft-ops` can read the vault's status; without
-  it the vault has no status route and nothing pages when it stops.
+- **`vault init`'s status token.** Pass `--status-token-file` so `graft-ops` can read the vault's status; without it
+  the vault has no status route and nothing pages when it stops.
 - **`alerts init` does not create a Workers Logs alert.** It tests your destination and writes it as `PAGER_DEST` into
   the Secrets Store you name: `graftyard alerts init --dest @dest.json --store <store id>`. Paging works only if
   `graft-ops` is deployed with `"pages"` and `"pager_dest"` in its executor file, and every site, the edge, and
@@ -97,9 +99,9 @@ runbook assumes and corrects it where it lags the CLI.
 An account holds one Secrets Store, and every install in the account shares it (`decisions/OPEN-QUESTIONS.md`, C25).
 `graftyard genesis` uses the existing store, or creates `graft-ops-<install>` when the account has none; find its id
 with `npx --prefix tests/m0 wrangler secrets-store store list --remote`. Give every secret you write a name that starts
-with your script prefix, such as `graft-deploy-token`, so two installs never share a name. Write each with your own
-Wrangler login, the value on stdin, never on the command line: `npx --prefix tests/m0 wrangler secrets-store secret
-create <store id> --name <name> --scopes workers --remote`.
+with your script prefix, such as `graft-deploy-token`, so two installs never share a name. Write each with Wrangler,
+which reads `CLOUDFLARE_API_TOKEN`, the value on stdin from a 0600 file, never on the command line: `npx --prefix
+tests/m0 wrangler secrets-store secret create <store id> --name <name> --scopes workers --remote <value-file`.
 
 | Secret | Value | Bound as |
 | --- | --- | --- |
@@ -108,11 +110,11 @@ create <store id> --name <name> --scopes workers --remote`.
 | Drain and executor keys | Written by `graftyard genesis` as `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`, `<install>` being install.toml's `install` in lower case | `drain_key`, `executor_key` |
 | `SecretsWrapKey` slot A | JSON `{"slot": 0, "key": "<64 hex>"}` | the fourth argument of `workers/ops/deploy.mjs` |
 | `MintWrapKey` | The text `graftyard mint-key rotate --kid 1 --secret-out <file>` writes | the third argument of `workers/ops/deploy.mjs` |
-| Run-service key | A 32-byte Ed25519 seed in hex; its public half goes to the edge as `RUN_SERVICE_PUBLIC` | the sites' `--run-key <store id>/<name>` |
+| Run-service key | A 32-byte Ed25519 seed in hex, drawn with OpenSSL in `deploy/install/README.md` step 0; its public half goes to the edge as `RUN_SERVICE_PUBLIC` | the sites' `--run-key <store id>/<name>` |
 
 `mint-key rotate` also writes the `PutVerifyingKey` request for `tokens:0`, which must commit before anything verifies
-a token signed with that key. Send it with `graftyard import send <request file> --key customer.key --edge
-https://<host>`.
+a token signed with that key. Send it with `graftyard import send mint-key.request.json --key customer.key --edge
+<edge URL>`, the edge's `workers.dev` URL until the host serves.
 
 Without the read token's Workers Containers Read, the vCPU alarm pages a 403 every minute
 (`decisions/OPEN-QUESTIONS.md`, F279).
@@ -133,18 +135,28 @@ The release id R is the SHA-256 of `release.json`. `graftyard release build` wri
 script's build:
 
 ```
-graftyard release build --label r0 --key release.key --out r0 \
-  --formats workers/site/formats.txt \
-  --build site=workers/site/build --build edge=workers/edge/build --build front=workers/front/build \
-  --build ops=workers/ops/build --build workflows=<dir with entry.mjs and move.mjs> --build vault=workers/vault/build
+graftyard release build --label r0 --key release.key --out r0 --formats workers/site/formats.txt \
+  --build site=b/site --build edge=b/edge --build front=b/front --build ops=b/ops \
+  --build workflows=b/workflows --build vault=b/vault
 ```
 
-Each build is the folder `worker-build --release --out-dir <dir>` wrote in that Worker's directory (`index.js` and
-`index_bg.wasm`; the vault's is `entry.js` and `index_bg.wasm`). The Workflows script is plain JavaScript: copy
-`workers/workflows/entry.mjs` and `move.mjs` into one folder. R0 must hold the very files the deploy tools uploaded,
-because `install --release` compares every module byte for byte; build R0 from the same build folders you deployed
-from. `workers/site/formats.txt` is every format the site build reads, and a site test fails when it falls behind the
-code. A BYOC operator gets the folder from the vendor; a self-hosted operator signs with their own release key.
+`release build` lists every file in each `--build` folder, and `install --release` refuses any listed module that is
+not deployed, so give it fresh folders holding only the modules each tool uploaded, never the build folder itself
+(`worker-build` also writes `package.json` and `.gitignore` there):
+
+| Folder | Copy | From |
+| --- | --- | --- |
+| `site/` | `index.js`, `index_bg.wasm` | `workers/site/build`, which `workers/site/deploy.mjs` writes |
+| `edge/` | `index.js`, `index_bg.wasm` | `/tmp/edge-prod-<edge script>`, which `tests/m1/integ/deploy-edge.mjs` writes for a product build |
+| `front/`, `ops/` | `index.js`, `index_bg.wasm` | `workers/front/build`, `workers/ops/build` |
+| `workflows/` | `entry.mjs`, `move.mjs` | `workers/workflows/`, plain JavaScript |
+| `vault/` | `index.js` renamed `entry.js`, and `index_bg.wasm` | `workers/vault/build` (`worker-build --release --out-dir build`); `vault init` refuses a release with no `vault/entry.js` |
+
+`deploy/install/README.md`, step 8, has the copy commands. R0 must hold the very files the deploy tools uploaded,
+because `install --release` compares every module byte for byte: copy from the builds the last deploys made, and copy
+again after any redeploy. `workers/site/formats.txt` is every format the site build reads, and a site test fails when
+it falls behind the code. A BYOC operator gets the folder from the vendor; a self-hosted operator signs with their own
+release key.
 
 ### The first site admin
 

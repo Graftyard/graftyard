@@ -54,6 +54,16 @@ gh issue create --title "..." --body "..."
 gh api user
 ```
 
+With a token you already hold, such as the first site admin's from the operator, skip the device flow:
+
+```
+gh auth login --hostname git.example.com --git-protocol https --with-token <admin.pat
+```
+
+or set `GH_ENTERPRISE_TOKEN` and `GH_HOST=git.example.com` for one shell. A new install serves only pushes and clones
+until the operator enables its formats ([admin guide](admin-guide.md), "Enabling a format"); before that `gh pr
+create` answers 503 naming format 32.5.
+
 Set `GH_HOST=git.example.com` or pass `--hostname` when you use gh with more than one host.
 
 ## git over HTTPS
@@ -99,9 +109,22 @@ are among them (`decisions/OPEN-QUESTIONS.md`, F62).
 Workflows in `.github/workflows/` run as on GHES, on runners your organization registers or on hosted runners if the
 install has them.
 
-- `push` and `pull_request` triggers run once your administrator has enabled their formats. Until then, a repository
-  admin starts a workflow with `POST /api/graftyard/v1/repos/{owner}/{repo}/actions/dispatch`
-  `{"workflow": ".github/workflows/ci.yml", "ref": "main"}`.
+- `push` and `pull_request` triggers run once your administrator has enabled their formats (21.12 for `push`, 21.4
+  for `pull_request`). Until then, a repository admin starts a workflow with
+  `POST /api/graftyard/v1/repos/{owner}/{repo}/actions/dispatch` `{"workflow": ".github/workflows/ci.yml", "ref":
+  "main"}`.
+- **`uses:` resolves inside the install only.** `uses: actions/checkout@v4` works only once the install holds an
+  `actions/checkout` repository with that tag; a missing one fails the job with a 422. The install never fetches an
+  action from github.com. Until your administrator loads the actions, write steps with `run:`, as in:
+
+  ```yaml
+  on: push
+  jobs:
+    build:
+      runs-on: [self-hosted, linux, x64]
+      steps:
+        - run: echo "hello from $GITHUB_SHA"
+  ```
 - **Registering a runner.** A repository admin registers an ephemeral runner with the operator CLI, with their token
   in a file:
 
@@ -110,6 +133,10 @@ install has them.
     --labels self-hosted,linux,x64 --name ci-1 --out ci-1.jitconfig
   ./run.sh --jitconfig "$(cat ci-1.jitconfig)"      # in an actions/runner folder
   ```
+
+  The runner is GitHub's own `actions/runner`; the install records it as 2.338.2, so use that release:
+  `curl -LO https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz`,
+  then unpack it into an empty folder. Run it on a machine that can reach the install's host.
 
   It draws the runner's key on your machine, registers it through
   `POST /api/graftyard/v1/repos/{owner}/{repo}/actions/runners`, and writes the `--jitconfig` value, key included, to

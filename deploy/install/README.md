@@ -13,15 +13,58 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
 - Tokens, each set only for its own steps:
   - `CLOUDFLARE_API_TOKEN`, the deploy token. It has Workers Scripts Edit, Containers Edit and Secrets Store Edit on
     the install account. For Terraform and the CLI's zone steps it also needs Zone Edit, DNS Edit, Workers R2
-    Storage Edit, Queues Edit, Zone WAF Edit and Workers Routes Edit. `graft-ops` later stores a token with only the
-    first three.
+    Storage Edit, Queues Edit, Zone WAF Edit, Workers Routes Edit and Config Rules Edit (`oidc bic-rule`). The site
+    and edge deploy tools read the account's Spectrum apps first unless you pass `--ssh` or `--ssh-off`, which needs
+    Zone Read and Spectrum Read; an install without SSH passes `--ssh-off` to every site and edge deploy instead.
+    `graft-ops` later stores a token with only the first three.
+  - `CLOUDFLARE_ACCOUNT_ID`, the install account's id, which the Node deploy tools and Wrangler read.
   - `CLOUDFLARE_VAULT_API_TOKEN` on the vault account, and `CLOUDFLARE_RUNNER_API_TOKEN` on the runner account.
 - The customer key pair (`openssl genpkey -algorithm ed25519`), kept offline. Self-hosted also signs releases, so it
   holds the release key too. BYOC gets the vendor's release and intent public keys.
-- Terraform 1.7 or later, Node with Wrangler (`npx --prefix tests/m0 wrangler`), and `cargo build --release -p
-  graftyard`.
+- Terraform 1.7 or later, Node with Wrangler (`npm ci --prefix tests/m0`, then `npx --prefix tests/m0 wrangler`),
+  Docker, OpenSSL, `jq`, and `cargo build --release -p graftyard` (the CLI, `target/release/graftyard`).
+
+Every name below (`<site a>`, `<edge>`, `<graft-ops>` and the rest) is a script name you choose. Start each with one
+prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy to find and remove.
 
 ## Steps
+
+0. **Builds, the image and the store.** Every deploy tool builds its own Worker, but `sites add` and the vault need
+   builds first:
+
+   ```
+   rustup target add wasm32-unknown-unknown
+   cargo install worker-build --version 0.8.7 --locked
+   (cd workers/site && worker-build --release)                      # workers/site/build, which sites add uploads
+   (cd workers/vault && worker-build --release --out-dir build)     # workers/vault/build, for vault init
+   ```
+
+   Build the git shard image and push it to the account's registry, then take its digest-pinned name, which every
+   `--image` below takes:
+
+   ```
+   docker build -t <prefix>gitshard:1 containers/git
+   npx --prefix tests/m0 wrangler containers push <prefix>gitshard:1
+   docker inspect --format '{{join .RepoDigests "\n"}}' <prefix>gitshard:1 | grep registry.cloudflare.com/
+   # registry.cloudflare.com/<account>/<prefix>gitshard@sha256:...
+   ```
+
+   An account holds one Secrets Store, which every install in it shares. Find its id with `npx --prefix tests/m0
+   wrangler secrets-store store list --remote`; on an account with none, create one with `... store create
+   <prefix>store --remote`. `genesis` later writes its keys into the same store.
+
+   Draw the run-service key, which signs Actions runner and job tokens. Its seed goes into the store; its public half
+   goes to the edge as `RUN_SERVICE_PUBLIC`:
+
+   ```
+   openssl genpkey -algorithm ed25519 -out run-service.pem
+   openssl pkey -in run-service.pem -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n' >run-service.seed
+   openssl pkey -in run-service.pem -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n'   # public, hex
+   npx --prefix tests/m0 wrangler secrets-store secret create <store id> --name <prefix>run-service-key \
+     --scopes workers --remote <run-service.seed
+   ```
+
+   Every secret in these steps is written the same way, the value on stdin from a 0600 file, never with `--value`.
 
 1. **Terraform: zone, buckets, queues, WAF.** Copy `example.tfvars`, set `account_id`, `zone`, `host`, the bucket
    names and one `sites` entry per site and spare (each script's region, and its jurisdiction if it has one). Pass
@@ -44,73 +87,148 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    The vault and runner accounts must differ from the install account and from each other. From now on, `vault` and
    `runners` commands refuse any `--account` other than the one recorded here.
 3. **Sites.** Run `graftyard sites add --script <name> --region <region> --image <git shard image>` for each of the
-   three sites, then `sites add-spare --regions ...`. Use the script names from the tfvars. On a mode install,
-   `sites add` creates no bucket. It finds the Terraform bucket and checks its location, and it refuses a missing or
-   misplaced bucket. To fix one, change the site's entry in Terraform. Write `sites.json` from a site's
-   `GRAFTYARD_SITES` variable, as `tests/m1/integ/throwaway.sh` does.
+   three sites, then `sites add-spare --prefix <spare prefix> --regions <r1,r2,...> --image <git shard image>`. Use the
+   script names from the tfvars: a spare is named `<spare prefix>-<region>` (default `graft-spare`), so the tfvars'
+   spare entries must use the same prefix. On a mode install, `sites add` creates no bucket. It finds the Terraform
+   bucket and checks its location, and it refuses a missing or misplaced bucket. To fix one, change the site's entry
+   in Terraform. Both commands are safe to rerun: a script that already matches is left alone, so rerun one that
+   failed on a latency probe or a 5xx. Then write `sites.json`, every site and spare, from the `GRAFTYARD_SITES`
+   variable of the last script added (the last spare): only the newly added scripts are deployed, so an earlier
+   site's variable lacks the ones after it. Step 4 then gives every site the full list.
+
+   ```
+   curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+     "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/<last spare>/settings" |
+     jq -r '.result.bindings[] | select(.name == "GRAFTYARD_SITES") | .text' >sites.json
+   jq length sites.json     # three sites plus the spares
+   ```
 4. **Site scripts with the feed.** Run `node workers/site/deploy.mjs sites.json --anchor install.toml --image <image>
-   --export-bucket <export bucket> --ops <graft-ops> --var GRAFTYARD_HOST=<host> --run-key <store id>/<run-service
-   key>`, adding `--ssh` and `--oidc` as the install uses them. Terraform already created the buckets, queues and the
-   `expire7` rule, so the deploy tool finds them. `--ops` binds once `graft-ops` exists, so this runs again after
-   step 6. Every variable and binding here is final once sealed; see "What the seal checks".
-5. **Genesis.**
+   --export-bucket <export bucket> --var GRAFTYARD_HOST=<host> --run-key <store id>/<prefix>run-service-key
+   --ssh-off`, with `--ssh` instead of `--ssh-off` and `--oidc` as the install uses them. Terraform already created
+   the buckets, queues and the `expire7` rule, so the deploy tool finds them. It builds the site again, so it can
+   take a few minutes. `graft-ops` does not exist yet, so after step 6 run the same command again with `--ops
+   <graft-ops>` added. Every variable and binding here is final once sealed; see "What the seal checks".
+5. **Genesis.** Until step 6's second Terraform apply, nothing answers on the host, so every `--edge` until then is
+   the edge script's own URL, `https://<edge>.<workers subdomain>.workers.dev` (the subdomain is in the dashboard
+   under Workers, or `GET accounts/<id>/workers/subdomain`). The release key pair is drawn like the customer's.
 
    ```
    graftyard genesis --out genesis.unsigned --release-key release.pub     # BYOC adds --vendor-key vendor.pub
    graftyard sign genesis.unsigned --out genesis.signed --key customer.key
-   node tests/m1/integ/deploy-edge.mjs sites.json <edge> --anchor install.toml --var HOST=<host>
-   graftyard install --genesis genesis.signed --edge https://<host>
+   node tests/m1/integ/deploy-edge.mjs sites.json <edge> --anchor install.toml --ssh-off --var HOST=<host>
+   graftyard install --genesis genesis.signed --edge https://<edge>.<workers subdomain>.workers.dev
    node tests/m1/integ/deploy-edge.mjs sites.json <edge> --anchor install.toml --genesis-signed genesis.signed \
-     --var HOST=<host> --var RUN_SERVICE_PUBLIC=<run-service public key, hex> --export-bucket <export bucket> \
-     --ops <graft-ops>      # once graft-ops exists (step 6)
+     --ssh-off --var HOST=<host> --var RUN_SERVICE_PUBLIC=<run-service public key, hex> \
+     --export-bucket <export bucket>      # and again with --ops <graft-ops> after step 6
    ```
 
-   A self-hosted genesis names no vendor key (`Keys { vendor: None }`), and `genesis` refuses `--vendor-key`. A
-   BYOC genesis needs `--vendor-key`. The drain and executor keys go into the account's one Secrets Store as
-   `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`, and no copy is
-   kept.
+   `install` is safe to rerun. If it ends with a 503 "no member leads" for a few ranges, wait a minute and run it
+   again; it skips what committed. A self-hosted genesis names no vendor key (`Keys { vendor: None }`), and
+   `genesis` refuses `--vendor-key`. A BYOC genesis needs `--vendor-key`. The drain and executor keys go into the
+   account's one Secrets Store as `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`, `<install>`
+   being install.toml's `install` in lower case, and no copy is kept.
 6. **`graft-front`, `graft-ops` and Workflows.**
+   - Write `graft-ops`' secrets into the store, each as step 0 wrote the run-service key:
+     - `<prefix>deploy-token`: an account API token (dashboard, Manage Account, Account API Tokens) with only Workers
+       Scripts Edit, Containers Edit and Secrets Store Edit.
+     - `<prefix>read-token`: an account API token with Workers R2 Storage Read, Account Analytics Read, Workers
+       Scripts Read and Workers Containers Read. Without the last, the vCPU alarm's read pages a 403 every minute
+       (OPEN-QUESTIONS F279).
+     - `<prefix>wrap-key-a`, `SecretsWrapKey`'s slot A: `python3 -c 'import json, os; print(json.dumps({"slot": 0,
+       "key": os.urandom(32).hex()}))' >wrap-a.json`, then that file on stdin.
+     - `<prefix>mint-key`, `MintWrapKey`: `graftyard mint-key rotate --kid 1 --secret-out mint-key.secret` writes its
+       text to `mint-key.secret` and the matching `PutVerifyingKey` request to `mint-key.request.json`. Store the
+       first, and send the second with `graftyard import send mint-key.request.json --key customer.key --edge <edge
+       URL>`. Installation tokens, a job's `GITHUB_TOKEN` among them, verify only once that request commits.
    - `node workers/workflows/deploy.mjs <workflows> sites.json --anchor install.toml`.
-   - `node workers/ops/deploy.mjs <graft-ops> <store id> <MintWrapKey> <SecretsWrapKey slot A> --executor
-     executor.json`. Write the deploy and read tokens, the executor and drain keys and the wrap key's slot A into
-     the store first, with Wrangler, value on stdin. The read token holds Workers R2 Storage Read, Account Analytics
-     Read, Workers Scripts Read and Workers Containers Read; without the last, the vCPU alarm's read pages a 403 every
-     minute (OPEN-QUESTIONS F279). The executor file's `scripts` names every site as `site/<id>`,
-     plus `edge`, `front`, `ops` and `workflows`; `workflows` also names the Workflows script on its own, so it binds;
-     `drain_key` and `read_token` (or `slots`) name their secrets; `releases` is the Terraform release bucket. It sets
-     no `gate`, `step_dwell_ms` or `first_day_ms`: those are test-install overrides, and the seal refuses them.
+   - Write the executor file, every name your own. `scripts` names every site and spare as `site/<id>` (the ids in
+     `sites.json`), plus `edge`, `front`, `ops` and `workflows`; `releases` is the Terraform release bucket:
+
+     ```json
+     {
+       "sites": "sites.json",
+       "anchor": "install.toml",
+       "scripts": {"site/0": "<site a>", "site/1": "<site b>", "site/2": "<site c>", "site/3": "<spare>",
+                   "edge": "<edge>", "front": "<graft-front>", "ops": "<graft-ops>", "workflows": "<workflows>"},
+       "workflows": "<workflows>",
+       "deploy_token": "<prefix>deploy-token",
+       "read_token": "<prefix>read-token",
+       "executor_key": "graftyard-<install>-executor-0",
+       "drain_key": "graftyard-<install>-drain-0",
+       "releases": "<release bucket>"
+     }
+     ```
+
+     Paging adds `pages`, `pager_dest`, `traffic`, `vault_status` and `runners_status` (`docs/admin-guide.md`,
+     "Paging and alerts"), and `Rotate` adds `slots`; choose them now, because the seal makes them final. Never set
+     `gate`, `step_dwell_ms`, `first_day_ms` or `test_faults`: those are test-install overrides, and the seal refuses
+     them.
+   - `node workers/ops/deploy.mjs <graft-ops> <store id> <prefix>mint-key <prefix>wrap-key-a --executor
+     executor.json`. Wrangler sometimes exits with 10007 "does not exist" after the upload and before the cron is
+     set: the command is safe to rerun, and afterwards `GET accounts/<id>/workers/scripts/<graft-ops>/schedules` must
+     list `*/5 * * * *` (every minute with `pages`).
    - `node workers/front/deploy.mjs sites.json <graft-front> --edge <edge> --anchor install.toml [--mcp <graft-mcp>
      --mcp-host mcp.<host>]`, with no `--domain`.
+   - Run step 4's site deploy and step 5's last edge deploy again, each with `--ops <graft-ops>` added.
    - Set `front_script` (and `mcp_script`) in the tfvars and apply again. Terraform then creates the host's and
-     `mcp.<host>`'s Workers Custom Domains.
+     `mcp.<host>`'s Workers Custom Domains, and from here on every `--edge` is `https://<host>`. Check it with `curl
+     https://<host>/api/v3/meta`.
 7. **Operator-CLI resources.**
    - `graftyard oidc bic-rule --zone <zone id> --host <host>`, then `graftyard oidc check --edge https://<host>`.
    - For SSH, `graftyard ssh spectrum --account <install account> --zone <zone id> --hostname ssh.<host> --edge
      <edge>` (optional; Enterprise or the Spectrum add-on).
-   - `graftyard vault init --account <vault account> --key <customer key> --release <release folder> --release-key
-     <release public key> --status-token-file <file>` with `CLOUDFLARE_VAULT_API_TOKEN`; the folder holds
-     `release.json`, `release.sig` and the `vault/` modules it lists.
-   - `graftyard runners init --account <runner account> ...` with `CLOUDFLARE_RUNNER_API_TOKEN`.
-   - `graftyard admin name-install --login <login>`, then `graftyard import send name-install.json --key <customer
-     key>`: the install account's login, which SCIM's `{enterprise}` names.
+   - `graftyard vault init --account <vault account> --key customer.key --release r0 --release-key release.pub
+     --bucket <prefix>vault --script <prefix>vault --edge https://<host> [--status-token-file <file>]`, which reads
+     `CLOUDFLARE_VAULT_API_TOKEN`, with R0's folder from step 8 (its `vault/` modules). Its bucket and script default
+     to `graft-vault`; name them with your prefix.
+   - Hosted runners only: `graftyard runners init --account <runner account> ...` with `CLOUDFLARE_RUNNER_API_TOKEN`.
+     Self-hosted runners need nothing here; a repository admin registers each with `graftyard runners register`
+     (`docs/user-guide.md`, "Actions").
+   - `graftyard admin name-install --login <login>`, then `graftyard import send name-install.json --key customer.key
+     --edge https://<host>`: the install account's login, which SCIM's `{enterprise}` names.
    - `graftyard placement set default tri --sites A,B,C`, then the first site admin with `graftyard admin account`
      and `graftyard admin bootstrap`, each file sent with `graftyard import send` (`docs/admin-guide.md`, "The first
      site admin").
-8. **R0.** `graftyard install --genesis genesis.signed --edge https://<host> --release <R0 folder> --executor
-   executor.json --key customer.key`, with the install's `CLOUDFLARE_API_TOKEN`. R0's folder is the signed release
-   the deploy tools just deployed (`release.json`, `release.sig`, `formats.txt`, and `site/`, `edge/`, `front/`,
-   `ops/`, `workflows/` as each tool's build wrote them; the tools upload unbundled, so the modules are those files).
-   Install reads every script's deployed modules back and refuses unless each is R0's byte for byte, then records R0
-   and every site's `SiteRelease`, so `FormatsEnable` needs no roll first (`decisions/DECISIONS.md`,
-   "`install-release`"). It must run before the first intent.
+8. **R0.** R0 is the signed release folder of the very modules the deploy tools uploaded. Copy only the modules each
+   tool deployed into a fresh folder per script, because `release build` lists every file in a folder and `install
+   --release` refuses one that is not deployed (a `package.json` beside the build, say):
+
+   ```
+   mkdir -p b/site b/edge b/front b/ops b/workflows b/vault
+   cp workers/site/build/index.js workers/site/build/index_bg.wasm b/site/
+   cp /tmp/edge-prod-<edge>/index.js /tmp/edge-prod-<edge>/index_bg.wasm b/edge/    # deploy-edge.mjs's build
+   cp workers/front/build/index.js workers/front/build/index_bg.wasm b/front/
+   cp workers/ops/build/index.js workers/ops/build/index_bg.wasm b/ops/
+   cp workers/workflows/entry.mjs workers/workflows/move.mjs b/workflows/
+   cp workers/vault/build/index.js b/vault/entry.js; cp workers/vault/build/index_bg.wasm b/vault/
+   graftyard release build --label r0 --key release.key --out r0 --formats workers/site/formats.txt \
+     --build site=b/site --build edge=b/edge --build front=b/front --build ops=b/ops \
+     --build workflows=b/workflows --build vault=b/vault
+   graftyard install --genesis genesis.signed --edge https://<host> --release r0 --executor executor.json \
+     --key customer.key
+   ```
+
+   Install reads every script's deployed modules back under the install's `CLOUDFLARE_API_TOKEN` and refuses unless
+   each is R0's byte for byte, naming the module, then records R0 and every site's `SiteRelease`, so `FormatsEnable`
+   needs no roll first (`decisions/DECISIONS.md`, "`install-release`"). It must run before the first intent. A
+   refusal naming a module means a deploy ran after the build you copied: copy again from the same build. The same
+   `r0` folder serves `vault init` in step 7; run step 8's copy and `release build` before it.
 9. **`graftyard seal --executor executor.json`.** It refuses before the genesis commits. It also refuses unless the
    executor file names every site's script, as install.toml records them, plus the edge, front, ops and workflows
    scripts. Then it reads every site's, the edge's and `graft-ops`' settings and refuses, naming each gap, unless each
    holds what "What the seal checks" lists. Pass `--no-actions` for an install that will never run Actions. After
    sealing, `workers/*/deploy.mjs` and `deploy-edge.mjs` refuse this install's `--anchor`, and so does `sites add`.
-10. **Formats.** `graftyard release enable-formats --formats <R0 folder>/formats.txt --token-file <export token>
-    --release-key release.key --key customer.key --edge https://<host>`. Until then only pushes and clones work
-    (`docs/admin-guide.md`, "Enabling a format").
+10. **Formats.** Until this step only pushes and clones work (`docs/admin-guide.md`, "Enabling a format"):
+
+    ```
+    graftyard vault token --key customer.key --holder operator --days 1 --out operator.token
+    graftyard release enable-formats --formats r0/formats.txt --token-file operator.token \
+      --release-key release.key --key customer.key --edge https://<host>
+    ```
+
+    It is safe to rerun and skips what is on. A write that needs a format just enabled can answer a retryable 503 for
+    about 20 seconds after the commit, and a new edge isolate's first requests can too, until its view loads
+    (OPEN-QUESTIONS F247); retry it.
 
 ### What the seal checks
 
