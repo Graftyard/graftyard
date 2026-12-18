@@ -4,7 +4,8 @@
 #
 #   amp orb service start r47-row4 --cwd <checkout> --command "bash tests/m7/r47/row4.sh chain"
 #
-# Steps: start keys image tf init sites genesis ops front vault r0 seal enable4 r1 roll4 seed actions pagescan, then
+# Steps: start keys image tf init sites genesis ops front vault r0 seal enable4 r1 roll4 seed actions pagescan (row 16
+# adds edgecheck after roll4, and git, j2 and j4 after seed), then
 # `down`. Each step logs to tests/m7/raw/bm7sh-4/<step>.log (bm7sh.sh's own) and its output to <step>.out; marks.log
 # has one line per step and stop. Stops: bm7sh.sh's own ($5 on the prefix since the row's start, $8 on the prefix's UTC
 # day, a roll step held 30 min past its dwell, the 1% step's projection past $5), the spend read here every 2 minutes,
@@ -37,6 +38,9 @@ LIMIT=5
 # $5 on the row, and the chain tears down 3 h after it started, whatever it is doing.
 DEADLINE=""
 [ "$BM7SH_ROW" -ge 13 ] && { STEPS="start keys image tf init sites genesis ops front r0 seal enable4 meta0 r1 f349a f349b pagescan"; LIMIT=5; DEADLINE=${DRILL_DEADLINE:-10800}; }
+# R47_ATTEMPT=16 and up is M7's combined sealed row (FRAME.md, the operator's decision of 2026-12-18): row 4's chain
+# with the edge probe, every journey and the Actions job after the roll, and `edgecheck`. $5 on the row, no deadline.
+[ "$BM7SH_ROW" -ge 16 ] && { STEPS="start keys image tf init sites genesis ops front vault r0 seal enable4 r1 roll4 edgecheck seed git j2 j4 actions pagescan"; DEADLINE=""; }
 mark() { echo "$(date -u +%FT%TZ) $*" | tee -a "$O/marks.log"; }
 phase() {
   if [ -n "${DRILL:-}" ]; then
@@ -102,7 +106,7 @@ chain)
   trap 'rc=$?; mark "chain: exit $rc, tearing down"; bash "$0" down; d=$?; mark "chain: down exit $d"; [ $d = 0 ] && active "none: graft-m7h attempt $BM7SH_ROW torn down $(date -u +%FT%TZ)"; touch "$O/chain.ended"' EXIT
   for s in $STEPS; do
     case $s in
-      image | ops | genesis) max=5400 ;; roll4) max=$((12 * 3600)) ;; r1 | r0 | actions | f349a) max=3600 ;; f349b) max=7200 ;; *) max=1800 ;;
+      image | ops | genesis) max=5400 ;; roll4) max=$((12 * 3600)); [ "$BM7SH_ROW" -ge 16 ] && max=$((14 * 3600)) ;; r1 | r0 | actions | f349a) max=3600 ;; f349b) max=7200 ;; *) max=1800 ;;
     esac
     max=${DRILL_MAX:-$max}
     if [ "$s" != start ] && [ "$s" != keys ]; then
@@ -124,6 +128,11 @@ chain)
       if [ $(( $(date +%s) - t )) -ge 120 ] && [ "$s" != start ] && [ "$s" != keys ]; then
         t=$(date +%s); sp=$(cost); echo "$(date -u +%FT%TZ) during $s: \$$sp" >>"$O/spend.log"
         if over "${sp/unknown/0}"; then mark "chain: \$$sp during $s, killed"; killtree $pid; wait $pid; exit 3; fi
+        # Row 16: the roll stops on its first PAGE line in Workers Logs, read with the spend (the stop request's rule).
+        if [ "$BM7SH_ROW" -ge 16 ] && [ "$s" = roll4 ] && [ -z "${DRILL:-}" ]; then
+          pg=$(python3 tests/m7/r47/logs.py graft-m7h "$(cat "$O/start.iso")" "$(date -u +%FT%TZ)" "PAGE " 2>/dev/null | jq -r .lines)
+          [ "${pg:-0}" = 0 ] || { mark "chain: $pg PAGE lines during $s, killed"; killtree $pid; wait $pid; exit 5; }
+        fi
       fi
       [ $(( $(date +%s) - t0 )) -ge "$max" ] && { mark "chain: $s ran past $max s, killed"; killtree $pid; wait $pid; exit 7; }
       [ -n "$DEADLINE" ] && [ $(( $(date +%s) - c0 )) -ge "$DEADLINE" ] && { mark "chain: $DEADLINE s since the chain started, killed during $s"; killtree $pid; wait $pid; exit 9; }

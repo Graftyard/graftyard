@@ -424,11 +424,13 @@ impl<'a> Live<'a> {
         g
     }
 
-    /// A `FrontRoll`'s or `McpRoll`'s probe of N+1 (F349, DECISIONS "`front-probe`"): `PROBE_MIN` unauthenticated
-    /// calls of `gate::front_probe_path`, each with a version override naming N+1 so they reach it at any percentage,
-    /// judged by `gate::judge_front_probe`. A front probe goes over `FRONT` to `PROBE_HOST` and through the front to the
-    /// edge, as a client's request does; an MCP probe goes over `MCP` straight to `graft-mcp`, since `graft-front`
-    /// replaces any override a request brings. `None` without the binding, so the count judges alone.
+    /// An `EdgeRoll`'s, `FrontRoll`'s or `McpRoll`'s probe of N+1 (F349, DECISIONS "`front-probe`" and "`edge-probe`"):
+    /// `PROBE_MIN` unauthenticated calls of `gate::front_probe_path`, each with a version override naming N+1 so they
+    /// reach it at any percentage, judged by `gate::judge_front_probe`. A front or edge probe goes over `FRONT` to
+    /// `PROBE_HOST` and through the front to the edge, as a client's request does; the front passes an edge override
+    /// on only for this binding's `props` (`gate::PROBE_PROPS`). An MCP probe goes over `MCP` straight to `graft-mcp`,
+    /// since `graft-front` replaces any other override a request brings. `None` without the binding, so the count
+    /// judges alone.
     async fn front_probe(&mut self, script: Script, n1: VersionId) -> Option<Gate> {
         let binding = if script == Script::Mcp { "MCP" } else { "FRONT" };
         let (Ok(svc), Ok(name)) = (self.env.service(binding), self.api.name(script)) else { return None };
@@ -446,15 +448,10 @@ impl<'a> Live<'a> {
             let Ok(req) = Request::new_with_init(&url, &init) else { return Some(Gate::Pending) };
             let a = match within(VIEW_CALL, svc.fetch_request(req)).await {
                 Some(Ok(mut r)) => {
-                    let header = |k: &str| r.headers().get(k).ok().flatten();
-                    let version = header(if script == Script::Mcp {
-                        "x-graftyard-mcp-version"
-                    } else {
-                        gate::FRONT_VERSION_HEADER
-                    });
-                    let edge = header("x-graftyard-edge-version");
+                    let headers = r.headers().clone();
                     let status = r.status_code();
-                    Some(gate::ProbeAnswer { status, body: r.text().await.unwrap_or_default(), version, edge })
+                    let body = r.text().await.unwrap_or_default();
+                    Some(gate::probe_answer(script, status, body, |k| headers.get(k).ok().flatten()))
                 }
                 Some(Err(_)) => None,
                 // No answer within the deadline: nothing was read.
@@ -668,7 +665,8 @@ impl Exec for Live<'_> {
     /// A site day's gate from the site's `gate` object (`graftyard_release::gate::judge_site`), N+1's version against
     /// N's over the step, from the current intent's last entry, or N's from the intent's start once N runs nowhere. An
     /// edge, front, MCP, or ops roll's is `errors_gate` (an `OpsRoll`'s on the edge's counts of this script's answers,
-    /// `gate::OpsTally`), and a front or MCP roll's also `front_probe`, which judges N+1 when no client calls it. Every other intent's gate input (Workflows' site day, a `ContainerDay`'s shards) is not
+    /// `gate::OpsTally`), and an edge, front or MCP roll's also `front_probe`, which judges N+1 when no client calls it.
+    /// Every other intent's gate input (Workflows' site day, a `ContainerDay`'s shards) is not
     /// counted yet, so it is pending and its step waits. A test install's `GATE` (`pass`, `pending`, or
     /// `breach:<why>`) overrides the reading.
     async fn gate(&mut self, fold: &ReleaseFold) -> Gate {

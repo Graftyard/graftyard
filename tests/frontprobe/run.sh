@@ -43,6 +43,38 @@ open(f"{b}/edge.js", "w").write("""export default { async fetch(req) {
 """)
 json.dump({"name": "frontprobe-edge", "main": f"{b}/edge.js", "compatibility_date": "2026-10-01"},
           open(f"{b}/edge.json", "w"))
+# `edge-probe`'s bed, a second instance: graft-ops' stand-in calls the front over `FRONT` with graft-ops' props, or over
+# `PLAIN` with none, as a client's request arrives. Local workerd has no gradual deployments, so the edge plays both
+# versions by the override it receives: one naming it and N+1 answers as N+1 (F348's 404 with `?bad=1`), anything
+# else as N, the deployment split's version.
+N, N1 = "00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"
+open(f"{b}/edge2.js", "w").write(f"""export default {{ async fetch(req) {{
+  const u = new URL(req.url);
+  const n1 = (req.headers.get("cloudflare-workers-version-overrides") || "") === 'frontprobe-edge2="{N1}"';
+  const h = {{ "content-type": "application/json; charset=utf-8", "x-graftyard-edge-version": n1 ? "{N1}" : "{N}" }};
+  if (n1 && u.searchParams.has("bad")) return new Response("Not Found", {{ status: 404, headers: h }});
+  return new Response(JSON.stringify({{ installed_version: "3.22.0" }}), {{ status: 200, headers: h }});
+}} }}
+""")
+open(f"{b}/ops.js", "w").write("""export default { async fetch(req, env) {
+  const u = new URL(req.url);
+  const h = new Headers({ "user-agent": "graft-ops-probe", "x-graftyard-probe": "1", "x-graftyard-report-version": "1" });
+  h.set("cloudflare-workers-version-overrides", u.searchParams.get("override"));
+  const via = u.searchParams.has("plain") ? env.PLAIN : env.FRONT;
+  const r = await via.fetch(`https://git.example/api/v3/meta${u.searchParams.has("bad") ? "?bad=1" : ""}`, { headers: h });
+  return Response.json({ status: r.status, body: await r.text(), headers: Object.fromEntries(r.headers) });
+} }
+""")
+front = json.load(open(f"{b}/front.json"))
+front.update(name="frontprobe2", services=[{"binding": "EDGE", "service": "frontprobe-edge2"}])
+front["vars"]["EDGE_SCRIPT"] = "frontprobe-edge2"
+json.dump(front, open(f"{b}/front2.json", "w"))
+json.dump({"name": "frontprobe-edge2", "main": f"{b}/edge2.js", "compatibility_date": "2026-10-01"},
+          open(f"{b}/edge2.json", "w"))
+json.dump({"name": "frontprobe-ops", "main": f"{b}/ops.js", "compatibility_date": "2026-10-01",
+           "services": [{"binding": "FRONT", "service": "frontprobe2", "props": {"probe": True}},
+                        {"binding": "PLAIN", "service": "frontprobe2"}]}, open(f"{b}/ops.json", "w"))
+open(f"{b}/versions", "w").write(f"{N} {N1}\n")
 PY
 "$W" dev --port $P -c "$B/front.json" -c "$B/edge.json" >"$B/dev.log" 2>&1 & DEV=$!
 trap 'kill $DEV 2>/dev/null; wait $DEV 2>/dev/null; rm -rf "$B"' EXIT
@@ -89,4 +121,28 @@ echo "client: $c front=$(hdr client x-graftyard-front-version) edge=$(hdr client
 cmp -s "$B/client.b" "$B/good.b" || fail "a client's body differs from the probe's"
 counted=$(pending); echo "pending answers after a client's request: $counted"
 [ "$counted" = $((after + 1)) ] || fail "a client's request was not counted ($after -> $counted)"
+# `edge-probe`: an EdgeRoll's probe of the edge's N+1 through the front. The front passes graft-ops' override to the
+# edge only on a call with graft-ops' props, and says so with `x-graftyard-probe-override`; a client's override (no
+# props) and one that names another script never reach the edge.
+P2=$((P + 1)); U2="http://127.0.0.1:$P2"
+"$W" dev --port $P2 -c "$B/ops.json" -c "$B/front2.json" -c "$B/edge2.json" >"$B/dev2.log" 2>&1 & DEV2=$!
+trap 'kill $DEV $DEV2 2>/dev/null; wait $DEV $DEV2 2>/dev/null; rm -rf "$B"' EXIT
+for _ in $(seq 90); do grep -q "Ready on" "$B/dev2.log" && break; sleep 1; done
+read -r N N1 <"$B/versions"
+# edge NAME QUERY: the stand-in's call; prints status, the edge's version, and whether the front sent the override.
+edge() { curl -s -m 30 "$U2/?$2" >"$B/$1.json"; python3 -c '
+import json, sys
+a = json.load(open(sys.argv[1])); h = a["headers"]
+print(a["status"], h.get("x-graftyard-edge-version", "-"), h.get("x-graftyard-probe-override", "-"))' "$B/$1.json"; }
+o1="override=frontprobe-edge2%3D%22$N1%22"
+r=$(edge e1 "$o1"); echo "edge probe, graft-ops' props, override names N+1: $r"
+[ "$r" = "200 $N1 1" ] || fail "want 200 from N+1 with the override reported sent"
+r=$(edge e2 "$o1&bad=1"); echo "edge probe of a bad N+1 (404): $r"
+[ "$r" = "404 $N1 1" ] || fail "want N+1's own 404, reported sent"
+r=$(edge e3 "$o1&plain=1"); echo "the same override with no props (a client's): $r"
+[ "$r" = "200 $N -" ] || fail "a client's override reached the edge"
+r=$(edge e4 "override=frontprobe2%3D%22$N1%22"); echo "graft-ops' props, override names the front, not the edge: $r"
+[ "$r" = "200 $N -" ] || fail "an override naming another script reached the edge"
+r=$(edge e5 "override=frontprobe-edge2%3D%22$N1%22%2C%20frontprobe2%3D%22$N%22"); echo "graft-ops' props, an override naming two scripts: $r"
+[ "$r" = "200 $N -" ] || fail "an override naming more than the edge reached it"
 if [ $ok = 1 ]; then echo "frontprobe: PASS"; else echo "frontprobe: FAIL"; tail -30 "$B/dev.log"; exit 1; fi

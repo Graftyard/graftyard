@@ -736,6 +736,80 @@ fn a_quiet_front_roll_is_judged_on_its_probe_of_n_plus_1() {
     assert_eq!(gate::front_probe_version(&o.g.f), None, "the roll is done");
 }
 
+/// F349's follow-on, `edge-probe`: an `EdgeRoll` on a quiet install is judged on `graft-ops`' probe of the edge's N+1
+/// through the front, not committed unjudged on `Starved` counts (graft-m7h's attempt 7 committed 1, 10, 50 and 100%
+/// on 2 answers). The edge's version is read only when the front says it sent the probe's override: an older front
+/// replaced it, so the version it reports is the split's, which gives no verdict. An N+1 that answers the meta wrong,
+/// or N's version (an override the deployment ignored), breaches past `OVERRIDE_SETTLE` and swaps back through the
+/// pre-signed `EdgePointer`; a correct N+1 walks 1, 10, 50 and 100% with no `STEP_MIN_ENTRIES` alarm.
+#[test]
+fn a_quiet_edge_roll_is_judged_on_its_probe_of_n_plus_1_through_the_front() {
+    let meta = r#"{"verifiable_password_authentication":false,"installed_version":"3.22.0"}"#;
+    let mut o = Ops::new(G::new());
+    upload(&mut o, 1, &[Script::Edge]);
+    o.roll_all(1);
+    upload(&mut o, 2, &[Script::Edge]);
+    let ops::Roll::Next { intent: Intent::EdgeRoll { .. }, undo } = o.roll(2) else { panic!("no EdgeRoll") };
+    assert_eq!(undo, vec![ReleaseEntry::EdgePointer { pin: rel(1).0 }]);
+    let (v1, v2) = (vid(1, 0), vid(2, 0));
+    assert_eq!(gate::front_probe_version(&o.g.f), Some((Script::Edge, v2)), "an EdgeRoll is probed");
+    assert_eq!(gate::front_probe_path(Script::Edge), "/api/v3/meta");
+    // An answer as `graft-ops` reads it off the front: the edge's version counts only under the front's report that it
+    // sent the probe's override.
+    let ans = |status: u16, body: &str, edge: VersionId, sent: bool| {
+        let e = edge.to_string();
+        Some(gate::probe_answer(Script::Edge, status, body.into(), |k| match k {
+            "x-graftyard-edge-version" => Some(e.clone()),
+            gate::FRONT_VERSION_HEADER => Some("front-n".into()),
+            gate::PROBE_OVERRIDE_HEADER => sent.then(|| "1".into()),
+            _ => None,
+        }))
+    };
+    let judge = |a: &[Option<gate::ProbeAnswer>]| gate::judge_front_probe(Script::Edge, v2, a);
+    let good = ans(200, meta, v2, true);
+    assert_eq!(good.as_ref().unwrap().version, Some(v2.to_string()), "the edge's own version, not the front's");
+    assert_eq!(judge(&[good.clone(), good.clone(), good.clone()]), Some(Gate::Pass));
+    // A front from before `edge-probe` sends N+1 nowhere: the split's edge answers, and that is no verdict.
+    let old_front = ans(200, meta, v1, false);
+    assert_eq!(judge(&[old_front.clone(), old_front.clone(), old_front.clone()]), None);
+    for bad in [
+        ans(200, meta, v1, true),
+        ans(404, "Not Found\n", v2, true),
+        ans(503, "the owner's cell did not answer", v2, true),
+        ans(200, r#"{"installed_version":"3.21.0"}"#, v2, true),
+        None,
+    ] {
+        let g = judge(&[good.clone(), good.clone(), bad.clone()]);
+        assert!(g.as_ref().is_some_and(breach), "{bad:?} -> {g:?}");
+    }
+
+    // A bad N+1 at 1%: inside OVERRIDE_SETTLE the step waits, past it the pre-signed EdgePointer pins N.
+    o.act();
+    assert_eq!(o.deps[&Script::Edge].split, vec![(v2, 1), (v1, 99)]);
+    let bad = ans(404, "Not Found\n", v2, true);
+    o.gate = gate::with_probe(judge(&[bad.clone(), bad.clone(), bad]), Gate::Starved(0));
+    assert!(matches!(ops::next(&o.g.f, &o.world(), Dwell::default()), Action::Wait { .. }), "inside OVERRIDE_SETTLE");
+    o.g.at = Timestamp(o.g.at.0 + ops::OVERRIDE_SETTLE);
+    assert!(matches!(o.act(), Action::Undo(_)), "the breach submits the EdgePointer");
+    assert_eq!(o.g.f.pointers.edge, Some(v1), "pinned to N");
+    o.gate = Gate::Pass;
+    o.finish();
+
+    // A correct N+1 on a quiet install: every step commits on the probe over a Starved(0) count, with no alarm.
+    upload(&mut o, 3, &[Script::Edge]);
+    assert!(matches!(o.roll(3), ops::Roll::Next { intent: Intent::EdgeRoll { .. }, .. }));
+    let v3 = vid(3, 0);
+    assert_eq!(gate::front_probe_version(&o.g.f), Some((Script::Edge, v3)));
+    let ok = ans(200, meta, v3, true);
+    o.gate =
+        gate::with_probe(gate::judge_front_probe(Script::Edge, v3, &[ok.clone(), ok.clone(), ok]), Gate::Starved(0));
+    assert_eq!(o.gate, Gate::Pass);
+    o.finish();
+    assert!(o.alarms.is_empty(), "{:?}", o.alarms);
+    assert_eq!(o.deps[&Script::Edge].split[0], (v3, 100));
+    assert_eq!(gate::front_probe_version(&o.g.f), None, "the roll is done");
+}
+
 /// F349's `McpRoll` half: `graft-mcp` serves no `/api/v3`, so its probe reads its own OAuth server metadata over
 /// `graft-ops`' `MCP` binding, and judges `graft-mcp`'s reported version.
 #[test]
