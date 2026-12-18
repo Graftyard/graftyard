@@ -2577,6 +2577,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 | --- | --- | --- | --- |
 | LR-4 | The harness against one hosted install, at a $5 stop | Every oracle passes, and the fixed rows' reproductions pass | Any oracle fails |
 
+**Status (2026-12-18). LR-4 passed** on graft-m8lr4 from main `e84e0351` (`tests/oraclebed/README.md`, "LR-4 results"), for $0.39 on the prefix, torn down and read back empty. `tests/oraclebed/run.sh` runs every oracle against one install, local or hosted (`HOSTED=`, driven by `tests/oraclebed/lr4.sh`). Hosted: clients 29 of 29, gh 35, Octokit 20, Terraform apply, a clean plan and destroy, `validate.py` 0 of 86 cases failed, the L0-11 byte diff 0 of 208, and git's `t/` 413 with M1-WP6's 14 known fails, line for line as the bed's, which the lead ruled do not count against the row. Fixed and closed: F166 and F152 to F154, F371, F372, F373, F378, and F285 (a harness cause). F240 and G35 closed as not reproduced, locally and hosted (0 "error processing acks" in 59 base fetches beside 33 squash merges; 0 `body changed in transit`). Left: F90 and F62.
+
 ### M8-WP5. Backups the operator can trust
 
 **Build.** F343 (graft-m3f's export feed stopped silently for six days) with its watchdog shown paging on a hosted install, F352 (a chain unrestorable after inline GC with no later snapshot), F356 (lifeboatbed's check 4 fails on every run, so the bed cannot catch a regression in the backup path), and a restore drill on the production install once M8-WP9 has one.
