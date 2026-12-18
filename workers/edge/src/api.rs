@@ -1247,6 +1247,7 @@ async fn route(c: &Ctx<'_>, req: &mut Request, host: &Host, e: Endpoint<'_>, m: 
             (Method::Post, "/login/device/code") => crate::ident::device_code(c, req).await,
             (Method::Post, "/login/oauth/access_token") => crate::ident::access_token(c, req).await,
             (Method::Post, "/login/oauth/link") => crate::ident::sign_in_link(c, req).await,
+            (Method::Get, "/login/oauth/link") => Ok(crate::ident::sign_in_link_page()),
             _ => Ok(Reply::not_found()),
         },
         Endpoint::Repo { .. } | Endpoint::Web(_) => Ok(Reply::not_found()),

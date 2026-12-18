@@ -1057,18 +1057,53 @@ pub async fn access_token(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
     }
 }
 
-/// `POST /login/oauth/link` with `link`, and `install` naming the install account: spends a `graftyard admin
-/// bootstrap` sign-in link once (`UseCode`, no client) and starts a `SignInMethod::Link` session on the account's
-/// `Identity` chain (`crate::edge::sign_in`), which every `InstanceAuth` admits. Answers the session id; the browser
-/// cookie and the page after it are not built [inference: DESIGN names the link, not what it opens].
+/// `GET /login/oauth/link`: the page a `graftyard admin bootstrap` link is pasted into, a form that posts it here
+/// (F55). It holds nothing secret and nothing of the request's, so it is the same page for everyone.
+pub fn sign_in_link_page() -> Reply {
+    let page = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\
+                <title>Sign in with a link</title><h1>Sign in with a link</h1>\
+                <p>Paste the sign-in link <code>graftyard admin bootstrap</code> wrote. It works once.</p>\
+                <form method=\"post\" action=\"/login/oauth/link\"><input name=\"link\" autocomplete=\"off\" \
+                required size=\"40\"> <button type=\"submit\">Sign in</button></form>\n";
+    Reply::bytes(200, "text/html; charset=utf-8", page.as_bytes().to_vec())
+}
+
+/// `POST /login/oauth/link` with `link`, and `install` naming the install account (the genesis's, id 1, when absent):
+/// spends a `graftyard admin bootstrap` sign-in link once (`UseCode`, no client) and starts a `SignInMethod::Link`
+/// session on the account's `Identity` chain (`crate::edge::sign_in`), which every `InstanceAuth` admits. A JSON
+/// caller gets 201 with the session id. A browser's form post (F55) gets the session cookie and a page that moves to
+/// `/`, as a SAML sign-in does, or a page saying the link did not work.
 pub async fn sign_in_link(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
     if let Err(x) = enabled(c, graftyard_identity::IDENTITY_FORMAT) {
         return Ok(x);
     }
+    let browser =
+        req.headers().get("content-type")?.is_some_and(|t| t.starts_with("application/x-www-form-urlencoded"));
+    // A form posted from another site would sign the visitor in to whoever's link it carried. The host alone is
+    // compared, so an evaluation install served over http on a port passes too.
+    let foreign =
+        |o: &str| url::Url::parse(o).ok().and_then(|u| u.host_str().map(str::to_owned)) != Some(c.cfg.host.clone());
+    if browser && req.headers().get("origin")?.is_some_and(|o| foreign(&o)) {
+        return Ok(Reply::error(403, "A sign-in link is posted from this host's own page.", "rest"));
+    }
     let f = form(req).await?;
-    let link = f.get("link").cloned().unwrap_or_default();
-    let Some(install) = f.get("install").and_then(|i| i.parse::<i64>().ok()).map(|i| AccountId(DbId(i))) else {
-        return Ok(Reply::json(422, json!({ "message": "install names the install account's id" })));
+    let link = f.get("link").map(|l| l.trim().to_owned()).unwrap_or_default();
+    let install = match f.get("install") {
+        None => graftyard_identity::install_account(),
+        Some(i) => match i.parse::<i64>() {
+            Ok(i) => AccountId(DbId(i)),
+            Err(_) => return Ok(Reply::json(422, json!({ "message": "install names the install account's id" }))),
+        },
+    };
+    let bad_credentials = || {
+        if browser {
+            let page = "<!doctype html><meta charset=\"utf-8\"><title>Sign-in link not accepted</title>\
+                        <p>That sign-in link is unknown, expired, or already used. Ask the operator for a new one \
+                        (<code>graftyard admin bootstrap</code>). <a href=\"/login/oauth/link\">Try again</a>.</p>\n";
+            Reply::bytes(401, "text/html; charset=utf-8", page.as_bytes().to_vec())
+        } else {
+            bad_credentials()
+        }
     };
     let hash = graftyard_identity::code_hash(link.as_bytes());
     let chain = code_shard(link.as_bytes());
@@ -1098,6 +1133,12 @@ pub async fn sign_in_link(c: &Ctx<'_>, req: &mut Request) -> Result<Reply> {
     };
     let done = commit_owner(c, chain, account, serde_json::to_value(&cmd)?).await;
     Ok(match done {
+        Ok(d) if refused(&d).is_none() && browser => {
+            let page = "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=/\">\
+                        <title>Signed in</title><p>Signed in. <a href=\"/\">Continue</a>.</p>\n";
+            Reply::bytes(200, "text/html; charset=utf-8", page.as_bytes().to_vec())
+                .with("set-cookie", crate::ui::session_cookie(account, id))
+        }
         Ok(d) if refused(&d).is_none() => {
             Reply::json(201, json!({ "account": account.0.0, "session": id.0.to_string(), "method": "Link" }))
         }

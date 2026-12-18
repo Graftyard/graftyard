@@ -11,7 +11,8 @@
 //!   (`graftyard_identity::oidc::verify_id_token`), finds the account whose login is the token's
 //!   `preferred_username`, and commits `IdentityOp::SignIn { method: Oidc }` on its `Identity` chain. That leader
 //!   re-reads `InstanceAuth`, so a switch back to Builtin refuses the sign-in even if this edge read the old value.
-//!   201 with the session id, as `POST /login/oauth/link` answers; the cookie and the page after it are not built.
+//!   201 with the session id, as `POST /login/oauth/link` answers a JSON caller; the cookie and the page after it are
+//!   not built.
 //! - `PUT /api/graftyard/v1/admin/instance-auth` with `{"type": "builtin"}` or `{"type": "oidc", "issuer", "client",
 //!   "secret"}`, `{"type": "saml", ...}` (`crate::saml::config_of`), or `{"type": "ldap", ...}`
 //!   (`crate::ldap::config_of`), commits `SetInstanceAuth` under the caller's stored token; the leader admits only a
