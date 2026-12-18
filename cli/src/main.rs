@@ -887,6 +887,29 @@ enum AdminCmd {
         #[arg(long, default_value = "bootstrap.request.json")]
         out: PathBuf,
     },
+    /// Creates a user account through the import route, in two runs: without --id, the login's claim, whose answer
+    /// is the account id; with --id, the signup's follow-ups and `Open`, and with --site-admin the admin grant on the
+    /// install account's org, and with --token-out a classic PAT whose text goes to that file. Send each file with
+    /// `graftyard import send`.
+    Account {
+        #[arg(long)]
+        login: String,
+        /// The account id the claim's answer named.
+        #[arg(long)]
+        id: Option<i64>,
+        /// Make the user an admin of the install account's org: a site admin.
+        #[arg(long)]
+        site_admin: bool,
+        /// Store the token with these classic scopes, such as `repo,workflow,admin:org,site_admin`; needs Tokens 17.6
+        /// enabled. Without it the token acts as `repo` and no classic scope limits it, as tokens before 17.6 do.
+        #[arg(long, requires = "token_out")]
+        scopes: Option<String>,
+        /// A new file (mode 0600) for a personal access token's text.
+        #[arg(long)]
+        token_out: Option<PathBuf>,
+        #[arg(long, default_value = "account.json")]
+        out: PathBuf,
+    },
     /// Writes the install account's login claim (as an org) and its `SetAccountLogin`, which SCIM's `{enterprise}`
     /// names; send the file with `graftyard import send`.
     NameInstall {
@@ -1586,6 +1609,17 @@ fn run(cli: Cli) -> Res<()> {
         Cmd::Admin { cmd: AdminCmd::Bootstrap { account, link_out, out } } => {
             admin::bootstrap(account, &link_out, &out)
         }
+        Cmd::Admin { cmd: AdminCmd::Account { login, id, site_admin, scopes, token_out, out } } => admin::account(
+            config,
+            &admin::AccountArgs {
+                login: &login,
+                id,
+                site_admin,
+                scopes: scopes.as_deref(),
+                token_out: token_out.as_deref(),
+                out: &out,
+            },
+        ),
         Cmd::Admin { cmd: AdminCmd::NameInstall { login, out } } => admin::name_install(&login, &out),
         Cmd::Admin { cmd: AdminCmd::Undelete { target, reason, edge, token_file } } => {
             admin::undelete(&target, &reason, &edge, &token_file)

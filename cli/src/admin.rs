@@ -15,6 +15,12 @@
 //!   the leader checks the admin and records them with the reason (M7-WP13).
 //! - `mint-key step` says what the rotation does next (`rotation_step`): wait, switch the secret with the customer's
 //!   Wrangler login, or retire the old `kid`, whose `PutVerifyingKey { retired }` it plans.
+//! - `admin account` creates a user account with no signup page, email, or directory, in two runs, because the login
+//!   claim assigns the id: the claim, then the signup's follow-ups (`edge::after_signup`), `Open`, and with
+//!   `--site-admin` the user's admin row on the install account's org, which is what a site admin is
+//!   (`workers/edge/src/enterprise_admin.rs`, `site_admins`). With `--token-out` it also draws a classic PAT and writes
+//!   its `Store` and `AddCredential`; the token's text goes only to that file. `--scopes` stores the token with named
+//!   classic scopes, which needs Tokens 0x11.6 enabled; without it the token is stored as tokens were before 0x11.6.
 //! - `admin name-install` names the install account (F335 (6)): SCIM's `{enterprise}` is its login, and neither the
 //!   genesis nor the install day claims one. It writes the login's `ClaimLogin` as an org for the install account,
 //!   then `SetAccountLogin`, as one request file that `graftyard import send` signs and commits through the import
@@ -30,10 +36,12 @@ use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
+use graftyard_identity::finish::Step;
 use graftyard_identity::stateless::{KeyEpoch, RotationStep, SigningSecret, rotation_step};
 use graftyard_identity::{
-    AccountKind, CodeKind, Ed25519Public, Kid, Login, NamesOp, SIGN_IN_LINK_TTL, ScopeSet, TokensCmd, TokensOp,
-    code_hash, install_account, shard_of_hash,
+    AccountKind, AuthzCmd, AuthzOp, CodeKind, CredentialRef, Ed25519Public, Family, Kid, Login, NamesOp, OpaqueToken,
+    OrgRole, SIGN_IN_LINK_TTL, ScopeSet, TokenKind, TokensCmd, TokensOp, UserId, code_hash, install_account,
+    shard_of_hash,
 };
 use graftyard_types::{AccountId, ChainId, CredentialShard, DbId, Timestamp, TokenShard};
 use serde_json::{Value, json};
@@ -280,6 +288,150 @@ pub fn name_install(login: &str, out: &Path) -> Res<()> {
     Ok(())
 }
 
+/// `admin account` stage 1: the login's `ClaimLogin` with no account, the signup's commit point, which takes the
+/// shard's next id and answers it (`NamesOut::Account`).
+pub fn account_claim_request(login: &Login) -> Res<Value> {
+    if login.key().is_reserved() {
+        return Err(format!("{}: a reserved login, which the leader refuses", login.as_str()));
+    }
+    let op = NamesOp::ClaimLogin { login: login.clone(), kind: AccountKind::User, account: None };
+    let note =
+        "Send with `graftyard import send`; its answer, {\"Account\": id}, is the --id of `admin account`'s next run.";
+    Ok(Planned::names(op).request(&format!("ClaimLogin ({})", login.as_str()), note))
+}
+
+/// What `admin account` stage 2 adds to the signup's follow-ups.
+pub struct AccountExtras {
+    /// `SetMember { role: Admin }` on the install account's org, which makes the user a site admin.
+    pub site_admin: bool,
+    /// A classic `ghp_` with these scopes, as `(hash, shard)`; its text goes to a 0600 file, never into the requests.
+    pub token: Option<([u8; 32], ScopeSet, TokenShard)>,
+}
+
+/// `admin account` stage 2, for the account `ClaimLogin` assigned: the signup's follow-ups as the edge's signup sends
+/// them (`edge::after_signup`, under the install's `default_placement`), the `Authz` chain's `Open`, then the extras.
+/// Each is the operator's, in an order where each command's reads are committed before it.
+pub fn account_requests(
+    id: AccountId,
+    login: &Login,
+    default: &graftyard_types::PlacementRecord,
+    x: &AccountExtras,
+) -> Vec<Value> {
+    let note = "Send in order with `graftyard import send`. A resend joins what committed; RecordExists, \
+                AlreadyCreated and AlreadyOpened mean the row is already there.";
+    let l = login.as_str();
+    let mut out: Vec<Value> = graftyard_identity::edge::after_signup(id, login, AccountKind::User, now(), default)
+        .into_iter()
+        .map(|st| match st {
+            Step::Names(chain, cmd) => {
+                let op = format!("{} ({l})", step_name(&cmd.op));
+                json!({ "kind": "graftyard.names.command", "chain": chain, "op": op, "cmd": cmd, "note": note })
+            }
+            Step::Identity(chain, cmd) => json!({ "kind": "graftyard.identity.command", "chain": chain,
+                "op": format!("Create ({l})"), "cmd": cmd, "note": note }),
+            _ => unreachable!("a signup's follow-ups are Names and Identity steps"),
+        })
+        .collect();
+    let open =
+        AuthzCmd { cred: CredentialShard::NONE, op: AuthzOp::Open { kind: AccountKind::User, enterprise: None } };
+    out.push(json!({ "kind": "graftyard.authz.command", "chain": ChainId::Authz(id), "op": format!("Open ({l})"),
+        "cmd": open, "note": note }));
+    if x.site_admin {
+        let op = AuthzOp::SetMember { user: UserId(id), role: Some(OrgRole::Admin) };
+        out.push(Planned::authz(op).request(&format!("SetMember (site admin {l})"), note));
+    }
+    if let Some((hash, scopes, shard)) = x.token {
+        let kind = TokenKind::Pat;
+        let store = TokensCmd {
+            cred: CredentialShard::NONE,
+            op: TokensOp::Store { hash, kind, account: id, scopes, expires: None },
+        };
+        out.push(tokens_request(ChainId::Tokens(shard), &format!("Store (PAT for {l})"), &store, note));
+        let Step::Identity(chain, cmd) = graftyard_identity::edge::after_credential(
+            id,
+            CredentialShard::NONE,
+            CredentialRef::Token { hash, kind },
+            "graftyard admin account",
+        ) else {
+            unreachable!("an Identity step")
+        };
+        out.push(json!({ "kind": "graftyard.identity.command", "chain": chain,
+            "op": format!("AddCredential ({l})"), "cmd": cmd, "note": note }));
+    }
+    out
+}
+
+fn step_name(op: &NamesOp) -> &'static str {
+    match op {
+        NamesOp::SetAccountLogin { .. } => "SetAccountLogin",
+        NamesOp::PutAccount { .. } => "PutAccount",
+        NamesOp::InitPlacement { .. } => "InitPlacement",
+        _ => "Names",
+    }
+}
+
+pub struct AccountArgs<'a> {
+    pub login: &'a str,
+    /// The id stage 1's `ClaimLogin` answered; without it, stage 1.
+    pub id: Option<i64>,
+    pub site_admin: bool,
+    /// Classic scopes for a PAT, comma-separated; with `token_out`.
+    pub scopes: Option<&'a str>,
+    /// A new file (0600) for a PAT's text: with `scopes`, a token stored with named scopes (Tokens 0x11.6, which the
+    /// install must have enabled); without, one stored as every token was before 0x11.6, which acts as `repo` and is
+    /// limited by no classic scope.
+    pub token_out: Option<&'a Path>,
+    pub out: &'a Path,
+}
+
+/// `graftyard admin account`: an account and, with `--site-admin`, a site admin, through the import route, with no
+/// signup page, email, or directory (`build/BUILD-PLAN.md`, M8-WP12).
+pub fn account(config: &Path, a: &AccountArgs<'_>) -> Res<()> {
+    let login = Login::parse(a.login).map_err(|e| format!("{}: {e}", a.login))?;
+    let Some(id) = a.id else {
+        crate::apps::write_requests(a.out, &[account_claim_request(&login)?])?;
+        println!(
+            "wrote {}'s login claim to {}: send it with `graftyard import send {} --key <customer key>`, then run this \
+             again with --id <the Account its answer names>",
+            login.as_str(),
+            a.out.display(),
+            a.out.display()
+        );
+        return Ok(());
+    };
+    let t = InstallToml::load(config)?;
+    let default = t.default_placement.as_ref().ok_or(
+        "install.toml has no default_placement: run `graftyard placement set default <name> --sites ...` first",
+    )?;
+    let token = match (a.scopes, a.token_out) {
+        (None, None) => None,
+        (scopes, Some(path)) => {
+            let (secret, _) = graftyard_identity::draw_secret(|| u64::from_le_bytes(random()), Family::Na)
+                .map_err(|e| e.to_string())?;
+            let tok = OpaqueToken::new(TokenKind::Pat, secret).expect("a drawn secret is base62");
+            write_secret(path, &tok.text())?;
+            Some((tok.hash(), scopes.map_or(ScopeSet(1), |s| ScopeSet::parse([s])), tok.shard()))
+        }
+        (Some(_), None) => return Err("--scopes needs --token-out".into()),
+    };
+    let x = AccountExtras { site_admin: a.site_admin, token };
+    let reqs = account_requests(AccountId(DbId(id)), &login, default, &x);
+    crate::apps::write_requests(a.out, &reqs)?;
+    println!(
+        "wrote {} requests for account {id} ({}) to {}{}: send them with `graftyard import send {} --key <customer \
+         key>`",
+        reqs.len(),
+        login.as_str(),
+        a.out.display(),
+        if a.site_admin { ", a site admin" } else { "" },
+        a.out.display()
+    );
+    if let Some(p) = a.token_out {
+        println!("its PAT is in {} (mode 0600); it works once the requests commit", p.display());
+    }
+    Ok(())
+}
+
 pub fn rotate(kid: u32, secret_out: &Path, out: &Path) -> Res<()> {
     let kid = Kid(kid);
     let seed = SigningSecret(random::<32>());
@@ -295,7 +447,10 @@ pub fn rotate(kid: u32, secret_out: &Path, out: &Path) -> Res<()> {
         crate::config::hex(&key.0),
         secret_out.display()
     );
-    println!("wrote the PutVerifyingKey request for tokens:0 to {}; send it with `graftyard import send`", out.display());
+    println!(
+        "wrote the PutVerifyingKey request for tokens:0 to {}; send it with `graftyard import send`",
+        out.display()
+    );
     Ok(())
 }
 
@@ -413,6 +568,114 @@ mod tests {
             }));
         }
         outs
+    }
+
+    /// `admin account`: the claim takes no account, so the leader assigns one; stage 2's `Names` steps commit on
+    /// their own shards; `Open` and the admin grant decide on their `Authz` folds (the grant only once the install
+    /// account's org is open); and the PAT's row is the hash of the text written to the 0600 file.
+    #[test]
+    fn admin_account_plans_a_signup_a_site_admin_grant_and_a_pat_the_leaders_take() {
+        use graftyard_identity::{AuthzErr, AuthzEvent, AuthzFold, AuthzRead as _, NamesOut};
+        let login = Login::parse("root-admin").unwrap();
+        let claim = account_claim_request(&login).unwrap();
+        let cmd: graftyard_identity::NamesCmd = serde_json::from_value(claim["cmd"].clone()).unwrap();
+        assert!(matches!(cmd.op, NamesOp::ClaimLogin { account: None, kind: AccountKind::User, .. }));
+        assert!(account_claim_request(&Login::parse("api").unwrap()).unwrap_err().contains("reserved"));
+
+        let id = AccountId(DbId(7_100_021));
+        let default = graftyard_types::PlacementRecord {
+            name: graftyard_types::PlacementName::Tri,
+            sites: [graftyard_types::SiteId(0), graftyard_types::SiteId(1), graftyard_types::SiteId(2)]
+                .into_iter()
+                .collect(),
+            home: graftyard_types::SiteId(0),
+            generation: 1,
+            moving_from: None,
+            at: Timestamp(1),
+        };
+        let text = "ghp_000000000000000000000000000000000000";
+        let tok = OpaqueToken::parse(text).ok();
+        let hash = tok.as_ref().map_or([9; 32], |t| t.hash());
+        let x = AccountExtras { site_admin: true, token: Some((hash, ScopeSet::parse(["repo"]), TokenShard(5))) };
+        let reqs = account_requests(id, &login, &default, &x);
+        let ops: Vec<&str> = reqs.iter().map(|r| r["op"].as_str().unwrap()).collect();
+        assert_eq!(
+            ops,
+            [
+                "SetAccountLogin (root-admin)",
+                "PutAccount (root-admin)",
+                "InitPlacement (root-admin)",
+                "Create (root-admin)",
+                "Open (root-admin)",
+                "SetMember (site admin root-admin)",
+                "Store (PAT for root-admin)",
+                "AddCredential (root-admin)",
+            ]
+        );
+        // The claim commits first (its shard's leader assigns the id; this fold's id is set as that leader's), then the
+        // follow-ups, the first of which reads the committed claim.
+        let mut folds = std::collections::BTreeMap::new();
+        let held = NamesOp::ClaimLogin { login: login.clone(), kind: AccountKind::User, account: Some(id) };
+        commit_names(&mut folds, &[Planned::names(held).request("ClaimLogin", "")]);
+        let outs = commit_names(&mut folds, &reqs[..3]);
+        assert!(matches!(&outs[..], [Ok(NamesOut::Done), Ok(NamesOut::Done), Ok(NamesOut::Placement(_))]), "{outs:?}");
+        assert_eq!(reqs[3]["chain"], json!(ChainId::Identity(id)));
+        let authz = |r: &Value, fold: &mut AuthzFold| -> Result<Vec<AuthzEvent>, AuthzErr> {
+            let cmd: AuthzCmd = serde_json::from_value(r["cmd"].clone()).unwrap();
+            assert!(cmd.cred.is_operator());
+            let s = fold.scratch();
+            let (evs, _) = cmd.decide(&s, &[])?;
+            drop(s);
+            evs.iter().for_each(|e| fold.apply(e));
+            Ok(evs.into_vec())
+        };
+        assert_eq!(reqs[4]["chain"], json!(ChainId::Authz(id)));
+        authz(&reqs[4], &mut AuthzFold::new(id)).unwrap();
+        // The grant is on the install account's org: refused until genesis opened that chain, then an admin row.
+        assert_eq!(reqs[5]["chain"], json!(ChainId::Authz(install_account())));
+        let mut install = AuthzFold::new(install_account());
+        assert_eq!(authz(&reqs[5], &mut install), Err(AuthzErr::NotOpened));
+        let open =
+            AuthzCmd { cred: CredentialShard::NONE, op: AuthzOp::Open { kind: AccountKind::Org, enterprise: None } };
+        authz(&json!({ "cmd": open }), &mut install).unwrap();
+        authz(&reqs[5], &mut install).unwrap();
+        assert!(install.is_admin(UserId(id)), "a site admin: an admin of the install account's org");
+        let store: TokensCmd = serde_json::from_value(reqs[6]["cmd"].clone()).unwrap();
+        assert_eq!(reqs[6]["chain"], json!(ChainId::Tokens(TokenShard(5))));
+        assert!(
+            matches!(store.op, TokensOp::Store { hash: h, account, kind: TokenKind::Pat, .. } if h == hash && account == id)
+        );
+
+        // The CLI's own run: the token file holds a token whose row the request stores, and nothing else does.
+        let dir = std::env::temp_dir().join(format!("graftyard-account-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("install.toml");
+        let mut t = crate::apps::tests::install();
+        t.default_placement = Some(default);
+        t.save(&config).unwrap();
+        let (out, tok_out) = (dir.join("account.json"), dir.join("pat"));
+        let a = AccountArgs {
+            login: "root-admin",
+            id: Some(7_100_021),
+            site_admin: false,
+            scopes: Some("repo,site_admin"),
+            token_out: Some(&tok_out),
+            out: &out,
+        };
+        account(&config, &a).unwrap();
+        let text = std::fs::read_to_string(&tok_out).unwrap();
+        let tok = OpaqueToken::parse(&text).unwrap();
+        let written = std::fs::read_to_string(&out).unwrap();
+        assert!(!written.contains(&text), "the token's text is not in the requests");
+        let reqs: Vec<Value> = serde_json::from_str(&written).unwrap();
+        assert_eq!(reqs.len(), 7, "no SetMember without --site-admin");
+        let store: TokensCmd = serde_json::from_value(reqs[5]["cmd"].clone()).unwrap();
+        assert_eq!(reqs[5]["chain"], json!(ChainId::Tokens(tok.shard())));
+        let TokensOp::Store { hash, scopes, .. } = store.op else { panic!("{:?}", store.op) };
+        assert_eq!(hash, tok.hash());
+        assert_eq!(scopes, ScopeSet::parse(["repo", "site_admin"]));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// F335 (6): the file names the install account under the login, once; a rerun changes nothing, and a login
