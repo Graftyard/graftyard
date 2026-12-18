@@ -426,7 +426,11 @@ func TestAdoptedPacksCountTowardTheMultiPackIndex(t *testing.T) {
 	if out := run(t, rp, "", "multi-pack-index", "verify"); strings.Contains(out, "error") {
 		t.Fatalf("verify: %s", out)
 	}
+	// Past repackAt packs this /refs starts a repack, which deletes the packs it rolls up while fsck reads them ("index
+	// unavailable", 8 to 19 runs in 40 on git 2.56.0 and 2.56.1), so fsck waits for it, as /fsck does.
 	putRefs(t, s.URL, tip)
+	repacking.Lock()
+	repacking.Unlock()
 	if out := run(t, rp, "", "fsck", "--strict", "--no-dangling"); out != "" {
 		t.Fatalf("fsck: %s", out)
 	}
