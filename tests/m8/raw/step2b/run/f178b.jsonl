@@ -1,0 +1,11 @@
+{"at":"2026-12-18T20:30:43.905Z","fail":null,"ok":true,"ms":5897,"posts":[{"status":200},{"status":200,"x-graft-clone-cache":"miss"}]}
+{"at":"2026-12-18T20:30:55.362Z","fail":null,"ok":true,"ms":1437,"posts":[{"status":200},{"status":200,"x-graft-clone-cache":"hit"}]}
+{"at":"2026-12-18T20:30:55.362Z","check":"the clone after the fill reads the cache (,hit)","ok":true}
+{"at":"2026-12-18T20:30:56.876Z","fail":"manifest","ok":true,"ms":1510,"posts":[{"status":200},{"status":200,"x-graft-clone-cache":"miss"}]}
+{"at":"2026-12-18T20:30:56.876Z","check":"a clone with the manifest read failed gets 200 or 503 with Retry-After, never a 500 (200,200)","ok":true}
+{"at":"2026-12-18T20:30:57.668Z","fail":"entry","ok":true,"ms":790,"posts":[{"status":200},{"status":200,"x-graft-clone-cache":"miss"}]}
+{"at":"2026-12-18T20:30:57.668Z","check":"a clone with the entry read failed gets 200 or 503 with Retry-After, never a 500 (200,200)","ok":true}
+{"at":"2026-12-18T20:30:58.557Z","fail":"chain","ok":true,"ms":886,"posts":[{"status":200},{"status":200,"x-graft-clone-cache":"hit"}]}
+{"at":"2026-12-18T20:30:58.557Z","check":"a clone with the chain read failed gets 200 or 503 with Retry-After, never a 500 (200,200)","ok":true}
+{"at":"2026-12-18T20:30:59.340Z","fail":null,"ok":true,"ms":781,"posts":[{"status":200},{"status":200,"x-graft-clone-cache":"hit"}]}
+{"at":"2026-12-18T20:30:59.340Z","check":"a clone with no fault after them succeeds","ok":true}

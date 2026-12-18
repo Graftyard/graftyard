@@ -1,0 +1,12 @@
+2026-12-18T19:36:46Z
+041fac492
+2026-12-18T19:36:47Z graft-m4a since site $0.01 (cap $1)
+before {"script":"graft-m4a-edge","created_on":"2026-12-18T17:31:55.993266Z","versions":["67d522f8 100"]}; edge from 041fac492 (worktree changes: 0)
+deploy exit 0
+Current Version ID: 14d0101b-7d37-4d45-a72d-bdb865d0197f
+binding diff (plain text, GRAFTYARD_SITES aside):
+every plain var equal: yes; after {"script":"graft-m4a-edge","created_on":"2026-12-18T19:37:31.079471Z","versions":["14d0101b 100"]}
+edge: graft-m4a-edge serves 14d0101b at 100% (rev [INFO]: 🌀  Compiling to Wasm...), as ~/s2/step2b-run/edge.deploy.raw deployed
+edgever exit 0
+bed route: 200
+2026-12-18T19:37:50Z

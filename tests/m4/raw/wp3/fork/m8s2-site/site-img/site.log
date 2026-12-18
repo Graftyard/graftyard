@@ -1,23 +1,22 @@
-2026-12-18T17:27:46Z
-d8544897a
+2026-12-18T19:31:06Z
+041fac492
 6
 1
-2026-12-18T17:27:46Z
-d8544897a
-before {"script":"graft-m4a-site-a","created_on":"2026-12-08T12:41:38.472727Z","versions":["5a85201c 100"]}
-before {"script":"graft-m4a-site-b","created_on":"2026-12-08T12:41:47.388319Z","versions":["b25cb410 100"]}
-before {"script":"graft-m4a-site-c","created_on":"2026-12-08T12:41:56.230003Z","versions":["28acea6a 100"]}
-deploy exit 0
-Current Version ID: 4e485e34-2461-4f25-9d4a-adaa1ee3cf00
-Current Version ID: 1fe9a7d7-25fb-4164-9a97-11376e253913
-Current Version ID: dbb731c9-781d-488f-82f0-7875ffca43b9
-Current Version ID: 4cb0ad41-baa1-437f-a1d3-09747834d1b0
-Current Version ID: 9c81b5f1-f02e-47c6-b897-7e6d7cdb7db3
-Current Version ID: 57a5b973-f43e-49ed-9ce9-e01cc5962a6a
-recorded d8544897a for graft-m4a-site-a, graft-m4a-site-b, graft-m4a-site-c
+2026-12-18T19:31:06Z
+041fac492
+before {"script":"graft-m4a-site-a","created_on":"2026-12-18T17:29:18.188066Z","versions":["4cb0ad41 100"]}
+before {"script":"graft-m4a-site-b","created_on":"2026-12-18T17:29:40.677008Z","versions":["9c81b5f1 100"]}
+before {"script":"graft-m4a-site-c","created_on":"2026-12-18T17:29:56.974695Z","versions":["57a5b973 100"]}
+deploy exit 1
+node:internal/errors:999
+  const err = new Error(message);
+Error: Command failed: npx --prefix ~/workspace/repo/tests/m0 wrangler deploy -c graft-m4a-site-a.jsonc
+    at genericNodeError (node:internal/errors:999:15)
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:993:11)
 {"graft-m4a-site-a":[]}
-after {"script":"graft-m4a-site-a","created_on":"2026-12-18T17:29:18.188066Z","versions":["4cb0ad41 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+after {"script":"graft-m4a-site-a","created_on":"2026-12-18T19:32:26.484193Z","versions":["4d6acc69 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
 {"graft-m4a-site-b":[]}
-after {"script":"graft-m4a-site-b","created_on":"2026-12-18T17:29:40.677008Z","versions":["9c81b5f1 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+after {"script":"graft-m4a-site-b","created_on":"2026-12-18T19:31:48.306389Z","versions":["4db54407 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
 {"graft-m4a-site-c":[]}
-after {"script":"graft-m4a-site-c","created_on":"2026-12-18T17:29:56.974695Z","versions":["57a5b973 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]
+after {"script":"graft-m4a-site-c","created_on":"2026-12-18T19:32:09.047068Z","versions":["9b5d4dac 100"]} ["GRAFTYARD_ACTIONS_CACHE=1","GRAFTYARD_ACTIVITY=1","GRAFTYARD_APP_HOOKS=1","GRAFTYARD_ARTIFACTS_V4=1","GRAFTYARD_AUDIT=1","GRAFTYARD_HOST=graft-m4a-edge.<sub>.workers.dev","GRAFTYARD_JOB_TOKENS=1","GRAFTYARD_OIDC_CLAIMS=1","GRAFTYARD_OIDC_HEAD_REF=1","GRAFTYARD_PR_TRIGGER=1","GRAFTYARD_REUSABLE=1"]

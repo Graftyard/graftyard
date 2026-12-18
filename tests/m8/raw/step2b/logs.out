@@ -1,0 +1,11 @@
+2026-12-18T20:31:08Z
+041fac492
+F128/F162 tierOff and elect sheds since 2026-12-18T19:30:17Z: {"tierOff": 0, "elect": 0, "edge503": 0, "share": null, "electShare": null, "byWhy": {}, "electByWhy": {}}
+F178 cacheRead lines:
+F178 upload-pack fivexx lines:
+~/wp2tmp/s4/logs.py:16: DeprecationWarning: datetime.datetime.utcfromtimestamp() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.fromtimestamp(timestamp, datetime.UTC).
+  print(datetime.utcfromtimestamp(e.get("timestamp", 0)/1000).isoformat()[11:23], m.get("level"), (req.get("method") or ""), (req.get("url") or "")[-60:], resp.get("status") or "", (m.get("message") or "")[:300])
+R29 /campaign on site a: 1
+R29 /campaign on site b: 0
+R29 /campaign on site c: 0
+2026-12-18T20:31:14Z

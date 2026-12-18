@@ -1,0 +1,32 @@
+2026-12-18T19:30:17Z chain: row cap $1
+2026-12-18T19:30:22Z chain: state
+2026-12-18T19:30:42Z chain: state exit 0
+2026-12-18T19:30:45Z chain: site
+2026-12-18T19:32:56Z chain: site exit 1
+2026-12-18T19:32:56Z chain: exit 1, tearing down
+2026-12-18T19:32:56Z down: clean exit 0
+2026-12-18T19:33:18Z down: teardown exit 0
+2026-12-18T19:33:20Z chain: down exit 0
+site day 19:31-19:32Z deployed all three (versions 4d6acc69 a, 4db54407 b, 9b5d4dac c); wrangler's queue step on site a lost a fetch after the deploy; consumers and schedules read back right; resumed from f161 without a second site day
+2026-12-18T19:36:23Z chain: row cap $1
+2026-12-18T19:36:24Z chain: f161
+2026-12-18T19:36:44Z chain: f161 exit 0
+2026-12-18T19:36:46Z chain: edge
+2026-12-18T19:37:56Z chain: edge exit 0
+2026-12-18T19:37:58Z chain: cold10
+2026-12-18T20:28:43Z chain: cold10 exit 0
+2026-12-18T20:28:44Z chain: r29b
+2026-12-18T20:30:35Z chain: r29b exit 0
+2026-12-18T20:30:36Z chain: f178b
+2026-12-18T20:31:07Z chain: f178b exit 0
+2026-12-18T20:31:08Z chain: logs
+2026-12-18T20:31:18Z chain: logs exit 0
+2026-12-18T20:31:18Z chain: clean
+2026-12-18T20:31:28Z chain: clean exit 0
+2026-12-18T20:31:28Z chain: teardown
+2026-12-18T20:32:18Z chain: teardown exit 0
+2026-12-18T20:32:19Z chain: traps
+2026-12-18T20:33:30Z chain: traps exit 0
+2026-12-18T20:33:30Z chain: cost
+2026-12-18T20:33:40Z chain: cost exit 0
+2026-12-18T20:33:40Z chain: done

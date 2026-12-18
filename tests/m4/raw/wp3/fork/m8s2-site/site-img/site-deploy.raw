@@ -7,9 +7,9 @@ Attaching additional modules:
 ┌──────────────────┬───────────────┬──────────────┐
 │ Name             │ Type          │ Size         │
 ├──────────────────┼───────────────┼──────────────┤
-│ index_bg.wasm    │ compiled-wasm │ 25910.04 KiB │
+│ index_bg.wasm    │ compiled-wasm │ 25940.75 KiB │
 ├──────────────────┼───────────────┼──────────────┤
-│ Total (1 module) │               │ 25910.04 KiB │
+│ Total (1 module) │               │ 25940.75 KiB │
 └──────────────────┴───────────────┴──────────────┘
 ├ Preparing git for Cloudflare Containers
 │   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
@@ -17,8 +17,8 @@ Attaching additional modules:
 ├ git is ready to run
 │   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
 │
-Total Upload: 25959.88 KiB / gzip: 7189.58 KiB
-Worker Startup Time: 15 ms
+Total Upload: 25990.60 KiB / gzip: 7196.06 KiB
+Worker Startup Time: 8 ms
 Your Worker has access to the following bindings:
 Binding                                                                                           Resource                     
 env.MEMBER_0 (Member)                                                                             Durable Object               
@@ -74,13 +74,13 @@ env.GRAFTYARD_EDGE_ORIGIN ("https://graft-m4a-edge.graftyard-m0-b...")          
 The following containers are available:
 - GitShard (durable_object)
 
-Uploaded graft-m4a-site-a (12.99 sec)
-Deployed graft-m4a-site-a triggers (1.79 sec)
+Uploaded graft-m4a-site-a (10.95 sec)
+Deployed graft-m4a-site-a triggers (2.65 sec)
   schedule: */15 * * * *
   schedule: 7,22,37,52 * * * *
   Producer for graft-m4a-prsync-a
   Consumer for graft-m4a-prsync-a
-Current Version ID: 4e485e34-2461-4f25-9d4a-adaa1ee3cf00
+Current Version ID: df4effa9-76ea-4ec3-b74a-33f6ac79fae0
 npm notice run npx
 npm notice run 'wrangler' deploy -c graft-m4a-site-b.jsonc
 
@@ -90,9 +90,9 @@ Attaching additional modules:
 ┌──────────────────┬───────────────┬──────────────┐
 │ Name             │ Type          │ Size         │
 ├──────────────────┼───────────────┼──────────────┤
-│ index_bg.wasm    │ compiled-wasm │ 25910.04 KiB │
+│ index_bg.wasm    │ compiled-wasm │ 25940.75 KiB │
 ├──────────────────┼───────────────┼──────────────┤
-│ Total (1 module) │               │ 25910.04 KiB │
+│ Total (1 module) │               │ 25940.75 KiB │
 └──────────────────┴───────────────┴──────────────┘
 ├ Preparing git for Cloudflare Containers
 │   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
@@ -100,8 +100,8 @@ Attaching additional modules:
 ├ git is ready to run
 │   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
 │
-Total Upload: 25959.88 KiB / gzip: 7189.58 KiB
-Worker Startup Time: 8 ms
+Total Upload: 25990.60 KiB / gzip: 7196.06 KiB
+Worker Startup Time: 9 ms
 Your Worker has access to the following bindings:
 Binding                                                                                           Resource                     
 env.MEMBER_1 (Member)                                                                             Durable Object               
@@ -157,13 +157,13 @@ env.GRAFTYARD_EDGE_ORIGIN ("https://graft-m4a-edge.graftyard-m0-b...")          
 The following containers are available:
 - GitShard (durable_object)
 
-Uploaded graft-m4a-site-b (11.46 sec)
-Deployed graft-m4a-site-b triggers (2.20 sec)
+Uploaded graft-m4a-site-b (8.40 sec)
+Deployed graft-m4a-site-b triggers (1.89 sec)
   schedule: */15 * * * *
   schedule: 7,22,37,52 * * * *
   Producer for graft-m4a-prsync-b
   Consumer for graft-m4a-prsync-b
-Current Version ID: 1fe9a7d7-25fb-4164-9a97-11376e253913
+Current Version ID: 4db54407-2e2e-436b-9940-0f3796f4c0b9
 npm notice run npx
 npm notice run 'wrangler' deploy -c graft-m4a-site-c.jsonc
 
@@ -173,9 +173,9 @@ Attaching additional modules:
 ┌──────────────────┬───────────────┬──────────────┐
 │ Name             │ Type          │ Size         │
 ├──────────────────┼───────────────┼──────────────┤
-│ index_bg.wasm    │ compiled-wasm │ 25910.04 KiB │
+│ index_bg.wasm    │ compiled-wasm │ 25940.75 KiB │
 ├──────────────────┼───────────────┼──────────────┤
-│ Total (1 module) │               │ 25910.04 KiB │
+│ Total (1 module) │               │ 25940.75 KiB │
 └──────────────────┴───────────────┴──────────────┘
 ├ Preparing git for Cloudflare Containers
 │   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
@@ -183,8 +183,8 @@ Attaching additional modules:
 ├ git is ready to run
 │   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
 │
-Total Upload: 25959.88 KiB / gzip: 7189.58 KiB
-Worker Startup Time: 13 ms
+Total Upload: 25990.60 KiB / gzip: 7196.06 KiB
+Worker Startup Time: 10 ms
 Your Worker has access to the following bindings:
 Binding                                                                                           Resource                     
 env.MEMBER_2 (Member)                                                                             Durable Object               
@@ -240,13 +240,13 @@ env.GRAFTYARD_EDGE_ORIGIN ("https://graft-m4a-edge.graftyard-m0-b...")          
 The following containers are available:
 - GitShard (durable_object)
 
-Uploaded graft-m4a-site-c (11.56 sec)
-Deployed graft-m4a-site-c triggers (3.24 sec)
+Uploaded graft-m4a-site-c (16.15 sec)
+Deployed graft-m4a-site-c triggers (2.24 sec)
   schedule: */15 * * * *
   schedule: 7,22,37,52 * * * *
   Producer for graft-m4a-prsync-c
   Consumer for graft-m4a-prsync-c
-Current Version ID: dbb731c9-781d-488f-82f0-7875ffca43b9
+Current Version ID: 9b5d4dac-c53c-4bb3-a404-d116e7725eea
 npm notice run npx
 npm notice run 'wrangler' deploy -c graft-m4a-site-a.jsonc
 
@@ -256,9 +256,9 @@ Attaching additional modules:
 ┌──────────────────┬───────────────┬──────────────┐
 │ Name             │ Type          │ Size         │
 ├──────────────────┼───────────────┼──────────────┤
-│ index_bg.wasm    │ compiled-wasm │ 25910.04 KiB │
+│ index_bg.wasm    │ compiled-wasm │ 25940.75 KiB │
 ├──────────────────┼───────────────┼──────────────┤
-│ Total (1 module) │               │ 25910.04 KiB │
+│ Total (1 module) │               │ 25940.75 KiB │
 └──────────────────┴───────────────┴──────────────┘
 ├ Preparing git for Cloudflare Containers
 │   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
@@ -266,8 +266,8 @@ Attaching additional modules:
 ├ git is ready to run
 │   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
 │
-Total Upload: 25959.88 KiB / gzip: 7189.58 KiB
-Worker Startup Time: 7 ms
+Total Upload: 25990.60 KiB / gzip: 7196.06 KiB
+Worker Startup Time: 8 ms
 Your Worker has access to the following bindings:
 Binding                                                                                           Resource                     
 env.MEMBER_0 (Member)                                                                             Durable Object               
@@ -335,200 +335,44 @@ env.GRAFTYARD_EDGE_ORIGIN ("https://graft-m4a-edge.graftyard-m0-b...")          
 The following containers are available:
 - GitShard (durable_object)
 
-Uploaded graft-m4a-site-a (20.67 sec)
-Deployed graft-m4a-site-a triggers (3.58 sec)
-  schedule: */15 * * * *
-  schedule: 7,22,37,52 * * * *
-  Producer for graft-m4a-prsync-a
-  Consumer for graft-m4a-prsync-a
-Current Version ID: 4cb0ad41-baa1-437f-a1d3-09747834d1b0
-npm notice run npx
-npm notice run 'wrangler' deploy -c graft-m4a-site-b.jsonc
+Uploaded graft-m4a-site-a (11.16 sec)
 
- ⛅️ wrangler 4.153.0 (update available 4.176.0)
-───────────────────────────────────────────────
-Attaching additional modules:
-┌──────────────────┬───────────────┬──────────────┐
-│ Name             │ Type          │ Size         │
-├──────────────────┼───────────────┼──────────────┤
-│ index_bg.wasm    │ compiled-wasm │ 25910.04 KiB │
-├──────────────────┼───────────────┼──────────────┤
-│ Total (1 module) │               │ 25910.04 KiB │
-└──────────────────┴───────────────┴──────────────┘
-├ Preparing git for Cloudflare Containers
-│   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
-│
-├ git is ready to run
-│   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
-│
-Total Upload: 25959.88 KiB / gzip: 7189.58 KiB
-Worker Startup Time: 8 ms
-Your Worker has access to the following bindings:
-Binding                                                                                           Resource                     
-env.MEMBER_1 (Member)                                                                             Durable Object               
-env.MEMBER_0 (Member, defined in graft-m4a-site-a)                                                Durable Object               
-env.MEMBER_2 (Member, defined in graft-m4a-site-c)                                                Durable Object               
-env.REGISTRY_1 (Registry)                                                                         Durable Object               
-env.REGISTRY_0 (Registry, defined in graft-m4a-site-a)                                            Durable Object               
-env.REGISTRY_2 (Registry, defined in graft-m4a-site-c)                                            Durable Object               
-env.SHARD_1 (GitShard)                                                                            Durable Object               
-env.SHARD_0 (GitShard, defined in graft-m4a-site-a)                                               Durable Object               
-env.SHARD_2 (GitShard, defined in graft-m4a-site-c)                                               Durable Object               
-env.HOOKSEQ_1 (HookSequencer)                                                                     Durable Object               
-env.HOOKSEQ_0 (HookSequencer, defined in graft-m4a-site-a)                                        Durable Object               
-env.HOOKSEQ_2 (HookSequencer, defined in graft-m4a-site-c)                                        Durable Object               
-env.SEARCH_1 (SearchShard)                                                                        Durable Object               
-env.SEARCH_0 (SearchShard, defined in graft-m4a-site-a)                                           Durable Object               
-env.SEARCH_2 (SearchShard, defined in graft-m4a-site-c)                                           Durable Object               
-env.INBOX_1 (Inbox)                                                                               Durable Object               
-env.INBOX_0 (Inbox, defined in graft-m4a-site-a)                                                  Durable Object               
-env.INBOX_2 (Inbox, defined in graft-m4a-site-c)                                                  Durable Object               
-env.LOGRELAY_1 (LogRelay)                                                                         Durable Object               
-env.LOGRELAY_0 (LogRelay, defined in graft-m4a-site-a)                                            Durable Object               
-env.LOGRELAY_2 (LogRelay, defined in graft-m4a-site-c)                                            Durable Object               
-env.BROKER_1 (RunnerBroker)                                                                       Durable Object               
-env.BROKER_0 (RunnerBroker, defined in graft-m4a-site-a)                                          Durable Object               
-env.BROKER_2 (RunnerBroker, defined in graft-m4a-site-c)                                          Durable Object               
-env.RATE_1 (RateCounter)                                                                          Durable Object               
-env.RATE_0 (RateCounter, defined in graft-m4a-site-a)                                             Durable Object               
-env.RATE_2 (RateCounter, defined in graft-m4a-site-c)                                             Durable Object               
-env.PRSYNC (inherited)                                                                            Queue                        
-env.BUCKET_0 (graft-m4a-site-a-packs)                                                             R2 Bucket                    
-env.BUCKET_1 (graft-m4a-site-b-packs)                                                             R2 Bucket                    
-env.BUCKET_2 (graft-m4a-site-c-packs)                                                             R2 Bucket                    
-env.RUN_SERVICE_KEY (bfaa0c1573de4775b1b92a12fb89acb4/graft-m4a-run-service-key)                  Secrets Store Secret         
-env.ACTIONS_OIDC_KEY_A (bfaa0c1573de4775b1b92a12fb89acb4/ACTIONS_OIDC_KEY_A)                      Secrets Store Secret         
-env.ACTIONS_OIDC_KEY_B (bfaa0c1573de4775b1b92a12fb89acb4/ACTIONS_OIDC_KEY_B)                      Secrets Store Secret         
-env.INSIGHTS_APP_KEY_A (bfaa0c1573de4775b1b92a12fb89acb4/graft-m4a-INSIGHTS_APP_KEY_A)            Secrets Store Secret         
-env.SITE (graft-m4a-site-b)                                                                       Worker                       
-env.OPS (graft-m4a-ops)                                                                           Worker                       
-env.AUDIT_STREAM (2a0357004afd44d9a74cf410dd2c715a)                                               Pipeline                     
-env.VERSION                                                                                       Worker Version Metadata      
-env.SITE_ID ("1")                                                                                 Environment Variable         
-env.GRAFTYARD_SITES ("[{"id":0,"script":"graft-m4a-site-a",...")                                  Environment Variable         
-env.GRAFTYARD_INSTALL ("01M79F6BJFJSQCH68C772935XB")                                              Environment Variable         
-env.GRAFTYARD_CUSTOMER_KEY ("031923da25f100f1e0586087cd86b749be1ae...")                           Environment Variable         
-env.SHARD_INSTANCE ("standard-4")                                                                 Environment Variable         
-env.GRAFTYARD_HOST ("graft-m4a-edge.<sub>.work...")                                   Environment Variable         
-env.GRAFTYARD_ACTIVITY ("1")                                                                      Environment Variable         
-env.GRAFTYARD_AUDIT ("1")                                                                         Environment Variable         
-env.GRAFTYARD_APP_HOOKS ("1")                                                                     Environment Variable         
-env.GRAFTYARD_PR_TRIGGER ("1")                                                                    Environment Variable         
-env.GRAFTYARD_ACTIONS_CACHE ("1")                                                                 Environment Variable         
-env.GRAFTYARD_JOB_TOKENS ("1")                                                                    Environment Variable         
-env.GRAFTYARD_OIDC_HEAD_REF ("1")                                                                 Environment Variable         
-env.GRAFTYARD_OIDC_CLAIMS ("1")                                                                   Environment Variable         
-env.GRAFTYARD_AGENT_CI ("1")                                                                      Environment Variable         
-env.GRAFTYARD_ARTIFACTS_V4 ("1")                                                                  Environment Variable         
-env.GRAFTYARD_REPO_AUDIT ("1")                                                                    Environment Variable         
-env.GRAFTYARD_REUSABLE ("1")                                                                      Environment Variable         
-env.GRAFTYARD_SECRETS_BRANCH ("1")                                                                Environment Variable         
-env.GRAFTYARD_SECRETS_WAIT ("1")                                                                  Environment Variable         
-env.GRAFTYARD_INSIGHTS ("1")                                                                      Environment Variable         
-env.GRAFTYARD_EDGE_ORIGIN ("https://graft-m4a-edge.graftyard-m0-b...")                            Environment Variable         
+[33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mA fetch request failed, likely due to a connectivity issue.[0m
 
-The following containers are available:
-- GitShard (durable_object)
+  
+  Common causes:
+    - No internet connection or network connectivity problems
+    - Firewall or VPN blocking the request
+    - Network proxy configuration issues
+  
+  Please check your network connection and try again.
 
-Uploaded graft-m4a-site-b (14.85 sec)
-Deployed graft-m4a-site-b triggers (1.86 sec)
-  schedule: */15 * * * *
-  schedule: 7,22,37,52 * * * *
-  Producer for graft-m4a-prsync-b
-  Consumer for graft-m4a-prsync-b
-Current Version ID: 9c81b5f1-f02e-47c6-b897-7e6d7cdb7db3
-npm notice run npx
-npm notice run 'wrangler' deploy -c graft-m4a-site-c.jsonc
 
- ⛅️ wrangler 4.153.0 (update available 4.176.0)
-───────────────────────────────────────────────
-Attaching additional modules:
-┌──────────────────┬───────────────┬──────────────┐
-│ Name             │ Type          │ Size         │
-├──────────────────┼───────────────┼──────────────┤
-│ index_bg.wasm    │ compiled-wasm │ 25910.04 KiB │
-├──────────────────┼───────────────┼──────────────┤
-│ Total (1 module) │               │ 25910.04 KiB │
-└──────────────────┴───────────────┴──────────────┘
-├ Preparing git for Cloudflare Containers
-│   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
-│
-├ git is ready to run
-│   registry.cloudflare.com/<install-account>/graft-m1-site-gitshard-git@sha256:99adde9a8489c0620a172c920d3eae548460a6c8218604522ec85506d3a76963
-│
-Total Upload: 25959.88 KiB / gzip: 7189.58 KiB
-Worker Startup Time: 19 ms
-Your Worker has access to the following bindings:
-Binding                                                                                           Resource                     
-env.MEMBER_2 (Member)                                                                             Durable Object               
-env.MEMBER_0 (Member, defined in graft-m4a-site-a)                                                Durable Object               
-env.MEMBER_1 (Member, defined in graft-m4a-site-b)                                                Durable Object               
-env.REGISTRY_2 (Registry)                                                                         Durable Object               
-env.REGISTRY_0 (Registry, defined in graft-m4a-site-a)                                            Durable Object               
-env.REGISTRY_1 (Registry, defined in graft-m4a-site-b)                                            Durable Object               
-env.SHARD_2 (GitShard)                                                                            Durable Object               
-env.SHARD_0 (GitShard, defined in graft-m4a-site-a)                                               Durable Object               
-env.SHARD_1 (GitShard, defined in graft-m4a-site-b)                                               Durable Object               
-env.HOOKSEQ_2 (HookSequencer)                                                                     Durable Object               
-env.HOOKSEQ_0 (HookSequencer, defined in graft-m4a-site-a)                                        Durable Object               
-env.HOOKSEQ_1 (HookSequencer, defined in graft-m4a-site-b)                                        Durable Object               
-env.SEARCH_2 (SearchShard)                                                                        Durable Object               
-env.SEARCH_0 (SearchShard, defined in graft-m4a-site-a)                                           Durable Object               
-env.SEARCH_1 (SearchShard, defined in graft-m4a-site-b)                                           Durable Object               
-env.INBOX_2 (Inbox)                                                                               Durable Object               
-env.INBOX_0 (Inbox, defined in graft-m4a-site-a)                                                  Durable Object               
-env.INBOX_1 (Inbox, defined in graft-m4a-site-b)                                                  Durable Object               
-env.LOGRELAY_2 (LogRelay)                                                                         Durable Object               
-env.LOGRELAY_0 (LogRelay, defined in graft-m4a-site-a)                                            Durable Object               
-env.LOGRELAY_1 (LogRelay, defined in graft-m4a-site-b)                                            Durable Object               
-env.BROKER_2 (RunnerBroker)                                                                       Durable Object               
-env.BROKER_0 (RunnerBroker, defined in graft-m4a-site-a)                                          Durable Object               
-env.BROKER_1 (RunnerBroker, defined in graft-m4a-site-b)                                          Durable Object               
-env.RATE_2 (RateCounter)                                                                          Durable Object               
-env.RATE_0 (RateCounter, defined in graft-m4a-site-a)                                             Durable Object               
-env.RATE_1 (RateCounter, defined in graft-m4a-site-b)                                             Durable Object               
-env.PRSYNC (inherited)                                                                            Queue                        
-env.BUCKET_0 (graft-m4a-site-a-packs)                                                             R2 Bucket                    
-env.BUCKET_1 (graft-m4a-site-b-packs)                                                             R2 Bucket                    
-env.BUCKET_2 (graft-m4a-site-c-packs)                                                             R2 Bucket                    
-env.RUN_SERVICE_KEY (bfaa0c1573de4775b1b92a12fb89acb4/graft-m4a-run-service-key)                  Secrets Store Secret         
-env.ACTIONS_OIDC_KEY_A (bfaa0c1573de4775b1b92a12fb89acb4/ACTIONS_OIDC_KEY_A)                      Secrets Store Secret         
-env.ACTIONS_OIDC_KEY_B (bfaa0c1573de4775b1b92a12fb89acb4/ACTIONS_OIDC_KEY_B)                      Secrets Store Secret         
-env.INSIGHTS_APP_KEY_A (bfaa0c1573de4775b1b92a12fb89acb4/graft-m4a-INSIGHTS_APP_KEY_A)            Secrets Store Secret         
-env.SITE (graft-m4a-site-c)                                                                       Worker                       
-env.OPS (graft-m4a-ops)                                                                           Worker                       
-env.AUDIT_STREAM (2a0357004afd44d9a74cf410dd2c715a)                                               Pipeline                     
-env.VERSION                                                                                       Worker Version Metadata      
-env.SITE_ID ("2")                                                                                 Environment Variable         
-env.GRAFTYARD_SITES ("[{"id":0,"script":"graft-m4a-site-a",...")                                  Environment Variable         
-env.GRAFTYARD_INSTALL ("01M79F6BJFJSQCH68C772935XB")                                              Environment Variable         
-env.GRAFTYARD_CUSTOMER_KEY ("031923da25f100f1e0586087cd86b749be1ae...")                           Environment Variable         
-env.SHARD_INSTANCE ("standard-4")                                                                 Environment Variable         
-env.GRAFTYARD_HOST ("graft-m4a-edge.<sub>.work...")                                   Environment Variable         
-env.GRAFTYARD_ACTIVITY ("1")                                                                      Environment Variable         
-env.GRAFTYARD_AUDIT ("1")                                                                         Environment Variable         
-env.GRAFTYARD_APP_HOOKS ("1")                                                                     Environment Variable         
-env.GRAFTYARD_PR_TRIGGER ("1")                                                                    Environment Variable         
-env.GRAFTYARD_ACTIONS_CACHE ("1")                                                                 Environment Variable         
-env.GRAFTYARD_JOB_TOKENS ("1")                                                                    Environment Variable         
-env.GRAFTYARD_OIDC_HEAD_REF ("1")                                                                 Environment Variable         
-env.GRAFTYARD_OIDC_CLAIMS ("1")                                                                   Environment Variable         
-env.GRAFTYARD_AGENT_CI ("1")                                                                      Environment Variable         
-env.GRAFTYARD_ARTIFACTS_V4 ("1")                                                                  Environment Variable         
-env.GRAFTYARD_REPO_AUDIT ("1")                                                                    Environment Variable         
-env.GRAFTYARD_REUSABLE ("1")                                                                      Environment Variable         
-env.GRAFTYARD_SECRETS_BRANCH ("1")                                                                Environment Variable         
-env.GRAFTYARD_SECRETS_WAIT ("1")                                                                  Environment Variable         
-env.GRAFTYARD_INSIGHTS ("1")                                                                      Environment Variable         
-env.GRAFTYARD_EDGE_ORIGIN ("https://graft-m4a-edge.graftyard-m0-b...")                            Environment Variable         
+[31m✘ [41;31m[[41;97mERROR[41;31m][0m [1mfetch failed[0m
 
-The following containers are available:
-- GitShard (durable_object)
 
-Uploaded graft-m4a-site-c (12.24 sec)
-Deployed graft-m4a-site-c triggers (5.52 sec)
-  schedule: */15 * * * *
-  schedule: 7,22,37,52 * * * *
-  Producer for graft-m4a-prsync-c
-  Consumer for graft-m4a-prsync-c
-Current Version ID: 57a5b973-f43e-49ed-9ce9-e01cc5962a6a
+[32mIf you think this is a bug then please create an issue at https://github.com/cloudflare/workers-sdk/issues/new/choose[0m
+Note that there is a newer version of Wrangler available (4.176.0). Consider checking whether upgrading resolves this error.
+🪵  Logs were written to "~/.config/.wrangler/logs/wrangler-2026-12-18_19-32-13_492.log"
+node:internal/errors:999
+  const err = new Error(message);
+              ^
+
+Error: Command failed: npx --prefix ~/workspace/repo/tests/m0 wrangler deploy -c graft-m4a-site-a.jsonc
+    at genericNodeError (node:internal/errors:999:15)
+    at wrappedFn (node:internal/errors:544:14)
+    at checkExecSyncError (node:child_process:993:11)
+    at execFileSync (node:child_process:1029:15)
+    at wrangler (file://~/workspace/repo/workers/site/deploy.mjs:158:3)
+    at deploy (file://~/workspace/repo/workers/site/deploy.mjs:156:25)
+    at file://~/workspace/repo/workers/site/deploy.mjs:326:3
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  status: 1,
+  signal: null,
+  output: [ null, null, null ],
+  pid: 2210625,
+  stdout: null,
+  stderr: null
+}
+
+Node.js v26.13.1

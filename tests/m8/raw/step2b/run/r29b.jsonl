@@ -1,0 +1,10 @@
+{"at":"2026-12-18T20:28:59.309Z","check":"the R29 repository's create is 201 (201)","ok":true}
+{"at":"2026-12-18T20:29:01.294Z","delete":204}
+{"at":"2026-12-18T20:29:01.294Z","check":"DELETE 204","ok":true}
+{"at":"2026-12-18T20:29:06.914Z","leader":0,"abort":{"aborted":true,"at":1797625748578},"abortedAt":"2026-12-18T20:29:06.914Z"}
+{"at":"2026-12-18T20:30:32.594Z","purge":200,"ms":25679,"body":{"objects":19,"repo":65680,"retired":["repo:65680#1#f0","repo:65680#1#f1","repo:65680#1#f2"],"secondPassAt":1797626400000,"unexported":[]}}
+{"at":"2026-12-18T20:30:32.594Z","check":"the purge of a leaderless quiet group passes with no /campaign (200)","ok":true}
+{"at":"2026-12-18T20:30:32.841Z","after":[{"site":0,"role":null,"leader":null,"term":null,"commit":null},{"site":1,"role":null,"leader":null,"term":null,"commit":null},{"site":2,"role":null,"leader":null,"term":null,"commit":null}]}
+{"at":"2026-12-18T20:30:33.154Z","site":0,"elections":"member not joined"}
+{"at":"2026-12-18T20:30:33.550Z","site":1,"elections":"member not joined"}
+{"at":"2026-12-18T20:30:33.913Z","site":2,"elections":"member not joined"}
