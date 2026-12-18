@@ -9,7 +9,7 @@
 // bf85.md, m7-wp3-bf66.md, bf84-rerun.md, m7-wp6-bf65.md, m7-wp7-restore.md, m7-wp7-restore-time.md, bf86-caps.md,
 // m7-wp3-managed-row.md, m7-wp3-front-content-row.md, m7-wp7-lifeboat-restore.md, m7-wp4-bf62.md, m7-wp5-bf64.md, f280-residency-hosted.md, f280-residency-rerun.md, m7-wp14-deployments-design.md, m7-wp7-l010.md, m7-wp7-l010-m7r2.md, tests/am3/results/fork-hosted-plan.md
 // and lf19.md. The plan wins wherever this file is shorter or older.
-export const asOf = '8 December 2026';
+export const asOf = '18 December 2026';
 const row = (id: string) => ` <span class="rid">${id}</span>`;
 
 export type State = 'done' | 'now' | 'next';
@@ -237,7 +237,7 @@ const plan: Milestone[] = [
         'No failed write during the move to three sites: 13,907 of 13,907 writes answered through every step of the 59-minute move, each matched to the install\'s own request log, with writes arriving steadily throughout' + row('BM-7'),
         'Cloning over SSH from an install restored from the vault: with ssh.graftyard.dev pointed at the restored install, a kept key cloned the restored repository at its latest commit and the copy checked clean, a key added after the cutoff was refused, and the route returned to production in 39 s' + row('BM-7'),
         'Cloning over SSH from an install restored from a lifeboat export after its source was torn down: 25 of 25 chains byte for byte, a kept key cloned at the latest commit and checked clean, a key removed after the cutoff was refused, and the route returned to production in 51 s' + row('BM-7'),
-        'A sealed self-hosted install keeps working: every deploy tool refused, and git, pull requests, Actions and a full four-site-day release still ran with no page' + row('BM-7'),
+        'A sealed self-hosted install keeps working, on separate rows: every deploy tool refused, and git, pull requests, an Actions job and a four-site-day release each ran' + row('BM-7'),
         'Restoring or resetting one repository to a chosen point: done in 15 s with every member equal, including across a metadata split and a member replaced mid-reset' + row('BF-89, BF-63'),
         'The metadata split at full size, met at 90%: 320,453 commands in 108 minutes at 50/s, 97% of calls answered, and all 7,490,073 moved rows checked with none lost or doubled. 2.7% of metadata writes were refused with a retry' + row('BF-62'),
       ] },
@@ -245,10 +245,30 @@ const plan: Milestone[] = [
         'Classic token scopes: tokens limited to <code>read:org</code>, <code>public_repo</code> or <code>repo</code> were each refused every call outside their scopes with the scope it needed named, a token made before the change kept its reach, and every reply matched GHES' + row('BF-88'),
       ] },
       { title: 'Still to pass', items: [
-        'A first write within 2 s after the metadata group sits idle: 2.7 to 4.2 s now, down from 5.4 s' + row('BF-62'),
-        'Old objects deleted after the retention window, from the live log and the archive. All passed except one check on January 12: the archive\'s locked copies gone once their 35-day locks end' + row('BF-87'),
+        'One sealed self-hosted row that does it all at once: a release rolled on real health checks, a new format turned on, the journeys and an Actions job. M7 closes when it passes' + row('BM-7'),
       ] },
       { title: 'Gate', items: ['A self-hosted install with no vendor key passes the gates of Milestones 1 to 6, and two restores into new accounts lose no entry up to their cutoff' + row('BM-7')] },
+    ],
+  },
+  {
+    id: 'm8', code: 'M8', name: 'Launch readiness', state: 'next', when: 'Planned, added 18 December',
+    lead: 'Everything between a system that works on test installs and one a paying customer can run on: a production install, security fixes and review, documentation, scale and uptime over time, and every open question given an owner.',
+    groups: [
+      { title: 'Starting now', items: [
+        'Records that match the evidence: every gate row with a state and a link to its proof' + row('M8-WP1'),
+        'M7\'s carry-overs: the January 12 check that the archive\'s locked copies are gone, a first write within 2 s after idle, and the open restore gaps' + row('M8-WP2'),
+        'Security fixes, fuzzing and a review with no open high or critical finding' + row('M8-WP3'),
+        'Git and client fixes, and one run of every GHES client check against one install' + row('M8-WP4'),
+        'User, admin, migration and on-call guides, proven by an install from the docs alone' + row('M8-WP8'),
+      ] },
+      { title: 'After that', items: [
+        'Backups the operator can trust: a stopped export feed pages, and a restore drill on the production install' + row('M8-WP5'),
+        'A multi-day run inside the uptime targets' + row('M8-WP7'),
+        'A load run at 2,000 developers with the bill read from the account' + row('M8-WP6'),
+        'A production install, with ssh.graftyard.dev moved onto it' + row('M8-WP9'),
+        'Terms, privacy policy, data processing agreement, SLA and pricing' + row('M8-WP10'),
+      ] },
+      { title: 'Gate', items: ['A paying customer could run on the production install, with the docs, a support policy and published terms' + row('LR-11')] },
     ],
   },
 ];
