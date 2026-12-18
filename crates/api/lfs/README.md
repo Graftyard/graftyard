@@ -74,5 +74,6 @@ value is replaced by `present`.
 - Lock `cursor` and `limit` paging: every lock comes back in one page.
 - `generate_release_notes` writes the tag as the name and an empty body; GitHub's notes need the git cache's commit
   walk. `POST /releases/generate-notes` itself was not sent by gh and is not served.
-- `GET /releases` (REST list), `GET /releases/latest`, `GET /releases/{id}/assets`, asset `PATCH`, and
-  `/{o}/{r}/releases/download/{tag}/{name}` (the browser URL): gh did not send them.
+- `GET /releases/latest`, asset `PATCH`, and `/{o}/{r}/releases/download/{tag}/{name}` (the browser URL): gh did not
+  send them. `GET /releases` and `GET /releases/{id}/assets` are served since M8-WP4 (F166): newest created first,
+  paged, drafts only to Write or above.

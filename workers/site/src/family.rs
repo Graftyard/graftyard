@@ -960,6 +960,8 @@ impl Family for Repo {
             // M7-WP17: a reset's `Prepare`, which only a leader of this release commits for a committed `RepoReset`,
             // and its `To`, which only such a leader records (`crate::repair`).
             git::repair::REPO_FORMAT_RESET,
+            // F152, F153: GraphQL's lock change and comment edit, whose payloads only a member of this release renders.
+            git::issue_ops::call::REPO_FORMAT_GQL_EDIT,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).

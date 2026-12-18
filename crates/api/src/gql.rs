@@ -698,6 +698,18 @@ impl Obj for Node<'_> {
             "updatedAt" => Some(leaf(iso(it.row.updated))),
             "author" => Some(account(r, it.row.author)),
             "milestone" => Some(milestone(r, graftyard_git::tiers::issue_milestone(r.meta, n))),
+            // `Lockable` (F152): REST's `locked`, and the reason a lock named; a lock with none has no reason.
+            "locked" => Some(leaf(it.row.locked.is_some())),
+            "activeLockReason" => Some(leaf(it.row.locked.and_then(|l| {
+                use graftyard_git::issues::LockReason as L;
+                match l {
+                    L::OffTopic => Some("OFF_TOPIC"),
+                    L::TooHeated => Some("TOO_HEATED"),
+                    L::Resolved => Some("RESOLVED"),
+                    L::Spam => Some("SPAM"),
+                    L::Unspecified => None,
+                }
+            }))),
             // A `UserConnection`: an App's bot account, which is no `User`, is left out, as GitHub lists bots only in
             // `assignedActors` [inference: the schema's `Issue.assignees` is `UserConnection!`].
             "assignees" => {
@@ -1311,15 +1323,44 @@ impl Obj for Status<'_> {
 
 // ---- search ----
 
+/// A search query's terms, split on whitespace outside double quotes, so `milestone:"The big 1.0"` is one term.
+fn search_terms(q: &str) -> Vec<String> {
+    let (mut out, mut cur, mut quoted) = (Vec::new(), String::new(), false);
+    for ch in q.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                cur.push(ch);
+            }
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 /// `Query.search` with `type: ISSUE_ADVANCED`, for the qualifiers gh's list commands write: `repo:`, `type:`,
-/// `state:`, `label:`, `author:`, `assignee:`, `draft:`. A query with any other qualifier or free text is refused
-/// rather than answered wrong; repository search beyond these is `rest:search` at T1.
+/// `state:`, `label:`, `author:`, `assignee:`, `draft:`, and `milestone:` once milestones are served. A query with any
+/// other qualifier or free text is refused rather than answered wrong; repository search beyond these is `rest:search`
+/// at T1.
 pub fn search<'r>(r: &'r Repo<'r>, a: &Args) -> Out<'r> {
     let q = a.get("query").and_then(Value::as_str).unwrap_or("");
     let mut kind = None;
     let mut state = StateFilter::All;
     let (mut labels, mut author, mut assignee, mut draft) = (Vec::new(), None, None, None);
-    for term in q.split_whitespace() {
+    // F154: `milestone:<title>`, as `gh issue list -m` sends it (a quoted title when it holds a space, `search.quote`),
+    // the milestone's number by its title, case-insensitively as GitHub matches it, or none for an unknown title, which
+    // matches nothing. Served only once 32.37 serves milestones (`Directory::milestones`).
+    let mut milestone: Option<Option<u32>> = None;
+    for term in search_terms(q) {
+        let term = term.as_str();
         let (k, v) = term.split_once(':').unwrap_or(("", term));
         let v = v.trim_matches('"');
         match k {
@@ -1332,6 +1373,10 @@ pub fn search<'r>(r: &'r Repo<'r>, a: &Args) -> Out<'r> {
             "author" => author = Some(r.dir.by_login(v)),
             "assignee" => assignee = Some(r.dir.by_login(v)),
             "draft" => draft = Some(v == "true"),
+            "milestone" if r.dir.milestones() => {
+                let all = graftyard_git::tiers::milestones(r.meta);
+                milestone = Some(all.into_iter().find(|(_, m)| m.title.eq_ignore_ascii_case(v)).map(|(n, _)| n));
+            }
             _ => return Out::Err("INVALID_QUERY", format!("search qualifier '{term}' is not served")),
         }
     }
@@ -1342,6 +1387,7 @@ pub fn search<'r>(r: &'r Repo<'r>, a: &Args) -> Out<'r> {
             && author.is_none_or(|w| w.is_some() && w == it.row.author)
             && assignee.is_none_or(|w| w.is_some_and(|w| r.assignees_of(it.n).contains(&w)))
             && draft.is_none_or(|d| matches!(it.pr_state(), Some(PrState::Open { draft }) if draft == d))
+            && milestone.is_none_or(|m| m.is_some() && m == graftyard_git::tiers::issue_milestone(r.meta, it.n))
     };
     // `Conn::window` over every match: a selection (`crate::narrow`).
     let mut select = || {

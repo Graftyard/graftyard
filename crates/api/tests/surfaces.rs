@@ -300,8 +300,8 @@ fn every_captured_query_answers_without_errors() {
         ran += 1;
     }
     assert_eq!(
-        ran, 32,
-        "32 of the 39 captured documents are queries (the 3 `gh release` ones too; tests/blobs.rs runs them on releases)"
+        ran, 34,
+        "34 of the 44 captured documents are queries (the 3 `gh release` ones too; tests/blobs.rs runs them on releases)"
     );
 }
 
@@ -2787,6 +2787,120 @@ fn gh_milestone_writes_commit_the_32_37_commands() {
     assert_eq!(e["errors"][0]["message"], json!("milestoneId is not served"), "{e}");
     let e = ask_off("IssueUpdate-1", json!({ "id": issue, "title": "Q" })).unwrap_err();
     assert_eq!(e["errors"][0]["type"], json!("undefinedField"), "{e}");
+}
+
+/// F152 to F154 (M8-WP4), through gh 2.102.1's own documents: `gh issue lock` reads `locked` and `activeLockReason`
+/// (`IssueByNumber-lock`) and sends `lockLockable` with a reason; `gh issue unlock` sends `unlockLockable`; `gh issue
+/// comment --edit-last` sends `updateIssueComment` (`CommentUpdate-1`); `gh issue list -m` searches `milestone:`
+/// (`IssueSearch-milestone`). Each write commits REST's own command, renders from `&Acked`, and reads back over both
+/// surfaces. A reader cannot unlock (triage), and an id that names no conversation comment is NOT_FOUND.
+#[test]
+fn gh_lock_unlock_comment_edit_and_milestone_search_through_its_own_documents() {
+    use graftyard_api::hosted::HostedDir;
+    use graftyard_api::rest::{get_issue, plan_create_milestone};
+    let mut c = seeded();
+    let (h, dir) = (host(), Dir::new(WRITER));
+    let issue =
+        NodeId::scoped(NodeType::Issue, REPO, c.repo(0, &h, &dir).item(IssueNumber(1)).unwrap().row.id.0).encode();
+    let pull = NodeId::scoped(NodeType::PullRequest, REPO, c.repo(0, &h, &dir).item(IssueNumber(2)).unwrap().row.id.0)
+        .encode();
+    let read_lock = |c: &Chain, id: &str, case: Option<&str>| {
+        let d = doc("IssueByNumber-lock");
+        let mut vars = d.variables.clone().unwrap();
+        vars.insert("number".into(), json!(if id == pull { 2 } else { 1 }));
+        let v = ask(&c.repo(0, &h, &dir), &d, Some(vars.clone()));
+        assert!(v.get("errors").is_none(), "{v}");
+        if let Some(case) = case {
+            keep(case, &d, &Some(vars), &v);
+        }
+        let i = &v["data"]["repository"]["issue"];
+        (i["locked"].clone(), i["activeLockReason"].clone())
+    };
+    // Plans gh's document as `who`, commits it, and renders the payload.
+    let run = |c: &mut Chain, who: i64, f: &str, input: Value| -> Result<Value, IssueErr> {
+        let d = doc(f);
+        let vars = json!({ "input": input }).as_object().cloned();
+        let req = Request::parse(&d.query, vars.clone(), None).unwrap();
+        assert_eq!(route(&req).unwrap(), Some(Target::Id(REPO.0.0)), "{f}");
+        let p = plan(&req, &c.repo(0, &h, &dir)).unwrap();
+        let Plan::Issue(op) = p.plan.clone() else { panic!() };
+        let out = c.commit(who, *op)?;
+        let reply = render(&req, &p, &ack(out), &c.repo(0, &h, &dir));
+        assert!(reply.get("errors").is_none(), "{f}: {reply}");
+        keep(&format!("{f}-m8wp4"), &d, &vars, &reply);
+        Ok(reply)
+    };
+
+    assert_eq!(read_lock(&c, &issue, Some("lockable-unlocked")), (json!(false), json!(null)));
+    // `gh issue lock 1 -r spam`.
+    let reply = run(&mut c, WRITER, "LockLockable-1", json!({ "lockableId": issue, "lockReason": "SPAM" })).unwrap();
+    assert_eq!(reply["data"]["lockLockable"]["lockedRecord"]["locked"], json!(true));
+    assert_eq!(read_lock(&c, &issue, Some("lockable-locked")), (json!(true), json!("SPAM")));
+    assert_eq!(get_issue(&c.repo(0, &h, &dir), "1").value()["locked"], json!(true), "REST reads the same lock");
+    // `gh issue unlock 1`, then a lock with no reason, which has none.
+    let reply = run(&mut c, WRITER, "UnlockLockable-1", json!({ "lockableId": issue })).unwrap();
+    assert_eq!(reply["data"]["unlockLockable"]["unlockedRecord"]["locked"], json!(false));
+    assert_eq!(read_lock(&c, &issue, None), (json!(false), json!(null)));
+    run(&mut c, WRITER, "LockLockable-1", json!({ "lockableId": pull })).unwrap();
+    assert_eq!(read_lock(&c, &pull, None), (json!(true), json!(null)));
+    // A reader is below triage.
+    assert_eq!(
+        run(&mut c, READER, "UnlockLockable-1", json!({ "lockableId": pull })).unwrap_err(),
+        IssueErr::Forbidden
+    );
+
+    // `gh issue comment 1 --edit-last -b X` by bob, whose "me too" it is.
+    let cid = c.repo(0, &h, &dir).comments_of(IssueNumber(1))[0].0.0.0;
+    let ic = NodeId::scoped(NodeType::IssueComment, REPO, cid).encode();
+    let reply = run(&mut c, READER, "CommentUpdate-1", json!({ "id": ic, "body": "me too, edited" })).unwrap();
+    let url = reply["data"]["updateIssueComment"]["issueComment"]["url"].as_str().unwrap();
+    assert!(url.ends_with(&format!("/issues/1#issuecomment-{cid}")), "{url}");
+    let rest = graftyard_api::rest::get_issue_comment(&c.repo(0, &h, &dir), &cid.to_string());
+    assert_eq!(rest.value()["body"], json!("me too, edited"));
+    // An unknown comment and an issue's id: NOT_FOUND, nothing planned.
+    let r = c.repo(0, &h, &dir);
+    for bad in [NodeId::scoped(NodeType::IssueComment, REPO, 999_999).encode(), issue.clone()] {
+        let d = doc("CommentUpdate-1");
+        let e = plan(
+            &Request::parse(&d.query, json!({ "input": { "id": bad, "body": "x" } }).as_object().cloned(), None)
+                .unwrap(),
+            &r,
+        )
+        .unwrap_err();
+        assert_eq!(e["errors"][0]["type"], json!("NOT_FOUND"), "{e}");
+    }
+    drop(r);
+
+    // `gh issue list -m "v 1"` (gh quotes a title with a space) and `-m v2`: issue 1 is in "v 1", issue 3 in v2.
+    for t in ["v 1", "v2"] {
+        c.commit(WRITER, plan_create_milestone(&json!({ "title": t })).unwrap()).unwrap();
+    }
+    c.commit(WRITER, IssueOp::SetMilestone { n: IssueNumber(1), milestone: Some(1) }).unwrap();
+    c.commit(WRITER, IssueOp::SetMilestone { n: IssueNumber(3), milestone: Some(2) }).unwrap();
+    let r = c.repo(0, &h, &dir);
+    let d = doc("IssueSearch-milestone");
+    let search = |r: &Repo<'_>, q: &str| {
+        let mut vars = d.variables.clone().unwrap();
+        vars.insert("query".into(), json!(q));
+        (ask(r, &d, Some(vars.clone())), vars)
+    };
+    let numbers = |v: &Value| -> Vec<u64> {
+        v["data"]["search"]["nodes"].as_array().unwrap().iter().map(|n| n["number"].as_u64().unwrap()).collect()
+    };
+    let (v, vars) = search(&r, "milestone:\"V 1\" repo:o/r state:open type:issue");
+    assert_eq!((numbers(&v), v["data"]["search"]["issueCount"].clone()), (vec![1], json!(1)), "{v}");
+    keep("issue-search-milestone", &d, &Some(vars), &v);
+    let (v, _) = search(&r, "milestone:v2 repo:o/r state:closed type:issue");
+    assert_eq!(numbers(&v), vec![3], "{v}");
+    let (v, _) = search(&r, "milestone:v2 repo:o/r state:open type:issue");
+    assert_eq!(numbers(&v), Vec::<u64>::new(), "issue 3 is closed: {v}");
+    let (v, _) = search(&r, "milestone:nosuch repo:o/r state:open type:issue");
+    assert_eq!(numbers(&v), Vec::<u64>::new(), "an unknown title matches nothing: {v}");
+    // Before 32.37 the qualifier is refused, as on main.
+    let off = HostedDir { home: Some(dir.home()), ..Default::default() };
+    let (v, _) =
+        search(&graftyard_api::view::Repo { dir: &off, ..c.repo(0, &h, &dir) }, "milestone:v2 repo:o/r type:issue");
+    assert_eq!(v["errors"][0]["type"], json!("INVALID_QUERY"), "{v}");
 }
 
 /// Journey 3 (`design/DESIGN.md`, "Commit and read paths"): `gh label create bug` is a `DefineLabel` whose 201 is the

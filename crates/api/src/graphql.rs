@@ -48,12 +48,13 @@ pub fn route(req: &Request<'_>) -> Result<Option<Target>, GqlError> {
                 Some(Target::Name { owner: o.into(), name: n.into() })
             }),
             "node" => str_arg(&a, "id").and_then(route_id),
-            // GHES names `dequeuePullRequest`'s pull request `id`, and `updateIssue`'s issue.
-            "dequeuePullRequest" | "updateIssue" => {
+            // GHES names `dequeuePullRequest`'s pull request `id`, `updateIssue`'s issue, and `updateIssueComment`'s
+            // comment.
+            "dequeuePullRequest" | "updateIssue" | "updateIssueComment" => {
                 a.get("input").and_then(|i| i.get("id")).and_then(Value::as_str).and_then(route_id)
             }
             _ => a.get("input").and_then(|i| {
-                ["repositoryId", "subjectId", "pullRequestId", "labelableId", "assignableId"]
+                ["repositoryId", "subjectId", "pullRequestId", "labelableId", "assignableId", "lockableId"]
                     .iter()
                     .find_map(|k| i.get(*k).and_then(Value::as_str))
                     .and_then(route_id)
@@ -116,6 +117,22 @@ fn item_of(r: &Repo<'_>, id: &str) -> Option<IssueNumber> {
     let it = r.item_by_id(DbId(id.id()))?;
     (it.is_pull() == (id.ty == NodeType::PullRequest)).then_some(it.n)
 }
+
+/// The conversation comment an `IC_` node id names in this repository, with its issue: a review comment's id, or one
+/// on another repository, names none.
+fn issue_comment_of(r: &Repo<'_>, id: &str) -> Option<(DbId, IssueNumber)> {
+    let id = NodeId::parse(id).filter(|n| n.ty == NodeType::IssueComment && (n.legacy || n.repo() == Some(r.at.id)))?;
+    let key = [graftyard_git::tiers::int(id.id())];
+    let row: graftyard_git::tiers::CommentRow = graftyard_git::tiers::get_rec(r.meta, "comment", &key)?;
+    match row.on {
+        CommentTarget::Issue(n) if r.item(n).is_some() => Some((DbId(id.id()), n)),
+        _ => None,
+    }
+}
+
+/// The mutations of format 32.67 (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT`), which the edge routes only
+/// once it is enabled.
+pub const GQL_EDITS: [&str; 3] = ["lockLockable", "unlockLockable", "updateIssueComment"];
 
 /// The number of the milestone a `MI_` node id names in this repository, which holds the milestone's id, not its number.
 fn milestone_of(r: &Repo<'_>, id: &str) -> Option<u32> {
@@ -435,6 +452,35 @@ pub fn plan(req: &Request<'_>, r: &Repo<'_>) -> Result<Planned, Value> {
             };
             planned(Plan::Issue(Box::new(op)), Some(n))
         }
+        // `gh issue lock` and `gh issue unlock` (F152): REST's lock change in format 32.67, triage or more in `decide`.
+        // No reason is `Unspecified`, as REST's `PUT .../lock` with none.
+        "lockLockable" | "unlockLockable" => {
+            use graftyard_git::issues::{IssueChange, LockReason};
+            let n = s("lockableId")
+                .and_then(|id| item_of(r, id))
+                .ok_or_else(|| not_found(field, "Could not resolve to a node with that global id."))?;
+            let reason = match (field.as_str(), input.get("lockReason").and_then(Value::as_str)) {
+                ("unlockLockable", _) => None,
+                (_, None) => Some(LockReason::Unspecified),
+                (_, Some("OFF_TOPIC")) => Some(LockReason::OffTopic),
+                (_, Some("TOO_HEATED")) => Some(LockReason::TooHeated),
+                (_, Some("RESOLVED")) => Some(LockReason::Resolved),
+                (_, Some("SPAM")) => Some(LockReason::Spam),
+                (_, Some(x)) => return Err(unprocessable(field, format!("lockReason {x} is not a LockReason"))),
+            };
+            planned(Plan::Issue(Box::new(IssueOp::Change { n, change: IssueChange::Locked(reason) })), Some(n))
+        }
+        // `gh issue comment --edit-last` (F153): REST's comment `PATCH`, `EditComment`, in format 32.67.
+        "updateIssueComment" => {
+            let (id, n) = s("id")
+                .and_then(|id| issue_comment_of(r, id))
+                .ok_or_else(|| not_found(field, "Could not resolve to a node with that global id."))?;
+            let body = s("body").unwrap_or("").into();
+            planned(
+                Plan::Issue(Box::new(IssueOp::EditComment { id: graftyard_git::issues::CommentId(id), body })),
+                Some(n),
+            )
+        }
         // `gh pr ready` and `gh pr ready --undo` (B0-36's ready-for-review): the draft flag, which `decide` refuses an
         // `Agent` to clear (`AgentRule::ReadyForReview`).
         "markPullRequestReadyForReview" | "convertPullRequestToDraft" => {
@@ -730,13 +776,30 @@ pub fn render_payload(
     acked: &Acked<graftyard_git::issue_ops::IssueOut>,
     after: &Repo<'_>,
 ) -> Value {
-    req.run(&MutationRoot { p: &Shown { field: field.to_owned(), subject }, out: &acked.out, r: after })
+    // `updateIssueComment`'s payload names the comment its input named, which the command's `IssueOut::Done` does not.
+    let comment = (field == "updateIssueComment")
+        .then(|| {
+            req.roots()
+                .ok()?
+                .into_iter()
+                .find(|(f, _)| f == field)?
+                .1
+                .get("input")?
+                .get("id")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .flatten()
+        .and_then(|id| issue_comment_of(after, &id))
+        .map(|(id, _)| id);
+    req.run(&MutationRoot { p: &Shown { field: field.to_owned(), subject, comment }, out: &acked.out, r: after })
 }
 
 /// The part of a `Planned` its payload reads.
 struct Shown {
     field: String,
     subject: Option<IssueNumber>,
+    comment: Option<DbId>,
 }
 
 struct MutationRoot<'a> {
@@ -773,6 +836,9 @@ impl Obj for Payload<'_> {
             "addAssigneesToAssignable" => "AddAssigneesToAssignablePayload",
             "removeAssigneesFromAssignable" => "RemoveAssigneesFromAssignablePayload",
             "replaceActorsForAssignable" => "ReplaceActorsForAssignablePayload",
+            "lockLockable" => "LockLockablePayload",
+            "unlockLockable" => "UnlockLockablePayload",
+            "updateIssueComment" => "UpdateIssueCommentPayload",
             _ => "AddCommentPayload",
         }
     }
@@ -805,7 +871,22 @@ impl Obj for Payload<'_> {
             {
                 node(self.root.p.subject?)
             }
-            ("actor", _) if matches!(self.root.p.field.as_str(), "updatePullRequest" | "updateIssue") => Out::Null,
+            ("actor", _)
+                if matches!(
+                    self.root.p.field.as_str(),
+                    "updatePullRequest" | "updateIssue" | "lockLockable" | "unlockLockable"
+                ) =>
+            {
+                Out::Null
+            }
+            ("lockedRecord", IssueOut::Done) if self.root.p.field == "lockLockable" => node(self.root.p.subject?),
+            ("unlockedRecord", IssueOut::Done) if self.root.p.field == "unlockLockable" => node(self.root.p.subject?),
+            ("issueComment", IssueOut::Done) if self.root.p.field == "updateIssueComment" => {
+                let (id, n) = (self.root.p.comment?, self.root.p.subject?);
+                let it = r.item(n)?;
+                let row = r.comment_of(n, graftyard_git::issues::CommentId(id))?;
+                obj(crate::gql::comment(r, id, row, it.is_pull(), n))
+            }
             ("commentEdge", IssueOut::Id(id)) => obj(Edge { r, n: self.root.p.subject?, id: *id }),
             ("pullRequestReview", IssueOut::Id(id)) => obj(crate::gql::review(r, self.root.p.subject?, *id)?),
             ("subject", _) => node(self.root.p.subject?),

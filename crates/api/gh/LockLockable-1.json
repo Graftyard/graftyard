@@ -1,0 +1,15 @@
+{
+ "commands": [
+  "issue lock 1 -r spam"
+ ],
+ "operation": "LockLockable",
+ "query": "mutation LockLockable($input:LockLockableInput!){lockLockable(input: $input){lockedRecord{locked}}}",
+ "user_agent": "GitHub CLI v2.102.1 Agent/amp",
+ "variables": {
+  "input": {
+   "lockReason": "SPAM",
+   "lockableId": "I_1"
+  }
+ },
+ "source": "gh 2.102.1 pkg/cmd/issue/lock/lock.go lockLockable, as githubv4 serializes it; not captured (the capture server answered locked: true, so gh stopped before sending it)"
+}

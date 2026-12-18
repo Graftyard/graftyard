@@ -1342,6 +1342,7 @@ async fn commit_issue_rid(
     let rest_comment = matches!(what, What::IssueCommentCreated { .. });
     let rest_edit = matches!(what, What::IssueCommentUpdated { .. } | What::IssueLocked);
     let rest_label = matches!(what, What::LabelUpdated { .. });
+    let gql_edit = matches!(&what, What::Graphql { field, .. } if graphql::GQL_EDITS.contains(&field.as_str()));
     let render =
         Render { host: c.cfg.host.clone(), isolation: false, dir: rd.dir.clone(), what, doc: doc.map(Into::into) };
     // M7-WP13: a site admin whose read went through on an unlock writes as `Actor::SiteAdmin` (32.46), and the leader
@@ -1362,6 +1363,8 @@ async fn commit_issue_rid(
     call.rest_comment = rest_comment && IssueCall::issue_comment(&call.op);
     // 32.35 (F137) for a REST comment edit or lock change, likewise; an `Edit` is always 32.35.
     call.rest_edit = rest_edit && IssueCall::edit_mark(&call.op);
+    // 32.67 (F152, F153) for GraphQL's lock change and comment edit, which the edge routes only once it is enabled.
+    call.gql_edit = gql_edit && IssueCall::edit_mark(&call.op);
     // 32.36 (F137) for a REST label update, likewise.
     call.rest_label = rest_label && IssueCall::label_mark(&call.op);
     // Format 32.8, once `FormatsEnable` enabled it, only for a command that can write an agent event: a pull request
@@ -2438,6 +2441,12 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
     let milestones_on = c.cfg.enabled.contains(&graftyard_git::issue_ops::call::REPO_FORMAT_MILESTONES);
     let target =
         target.filter(|_| milestones_on || !gq.roots().is_ok_and(|r| r.iter().any(|(f, _)| f == "updateIssue")));
+    // F152 and F153: `lockLockable`, `unlockLockable` and `updateIssueComment` route to their repository only once
+    // 32.67 is enabled; until then they answer as on main, which routed them nowhere.
+    let gql_edit_on = c.cfg.enabled.contains(&graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT);
+    let target = target.filter(|_| {
+        gql_edit_on || !gq.roots().is_ok_and(|r| r.iter().any(|(f, _)| graphql::GQL_EDITS.contains(&f.as_str())))
+    });
     // A merge reads only the rows it plans from, and its logins while the git cache plans it: neither needs the
     // other, and only the leader's render reads them (the `Plan::Merge` arm). Every other request reads both tiers
     // and its logins first.
@@ -3471,6 +3480,12 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
                 }
                 Err(x) => x,
             }
+        }
+        // F166: the two lists GHES 3.22 serves under Contents read. They read the viewer's permission for drafts, so
+        // they render from the whole tiers here, not a narrow read.
+        (Method::Get, ["releases"]) => release::list(&r, query),
+        (Method::Get, ["releases", n, "assets"]) if id(n).is_some() => {
+            release::list_assets(&r, id(n).unwrap_or(0), query)
         }
         (Method::Get | Method::Head, ["releases", "tags", tag]) => release::get_by_tag(&r, tag),
         (Method::Get, ["releases", n]) if id(n).is_some() => release::get(&r, id(n).unwrap_or(0)),

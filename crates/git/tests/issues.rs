@@ -1862,10 +1862,21 @@ fn a_multi_field_issue_edit_commits_whole_or_not_at_all() {
         assert_eq!(wire["format"], serde_json::json!([0x20, 35]));
         let back: IssueCall = serde_json::from_value(wire).unwrap();
         assert!(back.rest_edit, "{back:?}");
+        // F152, F153: GraphQL's lock change and comment edit are the same command, marked 32.67.
+        let mut g = back.clone();
+        (g.rest_edit, g.gql_edit) = (false, IssueCall::edit_mark(&g.op));
+        assert_eq!(g.format(), graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT);
+        let wire = serde_json::to_value(&g).unwrap();
+        assert_eq!(wire["format"], serde_json::json!([0x20, 67]));
+        let back: IssueCall = serde_json::from_value(wire).unwrap();
+        assert!(back.gql_edit && !back.rest_edit && back.op == g.op, "{back:?}");
     }
-    let mut wire = serde_json::to_value(call(IssueOp::Change { n, change: IssueChange::Title("t".into()) })).unwrap();
-    wire["format"] = serde_json::json!([0x20, 35]);
-    assert!(serde_json::from_value::<IssueCall>(wire).is_err(), "32.35 marks only an edit, a comment edit or a lock");
+    for f in [35, 67] {
+        let mut wire =
+            serde_json::to_value(call(IssueOp::Change { n, change: IssueChange::Title("t".into()) })).unwrap();
+        wire["format"] = serde_json::json!([0x20, f]);
+        assert!(serde_json::from_value::<IssueCall>(wire).is_err(), "32.{f} marks only a comment edit or a lock");
+    }
 }
 
 /// F137's REST label update (format 32.36): a `DefineLabel` of an existing label's id renames it, recolors it, and
