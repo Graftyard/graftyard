@@ -775,3 +775,88 @@ func TestObjects(t *testing.T) {
 		t.Fatal("the commit joined the repository")
 	}
 }
+
+// /ui/contents (F372): a file with its bytes, a directory's entries with a submodule typed "file", a submodule with its
+// .gitmodules url, a symlink with its target, the root, a missing path (404 that is not the catch-up cue), and a file
+// over 1 MB, which carries no bytes.
+func TestUIContents(t *testing.T) {
+	s, wt, push := uiRepo(t)
+	big := strings.Repeat("x", blobMaxBytes+1)
+	commitMsg(t, wt, map[string]string{"a.txt": "hi\n", "d/b.txt": "b\n", "big": big,
+		".gitmodules": "[submodule \"m\"]\n\tpath = d/mod\n\turl = https://example.com/m.git\n"}, "one")
+	run(t, wt, "", "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("ab", 20)+",d/mod")
+	os.Symlink("a.txt", filepath.Join(wt, "link"))
+	run(t, wt, "", "add", "link")
+	run(t, wt, "", "commit", "-qm", "two")
+	c := run(t, wt, "", "rev-parse", "HEAD")
+	push()
+	get := func(p string) (int, contentEntry, string) {
+		var out contentEntry
+		code, body := uiGet(t, s, "/ui/contents?net=7&commit="+c+"&path="+url.QueryEscape(p), &out)
+		return code, out, body
+	}
+	if code, e, body := get("a.txt"); code != 200 || e.Type != "file" || e.Content == nil || string(*e.Content) != "hi\n" ||
+		e.Sha != run(t, wt, "", "rev-parse", c+":a.txt") || e.Size != 3 {
+		t.Fatalf("file: %d %s", code, body)
+	}
+	code, e, body := get("d")
+	if code != 200 || e.Type != "dir" || len(e.Entries) != 2 || e.Entries[0].Path != "d/b.txt" ||
+		e.Entries[1].Path != "d/mod" || e.Entries[1].Type != "file" || e.Entries[0].Content != nil {
+		t.Fatalf("dir: %d %s", code, body)
+	}
+	if code, e, body := get("d/mod"); code != 200 || e.Type != "submodule" || e.URL != "https://example.com/m.git" ||
+		e.Sha != strings.Repeat("ab", 20) {
+		t.Fatalf("submodule: %d %s", code, body)
+	}
+	if code, e, body := get("link"); code != 200 || e.Type != "symlink" || e.Target != "a.txt" || e.Content != nil {
+		t.Fatalf("symlink: %d %s", code, body)
+	}
+	if code, e, body := get(""); code != 200 || e.Type != "dir" || len(e.Entries) != 5 {
+		t.Fatalf("root: %d %s", code, body)
+	}
+	if code, e, body := get("big"); code != 200 || !e.Large || e.Content != nil || e.Size != int64(len(big)) {
+		t.Fatalf("big: %d %.200s", code, body)
+	}
+	if code, _, body := get("nope"); code != 404 || strings.HasPrefix(body, "no commit ") {
+		t.Fatalf("missing: %d %q", code, body)
+	}
+}
+
+// A tree write with `commit` (a contents write, F372) also writes the commit of the new tree in the same quarantine:
+// one pack holds blob, trees and commit, and indexes alone against the repository.
+func TestObjectsTreeWithCommit(t *testing.T) {
+	s, wt, push := uiRepo(t)
+	c := commitMsg(t, wt, map[string]string{"a.txt": "a\n", "d/b.txt": "b\n"}, "one")
+	push()
+	tail := "parent " + c + "\nauthor A <a@a> 1700000000 +0000\ncommitter A <a@a> 1700000000 +0000\n\nadd x\n"
+	b, _ := json.Marshal(map[string]any{"kind": "tree", "base_tree": c, "commit": []byte(tail),
+		"entries": []map[string]any{{"path": "d/x.txt", "mode": "100644", "type": "blob", "content": []byte("x\n")}}})
+	r, err := http.Post(s.URL+"/objects?net=7", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var out struct {
+		Oid, Tree string
+		Pack      []byte
+	}
+	json.NewDecoder(r.Body).Decode(&out)
+	if r.StatusCode != 200 || out.Tree == "" {
+		t.Fatalf("%d %+v", r.StatusCode, out)
+	}
+	if want := run(t, wt, "tree "+out.Tree+"\n"+tail, "hash-object", "-t", "commit", "--stdin"); out.Oid != want {
+		t.Fatalf("commit %s, want %s", out.Oid, want)
+	}
+	dir := t.TempDir()
+	run(t, dir, "", "clone", "-q", "--bare", repo("7"), "r.git")
+	run(t, dir+"/r.git", string(out.Pack), "index-pack", "--strict", "--stdin")
+	if n := binary.BigEndian.Uint32(out.Pack[8:12]); n != 4 { // blob, d, root, commit
+		t.Fatalf("pack holds %d objects", n)
+	}
+	if got := run(t, dir+"/r.git", "", "show", out.Oid+":d/x.txt"); got != "x" {
+		t.Fatalf("d/x.txt: %q", got)
+	}
+	if got := run(t, dir+"/r.git", "", "show", out.Oid+":a.txt"); got != "a" {
+		t.Fatalf("a.txt kept: %q", got)
+	}
+}

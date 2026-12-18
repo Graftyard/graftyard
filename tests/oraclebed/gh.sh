@@ -2,7 +2,7 @@
 # oraclebed's gh oracle (`run.sh`): unmodified gh against the install's HTTPS host, which gh classifies as GHES. The
 # commands of `crates/api/gh/README.md` and `crates/api/lfs/README.md` that a repository with one pushed branch can
 # answer, and M8-WP4's four rows: `release list` (F166), `issue lock` and `unlock` (F152), `issue comment
-# --edit-last` (F153) and `issue list -m` (F154). Prints `ok <command>` or `FAIL <command>: <output>` per command and
+# --edit-last` (F153) and `issue list -m` (F154), and F371's `issue` and `pr` `close` and `reopen`. Prints `ok <command>` or `FAIL <command>: <output>` per command and
 # exits 1 on any FAIL. The owner's token comes in GH_TOKEN_OWNER and reaches gh only through GH_ENTERPRISE_TOKEN.
 #   GH_TOKEN_OWNER=<pat> bash tests/oraclebed/gh.sh <host> <owner/repo> <gh config dir>
 set -uo pipefail
@@ -25,12 +25,13 @@ echo "client: $(gh --version | head -1)"
 git -c init.defaultBranch=main init -q "$W/src" && cd "$W/src" || exit 2
 g() { git -c user.name=ob -c user.email=ob@oraclebed.test -c credential.helper= "$@"; }
 U="https://x:$GH_ENTERPRISE_TOKEN@$HOST/$R.git"
-echo one >a && g add a && g commit -qm one && g push -q "$U" HEAD:refs/heads/main 2>&1 | tail -2
+echo one >a && echo '# oraclebed' >README.md && g add a README.md && g commit -qm one && g push -q "$U" HEAD:refs/heads/main 2>&1 | tail -2
 g checkout -qb ghf && echo two >b && g add b && g commit -qm two && g push -q "$U" ghf 2>&1 | tail -2
 cd "$W" || exit 2
 
 run "api user" '"login"' api user
 run "repo view" "$R" repo view "$R"
+run "api readme (F372)" '^README.md$' api "repos/$R/readme" -q .path
 run "label create" "" label create bug -R "$R" --color d73a4a --force
 run "issue create" "/issues/" issue create -R "$R" -t "oraclebed issue" -b body -l bug
 n=$(gh issue list -R "$R" --json number -q '.[0].number' 2>/dev/null)
@@ -47,12 +48,18 @@ run "issue unlock (F152)" "" issue unlock "$n" -R "$R"
 run "api milestone" '"title"' api "repos/$R/milestones" -f title=v1.0
 run "issue edit -m" "" issue edit "$n" -R "$R" -m v1.0
 run "issue list -m (F154)" "oraclebed issue" issue list -R "$R" -m v1.0
-run "issue close" "" issue close "$n" -R "$R"
+run "issue close -r 'not planned' (F371)" "" issue close "$n" -R "$R" -r "not planned"
+run "api issue state_reason" '^not_planned$' api "repos/$R/issues/$n" -q .state_reason
+run "issue reopen (F371)" "" issue reopen "$n" -R "$R"
+run "issue close (F371)" "" issue close "$n" -R "$R"
 run "pr create" "/pull/" pr create -R "$R" -H ghf -B main -t "oraclebed pr" -b body
 run "pr list" "oraclebed pr" pr list -R "$R"
 run "pr list --json" '"headRefName"' pr list -R "$R" --json number,title,state,headRefName,isDraft,url
 run "pr view" "oraclebed pr" pr view ghf -R "$R"
 run "pr view --json" '"mergeable"' pr view ghf -R "$R" --json number,title,state,body,mergeable,reviewDecision,headRefOid
+run "pr close (F371)" "" pr close ghf -R "$R"
+run "pr view closed" '^CLOSED$' pr view ghf -R "$R" --json state -q .state
+run "pr reopen (F371)" "" pr reopen ghf -R "$R"
 echo notes >"$W/notes.txt"
 run "release create" "/releases/" release create v1 -R "$R" --target main --notes "first" "$W/notes.txt"
 run "release list (F166)" "v1" release list -R "$R"

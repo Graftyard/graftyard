@@ -264,8 +264,8 @@ const WARMING_KEY: &str = "warming";
 /// The error of a catch-up stopped or refused by `/teardown` (`graftyard_git::CatchUps::tear_down`).
 const TORN: &str = "the shard was torn down";
 /// The container's read-only routes for the web app (`containers/git/server/ui.go`), forwarded as `/ui/<route>`.
-const UI_ROUTES: [&str; 10] =
-    ["resolve", "tree", "blame", "diff", "compare", "readme", "commits", "blob", "raw", "object"];
+const UI_ROUTES: [&str; 11] =
+    ["resolve", "tree", "blame", "diff", "compare", "readme", "commits", "blob", "raw", "object", "contents"];
 
 /// The shard container's instance type when the site sets no `SHARD_INSTANCE`: the 50-developer tier's
 /// (`design/DESIGN.md`, Shape, `HOT_POOL`). A site day sets the tier's size, `standard-4` at 2,000 developers, which
@@ -2150,7 +2150,8 @@ impl DurableObject for GitShard {
             }
             // The web app's private reads (`design/SHARED.md`, "Frontend and native app", the `/_t/ui/*` API): a
             // tree, blame, diff, compare, README, or ref resolution of a commit the cache holds once it caught up.
-            // A tree, a blob, a raw file (`raw-content`) at a named commit, or a `rest:git` object by id answers
+            // A tree, a blob, a raw file (`raw-content`) or a `rest:repos` contents read (F372) at a named commit, or a
+            // `rest:git` object by id answers
             // from the disk first and waits for a catch-up only when the container answers that the commit is not
             // here (`graftyard_git::read_on`, `disk-first-reads`): Actions dispatch reads a push's workflows this
             // way, and on B0-35 m57 every one waited out a catch-up whose lookup found no leader. The other routes
@@ -2163,7 +2164,7 @@ impl DurableObject for GitShard {
                     .chain(fork.map(|f| format!("refns={}", f.0.0)))
                     .collect::<Vec<_>>()
                     .join("&");
-                if !matches!(&p[4..], "tree" | "blob" | "raw" | "object") {
+                if !matches!(&p[4..], "tree" | "blob" | "raw" | "object" | "contents") {
                     if let Err(r) = caught_up().await {
                         return r;
                     }

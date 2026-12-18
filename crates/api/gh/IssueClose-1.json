@@ -1,0 +1,14 @@
+{
+ "commands": [
+  "issue close 1"
+ ],
+ "operation": "IssueClose",
+ "query": "mutation IssueClose($input:CloseIssueInput!){closeIssue(input: $input){issue{id}}}",
+ "user_agent": "GitHub CLI v2.106.0 Agent/amp",
+ "variables": {
+  "input": {
+   "issueId": "I_1"
+  }
+ },
+ "source": "gh 2.106.0 through tests/oraclebed's HTTPS front (out/exchanges.jsonl), M8-WP4, 2026-12-18; ids are the capture's placeholders"
+}

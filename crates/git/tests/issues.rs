@@ -1884,6 +1884,18 @@ fn a_multi_field_issue_edit_commits_whole_or_not_at_all() {
         wire["format"] = serde_json::json!([0x20, f]);
         assert!(serde_json::from_value::<IssueCall>(wire).is_err(), "32.{f} marks only a comment edit or a lock");
     }
+    // F371: GraphQL's close and reopen are REST's `State` change, marked 32.68; the mark on a lock is malformed.
+    let close = IssueOp::Change { n, change: IssueChange::State { open: false, reason: None } };
+    let mut g = call(close);
+    assert_eq!(g.format(), REPO_FORMAT_ISSUES, "unmarked, it keeps its bytes");
+    g.gql_state = IssueCall::state_mark(&g.op);
+    let wire = serde_json::to_value(&g).unwrap();
+    assert_eq!(wire["format"], serde_json::json!([0x20, 68]));
+    let back: IssueCall = serde_json::from_value(wire).unwrap();
+    assert!(back.gql_state && back.op == g.op, "{back:?}");
+    let mut wire = serde_json::to_value(call(lock(None))).unwrap();
+    wire["format"] = serde_json::json!([0x20, 68]);
+    assert!(serde_json::from_value::<IssueCall>(wire).is_err(), "32.68 marks only a close or a reopen");
 }
 
 /// F137's REST label update (format 32.36): a `DefineLabel` of an existing label's id renames it, recolors it, and

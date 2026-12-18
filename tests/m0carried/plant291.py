@@ -35,8 +35,8 @@ MUTANTS = [
     ("`updateIssue` with a title and body is refused", G,
      '                None if !pull && !changes.is_empty() => IssueOp::Edit { n, changes, labels: None, assignees: None },\n', '', A),
     ("`updateIssue` names a pull request", G,
-     '                .filter(|n| r.item(*n).is_some_and(|it| it.is_pull() == pull))',
-     '                .filter(|n| r.item(*n).is_some())', A),
+     '            let n = s(if pull { "pullRequestId" } else { "id" })\n                .and_then(|id| item_of(r, id))\n                .filter(|n| r.item(*n).is_some_and(|it| it.is_pull() == pull))',
+     '            let n = s(if pull { "pullRequestId" } else { "id" })\n                .and_then(|id| item_of(r, id))\n                .filter(|n| r.item(*n).is_some())', A),
     ("`updateIssue` is served before 32.37", G,
      '        "updatePullRequest" | "updateIssue" if field == "updatePullRequest" || r.dir.milestones() => {',
      '        "updatePullRequest" | "updateIssue" => {', A),
@@ -44,7 +44,8 @@ MUTANTS = [
      '            "dequeuePullRequest" | "updateIssue" | "updateIssueComment" => {',
      '            "dequeuePullRequest" | "updateIssueComment" => {', A),
     ("`updateIssue`'s payload has no issue", G,
-     '            ("issue", IssueOut::Done) if self.root.p.field == "updateIssue" => node(self.root.p.subject?),\n', '', A),
+     '                if matches!(self.root.p.field.as_str(), "updateIssue" | "closeIssue" | "reopenIssue") =>',
+     '                if matches!(self.root.p.field.as_str(), "closeIssue" | "reopenIssue") =>', A),
 ]
 
 if __name__ == '__main__':

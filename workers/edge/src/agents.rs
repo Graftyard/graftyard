@@ -783,6 +783,7 @@ pub(crate) async fn write_ref(
     who: &Principal,
     u: graftyard_git::refs::RefUpdate,
     force: bool,
+    rid: graftyard_types::RequestId,
 ) -> Result<Reply> {
     use graftyard_git::group::{CommitReq, PushOutcome};
     let doc = "rest/git/refs";
@@ -792,7 +793,7 @@ pub(crate) async fn write_ref(
         pack: None,
         actor: who.clone(),
         options: Vec::new(),
-        request: c.rid,
+        request: rid,
         agent: None,
         provenance: Vec::new(),
         protected: Vec::new(),
@@ -829,7 +830,7 @@ pub(crate) async fn write_ref(
     push.walked = crate::gc_walked(c);
     push.audit = crate::audit_mark(c);
     let admit = crate::admission(c, who, &push.provenance, true, 0).await;
-    let mut body = serde_json::to_value(CommitReq { rid: c.rid.to_string(), cmd: push })?;
+    let mut body = serde_json::to_value(CommitReq { rid: rid.to_string(), cmd: push })?;
     if let Some(a) = admit {
         body["admit"] = serde_json::to_value(a)?;
     }

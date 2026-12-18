@@ -54,7 +54,7 @@ pub fn route(req: &Request<'_>) -> Result<Option<Target>, GqlError> {
                 a.get("input").and_then(|i| i.get("id")).and_then(Value::as_str).and_then(route_id)
             }
             _ => a.get("input").and_then(|i| {
-                ["repositoryId", "subjectId", "pullRequestId", "labelableId", "assignableId", "lockableId"]
+                ["repositoryId", "subjectId", "pullRequestId", "labelableId", "assignableId", "lockableId", "issueId"]
                     .iter()
                     .find_map(|k| i.get(*k).and_then(Value::as_str))
                     .and_then(route_id)
@@ -133,6 +133,10 @@ fn issue_comment_of(r: &Repo<'_>, id: &str) -> Option<(DbId, IssueNumber)> {
 /// The mutations of format 32.67 (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT`), which the edge routes only
 /// once it is enabled.
 pub const GQL_EDITS: [&str; 3] = ["lockLockable", "unlockLockable", "updateIssueComment"];
+
+/// The mutations of format 32.68 (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE`), which the edge routes only
+/// once it is enabled.
+pub const GQL_STATES: [&str; 4] = ["closeIssue", "reopenIssue", "closePullRequest", "reopenPullRequest"];
 
 /// The number of the milestone a `MI_` node id names in this repository, which holds the milestone's id, not its number.
 fn milestone_of(r: &Repo<'_>, id: &str) -> Option<u32> {
@@ -480,6 +484,30 @@ pub fn plan(req: &Request<'_>, r: &Repo<'_>) -> Result<Planned, Value> {
                 Plan::Issue(Box::new(IssueOp::EditComment { id: graftyard_git::issues::CommentId(id), body })),
                 Some(n),
             )
+        }
+        // `gh issue close` and `gh issue reopen`, `gh pr close` and `gh pr reopen` (F371): REST's `State` change in format
+        // 32.68, with `decide`'s rules for it (triage or the author; a pull request's close is `PrClosed`, a merged one
+        // does not reopen). `closeIssue`'s `stateReason` is REST's `state_reason`; `DUPLICATE` is a completed close, as
+        // REST takes `duplicate`, and `duplicateIssueId` names a row this install does not keep, so it is ignored.
+        "closeIssue" | "reopenIssue" | "closePullRequest" | "reopenPullRequest" => {
+            use graftyard_git::issues::{IssueChange, StateReason};
+            let pull = field.ends_with("PullRequest");
+            let n = s(if pull { "pullRequestId" } else { "issueId" })
+                .and_then(|id| item_of(r, id))
+                .filter(|n| r.item(*n).is_some_and(|it| it.is_pull() == pull))
+                .ok_or_else(|| not_found(field, "Could not resolve to a node with that global id."))?;
+            let open = field.starts_with("reopen");
+            let reason = match (open, input.get("stateReason").and_then(Value::as_str)) {
+                (true, _) => StateReason::Reopened,
+                (false, None | Some("COMPLETED" | "DUPLICATE")) => StateReason::Completed,
+                (false, Some("NOT_PLANNED")) => StateReason::NotPlanned,
+                (false, Some(x)) => {
+                    return Err(unprocessable(field, format!("stateReason {x} is not an IssueClosedStateReason")));
+                }
+            };
+            // A pull request keeps no state reason, as REST's pull `PATCH` sets none.
+            let change = IssueChange::State { open, reason: (!pull).then_some(reason) };
+            planned(Plan::Issue(Box::new(IssueOp::Change { n, change })), Some(n))
         }
         // `gh pr ready` and `gh pr ready --undo` (B0-36's ready-for-review): the draft flag, which `decide` refuses an
         // `Agent` to clear (`AgentRule::ReadyForReview`).
@@ -839,6 +867,10 @@ impl Obj for Payload<'_> {
             "lockLockable" => "LockLockablePayload",
             "unlockLockable" => "UnlockLockablePayload",
             "updateIssueComment" => "UpdateIssueCommentPayload",
+            "closeIssue" => "CloseIssuePayload",
+            "reopenIssue" => "ReopenIssuePayload",
+            "closePullRequest" => "ClosePullRequestPayload",
+            "reopenPullRequest" => "ReopenPullRequestPayload",
             _ => "AddCommentPayload",
         }
     }
@@ -849,11 +881,19 @@ impl Obj for Payload<'_> {
         Some(match (f, self.root.out) {
             ("clientMutationId", _) => leaf(Value::Null),
             ("issue" | "pullRequest", IssueOut::Number(n)) => node(*n),
-            ("issue", IssueOut::Done) if self.root.p.field == "updateIssue" => node(self.root.p.subject?),
+            ("issue", IssueOut::Done)
+                if matches!(self.root.p.field.as_str(), "updateIssue" | "closeIssue" | "reopenIssue") =>
+            {
+                node(self.root.p.subject?)
+            }
             ("pullRequest", IssueOut::Done)
                 if matches!(
                     self.root.p.field.as_str(),
-                    "updatePullRequest" | "markPullRequestReadyForReview" | "convertPullRequestToDraft"
+                    "updatePullRequest"
+                        | "markPullRequestReadyForReview"
+                        | "convertPullRequestToDraft"
+                        | "closePullRequest"
+                        | "reopenPullRequest"
                 ) =>
             {
                 node(self.root.p.subject?)

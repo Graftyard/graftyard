@@ -414,6 +414,7 @@ pub fn repo_reads() -> Vec<Format> {
         graftyard_git::repair::REPO_FORMAT_RESTORE,
         graftyard_git::repair::REPO_FORMAT_RESET,
         graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT,
+        graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE,
     ]
 }
 

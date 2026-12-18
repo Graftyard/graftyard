@@ -37,7 +37,7 @@ fn plural(kind: &str) -> &'static str {
 }
 
 /// GitHub's base64 of blob content: 60 characters a line, each line ended by `\n`.
-fn base64_lines(bytes: &[u8]) -> String {
+pub(crate) fn base64_lines(bytes: &[u8]) -> String {
     let b = graftyard_git::pack::b64::encode(bytes);
     let mut out = String::with_capacity(b.len() + b.len() / 60 + 1);
     for chunk in b.as_bytes().chunks(60) {
@@ -397,7 +397,7 @@ pub fn plan_write(kind: &str, body: &Value, who: &Writer<'_>) -> Result<Value, R
 }
 
 /// A commit's or tag's `name <email> epoch +0000` from a request's `{name, email, date}`, or the writer's own.
-fn signature(v: &Value, who: &Writer<'_>, doc: &str) -> Result<String, Reply> {
+pub(crate) fn signature(v: &Value, who: &Writer<'_>, doc: &str) -> Result<String, Reply> {
     let bad = |m: &str| Reply::error(422, m, doc);
     let (name, email, at, zone) = match v {
         Value::Null => (who.login, who.email, who.at, "+0000".to_owned()),

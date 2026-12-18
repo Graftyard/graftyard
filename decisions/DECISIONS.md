@@ -17539,6 +17539,27 @@ At 64 a shard, the queue's line on this row would have held from about 12:25, so
 
 **Flip.** A gh or Octokit release whose capture sends another lock or comment-edit mutation, or a `search` qualifier GHES documents that a client sends: serve it the same way, under the next format if its payload needs a new render arm.
 
+### `gql-state`: GraphQL's close and reopen ride repository format 32.68, and contents, the README and one branch are served as GHES 3.22 serves them, 2026-12-18
+
+**Status.** M8-WP4's F371 and F372 (`build/BUILD-PLAN.md`), which oraclebed found and the lead ruled must pass before LR-4 (T-01a17bda, 2026-12-18), built at $0. It closes F371 and F372 (`decisions/OPEN-QUESTIONS.md`). Repository format 32.68 (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE`), main's newest plus one when it merges (`format-order`). No new event, no new command.
+
+**Decision.**
+- **F371.** GraphQL's `closeIssue`, `reopenIssue`, `closePullRequest` and `reopenPullRequest` plan REST's `IssueOp::Change` of `State`, with `decide`'s rules for it. `closeIssue`'s `stateReason` is REST's `state_reason`: `NOT_PLANNED` is not planned, and `COMPLETED`, `DUPLICATE` or none is completed; any other is UNPROCESSABLE before anything commits. A pull request keeps no reason. An issue's id does not name a pull request and the reverse, NOT_FOUND as GHES answers. The edge marks the call `gql_state` and routes the four mutations only once 32.68 is enabled.
+- **F372.** `GET /repos/{o}/{r}/contents/{path}` (`?ref=`, else the default branch) answers a file with its base64 bytes up to 1 MB (403 past it, as GHES's default media type), a directory's entries up to 1,000 with a submodule typed `file`, a symlink with its target, or a submodule with its `.gitmodules` url, from the git cache's new `/ui/contents`. `GET .../readme` renders `/ui/readme`'s pick as a `content-file`. `GET .../branches/{branch}` is `branch-with-protection`: the tip as `commits/{ref}` renders it, and `protected` and `required_status_checks` from the branch rules that match it. `PUT` and `DELETE .../contents/{path}` (once 32.44's object writes are enabled) send the git cache one tree write that also writes its commit on the branch's tip in the same quarantine (`/objects` with `commit`), commit that pack as `rest:git`'s object write does, then move the branch from that tip as `PATCH git/refs` does, so `decide` checks Write and the branch's rules. An update needs the file's blob `sha` (422 without, 409 for another), and a branch that moved between the read and the ref write answers 409.
+
+**Why.** F371 takes a new format for the reason `gql-edit` did: a 32.67 member commits the entry but has no payload arm for these four, so a mixed release would ack the write and render `AddCommentPayload`. F372's reads change nothing stored. Its writes reuse two committed paths, the object write and the ref write, so they need no format: an entry either is a `Push` with a pack and no ref, or a `Push` of one ref, both of which every member since 32.44 applies.
+
+**What it beat.**
+- **One `Push` carrying both the pack and the ref update** for a file write: one entry instead of two, but `write_ref` and `commit_objects` would need a third path through validate, admission and the agent rules. Two entries leave at most an unreferenced object on a failure between them, which GC collects.
+- **Building the file's tree on the edge** from the parent tree's listing: the edge would read and rewrite every tree on the path, and a path under a symlink or submodule would need the git cache's checks anyway.
+- **Serving the contents read from `/ui/tree` and `/ui/blob`**: `/ui/tree` walks history for each entry's last commit, which the contents read does not need, and `/ui/blob` refuses symlinks and binary files, which the contents read answers.
+
+**Evidence.** [measured, native, $0] `crates/api/tests/surfaces.rs`, `gh_close_and_reopen_issues_and_pulls_through_their_own_documents` (through gh 2.106.0's own documents: a not-planned close and a reopen read back over REST, a pull request's close and reopen, a reader refused, an id of the other kind NOT_FOUND, an unknown reason UNPROCESSABLE) and `contents_readme_branch_and_file_writes_render_ghes_shapes`; `containers/git/server/ui_test.go`, `TestUIContents` and `TestObjectsTreeWithCommit`; `crates/git/tests/fold_corpus.golden`'s 32.68 rows; `crates/api/gh/validate.py` against the pinned GHES 3.22 descriptions, 64 GraphQL and 109 REST replies, none failed; `tests/m0carried/plant490.py`, 4 of 4 mutants caught.
+
+**Activation.** None needed: no refusal is new, and a 32.68 entry exists only once `FormatsEnable` enabled it, after every member reads it.
+
+**Flip.** A gh or Octokit release whose capture sends another state mutation (`closeIssue` with `duplicateIssueId` once duplicates are kept, or `markIssueAsDuplicate`): serve it the same way. A contents client that sends `application/vnd.github.raw+json` or `object+json`: serve those media types from the same `/ui/contents` answer.
+
 ### `seam-object`: a bed's shard seam names the shard object, and a seam shared by every object leases no pool, 2026-12-18
 
 **Status.** M8-WP4's F285 (`build/BUILD-PLAN.md`), the lead's task of 2026-12-18 (T-01a17bda), built at $0. It closes F285, a harness cause, and F7 (`decisions/OPEN-QUESTIONS.md`). No format, no new command.

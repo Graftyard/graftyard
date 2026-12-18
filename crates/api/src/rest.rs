@@ -342,7 +342,7 @@ pub fn label_json(r: &Repo<'_>, id: graftyard_types::DbId, l: &graftyard_git::ti
 }
 
 /// A path segment with the characters a label name may hold that a URL path may not, percent-encoded.
-fn js_path(s: &str) -> String {
+pub(crate) fn js_path(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),

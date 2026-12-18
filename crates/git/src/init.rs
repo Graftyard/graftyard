@@ -24,7 +24,8 @@ pub struct Signature<'a> {
     pub at: Timestamp,
 }
 
-pub(crate) fn object_id(kind: &str, body: &[u8]) -> ObjectId {
+/// Git's id of an object of `kind` holding `body`.
+pub fn object_id(kind: &str, body: &[u8]) -> ObjectId {
     let mut h = Sha1::new();
     h.update(format!("{kind} {}\0", body.len()).as_bytes());
     h.update(body);
