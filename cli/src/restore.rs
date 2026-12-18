@@ -35,10 +35,10 @@ use graftyard_vault::restore::{PackNeed, Plan, plan};
 use graftyard_vault::{STATE_KEY, VaultState};
 use serde_json::{Value, json};
 
-use graftyard_identity::stateless::SigningSecret;
 use graftyard_identity::email::EmailEvent;
 use graftyard_identity::factors::FactorEvent;
 use graftyard_identity::gpg::GpgEvent;
+use graftyard_identity::stateless::SigningSecret;
 use graftyard_identity::{
     AuthzCmd, AuthzEvent, AuthzOp, CredentialEvent, Ed25519Public, IdentityCmd, IdentityEvent, IdentityOp, Kid,
     NamesEvent, RestoreRemove, SessionEvent, SsoEvent, TeamEvent, TokensCmd, TokensEvent, TokensOp,

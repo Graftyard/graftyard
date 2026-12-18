@@ -363,7 +363,8 @@ fn a_restore_removes_again_what_only_the_account_removes() {
         w.identity_cmd(u, restore(r)).unwrap();
     }
     let g = w.identity(u);
-    let folds: Vec<IdentityFold> = [common::A, common::B, common::C].iter().map(|s| g.m(*s).group_fold().fold.clone()).collect();
+    let folds: Vec<IdentityFold> =
+        [common::A, common::B, common::C].iter().map(|s| g.m(*s).group_fold().fold.clone()).collect();
     assert!(folds.iter().all(|f| *f == folds[0]), "every member applied the same removals");
     let f = &folds[0];
     assert!(f.gpg().keys.is_empty(), "the GPG key is gone");

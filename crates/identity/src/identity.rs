@@ -1015,12 +1015,18 @@ pub enum IdentityOp {
 /// What `IdentityOp::RestoreRemove` removes. Wire tags: add variants at the end only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RestoreRemove {
-    Gpg { key_id: u64 },
+    Gpg {
+        key_id: u64,
+    },
     Email(crate::email::Address),
     /// A second factor, with no proof: the account spent one when it removed it. Removing the last TOTP seed or
     /// WebAuthn key also removes the recovery set, as `RemoveFactor` does.
-    Factor { id: u32 },
-    SsoLink { org: OrgId },
+    Factor {
+        id: u32,
+    },
+    SsoLink {
+        org: OrgId,
+    },
 }
 
 /// The longest action and reason an `AdminAudit` line carries [guess: an action name and a sentence].
