@@ -5,7 +5,8 @@
 # `GRAFTYARD_MIGRATIONS=1`, its `BUCKET_<n>` local R2 buckets. `seed.mjs` makes org `m7x`, its admin `m7xa`, member
 # `m7xm` and outside user `m7xo` with PATs, and repositories `m7x/one`, `m7x/two` and `m7xa/own` with git history.
 # `driver.py` is the hosted row's driver, run here against the bed (its docstring lists the checks).
-# importbed: FORMATS=<list>->edge FORMATS_ENABLED;SITE_VARS=<json>+vars;EDGE_VARS=<json>+edge vars;
+# importbed and opsbed: FORMATS=<list>->edge FORMATS_ENABLED;SITE_VARS=<json>+vars;EDGE_VARS=<json>+edge vars;
+# NO_GENESIS=1 no GRAFTYARD_GENESIS stand-in;
 # DRIVER=<cmd> <front> <bed dir>;no seed/driver;
 # RUN_KEY=1 adds a local RUN_SERVICE_KEY secret to the sites
 #   bash tests/migbed/run.sh                 # build, serve, seed, drive, stop
@@ -39,6 +40,9 @@ for s in sites:
     s["script"] = f"mb-site-{s['id']}"
     s["bucket"] = f"mb-packs-{s['id']}"
 genesis = json.load(open(f"{root}/tests/m1/wp7/genesis.json"))["placements"]
+# NO_GENESIS=1 (opsbed): no `GRAFTYARD_GENESIS` stand-in, so the sites and the edge read the `Release` group that
+# `graftyard install` writes, as a product install does.
+stand_in = {} if os.environ.get("NO_GENESIS") else {"GRAFTYARD_GENESIS": json.dumps(genesis)}
 classes = [("MEMBER", "Member"), ("REGISTRY", "Registry"), ("SHARD", "GitShard"), ("HOOKSEQ", "HookSequencer"),
            ("SEARCH", "SearchShard"), ("INBOX", "Inbox"), ("LOGRELAY", "LogRelay"), ("BROKER", "RunnerBroker"),
            ("RATE", "RateCounter")]
@@ -51,7 +55,7 @@ for s in sites:
     me = s["id"]
     json.dump({
         "name": s["script"], "main": f"{b}/site.mjs", "compatibility_date": "2026-10-01",
-        "vars": {"SITE_ID": str(me), "GRAFTYARD_SITES": json.dumps(sites), "GRAFTYARD_GENESIS": json.dumps(genesis),
+        "vars": {"SITE_ID": str(me), "GRAFTYARD_SITES": json.dumps(sites), **stand_in,
                  "SHARD_URL": f"http://127.0.0.1:{sp + me}", **json.loads(os.environ.get("SITE_VARS") or "{}")},
         "durable_objects": {"bindings": [
             {"name": f"{n}_{t['id']}", "class_name": c, **({} if t["id"] == me else {"script_name": t["script"]})}
@@ -63,7 +67,7 @@ for s in sites:
     }, open(f"{b}/w-site{me}.json", "w"))
 v = {"PLAN": "pro", "SSH_OPTION": "off", "EDGE_CAP_BYTES": "80000000", "FORMATS_ENABLED": formats,
      "PART_BYTES": "5242880", "HOST": "mb.example", "GRAFTYARD_SITES": json.dumps(sites),
-     "GRAFTYARD_GENESIS": json.dumps(genesis), "LOGINS": "{}", "GRAFTYARD_MIGRATIONS": "1",
+     **stand_in, "LOGINS": "{}", "GRAFTYARD_MIGRATIONS": "1",
      **json.loads(os.environ.get("EDGE_VARS") or "{}")}
 json.dump({
     "name": "mb-edge", "main": f"{b}/edge/index.js", "compatibility_date": "2026-10-01", "vars": v,
