@@ -1,1 +1,1 @@
-graft-m7h attempt 17 standing since 2026-12-18T09:55:25Z, build 2fbad778f, owned by thread T-01a287e9-5bbc-771c-a6f1-97b216b652e8 (chain service r47-row17); tear down by prefix if that orb is unreachable
+none: graft-m7h attempt 17 torn down 2026-12-18T10:44:33Z
