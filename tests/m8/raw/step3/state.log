@@ -1,0 +1,14 @@
+2026-12-18T12:36:27Z
+45ad1ba98
+{"script":"graft-m3f-edge","created_on":"2026-12-18T12:24:28.21973Z","versions":["a4470c58 100"]} crons []
+{"script":"graft-m3f-tools-edge","created_on":"2026-12-18T12:23:20.196162Z","versions":["13a907ce 100"]} crons []
+{"script":"graft-m3f-site-a","created_on":"2026-12-11T23:00:00.29901Z","versions":["5ef08bb7 100"]} crons []
+{"script":"graft-m3f-site-b","created_on":"2026-12-11T23:00:17.658308Z","versions":["612f9dc2 100"]} crons []
+{"script":"graft-m3f-site-c","created_on":"2026-12-11T23:00:31.492252Z","versions":["ae0afbca 100"]} crons []
+  graft-m3f-site-a vars {"GRAFTYARD_EXPORT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0","SSH_KILL":"1"}
+  graft-m3f-site-b vars {"GRAFTYARD_EXPORT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1","SSH_KILL":"1"}
+  graft-m3f-site-c vars {"GRAFTYARD_EXPORT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2","SSH_KILL":"1"}
+  edge FORMATS_ENABLED 32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,32.26,20.4,17.4,17.5
+shard containers running: 0
+2026-12-18T11:00:00Z {"graft-m3f-site-a/Member": {"active_s": 13.2, "w": 0, "r": 649557}, "graft-m3f-site-a/Registry": {"active_s": 72.7, "w": 1273, "r": 601668}, "graft-m3f-site-a/SshFront": {"active_s": 100.9, "w": 2, "r": 6}, "graft-m3f-site-b/Member": {"active_s": 1.6, "w": 0, "r": 1129}, "graft-m3f-site-b/Registry": {"active_s": 34.5, "w": 117, "r": 2953}, "graft-m3f-site-b/SshFront": {"active_s": 2.1, "w": 1, "r": 4}, "graft-m3f-site-c/Member": {"active_s": 2.5, "w": 0, "r": 191455}, "graft-m3f-site-c/Registry": {"active_s": 68.4, "w": 118, "r": 3393}, "graft-m3f-site-c/SshFront": {"active_s": 14.3, "w": 2, "r": 5}}
+graft-m3f today $0.27; the step $0.0 since $0.27 (stop $2)

@@ -1,0 +1,9 @@
+file:///home/user/workspace/repo/tests/am1/hosted/lib.mjs:135
+  throw new Error(`no leader for ${chain}`);
+        ^
+
+Error: no leader for repo:3932176
+    at leaderOf (file:///home/user/workspace/repo/tests/am1/hosted/lib.mjs:135:9)
+    at async file:///home/user/workspace/repo/tests/m8/wp2/step3.mjs:76:15
+
+Node.js v26.13.1

@@ -1,0 +1,11 @@
+2026-12-18T12:44:47Z
+db908417b
+graft-m3f today $0.27; the step $0.0 since $0.27 (stop $2)
+containers/ssh changed since 3c2ffcebf (F355's sshfront): no
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+sha256:a654914d9695bc52185c46d81a5dcec7512b220e69f2a3c68bcd16e853336051
+IMG=registry.cloudflare.com/<install-account>/graft-m3f-gitshard@sha256:a654914d9695bc52185c46d81a5dcec7512b220e69f2a3c68bcd16e853336051
+graft-m3f today $0.27; the step $0.0 since $0.27 (stop $2)

@@ -1,0 +1,19 @@
+2026-12-18T13:02:10Z
+db908417b
+graft-m3f today $0.27; the step $0.0 since $0.27 (stop $2)
+image: registry/graft-m3f-gitshard@sha256:a654914d9695...
+before {"script":"graft-m3f-site-a","created_on":"2026-12-11T23:00:00.29901Z","versions":["5ef08bb7 100"]}
+before {"script":"graft-m3f-site-b","created_on":"2026-12-11T23:00:17.658308Z","versions":["612f9dc2 100"]}
+before {"script":"graft-m3f-site-c","created_on":"2026-12-11T23:00:31.492252Z","versions":["ae0afbca 100"]}
+site exit 0
+Current Version ID: 58d93c0d-eb9f-4694-bb8e-9cf018d000de
+Current Version ID: c0d0abc0-eb9b-4883-a362-1d0710e6813c
+Current Version ID: 0ba3814a-ed6b-4549-bedc-49ad127a00b5
+Current Version ID: 61d66b94-2d50-4aeb-a0ef-3fea4dde9979
+Current Version ID: 140e8d01-8f90-4f5f-b8b3-cdf507d83efa
+Current Version ID: a2a322d3-4360-4bdb-ae42-4a7e24f31ec1
+after {"script":"graft-m3f-site-a","created_on":"2026-12-18T13:03:20.704941Z","versions":["61d66b94 100"]} {"GRAFTYARD_EXPORT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"0","SSH_KILL":"1"}
+after {"script":"graft-m3f-site-b","created_on":"2026-12-18T13:03:31.005886Z","versions":["140e8d01 100"]} {"GRAFTYARD_EXPORT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"1","SSH_KILL":"1"}
+after {"script":"graft-m3f-site-c","created_on":"2026-12-18T13:03:41.341434Z","versions":["a2a322d3 100"]} {"GRAFTYARD_EXPORT":"1","SHARD_INSTANCE":"standard-4","SITE_ID":"2","SSH_KILL":"1"}
+GET /api/v3/meta: 200
+graft-m3f today $0.27; the step $0.0 since $0.27 (stop $2)

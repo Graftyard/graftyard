@@ -1,0 +1,10 @@
+edge: graft-m3f-edge serves be23e0ca at 100% (rev db908417b), as /home/user/.graft-step3/edge-version.log deployed
+2026-12-18T15:37:54Z meter (account, run) 7.91 0.84 before cmd, expected +$0.05, stop $1000 account, $2.27 run
+2026-12-18T15:38:56Z meter (account, run) 7.91 0.84
+2026-12-18T15:39:44Z cmd ended: exit 0
+site fault off: 200
+{"torn_down": 0, "codes": {}}
+sweep: no shard container running
+2026-12-18T15:40:04Z sweep exit 0 (kept: none)
+2026-12-18T15:40:10Z meter (account, run) 7.92 0.84 after cmd and the sweep
+DONE
