@@ -1,6 +1,6 @@
 # M8-WP2: one combined hosted plan for the rows that owe one hosted check
 
-**For the lead's GO: four steps, about $3.20 in all, stops summing to $6.50.** Twenty-three rows whose fix is on main owe
+**GO given (the lead, 2026-12-18): steps 1 to 4 in order, under `costrow.sh`, steps 2 to 4 each from main at its start; no Terraform or zone ruleset change while graft-m7h's sealed row holds them. Step 1 ran: `tests/m8/results/m8-wp2-step1-reads.md`.** The plan as proposed: four steps, about $3.20 in all, stops summing to $6.50.** Twenty-three rows whose fix is on main owe
 one hosted check each. Grouped by install, they need:
 - one self-tearing chain on graft-m4a (13 rows, about $1.50, stop $3);
 - one site day on graft-m3f (4 rows, about $1.00, stop $2);
