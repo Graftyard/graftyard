@@ -426,6 +426,54 @@ fn the_captured_git_lfs_and_gh_release_session_gets_the_statuses_the_clients_got
     assert_eq!(e.lfs_bytes.keys().filter(|o| r.lfs_object(o).is_some()).count(), 2, "both objects verified");
 }
 
+/// F166: `GET /releases` and `GET /releases/{id}/assets`, as `gh release list` and asset tooling read them. Newest
+/// first, paged with a `link` header; a draft only for a caller with push access, as GHES 3.22 lists them; a draft's
+/// assets 404 to anyone else.
+#[test]
+fn release_and_asset_lists_page_newest_first_and_hide_drafts_from_readers() {
+    let (sites, host) = (sites(), Host::new(HOST, false).unwrap());
+    let bk = [MemBucket::default(), MemBucket::default(), MemBucket::default()];
+    let buckets = [(SiteId(0), &bk[0]), (SiteId(1), &bk[1]), (SiteId(2), &bk[2])];
+    let s = store(&sites, &buckets);
+    let (writer, reader) = (Dir::new(WRITER), Dir::new(READER));
+    let mut c = chain();
+    let rid = v1(&mut c);
+    for (tag, draft) in [("v2", false), ("v3", true)] {
+        c.now.0 += 1_000;
+        let op = release::plan_create(&c.repo(0, &host, &writer), &json!({ "tag_name": tag, "draft": draft })).unwrap();
+        c.commit(WRITER, op).unwrap();
+    }
+    let draft = c.repo(0, &host, &writer).releases().into_iter().find(|(_, r)| r.rec.draft).unwrap().0;
+    for (rel, name) in [(rid, "a.bin"), (rid, "b.bin"), (draft, "d.bin")] {
+        let q = format!("name={name}");
+        let up =
+            release::check_upload(&c.repo(0, &host, &writer), rel.0.0, &q, Some("application/octet-stream")).unwrap();
+        let placed = block_on(s.place(REPO, name.as_bytes(), None, meta())).unwrap();
+        c.commit(WRITER, release::plan_upload(up, placed)).unwrap();
+    }
+    let tags = |reply: &Reply| -> Vec<String> {
+        reply.value().as_array().unwrap().iter().map(|r| r["tag_name"].as_str().unwrap().to_owned()).collect()
+    };
+    let w = c.repo(0, &host, &writer);
+    let all = release::list(&w, "");
+    assert_eq!((all.status, tags(&all)), (200, vec!["v3".into(), "v2".into(), "v1".into()]), "newest first");
+    keep_rest("releases-list", "GET", "/repos/{owner}/{repo}/releases", &all);
+    let page = release::list(&w, "per_page=1&page=2");
+    assert_eq!(tags(&page), ["v2"]);
+    assert!(page.header("link").is_some_and(|l| l.contains("rel=\"next\"") && l.contains("page=3")), "{page:?}");
+    let r = c.repo(0, &host, &reader);
+    assert_eq!(tags(&release::list(&r, "")), ["v2", "v1"], "a reader sees no draft");
+
+    let assets = release::list_assets(&w, rid.0.0, "");
+    let names: Vec<&str> = assets.value().as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
+    assert_eq!((assets.status, names), (200, vec!["a.bin", "b.bin"]), "upload order");
+    keep_rest("release-assets-list", "GET", "/repos/{owner}/{repo}/releases/{release_id}/assets", &assets);
+    assert_eq!(release::list_assets(&w, rid.0.0, "per_page=1&page=2").value()[0]["name"], json!("b.bin"));
+    assert_eq!(release::list_assets(&w, draft.0.0, "").value().as_array().unwrap().len(), 1);
+    assert_eq!(release::list_assets(&r, draft.0.0, "").status, 404, "a draft's assets are 404 to a reader");
+    assert_eq!(release::list_assets(&w, 999_999, "").status, 404);
+}
+
 fn store<'a>(sites: &'a SiteTable, buckets: &'a [(SiteId, &'a MemBucket)]) -> BlobStore<'a, MemBucket> {
     BlobStore { sites, buckets, copies: Copies::TwoRegions }
 }

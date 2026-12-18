@@ -17498,3 +17498,25 @@ At 64 a shard, the queue's line on this row would have held from about 12:25, so
 **Evidence.** `a_marked_shard_stays_behind_the_unmarked_ones_until_every_mark_lapsed` (`workers/edge/src/lib.rs`): m7full20's lapse keeps site 2 last, an answer puts its shard first, both warm sites passed put the fast third site first, and once every mark lapsed the record order returns. `tests/m0carried/plant85.py` mutants 17 to 19 (a lapsed mark counted warm, the order kept after every mark lapsed, marks ignored) are caught. The bed's numbers are above; the earlier pair-rule bed timed a try's answer from the validate's start, not the try's own, and is superseded.
 
 **Flip.** A row where a shard whose mark lapsed is fast again while another mark stays live for minutes, so validates wait on the slow sites ahead of it: then a lapsed mark needs a probe, as `probe` sends, bounded so it cannot amplify. Or a row where every mark stays live for the whole load, so the record order never returns to a home that recovered.
+
+### `gql-edit`: GraphQL's lock changes and comment edits ride repository format 32.67, and the release and asset lists and `milestone:` are served as GHES 3.22 serves them, 2026-12-18
+
+**Status.** M8-WP4's GHES rows (`build/BUILD-PLAN.md`), the lead's task of 2026-12-18 (T-01a17bda), built at $0. It closes F152, F153, F154 and F166 (`decisions/OPEN-QUESTIONS.md`). Repository format 32.67 (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT`), main's newest plus one when it merges (`format-order`). No new event, no new command.
+
+**Decision.**
+- **F152 and F153.** GraphQL's `lockLockable`, `unlockLockable` and `updateIssueComment` plan the same `IssueOp::Change` of `Locked` and `IssueOp::EditComment` that REST's 32.35 routes commit (`issue-writes`), with the same permission rules in `decide`. A lock with no `lockReason` is `Unspecified`, as REST's `PUT .../lock` with none, and reads back as `activeLockReason: null`; an unknown reason is UNPROCESSABLE before anything commits. `Issue.locked` and `activeLockReason` are served on `Issue` and `PullRequest`. The edge marks the call `gql_edit` and routes the three mutations to their repository only once 32.67 is enabled; until then they answer as on main.
+- **F154.** `search` takes `milestone:<title>` once the repository's milestones are on (32.37): the title matches without regard to ASCII case, as GHES does, and an unknown title matches no issue. Terms split on whitespace outside double quotes, because gh quotes a title with spaces.
+- **F166.** `GET /repos/{o}/{r}/releases` and `GET /repos/{o}/{r}/releases/{id}/assets` answer from the whole tiers: newest created first, by `(created, id)`, paged by `per_page` and `page` with `Link` as every other REST list. Drafts, and a draft's assets, are listed only to a viewer with Write or above; anyone else gets 404 for a draft's assets, as for the draft itself.
+
+**Why.** A new format, not 32.35: a 32.35 member commits the entry but has no `render_payload` arm for these three payloads, so a mixed release would ack a write and answer it with the wrong payload. The flag rides the existing `edit_mark` ops, so the fold is unchanged and replaying history needs no activation. Release ids are not creation order (a draft's id comes from the metadata counter, a published release's from core's), so sorting by id would list them out of order.
+
+**What it beat.**
+- **Reusing 32.35** for the GraphQL mutations: a 32.35-only member renders `AddCommentPayload` for them after the entry commits.
+- **Sorting the release list by id**: wrong as soon as a draft is published after a release created later.
+- **A narrow read for the release lists**: it cannot see the viewer's permission, which drafts need.
+
+**Evidence.** [measured, native, $0] `crates/api/tests/surfaces.rs`, `gh_lock_unlock_comment_edit_and_milestone_search_through_its_own_documents` (each through gh 2.102.1's own document, the lock reason and its unlock, an edit of the last comment, a quoted milestone title, an unknown one, and `INVALID_QUERY` before 32.37); `crates/api/tests/blobs.rs`, `release_and_asset_lists_page_newest_first_and_hide_drafts_from_readers`; `crates/git/tests/issues.rs` (the 32.67 wire round trip, and a title change refused at 32.67 and 32.35); `crates/git/tests/fold_corpus.golden`'s 32.67 rows; `crates/api/gh/validate.py` against the pinned GHES 3.22 descriptions, 44 GraphQL and 3 REST replies, none failed; and `tests/m0carried/plant489.py`, 11 of 11 mutants caught.
+
+**Activation.** None needed: no refusal is new, and a 32.67 entry exists only once `FormatsEnable` enabled it, after every member reads it.
+
+**Flip.** A gh or Octokit release whose capture sends another lock or comment-edit mutation, or a `search` qualifier GHES documents that a client sends: serve it the same way, under the next format if its payload needs a new render arm.

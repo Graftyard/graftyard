@@ -43,6 +43,11 @@ edit 2 -m v1.0`, captured the same way: `RepositoryMilestoneList-1.json`, `Repos
 --remove-milestone` captured the same way: `IssueUpdate-1.json`, `PullRequestUpdate-1.json` and
 `PullRequestCreateMetadata-1.json`. `issue create -m v1.0` sends `IssueCreate-1.json`'s document with `milestoneId`.
 
+M8-WP4 (format 32.67, `decisions/DECISIONS.md`, "`gql-edit`") added F137's captures from `tests/am3/raw/f137-capture/`
+for `issue unlock`, `issue comment --edit-last` and `issue list -m`: `IssueByNumber-lock.json`, `UnlockLockable-1.json`,
+`CommentUpdate-1.json` and `IssueSearch-milestone.json`. `LockLockable-1.json` was never captured, because the capture
+server answered `locked: true`; it is written from gh 2.102.1's `pkg/cmd/issue/lock/lock.go`, and its `source` says so.
+
 ## The oracle
 
 `decisions/DECISIONS.md`, "L0-11's oracle is the pinned GHES 3.22 descriptions and github.com", sets the oracle. These

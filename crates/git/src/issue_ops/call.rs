@@ -110,6 +110,13 @@ pub const REPO_FORMAT_APP_AUTHOR: Format = Format { family: 0x20, version: 38 };
 /// and the edge sends it only once `FormatsEnable` enabled it, so GraphQL's `createPullRequest` keeps its bytes. It is
 /// main's highest repository format plus one when it merged ("`format-order`").
 pub const REPO_FORMAT_PULL_CREATE: Format = Format { family: 0x20, version: 52 };
+/// F152 and F153 (M8-WP4): GraphQL's `lockLockable`, `unlockLockable` and `updateIssueComment`, the same `Change` of
+/// `Locked` and `EditComment` REST's 32.35 routes commit, marked by the edge (`IssueCall::gql_edit`), whose payloads a
+/// release without their `graphql::render_payload` arms cannot render after the entry commits. It carries what 32.35
+/// does and adds no event. A member that cannot read it refuses it before it commits, and the edge routes those
+/// mutations only once `FormatsEnable` enabled it. It is main's highest repository format plus one when it merged
+/// (`decisions/DECISIONS.md`, "`format-order`").
+pub const REPO_FORMAT_GQL_EDIT: Format = Format { family: 0x20, version: 67 };
 /// AM3-WP2a, base forks (`build/BUILD-PLAN.md`): `RepoEvent::Genesis` (tag 50), whose fork's core `fork` row names the
 /// repository's network. A member that cannot read it refuses it before it commits, and the edge sends it only once
 /// `FormatsEnable` enabled it. It is above every format on main when it merged, not 32.31: an entry takes the highest
@@ -148,6 +155,9 @@ pub struct IssueCall {
     /// Format 32.35 (`REPO_FORMAT_ISSUE_EDIT`): a REST comment edit or lock change (`IssueCall::edit_mark`), whose
     /// reply only a 32.35 member renders. An `Edit` is always 32.35.
     pub rest_edit: bool,
+    /// Format 32.67 (`REPO_FORMAT_GQL_EDIT`): a GraphQL lock change or comment edit (`IssueCall::edit_mark`), whose
+    /// payload only a 32.67 member renders.
+    pub gql_edit: bool,
     /// Format 32.36 (`REPO_FORMAT_LABEL_UPDATE`): a REST label update (`IssueCall::label_mark`), whose reply only a
     /// 32.36 member renders.
     pub rest_label: bool,
@@ -225,6 +235,10 @@ impl IssueCall {
         // 32.36 likewise: a REST label update.
         if self.rest_label {
             return REPO_FORMAT_LABEL_UPDATE;
+        }
+        // 32.67 likewise: a GraphQL comment edit or lock change.
+        if self.gql_edit {
+            return REPO_FORMAT_GQL_EDIT;
         }
         // 32.35 likewise: a multi-field issue edit, or a REST comment edit or lock change.
         if self.rest_edit || matches!(self.op, IssueOp::Edit { .. }) {
@@ -310,6 +324,7 @@ impl IssueCall {
             rest_comment: false,
             pause: false,
             rest_edit: false,
+            gql_edit: false,
             rest_label: false,
             rest_pull: false,
             app_bot: false,
@@ -458,6 +473,7 @@ impl<'de> Deserialize<'de> for IssueCall {
             REPO_FORMAT_ISSUE_COMMENT,
             REPO_FORMAT_HOST_PAUSE,
             REPO_FORMAT_ISSUE_EDIT,
+            REPO_FORMAT_GQL_EDIT,
             REPO_FORMAT_LABEL_UPDATE,
             REPO_FORMAT_MILESTONES,
             REPO_FORMAT_APP_AUTHOR,
@@ -503,6 +519,8 @@ impl<'de> Deserialize<'de> for IssueCall {
         let pause = fmt(REPO_FORMAT_HOST_PAUSE);
         // 32.35 carries what 32.33 does.
         let edit = fmt(REPO_FORMAT_ISSUE_EDIT);
+        // 32.67 carries what 32.35 does.
+        let gql = fmt(REPO_FORMAT_GQL_EDIT);
         // 32.36 carries what 32.35 does.
         let label = fmt(REPO_FORMAT_LABEL_UPDATE);
         // 32.37 carries what 32.35 does.
@@ -511,7 +529,7 @@ impl<'de> Deserialize<'de> for IssueCall {
         let bots = fmt(REPO_FORMAT_APP_AUTHOR);
         // AM4-WP2's format always carries an App's claims.
         let insights = fmt(crate::insights::REPO_FORMAT_INSIGHTS);
-        let assign = fmt(REPO_FORMAT_ASSIGN) || comment || pause || edit || label || milestones || bots;
+        let assign = fmt(REPO_FORMAT_ASSIGN) || comment || pause || edit || gql || label || milestones || bots;
         let w: Wire = serde_json::from_value(v).map_err(serde::de::Error::custom)?;
         // 32.46 carries a user's credential, and only it names a site admin.
         let site_admin = fmt(crate::repo::REPO_FORMAT_SITE_ADMIN);
@@ -555,6 +573,7 @@ impl<'de> Deserialize<'de> for IssueCall {
         c.rest_comment = comment && IssueCall::issue_comment(&c.op);
         c.pause = pause && IssueCall::pausable(&c.op);
         c.rest_edit = edit && IssueCall::edit_mark(&c.op);
+        c.gql_edit = gql && IssueCall::edit_mark(&c.op);
         c.rest_label = label && IssueCall::label_mark(&c.op);
         c.app_bot = bots && IssueCall::bot_mark(&c.op);
         c.fork_mode = fork && matches!(c.op, IssueOp::CreateRun(_));

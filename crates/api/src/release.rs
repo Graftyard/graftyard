@@ -96,6 +96,36 @@ pub fn get(r: &Repo<'_>, id: i64) -> Reply {
     }
 }
 
+/// Whether the caller may see draft releases: GHES 3.22 lists them only to users with push access [doc: GHES 3.22
+/// REST, "List releases"].
+fn sees_drafts(r: &Repo<'_>) -> bool {
+    r.dir.viewer().and_then(|v| r.dir.permission(v)) >= Some(graftyard_identity::RepoPermission::Write)
+}
+
+/// `GET /repos/{o}/{r}/releases` (F166): every release, newest created first, paged, drafts only for a caller with push
+/// access. Ids do not give that order: a draft's comes from the metadata tier's counter and a published release's
+/// from core's.
+pub fn list(r: &Repo<'_>, query: &str) -> Reply {
+    let drafts = sees_drafts(r);
+    let mut rows: Vec<_> = r.releases().into_iter().filter(|(_, rel)| drafts || !rel.rec.draft).collect();
+    rows.sort_by_key(|(id, rel)| std::cmp::Reverse((rel.created, id.0.0)));
+    let all = rows.into_iter().map(|(id, rel)| release_json(r, id, &rel)).collect();
+    crate::rest::paged_values(r, "/releases", query, all)
+}
+
+/// `GET /repos/{o}/{r}/releases/{id}/assets` (F166): a release's assets in upload order, paged. A draft's are 404 to a
+/// caller who cannot see the draft.
+pub fn list_assets(r: &Repo<'_>, id: i64, query: &str) -> Reply {
+    let rid = RepoReleaseId(DbId(id));
+    match r.release(rid) {
+        Some(rel) if !rel.rec.draft || sees_drafts(r) => {
+            let all = r.assets_of(rid).iter().map(|(aid, a)| asset_json(r, *aid, a)).collect();
+            crate::rest::paged_values(r, &format!("/releases/{id}/assets"), query, all)
+        }
+        _ => Reply::not_found(),
+    }
+}
+
 /// What `GET /repos/{o}/{r}/releases/assets/{id}` answers.
 pub enum AssetGet {
     Reply(Reply),

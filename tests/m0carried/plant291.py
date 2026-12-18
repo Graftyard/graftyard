@@ -41,7 +41,8 @@ MUTANTS = [
      '        "updatePullRequest" | "updateIssue" if field == "updatePullRequest" || r.dir.milestones() => {',
      '        "updatePullRequest" | "updateIssue" => {', A),
     ("`updateIssue` routes nowhere", G,
-     '            "dequeuePullRequest" | "updateIssue" => {', '            "dequeuePullRequest" => {', A),
+     '            "dequeuePullRequest" | "updateIssue" | "updateIssueComment" => {',
+     '            "dequeuePullRequest" | "updateIssueComment" => {', A),
     ("`updateIssue`'s payload has no issue", G,
      '            ("issue", IssueOut::Done) if self.root.p.field == "updateIssue" => node(self.root.p.subject?),\n', '', A),
 ]
