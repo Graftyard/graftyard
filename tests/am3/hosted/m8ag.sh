@@ -22,7 +22,9 @@ rm -f "$O/stopped"
     row cost 2>/dev/null | grep -q "^STOP" && { touch "$O/stopped"; for p in $(pgrep -f "node tests/am3/hosted/fork.mjs"); do kill -TERM "$p"; done; exit; }
   done ) & WATCH=$!
 trap 'kill $WATCH 2>/dev/null' EXIT
-for s in state agents2 roll pin repo f143 a57; do
+# STEPS: a rerun's own steps (attempt 3, the lead's GO: `state agents2 pin repo f143 a57`; `repo` makes f143's fresh
+# repository, and `pin` reads only).
+for s in ${STEPS:-state agents2 roll pin repo f143 a57}; do
   [ -e "$O/stopped" ] && { kill $WATCH 2>/dev/null; down "the watcher read the stop"; }
   out=$(row "$s" 2>&1); e=$?
   echo "$out" | tail -3
