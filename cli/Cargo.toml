@@ -14,6 +14,9 @@ base64 = "0.22"
 clap = { version = "4.6", features = ["derive"] }
 flate2 = "1"
 getrandom = "0.3"
+# `runners register` writes the runner's JIT config as the runner service reads it; LF-11 (a test) parses `apps init`'s
+# insights key as the site scripts parse it.
+graftyard-actions = { path = "../crates/actions" }
 graftyard-identity = { path = "../crates/identity" }
 # `import ghes` maps the archive with the repository chain's own planner (`graftyard_git::migration`).
 graftyard-git = { path = "../crates/git" }
@@ -35,7 +38,3 @@ smallvec.workspace = true
 tar = "0.4"
 toml = "1"
 ureq = { version = "2.12", features = ["json"] }
-
-[dev-dependencies]
-# LF-11: the insights key `apps init` stores parses as the site scripts parse it (`workers/site/src/insights.rs`).
-graftyard-actions = { path = "../crates/actions" }

@@ -18,6 +18,7 @@ mod lifeboat;
 mod oidc;
 mod orphans;
 mod placement;
+mod register;
 mod release;
 mod restore;
 mod ruleset;
@@ -811,6 +812,29 @@ enum RunnersCmd {
         /// RUNNERS_STATUS_TOKEN); written only as the Worker's STATUS_TOKEN secret. Without it, every read is a 404.
         #[arg(long)]
         status_token_file: Option<PathBuf>,
+    },
+    /// Registers a self-hosted, ephemeral `actions/runner` for one repository (or its owner, with --owner-scope) as a
+    /// repository admin, and writes the `--jitconfig` value `./run.sh --jitconfig "$(cat <file>)"` takes to a new 0600
+    /// file. It takes one job.
+    Register {
+        /// The install's URL, such as https://git.example.com.
+        #[arg(long)]
+        edge: String,
+        /// A file holding a repository admin's token.
+        #[arg(long)]
+        token_file: PathBuf,
+        /// `owner/name`.
+        #[arg(long)]
+        repo: String,
+        #[arg(long, value_delimiter = ',', default_value = "self-hosted,linux,x64")]
+        labels: Vec<String>,
+        #[arg(long, default_value = "graftyard-runner")]
+        name: String,
+        /// Take jobs from every repository of the owner (needs an admin of the owner).
+        #[arg(long)]
+        owner_scope: bool,
+        #[arg(long, default_value = "runner.jitconfig")]
+        out: PathBuf,
     },
     /// Deploys a signed release: 10% first, then 100% and the new image on a run a day later.
     Upgrade {
@@ -1629,6 +1653,17 @@ fn run(cli: Cli) -> Res<()> {
                 app_key: app_key.as_deref(),
                 webhook_secret: &webhook_secret,
                 status_token: status_token_file.as_deref(),
+            })
+        }
+        Cmd::Runners { cmd: RunnersCmd::Register { edge, token_file, repo, labels, name, owner_scope, out } } => {
+            register::register(&register::RegisterArgs {
+                edge: &edge,
+                token_file: &token_file,
+                repo: &repo,
+                labels: &labels,
+                name: &name,
+                owner_scope,
+                out: &out,
             })
         }
         Cmd::Runners { cmd: RunnersCmd::Upgrade { account, spec, bundle, image, record, sig, release_key } } => {
