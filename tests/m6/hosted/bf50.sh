@@ -24,7 +24,16 @@ bench() {
 }
 # pages [skip site]: the longest site's `/view` pages into $K/pages.json.
 pages() {
-  bench /view "{\"sites\":[0,1,2,3],\"skip\":${1:-null}}" | jq -c '[.[] | select(.error == null)] | max_by([.pages[].entries[]] | length) | .pages' >"$K/pages.json"
+  # graft-m7h attempt 18: a /view 15 s after the bench deployed answered a Cloudflare error page, not JSON. Up to
+  # three reads, 5 s apart, before the last answer goes through as it is.
+  local r i
+  for i in 1 2 3; do
+    r=$(bench /view "{\"sites\":[0,1,2,3],\"skip\":${1:-null}}")
+    echo "$r" | jq -e 'type == "array"' >/dev/null 2>&1 && break
+    echo "bench /view read $i answered: $(echo "$r" | head -c 200)" >&2
+    [ "$i" = 3 ] || sleep 5
+  done
+  echo "$r" | jq -c '[.[] | select(.error == null)] | max_by([.pages[].entries[]] | length) | .pages' >"$K/pages.json"
 }
 # view [from]: relview's record of the group from position <from>.
 view() { pages && "$RELVIEW" $F "${1:-0}" <"$K/pages.json"; }

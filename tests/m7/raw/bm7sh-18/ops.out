@@ -1,0 +1,13 @@
+2026-12-18T11:09:03Z
+bca8d246f
+spend: graft-m7h $0.07 since 2026-12-18T10:47:37Z (stop $5)
+day: graft-m7h $2.54 (this attempt $0.4 since 2026-12-18T00:00:00Z + earlier attempts $2.14) (stop $10)
+Deployed graft-m7h-bench triggers (0.31 sec)
+Current Version ID: 8b2d9b75-4c2d-4892-bd66-56e54eb8f350
+✨ Success! Uploaded secret TOKEN
+{"count":1,"keys":{"generation":0,"vendor":null,"executor":"a0a100424dd7","drain":"12b18d65c5d4"}}
+jq: parse error: Invalid numeric literal at line 1, column 6
+graftyard: ~/.graft-m7h-18/row/keys.entry: not a graftyard/release/1 entry
+
+STOP: Keys not committed
+2026-12-18T11:09:26Z
