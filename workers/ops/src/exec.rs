@@ -6,7 +6,8 @@
 //!   (`GRAFTYARD_INSTALL`, `GRAFTYARD_CUSTOMER_KEY`).
 //! - **Commits** go to the group with `graftyard_lookup::commit_hedged`, as the edge's release endpoint sends them.
 //! - **Keys.** The executor key `EXECUTOR_KEY` and the drain key `DRAIN_KEY`, Secrets Store bindings of
-//!   `graftyard-executor-<slot>` and `graftyard-drain-<slot>`, each an Ed25519 seed in hex (`graftyard genesis`).
+//!   `graftyard-<install>-executor-<slot>` and `graftyard-<install>-drain-<slot>` (named by the executor file), each an
+//!   Ed25519 seed in hex (`graftyard genesis`).
 //! - **Scripts.** `DEPLOY_TOKEN` (Secrets Store, the customer's deploy token), `CF_ACCOUNT`, and `OPS_SCRIPTS`, a JSON
 //!   map from each script to its name, such as `{"site/0": "graft-m4a-site-a", "edge": "graft-m4a-edge"}`. The
 //!   versions and deployments API is called with that token only.

@@ -66,7 +66,8 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
    ```
 
    A self-hosted genesis names no vendor key (`Keys { vendor: None }`), and `genesis` refuses `--vendor-key`. A
-   BYOC genesis needs `--vendor-key`. The drain and executor keys go into `graft-ops`'s Secrets Store, and no copy is
+   BYOC genesis needs `--vendor-key`. The drain and executor keys go into the account's one Secrets Store as
+   `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`, and no copy is
    kept.
 6. **`graft-front`, `graft-ops` and Workflows.**
    - `node workers/workflows/deploy.mjs <workflows> sites.json --anchor install.toml`.

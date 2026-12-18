@@ -541,10 +541,16 @@ impl Cf {
 
     // ---- Secrets Store ----
 
-    /// The id of the store named `name`, created when missing.
+    /// The id of the store named `name`; else the account's one store, since Secrets Store allows one per account
+    /// (`decisions/OPEN-QUESTIONS.md`, C25), and installs that share an account share it; else a new store `name`.
     pub fn store(&self, name: &str) -> Res<String> {
         let v = self.call("GET", "/secrets_store/stores", &[], None)?;
-        if let Some(s) = v["result"].as_array().into_iter().flatten().find(|s| s["name"] == json!(name)) {
+        let stores = v["result"].as_array().cloned().unwrap_or_default();
+        if let Some(s) = stores.iter().find(|s| s["name"] == json!(name)) {
+            return Ok(s["id"].as_str().unwrap_or("").into());
+        }
+        if let [s] = stores.as_slice() {
+            eprintln!("using the account's Secrets Store {} for {name}: an account holds one", s["name"]);
             return Ok(s["id"].as_str().unwrap_or("").into());
         }
         let v = self.json("POST", "/secrets_store/stores", &[], &json!({ "name": name }))?;

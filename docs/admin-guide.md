@@ -40,6 +40,9 @@ runbook assumes and corrects it where it lags the CLI.
 - A zone on Pro or higher for the install's host. The host may not be or end in `github.com`, `ghe.com`, or
   `localhost` (`design/SHARED.md`, "Hostnames and endpoints"). Pushes over the plan's body limit fail; see the
   [413 runbook](runbook-413.md).
+- One install per zone. `deploy/install/` owns the zone's rate limiting rules as a whole, and a Pro zone allows only
+  the two one install uses, so a second install's `terraform apply` would replace the first's rules
+  (`decisions/OPEN-QUESTIONS.md`, F370). Give each install its own zone.
 - `CLOUDFLARE_API_TOKEN` (install account), `CLOUDFLARE_VAULT_API_TOKEN` (vault account) and, for hosted runners,
   `CLOUDFLARE_RUNNER_API_TOKEN`, each with the permissions `deploy/install/README.md`, "Before you start", lists, plus
   `CLOUDFLARE_ACCOUNT_ID` for the Node deploy tools.
@@ -57,7 +60,7 @@ runbook assumes and corrects it where it lags the CLI.
 4. Deploy the site scripts with `node workers/site/deploy.mjs <sites.json> --anchor install.toml ...` as
    `deploy/install/README.md` step 4 shows. Write `sites.json` from a site script's `GRAFTYARD_SITES` variable.
 5. `graftyard genesis --out genesis.unsigned --release-key release.pub` (BYOC adds `--vendor-key vendor.pub`). It
-   writes the drain and executor private keys into the `graft-ops-<install>` Secrets Store and keeps no copy. Sign it
+   writes the drain and executor private keys into the account's Secrets Store and keeps no copy. Sign it
    offline with `graftyard sign genesis.unsigned --out genesis.signed --key customer.key`, deploy the edge, then
    `graftyard install --genesis genesis.signed --edge https://<host>`.
 6. Deploy Workflows, `graft-ops` (with its executor file), and `graft-front`, as `deploy/install/README.md` step 6
@@ -88,14 +91,18 @@ runbook assumes and corrects it where it lags the CLI.
 
 ### Secrets `graft-ops` needs before its deploy
 
-Write each into the account's Secrets Store with your own Wrangler login, the value on stdin, never on the command
-line: `npx --prefix tests/m0 wrangler secrets-store secret create <store id> --name <name> --scopes workers --remote`.
+An account holds one Secrets Store, and every install in the account shares it (`decisions/OPEN-QUESTIONS.md`, C25).
+`graftyard genesis` uses the existing store, or creates `graft-ops-<install>` when the account has none; find its id
+with `npx --prefix tests/m0 wrangler secrets-store store list --remote`. Give every secret you write a name that starts
+with your script prefix, such as `graft-deploy-token`, so two installs never share a name. Write each with your own
+Wrangler login, the value on stdin, never on the command line: `npx --prefix tests/m0 wrangler secrets-store secret
+create <store id> --name <name> --scopes workers --remote`.
 
 | Secret | Value | Bound as |
 | --- | --- | --- |
 | Deploy token | A token with only Workers Scripts Edit, Containers Edit, and Secrets Store Edit | `deploy_token` in the executor file |
 | Read token | Workers R2 Storage Read, Account Analytics Read, Workers Scripts Read, and Workers Containers Read | `read_token` (or `slots`) |
-| Drain and executor keys | Written by `graftyard genesis` as `graftyard-drain-0` and `graftyard-executor-0` | `drain_key`, `executor_key` |
+| Drain and executor keys | Written by `graftyard genesis` as `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`, `<install>` being install.toml's `install` in lower case | `drain_key`, `executor_key` |
 | `SecretsWrapKey` slot A | JSON `{"slot": 0, "key": "<64 hex>"}` | the fourth argument of `workers/ops/deploy.mjs` |
 | `MintWrapKey` | The text `graftyard mint-key rotate --kid 1 --secret-out <file>` writes | the third argument of `workers/ops/deploy.mjs` |
 | Run-service key | A 32-byte Ed25519 seed in hex; its public half goes to the edge as `RUN_SERVICE_PUBLIC` | the sites' `--run-key <store id>/<name>` |

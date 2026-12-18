@@ -72,6 +72,13 @@ pub(crate) fn system_record(t: &InstallToml, sites: Option<&[SiteId]>, evaluatio
     Ok(record)
 }
 
+/// The Secrets Store name of the drain or executor key's `slot`: `graftyard-<install>-<kind>-<slot>`, which the
+/// executor file's `drain_key` and `executor_key` name. The install id keeps two installs in one account's store, which
+/// they share (C25), apart.
+fn ops_secret(install: &str, kind: &str, slot: u8) -> String {
+    format!("graftyard-{}-{kind}-{slot}", install.to_ascii_lowercase())
+}
+
 /// A drain or executor key pair, made on this machine. The private half goes to `graft-ops`'s Secrets Store and is
 /// not kept.
 fn make_key(cf: Option<(&Cf, &str)>, name: &str) -> Res<KeyId> {
@@ -100,10 +107,16 @@ pub struct GenesisArgs<'a> {
 
 pub fn genesis(config: &Path, a: GenesisArgs) -> Res<()> {
     let t = InstallToml::load(config)?;
+    let cf = if a.offline_keys { None } else { Some(Cf::from_env(&t.account)?) };
+    genesis_with(&t, cf.as_ref(), a)
+}
+
+/// `genesis` with the account `cf` reaches, or none for `--offline-keys`.
+fn genesis_with(t: &InstallToml, cf: Option<&Cf>, a: GenesisArgs) -> Res<()> {
     if t.genesis.is_some() {
         return Err("this install already has a genesis".into());
     }
-    let record = system_record(&t, a.sites.as_deref(), t.evaluation)?;
+    let record = system_record(t, a.sites.as_deref(), t.evaluation)?;
     let release = read_public_key(a.release_key)?;
     let vendor = a.vendor_key.map(read_public_key).transpose()?;
     // A mode install's keys follow its mode: self-hosted names no vendor key, so no vendor-signed intent ever
@@ -118,16 +131,12 @@ pub fn genesis(config: &Path, a: GenesisArgs) -> Res<()> {
         _ => {}
     }
     let anchor = t.anchor()?;
-    let cf = if a.offline_keys { None } else { Some(Cf::from_env(&t.account)?) };
     let store_name = format!("graft-ops-{}", t.install.to_ascii_lowercase());
-    let store = match &cf {
-        Some(cf) => Some(cf.store(&store_name)?),
-        None => None,
-    };
-    let target = cf.as_ref().zip(store.as_deref());
+    let store = cf.map(|cf| cf.store(&store_name)).transpose()?;
+    let target = cf.zip(store.as_deref());
     // Slot 0 of each rotatable key ("Install operations", Rotation runbook): both slots are bound at install.
-    let drain = make_key(target, "graftyard-drain-0")?;
-    let executor = make_key(target, "graftyard-executor-0")?;
+    let drain = make_key(target, &ops_secret(&t.install, "drain", 0))?;
+    let executor = make_key(target, &ops_secret(&t.install, "executor", 0))?;
     let g = Genesis {
         install: anchor.install,
         account: install_account(),
@@ -893,6 +902,54 @@ pub(crate) mod tests {
         };
         genesis(config, args).unwrap();
         out
+    }
+
+    /// C25: an account holds one Secrets Store, here another install's. Genesis writes its drain and executor seeds
+    /// there, creating no store, under names carrying its own install id, so the other install's keys are untouched.
+    #[test]
+    fn genesis_writes_its_keys_to_the_accounts_one_store_under_its_own_names() {
+        let dir = scratch();
+        let config = install_toml(&dir, &[7; 32]);
+        let t = InstallToml::load(&config).unwrap();
+        let (url, rx) = serve(5, |s| {
+            let result = match s.line.split(' ').next().unwrap() {
+                "GET" if s.line.contains("/secrets_store/stores ") => {
+                    serde_json::json!([{ "id": "only", "name": "graft-ops-01otherinstall" }])
+                }
+                _ => serde_json::json!([]),
+            };
+            (200, serde_json::json!({ "success": true, "result": result }).to_string())
+        });
+        let release = key_file(&dir, "release.pub", &[3; 32], true);
+        let out = dir.join("g.unsigned");
+        let args = GenesisArgs {
+            out: &out,
+            release_key: &release,
+            vendor_key: None,
+            sites: None,
+            offline_keys: false,
+            restore: None,
+        };
+        genesis_with(&t, Some(&Cf::with(&url, "acct", "t")), args).unwrap();
+        let seen: Vec<Seen> = rx.iter().take(5).collect();
+        let lines: Vec<&str> = seen.iter().map(|s| s.line.as_str()).collect();
+        let id = t.install.to_ascii_lowercase();
+        assert_eq!(
+            lines,
+            [
+                "GET /accounts/acct/secrets_store/stores HTTP/1.1".to_string(),
+                format!("GET /accounts/acct/secrets_store/stores/only/secrets?search=graftyard-{id}-drain-0 HTTP/1.1"),
+                "POST /accounts/acct/secrets_store/stores/only/secrets HTTP/1.1".into(),
+                format!(
+                    "GET /accounts/acct/secrets_store/stores/only/secrets?search=graftyard-{id}-executor-0 HTTP/1.1"
+                ),
+                "POST /accounts/acct/secrets_store/stores/only/secrets HTTP/1.1".into(),
+            ]
+        );
+        let name = |s: &Seen| serde_json::from_slice::<serde_json::Value>(&s.body).unwrap()[0]["name"].clone();
+        assert_eq!(name(&seen[2]), format!("graftyard-{id}-drain-0"));
+        assert_eq!(name(&seen[4]), format!("graftyard-{id}-executor-0"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
