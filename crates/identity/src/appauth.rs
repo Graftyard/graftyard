@@ -117,7 +117,8 @@ pub fn verify_app_jwt(jwt: &str, record: &AppRecord, now: Timestamp) -> Result<A
         return Err(AppJwtError::Signature);
     }
     let now_s = now.0 / 1000;
-    if claims.exp.saturating_sub(claims.iat) > APP_JWT_MAX_LIFETIME_S {
+    // A window that ends before it starts is no window: `exp <= iat` would pass the subtraction below as 0.
+    if claims.exp <= claims.iat || claims.exp - claims.iat > APP_JWT_MAX_LIFETIME_S {
         return Err(AppJwtError::Lifetime);
     }
     if claims.iat > now_s + APP_JWT_SKEW_S {
@@ -253,5 +254,17 @@ mod tests {
         assert_eq!(verify_app_jwt(&jwt, &rec, Timestamp(now.0 + 540_000)), Err(AppJwtError::Expired));
         assert_eq!(verify_app_jwt(&jwt, &record(393_216, &k), now), Err(AppJwtError::Issuer));
         assert_eq!(verify_app_jwt(&jwt, &record(327_680, &key(7)), now), Err(AppJwtError::Signature));
+        // LR-3's review: a signed JWT whose `exp` comes before its `iat`, both inside the clock window, is refused.
+        use rsa::pkcs1v15::SigningKey;
+        use rsa::signature::{SignatureEncoding as _, Signer as _};
+        let now_s = now.0 / 1000;
+        let signed = format!(
+            "{}.{}",
+            B64.encode(br#"{"alg":"RS256","typ":"JWT"}"#),
+            B64.encode(format!(r#"{{"iat":{},"exp":{},"iss":327680}}"#, now_s + 30, now_s + 10))
+        );
+        let backwards =
+            format!("{signed}.{}", B64.encode(SigningKey::<Sha256>::new(k.clone()).sign(signed.as_bytes()).to_vec()));
+        assert_eq!(verify_app_jwt(&backwards, &rec, now), Err(AppJwtError::Lifetime));
     }
 }
