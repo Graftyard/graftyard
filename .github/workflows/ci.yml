@@ -69,6 +69,7 @@ jobs:
       - run: python3 scripts/check_names.py
       - run: python3 scripts/check_links.py
       - run: python3 scripts/check_plants.py
+      - run: python3 scripts/check_records.py
 
   runners-js:
     name: graft-runners' Sandbox start (node --test)

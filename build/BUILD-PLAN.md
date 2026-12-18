@@ -2648,182 +2648,182 @@ WP1 to WP4 and WP8 start at once and cost $0 or a few dollars of hosted checks u
 
 ## Coverage table
 
-Every gate row in `design/DESIGN.md`, "Build order from zero", and `design/AGENT-LAYER.md`, "Build order", appears here once, with the one work package that owns it. Reruns are named in the owning milestone's gate work package and are not counted again. There are 152 rows: 38 B0, 7 BM, 69 BF, 16 L0, 4 LM, and 18 LF.
+Every gate row in `design/DESIGN.md`, "Build order from zero", and `design/AGENT-LAYER.md`, "Build order", appears here once, with the one work package that owns it. Reruns are named in the owning milestone's gate work package and are not counted again. There are 175 rows: 40 B0, 7 BM, 89 BF, 16 L0, 4 LM, and 19 LF. State is the row's standing on 2026-12-18: Passed, Met at 90% (`FRAME.md`, "Operator decision, 2026-11-16, 90% gates and a daily spend limit"), Met on a ruling (a recorded lead or operator ruling, a restated gate, or an accepted gap), Dropped, Open or Not run with the package that owns it now, or Backlog with why it does not block launch. Evidence names the results file, or a raw log where no results file records the run, that holds the deciding run. `scripts/check_records.py`, in CI's design checks, fails on a row without both, on an evidence path that does not exist, and on a count above that does not match the rows.
 
-| Row | Source table | Measurement (abbreviated) | Work package |
-| --- | --- | --- | --- |
-| B0-01 | DESIGN, Milestone 0 | Commit p99 on `Tri`, 100 commands/s | M0-WP2 |
-| B0-02 | DESIGN, Milestone 0 | Group commit, one entry in flight | M0-WP2 |
-| B0-03 | DESIGN, Milestone 0 | Write and read RTO with one member class failing or blackholed | M0-WP2 |
-| B0-04 | DESIGN, Milestone 0 | Site deploy under 100 writes/s | M0-WP4 |
-| B0-05 | DESIGN, Milestone 0 | Follower regression stopped by the apply gate | M0-WP4 |
-| B0-06 | DESIGN, Milestone 0 | Gray site, 30% errors | M0-WP3 |
-| B0-07 | DESIGN, Milestone 0 | Gray site C during B's site day | M0-WP4 |
-| B0-08 | DESIGN, Milestone 0 | `verify` refusal by an older follower | M0-WP4 |
-| B0-09 | DESIGN, Milestone 0 | Rolling site refuses | M0-WP4 |
-| B0-10 | DESIGN, Milestone 0 | Two-site residual | M0-WP4 |
-| B0-11 | DESIGN, Milestone 0 | Linearizability, 48 hours | M0-WP2 |
-| B0-12 | DESIGN, Milestone 0 | Member placement by round trips | M0-WP1 |
-| B0-13 | DESIGN, Milestone 0 | Bucket placement against `location` | M0-WP1 |
-| B0-14 | DESIGN, Milestone 0 | Daily working set of git cache shards | M0-WP6 |
-| B0-15 | DESIGN, Milestone 0 | Idle cost of 100,000 groups over 24 hours, zero `Rtt` checks, against hourly controls | M0-WP1 |
-| B0-16 | DESIGN, Milestone 0 | Account-owned deploy token deploys a container | M0-WP1 |
-| B0-17 | DESIGN, Milestone 0 | Account-separated member RPC overhead | M0-WP5 |
-| B0-18 | DESIGN, Milestone 0 | 16 learners, 16,000 reads/s | M0-WP3 |
-| B0-19 | DESIGN, Milestone 0 | Container starts with the control plane out of reach | M0-WP6 |
-| B0-20 | DESIGN, Milestone 0 | Push size by plan | M0-WP6 |
-| B0-21 | DESIGN, Milestone 0 | Chunked push by plan | M0-WP6 |
-| B0-22 | DESIGN, Milestone 0 | Container rehydration of 5 GB | M0-WP6 |
-| B0-23 | DESIGN, Milestone 0 | Clone cache, 33 CI clones/s | M0-WP6 |
-| B0-24a | DESIGN, Milestone 0 | SSH option through `cloudflared access ssh`, Tunnel, cloudflared (retired); its gate carries to the Spectrum ingress | M0-WP7, M6-WP2 |
-| B0-24b | DESIGN, Milestone 0 | Native SSH through Spectrum, Tunnel, cloudflared (Enterprise; dropped 2026-11-19) | M0-WP7 |
-| B0-24d | DESIGN, Milestone 0 | Spectrum Worker ingress end to end on Pro | M6-WP2 |
-| B0-25 | DESIGN, Milestone 0 | Partial DO failure, 22% errors | M0-WP2 |
-| B0-26 | DESIGN, Milestone 0 | Reset storm on all three sites | M0-WP2 |
-| B0-27 | DESIGN, Milestone 0 | Drain guard | M0-WP4 |
-| B0-28 | DESIGN, Milestone 0 | Restore window, day 1 to day 30 | M0-WP8 |
-| B0-29 | DESIGN, Milestone 0 | Agent fleet replay (journey 9) | M0-WP9 |
-| B0-30 | DESIGN, Milestone 0 | Hot-group storage, 30 days, 4 GB tier | M0-WP9 |
-| B0-31 | DESIGN, Milestone 0 | Replay on apac with `INLINE_MAX_HOT` and placement failing | M0-WP9 |
-| B0-32 | DESIGN, Milestone 0 | Burst of 500 agent pushes | M0-WP9 |
-| B0-33 | DESIGN, Milestone 0 | 5,000 agents on one group | M0-WP9 |
-| B0-34 | DESIGN, Milestone 0 | Git CPU and fan-out with a site killed and a hostile owner | M0-WP9 |
-| B0-35 | DESIGN, Milestone 0 | Lazy test merges under polling | M0-WP9 |
-| B0-36 | DESIGN, Milestone 0 | Agent refusals with raw tokens | M0-WP10 |
-| B0-37 | DESIGN, Milestone 0 | Provenance parsing and hidden refs | M0-WP10 |
-| B0-38 | DESIGN, Milestone 0 | Shard containers start in their site's regions and survive a deploy | M0-WP1 |
-| BM-1 | DESIGN, Milestones 1 to 7 | git conformance with a site failing, linearizability at 24 hours | M1-WP8 |
-| BM-2 | DESIGN, Milestones 1 to 7 | `gh pr` and `gh issue`, merge p99, stale `parent_tip` | M2-WP6 |
-| BM-3 | DESIGN, Milestones 1 to 7 | Journey 4 revocations, learner rerun | M3-WP6 |
-| BM-4 | DESIGN, Milestones 1 to 7 | `actions/runner` matrix with a site failed | M4-WP6 |
-| BM-5 | DESIGN, Milestones 1 to 7 | Unreadable format, revocation mid-roll, `graft-ops` swap-back | M5-WP7 |
-| BM-6 | DESIGN, Milestones 1 to 7 | Journey 5 drill, `ReplaceMember` with tokens revoked, lifeboat | M6-WP4 |
-| BM-7 | DESIGN, Milestones 1 to 7 | Self-hosted install, restores, `Solo` to `Tri` | M7-WP8 |
-| BF-1 | DESIGN, after the final pass (M2) | 5-PR merge-queue group plus a `PrSync` batch | M2-WP3 |
-| BF-2 | DESIGN, after the final pass (M3) | Revoke a token with 100 pushes in admission | M3-WP2 |
-| BF-3 | DESIGN, after the final pass (M3) | Suspended user's PAT push; one key from two edges | M3-WP3 |
-| BF-4 | DESIGN, after the final pass (M4) | Runner killed mid-job | M4-WP3 |
-| BF-5 | DESIGN, after the final pass (M4) | Stars, notifications, and a rebuilt `Inbox` | M4-WP2 |
-| BF-6 | DESIGN, after the final pass (M5) | Replay of every `Release` entry after `Keys { vendor: None }` | M5-WP1 |
-| BF-7 | DESIGN, after the final pass (M5) | `Rollback` to N and `Abort { intent, target: N }` after `FormatsEnable` | M5-WP3 |
-| BF-8 | DESIGN, after the final pass (M5) | `Release` blackholed, `EdgePointer` outside the deployment | M5-WP2 |
-| BF-9 | DESIGN, after the final pass (M7) | Member at `CHILD_GROUP_AT`, paginate on a managed cell | M7-WP4 |
-| BF-10 | DESIGN, after the final pass (M1) | Chain creation from two edges, bootstrap config | M1-WP7 |
-| BF-11 | DESIGN, after the final pass (M1) | Cold-cache group lookup after moves | M1-WP7 |
-| BF-12 | DESIGN, after the final pass (M1) | Leader killed before reply, re-send by `RequestId` | M1-WP2 |
-| BF-13 | DESIGN, after the final pass (M1) | No refusal from an uncommitted entry | M1-WP2 |
-| BF-14 | DESIGN, after the final pass (M1) | No command forwarded on a missed receipt | M1-WP3 |
-| BF-15 | DESIGN, after the final pass (M1) | Stored-token revocation and suspension with 1,000 queued | M1-WP7 |
-| BF-16 | DESIGN, after the final pass (M1) | Two-release rule for messages, `Unsupported` as 503 | M1-WP6 |
-| BF-17 | DESIGN, after the final pass (M1) | 10,000-ref atomic push and `COMMAND_MAX` | M1-WP6 |
-| BF-18 | DESIGN, after the final pass (M1) | Rehydrate after archived inline packs, `IngestCursor` | M1-WP5 |
-| BF-19 | DESIGN, after the final pass (M1) | Orphan sweep and marker repair | M1-WP4 |
-| BF-20 | DESIGN, after the final pass (M2) | Snapshot of a 4 GB tier under load | M2-WP1 |
-| BF-21 | DESIGN, after the final pass (M2) | 5-PR `HeadGreen` group with a failing PR and a leader kill | M2-WP3 |
-| BF-22 | DESIGN, after the final pass (M2) | Non-required checks in the metadata tier, pruned | M2-WP2 |
-| BF-23 | DESIGN, after the final pass (M2) | Re-requested required check blocks merge | M2-WP3 |
-| BF-24 | DESIGN, after the final pass (M2) | `TestMerged` and `refs/pull/N/merge` | M2-WP5 |
-| BF-25 | DESIGN, after the final pass (M2) | LFS and release blobs in two buckets | M2-WP4 |
-| BF-26 | DESIGN, after the final pass (M2) | `ArchiveCache` rebuilt on a miss | M2-WP4 |
-| BF-27 | DESIGN, after the final pass (M3) | `jti` revocation with 1,000 queued | M3-WP4 |
-| BF-28 | DESIGN, after the final pass (M3) | Distinct learner member names | M3-WP5 |
-| BF-29 | DESIGN, after the final pass (M3) | Rejoin by `InstallSnapshot` | M3-WP5 |
-| BF-30 | DESIGN, after the final pass (M3) | Transfer across enterprises and placements | M3-WP3 |
-| BF-31 | DESIGN, after the final pass (M3) | Scoped PAT, paired `ghu_` and `ghr_`, token DELETE | M3-WP2 |
-| BF-32 | DESIGN, after the final pass (M3) | App JWT and OAuth app secret, no secret in `Identity` | M3-WP4 |
-| BF-33 | DESIGN, after the final pass (M3) | Device flow with a leader kill, code replay and expiry | M3-WP3 |
-| BF-34 | DESIGN, after the final pass (M3) | Collaborators and invitations | M3-WP3 |
-| BF-35 | DESIGN, after the final pass (M3) | New SSH key and PAT listed with no `Audit` | M3-WP3 |
-| BF-36 | DESIGN, after the final pass (M3) | `InstanceAuth` switch to OIDC | M3-WP3 |
-| BF-37 | DESIGN, after the final pass (M4) | `merge_group` workflow and queue webhooks | M4-WP3 |
-| BF-38 | DESIGN, after the final pass (M4) | Web app pages and error boundaries | M4-WP5 |
-| BF-39 | DESIGN, after the final pass (M5) | `graft-ops` killed at each intent step | M5-WP4 |
-| BF-40 | DESIGN, after the final pass (M5) | Second intent and missing `ReleaseUploaded` refused | M5-WP1 |
-| BF-41 | DESIGN, after the final pass (M5) | Genesis against the trust anchor | M5-WP1 |
-| BF-42 | DESIGN, after the final pass (M5) | Stale `prev` answered 409 | M5-WP1 |
-| BF-43 | DESIGN, after the final pass (M5) | `EdgePointer` pin and clear | M5-WP2 |
-| BF-44 | DESIGN, after the final pass (M5) | Undo validity and `Resume` after vendor revocation | M5-WP6 |
-| BF-45 | DESIGN, after the final pass (M5) | Executor-key forgeries | M5-WP1 |
-| BF-46 | DESIGN, after the final pass (M5) | `Rotate` of each `SecretName` with a step list | M5-WP6 |
-| BF-47 | DESIGN, after the final pass (M5) | `release roll` end to end with `vault upgrade` | M5-WP5 |
-| BF-48 | DESIGN, after the final pass (M5) | Uncommitted `StaleMode` with `Release` blackholed | M5-WP2 |
-| BF-49 | DESIGN, after the final pass (M5) | Vault export endpoints and `jti` revocation | M5-WP5 |
-| BF-50 | DESIGN, after the final pass (M6) | Site loss by executor-signed `ReplaceMember` | M6-WP1 |
-| BF-51 | DESIGN, after the final pass (M6) | SSH host key rotation | M6-WP2 |
-| BF-52 | DESIGN, after the final pass (M6) | Suspended user over SSH; SSH key revocation with 1,000 queued | M6-WP2 |
-| BF-53 | DESIGN, after the final pass (M6) | Lifeboat enroll, decoder, and follower pulls | M6-WP3 |
-| BF-54 | DESIGN, after the final pass (M4) | 2,500 polls on one broker past `BROKER_HELD_MAX` | M4-WP3 |
-| BF-55 | DESIGN, after the final pass (M4) | Registration shard's leader site killed during a 256-job matrix | M4-WP3 |
-| BF-56 | DESIGN, after the final pass (M4) | Every `RequiredCheck` concluded after commit-path and `RunOwner` kills | M4-WP3 |
-| BF-57 | DESIGN, after the final pass (M4) | One slow hook beside 49 healthy hooks | M4-WP1 |
-| BF-58 | DESIGN, after the final pass (M4) | `HookSequencer` site killed with deliveries pending | M4-WP1 |
-| BF-59 | DESIGN, after the final pass (M4) | Repository, environment, and org secrets across both key rotations | M4-WP3 |
-| BF-60 | DESIGN, after the final pass (M4) | Hosted-runner cap with overlapping `graft-runners` sweeps | M4-WP4 |
-| BF-61 | DESIGN, after the final pass (M4) | Live log through `LogRelay`, then the relay killed | M4-WP5 |
-| BF-62 | DESIGN, after the final pass (M7) | Metadata split under 50 commands/s of BF-62's mix (the operator, 2026-12-08) | M7-WP4 |
-| BF-63 | DESIGN, after the final pass (M7) | `RepoReset` before and after a split | M7-WP4, M7-WP17 (its hosted half) |
-| BF-64 | DESIGN, after the final pass (M7) | `LeaveEvaluation` under load, and a vendor-signed one | M7-WP5 |
-| BF-65 | DESIGN, after the final pass (M7) | GHES archive import fires nothing and keeps numbers | M7-WP6 |
-| BF-66 | DESIGN, after the final pass (M7) | `RateCounter` error bound with 20 isolates and a killed counter | M7-WP3 |
-| BF-67 | DESIGN, after the final pass (M4) | `Inbox` rebuild from `sources`, 10,000 stars and a refold | M4-WP2 |
-| BF-68 | DESIGN, after the final pass (M4) | EU search residency and a killed `SearchShard` | M4-WP2 |
-| BF-69 | M4-WP3, `actions-cache` (FRAME, operator decision 2026-11-24) | `actions/cache@v4` and `@v5` save, restore, scopes, and LRU | M4-WP3 |
-| BF-70 | F116, 2026-11-25 | Actions OIDC to a relying party across an `ActionsOidcKey` rotation | M4-WP3 |
-| BF-71 | M4-WP3, `actions-artifacts` (FRAME, operator decision 2026-11-24) | `upload-artifact@v3.2.2` and `download-artifact@v3.1.0` on R2 objects, a re-upload, an unfinalized artifact, and the job token's container bound | M4-WP3 |
-| BF-72 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | Reusable workflows and `job_workflow_ref` | M4-WP3 |
-| BF-73 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | OIDC claims read by trust policies, and the `sub` customization | M4-WP3 |
-| BF-74 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | A custom hostname, `bic-rule`, and a Python JWKS fetch | M4-WP3 |
-| BF-75 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | Artifacts REST, the zip, `gh run download`, delete, and retention | M4-WP3 |
-| BF-76 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | `upload-artifact@v4` and `download-artifact@v4` through the forks and the pin map | M4-WP3 |
-| BF-77 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | A repository delete drops its cache, and `GITHUB_TOKEN` permissions hosted | M4-WP3 |
-| BF-78 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25; added by the lead) | `on: push` with branch, tag, and path filters, and the pusher as actor | M4-WP3 |
-| BF-79 | DECISIONS, "`forks-before-workspace`" (2026-11-26; added by the lead) | `gh repo fork`, journey 2 from a fork, a stopped fork create, and a cross-network pull request | AM3-WP2a |
-| BF-80 | FRAME, operator decision 2026-12-03 (transactional email) | Notification email, reply-by-email, and mail off the core path | M7-WP9 |
-| BF-81 | FRAME, operator decision 2026-12-03 (transactional email) | Signup verification, reset, notices, invitations, and on-brand React Email templates in both colour schemes | M7-WP9 |
-| BF-82 | FRAME, operator decision 2026-12-03 (the plan's gaps) | Real OAuth web and device pages, and TOTP, WebAuthn, and recovery codes | M7-WP10 |
-| BF-83 | FRAME, operator decision 2026-12-03 (the plan's gaps) | `rest:git` objects, `raw-content`, the three merge rules, and the GCM clone | M7-WP11 |
-| BF-84 | FRAME, operator decision 2026-12-03 (the plan's gaps) | Object GC, the bucket probe, paging, learner placement, and SLO points | M7-WP12 |
-| BF-85 | FRAME, operator decision 2026-12-03 (the plan's gaps) | The site-admin bypass and undelete within 90 days | M7-WP13 |
-| BF-86 | FRAME, operator decision 2026-12-03 (the plan's gaps) | SAML, SCIM, LDAP, residency rules, tenant caps, deployments, and the container registry | M7-WP14 |
-| BF-87 | `decisions/OPEN-QUESTIONS.md`, F230 (the lead, 2026-12-03) | Inline objects deleted from `archive/` and the vault after the GC window | M7-WP15 |
-| BF-88 | `decisions/OPEN-QUESTIONS.md`, F265 (the lead, 2026-12-03) | Classic token scopes enforced, and `X-OAuth-Scopes` from the stored scopes | M7-WP16 |
-| BF-89 | M7-WP17, `ResetTo` (the lead, 2026-12-08) | `RestoredTo` and `ResetTo` hosted through the CLI and `graft-ops` | M7-WP17 |
-| L0-01 | AGENT-LAYER, Milestone 0 rows | Gray enam during the A1 replay | M0-WP12 |
-| L0-02 | AGENT-LAYER, Milestone 0 rows | Sandbox containment | M0-WP14 |
-| L0-03 | AGENT-LAYER, Milestone 0 rows | Token ceilings with raw tokens | M0-WP13 |
-| L0-04 | AGENT-LAYER, Milestone 0 rows | Agent CI under `AutoReadOnly` | M0-WP14 |
-| L0-05 | AGENT-LAYER, Milestone 0 rows | Prediction on 1,000 branch pairs | M0-WP16 |
-| L0-06 | AGENT-LAYER, Milestone 0 rows | Predictor CPU under A1 and while its site leads | M0-WP16 |
-| L0-07 | AGENT-LAYER, Milestone 0 rows | A2 oracles | M0-WP15 |
-| L0-08 | AGENT-LAYER, Milestone 0 rows | MCP clients, consent, refresh | M0-WP15 |
-| L0-09 | AGENT-LAYER, Milestone 0 rows | Trust view, 200 payloads | M0-WP13 |
-| L0-10 | AGENT-LAYER, Milestone 0 rows | Provenance through a vault restore | M0-WP16 |
-| L0-11 | AGENT-LAYER, Milestone 0 rows | Byte diff with and without the layer | M0-WP15 |
-| L0-12 | AGENT-LAYER, Milestone 0 rows | Leases and the feed | M0-WP12 |
-| L0-13 | AGENT-LAYER, Milestone 0 rows | Lease limits | M0-WP12 |
-| L0-14 | AGENT-LAYER, Milestone 0 rows | Task rules | M0-WP13 |
-| L0-15 | AGENT-LAYER, Milestone 0 rows | Gate and read permissions | M0-WP13 |
-| L0-16 | AGENT-LAYER, Milestone 0 rows | Core tier alone | M0-WP12 |
-| LM-1 | AGENT-LAYER, Milestones | AM1 gate | AM1-WP6 |
-| LM-2 | AGENT-LAYER, Milestones | AM2 gate | AM2-WP4 |
-| LM-3 | AGENT-LAYER, Milestones | AM3 gate | AM3-WP5 |
-| LM-4 | AGENT-LAYER, Milestones | AM4 gate | AM4-WP4 |
-| LF-1 | AGENT-LAYER, after the final pass (AM1) | Uninstall cancels tasks with no sweep | AM1-WP3 |
-| LF-2 | AGENT-LAYER, after the final pass (AM1) | Unflagged `AgentApp` | AM1-WP2 |
-| LF-3 | AGENT-LAYER, after the final pass (AM1) | Feed cursor, `wait`, and `paths` limits | AM1-WP4 |
-| LF-4 | AGENT-LAYER, after the final pass (AM1) | `HIDDEN_CHARS` in every `graftyard_trust` resource | AM1-WP5 |
-| LF-5 | AGENT-LAYER, after the final pass (AM1) | `graftyard-plan` block grammar | AM1-WP4 |
-| LF-6 | AGENT-LAYER, after the final pass (AM2) | `token/scoped` grants and generations | AM2-WP1 |
-| LF-7 | AGENT-LAYER, after the final pass (AM3) | `ControllerPointer` pin with `release/entries` blackholed | AM3-WP1 |
-| LF-8 | AGENT-LAYER, after the final pass (AM3) | Forged `release/entries` refused | AM3-WP1 |
-| LF-9 | AGENT-LAYER, after the final pass (AM3) | Token ceilings by App and repository | AM3-WP3 |
-| LF-10 | AGENT-LAYER, after the final pass (AM3) | Fork-mode session URL (waits on AM3-WP2a) | AM3-WP4 |
-| LF-11 | AGENT-LAYER, after the final pass (AM4) | `graftyard apps init` without an agents account | AM4-WP2 |
-| LF-12 | AGENT-LAYER, after the final pass (M0) | 5,000 held feed polls on followers, then after `place_learners` | M0-WP12 |
-| LF-13 | AGENT-LAYER, after the final pass (M0) | Held polls on a follower that stops following | M0-WP12 |
-| LF-14 | AGENT-LAYER, after the final pass (AM4) | Duplicate and stale `InsightJob`s | AM4-WP2 |
-| LF-15 | AGENT-LAYER, after the final pass (AM4) | One `InsightJob` per `PathSet` entry across a leader change | AM4-WP2 |
-| LF-16 | AGENT-LAYER, after the final pass (AM4) | Cluster names and labels as PRs close | AM4-WP2 |
-| LF-17 | AGENT-LAYER, after the final pass (AM4, after base 7) | Metadata split with live `InsightVerdict` rows | M7-WP4 |
-| LF-18 | AGENT-LAYER, after the final pass (AM4) | `/codemode` under `OrgPolicy.code_mode` | AM4-WP3 |
-| LF-19 | FRAME, operator decision 2026-12-03 (the plan's gaps) | GraphQL agent assignment, agent key rotation, audit fields, test-before-push, org caps, vendor agents, and the pointer hold | AM3-WP6 |
+| Row | Source table | Measurement (abbreviated) | Work package | State | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| B0-01 | DESIGN, Milestone 0 | Commit p99 on `Tri`, 100 commands/s | M0-WP2 | Met on a ruling | `tests/m0/results/carried.md`; `tests/m0/results/m0-wp2.md` |
+| B0-02 | DESIGN, Milestone 0 | Group commit, one entry in flight | M0-WP2 | Met on a ruling | `tests/m0/results/carried-8.md` |
+| B0-03 | DESIGN, Milestone 0 | Write and read RTO with one member class failing or blackholed | M0-WP2 | Met on a ruling | `tests/m0/results/m0-wp2.md` |
+| B0-04 | DESIGN, Milestone 0 | Site deploy under 100 writes/s | M0-WP4 | Passed | `tests/m0/results/m0-wp4.md` |
+| B0-05 | DESIGN, Milestone 0 | Follower regression stopped by the apply gate | M0-WP4 | Passed | `tests/m0/results/m0-wp4.md` |
+| B0-06 | DESIGN, Milestone 0 | Gray site, 30% errors | M0-WP3 | Passed | `tests/m0/results/m0-wp2.md` |
+| B0-07 | DESIGN, Milestone 0 | Gray site C during B's site day | M0-WP4 | Passed | `tests/m5/results/m5-wp4.md` |
+| B0-08 | DESIGN, Milestone 0 | `verify` refusal by an older follower | M0-WP4 | Passed | `tests/m0/results/m0-wp4.md` |
+| B0-09 | DESIGN, Milestone 0 | Rolling site refuses | M0-WP4 | Passed | `tests/m0/results/m0-wp4.md` |
+| B0-10 | DESIGN, Milestone 0 | Two-site residual | M0-WP4 | Passed | `tests/m0/results/m0-wp4.md` |
+| B0-11 | DESIGN, Milestone 0 | Linearizability, 48 hours | M0-WP2 | Passed | `tests/m0/results/m0-wp2.md`; `tests/m1/results/m1-wp8.md` |
+| B0-12 | DESIGN, Milestone 0 | Member placement by round trips | M0-WP1 | Passed | `tests/m0/results/b0-12.json` |
+| B0-13 | DESIGN, Milestone 0 | Bucket placement against `location` | M0-WP1 | Passed | `tests/m0/results/b0-13.json`; `tests/m0/results/b0-13-edges.json` |
+| B0-14 | DESIGN, Milestone 0 | Daily working set of git cache shards | M0-WP6 | Passed | `tests/m0/results/m0-wp6.md` |
+| B0-15 | DESIGN, Milestone 0 | Idle cost of 100,000 groups over 24 hours, zero `Rtt` checks, against hourly controls | M0-WP1 | Passed | `tests/m0/results/b0-15-20261027T1552.json` |
+| B0-16 | DESIGN, Milestone 0 | Account-owned deploy token deploys a container | M0-WP1 | Passed | `tests/m0/results/b0-16.md` |
+| B0-17 | DESIGN, Milestone 0 | Account-separated member RPC overhead | M0-WP5 | Passed | `tests/m0/results/m0-wp5.md` |
+| B0-18 | DESIGN, Milestone 0 | 16 learners, 16,000 reads/s | M0-WP3 | Met on a ruling | `tests/m3/results/m3-wp5.md`; `tests/m0/results/m0-wp2.md` |
+| B0-19 | DESIGN, Milestone 0 | Container starts with the control plane out of reach | M0-WP6 | Dropped | `tests/m0/results/m0-wp6.md` |
+| B0-20 | DESIGN, Milestone 0 | Push size by plan | M0-WP6 | Backlog: Pro passed with the bare 413 the 413 decision accepts; the Business and Enterprise caps wait for the first install on those plans | `tests/m0/results/m0-wp6.md` |
+| B0-21 | DESIGN, Milestone 0 | Chunked push by plan | M0-WP6 | Backlog: Pro recorded at 100 MiB; the Business and Enterprise caps wait for the first install on those plans | `tests/m0/results/m0-wp6.md` |
+| B0-22 | DESIGN, Milestone 0 | Container rehydration of 5 GB | M0-WP6 | Passed | `tests/m0/results/m0-wp6.md` |
+| B0-23 | DESIGN, Milestone 0 | Clone cache, 33 CI clones/s | M0-WP6 | Passed | `tests/m0/results/m0-wp6.md` |
+| B0-24a | DESIGN, Milestone 0 | SSH option through `cloudflared access ssh`, Tunnel, cloudflared (retired); its gate carries to the Spectrum ingress | M0-WP7, M6-WP2 | Met on a ruling | `tests/m6/results/m6-wp2.md` |
+| B0-24b | DESIGN, Milestone 0 | Native SSH through Spectrum, Tunnel, cloudflared (Enterprise; dropped 2026-11-19) | M0-WP7 | Dropped | `tests/m0/results/m0-wp7.md` |
+| B0-24d | DESIGN, Milestone 0 | Spectrum Worker ingress end to end on Pro | M6-WP2 | Passed | `tests/m6/results/m6-wp2.md` |
+| B0-25 | DESIGN, Milestone 0 | Partial DO failure, 22% errors | M0-WP2 | Met on a ruling | `tests/m0/results/m0-wp2.md` |
+| B0-26 | DESIGN, Milestone 0 | Reset storm on all three sites | M0-WP2 | Passed | `tests/m0/results/m0-wp2.md` |
+| B0-27 | DESIGN, Milestone 0 | Drain guard | M0-WP4 | Passed | `tests/m0/results/m0-wp4.md` |
+| B0-28 | DESIGN, Milestone 0 | Restore window, day 1 to day 30 | M0-WP8 | Open: M8-WP2 | `tests/m0/results/m0-wp8.md` |
+| B0-29 | DESIGN, Milestone 0 | Agent fleet replay (journey 9) | M0-WP9 | Met on a ruling | `tests/am1/results/b029-m3fmf.md` |
+| B0-30 | DESIGN, Milestone 0 | Hot-group storage, 30 days, 4 GB tier | M0-WP9 | Met at 90% | `tests/am1/results/b030-split.md` |
+| B0-31 | DESIGN, Milestone 0 | Replay on apac with `INLINE_MAX_HOT` and placement failing | M0-WP9 | Met on a ruling | `tests/am1/results/lm1-rows-m3f.md`; `tests/m4/results/m4-wp4.md` |
+| B0-32 | DESIGN, Milestone 0 | Burst of 500 agent pushes | M0-WP9 | Met at 90% | `tests/am1/results/lm1-rows-m3f.md` |
+| B0-33 | DESIGN, Milestone 0 | 5,000 agents on one group | M0-WP9 | Met on a ruling | `tests/am1/results/b033-closing.md`; `tests/am1/results/b033-h1-set.md` |
+| B0-34 | DESIGN, Milestone 0 | Git CPU and fan-out with a site killed and a hostile owner | M0-WP9 | Met on a ruling | `tests/am1/results/b034-mt19.md` |
+| B0-35 | DESIGN, Milestone 0 | Lazy test merges under polling | M0-WP9 | Met on a ruling | `tests/m4/results/m4-wp4.md` |
+| B0-36 | DESIGN, Milestone 0 | Agent refusals with raw tokens | M0-WP10 | Passed | `tests/am3/results/lm3-inrepo.md`; `tests/am3/results/fork-hosted-plan.md` |
+| B0-37 | DESIGN, Milestone 0 | Provenance parsing and hidden refs | M0-WP10 | Passed | `tests/am1/results/am1-runs.md`; `tests/am3/results/lm3-inrepo.md` |
+| B0-38 | DESIGN, Milestone 0 | Shard containers start in their site's regions and survive a deploy | M0-WP1 | Passed | `tests/m0/results/b0-16.md`; `tests/m0/results/container-survival.json` |
+| BM-1 | DESIGN, Milestones 1 to 7 | git conformance with a site failing, linearizability at 24 hours | M1-WP8 | Passed | `tests/m1/results/m1-wp8.md` |
+| BM-2 | DESIGN, Milestones 1 to 7 | `gh pr` and `gh issue`, merge p99, stale `parent_tip` | M2-WP6 | Met on a ruling | `tests/m2/results/m2-wp6.md` |
+| BM-3 | DESIGN, Milestones 1 to 7 | Journey 4 revocations, learner rerun | M3-WP6 | Passed | `tests/m3/results/m3-close.md` |
+| BM-4 | DESIGN, Milestones 1 to 7 | `actions/runner` matrix with a site failed | M4-WP6 | Passed | `tests/m4/results/m4-wp4.md` |
+| BM-5 | DESIGN, Milestones 1 to 7 | Unreadable format, revocation mid-roll, `graft-ops` swap-back | M5-WP7 | Passed | `tests/m5/results/m5-wp6.md` |
+| BM-6 | DESIGN, Milestones 1 to 7 | Journey 5 drill, `ReplaceMember` with tokens revoked, lifeboat | M6-WP4 | Met on a ruling | `tests/m6/results/m6-wp1.md`; `tests/m6/results/bm6-lifeboat.md` |
+| BM-7 | DESIGN, Milestones 1 to 7 | Self-hosted install, restores, `Solo` to `Tri` | M7-WP8 | Open: M7-WP8 | `tests/m7/results/m7-bm7-self-hosted.md`; `tests/m7/results/m7-r47-sealed-plan.md` |
+| BF-1 | DESIGN, after the final pass (M2) | 5-PR merge-queue group plus a `PrSync` batch | M2-WP3 | Passed | `tests/m2/results/m2-wp3.md`; `tests/m2/results/m2-wp6.md` |
+| BF-2 | DESIGN, after the final pass (M3) | Revoke a token with 100 pushes in admission | M3-WP2 | Passed | `tests/m3/results/m3-rows.md` |
+| BF-3 | DESIGN, after the final pass (M3) | Suspended user's PAT push; one key from two edges | M3-WP3 | Passed | `tests/m3/results/m3-close.md` |
+| BF-4 | DESIGN, after the final pass (M4) | Runner killed mid-job | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-5 | DESIGN, after the final pass (M4) | Stars, notifications, and a rebuilt `Inbox` | M4-WP2 | Passed | `tests/m4/results/m4-wp2.md` |
+| BF-6 | DESIGN, after the final pass (M5) | Replay of every `Release` entry after `Keys { vendor: None }` | M5-WP1 | Passed | `tests/m5/results/m5-wp1.md` |
+| BF-7 | DESIGN, after the final pass (M5) | `Rollback` to N and `Abort { intent, target: N }` after `FormatsEnable` | M5-WP3 | Passed | `tests/m5/results/m5-wp3.md` |
+| BF-8 | DESIGN, after the final pass (M5) | `Release` blackholed, `EdgePointer` outside the deployment | M5-WP2 | Passed | `tests/m5/results/m5-wp2.md` |
+| BF-9 | DESIGN, after the final pass (M7) | Member at `CHILD_GROUP_AT`, paginate on a managed cell | M7-WP4 | Met on a ruling | `tests/m7/results/m7-wp3-f284.md`; `tests/m7/results/bf62-m7full20.md` |
+| BF-10 | DESIGN, after the final pass (M1) | Chain creation from two edges, bootstrap config | M1-WP7 | Passed | `tests/m1/results/m1-wp7.md` |
+| BF-11 | DESIGN, after the final pass (M1) | Cold-cache group lookup after moves | M1-WP7 | Met on a ruling | `tests/m1/results/m1-wp7.md` |
+| BF-12 | DESIGN, after the final pass (M1) | Leader killed before reply, re-send by `RequestId` | M1-WP2 | Passed | `tests/m1/results/m1-wp2.md`; `tests/m1/results/m1-wp6.md` |
+| BF-13 | DESIGN, after the final pass (M1) | No refusal from an uncommitted entry | M1-WP2 | Passed | `tests/m1/results/m1-wp2.md` |
+| BF-14 | DESIGN, after the final pass (M1) | No command forwarded on a missed receipt | M1-WP3 | Passed | `tests/m1/results/m1-wp8.md` |
+| BF-15 | DESIGN, after the final pass (M1) | Stored-token revocation and suspension with 1,000 queued | M1-WP7 | Passed | `tests/m1/results/m1-wp7.md` |
+| BF-16 | DESIGN, after the final pass (M1) | Two-release rule for messages, `Unsupported` as 503 | M1-WP6 | Passed | `tests/m1/results/m1-wp6.md` |
+| BF-17 | DESIGN, after the final pass (M1) | 10,000-ref atomic push and `COMMAND_MAX` | M1-WP6 | Passed | `tests/m1/results/m1-wp6.md` |
+| BF-18 | DESIGN, after the final pass (M1) | Rehydrate after archived inline packs, `IngestCursor` | M1-WP5 | Passed | `tests/m1/results/m1-wp5.md` |
+| BF-19 | DESIGN, after the final pass (M1) | Orphan sweep and marker repair | M1-WP4 | Passed | `tests/m1/results/m1-wp4.md` |
+| BF-20 | DESIGN, after the final pass (M2) | Snapshot of a 4 GB tier under load | M2-WP1 | Passed | `tests/m2/results/m2-wp1.md` |
+| BF-21 | DESIGN, after the final pass (M2) | 5-PR `HeadGreen` group with a failing PR and a leader kill | M2-WP3 | Passed | `tests/m2/results/m2-wp3.md`; `tests/m2/results/m2-wp6.md` |
+| BF-22 | DESIGN, after the final pass (M2) | Non-required checks in the metadata tier, pruned | M2-WP2 | Met on a ruling | `tests/m2/results/m2-wp6.md` |
+| BF-23 | DESIGN, after the final pass (M2) | Re-requested required check blocks merge | M2-WP3 | Passed | `tests/m2/results/m2-wp3.md` |
+| BF-24 | DESIGN, after the final pass (M2) | `TestMerged` and `refs/pull/N/merge` | M2-WP5 | Passed | `tests/m2/results/m2-wp5.md` |
+| BF-25 | DESIGN, after the final pass (M2) | LFS and release blobs in two buckets | M2-WP4 | Met on a ruling | `tests/m2/results/m2-edge.md`; `tests/m2/results/m2-wp6.md` |
+| BF-26 | DESIGN, after the final pass (M2) | `ArchiveCache` rebuilt on a miss | M2-WP4 | Passed | `tests/m2/results/m2-wp6.md` |
+| BF-27 | DESIGN, after the final pass (M3) | `jti` revocation with 1,000 queued | M3-WP4 | Met on a ruling | `tests/m3/results/m3-wp4.md`; `tests/m3/results/m3-close.md` |
+| BF-28 | DESIGN, after the final pass (M3) | Distinct learner member names | M3-WP5 | Passed | `tests/m3/results/m3-wp5.md` |
+| BF-29 | DESIGN, after the final pass (M3) | Rejoin by `InstallSnapshot` | M3-WP5 | Passed | `tests/m3/results/m3-wp5.md` |
+| BF-30 | DESIGN, after the final pass (M3) | Transfer across enterprises and placements | M3-WP3 | Passed | `tests/m3/results/m3-finish.md` |
+| BF-31 | DESIGN, after the final pass (M3) | Scoped PAT, paired `ghu_` and `ghr_`, token DELETE | M3-WP2 | Passed | `tests/m3/results/m3-rows.md` |
+| BF-32 | DESIGN, after the final pass (M3) | App JWT and OAuth app secret, no secret in `Identity` | M3-WP4 | Passed | `tests/m3/results/m3-hosted.md`; `tests/m3/results/m3-wp4.md` |
+| BF-33 | DESIGN, after the final pass (M3) | Device flow with a leader kill, code replay and expiry | M3-WP3 | Passed | `tests/m3/results/m3-rows.md`; `tests/m3/results/m3-close.md` |
+| BF-34 | DESIGN, after the final pass (M3) | Collaborators and invitations | M3-WP3 | Passed | `tests/m3/results/m3-repos.md`; `tests/m3/results/m3-rows.md` |
+| BF-35 | DESIGN, after the final pass (M3) | New SSH key and PAT listed with no `Audit` | M3-WP3 | Passed | `tests/m3/results/m3-rows.md` |
+| BF-36 | DESIGN, after the final pass (M3) | `InstanceAuth` switch to OIDC | M3-WP3 | Passed | `tests/m3/results/m3-rows.md` |
+| BF-37 | DESIGN, after the final pass (M4) | `merge_group` workflow and queue webhooks | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-38 | DESIGN, after the final pass (M4) | Web app pages and error boundaries | M4-WP5 | Passed | `tests/m4/results/m4-wp5.md` |
+| BF-39 | DESIGN, after the final pass (M5) | `graft-ops` killed at each intent step | M5-WP4 | Passed | `tests/m5/results/m5-wp4.md` |
+| BF-40 | DESIGN, after the final pass (M5) | Second intent and missing `ReleaseUploaded` refused | M5-WP1 | Passed | `tests/m5/results/m5-wp1.md` |
+| BF-41 | DESIGN, after the final pass (M5) | Genesis against the trust anchor | M5-WP1 | Passed | `tests/m5/results/m5-wp1.md` |
+| BF-42 | DESIGN, after the final pass (M5) | Stale `prev` answered 409 | M5-WP1 | Passed | `tests/m5/results/m5-wp1.md` |
+| BF-43 | DESIGN, after the final pass (M5) | `EdgePointer` pin and clear | M5-WP2 | Passed | `tests/m5/results/m5-wp2.md`; `tests/m5/results/m5-wp3.md` |
+| BF-44 | DESIGN, after the final pass (M5) | Undo validity and `Resume` after vendor revocation | M5-WP6 | Passed | `tests/m5/results/m5-wp6.md` |
+| BF-45 | DESIGN, after the final pass (M5) | Executor-key forgeries | M5-WP1 | Passed | `tests/m5/results/m5-wp1.md` |
+| BF-46 | DESIGN, after the final pass (M5) | `Rotate` of each `SecretName` with a step list | M5-WP6 | Met on a ruling | `tests/m5/results/m5-wp6.md` |
+| BF-47 | DESIGN, after the final pass (M5) | `release roll` end to end with `vault upgrade` | M5-WP5 | Met on a ruling | `tests/m5/results/m5-wp5-vault.md` |
+| BF-48 | DESIGN, after the final pass (M5) | Uncommitted `StaleMode` with `Release` blackholed | M5-WP2 | Passed | `tests/m5/results/m5-wp2.md` |
+| BF-49 | DESIGN, after the final pass (M5) | Vault export endpoints and `jti` revocation | M5-WP5 | Met on a ruling | `tests/m5/results/m5-wp5-hosted.md` |
+| BF-50 | DESIGN, after the final pass (M6) | Site loss by executor-signed `ReplaceMember` | M6-WP1 | Met on a ruling | `tests/m6/results/m6-wp1.md` |
+| BF-51 | DESIGN, after the final pass (M6) | SSH host key rotation | M6-WP2 | Passed | `tests/m6/results/m6-wp2.md` |
+| BF-52 | DESIGN, after the final pass (M6) | Suspended user over SSH; SSH key revocation with 1,000 queued | M6-WP2 | Passed | `tests/m6/results/m6-wp2.md` |
+| BF-53 | DESIGN, after the final pass (M6) | Lifeboat enroll, decoder, and follower pulls | M6-WP3 | Passed | `tests/m6/results/bf53.md` |
+| BF-54 | DESIGN, after the final pass (M4) | 2,500 polls on one broker past `BROKER_HELD_MAX` | M4-WP3 | Passed | `tests/m4/results/m4-wp4.md` |
+| BF-55 | DESIGN, after the final pass (M4) | Registration shard's leader site killed during a 256-job matrix | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-56 | DESIGN, after the final pass (M4) | Every `RequiredCheck` concluded after commit-path and `RunOwner` kills | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-57 | DESIGN, after the final pass (M4) | One slow hook beside 49 healthy hooks | M4-WP1 | Passed | `tests/m4/results/m4-wp1-hosted.md` |
+| BF-58 | DESIGN, after the final pass (M4) | `HookSequencer` site killed with deliveries pending | M4-WP1 | Passed | `tests/m4/results/m4-wp1-hosted.md` |
+| BF-59 | DESIGN, after the final pass (M4) | Repository, environment, and org secrets across both key rotations | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-60 | DESIGN, after the final pass (M4) | Hosted-runner cap with overlapping `graft-runners` sweeps | M4-WP4 | Passed | `tests/m4/results/m4-wp4.md` |
+| BF-61 | DESIGN, after the final pass (M4) | Live log through `LogRelay`, then the relay killed | M4-WP5 | Passed | `tests/m4/results/m4-wp5.md` |
+| BF-62 | DESIGN, after the final pass (M7) | Metadata split under 50 commands/s of BF-62's mix (the operator, 2026-12-08) | M7-WP4 | Met at 90% | `tests/m7/results/bf62-m7full20.md` |
+| BF-63 | DESIGN, after the final pass (M7) | `RepoReset` before and after a split | M7-WP4, M7-WP17 (its hosted half) | Passed | `tests/m7/results/m7-wp17-bf89-hosted-plan.md`; `tests/m7/results/m7-wp4-bf63.md` |
+| BF-64 | DESIGN, after the final pass (M7) | `LeaveEvaluation` under load, and a vendor-signed one | M7-WP5 | Passed | `tests/m7/results/m7-wp5-bf64.md` |
+| BF-65 | DESIGN, after the final pass (M7) | GHES archive import fires nothing and keeps numbers | M7-WP6 | Passed | `tests/m7/results/m7-wp6-bf65.md` |
+| BF-66 | DESIGN, after the final pass (M7) | `RateCounter` error bound with 20 isolates and a killed counter | M7-WP3 | Met on a ruling | `tests/m7/results/m7-wp3-bf66.md` |
+| BF-67 | DESIGN, after the final pass (M4) | `Inbox` rebuild from `sources`, 10,000 stars and a refold | M4-WP2 | Passed | `tests/m4/results/m4-wp2.md` |
+| BF-68 | DESIGN, after the final pass (M4) | EU search residency and a killed `SearchShard` | M4-WP2 | Passed | `tests/m4/results/m4-wp2.md` |
+| BF-69 | M4-WP3, `actions-cache` (FRAME, operator decision 2026-11-24) | `actions/cache@v4` and `@v5` save, restore, scopes, and LRU | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-70 | F116, 2026-11-25 | Actions OIDC to a relying party across an `ActionsOidcKey` rotation | M4-WP3 | Passed | `tests/m4/results/m4-wp3-oidc.md` |
+| BF-71 | M4-WP3, `actions-artifacts` (FRAME, operator decision 2026-11-24) | `upload-artifact@v3.2.2` and `download-artifact@v3.1.0` on R2 objects, a re-upload, an unfinalized artifact, and the job token's container bound | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-72 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | Reusable workflows and `job_workflow_ref` | M4-WP3 | Passed | `tests/m4/results/m4-wp3-bf72.md` |
+| BF-73 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | OIDC claims read by trust policies, and the `sub` customization | M4-WP3 | Passed | `tests/m4/results/m4-wp3-bf73-bf74.md` |
+| BF-74 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | A custom hostname, `bic-rule`, and a Python JWKS fetch | M4-WP3 | Passed | `tests/m4/results/m4-wp3-bf73-bf74.md` |
+| BF-75 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | Artifacts REST, the zip, `gh run download`, delete, and retention | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-76 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | `upload-artifact@v4` and `download-artifact@v4` through the forks and the pin map | M4-WP3 | Passed | `tests/m4/results/m4-wp3-bf76.md` |
+| BF-77 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25) | A repository delete drops its cache, and `GITHUB_TOKEN` permissions hosted | M4-WP3 | Passed | `tests/m4/results/m4-wp3.md` |
+| BF-78 | M4-WP3, GitHub Actions parity (FRAME, operator decision 2026-11-25; added by the lead) | `on: push` with branch, tag, and path filters, and the pusher as actor | M4-WP3 | Passed | `tests/m4/results/m4-wp3-bf78.md` |
+| BF-79 | DECISIONS, "`forks-before-workspace`" (2026-11-26; added by the lead) | `gh repo fork`, journey 2 from a fork, a stopped fork create, and a cross-network pull request | AM3-WP2a | Passed | `tests/am3/results/fork-hosted-plan.md` |
+| BF-80 | FRAME, operator decision 2026-12-03 (transactional email) | Notification email, reply-by-email, and mail off the core path | M7-WP9 | Passed | `tests/m7/results/m7-wp9-bf80.md` |
+| BF-81 | FRAME, operator decision 2026-12-03 (transactional email) | Signup verification, reset, notices, invitations, and on-brand React Email templates in both colour schemes | M7-WP9 | Met on a ruling | `tests/m7/results/m7-wp9-bf81.md` |
+| BF-82 | FRAME, operator decision 2026-12-03 (the plan's gaps) | Real OAuth web and device pages, and TOTP, WebAuthn, and recovery codes | M7-WP10 | Passed | `tests/m7/results/m7-wp10-bf82.md` |
+| BF-83 | FRAME, operator decision 2026-12-03 (the plan's gaps) | `rest:git` objects, `raw-content`, the three merge rules, and the GCM clone | M7-WP11 | Passed | `tests/m7/results/m7-wp11-bf83.md`; `tests/m7/results/m7-wp11-smime-row.md` |
+| BF-84 | FRAME, operator decision 2026-12-03 (the plan's gaps) | Object GC, the bucket probe, paging, learner placement, and SLO points | M7-WP12 | Met on a ruling | `tests/m7/results/bf84.md`; `tests/m7/results/bf84-rerun.md` |
+| BF-85 | FRAME, operator decision 2026-12-03 (the plan's gaps) | The site-admin bypass and undelete within 90 days | M7-WP13 | Passed | `tests/m7/results/bf85.md` |
+| BF-86 | FRAME, operator decision 2026-12-03 (the plan's gaps) | SAML, SCIM, LDAP, residency rules, tenant caps, deployments, and the container registry | M7-WP14 | Open: M8-WP2 | `tests/m7/results/m7-wp14-scim-row.md` |
+| BF-87 | `decisions/OPEN-QUESTIONS.md`, F230 (the lead, 2026-12-03) | Inline objects deleted from `archive/` and the vault after the GC window | M7-WP15 | Open: M8-WP2 | `tests/m7/results/bf87.md`; `tests/m7/results/bf87-vault-13.md` |
+| BF-88 | `decisions/OPEN-QUESTIONS.md`, F265 (the lead, 2026-12-03) | Classic token scopes enforced, and `X-OAuth-Scopes` from the stored scopes | M7-WP16 | Passed | `tests/m7/results/m7-wp16-bf88.md` |
+| BF-89 | M7-WP17, `ResetTo` (the lead, 2026-12-08) | `RestoredTo` and `ResetTo` hosted through the CLI and `graft-ops` | M7-WP17 | Met on a ruling | `tests/m7/results/m7-wp17-bf89-hosted-plan.md` |
+| L0-01 | AGENT-LAYER, Milestone 0 rows | Gray enam during the A1 replay | M0-WP12 | Passed | `tests/m0/results/m0-wp12.md` |
+| L0-02 | AGENT-LAYER, Milestone 0 rows | Sandbox containment | M0-WP14 | Passed | `tests/am3/results/lm3-gate.md`; `tests/m0/results/m0-wp14.md` |
+| L0-03 | AGENT-LAYER, Milestone 0 rows | Token ceilings with raw tokens | M0-WP13 | Passed | `tests/am3/results/lm3-gate.md`; `tests/m0/results/m0-wp13.md` |
+| L0-04 | AGENT-LAYER, Milestone 0 rows | Agent CI under `AutoReadOnly` | M0-WP14 | Met on a ruling | `tests/am3/results/lm3-l004.md`; `tests/am3/results/lm3-gate.md` |
+| L0-05 | AGENT-LAYER, Milestone 0 rows | Prediction on 1,000 branch pairs | M0-WP16 | Passed | `tests/am4/results/am4-wp1.md`; `tests/m0/results/m0-wp16.md` |
+| L0-06 | AGENT-LAYER, Milestone 0 rows | Predictor CPU under A1 and while its site leads | M0-WP16 | Met on a ruling | `tests/am4/results/am4-wp1.md` |
+| L0-07 | AGENT-LAYER, Milestone 0 rows | A2 oracles | M0-WP15 | Backlog: the vendor cells need the operator's vendor accounts; Claude's manifest flow ran on real code in LF-19 cell 6 | `tests/m0/results/m0-wp15.md`; `tests/am3/results/lf19.md` |
+| L0-08 | AGENT-LAYER, Milestone 0 rows | MCP clients, consent, refresh | M0-WP15 | Passed | `tests/am2/results/am2-wp1.md` |
+| L0-09 | AGENT-LAYER, Milestone 0 rows | Trust view, 200 payloads | M0-WP13 | Passed | `tests/m0/results/m0-wp13.md`; `tests/am1/results/am1-wp5.md` |
+| L0-10 | AGENT-LAYER, Milestone 0 rows | Provenance through a vault restore | M0-WP16 | Passed | `tests/m7/results/m7-wp7-l010-m7r2.md` |
+| L0-11 | AGENT-LAYER, Milestone 0 rows | Byte diff with and without the layer | M0-WP15 | Open: M8-WP4 | `tests/am1/results/am1-hosted.md`; `tests/m0/results/m0-wp15.md` |
+| L0-12 | AGENT-LAYER, Milestone 0 rows | Leases and the feed | M0-WP12 | Met at 90% | `tests/am1/results/lm1-rows-m3f.md`; `tests/am3/results/lm3-inrepo.md` |
+| L0-13 | AGENT-LAYER, Milestone 0 rows | Lease limits | M0-WP12 | Passed | `tests/am1/results/am1-runs.md`; `tests/am1/results/am1-hosted.md` |
+| L0-14 | AGENT-LAYER, Milestone 0 rows | Task rules | M0-WP13 | Met on a ruling | `tests/am3/results/lm3-inrepo.md`; `tests/am3/results/lm3-gate.md` |
+| L0-15 | AGENT-LAYER, Milestone 0 rows | Gate and read permissions | M0-WP13 | Open: M8-WP2 | `tests/am2/results/am2-wp4.md`; `tests/am4/results/lf18.md` |
+| L0-16 | AGENT-LAYER, Milestone 0 rows | Core tier alone | M0-WP12 | Passed | `tests/am1/results/am1-hosted.md` |
+| LM-1 | AGENT-LAYER, Milestones | AM1 gate | AM1-WP6 | Met on a ruling | `tests/am1/results/am1-hosted.md`; `tests/am1/results/b033-closing.md` |
+| LM-2 | AGENT-LAYER, Milestones | AM2 gate | AM2-WP4 | Met on a ruling | `tests/am2/results/am2-wp4.md` |
+| LM-3 | AGENT-LAYER, Milestones | AM3 gate | AM3-WP5 | Met on a ruling | `tests/am3/results/lm3-gate.md`; `tests/m7/results/m7-wp7-l010-m7r2.md` |
+| LM-4 | AGENT-LAYER, Milestones | AM4 gate | AM4-WP4 | Met on a ruling | `tests/am4/results/am4-wp1.md`; `tests/am4/results/am4-wp2.md` |
+| LF-1 | AGENT-LAYER, after the final pass (AM1) | Uninstall cancels tasks with no sweep | AM1-WP3 | Passed | `tests/am1/results/am1-hosted.md`; `tests/am1/results/am1-wp3.md` |
+| LF-2 | AGENT-LAYER, after the final pass (AM1) | Unflagged `AgentApp` | AM1-WP2 | Passed | `tests/am1/results/am1-hosted.md`; `tests/am1/results/am1-wp2.md` |
+| LF-3 | AGENT-LAYER, after the final pass (AM1) | Feed cursor, `wait`, and `paths` limits | AM1-WP4 | Passed | `tests/am1/results/am1-hosted.md`; `tests/am1/results/am1-wp4.md` |
+| LF-4 | AGENT-LAYER, after the final pass (AM1) | `HIDDEN_CHARS` in every `graftyard_trust` resource | AM1-WP5 | Passed | `tests/am1/results/lf4-rest.md`; `tests/am1/results/lf4-rest-3.md` |
+| LF-5 | AGENT-LAYER, after the final pass (AM1) | `graftyard-plan` block grammar | AM1-WP4 | Passed | `tests/am1/results/am1-hosted.md` |
+| LF-6 | AGENT-LAYER, after the final pass (AM2) | `token/scoped` grants and generations | AM2-WP1 | Passed | `tests/am2/results/am2-wp1.md` |
+| LF-7 | AGENT-LAYER, after the final pass (AM3) | `ControllerPointer` pin with `release/entries` blackholed | AM3-WP1 | Passed | `tests/am3/results/lf7.md` |
+| LF-8 | AGENT-LAYER, after the final pass (AM3) | Forged `release/entries` refused | AM3-WP1 | Passed | `tests/am3/results/lf8.md` |
+| LF-9 | AGENT-LAYER, after the final pass (AM3) | Token ceilings by App and repository | AM3-WP3 | Passed | `tests/am3/results/lm3-inrepo.md`; `tests/am3/results/fork-hosted-plan.md` |
+| LF-10 | AGENT-LAYER, after the final pass (AM3) | Fork-mode session URL (waits on AM3-WP2a) | AM3-WP4 | Passed | `tests/am3/results/fork-hosted-plan.md` |
+| LF-11 | AGENT-LAYER, after the final pass (AM4) | `graftyard apps init` without an agents account | AM4-WP2 | Passed | `tests/am4/results/am4-wp2.md` |
+| LF-12 | AGENT-LAYER, after the final pass (M0) | 5,000 held feed polls on followers, then after `place_learners` | M0-WP12 | Passed | `tests/m0/results/carried.md`; `tests/am1/results/am1-fix.md` |
+| LF-13 | AGENT-LAYER, after the final pass (M0) | Held polls on a follower that stops following | M0-WP12 | Passed | `tests/am1/results/lf13-m3c.md` |
+| LF-14 | AGENT-LAYER, after the final pass (AM4) | Duplicate and stale `InsightJob`s | AM4-WP2 | Passed | `tests/am4/results/am4-wp2.md`; `tests/m0carried/plant336.py` |
+| LF-15 | AGENT-LAYER, after the final pass (AM4) | One `InsightJob` per `PathSet` entry across a leader change | AM4-WP2 | Passed | `tests/m0carried/plant336.py` |
+| LF-16 | AGENT-LAYER, after the final pass (AM4) | Cluster names and labels as PRs close | AM4-WP2 | Passed | `tests/m0carried/plant336.py` |
+| LF-17 | AGENT-LAYER, after the final pass (AM4, after base 7) | Metadata split with live `InsightVerdict` rows | M7-WP4 | Passed | `tests/m7/results/m7-wp4-bf62.md` |
+| LF-18 | AGENT-LAYER, after the final pass (AM4) | `/codemode` under `OrgPolicy.code_mode` | AM4-WP3 | Passed | `tests/am4/results/lf18.md` |
+| LF-19 | FRAME, operator decision 2026-12-03 (the plan's gaps) | GraphQL agent assignment, agent key rotation, audit fields, test-before-push, org caps, vendor agents, and the pointer hold | AM3-WP6 | Met on a ruling | `tests/am3/results/lf19.md`; `tests/am3/results/fork-hosted-plan.md` |

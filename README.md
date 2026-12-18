@@ -16,7 +16,11 @@ Graftyard is a git host that unmodified GitHub clients (`git`, `gh`, Actions run
 
 Graftyard is under active development and is not ready for production use.
 
-Milestones 0 to 3 are closed: platform measurements, Raft groups and git, folds, issues, pull requests and merge, and identity and authorization. Each milestone passed its gate on real Cloudflare installs with real `gh`, `git`, `git-lfs`, and Terraform clients. Work on the agent layer's load gate and on Milestones 4 and 5 (webhooks, Actions, the web app, and release control) is under way. `build/BUILD-PLAN.md` holds the status table for each milestone. Any number that no run has measured is tagged [guess], [inference], or [unverified].
+Milestones 0 to 6 and the agent layer's AM1 to AM4 are closed. That covers platform measurements, Raft groups and git, issues, pull requests and merge, identity, webhooks, Actions and the web app, release control and site days, region loss, SSH and the lifeboat, and the agent layer's tasks, leases, MCP server, controller and insights. Each milestone passed its gate on real Cloudflare test installs with unmodified `gh`, `git`, `git-lfs`, Terraform, and Actions runner clients.
+
+Milestone 7 (breadth and modes) has one row left: the self-hosted clause of BM-7, which closes when one combined sealed row passes. Milestone 8, launch readiness, is the last milestone. It ends when a paying customer could run on Graftyard: a production install, documentation, a security review, scale at 2,000 developers, and an SLO soak. Its $0 packages started on 2026-12-18 (`FRAME.md`, "Operator decision, 2026-12-18, M7 closes after one combined sealed row, and M8 is added").
+
+`build/BUILD-PLAN.md` holds each milestone's status, and its coverage table gives every gate row's state and evidence. `decisions/OPEN-QUESTIONS.md` gives each open question its owning package or marks it post-launch backlog. Any number that no run has measured is tagged [guess], [inference], or [unverified].
 
 ## What has been tested
 
@@ -72,6 +76,7 @@ python3 scripts/check_design.py
 python3 scripts/check_names.py
 python3 scripts/check_links.py
 python3 scripts/check_plants.py
+python3 scripts/check_records.py
 ```
 
 | Script | What it does |
@@ -80,6 +85,7 @@ python3 scripts/check_plants.py
 | `scripts/check_names.py` | Checks that the project's old name appears nowhere outside `history/` |
 | `scripts/check_links.py` | Checks that every repository path cited outside `history/` exists |
 | `scripts/check_plants.py` | Checks that every planted bug's anchor matches its code exactly once, and fails on any that does not. A match is necessary, not sufficient: only running a plant shows its mutants compile and are caught |
+| `scripts/check_records.py` | Checks that every coverage-table row in `build/BUILD-PLAN.md` has a state and an evidence path that exists, that every row of `decisions/OPEN-QUESTIONS.md` is closed, owned by an open package, or marked backlog, and that both files' counts match their rows |
 | `scripts/cost.py` | Prints the base's monthly Cloudflare list cost at 50, 300, and 2,000 developers |
 | `scripts/cost_agents.py` | Prints the agent layer's added monthly cost |
 | `scripts/cost_model.py` | The AWS cost model, which also holds the workload every cost script uses |
