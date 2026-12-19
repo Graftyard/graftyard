@@ -2840,6 +2840,9 @@ pub enum RepoCmd {
     /// M7-WP17's reset (`crate::repair::ResetCmd`), `{"reset": ..}`, format `crate::repair::REPO_FORMAT_RESET`: only a
     /// leader of that release sends one, for a committed `RepoReset` that `graft-ops` asked it to carry out.
     Reset(crate::repair::ResetCmd),
+    /// F385's re-applied collaborator and deploy key removals (`crate::restore_access`), `{"restoreAccess": ..}`,
+    /// format `crate::restore_access::REPO_FORMAT_RESTORE_ACCESS`: only `graftyard restore apply` sends it.
+    RestoreAccess(crate::restore_access::RestoreAccessCmd),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2862,6 +2865,8 @@ pub enum RepoOut {
     Restore(Option<Index>),
     /// A reset's `Prepare` committed, or one of the same entry had: its `to`.
     Reset(Option<Index>),
+    /// F385: how many removals the operator's re-apply wrote (none for rows already gone).
+    RestoreAccess(usize),
 }
 
 /// An issue command's refusal carries its render request too, so the member renders the client's error reply.
@@ -2877,6 +2882,7 @@ pub enum RepoErr {
     Gc(crate::gc::GcErr),
     RunChecks(crate::run_checks::RunChecksErr),
     Restore(crate::repair::RestoreErr),
+    RestoreAccess(crate::restore_access::RestoreAccessErr),
 }
 
 impl crate::smart::PushOutOf for RepoOut {
@@ -2895,7 +2901,8 @@ impl crate::smart::PushOutOf for RepoOut {
             | RepoOut::Import(_)
             | RepoOut::Gc
             | RepoOut::Restore(_)
-            | RepoOut::Reset(_) => None,
+            | RepoOut::Reset(_)
+            | RepoOut::RestoreAccess(_) => None,
         }
     }
 }
@@ -2919,6 +2926,7 @@ impl Serialize for RepoCmd {
             Gc(&'a crate::gc::GcCmd),
             Restore(&'a crate::repair::RestoreCmd),
             Reset(&'a crate::repair::ResetCmd),
+            RestoreAccess(&'a crate::restore_access::RestoreAccessCmd),
         }
         match self {
             RepoCmd::Push(p) => p.serialize(s),
@@ -2936,6 +2944,7 @@ impl Serialize for RepoCmd {
             RepoCmd::Gc(c) => Tagged::Gc(c).serialize(s),
             RepoCmd::Restore(c) => Tagged::Restore(c).serialize(s),
             RepoCmd::Reset(c) => Tagged::Reset(c).serialize(s),
+            RepoCmd::RestoreAccess(c) => Tagged::RestoreAccess(c).serialize(s),
         }
     }
 }
@@ -2976,6 +2985,8 @@ impl<'de> Deserialize<'de> for RepoCmd {
             serde_json::from_value(c).map(RepoCmd::Restore).map_err(D::Error::custom)
         } else if let Some(c) = one("reset") {
             serde_json::from_value(c).map(RepoCmd::Reset).map_err(D::Error::custom)
+        } else if let Some(c) = one("restoreAccess") {
+            serde_json::from_value(c).map(RepoCmd::RestoreAccess).map_err(D::Error::custom)
         } else {
             Err(D::Error::custom("not a repository command"))
         }
@@ -3000,6 +3011,7 @@ impl Record for RepoCmd {
             RepoCmd::Gc(c) => c.encode(out),
             RepoCmd::Restore(c) => c.encode(out),
             RepoCmd::Reset(c) => c.encode(out),
+            RepoCmd::RestoreAccess(c) => c.encode(out),
         }
     }
 }
@@ -3059,6 +3071,7 @@ impl Command for RepoCmd {
             RepoCmd::Gc(_) => crate::gc::REPO_FORMAT_GC_NETWORK,
             RepoCmd::Restore(_) => crate::repair::REPO_FORMAT_RESTORE,
             RepoCmd::Reset(_) => crate::repair::REPO_FORMAT_RESET,
+            RepoCmd::RestoreAccess(_) => crate::restore_access::REPO_FORMAT_RESTORE_ACCESS,
         }
     }
     fn tiers(&self) -> TierSet {
@@ -3078,6 +3091,7 @@ impl Command for RepoCmd {
             RepoCmd::Gc(_) => TierSet::CORE,
             RepoCmd::Restore(c) => c.tiers(),
             RepoCmd::Reset(_) => TierSet::CORE,
+            RepoCmd::RestoreAccess(c) => c.tiers(),
         }
     }
     /// A Graftyard-run create reads its user's committed writes: a demoted actor may not create one.
@@ -3102,6 +3116,7 @@ impl Command for RepoCmd {
             RepoCmd::Gc(c) => c.deps(fold),
             RepoCmd::Restore(c) => c.deps(fold),
             RepoCmd::Reset(c) => c.deps(fold),
+            RepoCmd::RestoreAccess(_) => SmallVec::new(),
         }
     }
     fn decide(
@@ -3152,6 +3167,9 @@ impl Command for RepoCmd {
                 c.decide(s, deps).map(|e| (e, RepoOut::Restore(Some(c.to)))).map_err(RepoErr::Restore)
             }
             RepoCmd::Reset(c) => c.decide(s, deps).map(|e| (e, RepoOut::Reset(Some(c.to)))).map_err(RepoErr::Restore),
+            RepoCmd::RestoreAccess(c) => {
+                c.decide(s).map(|e| (e.clone(), RepoOut::RestoreAccess(e.len()))).map_err(RepoErr::RestoreAccess)
+            }
         }
     }
     fn replay(&self, events: &[RepoEvent]) -> RepoOut {
@@ -3173,6 +3191,7 @@ impl Command for RepoCmd {
             RepoCmd::Gc(_) => RepoOut::Gc,
             RepoCmd::Restore(c) => RepoOut::Restore(c.replay(events)),
             RepoCmd::Reset(c) => RepoOut::Reset(c.replay(events)),
+            RepoCmd::RestoreAccess(_) => RepoOut::RestoreAccess(events.len()),
         }
     }
     /// An issue command without its `render`, the reply the leader renders from its `&Acked`, which no event stores:

@@ -1182,6 +1182,7 @@ dependencies = [
  "futures-util",
  "graftyard-fold",
  "graftyard-git",
+ "graftyard-identity",
  "graftyard-raft",
  "graftyard-release",
  "graftyard-types",

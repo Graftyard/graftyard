@@ -19,6 +19,8 @@ C = 'cli/src/restore.rs'
 M = 'crates/release/src/restore.rs'
 TC = ['cargo', 'test', '-q', '-p', 'graftyard', '--bin', 'graftyard', 'revocations_past_the_cutoff']
 TM = ['cargo', 'test', '-q', '-p', 'graftyard-release', '--lib', 'a_manifest_verifies_only']
+G = 'crates/git/src/restore_access.rs'
+TG = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'deploy_keys', 'a_restore_removes_collaborators']
 MUTANTS = [
     ("a jti revoked after the cutoff is not revoked again", C,
      '                        TokensEvent::JtiRevoked { jti, exp } => TokensOp::RevokeJti { jti: *jti, exp: *exp },\n',
@@ -35,6 +37,10 @@ MUTANTS = [
      '        out.extend_from_slice(&0u32.to_be_bytes());\n        for (c, d) in self.reapply.iter().take(0) {', TM),
     ("the digest does not bind where one command ends", M,
      '        h.update((c.len() as u32).to_be_bytes());\n', '', TM),
+    ("F385: a collaborator lowered and then raised past the cutoff is re-applied at the raise", C,
+     '                            *l = (*l).min(permission);\n', '                            *l = permission;\n', TC),
+    ("F385: the restore's re-apply raises a collaborator above the cutoff's permission", G,
+     '                    if to.is_some_and(|t| t >= now) {', '                    if to.is_some_and(|t| t == now) {', TG),
 ]
 
 if __name__ == '__main__':

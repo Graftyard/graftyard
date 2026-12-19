@@ -34,4 +34,5 @@ worker.workspace = true
 
 [dev-dependencies]
 futures-executor = "0.3"
+graftyard-identity = { path = "../../crates/identity" }
 smallvec.workspace = true

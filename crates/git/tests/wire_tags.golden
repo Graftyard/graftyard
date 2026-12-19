@@ -1199,3 +1199,6 @@ git::actions_access::AccessLevel 0 None 00
 git::actions_access::AccessLevel 1 User 01
 git::actions_access::AccessLevel 2 Organization 02
 git::actions_access::AccessLevel 3 Enterprise 03
+git::restore_access::RestoreAccess 0 Collaborator 000200
+git::restore_access::RestoreAccess 1 DeployKey 010101010101010101010101010101010101010101010101010101010101010101
+git::restore_access::RestoreAccessErr 0 Forbidden 00

@@ -61,6 +61,7 @@ pub mod queue_consumer;
 pub mod refs;
 pub mod repair;
 pub mod repo;
+pub mod restore_access;
 pub mod run_checks;
 pub mod search;
 pub mod secrets;

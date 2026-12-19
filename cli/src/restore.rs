@@ -42,6 +42,7 @@ use graftyard_vault::restore::{PackNeed, Plan, plan};
 use graftyard_vault::{STATE_KEY, VaultState};
 use serde_json::{Value, json};
 
+use graftyard_git::repo::RepoEvent;
 use graftyard_identity::email::EmailEvent;
 use graftyard_identity::email::Secret;
 use graftyard_identity::factors::FactorEvent;
@@ -514,6 +515,9 @@ fn bytes_of(cmds: &[String]) -> Vec<Vec<u8>> {
 /// the keys and client secrets every record past the cutoff kept; then each OAuth app the same way, by client id, with
 /// its client secrets. On `Identity`, after the per-event commands, a password change past the cutoff sets the password
 /// to `!restore`, which no password verifies, so the account resets it: the change may be the owner's or an attacker's.
+/// On `Repo`, one `RestoreAccess` (repository format 32.71, F385) with each deploy key deleted past the cutoff and
+/// each outside collaborator at the lowest permission a row past the cutoff gave it; the restored fold's `decide`
+/// removes or lowers only what it still holds above that.
 ///
 /// A row past the cutoff that does not decode fails the restore, since it may hold a revocation.
 pub fn reapply(p: &Plan) -> Res<BTreeMap<ChainId, Vec<String>>> {
@@ -691,11 +695,40 @@ pub fn reapply(p: &Plan) -> Res<BTreeMap<ChainId, Vec<String>>> {
                 }
                 ops.into_iter().map(|op| serde_json::to_string(&IdentityCmd { cred: OP, op }).expect("json")).collect()
             }
-            // Nothing is re-applied on the other chains. `Repo` and `RepoMeta`: a collaborator's removal past the
-            // cutoff is not, because the repository chain's commands need a user credential and the operator holds
-            // none (LR-3's open finding). `Actions`: a runner's deletion past the cutoff is not either. `Network`
-            // records forks only and `Ids` id blocks, neither of which revokes anything. `Release` is not restored:
-            // the restore genesis carries the customer's current `Keys` and no `LifeboatAdd`.
+            // F385: an outside collaborator removed or lowered past the cutoff, and a deploy key deleted, as one
+            // operator `RestoreAccess` (repository format 32.71): each collaborator at the lowest permission any row
+            // past the cutoff gave it, and each deleted key. The restored fold decides what moves: `decide` lowers only
+            // a collaborator it holds above that and deletes only a key it holds, so an add or a raise past the cutoff,
+            // and a chain whose rows start from a snapshot, need nothing here. A `RepoMeta` chain holds no such rows.
+            ChainId::Repo(_) => {
+                use graftyard_git::restore_access::{RestoreAccess, RestoreAccessCmd};
+                let mut low = BTreeMap::<AccountId, Option<graftyard_identity::RepoPermission>>::new();
+                let mut keys = BTreeSet::new();
+                for ev in after::<RepoEvent>(c, cp)? {
+                    match ev {
+                        RepoEvent::Collaborator { who, permission } => {
+                            let l = low.entry(who).or_insert(permission);
+                            *l = (*l).min(permission);
+                        }
+                        RepoEvent::DeployKey { fingerprint, record: None, .. } => {
+                            keys.insert(fingerprint);
+                        }
+                        _ => {}
+                    }
+                }
+                let mut ops: Vec<RestoreAccess> =
+                    keys.into_iter().map(|fingerprint| RestoreAccess::DeployKey { fingerprint }).collect();
+                ops.extend(low.into_iter().map(|(who, to)| RestoreAccess::Collaborator { who, to }));
+                if ops.is_empty() {
+                    continue;
+                }
+                let cmd = graftyard_git::repo::RepoCmd::RestoreAccess(RestoreAccessCmd { cred: OP, ops });
+                vec![serde_json::to_string(&cmd).expect("json")]
+            }
+            // Nothing is re-applied on the other chains. `RepoMeta` holds no access rows. `Actions`: a runner's
+            // deletion past the cutoff is not. `Network` records forks only and `Ids` id blocks, neither of which
+            // revokes anything. `Release` is not restored: the restore genesis carries the customer's current `Keys`
+            // and no `LifeboatAdd`.
             _ => continue,
         };
         out.entry(*c).or_default().extend(cmds);
@@ -1774,7 +1807,39 @@ mod tests {
                 ],
             ),
         );
+        // repo:50 past the cutoff (F385): collaborator 61 removed, 62 lowered from Admin to Read, 63 removed and
+        // re-added at Write, 64 added and 65 raised, and a deploy key deleted; one `RestoreAccess` carries the lowest
+        // permission each row gave and the key, and the restored fold decides what moves.
+        let repo50 = ChainId::Repo(RepoId(DbId(50)));
+        let collab = |w: i64, p| RepoEvent::Collaborator { who: AccountId(DbId(w)), permission: p };
+        let rr = |i, evs| ev::<RepoEvent>(i, 200_000 + i, 0x20, evs);
+        use graftyard_identity::RepoPermission::{Admin, Read, Write};
+        p.chains.insert(
+            repo50,
+            cp(
+                vec![row(1, 1)],
+                vec![
+                    rr(2, vec![collab(61, None), collab(62, Some(Read))]),
+                    rr(3, vec![collab(63, None)]),
+                    rr(4, vec![collab(63, Some(Write)), collab(64, Some(Write)), collab(65, Some(Admin))]),
+                    rr(5, vec![RepoEvent::DeployKey { fingerprint: Fingerprint([7; 32]), record: None, actor: None }]),
+                ],
+            ),
+        );
         let again = reapply(&p).unwrap();
+        let ra: Value = serde_json::from_str(&again[&repo50][0]).unwrap();
+        assert_eq!(again[&repo50].len(), 1);
+        assert_eq!(
+            ra,
+            json!({ "restoreAccess": { "cred": { "account": null, "key": null }, "ops": [
+                { "DeployKey": { "fingerprint": ([7u8; 32]) } },
+                { "Collaborator": { "who": 61, "to": null } },
+                { "Collaborator": { "who": 62, "to": "Read" } },
+                { "Collaborator": { "who": 63, "to": null } },
+                { "Collaborator": { "who": 64, "to": "Write" } },
+                { "Collaborator": { "who": 65, "to": "Admin" } },
+            ] } })
+        );
         let parsed = |c: ChainId| -> Vec<Value> {
             again[&c].iter().map(|s| serde_json::from_str::<Value>(s).unwrap()["op"].clone()).collect()
         };
@@ -1828,11 +1893,11 @@ mod tests {
         let mut all = again.clone();
         all.insert(t0, rotation(&p, Timestamp(300), &new, Kid(4)).unwrap());
         let m = manifest(&p, InstallId(Ulid(42)), Timestamp(300), vec![], &all, PAGE_BYTES).unwrap();
-        for c in [t0, t5, org, id31] {
+        for c in [t0, t5, org, id31, repo50] {
             assert!(m.reapplies(c, &bytes_of(&all[&c])), "{c}");
         }
         assert!(!m.reapplies(t5, &bytes_of(&again[&org])));
-        assert_eq!(m.reapply.len(), 4);
+        assert_eq!(m.reapply.len(), 5);
     }
 
     /// LR-3: what the rows past the cutoff took away stays away, against each chain's state at the cutoff. `Names`: a

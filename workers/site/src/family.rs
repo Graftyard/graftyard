@@ -970,6 +970,8 @@ impl Family for Repo {
             git::deploy_keys::REPO_FORMAT_DEPLOY_KEYS,
             // F90: the Actions access level's row and command (`decisions/DECISIONS.md`, "`actions-access`").
             git::actions_access::REPO_FORMAT_ACTIONS_ACCESS,
+            // F385: a restore's re-applied collaborator and deploy key removals, which only `restore apply` sends.
+            git::restore_access::REPO_FORMAT_RESTORE_ACCESS,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).
@@ -1449,6 +1451,7 @@ impl Family for Repo {
             git::repo::RepoOut::Gc => json!({ "Gc": true }),
             git::repo::RepoOut::Restore(to) => json!({ "Restore": to.map(|i| i.0) }),
             git::repo::RepoOut::Reset(to) => json!({ "Reset": to.map(|i| i.0) }),
+            git::repo::RepoOut::RestoreAccess(n) => json!({ "RestoreAccess": n }),
             git::repo::RepoOut::Issue(o) => {
                 let m0 = crate::split::mark();
                 // `leader-render`: a first send's render carries no owner `Authz`; the entry's dependency fills it.
@@ -1524,6 +1527,7 @@ impl Family for Repo {
             RepoErr::RunChecks(e) => json!({ "err": format!("{e:?}"), "status": 503 }),
             // M7-WP17: `graft-ops` reads the refusal (`crate::repair`).
             RepoErr::Restore(e) => json!({ "err": format!("{e:?}"), "restore": e, "status": 409 }),
+            RepoErr::RestoreAccess(e) => json!({ "err": format!("{e:?}"), "status": 403 }),
             RepoErr::Issue { err, render } => {
                 let reply = serde_json::from_value::<graftyard_api::hosted::Render>(render.clone())
                     .map(|r| graftyard_api::hosted::render_err(&r, err))

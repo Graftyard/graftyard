@@ -27,7 +27,9 @@
       repository takes a write. Step 4: the `jti` revoked after the cutoff is revoked again; `tokens:0` holds keys 1
       and 2 retired at the cutoff and the new key apply wrote, not the source's key 3; the late SSH key is gone from
       `tokens:7` and from `GET /user/keys` under the PAT, which lists the kept one; the late GPG key and address stay
-      removed, re-applied by `RestoreRemove` with the seed's removal (F311); and the edge refuses re-apply
+      removed, re-applied by `RestoreRemove` with the seed's removal (F311); the first vault repository's collaborator
+      removed after the cutoff stays removed and the one lowered stays lowered, by one `RestoreAccess` (F385), while
+      the one raised keeps its permission at the cutoff; and the edge refuses re-apply
       commands that are not the manifest's. Step 5: every chain but the held one answered `opened`, takes the write
       after its restore, and refuses a gated write no longer; a rerun's re-apply commands joined their first rows (the
       index after them is the one `gated` saw). Exits 1 on any failure.
@@ -426,6 +428,8 @@ def repos(bed, out, plan, rep, judge):
         if lead is None:
             continue
         follower = next(s for s in (0, 1, 2) if s != lead)
+        if w.get("collaborators"):
+            collaborators(bed, chain, w, lead, rep, judge)
         if "snapshot" in w:
             snapshot(bed, chain, w, lead, rep[chain], judge)
         else:
@@ -443,6 +447,29 @@ def repos(bed, out, plan, rep, judge):
             judge("ok" in (body.get("done") or {}), f"{chain}: a write after the restore commits ({body.get('done') or body})")
         st = bed.call(lead, f"{chain}#1#f{lead}", "/status")["body"]
         judge(st.get("commit", 0) >= w["index"], f"{chain}: the leader serves at commit {st.get('commit')}")
+
+
+# `RepoPermission`'s postcard tags, lowest first (`crates/identity/src/authz.rs`).
+PERMISSIONS = ["Read", "Triage", "Write", "Maintain", "Admin"]
+
+
+def collaborators(bed, chain, w, lead, rep, judge):
+    """F385: apply re-applied, as one operator `RestoreAccess`, the collaborator removal and lowering the source made
+    past the cutoff, and not its raise; the restored rows read the result (`collaborator` rows, the access read)."""
+    want = w["collaborators"]
+    cmds = [json.loads(c) for c in rep["reapply"].get(chain, [])]
+    ops = [o for c in cmds for o in c.get("restoreAccess", {}).get("ops", [])]
+    judge(len(cmds) == 1 and cmds[0]["restoreAccess"]["cred"] == OPERATOR and ops == [
+        {"Collaborator": {"who": 201, "to": None}}, {"Collaborator": {"who": 202, "to": "Read"}},
+        {"Collaborator": {"who": 203, "to": "Admin"}}], f"{chain}: apply re-applies the collaborators' changes ({ops})")
+    v = bed.read(chain, lead, {"rows": {"access": True}}).get("value") or {}
+    rows = (json.loads(v) if isinstance(v, str) else v).get("core") or []
+    got = {}
+    for table, key, cols in rows:
+        if table == "collaborator":
+            got[str(key[0]["Int"])] = PERMISSIONS[bytes(cols[0]["Blob"])[0]]
+    judge(got == {k: v for k, v in want.items() if v is not None},
+          f"{chain}: the removed collaborator is gone, the lowered one reads Read and the raised one its Read at the cutoff ({got})")
 
 
 def snapshot(bed, chain, w, lead, answer, judge):

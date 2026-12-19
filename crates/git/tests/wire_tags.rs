@@ -398,6 +398,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         id::RestoreRemove,
         // M8-WP4 (F90, `REPO_FORMAT_ACTIONS_ACCESS`): inside `RepoEvent::ActionsAccess` and `IssueOp::SetActionsAccess`.
         git::actions_access::AccessLevel,
+        // F385 (`REPO_FORMAT_RESTORE_ACCESS`): inside `RepoCmd::RestoreAccess`, and its refusal.
+        git::restore_access::RestoreAccess, git::restore_access::RestoreAccessErr,
     }
 }
 

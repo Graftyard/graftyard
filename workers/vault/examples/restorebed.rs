@@ -14,6 +14,9 @@
 //! rule 6 is stripped too, and the plan is stuck with no snapshot past it. `out` also names its `to`,
 //! each row's hex, and both tiers' fold digests after entry 7, the source's fold at the cutoff.
 //!
+//! `repo` also carries F385's collaborators: three rows before the cutoff and one entry a minute past it that removes
+//! the first, lowers the second and raises the third; `out` names what the restored rows must read.
+//!
 //!     cargo run -q -p graftyard-vault --example restorebed -- <vault dir> <at ms> <repo> <held repo> <snap repo> \
 //!         <out.json>
 
@@ -59,7 +62,7 @@ fn main() {
             (0..=n).map(|k| (format!("PACK {k} of repo {id}, as pushed").into_bytes(), !(missing && k == 1))).collect();
         let mut rows: Vec<LogEntry<RepoEvent>> = vec![bootstrap(chain, &record).unwrap()];
         // Term 1 holds only the bootstrap entry: the first leader's term 2 opens with `Noop`.
-        let next = |rows: &Vec<LogEntry<RepoEvent>>, body| {
+        let next_at = |rows: &Vec<LogEntry<RepoEvent>>, body, at: u64| {
             let prev = rows.last().unwrap();
             LogEntry {
                 term: Term(2),
@@ -73,6 +76,7 @@ fn main() {
                 body,
             }
         };
+        let next = |rows: &Vec<LogEntry<RepoEvent>>, body| next_at(rows, body, at);
         rows.push(next(&rows, EntryBody::Noop));
         let mut planted = Vec::new();
         for (k, (bytes, kept)) in packs.iter().enumerate() {
@@ -101,6 +105,23 @@ fn main() {
                 "inVault": kept,
             }));
         }
+        // F385, on `repo` alone: three outside collaborators before the cutoff, and a minute after it the first
+        // removed, the second lowered to Read and the third raised to Admin. The restore keeps the rows at the cutoff
+        // and re-applies the removal and the lowering, not the raise.
+        let index = rows.len();
+        let mut collaborators = json!(null);
+        if !missing {
+            let c = |w: i64, p| RepoEvent::Collaborator { who: AccountId(DbId(w)), permission: p };
+            use graftyard_identity::RepoPermission::{Admin, Read};
+            rows.push(next(
+                &rows,
+                EntryBody::Events(vec![c(201, Some(Admin)), c(202, Some(Admin)), c(203, Some(Read))]),
+            ));
+            let late = EntryBody::Events(vec![c(201, None), c(202, Some(Read)), c(203, Some(Admin))]);
+            rows.push(next_at(&rows, late, at + 60_000));
+            collaborators = json!({ "201": null, "202": "Read", "203": "Read" });
+        }
+        let index = if missing { index } else { index + 1 };
         let stored: Vec<Vec<u8>> = rows.iter().map(codec::to_bytes).collect();
         let mut page = Vec::new();
         for row in &stored {
@@ -111,10 +132,11 @@ fn main() {
             chain.to_string(),
             json!({
                 "repo": r.0.0,
-                "index": stored.len(),
+                "index": index,
                 "held": missing,
-                "rows": stored.iter().map(|b| sum(b).hex()).collect::<Vec<_>>(),
+                "rows": stored[..index].iter().map(|b| sum(b).hex()).collect::<Vec<_>>(),
                 "packs": planted,
+                "collaborators": collaborators,
             }),
         );
     }

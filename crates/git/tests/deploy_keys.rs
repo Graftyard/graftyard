@@ -196,3 +196,62 @@ fn only_an_admin_sets_a_private_repositorys_actions_access_level() {
     assert_eq!(level(&*w.fold().core), AccessLevel::Organization);
     agree(&mut w);
 }
+
+/// F385: a restore's `RestoreAccess` (32.71), the operator's only, removes an outside collaborator and lowers another
+/// as the source's rows past the cutoff did, deletes a deploy key, never raises a permission, writes nothing for a row
+/// already gone or a rerun, and is refused under a user's credential; the entries verify in 32.71 alone.
+#[test]
+fn a_restore_removes_collaborators_and_deploy_keys_again() {
+    use graftyard_git::issue_ops::collaborator;
+    use graftyard_git::restore_access::{REPO_FORMAT_RESTORE_ACCESS, RestoreAccess, RestoreAccessCmd};
+    use graftyard_identity::RepoPermission::{Admin, Read, Write};
+    let mut w = World::new();
+    let (who, ann, bob, cyd) = (|n| AccountId(DbId(n)), 201, 202, 203);
+    w.record_in(
+        REPO_FORMAT_DEPLOY_KEYS,
+        vec![
+            RepoEvent::Collaborator { who: who(ann), permission: Some(Admin) },
+            RepoEvent::Collaborator { who: who(bob), permission: Some(Admin) },
+            RepoEvent::Collaborator { who: who(cyd), permission: Some(Read) },
+        ],
+    );
+    let (k, fp) = key(9);
+    claim(&mut w, fp, OWNER, REPO);
+    assert_eq!(
+        out(
+            &mut w,
+            user(OWNER),
+            IssueOp::AddDeployKey { fingerprint: fp, key: k, title: "d".into(), read_only: false }
+        ),
+        Ok(IssueOut::Created)
+    );
+    let ops = vec![
+        RestoreAccess::DeployKey { fingerprint: fp },
+        RestoreAccess::Collaborator { who: who(ann), to: None },
+        RestoreAccess::Collaborator { who: who(bob), to: Some(Write) },
+        // Raised past the cutoff: the restored Read stays Read.
+        RestoreAccess::Collaborator { who: who(cyd), to: Some(Admin) },
+        // Added past the cutoff: no row, nothing to remove.
+        RestoreAccess::Collaborator { who: who(204), to: Some(Write) },
+    ];
+    let own = CredentialShard { account: Some(AccountId(DbId(OWNER))), key: None };
+    let as_user = RestoreAccessCmd { cred: own, ops: ops.clone() };
+    assert!(matches!(w.commit(RepoCmd::RestoreAccess(as_user)), Err(RepoErr::RestoreAccess(_))), "the owner's own");
+    let cmd = RepoCmd::RestoreAccess(RestoreAccessCmd { cred: CredentialShard::NONE, ops });
+    assert_eq!(w.commit(cmd.clone()), Ok(RepoOut::RestoreAccess(3)));
+    let f = w.fold();
+    assert_eq!(collaborator(&*f.core, who(ann)), None);
+    assert_eq!(collaborator(&*f.core, who(bob)), Some(Write));
+    assert_eq!(collaborator(&*f.core, who(cyd)), Some(Read));
+    assert_eq!(collaborator(&*f.core, who(204)), None);
+    assert!(deploy_keys(&*f.core).is_empty());
+    assert_eq!(w.commit(cmd), Ok(RepoOut::RestoreAccess(0)), "a rerun writes nothing");
+    let l = w.repo.leader();
+    let last = w.repo.members[l.0 as usize]
+        .log()
+        .iter()
+        .rev()
+        .find(|e| matches!(e.body, graftyard_raft::EntryBody::Events(_)));
+    assert_eq!(last.map(|e| e.format), Some(REPO_FORMAT_RESTORE_ACCESS));
+    agree(&mut w);
+}
