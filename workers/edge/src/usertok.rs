@@ -260,6 +260,10 @@ pub fn classic_need(method: &Method, segs: &[&str]) -> Option<Need> {
         }
         // A write to a repository: `public_repo` or `repo`; a private one also needs `repo` to be seen at all.
         (_, ["repos", _, _, ..]) if !read => need(&["public_repo", "repo"], "rest/repos/repos"),
+        // An App installation's repositories: `repo` [doc: GHES 3.22, "Add a repository to an app installation"].
+        (Method::Put | Method::Delete, ["user", "installations", _, "repositories", _]) => {
+            need(&["repo"], "rest/apps/installations")
+        }
         // M7-WP14: SCIM's setup user's scope, or `admin:enterprise` as GHES also takes [doc: GHES 3.22, "Configuring
         // SCIM provisioning to manage users"].
         (_, ["scim", "v2", "enterprises", ..]) => {

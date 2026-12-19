@@ -37,7 +37,7 @@ use crate::{
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
     AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28, AUTHZ_FORMAT_V29, AUTHZ_FORMAT_V30,
-    AUTHZ_FORMAT_V31, AUTHZ_FORMAT_V32, AUTHZ_FORMAT_V33,
+    AUTHZ_FORMAT_V31, AUTHZ_FORMAT_V32, AUTHZ_FORMAT_V33, AUTHZ_FORMAT_V34,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2227,6 +2227,16 @@ pub enum AuthzOp {
         setup_on_update: bool,
         request_oauth_on_install: bool,
     },
+    // ---- F62 group 7, format 34 ----
+    /// The installations settings page's install and its repository edits: `Install`'s row and rules, plus GHES's
+    /// owner-side refusals. A private App (`AppRecord.public` false) installs only on the account that owns it
+    /// (`NotOwnApp`), and an App already installed on this owner under another id is `Taken`. Its refusals are its own
+    /// op's, which no entry before it holds, so committed history replays unchanged.
+    InstallApp {
+        id: InstallationId,
+        row: InstallationRow,
+        app_owner: AccountId,
+    },
 }
 
 /// The reason a self-service delete's tombstone records.
@@ -2660,6 +2670,12 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
                 &(description, homepage, setup_url, setup_on_update, request_oauth_on_install),
             );
         }
+        AuthzOp::InstallApp { id, row, app_owner } => {
+            e.u8(66);
+            enc::db(&mut e, id.0);
+            installation_row(&mut e, row);
+            enc::account(&mut e, *app_owner);
+        }
     }
 }
 
@@ -2718,7 +2734,7 @@ impl AuthzCmd {
             }
             // The Actions App's installation follows no route and reads no record (`check_install`).
             AuthzOp::Install { row, .. } if row.app == crate::stateless::ACTIONS_APP => {}
-            AuthzOp::Install { id, app_owner, .. } => {
+            AuthzOp::Install { id, app_owner, .. } | AuthzOp::InstallApp { id, app_owner, .. } => {
                 d.push(ChainId::Names(name_shard(&NameKey::Installation(*id))));
                 if fold.owner != Some(*app_owner) {
                     d.push(ChainId::Authz(*app_owner));
@@ -2867,13 +2883,16 @@ impl AuthzCmd {
     /// An installation follows its commit point: the id's `Names` route names this App and owner. Its permissions
     /// are within the App's record, on `app_owner`'s chain (this one, or a dependency read once per entry).
     fn check_install(&self, s: &AuthzScratch<'_>, deps: &[(ChainId, IdentityDep)]) -> Result<(), AuthzErr> {
-        let AuthzOp::Install { id, row, app_owner } = &self.op else { return Ok(()) };
+        let (AuthzOp::Install { id, row, app_owner } | AuthzOp::InstallApp { id, row, app_owner }) = &self.op else {
+            return Ok(());
+        };
+        let page = matches!(self.op, AuthzOp::InstallApp { .. });
         let owner = s.owner().ok_or(AuthzErr::NotOpened)?;
         // The Actions App: only its own installation on this owner, with its one row. It has no route on `Names`, so
         // no token request reaches it, and no record, so its permissions are `actions_row`'s. Every other App's
         // installation id is one `Ids` assigned, which is positive, so neither can take the other's.
         if row.app == crate::stateless::ACTIONS_APP || crate::stateless::is_actions_installation(*id) {
-            let ok = *id == crate::stateless::actions_installation(owner) && *row == actions_row();
+            let ok = !page && *id == crate::stateless::actions_installation(owner) && *row == actions_row();
             return if ok { Ok(()) } else { Err(AuthzErr::BadRecord) };
         }
         let read = |chain: ChainId| {
@@ -2898,6 +2917,16 @@ impl AuthzCmd {
         let record = record.ok_or(AuthzErr::NoApp)?;
         if !row.permissions.within(&record.permissions) {
             return Err(AuthzErr::BadRecord);
+        }
+        if page {
+            // GHES: a private App installs only on its owner, and an App once per account.
+            if !record.public && *app_owner != owner {
+                return Err(AuthzErr::NotOwnApp);
+            }
+            let live = |st: &InstallationState| st.row.as_ref().is_some_and(|r| r.app == row.app);
+            if s.installations.entries().any(|(i, st)| i != id && live(st)) {
+                return Err(AuthzErr::Taken);
+            }
         }
         Ok(())
     }
@@ -3572,7 +3601,7 @@ impl AuthzCmd {
                 }
                 _ => Err(AuthzErr::NoRepo),
             },
-            AuthzOp::Install { id, row, .. } => {
+            AuthzOp::Install { id, row, .. } | AuthzOp::InstallApp { id, row, .. } => {
                 let prev =
                     s.installation(*id).cloned().unwrap_or(InstallationState { row: None, not_before: Timestamp(0) });
                 if prev.row.as_ref() == Some(row) {
@@ -3930,6 +3959,7 @@ impl Command for AuthzCmd {
             AuthzOp::PutOAuthAppPage { .. } => AUTHZ_FORMAT_V31,
             AuthzOp::DeleteOwnAccount { .. } => AUTHZ_FORMAT_V32,
             AuthzOp::PutAppPage { .. } => AUTHZ_FORMAT_V33,
+            AuthzOp::InstallApp { .. } => AUTHZ_FORMAT_V34,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,

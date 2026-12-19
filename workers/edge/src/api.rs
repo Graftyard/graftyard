@@ -1187,6 +1187,10 @@ async fn route(c: &Ctx<'_>, req: &mut Request, host: &Host, e: Endpoint<'_>, m: 
         if let Some(r) = crate::activity::route(c, req, host, &segs, &query).await? {
             return Ok(r);
         }
+        // F62 group 7 (`crate::installs`): only once Authz 0x12.34 is enabled; 404 as before otherwise.
+        if let Some(r) = crate::installs::rest_route(c, req, &segs, &query).await? {
+            return Ok(r);
+        }
         // M7-WP6's `rest:migrations`: only where exports are on (`GRAFTYARD_MIGRATIONS`); 404 as before otherwise.
         if crate::migrations::ours(&method, &segs) && crate::migrations::served(c.env) {
             return Box::pin(crate::migrations::route(c, req, &segs, &query)).await;

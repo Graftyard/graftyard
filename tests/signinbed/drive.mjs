@@ -41,6 +41,11 @@
 //      homepage and events without a hook refused) and deletes it (its JWT stops and the name is free again);
 //   6j. F387: one step-up WebAuthn assertion from a key with no counter proves one factor change, not a second;
 //      F388: `DELETE /_t/ui/login/session` signs out the session in use, and a token is refused;
+//   6k. F62: installations, under a session for the page's routes: soutsider installs smember's public App on its own
+//      account on one repository (a PAT, smember's private App, a second install and an empty selection are refused),
+//      lists it through GET /user/installations and its repositories, cannot drop the last repository, switches to
+//      all, mints an installation token with the App's key for that installation (the bed's `graft-ops` stand-in signs
+//      a fake token, so the check is the grant the edge sends), and uninstalls (a mint then answers 404); GET /apps/{slug} hides a private App from anyone but its owner; smember finds none of it;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -794,6 +799,61 @@ const other = await ui("GET", "settings/security", { cookie: c2 });
 const outAgain = await ui("DELETE", "login/session", { cookie: c1 });
 check(c1 && c2 && outByPat.status === 403 && outNow.status === 204 && cleared && afterOut.status === 401 && other.status === 200 && outAgain.status === 401,
   `F388: sign out: by PAT ${outByPat.status}, the session ${outNow.status} (cookie cleared ${cleared}), it after ${afterOut.status}, another session ${other.status}, again ${outAgain.status}`);
+
+// ---- 6k. F62: installations ----
+// smember registers a public App with a key; soutsider installs it on its own account, configures and uninstalls it.
+const inName = `Bed Public ${Date.now().toString(36)}`;
+const inMade = await ui("POST", "settings/apps", { cookie: m.cookie, body: { ...gaManifest, name: inName, public: true,
+  permissions: { contents: "read", metadata: "read" } } });
+const inSlug = inMade.json?.slug;
+const inApp = (await ui("GET", `settings/apps/${inSlug}`, { cookie: m.cookie })).json ?? {};
+const inPem = (await ui("POST", `settings/apps/${inSlug}/keys`, { cookie: m.cookie })).json?.pem ?? "";
+const inBody = (slug, selection, ids) => ({ app_slug: slug, account: "soutsider", repository_selection: selection, repository_ids: ids });
+const inErr = (r) => `${r.status} ${r.json?.errors?.[0]?.field}:${r.json?.errors?.[0]?.code}`;
+const [inByPat, inPrivate, inEmpty] = [
+  await ui("POST", "settings/installations", { pat: pats[OUTSIDER], body: inBody(inSlug, "selected", [MINE]) }),
+  await ui("POST", "settings/installations", { cookie: tc, body: inBody(gaSlug, "all", []) }),
+  await ui("POST", "settings/installations", { cookie: tc, body: inBody(inSlug, "selected", []) })];
+const inMadeI = await ui("POST", "settings/installations", { cookie: tc, body: inBody(inSlug, "selected", [MINE]) });
+const inst = inMadeI.json ?? {};
+const inTwice = await ui("POST", "settings/installations", { cookie: tc, body: inBody(inSlug, "all", []) });
+check(inMade.status === 201 && inByPat.status === 403 && inErr(inPrivate) === "422 account:invalid"
+  && inErr(inEmpty) === "422 repositories:missing_field" && inMadeI.status === 201 && inst.app_slug === inSlug
+  && inst.account?.login === "soutsider" && inst.repository_selection === "selected" && inst.target_type === "User"
+  && inst.permissions?.contents === "read" && inErr(inTwice) === "422 account:already_exists",
+  `install: by PAT ${inByPat.status}, a private App ${inErr(inPrivate)}, no repositories ${inErr(inEmpty)}, made ${inMadeI.status} ${inst.repository_selection}, again ${inErr(inTwice)}`);
+const [inList, inListPat, inListOther] = [await http("GET", "/api/v3/user/installations", { cookie: tc }),
+  await http("GET", "/api/v3/user/installations", { pat: pats[OUTSIDER] }),
+  await http("GET", "/api/v3/user/installations", { cookie: m.cookie })];
+const inRepos = await http("GET", `/api/v3/user/installations/${inst.id}/repositories`, { cookie: tc });
+const inReposOther = await http("GET", `/api/v3/user/installations/${inst.id}/repositories`, { cookie: m.cookie });
+const has = (r) => r.json?.installations?.some?.((i) => i.id === inst.id);
+check(inList.status === 200 && has(inList) && inList.json?.total_count >= 1 && has(inListPat) && !has(inListOther)
+  && inRepos.status === 200 && inRepos.json?.total_count === 1 && inRepos.json?.repository_selection === "selected"
+  && inRepos.json?.repositories?.[0]?.full_name === "soutsider/mine" && inReposOther.status === 404,
+  `lists: session ${inList.status} ${has(inList)}, PAT ${has(inListPat)}, smember ${has(inListOther)}; repositories ${inRepos.status} ${inRepos.json?.repositories?.[0]?.full_name}, smember ${inReposOther.status}`);
+const repoPath = `/api/v3/user/installations/${inst.id}/repositories/${MINE}`;
+const inLast = await http("DELETE", repoPath, { cookie: tc });
+const inAll = await ui("PATCH", `settings/installations/${inst.id}`, { cookie: tc, body: { repository_selection: "all" } });
+const inFromAll = await http("DELETE", repoPath, { cookie: tc });
+const inAdd = await http("PUT", repoPath, { cookie: tc });
+check(inLast.status === 422 && inAll.status === 200 && inAll.json?.repository_selection === "all" && inFromAll.status === 422
+  && inAdd.status === 204,
+  `configure: last repository ${inLast.status}, to all ${inAll.status} ${inAll.json?.repository_selection}, drop from all ${inFromAll.status}, add ${inAdd.status}`);
+const inMint = () => http("POST", `/api/v3/app/installations/${inst.id}/access_tokens`, { pat: gaJwt(inPem, inApp.id), body: {} });
+const inTok = await inMint();
+const [inSlugAnon, inPrivAnon, inPrivOwner] = [await http("GET", `/api/v3/apps/${inSlug}`),
+  await http("GET", `/api/v3/apps/${gaSlug}`), await http("GET", `/api/v3/apps/${gaSlug}`, { pat: pats[MEMBER] })];
+check(inTok.status === 201 && inTok.json?.token === `ghs_bed_${inst.id}_${inApp.id}` && inTok.json?.repository_selection === "all"
+  && inTok.json?.permissions?.contents === "read" && inSlugAnon.status === 200
+  && inSlugAnon.json?.slug === inSlug && inSlugAnon.json?.owner?.login === "smember" && inPrivAnon.status === 404
+  && inPrivOwner.status === 200,
+  `token: ${inTok.status} ${inTok.json?.repository_selection} contents:${inTok.json?.permissions?.contents}; GET /apps/{slug} ${inSlugAnon.status}, a private App anonymously ${inPrivAnon.status}, to its owner ${inPrivOwner.status}`);
+const inDelOther = await ui("DELETE", `settings/installations/${inst.id}`, { cookie: m.cookie });
+const inDel = await ui("DELETE", `settings/installations/${inst.id}`, { cookie: tc });
+const [inAfter, inMintAfter] = [await http("GET", "/api/v3/user/installations", { cookie: tc }), await inMint()];
+check(inDelOther.status === 404 && inDel.status === 204 && !has(inAfter) && inMintAfter.status === 404,
+  `uninstall: by smember ${inDelOther.status}, by soutsider ${inDel.status}, listed after ${has(inAfter)}, a mint after ${inMintAfter.status}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });
