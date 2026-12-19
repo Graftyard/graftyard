@@ -748,3 +748,18 @@ LR-3's review of `design/threat-model.md` is an internal adversarial review by a
 > "Accept the 3.3 s first write and file the idle-read follow-up"
 
 F302's 2 s line for the first write after idle is not a launch gate. The operator accepts the time M8-WP2 step 2b measured on graft-m4a with `colo-resolve` deployed: after 300 s with no request, a write on a new edge isolate takes 3.3 s at the client at the median and 8.1 s at p90, and a warm isolate 2.1 to 2.9 s (`tests/m8/results/m8-wp2-step2b-m4a.md`). Keeping groups awake to meet the line, $751 to $2,493 a month at 50 developers and $22,903 to $75,996 at 2,000, is declined. The cause left, `auth` and `resolve` each reading a group idle for minutes in 1.2 to 2.2 s, is a post-launch follow-up (`decisions/OPEN-QUESTIONS.md`, F397), not a launch item.
+
+### Operator decision, 2026-12-19, the production install shares the test account
+
+> "Share account."
+
+M8-WP9's production install runs in the existing Cloudflare account "Graftyard", beside the test installs, under its own script prefix, instead of in a new install account. `graftyard.dev` stays where it is, so there is no zone or registrar move and no Pro overlap, and `ssh.graftyard.dev`'s Spectrum app moves its Worker origin from graft-m3f's edge to production's. The production vault uses the existing vault account (`CLOUDFLARE_VAULT_ACCOUNT_ID`), which stays separate from the install account as the design requires.
+
+What this accepts: every account-scoped fault of a test row reaches production too. That includes an abuse action, a leaked or revoked account token, the shared container quota, and a bad account setting (`design/DESIGN.md`, "Tradeoffs accepted", one install account per install). The lead's guardrails:
+
+- Every teardown and sweep refuses the production prefix.
+- A test row's container load leaves production's quota room.
+- Production's spend counts toward the account's $180 stop and $200 limit.
+- No test row deploys to production's scripts, zone host or Spectrum app.
+
+Moving production to its own account later is the zone move M8-WP9's first plan priced.
