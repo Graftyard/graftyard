@@ -1,6 +1,6 @@
 # M8-WP5: LR-5's first half on graft-m3f, a stopped feed pages
 
-**The page reached the destination within its bound, but twice.** On 2026-12-19, graft-m3f's export feed was held at 06:10:03Z. Site 0 wrote `PAGE site 0: export feed stopped: no round claimed for 140 s` 128 s later. graft-ops' pager delivered it to the hook at 214 s, inside the 5-minute line, and delivered it again at 274 s. That second delivery is F296's at-least-once duplicate, which the lead ruled acceptable and PagerDuty's `dedup_key` absorbs. The feed wrote again 32 s after the release with no cron. Teardown read back clean. The row cost under $0.01. The plan is `m8-wp5-lr5-plan.md`; the drill on the production install, LR-5's second half, waits for M8-WP9.
+**First half passed (the lead's ruling, 2026-12-19): the page reached the destination within its bound. It was delivered twice, which is F296's at-least-once delivery and does not fail this row.** On 2026-12-19, graft-m3f's export feed was held at 06:10:03Z. Site 0 wrote `PAGE site 0: export feed stopped: no round claimed for 140 s` 128 s later. graft-ops' pager delivered it to the hook at 214 s, inside the 5-minute line, and delivered it again at 274 s. That second delivery is F296's at-least-once duplicate, which the lead ruled acceptable and PagerDuty's `dedup_key` absorbs. The feed wrote again 32 s after the release with no cron. Teardown read back clean. The row cost under $0.01. The plan is `m8-wp5-lr5-plan.md`; the drill on the production install, LR-5's second half, waits for M8-WP9.
 
 ## Pass lines
 
@@ -37,7 +37,7 @@ One self-tearing chain, `tests/m8/wp5/lr5.sh`, from main `05c41ffb9` as an orb s
 5. **Row.**
    - A write at 06:09:17Z, then `export/000029961009/0000000000` at 06:09:51Z, so the feed was live.
    - `/_bed/feed?hold=1` at 06:10:03Z, six minutes watched with `wrangler tail` on site a and on the hook, and `hold=0` at 06:16:03Z.
-   - The writes were `POST /repos/m3-member/g32-223006/issues`, which answered 404 (both times). `GET` on the same repository's issues answered 200, and a label create answered 201. The feed's rounds and probes still wrote objects, so the row did not depend on the write. The 404 is not explained here.
+   - The writes were `POST /repos/m3-member/g32-223006/issues`, which answered 404 (both times). `GET` on the same repository's issues answered 200, and a label create answered 201. The feed's rounds and probes still wrote objects, so the row did not depend on the write. The 404 is explained in `decisions/OPEN-QUESTIONS.md`, F396. The REST issue create is served only once format 32.29 is enabled, and m3f's edge does not enable it.
 6. **Teardown.**
    - Hold 0; ops schedules `[]`, and ops rolled back to `3ed6e453` with `wrangler versions deploy`.
    - The token was revoked, the three secrets were deleted, and the hook Worker was deleted.
