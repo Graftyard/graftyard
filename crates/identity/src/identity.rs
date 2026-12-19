@@ -87,6 +87,11 @@ pub const IDENTITY_FORMAT_V13: Format = Format { family: 0x14, version: 13 };
 /// login is refused. Its refusals are its own op's, which no earlier entry holds. The edge sends it for every OIDC
 /// sign-in, so an install signs in by OIDC only once `FormatsEnable` enabled it.
 pub const IDENTITY_FORMAT_V14: Format = Format { family: 0x14, version: 14 };
+/// F62: `IdentityOp::ListToken`, a personal access token listed with what the token settings page shows beyond its
+/// title: its last eight characters and its description, and the entry's time as its creation
+/// (`crate::factors::TokenRows`). Its refusals are its own op's, which no earlier entry holds, so committed history
+/// replays unchanged. The edge sends it only once `FormatsEnable` enabled it, and `AddCredential` before.
+pub const IDENTITY_FORMAT_V15: Format = Format { family: 0x14, version: 15 };
 
 /// The audit log keeps this many entries in the fold; the archive keeps them all [guess].
 pub const AUDIT_KEEP: usize = 1_000;
@@ -213,7 +218,23 @@ pub enum IdentityEvent {
         id: WebSessionId,
         hash: [u8; 32],
     },
+    /// Format 0x14.15 (F62): a listed personal access token's page facts, in the entry that lists it.
+    TokenListed {
+        hash: [u8; 32],
+        meta: TokenMeta,
+    },
 }
+
+/// What the token settings page shows of a personal access token beyond its title (F62). Never the token itself:
+/// eight characters of a 36-character secret and checksum, as GitHub shows `token_last_eight`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenMeta {
+    pub last_eight: Box<str>,
+    pub description: Box<str>,
+}
+
+/// The longest description `ListToken` takes [guess: a sentence or two].
+pub const TOKEN_DESCRIPTION_MAX: usize = 1_024;
 
 /// `design/AGENT-LAYER.md`, Shape, "graft-mcp": one approved MCP client in the user's `Identity` group. `id` is drawn
 /// by the edge and unique within the account; its wire form names the account too (`graftyard_api::mcp`), so the
@@ -484,6 +505,11 @@ impl Record for IdentityEvent {
                 e.u128(id.0.0);
                 e.0.extend_from_slice(hash);
             }
+            IdentityEvent::TokenListed { hash, meta } => {
+                e.u8(23);
+                e.0.extend_from_slice(hash);
+                token_meta(&mut e, meta);
+            }
             IdentityEvent::Session(s) => {
                 e.u8(5);
                 match s {
@@ -500,6 +526,11 @@ impl Record for IdentityEvent {
             }
         }
     }
+}
+
+fn token_meta(e: &mut Enc, m: &TokenMeta) {
+    e.str(&m.last_eight);
+    e.str(&m.description);
 }
 
 fn mcp_grant(e: &mut Enc, g: &McpGrant) {
@@ -656,6 +687,11 @@ impl IdentityFold {
         &self.more.more.more.more.more.more
     }
 
+    /// A listed token's page facts and when it was listed (format 0x14.15).
+    pub fn token_listing(&self, hash: &[u8; 32]) -> Option<&crate::factors::TokenListing> {
+        self.factors().more.more.more.tokens.get(hash)
+    }
+
     /// When a SAML session ends sooner than its cookie (format 0x14.10): its assertion's `SessionNotOnOrAfter`.
     pub fn session_until(&self, id: WebSessionId) -> Option<Timestamp> {
         self.factors().more.until.get(&id).copied()
@@ -716,6 +752,10 @@ impl IdentityFold {
             IdentityEvent::SessionHash { id, hash } => {
                 self.more.more.more.more.more.more.more.more.hashes.insert(*id, *hash);
             }
+            IdentityEvent::TokenListed { hash, meta } => {
+                let row = crate::factors::TokenListing { meta: meta.clone(), created: set.at };
+                self.more.more.more.more.more.more.more.more.more.tokens.insert(*hash, row);
+            }
             IdentityEvent::Record(r) => self.more.more.write(r, set),
             IdentityEvent::Email(ev) => self.more.more.more.more.write(ev, set.at),
             IdentityEvent::Gpg(ev) => self.more.more.more.more.more.write(ev),
@@ -727,8 +767,13 @@ impl IdentityFold {
             }
             IdentityEvent::Credential(CredentialEvent::Removed { credential }) => {
                 self.credentials.remove(credential);
-                if let CredentialRef::SshKey(fp) = credential {
-                    self.more.key_text.remove(fp);
+                match credential {
+                    CredentialRef::SshKey(fp) => {
+                        self.more.key_text.remove(fp);
+                    }
+                    CredentialRef::Token { hash, .. } => {
+                        self.more.more.more.more.more.more.more.more.more.tokens.remove(hash);
+                    }
                 }
             }
             IdentityEvent::KeyText { fingerprint, key } => {
@@ -812,6 +857,13 @@ impl Scratch for IdentityScratch<'_> {
                 if !f.sessions.contains_key(id) || f.factors().more.more.hashes.contains_key(id) =>
             {
                 Err(format!("{id:?} is not a listed session without a hash").into())
+            }
+            // Format 0x14.15: one listing, for a token this chain lists.
+            IdentityEvent::TokenListed { hash, .. }
+                if !f.credentials.keys().any(|c| matches!(c, CredentialRef::Token { hash: h, .. } if h == hash))
+                    || f.token_listing(hash).is_some() =>
+            {
+                Err("a token listing for a token not listed, or listed twice".into())
             }
             // A grant is created at generation 0, moves only one generation forward, and stays revoked.
             IdentityEvent::McpGrant { grant, revoked } => match f.grants().get(&grant.id) {
@@ -1074,6 +1126,14 @@ pub enum IdentityOp {
         install: AccountId,
         subject: Digest,
     },
+    // ---- format 0x14.15 (F62) ----
+    /// `AddCredential` for a personal access token the token settings page made, with its page facts
+    /// (`IdentityEvent::TokenListed`). A token already listed without them gets them; a repeat is a no-op.
+    ListToken {
+        credential: CredentialRef,
+        title: Box<str>,
+        meta: TokenMeta,
+    },
 }
 
 /// What `IdentityOp::RestoreRemove` removes. Wire tags: add variants at the end only.
@@ -1163,6 +1223,9 @@ pub enum IdentityErr {
     SoleAdmin,
     /// Format 0x14.10: the account is bound to another SAML subject.
     OtherSubject,
+    /// Format 0x14.15: a `ListToken` of an SSH key, or whose last eight are not eight letters and digits, or whose
+    /// description is longer than `TOKEN_DESCRIPTION_MAX`.
+    BadListing,
 }
 
 impl Record for IdentityCmd {
@@ -1345,6 +1408,12 @@ impl Record for IdentityCmd {
                 enc::account(&mut e, *install);
                 e.0.extend_from_slice(&subject.0);
             }
+            IdentityOp::ListToken { credential, title, meta } => {
+                e.u8(44);
+                credential_ref(&mut e, credential);
+                e.str(title);
+                token_meta(&mut e, meta);
+            }
         }
     }
 }
@@ -1374,7 +1443,12 @@ impl IdentityCmd {
             return IdentityCmd { cred: self.cred, op: (**op).clone() }.extra_deps(fold);
         }
         match (&self.op, account) {
-            (IdentityOp::AddCredential { credential, .. } | IdentityOp::RemoveCredential { credential }, _) => {
+            (
+                IdentityOp::AddCredential { credential, .. }
+                | IdentityOp::RemoveCredential { credential }
+                | IdentityOp::ListToken { credential, .. },
+                _,
+            ) => {
                 smallvec![ChainId::Tokens(credential.shard())]
             }
             (IdentityOp::AddKey { fingerprint, .. }, _) => smallvec![ChainId::Tokens(fingerprint_shard(fingerprint))],
@@ -1478,6 +1552,7 @@ impl Command for IdentityCmd {
             IdentityOp::RestoreRemove(_) => IDENTITY_FORMAT_V12,
             IdentityOp::SessionHashed { .. } => IDENTITY_FORMAT_V13,
             IdentityOp::OidcSignIn { .. } => IDENTITY_FORMAT_V14,
+            IdentityOp::ListToken { .. } => IDENTITY_FORMAT_V15,
             _ => IDENTITY_FORMAT,
         }
     }
@@ -1560,6 +1635,31 @@ impl Command for IdentityCmd {
                     return none();
                 }
                 one(IdentityEvent::Credential(CredentialEvent::Added { credential: *credential, title: title.clone() }))
+            }
+            IdentityOp::ListToken { credential, title, meta } => {
+                let CredentialRef::Token { hash, .. } = credential else { return Err(IdentityErr::BadListing) };
+                if meta.last_eight.len() != 8
+                    || !meta.last_eight.bytes().all(|b| b.is_ascii_alphanumeric())
+                    || meta.description.len() > TOKEN_DESCRIPTION_MAX
+                {
+                    return Err(IdentityErr::BadListing);
+                }
+                // As `AddCredential`: only a committed, live row of this account is listed.
+                let live = live_for(tokens_dep(deps, credential)?, credential, account);
+                if !live {
+                    return Err(IdentityErr::NotCommitted);
+                }
+                let mut evs = SmallVec::new();
+                if !f.credentials.contains_key(credential) {
+                    evs.push(IdentityEvent::Credential(CredentialEvent::Added {
+                        credential: *credential,
+                        title: title.clone(),
+                    }));
+                }
+                if f.token_listing(hash).is_none() {
+                    evs.push(IdentityEvent::TokenListed { hash: *hash, meta: meta.clone() });
+                }
+                Ok((evs, IdentityOut::Done))
             }
             IdentityOp::RemoveCredential { credential } => {
                 // Listed until its row is revoked or removed on `Tokens`, so the list never drops a live credential.

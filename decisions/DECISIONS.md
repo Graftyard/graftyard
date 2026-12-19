@@ -17840,6 +17840,25 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 
 **Flip.** If R2 refuses parts of unequal size inside one upload in a way the tail does not cover, or an import's pack must stay uncommitted longer than `PACK_COMMIT_WINDOW`, place packs at a key the sweeper leaves until the step commits. If the import route serves other operator tools (R14), the upload call serves their files the same way.
 
+### `token-page`: the token settings page lists, makes, regenerates and deletes PATs from the rows that already exist, with Identity 0x14.15 for what only the page shows, 2026-12-19
+
+**Status.** M8-WP4, F62 group 1 (the lead's split in the F62 route decisions), built at $0: `/_t/ui/settings/tokens` and its `{id}` and `{id}/regenerate` routes on the edge (`workers/edge/src/usertok.rs`), and Identity 0x14.15 (`IDENTITY_FORMAT_V15`): `IdentityOp::ListToken` (wire tag 30), `IdentityEvent::TokenListed` (15), `IdentityErr::BadListing` (24). Rides the next site and edge day; not hosted. No new chain, store, Durable Object class, account or outside dependency.
+
+**Decision.** The list is the account's `Identity` credentials (kind `Pat` or `FineGrained`) joined with each one's `Tokens` row, which already holds the expiry, the classic scopes and a fine-grained token's owner, repositories and permissions. What no row held, the value's last eight characters, the description and a creation time, goes on the `Identity` chain beside the listing: `ListToken` is `AddCredential` plus `TokenListed { hash, meta }`, whose fold row (`TokenRows`, the trailing part of `SessionHashes`) takes the entry's time as `created_at` and goes with the listing on `RemoveCredential`. Regenerate stores a new token with the old one's settings and then revokes the old one, so the page never shows the account without the token. `last_used_at` is `null`.
+
+**Why.** The product web build answered 404 on the whole page (F62), and the page is how a user of the web UI makes a token for git and gh at all. Every fact but three was already stored; the three are the page's own.
+
+**Activation.** `ListToken` is a new op whose refusals no committed entry holds, so history replays unchanged; followers refuse a `TokenListed` for a token the chain does not list, or listed twice. The edge sends `ListToken` only once `FormatsEnable` enabled 0x14.15, and `AddCredential` before it, so a token made then lists with an empty last eight and the epoch until it is regenerated.
+
+**What it beat.**
+- **The last eight on the `Tokens` row:** a Tokens format bump on 3,072 chains and a row change for every stored token, for a fact only this page reads.
+- **Recording `last_used_at`:** a write on every authenticated request, or a sampled one that the page would show as wrong.
+- **Serving the page's "public repositories" choice as all repositories:** a token wider than the user asked for. It is refused 422 until `RepoScope` has a public-only reach.
+
+**Evidence.** [measured, native, $0] `crates/identity/tests/wp3.rs`, `a_page_token_is_listed_with_its_last_eight_and_its_history_replays`: `ListToken` needs a live row (`NotCommitted`), refuses an SSH key and a last eight that is not eight base62 characters (`BadListing`), gives a token listed by `AddCredential` its facts and keeps its title, keeps the first facts on a repeat, drops them on unlisting, and every entry verifies on a fresh follower. [measured, local workerd, $0] `tests/signinbed` section 6d through the edge's own wasm: the page refuses a PAT, makes a classic and a fine-grained token whose values authenticate, lists both with the right last eight, refuses a duplicate, blank, past, unknown-scope and foreign-owner token with GitHub's field and code, regenerates (the old value 401, the new 200, the settings kept) and deletes (another account's session 404, the value 401). `crates/git/tests/wire_tags.golden` gains three lines at the end of their enums and changes none.
+
+**Flip.** If GHES 3.22 is shown to record and show `last_used_at`, add it from a sampled write. If the token page moves to GHES's own REST, which has no PAT management routes in 3.22, drop these routes.
+
 ### `free-deleted-names`: a deleted repository's name is free at once, and its tombstone is kept by id, from Authz 0x12.30 on, 2026-12-19
 
 **Status.** M8-WP4 (F391), the lead's ruling of 2026-12-18, built at $0: Authz 0x12.30 (`AUTHZ_FORMAT_V30`), `AuthzOp::FreeingDeleted` (wire tag 62), `AuthzEvent::DeletedRepo` (35), `AuthzErr::NameTaken` (30). Rides the next site and edge day; not hosted. No new chain, store, Durable Object class, account or outside dependency.

@@ -168,10 +168,29 @@ crate::compat::tail_serde!(SessionRows {
 } more: SessionHashes);
 
 /// Format 0x14.13 (F374): the SHA-256 of each session's secret, which only its cookie carries, so a copy of the log
-/// names a session but cannot sign it in (`IdentityFold::session_live`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// names a session but cannot sign it in (`IdentityFold::session_live`). Then 0x14.15's `TokenRows` as a trailing
+/// part, so a fold with no token listing keeps 0x14.13's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionHashes {
     pub hashes: BTreeMap<crate::credential::WebSessionId, [u8; 32]>,
+    pub more: TokenRows,
+}
+
+crate::compat::tail_serde!(SessionHashes {
+    hashes: BTreeMap<crate::credential::WebSessionId, [u8; 32]>,
+} more: TokenRows);
+
+/// Format 0x14.15 (F62): each personal access token's page facts by its hash, dropped with its listing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenRows {
+    pub tokens: BTreeMap<[u8; 32], TokenListing>,
+}
+
+/// A token's page facts and its listing entry's time, which the page shows as its creation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenListing {
+    pub meta: crate::identity::TokenMeta,
+    pub created: Timestamp,
 }
 
 impl FactorRows {
