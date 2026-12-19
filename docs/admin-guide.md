@@ -479,4 +479,5 @@ These steps have no product tool today.
 | Step | Gap | Test installs use |
 | --- | --- | --- |
 | Rotating MCP and Insights App keys | `graftyard apps rotate` is not built (`build/BUILD-PLAN.md`, M8-WP12) | Nothing |
+| Security log past 30 days | The account security log (`/settings/security`) shows the last 30 days of events, the entries the members keep; GHES keeps 90. Older events are in the archive objects but no page reads them (F401) | Nothing |
 | Moving an owner's placement | `placement set <id>` writes only an owner's first record; a move needs `MovePlacement` and the move Workflow, which no operator tool starts | Nothing |
