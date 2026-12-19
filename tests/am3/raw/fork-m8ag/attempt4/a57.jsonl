@@ -1,0 +1,3 @@
+{"t":1797639264514,"reads":[{"status":200,"ms":689},{"status":200,"ms":932},{"status":200,"ms":674},{"status":200,"ms":853},{"status":200,"ms":759},{"status":200,"ms":873},{"status":200,"ms":697},{"status":200,"ms":902},{"status":200,"ms":537},{"status":200,"ms":551}]}
+{"t":1797639264524,"ms_sorted":[537,551,674,689,697,759,853,873,902,932]}
+{"t":1797639264524,"check":"10 of 10 release/errors reads 200 within GATE_READ_MS (5 s), max 932 ms","ok":true}

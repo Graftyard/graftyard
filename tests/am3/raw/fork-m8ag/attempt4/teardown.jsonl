@@ -1,0 +1,10 @@
+{"t":1797639330799,"delete":"m3-fork/fork-m8ag-a4-0000-stopped","status":404}
+{"t":1797639331207,"delete":"m3-fork/fork-m8ag-a4-0000-big","status":404}
+{"t":1797639332018,"delete":"m3-fork/fork-m8ag-a4-0000-big2","status":404}
+{"t":1797639333064,"delete":"m3org-agents/fork-m8ag-a4-0000","status":404}
+{"t":1797639335021,"delete":"m3org/fork-m8ag-a4-0000-x","status":404}
+{"t":1797639335592,"delete":"m3org/fork-m8ag-a4-0000-big","status":404}
+{"t":1797639335976,"delete":"m3org/fork-m8ag-a4-0000-big2","status":404}
+{"t":1797639339467,"delete":"m3org/fork-m8ag-a4-0000","status":204}
+{"t":1797639341180,"mode":"in_repo","was":"in_repo","status":200,"body":{"agents_enabled":true,"code_mode":false,"workspace":"in_repo","workspace_org":"m3org-agents"}}
+{"t":1797639341909,"policy":404}

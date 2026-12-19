@@ -1,17 +1,16 @@
 # M8-WP2 agents row on graft-m4a: F143 and A57
 
-**The row closed nothing. Three attempts failed on three harness faults, each a different one, and cost $0.22
-together against the $0.50 stop.** Attempt 2 did reach F143's real check: three `graftyard-agent[bot]` assignments in a fresh
-in-repo repository each created their task in 9.9 to 13.2 s, against 30 s. One of them came 75 s after the bot was
-unassigned. But the driver's check that the bot held no issue before that assignment read a filter the edge does not
-serve, so the verdict was FAIL and A57 never ran. Attempt 3 then could not create its repository, because attempt 2's
-deleted repository still held the name (F391, a GHES difference). A fourth attempt waits on the lead's GO.
+**Attempt 4 closed F143 and A57, at $0.36 for the row's four attempts against the $0.50 stop.** Three assignments of
+`graftyard-agent[bot]` in a fresh in-repo repository created their task in 13.1, 10.1 and 12.8 s, against 30 s, one of
+them 75 s after the bot was unassigned from every issue. Ten timed `GET release/errors` reads from the agents account
+answered 200 in 537 to 932 ms, against the gate's 5 s. Attempts 1 to 3 each failed on a different harness fault
+(below), and each fault is fixed on main.
 
 The row ran on 2026-12-18 under the lead's GO, on graft-m4a and the runner account with a $0.50 stop and no site or
 edge day. It ran `tests/am3/hosted/m8ag.sh`, fh10's chain with the lines `f143` and `a57` of `tests/am3/hosted/fork.mjs`.
-Both attempts tore down by prefix and read back clean: runner scripts `["graft-runners"]`, no `graft-agents-m4a-`
+Every attempt tore down by prefix and read back clean: runner scripts `["graft-runners"]`, no `graft-agents-m4a-`
 secret, bucket or container application, both Apps uninstalled from m3org, no shard container running. Raw output is
-in `tests/am3/raw/fork-m8ag/attempt{1,2,3}/` and `tests/am3/raw/kill-m8ag/attempt{1,2,3}/`.
+in `tests/am3/raw/fork-m8ag/attempt{1,2,3,4}/` and `tests/am3/raw/kill-m8ag/attempt{1,2,3,4}/`.
 
 ## Attempt 1: no harness image, $0.03
 
@@ -73,15 +72,25 @@ agents or shardkill script on the install account, no shard container running.
 
 The 422 is the product's, as designed: a deleted repository's name entry is `Deleted { repo, retain_until }`, and
 `free_for` (`crates/identity/src/authz.rs`) counts it taken for 90 days so an undelete can restore the name. GHES frees
-the name at delete. Filed as F391, for the lead's decision.
+the name at delete. Filed as F391; the lead ruled to match GHES, and WP4 builds it.
 
 The driver no longer depends on it: `fork-row.sh` takes `REPO_SUFFIX`, and each attempt names its repositories with
 its own suffix.
 
-## Next
+## Attempt 4: F143 and A57 pass, $0.36 in all
 
-A fourth attempt runs `state agents2 repo f143 a57` with `REPO_SUFFIX=-a4-<UTC time>`, after the lead's GO, within the
-remaining $0.28. No local bed drives these steps. The agents half needs the runner account's Containers, the Apps'
-webhooks and the install's edge, and `ctlboot` only boots the controller. So the dry pass is the driver's own checks:
-`node --check`, and the f143 assignee check run against `list_issues` natively (F390's test reads the same
-`assignees` an unassign leaves).
+00:00 to 00:17Z on 2026-12-19, from main `133b440dc` (F390's fix), the steps `state agents2 repo f143 a57` with
+`REPO_SUFFIX=-a4-0000` (the lead's GO). Every step exited 0.
+
+| Line | Check | Measured |
+| --- | --- | --- |
+| f143 | first assignment in a fresh repository (m3org/fork-m8ag-a4-0000) creates its task within 30 s | 13,060 ms |
+| f143 | the unassign answers 200, and the bot holds no issue (`assignees` read per issue) | 200; `[]`; then 75 s wait |
+| f143 | assignment right after the bot was unassigned from every issue, within 30 s | 10,126 ms |
+| f143 | an ordinary assignment, within 30 s | 12,779 ms |
+| a57 | 10 `GET release/errors` reads from the agents account, each 200 within `GATE_READ_MS` (5 s) | 10 of 10, 537 to 932 ms |
+
+Each task was cancelled with a 200 after its check. The teardown deleted the repository (204), the agents container
+application and three shard containers, and read back clean: runner account scripts `["graft-runners"]`, no bucket, no
+`graft-agents-m4a-` secret, container applications `["graft-runners-runnerbox"]` only, and no agents or shardkill
+script on the install account. The teardown's two `jq` errors are the same read-only line as in attempts 2 and 3.
