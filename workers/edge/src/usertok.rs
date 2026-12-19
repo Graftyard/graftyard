@@ -233,6 +233,12 @@ pub fn classic_need(method: &Method, segs: &[&str]) -> Option<Need> {
     const TEAMS: &str = "rest/teams/teams";
     const SECRETS: &str = "rest/actions/secrets";
     const VARIABLES: &str = "rest/actions/variables";
+    // `/repositories/{id}/...`, where a client lands after a rename's redirect (F408), asks what `/repos/{o}/{r}/...`
+    // asks.
+    if let ["repositories", _, tail @ ..] = segs {
+        let by_name: Vec<&str> = ["repos", "", ""].into_iter().chain(tail.iter().copied()).collect();
+        return classic_need(method, &by_name);
+    }
     let read = matches!(method, Method::Get | Method::Head);
     match (method, segs) {
         (Method::Delete, ["repos", _, _]) => need(&["delete_repo"], graftyard_api::repos::DOC_DELETE),
@@ -825,7 +831,7 @@ mod tests {
     /// The table against GHES 3.22's own sentences for the routes BF-88 sends, and what a narrower token may still do.
     #[test]
     fn each_route_asks_what_ghes_documents() {
-        let cases: [(Method, &str, Option<&[&str]>); 15] = [
+        let cases: [(Method, &str, Option<&[&str]>); 17] = [
             (Method::Get, "scim/v2/enterprises/e/Users", Some(&["scim:enterprise", "admin:enterprise"])),
             (Method::Delete, "scim/v2/enterprises/e/Users/9", Some(&["scim:enterprise", "admin:enterprise"])),
             (Method::Delete, "repos/o/r", Some(&["delete_repo"])),
@@ -841,6 +847,8 @@ mod tests {
             (Method::Get, "orgs/o/actions/secrets", Some(&["admin:org"])),
             (Method::Get, "orgs/o", None),
             (Method::Get, "user", None),
+            (Method::Delete, "repositories/7", Some(&["delete_repo"])),
+            (Method::Post, "repositories/7/issues", Some(&["public_repo", "repo"])),
         ];
         for (m, p, want) in cases {
             assert_eq!(classic_need(&m, &segs(p)).map(|n| n.scopes), want, "{m:?} {p}");

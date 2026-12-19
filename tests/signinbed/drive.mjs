@@ -32,7 +32,8 @@
 //      none of it;
 //   6h. F62: the account page's rename and delete, under a session only and after the current password (and a
 //      code once the account has a factor): a rename keeps the old name's repositories answering until another account
-//      claims the name, the old profile is gone at once, and the new name signs in; a delete takes the username and
+//      claims the name (the API redirects them to `/repositories/{id}`, 301 or 307, as a repository rename's old name;
+//      git serves them in place), the old profile is gone at once, and the new name signs in; a delete takes the username and
 //      the phrase, and the account's session and PAT stop;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
@@ -586,10 +587,22 @@ check(rnTotp.r.status === 200 && rc && rnByPat.status === 403 && errOf(rnNoPw) =
   `rename refusals: by PAT ${rnByPat.status}, no password ${errOf(rnNoPw)}, no code ${rnNoCode.status}, taken ${errOf(rnTaken)}, same ${errOf(rnSame)}`);
 const renamed = await rename({ login: "srenamed", current_password: PASSWORD, code: rnCodes[3] });
 await sleep(11_000); // past READ_CACHE, so no isolate answers from the old login's cached holder
-// The old path reaches the same repository (F408: 200 under the requested name, where GHES answers 301).
-const [oldRepo, newRepo, oldProfile, newProfile] = [await http("GET", "/api/v3/repos/srename/rmine", { pat: pats[RENAMER] }),
+// F408: the API answers the old path with GHES's redirect to `/repositories/{id}` (301 for a read, 307 for a write,
+// tail and query kept), which reads the same repository under its new name; an anonymous caller gets the private
+// repository's 404, not the redirect.
+const [oldRepo, oldIssues, oldWrite, oldAnon, byId, newRepo, oldProfile, newProfile] = [
+  await http("GET", "/api/v3/repos/srename/rmine", { pat: pats[RENAMER] }),
+  await http("GET", "/api/v3/repos/srename/rmine/issues?state=all", { pat: pats[RENAMER] }),
+  await http("POST", "/api/v3/repos/srename/rmine/issues", { pat: pats[RENAMER], body: { title: "t" } }),
+  await http("GET", "/api/v3/repos/srename/rmine"),
+  await http("GET", `/api/v3/repositories/${RMINE}`, { pat: pats[RENAMER] }),
   await http("GET", "/api/v3/repos/srenamed/rmine", { pat: pats[RENAMER] }),
   await http("GET", "/api/v3/users/srename"), await http("GET", "/api/v3/users/srenamed")];
+const loc = (r) => r.json?.url ?? "";
+const movedOk = oldRepo.status === 301 && oldRepo.json?.message === "Moved Permanently" && loc(oldRepo).endsWith(`/api/v3/repositories/${RMINE}`)
+  && oldIssues.status === 301 && loc(oldIssues).endsWith(`/repositories/${RMINE}/issues?state=all`)
+  && oldWrite.status === 307 && loc(oldWrite).endsWith(`/repositories/${RMINE}/issues`) && oldAnon.status === 404
+  && byId.status === 200 && byId.json?.full_name === "srenamed/rmine" && newRepo.status === 200;
 // git's advertisement under the old name reaches the repository as under the new one (this bed runs no git cache,
 // so both bodies are the shard's error; the status is the route's).
 const adv = (owner) => fetch(`${F}/${owner}/rmine.git/info/refs?service=git-upload-pack`, { headers: { "x-cw-host": "1",
@@ -598,17 +611,28 @@ const adv = (owner) => fetch(`${F}/${owner}/rmine.git/info/refs?service=git-uplo
 const [advOld, advNew] = [await adv("srename"), await adv("srenamed")];
 const newSign = await ui("POST", "login/session", { body: { login: "srenamed", password: PASSWORD } });
 const oldSign = await ui("POST", "login/session", { body: { login: "srename", password: PASSWORD } });
-check(renamed.status === 200 && renamed.json?.login === "srenamed" && oldRepo.status === 200 && oldRepo.json?.id === RMINE && newRepo.json?.id === RMINE
+check(renamed.status === 200 && renamed.json?.login === "srenamed" && movedOk
   && oldProfile.status === 404 && newProfile.status === 200 && newSign.status === 200 && newSign.json?.attempt && oldSign.status === 401
   && advOld === 200 && advNew === 200,
-  `rename: ${renamed.status} ${renamed.json?.login}, git advertisement old ${advOld} new ${advNew}, old repo path ${oldRepo.status} id ${oldRepo.json?.id === RMINE}, new ${newRepo.status}, old profile ${oldProfile.status}, new profile ${newProfile.status}, new login ${newSign.status}, old login ${oldSign.status}`);
+  `rename: ${renamed.status} ${renamed.json?.login}, git advertisement old ${advOld} new ${advNew}, old repo path ${oldRepo.status} ${loc(oldRepo)}, issues ${oldIssues.status} ${loc(oldIssues)}, write ${oldWrite.status}, anonymous ${oldAnon.status}, by id ${byId.status} ${byId.json?.full_name}, new ${newRepo.status}, old profile ${oldProfile.status}, new profile ${newProfile.status}, new login ${newSign.status}, old login ${oldSign.status}`);
+// A repository rename's `Alias` redirects the same way, and git serves it in place.
+await commit(`authz:${RENAMER}`, { RenameRepo: { from: "rmine", to: "rmine2" } });
+await sleep(11_000);
+const [aliasApi, aliasNew] = [await http("GET", "/api/v3/repos/srenamed/rmine", { pat: pats[RENAMER] }),
+  await http("GET", "/api/v3/repos/srenamed/rmine2", { pat: pats[RENAMER] })];
+const advRepo = (owner, name) => fetch(`${F}/${owner}/${name}.git/info/refs?service=git-upload-pack`, { headers: { "x-cw-host": "1",
+  "user-agent": "git/2.43", authorization: "Basic " + Buffer.from(`x:${pats[RENAMER]}`).toString("base64") } }).then((r) => r.status);
+const aliasGit = await advRepo("srenamed", "rmine");
+check(aliasApi.status === 301 && loc(aliasApi).endsWith(`/repositories/${RMINE}`) && aliasNew.status === 200
+  && aliasNew.json?.full_name === "srenamed/rmine2" && aliasGit === 200,
+  `repository rename: old name ${aliasApi.status} ${loc(aliasApi)}, new name ${aliasNew.status} ${aliasNew.json?.full_name}, git old name ${aliasGit}`);
 // sclaimer takes the freed name; the old repository path is then theirs, and 404.
 const cl = await signIn(CLAIMER);
 const reclaimed = await rename({ login: "srename", current_password: PASSWORD }, { cookie: cl.cookie });
 await sleep(11_000);
 const oldAfter = await http("GET", "/api/v3/repos/srename/rmine", { pat: pats[RENAMER] });
 const advAfter = await adv("srename");
-const newPath = await http("GET", "/api/v3/repos/srenamed/rmine", { pat: pats[RENAMER] });
+const newPath = await http("GET", "/api/v3/repos/srenamed/rmine2", { pat: pats[RENAMER] });
 check(reclaimed.status === 200 && reclaimed.json?.login === "srename" && oldAfter.status === 404 && advAfter === 404
   && newPath.status === 200,
   `the freed name claimed: ${reclaimed.status}, old repo path then ${oldAfter.status}, old git path ${advAfter}, new path ${newPath.status}`);

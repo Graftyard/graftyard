@@ -390,13 +390,33 @@ pub(crate) async fn resolve_on(
     repo: &str,
     linked: Option<&Repo>,
 ) -> Result<std::result::Result<Option<Repo>, String>> {
+    Ok(resolve_moved(c, owner, repo, linked).await?.map(|r| r.map(|(r, _)| r)))
+}
+
+/// `resolve_on`, with whether `owner/repo` is an old path of the repository (F408): a renamed repository's `Alias`, or
+/// its owner's former login (`owner_or_former`). REST answers such a path with a redirect to `/repositories/{id}`, as
+/// GHES does; git serves it in place (`research/wire-census.md` #23).
+pub(crate) async fn resolve_moved(
+    c: &Ctx<'_>,
+    owner: &str,
+    repo: &str,
+    linked: Option<&Repo>,
+) -> Result<std::result::Result<Option<(Repo, bool)>, String>> {
     let Ok(name) = RepoName::parse(repo) else { return Ok(Ok(None)) };
-    let guess = held_guess(owner).or_else(|| linked.map(|r| (r.owner, r.record.clone())));
+    let guess = held_guess(owner).or_else(|| linked.map(|r| ((r.owner, false), r.record.clone())));
     // Boxed: `chained` holds each read twice (its guessed and its fresh run), and inline in every caller's future it
     // took the edge past wasm's 1 MiB stack on every request (mt16's first edge, `beside`).
-    let r =
-        Box::pin(chained(guess, owner_or_former(c, owner), |a| placement(c, a), |a, r| named(c, a, r, &name))).await;
-    if let (Ok(Some(repo)), None) = (&r, c.chain.get()) {
+    let r = Box::pin(chained(
+        guess,
+        owner_or_former(c, owner),
+        |(a, _)| placement(c, a),
+        |(a, former), r| {
+            let name = &name;
+            async move { Ok(named(c, a, r, name).await?.map(|(repo, live)| (repo, former || !live))) }
+        },
+    ))
+    .await;
+    if let (Ok(Some((repo, _))), None) = (&r, c.chain.get()) {
         c.chain.set(Some(ChainId::Repo(repo.id)));
     }
     Ok(r)
@@ -431,10 +451,10 @@ where
 }
 
 /// This isolate's last login and `Placement` answers for `owner`, at any age: `resolve`'s guess.
-fn held_guess(owner: &str) -> Option<(AccountId, PlacementRecord)> {
+fn held_guess(owner: &str) -> Option<((AccountId, bool), PlacementRecord)> {
     let l = Login::parse(owner).ok()?;
     let account = rcache::last(&rcache::LOGINS, &l.key())?;
-    Some((account, rcache::last(&rcache::PLACEMENTS, &account)?))
+    Some(((account, false), rcache::last(&rcache::PLACEMENTS, &account)?))
 }
 
 /// Starts the read gate's access rows on `guessed` beside the front (`beside`).
@@ -584,31 +604,32 @@ where
     Ok(got.map(|(_, (_, t))| t))
 }
 
-/// The repository `name` on `account`'s `Authz` chain, found by `record`: `resolve`'s third read.
+/// The repository `name` on `account`'s `Authz` chain, found by `record`: `resolve`'s third read. With whether `name` is
+/// its live name, not a rename's `Alias`.
 async fn named(
     c: &Ctx<'_>,
     account: AccountId,
     record: PlacementRecord,
     name: &RepoName,
-) -> std::result::Result<Option<Repo>, String> {
+) -> std::result::Result<Option<(Repo, bool)>, String> {
     // A read-class request resolves the name in the owner's `Authz` fold, which its read gate needs anyway: from
     // `rcache` when one is at most `READ_CACHE` old, else one read that the gate then reuses. A name the fold does
     // not hold is read again fresh below, so a repository created since resolves at once.
     if c.read_class.get()
         && let Ok(Some(f)) = authz_read(c, account, &record).await
-        && let Some((r, _)) = graftyard_identity::AuthzRead::resolve(&f, &name.key())
+        && let Some((r, live)) = graftyard_identity::AuthzRead::resolve(&f, &name.key())
     {
-        return Ok(Some(Repo::new(r, account, record)));
+        return Ok(Some((Repo::new(r, account, record), live)));
     }
     // `write-authz-once`: an API write reads the owner's whole fold fresh here instead of the name alone, resolves the
     // name in it as the member's name read does (`AuthzRead::resolve`), and keeps it for its own authz stage.
     if c.owner_authz.borrow().is_some() {
         let Some(f) = authz_read_as(c, account, &record, false).await? else { return Ok(None) };
-        let found = graftyard_identity::AuthzRead::resolve(&f, &name.key()).map(|(r, _)| r);
+        let found = graftyard_identity::AuthzRead::resolve(&f, &name.key());
         if let Some(held) = c.owner_authz.borrow_mut().as_mut() {
             held.push((account, record.clone(), f));
         }
-        return Ok(found.map(|r| Repo::new(r, account, record)));
+        return Ok(found.map(|(r, live)| (Repo::new(r, account, record), live)));
     }
     let authz = ChainId::Authz(account);
     let b = c.bindings();
@@ -622,9 +643,11 @@ async fn named(
         Ok(None) => return Ok(None),
         Err(e) => return Err(e),
     };
+    // The member answers `live` beside the id (`family.rs`, the `repo` query).
+    let live = v.pointer("/value/repo/live").and_then(serde_json::Value::as_bool).unwrap_or(true);
     Ok(v.pointer("/value/repo/repo")
         .and_then(serde_json::Value::as_i64)
-        .map(|r| Repo::new(RepoId(DbId(r)), account, record)))
+        .map(|r| (Repo::new(RepoId(DbId(r)), account, record), live)))
 }
 
 /// A write's guess at `owner/repo` (`api::rest_repo`, `api::graphql_post`; `colo-resolve`), which a REST merge reads
@@ -660,7 +683,7 @@ fn put_guess(c: &Ctx<'_>, guess: Option<&Repo>, link: Option<&String>) {
 /// `owner/repo` from this isolate's login, `Placement` and `Authz` entries at any age (`rcache::last`): a guess.
 fn held_repo(owner: &str, repo: &str) -> Option<Repo> {
     let name = RepoName::parse(repo).ok()?;
-    let (account, record) = held_guess(owner)?;
+    let ((account, _), record) = held_guess(owner)?;
     let (id, _) = graftyard_identity::AuthzRead::resolve(&rcache::last(&rcache::AUTHZ, &account)?, &name.key())?;
     Some(Repo::new(id, account, record))
 }
@@ -2089,15 +2112,17 @@ pub(crate) async fn account_of(c: &Ctx<'_>, login: &str) -> std::result::Result<
 /// The account whose repositories `o/r` names under `login`: its holder, else (F62 group 5) the account that renamed
 /// away from it, as GHES keeps an old username's repository links and pushes working until someone claims the name
 /// (`design/SHARED.md`, "Names", Owner renames). Only repository routes follow a former name; `account_of` and so a
-/// profile do not. A former name is never cached: the next claim ends it at once.
-async fn owner_or_former(c: &Ctx<'_>, login: &str) -> std::result::Result<Option<AccountId>, String> {
+/// profile do not. A former name is never cached: the next claim ends it at once. With whether `login` is a former
+/// name, which REST redirects (F408).
+async fn owner_or_former(c: &Ctx<'_>, login: &str) -> std::result::Result<Option<(AccountId, bool)>, String> {
     if let Some(a) = account_of(c, login).await? {
-        return Ok(Some(a));
+        return Ok(Some((a, false)));
     }
     let Ok(l) = Login::parse(login) else { return Ok(None) };
     let row = system_read(c, ChainId::Names(name_shard(&NameKey::Login(l.key()))), json!({ "login": login })).await?;
     Ok(match serde_json::from_value::<Option<LoginRow>>(row["login"].clone()) {
-        Ok(Some(LoginRow::Former { account } | LoginRow::Claimed { account, .. })) => Some(account),
+        Ok(Some(LoginRow::Former { account })) => Some((account, true)),
+        Ok(Some(LoginRow::Claimed { account, .. })) => Some((account, false)),
         _ => None,
     })
 }

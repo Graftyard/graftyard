@@ -414,6 +414,7 @@ fn exactly_the_design_s_resources_get_the_field() {
     ];
     for (p, want) in yes {
         assert_eq!(resource_of(&format!("/repos/o/r/{p}")), Some(*want), "{p}");
+        assert_eq!(resource_of(&format!("/repositories/7/{p}")), Some(*want), "{p}");
     }
     for p in [
         "",

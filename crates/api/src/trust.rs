@@ -114,11 +114,13 @@ pub fn opted_in(accept: Option<&str>) -> bool {
     })
 }
 
-/// The resource a `/repos/{o}/{r}/...` REST path's 2xx body holds, from the routes of the pinned `ghes-3.22`
-/// description whose response is one of the trust resources or a list of them.
+/// The resource a `/repos/{o}/{r}/...` or `/repositories/{id}/...` REST path's 2xx body holds, from the routes of the
+/// pinned `ghes-3.22` description whose response is one of the trust resources or a list of them.
 pub fn resource_of(rest_path: &str) -> Option<Resource> {
-    let rest = rest_path.strip_prefix("/repos/")?;
-    let segs: Vec<&str> = rest.split('/').skip(2).collect();
+    let segs: Vec<&str> = match rest_path.strip_prefix("/repos/") {
+        Some(rest) => rest.split('/').skip(2).collect(),
+        None => rest_path.strip_prefix("/repositories/")?.split('/').skip(1).collect(),
+    };
     let num = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     use Resource as R;
     Some(match segs.as_slice() {
