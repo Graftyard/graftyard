@@ -21,8 +21,16 @@ each script once, and from `graftyard seal` on only `graft-ops` creates versions
   - `CLOUDFLARE_VAULT_API_TOKEN` on the vault account, and `CLOUDFLARE_RUNNER_API_TOKEN` on the runner account.
 - The customer key pair (`openssl genpkey -algorithm ed25519`), kept offline. Self-hosted also signs releases, so it
   holds the release key too. BYOC gets the vendor's release and intent public keys.
-- Terraform 1.7 or later, Node with Wrangler (`npm ci --prefix tests/m0`, then `npx --prefix tests/m0 wrangler`),
-  Docker, OpenSSL, `jq`, and `cargo build --release -p graftyard` (the CLI, `target/release/graftyard`).
+- Terraform 1.7 or later, Node 24 or later (CI runs 24) with Wrangler (`npm ci --prefix tests/m0`, then `npx
+  --prefix tests/m0 wrangler`), Docker, OpenSSL, `jq`, and `cargo build --release -p graftyard` (the CLI,
+  `target/release/graftyard`). Wrangler drives Docker for the image push, so the user running it needs the Docker
+  socket; where only `sudo docker` works, pass `--path-to-docker` a script that runs `sudo docker "$@"`.
+- The Node deploy tools (`workers/*/deploy.mjs`, `tests/m1/integ/deploy-edge.mjs`) have no `--help`: each prints a
+  one-line usage on a missing argument, and the flags this runbook gives are the ones a product install needs.
+- An install's first `graftyard install` creates every `Tokens` and `Names` shard's group, 4,096 Durable Object groups
+  across the three sites. It takes about 15 minutes, prints nothing until each family is done, and costs about $1.30 of
+  Durable Object writes once. LR-8's whole install, from Terraform to a first Actions job, used $1.86 of Workers,
+  Durable Objects and containers (`tests/m8/results/lr8.md`); the zone's Pro plan and Workers Paid are separate.
 
 Every name below (`<site a>`, `<edge>`, `<graft-ops>` and the rest) is a script name you choose. Start each with one
 prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy to find and remove.
@@ -43,11 +51,15 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
    `--image` below takes:
 
    ```
-   docker build -t <prefix>gitshard:1 containers/git
-   npx --prefix tests/m0 wrangler containers push <prefix>gitshard:1
-   docker inspect --format '{{join .RepoDigests "\n"}}' <prefix>gitshard:1 | grep registry.cloudflare.com/
+   I=registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/<prefix>gitshard:v1
+   docker build -t "$I" containers/git
+   npx --prefix tests/m0 wrangler containers push "$I"
+   docker inspect --format '{{join .RepoDigests "\n"}}' "$I" | grep registry.cloudflare.com/
    # registry.cloudflare.com/<account>/<prefix>gitshard@sha256:...
    ```
+
+   Tag with the full registry name and a tag that is not only digits: Wrangler 4.153 reads `<name>:1` as a host and
+   port and pushes to Docker Hub, which refuses with "insufficient_scope".
 
    An account holds one Secrets Store, which every install in it shares. Find its id with `npx --prefix tests/m0
    wrangler secrets-store store list --remote`; on an account with none, create one with `... store create
@@ -104,7 +116,11 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
    ```
 4. **Site scripts with the feed.** Run `node workers/site/deploy.mjs sites.json --anchor install.toml --image <image>
    --export-bucket <export bucket> --var GRAFTYARD_HOST=<host> --run-key <store id>/<prefix>run-service-key
-   --ssh-off`, with `--ssh` instead of `--ssh-off` and `--oidc` as the install uses them. Terraform already created
+   --ssh-off`, with `--ssh` instead of `--ssh-off` as the install uses SSH. For Actions ID tokens (`id-token: write`,
+   cloud OIDC), first write both `ActionsOidcKey` slots with `node deploy/actions-oidc/oidckey.mjs <store id> A
+   --sites sites.json` and again with `B --active A`, then add `--oidc <store id>`; the binding is final once sealed,
+   so an install that may ever want OIDC adds it now. The slot secrets are named `ACTIONS_OIDC_KEY_A` and `_B` with no
+   prefix, so one account holds one install's (`decisions/OPEN-QUESTIONS.md`, C25). Terraform already created
    the buckets, queues and the `expire7` rule, so the deploy tool finds them. It builds the site again, so it can
    take a few minutes. `graft-ops` does not exist yet, so after step 6 run the same command again with `--ops
    <graft-ops>` added. Every variable and binding here is final once sealed; see "What the seal checks".
@@ -122,15 +138,18 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
      --export-bucket <export bucket>      # and again with --ops <graft-ops> after step 6
    ```
 
-   `install` is safe to rerun. If it ends with a 503 "no member leads" for a few ranges, wait a minute and run it
-   again; it skips what committed. A self-hosted genesis names no vendor key (`Keys { vendor: None }`), and
+   `install` takes about 15 minutes here and prints nothing until it has created each family's groups. It is safe to
+   rerun, here and in step 8: if it ends with a 503 "no member leads" for a few ranges, or a call times out, wait a
+   minute and run it again; it skips what committed. A self-hosted genesis names no vendor key (`Keys { vendor: None }`), and
    `genesis` refuses `--vendor-key`. A BYOC genesis needs `--vendor-key`. The drain and executor keys go into the
    account's one Secrets Store as `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`, `<install>`
-   being install.toml's `install` in lower case, and no copy is kept.
+   being install.toml's `install` in lower case, and no copy is kept. These two names carry the install id, not your
+   prefix: remove them by that name at teardown.
 6. **`graft-front`, `graft-ops` and Workflows.**
    - Write `graft-ops`' secrets into the store, each as step 0 wrote the run-service key:
-     - `<prefix>deploy-token`: an account API token (dashboard, Manage Account, Account API Tokens) with only Workers
-       Scripts Edit, Containers Edit and Secrets Store Edit.
+     - `<prefix>deploy-token`: an account API token with only Workers Scripts Edit, Containers Edit and Secrets Store
+       Edit, made in the dashboard (Manage Account, Account API Tokens) or with `POST accounts/<id>/tokens`. Name
+       the token itself with your prefix too, so teardown finds it; the read token below is made the same way.
      - `<prefix>read-token`: an account API token with Workers R2 Storage Read, Account Analytics Read, Workers
        Scripts Read and Workers Containers Read. Without the last, the vCPU alarm's read pages a 403 every minute
        (OPEN-QUESTIONS F279).
@@ -174,13 +193,17 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
      `mcp.<host>`'s Workers Custom Domains, and from here on every `--edge` is `https://<host>`. Check it with `curl
      https://<host>/api/v3/meta`.
 7. **Operator-CLI resources.**
-   - `graftyard oidc bic-rule --zone <zone id> --host <host>`, then `graftyard oidc check --edge https://<host>`.
+   - `graftyard oidc bic-rule --zone <zone id> --host <host>`, then `graftyard oidc check --edge https://<host>`. The
+     rule takes a minute or so to apply, so a first check can still get Cloudflare's 403 page. A 503 from
+     `actions-run-service` means the sites have no `ActionsOidcKey` (step 4's `--oidc`), not the rule.
    - For SSH, `graftyard ssh spectrum --account <install account> --zone <zone id> --hostname ssh.<host> --edge
      <edge>` (optional; Enterprise or the Spectrum add-on).
    - `graftyard vault init --account <vault account> --key customer.key --release r0 --release-key release.pub
      --bucket <prefix>vault --script <prefix>vault --edge https://<host> [--status-token-file <file>]`, which reads
      `CLOUDFLARE_VAULT_API_TOKEN`, with R0's folder from step 8 (its `vault/` modules). Its bucket and script default
-     to `graft-vault`; name them with your prefix.
+     to `graft-vault`; name them with your prefix. `graft-ops` reads the vault's status only through its executor
+     file's `vault_status`, which is final at the seal. For vault paging, run `vault init` before step 6's `graft-ops`
+     deploy, or deploy `graft-ops` again with `vault_status` set before you build R0 and seal.
    - Hosted runners only: `graftyard runners init --account <runner account> ...` with `CLOUDFLARE_RUNNER_API_TOKEN`.
      Self-hosted runners need nothing here; a repository admin registers each with `graftyard runners register`
      (`docs/user-guide.md`, "Actions").

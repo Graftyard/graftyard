@@ -1,0 +1,56 @@
+SWEEP FAILED: 3 shard containers still running: [('graft-m8lr8-site-c-gitshard', 'git#2#net:131072'), ('graft-m8lr8-site-b-gitshard', 'git#1#net:131072'), ('graft-m8lr8-site-a-gitshard', 'git#0#net:131072')]
+{"torn_down": 3, "codes": {"000": 3}}
+shardkill deleted: True
+{"consumer_deleted":true}
+{"consumer_deleted":true}
+{"consumer_deleted":true}
+{"consumer_deleted":true}
+{"script":"graft-m8lr8-edge","deleted":true,"errors":[]}
+{"script":"graft-m8lr8-front","deleted":true,"errors":[]}
+{"script":"graft-m8lr8-ops","deleted":true,"errors":[]}
+{"script":"graft-m8lr8-site-a","deleted":true,"errors":[]}
+{"script":"graft-m8lr8-site-b","deleted":true,"errors":[]}
+{"script":"graft-m8lr8-site-c","deleted":true,"errors":[]}
+{"script":"graft-m8lr8-spare-wnam","deleted":true,"errors":[]}
+{"script":"graft-m8lr8-workflows","deleted":true,"errors":[]}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+{"container_app_deleted":true}
+Terminated                 curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$A$p" "$@"
+graft-m8lr8-export: {"emptied": 106, "refused": [], "left": 0}
+graft-m8lr8-export: {"bucket_delete": 200, "errors": []}
+graft-m8lr8-releases: {"emptied": 0, "refused": [], "left": 0}
+graft-m8lr8-releases: {"bucket_delete": 200, "errors": []}
+graft-m8lr8-site-a-packs: {"emptied": 16, "refused": [], "left": 0}
+graft-m8lr8-site-a-packs: {"bucket_delete": 200, "errors": []}
+graft-m8lr8-site-b-packs: {"emptied": 13, "refused": [], "left": 0}
+graft-m8lr8-site-b-packs: {"bucket_delete": 200, "errors": []}
+graft-m8lr8-site-c-packs: {"emptied": 7, "refused": [], "left": 0}
+graft-m8lr8-site-c-packs: {"bucket_delete": 200, "errors": []}
+graft-m8lr8-spare-wnam-packs: {"emptied": 0, "refused": [], "left": 0}
+graft-m8lr8-spare-wnam-packs: {"bucket_delete": 200, "errors": []}
+{"queue_deleted":true}
+{"queue_deleted":true}
+{"queue_deleted":true}
+{"queue_deleted":true}
+read-back graft-m8lr8: scripts [] containers ["graft-m8lr8-site-a-gitshard"] buckets [] queues [] 
+LEFT after the teardown of graft-m8lr8:
+  containers ["graft-m8lr8-site-a-gitshard"]
+{"workflow":"graft-m8lr8-workflows-moveexpire","deleted":true}
+{"workflow":"graft-m8lr8-workflows-movegroup","deleted":true}
+{"workflow":"graft-m8lr8-workflows-movecoordinator","deleted":true}
+{"ratelimit_entrypoint_deleted": 204}
+{"oidc_rule_deleted":true}
+{"secret":"graft-m8lr8-run-service-key","deleted":true}
+{"secret":"graftyard-01ma5t82nnsa2ktx9x4rnmzyay-drain-0","deleted":true}
+{"secret":"graftyard-01ma5t82nnsa2ktx9x4rnmzyay-executor-0","deleted":true}
+{"secret":"graft-m8lr8-deploy-token","deleted":true}
+{"secret":"graft-m8lr8-read-token","deleted":true}
+{"secret":"graft-m8lr8-wrap-key-a","deleted":true}
+{"secret":"graft-m8lr8-mint-key","deleted":true}
+{"token_deleted":true}
+{"token_deleted":true}
+{"account":"VAULT","script":"graft-m8lr8-vault","deleted":true}
+VAULT graft-m8lr8-vault: {"lock_clear": 200, "errors": []} {"emptied": 113, "refused": [], "left": 0} {"bucket_delete": 200, "errors": []}
+read-back: {"scripts":[],"containers":["graft-m8lr8-site-a-gitshard"],"buckets":[],"queues":[],"workflows":[],"domains":[],"tokens":[]}
+LEFT after LR-8's teardown

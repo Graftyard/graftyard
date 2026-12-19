@@ -143,7 +143,11 @@ install has them.
   a new 0600 file. `--owner-scope` registers it for all of the owner's repositories, which needs an owner admin. The
   runner takes one job; register again for the next. GHES's registration-token flow (`config.sh --url ... --token
   ...`) is not served; this route stands in for it.
-- Read runs with `gh api repos/{owner}/{repo}/actions/runs/{id}` and `.../jobs/{id}/logs`, and in the web app.
+- Read a run with `gh api repos/{owner}/{repo}/actions/runs/{id}`, its jobs with `.../runs/{id}/jobs`, and a job's
+  log with `.../jobs/{id}/logs`, and in the web app. GHES's run and workflow lists (`.../actions/runs`,
+  `.../actions/workflows`) answer 404; find a run's id from the commit's check runs (`gh api
+  repos/{owner}/{repo}/commits/{sha}/check-runs`), or, as a repository admin, from
+  `GET /api/graftyard/v1/repos/{owner}/{repo}/actions/runs`.
 - `upload-artifact@v4` and `download-artifact@v4` pinned by SHA fail until an org admin approves the pin map, as on
   GHES. `actions/attest-build-provenance` does not work, because its toolkit accepts only github.com issuers.
 - OIDC tokens for cloud providers come from `https://git.example.com/_services/token`.

@@ -1,0 +1,43 @@
+2026-12-19T00:04:05Z watchdog up: prefix graft-m8lr8, host git-lr8.graftyard.dev, stop $4, deadline 2026-12-19T22:00:00Z, since 2026-12-19T00:04:05Z
+2026-12-19T00:04:07Z spend $0
+2026-12-19T00:06:10Z spend $0
+2026-12-19T00:08:11Z spend $0
+2026-12-19T00:10:12Z spend $0
+2026-12-19T00:12:14Z spend $0
+2026-12-19T00:14:15Z spend $0
+2026-12-19T00:16:17Z spend $0
+2026-12-19T00:18:18Z spend $0
+2026-12-19T00:20:19Z spend $0
+2026-12-19T00:22:20Z spend $0
+2026-12-19T00:24:22Z spend $0
+2026-12-19T00:26:23Z spend $0
+2026-12-19T00:28:24Z spend $0
+2026-12-19T00:30:27Z spend $0
+2026-12-19T00:32:28Z spend $0
+2026-12-19T00:34:30Z spend $0
+2026-12-19T00:36:32Z spend $0
+2026-12-19T00:38:33Z spend $0
+2026-12-19T00:40:35Z spend $0.02
+2026-12-19T00:42:37Z spend $0.2
+2026-12-19T00:44:38Z spend $0.31
+2026-12-19T00:46:39Z spend $0.24
+2026-12-19T00:48:41Z spend $0.32
+2026-12-19T00:50:43Z spend $0.69
+2026-12-19T00:52:44Z spend $0.55
+2026-12-19T00:54:45Z spend $0.51
+2026-12-19T00:56:45Z spend $0.68
+2026-12-19T00:58:46Z spend $0.54
+2026-12-19T01:00:50Z spend $0.84
+2026-12-19T01:02:50Z spend $1.64
+2026-12-19T01:04:51Z spend $1.72
+2026-12-19T01:06:53Z spend $1.84
+2026-12-19T01:08:56Z spend $1.84
+2026-12-19T01:10:56Z watchdog up: prefix graft-m8lr8, host git-lr8.graftyard.dev, stop $4, deadline 2026-12-19T22:00:00Z, since 2026-12-19T00:04:05Z
+2026-12-19T01:10:58Z spend $1.86
+2026-12-19T01:10:58Z the run marked done; tear down now
+2026-12-19T01:10:58Z STOP: the run finished
+2026-12-19T01:22:22Z teardown exit 1: LEFT after LR-8's teardown
+2026-12-19T01:22:24Z watchdog up: prefix graft-m8lr8, host git-lr8.graftyard.dev, stop $4, deadline 2026-12-19T22:00:00Z, since 2026-12-19T00:04:05Z
+2026-12-19T01:22:26Z spend $0.01
+2026-12-19T01:22:26Z the run marked done; tear down now
+2026-12-19T01:22:26Z STOP: the run finished

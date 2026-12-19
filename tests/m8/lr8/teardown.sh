@@ -54,6 +54,11 @@ fi
 for t in $(acct "/tokens?per_page=50" | jq -r --arg p "$P" '.result[]? | select(.name | startswith($p)) | .id'); do
   acct "/tokens/$t" -X DELETE | jq -c '{token_deleted: .success}'
 done
+# The registry's images under the prefix (step 0's git shard image), which no other step removes.
+for img in $(npx --prefix tests/m0 wrangler containers images list 2>/dev/null | awk -v p="$P" 'index($1, p) == 1 {print $1 ":" $2}'); do
+  npx --prefix tests/m0 wrangler containers images delete "$img" 2>&1 | grep -q '^Deleted' \
+    && echo "{\"image_deleted\": \"$img\"}" || echo "{\"image_left\": \"$img\"}"
+done
 # The side accounts: scripts and buckets under the prefix (the vault's bucket has lock rules, cleared first).
 for side in VAULT RUNNER; do
   id=CLOUDFLARE_${side}_ACCOUNT_ID; tk=CLOUDFLARE_${side}_API_TOKEN

@@ -2613,6 +2613,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 | --- | --- | --- | --- |
 | LR-8 | Someone who has not seen the repository installs a self-hosted install from the docs alone, at about $2 | The install serves a push, a pull request and an Actions job | Any step needs knowledge the docs lack |
 
+**Status (2026-12-19).** The documents are on main: `docs/admin-guide.md`, `docs/runbook-413.md`, `docs/on-call.md`, `docs/ghes-migration.md` (not yet run on a real `ghe-migrator` archive, F253), `docs/user-guide.md`, and `docs/support-policy.md`, final from `FRAME.md`, "Operator decision, 2026-12-18, the version and support policy". **LR-8 passed** on graft-m8lr8 for $1.86 by the meter: a fresh-context tester working from `docs/` alone installed and sealed a self-hosted install and served a push, a pull request merged with gh, and an Actions job (`tests/m8/results/lr8.md`). Its eight doc gaps were fixed in the docs after the run, and the CLI's unbounded edge calls it found are F390, fixed. About $1.30 of the cost is the first `install`'s 4,096 Durable Object groups, which every new install pays once.
+
 ### M8-WP9. Production install and cutover
 
 **Build.** A production install on its own accounts with its vault and lifeboat. `ssh.graftyard.dev` moved off graft-m3f (R35). graft-m3f's unreachable repositories traced (F331, F355, F357, F358). Starts only on the operator's approval of a costed plan, since it runs continuously.

@@ -40,13 +40,16 @@ runbook assumes and corrects it where it lags the CLI.
 - A zone on Pro or higher for the install's host. The host may not be or end in `github.com`, `ghe.com`, or
   `localhost` (`design/SHARED.md`, "Hostnames and endpoints"). Pushes over the plan's body limit fail; see the
   [413 runbook](runbook-413.md).
-- One install per zone. `deploy/install/` owns the zone's rate limiting rules as a whole, and a Pro zone allows only
-  the two one install uses, so a second install's `terraform apply` would replace the first's rules
+- One install per zone. `deploy/install/` owns the zone's rate limiting rules as a whole: a zone has one
+  `http_ratelimit` ruleset, which Terraform names "graftyard rate limits" whatever your prefix, and a Pro zone allows
+  only the two rules one install uses, so a second install's `terraform apply` would replace the first's rules
   (`decisions/OPEN-QUESTIONS.md`, F370). Give each install its own zone.
+- About $2 of usage for the first install, most of it once: `graftyard install` creates 4,096 Durable Object groups
+  (`deploy/install/README.md`, "Before you start").
 - `CLOUDFLARE_API_TOKEN` (install account), `CLOUDFLARE_VAULT_API_TOKEN` (vault account) and, for hosted runners,
   `CLOUDFLARE_RUNNER_API_TOKEN`, each with the permissions `deploy/install/README.md`, "Before you start", lists, plus
   `CLOUDFLARE_ACCOUNT_ID` for the Node deploy tools.
-- Terraform 1.7 or later, Rust with `worker-build`, Node 24 with Wrangler (`npx --prefix tests/m0 wrangler`), Docker
+- Terraform 1.7 or later, Rust with `worker-build`, Node 24 or later with Wrangler (`npx --prefix tests/m0 wrangler`), Docker
   for the git shard image, Python 3, and `cargo build --release -p graftyard` for the CLI.
 
 ### The order
