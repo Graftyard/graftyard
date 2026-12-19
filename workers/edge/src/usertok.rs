@@ -493,7 +493,10 @@ async fn store_page_token(
     Ok((tok, text))
 }
 
-/// Revokes a page token and unlists it. Revoked first: the list never drops a live token.
+/// Revokes a page token and unlists it. Revoked first: the list never drops a live token. Each command has its own
+/// request id: regenerate commits the new token's `Store` and `ListToken` first, and a leader takes a second command
+/// under the same id as a retry of the first, so the old token's `Revoke` (on the same shard) or `RemoveCredential`
+/// never committed (`ident::commit_system_as`).
 async fn revoke_page_token(
     c: &Ctx<'_>,
     who: &Principal,
@@ -502,15 +505,15 @@ async fn revoke_page_token(
     kind: TokenKind,
 ) -> std::result::Result<(), Reply> {
     let chain = ChainId::Tokens(graftyard_identity::shard_of_hash(&hash));
-    let done = commit_system(c, chain, json!({ "cred": who.credential_shard(), "op": { "Revoke": { "hash": hash } } }))
-        .await?;
+    let revoke = json!({ "cred": who.credential_shard(), "op": { "Revoke": { "hash": hash } } });
+    let done = crate::ident::commit_system_as(c, chain, crate::mail::rid(), revoke).await?;
     if let Some(e) = crate::ident::refused(&done).filter(|e| e != "AlreadyRevoked" && e != "NoToken") {
         return Err(crate::api::unavailable(&format!("the revocation was refused: {e}")));
     }
     let cred = graftyard_identity::CredentialRef::Token { hash, kind };
     let unlist = json!({ "cred": who.credential_shard(), "op": { "RemoveCredential": { "credential": cred } } });
     // Revoked, so it authenticates nothing; the `Audit` finisher unlists it if this fails.
-    let _ = crate::ident::commit_owner(c, ChainId::Identity(me), me, unlist).await;
+    let _ = crate::ident::commit_owner_as(c, ChainId::Identity(me), me, crate::mail::rid(), unlist).await;
     Ok(())
 }
 
