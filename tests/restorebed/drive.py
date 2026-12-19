@@ -46,8 +46,8 @@ A = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 OPERATOR = {"account": None, "key": None}
 REPO, OWNER, OWNER2 = 900123, 4242, 4343
 # Three repositories on REPO's `Names` shard, restored from the vault with their packs: the second names a pack the
-# vault lacks; the third starts from a snapshot at 5 of both its tiers, its entries 3 and 5 held stripped
-# (`workers/vault/examples/restorebed.rs`, `restore-snapshot`).
+# vault lacks; the third starts from a snapshot at 5 of both its tiers, its entries 3 and 5 held stripped and its inline
+# entry 6, past the snapshot, held whole (`workers/vault/examples/restorebed.rs`, `restore-snapshot`, F352).
 REPOS = [900446, 900891, 900925]
 CHAINS = ["tokens:7", "ids", "tokens:0"]
 # What the source wrote that step 4 checks: each verifying key by kid, and the `jti` revoked after the cutoff.
@@ -446,7 +446,7 @@ def repos(bed, out, plan, rep, judge):
 
 
 def snapshot(bed, chain, w, lead, answer, judge):
-    """`restore-snapshot`: the chain whose rows start past a snapshot (entries 3 and 5 held stripped) installed both tiers
+    """`restore-snapshot`: the chain whose rows start past a snapshot (entries 3 and 5 held stripped, 6 whole) installed both tiers
     at `to` on every voter, then took rows `to`+1 to its index, which are the vault's byte for byte; each tier's fold
     digest at the index is the source's; and the CLI waited out the voters' install."""
     to, index = w["snapshot"]["to"], w["index"]

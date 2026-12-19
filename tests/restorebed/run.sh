@@ -9,8 +9,8 @@
 #      writes `entries/` pages (`drive.py source`). Beside them, three repository chains on that `Names` shard as the
 #      vault holds them (`workers/vault/examples/restorebed.rs`): one whose rows name a stored pack the vault holds, one
 #      whose rows name one it holds and one it lacks, and one that starts from a snapshot of both tiers at 5, built
-#      from the repository's own fold, its entries 3 and 5 held stripped (`restore-snapshot`), each with its `RepoOwner`
-#      row written before the cutoff.
+#      from the repository's own fold, its entries 3 and 5 held stripped and its inline entry 6, past the snapshot,
+#      whole (`restore-snapshot`, F352), each with its `RepoOwner` row written before the cutoff.
 #   2. The destination: a new install (`graftyard init`, its own customer key), a restore genesis naming the cutoff
 #      (`graftyard genesis --restore-from vault:bed --cutoff`), signed and installed through the edge's own build
 #      (workers/edge, test-faults) behind `front.mjs`, which must create no system chain itself. Then `graftyard restore

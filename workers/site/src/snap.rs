@@ -470,8 +470,11 @@ fn begin(
         // once (`slim_snapshot_due`, `seed_snapshot_due`).
         // A reset's `To` applied above the tier's last snapshot: no refold may replay it, so a snapshot after it is
         // due at once (`graftyard_git::repair::reset_snapshot_due`).
+        // A GC run covered entries past the tier's last snapshot: their inline keys wait for one (F352,
+        // `graftyard_git::gc::inline_snapshot_due`).
         if snapshot_due(last, m.applied, m.at, 0)
             || git::repair::reset_snapshot_due(core, last.map_or(Index(0), |l| l.0))
+            || git::gc::inline_snapshot_due(core, last.map_or(Index(0), |l| l.0))
             || (t == Tier::Metadata
                 && (git::split::slim_snapshot_due(core, &*store) || git::split::seed_snapshot_due(core)))
         {

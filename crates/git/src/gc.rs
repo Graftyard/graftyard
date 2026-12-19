@@ -484,6 +484,11 @@ pub struct GcRead {
     /// The last archived range's `to` (M7-WP15, F230): an `R2Key::Inline` of the chain above it names no archive yet.
     #[serde(default)]
     pub archived: Index,
+    /// F352: the newest index at which both tiers have a committed snapshot (`snapshotted`), 0 for none. An inline key
+    /// above it is not deleted, so a restore can start the chain past every entry GC stripped. An older member's
+    /// answer lacks it, which holds every inline delete.
+    #[serde(default)]
+    pub snapshotted: Index,
 }
 
 /// `None` before the first `Collect`.
@@ -500,7 +505,27 @@ pub fn read(core: &(impl Read + ?Sized)) -> Option<GcRead> {
         network: network_runs(core),
         confirmed: confirmed(core),
         archived: get_rec::<crate::pack::Archived>(core, "archived", &[]).map_or(Index(0), |a| a.to),
+        snapshotted: snapshotted(core),
     })
+}
+
+/// F352: the newest `to` at which both tiers have a committed snapshot, the start a whole-install restore and the
+/// vault's planner need past a stripped entry (`graftyard_vault::restore`, `installable`); 0 for none.
+pub fn snapshotted(core: &(impl Read + ?Sized)) -> Index {
+    use graftyard_types::Tier;
+    let meta: Vec<Index> = crate::tiers::snapshots(core, Tier::Metadata).into_iter().map(|(to, _, _)| to).collect();
+    crate::tiers::snapshots(core, Tier::Core)
+        .into_iter()
+        .map(|(to, _, _)| to)
+        .filter(|to| meta.contains(to))
+        .max()
+        .unwrap_or(Index(0))
+}
+
+/// F352: whether a kept GC run covers entries past a tier's newest snapshot (`newest`): their inline keys wait for a
+/// snapshot past them (`GcRead::inline_deletable`), so one is due now rather than at the next day boundary.
+pub fn inline_snapshot_due(core: &(impl Read + ?Sized), newest: Index) -> bool {
+    runs(core).iter().any(|r| r.covered > newest)
 }
 
 impl GcRead {
@@ -521,10 +546,15 @@ impl GcRead {
 
     /// Whether the sweeper may delete the inline pack an archive put under `R2Key::Inline` for entry `index` (M7-WP15,
     /// F230): as `deletable` for a stored pack that entry named, which no run keeps, so a run whose cover reaches the
-    /// entry and is `consumed_keep_ms` old.
+    /// entry and is `consumed_keep_ms` old. And only at or below `snapshotted` (F352): once a key goes, the vault holds
+    /// the entry stripped, and a restore can start the chain only from a snapshot of both tiers past it.
     pub fn inline_deletable(&self, index: Index, now: Timestamp) -> bool {
         let keep_ms = self.windows.consumed_keep_ms;
-        self.runs.iter().any(|r| !self.held(r.index) && index <= r.covered && now.0 >= r.at.0.saturating_add(keep_ms))
+        index <= self.snapshotted
+            && self
+                .runs
+                .iter()
+                .any(|r| !self.held(r.index) && index <= r.covered && now.0 >= r.at.0.saturating_add(keep_ms))
     }
 
     /// Whether the sweeper may delete pack `id` at `now`: a run that replaced it is `consumed_keep_ms` old. No shard

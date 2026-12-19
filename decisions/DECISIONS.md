@@ -16140,7 +16140,15 @@ stripped copy under a new locked prefix. No repository format, R number, class, 
   with `export::INLINE_GONE`, and bytes that fail their reference answer unavailable, never served. The importer and
   restore manifests take the rows the edge restored.
 - **Sweeper.** It deletes an `inline/` key when its index is at or below a guarded run's `covered`, the run is
-  `consumed_keep_ms` old and not held (`GcRead::inline_deletable`), the rule for a covered pushed pack. `inline` joins
+  `consumed_keep_ms` old and not held (`GcRead::inline_deletable`), the rule for a covered pushed pack, and (F352,
+  M8-WP5, 2026-12-19) only when the index is at or below `GcRead::snapshotted`, the newest `to` with a committed
+  snapshot of both tiers. A kept run whose `covered` passes a tier's newest snapshot makes that tier's snapshot due at
+  once (`gc::inline_snapshot_due`, beside `reset_snapshot_due`), so the wait is one snapshot, not a day. Without it, an
+  install whose GC collected past its newest snapshot left entries no restore could start past: `graft-m2b-vault9`'s
+  `repo:65564`, stuck at entry 23 with snapshots only at 3 (F352). The other options lost: an export endpoint that
+  forces a snapshot still finds the install already stripped, and alarming the chain unrestorable restores nothing. An
+  older member's `ranges` answer has no `snapshotted`, which reads 0 and holds every inline delete until its site day.
+  `inline` joins
   purge-by-chain. A key that does not parse, or one above the chain's last archive older than `ORPHAN_AFTER`, pages
   `Alarm::InlineStray`.
 - **Vault.** `absorb` tracks, from a chain's `GcEvent::Start`, each entry holding a non-empty inline pack and the vault

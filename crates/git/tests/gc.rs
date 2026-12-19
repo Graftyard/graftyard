@@ -319,3 +319,51 @@ fn the_window_hook_shortens_every_rule_and_never_lengthens_one() {
     c.apply(DAY + 6 * MIN, REPO_FORMAT_GC, vec![]);
     assert!(gc::ref_log(&*c.fold.core, &main).is_empty());
 }
+
+/// F352: a covered inline key goes only at or below the newest index where both tiers have a committed snapshot, and a
+/// kept run that covers entries past a tier's newest snapshot makes the next one due. A `to` with one tier does not count.
+#[test]
+fn inline_keys_wait_for_a_snapshot_of_both_tiers_past_them() {
+    use graftyard_git::R2Key;
+    use graftyard_git::pack::Archived;
+    use graftyard_types::{ChainId, Tier};
+    let snap = |tier, to: u64| {
+        let key = R2Key::Snapshot {
+            chain: ChainId::Repo(RepoId(DbId(7))),
+            tier,
+            from: Index(0),
+            to: Index(to),
+            digest: Digest([to as u8; 32]),
+        };
+        let at = Timestamp(DAY);
+        RepoEvent::Archived(Archived {
+            key,
+            from: Index(0),
+            to: Index(to),
+            from_at: at,
+            to_at: at,
+            digest: Digest([to as u8; 32]),
+        })
+    };
+    let main = main_ref();
+    let mut c = Chain::new();
+    c.apply(DAY, REPO_FORMAT_GC, vec![RepoEvent::Gc(GcEvent::Start)]);
+    c.push(DAY, &main, None, Some(oid(1)));
+    c.apply(DAY, REPO_FORMAT_GC, vec![snap(Tier::Core, 2), snap(Tier::Metadata, 2)]);
+    c.push(DAY, &main, Some(oid(1)), Some(oid(2)));
+    c.apply(DAY, REPO_FORMAT_GC, vec![RepoEvent::Promoted(Promoted { from: Index(1), to: Index(4), pack: pack(1) })]);
+    c.apply(DAY, REPO_FORMAT_GC_GUARD, vec![RepoEvent::Gc(collect(5, 2, &[1], 10, None, &[]))]);
+    assert_eq!(gc::snapshotted(&*c.fold.core), Index(2));
+    assert!(gc::inline_snapshot_due(&*c.fold.core, Index(2)), "the run covers 3 and 4, past the snapshot at 2");
+    let g = gc::read(&*c.fold.core).unwrap();
+    let late = Timestamp(DAY + g.windows.consumed_keep_ms);
+    assert!(g.inline_deletable(Index(2), late) && !g.inline_deletable(Index(3), late));
+    // A core snapshot at 5 alone moves nothing; the metadata one beside it does.
+    c.apply(DAY, REPO_FORMAT_GC, vec![snap(Tier::Core, 5)]);
+    assert_eq!(gc::snapshotted(&*c.fold.core), Index(2));
+    assert!(!gc::inline_snapshot_due(&*c.fold.core, Index(5)), "the core tier's own snapshot is past the run");
+    c.apply(DAY, REPO_FORMAT_GC, vec![snap(Tier::Metadata, 5)]);
+    let g = gc::read(&*c.fold.core).unwrap();
+    assert_eq!(g.snapshotted, Index(5));
+    assert!(g.inline_deletable(Index(4), late));
+}

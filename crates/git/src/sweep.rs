@@ -1548,6 +1548,8 @@ mod tests {
             windows: Windows { consumed_keep_ms: keep_ms, ..Windows::DEFAULT },
             expired: None,
             archived: Index(25),
+            // F352: both tiers snapshotted at 10, between the two covered inline entries.
+            snapshotted: Index(10),
             ..GcRead::default()
         };
         // M7-WP15 (F230): inline packs an archive through 25 put, at entries 7 and 20 (under the run's cover), 21 (above
@@ -1591,7 +1593,14 @@ mod tests {
         assert!(gone(promoted) && gone(pushed), "the consumed promotion and the covered push go");
         assert!(!bed.has(0, &R2Key::Idx { network: NET, id: promoted }), "with its idx");
         assert!(kept(live) && kept(later), "the kept pack and a push above the run's cover stay");
-        assert_eq!((held(&inline(7, 0)), held(&inline(20, 1))), (0, 0), "inline packs the run covered go with them");
+        assert_eq!(held(&inline(7, 0)), 0, "an inline pack the run covered goes with them");
+        // F352: entry 20 is covered but past the newest snapshot of both tiers, so a restore could not start past it.
+        assert_eq!(held(&inline(20, 1)), 3, "a covered inline pack past the snapshot waits for one");
+        let mut g2 = rows.3.clone().unwrap();
+        g2.snapshotted = Index(20);
+        let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(g2), None);
+        bed.run(&rows, T0 + keep_ms);
+        assert_eq!(held(&inline(20, 1)), 0, "and goes once both tiers have a snapshot at or past it");
         assert_eq!(
             (held(&inline(21, 0)), held(&inline(26, 0))),
             (3, 3),
@@ -1652,6 +1661,7 @@ mod tests {
             network: vec![expiring.clone()],
             confirmed: None,
             archived: Index(0),
+            snapshotted: Index(0),
         };
         let kept = |id: PackId| (0..3).all(|s| bed.has(s, &pack_key(id)) && bed.has(s, &mark_key(id)));
         let gone = |id: PackId| (0..3).all(|s| !bed.has(s, &pack_key(id)) && !bed.has(s, &mark_key(id)));
@@ -1667,6 +1677,7 @@ mod tests {
             network: vec![expiring, confirming],
             confirmed: Some(Index(30)),
             archived: Index(0),
+            snapshotted: Index(0),
         };
         let rows = Rows(BTreeMap::new(), false, BTreeSet::new(), Some(confirmed), None);
         bed.run(&rows, T0 + keep_ms);

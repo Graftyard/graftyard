@@ -6,10 +6,12 @@
 //! `out`.
 //!
 //! The third, `snap`, starts from a snapshot (`decisions/DECISIONS.md`, "`restore-snapshot`"): entry 1, an `IdBlock` at
-//! 2, a push with an inline pack at 3, one with a stored pack at 4 and another inline one at 5, then pushes with stored
-//! packs at 6 and 7. The vault holds its rows only as `stripped/`, entries 3 and 5 without their inline packs (as
-//! after the install's GC, F230), so they cannot be replayed, and a snapshot of both tiers at 5, which
-//! `graftyard_fold::SnapshotJob` writes from the repository's own fold of entries 1 to 5. `out` also names its `to`,
+//! 2, a push with an inline pack at 3, one with a stored pack at 4 and inline ones at 5 and 6, then a push with a
+//! stored pack at 7. The install's GC covered entries 1 to 7 a keep ago, with a snapshot of both tiers at 5, which
+//! `graftyard_fold::SnapshotJob` writes from the repository's own fold of entries 1 to 5. The vault holds its rows only
+//! as `stripped/`, each inline entry stripped exactly when the install's sweeper deletes its inline key
+//! (`graftyard_git::gc::GcRead::inline_deletable`): 3 and 5, not 6, which lies past the snapshot (F352). Without that
+//! rule 6 is stripped too, and the plan is stuck with no snapshot past it. `out` also names its `to`,
 //! each row's hex, and both tiers' fold digests after entry 7, the source's fold at the cutoff.
 //!
 //!     cargo run -q -p graftyard-vault --example restorebed -- <vault dir> <at ms> <repo> <held repo> <snap repo> \
@@ -187,7 +189,7 @@ fn snapshot_chain(write: &dyn Fn(&str, &[u8]), r: RepoId, at: u64) -> (String, s
     rows.push(next(&rows, refs(3, inline(3))));
     rows.push(next(&rows, refs(4, stored_pack(4, 4))));
     rows.push(next(&rows, refs(5, inline(5))));
-    rows.push(next(&rows, refs(6, stored_pack(6, 6))));
+    rows.push(next(&rows, refs(6, inline(6))));
     rows.push(next(&rows, refs(7, stored_pack(7, 7))));
     // The source's fold through `TO`, both tiers snapshotted there as a member's writer does, then on to the last row.
     let mut fold = RepoFold::new(r, AccountId(DbId(OWNER)));
@@ -216,10 +218,30 @@ fn snapshot_chain(write: &dyn Fn(&str, &[u8]), r: RepoId, at: u64) -> (String, s
         fold.apply_entry(e);
     }
     let stored: Vec<Vec<u8>> = rows.iter().map(codec::to_bytes).collect();
-    // The vault's copy: entries 3 and 5 as `STRIPPED_ROW` rows, the rest whole, under `stripped/` (the original gone).
+    // The install's GC as its sweeper read it a keep after a run that covered every entry (F352): an inline entry goes
+    // stripped only once its key is deletable. The vault's copy: those entries as `STRIPPED_ROW` rows, the rest whole,
+    // under `stripped/` (the original gone).
+    let gc = graftyard_git::gc::GcRead {
+        runs: vec![graftyard_git::gc::GcRun {
+            index: Index(stored.len() as u64),
+            at: Timestamp(at),
+            read_at: Index(stored.len() as u64),
+            moves: 0,
+            pruned: Index(0),
+            covered: Index(stored.len() as u64),
+            keep: Vec::new(),
+            consumed: Vec::new(),
+        }],
+        archived: Index(stored.len() as u64),
+        snapshotted: Index(TO),
+        ..Default::default()
+    };
+    let gone = Timestamp(at + gc.windows.consumed_keep_ms);
+    let inline_at = [3u64, 5, 6];
     let mut page = Vec::new();
     for (n, row) in stored.iter().enumerate() {
-        if n == 2 || n == 4 {
+        let i = n as u64 + 1;
+        if inline_at.contains(&i) && gc.inline_deletable(Index(i), gone) {
             let (cut, _) = graftyard_git::inline::strip(row).unwrap();
             export::frame(&mut page, &[&[graftyard_vault::STRIPPED_ROW][..], &cut.encode()].concat());
         } else {

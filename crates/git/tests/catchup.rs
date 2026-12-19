@@ -2301,6 +2301,7 @@ fn stale_p(confirmed: bool, l2_holds_x: bool) -> (Bed, Log) {
             ],
             confirmed: Some(Index(31)),
             archived: Index(0),
+            snapshotted: Index(0),
         }
     } else {
         GcRead {
@@ -2311,6 +2312,7 @@ fn stale_p(confirmed: bool, l2_holds_x: bool) -> (Bed, Log) {
             network: vec![expiring],
             confirmed: None,
             archived: Index(0),
+            snapshotted: Index(0),
         }
     };
     *b.log.gc.borrow_mut() = Some(g);
@@ -2418,6 +2420,7 @@ fn swept_member_keep(root_marked: bool, m_in_bucket: bool) -> (Bed, Log) {
         network: vec![],
         confirmed: None,
         archived: Index(0),
+        snapshotted: Index(0),
     });
     let lb = bytes_of(&Pack { brings: (1..=30).chain(501..=505).collect(), needs: vec![], pad: 1 });
     let l = PackId(Ulid(7_000_031));
@@ -2440,6 +2443,7 @@ fn swept_member_keep(root_marked: bool, m_in_bucket: bool) -> (Bed, Log) {
         )],
         confirmed: None,
         archived: Index(0),
+        snapshotted: Index(0),
     });
     (b, fork)
 }

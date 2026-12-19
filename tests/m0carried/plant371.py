@@ -20,6 +20,7 @@ S = 'crates/git/src/sweep.rs'
 V = 'workers/vault/src/lib.rs'
 R = 'workers/vault/src/restore.rs'
 SW = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--lib', 'packs_a_gc_run_replaced']
+GT = ['cargo', 'test', '-q', '-p', 'graftyard-git', '--test', 'gc', 'inline_keys_wait']
 VT = ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'vault', 'a_collected_inline_entry']
 MUTANTS = [
     ("an inline key goes at every run, covered or not", G,
@@ -37,6 +38,13 @@ MUTANTS = [
      '            (410, true) => Gc {', '            (410, _) => Gc {', VT),
     ("the restore takes a snapshot below a stripped entry", R,
      'if *to < top && cut.is_none_or(|c| to.0 >= c) {', 'if *to < top {', VT),
+    # F352: the install keeps a covered inline key until both tiers have a snapshot past it.
+    ("an inline key goes past the newest snapshot (F352)", G,
+     '        index <= self.snapshotted\n            && ', '        ', SW),
+    ("one tier's snapshot counts as both (F352)", G,
+     '.filter(|to| meta.contains(to))', '', GT),
+    ("no snapshot is made due by a run past the last one (F352)", G,
+     'runs(core).iter().any(|r| r.covered > newest)', 'false', GT),
 ]
 
 if __name__ == '__main__':

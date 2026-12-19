@@ -1019,7 +1019,7 @@ pub const PACK_COMMIT_WINDOW: Duration = Duration::from_secs(3600);   // [guess]
 /// member that HEADs a committed key in fewer than two buckets and holds the range's entries re-puts the same bytes
 /// create-only, checks the digest, and HEADs again, and an alarm fires while any committed key has one copy; otherwise
 /// one lost copy stops truncation for good [measured, `tests/m0/results/m0-wp8.md`, negative test]. A snapshot's `from`
-/// is 0. An `Archive` is `gyfarch\0` v1, then each stored row in the raft codec behind a 4-byte length (`crates/fold`); v2 (`GRAFTYARD_INLINE_GC`, a chain with GC on) holds each row as its digest, its inline packs' (slot, SHA-256, length) and the row without their bytes, which go first under `Inline`, gone once a GC run covers the entry (F230, `inline-gc`).
+/// is 0. An `Archive` is `gyfarch\0` v1, then each stored row in the raft codec behind a 4-byte length (`crates/fold`); v2 (`GRAFTYARD_INLINE_GC`, a chain with GC on) holds each row as its digest, its inline packs' (slot, SHA-256, length) and the row without their bytes, which go first under `Inline`, gone once a GC run covers the entry and both tiers have a committed snapshot at or past it, so a restore can start the chain past every stripped entry (F230, F352, `inline-gc`).
 /// A `Blob` is placed like a stored pack: create-only puts in two sites' buckets in two regions before its entry
 /// commits (`DurableBlob`, SHARED "Issues and pull requests"). An `ArchiveCache` object is derived, lives only in the
 /// warm site's bucket beside `CloneCache` entries, is named by no entry, and is rebuilt by `git archive` on a miss.
