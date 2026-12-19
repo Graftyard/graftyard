@@ -6,7 +6,9 @@ You are a new Graftyard operator. Install a self-hosted Graftyard using only wha
 
 - This repository at origin/main, and the `graftyard` CLI it builds (`cargo gc build -q -p graftyard`).
 - A Cloudflare account and the zone `graftyard.dev`, from the environment: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CF_ZONE_ID`, `CF_WORKERS_SUBDOMAIN`. The vault and runner accounts come from `CLOUDFLARE_VAULT_API_TOKEN`/`CLOUDFLARE_VAULT_ACCOUNT_ID` and `CLOUDFLARE_RUNNER_API_TOKEN`/`CLOUDFLARE_RUNNER_ACCOUNT_ID`. Do not create Cloudflare accounts.
-- Terraform at `~/.local/bin/terraform`, plus git, gh, curl and jq.
+- git, gh, curl, jq, Node, Rust and Docker (run Docker as `sudo -n docker` if your user cannot reach its socket).
+  Install any other tool the docs name, such as Terraform, the way any operator would; that is not a doc gap unless
+  the docs fail to name it.
 
 ## The install
 
