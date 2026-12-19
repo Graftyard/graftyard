@@ -96,7 +96,7 @@ fn branch(r: &RefName) -> String {
     s.strip_prefix("refs/heads/").map(str::to_owned).unwrap_or(s)
 }
 
-fn vis_name(v: Visibility) -> &'static str {
+pub(crate) fn vis_name(v: Visibility) -> &'static str {
     match v {
         Visibility::Public => "public",
         Visibility::Private => "private",

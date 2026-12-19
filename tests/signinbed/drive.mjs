@@ -46,6 +46,9 @@
 //      lists it through GET /user/installations and its repositories, cannot drop the last repository, switches to
 //      all, mints an installation token with the App's key for that installation (the bed's `graft-ops` stand-in signs
 //      a fake token, so the check is the grant the edge sends), and uninstalls (a mint then answers 404); GET /apps/{slug} hides a private App from anyone but its owner; smember finds none of it;
+//   6l. F62 group 8: GET /orgs/sorg/repos lists the private `priv` to an admin with a factor and to no member the
+//      org's two-factor rule holds out, outsider or anonymous caller; a user's list is public only; GraphQL's
+//      `repositoryOwner` answers the same, and null for an unknown login;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -854,6 +857,34 @@ const inDel = await ui("DELETE", `settings/installations/${inst.id}`, { cookie: 
 const [inAfter, inMintAfter] = [await http("GET", "/api/v3/user/installations", { cookie: tc }), await inMint()];
 check(inDelOther.status === 404 && inDel.status === 204 && !has(inAfter) && inMintAfter.status === 404,
   `uninstall: by smember ${inDelOther.status}, by soutsider ${inDel.status}, listed after ${has(inAfter)}, a mint after ${inMintAfter.status}`);
+
+// ---- 6l. F62 group 8: owner repository lists ----
+// sorg's only repository is the private `priv`, and sorg requires a factor (section 4). smember, an admin with one,
+// lists it; sowner, a member who dropped theirs (section 6), an outsider and an anonymous caller list none; a user's
+// own private `mine` is not on its public list.
+const names = (r) => (Array.isArray(r.json) ? r.json.map((x) => `${x.name}:${x.private}`).join(",") : `${r.status}`);
+const [olAnon, olAdmin, olNoFactor, olOutsider, olUser, olNotOrg, olNone] = [
+  await http("GET", "/api/v3/orgs/sorg/repos"),
+  await http("GET", "/api/v3/orgs/sorg/repos?type=private", { pat: pats[MEMBER] }),
+  await http("GET", "/api/v3/orgs/sorg/repos", { pat: pats[OWNER] }),
+  await http("GET", "/api/v3/orgs/sorg/repos", { pat: pats[OUTSIDER] }),
+  await http("GET", "/api/v3/users/soutsider/repos", { pat: pats[OUTSIDER] }),
+  await http("GET", "/api/v3/orgs/smember/repos", { pat: pats[MEMBER] }),
+  await http("GET", "/api/v3/users/nobody-here/repos")];
+check(names(olAnon) === "" && names(olAdmin) === "priv:true" && names(olNoFactor) === "" && names(olOutsider) === ""
+  && names(olUser) === "" && olNotOrg.status === 404 && olNone.status === 404,
+  `orgs/sorg/repos: anonymous [${names(olAnon)}], admin [${names(olAdmin)}], member without a factor [${names(olNoFactor)}], outsider [${names(olOutsider)}]; users/soutsider/repos [${names(olUser)}]; orgs/smember ${olNotOrg.status}, an unknown user ${olNone.status}`);
+const ownerQ = (login) => ({ query: `query RepositoryList($login: String!) { repositoryOwner(login: $login) {
+  repositories(first: 30, ownerAffiliations: [OWNER]) { totalCount nodes { nameWithOwner isPrivate } } } }`,
+  variables: { login } });
+const [gqAdmin, gqOutsider, gqNone] = [
+  await http("POST", "/api/graphql", { pat: pats[MEMBER], body: ownerQ("sorg") }),
+  await http("POST", "/api/graphql", { pat: pats[OUTSIDER], body: ownerQ("sorg") }),
+  await http("POST", "/api/graphql", { pat: pats[MEMBER], body: ownerQ("nobody-here") })];
+const conn = (r) => r.json?.data?.repositoryOwner?.repositories;
+check(conn(gqAdmin)?.totalCount === 1 && conn(gqAdmin)?.nodes?.[0]?.nameWithOwner === "sorg/priv"
+  && conn(gqOutsider)?.totalCount === 0 && gqNone.status === 200 && gqNone.json?.data?.repositoryOwner === null,
+  `repositoryOwner(sorg): admin ${conn(gqAdmin)?.totalCount}, outsider ${conn(gqOutsider)?.totalCount}; an unknown login ${JSON.stringify(gqNone.json?.data)}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

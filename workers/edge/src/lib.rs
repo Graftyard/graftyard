@@ -84,6 +84,7 @@ mod mcp;
 mod migrations;
 mod oauthapps;
 mod oidc;
+mod owners;
 mod precreate;
 mod probe;
 mod purge;
