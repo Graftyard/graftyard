@@ -48,6 +48,7 @@ use serde::Deserialize;
 use serde_json::json;
 use worker::*;
 
+mod account;
 mod actions;
 mod actions_access;
 mod activity;
@@ -393,7 +394,8 @@ pub(crate) async fn resolve_on(
     let guess = held_guess(owner).or_else(|| linked.map(|r| (r.owner, r.record.clone())));
     // Boxed: `chained` holds each read twice (its guessed and its fresh run), and inline in every caller's future it
     // took the edge past wasm's 1 MiB stack on every request (mt16's first edge, `beside`).
-    let r = Box::pin(chained(guess, account_of(c, owner), |a| placement(c, a), |a, r| named(c, a, r, &name))).await;
+    let r =
+        Box::pin(chained(guess, owner_or_former(c, owner), |a| placement(c, a), |a, r| named(c, a, r, &name))).await;
     if let (Ok(Some(repo)), None) = (&r, c.chain.get()) {
         c.chain.set(Some(ChainId::Repo(repo.id)));
     }
@@ -2082,6 +2084,22 @@ pub(crate) async fn account_of(c: &Ctx<'_>, login: &str) -> std::result::Result<
         })
     };
     rcache::through(&rcache::LOGINS, l.key(), now(), c.read_class.get(), c.leader_reads.get(), &c.timing, read).await
+}
+
+/// The account whose repositories `o/r` names under `login`: its holder, else (F62 group 5) the account that renamed
+/// away from it, as GHES keeps an old username's repository links and pushes working until someone claims the name
+/// (`design/SHARED.md`, "Names", Owner renames). Only repository routes follow a former name; `account_of` and so a
+/// profile do not. A former name is never cached: the next claim ends it at once.
+async fn owner_or_former(c: &Ctx<'_>, login: &str) -> std::result::Result<Option<AccountId>, String> {
+    if let Some(a) = account_of(c, login).await? {
+        return Ok(Some(a));
+    }
+    let Ok(l) = Login::parse(login) else { return Ok(None) };
+    let row = system_read(c, ChainId::Names(name_shard(&NameKey::Login(l.key()))), json!({ "login": login })).await?;
+    Ok(match serde_json::from_value::<Option<LoginRow>>(row["login"].clone()) {
+        Ok(Some(LoginRow::Former { account } | LoginRow::Claimed { account, .. })) => Some(account),
+        _ => None,
+    })
 }
 
 /// `owner`'s `Authz` fold, read as a `dep` by read-index on the group's learners and followers

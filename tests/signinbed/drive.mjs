@@ -30,6 +30,10 @@
 //      taken name or a bad homepage), edits it, adds a secret that exchanges a web flow code for a gho_, keeps at most
 //      two, deletes one (its value stops), and deletes the app (its client is unknown after); another account finds
 //      none of it;
+//   6h. F62: the account page's rename and delete, under a session only and after the current password (and a
+//      code once the account has a factor): a rename keeps the old name's repositories answering until another account
+//      claims the name, the old profile is gone at once, and the new name signs in; a delete takes the username and
+//      the phrase, and the account's session and PAT stop;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -540,6 +544,91 @@ const [oaGone, oaConsent] = [await ui("GET", `settings/oauth-apps/${oa.client_id
   await ui("GET", `oauth/authorize?${new URLSearchParams({ client_id: oa.client_id, redirect_uri: "http://127.0.0.1:43119/cb" })}`, { cookie: m.cookie })];
 check(oaDelForeign.status === 404 && oaDel.status === 204 && oaGone.status === 404 && oaConsent.status === 404,
   `app delete: another account ${oaDelForeign.status}, owner ${oaDel.status}, read after ${oaGone.status}, consent after ${oaConsent.status}`);
+
+// ---- 6h. F62: rename and delete ----
+// Two fresh users so earlier sections are untouched: srename (a factor and a repository) renames to srenamed, and
+// sclaimer takes the freed name, then deletes its own account.
+const RENAMER = 7300007, CLAIMER = 7300008;
+for (const [a, login] of [[RENAMER, "srename"], [CLAIMER, "sclaimer"]]) {
+  LOGINS[a] = login;
+  for (const ch of new Set([`names:${accountShard(a)}`, `names:${loginShard(login)}`])) await mk(ch);
+  await commit(`names:${accountShard(a)}`, { PutAccount: { id: a, suspended: false, sessions_not_before: 0 } });
+  await commit(`names:${accountShard(a)}`, { InitPlacement: { owner: a, record: TRI } }, "RecordExists");
+  await commit(`names:${loginShard(login)}`, { ClaimLogin: { login, kind: "User", account: a } });
+  await commit(`names:${accountShard(a)}`, { SetAccountLogin: { account: a, login } });
+  await commit(`authz:${a}`, { Open: { kind: "User", enterprise: null } });
+  await commit(`identity:${a}`, { Create: { login, kind: "User", created: Date.now() } }, "AlreadyCreated");
+  await commit(`identity:${a}`, { SetPassword: { hash: passwordHash(PASSWORD) } });
+  const t = token();
+  await mk(`tokens:${t.shard}`).catch(() => {});
+  await commit(`tokens:${t.shard}`, { Store: { hash: t.hash, kind: "Pat", account: a, scopes: 1, expires: null } });
+  pats[a] = t.text;
+}
+for (const ch of [`names:${loginShard("srenamed")}`]) await mk(ch).catch(() => {});
+const RMINE = (await commit(`authz:${RENAMER}`, { CreateRepo: { name: "rmine" } }))?.ok?.out?.Repo?.repo;
+await mk(`names:${repoShard(RMINE)}`).catch(() => {});
+await commit(`names:${repoShard(RMINE)}`, { RepoOwner: { repo: RMINE, owner: RENAMER } }, "Exists");
+const rn = await signIn(RENAMER);
+const rnTotp = await addTotp(rn.cookie);
+const rnCodes = rnTotp.r.json?.recovery_codes ?? [];
+const rnSign = await ui("POST", "login/session", { body: { login: "srename", password: PASSWORD } });
+const rnIn = await ui("POST", "login/two-factor", { body: { login: "srename", attempt: rnSign.json?.attempt, code: rnCodes[0] } });
+const rc = sessionOf(rnIn);
+const errOf = (r) => `${r.status} ${r.json?.errors?.[0]?.field ?? ""}:${r.json?.errors?.[0]?.code ?? ""}`;
+const rename = (body, o = { cookie: rc }) => ui("PATCH", "settings/account/login", { ...o, body });
+const rnByPat = await rename({ login: "srenamed", current_password: PASSWORD, code: rnCodes[1] }, { pat: pats[RENAMER] });
+const rnNoPw = await rename({ login: "srenamed", code: rnCodes[1] });
+const rnNoCode = await rename({ login: "srenamed", current_password: PASSWORD });
+const rnTaken = await rename({ login: "smember", current_password: PASSWORD, code: rnCodes[1] });
+const rnSame = await rename({ login: "SRename", current_password: PASSWORD, code: rnCodes[2] });
+check(rnTotp.r.status === 200 && rc && rnByPat.status === 403 && errOf(rnNoPw) === "422 current_password:invalid"
+  && rnNoCode.status === 422 && errOf(rnTaken) === "422 login:already_exists" && errOf(rnSame) === "422 login:unchanged",
+  `rename refusals: by PAT ${rnByPat.status}, no password ${errOf(rnNoPw)}, no code ${rnNoCode.status}, taken ${errOf(rnTaken)}, same ${errOf(rnSame)}`);
+const renamed = await rename({ login: "srenamed", current_password: PASSWORD, code: rnCodes[3] });
+await sleep(11_000); // past READ_CACHE, so no isolate answers from the old login's cached holder
+// The old path reaches the same repository (F408: 200 under the requested name, where GHES answers 301).
+const [oldRepo, newRepo, oldProfile, newProfile] = [await http("GET", "/api/v3/repos/srename/rmine", { pat: pats[RENAMER] }),
+  await http("GET", "/api/v3/repos/srenamed/rmine", { pat: pats[RENAMER] }),
+  await http("GET", "/api/v3/users/srename"), await http("GET", "/api/v3/users/srenamed")];
+// git's advertisement under the old name reaches the repository as under the new one (this bed runs no git cache,
+// so both bodies are the shard's error; the status is the route's).
+const adv = (owner) => fetch(`${F}/${owner}/rmine.git/info/refs?service=git-upload-pack`, { headers: { "x-cw-host": "1",
+  "user-agent": "git/2.43", authorization: "Basic " + Buffer.from(`x:${pats[RENAMER]}`).toString("base64") } })
+  .then((r) => r.status);
+const [advOld, advNew] = [await adv("srename"), await adv("srenamed")];
+const newSign = await ui("POST", "login/session", { body: { login: "srenamed", password: PASSWORD } });
+const oldSign = await ui("POST", "login/session", { body: { login: "srename", password: PASSWORD } });
+check(renamed.status === 200 && renamed.json?.login === "srenamed" && oldRepo.status === 200 && oldRepo.json?.id === RMINE && newRepo.json?.id === RMINE
+  && oldProfile.status === 404 && newProfile.status === 200 && newSign.status === 200 && newSign.json?.attempt && oldSign.status === 401
+  && advOld === 200 && advNew === 200,
+  `rename: ${renamed.status} ${renamed.json?.login}, git advertisement old ${advOld} new ${advNew}, old repo path ${oldRepo.status} id ${oldRepo.json?.id === RMINE}, new ${newRepo.status}, old profile ${oldProfile.status}, new profile ${newProfile.status}, new login ${newSign.status}, old login ${oldSign.status}`);
+// sclaimer takes the freed name; the old repository path is then theirs, and 404.
+const cl = await signIn(CLAIMER);
+const reclaimed = await rename({ login: "srename", current_password: PASSWORD }, { cookie: cl.cookie });
+await sleep(11_000);
+const oldAfter = await http("GET", "/api/v3/repos/srename/rmine", { pat: pats[RENAMER] });
+const advAfter = await adv("srename");
+const newPath = await http("GET", "/api/v3/repos/srenamed/rmine", { pat: pats[RENAMER] });
+check(reclaimed.status === 200 && reclaimed.json?.login === "srename" && oldAfter.status === 404 && advAfter === 404
+  && newPath.status === 200,
+  `the freed name claimed: ${reclaimed.status}, old repo path then ${oldAfter.status}, old git path ${advAfter}, new path ${newPath.status}`);
+// sclaimer (now srename, no factor) deletes its own account.
+const del = (body, o = { cookie: cl.cookie }) => ui("DELETE", "settings/account", { ...o, body });
+const good = { confirm_login: "srename", confirm_phrase: "delete my account", current_password: PASSWORD };
+const dByPat = await del(good, { pat: pats[CLAIMER] });
+const dWho = await del({ ...good, confirm_login: "sclaimer" });
+const dPhrase = await del({ ...good, confirm_phrase: "delete account" });
+const dPw = await del({ ...good, current_password: "not it at all" });
+check(dByPat.status === 403 && errOf(dWho) === "422 confirm_login:invalid" && errOf(dPhrase) === "422 confirm_phrase:invalid"
+  && errOf(dPw) === "422 current_password:invalid",
+  `delete refusals: by PAT ${dByPat.status}, old username ${errOf(dWho)}, phrase ${errOf(dPhrase)}, password ${errOf(dPw)}`);
+const deleted = await del(good);
+await sleep(11_000);
+const [dPat, dSession, dSign] = [await http("GET", "/api/v3/user", { pat: pats[CLAIMER] }),
+  await ui("GET", "settings/tokens", { cookie: cl.cookie }), await ui("POST", "login/session", { body: { login: "srename", password: PASSWORD } })];
+check(deleted.status === 202 && !Number.isNaN(Date.parse(deleted.json?.deleted_at)) && dPat.status === 401 && dSession.status === 401
+  && dSign.status !== 200,
+  `delete: ${deleted.status}, PAT after ${dPat.status}, session after ${dSession.status}, sign-in after ${dSign.status}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

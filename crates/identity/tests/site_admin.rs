@@ -552,6 +552,41 @@ fn an_oauth_apps_page_facts_follow_its_record_and_the_chain_replays() {
     assert!(replay(&mut w, org) > 8);
 }
 
+/// F62 group 5 (Authz 0x12.32, DECISIONS "`own-account`"): a user deletes its own account with the site admin's
+/// tombstone, naming itself, and a site admin undeletes it as any other. Another account's credential, an org's own
+/// admin on the org, a site admin on its own account, a second delete, and a retention past 90 days are refused; the
+/// whole log then verifies on a fresh follower.
+#[test]
+fn a_user_deletes_its_own_account_with_the_site_admins_tombstone_and_the_chain_replays() {
+    let Install { mut w, site, org, org_admin, user } = install();
+    let own = |by: AccountId, days: u64, w: &mut World| AuthzCmd {
+        cred: as_user(by),
+        op: AuthzOp::DeleteOwnAccount { retain_until: Timestamp(w.authz(user).now.0 + days * DAY), suspended: false },
+    };
+    let c = own(org_admin, 90, &mut w);
+    assert_eq!(refused(w.authz_cmd(user, c)), AuthzErr::Forbidden, "another account");
+    let op = AuthzOp::DeleteOwnAccount { retain_until: Timestamp(w.authz(org).now.0 + DAY), suspended: false };
+    assert_eq!(refused(w.authz_cmd(org, AuthzCmd { cred: as_user(org_admin), op })), AuthzErr::Forbidden, "an org");
+    let c = own(user, 91, &mut w);
+    assert_eq!(refused(w.authz_cmd(user, c)), AuthzErr::BadRecord, "past RETAIN_DELETED_MS");
+    // A site admin deletes no account of its own here: the install would lose an admin with no one to undelete it.
+    open(&mut w, site, AccountKind::User, site);
+    let op = AuthzOp::DeleteOwnAccount { retain_until: Timestamp(w.authz(site).now.0 + DAY), suspended: false };
+    assert_eq!(refused(w.authz_cmd(site, AuthzCmd { cred: as_user(site), op })), AuthzErr::Forbidden, "a site admin");
+    let c = own(user, 90, &mut w);
+    w.authz_cmd(user, c).unwrap();
+    let f: AuthzFold = w.authz(user).fresh_leader();
+    let t = f.tombstone().expect("the tombstone").clone();
+    assert_eq!((t.actor, t.suspended), (user, false), "the user is the actor");
+    assert!(events(&mut w, user).iter().any(|e| matches!(e, AuthzEvent::Deleted { actor, .. } if *actor == user)));
+    let c = own(user, 90, &mut w);
+    assert_eq!(refused(w.authz_cmd(user, c)), AuthzErr::AlreadyDeleted);
+    // The site admin's undelete takes it back, as for its own delete.
+    undelete(&mut w, site, user).unwrap();
+    assert!(w.authz(user).fresh_leader().tombstone().is_none());
+    assert!(replay(&mut w, user) > 3);
+}
+
 fn audit(w: &mut World, who: AccountId, admin: AccountId, on: AccountId, action: &str) -> Result<(), IdentityErr> {
     let op =
         IdentityOp::AdminAudit { admin, admin_login: "root".into(), action: action.into(), reason: "INC-77".into() };
