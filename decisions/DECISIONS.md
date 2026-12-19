@@ -17842,7 +17842,7 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 
 ### `actions-access`: a private or internal repository shares its actions and reusable workflows by its Actions access level, and the launch reply carries a read token for it, from repository 32.70 on, 2026-12-18
 
-**Status.** M8-WP4 (F90), the lead's ruling of 2026-12-18: built on the design as written, proved locally; the hosted proof with the unmodified runner waits on the lead's go. Repository format 32.70 (`REPO_FORMAT_ACTIONS_ACCESS`, main's newest plus one when it merges), a core `actions_access` row, one `IssueOp`, and the launch service's `authentication`. No new chain, store, Durable Object class, account, key or outside dependency.
+**Status.** M8-WP4 (F90), the lead's ruling of 2026-12-18: built on the design as written, proved locally, then hosted on graft-m4a on 2026-12-19 under the lead's GO (`tests/m8/results/m8-wp4-f90-m4a.md`). Repository format 32.70 (`REPO_FORMAT_ACTIONS_ACCESS`, main's newest plus one when it merges), a core `actions_access` row, one `IssueOp`, and the launch service's `authentication`. No new chain, store, Durable Object class, account, key or outside dependency.
 
 **Decision.**
 - **The setting.** GHES 3.22's `GET` and `PUT /repos/{o}/{r}/actions/permissions/access`, `{"access_level": "none" | "user" | "organization" | "enterprise"}`, admin only, for private and internal repositories (GHES answers it only for those: "This endpoint only applies to internal and private repositories"). It is a core row on the repository chain, `RepoEvent::ActionsAccess(level)`, written by `IssueOp::SetActionsAccess`; no row reads as `none`, GHES's default. An `Agent` may not set it (DESIGN's agent rules name settings edits); an App needs `administration: write`.
@@ -17867,6 +17867,7 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 - `SetActionsAccess` on three real members: admin only, an `Agent` refused, a public repository refused, the row agreeing (`crates/git/tests/deploy_keys.rs`).
 - Unmodified gh against oraclebed's install reads `none`, sets `organization` and reads it back, and `validate.py` passes the `access` replies against GHES 3.22's OpenAPI (`tests/oraclebed/gh.sh`).
 - Unmodified runner 2.338.2 under `runsvc_host` with `HOST_CALLER=private` downloaded `Mirror/Private@v1` with the reply's token (`/_codeload/` refuses it without one) and printed "hello f90 from Mirror/Private"; with `HOST_CALLER=public` the resolve answered 422 "Unable to resolve action 'Mirror/Private@v1', repository not found" and the job failed.
+- Hosted on graft-m4a (edge `f3fb1fd1`, 32.70 enabled, main `2d5dac4cd`): an unmodified runner 2.338.2 in the orb ran a private `m3org` action at `organization` for a private caller of the same org ("hello f90 from m3org/f90-r2-0140-act", Success); the reply's token read that repository and its archive (200, 200), got 404 on another private repository and on a write, and expired in 3601 s; a public caller's job was refused "Unable to resolve action 'm3org/f90-r2-0140-act@v1', repository not found". $0.30 on the prefix (`tests/m8/results/m8-wp4-f90-m4a.md`).
 
 **Activation.** Every rule is new: `SetActionsAccess` and the `actions_access` row exist in no committed entry, so committed history replays unchanged.
 
