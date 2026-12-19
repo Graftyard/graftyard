@@ -70,6 +70,8 @@ git::repo::RepoEvent 61 RestoredTo 3d0101000161
 git::repo::RepoEvent 62 Reset 3e0001010161
 # G32 (32.69): tag 63, the next after main's last when it merges.
 git::repo::RepoEvent 63 DeployKey 3f01010101010101010101010101010101010101010101010101010101010101010000
+# F90 (32.70): tag 64, the next after main's last when it merges.
+git::repo::RepoEvent 64 ActionsAccess 400000
 git::issue_ops::IssueOp<git::blob::BlobRef> 0 OpenIssue 00016101610000
 git::issue_ops::IssueOp<git::blob::BlobRef> 1 OpenPr 01020000016101610001010101010101010101010101010101010101010101010101010101010101010101010101010101
 git::issue_ops::IssueOp<git::blob::BlobRef> 2 Close 0201
@@ -132,6 +134,8 @@ git::issue_ops::IssueOp<git::blob::BlobRef> 58 DeleteDeployment 3a02
 # G32 (32.69): a deploy key's add and delete.
 git::issue_ops::IssueOp<git::blob::BlobRef> 59 AddDeployKey 3b01010101010101010101010101010101010101010101010101010101010101010161016100
 git::issue_ops::IssueOp<git::blob::BlobRef> 60 DeleteDeployKey 3c0101010101010101010101010101010101010101010101010101010101010101
+# F90 (32.70): the Actions access level's set.
+git::issue_ops::IssueOp<git::blob::BlobRef> 61 SetActionsAccess 3d00
 id::AuthzEvent 0 Opened 000000
 id::AuthzEvent 1 Member 010200
 id::AuthzEvent 2 Grant 02020200
@@ -1178,3 +1182,8 @@ id::RestoreRemove 0 Gpg 0001
 id::RestoreRemove 1 Email 010161
 id::RestoreRemove 2 Factor 0201
 id::RestoreRemove 3 SsoLink 0302
+# F90 (32.70): inside `RepoEvent::ActionsAccess` and `IssueOp::SetActionsAccess`.
+git::actions_access::AccessLevel 0 None 00
+git::actions_access::AccessLevel 1 User 01
+git::actions_access::AccessLevel 2 Organization 02
+git::actions_access::AccessLevel 3 Enterprise 03

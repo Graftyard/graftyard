@@ -24,8 +24,8 @@ MUTANTS = [
      '            return Err("a call into another repository is not taken from a push or pull request yet".into());\n'
      '            #[allow(unreachable_code)]\n            let (o, n) = name.split_once(\'/\').ok_or("owner/repo")?;\n', T),
     ("a private repository is read", R,
-     '    if graftyard_identity::authorize_read(None, None, &[], &access) != graftyard_identity::Decision::Allow {',
-     '    if false && graftyard_identity::authorize_read(None, None, &[], &access) != graftyard_identity::Decision::Allow {',
+     '    if !public && !shared() {',
+     '    if false && !public && !shared() {',
      T),
     ("the called file is read in the run's repository", R, '            (Some(&other), pinned)', '            (None, pinned)', T),
     ("an unknown version pins the default branch", R,

@@ -898,7 +898,7 @@ async fn runs_on(
             sha: tip.0,
         };
         let t = crate::now_ms();
-        let reads = CallReads { env, site, b, repo, net, record, failed: RefCell::new(None) };
+        let reads = CallReads { env, site, b, repo, net, record, caller: caller(h, repo), failed: RefCell::new(None) };
         let planned = graftyard_actions::reusable::plan_run(&parsed.workflow, &origin, reusable(env), |w| {
             graftyard_actions::reusable::called_file(&reads, w)
         })
@@ -1035,8 +1035,20 @@ struct CallReads<'a> {
     repo: RepoId,
     net: NetworkId,
     record: &'a PlacementRecord,
+    /// The run's repository once 32.70 is enabled (`caller`).
+    caller: Option<graftyard_actions::access::Side>,
     /// The first read that failed, which `runs_on` retries rather than skipping the workflow.
     failed: RefCell<Option<String>>,
+}
+
+/// F90: the run's repository as `graftyard_actions::access::may_use` reads it, from this leader's own fold, once the
+/// `Release` view enabled 32.70 (or a site day set `GRAFTYARD_ACTIONS_ACCESS`); `None` before, and a call into a
+/// private or internal repository stays refused (`decisions/DECISIONS.md`, "`actions-access`").
+fn caller(h: &Rc<Host<Repo>>, repo: RepoId) -> Option<graftyard_actions::access::Side> {
+    let on =
+        crate::release::switch(&h.env, "GRAFTYARD_ACTIONS_ACCESS", &[git::actions_access::REPO_FORMAT_ACTIONS_ACCESS]);
+    let core = h.core.borrow();
+    on.then(|| graftyard_actions::access::Side::of(repo, &*core.as_ref()?.m.group_fold().fold.core)).flatten()
 }
 
 impl graftyard_actions::reusable::CallReads for CallReads<'_> {
@@ -1061,6 +1073,9 @@ impl graftyard_actions::reusable::CallReads for CallReads<'_> {
         let v =
             self.note(ui(self.env, self.site, r, net, rec, "blob", &[("commit", &commit), ("path", path)]).await)?;
         Ok(v.map(|v| v["text"].as_str().unwrap_or_default().to_owned()))
+    }
+    fn caller(&self) -> Option<&graftyard_actions::access::Side> {
+        self.caller.as_ref()
     }
 }
 

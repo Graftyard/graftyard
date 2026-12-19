@@ -95,7 +95,7 @@ pub fn tier_of(e: &RepoEvent) -> TierSet {
         RepoEvent::Watchers(_) => TierSet::METADATA,
         RepoEvent::Split(x) => crate::split::tiers(x),
         RepoEvent::ActionsSecret { .. } | RepoEvent::ActionsVariable { .. } => TierSet::CORE,
-        RepoEvent::Environment { .. } | RepoEvent::DeployKey { .. } => TierSet::CORE,
+        RepoEvent::Environment { .. } | RepoEvent::DeployKey { .. } | RepoEvent::ActionsAccess { .. } => TierSet::CORE,
         RepoEvent::WorkflowJob(_) | RepoEvent::Assigned { .. } | RepoEvent::Milestones(_) => TierSet::METADATA,
         RepoEvent::Gc(_) => TierSet::CORE,
         RepoEvent::SiteAdmin { .. } => TierSet::CORE,
@@ -232,6 +232,9 @@ pub const CORE: Schema = Schema {
         // M8-WP4 (G32, `crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS`): each deploy key by fingerprint
         // (`RepoEvent::DeployKey`), which `authorize` reads.
         t("deploy_key", &["fingerprint"]),
+        // M8-WP4 (F90, `crate::actions_access::REPO_FORMAT_ACTIONS_ACCESS`): the Actions access level
+        // (`RepoEvent::ActionsAccess`), which `graftyard_actions::access::may_use` reads.
+        t("actions_access", &[]),
     ],
 };
 
@@ -1199,6 +1202,7 @@ impl RepoTiers {
                 crate::environments::write_core(w, ev)
             }
             RepoEvent::DeployKey { .. } => crate::deploy_keys::write_core(w, ev),
+            RepoEvent::ActionsAccess { .. } => crate::actions_access::write_core(w, ev),
             RepoEvent::WorkflowJob(_) | RepoEvent::Assigned { .. } | RepoEvent::Milestones(_) => {}
             RepoEvent::SiteAdmin { admin, action, reason, until } => {
                 use crate::issues::SiteAdminAction as A;

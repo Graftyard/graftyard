@@ -10,6 +10,7 @@
 //! The scope is the requests a pinned gh and git-lfs send, captured in `gh/` and `lfs/` (see their READMEs), and
 //! nothing beyond them.
 
+pub mod actions_access;
 pub mod activity;
 pub mod agents;
 pub mod contents;

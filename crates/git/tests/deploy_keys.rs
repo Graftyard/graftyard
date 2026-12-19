@@ -170,3 +170,29 @@ fn a_write_key_acts_at_its_rows_level_not_its_adders_and_rides_only_32_69() {
     assert!(graftyard_git::repo::principal_from_bytes(&b).is_err());
     agree(&mut w);
 }
+
+/// F90's Actions access level (`graftyard_git::actions_access`, 32.70), beside the deploy keys as another admin-only
+/// repository setting: only an admin sets it, an agent is refused, a public repository refuses it as GHES does, and the
+/// row reads back on every member.
+#[test]
+fn only_an_admin_sets_a_private_repositorys_actions_access_level() {
+    use graftyard_git::actions_access::{AccessLevel, REPO_FORMAT_ACTIONS_ACCESS, level};
+    let mut w = World::new();
+    let set = |l| IssueOp::SetActionsAccess(l);
+    assert_eq!(level(&*w.fold().core), AccessLevel::None, "no row reads as none");
+    let call = issue(user(OWNER), set(AccessLevel::Organization));
+    assert_eq!(graftyard_raft::Command::format(&call), REPO_FORMAT_ACTIONS_ACCESS);
+    assert_eq!(out(&mut w, user(WRITER), set(AccessLevel::Organization)), Err(IssueErr::Forbidden));
+    w.flag(claude_row());
+    let agent = out(&mut w, app(CLAUDE), set(AccessLevel::Organization));
+    assert!(matches!(agent, Err(IssueErr::Agent(_))), "{agent:?}");
+    assert_eq!(out(&mut w, user(OWNER), set(AccessLevel::Organization)), Ok(IssueOut::Done));
+    assert_eq!(level(&*w.fold().core), AccessLevel::Organization);
+    // A public repository has no access level to set.
+    let public =
+        graftyard_git::issues::RepoSettings { visibility: graftyard_identity::Visibility::Public, ..settings() };
+    assert_eq!(out(&mut w, user(OWNER), IssueOp::Settings(public)), Ok(IssueOut::Done));
+    assert!(matches!(out(&mut w, user(OWNER), set(AccessLevel::User)), Err(IssueErr::Invalid(_))));
+    assert_eq!(level(&*w.fold().core), AccessLevel::Organization);
+    agree(&mut w);
+}

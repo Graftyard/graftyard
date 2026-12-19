@@ -79,6 +79,17 @@ pub enum Found {
         tar_url: String,
         zip_url: String,
     },
+    /// A commit of a repository an anonymous caller may not read but the job's repository may use
+    /// (`crate::access::may_use`, from 32.70 on), with the token the runner downloads it with: the reply's
+    /// `authentication`, `ActionDownloadAuthenticationResponse` (`decisions/DECISIONS.md`, "`actions-access`").
+    Shared {
+        sha: ObjectId,
+        tar_url: String,
+        zip_url: String,
+        token: String,
+        /// `expires_at` as the runner reads it, ISO 8601.
+        expires_at: String,
+    },
     /// No such repository on the install, or one the job may not read: the same answer, so a private repository's
     /// name is not confirmed.
     NoRepo,
@@ -131,14 +142,18 @@ pub fn reply(found: &[(ActionRef, Found)]) -> (u16, Value) {
     let (mut actions, mut errors) = (Map::new(), Map::new());
     for (a, f) in found {
         let why = match f {
-            Found::Commit { sha, tar_url, zip_url } => {
+            Found::Commit { sha, tar_url, zip_url } | Found::Shared { sha, tar_url, zip_url, .. } => {
                 // `name` and `version` as written (the key's halves), which the runner files the download under and
                 // later loads from (`ActionManager.cs:1193`, `:1420`); `resolved_name` the repository whose bytes these
                 // are, a fork when substituted.
                 let resolved = a.resolved.as_deref().unwrap_or(&a.name);
                 let version = &a.key[a.name.len() + 1..];
-                let info = json!({ "name": a.name, "resolved_name": resolved, "resolved_sha": sha.hex(),
-                                   "tar_url": tar_url, "zip_url": zip_url, "version": version });
+                let mut info = json!({ "name": a.name, "resolved_name": resolved, "resolved_sha": sha.hex(),
+                                       "tar_url": tar_url, "zip_url": zip_url, "version": version });
+                // The runner downloads with this token instead of the job's (`ActionManager.cs:1121-1127`, `:1305`).
+                if let Found::Shared { token, expires_at, .. } = f {
+                    info["authentication"] = json!({ "token": token, "expires_at": expires_at });
+                }
                 actions.insert(a.key.clone(), info);
                 continue;
             }
@@ -231,6 +246,21 @@ mod tests {
         assert!(
             m.starts_with("Unable to resolve action 'mirror/hello@main', the provided ref 'main' is the shortened")
         );
+        // A shared private action carries its download token; a public one carries none.
+        let shared = Found::Shared {
+            sha: oid(1),
+            tar_url: tar.clone(),
+            zip_url: zip.clone(),
+            token: "ghs_x".into(),
+            expires_at: "2026-12-18T01:00:00Z".into(),
+        };
+        let (s, v) = reply(&[found[0].clone(), (found[1].0.clone(), shared)]);
+        assert_eq!(s, 200);
+        assert_eq!(
+            v["actions"]["mirror/hello@main"]["authentication"],
+            json!({ "token": "ghs_x", "expires_at": "2026-12-18T01:00:00Z" })
+        );
+        assert_eq!(v["actions"]["Mirror/Hello@v1"].get("authentication"), None);
         found[1].1 = Found::NoRepo;
         assert_eq!(
             reply(&found).1["errors"]["mirror/hello@main"]["message"],

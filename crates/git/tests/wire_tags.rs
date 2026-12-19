@@ -396,6 +396,8 @@ fn current() -> (Vec<String>, Vec<String>) {
         git::repair::ResetEvent,
         // F311 (Identity 0x14.12): inside `IdentityOp::RestoreRemove`.
         id::RestoreRemove,
+        // M8-WP4 (F90, `REPO_FORMAT_ACTIONS_ACCESS`): inside `RepoEvent::ActionsAccess` and `IssueOp::SetActionsAccess`.
+        git::actions_access::AccessLevel,
     }
 }
 

@@ -441,6 +441,10 @@ pub enum IssueOp<B = DurableBlob> {
     DeleteDeployKey {
         fingerprint: graftyard_identity::Fingerprint,
     },
+    // ---- M8-WP4, F90 (`crate::actions_access::REPO_FORMAT_ACTIONS_ACCESS`) ----
+    /// `PUT /repos/{o}/{r}/actions/permissions/access`: the `actions_access` row. Admin only, and only for a private or
+    /// internal repository.
+    SetActionsAccess(crate::actions_access::AccessLevel),
 }
 
 impl<B> IssueOp<B> {
@@ -533,6 +537,7 @@ impl<B> IssueOp<B> {
                 O::AddDeployKey { fingerprint, key, title, read_only }
             }
             O::DeleteDeployKey { fingerprint } => O::DeleteDeployKey { fingerprint },
+            O::SetActionsAccess(l) => O::SetActionsAccess(l),
         })
     }
 
@@ -572,6 +577,11 @@ impl<B> IssueOp<B> {
     /// Whether this is a deploy-key command (`crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS`).
     pub fn is_deploy_key(&self) -> bool {
         matches!(self, IssueOp::AddDeployKey { .. } | IssueOp::DeleteDeployKey { .. })
+    }
+
+    /// Whether this is the Actions access command (`crate::actions_access::REPO_FORMAT_ACTIONS_ACCESS`).
+    pub fn is_actions_access(&self) -> bool {
+        matches!(self, IssueOp::SetActionsAccess(_))
     }
 
     /// Whether this is a deployment command (`crate::deployments::REPO_FORMAT_DEPLOYMENTS`).
@@ -706,6 +716,7 @@ impl IssueCmd {
             | IssueOp::DeleteActionsVariable { .. } => TierSet::CORE,
             IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => TierSet::CORE,
             IssueOp::AddDeployKey { .. } | IssueOp::DeleteDeployKey { .. } => TierSet::CORE,
+            IssueOp::SetActionsAccess(_) => TierSet::CORE,
             // `Settings` writes the metadata tier's `retention` too.
             IssueOp::InitRepo(_) => both,
             // A task's core row changes on every task command, and its metadata row on a create, a `pr`, or a summary.
@@ -1939,6 +1950,19 @@ impl IssueCmd {
                 crate::deploy_keys::deploy_key(v.core(), fingerprint).ok_or(IssueErr::NotFound)?;
                 Ok((one(RepoEvent::DeployKey { fingerprint: *fingerprint, record: None, actor: me }), IssueOut::Done))
             }
+            IssueOp::SetActionsAccess(level) => {
+                need(RepoPermission::Admin)?;
+                // GHES: "This endpoint only applies to internal and private repositories".
+                if v.settings().is_none_or(|s| s.visibility == graftyard_identity::Visibility::Public) {
+                    return Err(IssueErr::Invalid(
+                        "the access level applies only to private and internal repositories",
+                    ));
+                }
+                if crate::actions_access::level(v.core()) == *level {
+                    return Ok((SmallVec::new(), IssueOut::Done));
+                }
+                Ok((one(RepoEvent::ActionsAccess { level: *level, actor: me }), IssueOut::Done))
+            }
             // An App's deployment and status are its bot account's, as GHES shows `github-actions[bot]`.
             IssueOp::CreateDeployment(d) => {
                 need(RepoPermission::Write)?;
@@ -2191,6 +2215,8 @@ impl IssueCmd {
             IssueOp::PutEnvironment { .. } | IssueOp::DeleteEnvironment { .. } => smallvec![w("administration")],
             // GHES's App permission for `POST /keys` and `DELETE /keys/{key_id}`.
             IssueOp::AddDeployKey { .. } | IssueOp::DeleteDeployKey { .. } => smallvec![w("administration")],
+            // GHES's App permission for `PUT /actions/permissions/access`.
+            IssueOp::SetActionsAccess(_) => smallvec![w("administration")],
             // GHES's App permission for the deployment and deployment status writes.
             IssueOp::CreateDeployment(_) | IssueOp::CreateDeploymentStatus(_) | IssueOp::DeleteDeployment { .. } => {
                 smallvec![w("deployments")]
@@ -2279,6 +2305,11 @@ fn agent_refusal<B>(op: &IssueOp<B>, v: &RepoView<'_>) -> Option<crate::agent::A
         // DESIGN, Shape, "Agent load and agent safety": an `Agent` may not make deploy-key edits.
         IssueOp::AddDeployKey { .. } | IssueOp::DeleteDeployKey { .. } => {
             Some(AgentRefusal::new(AgentRule::Rules, "refused: agents may not edit deploy keys"))
+        }
+        // DESIGN, Shape, "Agent load and agent safety": an `Agent` may not make settings edits, and the access level is
+        // one, which would hand its actions to other repositories.
+        IssueOp::SetActionsAccess(_) => {
+            Some(AgentRefusal::new(AgentRule::Rules, "refused: agents may not edit the Actions access level"))
         }
         IssueOp::PutRelease { .. } | IssueOp::DeleteRelease { .. } | IssueOp::PutAsset { .. } => {
             Some(AgentRefusal::of(AgentRule::Release))

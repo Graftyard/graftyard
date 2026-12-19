@@ -75,7 +75,8 @@
     {"Deployment": {"Created": {"id": 905, "sha": "@oid:aa", "ref": "main", "task": "deploy", "environment": "production", "original_environment": "production", "description": null, "payload": "{\"k\":1}", "transient": false, "production": true, "creator": 5, "run": 41, "job": 42, "created": 1000, "updated": 1000}}},
     {"RestoredTo": {"entry": 41, "to": 3, "updates": [{"name": "@ref:refs/heads/main", "expect": "@oid:aa", "new": "@oid:cc"}, {"name": "@ref:refs/heads/feature", "expect": "@oid:bb", "new": null}], "reason": "undo"}},
     {"Reset": {"Prepare": {"entry": 42, "to": 1, "reason": "reset"}}},
-    {"DeployKey": {"fingerprint": "@d:0d", "record": {"key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA", "title": "deploy", "read_only": false, "added_by": 5, "created": 1000}, "actor": 5}}
+    {"DeployKey": {"fingerprint": "@d:0d", "record": {"key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA", "title": "deploy", "read_only": false, "added_by": 5, "created": 1000}, "actor": 5}},
+    {"ActionsAccess": {"level": "Organization", "actor": 5}}
   ],
   "variants": [
     {"kind": "Gc.Windows", "first": 53, "event": {"Gc": {"Windows": {"cruft_keep_ms": 60000, "ref_log_keep_ms": 120000, "consumed_keep_ms": 30000, "every_ms": 60000}}}},

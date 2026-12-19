@@ -640,13 +640,21 @@ fn completejob_outputs_read_the_runners_variable_values() {
     let _: Value = Value::Null;
 }
 
-/// `owner/name`, its id, its visibility, and its refs.
-type OtherRepo = (&'static str, i64, graftyard_git::issues::Visibility, Vec<(&'static str, [u8; 20])>);
+/// `owner/name`, its id, its visibility, its Actions access level, and its refs.
+type OtherRepo = (
+    &'static str,
+    i64,
+    graftyard_git::issues::Visibility,
+    graftyard_git::actions_access::AccessLevel,
+    Vec<(&'static str, [u8; 20])>,
+);
 
 /// An install's repositories as `CallReads` reads them (F132): each `owner/name` with its id, visibility, refs and
 /// files, the rows a narrow `tarball` read answers being its `settings` and `ref` rows; and the run's own files.
 struct Rows {
     repos: Vec<OtherRepo>,
+    /// The run's repository once 32.70 is enabled (`CallReads::caller`).
+    caller: Option<graftyard_actions::access::Side>,
     files: Vec<(Option<&'static str>, [u8; 20], &'static str, String)>,
     asked: std::cell::RefCell<Vec<String>>,
 }
@@ -655,7 +663,8 @@ impl reusable::CallReads for Rows {
     type At = &'static str;
     async fn other(&self, o: &str, n: &str, v: &str) -> Result<Option<reusable::Other<&'static str>>, String> {
         self.asked.borrow_mut().push(format!("{o}/{n}@{v}"));
-        let Some((name, id, vis, refs)) = self.repos.iter().find(|r| r.0.eq_ignore_ascii_case(&format!("{o}/{n}")))
+        let Some((name, id, vis, level, refs)) =
+            self.repos.iter().find(|r| r.0.eq_ignore_ascii_case(&format!("{o}/{n}")))
         else {
             return Ok(None);
         };
@@ -682,6 +691,7 @@ impl reusable::CallReads for Rows {
         let mut core = graftyard_fold::MemStore::default();
         let row = |cols| Stored { written: Index(1), cols };
         core.put("settings", Vec::new(), row(blob(postcard::to_allocvec(&settings).unwrap())));
+        core.put("actions_access", Vec::new(), row(blob(postcard::to_allocvec(level).unwrap())));
         for (r, sha) in refs {
             let key = vec![graftyard_git::tiers::ref_key(&RefName::parse(r.as_bytes()).unwrap())];
             core.put("ref", key, row(blob(postcard::to_allocvec(&ObjectId(*sha)).unwrap())));
@@ -697,6 +707,9 @@ impl reusable::CallReads for Rows {
         let at = at.map(|o| o.at);
         Ok(self.files.iter().find(|f| f.0 == at && f.1 == sha && f.2 == p).map(|f| f.3.clone()))
     }
+    fn caller(&self) -> Option<&graftyard_actions::access::Side> {
+        self.caller.as_ref()
+    }
 }
 
 /// F132: the trigger and the edge's dispatch read a called file through the same `reusable::called_file`. A push
@@ -706,17 +719,21 @@ impl reusable::CallReads for Rows {
 /// with "not found or not readable"; a version no ref names refuses it too.
 #[test]
 fn a_called_file_in_another_repository_is_pinned_as_the_dispatch_pins_it() {
+    use graftyard_git::actions_access::AccessLevel::{None as NoAccess, Organization};
     use graftyard_git::issues::Visibility::{Private, Public};
-    let reads = Rows {
+    let mut reads = Rows {
         repos: vec![
             (
                 "octo/shared",
                 21,
                 Public,
+                NoAccess,
                 vec![("refs/heads/main", oid(9)), ("refs/heads/v1", oid(9)), ("refs/tags/v1", oid(2))],
             ),
-            ("octo/secret", 22, Private, vec![("refs/tags/v1", oid(4))]),
+            ("octo/secret", 22, Private, Organization, vec![("refs/tags/v1", oid(4))]),
+            ("octo/closed", 23, Private, NoAccess, vec![("refs/tags/v1", oid(4))]),
         ],
+        caller: None,
         files: vec![
             (Some("octo/shared"), oid(2), ".github/workflows/deploy.yml", DEPLOY.into()),
             (Some("octo/shared"), oid(9), ".github/workflows/deploy.yml", DEPLOY.replace("https://", "branch://")),
@@ -726,17 +743,16 @@ fn a_called_file_in_another_repository_is_pinned_as_the_dispatch_pins_it() {
         ],
         asked: Default::default(),
     };
-    let fetch = |uses: &str| block_on(reusable::called_file(&reads, reusable::want(uses, &top()).unwrap()));
-    let got = fetch("octo/shared/.github/workflows/deploy.yml@v1").unwrap();
+    let got = fetch_with(&reads, "octo/shared/.github/workflows/deploy.yml@v1").unwrap();
     assert_eq!(
         (got.origin.repo.as_deref(), &*got.origin.r#ref, got.origin.sha),
         (Some("octo/shared"), "refs/tags/v1", oid(2))
     );
     assert!(got.src.contains("https://"), "the tag's file, not the branch's");
     let sha = hex(oid(5));
-    let got = fetch(&format!("octo/shared/.github/workflows/deploy.yml@{sha}")).unwrap();
+    let got = fetch_with(&reads, &format!("octo/shared/.github/workflows/deploy.yml@{sha}")).unwrap();
     assert_eq!((&*got.origin.r#ref, got.origin.sha), (sha.as_str(), oid(5)));
-    let got = fetch("./.github/workflows/local.yml").unwrap();
+    let got = fetch_with(&reads, "./.github/workflows/local.yml").unwrap();
     assert_eq!((got.origin.repo, &*got.origin.r#ref, got.origin.sha), (None, "refs/heads/main", oid(1)));
     assert_eq!(reads.asked.borrow().len(), 2, "a ./ call resolves no repository");
     for (uses, why) in [
@@ -744,7 +760,7 @@ fn a_called_file_in_another_repository_is_pinned_as_the_dispatch_pins_it() {
         ("octo/none/.github/workflows/deploy.yml@v1", "octo/none: not found or not readable"),
         ("octo/shared/.github/workflows/deploy.yml@v2", "octo/shared@v2: no such version"),
     ] {
-        assert_eq!(fetch(uses).unwrap_err(), why, "{uses}");
+        assert_eq!(fetch_with(&reads, uses).unwrap_err(), why, "{uses}");
     }
     // The whole tree, as the trigger plans it: the called jobs run, pinned to the tag.
     let p = workflow::parse(".github/workflows/ci.yml", CALLER);
@@ -753,4 +769,40 @@ fn a_called_file_in_another_repository_is_pinned_as_the_dispatch_pins_it() {
     let call = &e.plan.as_ref().unwrap().calls[0];
     assert_eq!((call.repo.as_deref(), &*call.r#ref, call.sha), (Some("octo/shared"), "refs/tags/v1", oid(2)));
     assert!(e.jobs.iter().any(|j| &*j.name == "call / deploy"));
+    // F90, from 32.70 on (`caller`): a private caller of the same owner reads `octo/secret`, shared at `organization`,
+    // and still not `octo/closed`, at `none`; a public caller reads neither (`decisions/DECISIONS.md`,
+    // "`actions-access`").
+    let caller = |reads: &Rows, visibility| {
+        let core = rows_with(reads, "octo/shared", visibility);
+        graftyard_actions::access::Side::of(RepoId(DbId(30)), &core).unwrap()
+    };
+    reads.caller = Some(caller(&reads, Private));
+    let got = fetch_with(&reads, "octo/secret/.github/workflows/deploy.yml@v1").unwrap();
+    assert_eq!((got.origin.repo.as_deref(), got.origin.sha), (Some("octo/secret"), oid(4)));
+    assert_eq!(
+        fetch_with(&reads, "octo/closed/.github/workflows/deploy.yml@v1").unwrap_err(),
+        "octo/closed: not found or not readable"
+    );
+    reads.caller = Some(caller(&reads, Public));
+    assert_eq!(
+        fetch_with(&reads, "octo/secret/.github/workflows/deploy.yml@v1").unwrap_err(),
+        "octo/secret: not found or not readable"
+    );
+}
+
+fn fetch_with(reads: &Rows, uses: &str) -> Result<Fetched, String> {
+    block_on(reusable::called_file(reads, reusable::want(uses, &top()).unwrap()))
+}
+
+/// `name`'s rows as `Rows::other` answers them, with its visibility replaced: a caller's settings under the same owner.
+fn rows_with(reads: &Rows, name: &str, visibility: graftyard_git::issues::Visibility) -> graftyard_fold::MemStore {
+    let (o, n) = name.split_once('/').unwrap();
+    let core = block_on(reusable::CallReads::other(reads, o, n, "v1")).unwrap().unwrap().core;
+    let mut s: graftyard_git::issues::RepoSettings = graftyard_git::tiers::get_rec(&core, "settings", &[]).unwrap();
+    s.visibility = visibility;
+    let mut out = graftyard_fold::MemStore::default();
+    use graftyard_fold::{Store, Stored, Val};
+    let cols = vec![Val::Blob(postcard::to_allocvec(&s).unwrap().into())];
+    out.put("settings", Vec::new(), Stored { written: Index(1), cols });
+    out
 }

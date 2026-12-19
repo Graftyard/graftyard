@@ -49,6 +49,7 @@ use serde_json::json;
 use worker::*;
 
 mod actions;
+mod actions_access;
 mod activity;
 mod admin;
 mod agents;

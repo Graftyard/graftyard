@@ -241,27 +241,44 @@ pub fn launch_job(c: &Ctx<'_>, req: &Request, path: &str) -> Option<JobId> {
 
 /// The launch service (`design/SHARED.md`, "Actions", Runner protocol): each `uses:` the runner names, resolved in
 /// the install's own repositories as an anonymous reader would see them (`crate::api::launch_resolve`), all at once.
+/// From 32.70 on a repository an anonymous reader may not see resolves too when the job's repository may use it
+/// (`crate::actions_access`), with a download token in its `authentication`.
 pub async fn launch(c: &Ctx<'_>, mut req: Request) -> Result<Response> {
     use graftyard_actions::launch;
     let token = bearer(&req);
+    let verified = token.as_ref().zip(public_key(c)).and_then(|(t, k)| runsvc::verify_token(t, &k, crate::now()));
     let b: Value = serde_json::from_str(&req.text().await.unwrap_or_default()).unwrap_or(Value::Null);
     let Some(asked) = launch::requested(&b) else { return service_error(400) };
     let Ok(host) = graftyard_wire::Host::new(&c.cfg.host, false) else { return service_error(503) };
     // BF-76: the run owner's substitution policy picks a `graftyard-actions` fork for a tag or an approved pin; any
     // other action, an unapproved pin among them, resolves as written (`pinmap`).
-    let owner = token
-        .zip(public_key(c))
-        .and_then(|(t, k)| runsvc::verify_token(&t, &k, crate::now()))
-        .and_then(|(chain, _)| if let ChainId::Actions(o, _) = chain { Some(o) } else { None });
+    let owner =
+        verified.as_ref().and_then(|(chain, _)| if let ChainId::Actions(o, _) = chain { Some(*o) } else { None });
+    // The job's repository, for `may_use`: only once 32.70 is enabled, and a job token (`launch_job` routed it here
+    // for one) names it. A read that fails answers 503, which the runner retries.
+    let caller = match (crate::actions_access::on(c), &verified) {
+        (true, Some((chain, Grant::Job { job, .. }))) => {
+            match crate::actions_access::caller_of_job(c, *chain, *job).await {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    console_error!("launch: the job's repository: {e}");
+                    return service_error(503);
+                }
+            }
+        }
+        _ => None,
+    };
     let policy = match owner {
         Some(o) => pinmap::policy(c, o, false).await,
         None => pinmap::Policy { tags: false, approved: None, known: None },
     };
     let chosen = pinmap::substitute(&policy, &asked);
-    let found =
-        futures_util::future::join_all(chosen.iter().map(|(a, _)| crate::api::launch_resolve(c, &host, a))).await;
+    let found = futures_util::future::join_all(
+        chosen.iter().map(|(a, _)| crate::api::launch_resolve(c, &host, a, caller.as_ref())),
+    )
+    .await;
     for ((a, s), f) in chosen.iter().zip(&found) {
-        if let (Some(fork), launch::Found::Commit { sha, .. }) = (&a.resolved, f) {
+        if let (Some(fork), launch::Found::Commit { sha, .. } | launch::Found::Shared { sha, .. }) = (&a.resolved, f) {
             console_log!("launch substitution ({s:?}): {} -> {fork}@{} (SHA:{})", a.key, a.version, sha.hex());
         }
     }
@@ -325,7 +342,6 @@ async fn acquire_config<R: AcquireReads>(r: &R, b: &Value) -> std::result::Resul
 /// credential, so the first acquire on an owner installs it and every later one only reads (`decisions/DECISIONS.md`,
 /// "`gh-token`"). Then `graft-ops` signs the job's grant: its repository, its permissions, and its own `jti`.
 async fn job_token(c: &Ctx<'_>, chain: ChainId, b: &Value) -> std::result::Result<String, String> {
-    use graftyard_identity::stateless::actions_installation;
     if !c.cfg.enabled.contains(&graftyard_actions::shard::ACTIONS_FORMAT_TOKENS)
         || !c.cfg.enabled.contains(&graftyard_identity::AUTHZ_FORMAT_V14)
     {
@@ -338,6 +354,23 @@ async fn job_token(c: &Ctx<'_>, chain: ChainId, b: &Value) -> std::result::Resul
     let run: WorkflowRun = serde_json::from_value(v["run"].clone()).map_err(|e| format!("run: {e}"))?;
     let declared: Option<graftyard_identity::PermissionSet> =
         serde_json::from_value(v["permissions"].clone()).map_err(|e| format!("permissions: {e}"))?;
+    actions_installed(c, owner).await?;
+    let grant = graftyard_actions::token::job_grant(&run, owner, job, declared.as_ref());
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post).with_body(Some(serde_json::to_string(&grant).map_err(|e| e.to_string())?.into()));
+    let mut res = c.ops("https://graft-ops/mint", init).await.map_err(|e| e.to_string())?;
+    if res.status_code() != 200 {
+        return Err(format!("graft-ops did not mint ({})", res.status_code()));
+    }
+    let v: Value = res.json().await.map_err(|e| e.to_string())?;
+    v["token"].as_str().map(str::to_owned).ok_or_else(|| "graft-ops answered no token".into())
+}
+
+/// The Actions App's installation on `owner`, committed with no dep and under the operator's credential if its `Authz`
+/// lacks it (`gh-token`): `job_token` before a job's token, and a shared action's download token
+/// (`crate::actions_access::download_token`) before its own.
+pub(crate) async fn actions_installed(c: &Ctx<'_>, owner: AccountId) -> std::result::Result<(), String> {
+    use graftyard_identity::stateless::actions_installation;
     let record = crate::placement(c, owner).await?.ok_or("the owner has no placement")?;
     let authz = crate::authz_read(c, owner, &record).await?.ok_or("the owner has no Authz")?;
     let inst = actions_installation(owner);
@@ -352,15 +385,7 @@ async fn job_token(c: &Ctx<'_>, chain: ChainId, b: &Value) -> std::result::Resul
             return Err(format!("the Actions installation did not commit: {done}"));
         }
     }
-    let grant = graftyard_actions::token::job_grant(&run, owner, job, declared.as_ref());
-    let mut init = RequestInit::new();
-    init.with_method(Method::Post).with_body(Some(serde_json::to_string(&grant).map_err(|e| e.to_string())?.into()));
-    let mut res = c.ops("https://graft-ops/mint", init).await.map_err(|e| e.to_string())?;
-    if res.status_code() != 200 {
-        return Err(format!("graft-ops did not mint ({})", res.status_code()));
-    }
-    let v: Value = res.json().await.map_err(|e| e.to_string())?;
-    v["token"].as_str().map(str::to_owned).ok_or_else(|| "graft-ops answered no token".into())
+    Ok(())
 }
 
 struct Acquire<'a, 'b> {
@@ -839,7 +864,10 @@ async fn dispatch(c: &Ctx<'_>, rd: &Read, chain: ChainId, b: &Value) -> Result<R
             sha: sha.0,
         };
         let enabled = c.cfg.enabled.contains(&graftyard_actions::shard::ACTIONS_FORMAT_REUSABLE);
-        let reads = CallReads { c, rd };
+        // F90: from 32.70 on, the dispatching repository may use a private or internal one it is shared with.
+        let caller =
+            crate::actions_access::on(c).then(|| graftyard_actions::access::Side::of(rd.repo.id, &rd.core)).flatten();
+        let reads = CallReads { c, rd, caller };
         match graftyard_actions::reusable::plan_run(&parsed.workflow, &origin, parsed.ok() && enabled, |w| {
             graftyard_actions::reusable::called_file(&reads, w)
         })
@@ -874,6 +902,8 @@ async fn dispatch(c: &Ctx<'_>, rd: &Read, chain: ChainId, b: &Value) -> Result<R
 struct CallReads<'a, 'b> {
     c: &'a Ctx<'b>,
     rd: &'a Read,
+    /// The run's repository once 32.70 is enabled, and `other` then reads as the system (`actions-access`).
+    caller: Option<graftyard_actions::access::Side>,
 }
 
 impl graftyard_actions::reusable::CallReads for CallReads<'_, '_> {
@@ -890,7 +920,11 @@ impl graftyard_actions::reusable::CallReads for CallReads<'_, '_> {
             path: format!("/repos/{o}/{r}/tarball/{v}"),
             agent: false,
         };
-        match crate::api::read_as(self.c, o, r, None, crate::api::Rows::Api(route)).await {
+        let read = match &self.caller {
+            None => crate::api::read_as(self.c, o, r, None, crate::api::Rows::Api(route)).await,
+            Some(_) => crate::api::read_unguarded(self.c, o, r, crate::api::Rows::Api(route)).await,
+        };
+        match read {
             Ok(Ok(rd)) => Ok(Some(graftyard_actions::reusable::Other {
                 id: rd.repo.id,
                 owner: rd.repo.owner,
@@ -915,6 +949,9 @@ impl graftyard_actions::reusable::CallReads for CallReads<'_, '_> {
             Err(x) if x.status == 404 => Ok(None),
             Err(x) => Err(format!("{path}: {} the git cache did not answer", x.status)),
         }
+    }
+    fn caller(&self) -> Option<&graftyard_actions::access::Side> {
+        self.caller.as_ref()
     }
 }
 

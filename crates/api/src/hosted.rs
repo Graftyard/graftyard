@@ -228,6 +228,9 @@ impl TierRows {
         c.extend(core.get("detached", &[]).map(|cols| ("detached".to_owned(), Vec::new(), cols)));
         // G32: each deploy key's row, which `authorize` reads for a deploy key's caller (`deploy-keys`).
         c.extend(core.prefix("deploy_key", &[]).into_iter().map(|(k, cols)| ("deploy_key".to_owned(), k, cols)));
+        // F90: the Actions access level beside `settings`, which `graftyard_actions::access::may_use` reads for the
+        // launch service and the reusable-workflow planners (`actions-access`); a repository without one adds no row.
+        c.extend(core.get("actions_access", &[]).map(|cols| ("actions_access".to_owned(), Vec::new(), cols)));
         c
     }
 
@@ -855,6 +858,9 @@ pub enum What {
     DeployKey {
         fingerprint: graftyard_identity::Fingerprint,
     },
+    /// `PUT /repos/{o}/{r}/actions/permissions/access` (F90, format 32.70): 204. Only an edge that enabled 32.70 sends
+    /// it, and only to members that read 32.70.
+    ActionsAccess,
 }
 
 /// The render request an issue command carries to its leader.
@@ -1035,7 +1041,7 @@ pub fn render_ok(render: &Render, acked: &Acked<IssueOut>, core: &dyn Read, meta
         What::DeploymentStatusCreated { deployment } => {
             WireReply::of(&crate::deployments::status_created(acked, &r, *deployment))
         }
-        What::DeploymentDeleted => WireReply::of(&Reply::empty(204)),
+        What::DeploymentDeleted | What::ActionsAccess => WireReply::of(&Reply::empty(204)),
         What::DeployKey { fingerprint } => {
             WireReply::of(&match graftyard_git::deploy_keys::deploy_key(core, fingerprint) {
                 Some(rec) => Reply::json(201, crate::deploy_keys::deploy_key(&r, fingerprint, &rec)),
@@ -1090,6 +1096,7 @@ pub fn render_err(render: &Render, e: &IssueErr) -> WireReply {
         What::IssueCommentUpdated { .. } => WireReply::of(&crate::rest::issue_comment_edit_refused(e)),
         What::IssueLocked => WireReply::of(&crate::rest::issue_lock_refused(e)),
         What::DeployKey { .. } => WireReply::of(&crate::deploy_keys::refused(e)),
+        What::ActionsAccess => WireReply::of(&crate::actions_access::refused(e)),
         What::Environment { .. } => WireReply::of(&match e {
             IssueErr::Invalid(m) => Reply::error(422, m, crate::environments::DOC),
             e => crate::webhooks::refused(e),

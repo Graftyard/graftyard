@@ -2,7 +2,8 @@
 # oraclebed's gh oracle (`run.sh`): unmodified gh against the install's HTTPS host, which gh classifies as GHES. The
 # commands of `crates/api/gh/README.md` and `crates/api/lfs/README.md` that a repository with one pushed branch can
 # answer, and M8-WP4's four rows: `release list` (F166), `issue lock` and `unlock` (F152), `issue comment
-# --edit-last` (F153) and `issue list -m` (F154), and F371's `issue` and `pr` `close` and `reopen`. Prints `ok <command>` or `FAIL <command>: <output>` per command and
+# --edit-last` (F153) and `issue list -m` (F154), F371's `issue` and `pr` `close` and `reopen`, and F90's Actions
+# access level on a private repository. Prints `ok <command>` or `FAIL <command>: <output>` per command and
 # exits 1 on any FAIL. The owner's token comes in GH_TOKEN_OWNER and reaches gh only through GH_ENTERPRISE_TOKEN.
 #   GH_TOKEN_OWNER=<pat> bash tests/oraclebed/gh.sh <host> <owner/repo> <gh config dir>
 set -uo pipefail
@@ -66,5 +67,12 @@ run "release list (F166)" "v1" release list -R "$R"
 run "release view" "v1" release view v1 -R "$R"
 run "api release assets (F166)" '"name"' api "repos/$R/releases/$(gh api "repos/$R/releases/tags/v1" -q .id)/assets"
 run "pr merge --squash" "" pr merge ghf -R "$R" --squash
+# F90: a private repository's Actions access level, its default and a change. (A bad level answers GitHub's request
+# validation 422, which GHES 3.22's description of this route does not list, so validate.py would refuse the case.)
+P="${R%%/*}/actions-private"
+gh api user/repos -f name=actions-private -F private=true >/dev/null 2>&1
+run "api actions access (F90)" '^none$' api "repos/$P/actions/permissions/access" -q .access_level
+run "api actions access set (F90)" "" api -X PUT "repos/$P/actions/permissions/access" -f access_level=organization
+run "api actions access read back (F90)" '^organization$' api "repos/$P/actions/permissions/access" -q .access_level
 echo "fails: $fails"
 exit $((fails > 0))
