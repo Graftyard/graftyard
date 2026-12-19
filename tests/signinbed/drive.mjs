@@ -24,6 +24,8 @@
 //      regenerated (the old value stops) and deleted (another account finds none);
 //   6e. F62: the security log lists soutsider's sign-ins, factor, password and token events newest first under a
 //      session only, and filters by action prefix;
+//   6f. F62: the authorized GitHub Apps page lists 6c's App for smember under a session only, and revoking it stops
+//      its ghu_ (another account's session finds nothing to revoke);
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -460,6 +462,26 @@ const slOther = await ui("GET", "settings/security-log", { cookie: tpCoder.cooki
 check(JSON.stringify(slPat.json?.map((e) => e.action)) === '["personal_access_token.destroy","personal_access_token.create"]'
   && slPat.json[1].detail === "deploy" && !slOther.json?.some?.((e) => e.action.startsWith("personal_access_token")),
   `security log filter: ${JSON.stringify(slPat.json?.map((e) => [e.action, e.detail]))}, scoder's shows none of them`);
+
+// ---- 6f. F62: the authorized GitHub Apps ----
+// smember authorized 6c's App through the device flow; the page lists it under a session only, another account's
+// session finds nothing to revoke, and revoking it stops its ghu_ and drops it from the list.
+const apByPat = await ui("GET", "settings/applications/apps", { pat: pats[MEMBER] });
+const apList = await ui("GET", "settings/applications/apps", { cookie: m.cookie });
+const apRow = apList.json?.find?.((a) => a.slug === appSlug);
+check(apByPat.status === 403 && apList.status === 200 && apRow?.name === appSlug && apRow?.owner?.login === "sorg"
+  && apRow?.permissions?.issues === "write" && Math.abs(Date.parse(apRow?.authorized_at) - Date.now()) < 600_000,
+  `authorized Apps: by PAT ${apByPat.status}, by session ${apList.status} ${JSON.stringify(apRow)}`);
+const apForeign = await ui("DELETE", `settings/applications/apps/${appSlug}`, { cookie: tpCoder.cookie });
+const apGhuBefore = await repo(ghu);
+const apRevoke = await ui("DELETE", `settings/applications/apps/${appSlug}`, { cookie: m.cookie });
+await sleep(11_000); // past READ_CACHE, which a read may answer from with the row it held before the revoke
+const [apGhuAfter, apAgain, apList2] = [await repo(ghu),
+  await ui("DELETE", `settings/applications/apps/${appSlug}`, { cookie: m.cookie }),
+  await ui("GET", "settings/applications/apps", { cookie: m.cookie })];
+check(apForeign.status === 404 && apGhuBefore.status === 200 && apRevoke.status === 204 && apGhuAfter.status === 401
+  && apAgain.status === 404 && !apList2.json?.some?.((a) => a.slug === appSlug),
+  `revoke: another account ${apForeign.status}, ghu_ before ${apGhuBefore.status}, revoke ${apRevoke.status}, ghu_ after ${apGhuAfter.status}, again ${apAgain.status}, listed ${apList2.json?.length}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

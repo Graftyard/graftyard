@@ -17880,6 +17880,22 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 
 **Flip.** If GHES 3.22 is shown to record and show `last_used_at`, add it from a sampled write. If the token page moves to GHES's own REST, which has no PAT management routes in 3.22, drop these routes.
 
+### `authorized-apps`: the authorized GitHub Apps page is the account's live user-to-server pairs, grouped by App, 2026-12-19
+
+**Status.** M8-WP4, F62 group 3 (the lead's split in the F62 route decisions), built at $0: `GET /_t/ui/settings/applications/apps` and `DELETE .../{slug}` on the edge (`workers/edge/src/usertok.rs`). Rides the next edge day; not hosted. No new format, chain, store, Durable Object class, account or outside dependency.
+
+**Decision.** An App is authorized for the account while one of its `ghu_` pairs is live: the `ghu_` listed among the account's `Identity` credentials (`issue_pair` lists each one), its `Tokens` row unrevoked, and its paired `ghr_` not lapsed, since an expired `ghu_` with a live `ghr_` still lets the App act as the user after a refresh. The page shows the App's name, slug, owner and permissions from its `Authz` record, `authorized_at` as the oldest live pair's issue time (its row's `expires` less the 8-hour lifetime), and `last_used_at` as `null` (F398). Revoke revokes every live pair of the App (a `ghu_` and its `ghr_` share one `Revoked`) and unlists each `ghu_`, each command under its own request id; the App's installations stay, as the page says and GitHub does.
+
+**Why.** The applications page answered 404 in the product web build (F62). Every fact it shows is already stored, so it needs no record of its own.
+
+**What it beat.**
+- **A per-account authorization row on `Identity`:** a new event and format for what the live pairs already say, and a row that could disagree with them.
+- **`authorized_at` as the first authorization ever:** no row keeps it; a refresh replaces the pair, so the page shows when the oldest live pair was issued.
+
+**Evidence.** [measured, local workerd, $0] `tests/signinbed` section 6f through the edge's own wasm: smember authorized section 6c's App through the device flow; the page refuses a PAT (403), lists the App under smember's session with its name, owner `sorg`, `issues: write` and a recent `authorized_at`; another account's session gets 404 on its revoke; smember's revoke answers 204, after which the `ghu_` reads the private repository 401 (it read it 200 before), a second revoke is 404, and the list no longer shows the App.
+
+**Flip.** If GHES 3.22 is shown to keep an authorization after its tokens are revoked or lapsed (so the page lists an App with no live pair), record the authorization on the `Identity` chain.
+
 ### `security-log`: the security log is read from the account's `Identity` log entries, with no new event and no address, 2026-12-19
 
 **Status.** M8-WP4, F62 group 2 (the lead's split in the F62 route decisions), built at $0: `GET /_t/ui/settings/security-log?q=` on the edge (`workers/edge/src/seclog.rs`). Rides the next edge day; not hosted. No new format, chain, store, Durable Object class, account or outside dependency.
