@@ -175,15 +175,19 @@ fn region_check_replaces_three_times_then_alarms() {
     }
 }
 
+/// An install with `SHARD_WARM_HOURS=24` (`WARM_FOR_MAX`), the day every shard kept before K15.
+const DAY: std::time::Duration = WARM_FOR_MAX;
+
 #[test]
 fn alarm_renews_hourly_until_a_day_after_the_last_request() {
     assert_eq!(INACTIVITY.as_secs(), 6 * 3600);
+    assert_eq!(DAY.as_secs(), 24 * 3600);
     let last = Timestamp(1_000 * H);
     // Walk the alarm from the last request: every fire renews, the gap never passes the 6 h timeout, and it stops 24 h
     // after the last request.
     let mut now = last;
     let mut fires = 0;
-    while let Renewal::Renew { next } = renewal(now, last) {
+    while let Renewal::Renew { next } = renewal(now, last, DAY) {
         assert!(next.0 > now.0 && next.0 - now.0 <= INACTIVITY.as_millis() as u64);
         assert!(next.0 - now.0 <= RENEW_EVERY.as_millis() as u64);
         now = next;
@@ -191,16 +195,19 @@ fn alarm_renews_hourly_until_a_day_after_the_last_request() {
         assert!(fires < 100);
     }
     assert_eq!(fires, 24);
-    assert_eq!(now, Timestamp(last.0 + WARM_FOR.as_millis() as u64));
+    assert_eq!(now, Timestamp(last.0 + 24 * H));
     // The container then stops at most 6 h later, 30 h after the last request at worst; a request in between restarts
     // the walk.
     assert_eq!(
-        renewal(Timestamp(last.0 + 23 * H), Timestamp(last.0 + 20 * H)),
+        renewal(Timestamp(last.0 + 23 * H), Timestamp(last.0 + 20 * H), DAY),
         Renewal::Renew { next: Timestamp(last.0 + 24 * H) }
     );
-    assert_eq!(renewal(Timestamp(last.0 + 25 * H), last), Renewal::Lapse);
+    assert_eq!(renewal(Timestamp(last.0 + 25 * H), last, DAY), Renewal::Lapse);
     // Alarms may fire late. A late one never renews past 24 h after the last request.
-    assert_eq!(renewal(Timestamp(last.0 + 23 * H + H / 2), last), Renewal::Renew { next: Timestamp(last.0 + 24 * H) });
+    assert_eq!(
+        renewal(Timestamp(last.0 + 23 * H + H / 2), last, DAY),
+        Renewal::Renew { next: Timestamp(last.0 + 24 * H) }
+    );
 }
 
 /// A client's request writes `last_request` and the alarm only when none is stored or the stored one is TOUCH_EVERY
@@ -236,8 +243,8 @@ fn a_shard_records_its_last_request_at_most_once_a_minute() {
     }
     let (end, stored) = (Timestamp(H), stored.unwrap());
     assert!(end.0 - stored.0 < M);
-    assert_eq!(renewal(Timestamp(stored.0 + 24 * H), stored), Renewal::Lapse);
-    assert!(matches!(renewal(Timestamp(end.0 + 23 * H), stored), Renewal::Renew { .. }));
+    assert_eq!(renewal(Timestamp(stored.0 + 24 * H), stored, DAY), Renewal::Lapse);
+    assert!(matches!(renewal(Timestamp(end.0 + 23 * H), stored, DAY), Renewal::Renew { .. }));
 }
 
 /// A new leadership's warm catch-up starts no container and keeps none warm: on `graft-m2b`, groups with no client
@@ -262,7 +269,7 @@ fn only_a_clients_call_starts_a_shard_or_keeps_it_warm() {
             last = Timestamp(h * H);
         }
     }
-    assert_eq!(renewal(Timestamp(25 * H), last), Renewal::Lapse);
+    assert_eq!(renewal(Timestamp(25 * H), last, DAY), Renewal::Lapse);
 }
 
 /// The caller a shard call names with `warm`: promote-ahead's `/promote`, `/validate` and `/idx` carry `warm=1`, as a
@@ -290,11 +297,11 @@ fn a_due_range_promotion_starts_a_shard_and_lets_a_quiet_one_lapse() {
         assert_eq!(serve(Caller::Start, true), Serve::Run { touch: false });
     }
     let now = Timestamp(100 * H);
-    assert_eq!(promote_lapse(Caller::Start, now, None), Some(PROMOTE_LAPSE), "never a client");
-    assert_eq!(promote_lapse(Caller::Start, now, Some(Timestamp(now.0 - 24 * H))), Some(PROMOTE_LAPSE));
-    assert_eq!(promote_lapse(Caller::Start, now, Some(Timestamp(now.0 - 23 * H))), None, "a client 23 h ago");
+    assert_eq!(promote_lapse(Caller::Start, now, None, DAY), Some(PROMOTE_LAPSE), "never a client");
+    assert_eq!(promote_lapse(Caller::Start, now, Some(Timestamp(now.0 - 24 * H)), DAY), Some(PROMOTE_LAPSE));
+    assert_eq!(promote_lapse(Caller::Start, now, Some(Timestamp(now.0 - 23 * H)), DAY), None, "a client 23 h ago");
     for c in [Caller::Client, Caller::Warm, Caller::PoolWarm] {
-        assert_eq!(promote_lapse(c, now, None), None, "{c:?}");
+        assert_eq!(promote_lapse(c, now, None, DAY), None, "{c:?}");
     }
     assert!(PROMOTE_LAPSE < RENEW_EVERY && PROMOTE_LAPSE < INACTIVITY);
 }
@@ -309,24 +316,70 @@ fn a_due_range_promotion_starts_a_shard_and_lets_a_quiet_one_lapse() {
 fn a_lapsed_shard_keeps_promote_lapse_through_its_catch_up_and_a_restart_until_a_client_reads_it() {
     let t = Timestamp(100 * H);
     // The move's warm on a shard no client ever read: it marks the shard at its own time.
-    assert_eq!(promote_lapse(Caller::Start, t, None), Some(PROMOTE_LAPSE));
+    assert_eq!(promote_lapse(Caller::Start, t, None, DAY), Some(PROMOTE_LAPSE));
     let mark = Some(t);
     // Its catch-up's starts and a restart of the object read the mark: still the lapse, minutes or hours on.
-    assert_eq!(inactivity(mark, None), PROMOTE_LAPSE, "the catch-up's start after the warm");
+    assert_eq!(inactivity(mark, None, DAY), PROMOTE_LAPSE, "the catch-up's start after the warm");
     // A client request before the mark (a day ago or more, or the mark would not have been set) does not undo it.
-    assert_eq!(inactivity(mark, Some(Timestamp(t.0 - 24 * H))), PROMOTE_LAPSE, "a client before the mark");
-    assert_eq!(inactivity(mark, Some(Timestamp(t.0 - 1))), PROMOTE_LAPSE, "a client 1 ms before the mark");
+    assert_eq!(inactivity(mark, Some(Timestamp(t.0 - 24 * H)), DAY), PROMOTE_LAPSE, "a client before the mark");
+    assert_eq!(inactivity(mark, Some(Timestamp(t.0 - 1)), DAY), PROMOTE_LAPSE, "a client 1 ms before the mark");
     // A client request after the mark is a real read: 6 h again, at the same millisecond too.
-    assert_eq!(inactivity(mark, Some(Timestamp(t.0 + 5 * M))), INACTIVITY, "a client 5 minutes after the move");
-    assert_eq!(inactivity(mark, Some(t)), INACTIVITY, "a client in the mark's millisecond");
+    assert_eq!(inactivity(mark, Some(Timestamp(t.0 + 5 * M)), DAY), INACTIVITY, "a client 5 minutes after the move");
+    assert_eq!(inactivity(mark, Some(t), DAY), INACTIVITY, "a client in the mark's millisecond");
     // A shard never marked keeps 6 h, read or not: a client's shard, and a pool slot, whose callers never mark.
-    assert_eq!(inactivity(None, None), INACTIVITY);
-    assert_eq!(inactivity(None, Some(t)), INACTIVITY);
-    assert_eq!(promote_lapse(Caller::PoolWarm, t, None), None, "a pool slot's warm sets no mark");
+    assert_eq!(inactivity(None, None, DAY), INACTIVITY);
+    assert_eq!(inactivity(None, Some(t), DAY), INACTIVITY);
+    assert_eq!(promote_lapse(Caller::PoolWarm, t, None, DAY), None, "a pool slot's warm sets no mark");
     // A second promote a day after that client read marks the shard again, from the latest promote.
     let later = Timestamp(t.0 + 5 * M + 24 * H);
-    assert_eq!(promote_lapse(Caller::Start, later, Some(Timestamp(t.0 + 5 * M))), Some(PROMOTE_LAPSE));
-    assert_eq!(inactivity(Some(later), Some(Timestamp(t.0 + 5 * M))), PROMOTE_LAPSE, "lapses from the latest promote");
+    assert_eq!(promote_lapse(Caller::Start, later, Some(Timestamp(t.0 + 5 * M)), DAY), Some(PROMOTE_LAPSE));
+    assert_eq!(
+        inactivity(Some(later), Some(Timestamp(t.0 + 5 * M)), DAY),
+        PROMOTE_LAPSE,
+        "lapses from the latest promote"
+    );
+}
+
+/// K15 (the lead's ruling, 2026-12-19): by default a shard stops about an hour after its last client request, and a
+/// site's `SHARD_WARM_HOURS` keeps it up to the old day. The alarm an hour on marks a running shard lapsed, so its
+/// container stops `PROMOTE_LAPSE` later, not a whole timeout later, and a client's next request takes it back.
+#[test]
+fn a_shard_lapses_an_hour_after_its_last_client_request_unless_the_site_keeps_a_day() {
+    assert_eq!(warm_for(None), Some(WARM_FOR));
+    assert_eq!(WARM_FOR.as_secs(), 3600);
+    assert_eq!(warm_for(Some("24")), Some(DAY));
+    assert_eq!(warm_for(Some("3")), Some(std::time::Duration::from_secs(3 * 3600)));
+    for bad in ["0", "25", "1.5", "-1", "day", ""] {
+        assert_eq!(warm_for(Some(bad)), None, "{bad:?}");
+    }
+    // The timeout between alarms is the window itself under 6 h, and 6 h (the API's maximum) for a day.
+    assert_eq!(hold(WARM_FOR), WARM_FOR);
+    assert_eq!(hold(DAY), INACTIVITY);
+    assert_eq!(inactivity(None, Some(Timestamp(5 * H)), WARM_FOR), WARM_FOR);
+    assert!(PROMOTE_LAPSE < WARM_FOR);
+
+    let last = Timestamp(100 * H);
+    // One renewal at most: the touch's alarm lands at the window's end, where the shard lapses.
+    assert_eq!(renewal(last, last, WARM_FOR), Renewal::Renew { next: Timestamp(last.0 + H) });
+    assert_eq!(renewal(Timestamp(last.0 + H - 1), last, WARM_FOR), Renewal::Renew { next: Timestamp(last.0 + H) });
+    assert_eq!(renewal(Timestamp(last.0 + H), last, WARM_FOR), Renewal::Lapse);
+    assert!(matches!(renewal(Timestamp(last.0 + H), last, DAY), Renewal::Renew { .. }), "a day's site keeps it");
+
+    // The lapsing alarm marks the shard once; a minute short of the hour it does not.
+    let at = Timestamp(last.0 + H);
+    assert!(!lapse_due(Timestamp(at.0 - M), Some(last), None, WARM_FOR));
+    assert!(lapse_due(at, Some(last), None, WARM_FOR));
+    assert!(!lapse_due(at, Some(last), None, DAY), "not under a day's window");
+    assert!(lapse_due(at, Some(last), Some(Timestamp(last.0 - H)), WARM_FOR), "a mark from before the request");
+    assert!(!lapse_due(Timestamp(at.0 + H), Some(last), Some(at), WARM_FOR), "already marked after the request");
+    assert!(!lapse_due(at, None, None, WARM_FOR), "a shard no client touched, such as a pool slot, is never marked");
+    // Marked, every writer of the timeout sets the 10-minute lapse until a client reads it again.
+    assert_eq!(inactivity(Some(at), Some(last), WARM_FOR), PROMOTE_LAPSE);
+    assert_eq!(inactivity(Some(at), Some(Timestamp(at.0 + M)), WARM_FOR), WARM_FOR);
+
+    // A due promotion on a shard a client read 30 minutes ago keeps it warm; 2 hours ago it lapses.
+    assert_eq!(promote_lapse(Caller::Start, at, Some(Timestamp(at.0 - 30 * M)), WARM_FOR), None);
+    assert_eq!(promote_lapse(Caller::Start, at, Some(Timestamp(at.0 - 2 * H)), WARM_FOR), Some(PROMOTE_LAPSE));
 }
 
 #[test]

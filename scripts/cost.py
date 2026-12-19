@@ -137,10 +137,11 @@ VARIANTS = ("design", "separate", "solo", "artifacts")
 
 # ---- git cache shards (CF-ACT-9; K14) ----
 # A shard is one container-backed Durable Object per (site, network): every caller names `git#<site>#net:<network>`
-# (`crates/git/src/shard.rs`, `first_shard_name`), and a shard stays up `WARM_FOR` (24 h) after its last client request
-# under a 6 h inactivity timeout renewed hourly, so a network used once in a day keeps its container about all day
-# [code read, K14]. Container memory and disk therefore follow the networks used each day, not a working set divided
-# into a fixed pool (the lead's K14 ruling (a), 2026-12-19). Pool shards beyond a network's first serve fan-out only.
+# (`crates/git/src/shard.rs`, `first_shard_name`) [code read, K14]. Container memory and disk therefore follow the
+# networks used each day, not a working set divided into a fixed pool (the lead's K14 ruling (a), 2026-12-19). A shard
+# stops `WARM_FOR` (1 h) after its last client request, so a used network's containers run its working day plus that
+# hour (WARM_HOURS); a site's `SHARD_WARM_HOURS=24` keeps the old day (`warm-day`, K15, 2026-12-19). Pool shards beyond
+# a network's first serve fan-out only.
 NETS_PER_DEV_DAY = 0.1             # distinct networks a day per developer, fetched, pushed or cloned by CI at least
                                    # once: a team of about ten using one network of its own a day [guess, K14; G1]. At
                                    # 0.0125 (25 networks at 2,000 developers) the large tier prices as the old pool did
@@ -253,7 +254,7 @@ LIVE_ROWS_S = 1_200                # rows a scan reads a second through `snap_un
 # them at 300 and 2,000 developers, base plus agents. Each is a proposal for the operator, not the design of record.
 LEVERS = set()
 LEVER_NAMES = ("shard-class", "shard-class-lean", "edge-compose", "upload-once", "without-rowid", "feed-shared", "logs-sample",
-	"pool-2", "r2-ia", "separate-accounts", "night-one-copy", "k2-unbilled", "fill-as-built", "ws-half", "warm-1h")
+	"pool-2", "r2-ia", "separate-accounts", "night-one-copy", "k2-unbilled", "fill-as-built", "ws-half", "warm-day")
 # Not levers, and in no scenario: k2-unbilled (container bytes back to the shard object unbilled, open question K2: the
 # shards start with `enableInternet` false, yet `containersUsageAdaptiveGroups.txBytes` counted 541 GB for the account
 # from 2026-11-01 to 18 [measured, read-only GraphQL], so the meter counts those bytes; billing is unconfirmed because
@@ -296,8 +297,9 @@ IA_ACTIONS = 0.6                   # r2-ia: share of Actions bytes (logs, artifa
                                    # Infrequent Access, with the async third copy of live packs (cruft stays Standard,
                                    # under IA's 30-day minimum); 5% of the Actions bytes read back a month [guess]
 NIGHT_HOURS = 12                   # night-one-copy: hours a day each network keeps one warm copy, not two
-WARM_1H_HOURS = 8 + 1              # warm-1h (K15, not built): a shard with no client request for an hour stops, so a
-                                   # used network's containers run its working day plus that hour [guess], not 24 h
+WARM_HOURS = 8 + 1                 # hours a day a used network's containers run: a shard with no client request for an
+                                   # hour stops (`WARM_FOR`, K15), so its working day plus that hour [guess]; `warm-day`
+                                   # prices a site's `SHARD_WARM_HOURS=24`, the day every shard kept before K15
 FRONT_WALL_S = 0.12                # group-front: a client repository command's wall on its `GroupFront`, one held commit
                                    # (WALL_S["commit"]) [guess]; one more DO request a command, since the front's batch
                                    # replaces the edge's own call to the leader (`decisions/DECISIONS.md`, "`group-front`")
@@ -556,10 +558,10 @@ def model(tier, variant="design", split=None):
 	if variant != "artifacts":
 		s = shards(tier)
 		n = s["networks"] if variant == "solo" else s["warm"]
-		if "night-one-copy" in LEVERS and variant != "solo":
+		if "warm-day" not in LEVERS:
+			n *= WARM_HOURS / 24
+		elif "night-one-copy" in LEVERS and variant != "solo":
 			n = s["networks"] * (WARM_COPIES - NIGHT_HOURS / 24)
-		if "warm-1h" in LEVERS:
-			n *= WARM_1H_HOURS / 24
 		mem_gibs = n * s["gib"] * SECONDS + ssh_fronts(tier) * SSH_CONTAINERS[2] * SECONDS
 		disk_gbs = n * s["disk"] * SECONDS + ssh_fronts(tier) * SSH_CONTAINERS[3] * SECONDS
 		repack_gb = t["git_gb"] * ACTIVITY["large_repo_share"] * 4.3

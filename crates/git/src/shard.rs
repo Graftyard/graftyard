@@ -21,8 +21,20 @@ pub const FANOUT_MAX: u8 = 8;
 pub const INACTIVITY: Duration = Duration::from_secs(6 * 3600);
 /// The alarm renews the timeout this often.
 pub const RENEW_EVERY: Duration = Duration::from_secs(3600);
-/// A shard stays warm until this long after its last request.
-pub const WARM_FOR: Duration = Duration::from_secs(24 * 3600);
+/// A shard stays warm until this long after its last client request, by default (K15, the lead's ruling of
+/// 2026-12-19): a network nobody fetched, pushed or cloned in an hour stops, and its next request pays a cold start and
+/// a rehydrate. A site's `SHARD_WARM_HOURS` keeps it longer (`warm_for`).
+pub const WARM_FOR: Duration = Duration::from_secs(3600);
+/// The longest `SHARD_WARM_HOURS` takes: the day every shard kept before K15.
+pub const WARM_FOR_MAX: Duration = Duration::from_secs(24 * 3600);
+
+/// The warm window a site's `SHARD_WARM_HOURS` names: `WARM_FOR` when unset, whole hours from 1 to 24 otherwise, and
+/// `None` for any other value, which the shard object refuses as it does an unknown `SHARD_INSTANCE`.
+pub fn warm_for(hours: Option<&str>) -> Option<Duration> {
+    let Some(h) = hours else { return Some(WARM_FOR) };
+    let d = Duration::from_secs(h.trim().parse::<u64>().ok()?.checked_mul(3600)?);
+    (Duration::from_secs(3600)..=WARM_FOR_MAX).contains(&d).then_some(d)
+}
 /// Replacements of a container started outside its site's regions before the shard alarms.
 pub const REGION_RETRIES: u8 = 3;
 
@@ -618,14 +630,15 @@ pub fn region_check(site: Region, reported: Option<&str>, replaced: u8) -> Regio
 /// What the shard's alarm does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Renewal {
-    /// Renew the 6 h inactivity timeout and fire again at `next`.
+    /// Renew the inactivity timeout (`hold`) and fire again at `next`.
     Renew { next: Timestamp },
-    /// Past `WARM_FOR` since the last request: set no alarm, so the timeout lapses and the container stops.
+    /// Past the warm window since the last request: set no alarm, and mark the shard lapsed (`lapse_due`), so the
+    /// container stops `PROMOTE_LAPSE` after its object's last call.
     Lapse,
 }
 
 /// How often a client's request writes the shard's `last_request` and its alarm (`touch_due`): at most once a minute,
-/// against WARM_FOR's day, so the container stops at most this much earlier. Written on every request, a 434-push
+/// against the warm window, so the container stops at most this much earlier. Written on every request, a 434-push
 /// burst made 434 pairs of storage writes on one network shard, whose forwards each waited p50 3,038 ms
 /// (`tests/am1/results/lm1-rows-m3f.md`, "m3fr8 after the run"; that the writes set the wait is an inference).
 pub const TOUCH_EVERY: Duration = Duration::from_secs(60);
@@ -636,10 +649,10 @@ pub fn touch_due(now: Timestamp, last_request: Option<Timestamp>) -> bool {
     last_request.is_none_or(|l| now.0.saturating_sub(l.0) >= TOUCH_EVERY.as_millis() as u64)
 }
 
-/// The shard's alarm at `now`, given its last request. Every request also calls this, so the first request after a
-/// lapse arms the alarm again.
-pub fn renewal(now: Timestamp, last_request: Timestamp) -> Renewal {
-    let warm_until = last_request.0 + WARM_FOR.as_millis() as u64;
+/// The shard's alarm at `now`, given its last request and the site's warm window (`warm_for`). Every request also
+/// calls this, so the first request after a lapse arms the alarm again.
+pub fn renewal(now: Timestamp, last_request: Timestamp, warm: Duration) -> Renewal {
+    let warm_until = last_request.0 + warm.as_millis() as u64;
     if now.0 >= warm_until {
         Renewal::Lapse
     } else {
@@ -659,7 +672,7 @@ pub enum Caller {
     PoolWarm,
     /// A due range's archive promotion (`warm=start` on its `/promote`, `/validate` and `/idx`): it starts a stopped
     /// shard, since the log cannot archive past the range otherwise, but is no client's request, so it keeps none warm.
-    /// A shard with no client in `WARM_FOR` lapses `PROMOTE_LAPSE` after its last such call (`promote_lapse`).
+    /// A shard with no client in its warm window lapses `PROMOTE_LAPSE` after its last such call (`promote_lapse`).
     Start,
 }
 
@@ -670,36 +683,55 @@ pub enum Caller {
 pub const PROMOTE_LAPSE: Duration = Duration::from_secs(600);
 
 /// The inactivity timeout to set once a call has been served, if it changes: `PROMOTE_LAPSE` after a `Caller::Start`
-/// call on a shard whose last client request (`last_request`) is `WARM_FOR` old or older, or that never had one. The
-/// host stores the call's time as the lapse mark (`LAPSED_KEY`) before it sets the timeout, and every later writer
-/// reads it (`inactivity`); a client's later request touches the shard, which sets `INACTIVITY` again
+/// call on a shard whose last client request (`last_request`) is the warm window (`warm`) old or older, or that never
+/// had one. The host stores the call's time as the lapse mark (`LAPSED_KEY`) before it sets the timeout, and every
+/// later writer reads it (`inactivity`); a client's later request touches the shard, which sets `hold` again
 /// (`ShardHost::touch`).
-pub fn promote_lapse(caller: Caller, now: Timestamp, last_request: Option<Timestamp>) -> Option<Duration> {
-    let idle = last_request.is_none_or(|l| renewal(now, l) == Renewal::Lapse);
+pub fn promote_lapse(
+    caller: Caller,
+    now: Timestamp,
+    last_request: Option<Timestamp>,
+    warm: Duration,
+) -> Option<Duration> {
+    let idle = last_request.is_none_or(|l| renewal(now, l, warm) == Renewal::Lapse);
     (caller == Caller::Start && idle).then_some(PROMOTE_LAPSE)
 }
 
-/// Storage key of the shard object's lapse mark: when a call last set `PROMOTE_LAPSE` (`promote_lapse`), in ms.
+/// Storage key of the shard object's lapse mark: when a call last set `PROMOTE_LAPSE` (`promote_lapse`, `lapse_due`),
+/// in ms.
 pub const LAPSED_KEY: &str = "lapsed";
 
-/// The inactivity timeout any writer sets on the shard's container, given its lapse mark (`LAPSED_KEY`) and its last
-/// client request (`last_request`): `PROMOTE_LAPSE` while the shard is marked and no client request came after the
-/// mark, else `INACTIVITY` (F168). The start (`ShardHost::up`), which every catch-up piece calls, the object's restart
+/// Whether the shard's alarm at `now` marks a running shard lapsed: a client request is stored, the warm window (`warm`)
+/// has passed since it, and no mark already follows it. The mark sets `PROMOTE_LAPSE` (`inactivity`), so a shard idle an
+/// hour stops about 10 minutes later instead of holding its last timeout from that alarm on (K15). A shard no client
+/// ever touched, a pool slot among them, is never marked here.
+pub fn lapse_due(now: Timestamp, last_request: Option<Timestamp>, lapsed: Option<Timestamp>, warm: Duration) -> bool {
+    last_request.is_some_and(|l| renewal(now, l, warm) == Renewal::Lapse && lapsed.is_none_or(|m| m.0 < l.0))
+}
+
+/// The timeout a warm shard holds between its alarms: the warm window, at most the API's `INACTIVITY` (6 h).
+pub fn hold(warm: Duration) -> Duration {
+    warm.min(INACTIVITY)
+}
+
+/// The inactivity timeout any writer sets on the shard's container, given its lapse mark (`LAPSED_KEY`), its last
+/// client request (`last_request`) and the warm window: `PROMOTE_LAPSE` while the shard is marked and no client request
+/// came after the mark, else `hold(warm)` (F168). The start (`ShardHost::up`), which every catch-up piece calls, the object's restart
 /// with a running container (`GitShard::new`) and the alarm's renewal each set this, not `INACTIVITY`: each wrote 6 h
 /// over a move's 10-minute lapse, and BM-6 left 75 shards running on the spare 21 minutes after their moves.
-pub fn inactivity(lapsed: Option<Timestamp>, last_request: Option<Timestamp>) -> Duration {
+pub fn inactivity(lapsed: Option<Timestamp>, last_request: Option<Timestamp>, warm: Duration) -> Duration {
     let lapsing = lapsed.is_some_and(|l| last_request.is_none_or(|r| r.0 < l.0));
-    if lapsing { PROMOTE_LAPSE } else { INACTIVITY }
+    if lapsing { PROMOTE_LAPSE } else { hold(warm) }
 }
 
 /// What the shard object does with a call, given whether its container runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Serve {
     /// Answer without starting the container: a warm call on a stopped shard. A network nobody uses has no shard to
-    /// warm, and starting one would bill a container until `WARM_FOR` ran out (`tests/am1/results/idle-shards.md`).
+    /// warm, and starting one would bill a container until its warm window ran out (`tests/am1/results/idle-shards.md`).
     Skip,
     /// Serve, starting the container if needed. `touch` records the call as the shard's last request, which keeps it
-    /// warm `WARM_FOR` longer; a warm call does not, so leaderships on an idle group never keep its shard running.
+    /// warm its window longer; a warm call does not, so leaderships on an idle group never keep its shard running.
     Run { touch: bool },
 }
 

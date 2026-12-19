@@ -168,6 +168,7 @@ impl Compose {
             region,
             image: image(&self.env, &self.state, site.id),
             instance,
+            warm: warm(&self.env).map_err(|e| e.to_string())?,
             signal: None,
         };
         let home = self.record.home;
@@ -282,6 +283,14 @@ fn instance(env: &Env) -> Result<(&'static str, f32)> {
         .ok_or_else(|| Error::RustError(format!("SHARD_INSTANCE {name:?} is not a Containers instance type")))?;
     let vcpu = graftyard_git::prsync::instance_vcpu(name).expect("listed above");
     Ok((name, vcpu))
+}
+
+/// The site's warm window (`graftyard_git::warm_for`, K15): an hour after a shard's last client request unless a site
+/// day set `SHARD_WARM_HOURS`, from 1 to 24. Any other value is refused, as an unknown `SHARD_INSTANCE` is.
+fn warm(env: &Env) -> Result<std::time::Duration> {
+    let v = env.var("SHARD_WARM_HOURS").map(|v| v.to_string()).ok().filter(|v| !v.is_empty());
+    graftyard_git::warm_for(v.as_deref())
+        .ok_or_else(|| Error::RustError(format!("SHARD_WARM_HOURS {v:?} is not a whole number of hours from 1 to 24")))
 }
 
 /// The image map key this shard object starts (`graftyard_git::image_for`): `git` once its site's `ContainerDay` step
@@ -651,6 +660,7 @@ impl Jobs {
             region,
             image: image(&self.env, &self.state, site.id),
             instance,
+            warm: warm(&self.env).map_err(|e| e.to_string())?,
             signal: None,
         };
         let chain = ChainId::Repo(self.net.root());
@@ -1027,8 +1037,9 @@ impl DurableObject for GitShard {
         // a move's warmed shards past their 10 minutes (F168).
         if let Some(c) = state.container().filter(|c| c.running()) {
             let s = state.storage();
+            let warm = warm(&env);
             let held = state.block_concurrency_while(async move {
-                let d = graftyard_git::host::inactivity_of(&s).await.map_err(|e| Error::RustError(e.0))?;
+                let d = graftyard_git::host::inactivity_of(&s, warm?).await.map_err(|e| Error::RustError(e.0))?;
                 graftyard_git::host::set_inactivity(&c, d.as_millis() as u64).await.map_err(|e| Error::RustError(e.0))
             });
             wasm_bindgen_futures::spawn_local(async move {
@@ -1071,6 +1082,7 @@ impl DurableObject for GitShard {
             region,
             image: img,
             instance: instance(&self.env)?.0,
+            warm: warm(&self.env)?,
             signal: Some(&signal),
         };
         let path = url.path().to_owned();
@@ -1246,7 +1258,7 @@ impl DurableObject for GitShard {
                 }
             }
             Serve::Run { touch: false } => {
-                // A due range's promotion or a move's warm started or found a shard no client used in `WARM_FOR`:
+                // A due range's promotion or a move's warm started or found a shard no client used in its warm window:
                 // it stops `PROMOTE_LAPSE` after this call (`graftyard_git::promote_lapse`). The lapse mark is stored
                 // first, at this call's time, so a later promote moves it and every later writer of the timeout (the
                 // start each catch-up piece makes, a restart's constructor, the alarm) reads it before the timeout
@@ -1254,7 +1266,7 @@ impl DurableObject for GitShard {
                 let s = self.state.storage();
                 let last: Option<u64> = s.get("last_request").await?;
                 let now = Timestamp(now_ms());
-                if let Some(d) = graftyard_git::promote_lapse(caller, now, last.map(Timestamp)) {
+                if let Some(d) = graftyard_git::promote_lapse(caller, now, last.map(Timestamp), host.warm) {
                     s.put(graftyard_git::LAPSED_KEY, now.0).await?;
                     if !running {
                         host.up().await.map_err(se)?;
@@ -1280,9 +1292,9 @@ impl DurableObject for GitShard {
                 due
             });
             if due {
-                let (state, inst) = (self.state.clone(), instance(&self.env)?.0);
+                let (state, inst, warm) = (self.state.clone(), instance(&self.env)?.0, warm(&self.env)?);
                 self.state.wait_until(async move {
-                    let host = ShardHost { state: &state, region, image: "git", instance: inst, signal: None };
+                    let host = ShardHost { state: &state, region, image: "git", instance: inst, warm, signal: None };
                     if let Err(e) = host.maint_hold(net).await {
                         console_error!("shard maint hold {}: {e}", net.0.0);
                     }
@@ -1637,9 +1649,9 @@ impl DurableObject for GitShard {
                     };
                     let key = graftyard_git::key::R2Key::CloneCache { network: net, key: spool, replica: 0 };
                     let (state, env, home) = (self.state.clone(), self.env.clone(), jobs.record.home);
-                    let inst = instance(&self.env)?.0;
+                    let (inst, warm) = (instance(&self.env)?.0, warm(&self.env)?);
                     self.state.wait_until(async move {
-                        let host = ShardHost { state: &state, region, image: img, instance: inst, signal: None };
+                        let host = ShardHost { state: &state, region, image: img, instance: inst, warm, signal: None };
                         let Ok(b) = env.bucket(&format!("BUCKET_{}", home.0)).map(R2) else { return };
                         if let Err(e) = host.put_spooled(spool, &[&b], &key.to_string()).await {
                             console_error!("shard clone-cache fill {}: {e}", net.0.0);
@@ -2213,7 +2225,8 @@ impl DurableObject for GitShard {
         let region = site.sites.get(site.id).ok_or("this site is not in GRAFTYARD_SITES")?.region;
         let img = image(&self.env, &self.state, site.id);
         restart_on_image(&self.state, img).await?;
-        let host = ShardHost { state: &self.state, region, image: img, instance: instance(&self.env)?.0, signal: None };
+        let (inst, warm) = (instance(&self.env)?.0, warm(&self.env)?);
+        let host = ShardHost { state: &self.state, region, image: img, instance: inst, warm, signal: None };
         let renewed = host.on_alarm(Timestamp(now_ms())).await.map_err(se);
         // Once a day, the disk's networks with their bytes and last fetch, push, and catch-up, which measure the daily
         // working set (`decisions/OPEN-QUESTIONS.md`, G1). It never fails the alarm.

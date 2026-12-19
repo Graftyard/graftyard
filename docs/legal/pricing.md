@@ -11,24 +11,26 @@ per-operation figures are still [guess] until measured (`design/DESIGN.md`, "Cos
 
 | Developers | Install, per month | Per developer | With SSH on | With agents | Evaluation (`Solo`, no availability target) |
 | --- | --- | --- | --- | --- | --- |
-| 50 | $487 | $10 | +$33 | +$23 | $258 |
-| 300 | $3,793 | $13 | +$114 | +$364 | $1,986 |
-| 2,000 | $38,231 | $19 | +$664 | +$3,194 | $19,842 |
+| 50 | $227 | $5 | +$33 | +$23 | $128 |
+| 300 | $1,712 | $6 | +$114 | +$364 | $946 |
+| 2,000 | $17,601 | $9 | +$664 | +$3,194 | $9,527 |
 
-At every size about 85% of the bill is container memory and disk for the git cache shards ($416 of $487 at 50
+At every size about 70% of the bill is container memory and disk for the git cache shards ($156 of $227 at 50
 developers, `scripts/cost.py --detail small design`). The model prices them as the code runs them: one container per
-network used each day on each of two sites, warm 24 h after its last request, at 0.1 networks a developer a day
-[guess] (`decisions/OPEN-QUESTIONS.md`, K14). The floor moves almost in proportion to that guess:
+network used each day on each of two sites, stopped an hour after its last request, so about 9 hours a day [guess],
+at 0.1 networks a developer a day [guess] (`decisions/OPEN-QUESTIONS.md`, K14 and K15). The floor moves almost in
+proportion to the networks guess:
 
 | Networks used a day per developer [guess] | 50 developers | 300 developers | 2,000 developers |
 | --- | --- | --- | --- |
-| 0.0125 (as the fixed pool priced before K14 at 2,000) | $154 | $907 | $9,350 |
-| 0.05 | $321 | $2,128 | $21,727 |
-| **0.1 (the table above)** | **$487** | **$3,793** | **$38,231** |
-| 0.2 | $903 | $7,124 | $71,239 |
+| 0.0125 (25 networks at 2,000) | $102 | $630 | $6,771 |
+| 0.05 | $165 | $1,088 | $11,413 |
+| **0.1 (the table above)** | **$227** | **$1,712** | **$17,601** |
+| 0.2 | $383 | $2,961 | $29,979 |
 
-Stopping a shard an hour after its last request (K15, not built) would cut the 2,000-developer default to about
-$17,601 at 0.1. A design partner's audit export, or LR-6's run, measures the networks a day.
+An install that keeps each shard a day after its last request (`SHARD_WARM_HOURS=24`), so the first fetch after
+an hour's quiet pays no cold start, pays $487, $3,793 and $38,231 at 0.1. A design partner's audit export, or LR-6's
+run, measures the networks a day and the cold starts.
 
 **The floor leaves out** (`design/DESIGN.md`, "Cost"; `FRAME.md`, "Out of scope"):
 

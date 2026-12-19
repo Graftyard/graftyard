@@ -50,8 +50,8 @@ Monthly list prices in US dollars for one install. Both designs are priced on th
 
 | Setup | 50 developers | 300 developers | 2,000 developers |
 | --- | --- | --- | --- |
-| Cloudflare default, one account and three sites (the base) | $487 | $3,793 | $38,231 |
-| Cloudflare default with the agent layer | $510 | $4,158 | $41,425 |
+| Cloudflare default, one account and three sites (the base) | $227 | $1,712 | $17,601 |
+| Cloudflare default with the agent layer | $250 | $2,076 | $20,795 |
 | AWS, one Region | $1,287 | $2,573 | $12,432 |
 | AWS, Paired (two Regions plus a witness) | $2,292 | $4,466 | $20,636 |
 | AWS `scrappy`: small-install profile, one Region with a cold recovery Region | $226 | not priced | not priced |
@@ -69,7 +69,7 @@ Read the table with these limits, all from `research/costs.md`:
 - The AWS figures include no agent layer. The AWS design was never priced with agents, so compare the AWS rows with the Cloudflare base row.
 - `scrappy` is not RPO zero for a Region loss, because its recovery Region is cold. `scrappy-paired` is RPO zero across two Regions. The Cloudflare base is RPO zero for the loss of any one of its three sites, which sit on three continents.
 
-The Cloudflare rows price git cache containers per network used a day, as the code runs them, at 0.1 networks a developer a day [guess] (`decisions/OPEN-QUESTIONS.md`, K14; `design/DESIGN.md`, Cost). At that guess the Cloudflare base costs less than AWS one Region only at 50 developers ($487 against $1,287). At 300 and 2,000 developers AWS one Region costs less ($2,573 against $3,793, and $12,432 against $38,231), and at 50 developers AWS `scrappy` does ($226). The comparison turns on that one guess: at 0.0125 networks a developer a day (25 networks at 2,000 developers) the Cloudflare base is $9,350 there, under AWS one Region, as these rows read before K14. Compare base with base: the AWS rows carry no agent layer.
+The Cloudflare rows price git cache containers per network used a day, as the code runs them, at 0.1 networks a developer a day [guess] (`decisions/OPEN-QUESTIONS.md`, K14; `design/DESIGN.md`, Cost). Each shard stops an hour after its last request (K15), so a used network's containers run about 9 hours a day [guess]. At that guess the Cloudflare base costs less than AWS one Region at 50 and 300 developers ($227 against $1,287, and $1,712 against $2,573), and AWS `scrappy` costs $1 less at 50. At 2,000 developers AWS one Region costs less ($12,432 against $17,601) and AWS Paired more ($20,636). The comparison turns on the networks guess: at 0.0125 networks a developer a day (25 networks at 2,000 developers) the Cloudflare base is $6,771 there, under AWS one Region. An install that keeps shards a day (`SHARD_WARM_HOURS=24`) pays $38,231 at 2,000. Compare base with base: the AWS rows carry no agent layer.
 
 ## The differences that decide between them
 
@@ -104,7 +104,7 @@ Each condition below would favor the AWS design. None holds today; condition 5 h
 4. **Pushes above 200 MB are needed without an Enterprise contract.** Pro caps HTTPS pushes at 100 MB and Business at 200 MB, and Enterprise raises the cap to 5 GB (`design/DESIGN.md`, "Compared with the AWS design"). Enterprise has no list price (`research/costs.md`). The AWS front does not bound push size.
 5. **SSH fails on the customer's plan.** From 2026-10-31 to 2026-11-19 this held on Pro: the Spectrum API refused a Tunnel origin, and SSH there needed `cloudflared` on every client (`tests/m0/results/m0-wp7.md`). A Spectrum TCP app with a Worker origin now reaches the edge on Pro (B0-24c), and the edge passes the socket through a Durable Object to the SSH front container (B0-24d, `tests/m6/results/m6-wp2.md`), so a stock `git clone git@host:...` works there with no client helper (`design/DESIGN.md`, "Tradeoffs accepted"). The condition would hold again if that path, private beta per Cloudflare's blog, were withdrawn on Pro, or if the Spectrum ingress failed its session gate in M6-WP2. The AWS design serves SSH from an NLB to its nodes with no client helper.
 6. **A repository is larger than a Cloudflare shard can hold.** A git cache shard has a 20 GB disk, which holds about 15 GB of packs. The AWS design keeps packs in S3 and caches them on node NVMe.
-7. **A 50-developer install accepts that a Region loss is not RPO zero.** AWS `scrappy` costs $226 a month against the Cloudflare base's $487, with a cold recovery Region instead of RPO zero.
+7. **A 50-developer install accepts that a Region loss is not RPO zero.** AWS `scrappy` costs $226 a month against the Cloudflare base's $227, with a cold recovery Region instead of RPO zero.
 
 The AWS design has its own gate. If one chain on MRSC fails the append gate (p99 above 150 ms, or under 200 entries a second), the AWS base flips to the earlier Aurora DSQL design (`history/DESIGN.md`, Milestone 0 flip conditions). Anyone who revives the AWS design starts with that measurement.
 

@@ -347,7 +347,14 @@ fn se(e: StoreError) -> Error {
 
 impl GitShard {
     fn host(&self) -> ShardHost<'_> {
-        ShardHost { state: &self.state, region: Region::Enam, image: "git", instance: "standard-2", signal: None }
+        ShardHost {
+            state: &self.state,
+            region: Region::Enam,
+            image: "git",
+            instance: "standard-2",
+            warm: graftyard_git::WARM_FOR,
+            signal: None,
+        }
     }
 }
 

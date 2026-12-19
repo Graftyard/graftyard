@@ -816,6 +816,9 @@ pub struct ShardHost<'a> {
     /// The image map's key this shard starts (`git` or `git_prev`).
     pub image: &'a str,
     pub instance: &'a str,
+    /// The site's warm window (`crate::shard::warm_for` over `SHARD_WARM_HOURS`, K15): how long after its last client
+    /// request the shard stays up.
+    pub warm: std::time::Duration,
     /// The client request's signal, for a host serving one: every container call it sends ends when the caller of the
     /// shard object goes away (F315). `None` for work no client waits on (catch-ups, the alarm, `wait_until`).
     pub signal: Option<&'a worker::AbortSignal>,
@@ -1036,7 +1039,7 @@ impl ShardHost<'_> {
         get(self.image)
     }
 
-    /// Sets the container's inactivity timeout (the API's maximum, 6 h).
+    /// Sets the container's inactivity timeout (at most the API's 6 h).
     pub async fn set_inactivity(&self, ms: u64) -> Result<(), StoreError> {
         if shard_url().is_some() {
             return Ok(());
@@ -1045,9 +1048,9 @@ impl ShardHost<'_> {
     }
 
     /// The inactivity timeout this shard's container holds now (`crate::shard::inactivity`): `PROMOTE_LAPSE` while the
-    /// object's lapse mark is newer than its last client request, else `INACTIVITY` (F168).
+    /// object's lapse mark is newer than its last client request, else the warm window up to 6 h (F168, K15).
     pub async fn inactivity(&self) -> Result<std::time::Duration, StoreError> {
-        inactivity_of(&self.state.storage()).await
+        inactivity_of(&self.state.storage(), self.warm).await
     }
 
     /// Starts the container if it is not running, waits for its server, and applies the start-time region check:
@@ -1093,7 +1096,7 @@ impl ShardHost<'_> {
     }
 
     /// Records a client's request and arms the renewal alarm (`renewal`), at most once per TOUCH_EVERY (`touch_due`),
-    /// and gives a running container marked lapsed its 6 h back (F168). Returns whether it wrote. The shard's `alarm`
+    /// and gives a running container marked lapsed its warm timeout back (F168). Returns whether it wrote. The shard's `alarm`
     /// handler calls `on_alarm`.
     pub async fn touch(&self, now: Timestamp) -> Result<bool, StoreError> {
         let s = self.state.storage();
@@ -1102,11 +1105,11 @@ impl ShardHost<'_> {
             return Ok(false);
         }
         s.put("last_request", now.0).await.map_err(worker_err)?;
-        if let Renewal::Renew { next } = renewal(now, now) {
+        if let Renewal::Renew { next } = renewal(now, now, self.warm) {
             s.set_alarm(alarm_at(now, next)).await.map_err(worker_err)?;
         }
-        // A client's request on a shard a move or promotion marked lapsed (F168): its running container goes back to
-        // 6 h now, not at its next start or alarm, so a client that reads it is never stopped 10 minutes in.
+        // A client's request on a shard a move, a promotion or a lapse marked (F168, K15): its running container goes
+        // back to its warm timeout now, not at its next start or alarm, so a client that reads it is never stopped 10 minutes in.
         let lapsed: Option<u64> = s.get(crate::shard::LAPSED_KEY).await.map_err(worker_err)?;
         if lapsed.is_some() && self.running()? {
             self.set_inactivity(self.inactivity().await?.as_millis() as u64).await?;
@@ -1133,15 +1136,27 @@ impl ShardHost<'_> {
         Ok(())
     }
 
+    /// The renewal alarm: renews the warm timeout until the warm window after the last client request, then marks a
+    /// running shard lapsed (`lapse_due`), so it stops `PROMOTE_LAPSE` after this alarm, not a whole timeout later (K15).
     pub async fn on_alarm(&self, now: Timestamp) -> Result<Renewal, StoreError> {
         let s = self.state.storage();
-        let last: u64 = s.get("last_request").await.map_err(worker_err)?.unwrap_or(0);
-        let r = renewal(now, Timestamp(last));
-        if let Renewal::Renew { next } = r {
-            if self.running()? {
-                self.set_inactivity(self.inactivity().await?.as_millis() as u64).await?;
+        let last: Option<u64> = s.get("last_request").await.map_err(worker_err)?;
+        let r = renewal(now, Timestamp(last.unwrap_or(0)), self.warm);
+        match r {
+            Renewal::Renew { next } => {
+                if self.running()? {
+                    self.set_inactivity(self.inactivity().await?.as_millis() as u64).await?;
+                }
+                s.set_alarm(alarm_at(now, next)).await.map_err(worker_err)?;
             }
-            s.set_alarm(alarm_at(now, next)).await.map_err(worker_err)?;
+            Renewal::Lapse => {
+                let lapsed: Option<u64> = s.get(crate::shard::LAPSED_KEY).await.map_err(worker_err)?;
+                let due = crate::shard::lapse_due(now, last.map(Timestamp), lapsed.map(Timestamp), self.warm);
+                if due && self.running()? {
+                    s.put(crate::shard::LAPSED_KEY, now.0).await.map_err(worker_err)?;
+                    self.set_inactivity(crate::shard::PROMOTE_LAPSE.as_millis() as u64).await?;
+                }
+            }
         }
         Ok(r)
     }
@@ -2360,12 +2375,12 @@ impl Saved for Io<'_, '_> {
     }
 }
 
-/// The timeout a shard object's storage names (`crate::shard::inactivity`, F168): its lapse mark and its last client
-/// request, one read each.
-pub async fn inactivity_of(s: &worker::Storage) -> Result<std::time::Duration, StoreError> {
+/// The timeout a shard object's storage names (`crate::shard::inactivity`, F168) under the site's warm window: its
+/// lapse mark and its last client request, one read each.
+pub async fn inactivity_of(s: &worker::Storage, warm: std::time::Duration) -> Result<std::time::Duration, StoreError> {
     let lapsed: Option<u64> = s.get(crate::shard::LAPSED_KEY).await.map_err(worker_err)?;
     let last: Option<u64> = s.get("last_request").await.map_err(worker_err)?;
-    Ok(crate::shard::inactivity(lapsed.map(Timestamp), last.map(Timestamp)))
+    Ok(crate::shard::inactivity(lapsed.map(Timestamp), last.map(Timestamp), warm))
 }
 
 /// `setInactivityTimeout` on a container. The timeout belongs to the Durable Object instance that set it: an instance

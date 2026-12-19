@@ -4668,7 +4668,7 @@ mod tests {
 
     /// R67: the move's warm ask is a start, not a client's request. The shard reads it as `Caller::Start` (`caller`
     /// over the URL's path and `warm`), starts a stopped container for it, does not count it as a request, and sets
-    /// `PROMOTE_LAPSE` on a shard no client has read in `WARM_FOR`, so it stops 10 minutes after the move, not a day.
+    /// `PROMOTE_LAPSE` on a shard no client has read in its warm window, so it stops 10 minutes after the move.
     /// F161: CLAIM_WAIT covers repo:65636's three bootstrap claims on graft-m4a after site day 3 (5,246, 5,848 and
     /// 6,045 ms, all refused `claim unanswered` at 5 s), and a repository member's whole join, its two source reads
     /// at LOOKUP_FOR each and the claim, still ends inside the edge's JOIN_WAIT, or `create` gives up on a join the
@@ -4684,7 +4684,7 @@ mod tests {
 
     #[test]
     fn a_moves_warm_ask_starts_the_shard_but_keeps_it_no_longer_than_promote_lapse() {
-        use graftyard_git::{Caller, PROMOTE_LAPSE, Serve, caller, promote_lapse, serve};
+        use graftyard_git::{Caller, PROMOTE_LAPSE, Serve, WARM_FOR, caller, promote_lapse, serve};
 
         use graftyard_types::{DbId, NetworkId, RepoId};
 
@@ -4697,9 +4697,13 @@ mod tests {
         assert_eq!(c, Caller::Start, "{u}");
         assert_eq!(serve(c, false), Serve::Run { touch: false }, "it starts a stopped shard, as no request");
         let now = graftyard_types::Timestamp(1_795_655_000_000);
-        assert_eq!(promote_lapse(c, now, None), Some(PROMOTE_LAPSE), "a shard no client read lapses after the move");
-        let client_an_hour_ago = graftyard_types::Timestamp(now.0 - 3_600_000);
-        assert_eq!(promote_lapse(c, now, Some(client_an_hour_ago)), None, "a shard a client reads keeps its day");
+        assert_eq!(promote_lapse(c, now, None, WARM_FOR), Some(PROMOTE_LAPSE), "a shard no client read lapses");
+        let client_minutes_ago = graftyard_types::Timestamp(now.0 - 600_000);
+        assert_eq!(
+            promote_lapse(c, now, Some(client_minutes_ago), WARM_FOR),
+            None,
+            "a shard a client reads keeps warm"
+        );
         assert_eq!((path, q("next"), q("repo")), ("/catchup", Some("1"), Some("7001")));
 
         let u = warm_url(RepoId(DbId(7002)), NetworkId(DbId(7001)), "%7B%7D");

@@ -326,6 +326,7 @@ impl GitShard {
             region: SITES[site as usize].2,
             image: "git",
             instance: "standard-2",
+            warm: graftyard_git::WARM_FOR,
             signal: None,
         }
     }
