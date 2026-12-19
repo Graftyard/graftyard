@@ -9,7 +9,8 @@
 #   clean    window-pre, window, window-post: one PUT out, one back, the probe before and after, control refused;
 #   kill9    the window's process tree killed with -9 at w1: the watchdog reverts at its deadline;
 #   hang     w1's clone hangs past WIN_MAX: the window's cap reverts, and the watchdog finds it reverted;
-#   badput   the first two PUTs back answer 500: the revert retries until a GET shows the recorded origin;
+#   badput   the first six PUTs back answer 500: the CLI's own retries (5 tries, `cli/src/cf.rs`) all fail, so the
+#            revert loop tries again, and its second call lands after one more 500;
 #   missing  no app at window-pre (refused), then an app recorded and gone before the window (refused, no PUT);
 #   probe    the host key changes and then info/refs fails at window-pre: no PUT; and after a clean window, a
 #            window-post whose probe keeps failing exits non-zero, with the app reverted.
@@ -25,6 +26,8 @@ trap cleanup EXIT
 mkdir -p "$R/tests/m7/wp7" "$R/tests/fanout" "$D/bin"
 cp "$src/tests/m7/wp7/f309.sh" "$src/tests/m7/wp7/m7p.sh" "$src/tests/m7/wp7/m7t.sh" "$R/tests/m7/wp7/"
 cp "$src/tests/fanout/prodguard.py" "$R/tests/fanout/"
+# f309.sh sources cfclock.sh at its top; only `hold` calls it, and no case here runs `hold`.
+cp "$src/tests/m7/wp7/cfclock.sh" "$R/tests/m7/wp7/"
 cat >"$R/tests/fanout/acctcost.py" <<'EOF'
 import json, os
 print(json.dumps({"usd": 0.4, "prefix": os.environ["PREFIX"], "prefix_usd": 0.0 if os.environ["CLOUDFLARE_ACCOUNT_ID"] == "vault" else 0.4}))
@@ -142,12 +145,16 @@ for _ in $(seq 20); do grep -q "watchdog: window reverted, disarmed" "$L/marks.l
 grep -q "watchdog: window reverted, disarmed" "$L/marks.log" || { echo "  hang: the watchdog did not disarm"; fail=1; }
 L=$L bash "$D/bin/wdstop" >/dev/null; pkill -f "$D/hang" 2>/dev/null
 
-# 4. badput: the first two PUTs back are refused
-setup badput 2
+# 4. badput: the first six PUTs back are refused. Since the CLI retries a PUT 5 times itself (06fff46e), two refusals
+# never reached the revert loop; six exhaust one CLI call, so the loop's own retry is what lands the revert.
+setup badput 6
 f window-pre && f window; rc=$?
 check badput tag-prod "w3: keep clone ok|reverted: ssh.graftyard.dev origin is graft-m3f-edge again|w4: window closed"
 n=$(grep -c "revert try" "$L/window.log"); echo "  revert tries: $n; $(grep 'revert try' "$L/window.log" | head -2 | cut -c1-120 | tr '\n' ' ')"
-[ "$n" -ge 3 ] && [ $rc = 0 ] || { echo "  badput: want 3 or more revert tries and exit 0"; fail=1; }
+# Try 1 is one CLI call whose 5 PUTs all answer 500; try 2 lands after one more. A loop that stops after its first
+# failed call, or a revert that never retries, leaves the app on the destination and fails the origin check too.
+grep -q "revert try 1: .*HTTP 500" "$L/window.log" && [ "$n" -ge 2 ] && [ $rc = 0 ] ||
+  { echo "  badput: want revert try 1 to fail on 500, 2 or more tries, and exit 0"; fail=1; }
 L=$L bash "$D/bin/wdstop" >/dev/null
 
 # 5. missing: no app at window-pre; then an app recorded and gone before the window
