@@ -10,8 +10,10 @@
 //! - **`GET broker/message`** is held by the shard's `RunnerBroker`, `broker:<chain>` on the leader's site, which asks
 //!   the leader to commit each match. Past `BROKER_HELD_MAX` it answers 503 with `Retry-After: 15`.
 //! - **Logs.** The results service's blob URLs point back here, `/_services/blob/<owner>/<shard>/<job>/<kind>-<step>`,
-//!   and a PUT lands in the owner's home bucket at `actions/<job>/<kind>-<step>` while the job is `InProgress`.
-//!   `GET /repos/{o}/{r}/actions/jobs/{id}/logs` reads `actions/<job>/logs-job`.
+//!   and a PUT lands in the owner's home bucket at `actions/logs/<shard chain>/<repo>/<job>/<kind>-<step>` while the
+//!   job is `InProgress` (`runsvc::blob_key`), where a 90-day lifecycle rule expires it and the repository's delete
+//!   and purge drop it (F405). `GET /repos/{o}/{r}/actions/jobs/{id}/logs` reads `.../<job>/logs-job`. Every read
+//!   falls back to `actions/<job>/...`, where an edge built before F405 wrote.
 //! - **`cache/*`** is actions-cache's cache v1 API and its downloads (`crate::cache`).
 //! - **Live log.** The runner opens `FeedStreamUrl`, `/_services/logrelay/<site>/<job>`, which goes to `LOGRELAY_<site>`,
 //!   the site whose leader took `acquirejob`. A viewer opens `/_t/logrelay/repos/{owner}/{repo}/jobs/{job}`: the edge
@@ -98,6 +100,12 @@ pub(crate) async fn shard_read(c: &Ctx<'_>, chain: ChainId, q: Value) -> std::re
 
 pub(crate) async fn job_row(c: &Ctx<'_>, chain: ChainId, job: JobId) -> Option<JobRow> {
     serde_json::from_value(shard_read(c, chain, json!({ "job": job.0.0 })).await.ok()?).ok()
+}
+
+/// The repository a job's run belongs to, from the shard's run row: its logs sit under that repository (F405).
+async fn job_repo(c: &Ctx<'_>, chain: ChainId, row: &JobRow) -> Option<graftyard_types::RepoId> {
+    let v = shard_read(c, chain, json!({ "run": row.run.0.0 })).await.ok()?;
+    serde_json::from_value(v["run"]["run"]["repo"].clone()).ok()
 }
 
 /// A request under `/_services/`.
@@ -575,9 +583,9 @@ fn results(c: &Ctx<'_>, chain: ChainId, job: JobId, method: &str, b: &Value) -> 
     let ChainId::Actions(owner, shard) = chain else { return service_error(400) };
     let step = b["step_backend_id"].as_str().unwrap_or("job");
     let url = |kind: &str| {
-        runsvc::blob_key(job, &format!("{kind}-{step}")).map(|k| {
-            format!("https://{}{SERVICES}blob/{}/{shard}/{}?sig=t", c.cfg.host, owner.0.0, &k["actions/".len()..])
-        })
+        let name = format!("{kind}-{step}");
+        runsvc::blob_name_ok(&name)
+            .then(|| format!("https://{}{SERVICES}blob/{}/{shard}/{}/{name}?sig=t", c.cfg.host, owner.0.0, job.0.0))
     };
     let (field, kind) = match method {
         "GetStepLogsSignedBlobURL" | "GetJobLogsSignedBlobURL" => ("logs_url", "logs"),
@@ -592,9 +600,10 @@ fn results(c: &Ctx<'_>, chain: ChainId, job: JobId, method: &str, b: &Value) -> 
     )
 }
 
-/// A runner's PUT of a log blob, `blob/<owner>/<shard>/<job>/<name>`, into the owner's home bucket at
-/// `actions/<job>/<name>`. The runner sends no credential with it [measured], so it is taken only while the shard has
-/// the job `InProgress`. A multi-block log sends `comp=appendblock` [doc], which appends.
+/// A runner's PUT of a log blob, `blob/<owner>/<shard>/<job>/<name>`, into the owner's home bucket under the job's
+/// repository (`runsvc::blob_key`). The runner sends no credential with it [measured], so it is taken only while the
+/// shard has the job `InProgress`. A multi-block log sends `comp=appendblock` [doc], which appends; a log an edge built
+/// before F405 began at the old key is carried over on its first append.
 async fn blob_put(c: &Ctx<'_>, req: &mut Request, method: Method, tail: &str) -> Result<Response> {
     if method != Method::Put {
         return service_error(405);
@@ -605,21 +614,26 @@ async fn blob_put(c: &Ctx<'_>, req: &mut Request, method: Method, tail: &str) ->
         return service_error(404);
     };
     let job = JobId(DbId(j));
-    // Only the log kinds `results` hands out; `actions/<job>/steps` is the edge's own.
-    if !["logs-", "diag-", "summary-"].iter().any(|k| name.starts_with(k)) {
+    // Only the log kinds `results` hands out; `steps` is the edge's own.
+    if !["logs-", "diag-", "summary-"].iter().any(|k| name.starts_with(k)) || !runsvc::blob_name_ok(name) {
         return service_error(404);
     }
-    let Some(key) = runsvc::blob_key(job, name) else { return service_error(404) };
     let chain = ChainId::Actions(AccountId(DbId(o)), s);
-    let running = job_row(c, chain, job).await.is_some_and(|r| matches!(r.state, JobState::InProgress { .. }));
-    if !running {
+    let Some(row) = job_row(c, chain, job).await.filter(|r| matches!(r.state, JobState::InProgress { .. })) else {
         return service_error(404);
-    }
+    };
+    let Some(key) = job_repo(c, chain, &row).await.and_then(|repo| runsvc::blob_key(chain, repo, job, name)) else {
+        return service_error(503);
+    };
     let Ok(record) = shard_record(c, chain).await else { return service_error(503) };
     let bytes = req.bytes().await?;
     let bucket = c.env.bucket(&format!("BUCKET_{}", record.home.0))?;
     let append = req.url()?.query_pairs().any(|(k, v)| k == "comp" && v == "appendblock");
-    let body = match (append, bucket.get(&key).execute().await?) {
+    let prev = match (append, bucket.get(&key).execute().await?) {
+        (true, None) => bucket.get(runsvc::legacy_blob_key(job, name)).execute().await?,
+        (_, o) => o,
+    };
+    let body = match (append, prev) {
         (true, Some(o)) => {
             let mut prev = match o.body() {
                 Some(b) => b.bytes().await?,
@@ -697,24 +711,34 @@ pub async fn job_log(c: &Ctx<'_>, rd: &Read, id: &str) -> Result<Reply> {
             None => None,
         })
     };
-    if let Some(bytes) = read(format!("actions/{j}/logs-job")).await? {
-        return Ok(Reply::bytes(200, "text/plain; charset=utf-8", bytes));
+    // The key under the repository, then where an edge built before F405 wrote it.
+    let job = JobId(DbId(j));
+    let keys = |name: &str| [runsvc::blob_key(chain, rd.repo.id, job, name), Some(runsvc::legacy_blob_key(job, name))];
+    for key in keys("logs-job").into_iter().flatten() {
+        if let Some(bytes) = read(key).await? {
+            return Ok(Reply::bytes(200, "text/plain; charset=utf-8", bytes));
+        }
     }
     // A job without its whole log yet: GHES serves the log so far, so here it is the step logs uploaded so far, in
     // upload order, which is step order [inference: the runner uploads each step's log as the step ends], so a step
     // still running has no lines here yet.
     let mut steps: Vec<(i64, String)> = Vec::new();
-    let mut cursor = None;
-    loop {
-        let mut q = bucket.list().prefix(format!("actions/{j}/logs-"));
-        if let Some(cur) = cursor.take() {
-            q = q.cursor(cur);
+    for prefix in keys("logs-").into_iter().flatten() {
+        let mut cursor = None;
+        loop {
+            let mut q = bucket.list().prefix(&prefix);
+            if let Some(cur) = cursor.take() {
+                q = q.cursor(cur);
+            }
+            let page = q.execute().await?;
+            steps.extend(page.objects().iter().map(|o| (o.uploaded().as_millis() as i64, o.key())));
+            match page.cursor().filter(|_| page.truncated()) {
+                Some(cur) => cursor = Some(cur),
+                None => break,
+            }
         }
-        let page = q.execute().await?;
-        steps.extend(page.objects().iter().map(|o| (o.uploaded().as_millis() as i64, o.key())));
-        match page.cursor().filter(|_| page.truncated()) {
-            Some(cur) => cursor = Some(cur),
-            None => break,
+        if !steps.is_empty() {
+            break;
         }
     }
     if steps.is_empty() {
@@ -1071,7 +1095,17 @@ pub async fn rest_read(c: &Ctx<'_>, rd: &Read, view: &graftyard_api::view::Repo<
     };
     let bucket = c.env.bucket(&format!("BUCKET_{}", rd.repo.record.home.0))?;
     let render = async |j: &JobRow| -> Result<Value> {
-        let steps = match bucket.get(format!("actions/{}/steps", j.spec.id.0.0)).execute().await? {
+        // Under the repository, else where an edge built before F405 wrote it.
+        let mut found = None;
+        let id = j.spec.id;
+        let keys = [runsvc::blob_key(chain, rd.repo.id, id, "steps"), Some(runsvc::legacy_blob_key(id, "steps"))];
+        for key in keys.into_iter().flatten() {
+            if let Some(o) = bucket.get(key).execute().await? {
+                found = Some(o);
+                break;
+            }
+        }
+        let steps = match found {
             Some(o) => match o.body() {
                 Some(b) => serde_json::from_slice::<Vec<Value>>(&b.bytes().await?).unwrap_or_default(),
                 None => Vec::new(),
@@ -1201,13 +1235,21 @@ pub async fn approve_run(c: &Ctx<'_>, rd: &Read, who: &Principal, run: &str) -> 
     })
 }
 
-/// The runner's `WorkflowStepsUpdate`, merged into `actions/<job>/steps` in the owner's home bucket, which the GHES
+/// The runner's `WorkflowStepsUpdate`, merged into the job's `steps` blob in the owner's home bucket, which the GHES
 /// `job` reads render as `steps`. Best effort: a lost update leaves the last report.
 async fn keep_steps(c: &Ctx<'_>, chain: ChainId, job: JobId, update: &Value) -> Result<()> {
     let Ok(record) = shard_record(c, chain).await else { return Ok(()) };
+    let Some(row) = job_row(c, chain, job).await else { return Ok(()) };
+    let Some(key) = job_repo(c, chain, &row).await.and_then(|repo| runsvc::blob_key(chain, repo, job, "steps")) else {
+        return Ok(());
+    };
     let bucket = c.env.bucket(&format!("BUCKET_{}", record.home.0))?;
-    let key = format!("actions/{}/steps", job.0.0);
-    let mut kept: Vec<Value> = match bucket.get(&key).execute().await? {
+    // A job an edge built before F405 started keeps its earlier steps from the old key.
+    let prev = match bucket.get(&key).execute().await? {
+        Some(o) => Some(o),
+        None => bucket.get(runsvc::legacy_blob_key(job, "steps")).execute().await?,
+    };
+    let mut kept: Vec<Value> = match prev {
         Some(o) => match o.body() {
             Some(b) => serde_json::from_slice(&b.bytes().await?).unwrap_or_default(),
             None => Vec::new(),

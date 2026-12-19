@@ -631,11 +631,30 @@ pub fn acquire_message(
     job_message(urls, &m)
 }
 
-/// The step-log blob's key in the job's run bucket, from a results call's `step_backend_id` (or `job` for the job's
-/// whole log): `actions/<job>/<step>`.
-pub fn blob_key(job: JobId, step: &str) -> Option<String> {
-    let ok = !step.is_empty() && step.len() <= 64 && step.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    ok.then(|| format!("actions/{}/{step}", job.0.0))
+/// Where every Actions job log lives in an owner's home bucket. The install's 90-day lifecycle rule names this prefix
+/// (`deploy/install/main.tf`, F405).
+pub const LOGS_ROOT: &str = "actions/logs/";
+
+/// Every job log of one repository on its owner's shard `chain`: what the repository's delete and purge drop (F405).
+pub fn log_prefix(chain: ChainId, repo: graftyard_types::RepoId) -> String {
+    format!("{LOGS_ROOT}{chain}/{}/", repo.0.0)
+}
+
+/// Whether `name` is a log blob name the results service could have handed out (`<kind>-<step_backend_id>`, the
+/// step `job` for the job's whole log) or the edge's own `steps`.
+pub fn blob_name_ok(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// A job's log blob in its owner's home bucket: `actions/logs/<chain>/<repo>/<job>/<name>`.
+pub fn blob_key(chain: ChainId, repo: graftyard_types::RepoId, job: JobId, name: &str) -> Option<String> {
+    blob_name_ok(name).then(|| format!("{}{}/{name}", log_prefix(chain, repo), job.0.0))
+}
+
+/// The same blob where an edge built before F405 wrote it, `actions/<job>/<name>`, which reads fall back to. The
+/// lifecycle rules on `actions/1` to `actions/9` expire these, as no other prefix under `actions/` starts with a digit.
+pub fn legacy_blob_key(job: JobId, name: &str) -> String {
+    format!("actions/{}/{name}", job.0.0)
 }
 
 /// A job's steps as the runner's `ActionStep` JSON, as the runner's `PipelineTemplateConverter.ConvertToStep` builds
@@ -1165,5 +1184,29 @@ mod tests {
         assert_eq!(conclusion("abandoned"), Some(Conclusion::Failure));
         assert_eq!(conclusion("canceled"), Some(Conclusion::Cancelled));
         assert_eq!(conclusion("bogus"), None);
+    }
+
+    #[test]
+    fn job_logs_nest_under_their_repository_and_nothing_else_under_actions_shares_their_prefixes() {
+        let chain = ChainId::Actions(AccountId(DbId(7_100_001)), 11);
+        let repo = graftyard_types::RepoId(DbId(65_000));
+        let k = blob_key(chain, repo, JobId(DbId(589_826)), "logs-job").unwrap();
+        assert_eq!(k, "actions/logs/actions:7100001.11/65000/589826/logs-job");
+        assert!(k.starts_with(&log_prefix(chain, repo)));
+        // Repository 6500's drop does not reach 65000's logs.
+        assert!(!k.starts_with(&log_prefix(chain, graftyard_types::RepoId(DbId(6_500)))));
+        assert_eq!(blob_key(chain, repo, JobId(DbId(1)), "../x"), None);
+        assert_eq!(blob_key(chain, repo, JobId(DbId(1)), ""), None);
+        // The legacy rules expire `actions/<digit>`: no other prefix under `actions/` may start with one.
+        let others = [
+            LOGS_ROOT.to_owned(),
+            crate::artifacts::ARTIFACTS_ROOT.to_owned(),
+            crate::cache::chunk_prefix(chain, crate::cache::CacheId(3)),
+            "actions/pin-maps/".to_owned(),
+        ];
+        for p in others {
+            assert!(!p["actions/".len()..].starts_with(|c: char| c.is_ascii_digit()), "{p}");
+        }
+        assert!(legacy_blob_key(JobId(DbId(589_826)), "steps")["actions/".len()..].starts_with('5'));
     }
 }

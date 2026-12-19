@@ -14,7 +14,7 @@
 //! - **Then.** Each member gets `/purge_retire`, outside members first with `{"outside": I}`, the config's index, which
 //!   refuses on its own a member that began a change or caught up into the config since, and its site's registry row
 //!   naming it is deleted. Then each site's bucket loses the network's objects, once
-//!   (`purge::purge_bucket`). 200 with the counts. The second pass is a second call once `secondPassAt` has passed:
+//!   (`purge::purge_bucket`), and the owner's home bucket the repository's Actions job logs (F405). 200 with the counts. The second pass is a second call once `secondPassAt` has passed:
 //!   the gate passes again on members that answer "not joined", and the response says how many objects that pass
 //!   found.
 //!
@@ -161,6 +161,21 @@ async fn purge_repo(c: &Ctx<'_>, repo: RepoId, early: bool) -> std::result::Resu
         }
         found += n;
     }
+    // The repository's Actions job logs in its owner's home bucket (F405), which the delete's finisher drops too; a
+    // purge of a repository deleted before that drop shipped still finds them.
+    let chain = ChainId::Actions(r.owner, graftyard_actions::actions_shard(repo));
+    let home = R2(c.env.bucket(&format!("BUCKET_{}", r.record.home.0)).map_err(|e| e.to_string())?);
+    let logs: Vec<String> = home
+        .list(&graftyard_actions::runsvc::log_prefix(chain, repo))
+        .await
+        .map_err(|e| format!("the job logs: {}", e.0))?
+        .into_iter()
+        .map(|o| o.key)
+        .collect();
+    for keys in logs.chunks(1_000) {
+        home.delete(keys).await.map_err(|e| format!("the job logs: {}", e.0))?;
+    }
+    found += logs.len();
     let second = purge::second_pass_at(crate::now());
     Ok(Reply::json(
         200,

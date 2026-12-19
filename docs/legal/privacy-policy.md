@@ -35,7 +35,7 @@ BYOC or self-hosted operator what their install keeps.
 | **Security log** | Your sign-ins, factor changes, and tokens and keys created or removed. **No IP address or location** | What the account's last 2,000 log entries hold, at most 1,000 events shown (see the Gap below) | `workers/edge/src/seclog.rs`; `decisions/DECISIONS.md`, "`security-log`" |
 | **Audit log** | Who did what: account, org, repository, app, actor and action. No IP address | The log entries themselves; the audit stream's tables in Cloudflare's Basin have no retention set **[decision for Ben]** | `workers/site/src/audit.rs` (`STREAM_FIELDS`) |
 | **Your content** | Repositories (git commits carry author names and emails), issues, pull requests, reviews, comments, releases, packages | Until you or an admin deletes it; then as "Deleting your data" says | `design/SHARED.md`, "Repository repair, tombstones, and retention" |
-| **Actions** | Run and job state, logs, artifacts and caches | Artifacts 90 days; caches 7 days after last use, at most 10 GB per repository; logs, see the Gap below | `deploy/install/main.tf` (artifact lifecycle rule); `design/SHARED.md`, "Repository repair, tombstones, and retention" |
+| **Actions** | Run and job state, logs, artifacts and caches | Logs and artifacts 90 days; caches 7 days after last use, at most 10 GB per repository; all three deleted with their repository | `deploy/install/main.tf` (lifecycle rules); `design/SHARED.md`, "Repository repair, tombstones, and retention" |
 | **Webhook deliveries** | Each delivery's payload, and the first part of the receiver's answer | 3 days after the last attempt | `crates/git/src/hooks.rs` (`DELIVERY_KEEP_MS`) |
 | **Rate limiting** | A counter keyed by your IP address (an IPv6 address by its /64), for limits on requests and sign-ups | The current and previous window only | `crates/wire/src/rate.rs` (`RateKey`, `IpPrefix`); `workers/site/src/rate.rs` |
 | **Traffic and reliability metrics** | Per-minute counts by region and kind of request, with no user id or IP address | Analytics Engine keeps 3 months | `crates/release/src/traffic.rs`; `research/cloudflare.md` |
@@ -45,10 +45,6 @@ BYOC or self-hosted operator what their install keeps.
 But only repository chains archive their old log entries (`design/DESIGN.md`, "Install operations", Lifeboat: "Only
 the `Repo` family archives"; `workers/site/src/family.rs`, `Family::archived`). So an account's own log is never cut
 by age. The page reads the account's last 2,000 log entries, however old, and lists at most 1,000 events from them (`decisions/OPEN-QUESTIONS.md`, F404).
-
-**Gap: Actions logs.** Artifacts expire after 90 days, but no rule expires job logs, and deleting a repository does
-not delete them (`deploy/install/main.tf`; `crates/git/src/purge.rs`, `prefixes`; `decisions/OPEN-QUESTIONS.md`,
-F405). GHES keeps both for 90 days by default.
 
 ## Email
 

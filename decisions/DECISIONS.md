@@ -17934,6 +17934,27 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 
 **Flip.** If GHES 3.22's security log is shown to need `ip` or `location` filled for a client, record them on sign-in events from `req.cf()`. If the page must reach past 30 days, read the archive objects as `export::log` does.
 
+### `actions-logs`: Actions job logs sit under their repository in `actions/logs/`, expire at 90 days, and go with the repository's delete and purge, 2026-12-19
+
+**Status.** The lead's ruling on F405 (T-01a17bda, 2026-12-19), built at $0. No format version, class, store, account or outside dependency: new object keys in the bucket that already held the logs, and Terraform lifecycle rules on it. It rides the next edge and site day and a `terraform apply`.
+
+**Decision.**
+- **Keys.** A job's log blobs and its `steps` record sit at `actions/logs/<shard chain>/<repo>/<job>/<name>` in the owner's home bucket (`graftyard_actions::runsvc::blob_key`), the repository read from the job's run row on the shard, so `log_prefix(chain, repo)` holds every log of one repository and nothing else. The runner's upload URL is unchanged (`/_services/blob/<owner>/<shard>/<job>/<name>`).
+- **Older logs.** An edge built before this wrote `actions/<job>/<name>`, which names no repository. Every read (`job_log`, the GHES job's `steps`) falls back to that key, and an append to a log begun there carries it over.
+- **Retention.** 90 days, GHES 3.22's default for "build logs and artifacts" [doc: GHES 3.22, "Removing workflow artifacts"], by R2 lifecycle rules in `deploy/install/main.tf`: `actions/logs/`, and for the older keys `actions/1` to `actions/9`. A job id is a positive integer with no leading zero, and no other prefix under `actions/` (`artifacts/`, `cache/`, `logs/`, `pin-maps/`) starts with a digit, so caches and pin maps keep their own lifetimes; `runsvc`'s test checks the prefixes.
+- **Delete.** The `Audit` finisher's `DropActions` step (F125) also deletes the repository's log prefix, and `repo_held` lists it, so the step repeats until the logs are gone. **Purge.** The purge route deletes the prefix again, for a repository deleted before this shipped. Older logs wait for the lifecycle rule.
+
+**Why.** F405: no rule expired job logs and nothing deleted them with their repository, so a log outlived its repository forever, while SHARED cited GHES's 90 days for "build logs and artifacts" and gave artifacts alone a row.
+
+**What it beat.**
+- **One rule on `actions/`:** it would expire cache chunks by age instead of last use and delete the install's pin maps, which must stay.
+- **Listing the repository's jobs from the shard fold and deleting `actions/<job>/` one job at a time:** a read the fold does not keep for old runs, and one list per job.
+- **Moving the older logs:** a copy job with no request path to run it; 90 days of fallback reads cost one more R2 read per miss.
+
+**Evidence.** [measured, native, $0] `graftyard_actions::runsvc` test `job_logs_nest_under_their_repository_and_nothing_else_under_actions_shares_their_prefixes`: the key under its repository, repository 6500's prefix missing 65000's logs, refused names, and no other `actions/` prefix starting with a digit. `terraform validate` of `deploy/install/` passes, and `terraform console` with `example.tfvars` evaluates the rules to `actions/artifacts/`, `actions/logs/` and `actions/1` to `actions/9`; not applied. Edge and site wasm clippy, and both edgeboots.
+
+**Flip.** A job id that can start with a zero, or a new prefix under `actions/` that starts with a digit: then the older-log rules name each id's first digits in full. An install that wants logs kept longer than artifacts: a second lifetime variable for the `actions/logs/` rule.
+
 ### `free-deleted-names`: a deleted repository's name is free at once, and its tombstone is kept by id, from Authz 0x12.30 on, 2026-12-19
 
 **Status.** M8-WP4 (F391), the lead's ruling of 2026-12-18, built at $0: Authz 0x12.30 (`AUTHZ_FORMAT_V30`), `AuthzOp::FreeingDeleted` (wire tag 62), `AuthzEvent::DeletedRepo` (35), `AuthzErr::NameTaken` (30). Rides the next site and edge day; not hosted. No new chain, store, Durable Object class, account or outside dependency.

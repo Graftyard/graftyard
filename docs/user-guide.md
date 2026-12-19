@@ -162,7 +162,8 @@ install has them.
   runner takes one job; register again for the next. GHES's registration-token flow (`config.sh --url ... --token
   ...`) is not served; this route stands in for it.
 - Read a run with `gh api repos/{owner}/{repo}/actions/runs/{id}`, its jobs with `.../runs/{id}/jobs`, and a job's
-  log with `.../jobs/{id}/logs`, and in the web app. GHES's run and workflow lists (`.../actions/runs`,
+  log with `.../jobs/{id}/logs`, and in the web app. Logs and artifacts are kept 90 days, as GHES keeps them by
+  default, and go when their repository is deleted. GHES's run and workflow lists (`.../actions/runs`,
   `.../actions/workflows`) answer 404; find a run's id from the commit's check runs (`gh api
   repos/{owner}/{repo}/commits/{sha}/check-runs`), or, as a repository admin, from
   `GET /api/graftyard/v1/repos/{owner}/{repo}/actions/runs`.

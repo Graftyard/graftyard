@@ -15,11 +15,12 @@
 //! - **The sweep** in the leader's alarm commits `CacheSweep` once the earliest entry is due, and arms the alarm for
 //!   the next one.
 //! - **A repository delete** (F125): the `Audit` finisher's delete, once the chain holds its tombstone, reads whether
-//!   the repository still holds entries here or artifacts in the home bucket (`repo_held`), and drops them
+//!   the repository still holds entries here, or artifacts or job logs in the home bucket (`repo_held`), and drops them
 //!   (`drop_repo`): `cache_drop_repo` on the shard's leader commits `CacheDropRepo`, whose `CacheEvicted` names every
 //!   entry of that repository and no other's, and deletes their chunks after it as any eviction does; the finisher then
-//!   deletes the repository's artifact prefix. A leader built before it answers the unknown op 401, so the batch fails
-//!   and the finisher runs it again after `RETRY_MS`.
+//!   deletes the repository's artifact prefix and its job log prefix (F405). A leader built before it answers the
+//!   unknown op 401, so the batch fails and the finisher runs it again after `RETRY_MS`. A log an edge built before
+//!   F405 wrote at `actions/<job>/` names no repository, so only the 90-day lifecycle rule removes it.
 
 use std::rc::Rc;
 
@@ -282,7 +283,8 @@ fn actions_of(
     Ok((chain, bucket))
 }
 
-/// Whether a deleted repository still holds cache entries on its owner's shard or artifacts in its home bucket (F125).
+/// Whether a deleted repository still holds cache entries on its owner's shard, or artifacts (F125) or job logs (F405)
+/// in its home bucket.
 /// A shard with no group holds none; a leader that does not answer `repoCaches` is an error, so the finisher waits for
 /// one that does rather than skip the drop.
 pub async fn repo_held(
@@ -303,18 +305,19 @@ pub async fn repo_held(
             }
         }
     }
-    let l = bucket
-        .list()
-        .prefix(graftyard_actions::artifacts::repo_prefix(chain, repo))
-        .limit(1)
-        .execute()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(!l.objects().is_empty())
+    let prefixes =
+        [graftyard_actions::artifacts::repo_prefix(chain, repo), graftyard_actions::runsvc::log_prefix(chain, repo)];
+    for prefix in prefixes {
+        let l = bucket.list().prefix(prefix).limit(1).execute().await.map_err(|e| e.to_string())?;
+        if !l.objects().is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-/// The drop itself (F125): the shard leader's `cache_drop_repo`, then the artifact prefix. `Err` on any refusal, so
-/// the finisher's batch runs again.
+/// The drop itself (F125): the shard leader's `cache_drop_repo`, then the artifact prefix and the job log prefix (F405).
+/// `Err` on any refusal, so the finisher's batch runs again.
 pub async fn drop_repo(
     env: &worker::Env,
     b: &graftyard_lookup::Bindings<'_>,
@@ -331,7 +334,8 @@ pub async fn drop_repo(
             return Err(format!("{chain} cache_drop_repo {}: {v}", repo.0.0));
         }
     }
-    delete_prefix(&bucket, &graftyard_actions::artifacts::repo_prefix(chain, repo)).await
+    delete_prefix(&bucket, &graftyard_actions::artifacts::repo_prefix(chain, repo)).await?;
+    delete_prefix(&bucket, &graftyard_actions::runsvc::log_prefix(chain, repo)).await
 }
 
 async fn delete_prefix(b: &worker::Bucket, prefix: &str) -> Result<(), String> {

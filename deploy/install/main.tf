@@ -58,21 +58,34 @@ resource "cloudflare_r2_bucket" "site" {
   jurisdiction = each.value.jurisdiction
 }
 
-# Actions artifacts expire at 90 days (decisions/DECISIONS.md, "`actions-artifacts`", Retention).
+# Actions artifacts and job logs expire at 90 days, GHES's default (decisions/DECISIONS.md, "`actions-artifacts`",
+# Retention; decisions/OPEN-QUESTIONS.md, F405). Logs live under `actions/logs/`. An edge built before F405 wrote them
+# at `actions/<job id>/`, which the `actions/1` to `actions/9` rules cover: no other prefix under `actions/` starts
+# with a digit, so caches (`actions/cache/`, 7 days by their own sweep) and pin maps (`actions/pin-maps/`, kept) are
+# untouched.
+locals {
+  actions_90d = concat(
+    [
+      { id = "graftyard-actions-artifacts-90d", prefix = "actions/artifacts/" },
+      { id = "graftyard-actions-logs-90d", prefix = "actions/logs/" },
+    ],
+    [for d in range(1, 10) : { id = "graftyard-actions-logs-legacy-${d}-90d", prefix = "actions/${d}" }],
+  )
+}
+
 resource "cloudflare_r2_bucket_lifecycle" "site" {
   for_each     = local.sites
   account_id   = var.account_id
   bucket_name  = cloudflare_r2_bucket.site[each.key].name
   jurisdiction = each.value.jurisdiction
-  rules = [
-    local.abort_multipart,
-    {
-      id                        = "graftyard-actions-artifacts-90d"
+  rules = concat([local.abort_multipart], [
+    for r in local.actions_90d : {
+      id                        = r.id
       enabled                   = true
-      conditions                = { prefix = "actions/artifacts/" }
+      conditions                = { prefix = r.prefix }
       delete_objects_transition = { condition = { type = "Age", max_age = 7776000 } }
-    },
-  ]
+    }
+  ])
 }
 
 resource "cloudflare_r2_bucket" "export" {

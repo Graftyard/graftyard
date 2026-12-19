@@ -37,3 +37,8 @@ the first one that carries these changes; it has no label yet.
   it (F379, `decisions/DECISIONS.md`, "`restore-reapply`").
 - **The sign-in rate rule covers the web app's password form.** The install module's default `graftyard_login` rule
   now also matches `/_t/ui/login/`; run `terraform apply` to take it (F386).
+- **Actions job logs expire after 90 days and go with their repository.** Logs now live under `actions/logs/` in the
+  owner's home bucket, and the install module adds a 90-day lifecycle rule for them, as GHES keeps logs 90 days by
+  default. Run `terraform apply` to take it. Logs written before this version, under `actions/<job id>/`, are read as
+  before and expire under the same rule. A repository's delete and purge now drop its logs, except those older logs,
+  which name no repository and wait for the rule (F405).

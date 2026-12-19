@@ -1558,7 +1558,7 @@ A provider-wide event like November 18, 2025 (core traffic failing from 11:20 to
 | Repository, operator error | Its named refs | Any index in 35 days | Minutes | `RestoredTo` from the log, archives, and `ref_log`, whose 35 days of ref values are GC roots, plus one snapshot per tier at or below every index in the window |
 | Member corruption or bad release data | One member's SQLite | 0 (two others hold it) | Minutes | Drop the member and `ReplaceMember`; DO PITR of 30 days per member as a last resort (`research/cloudflare.md`) |
 | Derived state | Folds on a new member or learner, git cache shards, clone cache, `SearchShard`s, `Inbox` objects | Rebuilt. A rebuilt `Inbox` lacks a first event from a new source chain in its snapshot's last day | 2 s core tier, minutes for caches [guess]. A shard rehydrated a 5 GB network from R2 in 52 to 118 s, 98% of it the copy through its object [measured, `tests/m0/results/m0-wp6.md`] | Snapshots in R2 plus the log |
-| Actions blobs | Logs, artifacts, caches | Lost with their site's region | Rerun | One bucket on the job's leader site |
+| Actions blobs | Logs, artifacts, caches | Lost with their site's region | Rerun | One bucket, the owner's home site's (`BUCKET_<home>`); logs and artifacts expire at 90 days (F405) |
 | Delivery history | Webhook attempt records | Lost with their site; deliveries resume from cursors (at-least-once) | Seconds | Cursor in the chain's group |
 | Cloudflare-wide data loss (no precedent found) | Everything | Lifeboat lag, typically about 30 s and published, for installs that run one | Whole-install restore from the lifeboat export ("Install operations") | Lifeboat holds the log and packs off Cloudflare |
 
