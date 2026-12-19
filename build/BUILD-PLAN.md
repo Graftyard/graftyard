@@ -2621,7 +2621,7 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 
 ### M8-WP9. Production install and cutover
 
-**Build.** A production install on its own accounts with its vault and lifeboat. `ssh.graftyard.dev` moved off graft-m3f (R35). graft-m3f's unreachable repositories traced (F331, F355, F357, F358). Starts only on the operator's approval of a costed plan, since it runs continuously.
+**Build.** A production install on its own accounts with its vault and lifeboat. `ssh.graftyard.dev` moved off graft-m3f (R35). graft-m3f's unreachable repositories traced (F331, F355, F357, F358). **Traced (2026-12-19, read-only, $0; `tests/m8/results/m8-wp9-unreachable.md`):** F331, F357 and F358 are state the harness's retire left on test installs, which the product's delete and purge cannot leave. F355's refusals are fixed by `gc-covered-promotion` and its repositories fetch on graft-m2b. No product fix is needed. Starts only on the operator's approval of a costed plan, since it runs continuously.
 
 | Row | Measurement | Pass | Fail |
 | --- | --- | --- | --- |
