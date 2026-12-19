@@ -21,6 +21,11 @@
 //! - **The front probe.** `graft-ops` judges a `FrontRoll`'s N+1 by calling it over its `FRONT` binding with a version
 //!   override, `x-graftyard-report-version` and `x-graftyard-probe` (`graftyard_release::gate::judge_front_probe`,
 //!   F349). A request with `x-graftyard-probe` is served as any other but adds nothing to `GATE_ERRORS`' counts.
+//! - **The edge probe.** An `EdgeRoll`'s probe goes the same way with an override naming the edge's N+1. A call over
+//!   `graft-ops`' `FRONT` binding carries `props` `{"probe": true}` (`gate::PROBE_PROPS`), which no public request can
+//!   set; only on such a call, and only while no `EdgePointer` pins the edge, does the front send the edge the override
+//!   the request brought, and it answers `x-graftyard-probe-override` so `graft-ops` knows the edge version it reads
+//!   is the probe's (DECISIONS "`edge-probe`"). Every other request's override is deleted, as before.
 //! - **`GATE_ERRORS`'s input.** Each answer is counted by the version it reported, under the script that answered and
 //!   under this front's own version (`graftyard_release::gate::count`): answers and 5xx, calls whose binding threw,
 //!   and answers with no version, which alarm. At most every `FLUSH_MS`, beside a request, the isolate sends what it
@@ -145,9 +150,10 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
     // `graft-mcp` sits behind this front only when the deployment names its host and script (`deploy.mjs --mcp`).
     let var = |k: &str| env.var(k).ok().map(|v| v.to_string()).filter(|v| !v.is_empty());
     let mcp = var("MCP_HOST").zip(var("MCP_SCRIPT"));
+    let edge_script = env.var("EDGE_SCRIPT")?.to_string();
     let plan = forward(
         req.url()?.host_str().unwrap_or_default(),
-        &env.var("EDGE_SCRIPT")?.to_string(),
+        &edge_script,
         mcp.as_ref().map(|(h, s)| (h.as_str(), s.as_str())),
         view::pin,
     );
@@ -159,10 +165,20 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
     let report = req.headers().has(REPORT_HEADER)?;
     // `graft-ops`' front probe (F349) is judged on its own answers, so it adds nothing to the `GATE_ERRORS` counts.
     let probe = req.headers().has(gate::PROBE_HEADER)?;
+    // The edge probe (`edge-probe`): only a call over `graft-ops`' `FRONT` binding has these props, only an override
+    // naming the edge alone passes, and only while no pin does; the `EdgePointer` an undo commits always wins.
+    let brought = req.headers().get(OVERRIDE_HEADER)?;
+    let from_ops = ctx.props::<serde_json::Value>().ok().is_some_and(|p| p[gate::PROBE_PROPS] == json!(true));
+    let names_edge = |o: &String| o.strip_prefix(&format!("{edge_script}=\"")).is_some_and(|v| !v.contains(','));
+    let edge_override = brought.filter(|o| from_ops && to == Script::Edge && pin.is_none() && names_edge(o));
+    let overrides = match (plan.overrides, &edge_override) {
+        (Some(pins), Some(o)) => Some(format!("{pins}, {o}")),
+        (pins, o) => pins.or(o.clone()),
+    };
     let fwd = req.clone_mut()?;
     fwd.headers().set(FRONT_HEADER, "1")?;
     let _ = fwd.headers().delete(OVERRIDE_HEADER);
-    if let Some(o) = &plan.overrides {
+    if let Some(o) = &overrides {
         fwd.headers().set(OVERRIDE_HEADER, o)?;
     }
     let res = match env.service(binding)?.fetch_request(fwd).await {
@@ -219,6 +235,10 @@ async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
         // This front's own version, which a `FrontRoll`'s probe judges (`gate::judge_front_probe`).
         if let Some(v) = own_version(&env) {
             headers.set(gate::FRONT_VERSION_HEADER, &v)?;
+        }
+        // The edge version beside it is the one the probe's override named, which an `EdgeRoll`'s probe judges.
+        if edge_override.is_some() {
+            headers.set(gate::PROBE_OVERRIDE_HEADER, "1")?;
         }
         let status = res.status_code();
         return Ok(Response::from_body(res.body().clone())?.with_status(status).with_headers(headers));

@@ -109,13 +109,18 @@ spent() { PREFIX=$INSTALL python3 "$ROOT/tests/fanout/acctcost.py" "$1" "$(date 
 STOP=8; [ -n "$ROW" ] && STOP=5; [ "${ROW:-1}" = 3 ] && STOP=3
 # F348's hosted check (BM7SH_ROW=11, the lead's GO of 2026-12-10; `tests/m7/results/m7-f348-front-roll.md`): row 4's
 # chain with R1 changing only `front/`, so the roll is one graft-ops `FrontRoll`; $3 on the row, in the day's $10.
-F348=""; [ "${ROW:-0}" -ge 11 ] && { F348=1; STOP=3; }
+F348=""; [ "${ROW:-0}" -ge 11 ] && [ "${ROW:-0}" -le 15 ] && { F348=1; STOP=3; }
 # F349's hosted row (BM7SH_ROW=13 and up, the lead's GO of 2026-12-12; `tests/m7/results/f349-front-probe-hosted.md`):
 # F348's chain from f349-probe, with graft-ops binding FRONT and PROBE_HOST, and two front-only releases: R1 carries
 # `front/f348.js`, so graft-ops' upload puts F348's `{ssh: true}` back on the front's EDGE binding (test-faults,
 # `exec.rs`, `f348_bug`) and the probe must breach at 1% and page; then an Abort to R0 and R2, a correct front, which
 # must pass its 1% step on the probe with Starved(0) counts. $5 on the row.
-F349=""; [ "${ROW:-0}" -ge 13 ] && { F349=1; STOP=5; }
+F349=""; [ "${ROW:-0}" -ge 13 ] && [ "${ROW:-0}" -le 15 ] && { F349=1; STOP=5; }
+# M7's combined sealed row (BM7SH_ROW=16 and up; FRAME.md, "Operator decision, 2026-12-18, M7 closes after one combined
+# sealed row, and M8 is added"): row 4's chain from a tree with the edge probe (DECISIONS "`edge-probe`"), graft-ops
+# binding FRONT and PROBE_HOST so its EdgeRoll and FrontRoll are judged on probes of N+1, R1 changing every folder, and
+# the journeys and the Actions job after the roll (`edgecheck` reads that the edge roll was probed). $5 on the row.
+M7C=""; [ "${ROW:-0}" -ge 16 ] && M7C=1
 stops() {
   local row day=0; row=$(spent "$(cat "$O/start.iso")")
   echo "spend: $INSTALL \$${row:-?} since $(cat "$O/start.iso") (stop \$$STOP)"
@@ -227,8 +232,9 @@ exec_json() {
     jq --arg p "$INSTALL" 'del(.gate, .step_dwell_ms, .first_day_ms) | .read_token = "\($p)-read-token"' "$K/exec.json" >"$K/exec.json.new" &&
       mv "$K/exec.json.new" "$K/exec.json"
   fi
-  # F349: graft-ops binds graft-front as FRONT and probes a FrontRoll's N+1 on the install's host (`front-probe`).
-  if [ -n "$F349" ]; then
+  # F349: graft-ops binds graft-front as FRONT and probes a FrontRoll's N+1 on the install's host (`front-probe`), and
+  # from row 16 an EdgeRoll's (`edge-probe`).
+  if [ -n "$F349$M7C" ]; then
     jq --arg p "$INSTALL" --arg h "$HOSTNAME_" '.front = "\($p)-front" | .probe_host = $h' "$K/exec.json" >"$K/exec.json.new" &&
       mv "$K/exec.json.new" "$K/exec.json"
   fi
@@ -285,7 +291,8 @@ start)
     BASE=origin/main; [ -n "$R4" ] && BASE=1796d7cd1; [ "${ROW:-0}" -ge 8 ] && BASE=cb3e3e990
     [ -n "$F348" ] && BASE=6c7d81cfa; [ "${ROW:-0}" -ge 12 ] && BASE=a81f8f583
     # F349's row runs from f349-probe's head, the branch the GO named (its product tree is the commit's own).
-    [ -n "$F349" ] && BASE=HEAD
+    [ -n "$F349$M7C" ] && BASE=HEAD
+    [ -z "$M7C" ] || git merge-base --is-ancestor 10b4c57c7 HEAD || { echo "STOP: HEAD lacks main 10b4c57c (each journey phase exits with its code)"; exit 1; }
     git diff --quiet $BASE -- workers crates containers ${ROW:-cli} Cargo.lock \
       && echo "tree: product paths as $BASE $(git rev-parse --short $BASE); HEAD $(git rev-parse --short HEAD)" \
       || { echo "STOP: the product tree differs from $BASE"; exit 1; }
@@ -456,12 +463,12 @@ ops)
     exec_json; jq -c '{scripts, releases, gate, cron, test_faults}' "$K/exec.json"
     deploy3 "$WF" node workers/workflows/deploy.mjs "$WF" "$W/sites.json" --anchor "$W/install.toml"
     # F349: graft-ops' FRONT binding needs graft-front to exist first.
-    [ -n "$F349" ] && deploy3 "$FRONT" node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
+    [ -n "$F349$M7C" ] && deploy3 "$FRONT" node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
     deploy3 "$OPS" env CARGO_TARGET_DIR="$HOME/.cache/bm7/ops-target" node workers/ops/deploy.mjs "$OPS" "$STORE" \
       "$INSTALL-executor-key" ${R3:+"$INSTALL-wrap-key-a"} --executor "$K/exec.json"
     cron=$(api "/workers/scripts/$OPS/schedules" | jq -c '[.result.schedules[]?.cron]'); echo "ops cron $cron"
     [ "$cron" = '["* * * * *"]' ] || { echo "STOP: graft-ops has no every-minute cron"; exit 1; }
-    [ -n "$F349" ] || deploy3 "$FRONT" node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
+    [ -n "$F349$M7C" ] || deploy3 "$FRONT" node workers/front/deploy.mjs "$W/sites.json" "$FRONT" --edge "$INSTALL-edge" --anchor "$W/install.toml"
     # The sites now bind graft-ops (`--ops`); the edge binds it too.
     OPS_BOUND=1 bash "$0" sites | tail -6; must "sites with --ops" "${PIPESTATUS[0]}"
     edge_deploy --genesis-signed "$W/genesis.signed" --ops "$OPS"
@@ -654,6 +661,12 @@ teardown)
     for n in deploy-token executor-key drain-key run-service-key read-token wrap-key-a; do
       id=$(secret_id "$INSTALL-$n"); [ -n "$id" ] && api "/secrets_store/stores/$STORE/secrets/$id" -X DELETE | jq -c --arg n "$n" '{secret: $n, deleted: .success}'
     done
+    # C25 (main bdb07f24): a genesis without --offline-keys names its seeds graftyard-<install id>-drain-0 and
+    # -executor-0 in the account's one store. This row's genesis is offline, so none is expected; any is removed.
+    GID=graftyard-$(sed -nE 's/^install *= *"([^"]*)".*/\1/p' "$W/install.toml" | tr 'A-Z' 'a-z')-
+    for id in $(api "/secrets_store/stores/$STORE/secrets?per_page=100" | jq -r --arg g "$GID" '.result[] | select(.name | startswith($g)) | .id'); do
+      api "/secrets_store/stores/$STORE/secrets/$id" -X DELETE | jq -c '{c25_secret_deleted: .success}'
+    done
     # Every token the install minted, by prefix; a list that fails or a token left fails the phase.
     left=""; sweep_tokens "$INSTALL" || left=1
     for f in "$K/$DEPLOY_NAME.json" "$K/$INSTALL-read.json"; do [ -s "$f" ] && shred -u "$f"; done
@@ -665,7 +678,7 @@ teardown)
       --argjson buckets "$(api "/r2/buckets?per_page=1000" | jq -c --arg p "$INSTALL" '[.result.buckets[] | select(.name | startswith($p)) | .name]')" \
       --argjson queues "$(api "/queues?per_page=1000" | jq -c --arg p "$INSTALL" '[.result[] | select(.queue_name | startswith($p)) | .queue_name]')" \
       --argjson workflows "$(api "/workflows?per_page=100" | jq -c --arg p "$INSTALL" '[.result[] | select(.name | startswith($p)) | .name]')" \
-      --argjson secrets "$(api "/secrets_store/stores/$STORE/secrets?per_page=100" | jq -c --arg p "$INSTALL" '[.result[] | select(.name | startswith($p)) | .name]')" \
+      --argjson secrets "$(api "/secrets_store/stores/$STORE/secrets?per_page=100" | jq -c --arg p "$INSTALL" --arg g "$GID" '[.result[] | select((.name | startswith($p)) or (.name | startswith($g))) | .name]')" \
       --argjson tokens "$(tokens | jq -c --arg p "$INSTALL" '[.[] | select(.name | startswith($p)) | .name]')" '$ARGS.named')
     echo "read-back: $(jq -r 'to_entries | map("\(.key) \(.value | tojson)") | join(" ")' <<<"$rb")"
     jq -e 'all(.[]; . == [])' >/dev/null 2>&1 <<<"$rb" || { echo "STOP: the read-back is not empty or did not answer"; left=1; }
@@ -719,6 +732,11 @@ r0)
     # The rest through `install --release`: the read-back of every deployed module against R0, then R0 already
     # uploaded, then every site's SiteRelease (the three again, which changes nothing, and the spare's).
     out=$(install_r0 "$d"); echo "$out" | tail -8
+    # Attempt 17: a TLS connect to the API stalled 20 minutes and failed the row. `install` resumes where it stopped, so
+    # a connection failure (never a refusal) gets one more run.
+    if ! echo "$out" | grep -q 'recorded with every site' && echo "$out" | grep -q 'Connection Failed'; then
+      echo "install --release: connection failure, once more"; out=$(install_r0 "$d"); echo "$out" | tail -8
+    fi
     echo "$out" | grep -q 'recorded with every site' || { echo "FAIL install --release"; exit 1; }
     v=$(summary); echo "after install --release: $v"
     echo "$v" | jq -e --arg r "${R0:0:8}" '[.site_release[]] | length == 4 and all(. == $r)' >/dev/null \
@@ -955,6 +973,25 @@ f349b)
   [ "${bad:-1}" = 0 ] && [ "${pass:-0}" -ge 1 ] && [ "${pg:-1}" = 0 ] && [ "${al:-1}" = 0 ] && [ "$c" = 200 ] \
     && [ "${br:-1}" = 0 ] && [ "${notok:-1}" = 0 ] && [ -n "$n1" ] \
     && say "PASS step 2" || { say "FAIL step 2"; exit 1; } ;;
+edgecheck)
+  # Row 16: the EdgeRoll and the FrontRoll were judged on graft-ops' probes of N+1 (`edge-probe`, `front-probe`): each
+  # has a gate read `probe Some(Pass)`, none `probe None` (a front or N+1 with no version report, judged on counts
+  # alone), no breach graft-ops took, and no `committed unjudged` alarm for either. Every `graft-ops gate` line from the
+  # row's start, from Workers Logs (`tests/m7/r47/logs.py`).
+  { python3 tests/m7/r47/logs.py "$INSTALL" "$(cat "$O/start.iso")" "$(date -u +%FT%TZ)" "graft-ops gate Edge" \
+      "graft-ops gate Front" "committed unjudged" >"$O/edgecheck.json" || { echo "STOP: the logs query failed"; exit 1; }
+    jq -c '{term, lines, distinct: [.distinct[] | {count, first, last, example: (.example[0:300])}]}' "$O/edgecheck.json"
+    fail=0
+    for s in Edge Front; do
+      n() { jq -r --arg t "graft-ops gate $s" --arg re "$1" 'select(.term == $t) | [.distinct[] | select(.example | test($re)) | .count] | add // 0' "$O/edgecheck.json"; }
+      pass=$(n " roll: probe Some\\(Pass\\)"); none=$(n " roll: probe None"); taken=$(n " roll: .* -> Breach\\(")
+      echo "$s roll: reads that passed on the probe $pass, with no probe verdict $none, breaches taken $taken"
+      [ "${pass:-0}" -ge 1 ] && [ "${none:-1}" = 0 ] && [ "${taken:-1}" = 0 ] || { echo "FAIL: the $s roll was not judged on its probe"; fail=1; }
+    done
+    u=$(jq -r 'select(.term == "committed unjudged") | [.distinct[] | select(.example | test("(Edge|Front).s [0-9]+% step")) | .count] | add // 0' "$O/edgecheck.json")
+    echo "Edge or Front steps committed unjudged: $u"; [ "${u:-1}" = 0 ] || fail=1
+    echo "edgecheck: $([ $fail = 0 ] && echo PASS || echo FAIL)"; [ $fail = 0 ]
+  } 2>&1 | logto; exit "${PIPESTATUS[0]}" ;;
 pagescan)
   # Row 4: every PAGE and ALARM line and each gate verdict since the row's start (`tests/m7/r47/logs.py`); exit 1 on a PAGE.
   { python3 tests/m7/r47/logs.py "$INSTALL" "$(cat "$O/start.iso")" "$(date -u +%FT%TZ)" "PAGE " "ALARM " "graft-ops gate" >"$O/pagescan.json"
@@ -966,5 +1003,5 @@ pagescan)
       echo "PAGE lines other than step 1's GATE_PROBE breach: ${o:-?}"; [ "${o:-1}" = 0 ] && [ "${n:-0}" -ge 1 ]
     else [ "${n:-1}" = 0 ]; fi
   } 2>&1 | logto; exit "${PIPESTATUS[0]}" ;;
-*) echo "phase: start keys image tf init sites genesis ops front vault seal bundles put roll tags seed before enable after git j2 j4 actions revoke teardown spend; row 4: r0 enable4 r1 roll4 pagescan"; exit 2 ;;
+*) echo "phase: start keys image tf init sites genesis ops front vault seal bundles put roll tags seed before enable after git j2 j4 actions revoke teardown spend; row 4: r0 enable4 r1 roll4 pagescan; row 16: edgecheck"; exit 2 ;;
 esac

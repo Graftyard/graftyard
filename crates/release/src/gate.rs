@@ -651,16 +651,17 @@ pub fn judge_probe(n1: VersionId, answers: &[Option<(u16, String)>]) -> Gate {
     if unversioned { Gate::Pending } else { Gate::Pass }
 }
 
-/// A `FrontRoll`'s or `McpRoll`'s N+1 while it runs forward, with its script: a quiet install sends them no traffic, so
-/// `graft-ops` probes this version directly (`judge_front_probe`; F349, DECISIONS "`front-probe`"). `None` for every
-/// other intent.
+/// An `EdgeRoll`'s, `FrontRoll`'s or `McpRoll`'s N+1 while it runs forward, with its script: a quiet install sends them
+/// no traffic, so `graft-ops` probes this version directly (`judge_front_probe`; F349, DECISIONS "`front-probe`" and
+/// "`edge-probe`"). `None` for every other intent.
 pub fn front_probe_version(fold: &ReleaseFold) -> Option<(Script, VersionId)> {
     let (s, n1, _) = roll_versions(fold)?;
-    matches!(s, Script::Front | Script::Mcp).then_some((s, n1))
+    matches!(s, Script::Edge | Script::Front | Script::Mcp).then_some((s, n1))
 }
 
 /// The path a front probe asks, by the rolled script: the edge's unauthenticated `GET /api/v3/meta` through
-/// `graft-front`, or `graft-mcp`'s own OAuth server metadata, since `graft-mcp` serves no `/api/v3`.
+/// `graft-front` (an `EdgeRoll`'s and a `FrontRoll`'s), or `graft-mcp`'s own OAuth server metadata, since `graft-mcp`
+/// serves no `/api/v3`.
 pub fn front_probe_path(s: Script) -> &'static str {
     match s {
         Script::Mcp => "/.well-known/oauth-authorization-server",
@@ -690,17 +691,24 @@ pub fn front_probe_headers(script: Script, version_override: &str) -> [(&'static
     ]
 }
 
+/// The `props` of `graft-ops`' `FRONT` binding: `graft-front` sends the edge the override a request brought only on
+/// such a call, so `graft-ops` can probe an `EdgeRoll`'s N+1 and no client can choose the edge's version (`edge-probe`).
+pub const PROBE_PROPS: &str = "probe";
+
 /// The request header that marks a front probe: `graft-front` counts no `GATE_ERRORS` answer for it.
 pub const PROBE_HEADER: &str = "x-graftyard-probe";
 /// The response header `graft-front` adds with its own version, only on a request that asks with
 /// `x-graftyard-report-version` (a front probe or a test driver), so no client's response changes.
 pub const FRONT_VERSION_HEADER: &str = "x-graftyard-front-version";
+/// The response header `graft-front` adds when it sent the edge the version override a probe brought, which it does
+/// only for a call over `graft-ops`' `FRONT` binding, whose `props` are `PROBE_PROPS` (`edge-probe`). Without it the
+/// edge's version is the deployment split's, not the probe's.
+pub const PROBE_OVERRIDE_HEADER: &str = "x-graftyard-probe-override";
 /// GHES's version in `GET /api/v3/meta`'s `installed_version` (`graftyard_wire::ENTERPRISE_VERSION`).
 pub const PROBE_GHES_VERSION: &str = "3.22.0";
 
-/// One front probe's answer as `graft-ops` read it: the status, the body, the version the rolled script reported
-/// (`FRONT_VERSION_HEADER` from `graft-front`, `x-graftyard-mcp-version` from `graft-mcp`), and for a `FrontRoll` the
-/// edge's `x-graftyard-edge-version` behind the front.
+/// One front probe's answer as `graft-ops` read it: the status, the body, the version the rolled script reported, and
+/// for an `EdgeRoll` or `FrontRoll` the edge's `x-graftyard-edge-version` behind the front (`probe_answer`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProbeAnswer {
     pub status: u16,
@@ -709,13 +717,29 @@ pub struct ProbeAnswer {
     pub edge: Option<String>,
 }
 
-/// A `FrontRoll`'s or `McpRoll`'s probe verdict from `PROBE_MIN` answers, `None` for a call that threw. Each answer
-/// must be 200 with the right body: for a `FrontRoll`, GHES's meta (`installed_version` `PROBE_GHES_VERSION`) with the
-/// edge's version beside it, so the front reached the edge as a client's request does (F348); for an `McpRoll`,
-/// `graft-mcp`'s server metadata (an `issuer`). A throw, any other status (F348's 404 off git's paths), or another body
-/// breaches. Then the rolled script's reported version: N+1 on every answer passes, another version (N's, as an ignored
-/// override gives) breaches, and none on any answer is `None`, no verdict: N+1 predates the version report, so the
-/// roll is judged on `GATE_ERRORS` alone, as before F349. Under `PROBE_MIN` answers is `Pending`.
+/// A probe answer of `script`'s N+1 from its status, body and response headers (`header`). The rolled script's version
+/// is `FRONT_VERSION_HEADER` from `graft-front`, `x-graftyard-mcp-version` from `graft-mcp`, and for the edge its
+/// `x-graftyard-edge-version`, but only when `graft-front` reports it sent the probe's override
+/// (`PROBE_OVERRIDE_HEADER`): a front from before `edge-probe` replaces the override, so its edge version is the
+/// split's and proves nothing of N+1.
+pub fn probe_answer(script: Script, status: u16, body: String, header: impl Fn(&str) -> Option<String>) -> ProbeAnswer {
+    let edge = header("x-graftyard-edge-version");
+    let version = match script {
+        Script::Mcp => header("x-graftyard-mcp-version"),
+        Script::Edge => header(PROBE_OVERRIDE_HEADER).and(edge.clone()),
+        _ => header(FRONT_VERSION_HEADER),
+    };
+    ProbeAnswer { status, body, version, edge }
+}
+
+/// An `EdgeRoll`'s, `FrontRoll`'s or `McpRoll`'s probe verdict from `PROBE_MIN` answers, `None` for a call that threw.
+/// Each answer must be 200 with the right body: for an `EdgeRoll` or `FrontRoll`, GHES's meta (`installed_version`
+/// `PROBE_GHES_VERSION`) with the edge's version beside it, so the front reached the edge as a client's request does
+/// (F348); for an `McpRoll`, `graft-mcp`'s server metadata (an `issuer`). A throw, any other status (F348's 404 off
+/// git's paths), or another body breaches. Then the rolled script's reported version (`probe_answer`): N+1 on every
+/// answer passes, another version (N's, as an ignored override gives) breaches, and none on any answer is `None`, no
+/// verdict: N+1 predates the version report, or the front predates `edge-probe`, so the roll is judged on
+/// `GATE_ERRORS` alone, as before F349. Under `PROBE_MIN` answers is `Pending`.
 pub fn judge_front_probe(script: Script, n1: VersionId, answers: &[Option<ProbeAnswer>]) -> Option<Gate> {
     if answers.len() < PROBE_MIN {
         return Some(Gate::Pending);
@@ -746,7 +770,7 @@ pub fn judge_front_probe(script: Script, n1: VersionId, answers: &[Option<ProbeA
     (!unversioned).then_some(Gate::Pass)
 }
 
-/// A front or MCP roll's gate from its probe and its `GATE_ERRORS` count. A probe breach breaches, and so does a count
+/// An edge, front or MCP roll's gate from its probe and its `GATE_ERRORS` count. A probe breach breaches, and so does a count
 /// breach whatever the probe read, so a short probe never holds back a breach that clients' 5xx proved. Otherwise a
 /// probe that read too little is pending; on a probe pass a count too small to judge (`Starved`) passes, since the
 /// probe judged N+1 (F349: a quiet install's roll is judged, not committed unjudged). No probe verdict (`None`, an

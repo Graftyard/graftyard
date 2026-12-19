@@ -1241,6 +1241,12 @@ fn f348_only_a_site_s_edge_binding_gets_the_ssh_prop() {
         assert_eq!(props(s, "AGENTS_FRONT"), Value::Null, "{s:?}'s AGENTS_FRONT reads no pointer");
     }
     assert_eq!(props(Script::Controller, "AGENTS_FRONT"), json!({ "pointer": true }));
+    // `edge-probe`: an uploaded `graft-ops` keeps the props that let its probe name the edge's N+1 through the front.
+    let ops = json!({ "resources": { "bindings": [
+        { "type": "service", "name": "FRONT", "service": "graft-front", "environment": "production" },
+    ] } });
+    let meta = ops::upload_metadata(&ops, "index.js", "7-ab", Some(Script::Ops));
+    assert_eq!(meta["bindings"][0]["props"], json!({ "probe": true }));
     let vault = ops::upload_metadata(&source, "entry.js", "ab", None);
     assert!(vault["bindings"].as_array().unwrap().iter().all(|b| b["props"].is_null()), "no script, no props");
 }

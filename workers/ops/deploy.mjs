@@ -16,8 +16,8 @@
 // `"cron"`, each ignored without it, and M6-WP1's `"recover_ms": n` (`OPS_RECOVER_MS`, the recovery window). M6-WP1's
 // `"workflows": "<name>"` binds the Workflows script (`workers/workflows/deploy.mjs`) as the service `WORKFLOWS`.
 // F349's front probe: `"front": "<graft-front script>"` and `"mcp": "<graft-mcp script>"` bind them as `FRONT` and `MCP`,
-// and `"probe_host": "<install host>"` is the host a `FrontRoll`'s probe asks through `FRONT` (`PROBE_HOST`). Without
-// the binding a front or MCP roll is judged on `GATE_ERRORS`' counts alone.
+// and `"probe_host": "<install host>"` is the host a `FrontRoll`'s or `EdgeRoll`'s probe asks through `FRONT`
+// (`PROBE_HOST`). Without the binding an edge, front or MCP roll is judged on `GATE_ERRORS`' counts alone.
 // BM-5's `"mint_fail": true` (test-faults) builds with `test-mint-fail`, so every mint of the version answers 503.
 // M5-WP6's `Rotate`:
 // `"slots": {"DEPLOY_TOKEN": [<slot 0 secret name>, <slot 1 secret name>], "READ_TOKEN": [...], "MINT_WRAP_KEY": [...]}`
@@ -135,8 +135,11 @@ if (executor) {
     bindings: sites.filter((s) => !s.link?.https).flatMap((s) => [["MEMBER", "Member"], ["REGISTRY", "Registry"]]
       .map(([b, cls]) => ({ name: `${b}_${s.id}`, class_name: cls, script_name: s.script }))),
   };
+  // FRONT's props let graft-front pass an EdgeRoll probe's override on to the edge (`edge-probe`,
+  // `graftyard_release::ops::binding_props`, which graft-ops' own uploads set again).
   cfg.services = [["WORKFLOWS", executor.workflows], ["FRONT", executor.front], ["MCP", executor.mcp]]
-    .filter(([, service]) => service).map(([binding, service]) => ({ binding, service }));
+    .filter(([, service]) => service)
+    .map(([binding, service]) => ({ binding, service, ...(binding === "FRONT" ? { props: { probe: true } } : {}) }));
   if (executor.releases) cfg.r2_buckets = [{ binding: "RELEASES", bucket_name: executor.releases }];
   cfg.vars = {
     ...(cfg.vars ?? {}),

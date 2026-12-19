@@ -452,11 +452,13 @@ pub const KEPT_BINDINGS: &[&str] = &["secret_text"];
 /// edge takes `SshOutbound`'s calls only under them). A version read returns a service binding without its `props`,
 /// and an upload that omits them binds none [measured, F288: a 2-Worker bed on the runner account, 2026-12-04], so
 /// `upload_metadata` sets them again. `graft-front` and `graft-mcp` bind the edge as `EDGE` too, and under `ssh` the edge
-/// answers 404 off git's paths, so the script decides, not the name alone (F348).
+/// answers 404 off git's paths, so the script decides, not the name alone (F348). `graft-ops`' `FRONT` carries
+/// `gate::PROBE_PROPS`, without which `graft-front` sends an `EdgeRoll`'s probe to the split, not N+1 (`edge-probe`).
 pub fn binding_props(s: Script, name: &str) -> Option<Value> {
     match (s, name) {
         (Script::Controller, "AGENTS_FRONT") => Some(json!({ "pointer": true })),
         (Script::Site(_), "EDGE") => Some(json!({ "ssh": true })),
+        (Script::Ops, "FRONT") => Some(json!({ crate::gate::PROBE_PROPS: true })),
         _ => None,
     }
 }

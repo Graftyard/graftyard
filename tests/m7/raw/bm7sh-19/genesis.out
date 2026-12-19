@@ -1,0 +1,31 @@
+2026-12-18T11:49:10Z
+7a0f07de5
+spend: graft-m7h $0 since 2026-12-18T11:44:30Z (stop $5)
+day: graft-m7h $2.32 (this attempt $0.0 since 2026-12-18T00:00:00Z + earlier attempts $2.32) (stop $10)
+  graftyard-01ma4fhdheyhktchxgkam8zz30-drain-0: public 1643894d203880ba016729288cb62a8ca254355620efab993b7778061c899a74; --offline-keys: the private half is discarded
+  graftyard-01ma4fhdheyhktchxgkam8zz30-executor-0: public 22448380f1fb2efc0d3a271e073eb9a875fab4ee9202669102d1b2ad0d069c0d; --offline-keys: the private half is discarded
+wrote unsigned genesis ~/.graft-m7h-19/genesis.unsigned (719 bytes): install 01MA4FHDHEYHKTCHXGKAM8ZZ30, 4 sites, system chains Tri on [0, 1, 2]
+not created: graft-front, the edge, graft-ops, and the Workflows script (no M1 bundle exists for them); each must bind every site when it is built
+Tokens: Tri on [0, 1, 2], home 0
+Ids: Tri on [0, 1, 2], home 0
+signed: wrote ~/.graft-m7h-19/genesis.signed (815 bytes), digest 7dd54fb02104acf13db2a92b8f1ddc6901a0f82ca3d317e362aee4a7a8e44d84
+Deployed graft-m7h-edge triggers (0.52 sec)
+Current Version ID: 65c0b677-2db2-46bc-8030-41ce41ab3ad2
+edge exit 0
+✨ Success! Uploaded secret BED_TOKEN
+meta 503
+install start 2026-12-18T11:50:06Z
+installed: the Release group committed genesis 7dd54fb02104acf13db2a92b8f1ddc6901a0f82ca3d317e362aee4a7a8e44d84 at index 3
+created all 1024 Names shard groups
+graftyard: installed, but 3 of 192 Tokens shard ranges did not start (from 2720: HTTP 503 {"created":15,"failed":[{"error":"tokens:2728: created, but no member leads","shard":2728}],"from":2720,"to":2736}; from 2768: HTTP 503 {"created":15,"failed":[{"error":"tokens:2772: created, but no member leads","shard":2772}],"from":2768,"to":2784}; from 2800: HTTP 503 {"created":15,"failed":[{"error":"tokens:2806: created, but no member leads","shard":2806}],"from":2800,"to":2816}); run install again
+install exit 1 2026-12-18T12:04:54Z
+already installed: the Release group holds this genesis (7dd54fb02104acf13db2a92b8f1ddc6901a0f82ca3d317e362aee4a7a8e44d84) and is at index 6
+created all 3072 Tokens shard groups
+created all 1024 Names shard groups
+install exit 0 2026-12-18T12:06:29Z
+Deployed graft-m7h-edge triggers (1.79 sec)
+Current Version ID: 9f0e9e4e-0a3d-4bdd-8e2d-ab5e12eb640d
+edge exit 0
+spend: graft-m7h $0.09 since 2026-12-18T11:44:30Z (stop $5)
+day: graft-m7h $2.46 (this attempt $0.14 since 2026-12-18T00:00:00Z + earlier attempts $2.32) (stop $10)
+2026-12-18T12:07:05Z

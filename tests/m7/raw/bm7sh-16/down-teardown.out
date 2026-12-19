@@ -1,0 +1,23 @@
+2026-12-18T09:48:05Z
+fc147a877
+{"ops_schedules":null}
+
+
+🪵  Logs were written to "~/.config/.wrangler/logs/wrangler-2026-12-18_09-48-09_019.log"
+
+tests/m7/hosted/bm7sh.sh: line 170: cd: ~/.graft-m7h-16/tf: No such file or directory
+tests/m7/hosted/bm7sh.sh: line 170: cd: ~/.graft-m7h-16/tf: No such file or directory
+list: 404 ['10006 The specified bucket does not exist.']
+{"bucket_delete": 404, "errors": ["10006 The specified bucket does not exist."]}
+{"vault_bucket_left":[]}
+{"vault_script_left":[]}
+{"secret":"run-service-key","deleted":true}
+{"sweep": "graft-m7h", "left": []}
+cat: ~/.graft-m7h-16/row/image.tag: No such file or directory
+🪵  Logs were written to "~/.config/.wrangler/logs/wrangler-2026-12-18_09-48-38_304.log"
+read-back: scripts [] containers [] buckets [] queues [] workflows [] secrets [] tokens []
+custom domains on the host: []
+zone http_ratelimit after: {"entrypoint":"none","errors":[10003]} (want none)
+spend: graft-m7h $0 since 2026-12-18T09:44:25Z (stop $5)
+day: graft-m7h $0.0 (this attempt $0 since 2026-12-18T00:00:00Z + earlier attempts $0) (stop $10)
+2026-12-18T09:48:54Z

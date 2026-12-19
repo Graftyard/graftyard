@@ -11521,6 +11521,54 @@ before the 1% deployment answered N and were not judged, as above.
 on "the newest Workflow code" [doc], which during a split is unverified. A hosted move that fails on a version the probe
 passed: then the day needs a real move on N+1.
 
+#### `edge-probe`: an edge roll is judged by probing the edge's N+1 through the front (2026-12-18)
+
+**Status.** Built on branch `m7-edge-probe` (F349's named follow-on, `FRAME.md`, "Operator decision, 2026-12-18, M7
+closes after one combined sealed row, and M8 is added"), native and local workerd, $0. Hosted on M7's combined sealed
+row, attempt 19 (2026-12-18, `tests/m7/results/m7-combined-sealed-row.md`): graft-m7h's `EdgeRoll` passed 40 probe
+reads of its N+1 through the front, from 1% to 100%, with no read lacking a verdict and no step committed unjudged.
+
+**Decision.** An `EdgeRoll` is probed as a `FrontRoll` is (`front-probe`): at each gate read `graft-ops` makes
+`PROBE_MIN` (3) calls over `FRONT` to `GET https://<PROBE_HOST>/api/v3/meta` with no credential, `x-graftyard-probe`,
+`x-graftyard-report-version`, a `User-Agent`, and an override naming the edge's N+1. `graft-ops`' `FRONT` binding
+carries `props` `{"probe": true}` (`gate::PROBE_PROPS`; `workers/ops/deploy.mjs`, and `ops::binding_props` so
+`graft-ops`' own uploads keep them). `graft-front` sends the edge the override a request brought only when the call has
+those props, routes to the edge, no `EdgePointer` pins the edge, and the override names the edge's script alone; it
+then answers `x-graftyard-probe-override: 1`. Every other override is deleted, as before. `gate::probe_answer` reads
+the edge's `x-graftyard-edge-version` as the rolled version only under that header, and `judge_front_probe` and
+`with_probe` judge it as a front's: 200, GHES's meta and N+1's version pass; a throw, another status, body or version
+breaches past `OVERRIDE_SETTLE` and commits the pre-signed `EdgePointer`; a front without the header (one sealed before
+this change) gives no verdict, so the count judges alone, as before.
+
+**Why.** On a quiet install `GATE_ERRORS` reads `Starved` for the edge, so graft-m7h's attempt 7 committed its
+`EdgeRoll`'s 1, 10, 50 and 100% steps on 2 answers, unjudged (`tests/m7/raw/bm7sh-10/pagescan.log`: `Edge's 10% step
+applied 2 entries in 2 x its dwell ... committed unjudged`). A probe needs the override to reach the edge, and
+`graft-front` deletes every override a request brings, so that no client chooses the edge's version.
+
+**What it beat.** **Any override through the front.** A client could then send its requests to an N+1 at 1%, or to N
+after a swap-back. **A secret header from `graft-ops`.** It costs a secret in both scripts and a rotation; binding
+`props` are set only by whoever deploys the caller [doc: "`ctx.props` can only be set by someone who has permission to
+edit and deploy the worker to which it is being delivered"]. **An `EDGE` binding on `graft-ops`, past the front.** It
+judges the edge without the front's routing, which is the path every request takes, and adds a binding to a sealed
+`graft-ops` for no gain. **Probing through the front's split.** An edge at 1% answers 1 probe in 100.
+
+**Evidence.** [measured, native, $0] `crates/release/src/tests/group/errors.rs`,
+`a_quiet_edge_roll_is_judged_on_its_probe_of_n_plus_1_through_the_front`: a correct N+1 with `Starved(0)` counts
+walks 1, 10, 50 and 100% with no alarm; F348's 404, N's version, another meta, a 503 and a throw each breach; a breach
+inside `OVERRIDE_SETTLE` waits and then commits the `EdgePointer`; a front from before the header gives no verdict.
+`run.rs`, `f348_only_a_site_s_edge_binding_gets_the_ssh_prop`: an uploaded `graft-ops` keeps `FRONT`'s props.
+[measured, local workerd, $0] `tests/frontprobe/run.sh`: the front's own build, called over a binding with the props,
+sends the edge an override naming N+1 and reports it (200 from N+1; N+1's own 404 passed on); the same override with no
+props, one naming the front, and one naming two scripts each reach the edge's split (N) with no report. `bash
+tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` pass. [measured, hosted, graft-m7h attempt 19] Every
+`graft-ops gate Edge` read from the 1% deployment (20:41:33Z) to 100% (21:13:39Z) was 3 of 3 `200` GHES meta from N+1
+9187e462 with `Starved(0)` counts, `probe Some(Pass) -> Pass` (40 reads); the one read before the deployment held N+1
+answered from N and was logged `unread, deployment lacks N+1`, not taken.
+
+**Flip.** A hosted edge roll that breaks something the probe passed: the probe needs the path that broke. Or
+Cloudflare drops `ctx.props` on the front's calls (it does across a Smart Placement hop [doc]; no Graftyard script
+uses placement): every edge probe then reads no verdict, and the edge is judged on counts alone again.
+
 #### `front-probe`: a front or MCP roll is judged by probing N+1 through a version override (2026-12-12)
 
 **Status.** Built on branch `f349-probe` (F349, the lead's rulings of 2026-12-11), native and local workerd, $0.
@@ -11570,8 +11618,7 @@ answered 200 from N+1's version over `Starved(0)` counts, with no breach, page, 
 deployment reached N and logged a breach that `OVERRIDE_SETTLE` left unread, as designed.
 
 **Flip.** A hosted front roll that breaks something the probe passed: the probe needs the path that broke. The edge's
-N+1 is judged only on `GATE_ERRORS`, through the front's counts; an `EdgeRoll` probe is the named follow-on (OPEN-
-QUESTIONS F349), to build when a quiet install's edge roll commits a bad edge.
+N+1 is probed the same way since `edge-probe` (2026-12-18).
 
 #### `install-release`: `graftyard install` records R0 from the modules it reads back, under the customer key (2026-12-09)
 

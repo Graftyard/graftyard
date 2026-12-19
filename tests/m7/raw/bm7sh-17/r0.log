@@ -1,0 +1,22 @@
+2026-12-18T10:20:48Z
+1fb2d5e02
+spend: graft-m7h $1.75 since 2026-12-18T09:55:25Z (stop $5)
+day: graft-m7h $1.75 (this attempt $1.75 since 2026-12-18T00:00:00Z + earlier attempts $0.0) (stop $10)
+R0 c1dda0baaf3f45b8fdd23cb67e01fe641f1ca86c1c6520a43522c9269e7bd6e8: ["edge/index.js","edge/index_bg.wasm","formats.txt","front/index.js","front/index_bg.wasm","ops/index.js","ops/index_bg.wasm","site/index.js","site/index_bg.wasm","workflows/entry.mjs","workflows/move.mjs"]; formats.txt 60 lines
+control 1 (edge/index.js changed): graftyard: graft-m7h-edge version c732616e-8b51-409b-9cb7-6363ddf7fec1 is not R0: index.js is 5dc81929d2a1 deployed, b69b967e06ed in R0
+PASS control 1: refused naming edge's index.js
+after control 1: {"count":2,"current":null,"drained":[],"site_release":{},"uploads":[],"enabled":0,"sealed":null}
+r0-upload: {"digest":"49a6f75dd1e83c4ad889b4fde8b3576ed2e408f9582eb5ec9d261051d15e55b4","index":8,"status":201} 
+r0-site-0: {"digest":"3e08b47da22e1110e07b2295bd14edb30b21d945fa0c5a1387dab1cdf6dc06dd","index":9,"status":201} 
+r0-site-1: {"digest":"4b5961f85a7c8fc17909c96f360ace7b9d15782d66b63b0286300b66ee7390fa","index":10,"status":201} 
+r0-site-2: {"digest":"f2938f08d2eba26f24c527f54e7838da369f6bbd185dd7587fab53cb190984d7","index":11,"status":201} 
+before the spare's SiteRelease: {"uploads":["c1dda0ba"],"site_release":{"0":"c1dda0ba","1":"c1dda0ba","2":"c1dda0ba"}}
+control 2 (FormatsEnable 48.3, the spare unreported): wrote unsigned FormatsEnable to ~/.graft-m7h-17/row/fe-48.3.unsigned, prev f2938f08d2eba26f24c527f54e7838da369f6bbd185dd7587fab53cb190984d7
+{"message":"format 48.3 is not read by the release site 3 reports","refusal":"NotReported","status":422}
+PASS control 2: NotReported, naming the spare (site 3)
+already installed: the Release group holds this genesis (f0c8d8615a303f7e9a00ce905160f855fd448bdd0a9b3c1a7483d071e6920f38) and is at index 13
+created all 3072 Tokens shard groups
+created all 1024 Names shard groups
+graftyard: GET /workers/scripts/graft-m7h-site-wnam/deployments: https://api.cloudflare.com/client/v4/accounts/<install-account>/workers/scripts/graft-m7h-site-wnam/deployments: Connection Failed: tls connection init failed: Connection timed out (os error 110)
+FAIL install --release
+2026-12-18T10:41:21Z
