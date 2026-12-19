@@ -92,6 +92,10 @@ pub const IDENTITY_FORMAT_V14: Format = Format { family: 0x14, version: 14 };
 /// (`crate::factors::TokenRows`). Its refusals are its own op's, which no earlier entry holds, so committed history
 /// replays unchanged. The edge sends it only once `FormatsEnable` enabled it, and `AddCredential` before.
 pub const IDENTITY_FORMAT_V15: Format = Format { family: 0x14, version: 15 };
+/// Reserved for F404, the `Identity` family's `Archived`, which archives and truncates its log by `LOG_KEEP` (M8-WP10,
+/// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
+/// yet.
+pub const IDENTITY_FORMAT_V16: Format = Format { family: 0x14, version: 16 };
 
 /// The audit log keeps this many entries in the fold; the archive keeps them all [guess].
 pub const AUDIT_KEEP: usize = 1_000;

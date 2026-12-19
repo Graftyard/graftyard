@@ -77,10 +77,10 @@ pub use identity::{
     ADMIN_AUDIT_MAX, AUDIT_KEEP, AccountCapture, AuditEvent, CredentialEvent, CredentialRef, GrantRow, IDENTITY_FORMAT,
     IDENTITY_FORMAT_V2, IDENTITY_FORMAT_V3, IDENTITY_FORMAT_V4, IDENTITY_FORMAT_V5, IDENTITY_FORMAT_V6,
     IDENTITY_FORMAT_V7, IDENTITY_FORMAT_V8, IDENTITY_FORMAT_V9, IDENTITY_FORMAT_V10, IDENTITY_FORMAT_V11,
-    IDENTITY_FORMAT_V12, IDENTITY_FORMAT_V13, IDENTITY_FORMAT_V14, IDENTITY_FORMAT_V15, IdentityCmd, IdentityErr,
-    IdentityEvent, IdentityFold, IdentityMore, IdentityOp, IdentityOut, IdentityScratch, McpGrant, McpRows, RecordAt,
-    RestoreRemove, SessionEvent, SsoEvent, TOKEN_DESCRIPTION_MAX, ThreadId, ThreadRow, TokenMeta, UserRecord, UserRows,
-    WatchRow, admin_audit_line, key_fingerprint,
+    IDENTITY_FORMAT_V12, IDENTITY_FORMAT_V13, IDENTITY_FORMAT_V14, IDENTITY_FORMAT_V15, IDENTITY_FORMAT_V16,
+    IdentityCmd, IdentityErr, IdentityEvent, IdentityFold, IdentityMore, IdentityOp, IdentityOut, IdentityScratch,
+    McpGrant, McpRows, RecordAt, RestoreRemove, SessionEvent, SsoEvent, TOKEN_DESCRIPTION_MAX, ThreadId, ThreadRow,
+    TokenMeta, UserRecord, UserRows, WatchRow, admin_audit_line, key_fingerprint,
 };
 pub use ids::{IdBlock, IdCursor, IdsCmd, IdsErr, IdsEvent, IdsFold, IdsScratch};
 pub use manifest::{ManifestCode, ManifestRows};
@@ -112,6 +112,10 @@ pub const NAMES_FORMAT: Format = Format { family: 0x10, version: 1 };
 pub const TOKENS_FORMAT: Format = Format { family: 0x11, version: 1 };
 pub const AUTHZ_FORMAT: Format = Format { family: 0x12, version: 1 };
 pub const IDS_FORMAT: Format = Format { family: 0x13, version: 1 };
+/// Reserved for F404, the `Ids` family's `Archived`, which archives and truncates its log by `LOG_KEEP` (M8-WP10,
+/// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
+/// yet.
+pub const IDS_FORMAT_V2: Format = Format { family: 0x13, version: 2 };
 /// Milestone 3's formats: every command that writes an event Milestone 1 did not have. A member reads them once its
 /// release lists them, and the edge sends them only once `FormatsEnable` enabled them (`design/SHARED.md`, "Record
 /// formats and the two-release rule"). Milestone 1's commands keep version 1, so their entries are unchanged.
@@ -216,8 +220,16 @@ pub const AUTHZ_FORMAT_V32: Format = Format { family: 0x12, version: 32 };
 /// same terms as version 2.
 pub const AUTHZ_FORMAT_V33: Format = Format { family: 0x12, version: 33 };
 /// Reserved for F62 group 7, the installations settings (M8-WP4, 2026-12-19): no op takes it and no member reads it
-/// until that group lands, so `workers/site/formats.txt` does not list it yet. The next Authz format is 0x12.35.
+/// until that group lands, so `workers/site/formats.txt` does not list it yet.
 pub const AUTHZ_FORMAT_V34: Format = Format { family: 0x12, version: 34 };
+/// Reserved for F404, the `Authz` family's `Archived`, which archives and truncates its log by `LOG_KEEP` (M8-WP10,
+/// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
+/// yet.
+pub const AUTHZ_FORMAT_V35: Format = Format { family: 0x12, version: 35 };
+/// Reserved for F406, the account purge's scrub of an org's rows and a site admin's `{"early": true}` delete (M8-WP10,
+/// 2026-12-19): no op takes it and no member reads it until F406 lands, so `workers/site/formats.txt` does not list it
+/// yet. The next Authz format is 0x12.37.
+pub const AUTHZ_FORMAT_V36: Format = Format { family: 0x12, version: 36 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };
@@ -233,6 +245,13 @@ pub const NAMES_FORMAT_V5: Format = Format { family: 0x10, version: 5 };
 /// registry's on the install host (`names::RESERVED_REGISTRY`). The same terms as version 5: a claim committed before
 /// it is format 1 and replays, and a member that does not read this format answers a new one `Unsupported`.
 pub const NAMES_FORMAT_V6: Format = Format { family: 0x10, version: 6 };
+/// Reserved for F404, the `Names` family's `Archived`, which archives and truncates its log by `LOG_KEEP` (M8-WP10,
+/// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
+/// yet.
+pub const NAMES_FORMAT_V7: Format = Format { family: 0x10, version: 7 };
+/// Reserved for F406, the account purge's scrub of the login's account row (M8-WP10, 2026-12-19): no op takes it and no
+/// member reads it until F406 lands, so `workers/site/formats.txt` does not list it yet.
+pub const NAMES_FORMAT_V8: Format = Format { family: 0x10, version: 8 };
 pub const TOKENS_FORMAT_V3: Format = Format { family: 0x11, version: 3 };
 /// AM2-WP1: `StoreWith` of a `ghu_` from `token/scoped`, which may carry `repos` and an MCP grant's `grant` and
 /// `write` (`TokenFields::fits_at`). Read and enabled on the same terms as version 2.
@@ -249,3 +268,10 @@ pub const TOKENS_FORMAT_V6: Format = Format { family: 0x11, version: 6 };
 /// M7-WP14 (`design/SHARED.md`, "Instance SAML"): `PutCode` of a `CodeKind::SamlAssertion`, a SAML assertion's
 /// replay row. Read and enabled on the same terms as version 2.
 pub const TOKENS_FORMAT_V7: Format = Format { family: 0x11, version: 7 };
+/// Reserved for F404, the `Tokens` family's `Archived`, which archives and truncates its log by `LOG_KEEP` (M8-WP10,
+/// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
+/// yet.
+pub const TOKENS_FORMAT_V8: Format = Format { family: 0x11, version: 8 };
+/// Reserved for F406, the account purge's scrub of the account's token rows (M8-WP10, 2026-12-19): no op takes it and
+/// no member reads it until F406 lands, so `workers/site/formats.txt` does not list it yet.
+pub const TOKENS_FORMAT_V9: Format = Format { family: 0x11, version: 9 };

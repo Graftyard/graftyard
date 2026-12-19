@@ -101,6 +101,10 @@ pub const ACTIONS_FORMAT_SECRETS_BRANCH: Format = Format { family: 0x15, version
 /// `EnvDeleted`, which fails the jobs gated on a deleted environment. Only a site whose site day set
 /// `GRAFTYARD_ENVIRONMENTS`, and an edge that enabled this format, sends any of them.
 pub const ACTIONS_FORMAT_ENVIRONMENTS: Format = Format { family: 0x15, version: 16 };
+/// Reserved for F404, the Actions family's `Archived`, which archives and truncates its log by `LOG_KEEP` (M8-WP10,
+/// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
+/// yet.
+pub const ACTIONS_FORMAT_ARCHIVED: Format = Format { family: 0x15, version: 17 };
 /// Every Actions format this release reads, which a member's `reads()` is: a format a command can be sent as and a
 /// member does not list is refused `Unsupported` on every site, as 0x15.7 was on main 46ea4200
 /// (`every_command_format_is_read`).

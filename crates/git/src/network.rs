@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 use smallvec::{SmallVec, smallvec};
 
 pub const NETWORK_FORMAT: Format = Format { family: 0x21, version: 1 };
+/// Reserved for F404, the `Network` family's `Archived`, which archives and truncates its log by `LOG_KEEP` (M8-WP10,
+/// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
+/// yet.
+pub const NETWORK_FORMAT_ARCHIVED: Format = Format { family: 0x21, version: 2 };
 
 /// Wire tags: postcard by position, JSON by name; add a variant only at the end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
