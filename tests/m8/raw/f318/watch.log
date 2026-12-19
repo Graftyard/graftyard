@@ -1,0 +1,15 @@
+2026-12-19T00:51:03Z
+3efba143c
+00:51:05 status no status yet; without token 404; runners {"at":1797641443973,"errors":0,"stop":null}, without token 404; bin 0 pages: []
+00:52:10 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797641443973,"errors":0,"stop":null}, without token 404; bin 0 pages: []
+00:53:19 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797641443973,"errors":0,"stop":null}, without token 404; bin 0 pages: []
+00:54:26 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797641443973,"errors":0,"stop":null}, without token 404; bin 0 pages: []
+00:55:33 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797641443973,"errors":0,"stop":null}, without token 404; bin 0 pages: []
+00:56:40 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797641745278,"errors":0,"stop":null}, without token 404; bin 0 pages: []
+00:57:47 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797641745278,"errors":0,"stop":null}, without token 404; bin 0 pages: []
+00:58:55 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797641745278,"errors":0,"stop":null}, without token 404; bin 1 pages: ["PAGE graft-ops: the vault's last pass failed: batches: 503"]
+01:00:04 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797641745278,"errors":0,"stop":null}, without token 404; bin 1 pages: ["PAGE graft-ops: the vault's last pass failed: batches: 503"]
+01:01:22 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797642046930,"errors":0,"stop":null}, without token 404; bin 1 pages: ["PAGE graft-ops: the vault's last pass failed: batches: 503"]
+01:02:30 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797642046930,"errors":0,"stop":null}, without token 404; bin 2 pages: ["PAGE graft-ops: the vault's last pass failed: batches: 503","PAGE graft-ops: the vault's last pass failed: batches: 503"]
+01:03:38 status {"ended":null,"lag":null,"behind":null,"error":"batches: 503"}; without token 404; runners {"at":1797642046930,"errors":0,"stop":null}, without token 404; bin 3 pages: ["PAGE graft-ops: the vault's last pass failed: batches: 503","PAGE graft-ops: the vault's last pass failed: batches: 503","PAGE graft-ops: the vault's last pass failed: batches: 503"]
+the row: graft-m2b $0.02, graft-m4a $0.09, vault account $0.0, runner account $0.0, $0.11 (stop $1); 1540 s of 7200 s

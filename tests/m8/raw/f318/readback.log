@@ -1,0 +1,15 @@
+2026-12-19T01:07:35Z
+3efba143c
+live_settings: WARNING (F297) graft-m2b-ops: /settings disagrees with the deployed version c53e4459: {"settings_only":["CF_ACCOUNT","DEPLOY_TOKEN","EXECUTOR_KEY","GRAFTYARD_CUSTOMER_KEY","GRAFTYARD_INSTALL","GRAFTYARD_SITES","MEMBER_0","MEMBER_1","MEMBER_2","OPS_EXEC_EVERY_MIN","OPS_SCRIPTS","PAGER_DEST","PAGES","PAGES_DATASET","READ_TOKEN","REGISTRY_0","REGISTRY_1","REGISTRY_2","RUNNERS_STATUS_TOKEN","RUNNERS_STATUS_URL","TRAFFIC_DATASET","VAULT_STATUS_TOKEN","VAULT_STATUS_URL","VERSION"],"deployed_only":[]}; reading the deployed version
+ops {"script":"graft-m2b-ops","created_on":"2026-12-19T01:07:20.457808Z","versions":["c53e4459 100"]} ["MINT_WRAP_KEY:secrets_store_secret"]
+ops crons: []
+secrets graft-m2b-f318*: []
+tokens graft-m2b-f318*: []
+vault account scripts: ["graft-m8lr8-vault"]
+graft-runners ["c035ee73 100"], runner scripts ["graft-runners"], apps ["graft-runners-runnerbox"]
+graft-runners GET /status without the token: 404
+vault2 untouched: ["graft-m2b-vault2"]
+graft-m2b-site-a PAGES: ["graft_m2b_pages"]
+graft-m2b-site-b PAGES: ["graft_m2b_pages"]
+graft-m2b-site-c PAGES: ["graft_m2b_pages"]
+the row: graft-m2b $0.02, graft-m4a $0.1, vault account $0.0, runner account $0.0, $0.12 (stop $1); 1715 s of 7200 s

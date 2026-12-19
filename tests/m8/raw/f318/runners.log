@@ -1,0 +1,15 @@
+2026-12-19T00:43:19Z
+3efba143c
+the row: graft-m2b $0.0, graft-m4a $0.01, vault account $0, runner account $0.0, $0.01 (stop $1); 252 s of 7200 s
+image sha256:d0652a89d973b07cc7581f696b0fa74ecf818b7125ad82f308ab58ba66ac35ea (unchanged), rollback to 5129a092
+  HostedRunnersAppKey: kept (no --app-key)
+  graft-runners: deployed, sweep */5 * * * *, webhook at https://graft-runners.<runner-sub>.workers.dev
+  container application graft-runners-runnerbox: exists
+runners init exit 0
+after ["c035ee73 100"]
+bindings ["ACCOUNT_VCPU:plain_text","GRAFTYARD_URL:plain_text","HOSTED_OWNERS:plain_text","HOSTED_RUNNERS_APP_ID:plain_text","HOSTED_RUNNERS_APP_KEY:secrets_store_secret","RUNNER_BOX:durable_object_namespace","STATUS_TOKEN:secret_text","WEBHOOK_SECRET:secret_text"]
+{"patch":200,"url_kept":true,"secret":"********"}
+hook exit 0
+GET /status with the token: 200 {"at":1797641145032,"errors":0}
+GET /status without the token: 404
+the row: graft-m2b $0.0, graft-m4a $0.01, vault account $0.0, runner account $0.0, $0.01 (stop $1); 456 s of 7200 s

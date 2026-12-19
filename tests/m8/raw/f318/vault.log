@@ -1,0 +1,12 @@
+2026-12-19T00:42:54Z
+3efba143c
+the row: graft-m2b $0.0, graft-m4a $0.01, vault account $0, runner account $0.0, $0.01 (stop $1); 226 s of 7200 s
+signed
+  graft-m2b-vault14: created in ENAM
+  graft-m2b-vault14: lock rules 5 (35 days on feed/, entries/, snapshot/, pack/, stripped/)
+  graft-m2b-vault14: GET /status at https://graft-m2b-vault14.<vault-sub>.workers.dev; set it as graft-ops' VAULT_STATUS_URL
+  graft-m2b-vault14: release 74af0d4642c5eed82cd4679a00aac92f88780d67e266b2d758b6c1eccb595fc7 deployed, crons ["* * * * *", "*/1 * * * *"], export token jti 01MA5W0ZJ8A9GQCVPV4BX638JE scope install holder "vault" exp 1797813777 (2 days)
+vault init exit 0
+vault scripts: ["graft-m2b-vault14"]
+GET /status without the token: 404
+the row: graft-m2b $0.0, graft-m4a $0.01, vault account $0, runner account $0.0, $0.01 (stop $1); 241 s of 7200 s

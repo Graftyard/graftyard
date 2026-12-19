@@ -1,0 +1,16 @@
+2026-12-19T01:07:15Z
+3efba143c
+ops: graft-m2b-ops back to c53e4459-2d82-47e3-bbf6-ceae7f759321
+{"crons_cleared":true}
+live_settings: WARNING (F297) graft-m2b-ops: /settings disagrees with the deployed version c53e4459: {"settings_only":["CF_ACCOUNT","DEPLOY_TOKEN","EXECUTOR_KEY","GRAFTYARD_CUSTOMER_KEY","GRAFTYARD_INSTALL","GRAFTYARD_SITES","MEMBER_0","MEMBER_1","MEMBER_2","OPS_EXEC_EVERY_MIN","OPS_SCRIPTS","PAGER_DEST","PAGES","PAGES_DATASET","READ_TOKEN","REGISTRY_0","REGISTRY_1","REGISTRY_2","RUNNERS_STATUS_TOKEN","RUNNERS_STATUS_URL","TRAFFIC_DATASET","VAULT_STATUS_TOKEN","VAULT_STATUS_URL","VERSION"],"deployed_only":[]}; reading the deployed version
+rollback exit 0; after {"script":"graft-m2b-ops","created_on":"2026-12-19T01:07:20.457808Z","versions":["c53e4459 100"]} ["MINT_WRAP_KEY:secrets_store_secret"]
+ops crons: []
+{"vault_crons_cleared":false}
+{"script":"graft-m2b-vault14","deleted":false,"errors":[10007]}
+{"delete":"graft-m2b-f318-read-token","ok":true}
+{"delete":"graft-m2b-f318-pager-dest","ok":true}
+{"delete":"graft-m2b-f318-executor-trip","ok":true}
+{"delete":"graft-m2b-f318-vault-status","ok":true}
+{"delete":"graft-m2b-f318-runners-status","ok":true}
+{"revoke_read_token":true}
+{"bin_delete": 204}

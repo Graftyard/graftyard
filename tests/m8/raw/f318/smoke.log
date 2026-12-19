@@ -1,0 +1,14 @@
+2026-12-19T00:46:54Z
+3efba143c
+the row: graft-m2b $0.0, graft-m4a $0.01, vault account $0.0, runner account $0.0, $0.01 (stop $1); 466 s of 7200 s
+2026-12-19T00:47:18.677Z repo m3org/f318-smoke-004658: 201, .github/workflows/smoke.yml on main
+2026-12-19T00:48:34.103Z jobs: 1 runs {"Success":1}
+{"delete":"m3org/f318-smoke-004658","status":204}
+sweep: no shard container running
+shardkill deleted: True
+{"t":1797641244256,"date":"Sat, 19 Dec 2026 00:47:26 GMT","run":1770279,"state":"Queued","conclusion":null}
+{"t":1797641278443,"date":"Sat, 19 Dec 2026 00:48:00 GMT","run":1770279,"state":"Assigned","conclusion":null}
+{"t":1797641290011,"date":"Sat, 19 Dec 2026 00:48:12 GMT","run":1770279,"state":"InProgress","conclusion":null}
+{"t":1797641314102,"date":"Sat, 19 Dec 2026 00:48:36 GMT","run":1770279,"state":"Completed","conclusion":"Success"}
+{"t":1797641314102,"done":true,"runs":1,"by":{"Success":1}}
+the row: graft-m2b $0.0, graft-m4a $0.04, vault account $0.0, runner account $0.0, $0.04 (stop $1); 605 s of 7200 s

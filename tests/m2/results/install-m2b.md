@@ -50,6 +50,8 @@ Each new site or edge version, newest last. A site day resets the members (AGENT
 | 2026-12-04 11:17 | Site (M7-WP12, GC-on row) | `c329dfa6`, same build | a `3dcd102a`, b `e4f3fd41`, c `7b7e4749` | Added `GRAFTYARD_GC_EXPIRE=1` (`tests/m7/raw/gcon/day-site2.log`) |
 | 2026-12-04 12:40 | Edge (M7-WP12, GC-on row teardown) | rollback | `graft-m2b-edge` `ce30b589` (was `f4fa453b`) | `wrangler rollback` (`tests/m7/raw/gcon/rollback.log`) |
 | 2026-12-04 12:41 | Site (M7-WP12, GC-on row teardown) | `c329dfa6`, same build | a `34c23895`, b `fbe9a7ca`, c `f4bbcb65` | Dropped every GC variable; `GRAFTYARD_AUDIT` and `SHARD_INSTANCE` kept (`tests/m7/raw/gcon/day-siteoff.log`) |
+| 2026-12-19 00:42 | Site (M8-WP2, F318) | main `3efba143c`, test-faults | a `78ebfc10` (was `76bfb690`), b `c95ce531` (was `c1607fe6`), c `e6e3dd72` (was `7bfba64c`) | Every live variable kept, the live image, and `--pages graft_m2b_pages`: each site binds `PAGES` (`tests/m8/raw/f318/site.log`) |
+| 2026-12-19 00:50 | Ops (M8-WP2, F318) | main `3efba143c` | `graft-m2b-ops` `226b61bf` (was `c53e4459`), then rolled back to `c53e4459` at 01:07 with crons `[]` | The executor Worker with `PAGES`, a read token, a webhook.site `PAGER_DEST` and both status pulls for the row (`tests/m8/raw/f318/ops.log`, `teardown.log`) |
 
 `graft-m2b-ops` ran `46cd412d` with the pager and daily jobs from 02:58 to 03:52 on 2026-12-04 and is back on `c53e4459` with no trigger. The edge stays on `ce30b589`; its `SLO_STREAM` binding names a deleted stream, whose sends are logged and never fail a request (`tests/m7/results/bf84.md`, Teardown).
 
