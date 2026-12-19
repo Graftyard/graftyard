@@ -493,7 +493,7 @@ async fn store_page_token(
     Ok((tok, text))
 }
 
-/// Revokes a page token and unlists it. Revoked first: the list never drops a live token. Each command has its own
+/// Revokes a page token (or an App's `ghu_`, with its `ghr_`) and unlists it. Revoked first: the list never drops a live token. Each command has its own
 /// request id: regenerate commits the new token's `Store` and `ListToken` first, and a leader takes a second command
 /// under the same id as a retry of the first, so the old token's `Revoke` (on the same shard) or `RemoveCredential`
 /// never committed (`ident::commit_system_as`).
@@ -518,7 +518,8 @@ async fn revoke_page_token(
 }
 
 /// The page's routes: `GET` and `POST /settings/tokens`, `DELETE /settings/tokens/{id}`, and
-/// `POST /settings/tokens/{id}/regenerate`. `None` for any other path.
+/// `POST /settings/tokens/{id}/regenerate`; and the applications page's `GET /settings/applications/apps` and
+/// `DELETE /settings/applications/apps/{slug}`. `None` for any other path.
 pub async fn ui_route(c: &Ctx<'_>, req: &mut Request, segs: &[&str]) -> Result<Option<Reply>> {
     let method = req.method();
     let id = match (&method, segs) {
@@ -528,6 +529,18 @@ pub async fn ui_route(c: &Ctx<'_>, req: &mut Request, segs: &[&str]) -> Result<O
                 Ok(id) => Some(id),
                 Err(_) => return Ok(Some(Reply::not_found())),
             }
+        }
+        (Method::Get, ["settings", "applications", "apps"])
+        | (Method::Delete, ["settings", "applications", "apps", _]) => {
+            let (who, me) = match session_account(c, req).await? {
+                Ok(x) => x,
+                Err(r) => return Ok(Some(r)),
+            };
+            let r = match segs.get(3) {
+                None => authorized_apps(c, me).await,
+                Some(slug) => revoke_app(c, &who, me, slug).await,
+            };
+            return Ok(Some(r.unwrap_or_else(|x| x)));
         }
         _ => return Ok(None),
     };
@@ -595,6 +608,75 @@ async fn regenerate(c: &Ctx<'_>, req: &mut Request, who: &Principal, me: Account
     let (tok, text) = store_page_token(c, who, me, kind, scopes, expires, fields, &title, &description).await?;
     revoke_page_token(c, who, me, hash, kind).await?;
     issued(c, me, tok, &title, text, 200).await
+}
+
+// ---- F62 group 3: the authorized GitHub Apps, `/_t/ui/settings/applications/apps` ----
+
+/// The Apps the account authorized, each with its live `ghu_` hashes and the earliest one's issue time: every listed
+/// `ghu_` whose pair is live (its row unrevoked and its `ghr_` not lapsed, so the App can still act as the user),
+/// grouped by its row's App.
+async fn live_apps(c: &Ctx<'_>, me: AccountId) -> std::result::Result<Vec<(AppId, Vec<[u8; 32]>, u64)>, Reply> {
+    let listed = crate::keys::credentials(c, me).await.map_err(|e| crate::api::unavailable(&e.to_string()))?;
+    let ghus: Vec<[u8; 32]> =
+        listed.into_iter().filter(|(_, k, _)| *k == TokenKind::UserToServer).map(|(h, _, _)| h).collect();
+    let rows = futures_util::future::join_all(ghus.iter().map(|h| token_row(c, h))).await;
+    let now = crate::now().0;
+    let mut apps: Vec<(AppId, Vec<[u8; 32]>, u64)> = Vec::new();
+    for (hash, row) in ghus.iter().zip(rows) {
+        let Some(row) = row.map_err(|e| crate::api::unavailable(&e))? else { continue };
+        let fields: TokenFields = serde_json::from_value(row["fields"].clone()).unwrap_or_default();
+        let (Some(app), Some(refresh)) = (fields.app, fields.paired) else { continue };
+        let Some(r) = token_row(c, &refresh).await.map_err(|e| crate::api::unavailable(&e))? else { continue };
+        if r["expires"].as_u64().is_some_and(|e| e <= now) {
+            continue;
+        }
+        // `issue_pair` stores the `ghu_` to lapse USER_TOKEN_TTL_MS after it issues the pair.
+        let issued = row["expires"].as_u64().unwrap_or(0).saturating_sub(USER_TOKEN_TTL_MS);
+        match apps.iter_mut().find(|(a, _, _)| *a == app) {
+            Some((_, hs, at)) => {
+                hs.push(*hash);
+                *at = (*at).min(issued);
+            }
+            None => apps.push((app, vec![*hash], issued)),
+        }
+    }
+    Ok(apps)
+}
+
+/// `GET /settings/applications/apps`: the page's `AuthorizedApp` for each App in `live_apps`, newest first.
+/// `authorized_at` is its oldest live pair's issue time (a refresh replaces the pair, so it can be later than the
+/// first authorization); `last_used_at` is `null`, as on the token page (F398).
+async fn authorized_apps(c: &Ctx<'_>, me: AccountId) -> Answer {
+    let mut out = Vec::new();
+    for (app, _, at) in live_apps(c, me).await? {
+        let Some((owner, rec)) = crate::ident::app_record(c, app).await? else { continue };
+        let login = crate::ident::login(c, owner).await.unwrap_or_default();
+        out.push(json!({
+            "slug": rec.slug.as_str(), "name": rec.name.as_ref(),
+            "owner": { "login": login, "avatar_url": format!("https://{}/identicons/{login}.png", c.cfg.host) },
+            "authorized_at": graftyard_wire::time::iso(Timestamp(at)), "last_used_at": null,
+            "permissions": crate::ident::permissions_json(&rec.permissions),
+        }));
+    }
+    out.sort_by(|a, b| b["authorized_at"].as_str().cmp(&a["authorized_at"].as_str()));
+    Ok(Reply::json(200, Value::Array(out)))
+}
+
+/// `DELETE /settings/applications/apps/{slug}`: revokes every live pair of that App for the account and unlists each
+/// `ghu_`, as GitHub's "Revoke" ends the App's user authorization; its installations stay. 404 when the account has
+/// authorized no App of that slug.
+async fn revoke_app(c: &Ctx<'_>, who: &Principal, me: AccountId, slug: &str) -> Answer {
+    for (app, hashes, _) in live_apps(c, me).await? {
+        let Some((_, rec)) = crate::ident::app_record(c, app).await? else { continue };
+        if !rec.slug.as_str().eq_ignore_ascii_case(slug) {
+            continue;
+        }
+        for hash in hashes {
+            revoke_page_token(c, who, me, hash, TokenKind::UserToServer).await?;
+        }
+        return Ok(Reply::empty(204));
+    }
+    Err(Reply::not_found())
 }
 
 /// The `IssuedToken` answer for a token just stored, read back as the list renders it.
