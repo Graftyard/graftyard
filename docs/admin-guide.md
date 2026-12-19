@@ -458,6 +458,9 @@ Read these before a release roll that enables the formats they name. `docs/relea
   answers 503. Each account binds to the issuer and subject of the first ID token that signs it in after that, so
   before you enable it, check at the identity provider that users cannot set their own `preferred_username`, or that
   no two users hold the same one (`decisions/DECISIONS.md`, "`oidc-subject`").
+- **Token page listings (Identity 0x14.15, F62).** Until the edge enables 0x14.15, the token settings page lists a
+  token without its last eight characters or description, dated 1970-01-01; tokens made before then keep that until
+  their owner regenerates them. The tokens themselves work either way (`decisions/DECISIONS.md`, "`token-page`").
 - **Restores lock out changed passwords (F379).** After a whole-install restore, an account whose password changed
   after the cutoff signs in by SSO or resets its password; tell those users before you open the install
   (`decisions/DECISIONS.md`, "`restore-reapply`").
