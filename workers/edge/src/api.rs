@@ -3052,7 +3052,7 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
     let find = async {
         match &at {
             graftyard_wire::RepoPath::Name { owner, name } => {
-                Some(crate::resolve_on(c, owner, name, wguess.as_ref()).await)
+                Some(crate::resolve_moved(c, owner, name, wguess.as_ref()).await)
             }
             graftyard_wire::RepoPath::Id(_) => None,
         }
@@ -3081,6 +3081,14 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
     .await;
     let who = who?;
     let found = found.transpose()?;
+    // F408: an old path, a renamed repository's `Alias` or its owner's former login, is answered with a redirect to
+    // `/repositories/{id}`, as GHES does, once the read gate lets the caller see the repository.
+    if let (graftyard_wire::RepoPath::Name { owner, name }, Some(Ok(Some((repo, true))))) = (&at, &found)
+        && (who.is_some() || crate::token_of(req)?.is_none())
+    {
+        return moved(c, req, host, repo.clone(), owner, name, who.as_ref(), tail, query).await;
+    }
+    let found = found.map(|f| f.map(|r| r.map(|(r, _)| r)));
     if let (Some(g), Some(Ok(Some(r)))) = (&wguess, &found)
         && g != r
     {
@@ -3951,6 +3959,54 @@ async fn held_body(req: &mut Request, held: &mut Option<Value>) -> Result<Value>
         Some(v) => Ok(v),
         None => Ok(serde_json::from_slice::<Value>(&req.bytes().await?).unwrap_or(Value::Null)),
     }
+}
+
+/// F408's redirect for an old repository path: `301` for a `GET` or `HEAD`, `307` for any other method so the client
+/// repeats it, with `location` naming `/repositories/{id}` and the same tail and query, and GHES's `basic-error` body
+/// with the new `url` (`research/wire-census.md` #23; GHES 3.22's REST description lists both codes). Only after the
+/// read gate's own rows and a token's reach admit the caller, so a private repository's old path is 404 to anyone
+/// else, as its new one is.
+#[expect(clippy::too_many_arguments, reason = "the request's parts rest_repo already holds")]
+async fn moved(
+    c: &Ctx<'_>,
+    req: &Request,
+    host: &Host,
+    repo: Repo,
+    owner: &str,
+    name: &str,
+    who: Option<&Principal>,
+    tail: &[&str],
+    query: &str,
+) -> Result<Reply> {
+    let rows = Rows::Command(CommandSpec::default());
+    let rd = match read_repo(c, repo, owner, name, who, None, rows, Gate::Readers).await? {
+        Ok(rd) => rd,
+        Err(r) => return Ok(r),
+    };
+    let access = graftyard_git::issue_ops::Access { repo: rd.repo.id, owner: rd.repo.owner, core: &rd.core };
+    if let Some(r) = crate::usertok::reaches(c, &access) {
+        return Ok(r);
+    }
+    let mut url = format!("{}/repositories/{}", host.api(), rd.repo.id.0.0);
+    for s in tail {
+        url.push('/');
+        url.push_str(s);
+    }
+    if !query.is_empty() {
+        url.push('?');
+        url.push_str(query);
+    }
+    let (status, message) = match req.method() {
+        Method::Get | Method::Head => (301, "Moved Permanently"),
+        _ => (307, "Temporary Redirect"),
+    };
+    let doc = graftyard_wire::basic_error(
+        status,
+        message,
+        "rest/guides/best-practices-for-using-the-rest-api#follow-redirects",
+    );
+    let body = json!({ "message": message, "url": url, "documentation_url": doc["documentation_url"] });
+    Ok(Reply::json(status, body).with("location", url))
 }
 
 /// A repository `GET` that `graftyard_api::narrow::rest_get` serves, rendered from a narrow read: only the rows its
