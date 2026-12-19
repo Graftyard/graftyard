@@ -137,11 +137,11 @@ The first cost model found three costs that the DSQL design hid.
 
 | Developers | Cloudflare default (one account, three sites) | Cloudflare, account-separated sites | Cloudflare `Solo` (evaluation, no SLO) | AWS design, one Region | AWS design, Paired |
 | --- | --- | --- | --- | --- | --- |
-| 50 | $237 | $248 | $133 | $1,287 | $2,292 |
-| 300 | $1,018 | $929 | $599 | $2,573 | $4,466 |
-| 2,000 | $9,350 | $9,246 | $5,401 | $12,432 | $20,636 |
+| 50 | $487 | $498 | $258 | $1,287 | $2,292 |
+| 300 | $3,793 | $3,704 | $1,986 | $2,573 | $4,466 |
+| 2,000 | $38,231 | $38,128 | $19,842 | $12,432 | $20,636 |
 
-At 50 developers the cheapest reliable setups are the Cloudflare default at $237 (RPO zero across three continents, on the Pro plan with a 100 MB HTTPS push cap and an unpriced Spectrum add-on), AWS `scrappy` at $226 (one Region with a cold recovery Region, so a Region loss is not RPO zero), and AWS `scrappy-paired` at $388 (RPO zero across two Regions).
+At 50 developers the cheapest reliable setups are the Cloudflare default at $487 (RPO zero across three continents, on the Pro plan with a 100 MB HTTPS push cap and an unpriced Spectrum add-on), AWS `scrappy` at $226 (one Region with a cold recovery Region, so a Region loss is not RPO zero), and AWS `scrappy-paired` at $388 (RPO zero across two Regions).
 
 ## Where a 50-developer Cloudflare bill goes
 
@@ -149,18 +149,18 @@ This is the Cloudflare default, from `python3 scripts/cost.py --detail small des
 
 | Line item | Per month | Share |
 | --- | --- | --- |
-| Containers memory (provisioned) | $157 | 66% |
-| Zone plan (Pro list; Business, Enterprise, and managed cells not priced) | $25 | 11% |
-| Containers disk (provisioned) | $9 | 4% |
-| R2 storage (pack copies, clone cache, Actions) | $9 | 4% |
-| Durable Objects SQLite storage | $8 | 3% |
-| Vault account (plan, locked R2 copy, writes) | $6 | 3% |
-| Workers Paid subscriptions (install) | $5 | 2% |
-| Runner account (Workers Paid; runner compute excluded) | $5 | 2% |
-| ReplaceMember and RestorePlacement (one site loss a year, amortized) | $5 | 2% |
-| Email Sending | $4 | 2% |
-| R2 Class A | $1 | 1% |
-| Durable Objects requests | $1 | 1% |
+| Containers memory (provisioned) | $394 | 81% |
+| Zone plan (Pro list; Business, Enterprise, and managed cells not priced) | $25 | 5% |
+| Containers disk (provisioned) | $22 | 5% |
+| R2 storage (pack copies, clone cache, Actions) | $9 | 2% |
+| Durable Objects SQLite storage | $8 | 2% |
+| Vault account (plan, locked R2 copy, writes) | $6 | 1% |
+| Workers Paid subscriptions (install) | $5 | 1% |
+| Runner account (Workers Paid; runner compute excluded) | $5 | 1% |
+| ReplaceMember and RestorePlacement (one site loss a year, amortized) | $5 | 1% |
+| Email Sending | $4 | 1% |
+| R2 Class A | $1 | 0% |
+| Durable Objects requests | $1 | 0% |
 | Fold live-row check, weekly per voter (K11) | $1 | 0% |
 | Inbox Durable Objects (notifications, feeds, cross-repository lists) | $1 | 0% |
 | Spare sites (eeur, wnam, oc; scripts and empty buckets) | $0 | 0% |
@@ -179,7 +179,7 @@ This is the Cloudflare default, from `python3 scripts/cost.py --detail small des
 | Spectrum Worker application fee [unverified, no price published] | $0 | 0% |
 | Analytics Engine (per-repo counters, SLO points) | $0 | 0% |
 | Workers Logs ingest and storage | $0 | 0% |
-| Total | $237 | 100% |
+| Total | $487 | 100% |
 
 ## The Cloudflare agent layer
 
@@ -187,6 +187,6 @@ This is the Cloudflare default, from `python3 scripts/cost.py --detail small des
 
 | Developers | Cloudflare default | Agent layer added | Default with agents | Added share |
 | --- | --- | --- | --- | --- |
-| 50 | $237 | $23 | $260 | 10% |
-| 300 | $1,018 | $364 | $1,382 | 36% |
-| 2,000 | $9,350 | $3,194 | $12,543 | 34% |
+| 50 | $487 | $23 | $510 | 5% |
+| 300 | $3,793 | $364 | $4,158 | 10% |
+| 2,000 | $38,231 | $3,194 | $41,425 | 8% |

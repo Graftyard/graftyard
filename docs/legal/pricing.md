@@ -11,12 +11,24 @@ per-operation figures are still [guess] until measured (`design/DESIGN.md`, "Cos
 
 | Developers | Install, per month | Per developer | With SSH on | With agents | Evaluation (`Solo`, no availability target) |
 | --- | --- | --- | --- | --- | --- |
-| 50 | $237 | $5 | +$33 | +$23 | $133 |
-| 300 | $1,018 | $3 | +$114 | +$364 | $599 |
-| 2,000 | $9,350 | $5 | +$664 | +$3,194 | $5,401 |
+| 50 | $487 | $10 | +$33 | +$23 | $258 |
+| 300 | $3,793 | $13 | +$114 | +$364 | $1,986 |
+| 2,000 | $38,231 | $19 | +$664 | +$3,194 | $19,842 |
 
-At 50 developers, two thirds of the bill is container memory for the git cache shards ($157 of $237,
-`scripts/cost.py --detail small design`).
+At every size about 85% of the bill is container memory and disk for the git cache shards ($416 of $487 at 50
+developers, `scripts/cost.py --detail small design`). The model prices them as the code runs them: one container per
+network used each day on each of two sites, warm 24 h after its last request, at 0.1 networks a developer a day
+[guess] (`decisions/OPEN-QUESTIONS.md`, K14). The floor moves almost in proportion to that guess:
+
+| Networks used a day per developer [guess] | 50 developers | 300 developers | 2,000 developers |
+| --- | --- | --- | --- |
+| 0.0125 (as the fixed pool priced before K14 at 2,000) | $154 | $907 | $9,350 |
+| 0.05 | $321 | $2,128 | $21,727 |
+| **0.1 (the table above)** | **$487** | **$3,793** | **$38,231** |
+| 0.2 | $903 | $7,124 | $71,239 |
+
+Stopping a shard an hour after its last request (K15, not built) would cut the 2,000-developer default to about
+$17,601 at 0.1. A design partner's audit export, or LR-6's run, measures the networks a day.
 
 **The floor leaves out** (`design/DESIGN.md`, "Cost"; `FRAME.md`, "Out of scope"):
 

@@ -135,18 +135,23 @@ PLAN = {"small": "cf.plan.pro.monthly", "medium": "cf.plan.pro.monthly", "large"
                                    # HTTPS pushes; Business (200 MB) and Enterprise (5 GB) stay install options
 VARIANTS = ("design", "separate", "solo", "artifacts")
 
-# ---- git cache shards (CF-ACT-9) ----
-# A shard is one container-backed Durable Object per (site, shard). Networks map to shards by rendezvous hashing, and
-# each shard keeps an LRU of networks on its disk. The shard count is the daily working set (bytes of networks fetched
-# at least once a day) divided by the disk a shard can give to bare repositories. Milestone 0 measures the working set.
-WORKING_SET = {"small": 0.30, "medium": 0.20, "large": 0.10}   # share of git_gb in the daily working set [guess]
+# ---- git cache shards (CF-ACT-9; K14) ----
+# A shard is one container-backed Durable Object per (site, network): every caller names `git#<site>#net:<network>`
+# (`crates/git/src/shard.rs`, `first_shard_name`), and a shard stays up `WARM_FOR` (24 h) after its last client request
+# under a 6 h inactivity timeout renewed hourly, so a network used once in a day keeps its container about all day
+# [code read, K14]. Container memory and disk therefore follow the networks used each day, not a working set divided
+# into a fixed pool (the lead's K14 ruling (a), 2026-12-19). Pool shards beyond a network's first serve fan-out only.
+NETS_PER_DEV_DAY = 0.1             # distinct networks a day per developer, fetched, pushed or cloned by CI at least
+                                   # once: a team of about ten using one network of its own a day [guess, K14; G1]. At
+                                   # 0.0125 (25 networks at 2,000 developers) the large tier prices as the old pool did
 INSTANCE = {"small": ("standard-2", 1, 6, 12), "medium": ("standard-3", 2, 8, 16), "large": ("standard-4", 4, 12, 20)}
-SCRATCH_GB = 4                     # disk per shard kept free for index-pack, repack, and upload-pack scratch [guess]
-WARM_COPIES = 2                    # each network is warm on its home site and one more
+WARM_COPIES = 2                    # each used network warm on its home site and one more, as "Git cache shards
+                                   # (derived)" states; as built the second site's shard starts only when a request
+                                   # reaches it (a read or validate past the home, a predictor call), so this is an
+                                   # upper bound [code read: `Caller::Warm` never starts a stopped shard]
 SSH_CONTAINERS = (3, 0.25, 1, 4)   # basic instances (0.25 vCPU, 1 GiB, 4 GB) running graft-sshd, one SshFront per site
 ACCOUNT_VCPU = 15000               # Containers default account limit (limits page, 2026-11-15)
-# Hot pool (FX-11): counted in each site's shard start cap at every tier, so it uses the tier's
-# instance size. Expected hot networks [guess 1] times FANOUT_MAX - 1.
+# Hot pool (FX-11): at the tier's instance size. Expected hot networks [guess 1] times FANOUT_MAX - 1.
 HOT_POOL_PER_SITE = 1 * (8 - 1)
 # Idle pool shards keep the site's hot networks warm, so a step up in k needs no rehydrate (B0-34, r8: about 290 s from
 # saturation to k = 2 serving when cold). The pool is warm only for networks hot in the last hour, so it runs the
@@ -248,23 +253,22 @@ LIVE_ROWS_S = 1_200                # rows a scan reads a second through `snap_un
 # them at 300 and 2,000 developers, base plus agents. Each is a proposal for the operator, not the design of record.
 LEVERS = set()
 LEVER_NAMES = ("shard-class", "shard-class-lean", "edge-compose", "upload-once", "without-rowid", "feed-shared", "logs-sample",
-	"pool-2", "r2-ia", "separate-accounts", "night-one-copy", "k2-unbilled", "fill-as-built", "ws-half")
+	"pool-2", "r2-ia", "separate-accounts", "night-one-copy", "k2-unbilled", "fill-as-built", "ws-half", "warm-1h")
 # Not levers, and in no scenario: k2-unbilled (container bytes back to the shard object unbilled, open question K2: the
 # shards start with `enableInternet` false, yet `containersUsageAdaptiveGroups.txBytes` counted 541 GB for the account
 # from 2026-11-01 to 18 [measured, read-only GraphQL], so the meter counts those bytes; billing is unconfirmed because
 # every region stayed inside its allowance), fill-as-built (the shard reads each spooled miss out of
 # the container a second time to put it to R2, `put_spooled` in `crates/git/src/host.rs`, which the default's "leave a
-# container once" does not count [inference from the code]), ws-half (the daily working set at half of WORKING_SET).
-# shard-class: two shard classes per site. Networks over LARGE_NET_GB of packs, and the hot pool, stay on the tier's
-# instance; the rest go to an ordinary class on a custom instance with less memory and the full 20 GB disk, by
-# rendezvous within their class. A one-size cut is refuted: B0-34 mt3's monorepo shards peaked at 10.0 / 10.0 / 8.9 GiB
+# container once" does not count [inference from the code]), ws-half (half of NETS_PER_DEV_DAY's networks a day).
+# shard-class: two shard classes. Networks over LARGE_NET_GB of packs, and the hot pool, stay on the tier's
+# instance; the rest start on an ordinary class on a custom instance with less memory and the full 20 GB disk. A one-size cut is refuted: B0-34 mt3's monorepo shards peaked at 10.0 / 10.0 / 8.9 GiB
 # of 12 with stock at most 2, and site a exited 137 [measured, `tests/am1/results/b034-mt.md`]. The ordinary type meets
 # every documented constraint, the legacy policy's included: at least 3 GiB per vCPU, disk up to 20 GB at any memory
 # (changelog, 2026-09-29) [doc]; the `durable_object` policy names the size per `start()`, so each shard object can
 # take its class (https://developers.cloudflare.com/containers/platform/limits/) [doc]. A network that crosses
 # LARGE_NET_GB moves class with one rehydrate on the new shard while the old one serves [inference].
 LARGE_NET_GB = 1                   # the line ACTIVITY's large_repo_share draws, which full-repacks weekly
-LARGE_WS_SHARE = 0.5               # share of the daily working set in networks over LARGE_NET_GB: large_repo_share [guess]
+LARGE_NET_SHARE = 0.1              # share of the networks used a day over LARGE_NET_GB [guess]
 ORDINARY = {"small": ("custom", 1, 3, 20), "medium": ("custom", 2, 6, 20), "large": ("custom", 2, 6, 20)}
                                    # (name, vCPU, GiB, GB disk): git's memory scales with the network's packs, about
                                    # 2.7 GB per stock fetch of the 6 GB linux pack [measured, b034-mt], so under 0.5 GB
@@ -292,6 +296,8 @@ IA_ACTIONS = 0.6                   # r2-ia: share of Actions bytes (logs, artifa
                                    # Infrequent Access, with the async third copy of live packs (cruft stays Standard,
                                    # under IA's 30-day minimum); 5% of the Actions bytes read back a month [guess]
 NIGHT_HOURS = 12                   # night-one-copy: hours a day each network keeps one warm copy, not two
+WARM_1H_HOURS = 8 + 1              # warm-1h (K15, not built): a shard with no client request for an hour stops, so a
+                                   # used network's containers run its working day plus that hour [guess], not 24 h
 FRONT_WALL_S = 0.12                # group-front: a client repository command's wall on its `GroupFront`, one held commit
                                    # (WALL_S["commit"]) [guess]; one more DO request a command, since the front's batch
                                    # replaces the edge's own call to the leader (`decisions/DECISIONS.md`, "`group-front`")
@@ -377,32 +383,25 @@ def miss_out(composed=None):
 
 
 def shards(tier):
-	"""Git cache shards: one warm copy of the daily working set, and what any two sites reserve."""
+	"""Git cache shards: one container per network used a day on each warm site, and the vCPU they hold at once."""
 	t = TIERS[tier]
 	name, vcpu, gib, disk = INSTANCE[tier]
-	working_set_gb = t["git_gb"] * WORKING_SET[tier] * (0.5 if "ws-half" in LEVERS else 1)
-	n = max(1, math.ceil(working_set_gb / (disk - SCRATCH_GB)))
-	classes = [(n, vcpu, gib, disk)]
+	nets = max(1, math.ceil(t["devs"] * NETS_PER_DEV_DAY * (0.5 if "ws-half" in LEVERS else 1)))
+	classes = [(nets, vcpu, gib, disk)]
 	if LEVERS & {"shard-class", "shard-class-lean"}:
 		_, ovcpu, ogib, odisk = ORDINARY_LEAN if "shard-class-lean" in LEVERS else ORDINARY[tier]
-		big = max(1, math.ceil(working_set_gb * LARGE_WS_SHARE / (disk - SCRATCH_GB)))
-		small = math.ceil(working_set_gb * (1 - LARGE_WS_SHARE) / (odisk - SCRATCH_GB))
-		classes = [(big, vcpu, gib, disk), (small, ovcpu, ogib, odisk)]
-		n = big + small
-		name = f"{big} {name} + {small} custom {ovcpu} vCPU {ogib} GiB {odisk} GB"
-	# The start cap per site is n plus the hot pool, so any two sites can hold both warm copies of every network after a
-	# site loss, and fan-out draws on the pool with no site day.
-	max_per_site = n + HOT_POOL_PER_SITE
-	reserved_vcpu = len(SITES) * max_per_site * vcpu + ssh_fronts(tier) * SSH_CONTAINERS[1]
+		big = max(1, math.ceil(nets * LARGE_NET_SHARE))
+		classes = [(big, vcpu, gib, disk), (nets - big, ovcpu, ogib, odisk)]
+		name = f"{big} {name} + {nets - big} custom {ovcpu} vCPU {ogib} GiB {odisk} GB"
+	# Nothing caps starts per site (`may_start` is unused): the vCPU held at once is every used network's warm copies
+	# plus the hot pool on both warm sites.
+	net_vcpu = sum(c[0] * c[1] for c in classes)
+	reserved_vcpu = (WARM_COPIES * (net_vcpu + HOT_POOL_PER_SITE * vcpu) + ssh_fronts(tier) * SSH_CONTAINERS[1])
 	pool_gib, pool_disk = gib, disk   # the hot pool stays on the tier's instance in every class split
-	if len(classes) > 1:
-		reserved_vcpu = (len(SITES) * (sum(c[0] * c[1] for c in classes) + HOT_POOL_PER_SITE * vcpu)
-			+ ssh_fronts(tier) * SSH_CONTAINERS[1])
-		gib = sum(c[0] * c[2] for c in classes) / n    # the mean over shards, so n * gib is the class-weighted sum
-		disk = sum(c[0] * c[3] for c in classes) / n
+	gib = sum(c[0] * c[2] for c in classes) / nets    # the mean over networks, so nets * gib is the class-weighted sum
+	disk = sum(c[0] * c[3] for c in classes) / nets
 	return dict(instance=name, vcpu=vcpu, gib=gib, disk=disk, pool_gib=pool_gib, pool_disk=pool_disk,
-		working_set_gb=working_set_gb, shards=n,
-		warm=n * WARM_COPIES, hot_pool=HOT_POOL_PER_SITE, start_cap_per_site=max_per_site,
+		networks=nets, warm=nets * WARM_COPIES, hot_pool=HOT_POOL_PER_SITE,
 		reserved_vcpu=reserved_vcpu, alarm_vcpu=0.7 * ACCOUNT_VCPU)
 
 
@@ -556,9 +555,11 @@ def model(tier, variant="design", split=None):
 	# carry a day of load with no new instance starts (control-plane row).
 	if variant != "artifacts":
 		s = shards(tier)
-		n = s["shards"] if variant == "solo" else s["warm"]
+		n = s["networks"] if variant == "solo" else s["warm"]
 		if "night-one-copy" in LEVERS and variant != "solo":
-			n = s["shards"] * (WARM_COPIES - NIGHT_HOURS / 24)
+			n = s["networks"] * (WARM_COPIES - NIGHT_HOURS / 24)
+		if "warm-1h" in LEVERS:
+			n *= WARM_1H_HOURS / 24
 		mem_gibs = n * s["gib"] * SECONDS + ssh_fronts(tier) * SSH_CONTAINERS[2] * SECONDS
 		disk_gbs = n * s["disk"] * SECONDS + ssh_fronts(tier) * SSH_CONTAINERS[3] * SECONDS
 		repack_gb = t["git_gb"] * ACTIVITY["large_repo_share"] * 4.3
@@ -652,13 +653,12 @@ def summary():
 			devs = TIERS[tier]["devs"]
 			print(f"| {devs:,} | {variant} | {money(total)} | {money(total / devs)} |")
 	print()
-	print("| Developers | Working set | Instance | Shards | Warm instances | Hot pool per site | Start cap per site "
-		"| Reserved vCPU |")
-	print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+	print("| Developers | Networks used a day | Instance | Warm instances | Hot pool per site | Peak vCPU |")
+	print("| --- | --- | --- | --- | --- | --- |")
 	for tier in TIERS:
 		s = shards(tier)
-		print(f"| {TIERS[tier]['devs']:,} | {s['working_set_gb']:,.0f} GB | {s['instance']} | {s['shards']} | {s['warm']} "
-			f"| {s['hot_pool']} | {s['start_cap_per_site']} | {s['reserved_vcpu']:,.1f} of {ACCOUNT_VCPU:,}, "
+		print(f"| {TIERS[tier]['devs']:,} | {s['networks']:,} | {s['instance']} | {s['warm']:,} "
+			f"| {s['hot_pool']} | {s['reserved_vcpu']:,.1f} of {ACCOUNT_VCPU:,}, "
 			f"{ACCOUNT_VCPU / s['reserved_vcpu']:.1f}x (alarm at {s['alarm_vcpu']:,.0f}) |")
 	print()
 	print("| Developers | Container egress, NA-heavy split | Container egress, APAC-led split | Default total, APAC-led |")

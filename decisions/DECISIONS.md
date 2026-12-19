@@ -321,6 +321,8 @@ These are not operator decisions. The run asked them on 2026-10-26 and adopted a
 
 **Flip.** None reverses the shape. Milestone 0 measures the daily working set, and `scripts/cost.py` derives the shard count from it. Another Milestone 0 row tests whether new containers start with the control plane out of reach.
 
+**As built (2026-12-19, K14).** The code never mapped networks onto `count` shards: every caller names a network's first shard `git#<site>#net:<network>`, so each network used runs its own container, and `SHARDS` is read only by tests. The lead ruled (a): `scripts/cost.py` prices containers per network used a day (`NETS_PER_DEV_DAY`), and the rendezvous mapping stays a design option, not built before launch. At 0.1 networks a developer a day [guess] the 2,000-developer default is $38,231 a month, not $9,350. The "Why" above, a warm instance per network costing too much, now describes the shipped shape; K15 (a shorter lapse) and the mapping are the levers against it.
+
 ### The host, not git, decides when a push is acknowledged
 
 **Decision.** `Acked` is built only inside `commit`, from the acks it counted. `report_status` and every 2xx renderer take `&Acked`, so no code path can tell a client "ok" before the quorum.
