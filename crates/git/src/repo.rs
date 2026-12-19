@@ -571,6 +571,14 @@ pub enum RepoEvent {
         record: Option<crate::deploy_keys::DeployKeyRecord>,
         actor: Option<AccountId>,
     },
+    // M8-WP4 (F90), format `crate::actions_access::REPO_FORMAT_ACTIONS_ACCESS`: tag
+    // `crate::actions_access::ACTIONS_ACCESS_TAG`.
+    /// Core. The repository's Actions access level (`crate::actions_access`), which `graftyard_actions::access::may_use`
+    /// reads.
+    ActionsAccess {
+        level: crate::actions_access::AccessLevel,
+        actor: Option<AccountId>,
+    },
 }
 
 impl RepoEvent {
@@ -1218,7 +1226,8 @@ impl Fold for RepoFold {
             | RepoEvent::ActionsSecret { actor, .. }
             | RepoEvent::ActionsVariable { actor, .. }
             | RepoEvent::Environment { actor, .. }
-            | RepoEvent::DeployKey { actor, .. } => by(actor),
+            | RepoEvent::DeployKey { actor, .. }
+            | RepoEvent::ActionsAccess { actor, .. } => by(actor),
             RepoEvent::Milestones(
                 crate::issues::MilestoneEvent::Defined { actor, .. } | crate::issues::MilestoneEvent::Set { actor, .. },
             ) => by(actor),
@@ -2577,6 +2586,10 @@ impl Record for RepoEvent {
             // M8-WP4 (G32).
             RepoEvent::DeployKey { fingerprint, record, actor } => {
                 return tagged(out, crate::deploy_keys::DEPLOY_KEY_TAG, &(fingerprint, record, actor));
+            }
+            // M8-WP4 (F90).
+            RepoEvent::ActionsAccess { level, actor } => {
+                return tagged(out, crate::actions_access::ACTIONS_ACCESS_TAG, &(level, actor));
             }
         };
         e.u8(0);

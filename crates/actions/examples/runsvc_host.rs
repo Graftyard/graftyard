@@ -14,6 +14,12 @@
 //! `Rotate` does, so a relying party sees tokens under both. Each mint is logged to `<out>/idtokens.jsonl`.
 //! `MIRROR_EXTRA=owner/repo=<git dir>,...` adds public repositories to the mirror, such as an action under test.
 //!
+//! F90 (`decisions/DECISIONS.md`, "`actions-access`"): `Mirror/Private` is a private repository of the run's owner
+//! shared at `organization`. With `HOST_CALLER=private` (or `internal`, or `public`, the default) the run's repository
+//! has that visibility, and the launch service and the reusable-workflow reads decide by
+//! `graftyard_actions::access::may_use`, as the edge does once 32.70 is enabled: a shared action's reply carries a
+//! download token in `authentication`, which `/_codeload/` then requires for `Mirror/Private`.
+//!
 //! Reusable workflows (`graftyard_actions::reusable`): a job-level `uses:` naming a mirror repository's
 //! `.github/workflows/` file is read from the mirror at its tag, branch, or SHA, and the run is created as
 //! `CreateRunPlanned`, as the edge's dispatch creates it. `HOST_SECRETS=NAME=value,...` are the repository's secrets
@@ -34,12 +40,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use common::Group;
+use graftyard_actions::access::Side;
 use graftyard_actions::runsvc::{self, Grant, ServiceKey, Urls};
 use graftyard_actions::shard::{
     ActionsActor, ActionsCmd, ActionsErr, ActionsFold, ActionsOp, ActionsOut, RunnerRecord, RunnerScope, WorkflowRun,
 };
 use graftyard_actions::workflow;
 use graftyard_actions::{JobEvent, JobId, JobState, LabelSet, RunnerId, RunnerSessionId};
+use graftyard_git::actions_access::AccessLevel;
+use graftyard_identity::Visibility;
 use graftyard_raft::CommitError;
 use graftyard_types::{AccountId, ChainId, DbId, IdBlock, Index, RepoId, Timestamp};
 use rsa::pkcs8::EncodePublicKey;
@@ -102,6 +111,10 @@ struct Host {
     log: Arc<Mutex<std::fs::File>>,
     t0: Instant,
     mirror: Mirror,
+    /// The run's repository as `may_use` reads it (`HOST_CALLER`).
+    caller: graftyard_actions::access::Side,
+    /// The download tokens the launch service handed out, each for one mirror repository.
+    downloads: Mutex<BTreeMap<String, String>>,
     /// `ActionsOidcKey`'s two slots and the active one's index.
     oidc: ([graftyard_actions::oidc::OidcKey; 2], std::sync::atomic::AtomicUsize),
     mints: std::sync::atomic::AtomicUsize,
@@ -123,6 +136,29 @@ fn respond(req: tiny_http::Request, status: u16, body: Value) {
         r.add_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap());
     }
     let _ = req.respond(r);
+}
+
+/// A repository of the run's owner as `may_use` reads it.
+fn side(id: RepoId, visibility: Visibility, level: AccessLevel) -> Side {
+    let settings = graftyard_git::issues::RepoSettings {
+        owner: OWNER,
+        enterprise: None,
+        visibility,
+        default_branch: graftyard_git::refs::RefName::parse(b"refs/heads/main").unwrap(),
+        archived: false,
+        description: None,
+        homepage: None,
+        topics: Default::default(),
+        has_issues: true,
+        has_wiki: false,
+        has_projects: false,
+        merge_methods: Default::default(),
+        delete_branch_on_merge: false,
+        allow_auto_merge: false,
+        allow_update_branch: false,
+        check_retention_days: 90,
+    };
+    Side { id, settings, level }
 }
 
 fn bearer(req: &tiny_http::Request) -> Option<String> {
@@ -187,11 +223,20 @@ impl Mirror {
         Mirror(m)
     }
 
-    /// The repository a job may read under `owner/repo`, matched case-insensitively; a private one is not found, as
-    /// the edge reads every action repository anonymously.
-    fn readable(&self, owner: &str, repo: &str) -> Option<&std::path::Path> {
-        let (dir, public) = self.0.get(&format!("{owner}/{repo}").to_ascii_lowercase())?;
-        public.then_some(dir.as_path())
+    /// The repository a job may read under `owner/repo`, matched case-insensitively; a private one only when `caller`
+    /// may use it (`Mirror::side`), and else not found, as the edge reads it.
+    fn readable(&self, owner: &str, repo: &str, caller: &Side) -> Option<&std::path::Path> {
+        let key = format!("{owner}/{repo}").to_ascii_lowercase();
+        let (dir, public) = self.0.get(&key)?;
+        (*public || graftyard_actions::access::may_use(caller, &Mirror::side(&key, false))).then_some(dir.as_path())
+    }
+
+    /// A mirror repository as `may_use` reads it: the run's owner's, and a private one shared at `organization`.
+    fn side(key: &str, public: bool) -> Side {
+        let visibility = if public { Visibility::Public } else { Visibility::Private };
+        let level = if public { AccessLevel::None } else { AccessLevel::Organization };
+        let id = 1000 + key.bytes().map(i64::from).sum::<i64>();
+        side(RepoId(DbId(id)), visibility, level)
     }
 
     fn ref_value(dir: &std::path::Path, name: &graftyard_git::refs::RefName) -> Option<graftyard_git::refs::ObjectId> {
@@ -218,11 +263,15 @@ impl Mirror {
 
     /// A called workflow file (`reusable::Want`), read as the edge's dispatch reads it: a mirror repository anyone may
     /// read, at its pinned commit or its version resolved tag before branch.
-    fn called(&self, w: graftyard_actions::reusable::Want) -> Result<graftyard_actions::reusable::Fetched, String> {
+    fn called(
+        &self,
+        w: graftyard_actions::reusable::Want,
+        caller: &Side,
+    ) -> Result<graftyard_actions::reusable::Fetched, String> {
         use graftyard_actions::reusable::{Fetched, Origin, Version, resolve_version};
         let name = w.repo.clone().ok_or("this host serves no file of the run's own repository")?;
         let (o, r) = name.split_once('/').ok_or("owner/repo")?;
-        let dir = self.readable(o, r).ok_or_else(|| format!("{name}: not found"))?;
+        let dir = self.readable(o, r, caller).ok_or_else(|| format!("{name}: not found or not readable"))?;
         let (r#ref, sha) = match &w.version {
             Version::At { r#ref, sha } => (r#ref.clone(), *sha),
             Version::Named(v) => {
@@ -249,7 +298,8 @@ fn launch(h: &Host, b: &Value) -> (u16, Value) {
     let found: Vec<_> = asked
         .into_iter()
         .map(|a| {
-            let f = match h.mirror.readable(&a.owner, &a.repo) {
+            let key = format!("{}/{}", a.owner, a.repo).to_ascii_lowercase();
+            let f = match h.mirror.readable(&a.owner, &a.repo, &h.caller) {
                 None => Found::NoRepo,
                 Some(dir) => match launch::resolve(&a.version, |n| Mirror::ref_value(dir, n)) {
                     // A full SHA must be a commit in the repository, as the edge reads it from the git cache.
@@ -257,7 +307,16 @@ fn launch(h: &Host, b: &Value) -> (u16, Value) {
                     Ok(Resolved::Ref(sha) | Resolved::Sha(sha)) => {
                         let base = format!("{}/_codeload/{}/{}", h.urls.server, a.owner, a.repo);
                         let (tar_url, zip_url) = launch::archive_urls(&base, sha);
-                        Found::Commit { sha, tar_url, zip_url }
+                        // A private repository is read with its own token, as the edge mints one (`download_grant`).
+                        match h.mirror.0.get(&key) {
+                            Some((_, false)) => {
+                                let token = format!("ghs_{:032x}", rand::random::<u128>());
+                                h.downloads.lock().unwrap().insert(token.clone(), key.clone());
+                                let expires_at = graftyard_wire::iso(Timestamp(now().0 + 3_600_000));
+                                Found::Shared { sha, tar_url, zip_url, token, expires_at }
+                            }
+                            _ => Found::Commit { sha, tar_url, zip_url },
+                        }
                     }
                     Err(f) => f,
                 },
@@ -271,8 +330,29 @@ fn launch(h: &Host, b: &Value) -> (u16, Value) {
 /// `GET /_codeload/{owner}/{repo}/legacy.tar.gz/{sha}`: `git archive` with one top directory, read-gated as codeload is.
 fn codeload(h: &Host, req: tiny_http::Request, rest: &str) {
     let parts: Vec<&str> = rest.splitn(4, '/').collect();
+    // A private repository's archive answers only its download token, as Basic `x-access-token` or as a bearer
+    // (`ActionManager.cs` `CreateAuthHeader`); a public one anyone.
+    let token = req.headers().iter().find(|x| x.field.equiv("Authorization")).and_then(|x| {
+        let v = x.value.as_str();
+        v.strip_prefix("Bearer ").map(str::to_owned).or_else(|| {
+            use base64::Engine;
+            let raw = base64::engine::general_purpose::STANDARD.decode(v.strip_prefix("Basic ")?).ok()?;
+            String::from_utf8(raw).ok()?.split_once(':').map(|(_, t)| t.to_owned())
+        })
+    });
+    let allowed = |o: &str, r: &str| {
+        let key = format!("{o}/{r}").to_ascii_lowercase();
+        match h.mirror.0.get(&key) {
+            Some((dir, true)) => Some(dir.as_path()),
+            Some((dir, false)) => {
+                let held = token.as_ref().and_then(|t| h.downloads.lock().unwrap().get(t).cloned());
+                (held.as_deref() == Some(key.as_str())).then_some(dir.as_path())
+            }
+            None => None,
+        }
+    };
     let (dir, sha) = match parts.as_slice() {
-        [o, r, "legacy.tar.gz", sha] => match h.mirror.readable(o, r) {
+        [o, r, "legacy.tar.gz", sha] => match allowed(o, r) {
             Some(d) if graftyard_git::refs::ObjectId::parse_hex(sha.as_bytes()).is_some() => (d, *sha),
             _ => return respond(req, 404, json!({"message": "Not Found"})),
         },
@@ -874,6 +954,15 @@ fn main() {
     let parsed = workflow::parse(wf, &src);
     assert!(parsed.ok(), "{:?}", parsed.errors);
     let mirror = Mirror::build(&out);
+    let caller = side(
+        REPO,
+        match std::env::var("HOST_CALLER").as_deref() {
+            Ok("private") => Visibility::Private,
+            Ok("internal") => Visibility::Internal,
+            _ => Visibility::Public,
+        },
+        AccessLevel::None,
+    );
     let origin = graftyard_actions::reusable::Origin {
         repo: None,
         path: wf.clone(),
@@ -882,7 +971,7 @@ fn main() {
     };
     let planned = {
         let f = graftyard_actions::reusable::plan_run(&parsed.workflow, &origin, true, |w| {
-            let r = mirror.called(w);
+            let r = mirror.called(w, &caller);
             async move { r }
         });
         let mut f = std::pin::pin!(f);
@@ -961,6 +1050,8 @@ fn main() {
         log: log.clone(),
         t0: Instant::now(),
         mirror,
+        caller,
+        downloads: Mutex::new(BTreeMap::new()),
         oidc: (
             [0, 1].map(|_| rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap()),
             std::sync::atomic::AtomicUsize::new(0),

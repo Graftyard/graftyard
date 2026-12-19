@@ -230,6 +230,10 @@ impl IssueCall {
         if self.op.is_deploy_key() {
             return crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS;
         }
+        // M8-WP4 (F90) likewise.
+        if self.op.is_actions_access() {
+            return crate::actions_access::REPO_FORMAT_ACTIONS_ACCESS;
+        }
         // Piece 2 likewise.
         if self.op.is_deployment() {
             return crate::deployments::REPO_FORMAT_DEPLOYMENTS;
@@ -510,6 +514,7 @@ impl<'de> Deserialize<'de> for IssueCall {
             crate::environments::REPO_FORMAT_ENVIRONMENTS,
             crate::deployments::REPO_FORMAT_DEPLOYMENTS,
             crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS,
+            crate::actions_access::REPO_FORMAT_ACTIONS_ACCESS,
         ];
         if !reads.iter().any(|r| f == serde_json::json!([r.family, r.version])) {
             return Err(serde::de::Error::custom(format!("issue command format {f} is not one this release reads")));
@@ -533,11 +538,12 @@ impl<'de> Deserialize<'de> for IssueCall {
         // 32.23 carries an App's claims, or none for a user, as 32.16 does.
         // M7-WP14's environment format carries what 32.23 does.
         // M7-WP14's deployment format carries what 32.23 does.
-        // M8-WP4's deploy-key format carries what 32.23 does.
+        // M8-WP4's deploy-key format and its Actions access format carry what 32.23 does.
         let secrets = fmt(crate::secrets::REPO_FORMAT_SECRETS)
             || fmt(crate::environments::REPO_FORMAT_ENVIRONMENTS)
             || fmt(crate::deployments::REPO_FORMAT_DEPLOYMENTS)
-            || fmt(crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS);
+            || fmt(crate::deploy_keys::REPO_FORMAT_DEPLOY_KEYS)
+            || fmt(crate::actions_access::REPO_FORMAT_ACTIONS_ACCESS);
         // 32.29 carries an App's claims, or none for a user, as 32.16 does.
         let routes = fmt(REPO_FORMAT_ROUTES);
         // 32.52 carries what 32.29 does.

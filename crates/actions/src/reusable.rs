@@ -181,18 +181,23 @@ pub fn resolve_version(v: &str, ref_value: impl Fn(&RefName) -> Option<ObjectId>
 
 /// The ref and commit a call into another repository pins (`want`'s `Version::Named` `version`), from the rows a host
 /// read for it: `core` holds its `settings` and `collaborator` rows and the `ref` rows the version names, as a narrow
-/// `tarball/{version}` read answers them. Refused unless an anonymous caller may read the repository, as the edge's
-/// dispatch and the launch service read another repository (`decisions/OPEN-QUESTIONS.md`, F90), then pinned by
-/// `resolve_version`. The host then reads the file at the commit, so a full SHA that names no commit fails there.
+/// `tarball/{version}` read answers them. Refused unless an anonymous caller may read the repository or, from 32.70
+/// on (`caller`), the run's repository may use it (`crate::access::may_use`, `decisions/DECISIONS.md`,
+/// "`actions-access`"), as the launch service decides for an action; then pinned by `resolve_version`. The host then
+/// reads the file at the commit, so a full SHA that names no commit fails there.
 pub fn pin_other(
     name: &str,
     version: &Version,
     repo: graftyard_types::RepoId,
     owner: graftyard_types::AccountId,
     core: &dyn graftyard_fold::Read,
+    caller: Option<&crate::access::Side>,
 ) -> Result<(String, [u8; 20]), String> {
     let access = graftyard_git::issue_ops::Access { repo, owner, core };
-    if graftyard_identity::authorize_read(None, None, &[], &access) != graftyard_identity::Decision::Allow {
+    let public = graftyard_identity::authorize_read(None, None, &[], &access) == graftyard_identity::Decision::Allow;
+    let shared =
+        || caller.is_some_and(|c| crate::access::Side::of(repo, core).is_some_and(|s| crate::access::may_use(c, &s)));
+    if !public && !shared() {
         return Err(format!("{name}: not found or not readable"));
     }
     let v = match version {
@@ -222,6 +227,12 @@ pub trait CallReads {
     /// The text of `path` at commit `sha` in `repo` (`None`, the run's own) from its git cache, `None` when it is not
     /// there.
     async fn blob(&self, repo: Option<&Other<Self::At>>, sha: [u8; 20], path: &str) -> Result<Option<String>, String>;
+    /// The run's own repository as `crate::access::may_use` reads it, once repository format 32.70 is enabled; then
+    /// `other` reads a repository as the system, not as an anonymous caller (`decisions/DECISIONS.md`,
+    /// "`actions-access`"). `None` before, and every call keeps the anonymous read.
+    fn caller(&self) -> Option<&crate::access::Side> {
+        None
+    }
 }
 
 /// A called workflow file for a host's plan, as the edge's dispatch reads one (F132): `./` in the run's repository at
@@ -238,7 +249,7 @@ pub async fn called_file<R: CallReads>(reads: &R, w: Want) -> Result<Fetched, St
                 Version::Named(v) => v.clone(),
             };
             other = reads.other(o, n, &v).await?.ok_or_else(|| format!("{name}: not found or not readable"))?;
-            let pinned = pin_other(name, version, other.id, other.owner, &other.core)?;
+            let pinned = pin_other(name, version, other.id, other.owner, &other.core, reads.caller())?;
             (Some(&other), pinned)
         }
         (None, Version::Named(_)) => return Err("a call in this repository names no version".into()),

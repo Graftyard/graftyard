@@ -416,6 +416,7 @@ pub fn repo_reads() -> Vec<Format> {
         graftyard_git::issue_ops::call::REPO_FORMAT_GQL_EDIT,
         graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE,
         graftyard_git::deploy_keys::REPO_FORMAT_DEPLOY_KEYS,
+        graftyard_git::actions_access::REPO_FORMAT_ACTIONS_ACCESS,
     ]
 }
 

@@ -630,6 +630,22 @@ fn the_actions_installation_commits_without_a_route_and_a_job_token_reaches_one_
     // An owner the Actions App was never installed on gives its tokens nothing.
     let elsewhere = InstallationClaims { installation: actions_installation(acct(0, 3, 1)), ..write.clone() };
     assert_eq!(perm(&elsewhere, r1), None);
+    // F90's download token (`graftyard_actions::access::download_grant`): `one` alone, `contents` and `metadata` read,
+    // for the installation default of an hour. It reads `one` and nothing else, and is gone after the hour.
+    let grant = Grant {
+        app: ACTIONS_APP,
+        installation: id,
+        repos: RepoScope::Selected(smallvec![r1]),
+        permissions: perms(&[("contents", Access::Read), ("metadata", Access::Read)]),
+        task: None,
+        lifetime_ms: None,
+        jti: None,
+    };
+    let (t, _) = Minter::default().mint(&Src(Kid(1), [1; 32]), &grant, now, [3; 10]).unwrap();
+    let download = stateless::verify(&t, &keys(&mut w), now).unwrap();
+    assert_eq!(perm(&download, r1), Some(RepoPermission::Read));
+    assert_eq!(perm(&download, r2), None, "a third repository");
+    assert!(stateless::verify(&t, &keys(&mut w), Timestamp(now.0 + 3_601_000)).is_err(), "an hour");
 }
 
 /// `app-hook-config`: `PATCH /app/hook/config`'s `SetAppHook` on the App owner's chain sets the App's webhook and

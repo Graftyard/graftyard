@@ -17842,7 +17842,7 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 
 ### `actions-access`: a private or internal repository shares its actions and reusable workflows by its Actions access level, and the launch reply carries a read token for it, from repository 32.70 on, 2026-12-18
 
-**Status.** M8-WP4 (F90), the lead's ruling of 2026-12-18: written before the build. Repository format 32.70 (`REPO_FORMAT_ACTIONS_ACCESS`, main's newest plus one when it merges), a core `actions_access` row, one `IssueOp`, and the launch service's `authentication`. No new chain, store, Durable Object class, account, key or outside dependency.
+**Status.** M8-WP4 (F90), the lead's ruling of 2026-12-18: built on the design as written, proved locally; the hosted proof with the unmodified runner waits on the lead's go. Repository format 32.70 (`REPO_FORMAT_ACTIONS_ACCESS`, main's newest plus one when it merges), a core `actions_access` row, one `IssueOp`, and the launch service's `authentication`. No new chain, store, Durable Object class, account, key or outside dependency.
 
 **Decision.**
 - **The setting.** GHES 3.22's `GET` and `PUT /repos/{o}/{r}/actions/permissions/access`, `{"access_level": "none" | "user" | "organization" | "enterprise"}`, admin only, for private and internal repositories (GHES answers it only for those: "This endpoint only applies to internal and private repositories"). It is a core row on the repository chain, `RepoEvent::ActionsAccess(level)`, written by `IssueOp::SetActionsAccess`; no row reads as `none`, GHES's default. An `Agent` may not set it (DESIGN's agent rules name settings edits); an App needs `administration: write`.
@@ -17859,13 +17859,14 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 - **Reading S as the run's actor.** That gives a workflow its pusher's reach, which GHES does not: a private action is available because S allows it, not because someone who could read S pushed.
 - **The setting on the owner's `Authz`.** The level is S's own setting, which GHES keeps per repository, and `may_use` already reads S's settings row from the same chain.
 
-**Evidence.** To be filled by the build:
-- native tests of `may_use` over every visibility pair and level, plus an owner mismatch;
-- the launch reply's `authentication` for a private S, and none for a public one;
-- the token reading S's codeload archive and refused on a third repository;
-- a reusable workflow planned from a private S when allowed, refused when not;
-- `validate.py` on the `access` replies;
-- unmodified runner 2.338.2 under `runsvc_host` running `uses: <owner>/private-action@v1` from a private caller, and failing from a public one.
+**Evidence.**
+- `may_use` over all nine visibility pairs at every level under one owner, a repository's own actions at `none`, and another owner reached only through a shared enterprise (`crates/actions/src/access.rs` tests); the download grant names S alone with `contents` and `metadata` read and the installation's default hour.
+- The launch reply carries `authentication` for a shared S and none for a public one (`crates/actions/src/launch.rs`, `the_reply_echoes_the_request_keys_and_refuses_with_the_runners_422_shape`).
+- The minted download token reads S, is refused on a third repository, and is dead after the hour (`crates/identity/tests/wp4.rs`, `the_actions_installation_commits_without_a_route_and_a_job_token_reaches_one_repository`).
+- A reusable workflow in a private S shared at `organization` plans from a private caller; S at `none`, and the same S from a public caller, refuse with "not found or not readable" (`crates/actions/tests/reusable.rs`).
+- `SetActionsAccess` on three real members: admin only, an `Agent` refused, a public repository refused, the row agreeing (`crates/git/tests/deploy_keys.rs`).
+- Unmodified gh against oraclebed's install reads `none`, sets `organization` and reads it back, and `validate.py` passes the `access` replies against GHES 3.22's OpenAPI (`tests/oraclebed/gh.sh`).
+- Unmodified runner 2.338.2 under `runsvc_host` with `HOST_CALLER=private` downloaded `Mirror/Private@v1` with the reply's token (`/_codeload/` refuses it without one) and printed "hello f90 from Mirror/Private"; with `HOST_CALLER=public` the resolve answered 422 "Unable to resolve action 'Mirror/Private@v1', repository not found" and the job failed.
 
 **Activation.** Every rule is new: `SetActionsAccess` and the `actions_access` row exist in no committed entry, so committed history replays unchanged.
 

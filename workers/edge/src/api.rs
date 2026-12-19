@@ -437,10 +437,14 @@ pub(crate) async fn read_found(
 /// repository anyone may read resolves (`decisions/OPEN-QUESTIONS.md`, F90), and its version resolved in the refs the
 /// narrow `tarball` read records; a full SHA must be a commit the network's git cache holds, as REST's
 /// `commits/{sha}` reads it. Nothing is looked up outside the install.
+/// With `caller`, the job's repository once 32.70 is enabled, the repository is read as the system and kept when an
+/// anonymous reader may read it or `caller` may use it (`graftyard_actions::access::may_use`); a shared one answers
+/// `Found::Shared` with its download token (`decisions/DECISIONS.md`, "`actions-access`").
 pub(crate) async fn launch_resolve(
     c: &Ctx<'_>,
     host: &Host,
     a: &graftyard_actions::launch::ActionRef,
+    caller: Option<&graftyard_actions::access::Side>,
 ) -> graftyard_actions::launch::Found {
     use graftyard_actions::launch::{self, Found, Resolved};
     if a.owner.is_empty() {
@@ -452,11 +456,24 @@ pub(crate) async fn launch_resolve(
         path: format!("/repos/{}/{}/tarball/{}", a.owner, a.repo, a.version),
         agent: false,
     };
-    let rd = match read_as(c, &a.owner, &a.repo, None, Rows::Api(route)).await {
+    let read = match caller {
+        None => read_as(c, &a.owner, &a.repo, None, Rows::Api(route)).await,
+        Some(_) => read_unguarded(c, &a.owner, &a.repo, Rows::Api(route)).await,
+    };
+    let rd = match read {
         Ok(Ok(rd)) => rd,
         Ok(Err(r)) if r.status == 404 => return Found::NoRepo,
         Ok(Err(r)) => return Found::Failed(format!("{} {}: {}", a.name, r.status, wire_body(&r))),
         Err(e) => return Found::Failed(format!("{}: {e}", a.name)),
+    };
+    // Kept for an anonymous reader, as before 32.70; otherwise only for a caller that may use it, with a token.
+    let shared = match caller {
+        _ if may_read(c, &rd.repo, &rd.core, None, None) == graftyard_identity::Decision::Allow => None,
+        Some(caller) => match graftyard_actions::access::Side::of(rd.repo.id, &rd.core) {
+            Some(source) if graftyard_actions::access::may_use(caller, &source) => Some(source),
+            _ => return Found::NoRepo,
+        },
+        None => return Found::NoRepo,
     };
     let view = rd.view(host);
     let sha = match launch::resolve(&a.version, |n| view.ref_value(n)) {
@@ -469,7 +486,29 @@ pub(crate) async fn launch_resolve(
         Err(f) => return f,
     };
     let (tar_url, zip_url) = launch::archive_urls(&host.codeload(&a.owner, &a.repo), sha);
-    Found::Commit { sha, tar_url, zip_url }
+    match shared {
+        None => Found::Commit { sha, tar_url, zip_url },
+        Some(source) => match crate::actions_access::download_token(c, &source).await {
+            Ok((token, expires_at)) => Found::Shared { sha, tar_url, zip_url, token, expires_at },
+            Err(e) => Found::Failed(format!("{}: the download token: {e}", a.name)),
+        },
+    }
+}
+
+/// `read_as` as the system, with no read gate: a repository an action or reusable workflow names, which the caller
+/// then keeps only when an anonymous reader may read it or `graftyard_actions::access::may_use` allows it (F90).
+pub(crate) async fn read_unguarded(
+    c: &Ctx<'_>,
+    owner: &str,
+    name: &str,
+    rows: Rows,
+) -> Result<std::result::Result<Read, Reply>> {
+    let repo = match resolve(c, owner, name).await? {
+        Ok(Some(r)) => r,
+        Ok(None) => return Ok(Err(Reply::not_found())),
+        Err(e) => return Ok(Err(read_failed("the repository lookup failed; retry", &e))),
+    };
+    read_repo(c, repo, owner, name, None, None, rows, Gate::Invitees).await
 }
 
 fn wire_body(r: &Reply) -> String {
@@ -3137,6 +3176,9 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
         return Ok(r);
     }
     if let Some(r) = crate::deploy_keys::repo_route(c, req, &rd, who.as_ref(), tail).await? {
+        return Ok(r);
+    }
+    if let Some(r) = crate::actions_access::repo_route(c, req, &rd, who.as_ref(), tail).await? {
         return Ok(r);
     }
     if let Some(r) = crate::deployments::repo_route(c, req, &rd, who.as_ref(), tail, query, host).await? {

@@ -968,6 +968,8 @@ impl Family for Repo {
             // G32: deploy keys' rows and commands, and a push under a deploy key (`decisions/DECISIONS.md`,
             // "`deploy-keys`").
             git::deploy_keys::REPO_FORMAT_DEPLOY_KEYS,
+            // F90: the Actions access level's row and command (`decisions/DECISIONS.md`, "`actions-access`").
+            git::actions_access::REPO_FORMAT_ACTIONS_ACCESS,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).
