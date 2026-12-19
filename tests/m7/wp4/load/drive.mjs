@@ -7,7 +7,8 @@
 // `run`'s environment: LOAD (the client's URL), EDGE, REPO (owner/name), MAIN (main's sha), USERS (users.json), N
 // (clients, default 200), STEPS ("50:45,100:45,200:45,300:60", rate:seconds), MAX_IN_FLIGHT (12 commands a client),
 // ISSUES and FIRST_ISSUE (the seeded issues the comments go to), ISSUE_CAP (issues each client opens, default 1), MIX
-// (`bf62`, or `nogit` for a bed with no git cache: branch steps sent as comments), DELETE_MERGED ("0" keeps a merged
+// (`bf62`, `nogit` for a bed with no git cache: branch steps sent as comments, or `scale`, M8-WP6's LR-6 mix of
+// `plan.mjs` `scaleKind`, whose STEPS rates are requests a second; WEB is then `graft-front`'s origin for its pages), DELETE_MERGED ("0" keeps a merged
 // branch step's head branch; by default it is deleted, as GitHub's "automatically delete head branches" does), and
 // for the watch CHAIN (`repo:<id>`) with M7W4 set as lib.mjs reads it, and P with start.iso for the spend.
 // BF-62's full row (`tests/m7/results/m7-wp4-bf62.md`, "The full row's rate and cost"): UNTIL=dropped watches the
@@ -19,7 +20,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { STEP_DOWN_WHY, config, earlyAbort, rollingGuard, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, untilDropped, writesPerCommand } from "./plan.mjs";
+import { SCALE_WRITES_PER_COMMAND, STEP_DOWN_WHY, config, earlyAbort, rollingGuard, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, untilDropped, writesPerCommand } from "./plan.mjs";
 
 const here = dirname(new URL(import.meta.url).pathname);
 const root = join(here, "../../../..");
@@ -89,7 +90,7 @@ if (env.CAL_ALL_STEPS && fit.dropped.length) {
 // DEMOTE_PER_MIN: every user stays Human only under 60 writes a minute at the top step's rate, in the client with the
 // fewest users (each client sends rate / n over its own users).
 const top = Math.max(...steps.map(([r]) => r)), fewest = Math.floor(users.length / n);
-const perUser = perUserPerMin(top / n, fewest, writesPerCommand(DELETE_MERGED));
+const perUser = perUserPerMin(top / n, fewest, env.MIX === "scale" ? SCALE_WRITES_PER_COMMAND : writesPerCommand(DELETE_MERGED));
 if (!(perUser < 50)) throw new Error(`${fewest} users a client at ${top}/s write ${perUser.toFixed(1)} a minute each, too near DEMOTE_PER_MIN`);
 
 async function call(path, body, timeout = 120_000) {
@@ -157,7 +158,7 @@ const page = (msg) => {
 
 const run = `cal${Date.now().toString(36)}`, t0 = Date.now() + 30_000;
 const spec = { run, n, t0, steps, edge: env.EDGE, repo: env.REPO, main: env.MAIN, users, issues: Number(env.ISSUES ?? 196),
-  firstIssue: Number(env.FIRST_ISSUE ?? 4), issueCap: Number(env.ISSUE_CAP ?? 1), mix: env.MIX ?? "bf62", maxInFlight: Number(env.MAX_IN_FLIGHT ?? 12),
+  firstIssue: Number(env.FIRST_ISSUE ?? 4), issueCap: Number(env.ISSUE_CAP ?? 1), mix: env.MIX ?? "bf62", web: env.WEB, maxInFlight: Number(env.MAX_IN_FLIGHT ?? 12),
   deleteMerged: DELETE_MERGED, flushMs: Number(env.FLUSH_S ?? 30) * 1000 };
 ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.toFixed(1), maxInFlight: spec.maxInFlight, deleteMerged: DELETE_MERGED, spend: spend0,
   until: UNTIL ? { afterMin: AFTER_MS / 60_000, stagePage: pageAt } : undefined } });

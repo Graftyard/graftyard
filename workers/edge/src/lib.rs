@@ -6057,6 +6057,8 @@ fn route_kind(method: &Method, path: &str) -> &'static str {
         _ if agents && path.contains("/leases") => "lease",
         _ if agents && path.contains("/tasks") => "task",
         _ if agents => "agents",
+        // A runner's `acquirejob`, the job start the web SLO names (F409); the broker's held polls stay "other".
+        _ if path == "/_services/run/acquirejob" => "job-start",
         _ if path.contains("/merge") => "merge",
         _ if path.contains("/repos/") && *method == Method::Get => "rest-repo-read",
         _ if path.contains("/repos/") => "rest-repo-write",
@@ -6874,6 +6876,8 @@ mod tests {
         assert_eq!(route_kind(&Post, "/o/r.git/git-receive-pack"), "receive-pack");
         assert_eq!(route_kind(&Post, "/api/graftyard/v1/repos/o/r/leases/7/renew"), "renew");
         assert_eq!(route_kind(&Post, "/api/graphql"), "graphql");
+        assert_eq!(route_kind(&Post, "/_services/run/acquirejob"), "job-start");
+        assert_eq!(route_kind(&Get, "/_services/broker/message"), "other");
     }
 
     /// A shard's non-200 answer reaches the edge's log line with its reason, cut to 200 characters on a char boundary.

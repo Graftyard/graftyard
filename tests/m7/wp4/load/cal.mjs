@@ -16,9 +16,16 @@
 // its last call). A sample leaves out the time spent waiting for a slot.
 import { DurableObject } from "cloudflare:workers";
 import { Slots } from "../../../am1/load34/plan.mjs";
-import { kindOf, shedReason, stepAt, stepsMs, usersFor } from "./plan.mjs";
+import { onePack, pushResult, receiveBody } from "../../../am1/rest/wire.mjs";
+import { kindOf, scaleKind, shedReason, stepAt, stepsMs, usersFor } from "./plan.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+/** A v2 request body: each line as a pkt-line, `null` the delim-pkt, then a flush. */
+const pktBody = (lines) => {
+  const enc = new TextEncoder(), parts = [];
+  for (const l of lines) parts.push(l === null ? "0001" : `${(enc.encode(l).length + 5).toString(16).padStart(4, "0")}${l}\n`);
+  return enc.encode(parts.join("") + "0000");
+};
 const TAIL_MS = 130_000;
 /** `/start`'s begins at once, and the tries of each on its first object [guess: well under the account's subrequest
  *  limits, and a refusal that clears within a few seconds]. */
@@ -74,9 +81,111 @@ class Run {
     }
   }
 
+  /** One git call as `tok`: the edge's smart HTTP path under the repository, `{status, body, ms}` with the body read
+   *  whole and dropped. Status 0 is a fetch that threw or timed out. */
+  async git(method, path, tok, headers, body, keepText = false) {
+    await this.slots.take();
+    const t = this.now();
+    try {
+      const r = await fetch(`${this.spec.edge}/${this.spec.repo}.git${path}`, { method, signal: AbortSignal.timeout(120_000), body,
+        headers: { authorization: `Basic ${btoa(`x:${tok}`)}`, "user-agent": "git/2.56.0", ...headers } });
+      this.slots.give();
+      const buf = await r.arrayBuffer();
+      const text = keepText ? new TextDecoder("latin1").decode(buf) : "";
+      return { status: r.status, body: r.status >= 400 ? `${buf.byteLength} bytes` : null, text, ms: this.now() - t };
+    } catch (e) {
+      this.slots.give();
+      this.err(e);
+      return { status: 0, body: String(e).slice(0, 200), ms: this.now() - t };
+    }
+  }
+
+  /** One command of M8-WP6's scale mix (`plan.mjs` `scaleKind`). Each call is sampled as its kind; a command is one
+   *  call except a push and a developer fetch. */
+  async scaleCommand(g, at, step) {
+    const kind = scaleKind(at);
+    const tok = this.users[this.u++ % this.users.length].token;
+    let ms = 0, last = 0;
+    const done = (k, r) => {
+      this.note(k, r.ms, r.status, step);
+      ms += r.ms; last = r.status; this.calls++;
+      if (r.status >= 500 || r.status === 429 || r.status === 0) this.failed++;
+      if (r.status >= 400 || r.status === 0) {
+        const key = `${k} ${r.status} ${String(r.body?.message ?? r.body ?? "").slice(0, 80)}`;
+        this.errors[key] = (this.errors[key] ?? 0) + 1;
+      }
+      if (r.status >= 500 || r.status === 429) {
+        const key = `${step}\t${k}\t${r.status}\t${shedReason(r.body?.message ?? r.body)}`;
+        this.refused[key] = (this.refused[key] ?? 0) + 1;
+      }
+      return r;
+    };
+    const v2 = { "git-protocol": "version=2", "content-type": "application/x-git-upload-pack-request" };
+    const fetchMain = (k, depth) => this.git("POST", "/git-upload-pack", tok, v2, pktBody(["command=fetch", null, "no-progress", "ofs-delta",
+      `want ${this.spec.main}`, ...(depth ? [`deepen ${depth}`] : []), "done"])).then((r) => done(k, r));
+    if (kind === "read") {
+      const n = this.spec.firstIssue + (g % this.spec.issues);
+      done("read", await this.api("GET", g % 3 ? `/issues/${n}` : g % 2 ? "/pulls?per_page=30" : "/commits?per_page=30", tok));
+    } else if (kind === "graphql") {
+      const [owner, name] = this.spec.repo.split("/");
+      done("graphql", await this.gql(tok, { query: "query($o: String!, $n: String!) { repository(owner: $o, name: $n) { issues(first: 10) { totalCount } } }",
+        variables: { o: owner, n: name } }));
+    } else if (kind === "web") {
+      done("web", await this.page(tok, `/${this.spec.repo}`));
+    } else if (kind === "comment") {
+      done("comment", await this.api("POST", `/issues/${this.spec.firstIssue + (g % this.spec.issues)}/comments`, tok, { body: `scale comment ${this.spec.run} ${g}` }));
+    } else if (kind === "push") {
+      // A real receive-pack push of one new commit on main to its own branch (`cost.py`'s push_mb is 1 MB; this is
+      // ACTIVITY's inline_push_kb, 40 KB), so the git cache validates it, then the branch is deleted over REST.
+      const b = `refs/heads/scale/${this.spec.run}-${this.spec.i}-${this.branches++}`;
+      const { pack, commit } = onePack(`${b.slice(11)}.bin`, new Uint8Array(40_960).map((_, k) => (k * 31 + g) & 255), this.spec.main, b, Math.floor(this.now() / 1000));
+      const r = await this.git("POST", "/git-receive-pack", tok, { "content-type": "application/x-git-receive-pack-request" }, receiveBody(b, null, commit, pack), true);
+      const why = r.status === 200 ? pushResult(r.text) : null;
+      done("push", why === "ok" || r.status !== 200 ? r : { ...r, status: 409, body: why });
+      if (why === "ok") done("unref", await this.api("DELETE", `/git/refs/${b.slice(5)}`, tok));
+    } else if (kind === "ci") {
+      await fetchMain("ci", 1);
+    } else {
+      const ls = done("ls-refs", await this.git("POST", "/git-upload-pack", tok, v2, pktBody(["command=ls-refs", null, "ref-prefix refs/heads/"])));
+      if (ls.status === 200) await fetchMain("fetch", 1);
+    }
+    this.note(`cmd:${kind}`, ms, last, step);
+  }
+
+  /** A GraphQL query at the edge's `/api/graphql`, as `api` sends REST. */
+  async gql(tok, body) {
+    await this.slots.take();
+    const t = this.now();
+    try {
+      const r = await fetch(`${this.spec.edge}/api/graphql`, { method: "POST", signal: AbortSignal.timeout(120_000), body: JSON.stringify(body),
+        headers: { authorization: `bearer ${tok}`, "content-type": "application/json", "user-agent": "graftyard-scale" } });
+      this.slots.give();
+      const text = await r.text();
+      let b = null;
+      try { b = JSON.parse(text); } catch { b = text.slice(0, 200); }
+      return { status: r.status === 200 && b?.errors ? 502 : r.status, body: b, ms: this.now() - t };
+    } catch (e) { this.slots.give(); this.err(e); return { status: 0, body: String(e).slice(0, 200), ms: this.now() - t }; }
+  }
+
+  /** A web page, `graft-front`'s path under the edge's origin, read whole. */
+  async page(tok, path) {
+    await this.slots.take();
+    const t = this.now();
+    try {
+      const r = await fetch(`${this.spec.web ?? this.spec.edge}${path}`, { signal: AbortSignal.timeout(120_000),
+        headers: { authorization: `token ${tok}`, accept: "text/html", "user-agent": "graftyard-scale" } });
+      this.slots.give();
+      await r.arrayBuffer();
+      return { status: r.status, body: null, ms: this.now() - t };
+    } catch (e) { this.slots.give(); this.err(e); return { status: 0, body: String(e).slice(0, 200), ms: this.now() - t }; }
+  }
+
   /** One command of the mix (row.mjs `one(i)`), as the next user. Each call is sampled; the command's sample is the
    *  sum of its calls' times and its last call's status. */
   async command(g, mixAt, step) {
+    // The scale mix steps through its 1,000 by 337, coprime to 1,000, as BF-62's steps through 100 by 37, so a short
+    // run still sends its rare kinds (a push is 3 in 1,000).
+    if (this.spec.mix === "scale") return this.scaleCommand(g, mixAt, step);
     let [kind, merge] = kindOf(mixAt, this.opened, this.spec.issueCap);
     // `nogit` (bed.sh: no git cache shard runs there) sends a branch step's share as comments.
     if (kind === "branch" && this.spec.mix === "nogit") kind = "comment";
@@ -161,7 +270,8 @@ class Run {
         // kind in its share and its users' writes a minute stay near the mean (in order, the 20 branch steps of
         // r = 70..89 would fall in one stretch); the clients start spread over the 100.
         const g = this.c * this.spec.n + this.spec.i;
-        const at = (this.c++ * 37 + Math.floor((this.spec.i * 100) / this.spec.n)) % 100;
+        const at = this.spec.mix === "scale" ? (this.c++ * 337 + Math.floor((this.spec.i * 1000) / this.spec.n)) % 1000
+          : (this.c++ * 37 + Math.floor((this.spec.i * 100) / this.spec.n)) % 100;
         const p = this.command(g, at, s.k).catch((e) => this.err(e));
         this.inflight.add(p); void p.finally(() => this.inflight.delete(p));
       } else this.note("skipped", 0, "cap", s.k);

@@ -20,10 +20,30 @@ export class FakeEdge extends DurableObject {
     const url = new URL(req.url);
     if (url.pathname === "/_fake/log") return Response.json(this.ctx.storage.sql.exec("SELECT * FROM log").toArray());
     const auth = req.headers.get("authorization") ?? "";
-    this.ctx.storage.sql.exec("INSERT INTO log VALUES (?, ?, ?, ?)", Date.now(), req.method, url.pathname, auth.startsWith("token ") ? auth.slice(-4) : `bad:${auth.slice(0, 6)}`);
+    const basic = auth.startsWith("Basic ") ? atob(auth.slice(6)).split(":")[1] ?? "" : "";
+    const who = auth.startsWith("token ") || auth.startsWith("bearer ") ? auth.slice(-4) : basic ? basic.slice(-4) : `bad:${auth.slice(0, 6)}`;
+    this.ctx.storage.sql.exec("INSERT INTO log VALUES (?, ?, ?, ?)", Date.now(), req.method, url.pathname, who);
     await sleep(Number(this.env.EDGE_DELAY_MS ?? 20));
     const p = url.pathname, n = ++this.n;
     const sha = (n * 2654435761 % 2 ** 32).toString(16).padStart(40, "0");
+    // The scale mix's reads (`cal.mjs` `scaleCommand`).
+    if (req.method === "GET" && /\/repos\/[^/]+\/[^/]+\/(issues\/\d+|pulls|commits)$/.test(p)) return Response.json(p.endsWith("s") ? [] : { number: 1 });
+    if (req.method === "POST" && p === "/api/graphql") return Response.json({ data: { repository: { issues: { totalCount: 1 } } } });
+    if (req.method === "GET" && /^\/[^/]+\/[^/.]+$/.test(p)) return new Response("<html>repo</html>", { headers: { "content-type": "text/html" } });
+    if (req.method === "POST" && p.endsWith(".git/git-upload-pack")) {
+      const body = new TextDecoder().decode(await req.arrayBuffer());
+      const v2 = req.headers.get("git-protocol") === "version=2" && body.endsWith("0000");
+      if (!v2 || !req.headers.get("authorization")?.startsWith("Basic ")) return new Response("bad git request", { status: 400 });
+      return new Response(body.includes("command=ls-refs") ? `003d${"a".repeat(40)} refs/heads/main\n0000` : "0008NAK\n0000");
+    }
+    // A receive-pack push: a pack after the command's flush (`PACK`), answered `ok` for its ref as report-status does.
+    if (req.method === "POST" && p.endsWith(".git/git-receive-pack")) {
+      const body = new TextDecoder("latin1").decode(await req.arrayBuffer());
+      const ref = body.match(/^[0-9a-f]{4}[0-9a-f]{40} [0-9a-f]{40} (\S+)\0/)?.[1];
+      if (!ref || !body.includes("0000PACK")) return new Response("bad push", { status: 400 });
+      const pl = (x) => `${(x.length + 4).toString(16).padStart(4, "0")}${x}`;
+      return new Response(`${pl("unpack ok\n")}${pl(`ok ${ref}\n`)}0000`);
+    }
     if (req.method === "GET" && p.endsWith("/git/ref/heads/main")) return Response.json({ ref: "refs/heads/main", object: { sha: "a".repeat(40), type: "commit" } });
     if (req.method === "POST" && p.endsWith("/comments")) return Response.json({ id: n }, { status: 201 });
     if (req.method === "POST" && p.endsWith("/issues")) return Response.json({ number: 1000 + n }, { status: 201 });

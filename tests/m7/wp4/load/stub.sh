@@ -64,18 +64,21 @@ require("fs").writeFileSync(process.argv[1], JSON.stringify(users), { mode: 0o60
 # entries in 900 ms with a `Confirm` step-down, a 90 s step it must cut short, so `cal` exits 10 with an `earlyAbort`
 # line naming the leader changes and the confirm (the fake edge answers well over 90%, so not the answered share), and
 # an ABORT mark. `plan.mjs` `earlyAbort`'s own test covers each line's boundary.
+# SCALE=1: M8-WP6's `scale` step (LR-6's mix) on the same command line, 30 requests a second for 12 s: it exits 0 and
+# its client sent every kind of the mix to the stand-in edge as seeded users.
 # GUARD=1: the next full row's rolling guard. The stub's term holds for 60 s, so the early abort at 0.25 minutes
 # passes, then moves every 2 s, so the guard's leader-change line stops the 180 s step: `cal` exits 10 with a `guard`
 # line and a GUARD mark. `plan.mjs` `rollingGuard`'s own test covers each line's boundary.
 [ -n "${GUARD:-}" ] && ABORT=guard
+[ -n "${SCALE:-}" ] && export STUB_STEP=scale SCALE_STEPS=${STUB_STEPS:-30:12}
 abort=${ABORT:+0.75}
 [ -n "${GUARD:-}" ] && abort=0.25
 P=$P K=$K L=$L STUB_HOST=http://127.0.0.1:$PORT WRANGLER_BIN=$here/stub.sh STUB_DIR=$S STUB_PORT=$PORT LAG_S=5 \
   STUB_ABORT=${ABORT:-} ABORT_AFTER_MIN=$abort \
   CAL_N=240 CAL_STEPS=${STUB_STEPS:-$([ -n "${GUARD:-}" ] && echo 20:180 || { [ -n "$abort" ] && echo 20:90; } || echo 20:8,40:8)} CAL_IN_FLIGHT=40 \
-  bash "$root/tests/m7/wp4/run7.sh" cal >"$S/cal.out" 2>&1
+  bash "$root/tests/m7/wp4/run7.sh" "${STUB_STEP:-cal}" >"$S/cal.out" 2>&1
 e=$?
-echo "run7.sh cal: exit $e"
+echo "run7.sh ${STUB_STEP:-cal}: exit $e"
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 if [ -n "${GUARD:-}" ]; then
@@ -94,6 +97,17 @@ if [ -n "$abort" ]; then
   check "the load stopped short of its 90 s step" 'jq -e "select(.summary) | .summary.stopped.abort | length == 2" "$K/row/cal.jsonl" >/dev/null'
   check "entry confirms were kept with their size" 'jq -e "select(.confirmMs) | .bytes == 120000 and .commands == 3" "$K/row/entry-confirms.jsonl" >/dev/null'
   [ $fail = 0 ] || { echo "--- cal.out"; tail -20 "$S/cal.out"; echo "--- cal.log"; tail -20 "$L/cal.log"; }
+  exit $fail
+fi
+if [ -n "${SCALE:-}" ]; then
+  check "scale exits 0" '[ $e = 0 ]'
+  check "the run used the scale mix" 'jq -e "select(.summary) | .summary.commands > 0" "$K/row/cal.jsonl" >/dev/null'
+  kinds=$(jq -c 'select(.step) | .step.kinds | keys' "$K/row/cal.jsonl" | head -1)
+  for k in read graphql web ci; do check "the $k kind reached the edge" "echo '$kinds' | jq -e 'index(\"$k\")' >/dev/null"; done
+  seen=$(curl -s "http://127.0.0.1:$PORT/edge/_fake/log" | jq '[.[].who] | unique')
+  check "every request went as a seeded user" "[ \"\$(echo '$seen' | jq '[.[] | select(startswith(\"bad:\"))] | length')\" = 0 ]"
+  check "no token in the row's lines" '! grep -q "ghp_stub" "$K/row/cal.jsonl" "$S/cal.out"'
+  [ $fail = 0 ] || { echo "--- cal.out"; tail -20 "$S/cal.out"; echo "--- scale.log"; tail -20 "$L/scale.log"; }
   exit $fail
 fi
 check "cal exits 0" '[ $e = 0 ]'

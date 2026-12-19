@@ -21,18 +21,14 @@ At `standard-4` (4 vCPU, 12 GiB, 20 GB) a warm container costs $2.71 a day, or $
 
 A second warm site adds more only where a client request reaches it, because a leader's `warm` call never starts a stopped shard (`Serve::Skip`). How many networks a 2,000-developer company uses each day is unknown. `cost.py` has no network count, and G1's working set is a guess.
 
-This is recorded as K14 (`decisions/OPEN-QUESTIONS.md`). Until it is settled, LR-6 cannot pass on its bill line: either the model or the code changes first. Part 0 does that at $0.
+This is recorded as K14 (`decisions/OPEN-QUESTIONS.md`). LR-6 could not pass its bill line until the model or the code changed, so Part 0 changes the model at $0.
 
 ## Part 0, at $0: make the model and the run agree
 
-1. **The lead decides K14**, with one of:
-   - **(a)** `cost.py` prices containers as the code runs them: networks used per day [guess, stated per tier] × warm hours × the tier's instance. That is cheap to build, but the large tier's total rises, likely by several thousand dollars a month.
-   - **(b)** The code goes back to the design: a network maps by rendezvous to one of `count` shards per site, each shard holding an LRU of networks, as "Git cache shards (derived)" in `design/DESIGN.md` describes and `cost.py` prices. This is a site and edge change, with every shard caller, the fan-out ledger and the image day redone, so it needs a bed run and a hosted check of its own.
-   - **(c)** A shorter `WARM_FOR` or a smaller `SHARD_INSTANCE` for networks under some size. It narrows the gap without removing it.
-
-   I recommend (a) now, so the run measures what ships and the model tells the truth, and (b) as a later cost lever.
-2. **Build LR-6's driver** on BF-62's load client (`tests/m7/wp4/load/cal.mjs`, `drive.mjs`), which runs on Cloudflare (FRAME.md, 2026-11-20). It has to add the read kinds the 2,000-developer mix needs: REST and GraphQL reads, `info/refs` and `upload-pack` fetches, shallow CI clones, and pushes from B0-33 and B0-34's harnesses (`tests/fanout/b033.sh`, `b034.sh`). The mix comes from `cost.workload("large")` at a peak factor of 3 (`ACTIVITY` spread over 8 working hours [guess]). The chain, stop and teardown come from `tests/m7/wp4/run7.sh` with `P=graft-m8scale`.
-3. **Run the driver in a local bed** with `STUB=1`, as `run7.sh` does, and check that the chain's stop and `down` tear everything down.
+1. **K14 is ruled (a)** (lead, 2026-12-19): `cost.py` prices containers as the code runs them, networks used per day (0.1 per developer [guess], with a range table in `docs/legal/pricing.md`) × warm hours × the tier's instance. The rendezvous pool of "Git cache shards (derived)" stays a later cost lever.
+2. **K15 shortens the warm window** (lead, 2026-12-19, `Open: M8-WP6`): a shard with no client request for an hour stops, and an install can keep 24 h with a flag. It is built at $0 before Part 2, so LR-6 measures the bill at the 1-hour default and the cold start a lapsed network's next request pays.
+3. **LR-6's driver is built** on BF-62's load client, which runs on Cloudflare (FRAME.md, 2026-11-20). `MIX=scale` (`tests/m7/wp4/load/plan.mjs`, `scaleKind`) sends `cost.workload("large")`'s mix per thousand requests: 584 REST reads, 194 GraphQL reads, 194 web pages, 8 comments, 3 pushes, 11 shallow CI clones and 6 developer fetches. Fetches and clones are v2 `ls-refs` and `upload-pack` over smart HTTP. A push is a real `receive-pack` of a 40 KB commit to a `scale/` branch, built with `tests/am1/rest/wire.mjs`, and the driver deletes the branch afterwards. `run7.sh`'s `scale` step ramps the rate (`SCALE_STEPS`, default 26/s for 2 hours), with the same chain stop, `ISSUE_CAP=0` and teardown as BF-62 and `P=graft-m8scale`.
+4. **The driver passes its local bed** (`tests/m7/wp4/load/stub.sh` with `SCALE=1`): a workerd scale run sends every kind, deletes every branch it pushes, and the chain's stop and `down` tear everything down.
 
 | Kind | 2,000-developer mean (`cost.workload`) | Peak ×3, sent in Part 2 |
 | --- | --- | --- |
@@ -92,7 +88,7 @@ Each is read over the steady part of the window. The 90% rule applies (FRAME.md,
 
 The row starts at 00:30Z so it falls in one UTC day. On that day no other row runs above $10.
 
-**Calendar.** Part 0 takes 2 to 3 days of $0 work after the lead decides K14. Part 1 runs on day 1 after that and Part 2 on day 2. Usage reads come within minutes. The invoice for the month comes in early January, and K2 (container egress past an allowance) is settled only from it, if Part 2 passes 1 TB of container egress in a region.
+**Calendar.** Part 0's driver is built; K15's 1-hour lapse is the rest of its $0 work. Part 1 runs on day 1 after that and Part 2 on day 2. Usage reads come within minutes. The invoice for the month comes in early January, and K2 (container egress past an allowance) is settled only from it, if Part 2 passes 1 TB of container egress in a region.
 
 ## Shrink levers
 
@@ -106,6 +102,5 @@ The row starts at 00:30Z so it falls in one UTC day. On that day no other row ru
 
 ## Decisions this plan needs
 
-1. **K14:** (a), (b) or (c) above. I recommend (a) before the run.
-2. **N**, the number of networks the run uses, and the margin on the bill (±25% proposed).
-3. **Approve Part 1** at a $15 stop and **Part 2** at a $200 stop on one UTC day, above the $10 row and $40 install caps.
+1. **N**, the number of networks the run uses, and the margin on the bill (±25% proposed).
+2. **Approve Part 1** at a $15 stop and **Part 2** at a $200 stop on one UTC day, above the $10 row and $40 install caps.

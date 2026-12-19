@@ -103,6 +103,7 @@ step_max() {
   local o; o=$(echo ",${STEP_MAX:-}," | grep -o ",$1=[0-9]*," | tr -dc 0-9); [ -n "$o" ] && { echo "$o"; return; }
   case $1 in
     build) echo 3000 ;; sites) echo 3600 ;; seedrows) echo 5400 ;; users) echo 5400 ;; cal) echo 2400 ;; split) echo 8400 ;; idle) echo 2700 ;;
+    scale) echo 30000 ;;
     stub-hang) echo "${STUB_STEP_MAX:-3600}" ;; *) echo 1800 ;;
   esac
 }
@@ -276,6 +277,23 @@ cal)
     N=${CAL_N:-240} STEPS=${CAL_STEPS:-50:45,100:45,200:45,300:30} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 \
     STOP_LOAD=${CAL_STOP_LOAD:-7} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") ABORT_AFTER_MIN=${ABORT_AFTER_MIN:-} MARKS=$L/marks.log \
     node tests/m7/wp4/load/drive.mjs run "$D" >"$L/cal.log" 2>&1; e=$?
+  grep -E '"(step|refused|earlyAbort|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
+  ;;
+scale)
+  # M8-WP6's LR-6 load (`tests/m8/results/m8-wp6-plan.md`, Part 1 and Part 2): the `cal` step's Worker load client and
+  # users at the scale mix (`plan.mjs` `scaleKind`, cost.py's workload per thousand requests), SCALE_STEPS in requests a
+  # second (Part 1: 300 developers at 3x peak, 26/s for 2 h; Part 2: 2,000 at 3x, 180/s for 6 h). WEB is graft-front's
+  # origin for the web pages. Its stop, SCALE_STOP dollars on the prefix since the row's start, sits under the chain's
+  # STOP so the drain and teardown fit, and is priced at SCALE_USD_PER_M (Part 1 measures it).
+  D=$K/row
+  twice node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
+  main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-scale" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
+  [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
+  LOAD=$LOAD_URL EDGE=$GRAFT_EDGE WEB=${WEB:-} REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json MIX=scale \
+    N=${CAL_N:-240} STEPS=${SCALE_STEPS:-26:7200} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 ISSUE_CAP=0 \
+    STOP_LOAD=${SCALE_STOP:-13} USD_PER_M=${SCALE_USD_PER_M:-20} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \
+    ABORT_AFTER_MIN=${ABORT_AFTER_MIN:-} MARKS=$L/marks.log FLUSH_S=${FLUSH_S:-120} \
+    node tests/m7/wp4/load/drive.mjs run "$D" >"$L/scale.log" 2>&1; e=$?
   grep -E '"(step|refused|earlyAbort|summary)"' "$D/cal.jsonl" | scrub | cut -c1-2500; exit $e
   ;;
 load)

@@ -48,6 +48,9 @@ pub fn journey(kind: &str, get: bool) -> &'static str {
         "agents" if get => "read",
         "agents" => "write",
         "other" if get => "web",
+        // A runner's `acquirejob` (F409): "Actions job start" is in the web journey (`design/DESIGN.md`, Downtime,
+        // SLOs). Webhook first attempts run in the site's `HookSequencer`, not the edge, so no edge row counts them.
+        "job-start" => "web",
         _ => "other",
     }
 }
@@ -204,6 +207,7 @@ mod tests {
         assert_eq!(journey("agents", false), "write");
         assert_eq!(journey("other", true), "web");
         assert_eq!(journey("other", false), "other");
+        assert_eq!(journey("job-start", false), "web");
         assert!(bad(503) && bad(500) && !bad(429) && !bad(404));
         let (i, b, d) = point(Some("repo:7".parse().unwrap()), Some(Region::Weur), "write", 503);
         assert_eq!((i[0].as_str(), b[0].as_str(), b[1].as_str()), ("repo:7", "weur", "write"));

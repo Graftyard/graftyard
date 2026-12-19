@@ -14,6 +14,26 @@ export function kindOf(g, opened, cap) {
   return ["release", false];
 }
 
+/** One command of M8-WP6's scale mix (LR-6, `tests/m8/results/m8-wp6-plan.md`), by its index `g`: the shares of
+ *  `scripts/cost.py`'s `workload()` per thousand requests, which are the same at 300 and 2,000 developers (API 971.6,
+ *  metadata 7.8, pushes 3.1, CI jobs 11.7, fetches 5.8 a thousand), rounded so each kind has whole slots in 1,000:
+ *  API reads 972 (REST repository reads, GraphQL and web pages, 6:2:2), metadata writes 8 (a comment), pushes 3 (a
+ *  receive-pack push of one 40 KB commit to its own branch, then the branch deleted), CI jobs 11 (a v2 shallow fetch of
+ *  main) and developer fetches 6 (an ls-refs advertisement then a fetch of main). Returns the kind. A step's rate is
+ *  requests a second, so a command is one request except a push and a developer fetch (two each). */
+export function scaleKind(g) {
+  const r = g % 1000;
+  if (r < 972) return r % 10 < 6 ? "read" : r % 10 < 8 ? "graphql" : "web";
+  if (r < 980) return "comment";
+  if (r < 983) return "push";
+  if (r < 994) return "ci";
+  return "fetch";
+}
+
+/** Writes a scale-mix command makes on average: a comment 1 and a push 2 (the push and its branch's delete), over
+ *  1,000: 0.014. Reads are not counted against DEMOTE_PER_MIN. */
+export const SCALE_WRITES_PER_COMMAND = (8 * 1 + 3 * 2) / 1000;
+
 /** The step a moment falls in: `{k, rate, from, to}` with `from`/`to` in ms on the same clock as `t0`, or null
  *  before the first step and after the last. `steps` is [[rate per second, seconds], ...]. */
 export function stepAt(now, t0, steps) {

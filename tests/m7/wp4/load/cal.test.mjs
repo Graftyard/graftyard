@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { WRITES_PER_COMMAND, config, cursorIndex, earlyAbort, rollingGuard, fitSteps, followPoll, kindOf, perUserPerMin, placementGate, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
+import { SCALE_WRITES_PER_COMMAND, WRITES_PER_COMMAND, scaleKind, config, cursorIndex, earlyAbort, rollingGuard, fitSteps, followPoll, kindOf, perUserPerMin, placementGate, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -44,6 +44,15 @@ test("the mix is row.mjs one(i)'s", () => {
     if (step === 37) assert.ok(Math.min(...counts) >= lo && Math.max(...counts) <= hi, `${Math.min(...counts)}..${Math.max(...counts)}`);
     else assert.equal(Math.max(...counts), 20);
   }
+});
+
+test("the scale mix is cost.py's workload per thousand", () => {
+  const c = {};
+  for (let g = 0; g < 10_000; g++) c[scaleKind(g)] = (c[scaleKind(g)] ?? 0) + 1;
+  // cost.py's workload() per 1,000 requests at 300 and 2,000 developers: API 971.6, metadata 7.8, pushes 3.1, CI jobs
+  // 11.7, fetches 5.8; the API share splits REST reads, GraphQL and web pages 6:2:2.
+  assert.deepEqual(c, { read: 5840, graphql: 1940, web: 1940, comment: 80, push: 30, ci: 110, fetch: 60 });
+  assert.ok(Math.abs(SCALE_WRITES_PER_COMMAND - 0.014) < 1e-12);
 });
 
 test("steps and users split as the driver relies on", () => {
@@ -285,6 +294,33 @@ test("the client in workerd", { skip: existsSync(WRANGLER) ? false : "tests/m0 h
   assert.equal((await post("/forget", { run: "rt", n })).chunks, keys.length);
   assert.ok((await post("/progress", { run: "rt", n })).every((p) => p.state === "idle"));
   assert.deepEqual((await (await w.fetch("/list?prefix=runs/rt/", { headers: H })).json()).keys, [], "forget leaves no chunk");
+
+  // M8-WP6's scale mix: every kind reaches the edge as a seeded user, git calls as v2 smart HTTP with Basic auth, a
+  // push step's ref calls in order and its branch deleted, and no 5xx from the fake (it answers each kind).
+  const scaleSteps = [[60, 6]];
+  await post("/start", { spec: { run: "sc", n: 2, t0: Date.now() + 3_000, steps: scaleSteps, edge: `http://${w.address}:${w.port}/edge`, repo: "o/r",
+    main: "a".repeat(40), users, issues: 50, firstIssue: 4, issueCap: 0, maxInFlight: 40, mix: "scale" } });
+  for (let k = 0; k < 60; k++) {
+    await new Promise((r) => setTimeout(r, 1_000));
+    ps = await post("/progress", { run: "sc", n: 2 });
+    if (ps.every((p) => p.state === "done")) break;
+  }
+  assert.ok(ps.every((p) => p.state === "done"), JSON.stringify(ps.map((p) => p.state)));
+  const { keys: sk } = await (await w.fetch("/list?prefix=runs/sc/", { headers: H })).json();
+  const sch = [];
+  for (const k of sk) sch.push(JSON.parse(gunzipSync(Buffer.from(await (await w.fetch(`/get?key=${encodeURIComponent(k)}`, { headers: H })).arrayBuffer())).toString()));
+  const ss = sch.flatMap((c) => c.samples), sTable = summarize(ss, scaleSteps);
+  assert.ok(Math.abs(sTable[0].sentPerS - 60) <= 60 * 0.15, JSON.stringify(sTable[0]).slice(0, 300));
+  // 360 commands over 2 clients, each stepping its 1,000 by 337: every kind, the 3-in-1,000 push included.
+  for (const k of ["read", "graphql", "web", "comment", "push", "unref", "ci", "ls-refs", "fetch", "cmd:push", "cmd:fetch"]) assert.ok(ss.some((s) => s[1] === k), `no ${k}`);
+  assert.equal(ss.filter((s) => !s[1].startsWith("cmd:") && !/^2/.test(s[3])).length, 0, JSON.stringify(sch.find((c) => c.done)?.summary?.errors));
+  const slog = (await (await w.fetch("/edge/_fake/log")).json()).slice(log.length);
+  assert.ok(slog.length > 0 && slog.every((e) => !e.who.startsWith("bad:")), "every scale request as a seeded user");
+  // Each push is a receive-pack POST whose pack the client built (`wire.mjs` `onePack`), answered `ok`, then its branch
+  // deleted over REST: as many deletes as pushes.
+  const pushes = slog.filter((e) => e.method === "POST" && e.path.endsWith(".git/git-receive-pack")).length;
+  assert.ok(pushes > 0 && pushes === slog.filter((e) => e.method === "DELETE" && e.path.includes("/git/refs/heads/scale/")).length, `pushes ${pushes}`);
+  assert.equal((await post("/forget", { run: "sc", n: 2 })).chunks, sk.length);
 
   // graft-m7full8's `/start`: clients 9 and 151 of 240 refused every `begin` on their objects and nothing ran. A planted
   // refusal (`failBegin[i]`, the tries of client i it refuses) that clears on a fresh object starts every client
