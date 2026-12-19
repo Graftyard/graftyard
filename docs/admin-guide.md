@@ -213,7 +213,8 @@ before you seal too, because nothing changes them afterwards:
   `runners_status` in the executor file.
 - `slots` in the executor file, if you want `Rotate` for the deploy token, read token, or `MintWrapKey`. Without both
   slots bound, those secrets cannot rotate after the seal.
-- The edge's `PLAN` (`pro`, `business`, or `enterprise`) and `EDGE_CAP_BYTES`.
+- The edge's `PLAN` (`pro`, `business`, or `enterprise`), `EDGE_CAP_BYTES`, and, with SSH on, `SSH_CAP_BYTES` (one
+  push through the SSH front, 2 GB unless set).
 - The web assets (`--web` on the edge deploy).
 - Features with no format: the sites' `GRAFTYARD_ARTIFACTS_V4` and `GRAFTYARD_INLINE_GC`, the edge's
   `GRAFTYARD_ARTIFACTS` and `GRAFTYARD_MIGRATIONS` (the REST migrations export).

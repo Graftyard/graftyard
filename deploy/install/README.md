@@ -295,8 +295,9 @@ and `GRAFTYARD_MIGRATIONS` (F337 (c)).
 
 The seal does not check these options either, because each is the operator's choice. Each one is still final once
 sealed, so choose at install: the pager's `PAGES`, `TRAFFIC` and `PAGER_DEST` bindings, `graft-ops`'s `slots` for
-`Rotate`, the web assets (`--web`), a Business or Enterprise zone's `PLAN` and `EDGE_CAP_BYTES`, and the shard
-container's `SHARD_INSTANCE` (OPEN-QUESTIONS F337 (c)).
+`Rotate`, the web assets (`--web`), a Business or Enterprise zone's `PLAN` and `EDGE_CAP_BYTES`, the edge's
+`SSH_CAP_BYTES` (one push through the SSH front, 2 GB unless set), and the shard container's `SHARD_INSTANCE`
+(OPEN-QUESTIONS F337 (c)).
 
 ## Importing from GHES
 

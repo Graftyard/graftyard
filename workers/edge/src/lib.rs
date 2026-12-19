@@ -127,6 +127,9 @@ struct Config {
     ssh_option: bool,
     /// The edge's own cap, below the plan's body limit.
     cap: u64,
+    /// The cap on a push through a site's SSH front (`Ctx::ssh_front`), which never crosses the zone's body limit:
+    /// `SSH_CAP_BYTES`, else `SSH_CAP`.
+    ssh_cap: u64,
     host: String,
     /// The formats `FormatsEnable` has enabled. A command is sent in its newest enabled format, never one the
     /// `Release` group has not enabled, so an edge on N+1 talks format k to leaders on N. `FORMATS_ENABLED`, a valid
@@ -162,6 +165,7 @@ impl Config {
             plan,
             ssh_option: var("SSH_OPTION").as_deref() == Some("on"),
             cap,
+            ssh_cap: var("SSH_CAP_BYTES").and_then(|v| v.parse().ok()).unwrap_or(SSH_CAP),
             host: var("HOST").unwrap_or_else(|| "graftyard.dev".into()),
             enabled: var("FORMATS_ENABLED")
                 .unwrap_or_else(|| "32.1".into())
@@ -2783,9 +2787,11 @@ fn unreadable_reply() -> CallErrorWire {
 
 // ---- receive-pack ----
 
-/// The cap refusal (`smart::cap_refusal`) against the body's first `smart::CAP_HEAD` bytes, inflated when the body
-/// is gzip, with the commands they name or, when they name none, refusing every ref git reports.
-fn over_cap(c: &Ctx<'_>, gz: bool, head: &[u8], path: &str) -> Result<Response> {
+/// The cap refusal against the body's first `smart::CAP_HEAD` bytes, inflated when the body is gzip, with the commands
+/// they name or, when they name none, refusing every ref git reports. `streamed`: the body passed `Ctx::push_cap` on
+/// its streamed rest, which for a push through a site's SSH front is the SSH cap (`smart::ssh_cap_refusal`); its head
+/// passes only the HTTPS cap (`smart::cap_refusal`).
+fn over_cap(c: &Ctx<'_>, gz: bool, head: &[u8], path: &str, streamed: bool) -> Result<Response> {
     let head = if gz { gunzip(head, c.cfg.cap).unwrap_or_else(|_| head.to_vec()) } else { head.to_vec() };
     let rp = parse_receive_pack(&head).unwrap_or(ReceivePack {
         updates: Vec::new(),
@@ -2793,7 +2799,11 @@ fn over_cap(c: &Ctx<'_>, gz: bool, head: &[u8], path: &str) -> Result<Response> 
         options: Vec::new(),
         pack_at: 0,
     });
-    let r = cap_refusal(c.cfg.plan, c.cfg.ssh_option, c.cfg.cap, &c.cfg.host, path);
+    let r = if streamed && c.ssh_front {
+        smart::ssh_cap_refusal(c.cfg.ssh_cap)
+    } else {
+        cap_refusal(c.cfg.plan, c.cfg.ssh_option, c.cfg.cap, &c.cfg.host, path)
+    };
     git_result(c.rid, Service::ReceivePack, r.render(&rp))
 }
 
@@ -2857,12 +2867,17 @@ async fn drain(c: &Ctx<'_>, tail: &mut Option<Tail>, path: &str) -> Result<Optio
     while let Some(x) = rest.next().await {
         match x {
             Ok(_) => {}
-            Err(Cut::OverCap) => return over_cap(c, false, &t.cap_head, path).map(Some),
+            Err(Cut::OverCap) => return over_cap(c, false, &t.cap_head, path, true).map(Some),
             Err(Cut::Broke(e)) => return Err(e),
         }
     }
     Ok(None)
 }
+
+/// The cap on one push through a site's SSH front, by default: `design/DESIGN.md`, "Scale", the push size row (2 GB).
+/// Its body reaches the edge over a service binding, never through the zone's body limit, and streams past
+/// `INLINE_MAX` to the buckets and the shard, so the isolate holds two parts of it whatever its size.
+const SSH_CAP: u64 = 2_000_000_000;
 
 /// A Worker isolate's memory, 128 MB [doc: Workers limits]: a body that inflates past it cannot be served.
 const ISOLATE_BYTES: u64 = 128 << 20;
@@ -3148,6 +3163,12 @@ impl Ctx<'_> {
         graftyard_lookup::Bindings { env: self.env, sites: self.sites }
     }
 
+    /// The cap on one push's streamed body: the SSH front's for a call over a site's `EDGE` binding with its props
+    /// (`ssh_front`, which no public request can set), else the HTTPS cap below the plan's body limit.
+    fn push_cap(&self) -> u64 {
+        if self.ssh_front { self.cfg.ssh_cap } else { self.cfg.cap }
+    }
+
     /// A call to `graft-ops` over the `OPS` `fetch()` binding, with a version override while the cached view's
     /// `OpsPointer` pins it (`design/DESIGN.md`, Shape, `Pointers`; journey 7). `OPS_SCRIPT` names the script the
     /// override header keys on. The edge reads the view only here, in the release endpoint, and in `ssh::meta`, so only
@@ -3362,6 +3383,8 @@ async fn receive_pack_body(
     // request and print "RPC failed" with no `[remote rejected]` line (OPEN-QUESTIONS F308).
     let answer_early = early.is_some() && !gz && req.headers().get("content-length")?.is_some();
     let mut s = req.stream()?;
+    // The part the edge may hold, the commands and the first `INLINE_MAX` of pack, counts against the HTTPS cap
+    // whoever sent it; only a body that streams on past it (`Tail`) counts against the SSH front's cap (`push_cap`).
     let mut head = if gz { BodyReader::whole(c.cfg.cap) } else { BodyReader::new(c.cfg.cap) };
     let streams = loop {
         if answer_early && let (Some(r), Some(rp)) = (&early, head.commands()) {
@@ -3371,13 +3394,13 @@ async fn receive_pack_body(
         let Some(chunk) = s.next().await else { break false };
         match head.push(&chunk?) {
             smart::Read::More => {}
-            smart::Read::OverCap => return over_cap(c, gz, head.cap_head(), path),
+            smart::Read::OverCap => return over_cap(c, gz, head.cap_head(), path, false),
             smart::Read::Stream => break true,
         }
     };
     let (rp, body, mut tail) = if streams {
         let (rp, st) = head.streaming();
-        (rp, Vec::new(), Some(Tail::new(st, s, c.cfg.cap, seen)))
+        (rp, Vec::new(), Some(Tail::new(st, s, c.push_cap(), seen)))
     } else {
         let body = match head.end() {
             smart::Ended::Whole(b) => b,
@@ -3542,7 +3565,7 @@ async fn receive_pack_body(
                 };
                 match store.place_streamed(s, pack.chain(&mut t.rest), &pipe, validate).await {
                     Ok(r) => r,
-                    Err(Cut::OverCap) => return over_cap(c, false, &t.cap_head, path),
+                    Err(Cut::OverCap) => return over_cap(c, false, &t.cap_head, path, true),
                     Err(Cut::Broke(e)) => return Err(e),
                 }
             }
@@ -8070,6 +8093,7 @@ mod tests {
             plan: super::Plan::Pro,
             ssh_option: false,
             cap: 1,
+            ssh_cap: 1,
             host: String::new(),
             enabled: vec![graftyard_git::repo::REPO_FORMAT_V2],
             force_format: Some(test),
@@ -8093,6 +8117,7 @@ mod tests {
             plan: super::Plan::Pro,
             ssh_option: false,
             cap: 1,
+            ssh_cap: 1,
             host: String::new(),
             enabled: vec![REPO_FORMAT_V1, only_var],
             force_format: None,

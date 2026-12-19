@@ -44,10 +44,12 @@ Raising `http.postBuffer` does not help: it changes how git sends, not when it r
 
 ## What to tell the developer
 
-1. **Not SSH, for now.** The refusal names SSH on Enterprise or where SSH is on, but an SSH push goes through the
-   same edge cap today: `graft-sshd` sends it to the edge as the same receive-pack request, and a 5 MB SSH push
-   against a 2 MB cap was refused with the same message (`decisions/OPEN-QUESTIONS.md`, F402). Until F402 is
-   settled, use the steps below.
+1. **Push over SSH, if the install has it.** An SSH push reaches the edge over the site's `EDGE` binding, never
+   through the zone's body limit, so the HTTPS cap and Cloudflare's 413 do not apply. Its own cap is `SSH_CAP_BYTES`,
+   2 GB unless set, and a push past it is refused with `Push refused: over N MB, this install's limit for one push
+   over SSH.` The developer adds an SSH key to their account (`gh ssh-key add` or `POST /api/v3/user/keys`) and pushes
+   to `git@<host>:<owner>/<repo>.git`. If the install's SSH hostname differs from its web host, the operator tells them
+   which one; `graftyard ssh spectrum --hostname` set it.
 2. **Split the push.** Push history in parts, oldest first, so each request carries a smaller pack:
 
    ```
@@ -64,7 +66,7 @@ Raising `http.postBuffer` does not help: it changes how git sends, not when it r
 
 ## What the operator checks
 
-- Which plan the zone is on, and what `PLAN` and `EDGE_CAP_BYTES` the edge was deployed with
+- Which plan the zone is on, and what `PLAN`, `EDGE_CAP_BYTES` and `SSH_CAP_BYTES` the edge was deployed with
   (`GET /accounts/<id>/workers/scripts/<edge>/settings`).
 - Whether SSH is on: the edge's `SSH_OPTION` is `on` and `graftyard ssh spectrum` created the Spectrum app. A Pro zone
   holds one TCP app on port 22.

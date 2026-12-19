@@ -611,6 +611,20 @@ pub fn cap_refusal(plan: Plan, ssh_option: bool, cap: u64, host: &str, path: &st
     Refusal { unpack: format!("push over {mb} MB"), reason: reason.into(), remote: vec![head, how, keep.into()] }
 }
 
+/// The SSH front's cap refusal: a push through a site's SSH front passed its own cap (`design/DESIGN.md`, "Scale", the
+/// push size row), so nothing larger is left to name but splitting it.
+pub fn ssh_cap_refusal(cap: u64) -> Refusal {
+    let mb = cap / 1_000_000;
+    Refusal {
+        unpack: format!("push over {mb} MB"),
+        reason: "push over SSH cap, split the push".into(),
+        remote: vec![
+            format!("Push refused: over {mb} MB, this install's limit for one push over SSH."),
+            "Split it into smaller pushes.".into(),
+        ],
+    }
+}
+
 /// A protocol v2 upload-pack request's command and arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct V2Request {
@@ -966,6 +980,13 @@ mod tests {
         assert!(opt.contains("SSH: git push git@git.example.com:o/r.git") && !opt.contains("cloudflared"), "{opt}");
         let ent = text(Plan::Enterprise, false);
         assert!(ent.contains("SSH: git push git@git.example.com:o/r.git") && !ent.contains("cloudflared"));
+        // Past the SSH front's own cap nothing larger is left: the message names SSH's limit and splitting, never SSH
+        // again or Enterprise.
+        let ssh = ssh_cap_refusal(2_000_000_000).remote.join(" ");
+        assert!(
+            ssh.contains("over 2000 MB, this install's limit for one push over SSH") && ssh.contains("smaller pushes")
+        );
+        assert!(!ssh.contains("git@") && !ssh.contains("Enterprise") && !ssh.contains("HTTPS"), "{ssh}");
         for t in [pro, opt, ent] {
             assert!(t.contains("HTTPS stays the default"), "{t}");
         }

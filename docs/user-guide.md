@@ -93,7 +93,7 @@ name and the token as the password.
 
 **Large pushes.** One HTTPS push is limited to about 90 MB on most installs. A larger push fails with a
 `Push refused: over N MB` message, or with git's bare `HTTP 413`. The [413 runbook](runbook-413.md) explains both and
-how to get the push through: several smaller pushes, or ask your administrator.
+how to get the push through: SSH if the install has it, or several smaller pushes.
 
 ## git over SSH
 
@@ -105,8 +105,8 @@ SSH is off unless your administrator turned it on. When it is on:
 2. Clone with `git clone git@git.example.com:octo/tool.git`. Your administrator tells you if SSH uses another host
    name.
 
-An SSH push has the same size cap as an HTTPS push today, and is refused with the same `Push refused: over N MB`
-message (`decisions/OPEN-QUESTIONS.md`, F402).
+An SSH push is not held to the HTTPS cap. Its own cap is 2 GB unless your administrator set another; a larger one is
+refused with `Push refused: over N MB, this install's limit for one push over SSH.`
 
 ## The web app
 

@@ -17953,6 +17953,26 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 
 **Flip.** If GHES is shown to hold a deleted repository's name, or to restore it under a new name instead of refusing, revert the edge to the bare ops (or rename on restore); the row and the format stay readable either way.
 
+### `ssh-cap`: a push through the SSH front counts against its own cap, 2 GB, not the HTTPS cap, 2026-12-19
+
+**Status.** The lead's ruling on F402 (T-01a17bda, 2026-12-19), built at $0. No format version, R number, class, store, account or outside dependency: one edge variable, `SSH_CAP_BYTES`, chosen at install like `EDGE_CAP_BYTES`.
+
+**Decision.**
+- A receive-pack body that streams past the edge's buffered head (`Tail`) counts against `Ctx::push_cap`: `Config::ssh_cap` for a call whose binding `props` mark it as a site's SSH front (`ssh_front`), else `Config::cap`. `ssh_cap` is `SSH_CAP_BYTES`, else `SSH_CAP`, 2 GB (`design/DESIGN.md`, "Scale", the push size row).
+- The head the edge may hold, the commands and the first `INLINE_MAX` of pack, and a gzip body, which it holds whole, still count against the HTTPS cap whoever sent them, so the larger cap never reaches a body the isolate buffers.
+- Past the SSH cap the refusal is `smart::ssh_cap_refusal`: `Push refused: over N MB, this install's limit for one push over SSH.` and splitting the push. The HTTPS refusal keeps its SSH line.
+
+**Why.** F402: `graft-sshd` sends an SSH push to the edge as the same receive-pack request, and the edge read every body against `Config::cap`, so the 413 runbook's first remedy, and the refusal's own SSH line, sent a push to a path that refused it at the same size. A service-binding call never meets the zone's body limit, which is all the HTTPS cap stays under, and the edge already streams a pack past `INLINE_MAX` to the buckets and the shard (`decisions/DECISIONS.md`, "Pushes stream through the edge").
+
+**What it beat.**
+- **Dropping SSH from the refusal and the docs:** leaves Pro and Business installs with SSH on no path for a push between the plan limit and 2 GB but splitting it.
+- **No SSH cap at all:** the shard's 20 GB disk and the buckets' parts still bound a push, and a cap answers before the bytes are stored.
+- **A header or path that marks the push as SSH:** a public request could send it. `props` come only from the site's `EDGE` binding.
+
+**Evidence.** [measured, local workerd, $0] oraclebed's install (product site, test-faults edge) with `EDGE_CAP_BYTES` 2,000,000 and a local `graft-sshd` on the edge's `{"ssh": true}` socket. With `SSH_CAP_BYTES` 10,000,000: a 5 MB SSH push landed and its ref moved; a 5 MB HTTPS push of other content was refused with the HTTPS message; a 14 MB SSH push was refused with the SSH message and no ref moved; a 5 MB HTTPS push carrying a forged `x-graftyard-ssh-key`, the write deploy key's own fingerprint or zeros, with and without a token, was refused at the HTTPS cap or asked for credentials, and `GET /_graftyard/ssh/key` on the public route answered 404. With the default cap: SSH pushes of 150 MB and 400 MB of random data landed in 8 s and 28 s, workerd's peak RSS (every worker of the install) 68 MB and 15 MB over its level before the push, with no trap. `smart::tests::the_cap_message_names_what_each_plan_offers` checks the SSH message names neither SSH again nor Enterprise.
+
+**Flip.** A hosted SSH push over the plan limit that traps the edge or a site's `SshOutbound`, which `workers/site/ssh.mjs` passes through as a stream; or a push near 2 GB that a `standard-4` shard cannot validate, which would lower `SSH_CAP`.
+
 ### `pager-ledger`: every `graft-ops` isolate shares one ledger of pages sent and causes paged, in a site's registry object, 2026-12-19
 
 **Status.** The lead's rulings on F393 and F296 (T-01a17bda, 2026-12-19), built at $0. No format version, R number, new class, store, account or outside dependency: the object is a `Registry` instance on a site script `graft-ops` already binds. A site version with the `/pager` route ships only through a site day; until then, and on the agents account's `graft-ops`, which binds no site, the ledger is the isolate's own copy, which is the old behavior. The lead accepted the fallback (2026-12-19); the first site day and `graft-ops` deploy after it confirm one page per cause on a real pager (`build/BUILD-PLAN.md`, M8-WP9's checklist).
