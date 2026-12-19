@@ -30,6 +30,11 @@ the first one that carries these changes; it has no label yet.
   SSH or GPG key, or set the account's password, and an App's user token reaches only what the App may reach. A user
   token issued before this version keeps its old reach until it lapses, within 8 hours (F380 to F382,
   `decisions/DECISIONS.md`, "`token-limits`").
+- **A classic token's scopes now apply to writes by repository id.** A write to `/api/v3/repositories/{id}/...` used
+  to skip the scope check that the same write to `/api/v3/repos/{owner}/{repo}/...` makes, so a `ghp_` or `gho_` stored
+  with named scopes but without `public_repo` or `repo` (or `delete_repo` for a delete) could write to any repository
+  its account may write to through the id path. Both paths now ask the same scopes. Clients reach the id path through
+  pagination links and through a renamed repository's redirect (F408).
 - **Changing a password needs the current one.** `PUT /_t/ui/settings/password` takes only a signed-in browser and the
   current password (F380).
 - **A restore re-applies suspensions, demotions, App key removals and password changes made after its cutoff.** An
