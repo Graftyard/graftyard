@@ -1,0 +1,15 @@
+2026-12-18T23:33:17Z
+7a0f07de5
+spend: graft-m7h $3.0 since 2026-12-18T11:44:30Z (stop $5)
+day: graft-m7h $5.32 (this attempt $3.0 since 2026-12-18T00:00:00Z + earlier attempts $2.32) (stop $10)
+2026-12-18T23:33:34.398Z m7ho = 7370001
+2026-12-18T23:33:48.758Z m7hw = 7370002
+PASS create m7horg/app: 201
+PASS team writers: 201
+PASS m7hw joins writers: 200
+PASS writers get push on m7horg/app: 204
+PASS main protected (ci, one review): 200
+PASS GET /user as m7ho
+PASS GET /user as m7hw
+seed exit 0
+2026-12-18T23:34:18Z

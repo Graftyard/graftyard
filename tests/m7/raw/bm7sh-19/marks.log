@@ -1,0 +1,54 @@
+2026-12-18T11:44:27Z chain: start
+2026-12-18T11:44:37Z chain: start exit 0
+2026-12-18T11:44:40Z active.txt pushed: graft-m7h attempt 19 standing since 2026-12-18T11:44:30Z, build 703b39737, owned by thread T-01a287e9-5bbc-771c-a6f1-97b216b652e8 (chain service r47-row19); tear down by prefix if that orb is unreachable
+2026-12-18T11:44:40Z chain: keys
+2026-12-18T11:44:50Z chain: keys exit 0
+2026-12-18T11:44:51Z chain: image
+2026-12-18T11:45:01Z chain: image exit 0
+2026-12-18T11:45:05Z chain: tf
+2026-12-18T11:45:25Z chain: tf exit 0
+2026-12-18T11:45:27Z chain: init
+2026-12-18T11:47:28Z chain: init exit 0
+2026-12-18T11:47:29Z chain: sites
+2026-12-18T11:49:09Z chain: sites exit 0
+2026-12-18T11:49:10Z chain: host up 17862 s (since 2026-12-18 06:51:28) before genesis
+2026-12-18T11:49:10Z chain: genesis
+2026-12-18T12:07:15Z chain: genesis exit 0
+2026-12-18T12:07:16Z chain: ops
+2026-12-18T12:10:58Z chain: ops exit 0
+2026-12-18T12:11:00Z chain: front
+2026-12-18T12:12:00Z chain: front exit 0
+2026-12-18T12:12:02Z chain: vault
+2026-12-18T12:12:12Z chain: vault exit 0
+2026-12-18T12:12:13Z chain: r0
+2026-12-18T12:17:15Z chain: r0 exit 0
+2026-12-18T12:17:17Z chain: seal
+2026-12-18T12:18:27Z chain: seal exit 0
+2026-12-18T12:18:29Z chain: enable4
+2026-12-18T12:18:49Z chain: enable4 exit 0
+2026-12-18T12:18:50Z chain: r1
+2026-12-18T12:23:33Z chain: r1 exit 0
+2026-12-18T12:23:36Z chain: roll4
+2026-12-18T23:30:00Z chain: roll4 exit 0
+2026-12-18T23:30:04Z chain: edgecheck
+2026-12-18T23:33:16Z chain: edgecheck exit 0
+2026-12-18T23:33:17Z chain: seed
+2026-12-18T23:34:27Z chain: seed exit 0
+2026-12-18T23:34:28Z chain: git
+2026-12-18T23:34:48Z chain: git exit 0
+2026-12-18T23:34:49Z chain: j2
+2026-12-18T23:35:19Z chain: j2 exit 0
+2026-12-18T23:35:20Z chain: j4
+2026-12-18T23:35:40Z chain: j4 exit 0
+2026-12-18T23:35:42Z chain: actions
+2026-12-18T23:36:32Z chain: actions exit 0
+2026-12-18T23:36:33Z chain: pagescan
+2026-12-18T23:42:06Z chain: pagescan exit 0
+2026-12-18T23:42:06Z chain: every step passed; down
+2026-12-18T23:42:08Z down: cronoff exit 0
+2026-12-18T23:42:09Z down: final exit 0
+2026-12-18T23:42:17Z down: revoke exit 0
+2026-12-18T23:46:39Z down: teardown exit 0
+2026-12-18T23:46:42Z down: spend exit 0
+2026-12-18T23:46:42Z chain: down exit 0
+2026-12-18T23:46:44Z active.txt pushed: none: graft-m7h attempt 19 torn down 2026-12-18T23:46:42Z

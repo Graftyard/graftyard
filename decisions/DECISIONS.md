@@ -11524,8 +11524,9 @@ passed: then the day needs a real move on N+1.
 #### `edge-probe`: an edge roll is judged by probing the edge's N+1 through the front (2026-12-18)
 
 **Status.** Built on branch `m7-edge-probe` (F349's named follow-on, `FRAME.md`, "Operator decision, 2026-12-18, M7
-closes after one combined sealed row, and M8 is added"), native and local workerd, $0. The hosted proof is M7's
-combined sealed row (`tests/m7/results/m7-combined-sealed-row.md`).
+closes after one combined sealed row, and M8 is added"), native and local workerd, $0. Hosted on M7's combined sealed
+row, attempt 19 (2026-12-18, `tests/m7/results/m7-combined-sealed-row.md`): graft-m7h's `EdgeRoll` passed 40 probe
+reads of its N+1 through the front, from 1% to 100%, with no read lacking a verdict and no step committed unjudged.
 
 **Decision.** An `EdgeRoll` is probed as a `FrontRoll` is (`front-probe`): at each gate read `graft-ops` makes
 `PROBE_MIN` (3) calls over `FRONT` to `GET https://<PROBE_HOST>/api/v3/meta` with no credential, `x-graftyard-probe`,
@@ -11559,7 +11560,10 @@ inside `OVERRIDE_SETTLE` waits and then commits the `EdgePointer`; a front from 
 [measured, local workerd, $0] `tests/frontprobe/run.sh`: the front's own build, called over a binding with the props,
 sends the edge an override naming N+1 and reports it (200 from N+1; N+1's own 404 passed on); the same override with no
 props, one naming the front, and one naming two scripts each reach the edge's split (N) with no report. `bash
-tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` pass.
+tests/edgeboot/run.sh` and `PRODUCT=1 bash tests/edgeboot/run.sh` pass. [measured, hosted, graft-m7h attempt 19] Every
+`graft-ops gate Edge` read from the 1% deployment (20:41:33Z) to 100% (21:13:39Z) was 3 of 3 `200` GHES meta from N+1
+9187e462 with `Starved(0)` counts, `probe Some(Pass) -> Pass` (40 reads); the one read before the deployment held N+1
+answered from N and was logged `unread, deployment lacks N+1`, not taken.
 
 **Flip.** A hosted edge roll that breaks something the probe passed: the probe needs the path that broke. Or
 Cloudflare drops `ctx.props` on the front's calls (it does across a Smart Placement hop [doc]; no Graftyard script
