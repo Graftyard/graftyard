@@ -742,3 +742,9 @@ The five open points in `docs/support-policy.md` take the lead's recommended def
 > "Skip the outside firm for now, use the internal review"
 
 LR-3's review of `design/threat-model.md` is an internal adversarial review by a fresh-context reviewer that has not seen M8-WP3's work, not an outside firm. LR-3 still passes only with no open finding rated high or critical. An outside review can be added later, for example before the first paying customer, as a costed plan for the operator.
+
+### Operator decision, 2026-12-19, the first write after idle is accepted as measured
+
+> "Accept the 3.3 s first write and file the idle-read follow-up"
+
+F302's 2 s line for the first write after idle is not a launch gate. The operator accepts the time M8-WP2 step 2b measured on graft-m4a with `colo-resolve` deployed: after 300 s with no request, a write on a new edge isolate takes 3.3 s at the client at the median and 8.1 s at p90, and a warm isolate 2.1 to 2.9 s (`tests/m8/results/m8-wp2-step2b-m4a.md`). Keeping groups awake to meet the line, $751 to $2,493 a month at 50 developers and $22,903 to $75,996 at 2,000, is declined. The cause left, `auth` and `resolve` each reading a group idle for minutes in 1.2 to 2.2 s, is a post-launch follow-up (`decisions/OPEN-QUESTIONS.md`, F397), not a launch item.
