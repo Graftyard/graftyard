@@ -154,7 +154,7 @@ pub async fn create(c: &Ctx<'_>, req: &mut Request, via: Via, body: Value) -> Re
     } else {
         json!({ "CreateRepo": { "name": name.as_str() } })
     };
-    let cmd = json!({ "cred": who.credential_shard(), "op": op });
+    let cmd = json!({ "cred": who.credential_shard(), "op": crate::ident::freeing_deleted(c, op) });
     let done = match commit_owner(c, ChainId::Authz(owner), owner, cmd).await {
         Ok(d) => d,
         Err(x) => return Ok(x),
@@ -295,8 +295,8 @@ async fn update(c: &Ctx<'_>, rd: &Read, who: &Principal, body: Value) -> Result<
             return Ok(Reply::json(422, graftyard_wire::validation_error("Validation Failed", DOC_UPDATE, &[e])));
         };
         let Ok(from) = RepoName::parse(&rd.at.name) else { return Ok(Reply::not_found()) };
-        let cmd = json!({ "cred": who.credential_shard(),
-            "op": { "RenameRepo": { "from": from.key().as_str(), "to": to.as_str() } } });
+        let op = json!({ "RenameRepo": { "from": from.key().as_str(), "to": to.as_str() } });
+        let cmd = json!({ "cred": who.credential_shard(), "op": crate::ident::freeing_deleted(c, op) });
         let done = match commit_owner(c, ChainId::Authz(rd.repo.owner), rd.repo.owner, cmd).await {
             Ok(d) => d,
             Err(x) => return Ok(x),

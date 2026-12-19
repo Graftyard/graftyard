@@ -166,6 +166,16 @@ pub async fn commit_system_as(
     graftyard_lookup::commit_as(&b, chain, &record, rid, cmd).await.map_err(|e| crate::api::commit_failed(&e, None))
 }
 
+/// F391: once `FormatsEnable` enabled Authz 0x12.30, a create, fork, rename or transfer reservation's op wrapped in
+/// `FreeingDeleted`, so it may take a name a deleted repository held, as GHES frees it at delete; before, the op as is.
+pub fn freeing_deleted(c: &Ctx<'_>, op: serde_json::Value) -> serde_json::Value {
+    if c.cfg.enabled.contains(&graftyard_identity::AUTHZ_FORMAT_V30) {
+        serde_json::json!({ "FreeingDeleted": op })
+    } else {
+        op
+    }
+}
+
 /// Commits `cmd` on an owner's chain (`Authz` or `Identity`) under the owner's `Placement` record.
 pub async fn commit_owner(
     c: &Ctx<'_>,

@@ -163,6 +163,9 @@ pub(crate) async fn commit_authz(
         Some("RetentionEnded") => Err(conflict("The retention period has ended; the object can no longer be restored")),
         Some("NotDeleted") => Err(conflict("It is not deleted")),
         Some("AlreadyDeleted") => Err(conflict("It is already deleted")),
+        // F391: GHES restores a deleted repository only under a free name [inference: no GHES message is documented,
+        // so this one is ours].
+        Some("NameTaken") => Err(conflict("Another repository has taken this name; rename it before restoring")),
         Some("Forbidden") => {
             Err(conflict("A site admin cannot do this here (the install's own account, or an owner that is deleted)"))
         }
@@ -245,16 +248,20 @@ async fn undelete_account(
 
 async fn deleted_repos(c: &Ctx<'_>, login: &str) -> std::result::Result<Reply, String> {
     let Some((_, _, f)) = account_fold(c, login).await? else { return Ok(Reply::not_found()) };
-    let rows: Vec<Value> = f
-        .names
-        .iter()
-        .filter_map(|(k, e)| match e {
-            RepoEntry::Deleted { repo, retain_until } => Some(json!({
+    // A `Deleted` name entry, and (F391) a deleted repository whose name a later create took, kept by id.
+    let named = f.names.iter().filter_map(|(k, e)| match e {
+        RepoEntry::Deleted { repo, retain_until } => Some((*repo, k, *retain_until)),
+        _ => None,
+    });
+    let by_id = graftyard_identity::AuthzRead::deleted_rows(&f).repos.iter().map(|(r, d)| (*r, &d.key, d.retain_until));
+    let rows: Vec<Value> = named
+        .chain(by_id)
+        .map(|(repo, k, retain_until)| {
+            json!({
                 "id": repo.0.0, "name": k.as_str(), "full_name": format!("{login}/{}", k.as_str()),
                 "deleted_at": iso(Timestamp(retain_until.0.saturating_sub(RETAIN_DELETED_MS))),
-                "retain_until": iso(*retain_until), "deleted_by": null,
-            })),
-            _ => None,
+                "retain_until": iso(retain_until), "deleted_by": null,
+            })
         })
         .collect();
     Ok(Reply::json(200, Value::Array(rows)))
@@ -285,8 +292,14 @@ async fn undelete_repo(
     }
     let Ok(n) = RepoName::parse(name) else { return Ok(Reply::not_found()) };
     let Some((id, _, f)) = account_fold(c, owner).await? else { return Ok(Reply::not_found()) };
-    let Some(RepoEntry::Deleted { repo, .. }) = f.name(&n.key()) else {
-        return Ok(conflict("No deleted repository holds this name"));
+    // The name's own `Deleted` entry, else (F391) the newest deleted repository filed under it by id, whose name a
+    // later create took: `decide` refuses that one `NameTaken` while the name is held.
+    let repo = match f.name(&n.key()) {
+        Some(RepoEntry::Deleted { repo, .. }) => repo,
+        _ => match graftyard_identity::AuthzRead::deleted_rows(&f).newest_under(&n.key()) {
+            Some(repo) => repo,
+            None => return Ok(conflict("No deleted repository holds this name")),
+        },
     };
     let op = graftyard_identity::AuthzOp::UndeleteRepo { key: n.key(), repo, reason: reason.clone() };
     if let Err(x) = commit_authz(c, who, id, op).await? {

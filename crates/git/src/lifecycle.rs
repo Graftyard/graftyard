@@ -216,9 +216,8 @@ impl Lifecycle {
                 if deleted(s.core()).is_some() {
                     return none;
                 }
-                let held = authz.names.values().any(
-                    |e| matches!(e, RepoEntry::Deleted { repo: r, retain_until: t } if *r == repo && t == retain_until),
-                );
+                // The name's `Deleted` entry, or (F391) the by-id row it moved to when a later create took the name.
+                let held = authz.deleted(repo) == Some(*retain_until);
                 if !held {
                     return Err(LifecycleErr::NotDeleted);
                 }

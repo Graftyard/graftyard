@@ -151,7 +151,7 @@ pub async fn transfer(c: &Ctx<'_>, req: &mut Request, owner: &str, name: &str) -
     } else {
         json!({ "ReserveTransfer": { "name": rn.as_str(), "repo": repo.id, "from": repo.owner } })
     };
-    let cmd = json!({ "cred": who.credential_shard(), "op": op });
+    let cmd = json!({ "cred": who.credential_shard(), "op": crate::ident::freeing_deleted(c, op) });
     let done = match crate::ident::commit_owner(c, ChainId::Authz(to), to, cmd).await {
         Ok(d) => d,
         Err(x) => return Ok(x),

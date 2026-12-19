@@ -365,26 +365,7 @@ fn committed_history_verifies_on_a_fresh_follower() {
     delete(&mut w, site, org, 30).unwrap();
     let mut checked = 0;
     for owner in [install_account(), org] {
-        let g = w.authz(owner);
-        let m = g.m(g.leader().unwrap());
-        let reads = g.reads.clone();
-        let mut fold = graftyard_raft::GroupFold::new(AuthzFold::new(owner));
-        assert_eq!(m.log_base().index.0, 0, "the whole log is in memory");
-        for (i, e) in m.log().iter().enumerate() {
-            let view = graftyard_raft::FoldView {
-                fold: &fold.fold,
-                id_block: fold.id_block(),
-                unapplied: &[],
-                index: e.index,
-                prev: if i == 0 { graftyard_raft::PREV_ZERO } else { m.digests()[i - 1] },
-                boot: m.digests()[0],
-                reads: &reads,
-                release: g.config(common::B).release,
-            };
-            graftyard_raft::verify(e, &view).unwrap_or_else(|r| panic!("{owner:?} entry {:?}: {r:?}", e.index));
-            fold.apply(e);
-            checked += 1;
-        }
+        checked += replay(&mut w, owner);
         // And the fold a fresh follower reaches is the leader's.
         let leader: AuthzFold = w.authz(owner).fresh_leader();
         assert_eq!(leader.tombstone().is_some(), owner == org);
@@ -393,6 +374,104 @@ fn committed_history_verifies_on_a_fresh_follower() {
     assert!(checked > 10);
     let f: AuthzFold = w.authz(org).fresh_leader();
     assert!(matches!(f.name(&RepoName::parse("c").unwrap().key()), Some(RepoEntry::Live { .. })));
+}
+
+/// Every entry of `owner`'s log verified on a fresh follower, as committed history replays through the current
+/// `decide` and `check`: the number verified.
+fn replay(w: &mut World, owner: AccountId) -> usize {
+    let g = w.authz(owner);
+    let m = g.m(g.leader().unwrap());
+    let reads = g.reads.clone();
+    let mut fold = graftyard_raft::GroupFold::new(AuthzFold::new(owner));
+    assert_eq!(m.log_base().index.0, 0, "the whole log is in memory");
+    for (i, e) in m.log().iter().enumerate() {
+        let view = graftyard_raft::FoldView {
+            fold: &fold.fold,
+            id_block: fold.id_block(),
+            unapplied: &[],
+            index: e.index,
+            prev: if i == 0 { graftyard_raft::PREV_ZERO } else { m.digests()[i - 1] },
+            boot: m.digests()[0],
+            reads: &reads,
+            release: g.config(common::B).release,
+        };
+        graftyard_raft::verify(e, &view).unwrap_or_else(|r| panic!("{owner:?} entry {:?}: {r:?}", e.index));
+        fold.apply(e);
+    }
+    let n = m.log().len();
+    let leader: AuthzFold = w.authz(owner).fresh_leader();
+    assert_eq!(fold.fold, leader, "the replayed fold is the leader's");
+    n
+}
+
+/// F391 (Authz 0x12.30, DECISIONS "`free-deleted-names`"): a deleted repository's name is free to a create, fork,
+/// rename or transfer sent as `FreeingDeleted`, as GHES frees it at delete; the bare ops, as committed before 0x12.30,
+/// still refuse it `Taken`. The tombstone moves to a by-id row, so the delete finisher and the purge still find its
+/// `retain_until`. An undelete is refused `NameTaken` while the name is held, and restores once it is free. The whole
+/// log, old-rule refusals around it, then verifies on a fresh follower.
+#[test]
+fn a_deleted_repositorys_name_is_free_to_a_freeing_create_and_its_undelete_waits_for_the_name() {
+    let Install { mut w, site, org, org_admin, .. } = install();
+    let x = RepoName::parse("x").unwrap();
+    let cmd = |op| AuthzCmd { cred: as_user(org_admin), op };
+    let repo_of = |o: AuthzOut| match o {
+        AuthzOut::Repo { repo, .. } => repo,
+        o => panic!("{o:?}"),
+    };
+    let first = repo_of(w.authz_cmd(org, cmd(AuthzOp::CreateRepo { name: x.clone() })).unwrap().out);
+    let other =
+        repo_of(w.authz_cmd(org, cmd(AuthzOp::CreateRepo { name: RepoName::parse("other").unwrap() })).unwrap().out);
+    let retain_until = Timestamp(w.authz(org).now.0 + RETAIN_DELETED_MS);
+    w.authz_cmd(org, cmd(AuthzOp::DeleteRepo { key: x.key(), retain_until })).unwrap();
+    // The bare ops keep 0x12.11's refusal, so a committed `Taken` replays unchanged.
+    assert_eq!(refused(w.authz_cmd(org, cmd(AuthzOp::CreateRepo { name: x.clone() }))), AuthzErr::Taken);
+    let rename = AuthzOp::RenameRepo { from: RepoName::parse("other").unwrap().key(), to: x.clone() };
+    assert_eq!(refused(w.authz_cmd(org, cmd(rename.clone()))), AuthzErr::Taken);
+    // Only a create, fork, rename or transfer reservation may be wrapped.
+    let bad = AuthzOp::FreeingDeleted(Box::new(AuthzOp::DeleteRepo { key: x.key(), retain_until }));
+    assert_eq!(refused(w.authz_cmd(org, cmd(bad))), AuthzErr::BadRecord);
+
+    let free = |op| AuthzOp::FreeingDeleted(Box::new(op));
+    let acked = w.authz_cmd(org, cmd(free(AuthzOp::CreateRepo { name: x.clone() }))).unwrap();
+    let second = repo_of(acked.out);
+    assert_ne!(second, first);
+    let f: AuthzFold = w.authz(org).fresh_leader();
+    assert_eq!(f.resolve(&x.key()), Some((second, true)), "the new repository holds the name");
+    assert_eq!(f.deleted(first), Some(retain_until), "the delete finisher and the purge still read its deadline");
+    assert_eq!(f.deleted_rows().newest_under(&x.key()), Some(first));
+    assert!(
+        events(&mut w, org)
+            .iter()
+            .any(|e| matches!(e, AuthzEvent::DeletedRepo { repo, row: Some(r) } if *repo == first && r.key == x.key())),
+        "the tombstone moved to the by-id row in the create's entry"
+    );
+    // A second freeing create of the same live name is still `Taken`: only `Deleted` is freed.
+    assert_eq!(refused(w.authz_cmd(org, cmd(free(AuthzOp::CreateRepo { name: x.clone() })))), AuthzErr::Taken);
+
+    // GHES restores a deleted repository only under a free name.
+    let undel = AuthzCmd {
+        cred: as_user(site),
+        op: AuthzOp::UndeleteRepo { key: x.key(), repo: first, reason: "deleted by mistake".into() },
+    };
+    assert_eq!(refused(w.authz_cmd(org, undel.clone())), AuthzErr::NameTaken);
+    // The new one renames away; `x` is its `Alias`, which an undelete may overwrite.
+    let away = AuthzOp::RenameRepo { from: x.key(), to: RepoName::parse("y").unwrap() };
+    w.authz_cmd(org, cmd(away)).unwrap();
+    let AuthzOut::Repo { repo: back, .. } = w.authz_cmd(org, undel).unwrap().out else { panic!() };
+    assert_eq!(back, first);
+    let f: AuthzFold = w.authz(org).fresh_leader();
+    assert_eq!(f.resolve(&x.key()), Some((first, true)));
+    assert_eq!(f.deleted(first), None);
+    assert!(f.deleted_rows().repos.is_empty(), "the by-id row dropped with the restore");
+    // A rename into a deleted name, as `FreeingDeleted`.
+    w.authz_cmd(org, cmd(AuthzOp::DeleteRepo { key: RepoName::parse("y").unwrap().key(), retain_until })).unwrap();
+    let into = AuthzOp::RenameRepo { from: RepoName::parse("other").unwrap().key(), to: RepoName::parse("y").unwrap() };
+    assert_eq!(refused(w.authz_cmd(org, cmd(into.clone()))), AuthzErr::Taken);
+    w.authz_cmd(org, cmd(free(into))).unwrap();
+    let f: AuthzFold = w.authz(org).fresh_leader();
+    assert_eq!(f.resolve(&RepoName::parse("y").unwrap().key()), Some((other, true)));
+    assert_eq!(f.deleted(second), Some(retain_until));
+    assert!(replay(&mut w, org) > 10);
 }
 
 fn audit(w: &mut World, who: AccountId, admin: AccountId, on: AccountId, action: &str) -> Result<(), IdentityErr> {

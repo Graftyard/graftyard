@@ -209,7 +209,7 @@ async fn commit(
     {
         op = json!({ "CreateForkPending": op });
     }
-    let cmd = json!({ "cred": cred, "op": op });
+    let cmd = json!({ "cred": cred, "op": crate::ident::freeing_deleted(c, op) });
     let done = match crate::ident::commit_owner(c, ChainId::Authz(owner), owner, cmd).await {
         Ok(d) => d,
         Err(x) => return Ok(Err(x)),
