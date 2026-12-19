@@ -67,11 +67,10 @@ GHES 3.22's rule is that a member without a second factor keeps the membership b
 
 ## Open findings
 
-None is rated high or critical. `decisions/OPEN-QUESTIONS.md`, "Security ratings", rates every open security row; these are the ones this page's credentials and paths leave.
+None is rated high or critical. `decisions/OPEN-QUESTIONS.md`, "Security ratings", rates every open security row; these are the ones this page's credentials and paths leave. The six parsers that take outside bytes (SAML responses, LDAP replies, WebAuthn, `ghs_` tokens, GPG keys and OIDC ID tokens) each ran 24 hours under a fuzzer with no finding (F375, closed; `tests/m8/results/m8-wp3-fuzz.md`).
 
 | Finding | Rating | Row |
 | --- | --- | --- |
-| LDAP's replies, WebAuthn's, `ghs_` tokens, GPG keys and OIDC ID tokens take outside bytes; each has a fuzz target, and the 24 h run has not ended | Medium until the run ends clean | F375 |
 | Failed passwords are limited per address, not per account | Medium: SSO installs take no password, and a second factor still applies | F386 |
 | The step-up WebAuthn challenge repeats within its 5-minute bucket | Low: a replay needs the cookie and a captured assertion | F387 |
 | No route signs out the session in use | Low: another session's revoke and sign-out everywhere end it | F388 |
