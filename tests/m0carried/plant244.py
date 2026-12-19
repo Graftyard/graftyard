@@ -25,7 +25,7 @@ MUTANTS = [
     ("a rule as written is written again", O,
      'Some(i) if same(&rules[i], &want) =>', 'Some(i) if false && same(&rules[i], &want) =>', T),
     ("the check sends no Python agent", O,
-     'ureq::get(&url).set("user-agent", CHECK_AGENT).call()', 'ureq::get(&url).call()', T),
+     'crate::config::edge().get(&url).set("user-agent", CHECK_AGENT).call()', 'crate::config::edge().get(&url).call()', T),
     ("a workers.dev host is not refused", O,
      '    if on_workers_dev(host) {\n        return Err(format!("refused for {host}: {WORKERS_DEV}"));\n    }\n', '', T),
     ("any host ending workers.dev counts", O,

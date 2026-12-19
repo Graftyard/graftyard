@@ -49,7 +49,8 @@ pub fn register(a: &RegisterArgs<'_>) -> Res<()> {
         body["scope"] = json!("owner");
     }
     let url = format!("{}/api/graftyard/v1/repos/{o}/{r}/actions/runners", a.edge.trim_end_matches('/'));
-    let answer: Value = match ureq::post(&url)
+    let answer: Value = match crate::config::edge()
+        .post(&url)
         .set("authorization", &format!("token {}", token.trim()))
         .set("user-agent", "graftyard-cli")
         .send_json(body)

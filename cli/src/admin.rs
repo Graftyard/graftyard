@@ -95,7 +95,8 @@ pub fn undelete_path(target: &str) -> Res<String> {
 pub fn undelete(target: &str, reason: &str, edge: &str, token_file: &Path) -> Res<()> {
     let url = format!("{}{}", edge.trim_end_matches('/'), undelete_path(target)?);
     let token = std::fs::read_to_string(token_file).map_err(|e| format!("{}: {e}", token_file.display()))?;
-    let r = ureq::post(&url)
+    let r = crate::config::edge()
+        .post(&url)
         .set("authorization", &format!("token {}", token.trim()))
         .set("user-agent", "graftyard-cli")
         .send_json(json!({ "reason": reason }));
@@ -145,7 +146,7 @@ pub fn resolve_repo(edge: &str, token: Option<&str>, repo: &str) -> Res<graftyar
         return Err(format!("{repo}: give a repository id or owner/name"));
     };
     let url = format!("{}/api/v3/repos/{owner}/{name}", edge.trim_end_matches('/'));
-    let mut req = ureq::get(&url).set("accept", "application/json").set("user-agent", "graftyard-cli");
+    let mut req = crate::config::edge().get(&url).set("accept", "application/json").set("user-agent", "graftyard-cli");
     if let Some(t) = token {
         req = req.set("authorization", &format!("token {t}"));
     }

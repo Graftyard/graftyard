@@ -459,7 +459,7 @@ impl<'a> Probe<'a> {
         // of the probe's own 401s in a row.
         let mut ok = 0;
         for _ in 0..90 {
-            match ureq::get(&p.url).call() {
+            match crate::config::edge().get(&p.url).call() {
                 Err(ureq::Error::Status(401, _)) => ok += 1,
                 _ => ok = 0,
             }
@@ -486,7 +486,8 @@ impl<'a> Probe<'a> {
         let hint = self.sites.iter().find(|s| s.id == from).expect("known site").region.hint();
         let body =
             json!({ "site": from.0, "hint": hint, "join": { "chain": PROBE_CHAIN, "me": me, "record": record } });
-        let r = ureq::post(&format!("{}/join", self.url))
+        let r = crate::config::edge()
+            .post(&format!("{}/join", self.url))
             .set("authorization", &format!("Bearer {}", self.token))
             .timeout(std::time::Duration::from_secs(180))
             .send_json(body);

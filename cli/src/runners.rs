@@ -321,8 +321,10 @@ fn app_jwt(pem: &str, app: i64, now_s: u64) -> Res<(String, String)> {
 fn app_accepts(spec: &Spec, pem: &str) -> Res<()> {
     let (jwt, spki) = app_jwt(pem, spec.app_id, crate::config::now().0 / 1000)?;
     let url = format!("{}/api/v3/app/hook/config", spec.url.trim_end_matches('/'));
-    let req =
-        ureq::get(&url).set("authorization", &format!("Bearer {jwt}")).set("accept", "application/vnd.github+json");
+    let req = crate::config::edge()
+        .get(&url)
+        .set("authorization", &format!("Bearer {jwt}"))
+        .set("accept", "application/vnd.github+json");
     let (status, text) = match req.call() {
         Ok(r) => (r.status(), String::new()),
         Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),

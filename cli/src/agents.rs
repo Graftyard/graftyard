@@ -394,7 +394,8 @@ pub fn tenant(controller: &str, token_file: &Path, org: &str, owners: &[i64], id
     };
     let token = std::fs::read_to_string(token_file).map_err(|e| format!("{}: {e}", token_file.display()))?;
     let url = format!("{}/_controller/tenant/{org}", controller.trim_end_matches('/'));
-    let answer: Value = match ureq::post(&url).set("x-controller-token", token.trim()).send_string("{}") {
+    let answer: Value = match crate::config::edge().post(&url).set("x-controller-token", token.trim()).send_string("{}")
+    {
         Ok(r) => r.into_json().map_err(|e| format!("POST {url}: {e}"))?,
         Err(ureq::Error::Status(404, _)) => {
             return Err(format!(

@@ -177,6 +177,24 @@ impl InstallToml {
     }
 }
 
+/// Time to open a connection, TLS included, to an install's edge or one of its Workers.
+const EDGE_CONNECT_FOR: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 20 });
+/// Longest silence on an open connection to the edge. A call that keeps answering is not cut off, only one that
+/// stops: LR-8's `install --release` sat 7 minutes on a connection the network had black-holed (F390).
+const EDGE_READ_FOR: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 3 } else { 120 });
+
+/// An agent for calls to an install's edge or its Workers, bounded on connect and on silence. A bare `ureq::get` or
+/// `ureq::post` has neither bound, so a black-holed connection waits for the kernel's retransmit limit.
+pub fn edge_agent() -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new().timeout_connect(EDGE_CONNECT_FOR).timeout_read(EDGE_READ_FOR).timeout_write(EDGE_READ_FOR)
+}
+
+/// The shared `edge_agent`, for one-off calls.
+pub fn edge() -> &'static ureq::Agent {
+    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    A.get_or_init(|| edge_agent().build())
+}
+
 pub fn now() -> Timestamp {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock after 1970").as_millis();
     Timestamp(ms as u64)

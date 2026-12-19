@@ -18,7 +18,7 @@ pub const DEST_SECRET: &str = "PAGER_DEST";
 
 /// Sends `page` to `dest` as `graft-ops`'s pager would.
 fn post(url: &str, body: &Value) -> Res<()> {
-    ureq::post(url).send_json(body.clone()).map(|_| ()).map_err(|e| format!("POST {url}: {e}"))
+    crate::config::edge().post(url).send_json(body.clone()).map(|_| ()).map_err(|e| format!("POST {url}: {e}"))
 }
 
 pub fn init(cf: &Cf, install: &str, store: &str, dest_text: &str, now: u64) -> Res<()> {
@@ -28,7 +28,7 @@ pub fn init(cf: &Cf, install: &str, store: &str, dest_text: &str, now: u64) -> R
     post(&url, &body)?;
     println!("  test page {id} sent; check that it reached the destination");
     if let Some(h) = &dest.heartbeat {
-        ureq::get(h).call().map_err(|e| format!("heartbeat GET {h}: {e}"))?;
+        crate::config::edge().get(h).call().map_err(|e| format!("heartbeat GET {h}: {e}"))?;
         println!("  heartbeat answered; graft-ops calls it every minute, so alert on its silence");
     }
     let comment = "graftyard alerts init: graft-ops' paging destination, JSON";
@@ -66,7 +66,8 @@ pub fn query(account: &str, token: &str, bucket: &str, sql: &str) -> Res<Value> 
     let base =
         std::env::var("GRAFTYARD_BASIN_SQL").unwrap_or_else(|_| "https://api.sql.cloudflarestorage.com/api/v1".into());
     let url = format!("{}/accounts/{account}/basin-sql/query/{bucket}", base.trim_end_matches('/'));
-    let r = ureq::post(&url)
+    let r = crate::config::edge()
+        .post(&url)
         .set("authorization", &format!("Bearer {token}"))
         .send_json(json!({ "query": sql }))
         .map_err(|e| format!("Basin SQL: {e}"))?;

@@ -142,7 +142,8 @@ fn registered_key_signs(edge: &str, host: &str, seed: &[u8; 32], key_path: &Path
     for try_ in 1..=3 {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
         let s = lifeboat::sign(seed, host, graftyard_types::Timestamp(now.as_millis() as u64), "GET", &path);
-        let r = ureq::get(&url)
+        let r = crate::config::edge()
+            .get(&url)
             .set(lifeboat::HOST_HEADER, &s.host)
             .set(lifeboat::AT_HEADER, &s.at.0.to_string())
             .set(lifeboat::SIG_HEADER, &s.sig)
@@ -195,7 +196,8 @@ pub struct EnrollArgs<'a> {
 pub fn enroll(a: EnrollArgs) -> Res<()> {
     let mine = fs::read_to_string(a.token_file).map_err(|e| format!("{}: {e}", a.token_file.display()))?;
     let url = format!("{}/api/graftyard/v1/lifeboat/tokens", a.edge.trim_end_matches('/'));
-    let r = ureq::post(&url)
+    let r = crate::config::edge()
+        .post(&url)
         .set("authorization", &format!("token {}", mine.trim()))
         .set("user-agent", "graftyard-cli")
         .send_json(json!({ "host": a.host }));
@@ -562,7 +564,7 @@ fn feed_chains(feed: &Value) -> Res<u64> {
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?;
     let signed = s3.get(Some("export-state"), &[], now.as_millis() as u64);
-    let mut req = ureq::get(&signed.url);
+    let mut req = crate::config::edge().get(&signed.url);
     for (k, v) in &signed.headers {
         req = req.set(k, v);
     }
@@ -681,7 +683,7 @@ wait -n $gp $wp
 pub fn export(admin: &str, blob: &str, out: &Path) -> Res<(usize, usize, usize)> {
     use graftyard_git::export as ex;
     let get = |url: &str| -> Res<Option<Vec<u8>>> {
-        match ureq::get(url).timeout(std::time::Duration::from_secs(300)).call() {
+        match crate::config::edge().get(url).timeout(std::time::Duration::from_secs(300)).call() {
             Ok(r) => {
                 let mut b = Vec::new();
                 std::io::Read::read_to_end(&mut r.into_reader(), &mut b).map_err(|e| format!("{url}: {e}"))?;

@@ -66,7 +66,8 @@ pub fn read_log(edge: &str, token: &str, chain: ChainId) -> Res<ChainLog> {
     let mut url = format!("{}{EXPORT_PREFIX}/chains/{chain}/entries?from=1&limit=1000", edge.trim_end_matches('/'));
     let mut rows = Vec::new();
     loop {
-        let r = ureq::get(&url)
+        let r = crate::config::edge()
+            .get(&url)
             .set("authorization", &format!("Bearer {token}"))
             .timeout(std::time::Duration::from_secs(120))
             .call()
@@ -134,7 +135,7 @@ pub fn report(network: NetworkId, p: &Plan, buckets: &[(SiteId, String)]) -> Val
 /// to connect is sent again, up to three times in all, since it is idempotent; any other failure stops it, and a rerun
 /// plans again from what is left. Answers how many objects went.
 pub fn delete(s3: &S3, buckets: &[(SiteId, String)], p: &Plan) -> Res<usize> {
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(60)).build();
+    let agent = crate::config::edge_agent().timeout(std::time::Duration::from_secs(60)).build();
     let mut gone = 0;
     for (site, bucket) in buckets {
         let Some(keys) = p.delete.get(site) else { continue };

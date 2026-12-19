@@ -55,7 +55,7 @@ pub fn apply(edge: &str, token_file: &std::path::Path, repo: &str, branch: &str,
     let token = std::fs::read_to_string(token_file).map_err(|e| format!("{}: {e}", token_file.display()))?;
     let auth = format!("token {}", token.trim());
     let url = format!("{}/api/v3/repos/{repo}/branches/{branch}/protection", edge.trim_end_matches('/'));
-    let get = ureq::get(&url).set("authorization", &auth).set("user-agent", "graftyard-cli").call();
+    let get = crate::config::edge().get(&url).set("authorization", &auth).set("user-agent", "graftyard-cli").call();
     let current: Option<Value> = match get {
         Ok(r) => Some(r.into_json().map_err(|e| e.to_string())?),
         Err(ureq::Error::Status(404, _)) => None,

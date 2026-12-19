@@ -144,7 +144,7 @@ fn refusal(url: &str, status: u16, text: &str) -> String {
 /// The issuer's JWKS fetched as a stock Python client: Ok with the number of keys on 200, Err on anything else.
 pub fn check(edge: &str) -> Res<usize> {
     let url = format!("{}{ISSUER_PATH}/.well-known/jwks", edge.trim_end_matches('/'));
-    let (status, text) = match ureq::get(&url).set("user-agent", CHECK_AGENT).call() {
+    let (status, text) = match crate::config::edge().get(&url).set("user-agent", CHECK_AGENT).call() {
         Ok(r) => (r.status(), r.into_string().map_err(|e| e.to_string())?),
         Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
         Err(e) => return Err(format!("GET {url}: {e}")),

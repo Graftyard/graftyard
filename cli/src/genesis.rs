@@ -323,8 +323,11 @@ pub enum Answer {
 /// `POST {edge}/api/graftyard/v1/release/entries` with the entry's stored bytes and no token.
 pub fn post_entry(edge: &str, bytes: &[u8]) -> Res<Answer> {
     let url = format!("{}{ENTRIES_PATH}", edge.trim_end_matches('/'));
-    let r =
-        ureq::post(&url).set("content-type", ENTRY_CONTENT_TYPE).set("accept", "application/json").send_bytes(bytes);
+    let r = crate::config::edge()
+        .post(&url)
+        .set("content-type", ENTRY_CONTENT_TYPE)
+        .set("accept", "application/json")
+        .send_bytes(bytes);
     let (status, text) = match r {
         Ok(r) => (r.status(), r.into_string().map_err(|e| e.to_string())?),
         Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
@@ -365,7 +368,8 @@ pub fn precreate(edge: &str, path: &str, shards: u16, bytes: &[u8]) -> Vec<(u16,
                     let url = format!("{base}{path}?from={from}&count={TOKENS_RANGE}");
                     let mut t = 1;
                     let r = loop {
-                        let r = ureq::post(&url)
+                        let r = crate::config::edge()
+                            .post(&url)
                             .timeout(std::time::Duration::from_secs(600))
                             .set("content-type", ENTRY_CONTENT_TYPE)
                             .send_bytes(bytes);
@@ -1353,6 +1357,23 @@ pub(crate) mod tests {
         }
         let want = [("0", 3), ("16", PRECREATE_TRIES), ("32", 1)].map(|(f, n)| (f.to_string(), n));
         assert_eq!(tries, std::collections::BTreeMap::from(want));
+    }
+
+    /// F390, LR-8's step 8: an entry post on a connection that goes silent fails once the silence passes the read
+    /// bound, so the operator sees an error to rerun on instead of a command that never returns.
+    #[test]
+    fn an_entry_post_on_a_silent_connection_fails_instead_of_hanging() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let held: Vec<_> = l.incoming().take(1).collect();
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            drop(held);
+        });
+        let t = std::time::Instant::now();
+        let e = post_entry(&url, b"entry").unwrap_err();
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "bounded: {:?}", t.elapsed());
+        assert!(e.contains("timed out"), "{e}");
     }
 
     #[test]

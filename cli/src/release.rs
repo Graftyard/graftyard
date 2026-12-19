@@ -624,7 +624,8 @@ pub fn entries(config: &Path, token_file: &Path, edge: Option<&str>, out: &Path)
     let per = graftyard_release::agents::ENTRIES_PER_PAGE;
     let v = collect_entries(|after| {
         let url = format!("{}{ENTRIES_PATH}?after={after}&per_page={per}", edge.trim_end_matches('/'));
-        let r = ureq::get(&url)
+        let r = crate::config::edge()
+            .get(&url)
             .set("authorization", &format!("Bearer {}", token.trim()))
             .set("user-agent", "graftyard-cli")
             .call();

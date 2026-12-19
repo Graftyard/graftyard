@@ -193,7 +193,7 @@ pub fn send(config: &Path, o: &SendOpts) -> Res<()> {
     let digest = file.digest().hex();
     let edge = o.edge.map(String::from).unwrap_or_else(|| format!("https://{}", t.zone));
     let url = format!("{}{IMPORT_PATH}", edge.trim_end_matches('/'));
-    let agent = ureq::AgentBuilder::new().timeout(CALL_FOR).build();
+    let agent = crate::config::edge_agent().timeout(CALL_FOR).build();
     let out_path = o.out.map(Path::to_path_buf).unwrap_or_else(|| o.file.with_extension("sent.json"));
     check_earlier(&out_path, &digest, file.issued.0)?;
     let mut placed = serde_json::Map::new();
