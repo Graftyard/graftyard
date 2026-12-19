@@ -676,4 +676,4 @@ One occurrence is not a claim and has no row: `design/SHARED.md`, "Read this fir
 | Release and operations | 96 | 50 | 9 | 37 |
 | Agents | 60 | 31 | 0 | 29 |
 | Costs | 13 | 6 | 1 | 6 |
-| Total | 551 | 283 | 27 | 241 |
+| Total | 551 | 284 | 26 | 241 |
