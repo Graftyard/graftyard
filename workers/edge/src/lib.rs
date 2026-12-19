@@ -74,6 +74,7 @@ mod hooks;
 mod hosted;
 mod ident;
 mod import;
+mod installs;
 mod keys;
 mod ldap;
 mod lifeboat;

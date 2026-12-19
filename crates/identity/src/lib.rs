@@ -219,8 +219,10 @@ pub const AUTHZ_FORMAT_V32: Format = Format { family: 0x12, version: 32 };
 /// holds, so committed history replays unchanged (`decisions/DECISIONS.md`, "`app-page`"). Read and enabled on the
 /// same terms as version 2.
 pub const AUTHZ_FORMAT_V33: Format = Format { family: 0x12, version: 33 };
-/// Reserved for F62 group 7, the installations settings (M8-WP4, 2026-12-19): no op takes it and no member reads it
-/// until that group lands, so `workers/site/formats.txt` does not list it yet.
+/// F62 group 7: `AuthzOp::InstallApp`, the installations settings page's install and repository edits, `Install` with
+/// GHES's owner-side refusals (a private App off its owner, a second installation of one App). Its refusals are its own
+/// op's, which no entry before it holds, so committed history replays unchanged (`decisions/DECISIONS.md`,
+/// "`install-page`"). Read and enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V34: Format = Format { family: 0x12, version: 34 };
 /// Reserved for F404, the `Authz` family's `Archived`, which archives and truncates its log by `LOG_KEEP` (M8-WP10,
 /// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it

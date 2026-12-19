@@ -807,3 +807,99 @@ fn an_apps_page_facts_and_keys_follow_its_record_and_the_chain_replays() {
     assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(rec)))), AuthzErr::NoApp);
     assert!(replay(&mut w, org) > 10);
 }
+
+/// F62 group 7 (Authz 0x12.34, DECISIONS "`install-page`"): the installations page's `InstallApp` installs a public App
+/// on another account and a private one only on its owner, once per account; it changes an installation's
+/// repositories as `Install` does, with a narrowing moving `not_before`. Today's history, an operator's `Install` of the
+/// same App, stays valid, and the whole chain then verifies on a fresh follower.
+#[test]
+fn an_installation_from_the_page_follows_ghes_and_the_chain_replays() {
+    use graftyard_identity::{
+        Access, AppRecord, InstallationId, InstallationRow, NamesOut, PermissionSet, RepoScope, manifest,
+    };
+    let Install { mut w, org, org_admin, user, .. } = install();
+    // Two Apps of the org: one public, one private.
+    let app = |w: &mut World, name: &str, public: bool| {
+        let m = manifest::parse(&serde_json::json!({ "name": name, "url": "https://ci.example", "public": public,
+            "default_permissions": { "contents": "read", "issues": "write" } }))
+        .unwrap();
+        let chain = ChainId::Names(name_shard(&NameKey::AppSlug(m.slug.clone())));
+        let claim = NamesCmd { cred: as_user(org_admin), op: NamesOp::ClaimSlug { slug: m.slug.clone(), owner: org } };
+        let NamesOut::App(id) = w.names_cmd(chain, claim).unwrap().out else { panic!("an App id") };
+        for s in manifest::registration(&m, org, as_user(org_admin), id, manifest::code_hash(name)) {
+            w.step(s);
+        }
+        let rec: AppRecord = w.authz(org).fresh_leader().app(id).unwrap().clone();
+        (id, rec)
+    };
+    let (public, pub_rec) = app(&mut w, "Pub Bot", true);
+    let (private, priv_rec) = app(&mut w, "Priv Bot", false);
+    assert!(pub_rec.public && !priv_rec.public);
+    let repo = |w: &mut World, owner: AccountId, by: AccountId, n: &str| {
+        let op = AuthzOp::CreateRepo { name: RepoName::parse(n).unwrap() };
+        match w.authz_cmd(owner, AuthzCmd { cred: as_user(by), op }).unwrap().out {
+            AuthzOut::Repo { repo, .. } => repo,
+            o => panic!("{o:?}"),
+        }
+    };
+    let (u1, u2) = (repo(&mut w, user, user, "one"), repo(&mut w, user, user, "two"));
+    let route = |w: &mut World, id: InstallationId, app, owner: AccountId, by: AccountId| {
+        let op = NamesOp::RegisterInstallation { id, app, owner };
+        w.names_cmd(ChainId::Names(name_shard(&NameKey::Installation(id))), NamesCmd { cred: as_user(by), op })
+    };
+    let row =
+        |app, repos, permissions: &PermissionSet| InstallationRow { app, repos, permissions: permissions.clone() };
+    let page = |by: AccountId, id, row, app_owner| AuthzCmd {
+        cred: as_user(by),
+        op: AuthzOp::InstallApp { id, row, app_owner },
+    };
+    let id = |n: u16| InstallationId(graftyard_types::DbId::pack(0, 77, n).unwrap());
+
+    // Today's history: an operator's `Install` of the public App on the org itself.
+    route(&mut w, id(1), public, org, org_admin).unwrap();
+    let op = AuthzOp::Install { id: id(1), row: row(public, RepoScope::All, &pub_rec.permissions), app_owner: org };
+    w.authz_cmd(org, AuthzCmd { cred: OPS, op }).unwrap();
+
+    // The user installs the public App on itself, on selected repositories.
+    route(&mut w, id(2), public, user, user).unwrap();
+    let one = RepoScope::Selected(smallvec::smallvec![u1]);
+    w.authz_cmd(user, page(user, id(2), row(public, one, &pub_rec.permissions), org)).unwrap();
+    // The private App is not the user's to install.
+    route(&mut w, id(3), private, user, user).unwrap();
+    let r = refused(w.authz_cmd(user, page(user, id(3), row(private, RepoScope::All, &priv_rec.permissions), org)));
+    assert_eq!(r, AuthzErr::NotOwnApp, "a private App off its owner");
+    // Nor is a second installation of the public App, under another id.
+    route(&mut w, id(4), public, user, user).unwrap();
+    let r = refused(w.authz_cmd(user, page(user, id(4), row(public, RepoScope::All, &pub_rec.permissions), org)));
+    assert_eq!(r, AuthzErr::Taken, "one installation per App and account");
+    // The org's admin installs the private App on the org; another user may not install on the org.
+    route(&mut w, id(5), private, org, org_admin).unwrap();
+    let r = refused(w.authz_cmd(org, page(user, id(5), row(private, RepoScope::All, &priv_rec.permissions), org)));
+    assert_eq!(r, AuthzErr::Forbidden, "not an admin of the org");
+    w.authz_cmd(org, page(org_admin, id(5), row(private, RepoScope::All, &priv_rec.permissions), org)).unwrap();
+    // More than the App asks for is refused, as `Install` refuses it.
+    let mut wide = pub_rec.permissions.clone();
+    wide.0.insert("administration".into(), Access::Write);
+    w.authz(user).advance(5_000);
+    let r = refused(w.authz_cmd(user, page(user, id(2), row(public, RepoScope::All, &wide), org)));
+    assert_eq!(r, AuthzErr::BadRecord);
+
+    // Repository edits: widening keeps `not_before`, narrowing moves it.
+    let before = w.authz(user).fresh_leader().installation(id(2)).unwrap().not_before;
+    let both = RepoScope::Selected(smallvec::smallvec![u1, u2]);
+    w.authz_cmd(user, page(user, id(2), row(public, both, &pub_rec.permissions), org)).unwrap();
+    assert_eq!(w.authz(user).fresh_leader().installation(id(2)).unwrap().not_before, before, "a widening");
+    w.authz(user).advance(5_000);
+    let two = RepoScope::Selected(smallvec::smallvec![u2]);
+    w.authz_cmd(user, page(user, id(2), row(public, two.clone(), &pub_rec.permissions), org)).unwrap();
+    let st = w.authz(user).fresh_leader().installation(id(2)).unwrap().clone();
+    assert!(st.not_before > before, "a narrowing moves not_before");
+    assert_eq!(st.row.unwrap().repos, two);
+    // The uninstall, and then the App installs again under a new id.
+    w.authz_cmd(user, AuthzCmd { cred: as_user(user), op: AuthzOp::Uninstall { id: id(2) } }).unwrap();
+    w.authz_cmd(user, page(user, id(4), row(public, RepoScope::All, &pub_rec.permissions), org)).unwrap();
+
+    for owner in [org, user] {
+        assert!(replay(&mut w, owner) > 5);
+    }
+}
