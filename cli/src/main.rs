@@ -382,7 +382,7 @@ enum ImportCmd {
         /// Send only the requests before this position.
         #[arg(long)]
         to: Option<usize>,
-        /// Where each request's answer goes (default: <file>.sent.json beside it).
+        /// Where each request's answer goes (default: beside it, `.json` replaced by `.sent.json`, as `claims.sent.json`).
         #[arg(long)]
         out: Option<PathBuf>,
     },

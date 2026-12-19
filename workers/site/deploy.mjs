@@ -45,10 +45,11 @@
 // A run without `--ssh` lists the account's Spectrum apps first and refuses while one has this install as its Worker
 // origin, since the new versions would turn SSH off on that hostname; `--ssh-off` turns it off on purpose
 // (`sshguard.mjs`).
-// `--oidc <store id>` binds that store's `ACTIONS_OIDC_KEY_A` and `ACTIONS_OIDC_KEY_B` by the same names: both slots of
-// `ActionsOidcKey`, the RSA-2048 PKCS#8 key Actions ID tokens are signed under (src/actions/oidc.rs), which
-// deploy/actions-oidc/oidckey.mjs writes. The slot signed under is the `Release` view's, so a rotation is no site day:
-// write the idle slot, then the customer's `Rotate`.
+// `--oidc <store id>[/<secret prefix>]` binds that store's `<secret prefix>ACTIONS_OIDC_KEY_A` and `_B` as
+// `ACTIONS_OIDC_KEY_A` and `_B`: both slots of `ActionsOidcKey`, the RSA-2048 PKCS#8 key Actions ID tokens are signed
+// under (src/actions/oidc.rs), which `deploy/actions-oidc/oidckey.mjs --prefix <secret prefix>` writes. Give the
+// install's script prefix, so two installs in one account's store never share a key (C25). The slot signed under is
+// the `Release` view's, so a rotation is no site day: write the idle slot, then the customer's `Rotate`.
 // `--insights <store id>[/<secret name>]` turns the `Insights` consumer on (AM4-WP2, src/insights.rs): every site gets
 // `GRAFTYARD_INSIGHTS=1` and `GRAFTYARD_EDGE_ORIGIN` from `--edge-origin`, the origin it posts `InsightVerdict` rows
 // and mints installation tokens at, and binds that store's secret (default `INSIGHTS_APP_KEY_A`; with apps init's
@@ -76,7 +77,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { refuseSshOff } from "./sshguard.mjs";
+import { oidcBindings, refuseSshOff } from "./sshguard.mjs";
 import { refuseSealed } from "./installguard.mjs";
 import { unbundled } from "./modules.mjs";
 import { migrations } from "./migrations.mjs";
@@ -120,6 +121,7 @@ const runKey = rki >= 0 ? flags[rki + 1].split("/") : null;
 const flagValue = (name) => (flags.indexOf(name) >= 0 ? flags[flags.indexOf(name) + 1] : null);
 const sshStore = flagValue("--ssh");
 const oidcStore = flagValue("--oidc");
+const oidcSecrets = oidcStore ? oidcBindings(oidcStore) : [];
 const sshImage = flagValue("--ssh-image");
 const edgeScript = flagValue("--edge");
 if (sshStore && !edgeScript) throw new Error("--ssh needs --edge <edge script>, which the SSH front's git requests go to");
@@ -229,7 +231,7 @@ function config(site, targets, own = true, phase1 = false) {
       ...(runKey ? [{ binding: "RUN_SERVICE_KEY", store_id: runKey[0], secret_name: runKey[1] }] : []),
       ...(ringKey ? [{ binding: "RING_KEY", store_id: ringKey[0], secret_name: ringKey[1] }] : []),
       ...(sshStore ? ["SSH_HOST_KEY_A", "SSH_HOST_KEY_B"].map((n) => ({ binding: n, store_id: sshStore, secret_name: n })) : []),
-      ...(oidcStore ? ["ACTIONS_OIDC_KEY_A", "ACTIONS_OIDC_KEY_B"].map((n) => ({ binding: n, store_id: oidcStore, secret_name: n })) : []),
+      ...oidcSecrets,
       ...(insightsStore ? [{ binding: "INSIGHTS_APP_KEY_A", store_id: insightsStore, secret_name: insightsSecret }] : []),
     ] } : {}),
     ...(emailSecrets ? { send_email: [{ name: "EMAIL" }] } : {}),

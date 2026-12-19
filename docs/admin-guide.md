@@ -420,7 +420,7 @@ pages and waits for your `Abort`.
 | `DeployToken`, `ReadToken` | A new account-owned token in the dashboard |
 | `MintWrapKey` | `graftyard mint-key rotate --kid <current + 1> --secret-out <file>`, then `graftyard mint-key step` to learn when to switch and retire. Send each request file it writes with `graftyard import send` |
 | `SshHostKeys` | `node deploy/ssh-front/hostkeys.mjs <store id> <A or B> <public JSON> --sites sites.json` |
-| `ActionsOidcKey` | `node deploy/actions-oidc/oidckey.mjs <store id> <A or B> --sites sites.json --active <A or B>` |
+| `ActionsOidcKey` | `node deploy/actions-oidc/oidckey.mjs <store id> <A or B> --sites sites.json --prefix <prefix> --active <A or B>`, with the prefix step 4 of the install used (none for an install whose `--oidc` named no prefix) |
 | `SecretsWrapKey` | A new 32-byte key in the idle slot |
 | `AgentsAppKey`, `WorkspaceAppKey` | `graftyard agents rotate --app <graftyard-agent or graftyard-workspace> --app-id <id>`, then commit its `PutApp` |
 | `McpAppKey`, `McpClientSecret`, `InsightsAppKey` | **Gap:** DESIGN names `graftyard apps rotate`, which is not built yet (`build/BUILD-PLAN.md`, M8-WP12) |

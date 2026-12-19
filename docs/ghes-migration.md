@@ -54,7 +54,7 @@ trial import of a copy of each repository and check it before you move anyone.
   credential (`decisions/DECISIONS.md`, "`import-route`").
 - `default_placement` in `install.toml`, which the accounts stage needs whenever it creates an account. Write it with
   `graftyard placement set default tri --sites <site,site,site>`, naming the install's sites by letter, id, or
-  script.
+  script. On an evaluation install, `graftyard placement set default solo --sites 0`.
 - The archive: the `tar.gz` that `ghe-migrator export` writes, with `repositories/<owner>/<repo>.git` as a bare
   repository. To carry LFS objects, run `git lfs fetch --all` in that bare repository before you pack the archive;
   `ghe-migrator` does not export them.
@@ -65,7 +65,8 @@ trial import of a copy of each repository and check it before you move anyone.
 
 Each `graftyard import ghes` run writes the next stage's request file into `import/` (`--out`), from what you give it.
 Each `graftyard import send <file> --key customer.key` signs one file on your machine and sends it to the edge's
-import route, its attachments first, then its requests in order. Answers go to `<file>.sent.json`. Sign and send each
+import route, its attachments first, then its requests in order. Answers go beside the file, `.json` replaced by
+`.sent.json` (`import/claims.json`'s to `import/claims.sent.json`). Sign and send each
 file within 24 hours. A rerun after any failure joins what already committed, so rerunning is always safe.
 
 1. **Map the accounts that already exist.** Write `accounts.json` as `{"<login>": <account id>}` for archive users and
@@ -78,7 +79,7 @@ file within 24 hours. A rerun after any failure joins what already committed, so
    graftyard import send import/claims.json --key customer.key
    ```
 
-   Each request's answer in `import/claims.json.sent.json` holds the new account id (`{"ok": {"out": {"Account":
+   Each request's answer in `import/claims.sent.json` holds the new account id (`{"ok": {"out": {"Account":
    <id>}}}`). Write them as `claimed.json`, `{"<login in lower case>": <id>}`. If every account already exists, this
    stage is skipped.
 
@@ -90,8 +91,22 @@ file within 24 hours. A rerun after any failure joins what already committed, so
    graftyard import send import/accounts.json --key customer.key
    ```
 
-   The last request, `CreateRepoWith`, answers the new repository's id. If the repository already exists here, it
-   answers `Taken`; use the existing repository's id.
+   The last request, `CreateRepoWith`, answers the new repository's id (`{"ok": {"out": {"Repo": {"repo": <id>,
+   ...}}}}`, the last answer in `import/accounts.sent.json`). The repository is usable only once the audit finisher
+   has written its owner row and first settings, about a minute later, and the finisher runs only once formats 16.3,
+   17.3 and 18.4 are enabled. Until then step 4's uploads answer 503 "has no RepoOwner row". Without those formats,
+   or on an evaluation install, create the empty repository first instead:
+
+   ```
+   graftyard import send import/accounts.json --key customer.key --to <position of CreateRepoWith>
+   gh api -X POST orgs/<owner>/repos -f name=<repo> -F private=true      # as an admin of the owner org
+   graftyard import send import/accounts.json --key customer.key
+   ```
+
+   The first send stops before the create, which makes the archive's org admins admins here. The create through the
+   API writes the owner row in the same request. The second send joins what committed and the create answers
+   `Taken`; use the id the API returned. A user-owned repository is created the same way by that user, with `gh api
+   -X POST user/repos`.
 
 4. **The owner's teams and the repository's records.**
 
@@ -127,6 +142,16 @@ Before you tell anyone to move, compare against GHES:
 - No Actions run started and no webhook delivered for the imported records.
 
 Report any record that does not match as a finding against F253, with the archive's record if you can share it.
+
+## A trial on an evaluation install
+
+The steps above ran end to end on an evaluation install on one machine, against a synthetic archive
+(`tests/m8/ghesdocs/run.sh`): the first site admin from the [admin guide](admin-guide.md), "The first site admin",
+then steps 1 to 5, then every check above that reads the install. An evaluation install cannot enable formats after
+it starts (`release enable-formats` refuses, since no site reports a release), so pass the import's formats to
+`graftyard evaluation bundle --formats` with the rest of the release's list, and create the repository first as in
+step 3. A trial there shows how your archive maps, at no cost, before you import into a production install. It does
+not settle F253: that needs a real `ghe-migrator` export.
 
 ## Optional: the REST migrations export
 

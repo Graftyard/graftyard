@@ -68,6 +68,16 @@ export async function refuseForeignHostKey(api, account, { store, secret, siteSc
   }
 }
 
+// The `ActionsOidcKey` slots' Secrets Store bindings for `deploy.mjs --oidc <store id>[/<secret prefix>]`: the binding
+// names are the ones the site reads (`src/actions/oidc.rs`, `SLOT_BINDINGS`), and the secret names carry the prefix,
+// so each install in one account and store owns its own pair (`deploy/actions-oidc/oidckey.mjs --prefix`; C25).
+export function oidcBindings(flag) {
+  const i = flag.indexOf("/");
+  const [store, prefix] = i < 0 ? [flag, ""] : [flag.slice(0, i), flag.slice(i + 1)];
+  if (!store || !/^[A-Za-z0-9_-]*$/.test(prefix)) throw new Error(`--oidc ${flag}: want <store id> or <store id>/<secret prefix>`);
+  return ["A", "B"].map((s) => ({ binding: `ACTIONS_OIDC_KEY_${s}`, store_id: store, secret_name: `${prefix}ACTIONS_OIDC_KEY_${s}` }));
+}
+
 export async function cfApi(path) {
   const r = await fetch(`https://api.cloudflare.com/client/v4/${path}`, {
     headers: { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` },

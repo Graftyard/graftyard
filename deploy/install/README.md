@@ -118,9 +118,11 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
    --export-bucket <export bucket> --var GRAFTYARD_HOST=<host> --run-key <store id>/<prefix>run-service-key
    --ssh-off`, with `--ssh` instead of `--ssh-off` as the install uses SSH. For Actions ID tokens (`id-token: write`,
    cloud OIDC), first write both `ActionsOidcKey` slots with `node deploy/actions-oidc/oidckey.mjs <store id> A
-   --sites sites.json` and again with `B --active A`, then add `--oidc <store id>`; the binding is final once sealed,
-   so an install that may ever want OIDC adds it now. The slot secrets are named `ACTIONS_OIDC_KEY_A` and `_B` with no
-   prefix, so one account holds one install's (`decisions/OPEN-QUESTIONS.md`, C25). Terraform already created
+   --sites sites.json --prefix <prefix>` and again with `B --active A`, then add `--oidc <store id>/<prefix>`; the
+   binding is final once sealed, so an install that may ever want OIDC adds it now. `<prefix>` is your script prefix,
+   such as `graft-`: the secrets are `<prefix>ACTIONS_OIDC_KEY_A` and `_B`, which the sites bind as
+   `ACTIONS_OIDC_KEY_A` and `_B`, so each install in the account's one store owns its own pair
+   (`decisions/OPEN-QUESTIONS.md`, C25). `oidckey.mjs` refuses a name another install's scripts bind. Terraform already created
    the buckets, queues and the `expire7` rule, so the deploy tool finds them. It builds the site again, so it can
    take a few minutes. `graft-ops` does not exist yet, so after step 6 run the same command again with `--ops
    <graft-ops>` added. Every variable and binding here is final once sealed; see "What the seal checks".
@@ -289,7 +291,7 @@ container's `SHARD_INSTANCE` (OPEN-QUESTIONS F337 (c)).
 `design/SHARED.md`, `rest:migrations`). Send each with `graftyard import send <file> --key <customer key>`, which
 signs it on your machine and commits it through the edge's import route, the files its steps name first
 (`decisions/DECISIONS.md`, "`import-route`"). Sign and send each file within 24 hours; a rerun after a failure joins
-the requests already committed. Record the claims' answers from `claims.json.sent.json` as the `--claimed` file, and
+the requests already committed. Record the claims' answers from `claims.sent.json` as the `--claimed` file, and
 the repository's id from the accounts stage's create as `--repo`. An attachment whose file the archive lacks is
 left out and listed with the record that named it; pass `--strict` to refuse the import instead. Its third stage also writes `reissue.json`: each imported user's login, account id, whether the import created the
 account, and the emails the archive holds. The archive carries no working secret, so after the import, send every

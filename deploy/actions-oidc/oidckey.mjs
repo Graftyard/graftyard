@@ -1,13 +1,16 @@
 // An `ActionsOidcKey` slot (design/DESIGN.md, "Install operations", Rotation runbook; decisions/DECISIONS.md,
 // "`actions-oidc`"). Draws one RSA-2048 key with openssl, writes it as PEM PKCS#8 to the Secrets Store secret
-// `ACTIONS_OIDC_KEY_<slot>` (the site deploy's `--oidc <store id>` binds both slots), and prints the slot's `kid`, the
-// RFC 7638 thumbprint the JWKS lists it under. The private key never touches disk outside a 0700 temporary folder
-// that is removed before exit, and goes to curl on stdin, never argv. Usage:
-//   node deploy/actions-oidc/oidckey.mjs <store id> <slot A|B> --sites <sites.json>
-// `--sites` names the install's site scripts. The secret names carry no install prefix and test installs share one
-// account and store, so the script refuses when any other script binds the slot's secret, as hostkeys.mjs does
-// (workers/site/sshguard.mjs, `refuseForeignHostKey`; decisions/OPEN-QUESTIONS.md, R60). It also refuses to write the
-// slot the `--active <A|B>` flag names, so a rotation never replaces the key tokens are being signed under.
+// `<prefix>ACTIONS_OIDC_KEY_<slot>` (the site deploy's `--oidc <store id>/<prefix>` binds both slots under the names
+// the site reads), and prints the slot's `kid`, the RFC 7638 thumbprint the JWKS lists it under. The private key never
+// touches disk outside a 0700 temporary folder that is removed before exit, and goes to curl on stdin, never argv.
+// Usage:
+//   node deploy/actions-oidc/oidckey.mjs <store id> <slot A|B> --sites <sites.json> --prefix <prefix> [--active <A|B>]
+// `--sites` names the install's site scripts. `--prefix` is the install's script prefix, such as `graft-m8lr9-`, so
+// each install in one account's one store owns its own pair (decisions/OPEN-QUESTIONS.md, C25); without it the names
+// carry no prefix, as installs before it bound them. Either way the script refuses when any script outside `--sites`
+// binds the secret it would write, as hostkeys.mjs does (workers/site/sshguard.mjs, `refuseForeignHostKey`;
+// decisions/OPEN-QUESTIONS.md, R60). It also refuses to write the slot the `--active <A|B>` flag names, so a rotation
+// never replaces the key tokens are being signed under.
 // Rotation, with no new script version: write the idle slot with this script, then commit the customer's
 // `Rotate { ActionsOidcKey, slot }`; graft-ops probes every site's `/oidc_slots` for the new kid, waits
 // `OIDC_PUBLISHED_FOR`, then switches. Needs CLOUDFLARE_API_TOKEN (Secrets Store edit) and CLOUDFLARE_ACCOUNT_ID.
@@ -16,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cfApi, refuseForeignHostKey } from "../../workers/site/sshguard.mjs";
+import { cfApi, oidcBindings, refuseForeignHostKey } from "../../workers/site/sshguard.mjs";
 
 const args = process.argv.slice(2);
 const take = (flag) => {
@@ -25,12 +28,14 @@ const take = (flag) => {
 };
 const sitesPath = take("--sites");
 const active = take("--active");
+const prefix = take("--prefix") ?? "";
 const [store, slot] = args;
 if (!store || !["A", "B"].includes(slot) || !sitesPath) {
-  throw new Error("usage: oidckey.mjs <store id> <A|B> --sites <sites.json> [--active <A|B>]");
+  throw new Error("usage: oidckey.mjs <store id> <A|B> --sites <sites.json> --prefix <prefix> [--active <A|B>]");
 }
 if (active === slot) throw new Error(`slot ${slot} is the active slot; write the idle one`);
-const name = `ACTIONS_OIDC_KEY_${slot}`;
+// The same name `deploy.mjs --oidc <store id>/<prefix>` binds as `ACTIONS_OIDC_KEY_<slot>`.
+const name = oidcBindings(`${store}/${prefix}`)[slot === "A" ? 0 : 1].secret_name;
 const siteScripts = JSON.parse(readFileSync(sitesPath, "utf8")).map((s) => s.script);
 await refuseForeignHostKey(cfApi, process.env.CLOUDFLARE_ACCOUNT_ID, { store, secret: name, siteScripts });
 
