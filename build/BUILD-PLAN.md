@@ -2585,6 +2585,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 
 **Build.** F343 (graft-m3f's export feed stopped silently for six days) with its watchdog shown paging on a hosted install, F352 (a chain unrestorable after inline GC with no later snapshot), F356 (lifeboatbed's check 4 fails on every run, so the bed cannot catch a regression in the backup path), and a restore drill on the production install once M8-WP9 has one.
 
+**Status (2026-12-19).** F352, F356 and F343 are closed. LR-5's first half passed on graft-m3f. With no cron, a held feed paged `export feed stopped` at 128 s, and the page reached the pager's destination at 214 s, inside 5 minutes. The feed resumed on release. The page was also delivered a second time 60 s later, F296's at-least-once delivery (`tests/m8/results/m8-wp5-lr5-m3f.md`). The drill on the production install waits for M8-WP9.
+
 | Row | Measurement | Pass | Fail |
 | --- | --- | --- | --- |
 | LR-5 | A stopped feed on a hosted test install, then the drill on the production install | The stop pages within its bound, and the drill restores every chain byte for byte | Any silent stop or lost chain |

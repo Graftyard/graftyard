@@ -1,6 +1,6 @@
 # M8-WP5: LR-5's first half on graft-m3f, a stopped feed that pages
 
-**Plan only: nothing here has run. It waits for the lead's GO.**
+**Ran on 2026-12-19 on the lead's GO: `m8-wp5-lr5-m3f.md` has the result. The page reached the destination at 214 s, inside 5 minutes. The destination was a hook Worker on the runner account, not a webhook.site bin, after F394.**
 
 Run it on graft-m3f, about $0.20, with a $1 stop. Hold m3f's export feed on purpose and show that the `feed-watchdog` page reaches the pager destination within its bound. m3f already has the feed, the export bucket and a test-faults edge with `/_bed/feed`. It needs a `PAGES` binding on its sites and a pager on `graft-m3f-ops`. m2b has `PAGES` but no export bucket since vault13's teardown, so on m2b the bucket, the feed variables and the same ops pager would all be new.
 

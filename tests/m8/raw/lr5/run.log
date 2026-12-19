@@ -1,0 +1,89 @@
+06:06:51 start 2026-12-19T06:06:51Z head 05c41ffb9; stop $1; hard stop 07:06:51Z
+06:06:53 gate state: spend 0.0 since 2026-12-19T06:06:51Z; 0 min in
+06:06:53 {"script":"graft-m3f-site-a","created_on":"2026-12-18T22:24:39.703187Z","versions":["8f357771 100"]} crons []
+06:06:53 {"script":"graft-m3f-site-b","created_on":"2026-12-18T22:24:48.753282Z","versions":["f4c8d942 100"]} crons []
+06:06:54 {"script":"graft-m3f-site-c","created_on":"2026-12-18T22:24:58.009448Z","versions":["57df5259 100"]} crons []
+06:06:54 {"script":"graft-m3f-edge","created_on":"2026-12-18T22:29:10.533238Z","versions":["6197f321 100"]} crons []
+06:06:55 {"script":"graft-m3f-tools-edge","created_on":"2026-12-18T22:29:15.820191Z","versions":["991c0119 100"]} crons []
+06:06:55 {"script":"graft-m3f-ops","created_on":"2026-11-25T01:05:07.579496Z","versions":["3ed6e453 100"]} crons []
+06:06:55 ops prior version 3ed6e453
+06:06:58 export newest {}
+06:06:59 hold now: {"held":false,"hold":0}
+06:07:01 gate hook: spend 0.0 since 2026-12-19T06:06:51Z; 0 min in
+06:07:05 hook deploy exit 0
+06:07:08 hook probe HTTP 200
+06:07:10 gate pager: spend 0.0 since 2026-12-19T06:06:51Z; 0 min in
+06:07:11 mint graft-m3f-lr5-read: {"ok":true,"errors":[]}
+06:07:14 {"secret":"graft-m3f-lr5-read-token","ok":true,"errors":[]}
+06:07:18 {"secret":"graft-m3f-lr5-pager-dest","ok":true,"errors":[]}
+06:07:21 {"secret":"graft-m3f-lr5-trip","ok":true,"errors":[]}
+06:07:39 ops deploy exit 0: Current Version ID: 7cd5dbc0-60bc-4ba9-aa8f-e6a78a6b4468 
+06:07:41 ops now {"script":"graft-m3f-ops","created_on":"2026-12-19T06:07:41.269648Z","versions":["7cd5dbc0 100"]} crons ["* * * * *"] vars [{"name":"OPS_EXEC_EVERY_MIN","v":"104729"},{"name":"PAGER_DEST","v":"graft-m3f-lr5-pager-dest"},{"name":"PAGES","v":"graft_m3f_pages"},{"name":"PAGES_DATASET","v":"graft_m3f_pages"},{"name":"READ_TOKEN","v":"graft-m3f-lr5-read-token"}]
+06:07:44 gate site: spend 0.0 since 2026-12-19T06:06:51Z; 0 min in
+06:08:40 site deploy exit 0: Current Version ID: 19e7f1b7-1bd7-4995-a82c-3184d27ede64 Current Version ID: 36d73dd6-aaca-4240-98b9-a52aada260c6 Current Version ID: 3bfa7383-cb32-43f2-bbc8-16b0095c14ba Current Version ID: 4c1420b8-193d-4661-b848-d85fd1743dd8 Current Version ID: fe6f39da-0c30-4b19-b605-f6e6ce35e4bb Current Version ID: 4b1fb297-98db-4a35-8a01-9ba03486f6fe 
+06:08:53 {"script":"graft-m3f-site-a","created_on":"2026-12-19T06:08:23.984825Z","versions":["4c1420b8 100"]} crons [] bindings added ["PAGES"] removed []
+06:08:55 {"script":"graft-m3f-site-b","created_on":"2026-12-19T06:08:32.209088Z","versions":["fe6f39da 100"]} crons [] bindings added ["PAGES"] removed []
+06:08:56 {"script":"graft-m3f-site-c","created_on":"2026-12-19T06:08:40.694061Z","versions":["4b1fb297 100"]} crons [] bindings added ["PAGES"] removed []
+06:08:58 gate row: spend 0.0 since 2026-12-19T06:06:51Z; 2 min in
+06:09:17 write live1: HTTP 404 issue Not Found
+06:09:49 export object {"key":"export/000029961009/0000000000","last_modified":"2026-12-19T06:09:51.930Z"}, 38 s after the write
+06:09:51 gate hold: spend 0.0 since 2026-12-19T06:06:51Z; 3 min in
+06:10:03 HOLD at 06:10:03Z: {"held":true,"hold":1}
+06:10:33 watch +30 s: site lines 0 hook pages 0 heartbeats 0
+06:11:03 watch +60 s: site lines 0 hook pages 0 heartbeats 0
+06:11:33 watch +90 s: site lines 0 hook pages 0 heartbeats 0
+06:12:03 watch +120 s: site lines 0 hook pages 0 heartbeats 0
+06:12:33 watch +150 s: site lines 1 hook pages 0 heartbeats 0
+06:13:03 watch +180 s: site lines 1 hook pages 0 heartbeats 0
+06:13:33 watch +210 s: site lines 1 hook pages 0 heartbeats 0
+06:14:03 watch +240 s: site lines 1 hook pages 1 heartbeats 1
+06:14:33 watch +270 s: site lines 1 hook pages 1 heartbeats 1
+06:15:03 watch +300 s: site lines 1 hook pages 2 heartbeats 2
+06:15:33 watch +330 s: site lines 1 hook pages 2 heartbeats 2
+06:16:03 watch +360 s: site lines 1 hook pages 2 heartbeats 3
+06:16:03 RELEASE at 06:16:03Z: {"held":false,"hold":0}
+06:16:25 write resume1: HTTP 404 issue Not Found
+06:16:57 export object {"key":"export/000029961016/0000000000","last_modified":"2026-12-19T06:16:55.278Z"}, 32 s after the write
+06:16:57 RESUME pass
+06:17:17 site +-58 s: export feed idle reports=2583 probed=2/2 recovered=0
+06:17:17 site +-42 s: export feed idle reports=2583 probed=2/2 recovered=0
+06:17:17 site +-27 s: export feed idle reports=2583 probed=2/2 recovered=0
+06:17:17 site +-11 s: export feed export/000029961009/0000000000 reports=2583 probed=2/2 planned=1 read=1 chains=1 entries=5 recovered=0
+06:17:17 site +58 s: export feed: no round claimed in 70000 ms, the watchdog queued one
+06:17:17 site +128 s: export feed: no round claimed in 70000 ms, the watchdog queued one
+06:17:17 site +128 s: PAGE site 0: export feed stopped: no round claimed for 140 s; the vault and lifeboats get nothing new
+06:17:17 site +198 s: export feed: no round claimed in 70000 ms, the watchdog queued one
+06:17:17 site +268 s: export feed: no round claimed in 70000 ms, the watchdog queued one
+06:17:17 site +338 s: export feed: no round claimed in 70000 ms, the watchdog queued one
+06:17:17 site +408 s: export feed: no round claimed in 70000 ms, the watchdog queued one
+06:17:17 site +413 s: export feed export/000029961016/0000000000 reports=2583 probed=2/2 planned=2 read=2 chains=2 entries=9 recovered=0
+06:17:17 site +427 s: export feed idle reports=2583 probed=2/2 recovered=0
+06:17:17 hook +214 s: site b29d553d6e562112 PAGE site 0: export feed stopped: no round claimed for 140 s; the vault and lifeboats get nothing new
+06:17:17 hook +274 s: site b29d553d6e562112 PAGE site 0: export feed stopped: no round claimed for 140 s; the vault and lifeboats get nothing new
+06:17:17 {"page_line_s": 128, "delivered_s": [214, 274], "deliveries": 2, "pass": false}
+06:17:17 teardown
+06:17:18 hold 0: {"held":false,"hold":0}
+06:17:18 ops schedules: {"ok":true,"schedules":[]}
+06:17:21 ops rollback exit 0
+06:17:22 ops now {"script":"graft-m3f-ops","created_on":"2026-12-19T06:17:24.151138Z","versions":["3ed6e453 100"]} crons []
+06:17:22 revoke graft-m3f-lr5-read: true
+06:17:24 delete graft-m3f-lr5-read-token: true
+06:17:27 delete graft-m3f-lr5-pager-dest: true
+06:17:29 delete graft-m3f-lr5-trip: true
+06:17:29 delete graft-m3f-lr5-hook: true
+06:17:29 readback token: gone
+06:17:30 readback graft-m3f-lr5-read-token: gone
+06:17:31 readback graft-m3f-lr5-pager-dest: gone
+06:17:32 readback graft-m3f-lr5-trip: gone
+06:17:32 readback graft-m3f-lr5-hook: HTTP 404
+06:17:33 readback hold: {"held":false,"hold":0}
+06:17:33 readback ops: {"script":"graft-m3f-ops","created_on":"2026-12-19T06:17:24.151138Z","versions":["3ed6e453 100"]} crons []
+06:17:34 readback graft-m3f-site-a: {"script":"graft-m3f-site-a","created_on":"2026-12-19T06:08:23.984825Z","versions":["4c1420b8 100"]} crons [] PAGES ["graft_m3f_pages"]
+06:17:36 readback graft-m3f-site-b: {"script":"graft-m3f-site-b","created_on":"2026-12-19T06:08:32.209088Z","versions":["fe6f39da 100"]} crons [] PAGES ["graft_m3f_pages"]
+06:17:37 readback graft-m3f-site-c: {"script":"graft-m3f-site-c","created_on":"2026-12-19T06:08:40.694061Z","versions":["4b1fb297 100"]} crons [] PAGES ["graft_m3f_pages"]
+06:17:53 site fault off: 200
+06:17:53 {"torn_down": 0, "codes": {}}
+06:17:53 sweep: no shard container running
+06:17:53 containers running: [{"name":"graft-m3f-site-c-sshfront","instances":null},{"name":"graft-m3f-site-b-sshfront","instances":null},{"name":"graft-m3f-site-a-sshfront","instances":null},{"name":"graft-m3f-site-c-gitshard","instances":null},{"name":"graft-m3f-site-b-gitshard","instances":null},{"name":"graft-m3f-site-a-gitshard","instances":null}]
+06:17:55 final spend {"workers_requests": 34, "workers_cpu_ms": 2462, "do_requests": 3829, "do_rows_written": 902, "do_active_s": 473, "containers_cpu_s": 18, "containers_gib_s": 1099, "containers_gb_s": 4394, "containers_usd": 0.0, "usd": 0.0, "install": "graft-m3f", "account": "Graftyard"}
+06:17:55 end; 11 min after start
