@@ -17,7 +17,9 @@
 //!   before any read or commit, and `scope_refusal` answers it. A private repository's reads ask `repo` in
 //!   `graftyard_identity::authorize_read`, and a push that changes `.github/workflows/` asks `workflow` (`workflow_push`).
 
-use graftyard_identity::{Access, AppId, ClientId, OpaqueToken, PermissionSet, RepoScope, TokenFields, TokenKind};
+use graftyard_identity::{
+    Access, AppId, ClientId, OpaqueToken, PermissionSet, Principal, RepoScope, TokenFields, TokenKind,
+};
 use graftyard_types::{AccountId, ChainId, Timestamp};
 use graftyard_wire::Reply;
 use serde_json::{Value, json};
@@ -311,6 +313,416 @@ pub fn scope_refusal(need: Need, have: graftyard_identity::ScopeSet) -> Reply {
     Reply::error(403, &message, need.doc)
         .with("x-accepted-oauth-scopes", graftyard_identity::ScopeSet::accepted(need.scopes))
         .with("x-oauth-scopes", have.header())
+}
+
+// ---- F62: the token settings page, `/_t/ui/settings/tokens` ----
+
+const DOC_TOKENS: &str = "authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens";
+
+/// The most repositories a fine-grained token selects, as the page says [doc: GitHub, "Managing your personal access
+/// tokens": "select up to 50 repositories"].
+const TOKEN_REPOS_MAX: usize = 50;
+/// The latest expiry the page offers: a year and a day [inference: the page's custom date picker stops there].
+const TOKEN_EXPIRY_MAX_MS: u64 = 366 * 24 * 3_600_000;
+
+/// A page token's id: the first 6 bytes of its hash, as `crate::keys::key_id` makes an SSH key's.
+fn token_id(hash: &[u8; 32]) -> i64 {
+    let mut b = [0u8; 8];
+    b[2..].copy_from_slice(&hash[..6]);
+    i64::from_be_bytes(b)
+}
+
+fn invalid(resource: &str, field: &str, code: &str, message: &str) -> Reply {
+    Reply::json(
+        422,
+        json!({ "message": "Validation Failed", "status": "422",
+            "documentation_url": format!("https://docs.github.com/enterprise-server@3.22/{DOC_TOKENS}"),
+            "errors": [{ "resource": resource, "field": field, "code": code, "message": message }] }),
+    )
+}
+
+/// The page's personal access tokens, `ghp_` and `github_pat_`, among the account's listed credentials.
+async fn page_tokens(c: &Ctx<'_>, me: AccountId) -> std::result::Result<Vec<([u8; 32], TokenKind, String)>, Reply> {
+    let listed = crate::keys::credentials(c, me).await.map_err(|e| crate::api::unavailable(&e.to_string()))?;
+    Ok(listed.into_iter().filter(|(_, k, _)| matches!(k, TokenKind::Pat | TokenKind::FineGrained)).collect())
+}
+
+/// The caller's account under its own web session, as `PUT /settings/password` asks: a token never manages tokens.
+async fn session_account(c: &Ctx<'_>, req: &Request) -> Result<std::result::Result<(Principal, AccountId), Reply>> {
+    let Some(who) = crate::authenticate(c, req).await? else {
+        return Ok(Err(Reply::error(401, "Requires authentication", DOC_TOKENS)));
+    };
+    match (who.actor, &who.credential) {
+        (graftyard_identity::Actor::User(me), graftyard_identity::Credential::Session(_)) => Ok(Ok((who, me.0))),
+        _ => Ok(Err(Reply::error(403, "Tokens are managed only from a signed-in browser", DOC_TOKENS))),
+    }
+}
+
+/// One stored token's row as the `Tokens` read answers it: its kind, expiry, scopes, fields, and whether it is live.
+async fn token_row(c: &Ctx<'_>, hash: &[u8; 32]) -> std::result::Result<Option<Value>, String> {
+    let chain = ChainId::Tokens(graftyard_identity::shard_of_hash(hash));
+    let v = crate::system_read(c, chain, json!({ "token": graftyard_types::Digest(*hash).hex() })).await?;
+    Ok(Some(v["token"].clone()).filter(|r| r.is_object() && r["revoked"] == Value::Bool(false)))
+}
+
+/// `Token` as the page reads it.
+async fn token_json(
+    c: &Ctx<'_>,
+    hash: &[u8; 32],
+    kind: TokenKind,
+    title: &str,
+    row: &Value,
+    listing: Option<&graftyard_identity::factors::TokenListing>,
+) -> Value {
+    let iso = |t: Option<u64>| t.map(|t| graftyard_wire::time::iso(Timestamp(t)));
+    let mut t = json!({
+        "id": token_id(hash),
+        "token_last_eight": listing.map_or("", |l| &l.meta.last_eight),
+        // A token listed before Identity 0x14.15 has no listing; the epoch, as an SSH key's `created_at`.
+        "created_at": iso(Some(listing.map_or(0, |l| l.created.0))),
+        "expires_at": iso(row["expires"].as_u64()),
+        // Nothing records a token's use [inference: a write per authenticated request would cost more than the page
+        // gains].
+        "last_used_at": null,
+    });
+    let extra = if kind == TokenKind::Pat {
+        let scopes = serde_json::from_value(row["scopes"].clone()).unwrap_or(graftyard_identity::ScopeSet(1));
+        json!({ "kind": "classic", "note": title, "scopes": scopes.names() })
+    } else {
+        let fields: TokenFields = serde_json::from_value(row["fields"].clone()).unwrap_or_default();
+        let owner = match fields.resource_owner {
+            Some(o) => crate::ident::login(c, o).await.unwrap_or_else(|| "ghost".into()),
+            None => String::new(),
+        };
+        let (selection, repos) = match &fields.repos {
+            Some(RepoScope::Selected(ids)) => {
+                let names = futures_util::future::join_all(ids.iter().map(|id| async move {
+                    let repo = crate::repo_by_id(c, *id).await.ok()?;
+                    crate::api::repo_named(c, repo).await.map(|(o, n, _, _)| format!("{o}/{n}"))
+                }))
+                .await;
+                ("selected", names.into_iter().flatten().collect())
+            }
+            _ => ("all", Vec::new()),
+        };
+        let level = |a: &Access| match a {
+            Access::Read => "read",
+            Access::Write => "write",
+            Access::Admin => "admin",
+        };
+        let perms: serde_json::Map<String, Value> = fields
+            .permissions
+            .iter()
+            .flat_map(|p| p.0.iter())
+            .map(|(k, a)| (k.to_string(), Value::from(level(a))))
+            .collect();
+        json!({ "kind": "fine_grained", "name": title,
+            "description": listing.map_or("", |l| &l.meta.description), "resource_owner": owner,
+            "repository_selection": selection, "repositories": repos, "permissions": perms })
+    };
+    if let (Value::Object(t), Value::Object(e)) = (&mut t, extra) {
+        t.extend(e);
+    }
+    t
+}
+
+/// The expiry a body asks for: `null`, or an ISO time in the future and within `TOKEN_EXPIRY_MAX_MS`.
+fn expiry(v: &Value, resource: &str) -> std::result::Result<Option<Timestamp>, Reply> {
+    let bad = |m: &str| invalid(resource, "expires_at", "invalid", m);
+    let Some(s) = v.as_str() else {
+        return if v.is_null() { Ok(None) } else { Err(bad("Expiration is not a date")) };
+    };
+    let t = graftyard_wire::time::parse_iso(s).ok_or_else(|| bad("Expiration is not a date"))?;
+    let now = crate::now().0;
+    if t.0 <= now {
+        return Err(bad("Expiration must be in the future"));
+    }
+    if t.0 > now + TOKEN_EXPIRY_MAX_MS {
+        return Err(bad("Expiration must be within a year"));
+    }
+    Ok(Some(t))
+}
+
+/// Stores a new token of `kind` for `me` and lists it with its page facts, under the caller's session. Returns the
+/// token and its text.
+#[allow(clippy::too_many_arguments)]
+async fn store_page_token(
+    c: &Ctx<'_>,
+    who: &Principal,
+    me: AccountId,
+    kind: TokenKind,
+    scopes: graftyard_identity::ScopeSet,
+    expires: Option<Timestamp>,
+    fields: TokenFields,
+    title: &str,
+    description: &str,
+) -> std::result::Result<(OpaqueToken, String), Reply> {
+    let (s, _) = graftyard_identity::draw_secret(rand_u64, graftyard_identity::Family::Na)
+        .map_err(|e| crate::api::unavailable(&e.to_string()))?;
+    let tok = OpaqueToken::new(kind, s).ok_or_else(|| crate::api::unavailable("token kind"))?;
+    let op = if kind == TokenKind::Pat {
+        json!({ "Store": { "hash": tok.hash(), "kind": kind, "account": me, "scopes": scopes.0, "expires": expires } })
+    } else {
+        json!({ "StoreWith": { "hash": tok.hash(), "kind": kind, "account": me, "scopes": 0, "expires": expires,
+            "fields": fields } })
+    };
+    let done =
+        commit_system(c, ChainId::Tokens(tok.shard()), json!({ "cred": who.credential_shard(), "op": op })).await?;
+    if let Some(e) = crate::ident::refused(&done) {
+        return Err(crate::api::unavailable(&format!("the token did not commit: {e}")));
+    }
+    let text = tok.text();
+    let cred = graftyard_identity::CredentialRef::Token { hash: tok.hash(), kind };
+    if c.cfg.enabled.contains(&graftyard_identity::IDENTITY_FORMAT_V15) {
+        let meta = graftyard_identity::TokenMeta {
+            last_eight: text[text.len() - 8..].into(),
+            description: description.into(),
+        };
+        let op = json!({ "ListToken": { "credential": cred, "title": title, "meta": meta } });
+        // The token is live on `Tokens` either way; `Audit` lists it (without its page facts) if this fails.
+        let _ = crate::ident::commit_owner(
+            c,
+            ChainId::Identity(me),
+            me,
+            json!({ "cred": who.credential_shard(), "op": op }),
+        )
+        .await;
+    } else {
+        crate::ident::list_credential(c, me, cred, title).await;
+    }
+    Ok((tok, text))
+}
+
+/// Revokes a page token and unlists it. Revoked first: the list never drops a live token.
+async fn revoke_page_token(
+    c: &Ctx<'_>,
+    who: &Principal,
+    me: AccountId,
+    hash: [u8; 32],
+    kind: TokenKind,
+) -> std::result::Result<(), Reply> {
+    let chain = ChainId::Tokens(graftyard_identity::shard_of_hash(&hash));
+    let done = commit_system(c, chain, json!({ "cred": who.credential_shard(), "op": { "Revoke": { "hash": hash } } }))
+        .await?;
+    if let Some(e) = crate::ident::refused(&done).filter(|e| e != "AlreadyRevoked" && e != "NoToken") {
+        return Err(crate::api::unavailable(&format!("the revocation was refused: {e}")));
+    }
+    let cred = graftyard_identity::CredentialRef::Token { hash, kind };
+    let unlist = json!({ "cred": who.credential_shard(), "op": { "RemoveCredential": { "credential": cred } } });
+    // Revoked, so it authenticates nothing; the `Audit` finisher unlists it if this fails.
+    let _ = crate::ident::commit_owner(c, ChainId::Identity(me), me, unlist).await;
+    Ok(())
+}
+
+/// The page's routes: `GET` and `POST /settings/tokens`, `DELETE /settings/tokens/{id}`, and
+/// `POST /settings/tokens/{id}/regenerate`. `None` for any other path.
+pub async fn ui_route(c: &Ctx<'_>, req: &mut Request, segs: &[&str]) -> Result<Option<Reply>> {
+    let method = req.method();
+    let id = match (&method, segs) {
+        (Method::Get | Method::Post, ["settings", "tokens"]) => None,
+        (Method::Delete, ["settings", "tokens", id]) | (Method::Post, ["settings", "tokens", id, "regenerate"]) => {
+            match id.parse::<i64>() {
+                Ok(id) => Some(id),
+                Err(_) => return Ok(Some(Reply::not_found())),
+            }
+        }
+        _ => return Ok(None),
+    };
+    let (who, me) = match session_account(c, req).await? {
+        Ok(x) => x,
+        Err(r) => return Ok(Some(r)),
+    };
+    let r = match (method, id) {
+        (Method::Get, _) => list(c, me).await,
+        (Method::Post, None) => create(c, req, &who, me).await,
+        (Method::Delete, Some(id)) => delete(c, &who, me, id).await,
+        (_, Some(id)) => regenerate(c, req, &who, me, id).await,
+        _ => Err(Reply::not_found()),
+    };
+    Ok(Some(r.unwrap_or_else(|x| x)))
+}
+
+type Answer = std::result::Result<Reply, Reply>;
+
+async fn identity(c: &Ctx<'_>, me: AccountId) -> std::result::Result<graftyard_identity::IdentityFold, Reply> {
+    match crate::ui::identity_fold(c, me).await {
+        Ok(Some(f)) => Ok(f),
+        Ok(None) => Err(Reply::not_found()),
+        Err(e) => Err(crate::api::unavailable(&e)),
+    }
+}
+
+async fn list(c: &Ctx<'_>, me: AccountId) -> Answer {
+    let (tokens, f) = (page_tokens(c, me).await?, identity(c, me).await?);
+    let rows = futures_util::future::join_all(tokens.iter().map(|(h, _, _)| token_row(c, h))).await;
+    let mut out = Vec::new();
+    for ((hash, kind, title), row) in tokens.iter().zip(rows) {
+        // A row that is gone, revoked, or lapsed is not a token the page manages.
+        // A revoked or gone row is not a token the page manages; an expired one stays, marked expired, as GitHub's.
+        let Some(row) = row.map_err(|e| crate::api::unavailable(&e))? else { continue };
+        out.push(token_json(c, hash, *kind, title, &row, f.token_listing(hash)).await);
+    }
+    out.sort_by(|a, b| b["created_at"].as_str().cmp(&a["created_at"].as_str()));
+    Ok(Reply::json(200, Value::Array(out)))
+}
+
+/// The listed page token with this id.
+async fn find(c: &Ctx<'_>, me: AccountId, id: i64) -> std::result::Result<([u8; 32], TokenKind, String), Reply> {
+    page_tokens(c, me).await?.into_iter().find(|(h, _, _)| token_id(h) == id).ok_or_else(Reply::not_found)
+}
+
+async fn delete(c: &Ctx<'_>, who: &Principal, me: AccountId, id: i64) -> Answer {
+    let (hash, kind, _) = find(c, me, id).await?;
+    revoke_page_token(c, who, me, hash, kind).await?;
+    Ok(Reply::empty(204))
+}
+
+/// A new value for the same token: a new token with the old one's title, description, scopes and fields and the
+/// expiry the body asks, then the old one revoked, as GitHub's regenerate replaces the value and keeps the settings.
+async fn regenerate(c: &Ctx<'_>, req: &mut Request, who: &Principal, me: AccountId, id: i64) -> Answer {
+    let (hash, kind, title) = find(c, me, id).await?;
+    let body: Value = req.json().await.unwrap_or(Value::Null);
+    let resource = if kind == TokenKind::Pat { "OauthAccess" } else { "PersonalAccessToken" };
+    let expires = expiry(&body["expires_at"], resource)?;
+    let row = token_row(c, &hash).await.map_err(|e| crate::api::unavailable(&e))?.ok_or_else(Reply::not_found)?;
+    let f = identity(c, me).await?;
+    let description = f.token_listing(&hash).map_or("", |l| &l.meta.description).to_owned();
+    let scopes = serde_json::from_value(row["scopes"].clone()).unwrap_or(graftyard_identity::ScopeSet(1));
+    let fields: TokenFields = serde_json::from_value(row["fields"].clone()).unwrap_or_default();
+    let (tok, text) = store_page_token(c, who, me, kind, scopes, expires, fields, &title, &description).await?;
+    revoke_page_token(c, who, me, hash, kind).await?;
+    issued(c, me, tok, &title, text, 200).await
+}
+
+/// The `IssuedToken` answer for a token just stored, read back as the list renders it.
+async fn issued(c: &Ctx<'_>, me: AccountId, tok: OpaqueToken, title: &str, text: String, status: u16) -> Answer {
+    let row = token_row(c, &tok.hash()).await.map_err(|e| crate::api::unavailable(&e))?.unwrap_or(Value::Null);
+    let f = identity(c, me).await?;
+    let token = token_json(c, &tok.hash(), tok.kind(), title, &row, f.token_listing(&tok.hash())).await;
+    Ok(Reply::json(status, json!({ "token": token, "value": text })))
+}
+
+async fn create(c: &Ctx<'_>, req: &mut Request, who: &Principal, me: AccountId) -> Answer {
+    let b: Value = req.json().await.unwrap_or(Value::Null);
+    let fine = b["kind"] == "fine_grained";
+    let (resource, field) = if fine { ("PersonalAccessToken", "name") } else { ("OauthAccess", "note") };
+    let title = b[field].as_str().unwrap_or("").trim().to_owned();
+    if title.is_empty() {
+        let what = if fine { "Token name" } else { "Note" };
+        return Err(invalid(resource, field, "missing_field", &format!("{what} can't be blank")));
+    }
+    let expires = expiry(&b["expires_at"], resource)?;
+    let kind = if fine { TokenKind::FineGrained } else { TokenKind::Pat };
+    let taken = page_tokens(c, me).await?.iter().any(|(_, k, t)| *k == kind && t.eq_ignore_ascii_case(&title));
+    if taken {
+        let what = if fine { "Token name" } else { "Note" };
+        return Err(invalid(resource, field, "already_exists", &format!("{what} has already been taken")));
+    }
+    let description = b["description"].as_str().unwrap_or("").trim().to_owned();
+    if description.len() > graftyard_identity::TOKEN_DESCRIPTION_MAX {
+        return Err(invalid(resource, "description", "invalid", "Description is too long"));
+    }
+    let (scopes, fields) = if fine {
+        (graftyard_identity::ScopeSet(0), fine_fields(c, &b, me).await?)
+    } else {
+        (classic_scopes(c, &b)?, TokenFields::default())
+    };
+    let (tok, text) = store_page_token(c, who, me, kind, scopes, expires, fields, &title, &description).await?;
+    issued(c, me, tok, &title, text, 201).await
+}
+
+/// A classic token's scopes, each one GHES names, stored as asked: only once Tokens 0x11.6 is enabled, since an
+/// older member stores every `ghp_` as `repo` and the token would act wider than asked.
+fn classic_scopes(c: &Ctx<'_>, b: &Value) -> std::result::Result<graftyard_identity::ScopeSet, Reply> {
+    let asked: Vec<&str> = b["scopes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if let Some(s) = asked.iter().find(|s| !graftyard_identity::ScopeSet::NAMES.contains(s)) {
+        return Err(invalid("OauthAccess", "scopes", "invalid", &format!("Unknown scope {s}")));
+    }
+    if !c.cfg.enabled.contains(&graftyard_identity::TOKENS_FORMAT_V6) {
+        return Err(crate::api::unavailable(
+            "classic token scopes need record format 17.6, which FormatsEnable has not enabled",
+        ));
+    }
+    Ok(graftyard_identity::ScopeSet::parse(asked))
+}
+
+/// A fine-grained token's fields: its resource owner (the caller, or an org it belongs to), its repositories (all of
+/// the owner's, or up to `TOKEN_REPOS_MAX` the owner owns), and its permissions.
+async fn fine_fields(c: &Ctx<'_>, b: &Value, me: AccountId) -> std::result::Result<TokenFields, Reply> {
+    const R: &str = "PersonalAccessToken";
+    let owner = b["resource_owner"].as_str().unwrap_or("");
+    let no_owner = || invalid(R, "resource_owner", "invalid", "You cannot create tokens for that owner");
+    let (owner_id, kind) =
+        crate::ident::account_of(c, owner).await.map_err(|e| crate::api::unavailable(&e))?.ok_or_else(no_owner)?;
+    let allowed = match kind {
+        graftyard_identity::AccountKind::User => owner_id == me,
+        graftyard_identity::AccountKind::Org => {
+            let a = crate::ident::authz_of(c, owner_id).await.map_err(|e| crate::api::unavailable(&e))?;
+            a.is_some_and(|a| graftyard_identity::AuthzRead::role(&a, graftyard_identity::UserId(me)).is_some())
+        }
+        graftyard_identity::AccountKind::Enterprise => false,
+    };
+    if !allowed {
+        return Err(no_owner());
+    }
+    let repos = match b["repository_selection"].as_str() {
+        Some("all") => RepoScope::All,
+        Some("selected") => {
+            let names: Vec<&str> =
+                b["repositories"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if names.is_empty() || names.len() > TOKEN_REPOS_MAX {
+                return Err(invalid(R, "repositories", "missing_field", "Select between 1 and 50 repositories"));
+            }
+            let mut ids = smallvec::SmallVec::new();
+            for full in names {
+                let name = full.split_once('/').filter(|(o, _)| o.eq_ignore_ascii_case(owner)).map(|(_, n)| n);
+                let found = match name {
+                    Some(n) => {
+                        crate::resolve(c, owner, n).await.map_err(|e| crate::api::unavailable(&e.to_string()))?
+                    }
+                    None => Ok(None),
+                };
+                match found.map_err(|e| crate::api::unavailable(&e))? {
+                    Some(r) => ids.push(r.id),
+                    None => {
+                        return Err(invalid(
+                            R,
+                            "repositories",
+                            "invalid",
+                            &format!("{full} is not a repository of {owner}"),
+                        ));
+                    }
+                }
+            }
+            RepoScope::Selected(ids)
+        }
+        // `RepoScope` has no public-only reach yet.
+        _ => {
+            return Err(invalid(
+                R,
+                "repository_selection",
+                "invalid",
+                "Choose all repositories or select repositories",
+            ));
+        }
+    };
+    let mut perms = PermissionSet::default();
+    for (k, v) in b["permissions"].as_object().into_iter().flatten() {
+        let level = match v.as_str() {
+            Some("read") => Access::Read,
+            Some("write") => Access::Write,
+            Some("admin") => Access::Admin,
+            None if v.is_null() => continue,
+            _ => return Err(invalid(R, "permissions", "invalid", &format!("permission {k} has no level"))),
+        };
+        perms.0.insert(k.as_str().into(), level);
+    }
+    Ok(TokenFields {
+        resource_owner: Some(owner_id),
+        repos: Some(repos),
+        permissions: Some(perms),
+        ..TokenFields::default()
+    })
 }
 
 #[cfg(test)]

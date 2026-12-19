@@ -1452,3 +1452,98 @@ fn a_hashed_session_needs_its_secret_and_one_committed_before_still_replays() {
     f.apply(&IdentityEvent::SessionHash { id: sid(7), hash: [2; 32] });
     assert!(f.scratch().check(&IdentityEvent::SessionHash { id: sid(7), hash: [3; 32] }).is_err());
 }
+
+/// F62: the token settings page's `ListToken` lists a personal access token with its last eight and description, and
+/// the listing entry's time as its creation; it needs a committed live row, as `AddCredential` does, and refuses an SSH
+/// key or a last eight that is not eight letters and digits. A token listed before 0x14.15 gets its facts later, a
+/// repeat changes nothing, unlisting drops the facts, and every committed entry, the `AddCredential` before it
+/// included, verifies on a fresh follower.
+#[test]
+fn a_page_token_is_listed_with_its_last_eight_and_its_history_replays() {
+    use graftyard_identity::{IDENTITY_FORMAT_V15, IdentityEvent, TokenMeta};
+    use graftyard_raft::{Command as _, Fold as _, Scratch as _};
+    let mut w = World::default();
+    let u = acct(0, 2, 1);
+    account(&mut w, u);
+    created(&mut w, u, "alice");
+    let meta = |l: &str| TokenMeta { last_eight: l.into(), description: "deploys".into() };
+    let list = |c: CredentialRef, m: TokenMeta| IdentityCmd {
+        cred: as_user(u),
+        op: IdentityOp::ListToken { credential: c, title: "ci".into(), meta: m },
+    };
+    let old = CredentialRef::Token { hash: [0x31; 32], kind: TokenKind::Pat };
+    let new = CredentialRef::Token { hash: [0x32; 32], kind: TokenKind::FineGrained };
+    // A token listed by an edge before 0x14.15: no facts yet.
+    new_credential(&mut w, u, old, false);
+    assert_eq!(list(new, meta("abcdEF12")).format(), IDENTITY_FORMAT_V15);
+    assert_eq!(refused(w.identity_cmd(u, list(new, meta("abcdEF12")))), IdentityErr::NotCommitted, "no Tokens row");
+    let store = TokensOp::Store {
+        hash: [0x32; 32],
+        kind: TokenKind::FineGrained,
+        account: u,
+        scopes: ScopeSet(0),
+        expires: None,
+    };
+    w.tokens_cmd(TokensCmd { cred: as_user(u), op: store }).unwrap();
+    assert_eq!(refused(w.identity_cmd(u, list(new, meta("abcd-F12")))), IdentityErr::BadListing, "not base62");
+    assert_eq!(refused(w.identity_cmd(u, list(new, meta("abcdEF1")))), IdentityErr::BadListing, "seven");
+    let key = CredentialRef::SshKey(Fingerprint([0x33; 32]));
+    assert_eq!(refused(w.identity_cmd(u, list(key, meta("abcdEF12")))), IdentityErr::BadListing, "an SSH key");
+    w.identity_cmd(u, list(new, meta("abcdEF12"))).unwrap();
+    w.identity_cmd(u, list(old, meta("zzzzZZ99"))).unwrap();
+    // A repeat with other facts keeps the first.
+    w.identity_cmd(u, list(new, meta("99999999"))).unwrap();
+    let f: IdentityFold = w.identity(u).fresh_leader();
+    assert_eq!(f.credentials.get(&new).map(AsRef::as_ref), Some("ci"));
+    assert_eq!(f.credentials.get(&old).map(AsRef::as_ref), Some("laptop"), "the older title stays");
+    assert_eq!(f.token_listing(&[0x32; 32]).map(|l| &*l.meta.last_eight), Some("abcdEF12"));
+    assert_eq!(f.token_listing(&[0x31; 32]).map(|l| &*l.meta.last_eight), Some("zzzzZZ99"));
+    assert!(f.token_listing(&[0x32; 32]).is_some_and(|l| l.created.0 > 0), "the entry's time");
+    // Revoked and unlisted: the facts go with the listing.
+    w.tokens_cmd(TokensCmd { cred: as_user(u), op: TokensOp::Revoke { hash: [0x32; 32] } }).unwrap();
+    w.identity_cmd(u, IdentityCmd { cred: as_user(u), op: IdentityOp::RemoveCredential { credential: new } }).unwrap();
+    let f: IdentityFold = w.identity(u).fresh_leader();
+    assert!(f.token_listing(&[0x32; 32]).is_none() && !f.credentials.contains_key(&new));
+
+    // Every committed entry verifies on a fresh follower that replays the log from its start.
+    let g = w.identity(u);
+    let m = g.m(g.leader().unwrap());
+    let reads = g.reads.clone();
+    let mut fold = graftyard_raft::GroupFold::new(IdentityFold::new(u));
+    assert_eq!(m.log_base().index.0, 0, "the whole log is in memory");
+    for (i, e) in m.log().iter().enumerate() {
+        let view = graftyard_raft::FoldView {
+            fold: &fold.fold,
+            id_block: fold.id_block(),
+            unapplied: &[],
+            index: e.index,
+            prev: if i == 0 { graftyard_raft::PREV_ZERO } else { m.digests()[i - 1] },
+            boot: m.digests()[0],
+            reads: &reads,
+            release: g.config(common::B).release,
+        };
+        graftyard_raft::verify(e, &view).unwrap_or_else(|r| panic!("entry {:?}: {r:?}", e.index));
+        fold.apply(e);
+    }
+    assert_eq!(fold.fold, w.identity(u).fresh_leader());
+
+    // A follower refuses facts for a token the chain does not list, and a second listing of one it does.
+    let mut f = IdentityFold::new(u);
+    let ev = IdentityEvent::TokenListed { hash: [0x34; 32], meta: meta("abcdEF12") };
+    assert!(f.scratch().check(&ev).is_err());
+    let t = CredentialRef::Token { hash: [0x34; 32], kind: TokenKind::Pat };
+    f.apply(&IdentityEvent::Credential(graftyard_identity::CredentialEvent::Added {
+        credential: t,
+        title: "x".into(),
+    }));
+    assert!(f.scratch().check(&ev).is_ok());
+    f.apply(&ev);
+    assert!(f.scratch().check(&ev).is_err());
+    // The listing rides the fold's trailing part, which round-trips.
+    let mut listed = IdentityFold::new(u);
+    let unlisted_bytes = graftyard_raft::codec::to_bytes(&listed);
+    listed.apply(&ev);
+    assert_ne!(graftyard_raft::codec::to_bytes(&listed), unlisted_bytes);
+    let back: IdentityFold = graftyard_raft::codec::from_bytes(&graftyard_raft::codec::to_bytes(&listed)).unwrap();
+    assert_eq!(back, listed, "the trailing part round-trips");
+}

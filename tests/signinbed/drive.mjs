@@ -19,6 +19,9 @@
 //      removes them;
 //   6c. LR-3's review: a token is refused the password route (403), a session must send the current password, and a
 //      github_pat_ cannot mint another token or add an SSH key (403);
+//   6d. F62: the token settings page, under a session only: a classic and a fine-grained token made, listed with their
+//      last eight, refused as GitHub refuses a duplicate, blank, past, unknown-scope or foreign-owner token,
+//      regenerated (the old value stops) and deleted (another account finds none);
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -366,6 +369,71 @@ const ghuPw = await ui("PUT", "settings/password", { pat: ghu, body: { password:
 check(appOk.json?.status === "authorized" && /^ghu_/.test(ghu ?? "") && ghuIssue.status === 201 && ghuAdmin.status === 403
   && ghuMint.status === 403 && ghuPw.status === 403,
   `a ghu_ within its App's issues: write: token ${/^ghu_/.test(ghu ?? "")}, issue ${ghuIssue.status}, invite ${ghuAdmin.status}, mint ${ghuMint.status}, password ${ghuPw.status}`);
+
+// ---- 6d. F62: the token settings page ----
+// Under a session only. A classic token and a fine-grained one are made, listed with their last eight, regenerated
+// and deleted; each value authenticates until its token is regenerated or deleted. Another account's session finds
+// neither.
+const MINE = (await commit(`authz:${OUTSIDER}`, { CreateRepo: { name: "mine" } }))?.ok?.out?.Repo?.repo;
+await mk(`names:${repoShard(MINE)}`).catch(() => {});
+await commit(`names:${repoShard(MINE)}`, { RepoOwner: { repo: MINE, owner: OUTSIDER } }, "Exists");
+const tc = sessionOf(newIn);
+const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().replace(/\.\d+Z$/, "Z");
+const me = (pat) => http("GET", "/api/v3/user", { pat });
+const tpByPat = await ui("GET", "settings/tokens", { pat: pats[OUTSIDER] });
+const empty = await ui("GET", "settings/tokens", { cookie: tc });
+check(tpByPat.status === 403 && empty.status === 200 && Array.isArray(empty.json) && empty.json.length === 0,
+  `tokens page: by PAT ${tpByPat.status}, by session ${empty.status} ${JSON.stringify(empty.json)?.slice(0, 80)}`);
+const classic = await ui("POST", "settings/tokens", { cookie: tc,
+  body: { kind: "classic", note: "ci", expires_at: day(30), scopes: ["repo", "read:org"] } });
+const ct = classic.json?.token, cv = classic.json?.value ?? "";
+check(classic.status === 201 && /^ghp_/.test(cv) && ct?.token_last_eight === cv.slice(-8) && ct?.note === "ci"
+  && JSON.stringify(ct?.scopes) === '["read:org","repo"]' && ct?.expires_at?.startsWith(day(30).slice(0, 10))
+  && Math.abs(Date.parse(ct?.created_at) - Date.now()) < 120_000,
+  `classic token: ${classic.status} ${JSON.stringify(ct)}`);
+const cUser = await me(cv);
+check(cUser.status === 200 && cUser.json?.login === "soutsider", `the classic value authenticates: ${cUser.status}`);
+const refusals = await Promise.all([
+  ui("POST", "settings/tokens", { cookie: tc, body: { kind: "classic", note: "CI", expires_at: null, scopes: [] } }),
+  ui("POST", "settings/tokens", { cookie: tc, body: { kind: "classic", note: " ", expires_at: null, scopes: [] } }),
+  ui("POST", "settings/tokens", { cookie: tc, body: { kind: "classic", note: "past", expires_at: day(-1), scopes: [] } }),
+  ui("POST", "settings/tokens", { cookie: tc, body: { kind: "classic", note: "odd", expires_at: null, scopes: ["nope"] } }),
+  ui("POST", "settings/tokens", { cookie: tc, body: { kind: "fine_grained", name: "x", description: "", resource_owner: "sorg",
+    expires_at: null, repository_selection: "all", repositories: [], permissions: {} } }),
+]);
+const fields = refusals.map((r) => `${r.status} ${r.json?.errors?.[0]?.field}/${r.json?.errors?.[0]?.code}`);
+check(JSON.stringify(fields) === JSON.stringify(["422 note/already_exists", "422 note/missing_field",
+  "422 expires_at/invalid", "422 scopes/invalid", "422 resource_owner/invalid"]), `refusals: ${fields.join(", ")}`);
+const fine = await ui("POST", "settings/tokens", { cookie: tc, body: { kind: "fine_grained", name: "deploy",
+  description: "for CI", resource_owner: "soutsider", expires_at: null, repository_selection: "selected",
+  repositories: ["soutsider/mine"], permissions: { contents: "read", metadata: "read" } } });
+const ft = fine.json?.token, fv = fine.json?.value ?? "";
+check(fine.status === 201 && /^github_pat_/.test(fv) && ft?.token_last_eight === fv.slice(-8) && ft?.name === "deploy"
+  && ft?.description === "for CI" && ft?.resource_owner === "soutsider" && ft?.repository_selection === "selected"
+  && JSON.stringify(ft?.repositories) === '["soutsider/mine"]' && ft?.permissions?.contents === "read"
+  && ft?.expires_at === null, `fine-grained token: ${fine.status} ${JSON.stringify(ft)}`);
+const fUser = await me(fv);
+const list1 = await ui("GET", "settings/tokens", { cookie: tc });
+check(fUser.status === 200 && list1.json?.length === 2
+  && list1.json.map((t) => t.token_last_eight).sort().join() === [ct?.token_last_eight, ft?.token_last_eight].sort().join(),
+  `the list: ${fUser.status}, ${JSON.stringify(list1.json?.map((t) => [t.kind, t.token_last_eight]))}`);
+const regen = await ui("POST", `settings/tokens/${ct?.id}/regenerate`, { cookie: tc, body: { expires_at: day(7) } });
+const rv = regen.json?.value ?? "";
+const [oldVal, newVal] = [await me(cv), await me(rv)];
+const list2 = await ui("GET", "settings/tokens", { cookie: tc });
+const tpAgain = list2.json?.find?.((t) => t.kind === "classic");
+check(regen.status === 200 && /^ghp_/.test(rv) && rv !== cv && oldVal.status === 401 && newVal.status === 200
+  && list2.json?.length === 2 && tpAgain?.note === "ci" && tpAgain?.token_last_eight === rv.slice(-8)
+  && JSON.stringify(tpAgain?.scopes) === '["read:org","repo"]' && tpAgain?.expires_at?.startsWith(day(7).slice(0, 10)),
+  `regenerate: ${regen.status}, old value ${oldVal.status}, new value ${newVal.status}, ${JSON.stringify(tpAgain)}`);
+const tpCoder = await signIn(CODER);
+const tpForeign = await ui("DELETE", `settings/tokens/${ft?.id}`, { cookie: tpCoder.cookie });
+const tpGone = await ui("DELETE", `settings/tokens/${ft?.id}`, { cookie: tc });
+const tpTwice = await ui("DELETE", `settings/tokens/${ft?.id}`, { cookie: tc });
+const [fAfter, list3] = [await me(fv), await ui("GET", "settings/tokens", { cookie: tc })];
+check(tpForeign.status === 404 && tpGone.status === 204 && tpTwice.status === 404 && fAfter.status === 401
+  && list3.json?.length === 1 && list3.json[0].kind === "classic",
+  `delete: another account ${tpForeign.status}, owner ${tpGone.status}, again ${tpTwice.status}, value after ${fAfter.status}, left ${list3.json?.length}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });
