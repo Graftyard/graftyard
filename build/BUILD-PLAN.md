@@ -2601,6 +2601,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 | --- | --- | --- | --- |
 | LR-6 | That run, with the bill read for its whole span | Commit and read latency meet the design's lines, and the bill lands within the operator's margin of `scripts/cost.py` | Either misses |
 
+**Plan (2026-12-19).** `tests/m8/results/m8-wp6-plan.md`: $0 first, because `scripts/cost.py` prices 25 shards per site and the code runs one per network used (K14); then a 2-hour 300-developer calibration at about $10 to $15 and a 6-hour 2,000-developer peak window at about $127 to $204, on `graft-m8scale` with a $200 stop. Waits on the lead's K14 choice and Ben's approval.
+
 ### M8-WP7. SLO soak
 
 **Build.** A multi-day run on a production-shaped install at steady mixed load, read from `SLO_STREAM` (`design/DESIGN.md`, "Downtime", "SLOs").
@@ -2608,6 +2610,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 | Row | Measurement | Pass | Fail |
 | --- | --- | --- | --- |
 | LR-7 | Three days or more at about $40 a day | Reads, writes and web each stay inside their SLO budgets | Any budget spent |
+
+**Plan (2026-12-19).** `tests/m8/results/m8-wp7-plan.md`: 72 hours on `graft-prod` after M8-WP9's first site day, at about $8 to $14 a day of added load. Three days allow 0 bad read minutes, at most 2 write and 4 web. Job start and webhook first attempt are read from the load's records, because `SLO_STREAM` does not carry them (F409). Waits on WP9 and Ben's approval.
 
 ### M8-WP8. Documentation
 
