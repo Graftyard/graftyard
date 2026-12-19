@@ -42,12 +42,15 @@ if jq -e --arg h "$HOST" '.success and any(.result.rules[]?; .ref == "graftyard-
   rid=$(jq -r --arg h "$HOST" '.result.rules[] | select(.ref == "graftyard-oidc-bic" and (.expression | contains($h))) | .id' <<<"$cs")
   api "/zones/$CF_ZONE_ID/rulesets/$(jq -r .result.id <<<"$cs")/rules/$rid" -X DELETE | jq -c '{oidc_rule_deleted: .success}'
 fi
-# Secrets under the prefix, and genesis's two seeds, which carry the install id from the tester's install.toml.
+# Secrets under the prefix, and genesis's two seeds, which carry the install id from the tester's install.toml, and
+# EXTRA_SECRETS (space-separated), fixed names the run wrote that no other install holds, such as `alerts init`'s
+# `PAGER_DEST`.
 store=$(acct /secrets_store/stores | jq -r '.result[0].id // empty')
 inst=$(cat "${LR8_INSTALL_ID_FILE:-/dev/null}" 2>/dev/null | tr 'A-Z' 'a-z')
 if [ -n "$store" ]; then
   for s in $(acct "/secrets_store/stores/$store/secrets?per_page=100" |
-      jq -r --arg p "$P" --arg i "graftyard-${inst:-none}-" '.result[] | select((.name | startswith($p)) or (.name | startswith($i))) | "\(.id):\(.name)"'); do
+      jq -r --arg p "$P" --arg i "graftyard-${inst:-none}-" --arg x " ${EXTRA_SECRETS:-} " \
+        '.result[] | select((.name | startswith($p)) or (.name | startswith($i)) or ($x | contains(" " + .name + " "))) | "\(.id):\(.name)"'); do
     acct "/secrets_store/stores/$store/secrets/${s%%:*}" -X DELETE | jq -c --arg n "${s#*:}" '{secret: $n, deleted: .success}'
   done
 fi

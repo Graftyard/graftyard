@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# LR-8's spend stop and same-day teardown (`build/BUILD-PLAN.md`, M8-WP8; the lead's rulings of 2026-12-18): the
+# LR-8's (and LR-8b's, with PREFIX, LR8_HOST and RAW set) spend stop and same-day teardown (`build/BUILD-PLAN.md`, M8-WP8; the lead's rulings of 2026-12-18): the
 # docs-only tester runs on its own orb, so the stop runs here, reading only what the meter reads for the prefix. Run it
 # as a supervised orb service before the tester starts:
 #   amp orb service start lr8-watchdog --command "bash tests/m8/lr8/watchdog.sh"
@@ -13,18 +13,25 @@ REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO" || exit 1
 export PATH=$HOME/.cargo/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH
 [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { set -a; . "$HOME/.env"; set +a; }
 P=${PREFIX:-graft-m8lr8}; HOST=${LR8_HOST:-git-lr8.graftyard.dev}; STOP=${STOP:-4}
-O=$REPO/tests/m8/raw/lr8; mkdir -p "$O"
+O=$REPO/${RAW:-tests/m8/raw/lr8}; mkdir -p "$O"
 [ -s "$O/start.iso" ] || date -u +%FT%TZ >"$O/start.iso"
 START=$(cat "$O/start.iso")
 DEADLINE=${DEADLINE:-${START%%T*}T22:00:00Z}
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$O/spend.log"; }
-spent() { PREFIX=$P python3 tests/fanout/acctcost.py "$START" "$(date -u +%FT%TZ)" 2>/dev/null | head -1 | jq -r '.prefix_usd // empty'; }
+meter() { PREFIX=$P python3 tests/fanout/acctcost.py "$START" "$(date -u +%FT%TZ)" 2>/dev/null | head -1 | jq -r '.prefix_usd // empty'; }
+# The install account's meter plus, with VAULT=1, the vault account's for the same prefix (the lead's ruling for LR-8b).
+spent() {
+  local a v; a=$(meter); [ -n "$a" ] || return
+  [ -n "${VAULT:-}" ] || { echo "$a"; return; }
+  v=$(CLOUDFLARE_ACCOUNT_ID=$CLOUDFLARE_VAULT_ACCOUNT_ID CLOUDFLARE_API_TOKEN=$CLOUDFLARE_VAULT_API_TOKEN meter); [ -n "$v" ] || return
+  python3 -c 'import sys; print(round(float(sys.argv[1]) + float(sys.argv[2]), 2))' "$a" "$v"
+}
 down() {
   echo "$1" >"$O/stop.reason"; log "STOP: $1"
   [ -n "${DRY:-}" ] && { log "DRY: would tear down $P and $HOST"; exit 0; }
   sleep 60
   s=$(spent); [ -n "$s" ] && echo "$s" >"$O/final.usd"
-  bash tests/m8/lr8/teardown.sh "$P" "$HOST" >"$O/teardown.out" 2>&1; rc=$?
+  bash ${TEARDOWN:-tests/m8/lr8/teardown.sh} "$P" "$HOST" >"$O/teardown.out" 2>&1; rc=$?
   log "teardown exit $rc: $(tail -1 "$O/teardown.out")"; exit $rc
 }
 log "watchdog up: prefix $P, host $HOST, stop \$$STOP, deadline $DEADLINE, since $START"
@@ -36,6 +43,8 @@ while :; do
     [ $fails -ge 5 ] && down "the meter did not answer 5 times in a row"
   else
     fails=0; log "spend \$$s"
+    [ -n "${WARN:-}" ] && python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)" "$s" "$WARN" \
+      && [ ! -e "$O/warn" ] && { echo "$s" >"$O/warn"; log "WARN: spend \$$s reached \$$WARN"; }
     python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) >= float(sys.argv[2]) else 1)" "$s" "$STOP" && down "spend \$$s reached the \$$STOP stop"
   fi
   [ -e "$O/stop.request" ] && down "stop requested"
