@@ -50,7 +50,7 @@ inst=$(cat "${LR8_INSTALL_ID_FILE:-/dev/null}" 2>/dev/null | tr 'A-Z' 'a-z')
 if [ -n "$store" ]; then
   for s in $(acct "/secrets_store/stores/$store/secrets?per_page=100" |
       jq -r --arg p "$P" --arg i "graftyard-${inst:-none}-" --arg x " ${EXTRA_SECRETS:-} " \
-        '.result[] | select((.name | startswith($p)) or (.name | startswith($i)) or ($x | contains(" " + .name + " "))) | "\(.id):\(.name)"'); do
+        '.result[] | .name as $n | select(($n | startswith($p)) or ($n | startswith($i)) or ($x | contains(" " + $n + " "))) | "\(.id):\(.name)"'); do
     acct "/secrets_store/stores/$store/secrets/${s%%:*}" -X DELETE | jq -c --arg n "${s#*:}" '{secret: $n, deleted: .success}'
   done
 fi

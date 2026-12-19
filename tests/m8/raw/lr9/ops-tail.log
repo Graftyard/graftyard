@@ -1,0 +1,48 @@
+2026-12-19T03:17:45Z graft-ops vcpu: 15.25 of 15000
+2026-12-19T03:18:45Z graft-ops vcpu: 15.25 of 15000
+2026-12-19T03:19:45Z graft-ops vcpu: 15.25 of 15000
+2026-12-19T03:20:45Z graft-ops Idle | graft-ops vcpu: 15 of 15000
+2026-12-19T03:21:45Z graft-ops vcpu: 15 of 15000
+2026-12-19T03:22:45Z graft-ops vcpu: 15 of 15000
+2026-12-19T03:23:45Z graft-ops vcpu: 15.25 of 15000
+2026-12-19T03:24:45Z graft-ops vcpu: 7.75 of 15000
+2026-12-19T03:25:45Z graft-ops Idle | graft-ops vcpu: 3.75 of 15000
+2026-12-19T03:26:45Z graft-ops vcpu: 3.75 of 15000
+2026-12-19T03:27:45Z graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:28:45Z graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:29:45Z graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:30:45Z graft-ops Idle | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:31:45Z graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:32:45Z graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:33:45Z graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:34:45Z PAGE graft-ops: vault copy status is 654 s old: no copy invocation finished since | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:35:45Z graft-ops pager: sent 0ee6197e35684c37 (graft-ops) | PAGE graft-ops: vault copy status is 715 s old: no copy invocation finished since | graft-ops Idle | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:36:45Z graft-ops pager: sent 0ee6197e35684c37 (graft-ops) | graft-ops pager: sent b8b11a8414952590 (graft-ops) | PAGE graft-ops: vault copy status is 775 s old: no copy invocation finished since | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:37:45Z graft-ops status: PAGE graft-ops: vault copy status is 834 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:38:45Z graft-ops pager: sent 111901a9ff2fcc17 (graft-ops) | graft-ops status: PAGE graft-ops: vault copy status is 894 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:39:45Z PAGE graft-ops: vault copy status is 954 s old: no copy invocation finished since | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:40:45Z graft-ops status: PAGE graft-ops: vault copy status is 1015 s old: no copy invocation finished since; paged before | graft-ops Idle | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:41:45Z graft-ops pager: sent 5ec7f42e16cecbae (graft-ops) | graft-ops status: PAGE graft-ops: vault copy status is 1074 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:42:45Z graft-ops status: PAGE graft-ops: vault copy status is 1134 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:43:45Z graft-ops status: PAGE graft-ops: vault copy status is 1194 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:44:45Z graft-ops status: PAGE graft-ops: vault copy status is 1254 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:45:45Z graft-ops status: PAGE graft-ops: vault copy status is 1314 s old: no copy invocation finished since; paged before | graft-ops Idle | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:46:45Z graft-ops status: PAGE graft-ops: vault copy status is 1375 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:47:45Z graft-ops status: PAGE graft-ops: vault copy status is 1434 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:48:45Z graft-ops status: PAGE graft-ops: vault copy status is 1494 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:49:45Z graft-ops status: PAGE graft-ops: vault copy status is 1554 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:50:45Z PAGE graft-ops: vault copy status is 1616 s old: no copy invocation finished since | graft-ops Idle | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:51:45Z graft-ops pager: sent d7aeb9fa0dacc126 (graft-ops) | graft-ops status: PAGE graft-ops: vault copy status is 1674 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:52:45Z graft-ops status: PAGE graft-ops: vault copy status is 1734 s old: no copy invocation finished since; paged before | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:53:45Z graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:54:45Z graft-ops vcpu: 3.25 of 15000
+2026-12-19T03:55:45Z graft-ops Idle | graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:56:45Z graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:57:45Z graft-ops vcpu: 3.5 of 15000
+2026-12-19T03:58:45Z graft-ops vcpu: 3.75 of 15000
+2026-12-19T03:59:45Z graft-ops vcpu: 3.75 of 15000
+2026-12-19T04:00:45Z graft-ops Idle | graft-ops vcpu: 3.75 of 15000
+2026-12-19T04:01:45Z graft-ops vcpu: 3.75 of 15000
+2026-12-19T04:02:45Z graft-ops vcpu: 3.75 of 15000
+2026-12-19T04:03:45Z graft-ops vcpu: 3.75 of 15000
+2026-12-19T04:04:45Z graft-ops vcpu: 3.5 of 15000

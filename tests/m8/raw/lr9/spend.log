@@ -1,0 +1,64 @@
+2026-12-19T02:15:43Z watchdog up: prefix graft-m8lr9, host git-lr9.graftyard.dev, stop $4, deadline 2026-12-19T22:00:00Z, since 2026-12-19T02:15:43Z
+2026-12-19T02:15:45Z spend $0.0
+2026-12-19T02:17:49Z spend $0.0
+2026-12-19T02:19:51Z spend $0.0
+2026-12-19T02:21:54Z spend $0.0
+2026-12-19T02:23:58Z spend $0.0
+2026-12-19T02:26:01Z spend $0.0
+2026-12-19T02:28:04Z spend $0.0
+2026-12-19T02:30:11Z spend $0.0
+2026-12-19T02:32:13Z spend $0.0
+2026-12-19T02:34:15Z spend $0.0
+2026-12-19T02:36:19Z spend $0.0
+2026-12-19T02:38:21Z spend $0.0
+2026-12-19T02:40:26Z spend $0.0
+2026-12-19T02:42:29Z spend $0.0
+2026-12-19T02:44:31Z spend $0.0
+2026-12-19T02:46:35Z spend $0.0
+2026-12-19T02:48:38Z spend $0.0
+2026-12-19T02:50:42Z spend $0.0
+2026-12-19T02:52:46Z spend $0.01
+2026-12-19T02:54:50Z spend $0.01
+2026-12-19T02:56:52Z spend $0.04
+2026-12-19T02:58:55Z spend $0.0
+2026-12-19T03:01:00Z spend $0.48
+2026-12-19T03:03:03Z spend $1.22
+2026-12-19T03:05:08Z spend $1.3
+2026-12-19T03:07:11Z spend $1.44
+2026-12-19T03:09:15Z spend $1.48
+2026-12-19T03:11:18Z spend $1.63
+2026-12-19T03:13:22Z spend $1.65
+2026-12-19T03:15:26Z spend $1.65
+2026-12-19T03:17:29Z spend $1.66
+2026-12-19T03:19:32Z spend $1.67
+2026-12-19T03:21:35Z spend $1.68
+2026-12-19T03:23:39Z spend $1.68
+2026-12-19T03:25:43Z spend $1.69
+2026-12-19T03:27:45Z spend $1.7
+2026-12-19T03:29:48Z spend $1.7
+2026-12-19T03:31:52Z spend $1.71
+2026-12-19T03:33:54Z spend $1.72
+2026-12-19T03:35:57Z spend $1.72
+2026-12-19T03:38:01Z spend $1.73
+2026-12-19T03:40:06Z spend $1.74
+2026-12-19T03:42:10Z spend $1.74
+2026-12-19T03:44:13Z spend $1.75
+2026-12-19T03:46:16Z spend $1.76
+2026-12-19T03:48:19Z spend $1.76
+2026-12-19T03:50:23Z spend $1.77
+2026-12-19T03:52:25Z spend $1.78
+2026-12-19T03:54:29Z spend $1.78
+2026-12-19T03:56:32Z spend $1.79
+2026-12-19T03:58:34Z spend $1.8
+2026-12-19T04:00:43Z spend $1.8
+2026-12-19T04:02:47Z spend $1.81
+2026-12-19T04:04:49Z spend $1.85
+2026-12-19T04:06:52Z spend $2.03
+2026-12-19T04:08:56Z spend $2.11
+2026-12-19T04:08:56Z the run marked done; tear down now
+2026-12-19T04:08:56Z STOP: the run finished
+2026-12-19T04:17:18Z teardown exit 0: read-back: {"scripts":[],"containers":[],"buckets":[],"queues":[],"workflows":[],"domains":[],"tokens":[]}
+2026-12-19T04:17:20Z watchdog up: prefix graft-m8lr9, host git-lr9.graftyard.dev, stop $4, deadline 2026-12-19T22:00:00Z, since 2026-12-19T02:15:43Z
+2026-12-19T04:17:25Z spend $0.28
+2026-12-19T04:17:25Z the run marked done; tear down now
+2026-12-19T04:17:25Z STOP: the run finished

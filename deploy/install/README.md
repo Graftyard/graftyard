@@ -116,7 +116,7 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
    ```
 4. **Site scripts with the feed.** Run `node workers/site/deploy.mjs sites.json --anchor install.toml --image <image>
    --export-bucket <export bucket> --var GRAFTYARD_HOST=<host> --run-key <store id>/<prefix>run-service-key
-   --ssh-off`, with `--ssh` instead of `--ssh-off` as the install uses SSH. For Actions ID tokens (`id-token: write`,
+   --ssh-off --pages <pages dataset>`, with `--ssh` instead of `--ssh-off` as the install uses SSH. For Actions ID tokens (`id-token: write`,
    cloud OIDC), first write both `ActionsOidcKey` slots with `node deploy/actions-oidc/oidckey.mjs <store id> A
    --sites sites.json --prefix <prefix>` and again with `B --active A`, then add `--oidc <store id>/<prefix>`; the
    binding is final once sealed, so an install that may ever want OIDC adds it now. `<prefix>` is your script prefix,
@@ -137,8 +137,17 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
    graftyard install --genesis genesis.signed --edge https://<edge>.<workers subdomain>.workers.dev
    node tests/m1/integ/deploy-edge.mjs sites.json <edge> --anchor install.toml --genesis-signed genesis.signed \
      --ssh-off --var HOST=<host> --var RUN_SERVICE_PUBLIC=<run-service public key, hex> \
-     --export-bucket <export bucket>      # and again with --ops <graft-ops> after step 6
+     --export-bucket <export bucket> --pages <pages dataset> --traffic <traffic dataset> \
+     --web <web build>                    # and again with --ops <graft-ops> after step 6
    ```
+
+   `--pages` and `--traffic` name two Analytics Engine datasets, which Cloudflare creates on the first write. A dataset
+   name may hold only letters, digits and `_`, so write your prefix with underscores (`graft_pages`, `graft_traffic`),
+   and use the same `--pages` dataset on every site, `graft-front` and the executor file's `pages`, and the same
+   `--traffic` dataset in its `traffic`. `--web` is the web app's build folder: in `web/`, `npm ci` then
+   `VITE_MOCK_API=false npm run build` writes `web/dist/client` (`web/README.md`). Without `--web` the install serves
+   the API, git and Actions, but `/`, `/login` and every web page answer 404 "Not Found". All three are bindings, final
+   once sealed.
 
    `install` takes about 15 minutes here and prints nothing until it has created each family's groups. It is safe to
    rerun, here and in step 8: if it ends with a 503 "no member leads" for a few ranges, or a call times out, wait a
@@ -181,11 +190,12 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
      ```
 
      Paging adds `pages`, `pager_dest`, `traffic`, `vault_status` and `runners_status` (`docs/admin-guide.md`,
-     "Paging and alerts"), and `Rotate` adds `slots`; choose them now, because the seal makes them final. Never set
+     "Paging and alerts"; `vault_status` is `{"url": "<the URL vault init prints>", "token": "<prefix>vault-status-token"}`,
+     the token being the `--status-token-file` text written to the store under that name), and `Rotate` adds `slots`; choose them now, because the seal makes them final. Never set
      `gate`, `step_dwell_ms`, `first_day_ms` or `test_faults`: those are test-install overrides, and the seal refuses
      them.
    - `node workers/ops/deploy.mjs <graft-ops> <store id> <prefix>mint-key <prefix>wrap-key-a --executor
-     executor.json`. Wrangler sometimes exits with 10007 "does not exist" after the upload and before the cron is
+     executor.json`. Its usage line shows only the first three arguments; this form is the one to use. Wrangler sometimes exits with 10007 "does not exist" after the upload and before the cron is
      set: the command is safe to rerun, and afterwards `GET accounts/<id>/workers/scripts/<graft-ops>/schedules` must
      list `*/5 * * * *` (every minute with `pages`).
    - `node workers/front/deploy.mjs sites.json <graft-front> --edge <edge> --anchor install.toml [--mcp <graft-mcp>

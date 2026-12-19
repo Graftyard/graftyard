@@ -362,19 +362,31 @@ Changing a restore path's code runs `bash tests/restorebed/run.sh` first (`AGENT
 
 Every component writes a `PAGE` line to Workers Logs and one point to the `pages` Analytics Engine dataset.
 `graft-ops`'s pager reads that dataset every minute and sends each new page to your destination: PagerDuty, Slack, or a
-webhook. A page that keeps firing repeats at most hourly. The [on-call runbook](on-call.md) lists every page.
+webhook. The [on-call runbook](on-call.md) lists every page. A page that keeps firing repeats. `graft-ops`
+remembers what it paged only per isolate, so a new isolate pages the cause again: LR-8b saw one vault cause sent six
+times in 16 minutes, one page twice (`decisions/OPEN-QUESTIONS.md`, F393). Expect repeats until the cause clears.
 
 1. Write the destination as JSON, for example `{"kind": "pagerduty", "routing_key": "...", "heartbeat":
-   "https://..."}`, or `{"kind": "slack", "url": "..."}`, or `{"kind": "webhook", "url": "..."}`.
+   "https://..."}`, or `{"kind": "slack", "url": "..."}`, or `{"kind": "webhook", "url": "..."}`. A webhook or
+   heartbeat on a `workers.dev` host of the install's own account does not work: `graft-ops` gets 404 (error 1042)
+   from it, while `alerts init`, which tests from your machine, passes (F394). Use a destination outside the account.
 2. `graftyard alerts init --dest @dest.json --store <store id>` sends a test page and the heartbeat, then writes
-   `PAGER_DEST`.
+   `PAGER_DEST`. It has no name flag, so the secret carries no prefix and one account's store holds one install's
+   destination (`decisions/OPEN-QUESTIONS.md`, C25). After `graft-ops`' first run, check its Workers Logs for
+   `graft-ops pager: sent` or `page ... not sent`: that is the first send from inside Cloudflare. `PAGER_DEST` is a
+   value, not a binding, so you can run `alerts init` again after the seal.
 3. Deploy `graft-ops` with `"pages": "<dataset>"` and `"pager_dest": "PAGER_DEST"` in its executor file, and every site,
-   the edge, and `graft-front` with `--pages <dataset>`, before the seal.
+   the edge, and `graft-front` with `--pages <dataset>`, before the seal. A dataset name holds only letters, digits
+   and `_`, at most 64 characters, so write your prefix with underscores (`graft_pages`). The edge also takes
+   `--traffic <dataset>`, which the executor file names as `traffic` (`deploy/install/README.md`, step 5).
 4. Point your monitoring at the heartbeat URL and alert when it goes silent. The pager calls it only after a run that
    read and sent everything, so a broken pager shows as a missing heartbeat.
 
 Add `"vault_status": {"url": "<vault URL>", "token": "<secret name>"}` and `"runners_status"` to the executor file so
-the vault and hosted runners page too.
+the vault and hosted runners page too. The URL is the one `graftyard vault init` prints, and the secret is the
+`--status-token-file` text, written to the install's store under a name with your prefix. To read the vault's status
+yourself: `curl -H "Authorization: Bearer $(cat <status token file>)" <vault URL>/status`. It answers 404 without the
+token. `at` is the last feed pass and `copy_at` the last copy pass; each should be under a minute old.
 
 ### SLOs
 

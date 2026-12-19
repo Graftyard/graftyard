@@ -241,8 +241,8 @@ pub(crate) fn serving(cf: &Cf, script: &str) -> Res<Option<String>> {
     Ok(None)
 }
 
-/// Verifies first, so a refused release makes no API call; then skips a release the deployment already serves at
-/// 100%, and otherwise uploads it as a version that keeps the deployed bindings (`VAULT`, `GRAFTYARD_URL`, and the
+/// Verifies first, so a refused release makes no API call; then, for a release the deployment already serves at 100%,
+/// only sets both crons (the on-call runbook's fix for a lost copy cron, LR-8b), and otherwise uploads it as a version that keeps the deployed bindings (`VAULT`, `GRAFTYARD_URL`, and the
 /// `EXPORT_TOKEN` secret, which no install token could set) and deploys it at 100%. The bindings and runtime settings
 /// are read from the deployed version and sent (`ops::upload_metadata`), since `keep_bindings` would take them from the
 /// newest upload, deployed or not; only the secret is kept (R57, DECISIONS "`deployed-bindings`").
@@ -254,7 +254,8 @@ pub(crate) fn upgrade_with(cf: &Cf, a: &UpgradeArgs) -> Res<()> {
         return Err(format!("{} has no deployment: run graftyard vault init first", a.script));
     }
     if serving(cf, a.script)?.as_deref() == Some(release.as_str()) {
-        println!("  {}: release {release} already serves 100%", a.script);
+        cf.put_schedules(a.script, &CRONS)?;
+        println!("  {}: release {release} already serves 100%; crons set to {CRONS:?}", a.script);
         return Ok(());
     }
     let (live, _) = versions.iter().max_by(|x, y| x.1.total_cmp(&y.1)).ok_or("a deployment with no versions")?;
@@ -710,7 +711,7 @@ mod tests {
     }
 
     /// `upgrade` uploads the verified release as a version configured as the deployed one, tagged with the release id,
-    /// and deploys it at 100%; run again once it serves 100%, it changes nothing. The deployed version's bindings and
+    /// and deploys it at 100%; run again once it serves 100%, it uploads nothing and only sets the crons. The deployed version's bindings and
     /// runtime are sent and only the secret is kept, so a newer upload that was never deployed sets none of them (R57).
     #[test]
     fn upgrade_deploys_a_verified_release_keeping_the_bindings_then_leaves_it() {
@@ -720,7 +721,7 @@ mod tests {
         let state = Arc::new(Mutex::new(false));
         let log = Log::default();
         let (st, lg, rid2) = (state.clone(), log.clone(), rid.clone());
-        let (url, _rx) = serve(10, move |s| {
+        let (url, _rx) = serve(11, move |s| {
             let (m, p) = (s.line.split(' ').next().unwrap_or("").to_string(), path(s));
             lg.lock().unwrap().push((m.clone(), p.clone(), s.body.clone()));
             let ok = |r: Value| (200, json!({ "success": true, "result": r }).to_string());
@@ -769,9 +770,13 @@ mod tests {
         assert_eq!(d["versions"], json!([{ "version_id": "new", "percentage": 100 }]));
         let sched: Vec<_> =
             log.iter().filter(|(m, p, _)| m == "PUT" && p == "/workers/scripts/graft-vault/schedules").collect();
-        assert_eq!(sched.len(), 1, "the upload set both crons once");
-        let crons: Value = serde_json::from_slice(&sched[0].2).unwrap();
-        assert_eq!(crons, json!([{ "cron": "* * * * *" }, { "cron": "*/1 * * * *" }]));
+        // The second run uploads nothing but sets both crons again: a vault that lost its copy cron gets it back from
+        // `vault upgrade` with the release it already serves, as `docs/on-call.md` says (LR-8b).
+        assert_eq!(sched.len(), 2, "each run set both crons");
+        for s in sched {
+            let crons: Value = serde_json::from_slice(&s.2).unwrap();
+            assert_eq!(crons, json!([{ "cron": "* * * * *" }, { "cron": "*/1 * * * *" }]));
+        }
         drop(log);
         std::fs::remove_dir_all(&dir).unwrap();
     }

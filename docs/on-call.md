@@ -8,8 +8,8 @@ in one line. Find the line below by its start, read what it means, and do what t
 
 Every component writes a `PAGE <source>: ...` line to Workers Logs and one point to the install's `pages` Analytics
 Engine dataset. `graft-ops`'s pager runs every minute, reads the last 15 minutes of points, and sends each page not yet
-sent to the destination `graftyard alerts init` set, at most 20 a run. A cause that lasts repeats at most once an
-hour. After a run that read and sent everything, the pager calls the destination's heartbeat URL.
+sent to the destination `graftyard alerts init` set, at most 20 a run. A cause that lasts repeats, in practice every
+few minutes (`decisions/OPEN-QUESTIONS.md`, F393), so expect repeats until it clears. After a run that read and sent everything, the pager calls the destination's heartbeat URL.
 
 **If the heartbeat goes silent, the pager itself is broken.** Look in `graft-ops`'s Workers Logs for
 `PAGE graft-ops pager:` lines: `PAGER_DEST` unreadable, the dataset unreadable (the read token lacks Account Analytics
@@ -70,7 +70,7 @@ Read), or a send that failed and will be retried.
 | --- | --- | --- |
 | `vault status unread: ...` | `graft-ops` cannot read the vault's `/status` | Check the vault Worker exists and the status token matches `vault init --status-token-file` |
 | `vault status is N s old` | No vault feed pass finished for over 10 minutes | Check the vault Worker's logs and crons in the vault account |
-| `no vault copy invocation has finished: is its copy cron set?` or `vault copy status is N s old` | The copy cron is not running | Rerun `graftyard vault upgrade` with the current release, which sets both crons |
+| `no vault copy invocation has finished: is its copy cron set?` or `vault copy status is N s old` | The copy cron is not running | Rerun `graftyard vault upgrade --account <vault account> --script <vault script> --release <current release> --release-key release.pub`, which sets both crons even when the release already serves. Pass `--script`: it defaults to `graft-vault`. Check with `GET accounts/<vault account>/workers/scripts/<vault script>/schedules`, which lists `* * * * *` and `*/1 * * * *` |
 | `the vault's last pass failed` or `last copy pass failed` | A pass errored | Read the error; most clear on the next pass. A repeat means look at the vault's logs |
 | `the vault trails the feed by N s with feed pages left unread` | The vault is over 5 minutes behind | Usually a burst; if it grows, check the vault's CPU limits and errors |
 | `the vault missed N copies` | Objects the vault should hold are missing | Your backups have a hole. Check the export bucket and the vault's logs before anything else |

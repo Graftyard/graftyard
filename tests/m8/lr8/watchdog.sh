@@ -32,8 +32,11 @@ down() {
   sleep 60
   s=$(spent); [ -n "$s" ] && echo "$s" >"$O/final.usd"
   bash ${TEARDOWN:-tests/m8/lr8/teardown.sh} "$P" "$HOST" >"$O/teardown.out" 2>&1; rc=$?
-  log "teardown exit $rc: $(tail -1 "$O/teardown.out")"; exit $rc
+  log "teardown exit $rc: $(tail -1 "$O/teardown.out")"; date -u +%FT%TZ >"$O/torn"; exit $rc
 }
+# A supervised service restarts on exit: once a teardown has run, stay idle instead of tearing down again and
+# writing the after-teardown meter over final.usd (LR-8b's second start read $0.28).
+[ -s "$O/torn" ] && { echo "torn down at $(cat "$O/torn"); nothing to watch"; exec sleep infinity; }
 log "watchdog up: prefix $P, host $HOST, stop \$$STOP, deadline $DEADLINE, since $START"
 fails=0
 while :; do
