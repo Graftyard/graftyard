@@ -30,6 +30,7 @@ pub mod mcp;
 pub mod migrations;
 pub mod narrow;
 pub mod overlaps;
+pub mod owners;
 pub mod protection;
 pub mod raw;
 pub mod release;

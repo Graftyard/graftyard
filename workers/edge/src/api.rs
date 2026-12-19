@@ -1191,6 +1191,10 @@ async fn route(c: &Ctx<'_>, req: &mut Request, host: &Host, e: Endpoint<'_>, m: 
         if let Some(r) = crate::installs::rest_route(c, req, &segs, &query).await? {
             return Ok(r);
         }
+        // F62 group 8 (`crate::owners`): an owner's repository lists, from rows that already exist.
+        if let Some(r) = Box::pin(crate::owners::rest_route(c, req, &segs, &query)).await? {
+            return Ok(r);
+        }
         // M7-WP6's `rest:migrations`: only where exports are on (`GRAFTYARD_MIGRATIONS`); 404 as before otherwise.
         if crate::migrations::ours(&method, &segs) && crate::migrations::served(c.env) {
             return Box::pin(crate::migrations::route(c, req, &segs, &query)).await;
@@ -2482,6 +2486,10 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
                 "errors": [{ "type": "UNPROCESSABLE", "path": ["createRepository"], "message": m }] }),
             )
         });
+    }
+    // F62 group 8: gh's `repo list` names an owner, not a repository (`crate::owners`).
+    if let Some(r) = Box::pin(crate::owners::graphql(c, req, &gq, &q)).await? {
+        return Ok(r);
     }
     let target = match graphql::route(&gq) {
         Ok(t) => t,

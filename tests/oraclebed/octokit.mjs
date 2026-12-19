@@ -64,6 +64,11 @@ await check("issues.createLabel and addLabels", async () => {
 });
 await check("pulls.list", async () => (Array.isArray((await o.rest.pulls.list({ owner, repo, state: "all" })).data) ? null : "not a list"));
 await check("repos.listReleases", async () => (Array.isArray((await o.rest.repos.listReleases({ owner, repo })).data) ? null : "not a list"));
+await check("paginate repos.listForUser", async () => {
+  const all = await o.paginate(o.rest.repos.listForUser, { username: owner, per_page: 1 });
+  const got = all.map((r) => r.name).join();
+  return got === "bf16,main" ? null : `listed ${got}`;
+});
 await check("git.getRef", async () => ((await o.rest.git.getRef({ owner, repo, ref: "heads/main" })).data.object.sha ? null : "sha"));
 // GHES disables rate limits by default and then answers `GET /rate_limit` 404 "Rate limiting is not enabled." [doc:
 // GHES 3.22, "Rate limits for the REST API"], which Octokit raises.

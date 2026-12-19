@@ -1,0 +1,12 @@
+{
+ "commands": [
+  "repo list o"
+ ],
+ "operation": "RepositoryList",
+ "query": "query RepositoryList($perPage:Int!,$endCursor:String,$privacy:RepositoryPrivacy,$fork:Boolean,$owner:String!) {\n\t\trepositoryOwner(login: $owner) {\n\t\t\tlogin\n\t\t\trepositories(first: $perPage, after: $endCursor, privacy: $privacy, isFork: $fork, ownerAffiliations: OWNER, orderBy: { field: PUSHED_AT, direction: DESC }) {\n\t\t\t\tnodes{nameWithOwner,description,isPrivate,isFork,isArchived,createdAt,pushedAt,visibility}\n\t\t\t\ttotalCount\n\t\t\t\tpageInfo{hasNextPage,endCursor}\n\t\t\t}\n\t\t}\n\t}",
+ "user_agent": "GitHub CLI v2.106.0 Agent/amp",
+ "variables": {
+  "owner": "o",
+  "perPage": 30
+ }
+}
