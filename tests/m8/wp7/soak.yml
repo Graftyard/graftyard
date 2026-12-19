@@ -1,0 +1,11 @@
+name: soak
+# LR-7's Actions journey (`tests/m8/results/m8-wp7-plan.md`): the soak Worker pushes a `soak-ci/` branch every 10
+# minutes, and the job reader times this job's start from the push. One short step on the soak's own runner.
+on:
+  push:
+    branches: ['soak-ci/**']
+jobs:
+  soak:
+    runs-on: [self-hosted, RUNNER_LABEL]
+    steps:
+      - run: echo "soak job $GITHUB_RUN_ID on $RUNNER_NAME"

@@ -8,7 +8,9 @@
 # importbed and opsbed: FORMATS=<list>->edge FORMATS_ENABLED;SITE_VARS=<json>+vars;EDGE_VARS=<json>+edge vars;
 # NO_GENESIS=1 no GRAFTYARD_GENESIS stand-in;
 # DRIVER=<cmd> <front> <bed dir>;no seed/driver;
-# RUN_KEY=1 adds a local RUN_SERVICE_KEY secret to the sites
+# RUN_KEY=1 adds a local RUN_SERVICE_KEY secret to the sites;
+# EXTRA_CFG=<wrangler config>... served beside the bed, and SERVICES=<json list of {binding, service}> bound on the
+# edge and every site (soakbed: a stand-in graft-ops and the soak Worker)
 #   bash tests/migbed/run.sh                 # build, serve, seed, drive, stop
 #   B=<dir> bash tests/migbed/run.sh         # reuse builds in <dir>/{site,edge}
 # Needs worker-build, go, git, python3, cargo (the driver's re-import test) and tests/m0's wrangler. Run from the repository root.
@@ -60,7 +62,7 @@ for s in sites:
         "durable_objects": {"bindings": [
             {"name": f"{n}_{t['id']}", "class_name": c, **({} if t["id"] == me else {"script_name": t["script"]})}
             for n, c in classes for t in sites]},
-        "r2_buckets": buckets,
+        "r2_buckets": buckets, "services": json.loads(os.environ.get("SERVICES") or "[]"),
         "migrations": [{"tag": "v1", "new_sqlite_classes": [c for _, c in classes]}],
         **({"secrets_store_secrets": [{"binding": "RUN_SERVICE_KEY", "store_id": "mb", "secret_name": "run"}]}
            if os.environ.get("RUN_KEY") else {}),
@@ -73,7 +75,7 @@ json.dump({
     "name": "mb-edge", "main": f"{b}/edge/index.js", "compatibility_date": "2026-10-01", "vars": v,
     "durable_objects": {"bindings": [{"name": f"{c}_{t['id']}", "class_name": k, "script_name": t["script"]}
                                      for c, k in classes for t in sites]},
-    "r2_buckets": buckets,
+    "r2_buckets": buckets, "services": json.loads(os.environ.get("SERVICES") or "[]"),
 }, open(f"{b}/w-edge.json", "w"))
 open(f"{b}/.dev.vars", "w").write("BED_TOKEN=mb-bed\n")
 open(f"{b}/bed.token", "w").write("mb-bed\n")
@@ -86,6 +88,7 @@ if [ -n "${RUN_KEY:-}" ]; then
       >"$B/secret.log" 2>&1 || { cat "$B/secret.log"; exit 1; }
 fi
 cfgs=(-c "$B/w-front.json" -c "$B/w-site0.json" -c "$B/w-site1.json" -c "$B/w-site2.json" -c "$B/w-edge.json")
+for x in ${EXTRA_CFG:-}; do cfgs+=(-c "$x"); done
 cd "$B" && { setsid "$W" dev --port $P "${cfgs[@]}" --persist-to "$B/state" >"$B/dev.log" 2>&1 & DEV=$!; cd - >/dev/null; }
 stop() { kill -- -$DEV 2>/dev/null; wait $DEV 2>/dev/null; kill "${pids[@]}" 2>/dev/null; }
 [ -z "${KEEP:-}" ] && trap 's=$?; stop; exit $s' EXIT

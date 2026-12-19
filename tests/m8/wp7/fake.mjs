@@ -45,7 +45,7 @@ export class FakeEdge extends DurableObject {
     const read = (r) => (failRead ? Response.json({ message: "planted" }, { status: 503 }) : r);
     const hook = (event) => this.ctx.waitUntil(this.deliver(plan, origin, event));
     // Reads.
-    if (m === "GET" && /^\/api\/v3\/repos\/[^/]+\/[^/]+\/(issues\/\d+|pulls|commits)$/.test(p)) return read(Response.json(p.endsWith("s") ? [] : { number: 1 }));
+    if (m === "GET" && /^\/api\/v3\/repos\/[^/]+\/[^/]+\/(issues\/\d+|pulls|commits\/[0-9a-f]{40})$/.test(p)) return read(Response.json(p.endsWith("s") ? [] : { number: 1 }));
     if (m === "POST" && p === "/api/graphql") return read(Response.json({ data: { repository: { issues: { totalCount: 1 } } } }));
     if (m === "POST" && p.endsWith(".git/git-upload-pack")) {
       const body = new TextDecoder().decode(await req.arrayBuffer());
@@ -81,7 +81,7 @@ export class FakeEdge extends DurableObject {
       const r = this.sql.exec("SELECT started FROM runs WHERE id = ?", Number(jobs[1])).toArray()[0];
       if (!r) return Response.json({ message: "Not Found" }, { status: 404 });
       const on = now >= r.started;
-      return Response.json({ total_count: 1, jobs: [{ status: on ? "in_progress" : "queued", started_at: new Date(on ? r.started : now).toISOString() }] });
+      return Response.json({ total_count: 1, jobs: [{ status: on ? "in_progress" : "queued", steps: on ? [{ name: "run" }] : [], started_at: new Date(on ? r.started : now).toISOString() }] });
     }
     if (m === "GET" && /\/hooks\/\d+\/deliveries$/.test(p)) {
       const per = Number(url.searchParams.get("per_page") ?? 30), before = Number(url.searchParams.get("cursor") ?? Number.MAX_SAFE_INTEGER);
@@ -89,7 +89,7 @@ export class FakeEdge extends DurableObject {
       const more = rows.length > per;
       rows.length = Math.min(rows.length, per);
       const h = new Headers();
-      if (more) { const u = new URL(req.url); u.searchParams.set("cursor", rows.at(-1).id); h.set("link", `<${origin}/edge${u.pathname}${u.search}>; rel="next"`); }
+      if (more) { const u = new URL(req.url); u.searchParams.set("cursor", rows.at(-1).id); u.searchParams.delete("_origin"); h.set("link", `<https://install.example${u.pathname}${u.search}>; rel="next"`); }
       return Response.json(rows.map((a) => ({ id: a.id, delivered_at: new Date(a.at).toISOString(), redelivery: false, event: a.event, status_code: a.status })), { headers: h });
     }
     return Response.json({ message: "Not Found" }, { status: 404 });

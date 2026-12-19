@@ -80,7 +80,10 @@ export class SoakLoad extends DurableObject {
   }
   /** A new commit on main to `ref`, as git pushes it: `{r, sha}` with r's status 409 when report-status refused it. */
   async push(s, ref, tok, m) {
-    const { pack, commit } = onePack(`soak/${ref.split("/").pop()}.bin`, new Uint8Array(4096).map((_, k) => (k * 31 + m) & 255), s.main, ref, Math.floor(Date.now() / 1000));
+    // The soak workflow rides in every push's tree (`s.workflow`, the seed's `.github/workflows/soak.yml`), so a CI
+    // branch's commit names it and `on: push` finds it; it matches main's bytes, so no push changes it.
+    const extra = s.workflow ? [[".github/workflows/soak.yml", new TextEncoder().encode(s.workflow)]] : [];
+    const { pack, commit } = onePack(`soak/${ref.split("/").pop()}.bin`, new Uint8Array(4096).map((_, k) => (k * 31 + m) & 255), s.main, ref, Math.floor(Date.now() / 1000), extra);
     const r = await this.git(s, "/git-receive-pack", tok, { "content-type": "application/x-git-receive-pack-request" }, receiveBody(ref, null, commit, pack));
     const ok = r.status === 200 && pushResult(r.body ?? "") === "ok";
     return { r: ok || r.status !== 200 ? r : { ...r, status: 409 }, sha: commit, ok };
@@ -100,7 +103,7 @@ export class SoakLoad extends DurableObject {
         body: JSON.stringify({ query: "query($o: String!, $n: String!) { repository(owner: $o, name: $n) { issues(first: 10) { totalCount } } }", variables: { o, n: name } }) });
       return one(kind, r.status === 200 && r.body?.errors ? { ...r, status: 502 } : r);
     }
-    if (kind.startsWith("rest:")) return one(kind, await this.rest(s, "GET", { "rest:issue": `/issues/${n}`, "rest:pulls": "/pulls?per_page=30", "rest:commits": "/commits?per_page=30" }[kind], tok));
+    if (kind.startsWith("rest:")) return one(kind, await this.rest(s, "GET", { "rest:issue": `/issues/${n}`, "rest:pulls": "/pulls?per_page=30", "rest:commit": `/commits/${s.main}` }[kind], tok));
     if (kind.startsWith("web:")) {
       const path = { "web:repo": `/${s.repo}`, "web:pulls": `/${s.repo}/pulls`, "web:pull": `/${s.repo}/pull/${s.pull}` }[kind];
       return one(kind, await this.call(`${s.web ?? s.edge}${path}`, { headers: { authorization: `token ${tok}`, accept: "text/html", "user-agent": "graftyard-soak" } }, "none"));
@@ -121,7 +124,7 @@ export class SoakLoad extends DurableObject {
       const pr = one("pr", await this.rest(s, "POST", "/pulls", tok, { title: `soak ${m}`, head: ref.slice(11), base: "main" }));
       if (pr.status === 201) one("merge", await this.rest(s, "PUT", `/pulls/${pr.body.number}/merge`, tok, { merge_method: "squash" }));
     }
-    one("unref", await this.rest(s, "DELETE", `/git/${ref.slice(5)}`, tok));
+    one("unref", await this.rest(s, "DELETE", `/git/${ref}`, tok));
   }
 
   /** The job reader: each CI push not yet judged, by its run's jobs. */
@@ -134,7 +137,10 @@ export class SoakLoad extends DurableObject {
       let startedAt = null;
       if (run) {
         const jobs = await this.rest(s, "GET", `/actions/runs/${run.id}/jobs`, s.admin);
-        const first = (jobs.body?.jobs ?? []).filter((x) => x.status !== "queued" && x.started_at).map((x) => Date.parse(x.started_at));
+        // A job that reported steps started at its first step's `started_at`; one in progress with none yet started
+        // by this read at the latest (the REST job's `started_at` is its queue time until a step reports).
+        const first = (jobs.body?.jobs ?? []).filter((x) => x.status !== "queued" && x.status !== "waiting")
+          .map((x) => (x.steps?.length && x.started_at ? Date.parse(x.started_at) : now));
         if (first.length) startedAt = Math.min(...first);
       }
       const v = jobStart({ pushedAt: j.pushed_at, startedAt }, now, s.jobStartS ?? JOB_START_S);
@@ -159,7 +165,10 @@ export class SoakLoad extends DurableObject {
         if (m >= 0) this.count(m, "hook", a.event ?? "hook", a.status_code >= 200 && a.status_code < 300 ? 200 : a.status_code || 0);
       }
       if (!fresh) return;
-      url = r.headers?.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] ?? null;
+      // The `next` link names the install's own host; only its cursor is taken, against `s.edge`.
+      const next = r.headers?.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
+      const cursor = next && new URL(next).searchParams.get("cursor");
+      url = cursor ? `${s.edge}/api/v3/repos/${s.repo}/hooks/${s.hook}/deliveries?per_page=100&cursor=${cursor}` : null;
     }
   }
 
@@ -191,7 +200,8 @@ export class SoakLoad extends DurableObject {
     const rows = this.sql.exec("SELECT minute, journey, n, bad FROM minutes WHERE minute < ?", cur - 1).toArray();
     const minReq = Math.round(MIN_REQ * s.minuteMs / 60_000);
     return {
-      state: (await this.stopped()) ? "stopped" : now < s.t0 ? "waiting" : cur < s.minutes ? "running" : "tail",
+      state: (await this.stopped()) ? "stopped" : now < s.t0 ? "waiting" : cur < s.minutes ? "running"
+        : now < s.t0 + s.minutes * s.minuteMs + Math.max(s.minuteMs, (s.jobStartS ?? JOB_START_S) * 1000 + s.minuteMs) ? "tail" : "done",
       minute: cur, ...judge(rows, { minReq, allowed: s.allowed }),
       codes: this.sql.exec("SELECT journey, kind, status, n FROM codes ORDER BY journey, kind, status").toArray(),
       jobs: this.sql.exec("SELECT count(*) AS n, sum(done) AS done FROM jobs").one(),

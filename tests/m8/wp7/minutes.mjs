@@ -12,7 +12,7 @@ export const MIN_REQ = 60;
  *  seconds, and BF-54's job starts measured well under it]. */
 export const JOB_START_S = 300;
 
-const REST = ["issue", "pulls", "commits"];
+const REST = ["issue", "pulls", "commit"];
 const WEB = ["repo", "pulls", "pull"];
 
 /** Minute `m`'s commands, `{at, journey, kind}` with `at` in ms from the minute's start, evenly spaced per journey.
