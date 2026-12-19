@@ -2281,6 +2281,8 @@ impl Family for Authz {
             id::AUTHZ_FORMAT_V29,
             // F391's `FreeingDeleted`, which the edge sends only once `FormatsEnable` enabled it.
             id::AUTHZ_FORMAT_V30,
+            // F62 group 4's `PutOAuthAppPage`, which the edge sends only once `FormatsEnable` enabled it.
+            id::AUTHZ_FORMAT_V31,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`): a transfer's

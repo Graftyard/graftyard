@@ -79,6 +79,7 @@ mod mail;
 mod manifest;
 mod mcp;
 mod migrations;
+mod oauthapps;
 mod oidc;
 mod precreate;
 mod probe;

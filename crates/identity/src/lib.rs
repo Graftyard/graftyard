@@ -55,8 +55,9 @@ pub use access::{
 };
 pub use agents::{AgentApp, AgentKind, SessionId, WorkspaceMode, install_account};
 pub use apps::{
-    Access, AppId, AppKey, AppRecord, CLIENT_SECRETS_MAX, ClientId, EventKind, InstallationId, OAuthAppRecord,
-    PermissionSet, RsaPublic, SecretHash, Slug, Url, redirect_allowed,
+    Access, AppId, AppKey, AppRecord, CLIENT_SECRETS_MAX, ClientId, EventKind, InstallationId, OAUTH_TEXT_MAX,
+    OAuthAppRecord, OAuthPage, OAuthPages, PermissionSet, RsaPublic, SecretHash, SecretMeta, Slug, Url,
+    redirect_allowed,
 };
 pub use authz::{
     AccountKind, AccountTombstone, ActionsRows, ActionsSubstitution, AgentRows, AuthzCmd, AuthzErr, AuthzEvent,
@@ -197,6 +198,11 @@ pub const AUTHZ_FORMAT_V29: Format = Format { family: 0x12, version: 29 };
 /// committed before it is still refused `Taken` on such a name, so committed history replays unchanged (`decisions/
 /// DECISIONS.md`, "`free-deleted-names`"). Read and enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V30: Format = Format { family: 0x12, version: 30 };
+/// F62 group 4: `AuthzOp::PutOAuthAppPage`, an OAuth app's record with what the OAuth Apps settings page shows of it
+/// (`AuthzEvent::OAuthPage`, `apps::OAuthPage`: description, homepage, created and updated times, and each client
+/// secret's last eight characters). A record committed by `PutOAuthApp` before it has no page row and replays
+/// unchanged (`decisions/DECISIONS.md`, "`oauth-app-page`"). Read and enabled on the same terms as version 2.
+pub const AUTHZ_FORMAT_V31: Format = Format { family: 0x12, version: 31 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };

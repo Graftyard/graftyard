@@ -36,6 +36,7 @@ use crate::{
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
     AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28, AUTHZ_FORMAT_V29, AUTHZ_FORMAT_V30,
+    AUTHZ_FORMAT_V31,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -101,11 +102,15 @@ pub struct DeletedRow {
     pub retain_until: Timestamp,
 }
 
-/// F391's rows by repository id (`AuthzEvent::DeletedRepo`), the trailing part of `SmimeRows`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// F391's rows by repository id (`AuthzEvent::DeletedRepo`), the trailing part of `SmimeRows`; then F62's OAuth app
+/// pages (format 0x12.31, `apps::OAuthPages`) as a trailing part, so a fold that never held one keeps 0x12.30's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeletedRows {
     pub repos: BTreeMap<RepoId, DeletedRow>,
+    pub more: apps::OAuthPages,
 }
+
+tail_serde!(DeletedRows { repos: BTreeMap<RepoId, DeletedRow>, } more: apps::OAuthPages);
 
 impl DeletedRows {
     /// The newest deleted repository filed under `key`: ids only grow, so the highest is the last deleted there.
@@ -317,6 +322,12 @@ pub enum AuthzEvent {
     DeletedRepo {
         repo: RepoId,
         row: Option<DeletedRow>,
+    },
+    // ---- F62 group 4, format 31 ----
+    /// An OAuth app's page facts, after its `OAuthApp` record in the same entry. A record's removal drops them.
+    OAuthPage {
+        client: ClientId,
+        page: apps::OAuthPage,
     },
 }
 
@@ -578,6 +589,10 @@ impl Record for AuthzEvent {
             AuthzEvent::DeletedRepo { repo, row } => {
                 e.u8(35);
                 graftyard_fold::canon::write(e.0, &(repo, row));
+            }
+            AuthzEvent::OAuthPage { client, page } => {
+                e.u8(36);
+                graftyard_fold::canon::write(e.0, &(client, page));
             }
         }
     }
@@ -856,6 +871,26 @@ impl ActionsRows {
                     None => rows.remove(repo),
                 };
             }
+            AuthzEvent::OAuthPage { client, page } => {
+                self.more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .more
+                    .apps
+                    .insert(*client, page.clone());
+            }
+            AuthzEvent::OAuthApp { client, record: None } => {
+                self.more.more.more.more.more.more.more.more.more.more.more.more.more.apps.remove(client);
+            }
             _ => {}
         }
     }
@@ -1090,6 +1125,10 @@ pub trait AuthzRead {
     fn deleted_repo(&self, repo: RepoId) -> Option<(RepoNameKey, Timestamp)> {
         let row = self.deleted_rows().repos.get(&repo).map(|r| (r.key.clone(), r.retain_until));
         row.or_else(|| self.deleted_name(repo))
+    }
+    /// F62 group 4: the owner's OAuth app pages (`apps::OAuthPages`).
+    fn oauth_pages(&self) -> &apps::OAuthPages {
+        &self.deleted_rows().more
     }
     /// The key of a `Deleted` name entry holding `repo`, and its `retain_until`.
     fn deleted_name(&self, repo: RepoId) -> Option<(RepoNameKey, Timestamp)>;
@@ -1335,7 +1374,8 @@ where
         | AuthzEvent::ScimDeleted { .. }
         | AuthzEvent::Package(_)
         | AuthzEvent::SmimeRoot(_)
-        | AuthzEvent::DeletedRepo { .. } => {}
+        | AuthzEvent::DeletedRepo { .. }
+        | AuthzEvent::OAuthPage { .. } => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
         AuthzEvent::Team(TeamEvent::Created { team, .. }) => t.ids.apply_assigned(team.0),
         AuthzEvent::Invitation(InvitationEvent::Sent { id, .. }) => t.ids.apply_assigned(id.0),
@@ -1544,6 +1584,8 @@ impl Scratch for AuthzScratch<'_> {
                 | AuthzEvent::Package(_)
                 | AuthzEvent::SmimeRoot(_)
                 | AuthzEvent::DeletedRepo { .. }
+                | AuthzEvent::OAuthPage { .. }
+                | AuthzEvent::OAuthApp { record: None, .. }
         ) {
             self.actions.to_mut().write(ev);
         }
@@ -1626,6 +1668,12 @@ impl Scratch for AuthzScratch<'_> {
             }
             AuthzEvent::DeletedRepo { repo, row: Some(r) } if !matches!(self.name(&r.key), Some(RepoEntry::Deleted { repo: d, retain_until }) if d == *repo && retain_until == r.retain_until) => {
                 Err(format!("{repo:?}'s tombstone row does not match {:?}", self.name(&r.key)).into())
+            }
+            AuthzEvent::OAuthPage { .. } if self.format.is_some_and(|f| f < AUTHZ_FORMAT_V31) => {
+                Err("OAuthPage before format 0x12.31".into())
+            }
+            AuthzEvent::OAuthPage { client, .. } if self.oauth_app(client).is_none() => {
+                Err(format!("{client:?} has no OAuth app record").into())
             }
             AuthzEvent::ScimUser { account, row: Some(r) }
                 if self.scim().external_holder(&r.profile.external_id, *account).is_some() =>
@@ -2110,6 +2158,18 @@ pub enum AuthzOp {
     /// (`AuthzEvent::DeletedRepo`). Any other inner op is `BadRecord`. The bare ops keep refusing such a name `Taken`,
     /// so entries committed before 0x12.30 replay unchanged.
     FreeingDeleted(Box<AuthzOp>),
+    // ---- F62 group 4, format 31 ----
+    /// The OAuth Apps settings page's create, edit, and secret add or delete: `PutOAuthApp`'s record and its page facts
+    /// (`AuthzEvent::OAuthPage`) in one entry. `created` is kept from the app's page, else the entry's time; `updated`
+    /// is the entry's time. A secret hash the app did not hold takes `last_eight`, created now; more than one such hash,
+    /// or one with no `last_eight`, is `BadRecord`, as is a text over `apps::OAUTH_TEXT_MAX` or an empty name.
+    /// Another of the owner's apps with the same name, ignoring ASCII case, is `Taken`.
+    PutOAuthAppPage {
+        record: OAuthAppRecord,
+        description: Box<str>,
+        homepage: Box<str>,
+        last_eight: Option<Box<str>>,
+    },
 }
 
 /// `SetActionsSubstitution.pin_map` in a text format: `null` keeps, a digest approves, and `"withdraw"` withdraws.
@@ -2523,6 +2583,11 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
             e.u8(62);
             encode_authz_op(inner, e.0);
         }
+        AuthzOp::PutOAuthAppPage { record, description, homepage, last_eight } => {
+            e.u8(63);
+            apps::oauth_app_record(&mut e, record);
+            graftyard_fold::canon::write(e.0, &(description, homepage, last_eight));
+        }
     }
 }
 
@@ -2533,7 +2598,7 @@ impl AuthzCmd {
             AuthzOp::PutApp { record } | AuthzOp::PutManifestApp { record, .. } => {
                 NameKey::AppSlug(record.slug.clone())
             }
-            AuthzOp::PutOAuthApp { record } => NameKey::Client(record.client),
+            AuthzOp::PutOAuthApp { record } | AuthzOp::PutOAuthAppPage { record, .. } => NameKey::Client(record.client),
             _ => return None,
         };
         Some(ChainId::Names(name_shard(&key)))
@@ -2553,7 +2618,9 @@ impl AuthzCmd {
             AuthzOp::PutApp { record } | AuthzOp::PutManifestApp { record, .. } => {
                 names.slug(&record.slug) == Some(SlugRow { app: record.id, owner })
             }
-            AuthzOp::PutOAuthApp { record } => names.client(&record.client) == Some(ClientRoute { owner, app: None }),
+            AuthzOp::PutOAuthApp { record } | AuthzOp::PutOAuthAppPage { record, .. } => {
+                names.client(&record.client) == Some(ClientRoute { owner, app: None })
+            }
             _ => true,
         };
         if claimed { Ok(()) } else { Err(AuthzErr::NotClaimed) }
@@ -3149,6 +3216,55 @@ impl AuthzCmd {
                 let ev = AuthzEvent::OAuthApp { client: record.client, record: Some(record.clone()) };
                 Ok((smallvec![ev], AuthzOut::Done))
             }
+            AuthzOp::PutOAuthAppPage { record, description, homepage, last_eight } => {
+                let long = [&*record.name, description, homepage].iter().any(|t| t.len() > apps::OAUTH_TEXT_MAX)
+                    || record.callbacks.iter().any(|u| u.0.len() > apps::OAUTH_TEXT_MAX)
+                    || last_eight.as_ref().is_some_and(|l| l.len() > 8);
+                if record.client.is_app_form()
+                    || record.client_secrets.len() > apps::CLIENT_SECRETS_MAX
+                    || record.name.trim().is_empty()
+                    || long
+                {
+                    return Err(AuthzErr::BadRecord);
+                }
+                let same_name = s
+                    .oauth_apps
+                    .entries()
+                    .any(|(c, r)| *c != record.client && r.name.trim().eq_ignore_ascii_case(record.name.trim()));
+                if same_name {
+                    return Err(AuthzErr::Taken);
+                }
+                let old = s.oauth_pages().apps.get(&record.client);
+                let held = s.oauth_app(&record.client).map(|r| r.client_secrets.clone()).unwrap_or_default();
+                let mut secrets = BTreeMap::new();
+                let mut fresh = last_eight.clone().map(|l| apps::SecretMeta { last_eight: l, created: s.at });
+                for h in &record.client_secrets {
+                    match old.and_then(|p| p.secrets.get(h)) {
+                        Some(m) => {
+                            secrets.insert(*h, m.clone());
+                        }
+                        // A secret `PutOAuthApp` stored before 0x12.31 has no page row; the page lists it blank.
+                        None if held.contains(h) => {}
+                        None => {
+                            secrets.insert(*h, fresh.take().ok_or(AuthzErr::BadRecord)?);
+                        }
+                    }
+                }
+                let page = apps::OAuthPage {
+                    description: description.clone(),
+                    homepage: homepage.clone(),
+                    created: old.map_or(s.at, |p| p.created),
+                    updated: s.at,
+                    secrets,
+                };
+                Ok((
+                    smallvec![
+                        AuthzEvent::OAuthApp { client: record.client, record: Some(record.clone()) },
+                        AuthzEvent::OAuthPage { client: record.client, page },
+                    ],
+                    AuthzOut::Done,
+                ))
+            }
             AuthzOp::DeleteOAuthApp { client } => {
                 if s.oauth_app(client).is_none() {
                     return Err(AuthzErr::NoApp);
@@ -3633,6 +3749,7 @@ impl Command for AuthzCmd {
             AuthzOp::SetInstanceAuth(InstanceAuth::LdapWith(_)) => AUTHZ_FORMAT_V26,
             AuthzOp::SetInstanceAuth(InstanceAuth::OidcWith(_)) => AUTHZ_FORMAT_V29,
             AuthzOp::FreeingDeleted(_) => AUTHZ_FORMAT_V30,
+            AuthzOp::PutOAuthAppPage { .. } => AUTHZ_FORMAT_V31,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,
