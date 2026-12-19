@@ -1,0 +1,20 @@
+2026-12-19T01:33:37Z
+2d5dac4cd
+2026-12-19T01:33:53.488Z ok create private m3org/f90-12190133-act
+2026-12-19T01:34:05.411Z ok create public m3org/f90-12190133-scope
+2026-12-19T01:34:16.765Z ok create private m3org/f90-12190133-other
+2026-12-19T01:34:26.058Z ok create private m3org/f90-12190133-priv
+2026-12-19T01:34:36.550Z ok create public m3org/f90-12190133-pub
+2026-12-19T01:34:42.785Z ok push f90-12190133-act with v1
+2026-12-19T01:34:47.033Z ok push f90-12190133-scope with v1
+2026-12-19T01:34:52.843Z ok push f90-12190133-priv
+2026-12-19T01:34:57.865Z ok push f90-12190133-pub
+2026-12-19T01:34:58.296Z ok access level before: none
+2026-12-19T01:34:59.475Z ok set access level organization: 204
+2026-12-19T01:34:59.796Z ok access level read back: organization
+2026-12-19T01:35:00.154Z public repository's access level: 422
+2026-12-19T01:35:05.474Z private: runner 1507378 started
+2026-12-19T01:35:07.153Z private: run 1507379 on actions:7100001.14
+2026-12-19T01:37:57.368Z private: Failure in 169 s
+2026-12-19T01:37:57.369Z FAIL private caller: conclusion Failure: 2026-12-19T01:37:38.3838794Z   script: ~/workspace/repo/tests/m8/hosted/f90-scope.py | 2026-12-19T01:37:49.3470757Z f90-scope {"archive": 200, "authentication": true, "expires_in_s": 3602, "launch": 200, "read_action": 200, "read_other": 404, "write_action": 404} | 2026-12-19T01:37:49.3472688Z f90-scope FAIL | 2026-12-19T01:37:49.3746418Z Error: Command failed: python3
+2026-12-19T01:37:57Z

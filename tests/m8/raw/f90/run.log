@@ -1,0 +1,27 @@
+2026-12-19T01:40:51Z
+2d5dac4cd
+2026-12-19T01:41:03.301Z ok create private m3org/f90-r2-0140-act
+2026-12-19T01:41:13.981Z ok create public m3org/f90-r2-0140-scope
+2026-12-19T01:41:25.972Z ok create private m3org/f90-r2-0140-other
+2026-12-19T01:41:35.807Z ok create private m3org/f90-r2-0140-priv
+2026-12-19T01:41:45.130Z ok create public m3org/f90-r2-0140-pub
+2026-12-19T01:41:50.823Z ok push f90-r2-0140-act with v1
+2026-12-19T01:41:54.533Z ok push f90-r2-0140-scope with v1
+2026-12-19T01:42:04.409Z ok push f90-r2-0140-priv
+2026-12-19T01:42:07.872Z ok push f90-r2-0140-pub
+2026-12-19T01:42:08.570Z ok access level before: none
+2026-12-19T01:42:09.680Z ok set access level organization: 204
+2026-12-19T01:42:10.310Z ok access level read back: organization
+2026-12-19T01:42:11.945Z public repository's access level: 422
+2026-12-19T01:42:15.229Z private: runner 1713202 started
+2026-12-19T01:42:16.853Z private: run 1713203 on actions:7100001.0
+2026-12-19T01:42:58.024Z private: Success in 40 s
+2026-12-19T01:42:58.024Z ok private caller ran m3org/f90-r2-0140-act@v1: "hello f90 from m3org/f90-r2-0140-act"
+2026-12-19T01:42:58.025Z scope: {"archive": 200, "authentication": true, "expires_in_s": 3601, "launch": 200, "read_action": 200, "read_other": 404, "write_action": 404}
+2026-12-19T01:42:58.025Z ok token scope: reads the action and its archive only, no write, an hour
+2026-12-19T01:43:00.599Z public: runner 4325402 started
+2026-12-19T01:43:02.250Z public: run 4325403 on actions:7100001.6
+2026-12-19T01:43:17.631Z public: Failure in 14 s
+2026-12-19T01:43:17.631Z ok public caller refused: "Unable to resolve action 'm3org/f90-r2-0140-act@v1', repository not found"
+2026-12-19T01:43:17.631Z f90 done
+2026-12-19T01:43:17Z

@@ -1,0 +1,1 @@
+{"status":422,"body":{"documentation_url":"https://docs.github.com/enterprise-server@3.22/rest/actions/permissions#set-the-level-of-access-for-workflows-outside-of-the-repository","message":"the access level applies only to private and internal repositories","status":"422"}}

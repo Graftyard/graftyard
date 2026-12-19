@@ -1,0 +1,16 @@
+2026-12-19T01:28:49Z
+2d5dac4cd
+32.70 graft-m4a-site-a build 2d5dac4cd: reader e4804a48b ok
+32.70 graft-m4a-site-b build 2d5dac4cd: reader e4804a48b ok
+32.70 graft-m4a-site-c build 2d5dac4cd: reader e4804a48b ok
+readers ok
+before {"script":"graft-m4a-edge","created_on":"2026-12-18T19:37:31.079471Z","versions":["14d0101b 100"]}; edge from 2d5dac4cd
+deploy exit 0
+Current Version ID: f3fb1fd1-6500-4812-a169-9cdfd2226cd1
+binding diff (plain text, GRAFTYARD_SITES aside; only FORMATS_ENABLED may gain 32.70):
+<   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,32.16,32.19,20.3,32.22,32.23,18.12,32.24,
+>   "FORMATS_ENABLED": "32.1,32.4,32.5,32.6,32.7,32.9,32.11,32.13,16.2,17.2,18.2,20.1,20.2,32.8,32.12,32.14,18.3,32.18,32.16,32.19,20.3,32.22,32.23,18.12,32.24,
+every other plain var equal: yes; formats added: 32.70 ; after {"script":"graft-m4a-edge","created_on":"2026-12-19T01:33:36.208017Z","versions":["f3fb1fd1 100"]}
+edge: graft-m4a-edge serves f3fb1fd1 at 100% (rev [INFO]: 🌀  Compiling to Wasm...), as ~/f90run/edge.deploy.raw deployed
+edgever exit 0
+2026-12-19T01:33:36Z

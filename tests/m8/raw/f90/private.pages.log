@@ -1,0 +1,12 @@
+2026-12-19T01:42:28.5349952Z Download action repository 'm3org/f90-r2-0140-act@v1' (SHA:473b755b4eb03029d9805e067decc612877a8969)
+2026-12-19T01:42:31.8212524Z Download action repository 'm3org/f90-r2-0140-scope@v1' (SHA:1258e9a947c57a2a9d9decbd9532e0000f9ef045)
+2026-12-19T01:42:36.1556437Z ##[group]Run echo "hello f90 from m3org/f90-r2-0140-act"
+2026-12-19T01:42:36.1556571Z [36;1mecho "hello f90 from m3org/f90-r2-0140-act"[0m
+2026-12-19T01:42:36.1697148Z hello f90 from m3org/f90-r2-0140-act
+2026-12-19T01:42:36.1803823Z   script: /home/user/workspace/repo/tests/m8/hosted/f90-scope.py
+2026-12-19T01:42:45.9288928Z f90-scope {"archive": 200, "authentication": true, "expires_in_s": 3601, "launch": 200, "read_action": 200, "read_other": 404, "write_action": 404}
+2026-12-19T01:42:45.9292573Z f90-scope PASS
+            "value": "/home/user/workspace/repo/tests/m8/hosted/f90-scope.py"
+  "name": "f90-scope",
+  "name": "f90-scope",
+  "name": "f90-scope",
