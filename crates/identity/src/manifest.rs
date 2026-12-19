@@ -90,6 +90,11 @@ pub struct Manifest {
     pub permissions: PermissionSet,
     pub events: SmallVec<[EventKind; 8]>,
     pub public: bool,
+    /// Where an install sends the user after it, and whether an update does too, and whether the install asks for
+    /// the user's authorization; the settings page keeps them (`crate::apps::AppPage`), as no flow reads them yet.
+    pub setup_url: Option<Url>,
+    pub setup_on_update: bool,
+    pub request_oauth_on_install: bool,
 }
 
 /// GitHub's App name limit [unverified for GHES 3.22], which `Slug` shares.
@@ -164,7 +169,25 @@ pub fn parse(m: &Value) -> Result<Manifest, &'static str> {
         }
     }
     let public = m["public"].as_bool().unwrap_or(false);
-    Ok(Manifest { name: name.into(), slug, url, description, webhook, callbacks, permissions, events, public })
+    let setup_url = match &m["setup_url"] {
+        Value::Null => None,
+        Value::String(s) if s.trim().is_empty() => None,
+        u => Some(web_url(u).ok_or("setup_url")?),
+    };
+    Ok(Manifest {
+        name: name.into(),
+        slug,
+        url,
+        description,
+        webhook,
+        callbacks,
+        permissions,
+        events,
+        public,
+        setup_url,
+        setup_on_update: m["setup_on_update"].as_bool().unwrap_or(false),
+        request_oauth_on_install: m["request_oauth_on_install"].as_bool().unwrap_or(false),
+    })
 }
 
 /// The App's owner for a create by `me`: `me` on `/settings/apps/new`, or on the org route the org, read fresh, when
@@ -193,6 +216,19 @@ pub fn record(m: &Manifest, id: AppId) -> AppRecord {
         client_secrets: SmallVec::new(),
         callbacks: m.callbacks.clone(),
         public: m.public,
+    }
+}
+
+/// The `PutAppPage` that records what the settings page shows of a new App beside `record(m, id)`, the record
+/// `registration` writes: the manifest's description, homepage and setup fields (format 0x12.33).
+pub fn page(m: &Manifest, id: AppId) -> AuthzOp {
+    AuthzOp::PutAppPage {
+        record: Box::new(record(m, id)),
+        description: m.description.clone().unwrap_or_default(),
+        homepage: m.url.0.clone(),
+        setup_url: m.setup_url.as_ref().map(|u| u.0.clone()).unwrap_or_default(),
+        setup_on_update: m.setup_on_update,
+        request_oauth_on_install: m.request_oauth_on_install,
     }
 }
 

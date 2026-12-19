@@ -205,7 +205,7 @@ fn invalid(field: &'static str, doc: &str) -> Reply {
     Reply::json(422, graftyard_wire::validation_error("Validation Failed", doc, &[e]))
 }
 
-fn rand20() -> [u8; 20] {
+pub(crate) fn rand20() -> [u8; 20] {
     let mut b = [0u8; 20];
     b[..10].copy_from_slice(&crate::rand10());
     b[10..].copy_from_slice(&crate::rand10());
@@ -253,6 +253,7 @@ async fn create(
             Some(e) => return Err(crate::api::unavailable(&format!("the App's registration did not commit: {e}"))),
         }
     }
+    crate::devapps::after_create(c, m, owner, cred, id).await;
     Ok((m.slug.as_str().to_owned(), code))
 }
 
@@ -310,7 +311,7 @@ pub async fn convert(c: &Ctx<'_>, code: &str) -> Result<Reply> {
 }
 
 /// A fresh RSA-2048 key from WebCrypto as PKCS#8 DER: the edge has no randomness for the `rsa` crate's keygen.
-async fn keypair() -> std::result::Result<Vec<u8>, String> {
+pub(crate) async fn keypair() -> std::result::Result<Vec<u8>, String> {
     use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
     use worker::wasm_bindgen::{JsCast as _, JsValue};
     async fn call(obj: &JsValue, method: &str, args: &[JsValue]) -> std::result::Result<JsValue, String> {

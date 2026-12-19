@@ -35,12 +35,16 @@
 //      claims the name (the API redirects them to `/repositories/{id}`, 301 or 307, as a repository rename's old name;
 //      git serves them in place), the old profile is gone at once, and the new name signs in; a delete takes the username and
 //      the phrase, and the account's session and PAT stop;
+//   6i. F62: the GitHub Apps page, under a session only: smember registers an App with the manifest create (its
+//      description and setup URL kept), generates a key whose PKCS#1 PEM signs JWTs GET /app takes and whose
+//      fingerprint is openssl's, cannot delete the last key, rotates to a second (the first stops), edits the App (a bad
+//      homepage and events without a hook refused) and deletes it (its JWT stops and the name is free again);
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
 // No token, cookie or code is printed.
 //   node tests/signinbed/drive.mjs <front url> <bed dir>
-import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
+import { createHash, createHmac, createPublicKey, createSign, pbkdf2Sync, randomBytes } from "node:crypto";
 
 const [F] = process.argv.slice(2);
 const OP = { account: null, key: null };
@@ -653,6 +657,65 @@ const [dPat, dSession, dSign] = [await http("GET", "/api/v3/user", { pat: pats[C
 check(deleted.status === 202 && !Number.isNaN(Date.parse(deleted.json?.deleted_at)) && dPat.status === 401 && dSession.status === 401
   && dSign.status !== 200,
   `delete: ${deleted.status}, PAT after ${dPat.status}, session after ${dSession.status}, sign-in after ${dSign.status}`);
+
+// ---- 6i. F62: the GitHub Apps page ----
+// smember registers an App through the manifest create, generates a key whose PEM signs App JWTs GET /app accepts,
+// rotates it, edits the App, and deletes it; the last key cannot go, and the slug is free again after the delete.
+const gaJwt = (pem, app) => {
+  const b64u = (v) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const data = `${b64u({ alg: "RS256", typ: "JWT" })}.${b64u({ iat: now - 60, exp: now + 540, iss: app })}`;
+  return `${data}.${createSign("RSA-SHA256").update(data).sign(pem).toString("base64url")}`;
+};
+const gaFinger = (pem) => `SHA256:${createHash("sha256").update(createPublicKey(pem).export({ type: "spki", format: "der" })).digest("base64")}`;
+const gaApp = (pem, app) => http("GET", "/api/v3/app", { pat: gaJwt(pem, app) });
+const gaName = `Bed App ${Date.now().toString(36)}`;
+const gaManifest = { name: gaName, description: "Signs things", homepage_url: "https://bed.example", callback_urls: [],
+  request_oauth_on_install: false, setup_url: "https://bed.example/setup", setup_on_update: true,
+  hook_attributes: { active: false, url: "", secret: "" }, permissions: { issues: "write" }, events: [], public: false };
+const gaByPat = await ui("GET", "settings/apps", { pat: pats[MEMBER] });
+const gaMade = await ui("POST", "settings/apps", { cookie: m.cookie, body: gaManifest });
+const gaSlug = gaMade.json?.slug;
+const gaOne = await ui("GET", `settings/apps/${gaSlug}`, { cookie: m.cookie });
+const ga = gaOne.json ?? {};
+const [gaList, gaForeign] = [await ui("GET", "settings/apps", { cookie: m.cookie }),
+  await ui("GET", `settings/apps/${gaSlug}`, { cookie: tc })];
+check(gaByPat.status === 403 && gaMade.status === 201 && gaOne.status === 200 && ga.description === "Signs things"
+  && ga.homepage_url === "https://bed.example" && ga.setup_url === "https://bed.example/setup" && ga.setup_on_update === true
+  && ga.keys?.length === 0 && ga.permissions?.issues === "write" && ga.owner?.login === "smember"
+  && gaList.json?.some?.((a) => a.slug === gaSlug) && gaForeign.status === 404,
+  `create: by PAT ${gaByPat.status}, made ${gaMade.status} ${gaSlug}, read ${gaOne.status} ${ga.description}/${ga.setup_url}, keys ${ga.keys?.length}, another account ${gaForeign.status}`);
+const gaK1 = await ui("POST", `settings/apps/${gaSlug}/keys`, { cookie: m.cookie });
+const pem1 = gaK1.json?.pem ?? "";
+const gaK1App = await gaApp(pem1, ga.id);
+const gaLast = await ui("DELETE", `settings/apps/${gaSlug}/keys/${gaK1.json?.key?.id}`, { cookie: m.cookie });
+check(gaK1.status === 201 && pem1.startsWith("-----BEGIN RSA PRIVATE KEY-----") && gaK1.json?.key?.fingerprint === gaFinger(pem1)
+  && gaK1App.status === 200 && gaK1App.json?.slug === gaSlug && gaLast.status === 422 && gaLast.json?.errors?.[0]?.resource === "IntegrationKey",
+  `first key: ${gaK1.status}, PKCS#1 ${pem1.startsWith("-----BEGIN RSA PRIVATE KEY-----")}, fingerprint as openssl's ${gaK1.json?.key?.fingerprint === gaFinger(pem1)}, GET /app ${gaK1App.status}, last key's delete ${gaLast.status}`);
+const gaK2 = await ui("POST", `settings/apps/${gaSlug}/keys`, { cookie: m.cookie });
+const pem2 = gaK2.json?.pem ?? "";
+const gaDel1 = await ui("DELETE", `settings/apps/${gaSlug}/keys/${gaK1.json?.key?.id}`, { cookie: m.cookie });
+const [gaOld, gaNew] = [await gaApp(pem1, ga.id), await gaApp(pem2, ga.id)];
+const gaKeys = (await ui("GET", `settings/apps/${gaSlug}`, { cookie: m.cookie })).json?.keys ?? [];
+check(gaK2.status === 201 && gaDel1.status === 204 && gaOld.status === 401 && gaNew.status === 200 && gaKeys.length === 1
+  && gaKeys[0].id === gaK2.json?.key?.id,
+  `rotation: second key ${gaK2.status}, first deleted ${gaDel1.status}, old PEM ${gaOld.status}, new PEM ${gaNew.status}, keys ${gaKeys.length}`);
+const gaErr = (r) => `${r.status} ${r.json?.errors?.[0]?.field}:${r.json?.errors?.[0]?.code}`;
+const gaHome = await ui("PATCH", `settings/apps/${gaSlug}`, { cookie: m.cookie, body: { homepage_url: "bed.example" } });
+const gaEvents = await ui("PATCH", `settings/apps/${gaSlug}`, { cookie: m.cookie, body: { events: ["issues"] } });
+const gaEdit = await ui("PATCH", `settings/apps/${gaSlug}`, { cookie: m.cookie,
+  body: { ...gaManifest, name: `${gaName} 2`, description: "Signs more", permissions: { issues: "read", contents: "read" } } });
+check(gaErr(gaHome) === "422 homepage_url:invalid" && gaErr(gaEvents) === "422 events:invalid" && gaEdit.status === 200
+  && gaEdit.json?.name === `${gaName} 2` && gaEdit.json?.slug === gaSlug && gaEdit.json?.description === "Signs more"
+  && gaEdit.json?.permissions?.contents === "read" && gaEdit.json?.created_at === ga.created_at && gaEdit.json?.keys?.length === 1,
+  `edit: bad homepage ${gaErr(gaHome)}, events without a hook ${gaErr(gaEvents)}, edit ${gaEdit.status} ${gaEdit.json?.name} keeps ${gaEdit.json?.slug}`);
+const gaDelForeign = await ui("DELETE", `settings/apps/${gaSlug}`, { cookie: tc });
+const gaDel = await ui("DELETE", `settings/apps/${gaSlug}`, { cookie: m.cookie });
+const [gaGone, gaJwtGone] = [await ui("GET", `settings/apps/${gaSlug}`, { cookie: m.cookie }), await gaApp(pem2, ga.id)];
+const gaAgain = await ui("POST", "settings/apps", { cookie: m.cookie, body: gaManifest });
+check(gaDelForeign.status === 404 && gaDel.status === 204 && gaGone.status === 404 && gaJwtGone.status === 401
+  && gaAgain.status === 201 && gaAgain.json?.slug === gaSlug,
+  `delete: another account ${gaDelForeign.status}, owner ${gaDel.status}, read after ${gaGone.status}, JWT after ${gaJwtGone.status}, the name again ${gaAgain.status}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

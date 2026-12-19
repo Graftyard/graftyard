@@ -2285,6 +2285,8 @@ impl Family for Authz {
             id::AUTHZ_FORMAT_V31,
             // F62 group 5's `DeleteOwnAccount`, which the edge sends only once `FormatsEnable` enabled it.
             id::AUTHZ_FORMAT_V32,
+            // F62 group 6's `PutAppPage`, which the edge sends only once `FormatsEnable` enabled it.
+            id::AUTHZ_FORMAT_V33,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`): a transfer's

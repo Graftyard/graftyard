@@ -226,10 +226,56 @@ pub struct SecretMeta {
     pub created: Timestamp,
 }
 
-/// The owner's `OAuthPage` rows, the trailing part of `crate::authz::DeletedRows`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The owner's `OAuthPage` rows, the trailing part of `crate::authz::DeletedRows`; then F62 group 6's GitHub App
+/// pages (format 0x12.33, `AppPages`) as a trailing part, so a fold that never held one keeps 0x12.32's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OAuthPages {
     pub apps: BTreeMap<ClientId, OAuthPage>,
+    pub more: AppPages,
+}
+
+crate::compat::tail_serde!(OAuthPages { apps: BTreeMap<ClientId, OAuthPage>, } more: AppPages);
+
+/// F62 group 6 (format 0x12.33): what the GitHub Apps settings page shows of an App beyond its record, written with
+/// the record by `AuthzOp::PutAppPage` and dropped with it (`AuthzEvent::App` with no record). The manifest's `url`
+/// and `description` otherwise live only on the one-time code's row, which the conversion spends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppPage {
+    pub description: Box<str>,
+    pub homepage: Box<str>,
+    pub setup_url: Box<str>,
+    pub setup_on_update: bool,
+    pub request_oauth_on_install: bool,
+    pub created: Timestamp,
+    pub updated: Timestamp,
+}
+
+/// The owner's `AppPage` rows, the trailing part of `OAuthPages`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppPages {
+    pub apps: BTreeMap<AppId, AppPage>,
+}
+
+/// "You can create up to 25 private keys for an app" [doc: GHES 3.22, "Managing private keys for GitHub Apps"].
+pub const APP_KEYS_MAX: usize = 25;
+
+/// A private key's id on the settings page: the first 6 bytes of the SHA-256 of its public half, as a token's on the
+/// token page, so no counter is kept. `ConvertManifest`'s first key keeps the id 1 it was stored with.
+pub fn app_key_id(public: &RsaPublic) -> DbId {
+    use sha2::{Digest as _, Sha256};
+    let h = Sha256::digest(&public.0);
+    let mut b = [0u8; 8];
+    b[2..].copy_from_slice(&h[..6]);
+    DbId(i64::from_be_bytes(b))
+}
+
+/// GitHub's fingerprint of an App key, `SHA256:` and the base64 SHA-256 of the DER public key, which `openssl rsa
+/// -pubout -outform DER | openssl sha256 -binary | openssl base64` prints from the private key [doc: GHES 3.22,
+/// "Verifying private keys"].
+pub fn app_key_fingerprint(public: &RsaPublic) -> String {
+    use base64::Engine as _;
+    use sha2::{Digest as _, Sha256};
+    format!("SHA256:{}", base64::engine::general_purpose::STANDARD.encode(Sha256::digest(&public.0)))
 }
 
 /// The longest name, description, homepage or callback `PutOAuthAppPage` takes, in bytes [guess: GHES 3.22 documents

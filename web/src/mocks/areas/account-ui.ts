@@ -143,7 +143,8 @@ async function rsaKey() {
     .match(/.{1,64}/g)!
     .join("\n")}\n-----END PRIVATE KEY-----\n`;
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", spki));
-  return { pem, fingerprint: `SHA256:${b64(digest).replace(/=+$/, "")}` };
+  // GitHub's fingerprint, as `openssl ... | openssl sha256 -binary | openssl base64` prints it, padding kept.
+  return { pem, fingerprint: `SHA256:${b64(digest)}` };
 }
 
 function devApp(a: AppRecord) {
