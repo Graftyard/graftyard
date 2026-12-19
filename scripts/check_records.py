@@ -12,7 +12,8 @@ sentence must give the real row count, in total and per prefix (B0, BM, BF, L0, 
 decisions/OPEN-QUESTIONS.md, the six question sections: every row ends with a State cell, `Closed`, `Open: <package>`,
 or `Backlog: <why it does not block launch>`. A package is one still open: M7-WP8 or a Milestone 8 package that has a
 heading in build/BUILD-PLAN.md. `## Counts` must give each section's rows, closed, open, and backlog counts and the
-total. Exit code 1 lists each problem with what to write instead.
+total. A question id appears once across the six sections. Exit code 1 lists each problem with what to write instead.
+`scripts/test_check_records.py` tests the question checks.
 """
 
 import re
@@ -95,11 +96,15 @@ def check_coverage(plan, packages, problems):
 
 
 def check_questions(text, packages, problems):
-	tally = {}
+	tally, seen = {}, {}
 	for name in SECTIONS:
 		t = tally[name] = {"Rows": 0, "Closed": 0, "Open": 0, "Backlog": 0}
 		for qid, cells in table_rows(section(text, name)):
 			t["Rows"] += 1
+			if qid in seen:
+				problems.append(f"decisions/OPEN-QUESTIONS.md, {qid}: the id is used twice ({seen[qid]} and {name}); "
+					"give the newer row the next free id and update what cites it")
+			seen.setdefault(qid, name)
 			state = cells[-1]
 			m = QUESTION_STATES.fullmatch(state)
 			if len(cells) < 3 or not m:

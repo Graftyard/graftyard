@@ -10,24 +10,29 @@
 #   bash tests/m7/wp7/teardown.sh vault <bucket> <script>                 under CLOUDFLARE_VAULT_*
 set -uo pipefail
 P=${1:?prefix}
+# Every API call is bounded: 20 s to connect and 90 s in all, so a connection the network black-holes fails instead of
+# hanging the teardown (LR-8, 2026-12-19: a container delete sat for minutes on one with 1 byte acked, backoff 9). A
+# timeout or a connect failure is tried again, up to 3 times 5 s apart; every call here is a read or an idempotent
+# DELETE, so sending one twice changes nothing.
+cf() { curl -s --connect-timeout 20 --max-time 90 --retry 3 --retry-delay 5 --retry-connrefused --retry-all-errors "$@"; }
 if [ "$P" = vault ]; then
   A=$CLOUDFLARE_VAULT_ACCOUNT_ID; T=CLOUDFLARE_VAULT_API_TOKEN; B=${2:?bucket}; S=${3:?script}
   r2() { R2_ACCOUNT=$A R2_TOKEN_VAR=$T python3 tests/m5/vaulthosted/r2.py "$B" "$@" | tail -1; }
   # The script first, so its pull cron writes nothing after the empty (graft-m7p's bucket kept one `feed/` object), and
   # the empty twice when an object refused its delete.
-  curl -s -X DELETE -H "Authorization: Bearer ${!T}" "https://api.cloudflare.com/client/v4/accounts/$A/workers/scripts/$S?force=true" |
+  cf -X DELETE -H "Authorization: Bearer ${!T}" "https://api.cloudflare.com/client/v4/accounts/$A/workers/scripts/$S?force=true" |
     jq -c --arg s "$S" '{script: $s, deleted: .success, errors: [.errors[]?.code]}'
   r2 lock-clear; r2 empty | tee /dev/stderr | grep -q '"left": 0' || { sleep 10; r2 empty; }; r2 bucket-delete
   sleep 5
-  curl -s -H "Authorization: Bearer ${!T}" "https://api.cloudflare.com/client/v4/accounts/$A/r2/buckets?per_page=1000" |
+  cf -H "Authorization: Bearer ${!T}" "https://api.cloudflare.com/client/v4/accounts/$A/r2/buckets?per_page=1000" |
     jq -c --arg b "$B" '{vault_bucket_left: [.result.buckets[].name | select(. == $b)]}'
-  curl -s -H "Authorization: Bearer ${!T}" "https://api.cloudflare.com/client/v4/accounts/$A/workers/scripts" |
+  cf -H "Authorization: Bearer ${!T}" "https://api.cloudflare.com/client/v4/accounts/$A/workers/scripts" |
     jq -c --arg s "$S" '{vault_script_left: [.result[].id | select(. == $s)]}'
   exit 0
 fi
 TOK=${2:?bed token file}; EDGE=${3:?edge url}
 A=$CLOUDFLARE_ACCOUNT_ID
-api() { local p=$1; shift; curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$A$p" "$@"; }
+api() { local p=$1; shift; cf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$A$p" "$@"; }
 # `again <label> <cmd...>`: the delete, then up to 3 more times while its answer is not a success (an API `success`
 # true, or R2's 200 or 204 for a bucket).
 again() {
@@ -48,7 +53,7 @@ for s in $(api /workers/scripts | jq -r --arg p "$P" '.result[].id | select(star
   again "script $s" api "/workers/scripts/$s?force=true" -X DELETE | jq -c --arg s "$s" '{script: $s, deleted: .success, errors: [.errors[]?.code]}'
 done
 for a in $(api /containers/applications | jq -r --arg p "$P" '.result[] | select(.name | startswith($p)) | .id'); do
-  api "/containers/applications/$a" -X DELETE | jq -c '{container_app_deleted: .success}'
+  again "container application $a" api "/containers/applications/$a" -X DELETE | jq -c '{container_app_deleted: .success}'
 done
 # Each bucket emptied twice when the first empty did not print `"left": 0`, as the vault's: on graft-m7r2 the source's
 # export bucket's empty died on a read timeout, its delete answered 10008 (not empty), and the bucket was left.
