@@ -215,6 +215,9 @@ pub const AUTHZ_FORMAT_V32: Format = Format { family: 0x12, version: 32 };
 /// holds, so committed history replays unchanged (`decisions/DECISIONS.md`, "`app-page`"). Read and enabled on the
 /// same terms as version 2.
 pub const AUTHZ_FORMAT_V33: Format = Format { family: 0x12, version: 33 };
+/// Reserved for F62 group 7, the installations settings (M8-WP4, 2026-12-19): no op takes it and no member reads it
+/// until that group lands, so `workers/site/formats.txt` does not list it yet. The next Authz format is 0x12.35.
+pub const AUTHZ_FORMAT_V34: Format = Format { family: 0x12, version: 34 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };
