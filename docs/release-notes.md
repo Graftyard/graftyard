@@ -40,6 +40,9 @@ the first one that carries these changes; it has no label yet.
 - **A restore re-applies suspensions, demotions, App key removals and password changes made after its cutoff.** An
   account whose password changed after the cutoff cannot sign in by password on the restored install until it resets
   it (F379, `decisions/DECISIONS.md`, "`restore-reapply`").
+- **Signing out ends the session in use.** `DELETE /_t/ui/login/session` ends the browser's session and clears its
+  cookie (F388). A security key's step-up confirmation now proves one change only, even for a key that keeps no
+  signature counter (F387).
 - **The sign-in rate rule covers the web app's password form.** The install module's default `graftyard_login` rule
   now also matches `/_t/ui/login/`; run `terraform apply` to take it (F386).
 - **Actions job logs expire after 90 days and go with their repository.** Logs now live under `actions/logs/` in the

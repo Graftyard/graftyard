@@ -165,6 +165,28 @@ impl NewSession {
     }
 }
 
+/// `DELETE /_t/ui/login/session`: signs out the session in use (F388). Commits `SignOut` for the cookie's session on the
+/// account's `Identity` chain, so the cookie signs nothing in from then on, and answers 204 with a cookie that expires at
+/// once. A token is refused 403: it has no session to end, and it is revoked from the token settings instead.
+async fn sign_out(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
+    let Some(who) = crate::authenticate(c, req).await? else {
+        return respond(c, Reply::error(401, "Requires authentication", DOC));
+    };
+    let (Actor::User(me), Credential::Session(id)) = (who.actor, &who.credential) else {
+        return respond(c, Reply::error(403, "Only a signed-in browser signs out", DOC));
+    };
+    let cmd = serde_json::to_value(IdentityCmd { cred: who.credential_shard(), op: IdentityOp::SignOut { id: *id } })?;
+    let r = match crate::ident::commit_owner(c, ChainId::Identity(me.0), me.0, cmd).await {
+        Err(x) => x,
+        Ok(d) => match crate::ident::refused(&d) {
+            None if d.get("ok").is_some() => Reply::empty(204)
+                .with("set-cookie", format!("{COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0")),
+            e => unavailable(&format!("the sign-out did not commit: {e:?} {d}")),
+        },
+    };
+    respond(c, r)
+}
+
 /// `POST /_t/ui/login/session` with `{login, password}`: checks the password against the account's `Identity` fold,
 /// commits `SignIn { method: Password }`, and sets the cookie. 401 for any wrong login or password.
 async fn sign_in(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
@@ -328,6 +350,7 @@ pub async fn serve(c: &Ctx<'_>, req: &mut Request, host: &Host, rest: &str) -> R
     }
     match (&method, segs.as_slice()) {
         (Method::Post, ["login", "session"]) => return sign_in(c, req).await,
+        (Method::Delete, ["login", "session"]) => return sign_out(c, req).await,
         (Method::Put, ["settings", "password"]) => return set_password(c, req).await,
         (Method::Get, ["settings", "security-log"]) => {
             let r = crate::seclog::serve(c, req).await?;

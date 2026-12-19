@@ -518,6 +518,8 @@ export type UiPaths = {
         403: Failed;
       };
     };
+    // Signs out the session in use and clears its cookie (F388). A token gets 403.
+    delete: { parameters: NoParams; responses: { 204: Empty; 401: Failed; 403: Failed } };
   };
   // M7-WP9: signup with email verification, the verify and reset links, and where notifications go.
   "/signup": {

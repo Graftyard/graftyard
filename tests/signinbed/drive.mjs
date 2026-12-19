@@ -39,12 +39,14 @@
 //      description and setup URL kept), generates a key whose PKCS#1 PEM signs JWTs GET /app takes and whose
 //      fingerprint is openssl's, cannot delete the last key, rotates to a second (the first stops), edits the App (a bad
 //      homepage and events without a hook refused) and deletes it (its JWT stops and the name is free again);
+//   6j. F387: one step-up WebAuthn assertion from a key with no counter proves one factor change, not a second;
+//      F388: `DELETE /_t/ui/login/session` signs out the session in use, and a token is refused;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
 // No token, cookie or code is printed.
 //   node tests/signinbed/drive.mjs <front url> <bed dir>
-import { createHash, createHmac, createPublicKey, createSign, pbkdf2Sync, randomBytes } from "node:crypto";
+import { createHash, createHmac, createPublicKey, createSign, generateKeyPairSync, pbkdf2Sync, randomBytes } from "node:crypto";
 
 const [F] = process.argv.slice(2);
 const OP = { account: null, key: null };
@@ -716,6 +718,82 @@ const gaAgain = await ui("POST", "settings/apps", { cookie: m.cookie, body: gaMa
 check(gaDelForeign.status === 404 && gaDel.status === 204 && gaGone.status === 404 && gaJwtGone.status === 401
   && gaAgain.status === 201 && gaAgain.json?.slug === gaSlug,
   `delete: another account ${gaDelForeign.status}, owner ${gaDel.status}, read after ${gaGone.status}, JWT after ${gaJwtGone.status}, the name again ${gaAgain.status}`);
+
+// ---- 6j. F387 and F388: a step-up assertion proves one change, and the session in use signs out ----
+// A fresh user, sstepup, registers a security key that keeps no signature counter (WebAuthn allows 0 every time), as
+// a browser's `navigator.credentials` would through a software P-256 key. One step-up assertion proves new recovery
+// codes; the same assertion again, inside the same 5-minute bucket, proves nothing, since the change it proved moved
+// the challenge (F387). Then `DELETE /_t/ui/login/session` ends the session in use: its cookie signs nothing in after,
+// another session of the account still does, and a token is refused (F388).
+const STEPUP = 7300009;
+LOGINS[STEPUP] = "sstepup";
+for (const ch of new Set([`names:${accountShard(STEPUP)}`, `names:${loginShard("sstepup")}`])) await mk(ch);
+await commit(`names:${accountShard(STEPUP)}`, { PutAccount: { id: STEPUP, suspended: false, sessions_not_before: 0 } });
+await commit(`names:${accountShard(STEPUP)}`, { InitPlacement: { owner: STEPUP, record: TRI } }, "RecordExists");
+await commit(`names:${loginShard("sstepup")}`, { ClaimLogin: { login: "sstepup", kind: "User", account: STEPUP } });
+await commit(`names:${accountShard(STEPUP)}`, { SetAccountLogin: { account: STEPUP, login: "sstepup" } });
+await commit(`authz:${STEPUP}`, { Open: { kind: "User", enterprise: null } });
+await commit(`identity:${STEPUP}`, { Create: { login: "sstepup", kind: "User", created: Date.now() } }, "AlreadyCreated");
+await commit(`identity:${STEPUP}`, { SetPassword: { hash: passwordHash(PASSWORD) } });
+{
+  const t = token();
+  await mk(`tokens:${t.shard}`).catch(() => {});
+  await commit(`tokens:${t.shard}`, { Store: { hash: t.hash, kind: "Pat", account: STEPUP, scopes: 1, expires: null } });
+  pats[STEPUP] = t.text;
+}
+const RP = "cw.example", ORIGIN = `https://${RP}`;
+const ub64 = (s) => Buffer.from(s, "base64url");
+const key = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const jwk = key.publicKey.export({ format: "jwk" });
+const credId = randomBytes(16);
+const cdj = (type, challenge) => Buffer.from(JSON.stringify({ type, challenge, origin: ORIGIN }));
+const authData = (flags, attested = Buffer.alloc(0)) =>
+  Buffer.concat([createHash("sha256").update(RP).digest(), Buffer.from([flags]), Buffer.alloc(4), attested]);
+function attestationObject() {
+  // COSE_Key {1: 2, 3: -7, -1: 1, -2: x, -3: y}; attestation "none"; signature counter 0.
+  const cose = Buffer.concat([Buffer.from([0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]), ub64(jwk.x),
+    Buffer.from([0x22, 0x58, 0x20]), ub64(jwk.y)]);
+  const len = Buffer.alloc(2); len.writeUInt16BE(credId.length);
+  const a = authData(0x41, Buffer.concat([Buffer.alloc(16), len, credId, cose]));
+  const alen = Buffer.alloc(2); alen.writeUInt16BE(a.length);
+  return Buffer.concat([Buffer.from([0xa3, 0x63]), Buffer.from("fmt"), Buffer.from([0x64]), Buffer.from("none"),
+    Buffer.from([0x67]), Buffer.from("attStmt"), Buffer.from([0xa0, 0x68]), Buffer.from("authData"),
+    Buffer.from([0x59]), alen, a]);
+}
+function assertion(challenge) {
+  const a = authData(0x01), c = cdj("webauthn.get", challenge);
+  const sig = createSign("SHA256").update(Buffer.concat([a, createHash("sha256").update(c).digest()])).sign(key.privateKey);
+  return { credential: credId.toString("base64url"), authenticator_data: a.toString("base64url"),
+    client_data: c.toString("base64url"), signature: sig.toString("base64url") };
+}
+const su = await signIn(STEPUP);
+const opts = await ui("POST", "settings/security/webauthn/options", { cookie: su.cookie });
+const reg = await ui("POST", "settings/security/webauthn", { cookie: su.cookie, body: { name: "counterless",
+  attestation_object: attestationObject().toString("base64url"), client_data: cdj("webauthn.create", opts.json?.challenge).toString("base64url") } });
+check(reg.status === 200 && reg.json?.security?.two_factor?.enabled, `F387: a counterless key registers: ${reg.status} ${reg.json?.message ?? ""}`);
+const sec1 = await ui("GET", "settings/security", { cookie: su.cookie });
+const ch1 = sec1.json?.two_factor?.methods?.webauthn?.challenge;
+const proof1 = { webauthn: assertion(ch1) };
+const firstStep = await ui("POST", "settings/security/recovery-codes", { cookie: su.cookie, body: { proof: proof1 } });
+const replayed = await ui("POST", "settings/security/recovery-codes", { cookie: su.cookie, body: { proof: proof1 } });
+const sec2 = await ui("GET", "settings/security", { cookie: su.cookie });
+const ch2 = sec2.json?.two_factor?.methods?.webauthn?.challenge;
+const fresh = await ui("POST", "settings/security/recovery-codes", { cookie: su.cookie, body: { proof: { webauthn: assertion(ch2) } } });
+check(firstStep.status === 200 && replayed.status === 422 && ch2 && ch2 !== ch1 && fresh.status === 200,
+  `F387: one step-up assertion proves one change: first ${firstStep.status}, the same again ${replayed.status}, a new challenge ${ch2 !== ch1}, its assertion ${fresh.status}`);
+
+const stepCode = fresh.json?.recovery_codes?.[0];
+const su1 = await signIn(STEPUP), su2 = await signIn(STEPUP);
+const ux = (r, code) => ui("POST", "login/two-factor", { body: { login: "sstepup", attempt: r.r.json?.attempt, code } });
+const c1 = sessionOf(await ux(su1, stepCode)), c2 = sessionOf(await ux(su2, fresh.json?.recovery_codes?.[1]));
+const outByPat = await ui("DELETE", "login/session", { pat: pats[STEPUP] });
+const outNow = await http("DELETE", "/_t/ui/login/session", { cookie: c1 });
+const cleared = outNow.cookies.some((k) => k.startsWith("__Host-gy_session=;") && /Max-Age=0/.test(k));
+const afterOut = await ui("GET", "settings/security", { cookie: c1 });
+const other = await ui("GET", "settings/security", { cookie: c2 });
+const outAgain = await ui("DELETE", "login/session", { cookie: c1 });
+check(c1 && c2 && outByPat.status === 403 && outNow.status === 204 && cleared && afterOut.status === 401 && other.status === 200 && outAgain.status === 401,
+  `F388: sign out: by PAT ${outByPat.status}, the session ${outNow.status} (cookie cleared ${cleared}), it after ${afterOut.status}, another session ${other.status}, again ${outAgain.status}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

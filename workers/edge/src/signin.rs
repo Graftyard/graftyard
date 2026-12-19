@@ -317,7 +317,7 @@ fn security_json(fold: &IdentityFold, session: Option<&WebSessionId>) -> Value {
         }
         None => (None, 0),
     };
-    let sudo = session.map(|s| b64url(&sudo_at(s, 0)));
+    let sudo = session.map(|s| b64url(&sudo_at(s, rows, 0)));
     json!({
         "two_factor": {
             "enabled": rows.enabled(),
@@ -420,15 +420,18 @@ fn session_of(who: &Principal) -> Option<WebSessionId> {
     }
 }
 
-/// How long a step-up WebAuthn challenge serves: one per session per bucket, so a key that keeps no signature counter
-/// (WebAuthn allows 0 every time) cannot replay an old assertion past the next bucket [guess: GitHub's sudo mode lasts
-/// longer, but asks again for each factor change].
+/// How long a step-up WebAuthn challenge serves at most: one per session, factor state and bucket [guess: GitHub's sudo
+/// mode lasts longer, but asks again for each factor change].
 const SUDO_BUCKET_MS: u64 = 5 * 60_000;
 
-/// The step-up challenge for `session` in the bucket `back` buckets ago (0: now).
-fn sudo_at(session: &WebSessionId, back: u64) -> [u8; 32] {
+/// The step-up challenge for `session` in the bucket `back` buckets ago (0: now), bound to the account's factor rows as
+/// they stand (F387). Every step-up proves a factor change, and that change commits new rows, so the assertion's
+/// challenge is gone once its change commits: a key that keeps no signature counter (WebAuthn allows 0 every time)
+/// cannot prove a second change with an assertion captured from the first.
+fn sudo_at(session: &WebSessionId, rows: &FactorRows, back: u64) -> [u8; 32] {
     let bucket = (crate::now().0 / SUDO_BUCKET_MS).saturating_sub(back);
-    challenge("sudo", &format!("{}/{bucket}", session.0))
+    let state = Sha256::digest(graftyard_raft::codec::to_bytes(&rows.factors));
+    challenge("sudo", &format!("{}/{bucket}/{}", session.0, b64url(&state)))
 }
 
 /// `proof` for a change to an account with a factor, or `None` for one without: `Err` when it is owed and missing.
@@ -442,8 +445,8 @@ fn proof(
         return Ok(None);
     }
     let session = session_of(who).expect("settings run under a session (`me`)");
-    match proof_of(c, rows, &b["proof"], &sudo_at(&session, 0))
-        .or_else(|| proof_of(c, rows, &b["proof"], &sudo_at(&session, 1)))
+    match proof_of(c, rows, &b["proof"], &sudo_at(&session, rows, 0))
+        .or_else(|| proof_of(c, rows, &b["proof"], &sudo_at(&session, rows, 1)))
     {
         Some(p) => Ok(Some(p)),
         None => Err(invalid("Confirm with your authenticator app, a security key, or a recovery code.")),
