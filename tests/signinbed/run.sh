@@ -3,7 +3,7 @@
 # workerd, at $0. It reuses coldwrite's bed (`tests/coldwrite`: three site scripts on the site's head build, its member
 # stand-in and front) with one edge script on the head build, with FORMATS_ENABLED adding Tokens 0x11.2, Authz 0x12.19,
 # Identity 0x14.7, REST issue create's 32.29, F374's hashed sessions, Identity 0x14.13, and for F62's token page
-# Tokens 0x11.6 (classic scopes) and Identity 0x14.15 (the listing). `drive.mjs` seeds an org, two users and a collaborator through the edge's `/_bed/identity`, then
+# Tokens 0x11.6 (classic scopes), Identity 0x14.15 (the listing) and Authz 0x12.31 (the OAuth Apps page). `drive.mjs` seeds an org, two users and a collaborator through the edge's `/_bed/identity`, then
 # drives the private web API (`/_t/ui/`) as the pages do and checks every answer (see its header). Exits 1 on any other.
 #   bash tests/signinbed/run.sh            # build site and edge, serve, drive, stop
 #   B=<dir> bash tests/signinbed/run.sh    # reuse builds already in <dir>/{site,edge}
@@ -30,7 +30,7 @@ d = edit(d, "    return env[`EDGE${n}`].fetch(req);\n",
          "return env[`EDGE${n}`].fetch(new Request(url, req)); }\n    return env[`EDGE${n}`].fetch(req);\n")
 open(f"{b}/driver.mjs", "w").write(d)
 r = open(f"{cw}/run.sh").read()
-r = edit(r, '32.12,32.14,18.3"', '32.12,32.14,18.3,17.2,18.19,20.7,32.29,20.13,17.6,20.15"')
+r = edit(r, '32.12,32.14,18.3"', '32.12,32.14,18.3,17.2,18.19,20.7,32.29,20.13,17.6,20.15,18.31"')
 r = edit(r, 'here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)', f"here={cw}; root={root}")
 r = edit(r, 'B=${B:-$(mktemp -d)}; cp "$here"/site.mjs "$here"/driver.mjs "$B/"', 'B=${B:-$(mktemp -d)}')
 open(f"{b}/bed.sh", "w").write(r)

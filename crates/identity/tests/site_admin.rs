@@ -474,6 +474,84 @@ fn a_deleted_repositorys_name_is_free_to_a_freeing_create_and_its_undelete_waits
     assert!(replay(&mut w, org) > 10);
 }
 
+/// F62 group 4 (Authz 0x12.31, DECISIONS "`oauth-app-page`"): the OAuth Apps page's `PutOAuthAppPage` writes the
+/// record and its page facts in one entry: `created` stays and `updated` moves on an edit, each new secret keeps its
+/// last eight and creation time, a secret dropped from the record leaves the page, and the delete drops the page. A
+/// second app's name in another case is `Taken`, a member who is not an admin is `Forbidden`, two new secrets at once
+/// are `BadRecord`, and a secret `PutOAuthApp` stored before the format stays listed without a page row. The whole log
+/// then verifies on a fresh follower.
+#[test]
+fn an_oauth_apps_page_facts_follow_its_record_and_the_chain_replays() {
+    use graftyard_identity::{ClientId, NamesErr, OAuthAppRecord, SecretHash, Url};
+    let Install { mut w, org, org_admin, user, .. } = install();
+    let client = ClientId::parse("0a1b2c3d4e5f60718293").unwrap();
+    let other = ClientId::parse("0a1b2c3d4e5f60718294").unwrap();
+    let route = |w: &mut World, c: ClientId, by: AccountId| {
+        let op = NamesOp::RegisterClient { client: c, owner: org, app: None };
+        w.names_cmd(ChainId::Names(name_shard(&NameKey::Client(c))), NamesCmd { cred: as_user(by), op })
+    };
+    assert_eq!(refused(route(&mut w, client, user)), NamesErr::Forbidden, "only an admin of the owner registers");
+    route(&mut w, client, org_admin).unwrap();
+    route(&mut w, other, org_admin).unwrap();
+    let rec = |c: ClientId, name: &str, secrets: &[u8]| OAuthAppRecord {
+        client: c,
+        name: name.into(),
+        callbacks: smallvec::smallvec![Url("https://ci.example/cb".into())],
+        client_secrets: secrets.iter().map(|n| SecretHash([*n; 32])).collect(),
+        device_flow: false,
+    };
+    let page = |r: OAuthAppRecord, last: Option<&str>| AuthzOp::PutOAuthAppPage {
+        record: r,
+        description: "Builds".into(),
+        homepage: "https://ci.example".into(),
+        last_eight: last.map(Into::into),
+    };
+    let cmd = |by: AccountId, op| AuthzCmd { cred: as_user(by), op };
+    assert_eq!(refused(w.authz_cmd(org, cmd(user, page(rec(client, "CI", &[]), None)))), AuthzErr::Forbidden);
+    w.authz_cmd(org, cmd(org_admin, page(rec(client, "CI", &[]), None))).unwrap();
+    let pages = |w: &mut World| {
+        let f: AuthzFold = w.authz(org).fresh_leader();
+        f.oauth_pages().apps.clone()
+    };
+    let created = pages(&mut w)[&client].created;
+    assert_eq!(
+        refused(w.authz_cmd(org, cmd(org_admin, page(rec(other, " ci ", &[]), None)))),
+        AuthzErr::Taken,
+        "a name differing only in case and spaces"
+    );
+    assert_eq!(
+        refused(w.authz_cmd(org, cmd(org_admin, page(rec(client, "CI", &[1, 2]), Some("abcd1234"))))),
+        AuthzErr::BadRecord,
+        "two new secrets at once"
+    );
+    w.authz(org).advance(5_000);
+    w.authz_cmd(org, cmd(org_admin, page(rec(client, "CI", &[1]), Some("abcd1234")))).unwrap();
+    let first = pages(&mut w)[&client].secrets[&SecretHash([1; 32])].created;
+    assert!(first > created);
+    w.authz(org).advance(5_000);
+    w.authz_cmd(org, cmd(org_admin, page(rec(client, "CI", &[1, 2]), Some("ffff0000")))).unwrap();
+    let f: AuthzFold = w.authz(org).fresh_leader();
+    let p = &f.oauth_pages().apps[&client];
+    assert_eq!((p.created, &*p.description, &*p.homepage), (created, "Builds", "https://ci.example"));
+    assert!(p.updated > first, "an edit moves updated");
+    assert_eq!(p.secrets[&SecretHash([1; 32])].created, first, "the first secret keeps its time");
+    assert_eq!(&*p.secrets[&SecretHash([2; 32])].last_eight, "ffff0000");
+    // Dropping a secret drops its page row.
+    w.authz_cmd(org, cmd(org_admin, page(rec(client, "CI", &[2]), None))).unwrap();
+    let f: AuthzFold = w.authz(org).fresh_leader();
+    assert_eq!(f.oauth_pages().apps[&client].secrets.keys().copied().collect::<Vec<_>>(), [SecretHash([2; 32])]);
+    // A secret stored by `PutOAuthApp`, as before 0x12.31, is kept with no page row; a later page write keeps it.
+    w.authz_cmd(org, cmd(org_admin, AuthzOp::PutOAuthApp { record: rec(other, "Deploy", &[7]) })).unwrap();
+    w.authz_cmd(org, cmd(org_admin, page(rec(other, "Deploy", &[7]), None))).unwrap();
+    let f: AuthzFold = w.authz(org).fresh_leader();
+    assert_eq!(f.oauth_app(&other).unwrap().client_secrets.len(), 1);
+    assert!(f.oauth_pages().apps[&other].secrets.is_empty());
+    w.authz_cmd(org, cmd(org_admin, AuthzOp::DeleteOAuthApp { client })).unwrap();
+    let f: AuthzFold = w.authz(org).fresh_leader();
+    assert!(f.oauth_app(&client).is_none() && !f.oauth_pages().apps.contains_key(&client), "the delete drops both");
+    assert!(replay(&mut w, org) > 8);
+}
+
 fn audit(w: &mut World, who: AccountId, admin: AccountId, on: AccountId, action: &str) -> Result<(), IdentityErr> {
     let op =
         IdentityOp::AdminAudit { admin, admin_login: "root".into(), action: action.into(), reason: "INC-77".into() };

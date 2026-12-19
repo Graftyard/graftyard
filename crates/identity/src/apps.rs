@@ -207,6 +207,35 @@ pub struct OAuthAppRecord {
     pub device_flow: bool,
 }
 
+/// F62 group 4 (format 0x12.31): what the OAuth Apps settings page shows of an app beyond its record, written with the
+/// record by `AuthzOp::PutOAuthAppPage` and dropped with it (`AuthzEvent::OAuthApp` with no record).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthPage {
+    pub description: Box<str>,
+    pub homepage: Box<str>,
+    pub created: Timestamp,
+    pub updated: Timestamp,
+    /// Each client secret's last eight characters and creation time, by its hash; a hash the record no longer holds
+    /// is not shown.
+    pub secrets: BTreeMap<SecretHash, SecretMeta>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretMeta {
+    pub last_eight: Box<str>,
+    pub created: Timestamp,
+}
+
+/// The owner's `OAuthPage` rows, the trailing part of `crate::authz::DeletedRows`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthPages {
+    pub apps: BTreeMap<ClientId, OAuthPage>,
+}
+
+/// The longest name, description, homepage or callback `PutOAuthAppPage` takes, in bytes [guess: GHES 3.22 documents
+/// no limit; this bounds the fold row].
+pub const OAUTH_TEXT_MAX: usize = 1024;
+
 /// Whether an authorization request's `redirect_uri` is one of `callbacks`, by GitHub's rule for OAuth apps: the same
 /// scheme, host and port, and a path at or under the callback's. A loopback callback (`localhost`, `127.0.0.1`) takes
 /// any port, as RFC 8252 asks for native clients such as gh.

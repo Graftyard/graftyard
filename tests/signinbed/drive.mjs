@@ -26,6 +26,10 @@
 //      session only, and filters by action prefix;
 //   6f. F62: the authorized GitHub Apps page lists 6c's App for smember under a session only, and revoking it stops
 //      its ghu_ (another account's session finds nothing to revoke);
+//   6g. F62: the OAuth Apps page, under a session only: smember registers an app (refused as GitHub refuses a blank or
+//      taken name or a bad homepage), edits it, adds a secret that exchanges a web flow code for a gho_, keeps at most
+//      two, deletes one (its value stops), and deletes the app (its client is unknown after); another account finds
+//      none of it;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -482,6 +486,60 @@ const [apGhuAfter, apAgain, apList2] = [await repo(ghu),
 check(apForeign.status === 404 && apGhuBefore.status === 200 && apRevoke.status === 204 && apGhuAfter.status === 401
   && apAgain.status === 404 && !apList2.json?.some?.((a) => a.slug === appSlug),
   `revoke: another account ${apForeign.status}, ghu_ before ${apGhuBefore.status}, revoke ${apRevoke.status}, ghu_ after ${apGhuAfter.status}, again ${apAgain.status}, listed ${apList2.json?.length}`);
+
+// ---- 6g. F62: the OAuth Apps page ----
+// smember registers an OAuth app under a session, edits it, and adds secrets; a secret exchanges the web flow's code
+// for a gho_ until it is deleted, and the app's delete leaves its client unknown. soutsider's session finds none of it.
+const oaByPat = await ui("GET", "settings/oauth-apps", { pat: pats[MEMBER] });
+const oaInput = { name: "Sign-in Bed CI", description: "Builds", homepage_url: "https://ci.example",
+  callback_url: "http://127.0.0.1:43118/cb", device_flow: false };
+const oaBlank = await ui("POST", "settings/oauth-apps", { cookie: m.cookie, body: { ...oaInput, name: "  " } });
+const oaHome = await ui("POST", "settings/oauth-apps", { cookie: m.cookie, body: { ...oaInput, homepage_url: "ci.example" } });
+const oaMade = await ui("POST", "settings/oauth-apps", { cookie: m.cookie, body: oaInput });
+const oa = oaMade.json ?? {};
+const oaDup = await ui("POST", "settings/oauth-apps", { cookie: m.cookie, body: { ...oaInput, name: "sign-in bed ci" } });
+const oaErr = (r) => `${r.status} ${r.json?.errors?.[0]?.field}:${r.json?.errors?.[0]?.code}`;
+check(oaByPat.status === 403 && oaErr(oaBlank) === "422 name:missing_field" && oaErr(oaHome) === "422 homepage_url:invalid"
+  && oaMade.status === 201 && /^Ov23li[0-9a-f]{14}$/.test(oa.client_id ?? "") && oa.owner?.login === "smember"
+  && oa.users === 0 && oa.secrets?.length === 0 && oa.description === "Builds" && oaErr(oaDup) === "422 name:already_exists",
+  `create: by PAT ${oaByPat.status}, blank ${oaErr(oaBlank)}, homepage ${oaErr(oaHome)}, made ${oaMade.status} ${oa.client_id}, same name ${oaErr(oaDup)}`);
+const [oaList, oaForeign] = [await ui("GET", "settings/oauth-apps", { cookie: m.cookie }),
+  await ui("GET", `settings/oauth-apps/${oa.client_id}`, { cookie: tc })];
+const oaEdit = await ui("PATCH", `settings/oauth-apps/${oa.client_id}`, { cookie: m.cookie,
+  body: { ...oaInput, description: "Builds and deploys", callback_url: "http://127.0.0.1:43119/cb" } });
+check(oaList.json?.some?.((a) => a.client_id === oa.client_id) && oaForeign.status === 404 && oaEdit.status === 200
+  && oaEdit.json?.description === "Builds and deploys" && oaEdit.json?.callback_url === "http://127.0.0.1:43119/cb"
+  && oaEdit.json?.created_at === oa.created_at && Date.parse(oaEdit.json?.updated_at) >= Date.parse(oa.updated_at),
+  `list and edit: listed ${oaList.json?.length}, another account ${oaForeign.status}, edit ${oaEdit.status} ${oaEdit.json?.callback_url}`);
+const oaS1 = await ui("POST", `settings/oauth-apps/${oa.client_id}/secrets`, { cookie: m.cookie });
+const oaS2 = await ui("POST", `settings/oauth-apps/${oa.client_id}/secrets`, { cookie: m.cookie });
+const oaS3 = await ui("POST", `settings/oauth-apps/${oa.client_id}/secrets`, { cookie: m.cookie });
+const oaV1 = oaS1.json?.value ?? "";
+check(oaS1.status === 201 && /^[0-9a-f]{40}$/.test(oaV1) && oaS1.json?.secret?.last_eight === oaV1.slice(-8) && oaS2.status === 201
+  && oaS3.status === 422, `secrets: ${oaS1.status} last eight ${oaS1.json?.secret?.last_eight === oaV1.slice(-8)}, second ${oaS2.status}, third ${oaS3.status}`);
+// The web flow against the new client: consent, then the code with each secret.
+const oaFlow = async () => {
+  const q = { client_id: oa.client_id, redirect_uri: "http://127.0.0.1:43119/cb", scope: "repo", state: "g" };
+  const y = await ui("POST", "oauth/authorize", { cookie: m.cookie, body: { ...q, decision: "authorize" } });
+  return new URL(y.json?.redirect_to ?? "http://x/").searchParams.get("code");
+};
+const oaWrong = await exchange0({ client_id: oa.client_id, client_secret: "0".repeat(40), code: await oaFlow() });
+const oaGood = await exchange0({ client_id: oa.client_id, client_secret: oaV1, code: await oaFlow() });
+const oaGoodUser = await http("GET", "/api/v3/user", { pat: oaGood.json?.access_token });
+check(!oaWrong.json?.access_token && /^gho_/.test(oaGood.json?.access_token ?? "") && oaGoodUser.json?.login === "smember",
+  `the secret exchanges a code: wrong ${oaWrong.json?.error}, right ${oaGoodUser.json?.login}`);
+const oaDelSecret = await ui("DELETE", `settings/oauth-apps/${oa.client_id}/secrets/${oaS1.json?.secret?.id}`, { cookie: m.cookie });
+const oaAfter = (await ui("GET", `settings/oauth-apps/${oa.client_id}`, { cookie: m.cookie })).json;
+const oaStale = await exchange0({ client_id: oa.client_id, client_secret: oaV1, code: await oaFlow() });
+const oaOther = await exchange0({ client_id: oa.client_id, client_secret: oaS2.json?.value, code: await oaFlow() });
+check(oaDelSecret.status === 204 && oaAfter?.secrets?.length === 1 && !oaStale.json?.access_token && /^gho_/.test(oaOther.json?.access_token ?? ""),
+  `secret delete: ${oaDelSecret.status}, left ${oaAfter?.secrets?.length}, old value ${oaStale.json?.error}, other ${Boolean(oaOther.json?.access_token)}`);
+const oaDelForeign = await ui("DELETE", `settings/oauth-apps/${oa.client_id}`, { cookie: tc });
+const oaDel = await ui("DELETE", `settings/oauth-apps/${oa.client_id}`, { cookie: m.cookie });
+const [oaGone, oaConsent] = [await ui("GET", `settings/oauth-apps/${oa.client_id}`, { cookie: m.cookie }),
+  await ui("GET", `oauth/authorize?${new URLSearchParams({ client_id: oa.client_id, redirect_uri: "http://127.0.0.1:43119/cb" })}`, { cookie: m.cookie })];
+check(oaDelForeign.status === 404 && oaDel.status === 204 && oaGone.status === 404 && oaConsent.status === 404,
+  `app delete: another account ${oaDelForeign.status}, owner ${oaDel.status}, read after ${oaGone.status}, consent after ${oaConsent.status}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

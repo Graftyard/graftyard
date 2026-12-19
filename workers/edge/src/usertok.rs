@@ -326,13 +326,13 @@ const TOKEN_REPOS_MAX: usize = 50;
 const TOKEN_EXPIRY_MAX_MS: u64 = 366 * 24 * 3_600_000;
 
 /// A page token's id: the first 6 bytes of its hash, as `crate::keys::key_id` makes an SSH key's.
-fn token_id(hash: &[u8; 32]) -> i64 {
+pub(crate) fn token_id(hash: &[u8; 32]) -> i64 {
     let mut b = [0u8; 8];
     b[2..].copy_from_slice(&hash[..6]);
     i64::from_be_bytes(b)
 }
 
-fn invalid(resource: &str, field: &str, code: &str, message: &str) -> Reply {
+pub(crate) fn invalid(resource: &str, field: &str, code: &str, message: &str) -> Reply {
     Reply::json(
         422,
         json!({ "message": "Validation Failed", "status": "422",
@@ -348,7 +348,10 @@ async fn page_tokens(c: &Ctx<'_>, me: AccountId) -> std::result::Result<Vec<([u8
 }
 
 /// The caller's account under its own web session, as `PUT /settings/password` asks: a token never manages tokens.
-async fn session_account(c: &Ctx<'_>, req: &Request) -> Result<std::result::Result<(Principal, AccountId), Reply>> {
+pub(crate) async fn session_account(
+    c: &Ctx<'_>,
+    req: &Request,
+) -> Result<std::result::Result<(Principal, AccountId), Reply>> {
     let Some(who) = crate::authenticate(c, req).await? else {
         return Ok(Err(Reply::error(401, "Requires authentication", DOC_TOKENS)));
     };
