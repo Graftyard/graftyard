@@ -639,3 +639,171 @@ fn a_site_admin_audits_another_account_and_the_chain_replays() {
     }
     assert_eq!(fold.fold.audit, f.audit);
 }
+
+/// A seeded RSA key as the edge draws one: GitHub's PKCS#1 PEM and the public half the record keeps.
+fn rsa_key(seed: u64) -> (String, graftyard_identity::RsaPublic) {
+    use rsa::pkcs8::EncodePrivateKey as _;
+    struct R(u64);
+    impl rsa::rand_core::RngCore for R {
+        fn next_u32(&mut self) -> u32 {
+            self.next_u64() as u32
+        }
+        fn next_u64(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn fill_bytes(&mut self, d: &mut [u8]) {
+            d.iter_mut().for_each(|b| *b = self.next_u64() as u8);
+        }
+        fn try_fill_bytes(&mut self, d: &mut [u8]) -> Result<(), rsa::rand_core::Error> {
+            self.fill_bytes(d);
+            Ok(())
+        }
+    }
+    impl rsa::rand_core::CryptoRng for R {}
+    let key = rsa::RsaPrivateKey::new(&mut R(seed), 1024).unwrap();
+    graftyard_identity::manifest::key_pair(key.to_pkcs8_der().unwrap().as_bytes()).unwrap()
+}
+
+/// F62 group 6 (Authz 0x12.33, DECISIONS "`app-page`"): on today's history of a manifest create, its conversion, and
+/// an App `PutApp` registered, `PutAppPage` writes the record and its page facts in one entry. The page starts at the
+/// App's first key's time and `updated` moves; a new key takes its id from its public half and the entry's time, and
+/// signs JWTs the record verifies; a third key is kept where `PutApp` stops at two. The last key, two new keys at once,
+/// a key whose id is not its hash, a changed slug or client secret are `BadRecord`; another App's name in another case
+/// is `Taken`; a member is `Forbidden`. `CloseApp` drops the page. The whole log then verifies on a fresh follower.
+#[test]
+fn an_apps_page_facts_and_keys_follow_its_record_and_the_chain_replays() {
+    use graftyard_identity::appauth::{app_key, secret_hash, sign_app_jwt, verify_app_jwt};
+    use graftyard_identity::{AppKey, AppRecord, Slug, app_key_fingerprint, app_key_id, manifest};
+    let Install { mut w, org, org_admin, .. } = install();
+    let member = acct(0, 12, 3);
+    w.authz_cmd(
+        org,
+        AuthzCmd { cred: OPS, op: AuthzOp::SetMember { user: UserId(member), role: Some(OrgRole::Member) } },
+    )
+    .unwrap();
+    account(&mut w, member);
+    // Today's history: a manifest create and its conversion, under the org admin's session and the edge.
+    let m = manifest::parse(&serde_json::json!({ "name": "CI Bot", "url": "https://ci.example",
+        "description": "Builds", "hook_attributes": { "url": "https://ci.example/hook" },
+        "default_permissions": { "contents": "read" }, "setup_url": "https://ci.example/setup" }))
+    .unwrap();
+    let claim =
+        |slug: &Slug, by| NamesCmd { cred: as_user(by), op: NamesOp::ClaimSlug { slug: slug.clone(), owner: org } };
+    let chain = |slug: &Slug| ChainId::Names(name_shard(&NameKey::AppSlug(slug.clone())));
+    let graftyard_identity::NamesOut::App(id) = w.names_cmd(chain(&m.slug), claim(&m.slug, org_admin)).unwrap().out
+    else {
+        panic!("an App id")
+    };
+    let code = manifest::new_code(org, [3; 20]);
+    for s in manifest::registration(&m, org, as_user(org_admin), id, manifest::code_hash(&code)) {
+        w.step(s);
+    }
+    let (_, first) = rsa_key(0x9e37_79b9_7f4a_7c15);
+    let op = AuthzOp::ConvertManifest {
+        code: manifest::code_hash(&code),
+        public: first.clone(),
+        client_secret: secret_hash("s"),
+        webhook_secret: vec![7].into(),
+    };
+    w.authz_cmd(org, AuthzCmd { cred: OPS, op }).unwrap();
+    // And an App `PutApp` registered, named like the first in another case.
+    let other = Slug::parse("deploy").unwrap();
+    let graftyard_identity::NamesOut::App(id2) = w.names_cmd(chain(&other), claim(&other, org_admin)).unwrap().out
+    else {
+        panic!("an App id")
+    };
+    let rec2 = AppRecord {
+        id: id2,
+        slug: other,
+        client: graftyard_identity::ClientId::for_app(id2),
+        name: "Deploy".into(),
+        ..manifest::record(&m, id2)
+    };
+    w.authz_cmd(org, AuthzCmd { cred: as_user(org_admin), op: AuthzOp::PutApp { record: Box::new(rec2) } }).unwrap();
+    w.authz(org).advance(5_000);
+
+    let fold = |w: &mut World| -> AuthzFold { w.authz(org).fresh_leader() };
+    let put = |rec: AppRecord| AuthzOp::PutAppPage {
+        record: Box::new(rec),
+        description: "Builds".into(),
+        homepage: "https://ci.example".into(),
+        setup_url: "https://ci.example/setup".into(),
+        setup_on_update: true,
+        request_oauth_on_install: false,
+    };
+    let cmd = |by: AccountId, op| AuthzCmd { cred: as_user(by), op };
+    let rec = fold(&mut w).app(id).unwrap().clone();
+    let converted = rec.keys[0].created;
+    assert_eq!(refused(w.authz_cmd(org, cmd(member, put(rec.clone())))), AuthzErr::Forbidden, "a member");
+    let named = |n: &str| AppRecord { name: n.into(), ..rec.clone() };
+    assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(named(" deploy "))))), AuthzErr::Taken);
+    assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(named(&"x".repeat(35)))))), AuthzErr::BadRecord, "name");
+    let moved = AppRecord { slug: Slug::parse("ci-bot-2").unwrap(), ..rec.clone() };
+    assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(moved)))), AuthzErr::BadRecord, "a slug never moves");
+    let secret = AppRecord { client_secrets: Default::default(), ..rec.clone() };
+    assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(secret)))), AuthzErr::BadRecord, "nor a client secret");
+    let none = AppRecord { keys: Default::default(), ..rec.clone() };
+    assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(none)))), AuthzErr::BadRecord, "the last key");
+    w.authz_cmd(org, cmd(org_admin, put(named("CI Bot!")))).unwrap();
+    let f = fold(&mut w);
+    let page = f.app_pages().apps[&id].clone();
+    assert_eq!((page.created, &*page.setup_url, page.setup_on_update), (converted, "https://ci.example/setup", true));
+    assert!(page.updated > converted, "an edit moves updated");
+    assert_eq!(&*f.app(id).unwrap().name, "CI Bot!");
+
+    // Keys: one new key per entry, its id its public half's hash, its time the entry's.
+    let key = |seed: u64, created: u64| {
+        let (pem, public) = rsa_key(seed);
+        (pem, AppKey { id: app_key_id(&public), public, created: Timestamp(created) })
+    };
+    let with = |rec: &AppRecord, ks: &[AppKey]| AppRecord { keys: ks.iter().cloned().collect(), ..rec.clone() };
+    let rec = f.app(id).unwrap().clone();
+    let (pem2, k2) = key(11, 1);
+    let (_, k3) = key(12, 1);
+    let two_new = with(&rec, &[rec.keys[0].clone(), k2.clone(), k3.clone()]);
+    assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(two_new)))), AuthzErr::BadRecord, "two new keys");
+    let wrong_id = AppKey { id: graftyard_types::DbId(2), ..k2.clone() };
+    let bad = with(&rec, &[rec.keys[0].clone(), wrong_id]);
+    assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(bad)))), AuthzErr::BadRecord, "an id not its hash");
+    w.authz(org).advance(5_000);
+    w.authz_cmd(org, cmd(org_admin, put(with(&rec, &[rec.keys[0].clone(), k2.clone()])))).unwrap();
+    let rec = fold(&mut w).app(id).unwrap().clone();
+    assert_eq!(rec.keys.len(), 2);
+    assert!(rec.keys[1].created > converted && rec.keys[1].created != Timestamp(1), "decide sets the time");
+    let now = Timestamp(1_800_000_000_000);
+    let jwt = sign_app_jwt(&app_key(&pem2).unwrap(), id, now);
+    assert_eq!(verify_app_jwt(&jwt, &rec, now), Ok(id), "the new key's PEM signs for the record");
+    w.authz_cmd(org, cmd(org_admin, put(with(&rec, &[rec.keys[0].clone(), rec.keys[1].clone(), k3.clone()])))).unwrap();
+    let rec = fold(&mut w).app(id).unwrap().clone();
+    assert_eq!(rec.keys.len(), 3, "past PutApp's two");
+    // The first key's delete, and the fingerprint GitHub shows: base64 SHA-256 of the DER public key.
+    w.authz_cmd(org, cmd(org_admin, put(with(&rec, &rec.keys[1..])))).unwrap();
+    let f = fold(&mut w);
+    assert_eq!(f.app(id).unwrap().keys.iter().map(|k| k.id).collect::<Vec<_>>(), [k2.id, k3.id]);
+    assert_eq!(verify_app_jwt(&jwt, f.app(id).unwrap(), now), Ok(id));
+    assert!(app_key_fingerprint(&k2.public).starts_with("SHA256:") && app_key_fingerprint(&k2.public).len() == 51);
+    assert_eq!(f.app_pages().apps[&id].created, converted, "created stays");
+    // A manifest create from 0x12.33 on writes the page row right after the record, before any key.
+    let lint = manifest::parse(&serde_json::json!({ "name": "Lint", "url": "https://lint.example",
+        "description": "Lints", "request_oauth_on_install": true }))
+    .unwrap();
+    let graftyard_identity::NamesOut::App(id3) =
+        w.names_cmd(chain(&lint.slug), claim(&lint.slug, org_admin)).unwrap().out
+    else {
+        panic!("an App id")
+    };
+    for s in manifest::registration(&lint, org, as_user(org_admin), id3, manifest::code_hash("c3")) {
+        w.step(s);
+    }
+    w.authz_cmd(org, cmd(org_admin, manifest::page(&lint, id3))).unwrap();
+    let p = fold(&mut w).app_pages().apps[&id3].clone();
+    assert_eq!((&*p.description, &*p.homepage, p.request_oauth_on_install), ("Lints", "https://lint.example", true));
+    w.authz_cmd(org, cmd(org_admin, AuthzOp::CloseApp { app: id })).unwrap();
+    let f = fold(&mut w);
+    assert!(f.app(id).is_none() && !f.app_pages().apps.contains_key(&id), "the close drops both");
+    assert_eq!(refused(w.authz_cmd(org, cmd(org_admin, put(rec)))), AuthzErr::NoApp);
+    assert!(replay(&mut w, org) > 10);
+}

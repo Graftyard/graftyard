@@ -64,6 +64,7 @@ mod collab;
 mod colo;
 mod deploy_keys;
 mod deployments;
+mod devapps;
 mod enterprise_admin;
 mod environments;
 mod export;

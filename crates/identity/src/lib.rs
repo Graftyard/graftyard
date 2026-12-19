@@ -55,9 +55,9 @@ pub use access::{
 };
 pub use agents::{AgentApp, AgentKind, SessionId, WorkspaceMode, install_account};
 pub use apps::{
-    Access, AppId, AppKey, AppRecord, CLIENT_SECRETS_MAX, ClientId, EventKind, InstallationId, OAUTH_TEXT_MAX,
-    OAuthAppRecord, OAuthPage, OAuthPages, PermissionSet, RsaPublic, SecretHash, SecretMeta, Slug, Url,
-    redirect_allowed,
+    APP_KEYS_MAX, Access, AppId, AppKey, AppPage, AppPages, AppRecord, CLIENT_SECRETS_MAX, ClientId, EventKind,
+    InstallationId, OAUTH_TEXT_MAX, OAuthAppRecord, OAuthPage, OAuthPages, PermissionSet, RsaPublic, SecretHash,
+    SecretMeta, Slug, Url, app_key_fingerprint, app_key_id, redirect_allowed,
 };
 pub use authz::{
     AccountKind, AccountTombstone, ActionsRows, ActionsSubstitution, AgentRows, AuthzCmd, AuthzErr, AuthzEvent,
@@ -209,6 +209,12 @@ pub const AUTHZ_FORMAT_V31: Format = Format { family: 0x12, version: 31 };
 /// history replays unchanged (`decisions/DECISIONS.md`, "`own-account`"). Read and enabled on the same terms as
 /// version 2.
 pub const AUTHZ_FORMAT_V32: Format = Format { family: 0x12, version: 32 };
+/// F62 group 6: `AuthzOp::PutAppPage`, a GitHub App's record with what the GitHub Apps settings page shows of it
+/// (`AuthzEvent::AppPage`, `apps::AppPage`: description, homepage, setup URL and its two flags, created and updated
+/// times), and up to 25 private keys where `PutApp` takes two. Its refusals are its own op's, which no entry before it
+/// holds, so committed history replays unchanged (`decisions/DECISIONS.md`, "`app-page`"). Read and enabled on the
+/// same terms as version 2.
+pub const AUTHZ_FORMAT_V33: Format = Format { family: 0x12, version: 33 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };
