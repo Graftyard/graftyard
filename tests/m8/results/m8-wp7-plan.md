@@ -22,7 +22,7 @@ The 90% rule does not loosen this: reads allow no whole minute in 3 days. A prov
 
 `design/DESIGN.md`'s web line also names "Actions job start" and "webhook first attempt", and the admin guide says the SLO query covers Actions job starts. The edge's `journey` (`crates/release/src/traffic.rs`) classes only edge requests: reads, writes and other GETs as web. A job start is a runner acquire, and a webhook is a queue consumer's delivery, so neither is in the stream [code read]. This is recorded as F409 (`decisions/OPEN-QUESTIONS.md`).
 
-For this soak both are read from the load's own records instead. Job start uses each run's commit time against its job's start, as BF-54 read it. Webhook first attempt uses each delivery's first attempt status from the delivery log. Both are judged against the web budget's minute rule. Adding them to the stream is $0 work for later.
+Job starts now reach the stream: the edge classes a runner's `acquirejob` as `job-start` in the web journey (F409, fixed at $0, 2026-12-19). For this soak both are also read from the load's own records. Job start uses each CI push against its job's first `started_at` (`tests/m8/wp7/soak.mjs`, the job reader; a job not started 300 s after its push [guess] is bad). Webhook first attempt uses each delivery's first attempt from the hook's deliveries list, and a sink Worker counts what arrived. Both are judged by the web budget's minute rule. A stream row for first attempts, from the delivery consumer, is $0 work for later.
 
 ## Why production, after its first site day
 
@@ -49,7 +49,7 @@ The prefix guard does not stop a load client that only sends requests, and it sh
 
 1. **WP9 is approved and run through step 5.**
 2. **Production binds `SLO_STREAM`.** WP9 step 2 must create production's Basin stream, sink and pipeline (`tests/m7/wp12/gcon.sh` shows how) and deploy the edge with `--slo-stream <id>`. The m2b edge days have left it out since gcon2. Without it there is nothing to read.
-3. **The load client survives 3 days.** BF-62's client (`tests/m7/wp4/load/cal.mjs`, `drive.mjs`) has run 108 minutes at most. For the soak it runs as a Worker with a Durable Object alarm loop, at a fixed rate. The orb only reads its progress. That loop is built and run for 30 minutes in a local bed at $0 first [unverified until then].
+3. **The load client survives 3 days.** BF-62's client (`tests/m7/wp4/load/cal.mjs`, `drive.mjs`) has run 108 minutes at most, so the soak has its own: `tests/m8/wp7/soak.mjs`, one Durable Object whose alarm fires each minute, sends that minute's commands at the fixed rates and counts every answer into a per-minute SQLite row, so an object restarted mid-run resumes at the next minute from storage. Each alarm also runs the job and delivery readers, and the same Worker is the hook's sink, checking each delivery's signature. The orb only reads `/status`, which judges whole minutes. `tests/m8/wp7/bed.mjs` runs it for 30 minutes in local workerd against a fake edge with planted bad minutes and a workerd restart halfway, and passes only when the verdict names exactly the planted minutes (step 0 below). Still to build for step 1: its deploy under `graft-m8soak` and the soak workflow on the runner.
 
 ## The load
 
@@ -79,14 +79,14 @@ Three days cost about $25 to $45 of added load, or $36 to $69 counting productio
 
 | # | Step | Expected | Stop |
 | --- | --- | --- | --- |
-| 0 | $0: the load Worker's alarm loop, a webhook sink, the job and delivery readers, and F409's two journeys read from the load's records, run in a local bed for 30 minutes | $0 | none |
+| 0 | $0, **done** (2026-12-19): the load Worker's alarm loop, the webhook sink, the job and delivery readers, run in a local bed for 30 minutes (`tests/m8/wp7/bed.mjs`). It sent each journey's rate every minute but the restart's, named exactly the planted bad minutes (read 3; web 4 from a first attempt and 17 from a late job; no write), judged all 15 CI pushes, matched the sink's 1,720 signed first attempts to the edge's, counted 1,780 attempts once, and resumed after a workerd restart at minute 15 | $0 | none |
 | 1 | Seed `graftyard-soak` on production: 20 users, 3 repositories, a self-hosted runner | under $1 | $3 |
 | 2 | 1 hour at full rate; check that each journey gets 60 or more requests a minute in the SLO table and that the Basin totals match Analytics Engine's within 2% (F291's check) | about $0.5 | $2 |
 | 3 | **The soak**: 72 hours from a 00:00Z start, so `slo query --since` reads whole days. A watchdog reads both prefixes every 10 minutes, and the account's spend | $25 to $45 | $20 a day on `graft-m8soak`; any page from `graft-ops`; the account at $160 |
 | 4 | Read: `graftyard slo query --since <day 1>` for each day and for the whole window; job start and webhook first-attempt minutes; each observer's `site_health` burn for R41 | $0 | none |
 | 5 | Clean up: stop the load, purge the 3 repositories, delete the 20 users, delete the load Worker and the sink under `graft-m8soak`, and read back | $0 | none |
 
-**Calendar.** Step 0 takes 1 to 2 days of $0 work and can start now. Steps 1 and 2 run on the day after WP9 step 5, and the soak then runs 3 days. In WP9's calendar the soak runs on about days 4 to 7, beside step 7's drill, which runs on its own prefix and does not touch production.
+**Calendar.** Step 0 is done; the Worker's deploy and the soak workflow are under a day of $0 work. Steps 1 and 2 run on the day after WP9 step 5, and the soak then runs 3 days. In WP9's calendar the soak runs on about days 4 to 7, beside step 7's drill, which runs on its own prefix and does not touch production.
 
 ## Shrink levers
 
@@ -99,4 +99,4 @@ Three days cost about $25 to $45 of added load, or $36 to $69 counting productio
 1. **Production or a separate install.** I recommend production after WP9 step 5.
 2. **Test data in production:** accept that the soak org's identity rows stay as tombstones (F406).
 3. **Approve the soak** at a $20 a day stop on `graft-m8soak`, 3 days, above the $10 row cap.
-4. **F409:** read job start and webhook first attempt from the load's records for this soak, as above, and add them to the stream later.
+4. **F409:** job starts are in the stream now; webhook first attempts are read from the load's records for this soak, as above, and reach the stream later.
