@@ -322,9 +322,8 @@ else fail "no LifeboatDecoder committed: $(status)"; fi
 echo "== 4. the feed stopped: tail and packs from followers"
 u "$F/_stats?chain=repo:$RID&reset=1" >/dev/null
 for c in $(status | python3 -c 'import json,sys; print(*json.load(sys.stdin)["held"])'); do u "$F/_stats?chain=$c&reset=1" >/dev/null; done
-# The leaders as the window starts; a `/log_rows` counted on any of them, or on whoever leads at the end, is a leader read.
-LEADERS=$(for c in $(status | python3 -c 'import json,sys; print(*json.load(sys.stdin)["held"])'); do
-  u "$F/_stats?chain=$c" | python3 -c 'import json,sys; c=sys.argv[1]; print(*[f"{c}@{m["site"]}" for m in json.load(sys.stdin) if m["role"] == "leader"])' "$c"; done)
+# Each member counts the `/log_rows` pages it served while it led, from its role at the read (`logRowsLed`, F356), so
+# an election inside the window does not count a follower's read as a leader's.
 u "$F/_feed?stop=1" >/dev/null
 node "$here/seed.mjs" push "$F" lbbed-bed "$K" || fail "the third push"
 RC=$(commit_of "repo:$RID")
@@ -332,22 +331,23 @@ t0=$SECONDS
 if until_status "s['held'].get('repo:$RID', 0) >= $RC and s['packs'] >= 3 and s['owed'] == 0" 180; then
   pass "repo:$RID reached $RC and the third pack was kept with the feed stopped ($((SECONDS - t0)) s)"
 else fail "the copy did not catch up from the edge: $(status)"; fi
-python3 - "$F" "$LEADERS" $(status | python3 -c 'import json,sys; print(*json.load(sys.stdin)["held"])') <<'PY' || ok=0
+python3 - "$F" $(status | python3 -c 'import json,sys; print(*json.load(sys.stdin)["held"])') <<'PY' || ok=0
 import json, sys, urllib.request
-front, before, chains = sys.argv[1], set(sys.argv[2].split()), sys.argv[3:]
-leader_reads, follower_reads = 0, 0
+front, chains = sys.argv[1], sys.argv[2:]
+leader_reads, follower_reads, unknown = 0, 0, []
 for c in chains:
     for m in json.load(urllib.request.urlopen(f"{front}/_stats?chain={c}")):
-        n = m["inbound"].get("/log_rows", 0)
-        if m["role"] == "leader" or f"{c}@{m['site']}" in before:
-            leader_reads += n
-            # Which member, and whether it led as the window started or only at the end (an election in the window).
-            at = f"{c}@{m['site']}"
-            if n: print(f"  {at}: {n} /log_rows, led at start {at in before}, role now {m['role']}")
-        else:
-            follower_reads += n
-good = leader_reads == 0 and follower_reads > 0
-print(("ok    " if good else "FAIL  ") + f"/log_rows on leaders {leader_reads}, on followers {follower_reads}, over {len(chains)} chains")
+        n, led = m["inbound"].get("/log_rows", 0), m.get("logRowsLed")
+        if led is None:
+            unknown.append(f"{c}@{m['site']}")
+            continue
+        leader_reads += led["served"]
+        follower_reads += n - led["served"] - led["refused"]
+        if led["served"]:
+            print(f"  {c}@{m['site']}: {led['served']} /log_rows served while leading, role now {m['role']}")
+good = leader_reads == 0 and follower_reads > 0 and not unknown
+print(("ok    " if good else "FAIL  ") + f"/log_rows on leaders {leader_reads}, on followers {follower_reads}, over "
+      f"{len(chains)} chains" + (f"; no logRowsLed from {unknown}" if unknown else ""))
 sys.exit(0 if good else 1)
 PY
 echo "  feed: $(u "$F/_feed")"

@@ -81,7 +81,7 @@ async function stats(env, chain, reset) {
     const stub = env[`MEMBER_${s}`].getByName(`${chain}#1#f${s}`);
     const st = await (await stub.fetch("https://member/status")).json().catch(() => ({}));
     const sx = await (await stub.fetch(`https://member/stats${reset ? "?reset=1" : ""}`)).json().catch(() => ({}));
-    out.push({ site: s, role: st.role ?? null, commit: st.commit ?? null, inbound: sx.inbound ?? {} });
+    out.push({ site: s, role: st.role ?? null, commit: st.commit ?? null, inbound: sx.inbound ?? {}, logRowsLed: sx.logRowsLed ?? null });
   }
   return out;
 }

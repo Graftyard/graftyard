@@ -3401,6 +3401,7 @@ impl<F: Family> Routes<F> {
         v["clientBound"] = self.host.client_bound.sample(now_ms());
         v["export"] = self.export_json(s.export_reports);
         v["removedReads"] = json!(s.removed_reads);
+        v["logRowsLed"] = json!({ "served": s.log_rows_led[0], "refused": s.log_rows_led[1] });
         // B0-35's instruments: the network's test-merge budget as its shard last reported it, and this leader's
         // head-push merges asked and shed since the last reset (`crate::prsync`).
         // Round 5's commit split: each entry's dep reads, by chain kind, and each command's wait to its entry's append.

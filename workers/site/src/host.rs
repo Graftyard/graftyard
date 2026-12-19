@@ -627,6 +627,9 @@ pub struct Stats {
     pub lease_fallbacks: u32,
     /// Local `/entries` pages capped at `ENTRIES_BUSY_PAGE_BYTES` because other reads were in flight.
     pub busy_pages: u32,
+    /// F356: `/log_rows` pages this member served while it led, and leader refusals (`{"error": "leader"}`), since the
+    /// last reset: what lifeboatbed's check 4 counts as leader reads, from the member's role at the read itself.
+    pub log_rows_led: [u32; 2],
     /// Reads answered from another read of the same query granted in the same input (`shared_answer`).
     pub shared_reads: u32,
     /// A learner's whole-tier reads, and any read-index member's narrow reads, that waited for a rebuild instead of
@@ -916,6 +919,7 @@ impl Stats {
         self.trace.clear();
         self.hops.clear();
         self.inbound.clear();
+        self.log_rows_led = [0; 2];
         self.reads_by.clear();
         self.clock_lag = [0; 16];
         self.clock_lag_max = 0;
@@ -5603,7 +5607,11 @@ impl<F: Family> Host<F> {
             (c.m.state().commit, exportable(&c.m), c.m.role() == Role::Leader, v, l)
         };
         if !export::serves_log(leading, voters, learners) {
+            self.stats.borrow_mut().log_rows_led[1] += 1;
             return Ok(None);
+        }
+        if leading {
+            self.stats.borrow_mut().log_rows_led[0] += 1;
         }
         // `report-guard`: a sweep probe (an empty range at the feed's cursor) shows this member the feed holds its log
         // through the cursor, which backfills a row for a member joined before the guard (`export::probe_acks`).
