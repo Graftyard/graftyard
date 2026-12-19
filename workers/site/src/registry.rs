@@ -710,6 +710,24 @@ impl DurableObject for Registry {
                 Ok(()) => console_error!("export feed: no round claimed in {wait} ms, the watchdog queued one"),
                 Err(e) => console_error!("export feed: the watchdog's round was not queued, it asks again: {e}"),
             }
+            // LR-5: the watchdog's last round did not claim either, so the feed is stopped: page, once per stop.
+            #[derive(Deserialize)]
+            struct Last {
+                last: i64,
+            }
+            sql.exec(crate::export_feed::ROUND_SCHEMA, None)?;
+            let last: Vec<Last> = sql.exec(crate::export_feed::ROUND_LAST, None)?.to_array()?;
+            let last = last.first().map(|l| l.last as u64);
+            let now = crate::now_ms();
+            if let Some(l) = last.filter(|_| graftyard_git::export::feed_stopped(last, now)) {
+                let site = crate::SiteEnv::read(&self.env)?.id;
+                let line = format!(
+                    "PAGE site {}: export feed stopped: no round claimed for {} s; the vault and lifeboats get nothing new",
+                    site.0,
+                    now.saturating_sub(l) / 1000
+                );
+                graftyard_lookup::page_once(&self.env, "site", [(format!("export feed stopped {l}"), line)]);
+            }
             return Response::empty();
         }
         let Some((sites, until)) = probe_row(&sql)? else { return Response::empty() };

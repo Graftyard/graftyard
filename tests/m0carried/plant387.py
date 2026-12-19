@@ -28,6 +28,8 @@ MUTANTS = [
     ("the watchdog fires at the lease's last millisecond", EXP,
      'pub const ROUND_WATCHDOG_MS: u64 = ROUND_LEASE_MS + FEED_EVERY_MS;',
      'pub const ROUND_WATCHDOG_MS: u64 = ROUND_LEASE_MS - 1;', GIT),
+    ("a feed that cannot claim never pages (LR-5)", EXP,
+     'last_ms.is_some_and(|l| now_ms >= l.saturating_add(FEED_STOP_PAGE_MS))', 'last_ms.is_some_and(|_| false)', GIT),
     ("the watchdog's alarm queues no round", REG,
      '            match crate::export_feed::queue_round(&self.env, 0).await {',
      '            match async { Ok::<(), Error>(()) }.await {', BED),

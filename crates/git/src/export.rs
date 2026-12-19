@@ -982,6 +982,17 @@ pub const ROUND_LEASE_MS: u64 = 60_000;
 /// the lease of the round it replaces. It then looks again a period later until a claim is granted.
 pub const ROUND_WATCHDOG_MS: u64 = ROUND_LEASE_MS + FEED_EVERY_MS;
 
+/// How long after the last granted claim the feed pages as stopped (F343, LR-5): the watchdog's own round had a whole
+/// watchdog period to claim and none was granted, so the feed cannot restart itself. A held feed, a claim that fails
+/// every time, or a queue that drops the watchdog's round all page here.
+pub const FEED_STOP_PAGE_MS: u64 = 2 * ROUND_WATCHDOG_MS;
+
+/// Whether the watchdog, firing at `now_ms` with the last granted claim at `last_ms`, pages the feed as stopped. A feed
+/// that never granted a claim has no time to measure from and does not page here.
+pub fn feed_stopped(last_ms: Option<u64>, now_ms: u64) -> bool {
+    last_ms.is_some_and(|l| now_ms >= l.saturating_add(FEED_STOP_PAGE_MS))
+}
+
 /// The seconds a round's next-round message waits, sent at `now_ms` by a round claimed at `claimed_ms`: the rest of
 /// `FEED_EVERY_MS` from the claim, so rounds start a period apart, and 0 once the round ran past the period, so the
 /// next starts at once. Rounded up: a message that arrived under `round_due`'s bar would be refused and end the chain of

@@ -673,6 +673,7 @@ fn no_single_failure_ends_the_chain_of_rounds_without_a_cron() {
                 }
                 evs.push((now, Ev::Msg(true)));
                 alarm = Some(now + export::ROUND_WATCHDOG_MS);
+                assert!(!export::feed_stopped(granted.last().copied(), now), "a recovered failure paged");
             }
             Ev::End(lease, ends, queues) => {
                 running -= 1;
@@ -713,4 +714,17 @@ fn no_single_failure_ends_the_chain_of_rounds_without_a_cron() {
     assert_eq!(by_watchdog, 3, "each failure was recovered once by the watchdog");
     assert!(refused_in_lease >= 1, "the stray claim met the dead round's lease");
     assert!(granted.len() > 40, "{} rounds in 20 minutes", granted.len());
+}
+
+/// LR-5 (F343): a feed whose claims are all refused (a held feed, a claim that fails every time) pages once the
+/// watchdog's own round had a period to claim and did not: the watchdog fires at `ROUND_WATCHDOG_MS` after the last
+/// claim, then at twice that, where it pages, inside `FEED_STOP_PAGE_MS` and never at the first firing.
+#[test]
+fn a_feed_that_cannot_claim_pages_at_the_watchdog_s_second_firing() {
+    let last = 1_700_000_000_000u64;
+    let first = last + export::ROUND_WATCHDOG_MS;
+    assert!(!export::feed_stopped(Some(last), first), "the first firing queues a round and does not page");
+    assert!(export::feed_stopped(Some(last), first + export::ROUND_WATCHDOG_MS), "the second pages");
+    assert_eq!(export::FEED_STOP_PAGE_MS, 140_000, "the bound LR-5's row measures against");
+    assert!(!export::feed_stopped(None, first + export::ROUND_WATCHDOG_MS), "no claim yet, no time to measure from");
 }

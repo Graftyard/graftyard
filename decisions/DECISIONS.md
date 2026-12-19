@@ -16721,6 +16721,13 @@ event followed for six days. No `/export_hold` request appears from 11-26 on, an
 - **Past the lease.** The alarm fires at least 70 s after the last granted claim, so the lease that claim left, from a
   claim that errored after it wrote or a round that died, is past `ROUND_LEASE_MS` and the watchdog's round is
   granted. A claim refused inside a live lease is no new state: the alarm the granted claim set still stands.
+- **The page (M8-WP5, LR-5, 2026-12-19).** When the alarm fires `FEED_STOP_PAGE_MS` (140 s, two watchdog periods)
+  or more after the last granted claim, its own earlier round did not claim either, so the feed cannot restart
+  itself: it pages `PAGE site <n>: export feed stopped`, once per stop (`graftyard_lookup::page_once`, keyed by the
+  last claim's time), through the site's `PAGES` binding. A held feed, a claim that fails every time and a queue that
+  drops the watchdog's round all page there. Before this the watchdog only logged, and DESIGN's failure table said a
+  stopped feed's lag alarms, which nothing did: the vault's `lag_ms` is never paged, since an idle install also writes
+  no feed. `export::feed_stopped`, `crates/git/tests/export.rs`; exportbed holds the feed until it pages.
 - **One round at a time.** The watchdog only queues a message; `round_due` and the lease still decide every round, so
   a watchdog round beside a live chain is refused and two chains collapse to one as before.
 - **The claim's answer.** `claim` reads a non-200 from the object as an error, not as an undue claim, and the log

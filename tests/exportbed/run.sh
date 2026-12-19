@@ -9,7 +9,7 @@
 # it, and workerd logged no feed error or undecodable queue message. m3fx49's reports all failed on SQL no native test ran (`commit` as
 # a column), and m3fx49b's queued next round arrived as `{}`; this is the binding-level check of that path, including
 # the queued round that follows the cron's. Last, the test-faults feed hold: held, a commit reaches no object; released,
-# the next round carries it. Needs worker-build and tests/m0's wrangler. Run from the
+# the next round carries it; and held to the end, the feed pages stopped within `FEED_STOP_PAGE_MS` (LR-5). Needs worker-build and tests/m0's wrangler. Run from the
 # repository root.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
@@ -297,6 +297,15 @@ if since "$mark" | grep -q "round claim failed"; then
     echo "ok    after the claim error, the watchdog's round ran: the lease the failed claim left did not refuse it"
   else echo "FAIL: no round followed the claim error within 120 s"; ok=0; fi
 else echo "FAIL: the injected claim error never happened"; ok=0; fi
+# LR-5 (F343): a feed that cannot claim pages. Held, every claim is refused; the watchdog fires 70 s after the last
+# granted claim and queues a round that is refused too, and at 140 s (`FEED_STOP_PAGE_MS`) it pages, once.
+u "/hold?hold=1" >/dev/null; t0=$(date +%s)
+mark=$(($(wc -l <"$B/dev.log") + 1)); end=$(( t0 + 200 ))
+until since "$mark" | grep -q "PAGE site 0: export feed stopped" || [ "$(date +%s)" -ge "$end" ]; do sleep 2; done
+if since "$mark" | grep -q "PAGE site 0: export feed stopped"; then
+  echo "ok    held, the feed paged stopped $(( $(date +%s) - t0 )) s after the hold: $(since "$mark" | grep -o 'export feed stopped.*' | head -1 | cut -c1-90)"
+else echo "FAIL: a held feed did not page within 200 s"; ok=0; fi
+u "/hold?hold=0" >/dev/null
 grep -E "export (feed|report)|does not decode" "$B/dev.log" | sed 's/^/log: /' | head -8
 n=$(grep -c "round claim failed" "$B/dev.log"); [ "$n" = 1 ] || { echo "FAIL: $n claim failures, want only the injected one"; ok=0; }
 if grep -qE "export report .*Error|export feed round failed|does not decode|report was not dropped|lease was not ended|watchdog's round was not queued" "$B/dev.log"; then
