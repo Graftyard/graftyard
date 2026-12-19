@@ -87,6 +87,20 @@ const needProof = () =>
   );
 // The viewer is signed out while ?fail=signed-out is set, so the OAuth pages' sign-in-first
 // step renders.
+// The account settings' re-authentication: "wrong" stands for an incorrect password, and a
+// second factor's code is checked like any other proof.
+function reauthFailure(password: string | undefined, code: string | undefined) {
+  if (!password || password === "wrong")
+    return invalid("User", "current_password", "invalid", "Your current password is incorrect.");
+  if (!proofOk(code ? { code } : undefined))
+    return invalid(
+      "User",
+      "code",
+      "invalid",
+      "Confirm with a code from your authenticator app or a recovery code.",
+    );
+  return undefined;
+}
 const signedOut = () => failing("signed-out");
 const requiresAuth = () => failed(401, "Requires authentication");
 
@@ -360,7 +374,9 @@ export const handlers = [
   http.patch("/settings/account/login", async ({ request, response }) => {
     const fault = await gate("account-rename");
     if (fault) return response.untyped(fault);
-    const { login } = await request.json();
+    const { login, current_password, code } = await request.json();
+    const reauth = reauthFailure(current_password, code);
+    if (reauth) return response.untyped(reauth);
     if (!LOGIN_RE.test(login)) {
       return response.untyped(
         invalid(
@@ -394,7 +410,7 @@ export const handlers = [
   http.delete("/settings/account", async ({ request, response }) => {
     const fault = await gate("account-delete");
     if (fault) return response.untyped(fault);
-    const { confirm_login, confirm_phrase } = await request.json();
+    const { confirm_login, confirm_phrase, current_password, code } = await request.json();
     if (confirm_login !== me.login) {
       return response.untyped(
         invalid("User", "confirm_login", "invalid", "Type your username exactly"),
@@ -405,6 +421,8 @@ export const handlers = [
         invalid("User", "confirm_phrase", "invalid", "Type delete my account to confirm"),
       );
     }
+    const reauth = reauthFailure(current_password, code);
+    if (reauth) return response.untyped(reauth);
     account.deleted_at = now();
     audit("user.destroy", "Scheduled the account for deletion");
     return response(202).json({ deleted_at: account.deleted_at });

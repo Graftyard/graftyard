@@ -203,6 +203,12 @@ pub const AUTHZ_FORMAT_V30: Format = Format { family: 0x12, version: 30 };
 /// secret's last eight characters). A record committed by `PutOAuthApp` before it has no page row and replays
 /// unchanged (`decisions/DECISIONS.md`, "`oauth-app-page`"). Read and enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V31: Format = Format { family: 0x12, version: 31 };
+/// F62 group 5: `AuthzOp::DeleteOwnAccount`, a user's delete of its own account from its settings page, writing the
+/// same `AuthzEvent::Deleted` tombstone as a site admin's `DeleteAccount` (0x12.18), which the finisher, the read gate
+/// and a site admin's undelete already read. Its refusals are its own op's, which no entry before it holds, so committed
+/// history replays unchanged (`decisions/DECISIONS.md`, "`own-account`"). Read and enabled on the same terms as
+/// version 2.
+pub const AUTHZ_FORMAT_V32: Format = Format { family: 0x12, version: 32 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };

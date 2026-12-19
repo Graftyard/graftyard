@@ -320,6 +320,9 @@ pub async fn serve(c: &Ctx<'_>, req: &mut Request, host: &Host, rest: &str) -> R
     if let Some(r) = crate::oauthapps::ui_route(c, req, &segs).await? {
         return respond(c, r);
     }
+    if let Some(r) = crate::account::ui_route(c, req, &segs).await? {
+        return respond(c, r);
+    }
     match (&method, segs.as_slice()) {
         (Method::Post, ["login", "session"]) => return sign_in(c, req).await,
         (Method::Put, ["settings", "password"]) => return set_password(c, req).await,

@@ -4,7 +4,8 @@
 //! Milestone 1 builds `Opened`, `Member`, `Grant`, and `RepoName`. Milestone 3 adds the owner's App and OAuth app
 //! registrations, `App` and `OAuthApp` (M3-WP1), and M3-WP3 teams, team grants, the org policy, org invitations,
 //! `InstanceAuth`, an org's enterprise change, and the transfer steps on the two owners' chains. Installations
-//! (M3-WP4) and account deletion are not built.
+//! (M3-WP4) are not built. M7-WP13 adds a site admin's account delete and undelete, and F62 group 5 a user's own
+//! delete (`DeleteOwnAccount`), which writes the same tombstone.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -36,7 +37,7 @@ use crate::{
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
     AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28, AUTHZ_FORMAT_V29, AUTHZ_FORMAT_V30,
-    AUTHZ_FORMAT_V31,
+    AUTHZ_FORMAT_V31, AUTHZ_FORMAT_V32,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2170,7 +2171,20 @@ pub enum AuthzOp {
         homepage: Box<str>,
         last_eight: Option<Box<str>>,
     },
+    // ---- F62 group 5, format 32 ----
+    /// A user deletes its own account from its settings page: the same `AuthzEvent::Deleted` tombstone as a site
+    /// admin's `DeleteAccount`, naming the user as actor, kept until `retain_until` (at most `RETAIN_DELETED_MS`) and
+    /// undeletable by a site admin until then. Only the user's own credential on its own chain; an org, another
+    /// account, a site admin (an admin of the install's org, read once per entry), and an account already deleted are
+    /// refused. `suspended` is the `Account` row's value the edge read, which an undelete puts back.
+    DeleteOwnAccount {
+        retain_until: Timestamp,
+        suspended: bool,
+    },
 }
+
+/// The reason a self-service delete's tombstone records.
+pub const OWN_DELETE_REASON: &str = "deleted by the account from its settings";
 
 /// `SetActionsSubstitution.pin_map` in a text format: `null` keeps, a digest approves, and `"withdraw"` withdraws.
 /// A binary format (postcard, canon) keeps the derived form, so stored entries and their tags do not change.
@@ -2588,6 +2602,10 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
             apps::oauth_app_record(&mut e, record);
             graftyard_fold::canon::write(e.0, &(description, homepage, last_eight));
         }
+        AuthzOp::DeleteOwnAccount { retain_until, suspended } => {
+            e.u8(64);
+            graftyard_fold::canon::write(e.0, &(retain_until, suspended));
+        }
     }
 }
 
@@ -2653,7 +2671,10 @@ impl AuthzCmd {
                 }
             }
             // A site admin's op reads the install's own chain, where its admin role is (`site_admin`).
-            AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. }
+            AuthzOp::DeleteAccount { .. }
+            | AuthzOp::UndeleteAccount { .. }
+            | AuthzOp::UndeleteRepo { .. }
+            | AuthzOp::DeleteOwnAccount { .. }
                 if fold.owner != Some(agents::install_account()) =>
             {
                 d.push(ChainId::Authz(agents::install_account()))
@@ -2661,6 +2682,37 @@ impl AuthzCmd {
             _ => {}
         }
         d
+    }
+
+    /// F62 group 5's `DeleteOwnAccount`: the user itself on its own chain, never a site admin (its install `Authz` read
+    /// once per entry), writing `DeleteAccount`'s tombstone with itself as actor.
+    fn decide_own_delete(&self, s: &AuthzScratch<'_>, deps: &[(ChainId, IdentityDep)]) -> Option<Decided> {
+        let AuthzOp::DeleteOwnAccount { retain_until, suspended } = &self.op else { return None };
+        Some((|| {
+            let owner = s.owner().ok_or(AuthzErr::NotOpened)?;
+            if s.opened() != Some(AccountKind::User) || self.cred.account != Some(owner) {
+                return Err(AuthzErr::Forbidden);
+            }
+            let install = agents::install_account();
+            match deps.iter().find(|(c, _)| *c == ChainId::Authz(install)) {
+                Some((_, IdentityDep::Authz(f))) if f.owner() == Some(install) && !f.is_admin(UserId(owner)) => {}
+                Some(_) => return Err(AuthzErr::Forbidden),
+                None => return Err(AuthzErr::Unauthorized(CredentialRefusal::NotRead(ChainId::Authz(install)))),
+            }
+            if s.tombstone().is_some() {
+                return Err(AuthzErr::AlreadyDeleted);
+            }
+            if *retain_until <= s.at || retain_until.0 > s.at.0.saturating_add(RETAIN_DELETED_MS) {
+                return Err(AuthzErr::BadRecord);
+            }
+            let ev = AuthzEvent::Deleted {
+                retain_until: *retain_until,
+                actor: owner,
+                suspended: *suspended,
+                reason: OWN_DELETE_REASON.into(),
+            };
+            Ok((smallvec![ev], AuthzOut::Done))
+        })())
     }
 
     /// M7-WP13's ops: only a site admin, an admin of the install's own org read on `Authz(Genesis.account)` (this
@@ -3286,6 +3338,7 @@ impl AuthzCmd {
             AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
                 unreachable!("decide_site_admin's")
             }
+            AuthzOp::DeleteOwnAccount { .. } => unreachable!("decide_own_delete's"),
             AuthzOp::CreateTeam { name } => {
                 org_only(s)?;
                 let team = TeamId(s.ids.peek().ok_or(AuthzErr::NeedIdBlock)?);
@@ -3750,6 +3803,7 @@ impl Command for AuthzCmd {
             AuthzOp::SetInstanceAuth(InstanceAuth::OidcWith(_)) => AUTHZ_FORMAT_V29,
             AuthzOp::FreeingDeleted(_) => AUTHZ_FORMAT_V30,
             AuthzOp::PutOAuthAppPage { .. } => AUTHZ_FORMAT_V31,
+            AuthzOp::DeleteOwnAccount { .. } => AUTHZ_FORMAT_V32,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,
@@ -3877,6 +3931,9 @@ impl AuthzCmd {
             return r;
         }
         if let Some(r) = self.decide_site_admin(s, deps) {
+            return r;
+        }
+        if let Some(r) = self.decide_own_delete(s, deps) {
             return r;
         }
         if let (AuthzOp::ReserveTransfer { from, .. } | AuthzOp::ReserveTransferResident { from, .. }, Some(a)) =

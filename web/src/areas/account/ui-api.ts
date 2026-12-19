@@ -238,20 +238,27 @@ export type UiPaths = {
     };
     delete: { parameters: NoParams; responses: { 200: Json<Schemas["private-user"]> } };
   };
+  // Both re-ask for `current_password` once the account has one and for `code` once it has a
+  // second factor, from a signed-in browser only; a token gets 403.
   "/settings/account/login": {
     parameters: NoParams;
     patch: {
       parameters: NoParams;
-      requestBody: Body<{ login: string }>;
-      responses: { 200: Json<Schemas["private-user"]>; 422: Invalid };
+      requestBody: Body<{ login: string; current_password?: string; code?: string }>;
+      responses: { 200: Json<Schemas["private-user"]>; 403: Failed; 422: Invalid };
     };
   };
   "/settings/account": {
     parameters: NoParams;
     delete: {
       parameters: NoParams;
-      requestBody: Body<{ confirm_login: string; confirm_phrase: string }>;
-      responses: { 202: Json<{ deleted_at: string }>; 422: Invalid };
+      requestBody: Body<{
+        confirm_login: string;
+        confirm_phrase: string;
+        current_password?: string;
+        code?: string;
+      }>;
+      responses: { 202: Json<{ deleted_at: string }>; 403: Failed; 409: Failed; 422: Invalid };
     };
   };
   "/settings/emails/primary": {
