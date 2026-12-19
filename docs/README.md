@@ -13,6 +13,7 @@ These guides describe Graftyard as the code on `main` builds it. Where the code 
 | [GHES migration guide](ghes-migration.md) | The operator moving repositories from GitHub Enterprise Server | `graftyard import ghes` stage by stage, and its limits |
 | [User guide](user-guide.md) | People using git, gh, and the web app against an install | Signing in, tokens, git over HTTPS and SSH, gh, Actions, the lifeboat, the agent API, and where Graftyard differs from GitHub |
 | [Version and support policy](support-policy.md) | Operators and customers | Release lines, version labels, support windows, security notices, and how to get support |
+| [Commercial and legal drafts](legal/README.md) | Ben, then counsel | DRAFT terms of service, privacy policy, DPA, SLA, and pricing options, not legal advice |
 
 The design of record is [design/DESIGN.md](../design/DESIGN.md), and the reasons for each choice are in
 [decisions/DECISIONS.md](../decisions/DECISIONS.md). The guides cite design sections by heading.

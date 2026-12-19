@@ -74,6 +74,7 @@ history/       the verbatim record of the original design run
 - [GHES migration guide](docs/ghes-migration.md): `graftyard import ghes`, not yet run on a real `ghe-migrator` archive.
 - [User guide](docs/user-guide.md): git, gh, the web app, Actions, the lifeboat, and the agent API.
 - [Version and support policy](docs/support-policy.md): release lines, support windows, security notices, and how to get support.
+- [Commercial and legal drafts](docs/legal/README.md): DRAFT terms, privacy policy, DPA, SLA, and pricing options for review.
 
 ## Building and checking
 
