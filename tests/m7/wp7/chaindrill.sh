@@ -62,6 +62,7 @@ trap cleanup EXIT
 mkdir -p "$R/tests/m7/wp7" "$R/tests/fanout" "$R/tests/m5/vaulthosted" "$R/tests/m0" "$D/bin"
 cp "$src"/tests/m7/wp7/{f309,f309b,m7b,m7p,m7t}.sh "$src/tests/m7/wp7/formats.txt" "$R/tests/m7/wp7/"
 [ -f "$src/tests/m7/wp7/cfclock.sh" ] && cp "$src/tests/m7/wp7/cfclock.sh" "$R/tests/m7/wp7/"
+cp "$src/tests/fanout/prodguard.py" "$R/tests/fanout/"
 [ -f "$src/tests/m7/wp7/feeddiag.py" ] && cp "$src/tests/m7/wp7/feeddiag.py" "$R/tests/m7/wp7/"
 cat >"$R/tests/fanout/acctcost.py" <<'EOF'
 import json, os

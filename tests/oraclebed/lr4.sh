@@ -19,6 +19,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root" || exit 1
 export P=${P:-graft-m8lr4}; tag=${P#graft-}
+python3 tests/fanout/prodguard.py "$P" || exit 3  # production (graft-prod) shares the account: tests/fanout/prodguard.py
 export L=${L:-$HOME/.cache/$tag} K=${K:-$HOME/.$P}
 mkdir -p "$L" "$K"; chmod 700 "$K"
 STOP=${STOP:-5}; WALL=${WALL:-7200}

@@ -13,6 +13,7 @@ src=$(cd "$(dirname "$0")/../../.." && pwd)
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 mkdir -p "$D/root/tests/m7/wp7" "$D/root/tests/fanout" "$D/bin"
 cp "$src/tests/m7/wp7/m7p.sh" "$D/root/tests/m7/wp7/m7p.sh"
+cp "$src/tests/fanout/prodguard.py" "$D/root/tests/fanout/"
 cat >"$D/root/tests/fanout/acctcost.py" <<'EOF'
 import json, os
 v = 0.0 if os.environ["CLOUDFLARE_ACCOUNT_ID"] == "vault" else float(open(os.environ["DRILL_SPEND"]).read())

@@ -20,6 +20,7 @@ root=${RUN7_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
 # shellcheck disable=SC1091
 set -a; . "$HOME/.env"; set +a
 export P=${P:-graft-m7w7}
+python3 tests/fanout/prodguard.py "$P" || exit 3  # production (graft-prod) shares the account: tests/fanout/prodguard.py
 L=${L:-$HOME/.cache/${P#graft-}}; K=${K:-$HOME/.$P}; export L K M7W4=$K
 mkdir -p "$L" "$K/row"; chmod 700 "$K"
 export CARGO_INCREMENTAL=0

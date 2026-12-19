@@ -11,6 +11,8 @@
 set -uo pipefail
 P=${1:-graft-m8lr8}; HOST=${2:-git-lr8.graftyard.dev}
 cd "$(dirname "$0")/../../.." || exit 1
+# Production (graft-prod, git.graftyard.dev) shares this account and zone: refused before any call.
+python3 tests/fanout/prodguard.py "$P" "$HOST" "mcp.$HOST" ${EXTRA_SECRETS:-} || exit 3
 CF=https://api.cloudflare.com/client/v4
 api() { local p=$1; shift; curl -s -m 60 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$CF$p" "$@"; }
 acct() { local p=$1; shift; api "/accounts/$CLOUDFLARE_ACCOUNT_ID$p" "$@"; }

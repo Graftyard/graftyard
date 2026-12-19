@@ -45,6 +45,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 cd "$ROOT"
 # BF64_INSTALL names a rerun's install (M7-WP5, "Rerun plan, after F252"); unset, it is graft-m7ev.
 INSTALL=${BF64_INSTALL:-graft-m7ev}
+python3 tests/fanout/prodguard.py "$INSTALL" || exit 3  # production (graft-prod) shares the account: tests/fanout/prodguard.py
 export W=$HOME/.$INSTALL
 mkdir -p "$W" && chmod 700 "$W"
 export EDGE=https://$INSTALL-edge.${CF_WORKERS_SUBDOMAIN:?}.workers.dev

@@ -318,7 +318,10 @@ async function del(): Promise<void> {
   const routes = await cf("GET", `/accounts/${ACCOUNT}/teamnet/routes?comment=M0-WP7%20sshd`);
   for (const r of routes.result ?? []) console.log("route", (await cf("DELETE", `/accounts/${ACCOUNT}/teamnet/routes/${r.id}`)).success);
   const apps = await cf("GET", `/zones/${ZONE}/spectrum/apps`);
-  for (const a of apps.result ?? []) if (/^ssh\.graftyard\.dev$/.test(a.dns?.name)) console.log("spectrum", (await cf("DELETE", `/zones/${ZONE}/spectrum/apps/${a.id}`)).success);
+  // ssh.graftyard.dev is production's (graft-prod, tests/fanout/prodguard.py) since M8-WP9: M0's app on it is long gone,
+  // and this delete would take production's SSH down. Only the operator's override reaches it.
+  const prodOk = process.env.GRAFTYARD_TEARDOWN_PRODUCTION === "graft-prod";
+  for (const a of apps.result ?? []) if (prodOk && /^ssh\.graftyard\.dev$/.test(a.dns?.name)) console.log("spectrum", (await cf("DELETE", `/zones/${ZONE}/spectrum/apps/${a.id}`)).success);
   const dns = await cf("GET", `/zones/${ZONE}/dns_records?name=${HOST}`);
   for (const r of dns.result ?? []) console.log("dns", (await cf("DELETE", `/zones/${ZONE}/dns_records/${r.id}`)).success);
   if (tid) {

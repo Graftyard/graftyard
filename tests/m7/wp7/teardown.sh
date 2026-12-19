@@ -10,6 +10,9 @@
 #   bash tests/m7/wp7/teardown.sh vault <bucket> <script>                 under CLOUDFLARE_VAULT_*
 set -uo pipefail
 P=${1:?prefix}
+# The production install shares this account under graft-prod: its prefix, or a vault bucket or script under it, is
+# refused before any call (tests/fanout/prodguard.py).
+if [ "$P" = vault ]; then python3 tests/fanout/prodguard.py "${2:?bucket}" "${3:?script}"; else python3 tests/fanout/prodguard.py "$P"; fi || exit 3
 # Every API call is bounded: 20 s to connect and 90 s in all, so a connection the network black-holes fails instead of
 # hanging the teardown (LR-8, 2026-12-19: a container delete sat for minutes on one with 1 byte acked, backoff 9). A
 # timeout or a connect failure is tried again, up to 3 times 5 s apart; every call here is a read or an idempotent

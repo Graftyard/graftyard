@@ -31,6 +31,10 @@ mkdir -p "$L" "$K"; chmod 700 "$K"
 G=${G:-$root/target/release/graftyard}; export G
 CF=${GRAFTYARD_CF_API:-https://api.cloudflare.com/client/v4}
 HOST=${SSH_HOST:-ssh.graftyard.dev}; PROD=${PROD_EDGE:-graft-m3f-edge}; DST=$P-dst-edge
+# Production (graft-prod) shares the account, and from WP9 step 4 serves ssh.graftyard.dev, so the window refuses that
+# host unless GRAFTYARD_CF_API names a stub (tests/m7/wp7/f309drill.sh), where no real app moves.
+python3 tests/fanout/prodguard.py "$P" || exit 3
+[ -n "${GRAFTYARD_CF_API:-}" ] || python3 tests/fanout/prodguard.py "$HOST" || exit 3
 CANARY_DIR=${CANARY_DIR:-$HOME/.graft-m3f/f309}; CANARY_REPO=${CANARY_REPO:-m3-member/bf46-ssh}
 WIN_MAX=${WIN_MAX:-600}; WATCH_MAX=${WATCH_MAX:-720}; W1_MAX=${W1_MAX:-180}; POST_MAX=${POST_MAX:-300}
 ts() { awk '{ print strftime("%FT%TZ", systime(), 1), $0; fflush() }'; }

@@ -13,6 +13,7 @@ REPO=$(cd "$(dirname "$0")/../../.." && pwd); cd "$REPO" || exit 1
 export PATH=$HOME/.cargo/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH
 [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { set -a; . "$HOME/.env"; set +a; }
 P=${PREFIX:-graft-m8lr8}; HOST=${LR8_HOST:-git-lr8.graftyard.dev}; STOP=${STOP:-4}
+python3 tests/fanout/prodguard.py "$P" "$HOST" || exit 3  # production (graft-prod) shares the account and zone
 O=$REPO/${RAW:-tests/m8/raw/lr8}; mkdir -p "$O"
 [ -s "$O/start.iso" ] || date -u +%FT%TZ >"$O/start.iso"
 START=$(cat "$O/start.iso")

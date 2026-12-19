@@ -24,6 +24,7 @@ cleanup() { for f in "$D"/*/wd.pid; do [ -f "$f" ] && kill -- -"$(cat "$f")" 2>/
 trap cleanup EXIT
 mkdir -p "$R/tests/m7/wp7" "$R/tests/fanout" "$D/bin"
 cp "$src/tests/m7/wp7/f309.sh" "$src/tests/m7/wp7/m7p.sh" "$src/tests/m7/wp7/m7t.sh" "$R/tests/m7/wp7/"
+cp "$src/tests/fanout/prodguard.py" "$R/tests/fanout/"
 cat >"$R/tests/fanout/acctcost.py" <<'EOF'
 import json, os
 print(json.dumps({"usd": 0.4, "prefix": os.environ["PREFIX"], "prefix_usd": 0.0 if os.environ["CLOUDFLARE_ACCOUNT_ID"] == "vault" else 0.4}))

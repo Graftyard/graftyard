@@ -23,6 +23,7 @@ set -uo pipefail
   eval "$(set -a; . "${ENV_FILE:-$HOME/.env}"; export -p | grep -E '^declare -x (CLOUDFLARE|CF)_[A-Z_]*=')"
 root=${M7P_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
 export P=${P:-graft-m7l} SSH_DST=1 NO_TOKENS=1 BIG_PUSHES=0 CAUGHT_CHAINS=${CAUGHT_CHAINS:-1}
+python3 tests/fanout/prodguard.py "$P" || exit 3  # production (graft-prod) shares the account: tests/fanout/prodguard.py
 L=${L:-$HOME/.cache/${P#graft-}}; K=${K:-$HOME/.$P}; export L K
 mkdir -p "$L" "$K"; chmod 700 "$K"
 # shellcheck disable=SC1091

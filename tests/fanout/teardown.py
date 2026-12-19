@@ -21,6 +21,11 @@ to the shard's own `/teardown`, as M4's graft-m4a-shardkill did. It is deployed 
 never argv) and deleted at the end; WRANGLER names the wrangler binary."""
 import atexit, json, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import prodguard  # noqa: E402
+
+# The production install shares the account under graft-prod: refused before any call.
+prodguard.guard(os.environ.get("INSTALL", "graft-m2b"))
 sweep = "--sweep" in sys.argv[1:]
 pools = "--pools" in sys.argv[1:] or sweep
 nums = [int(a) for a in sys.argv[1:] if not a.startswith("--")]

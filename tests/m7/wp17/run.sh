@@ -24,6 +24,7 @@ set -uo pipefail
 root=${BF89_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
 export BF89_ROOT=$root RUN7_ROOT=$root
 export P=${P:-graft-m7q} STOP=${STOP:-6} SERVICE=${SERVICE:-bf89}
+python3 tests/fanout/prodguard.py "$P" || exit 3  # production (graft-prod) shares the account: tests/fanout/prodguard.py
 export L=${L:-$HOME/.cache/${P#graft-}} K=${K:-$HOME/.$P}
 # tests/m7/wp4/lib.mjs (seedrows.mjs) reads the row from $M7W4, which run7.sh exports for its own steps only.
 export M7W4=$K

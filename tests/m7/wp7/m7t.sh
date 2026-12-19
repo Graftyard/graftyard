@@ -13,6 +13,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd); cd "$root" || exit 1
 P=${P:-graft-m7t}; tag=${P#graft-}; L=${L:-$HOME/.cache/$tag}; K=${K:-$HOME/.$P}
+python3 tests/fanout/prodguard.py "$P" || exit 3  # production (graft-prod) shares the account: tests/fanout/prodguard.py
 mkdir -p "$L" "$K/src" "$K/dst"; chmod 700 "$K"
 G=${G:-$root/target/release/graftyard}
 ts() { awk '{ print strftime("%FT%TZ", systime(), 1), $0; fflush() }'; }

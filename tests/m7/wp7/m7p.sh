@@ -13,6 +13,7 @@
 set -uo pipefail
 root=${M7P_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}; cd "$root" || exit 1
 export P=${P:-graft-m7p} SSH_DST=1
+python3 tests/fanout/prodguard.py "$P" || exit 3  # production (graft-prod) shares the account: tests/fanout/prodguard.py
 L=${L:-$HOME/.cache/${P#graft-}}; K=${K:-$HOME/.$P}; export L K
 mkdir -p "$L" "$K"; chmod 700 "$K"
 # shellcheck disable=SC1091
