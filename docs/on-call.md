@@ -8,8 +8,10 @@ in one line. Find the line below by its start, read what it means, and do what t
 
 Every component writes a `PAGE <source>: ...` line to Workers Logs and one point to the install's `pages` Analytics
 Engine dataset. `graft-ops`'s pager runs every minute, reads the last 15 minutes of points, and sends each page not yet
-sent to the destination `graftyard alerts init` set, at most 20 a run. A cause that lasts repeats, in practice every
-few minutes (`decisions/OPEN-QUESTIONS.md`, F393), so expect repeats until it clears. After a run that read and sent everything, the pager calls the destination's heartbeat URL.
+sent to the destination `graftyard alerts init` set, at most 20 a run. Each page goes once, and a cause that lasts
+repeats at most hourly until it clears. After a run that read and sent everything, the pager calls the destination's
+heartbeat URL. Pages repeating every few minutes mean the pager's ledger fell back to one isolate: look for
+`graft-ops pager ledger: site N` lines and check that site's script.
 
 **If the heartbeat goes silent, the pager itself is broken.** Look in `graft-ops`'s Workers Logs for
 `PAGE graft-ops pager:` lines: `PAGER_DEST` unreadable, the dataset unreadable (the read token lacks Account Analytics

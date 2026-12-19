@@ -69,8 +69,6 @@ thread_local! {
     static VIEW: RefCell<AgentsReleaseView> = RefCell::new(AgentsReleaseView::default());
     /// `graftyard-agent`'s key of the active slot and its last JWT (`AppKeyCache`), kept by the isolate between runs.
     static KEY: RefCell<AppKeyCache<rsa::RsaPrivateKey>> = RefCell::new(AppKeyCache::default());
-    /// When this isolate last sent each executor page, by key (`Exec::paged`).
-    static PAGED: RefCell<BTreeMap<String, u64>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 fn now_ms() -> u64 {
@@ -112,14 +110,6 @@ pub struct AgentsLive<'a> {
     anchor: AgentsAnchor,
     api: Api,
     executor: [u8; 32],
-    /// `PAGED`, taken for this run and put back on drop.
-    paged: BTreeMap<String, u64>,
-}
-
-impl Drop for AgentsLive<'_> {
-    fn drop(&mut self) {
-        PAGED.with(|p| *p.borrow_mut() = std::mem::take(&mut self.paged));
-    }
 }
 
 impl<'a> AgentsLive<'a> {
@@ -134,7 +124,6 @@ impl<'a> AgentsLive<'a> {
             anchor,
             api: Api { account: var(env, "CF_ACCOUNT")?, token: secret(env, "DEPLOY_TOKEN").await?, scripts },
             executor: seed(env, "AGENTS_EXECUTOR_KEY").await?,
-            paged: PAGED.with(|p| std::mem::take(&mut *p.borrow_mut())),
         })
     }
 
@@ -471,8 +460,8 @@ impl Exec for AgentsLive<'_> {
         console_error!("graft-agents-ops: {why}");
     }
 
-    fn paged(&mut self) -> &mut BTreeMap<String, u64> {
-        &mut self.paged
+    async fn ledger(&mut self, call: &graftyard_release::pager::LedgerCall) -> Vec<bool> {
+        crate::crons::ledger(self.env, call).await
     }
 
     async fn bundle(&mut self, fold: &ReleaseFold) -> std::result::Result<Option<RawBundle>, String> {

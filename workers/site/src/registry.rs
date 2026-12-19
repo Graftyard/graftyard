@@ -637,6 +637,38 @@ impl DurableObject for Registry {
                     "next": rows.first().and_then(|r| r.next), "last": last, "homes": homes, "due": due,
                 }))
             }
+            // `graft-ops`' pager ledger (`graftyard_release::pager::apply`; `decisions/DECISIONS.md`, "`pager-ledger`"),
+            // held by the object `pager` on the install's first non-spare site: the page ids sent or being sent and
+            // the causes paged, each until a time, shared by every `graft-ops` isolate (F393, F296). One object
+            // serves one request at a time and nothing awaits between the read and the write, so two runs' claims of
+            // one key never both win.
+            (Method::Post, "/pager") => {
+                let call: graftyard_release::pager::LedgerCall = req.json().await?;
+                sql.exec(
+                    "CREATE TABLE IF NOT EXISTS pager (key TEXT PRIMARY KEY, until INTEGER NOT NULL) WITHOUT ROWID",
+                    None,
+                )?;
+                #[derive(Deserialize)]
+                struct P {
+                    key: String,
+                    until: i64,
+                }
+                let rows: Vec<P> = sql.exec("SELECT key, until FROM pager", None)?.to_array()?;
+                let before: std::collections::BTreeMap<String, u64> =
+                    rows.into_iter().map(|r| (r.key, r.until.max(0) as u64)).collect();
+                let mut after = before.clone();
+                let granted = graftyard_release::pager::apply(&mut after, &call);
+                for k in before.keys().filter(|k| !after.contains_key(*k)) {
+                    sql.exec("DELETE FROM pager WHERE key = ?", vec![k.clone().into()])?;
+                }
+                for (k, until) in after.iter().filter(|(k, u)| before.get(*k) != Some(*u)) {
+                    sql.exec(
+                        "INSERT OR REPLACE INTO pager (key, until) VALUES (?, ?)",
+                        vec![k.clone().into(), (*until.min(&(i64::MAX as u64)) as i64).into()],
+                    )?;
+                }
+                Response::from_json(&granted)
+            }
             // Blob GC's first-unreferenced times (`graftyard_git::gc::blob_sweep`), kept beside the sweep cursor: `GET`
             // answers `[repo, oid hex, at]` rows, `PUT` stores `first` rows and deletes `drop` rows.
             (Method::Get, "/blob_gc") | (Method::Put, "/blob_gc") => {

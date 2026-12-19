@@ -145,9 +145,12 @@ prefix, such as `acme-`, so the install's scripts, buckets and secrets are easy 
    name may hold only letters, digits and `_`, so write your prefix with underscores (`graft_pages`, `graft_traffic`),
    and use the same `--pages` dataset on every site, `graft-front` and the executor file's `pages`, and the same
    `--traffic` dataset in its `traffic`. `--web` is the web app's build folder: in `web/`, `npm ci` then
-   `VITE_MOCK_API=false npm run build` writes `web/dist/client` (`web/README.md`). Without `--web` the install serves
-   the API, git and Actions, but `/`, `/login` and every web page answer 404 "Not Found". All three are bindings, final
-   once sealed.
+   `VITE_MOCK_API=false npm run build` writes `web/dist/client` (`web/README.md`; about 8 MB, under 20 seconds). npm
+   may warn that it blocked the install scripts of `esbuild` and `msw`; the build does not need them. Without
+   `VITE_MOCK_API=false` the app answers from mock data in the browser instead of the install. Without `--web` the
+   install serves the API, git and Actions, but `/`, `/login` and every web page answer 404 "Not Found", including the
+   `/` a sign-in link lands on; `/login/oauth/link` itself is the edge's own page and works either way. All three are
+   bindings, final once sealed.
 
    `install` takes about 15 minutes here and prints nothing until it has created each family's groups. It is safe to
    rerun, here and in step 8: if it ends with a 503 "no member leads" for a few ranges, or a call times out, wait a

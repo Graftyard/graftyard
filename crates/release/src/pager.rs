@@ -81,14 +81,103 @@ pub fn parse(v: &Value) -> Vec<(Page, bool)> {
         .collect()
 }
 
-/// The pages a run sends, oldest first, at most `SEND_MAX`: neither marked sent nor sent by this isolate already
-/// (`recent`, the ids it sent whose markers may not be queryable yet).
-pub fn due(rows: Vec<(Page, bool)>, recent: &[String]) -> Vec<Page> {
-    let mut out: Vec<Page> =
-        rows.into_iter().filter(|(p, sent)| !sent && !recent.contains(&p.id)).map(|(p, _)| p).collect();
+/// The pages a run may send, oldest first, at most `SEND_MAX`: those with no `sent` marker. A page whose marker is not
+/// queryable yet is still here; the ledger's `sending` hold keeps a second run from sending it (F296).
+pub fn due(rows: Vec<(Page, bool)>) -> Vec<Page> {
+    let mut out: Vec<Page> = rows.into_iter().filter(|(_, sent)| !sent).map(|(p, _)| p).collect();
     out.sort_by_key(|p| p.at);
     out.truncate(SEND_MAX);
     out
+}
+
+/// The registry object that holds an install's pager ledger (`decisions/DECISIONS.md`, "`pager-ledger`"): the object
+/// `pager` on the first non-spare site that answers, in id order. Every `graft-ops` isolate reads and writes the same
+/// rows, and a Durable Object reads its own write at once, which an Analytics Engine marker does not (F393, F296).
+pub const LEDGER_OBJECT: &str = "pager";
+/// How long a run holds a page id it is about to send, so a second run skips it [guess: a run sends at most `SEND_MAX`
+/// pages of at most 10 s each]. A run that dies before it says sent or failed lets the page go again after this.
+pub const SENDING_MS: u64 = 5 * 60_000;
+/// How long the ledger keeps a sent page's id: twice `LOOKBACK_S`, so no run that can still read the page sends it again.
+pub const SENT_KEEP_MS: u64 = 2 * LOOKBACK_S * 1000;
+/// How long a page that goes once per key, such as a count's total, holds its key [guess: a total no one fixed in a
+/// month pages again, and the ledger's rows stay bounded].
+pub const ONCE_KEEP_MS: u64 = 30 * 24 * 3_600_000;
+
+/// One ledger row: `key` is held until `until` (epoch ms). A key with no row, or a row past its `until`, is free.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hold {
+    pub key: String,
+    pub until: u64,
+}
+
+/// One call to the ledger (`apply`): free `drop`, write `set`, then grant each `claim` whose key is free and hold it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerCall {
+    pub now: u64,
+    #[serde(default)]
+    pub claim: Vec<Hold>,
+    #[serde(default)]
+    pub set: Vec<Hold>,
+    #[serde(default)]
+    pub drop: Vec<String>,
+}
+
+/// Applies `call` to the ledger's `rows` (key to `until`) and answers, per claim, whether it was granted. Rows past
+/// their `until` are removed first. The registry object runs it with nothing awaited between its read and its write,
+/// so two runs' claims of one key never both win.
+pub fn apply(rows: &mut std::collections::BTreeMap<String, u64>, call: &LedgerCall) -> Vec<bool> {
+    rows.retain(|_, until| *until > call.now);
+    for k in &call.drop {
+        rows.remove(k);
+    }
+    for h in &call.set {
+        rows.insert(h.key.clone(), h.until);
+    }
+    call.claim
+        .iter()
+        .map(|h| {
+            let free = !rows.contains_key(&h.key);
+            if free {
+                rows.insert(h.key.clone(), h.until);
+            }
+            free
+        })
+        .collect()
+}
+
+fn sent_key(id: &str) -> String {
+    format!("sent {id}")
+}
+
+/// The claims a pager run makes on the pages `due` answered before it sends them: each held `SENDING_MS`. The run
+/// sends only the pages its claim was granted.
+pub fn sending(due: &[Page], now: u64) -> LedgerCall {
+    let claim = due.iter().map(|p| Hold { key: sent_key(&p.id), until: now + SENDING_MS }).collect();
+    LedgerCall { now, claim, ..LedgerCall::default() }
+}
+
+/// What a pager run writes once its sends are done: each page `sent` kept `SENT_KEEP_MS`, and each that `failed` freed,
+/// so the next run sends it again.
+pub fn sent(sent: &[&str], failed: &[&str], now: u64) -> LedgerCall {
+    LedgerCall {
+        now,
+        set: sent.iter().map(|id| Hold { key: sent_key(id), until: now + SENT_KEEP_MS }).collect(),
+        drop: failed.iter().map(|id| sent_key(id)).collect(),
+        ..LedgerCall::default()
+    }
+}
+
+/// The claims causes make before they page, one per `(key, repeat_ms)`: each held `repeat_ms`, so a lasting cause pages
+/// again once that has passed, or `ONCE_KEEP_MS` for a cause that pages once (`status::Alarm::repeat` false).
+pub fn causes<'a>(keys: impl IntoIterator<Item = (&'a str, Option<u64>)>, now: u64) -> LedgerCall {
+    let claim = keys
+        .into_iter()
+        .map(|(key, repeat_ms)| Hold {
+            key: format!("cause {key}"),
+            until: now.saturating_add(repeat_ms.unwrap_or(ONCE_KEEP_MS)),
+        })
+        .collect();
+    LedgerCall { now, claim, ..LedgerCall::default() }
 }
 
 /// The operator's paging destination, the JSON text `graftyard alerts init` stores in the `PAGER_DEST` secret.
@@ -204,15 +293,58 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_due_until_its_marker_or_this_isolate_says_it_went() {
-        let rows = vec![(page("c", 30), false), (page("a", 10), true), (page("b", 20), false), (page("d", 40), false)];
-        let got: Vec<String> = due(rows, &["d".into()]).into_iter().map(|p| p.id).collect();
-        assert_eq!(got, ["b", "c"], "a marked page and one this isolate sent are skipped, oldest first");
+    fn a_page_is_due_until_its_marker_says_it_went() {
+        let rows = vec![(page("c", 30), false), (page("a", 10), true), (page("b", 20), false)];
+        let got: Vec<String> = due(rows).into_iter().map(|p| p.id).collect();
+        assert_eq!(got, ["b", "c"], "a marked page is skipped, oldest first");
         let many: Vec<(Page, bool)> =
             (0..SEND_MAX as u64 + 5).rev().map(|i| (page(&format!("p{i}"), i), false)).collect();
-        let sent = due(many, &[]);
+        let sent = due(many);
         assert_eq!(sent.len(), SEND_MAX);
         assert_eq!(sent[0].at, 0, "the oldest go first when a run is capped");
+    }
+
+    /// F393 and F296: every `graft-ops` cron run below is a fresh isolate that remembers nothing, as LR-8b's and BF-84's
+    /// runs often were; only the ledger carries over, as the registry object `pager` keeps it. A lasting cause pages
+    /// once an hour, and a page whose `sent` marker is not queryable yet goes once, not again 60 s later (LR-5's
+    /// `b29d553d…` went twice to a webhook).
+    #[test]
+    fn fresh_isolates_sharing_the_ledger_page_a_cause_hourly_and_send_a_page_once() {
+        use crate::status::REPEAT_MS;
+        type Ledger = std::collections::BTreeMap<String, u64>;
+        // One run: the status cron claims the cause, then the pager claims each unmarked page, sends those it was
+        // granted, and records them sent. `sends` is the destination's log; `paged` counts the cause's pages.
+        fn run(ledger: &mut Ledger, sends: &mut Vec<String>, paged: &mut usize, now: u64, rows: Vec<(Page, bool)>) {
+            *paged += usize::from(apply(ledger, &causes([("vault copy stale", Some(REPEAT_MS))], now)) == [true]);
+            let due = due(rows);
+            let granted = apply(ledger, &sending(&due, now));
+            let went: Vec<&str> = due.iter().zip(granted).filter(|(_, g)| *g).map(|(p, _)| p.id.as_str()).collect();
+            sends.extend(went.iter().map(|s| s.to_string()));
+            apply(ledger, &sent(&went, &[], now));
+        }
+        let (mut ledger, mut sends, mut paged) = (Ledger::new(), Vec::new(), 0);
+        let t0 = 1_000_000_000;
+        let p = page("b29d553d", t0);
+        for (m, marked) in [(0, false), (1, false), (2, false), (3, true)] {
+            run(&mut ledger, &mut sends, &mut paged, t0 + m * 60_000, vec![(p.clone(), marked)]);
+        }
+        assert_eq!(sends, ["b29d553d"], "one send, though two later runs read no marker");
+        for m in 4..60 {
+            run(&mut ledger, &mut sends, &mut paged, t0 + m * 60_000, Vec::new());
+        }
+        assert_eq!(paged, 1, "an hour of fresh isolates pages the lasting cause once");
+        run(&mut ledger, &mut sends, &mut paged, t0 + REPEAT_MS, Vec::new());
+        assert_eq!(paged, 2, "and again at the hour");
+        // A failed send is freed, so the next run sends it; a run that died holding a page frees it at `SENDING_MS`.
+        let (q, t1) = (vec![page("q", t0)], t0 + 2 * REPEAT_MS);
+        assert_eq!(apply(&mut ledger, &sending(&q, t1)), [true]);
+        apply(&mut ledger, &sent(&[], &["q"], t1));
+        assert_eq!(apply(&mut ledger, &sending(&q, t1 + 60_000)), [true], "a failed send goes again next run");
+        assert_eq!(apply(&mut ledger, &sending(&q, t1 + 60_000 + SENDING_MS - 1)), [false]);
+        assert_eq!(apply(&mut ledger, &sending(&q, t1 + 60_000 + SENDING_MS)), [true], "a dead run's hold lapses");
+        // A count's page goes once, and its key is kept `ONCE_KEEP_MS`.
+        assert_eq!(apply(&mut ledger, &causes([("vault missed 6", None)], t1)), [true]);
+        assert_eq!(apply(&mut ledger, &causes([("vault missed 6", None)], t1 + ONCE_KEEP_MS - 1)), [false]);
     }
 
     #[test]

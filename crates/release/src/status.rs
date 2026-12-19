@@ -5,8 +5,6 @@
 //! as a lag would, so a stopped Worker or a broken token is seen the way a heartbeat would show it. Pure: the Workers
 //! hosts make the calls.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 /// The header a status read carries: `Authorization: Bearer <STATUS_TOKEN>`.
@@ -18,8 +16,9 @@ pub const VAULT_LAG_ALARM_MS: u64 = 5 * 60_000;
 pub const VAULT_STALE_MS: u64 = 10 * 60_000;
 /// A `graft-runners` status older than this pages as stale: four of its 5-minute sweeps [guess].
 pub const RUNNERS_STALE_MS: u64 = 20 * 60_000;
-/// How often one `graft-ops` isolate repeats a page whose cause lasts (unread, stale, lag, a failed pass, a vCPU
-/// stop) [guess], as the account vCPU page repeats.
+/// How often `graft-ops` repeats a page whose cause lasts (unread, stale, lag, a failed pass, a vCPU stop, an executor
+/// page) [guess], as the account vCPU page repeats. The pager ledger holds the cause's key this long, for every
+/// isolate (`crate::pager::causes`).
 pub const REPEAT_MS: u64 = 60 * 60_000;
 
 /// Whether a status request's `Authorization` header carries `want` as its bearer token, compared in constant time.
@@ -89,12 +88,20 @@ pub struct VcpuStop {
 }
 
 /// One page a status read raises: its key, its line, and whether it repeats every `REPEAT_MS` while its cause lasts
-/// (`false`: once per isolate, for a count that only grows).
+/// (`false`: once, for a count that only grows).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alarm {
     pub key: String,
     pub line: String,
     pub repeat: bool,
+}
+
+impl Alarm {
+    /// How long the pager ledger holds this alarm's key once it pages: `REPEAT_MS` for a lasting cause, `None` (the
+    /// ledger's `ONCE_KEEP_MS`) for a count that only grows.
+    pub fn repeat_ms(&self) -> Option<u64> {
+        self.repeat.then_some(REPEAT_MS)
+    }
 }
 
 fn alarm(key: impl Into<String>, line: String, repeat: bool) -> Alarm {
@@ -177,22 +184,6 @@ pub fn runners_alarms(read: Result<RunnersStatus, String>, now: u64) -> Vec<Alar
     }
 }
 
-/// Whether `a` pages now, given the isolate's `paged` times by key: a repeating alarm every `REPEAT_MS`, any other
-/// once. Records the page; at `ONCE_MAX` keys it forgets them all, as `pager::Once` does.
-pub fn due(paged: &mut BTreeMap<String, u64>, a: &Alarm, now: u64) -> bool {
-    let go = match paged.get(&a.key) {
-        None => true,
-        Some(at) => a.repeat && now.saturating_sub(*at) >= REPEAT_MS,
-    };
-    if go {
-        if paged.len() >= crate::pager::ONCE_MAX {
-            paged.clear();
-        }
-        paged.insert(a.key.clone(), now);
-    }
-    go
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,15 +250,12 @@ mod tests {
     /// passes read the feed to its end every minute. Nothing pages, on any read, however long it stays idle.
     #[test]
     fn an_idle_install_pages_nothing() {
-        let mut paged = BTreeMap::new();
         for minute in 0..120 {
             let now = NOW + minute * 60_000;
             let idle = VaultStatus { lag_ms: Some(30 * 60_000 + minute * 60_000), ..vault(now - 20_000) };
-            for a in vault_alarms(Ok(idle), now) {
-                assert!(!due(&mut paged, &a, now), "minute {minute} paged {}", a.line);
-            }
+            let paged: Vec<String> = vault_alarms(Ok(idle), now).into_iter().map(|a| a.line).collect();
+            assert!(paged.is_empty(), "minute {minute} paged {paged:?}");
         }
-        assert!(paged.is_empty());
     }
 
     #[test]
@@ -289,17 +277,21 @@ mod tests {
         assert_eq!(keys(&runners_alarms(Err("no answer".into()), NOW)), ["runners unread"]);
     }
 
+    /// Through the pager ledger every isolate shares (F393): each call below could be a fresh isolate.
     #[test]
     fn a_lasting_cause_repeats_hourly_and_a_count_pages_once_per_total() {
-        let mut paged = BTreeMap::new();
+        let mut ledger = std::collections::BTreeMap::new();
+        let mut due = |a: &Alarm, now: u64| {
+            crate::pager::apply(&mut ledger, &crate::pager::causes([(a.key.as_str(), a.repeat_ms())], now)) == [true]
+        };
         let unread = &vault_alarms(Err("x".into()), NOW)[0];
-        assert!(due(&mut paged, unread, NOW));
-        assert!(!due(&mut paged, unread, NOW + REPEAT_MS - 1));
-        assert!(due(&mut paged, unread, NOW + REPEAT_MS));
+        assert!(due(unread, NOW));
+        assert!(!due(unread, NOW + REPEAT_MS - 1));
+        assert!(due(unread, NOW + REPEAT_MS));
         let six = &vault_alarms(Ok(VaultStatus { missed: 6, ..vault(NOW) }), NOW)[0];
-        assert!(due(&mut paged, six, NOW));
-        assert!(!due(&mut paged, six, NOW + 10 * REPEAT_MS), "the same total never pages again");
+        assert!(due(six, NOW));
+        assert!(!due(six, NOW + 10 * REPEAT_MS), "the same total never pages again");
         let seven = &vault_alarms(Ok(VaultStatus { missed: 7, ..vault(NOW) }), NOW)[0];
-        assert!(due(&mut paged, seven, NOW), "a new total pages");
+        assert!(due(seven, NOW), "a new total pages");
     }
 }

@@ -19,8 +19,14 @@ TR = 'crates/release/src/traffic.rs'
 TEST = ['cargo', 'test', '-q', '-p', 'graftyard-release', '--lib', '--', 'pager::', 'traffic::']
 MUTANTS = [
     ("a page marked sent goes again", PG,
-     '        rows.into_iter().filter(|(p, sent)| !sent && !recent.contains(&p.id)).map(|(p, _)| p).collect();',
-     '        rows.into_iter().filter(|(p, _)| !recent.contains(&p.id)).map(|(p, _)| p).collect();', TEST),
+     '    let mut out: Vec<Page> = rows.into_iter().filter(|(_, sent)| !sent).map(|(p, _)| p).collect();',
+     '    let mut out: Vec<Page> = rows.into_iter().map(|(p, _)| p).collect();', TEST),
+    ("the ledger grants a key another run holds, so a fresh isolate sends a page again (F296)", PG,
+     '            let free = !rows.contains_key(&h.key);', '            let free = true;', TEST),
+    ("a hold lasts past its time, so a dead run's page never goes", PG,
+     '    rows.retain(|_, until| *until > call.now);', '    rows.retain(|_, until| *until >= call.now);', TEST),
+    ("a failed send stays held, so it waits SENDING_MS instead of going next run", PG,
+     '        drop: failed.iter().map(|id| sent_key(id)).collect(),', '        drop: Vec::new(),', TEST),
     ("the newest pages go first when a run is capped", PG,
      '    out.sort_by_key(|p| p.at);', '    out.sort_by_key(|p| std::cmp::Reverse(p.at));', TEST),
     ("a dataset name may carry SQL", PG,

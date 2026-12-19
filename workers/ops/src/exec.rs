@@ -261,27 +261,14 @@ pub struct Live<'a> {
     /// `OPS_KILL`'s draw for this run: calls left before the kill.
     #[cfg(feature = "test-faults")]
     kill_after: Option<usize>,
-    /// `EXEC_PAGED`, taken for this run and put back on drop.
-    paged: BTreeMap<String, u64>,
     /// Each script's deployment as this run last read it, which `ops::run` does before the gate, for `gate_label`.
     deps: BTreeMap<Script, Deployment>,
-}
-
-thread_local! {
-    /// When this isolate last sent each executor page, by key (`Exec::paged`).
-    static EXEC_PAGED: std::cell::RefCell<BTreeMap<String, u64>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 impl Live<'_> {
     /// A gate verdict as the log shows it: a breach `graft-ops` leaves unread says so (`ops::gate_label`).
     fn label(&self, s: Script, n1: VersionId, g: &Gate) -> String {
         ops::gate_label(g, n1, self.deps.get(&s), Timestamp(now_ms()))
-    }
-}
-
-impl Drop for Live<'_> {
-    fn drop(&mut self) {
-        EXEC_PAGED.with(|p| *p.borrow_mut() = std::mem::take(&mut self.paged));
     }
 }
 
@@ -351,7 +338,6 @@ impl<'a> Live<'a> {
             },
             token_slot: deploy_slot,
             executor: seed(env, "EXECUTOR_KEY").await?,
-            paged: EXEC_PAGED.with(|p| std::mem::take(&mut *p.borrow_mut())),
             deps: BTreeMap::new(),
             // A drain key is needed only at a site day's drain and undrain; a missing one fails those steps alone.
             drain: seed(env, "DRAIN_KEY").await.ok(),
@@ -841,8 +827,8 @@ impl Exec for Live<'_> {
         console_error!("graft-ops: {why}");
     }
 
-    fn paged(&mut self) -> &mut BTreeMap<String, u64> {
-        &mut self.paged
+    async fn ledger(&mut self, call: &graftyard_release::pager::LedgerCall) -> Vec<bool> {
+        crate::crons::ledger(self.env, call).await
     }
 
     async fn bundle(&mut self, fold: &ReleaseFold) -> std::result::Result<Option<RawBundle>, String> {

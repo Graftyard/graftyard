@@ -194,8 +194,9 @@ graftyard admin bootstrap --account <id> --link-out link.secret
 graftyard import send bootstrap.request.json --key customer.key --edge https://<host>
 ```
 
-The person opens `https://<host>/login/oauth/link`, pastes the link, and is signed in with a session cookie. The link
-works once and lives 15 minutes from its commit. Every sign-in method admits it, so it also recovers a site admin
+The person opens `https://<host>/login/oauth/link`, pastes the link, and is signed in with a session cookie, then lands
+on `/`, the web app's home. That page needs the web build on the edge (`--web`); without it `/` answers "Not Found"
+although the sign-in worked. The link works once and lives 15 minutes from its commit. Every sign-in method admits it, so it also recovers a site admin
 when SAML, OIDC or LDAP is down.
 
 Once a site admin exists, they choose the sign-in method with `PUT /api/graftyard/v1/admin/instance-auth`
@@ -362,9 +363,10 @@ Changing a restore path's code runs `bash tests/restorebed/run.sh` first (`AGENT
 
 Every component writes a `PAGE` line to Workers Logs and one point to the `pages` Analytics Engine dataset.
 `graft-ops`'s pager reads that dataset every minute and sends each new page to your destination: PagerDuty, Slack, or a
-webhook. The [on-call runbook](on-call.md) lists every page. A page that keeps firing repeats. `graft-ops`
-remembers what it paged only per isolate, so a new isolate pages the cause again: LR-8b saw one vault cause sent six
-times in 16 minutes, one page twice (`decisions/OPEN-QUESTIONS.md`, F393). Expect repeats until the cause clears.
+webhook. The [on-call runbook](on-call.md) lists every page. Each page goes once, and a cause that lasts repeats at
+most hourly until it clears. `graft-ops` keeps what it sent and paged in a ledger on the first site's registry
+(`decisions/DECISIONS.md`, "`pager-ledger`"). If no site answers it, `graft-ops` logs `graft-ops pager ledger: site N`
+and falls back to per-isolate memory, and pages can repeat every few minutes until the site answers again.
 
 1. Write the destination as JSON, for example `{"kind": "pagerduty", "routing_key": "...", "heartbeat":
    "https://..."}`, or `{"kind": "slack", "url": "..."}`, or `{"kind": "webhook", "url": "..."}`. A webhook or

@@ -1435,8 +1435,9 @@ pub trait Exec {
     fn page(&mut self, why: &str);
     /// Writes an `ALARM` line, which pages nothing (`Action::Alarm`).
     fn alarm(&mut self, _why: &str) {}
-    /// When this isolate last paged each executor page, by key (`page`, `status::due`): the host keeps it across runs.
-    fn paged(&mut self) -> &mut BTreeMap<String, u64>;
+    /// Applies `call` to the pager ledger every `graft-ops` isolate shares (`crate::pager::apply`; F393) and answers,
+    /// per claim, whether it was granted. A host that cannot reach the ledger applies it to its isolate's own copy.
+    async fn ledger(&mut self, call: &crate::pager::LedgerCall) -> Vec<bool>;
     /// The first release in the bucket that the group holds no `ReleaseUploaded` for.
     async fn bundle(&mut self, fold: &ReleaseFold) -> Result<Option<RawBundle>, String>;
     /// The versions an earlier run uploaded with `tag` (`version_tag`).
@@ -1485,7 +1486,7 @@ pub enum Ran {
     Paged(Box<str>),
     /// An `ALARM` line the run wrote beside the action it took (`Action::Alarm`).
     Alarm(Box<str>),
-    /// A page this isolate sent within the last `status::REPEAT_MS` under the same key: logged, not paged again.
+    /// A page sent within the last `status::REPEAT_MS` under the same key, by any isolate: logged, not paged again.
     PagedBefore(Box<str>),
     Wait {
         until: Option<Timestamp>,
@@ -1532,7 +1533,7 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
         if pass == 0 && e.account() == Account::Install {
             for h in silent_lifeboats(&fold, e.now(), dwell.lifeboat_silent) {
                 let why = format!("lifeboat {h} has sent no LifeboatDecoder for {} ms", dwell.lifeboat_silent);
-                page(e, &format!("lifeboat {h} silent"), why.into(), &mut log);
+                page(e, &format!("lifeboat {h} silent"), why.into(), &mut log).await;
             }
             // M7-WP17: each committed `RepoRestore`, on each repository it names, until it is done there. A done
             // restore answers its index again at once, so asking every run costs one read on each repository.
@@ -1541,7 +1542,7 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
                     Restored::Done(i) => log.push(Ran::Restored { entry: n, repo, to: i }),
                     Restored::Refused { why, pages: true } => {
                         let why = format!("RepoRestore {n} on repo:{}: refused, {why}", repo.0.0);
-                        page(e, &format!("RepoRestore {n} {}", repo.0.0), why.into(), &mut log);
+                        page(e, &format!("RepoRestore {n} {}", repo.0.0), why.into(), &mut log).await;
                     }
                     Restored::Refused { why, .. } | Restored::Failed(why) => {
                         log.push(Ran::Error(format!("RepoRestore {n} on repo:{}: {why}", repo.0.0).into()));
@@ -1557,7 +1558,7 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
                     Reset::Done(i) => log.push(Ran::Reset { entry: n, repo, to: i }),
                     Reset::Refused { why, pages: true } => {
                         let why = format!("RepoReset {n} on repo:{}: refused, {why}", repo.0.0);
-                        page(e, &format!("RepoReset {n} {}", repo.0.0), why.into(), &mut log);
+                        page(e, &format!("RepoReset {n} {}", repo.0.0), why.into(), &mut log).await;
                     }
                     Reset::Preparing(why) => {
                         log.push(Ran::Error(format!("RepoReset {n} on repo:{}: preparing {why}", repo.0.0).into()));
@@ -1630,7 +1631,7 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
                 break;
             }
             Action::Page { key, why } => {
-                page(e, &key, why, &mut log);
+                page(e, &key, why, &mut log).await;
                 break;
             }
             Action::Deploy { script, split } => {
@@ -1683,7 +1684,7 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
             Action::Rotate { secret, slot, step } => {
                 if let Err(x) = e.rotate(&fold, secret, slot, step).await {
                     let why = format!("Rotate {secret:?} to slot {slot}, {step:?}: {x}");
-                    page(e, &format!("Rotate {secret:?} {slot} {step:?}"), why.into(), &mut log);
+                    page(e, &format!("Rotate {secret:?} {slot} {step:?}"), why.into(), &mut log).await;
                     break;
                 }
                 let c = fold.current.as_deref().expect("a Rotate is current");
@@ -1704,13 +1705,12 @@ pub async fn run<E: Exec>(e: &mut E, dwell: Dwell) -> Vec<Ran> {
     log
 }
 
-/// Pages `why` under `key` once, then once every `status::REPEAT_MS` while its cause lasts, per isolate
-/// (`Exec::paged`), as `graft-ops`' status pages do: the executor runs every 5 minutes and meets a cause that lasts,
+/// Pages `why` under `key` once, then once every `status::REPEAT_MS` while its cause lasts, across every isolate
+/// (`Exec::ledger`), as `graft-ops`' status pages do: the executor runs every 5 minutes and meets a cause that lasts,
 /// such as a site an intent key drained, on every run. A page held back is still logged.
-fn page<E: Exec>(e: &mut E, key: &str, why: Box<str>, log: &mut Vec<Ran>) {
-    let a = crate::status::Alarm { key: key.into(), line: why.to_string(), repeat: true };
-    let now = e.now().0;
-    if crate::status::due(e.paged(), &a, now) {
+async fn page<E: Exec>(e: &mut E, key: &str, why: Box<str>, log: &mut Vec<Ran>) {
+    let claim = crate::pager::causes([(key, Some(crate::status::REPEAT_MS))], e.now().0);
+    if e.ledger(&claim).await == [true] {
         e.page(&why);
         log.push(Ran::Paged(why));
     } else {
@@ -1740,7 +1740,7 @@ async fn submitted<E: Exec>(e: &mut E, bytes: &[u8], kind: &'static str, log: &m
         Submit::Refused { variant, message } => {
             if crate::pages(&variant) {
                 let why = format!("{kind} refused, {variant}: {message}");
-                page(e, &format!("{kind} refused {variant}"), why.into(), log);
+                page(e, &format!("{kind} refused {variant}"), why.into(), log).await;
             }
             log.push(Ran::Refused { kind, variant });
             false

@@ -22,7 +22,8 @@ struct Fake {
     uploads: Vec<Script>,
     deploys: Vec<(Script, Split)>,
     pages: Vec<String>,
-    paged: BTreeMap<String, u64>,
+    /// The pager ledger (`Exec::ledger`), which every run reads, as the registry object `pager` keeps it.
+    ledger: BTreeMap<String, u64>,
     /// The next `view` answers the fold as it was before the last commit, once.
     lag: Option<ReleaseFold>,
     /// The next `submit` is lost after it committed: the run sees no answer.
@@ -71,7 +72,7 @@ impl Fake {
             uploads: Vec::new(),
             deploys: Vec::new(),
             pages: Vec::new(),
-            paged: BTreeMap::new(),
+            ledger: BTreeMap::new(),
             lag: None,
             lose_next: false,
             api_down: false,
@@ -204,8 +205,8 @@ impl Exec for Fake {
         self.pages.push(why.to_string());
     }
 
-    fn paged(&mut self) -> &mut BTreeMap<String, u64> {
-        &mut self.paged
+    async fn ledger(&mut self, call: &crate::pager::LedgerCall) -> Vec<bool> {
+        crate::pager::apply(&mut self.ledger, call)
     }
 
     async fn bundle(&mut self, fold: &ReleaseFold) -> Result<Option<RawBundle>, String> {

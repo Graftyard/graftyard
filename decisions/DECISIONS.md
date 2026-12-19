@@ -13497,6 +13497,8 @@ Hosted (BF-84 on graft-m2b, 2026-12-04, `tests/m7/results/bf84.md`): 9 executor 
 
 **Flip.** A published Monitors price that is included or small, a documented create API, and a cadence of 5 minutes or less on Analytics Engine or log datasets: then `alerts init` creates a Monitor and the pager cron goes.
 
+**Superseded in part, 2026-12-19.** See "`pager-ledger`": the pager claims each page in a shared ledger before it sends, instead of holding sent ids per isolate, so a page goes once (F296).
+
 ### `bucket-probe`: each site probes its own bucket from a `Registry` alarm, and the edge reads every verdict per isolate, 2026-12-03
 
 **Status.** Built on branch `m7-ops` at $0 (M7-WP12). The probe's object ships with the site script, so a hosted install gets it only through a site day.
@@ -15135,6 +15137,8 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 
 **Evidence.** `graftyard_release::status` tests: only the token as a bearer reads; a healthy vault pages nothing, and stale, trailing the feed, an error and each count page under their own keys at both sides of each bound; `an_idle_install_pages_nothing` (no feed object for 30 minutes and more, every pass current, two hours of reads); a vCPU stop pages within its window and not past it; a lasting cause repeats hourly and a count pages once per total. `workers/vault/tests/vault.rs`, `only_a_pass_that_left_feed_pages_unread_says_it_trails_the_feed`. `workers/runners/tests/box.test.mjs`, "the status object keeps the last pass and the newest vCPU stop, and starts nothing". `cli/src/vault.rs`'s rerun test (the token only as a secret, workers.dev on) and `cli/src/runners.rs`'s init test. `tests/m0carried/plant453.py`, 11 of 11 caught. The Workers hosts are wasm only: wasm clippy builds the vault, `graft-runners` and `graft-ops`.
 
+**Superseded in part, 2026-12-19.** See "`pager-ledger`": a lasting cause repeats once an hour across every isolate, through the shared ledger (F393).
+
 **Flip.** Paging the feed's own age, which also catches a feed that stopped writing objects, was the first build; the lead narrowed it to `behind_ms` (2026-12-04) because an idle install paged hourly. A stopped feed is the `report-guard` sweeps' to catch; if one ever goes unseen for longer than the operator accepts, page the feed's age when the install committed in that window. A status read that costs the vault account more than its plan holds: read every five minutes. An operator who wants these alarms without `graft-ops`: option (a).
 
 ### `exec-pages`: the executor pages a lasting cause once, then hourly, per isolate, 2026-12-04
@@ -15150,6 +15154,8 @@ Hosted on M7-WP12's GC-on rerun (`tests/m7/results/gcon2.md`): no sweep on any s
 **Evidence.** `crates/release/src/tests/group/run.rs`, `a_drain_held_by_an_intent_key_pages_once_then_hourly`: one undrain page across 30 one-minute runs, none a minute short of the hour, a second at the hour; the lifeboat, failed-probe and refused-Rotate tests now expect one page across their runs. Each fails with the bound removed. `tests/m0carried/plant453.py` mutants 12 and 13. A fresh isolate's map is empty, so a cause pages again after an isolate restart, as the status pages do. [measured] BF-89's sixth hosted start on graft-m7q (2026-12-09, `tests/m7/results/m7-wp17-bf89-hosted-plan.md`): a `Room` refusal paged at 06:40:25Z and again at the next Cron run, 06:41:25Z, which found the map empty, then `PagedBefore` on every run after: a cron isolate recycled within a minute, once in about six runs, short of this entry's flip.
 
 **Flip.** A cause the operator must hear about more often than hourly, such as a gate breach with no undo: give its key its own repeat. Isolates that restart often enough that the bound pages every run: keep the map in `graft-ops`' Durable Object storage.
+
+**Superseded in part, 2026-12-19.** See "`pager-ledger`": the map is the pager ledger every isolate shares, not a per-isolate `thread_local` (F393).
 
 ### `import-route`: the import's request files commit through an edge route whose credential is the customer key's signature over the file, each request under an id drawn from the file's digest and its position, 2026-12-04
 
@@ -17912,6 +17918,28 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 **Evidence.** [measured, native, $0] `crates/identity/tests/site_admin.rs`, `a_deleted_repositorys_name_is_free_to_a_freeing_create_and_its_undelete_waits_for_the_name`: the bare `CreateRepo` and `RenameRepo` into a deleted name are `Taken`; a wrapped `DeleteRepo` is `BadRecord`; the wrapped create takes the name, and `deleted(first)` keeps its `retain_until`; a second wrapped create of the live name is `Taken`; the undelete is `NameTaken` until the new repository renames away, then restores and drops the row; a wrapped rename into a deleted name takes it. Every entry then verifies on a fresh follower and the replayed fold equals the leader's. Removing `check`'s F391 clause fails that replay. `crates/git/tests/wire_tags.golden` gains three lines at the end of their enums and changes none.
 
 **Flip.** If GHES is shown to hold a deleted repository's name, or to restore it under a new name instead of refusing, revert the edge to the bare ops (or rename on restore); the row and the format stay readable either way.
+
+### `pager-ledger`: every `graft-ops` isolate shares one ledger of pages sent and causes paged, in a site's registry object, 2026-12-19
+
+**Status.** The lead's rulings on F393 and F296 (T-01a17bda, 2026-12-19), built at $0. No format version, R number, new class, store, account or outside dependency: the object is a `Registry` instance on a site script `graft-ops` already binds. A site version with the `/pager` route ships only through a site day; until then, and on the agents account's `graft-ops`, which binds no site, the ledger is the isolate's own copy, which is the old behavior.
+
+**Decision.**
+- `graftyard_release::pager::apply` keeps rows of a key and a time. A claim is granted when its key has no row or its row's time has passed, and then holds the key until the claim's time; `set` writes rows, `drop` removes them. The site's registry object `pager` (`POST /pager`, `workers/site/src/registry.rs`) runs it on its SQLite table with nothing awaited between the read and the write, so two runs never both win a key.
+- `graft-ops` (`crate::crons::ledger`) posts each call to the object `pager` on the first non-spare site in `GRAFTYARD_SITES` that answers, in id order, over its `REGISTRY_<n>` binding, within `CALL_MS`; with none answering, it applies the call to the isolate's own copy, so a page is never lost to the ledger.
+- The pager claims every unmarked page before sending (`pager::sending`, held `SENDING_MS`, 5 min [guess]) and sends only those granted, then writes each sent id (`pager::sent`, kept `SENT_KEEP_MS`, twice the 15-minute lookback) and frees each failed one, so the next run sends it. A run that dies holding a page frees it at `SENDING_MS`. The `sent` marker point stays, so the dataset still says which pages went. The in-isolate `RECENT` list is gone. PagerDuty's `dedup_key` stays.
+- The status cron, the vCPU alarm and the executor's pages claim their cause's key (`pager::causes`) for `status::REPEAT_MS` (1 h) before they page, a count's key for `ONCE_KEEP_MS` (30 days [guess]). `STATUS_PAGED`, `VCPU_PAGED`, `EXEC_PAGED` and the agents `PAGED` are gone; `Exec::paged` became `Exec::ledger`.
+
+**Why.** F393: LR-8b's lasting vault cause reached the destination six times in 16 minutes under five ids, one of them twice, because each new isolate's empty map paged the cause again and its empty `RECENT` resent a page whose marker was not yet queryable. F296: BF-84 sent three pages twice, 60 s apart, and LR-5 on m3f sent `b29d553d…` twice to a webhook. Both were memory kept per isolate; Durable Object storage reads its own write at once, and Analytics Engine points do not.
+
+**What it beat.**
+- **Keying the repeat on the `pages` dataset's own last point for a cause** (F393's first proposal): the same read delay that made F296 would let two isolates both see no recent point.
+- **A deterministic page id per cause and hour:** it bounds new ids but not the resend of one id before its marker reads back, and two hours' windows meet at a boundary.
+- **A create-only R2 object in the release bucket:** the seal does not require `RELEASES`, and the agents account's bucket is another account's.
+- **A new Durable Object class in `graft-ops`:** a new failure domain, with its own rows in "Failure modes" and "Deployment modes".
+
+**Evidence.** [measured, native, $0] `crates/release/src/pager.rs`, `fresh_isolates_sharing_the_ledger_page_a_cause_hourly_and_send_a_page_once`: every run is a fresh isolate that keeps only the ledger; a page unmarked for three runs is sent once, an hour of runs pages the lasting cause once and again at the hour, a failed send goes next run, a dead run's hold lapses at `SENDING_MS`, and a count pages once. With per-isolate memory, which here is no memory between runs, it fails both ways: the page goes three times and the cause 60 times. `status::tests::a_lasting_cause_repeats_hourly_and_a_count_pages_once_per_total` and `group::run`'s executor tests go through the same ledger. `tests/m0carried/plant359.py` and `plant453.py` gain the ledger's mutants. [measured, local workerd, $0] `tests/exportbed/run.sh` posts five ledger calls to site 0's object `pager` on the site's own build and checks each grant. Not hosted: the next site day and `graft-ops` deploy ship it.
+
+**Flip.** A hosted run where a site's registry object answers the pager too slowly for a minute's run (the ledger falls back to the isolate's copy and logs `graft-ops pager ledger: site N`), or where a site failover makes duplicates the operator will not accept: keep the ledger on all three voter sites and take a claim only when two grant it.
 
 ### `actions-access`: a private or internal repository shares its actions and reusable workflows by its Actions access level, and the launch reply carries a read token for it, from repository 32.70 on, 2026-12-18
 

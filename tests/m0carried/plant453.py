@@ -39,17 +39,17 @@ MUTANTS = [
     ("a vCPU stop pages however old it is", STATUS,
      's.stop.filter(|x| now.saturating_sub(x.at) <= RUNNERS_STALE_MS)', 's.stop', REL),
     ("a repeating page never repeats", STATUS,
-     'Some(at) => a.repeat && now.saturating_sub(*at) >= REPEAT_MS,', 'Some(_) => false,', REL),
+     '        self.repeat.then_some(REPEAT_MS)', '        None', REL),
     ("a count page repeats hourly like a lasting cause", STATUS,
-     'Some(at) => a.repeat && now.saturating_sub(*at) >= REPEAT_MS,',
-     'Some(at) => now.saturating_sub(*at) >= REPEAT_MS,', REL),
+     '        self.repeat.then_some(REPEAT_MS)', '        Some(REPEAT_MS)', REL),
     ("the sweep after a webhook pass's stop hides it", BOX,
      'await o.ctx.storage.put(STATUS, s.stop || !prev?.stop ? s : { ...s, stop: prev.stop });',
      'await o.ctx.storage.put(STATUS, s);', NODE),
     ("the executor pages a lasting cause on every run", OPS,
-     '    if crate::status::due(e.paged(), &a, now) {', '    if crate::status::due(e.paged(), &a, now) || true {', RUN),
+     '    if e.ledger(&claim).await == [true] {', '    if e.ledger(&claim).await == [true] || true {', RUN),
     ("the executor pages a lasting cause once and never again", OPS,
-     'line: why.to_string(), repeat: true };', 'line: why.to_string(), repeat: false };', RUN),
+     'crate::pager::causes([(key, Some(crate::status::REPEAT_MS))], e.now().0);',
+     'crate::pager::causes([(key, None)], e.now().0);', RUN),
 ]
 
 if __name__ == '__main__':

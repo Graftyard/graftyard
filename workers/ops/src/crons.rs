@@ -4,8 +4,9 @@
 //!
 //! - **Pager**, every minute (`decisions/DECISIONS.md`, "`pager-from-ae`"): reads the `PAGES_DATASET` Analytics Engine
 //!   dataset with the read token, sends each page not yet sent to the `PAGER_DEST` destination
-//!   (`graftyard_release::pager::Dest`), and writes a `sent` marker point for it through `PAGES`. The ids sent in the
-//!   last `RECENT_MS` are also held per isolate, for a marker not yet queryable. A run whose read and every send
+//!   (`graftyard_release::pager::Dest`), and writes a `sent` marker point for it through `PAGES`. Before it sends, it
+//!   claims each page's id in the pager ledger (`ledger`), which every isolate shares and which reads back at once, so
+//!   a page whose marker is not queryable yet is not sent again by the next run (F296). A run whose read and every send
 //!   succeeded calls the destination's heartbeat, so a pager that cannot read or send goes silent and the operator's
 //!   own tool alerts on the missing heartbeat. A failed send is retried next run and logs a `PAGE graft-ops pager` line
 //!   without a point, so a dead destination does not feed the pager pages about itself.
@@ -15,14 +16,19 @@
 //!   and maximum limits for your account. Usage includes active and assigned instances"], paged when `usage.vcpus` is
 //!   at or past `VCPU_ALARM_PCT` percent of `maximum.vcpus` (`crate::vcpu_alarm`). The ratio is computed from those two,
 //!   not read from `utilization.vcpus`, which a live call answered as 0 with 0.25 of 15,000 vCPUs in use [measured:
-//!   2026-12-03]; usage lagged a start by under a minute in one observation. The page repeats at most once per
-//!   `VCPU_PAGE_EVERY_MS` per isolate. A failed read pages every run, which is how a read token without the permission
-//!   shows itself [unverified: the docs name no permission for the call].
+//!   2026-12-03]; usage lagged a start by under a minute in one observation. The page repeats at most once an hour
+//!   (`status::REPEAT_MS`), claimed in the ledger. A failed read pages every run, which is how a read token without the
+//!   permission shows itself [unverified: the docs name no permission for the call].
+//! - **The pager ledger** (`decisions/DECISIONS.md`, "`pager-ledger`"): `graftyard_release::pager::apply`'s rows in the
+//!   registry object `pager` of the first non-spare site that answers, in id order, over the `REGISTRY_<n>` binding the
+//!   executor already uses. A `graft-ops` that binds no site, the agents account's, or one no site answers, applies the
+//!   call to its isolate's own copy instead, so it pages per isolate as before and never loses a page to the ledger.
 //! - **Vault and `graft-runners` status**, every minute (`decisions/DECISIONS.md`, "`status-pull`"): each Worker's
 //!   token-gated `GET /status` (`VAULT_STATUS_URL` with Secrets Store `VAULT_STATUS_TOKEN`, `RUNNERS_STATUS_URL` with
 //!   `RUNNERS_STATUS_TOKEN`), judged by `graftyard_release::status`: a read that fails, a status gone stale, the
 //!   vault's feed lag, a failed vault pass, a vCPU stop, and each new total of missed copies or undecodable rows page
-//!   through `PAGES`; a lasting cause repeats once an hour per isolate. Inert for a Worker whose URL is unset.
+//!   through `PAGES`; a lasting cause repeats once an hour, claimed in the same ledger (F393). Inert for a Worker whose
+//!   URL is unset.
 //! - **Bucket location check**, daily: each non-spare site's bucket's `location`, read with the read token, against its
 //!   site's region (`crate::location_mismatch`). A mismatch or a failed read pages and changes nothing.
 //! - **`place_learners`**, daily: each group's peak read rate per region from the edge's `TRAFFIC_DATASET` points
@@ -34,30 +40,62 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use graftyard_lookup::{Bindings, now_ms, view, within};
-use graftyard_release::pager::{self, Dest, PAGES_BINDING, Page};
+use graftyard_release::pager::{self, Dest, LedgerCall, PAGES_BINDING, Page};
 use graftyard_release::{SecretName, status, traffic};
-use graftyard_types::{LEARNER_AT, SiteTable};
+use graftyard_types::{LEARNER_AT, SiteId, SiteTable};
 use serde_json::{Value, json};
 use worker::*;
 
 use crate::exec::{Api, secret, slot_value, var};
 
-/// How long this isolate remembers a page it sent, past which its `sent` marker is queryable [guess: Analytics
-/// Engine points read back within seconds; a minute's margin].
-const RECENT_MS: u64 = 5 * 60_000;
 /// One outbound call's limit: the SQL read, a send, the heartbeat, a bucket read [guess].
 const CALL_MS: u64 = 10_000;
 /// Groups the daily run asks to place learners, busiest first [guess: each is one leader lookup and a config change].
 const LEARNER_CALLS: usize = 50;
-/// How often one isolate repeats the account vCPU page while usage stays past the alarm [guess].
-const VCPU_PAGE_EVERY_MS: u64 = 60 * 60_000;
 
 thread_local! {
-    static RECENT: RefCell<Vec<(String, u64)>> = const { RefCell::new(Vec::new()) };
-    /// When this isolate last sent the account vCPU page.
-    static VCPU_PAGED: RefCell<Option<u64>> = const { RefCell::new(None) };
-    /// When this isolate last sent each status page, by key (`status::due`).
-    static STATUS_PAGED: RefCell<BTreeMap<String, u64>> = const { RefCell::new(BTreeMap::new()) };
+    /// The ledger's rows as this isolate alone keeps them, for a `graft-ops` no site's registry answers (`ledger`).
+    static LOCAL: RefCell<BTreeMap<String, u64>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Applies `call` to the pager ledger and answers, per claim, whether it was granted: in the registry object `pager`
+/// of the first non-spare site in `GRAFTYARD_SITES` that answers, or in this isolate's own copy when none does.
+pub(crate) async fn ledger(env: &Env, call: &LedgerCall) -> Vec<bool> {
+    if let Ok(sites) =
+        var(env, "GRAFTYARD_SITES").and_then(|s| serde_json::from_str::<SiteTable>(&s).map_err(|e| e.to_string()))
+    {
+        let b = Bindings { env, sites: &sites };
+        let mut ids: Vec<_> = sites.0.iter().filter(|s| !s.spare).map(|s| s.id).collect();
+        ids.sort();
+        for id in ids {
+            match ledger_at(&b, id, call).await {
+                Ok(granted) if granted.len() == call.claim.len() => return granted,
+                Ok(_) => console_error!("graft-ops pager ledger: site {}: a short answer", id.0),
+                Err(e) => console_error!("graft-ops pager ledger: site {}: {e}", id.0),
+            }
+        }
+    }
+    LOCAL.with(|l| pager::apply(&mut l.borrow_mut(), call))
+}
+
+async fn ledger_at(b: &Bindings<'_>, site: SiteId, call: &LedgerCall) -> std::result::Result<Vec<bool>, String> {
+    let stub = b.registry(site, pager::LEDGER_OBJECT).map_err(|e| e.to_string())?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post).with_body(Some(serde_json::to_string(call).map_err(|e| e.to_string())?.into()));
+    let req = Request::new_with_init("https://registry/pager", &init).map_err(|e| e.to_string())?;
+    let call = async {
+        let mut r = stub.fetch_with_request(req).await.map_err(|e| e.to_string())?;
+        match r.status_code() {
+            200 => r.json::<Vec<bool>>().await.map_err(|e| e.to_string()),
+            s => Err(format!("HTTP {s}")),
+        }
+    };
+    within(std::time::Duration::from_millis(CALL_MS), call).await.unwrap_or_else(|| Err("no answer".into()))
+}
+
+/// Whether a cause under `key` pages now, claiming it in the ledger for `repeat_ms` (`None`: a page that goes once).
+pub(crate) async fn cause_due(env: &Env, key: &str, now: u64, repeat_ms: Option<u64>) -> bool {
+    ledger(env, &pager::causes([(key, repeat_ms)], now)).await == [true]
 }
 
 fn opt_var(env: &Env, name: &str) -> Option<String> {
@@ -118,28 +156,27 @@ pub async fn pager(env: &Env) {
         Ok(v) => pager::parse(&v),
         Err(e) => return console_error!("PAGE graft-ops pager: reading {dataset}: {e}"),
     };
-    let recent: Vec<String> = RECENT.with(|r| {
-        let mut r = r.borrow_mut();
-        r.retain(|(_, at)| now.saturating_sub(*at) < RECENT_MS);
-        r.iter().map(|(id, _)| id.clone()).collect()
-    });
-    let due = pager::due(rows, &recent);
-    let mut failed = 0;
-    for p in &due {
+    let due = pager::due(rows);
+    let granted = if due.is_empty() { Vec::new() } else { ledger(env, &pager::sending(&due, now)).await };
+    let (mut sent, mut failed) = (Vec::new(), Vec::new());
+    for (p, _) in due.iter().zip(granted).filter(|(_, g)| *g) {
         let (url, body) = dest.send(&install, p);
         match send(Method::Post, &url, Some(&body)).await {
             Ok(()) => {
-                RECENT.with(|r| r.borrow_mut().push((p.id.clone(), now)));
                 mark_sent(env, p);
+                sent.push(p.id.as_str());
                 console_log!("graft-ops pager: sent {} ({})", p.id, p.source);
             }
             Err(e) => {
-                failed += 1;
+                failed.push(p.id.as_str());
                 console_error!("PAGE graft-ops pager: page {} not sent, retried next run: {e}", p.id);
             }
         }
     }
-    if failed == 0
+    if !sent.is_empty() || !failed.is_empty() {
+        ledger(env, &pager::sent(&sent, &failed, now_ms())).await;
+    }
+    if failed.is_empty()
         && let Some(h) = &dest.heartbeat
         && let Err(e) = send(Method::Get, h, None).await
     {
@@ -175,16 +212,7 @@ pub async fn vcpu(env: &Env) {
             graftyard_lookup::page(env, "graft-ops", &format!("PAGE graft-ops vcpu: reading /containers/usage: {e}"))
         }
         Ok((Some(text), _)) => {
-            let now = now_ms();
-            let due = VCPU_PAGED.with(|p| {
-                let mut p = p.borrow_mut();
-                let due = p.is_none_or(|at| now.saturating_sub(at) >= VCPU_PAGE_EVERY_MS);
-                if due {
-                    *p = Some(now);
-                }
-                due
-            });
-            if due {
+            if cause_due(env, "vcpu", now_ms(), Some(status::REPEAT_MS)).await {
                 graftyard_lookup::page(env, "graft-ops", &format!("PAGE graft-ops vcpu: {text}"));
             } else {
                 console_log!("graft-ops vcpu: {text}; paged within the hour");
@@ -228,7 +256,7 @@ pub async fn status(env: &Env) {
         alarms.extend(status::runners_alarms(read_status(env, &base, "RUNNERS_STATUS_TOKEN").await, now));
     }
     for a in alarms {
-        if STATUS_PAGED.with(|p| status::due(&mut p.borrow_mut(), &a, now)) {
+        if cause_due(env, &a.key, now, a.repeat_ms()).await {
             graftyard_lookup::page(env, "graft-ops", &a.line);
         } else {
             console_log!("graft-ops status: {}; paged before", a.line);

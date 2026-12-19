@@ -149,6 +149,12 @@ export default class extends site {
       }
       return Response.json(out);
     }
+    // `graft-ops`' pager ledger (`pager-ledger`): one call to site 0's registry object `pager` as `crons::ledger`
+    // posts it (`graftyard_release::pager::LedgerCall`), and the grants.
+    if (url.pathname === "/pager") {
+      const r = await env.REGISTRY_0.getByName("pager").fetch("https://registry/pager", { method: "POST", body: await req.text() });
+      return new Response(await r.text(), { status: r.status });
+    }
     if (url.pathname === "/objects") {
       const l = await env.EXPORT.list({ prefix: url.searchParams.get("prefix") ?? "" });
       const out = [];

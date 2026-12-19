@@ -50,6 +50,18 @@ trap 's=$?; kill -- -$DEV 2>/dev/null; wait $DEV 2>/dev/null; rm -rf "$B"; exit 
 for _ in $(seq 120); do grep -q "Ready on" "$B/dev.log" && break; sleep 1; done
 u() { curl -s -m 60 "http://127.0.0.1:$P$1"; }
 ok=1
+# `graft-ops`' pager ledger in the registry object `pager` (`pager-ledger`, F393, F296), with the SQL no native test runs:
+# a claim is granted once, a second run's claim of the same page is refused, a sent row holds it, a freed failed send
+# and a hold past its time are granted again, and a row past its time is removed.
+L() { curl -s -m 30 -X POST --data "$1" "http://127.0.0.1:$P/pager"; }
+l=$(L '{"now":1000,"claim":[{"key":"sent a","until":2000},{"key":"cause vault","until":5000}]}')
+l="$l $(L '{"now":1500,"claim":[{"key":"sent a","until":2500},{"key":"cause vault","until":6500}]}')"
+l="$l $(L '{"now":1600,"set":[{"key":"sent a","until":9000}],"drop":["cause vault"],"claim":[{"key":"cause vault","until":7000}]}')"
+l="$l $(L '{"now":8000,"claim":[{"key":"sent a","until":9500},{"key":"cause vault","until":9500}]}')"
+l="$l $(L '{"now":9000,"claim":[{"key":"sent a","until":9900}]}')"
+echo "pager ledger: $l"
+[ "$l" = "[true,true] [false,false] [true] [false,true] [true]" ] && echo "ok    the pager ledger grants each key once until its time" \
+  || { echo "FAIL: the pager ledger answered $l"; ok=0; }
 d=$(u "/drive?chain=repo:900001"); echo "drive: $d"
 grep -q '"role":"leader"' <<<"$d" && grep -q '"put":200' <<<"$d" || { echo "FAIL: no leader or the put failed"; ok=0; }
 # A second group whose leader never reports: it commits, then its leader (site 0, which `/drive` campaigns) is retired

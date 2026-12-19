@@ -9,8 +9,8 @@ the three that had never been run from the docs:
 - **Paging** delivered the page, but the on-call fix did nothing until a code fix. Getting there also needed a
   destination outside the install's account.
 
-The run logged ten doc gaps and three product defects. One defect is fixed in code (F395) and two are recorded
-(F393, F394). Each gap is fixed in the docs.
+The run logged ten doc gaps and three product defects. Two defects are fixed in code (F395, and F393 after the run,
+with F296), and one is recorded (F394). Each gap is fixed in the docs.
 
 ## The run
 
@@ -64,12 +64,12 @@ wrote `graft-m8lr9-ACTIONS_OIDC_KEY_A` and `_B` beside graft-m4a's unprefixed pa
 | G2 | `vault_status`'s URL and token secret were not named | Install step 6 and "Paging and alerts" give the `vault init` URL and the `--status-token-file` secret under a prefixed name |
 | G3 | `workers/ops/deploy.mjs`'s usage line lists three arguments and no `--executor` | Step 6 says the runbook's form is the one to use |
 | G4 | The seal makes `TRAFFIC`/`traffic` final, but no doc gave the edge flag | Step 5's edge deploy adds `--pages` and `--traffic`; the admin guide names `traffic` |
-| G5 | `--web` was named but never explained; the install was sealed without it and `/` answers 404 | Step 5 gives `VITE_MOCK_API=false npm run build` in `web/` and `--web web/dist/client`, and what an install without it serves |
+| G5 | `--web` was named but never explained; the install was sealed without it and `/` answers 404 | Step 5 gives `VITE_MOCK_API=false npm run build` in `web/` and `--web web/dist/client`, and what an install without it serves. Checked at $0 after the run (2026-12-19): that build, bound as `ASSETS` with `run_worker_first` to the product edge's own build in local workerd, serves `/login/oauth/link`'s form and, at `/`, the web app's home with no mock panel and every asset 200; its reads go to the edge's own `/api/v3`, which answers 404 and 401 there only because the bed binds no members and holds no session. The hosted check rides WP9 |
 | G6 | A destination on the install account's workers.dev host gets 404 1042 | "Paging and alerts" says to use a destination outside the account and to read `graft-ops`' first `pager: sent` line (F394) |
 | G7 | The on-call row's `vault upgrade` did nothing, and omitted `--script` | Fixed in code (F395); the row names `--script` and how to check the schedules |
 | G8 | No doc said how to read the vault's status | "Paging and alerts" gives the `curl` with the status token and what `at` and `copy_at` mean |
 | G9 | `alerts init` writes an unprefixed `PAGER_DEST`, against the guide's prefix rule | "Paging and alerts" says so, and that one store holds one install's destination (C25) |
-| G10 | "Repeats at most hourly" was wrong | The admin guide and on-call runbook say to expect repeats until the cause clears (F393) |
+| G10 | "Repeats at most hourly" was wrong | Fixed in code after the run (DECISIONS "`pager-ledger`", F393 and F296): every isolate shares one ledger, so the docs' "at most hourly" holds again |
 
 Not fixed: G5's build flag is from `web/src/mocks/browser.ts`, which says "the deployed app will set it". A product web
 build has not been run hosted from the docs.
