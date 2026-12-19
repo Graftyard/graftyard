@@ -180,7 +180,7 @@ impl InstallToml {
 /// Time to open a connection, TLS included, to an install's edge or one of its Workers.
 const EDGE_CONNECT_FOR: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 20 });
 /// Longest silence on an open connection to the edge. A call that keeps answering is not cut off, only one that
-/// stops: LR-8's `install --release` sat 7 minutes on a connection the network had black-holed (F390).
+/// stops: LR-8's `install --release` sat 7 minutes on a connection the network had black-holed (F392).
 const EDGE_READ_FOR: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 3 } else { 120 });
 
 /// An agent for calls to an install's edge or its Workers, bounded on connect and on silence. A bare `ureq::get` or

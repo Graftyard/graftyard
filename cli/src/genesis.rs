@@ -1359,7 +1359,7 @@ pub(crate) mod tests {
         assert_eq!(tries, std::collections::BTreeMap::from(want));
     }
 
-    /// F390, LR-8's step 8: an entry post on a connection that goes silent fails once the silence passes the read
+    /// F392, LR-8's step 8: an entry post on a connection that goes silent fails once the silence passes the read
     /// bound, so the operator sees an error to rerun on instead of a command that never returns.
     #[test]
     fn an_entry_post_on_a_silent_connection_fails_instead_of_hanging() {

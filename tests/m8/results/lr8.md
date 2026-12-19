@@ -4,7 +4,7 @@
 `docs/`, `deploy/` and each command's help (main `c2f56d90`), installed and sealed a self-hosted Graftyard at
 `git-lr8.graftyard.dev`. It then served a git push, a pull request opened and merged with gh, and one Actions job that
 ran to success. The tester logged eight doc gaps; none of them stopped it, and each is fixed in the docs. The run also
-found that the CLI's calls to the edge were unbounded (F390), which is fixed in code.
+found that the CLI's calls to the edge were unbounded (F392), which is fixed in code.
 
 ## The run
 
@@ -55,7 +55,7 @@ Three more the tester noticed without logging, now in the docs: Node 24 or later
 as well as the dashboard, and the zone's one rate-limit ruleset, which Terraform names "graftyard rate limits" whatever
 the prefix (one install per zone, F370).
 
-## What the CLI fix covers (F390)
+## What the CLI fix covers (F392)
 
 The hung step 8 held a connection to the host with 499 bytes unacked and the kernel's backoff at 10, the class R47
 attempt 17 met on the Cloudflare API. `Cf` bounded API calls since `06fff46e`; the edge calls did not. Every CLI call to
