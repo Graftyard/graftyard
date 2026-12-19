@@ -22,6 +22,8 @@
 //   6d. F62: the token settings page, under a session only: a classic and a fine-grained token made, listed with their
 //      last eight, refused as GitHub refuses a duplicate, blank, past, unknown-scope or foreign-owner token,
 //      regenerated (the old value stops) and deleted (another account finds none);
+//   6e. F62: the security log lists soutsider's sign-ins, factor, password and token events newest first under a
+//      session only, and filters by action prefix;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -434,6 +436,30 @@ const [fAfter, list3] = [await me(fv), await ui("GET", "settings/tokens", { cook
 check(tpForeign.status === 404 && tpGone.status === 204 && tpTwice.status === 404 && fAfter.status === 401
   && list3.json?.length === 1 && list3.json[0].kind === "classic",
   `delete: another account ${tpForeign.status}, owner ${tpGone.status}, again ${tpTwice.status}, value after ${fAfter.status}, left ${list3.json?.length}`);
+
+// ---- 6e. F62: the security log ----
+// soutsider's own history from its Identity chain, newest first, under a session only. Read from a follower, so the
+// newest entry may take a moment to reach it.
+const slByPat = await ui("GET", "settings/security-log", { pat: pats[OUTSIDER] });
+let sl;
+for (let i = 0; i < 20; i++) {
+  sl = await ui("GET", "settings/security-log", { cookie: tc });
+  if (sl.json?.some?.((e) => e.action === "personal_access_token.destroy")) break;
+  await sleep(500);
+}
+const slActions = new Set((sl.json ?? []).map((e) => e.action));
+const slWant = ["user.login", "two_factor_authentication.add_factor", "two_factor_authentication.enabled",
+  "two_factor_authentication.remove_factor", "two_factor_authentication.disabled", "user.change_password",
+  "oauth_access.create", "oauth_access.destroy", "personal_access_token.create", "personal_access_token.destroy"];
+const slTimes = (sl.json ?? []).map((e) => Date.parse(e.created_at));
+check(slByPat.status === 403 && sl.status === 200 && slWant.every((a) => slActions.has(a))
+  && slTimes.every((t, i) => i === 0 || t <= slTimes[i - 1]) && sl.json.every((e) => e.actor === "soutsider"),
+  `security log: by PAT ${slByPat.status}, by session ${sl.status}, missing ${slWant.filter((a) => !slActions.has(a))}`);
+const slPat = await ui("GET", `settings/security-log?q=${encodeURIComponent("action:personal_access_token")}`, { cookie: tc });
+const slOther = await ui("GET", "settings/security-log", { cookie: tpCoder.cookie });
+check(JSON.stringify(slPat.json?.map((e) => e.action)) === '["personal_access_token.destroy","personal_access_token.create"]'
+  && slPat.json[1].detail === "deploy" && !slOther.json?.some?.((e) => e.action.startsWith("personal_access_token")),
+  `security log filter: ${JSON.stringify(slPat.json?.map((e) => [e.action, e.detail]))}, scoder's shows none of them`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

@@ -320,6 +320,10 @@ pub async fn serve(c: &Ctx<'_>, req: &mut Request, host: &Host, rest: &str) -> R
     match (&method, segs.as_slice()) {
         (Method::Post, ["login", "session"]) => return sign_in(c, req).await,
         (Method::Put, ["settings", "password"]) => return set_password(c, req).await,
+        (Method::Get, ["settings", "security-log"]) => {
+            let r = crate::seclog::serve(c, req).await?;
+            respond(c, r)
+        }
         (Method::Post, ["settings", "apps"]) if crate::manifest::on(c) => {
             let r = crate::manifest::ui_create(c, req).await?;
             respond(c, r)

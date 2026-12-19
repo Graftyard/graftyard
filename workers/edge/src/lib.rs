@@ -92,6 +92,7 @@ mod restore;
 mod rules;
 mod saml;
 mod scim;
+mod seclog;
 mod secrets;
 mod signin;
 mod ssh;
