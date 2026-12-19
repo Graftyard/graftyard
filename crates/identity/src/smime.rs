@@ -33,11 +33,17 @@ pub struct SmimeRoot {
     pub added: Timestamp,
 }
 
-/// The install's custom S/MIME roots by the SHA-256 of their DER; then a trailing part for whatever comes next.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The install's custom S/MIME roots by the SHA-256 of their DER; then F391's deleted repositories by id (format
+/// 0x12.30, `crate::authz::DeletedRows`) as a trailing part, so a fold that never held one keeps 0x12.29's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SmimeRows {
     pub roots: BTreeMap<Digest, SmimeRoot>,
+    pub more: crate::authz::DeletedRows,
 }
+
+crate::compat::tail_serde!(SmimeRows {
+    roots: BTreeMap<Digest, SmimeRoot>,
+} more: crate::authz::DeletedRows);
 
 /// The events `AddSmimeRoot` and `RemoveSmimeRoot` write, inside `AuthzEvent::SmimeRoot`.
 ///

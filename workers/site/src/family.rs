@@ -2275,6 +2275,8 @@ impl Family for Authz {
             // F57's `SetInstanceAuth(OidcWith)`, the client secret wrapped, which the edge sends only once `FormatsEnable`
             // enabled it.
             id::AUTHZ_FORMAT_V29,
+            // F391's `FreeingDeleted`, which the edge sends only once `FormatsEnable` enabled it.
+            id::AUTHZ_FORMAT_V30,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`): a transfer's

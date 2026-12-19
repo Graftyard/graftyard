@@ -170,9 +170,7 @@ plant lifecycle-init-without-owner-check crates/git/src/lifecycle.rs \
 	'                if !in_range(settings) {'
 # Lifecycle::Delete no longer requires the matching Deleted name.
 plant lifecycle-delete-without-name crates/git/src/lifecycle.rs \
-	'                let held = authz.names.values().any(
-                    |e| matches!(e, RepoEntry::Deleted { repo: r, retain_until: t } if *r == repo && t == retain_until),
-                );
+	'                let held = authz.deleted(repo) == Some(*retain_until);
                 if !held {
                     return Err(LifecycleErr::NotDeleted);
                 }

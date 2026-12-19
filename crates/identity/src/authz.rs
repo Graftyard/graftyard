@@ -35,7 +35,7 @@ use crate::{
     AUTHZ_FORMAT, AUTHZ_FORMAT_V2, AUTHZ_FORMAT_V3, AUTHZ_FORMAT_V4, AUTHZ_FORMAT_V11, AUTHZ_FORMAT_V12,
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
-    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28, AUTHZ_FORMAT_V29,
+    AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28, AUTHZ_FORMAT_V29, AUTHZ_FORMAT_V30,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -91,6 +91,28 @@ pub struct PendingForks {
 }
 
 tail_serde!(PendingForks { forks: BTreeMap<RepoId, PendingFork>, } more: crate::scim::ScimRows);
+
+/// F391: a deleted repository whose name a later create, fork, rename or transfer took (`AuthzOp::FreeingDeleted`,
+/// format 0x12.30): the key it was deleted under and its `retain_until`, kept by id so the purge, the delete finisher
+/// and an undelete still find it (`AuthzFold::deleted`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedRow {
+    pub key: RepoNameKey,
+    pub retain_until: Timestamp,
+}
+
+/// F391's rows by repository id (`AuthzEvent::DeletedRepo`), the trailing part of `SmimeRows`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedRows {
+    pub repos: BTreeMap<RepoId, DeletedRow>,
+}
+
+impl DeletedRows {
+    /// The newest deleted repository filed under `key`: ids only grow, so the highest is the last deleted there.
+    pub fn newest_under(&self, key: &RepoNameKey) -> Option<RepoId> {
+        self.repos.iter().rev().find(|(_, r)| r.key == *key).map(|(id, _)| *id)
+    }
+}
 
 /// Wire tags: postcard stores and sends the variants by position, JSON by name (`crates/git/tests/wire_tags.golden`).
 /// Add a variant only at the end: never insert, remove, reorder, or rename one.
@@ -289,6 +311,13 @@ pub enum AuthzEvent {
     // ---- F227's S/MIME roots, format 28 (`crate::smime`) ----
     /// A root added to or removed from the install's table.
     SmimeRoot(crate::smime::SmimeEvent),
+    // ---- F391, format 30 ----
+    /// A deleted repository's tombstone moved to its by-id row (`Some`), in the entry where `FreeingDeleted` takes
+    /// its name and before that name's new `RepoName`; or the row dropped (`None`) when an undelete restores it.
+    DeletedRepo {
+        repo: RepoId,
+        row: Option<DeletedRow>,
+    },
 }
 
 /// An account's tombstone (`AuthzEvent::Deleted`).
@@ -545,6 +574,10 @@ impl Record for AuthzEvent {
             AuthzEvent::SmimeRoot(r) => {
                 e.u8(34);
                 graftyard_fold::canon::write(e.0, r);
+            }
+            AuthzEvent::DeletedRepo { repo, row } => {
+                e.u8(35);
+                graftyard_fold::canon::write(e.0, &(repo, row));
             }
         }
     }
@@ -816,6 +849,13 @@ impl ActionsRows {
             }
             AuthzEvent::Package(p) => self.more.more.more.more.more.more.more.more.more.more.write(p),
             AuthzEvent::SmimeRoot(r) => self.more.more.more.more.more.more.more.more.more.more.more.write(r),
+            AuthzEvent::DeletedRepo { repo, row } => {
+                let rows = &mut self.more.more.more.more.more.more.more.more.more.more.more.more.repos;
+                match row {
+                    Some(r) => rows.insert(*repo, r.clone()),
+                    None => rows.remove(repo),
+                };
+            }
             _ => {}
         }
     }
@@ -1000,12 +1040,10 @@ impl AuthzFold {
         lookup_no_group && graftyard_types::no_row_anywhere(rows) && !self.holds(repo)
     }
 
-    /// The `retain_until` of a name this owner holds `Deleted` for the repository (F59's delete finisher).
+    /// The `retain_until` of the repository's delete on this owner: its `Deleted` name entry, or the by-id row that
+    /// entry moved to when a later create took the name (F391). F59's delete finisher and the purge gate read it.
     pub fn deleted(&self, repo: RepoId) -> Option<Timestamp> {
-        self.names.values().find_map(|e| match e {
-            RepoEntry::Deleted { repo: r, retain_until } if *r == repo => Some(*retain_until),
-            _ => None,
-        })
+        self.deleted_repo(repo).map(|(_, t)| t)
     }
 }
 
@@ -1044,6 +1082,17 @@ pub trait AuthzRead {
     fn smime(&self) -> &crate::smime::SmimeRows {
         &self.packages().more
     }
+    /// F391: deleted repositories whose name a later create took (`DeletedRows`).
+    fn deleted_rows(&self) -> &DeletedRows {
+        &self.smime().more
+    }
+    /// The key and `retain_until` of a deleted repository: its `Deleted` name entry, else its by-id row (F391).
+    fn deleted_repo(&self, repo: RepoId) -> Option<(RepoNameKey, Timestamp)> {
+        let row = self.deleted_rows().repos.get(&repo).map(|r| (r.key.clone(), r.retain_until));
+        row.or_else(|| self.deleted_name(repo))
+    }
+    /// The key of a `Deleted` name entry holding `repo`, and its `retain_until`.
+    fn deleted_name(&self, repo: RepoId) -> Option<(RepoNameKey, Timestamp)>;
     /// The enterprise an org belongs to, whose own `Authz` chain is a third dependency.
     fn enterprise(&self) -> Option<AccountId> {
         self.org().enterprise
@@ -1171,6 +1220,12 @@ impl AuthzRead for AuthzFold {
     fn scim(&self) -> &crate::scim::ScimRows {
         &self.legacy().more.more.more
     }
+    fn deleted_name(&self, repo: RepoId) -> Option<(RepoNameKey, Timestamp)> {
+        self.names.iter().find_map(|(k, e)| match e {
+            RepoEntry::Deleted { repo: r, retain_until } if *r == repo => Some((k.clone(), *retain_until)),
+            _ => None,
+        })
+    }
 }
 
 struct Tables<'t, M, G, N, A, C, O, I, X> {
@@ -1279,7 +1334,8 @@ where
         | AuthzEvent::ScimUser { .. }
         | AuthzEvent::ScimDeleted { .. }
         | AuthzEvent::Package(_)
-        | AuthzEvent::SmimeRoot(_) => {}
+        | AuthzEvent::SmimeRoot(_)
+        | AuthzEvent::DeletedRepo { .. } => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
         AuthzEvent::Team(TeamEvent::Created { team, .. }) => t.ids.apply_assigned(team.0),
         AuthzEvent::Invitation(InvitationEvent::Sent { id, .. }) => t.ids.apply_assigned(id.0),
@@ -1313,6 +1369,9 @@ pub struct AuthzScratch<'a> {
     actions: Cow<'a, ActionsRows>,
     /// The entry's time, which an invitation's `expires` is set from and compared with.
     at: Timestamp,
+    /// The format of the entry `check` judges (`Scratch::set_format`): F391's `Live` over `Deleted` is allowed only
+    /// from 0x12.30 on.
+    format: Option<Format>,
 }
 
 impl AuthzScratch<'_> {
@@ -1379,6 +1438,10 @@ impl AuthzRead for AuthzScratch<'_> {
     fn scim(&self) -> &crate::scim::ScimRows {
         &self.actions.more.more.more.more.more.more.more.more.more
     }
+    fn deleted_name(&self, _repo: RepoId) -> Option<(RepoNameKey, Timestamp)> {
+        // `decide` reads a name by its key; no scratch read needs the reverse lookup.
+        None
+    }
 }
 
 /// Whether a new `Live` or `Reserved` entry for `repo` may take a key holding `prev`. `Reserved`, `Live`, and
@@ -1438,6 +1501,9 @@ fn check_residency(
 
 impl Scratch for AuthzScratch<'_> {
     type Event = AuthzEvent;
+    fn set_format(&mut self, format: Format) {
+        self.format = Some(format);
+    }
     fn apply(&mut self, ev: &AuthzEvent) {
         write(
             ev,
@@ -1477,6 +1543,7 @@ impl Scratch for AuthzScratch<'_> {
                 | AuthzEvent::ScimDeleted { .. }
                 | AuthzEvent::Package(_)
                 | AuthzEvent::SmimeRoot(_)
+                | AuthzEvent::DeletedRepo { .. }
         ) {
             self.actions.to_mut().write(ev);
         }
@@ -1501,7 +1568,12 @@ impl Scratch for AuthzScratch<'_> {
                 entry: Some(RepoEntry::Live { repo, .. } | RepoEntry::Reserved { repo, .. }),
             } if !free_for(self.name(key), *repo)
                 // A repository's undelete (0x12.18) takes back its own `Deleted` name.
-                && !matches!((self.name(key), ev), (Some(RepoEntry::Deleted { repo: r, .. }), AuthzEvent::RepoName { entry: Some(RepoEntry::Live { .. }), .. }) if r == *repo) =>
+                && !matches!((self.name(key), ev), (Some(RepoEntry::Deleted { repo: r, .. }), AuthzEvent::RepoName { entry: Some(RepoEntry::Live { .. }), .. }) if r == *repo)
+                // F391 (0x12.30): another repository takes a `Deleted` name once its tombstone moved to the by-id row,
+                // an earlier event of this entry.
+                && !(self.format.is_some_and(|f| f >= AUTHZ_FORMAT_V30)
+                    && matches!(self.name(key), Some(RepoEntry::Deleted { repo: d, retain_until })
+                        if self.deleted_rows().repos.get(&d) == Some(&DeletedRow { key: key.clone(), retain_until }))) =>
             {
                 Err(format!("{key:?} is held by {:?}", self.name(key)).into())
             }
@@ -1549,6 +1621,12 @@ impl Scratch for AuthzScratch<'_> {
                 Err("S/MIME roots off the install's own chain".into())
             }
             AuthzEvent::SmimeRoot(r) if let Some(why) = self.smime().refusal(r) => Err(why.into()),
+            AuthzEvent::DeletedRepo { row: Some(_), .. } if self.format.is_some_and(|f| f < AUTHZ_FORMAT_V30) => {
+                Err("DeletedRepo before format 0x12.30".into())
+            }
+            AuthzEvent::DeletedRepo { repo, row: Some(r) } if !matches!(self.name(&r.key), Some(RepoEntry::Deleted { repo: d, retain_until }) if d == *repo && retain_until == r.retain_until) => {
+                Err(format!("{repo:?}'s tombstone row does not match {:?}", self.name(&r.key)).into())
+            }
             AuthzEvent::ScimUser { account, row: Some(r) }
                 if self.scim().external_holder(&r.profile.external_id, *account).is_some() =>
             {
@@ -1611,6 +1689,7 @@ impl Fold for AuthzFold {
             org: Cow::Borrowed(&self.more.org),
             actions: Cow::Borrowed(&self.more.more.more.more),
             at,
+            format: None,
         }
     }
     fn apply(&mut self, ev: &AuthzEvent) {
@@ -2024,6 +2103,13 @@ pub enum AuthzOp {
     RemoveSmimeRoot {
         sha256: Digest,
     },
+    // ---- F391, format 30 ----
+    /// `CreateRepo`, `CreateRepoWith`, `CreateFork`, `CreateDetachedFork`, `CreateForkPending`, `RenameRepo`,
+    /// `ReserveTransfer` or `ReserveTransferResident` that may take a name held `Deleted`, as GHES frees a deleted
+    /// repository's name at once: the deleted repository's tombstone moves to its by-id row first
+    /// (`AuthzEvent::DeletedRepo`). Any other inner op is `BadRecord`. The bare ops keep refusing such a name `Taken`,
+    /// so entries committed before 0x12.30 replay unchanged.
+    FreeingDeleted(Box<AuthzOp>),
 }
 
 /// `SetActionsSubstitution.pin_map` in a text format: `null` keeps, a digest approves, and `"withdraw"` withdraws.
@@ -2126,6 +2212,9 @@ pub enum AuthzErr {
     TagMoved {
         now: Option<Digest>,
     },
+    /// 409: an undelete whose name another repository has taken since the delete (F391; GHES restores a deleted
+    /// repository only under a free name).
+    NameTaken,
 }
 
 impl Record for AuthzCmd {
@@ -2430,6 +2519,10 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
             e.u8(61);
             graftyard_fold::canon::write(e.0, sha256);
         }
+        AuthzOp::FreeingDeleted(inner) => {
+            e.u8(62);
+            encode_authz_op(inner, e.0);
+        }
     }
 }
 
@@ -2566,12 +2659,18 @@ impl AuthzCmd {
                     if tomb.is_some() {
                         return Err(AuthzErr::Forbidden);
                     }
-                    let Some(RepoEntry::Deleted { repo: r, retain_until }) = s.name(key) else {
-                        return Err(AuthzErr::NotDeleted);
+                    // Its `Deleted` name entry, or (F391) the by-id row that entry moved to when a create took the name:
+                    // GHES restores into the name only while it is free.
+                    let (r, retain_until, moved) = match (s.name(key), s.deleted_rows().repos.get(repo)) {
+                        (Some(RepoEntry::Deleted { repo: r, retain_until }), _) if r == *repo => {
+                            (r, retain_until, false)
+                        }
+                        (name, Some(row)) if row.key == *key => match name {
+                            None | Some(RepoEntry::Alias { .. }) => (*repo, row.retain_until, true),
+                            Some(_) => return Err(AuthzErr::NameTaken),
+                        },
+                        _ => return Err(AuthzErr::NotDeleted),
                     };
-                    if r != *repo {
-                        return Err(AuthzErr::NotDeleted);
-                    }
                     if s.at >= retain_until {
                         return Err(AuthzErr::RetentionEnded { retain_until });
                     }
@@ -2580,7 +2679,11 @@ impl AuthzCmd {
                         AuthzEvent::RepoName { key: key.clone(), entry: Some(RepoEntry::Live { repo: r, epoch }) };
                     let ev =
                         AuthzEvent::Undeleted { actor: admin, repo: Some(r), suspended: false, reason: reason.clone() };
-                    return Ok((smallvec![live, ev], AuthzOut::Repo { repo: r, epoch }));
+                    let mut evs: SmallVec<[AuthzEvent; 4]> = smallvec![live, ev];
+                    if moved {
+                        evs.push(AuthzEvent::DeletedRepo { repo: r, row: None });
+                    }
+                    return Ok((evs, AuthzOut::Repo { repo: r, epoch }));
                 }
                 _ => unreachable!("matched above"),
             };
@@ -2861,7 +2964,16 @@ impl AuthzCmd {
         &self,
         s: &AuthzScratch<'_>,
         deps: &[(ChainId, IdentityDep)],
+        freeing: bool,
     ) -> Result<(SmallVec<[AuthzEvent; 4]>, AuthzOut), AuthzErr> {
+        // F391: under `FreeingDeleted` a `Deleted` name is free too.
+        let held = |e: Option<RepoEntry>| match e {
+            None | Some(RepoEntry::Alias { .. }) => false,
+            Some(RepoEntry::Deleted { .. }) => !freeing,
+            Some(RepoEntry::Live { .. } | RepoEntry::Reserved { .. }) => true,
+        };
+        let free =
+            |e: Option<RepoEntry>, repo| free_for(e, repo) || (freeing && matches!(e, Some(RepoEntry::Deleted { .. })));
         if let AuthzOp::Open { kind, enterprise } = &self.op {
             if !self.cred.is_operator() {
                 return Err(AuthzErr::Forbidden);
@@ -2892,6 +3004,10 @@ impl AuthzCmd {
             AuthzOp::Open { .. } | AuthzOp::AuditCursor { .. } | AuthzOp::CreateForkPending(_) => {
                 unreachable!("handled above")
             }
+            AuthzOp::FreeingDeleted(_) => {
+                // Only as `decide`'s outer op; nested inside another wrapper it is no record.
+                Err(AuthzErr::BadRecord)
+            }
             AuthzOp::SetMember { user, role } => {
                 if s.opened != Some(AccountKind::Org) {
                     return Err(AuthzErr::NotAnOrg);
@@ -2904,7 +3020,7 @@ impl AuthzCmd {
             )),
             AuthzOp::CreateRepo { name } => {
                 let key = name.key();
-                if s.name(&key).is_some_and(|e| !matches!(e, RepoEntry::Alias { .. })) {
+                if held(s.name(&key)) {
                     return Err(AuthzErr::Taken);
                 }
                 let repo = RepoId(s.ids.peek().ok_or(AuthzErr::NeedIdBlock)?);
@@ -2916,7 +3032,7 @@ impl AuthzCmd {
                     return Err(AuthzErr::BadRecord);
                 }
                 let key = name.key();
-                if s.name(&key).is_some_and(|e| !matches!(e, RepoEntry::Alias { .. })) {
+                if held(s.name(&key)) {
                     return Err(AuthzErr::Taken);
                 }
                 let repo = RepoId(s.ids.peek().ok_or(AuthzErr::NeedIdBlock)?);
@@ -2934,7 +3050,7 @@ impl AuthzCmd {
                     return Err(AuthzErr::BadRecord);
                 }
                 let key = name.key();
-                if s.name(&key).is_some_and(|e| !matches!(e, RepoEntry::Alias { .. })) {
+                if held(s.name(&key)) {
                     return Err(AuthzErr::Taken);
                 }
                 let repo = RepoId(s.ids.peek().ok_or(AuthzErr::NeedIdBlock)?);
@@ -2985,7 +3101,7 @@ impl AuthzCmd {
                 if key == *from {
                     return Err(AuthzErr::SameName);
                 }
-                if !free_for(s.name(&key), repo) {
+                if !free(s.name(&key), repo) {
                     return Err(AuthzErr::Taken);
                 }
                 Ok((
@@ -3131,7 +3247,7 @@ impl AuthzCmd {
                     Some(RepoEntry::Reserved { repo: r, .. }) if r == *repo => {
                         return Ok((SmallVec::new(), AuthzOut::Done));
                     }
-                    e if !free_for(e, *repo) => return Err(AuthzErr::Taken),
+                    e if !free(e, *repo) => return Err(AuthzErr::Taken),
                     _ => {}
                 }
                 if let AuthzOp::ReserveTransferResident { network, network_owner, .. } = &self.op {
@@ -3516,6 +3632,7 @@ impl Command for AuthzCmd {
             AuthzOp::SetInstanceAuth(InstanceAuth::SamlWith { .. }) => AUTHZ_FORMAT_V24,
             AuthzOp::SetInstanceAuth(InstanceAuth::LdapWith(_)) => AUTHZ_FORMAT_V26,
             AuthzOp::SetInstanceAuth(InstanceAuth::OidcWith(_)) => AUTHZ_FORMAT_V29,
+            AuthzOp::FreeingDeleted(_) => AUTHZ_FORMAT_V30,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,
@@ -3546,7 +3663,7 @@ impl Command for AuthzCmd {
         TierSet::CORE
     }
     fn deps(&self, fold: &AuthzFold) -> SmallVec<[ChainId; 3]> {
-        if let AuthzOp::CreateForkPending(inner) = &self.op {
+        if let AuthzOp::CreateForkPending(inner) | AuthzOp::FreeingDeleted(inner) = &self.op {
             return AuthzCmd { cred: self.cred, op: (**inner).clone() }.deps(fold);
         }
         let mut d = credential_chains(&self.cred, None);
@@ -3562,12 +3679,62 @@ impl Command for AuthzCmd {
         s: &AuthzScratch<'_>,
         deps: &[(ChainId, IdentityDep)],
     ) -> Result<(SmallVec<[Ev<Self>; 4]>, AuthzOut), AuthzErr> {
+        let AuthzOp::FreeingDeleted(inner) = &self.op else { return self.decide_freeing(s, deps, false) };
+        let key = match &**inner {
+            AuthzOp::CreateForkPending(f) => match &**f {
+                AuthzOp::CreateFork { name, .. } | AuthzOp::CreateDetachedFork { name, .. } => name.key(),
+                _ => return Err(AuthzErr::BadRecord),
+            },
+            AuthzOp::CreateRepo { name }
+            | AuthzOp::CreateRepoWith { name, .. }
+            | AuthzOp::CreateFork { name, .. }
+            | AuthzOp::CreateDetachedFork { name, .. }
+            | AuthzOp::ReserveTransfer { name, .. }
+            | AuthzOp::ReserveTransferResident { name, .. } => name.key(),
+            AuthzOp::RenameRepo { to, .. } => to.key(),
+            _ => return Err(AuthzErr::BadRecord),
+        };
+        let (evs, out) = AuthzCmd { cred: self.cred, op: (**inner).clone() }.decide_freeing(s, deps, true)?;
+        // The deleted repository's tombstone moves to its by-id row ahead of the name's new entry, which a follower's
+        // `check` then lets take the name.
+        let Some(RepoEntry::Deleted { repo, retain_until }) = s.name(&key) else { return Ok((evs, out)) };
+        let row = DeletedRow { key, retain_until };
+        let mut all: SmallVec<[AuthzEvent; 4]> = smallvec![AuthzEvent::DeletedRepo { repo, row: Some(row) }];
+        all.extend(evs);
+        Ok((all, out))
+    }
+    fn replay(&self, events: &[AuthzEvent]) -> AuthzOut {
+        // F391: a `FreeingDeleted` entry's first event may be the tombstone's move.
+        let events = match events {
+            [AuthzEvent::DeletedRepo { .. }, rest @ ..] => rest,
+            all => all,
+        };
+        match events.first() {
+            Some(AuthzEvent::RepoName { entry: Some(RepoEntry::Live { repo, epoch }), .. }) => {
+                AuthzOut::Repo { repo: *repo, epoch: *epoch }
+            }
+            Some(AuthzEvent::Team(TeamEvent::Created { team, .. })) => AuthzOut::Team(*team),
+            Some(AuthzEvent::Invitation(InvitationEvent::Sent { id, .. })) => AuthzOut::Invitation(*id),
+            _ => AuthzOut::Done,
+        }
+    }
+}
+
+impl AuthzCmd {
+    /// `decide`, where `freeing` (F391's `FreeingDeleted`) lets a create, fork, rename or transfer reservation take a
+    /// name held `Deleted`.
+    fn decide_freeing(
+        &self,
+        s: &AuthzScratch<'_>,
+        deps: &[(ChainId, IdentityDep)],
+        freeing: bool,
+    ) -> Result<(SmallVec<[AuthzEvent; 4]>, AuthzOut), AuthzErr> {
         if let AuthzOp::CreateForkPending(inner) = &self.op {
             if !matches!(**inner, AuthzOp::CreateFork { .. } | AuthzOp::CreateDetachedFork { .. }) {
                 return Err(AuthzErr::BadRecord);
             }
             let inner = AuthzCmd { cred: self.cred, op: (**inner).clone() };
-            let (mut evs, out) = inner.decide(s, deps)?;
+            let (mut evs, out) = inner.decide_freeing(s, deps, freeing)?;
             let pending = evs.iter().find_map(|ev| match ev {
                 AuthzEvent::ForkCreate { repo, parent, network, .. } => Some((*repo, *parent, *network)),
                 _ => None,
@@ -3605,16 +3772,6 @@ impl Command for AuthzCmd {
                 None => return Err(AuthzErr::Unauthorized(CredentialRefusal::NotRead(chain))),
             }
         }
-        self.decide_op(s, deps)
-    }
-    fn replay(&self, events: &[AuthzEvent]) -> AuthzOut {
-        match events.first() {
-            Some(AuthzEvent::RepoName { entry: Some(RepoEntry::Live { repo, epoch }), .. }) => {
-                AuthzOut::Repo { repo: *repo, epoch: *epoch }
-            }
-            Some(AuthzEvent::Team(TeamEvent::Created { team, .. })) => AuthzOut::Team(*team),
-            Some(AuthzEvent::Invitation(InvitationEvent::Sent { id, .. })) => AuthzOut::Invitation(*id),
-            _ => AuthzOut::Done,
-        }
+        self.decide_op(s, deps, freeing)
     }
 }

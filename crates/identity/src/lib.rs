@@ -190,6 +190,12 @@ pub const AUTHZ_FORMAT_V28: Format = Format { family: 0x12, version: 28 };
 /// format refuses it `BadRecord`, and an `Oidc` entry already committed replays unchanged, since followers' `check`
 /// does not refuse it (`decisions/DECISIONS.md`, "`oidc-wrapped`"). Read and enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V29: Format = Format { family: 0x12, version: 29 };
+/// F391: `AuthzOp::FreeingDeleted`, a create, fork, rename or transfer reservation that may take a name held `Deleted`,
+/// as GHES frees a deleted repository's name at once; the deleted repository's tombstone moves to a by-id row
+/// (`AuthzEvent::DeletedRepo`, `crate::authz::DeletedRows`), which the purge, the finisher and an undelete read. An op
+/// committed before it is still refused `Taken` on such a name, so committed history replays unchanged (`decisions/
+/// DECISIONS.md`, "`free-deleted-names`"). Read and enabled on the same terms as version 2.
+pub const AUTHZ_FORMAT_V30: Format = Format { family: 0x12, version: 30 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };
