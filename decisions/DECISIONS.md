@@ -17938,7 +17938,7 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 
 ### `pager-ledger`: every `graft-ops` isolate shares one ledger of pages sent and causes paged, in a site's registry object, 2026-12-19
 
-**Status.** The lead's rulings on F393 and F296 (T-01a17bda, 2026-12-19), built at $0. No format version, R number, new class, store, account or outside dependency: the object is a `Registry` instance on a site script `graft-ops` already binds. A site version with the `/pager` route ships only through a site day; until then, and on the agents account's `graft-ops`, which binds no site, the ledger is the isolate's own copy, which is the old behavior.
+**Status.** The lead's rulings on F393 and F296 (T-01a17bda, 2026-12-19), built at $0. No format version, R number, new class, store, account or outside dependency: the object is a `Registry` instance on a site script `graft-ops` already binds. A site version with the `/pager` route ships only through a site day; until then, and on the agents account's `graft-ops`, which binds no site, the ledger is the isolate's own copy, which is the old behavior. The lead accepted the fallback (2026-12-19); the first site day and `graft-ops` deploy after it confirm one page per cause on a real pager (`build/BUILD-PLAN.md`, M8-WP9's checklist).
 
 **Decision.**
 - `graftyard_release::pager::apply` keeps rows of a key and a time. A claim is granted when its key has no row or its row's time has passed, and then holds the key until the claim's time; `set` writes rows, `drop` removes them. The site's registry object `pager` (`POST /pager`, `workers/site/src/registry.rs`) runs it on its SQLite table with nothing awaited between the read and the write, so two runs never both win a key.

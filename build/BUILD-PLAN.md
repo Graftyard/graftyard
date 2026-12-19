@@ -2627,6 +2627,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 | --- | --- | --- | --- |
 | LR-9 | The install after its first site day, with LR-5's drill | It serves `ssh.graftyard.dev` and passes the drill | Either fails |
 
+**Checklist for the first site day and `graft-ops` deploy after `pager-ledger` (b35b148b, the lead's ruling of 2026-12-19).** The pager ledger (`decisions/DECISIONS.md`, "`pager-ledger`"; F393, F296) ships with that day's site version, which adds the registry's `/pager` route, and that deploy's `graft-ops`. On the install that takes it first (WP9's is enough), hold one lasting cause, such as LR-8b's stopped vault copy cron, for at least 20 minutes, and read the destination's log. Pass: one page for the cause, and each page id once. Then read `graft-ops`' Workers Logs for `graft-ops pager ledger: site N`. Any such line means the ledger fell back to the isolate's own copy, which is accepted but must be explained. Record the result in F393's row.
+
 ### M8-WP10. Commercial and legal
 
 **Build.** Terms of service, a privacy policy, a data processing agreement, SLA text and pricing. This is the operator's work. `FRAME.md`, "Out of scope", excludes contract pricing today, so it needs an operator decision first.

@@ -33,13 +33,13 @@ graftyard-release = { path = "../../crates/release" }
 graftyard-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-worker.workspace = true
-js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Crypto", "FormData"] }
 
 # The executor (M5-WP3, `src/exec.rs`): `graftyard_release::ops` decides; the `Release` view and commits go through the
 # lookup. Only the Worker build runs it.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+worker.workspace = true
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Crypto", "FormData"] }
 graftyard-lookup = { path = "../../crates/lookup" }
 # Decodes the install account's `Authz` fold for the App-key `Rotate` probes.
 graftyard-raft = { path = "../../crates/raft" }

@@ -44,9 +44,10 @@ Raising `http.postBuffer` does not help: it changes how git sends, not when it r
 
 ## What to tell the developer
 
-1. **Push over SSH, if the install has it.** SSH has no body limit. The developer adds an SSH key to their account
-   (`gh ssh-key add` or `POST /api/v3/user/keys`) and pushes to `git@<host>:<owner>/<repo>.git`. If the install's SSH
-   hostname differs from its web host, the operator tells them which one; `graftyard ssh spectrum --hostname` set it.
+1. **Not SSH, for now.** The refusal names SSH on Enterprise or where SSH is on, but an SSH push goes through the
+   same edge cap today: `graft-sshd` sends it to the edge as the same receive-pack request, and a 5 MB SSH push
+   against a 2 MB cap was refused with the same message (`decisions/OPEN-QUESTIONS.md`, F402). Until F402 is
+   settled, use the steps below.
 2. **Split the push.** Push history in parts, oldest first, so each request carries a smaller pack:
 
    ```
