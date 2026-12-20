@@ -7,9 +7,15 @@ the thread sent or signs and sends in one step, so the customer and release keys
 
 ## R0's build
 
-R0 is built from main at `f1959d6dbce123a8bd3c68e4cab1bdac1bb04ee4`, the commit that approved WP9, with the product's
-own flags: no `test-faults`, `worker-build --release` for site, edge, front, ops and vault, and Workflows'
-`entry.mjs` and `move.mjs`. The first build's SHA-256s, before any deploy:
+**R0 is rebuilt before command 1, from the latest main whose CI passed on the day Ben's step-0 items arrive**, so
+every merge until then rides along. The table and Ben's CLI line below are the rebuild's, written then. The build
+pinned so far, main at `f1959d6dbce123a8bd3c68e4cab1bdac1bb04ee4` (the commit that approved WP9), predates WP8's
+restore skip for purged accounts (`e4062c69`, F406) and WP4's Actions pages (`43cbd7af7`, F415), so its table is not
+what Ben signs.
+
+R0 is built with the product's own flags: no `test-faults`, `worker-build --release` for site, edge, front, ops and
+vault, and Workflows' `entry.mjs` and `move.mjs`. The SHA-256s below are `f1959d6d`'s first build, before any deploy,
+until the rebuild replaces them:
 
 | Module | SHA-256 |
 | --- | --- |
@@ -30,7 +36,8 @@ then replaces `release.sig` with his own signature (command 2).
 
 ## Before the first command
 
-Ben's CLI is built from the same commit: `git checkout f1959d6db && cargo build --release -p graftyard`, then
+Ben's CLI is built from R0's commit, which the rebuild names: `git checkout <R0 commit> && cargo build --release -p
+graftyard`, then
 `graftyard` below is `target/release/graftyard`. Every command runs in `~/graftyard-prod-keys`, which holds
 `customer.key`, `release.key`, and each file the thread posts. The thread posts `install.toml` first; every command
 reads it.
@@ -132,6 +139,7 @@ document promises it.
 | `AUDIT_STREAM` | sites | unset | No document promises a customer an audit stream; the privacy policy's Basin row has no retention yet (a decision for Ben) |
 | `RATE_LIMITS`, `PUSH_CAPS`, `MANAGED` | edge | unset | SHARED: GHES rate limits are off by default in self-hosted; push caps and managed rules are managed mode's |
 | `graft-mcp`, `GRAFTYARD_INSIGHTS` | front, sites | off | The user guide's MCP line says "if the install runs it"; agents stay off at launch |
+| `GRAFTYARD_OIDC_CLAIMS` (BF-73) and the other format-tied switches | sites | unset, on from command 11 | Each is on once the `Release` view holds its formats (`decisions/DECISIONS.md`, "`flags-follow-enabled`"; `workers/site/src/actions.rs`, `oidc_claims`, needs 21.8, which R0's `formats.txt` lists). Command 11 enables 21.8, so every run after it records its actor (`RunActor`) for F415's run lists and tokens, and the edge's dispatch names the actor from its own view (F247). Set to `1` at install, a site would send 0x15.8 before command 11 enables it, which SHARED's rule 2 forbids. No run starts before command 11 |
 
 The thread runs these with `STORE` (the account's one Secrets Store), `GIT_IMG` and `SSH_IMG` (the digest-pinned
 images from step 1), and `RSP` (the run-service public key, hex). `hostkeys.json` is graft-m3f's edge `SSH_HOST_KEYS`
