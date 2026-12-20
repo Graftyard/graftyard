@@ -21,18 +21,37 @@ export function kindOf(g, opened, cap) {
  *  receive-pack push of one 40 KB commit to its own branch, then the branch deleted), CI jobs 11 (a v2 shallow fetch of
  *  main) and developer fetches 6 (an ls-refs advertisement then a fetch of main). Returns the kind. A step's rate is
  *  requests a second, so a command is one request except a push and a developer fetch (two each). */
-export function scaleKind(g) {
+export function scaleKind(g, merges = false) {
   const r = g % 1000;
   if (r < 972) return r % 10 < 6 ? "read" : r % 10 < 8 ? "graphql" : "web";
+  // `merges` (LR-6's merge line): the last comment slot is a pull request merged, 1 in 1,000 against cost.py's 0.39,
+  // so a 6-hour window holds thousands of merges for its p99.
+  if (r === 979 && merges) return "merge";
   if (r < 980) return "comment";
   if (r < 983) return "push";
   if (r < 994) return "ci";
   return "fetch";
 }
 
+/** LR-6's networks (`tests/m8/results/m8-wp6-plan.md`, Part 2): which of `nets` a scale-mix read, page, CI clone or
+ *  fetch with index `g` goes to, as an index into `nets`. `nets[0]` is the repository the users write to (its issues,
+ *  pushes, merges and comments), `nets[1]` the linux monorepo, the rest the small networks. Of every 100: 10 to the
+ *  write repository, 25 to the monorepo and 65 spread over the small networks [guess: a monorepo's depth-1 checkout is
+ *  about 250 MB and a small network's about 5 MB, so CI's mean checkout comes near cost.py's 80 MB]. With one
+ *  network every command goes to it. */
+export function netOf(g, n) {
+  if (n <= 1) return 0;
+  const r = g % 100;
+  if (r < 10 || n === 2 && r >= 35) return 0;
+  if (r < 35) return 1;
+  return n === 2 ? 0 : 2 + (Math.floor(g / 100) * 65 + (r - 35)) % (n - 2);
+}
+
 /** Writes a scale-mix command makes on average: a comment 1 and a push 2 (the push and its branch's delete), over
  *  1,000: 0.014. Reads are not counted against DEMOTE_PER_MIN. */
 export const SCALE_WRITES_PER_COMMAND = (8 * 1 + 3 * 2) / 1000;
+/** With merges, one comment slot is a merge's 7 writes (ref, tree, commit, `PATCH`, PR, merge, the branch's delete). */
+export const scaleWritesPerCommand = (merges) => SCALE_WRITES_PER_COMMAND + (merges ? 6 / 1000 : 0);
 
 /** The step a moment falls in: `{k, rate, from, to}` with `from`/`to` in ms on the same clock as `t0`, or null
  *  before the first step and after the last. `steps` is [[rate per second, seconds], ...]. */

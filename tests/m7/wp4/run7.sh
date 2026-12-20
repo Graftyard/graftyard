@@ -113,7 +113,7 @@ step_max() {
   local o; o=$(echo ",${STEP_MAX:-}," | grep -o ",$1=[0-9]*," | tr -dc 0-9); [ -n "$o" ] && { echo "$o"; return; }
   case $1 in
     build) echo 3000 ;; sites) echo 3600 ;; seedrows) echo 5400 ;; users) echo 5400 ;; cal) echo 2400 ;; split) echo 8400 ;; idle) echo 2700 ;;
-    scale) echo 30000 ;;
+    scale) echo 30000 ;; nets) echo 10800 ;;
     stub-hang) echo "${STUB_STEP_MAX:-3600}" ;; *) echo 1800 ;;
   esac
 }
@@ -239,6 +239,10 @@ ops)
   echo "ops and the edge with --ops deployed"
   ;;
 seed) node tests/m7/wp4/seed.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "$SINK" "$K/app-ids" "$K/apps/apps-register.request.json" >"$L/seed.log" 2>&1; e=$?; tail -n 2 "$L/seed.log" | scrub | cut -c1-250; exit $e ;;
+# LR-6's networks (`tests/m8/wp6/nets.mjs`): NETS_N in all, the write repository, the linux monorepo from LINUX_BARE
+# by LINUX_PLAN, and git/git networks from GIT_BARE. Resumable.
+nets) node tests/m8/wp6/nets.mjs "$GRAFT_EDGE" "$K/bed.token" "$K/row" "${NETS_N:-100}" "$LINUX_BARE" "$LINUX_PLAN" "$GIT_BARE" >"$L/nets.log" 2>&1; e=$?
+  tail -n 3 "$L/nets.log" | scrub | cut -c1-250; exit $e ;;
 pre1) for x in a1 a2 a3; do node tests/m7/wp4/push.mjs "$GRAFT_EDGE" "$K/row" $x pre1 || exit 1; done 2>&1 | tail -n 3 | cut -c1-250 ;;
 seedrows) node tests/m7/wp4/seedrows.mjs "${SEED_TARGET:-400000000}" >"$L/seedrows.log" 2>&1; e=$?; tail -n 2 "$L/seedrows.log" | scrub | cut -c1-250; exit $e ;;
 # BF-62's pre-load placement gate (`tests/m7/wp4/placement.mjs`; the lead's ruling, 2026-12-14): a site whose
@@ -301,6 +305,10 @@ scale)
   twice node tests/m7/wp4/load/drive.mjs deploy "$P" "$D" >"$L/load-deploy.log" 2>&1 || { tail -n 5 "$L/load-deploy.log" | scrub; exit 1; }
   main=$(curl -s -m 60 -H "authorization: token $(cat "$K/row/m7w.pat")" -H "user-agent: graftyard-scale" "$GRAFT_EDGE/api/v3/repos/$(jq -r .name "$K/row/seed.json")/git/ref/heads/main" | jq -r .object.sha)
   [ ${#main} = 40 ] || { echo "no main: $main"; exit 1; }
+  # Part 2: the `nets` step's networks, the write repository's main as read now, and MERGES (one comment slot a merge).
+  nets=""
+  if [ -s "$K/row/nets.json" ]; then nets=$D/nets.run.json; jq --arg m "$main" '.[0].main = $m' "$K/row/nets.json" >"$nets" || exit 1; fi
+  NETS=$nets MERGES=${SCALE_MERGES:-} \
   LOAD=$LOAD_URL EDGE=$GRAFT_EDGE WEB=${WEB:-} REPO=$(jq -r .name "$K/row/seed.json") MAIN=$main USERS=$K/row/users.json MIX=scale \
     N=${CAL_N:-240} STEPS=${SCALE_STEPS:-26:7200} MAX_IN_FLIGHT=${CAL_IN_FLIGHT:-12} ISSUES=196 FIRST_ISSUE=4 ISSUE_CAP=0 \
     STOP_LOAD=${SCALE_STOP:-13} USD_PER_M=${SCALE_USD_PER_M:-20} CHAIN=repo:$(jq -r .repo "$K/row/seed.json") \

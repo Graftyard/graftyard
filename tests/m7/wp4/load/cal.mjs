@@ -17,7 +17,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { Slots } from "../../../am1/load34/plan.mjs";
 import { onePack, pushResult, receiveBody } from "../../../am1/rest/wire.mjs";
-import { kindOf, scaleKind, shedReason, stepAt, stepsMs, usersFor } from "./plan.mjs";
+import { kindOf, netOf, scaleKind, shedReason, stepAt, stepsMs, usersFor } from "./plan.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 /** A v2 request body: each line as a pkt-line, `null` the delim-pkt, then a flush. */
@@ -62,18 +62,21 @@ class Run {
 
   /** One API call as `tok` through the slots: `{status, body, ms}`; `ms` leaves out the slot wait. Status 0 is a
    *  fetch that threw or timed out. */
-  async api(method, path, tok, body) {
+  async api(method, path, tok, body, repo = this.spec.repo) {
     await this.slots.take();
     const t = this.now();
     try {
-      const r = await fetch(`${this.spec.edge}/api/v3/repos/${this.spec.repo}${path}`, { method, signal: AbortSignal.timeout(120_000),
+      const r = await fetch(`${this.spec.edge}/api/v3/repos/${repo}${path}`, { method, signal: AbortSignal.timeout(120_000),
         headers: { authorization: `token ${tok}`, accept: "application/vnd.github+json", "user-agent": "graftyard-bf62cal",
           ...(body ? { "content-type": "application/json" } : {}) }, body: body && JSON.stringify(body) });
       this.slots.give();
       const text = await r.text();
       let b = null;
       try { b = text ? JSON.parse(text) : null; } catch { b = text.slice(0, 200); }
-      return { status: r.status, body: b, ms: this.now() - t };
+      // A test install's `server-timing` (`api::Timing`): the member read's own time, `tier`, which LR-6 reads as its
+      // member read line beside the request's whole time.
+      const tier = /(?:^|, )tier;dur=(\d+)/.exec(r.headers.get("server-timing") ?? "")?.[1];
+      return { status: r.status, body: b, ms: this.now() - t, tier: tier === undefined ? null : Number(tier) };
     } catch (e) {
       this.slots.give();
       this.err(e);
@@ -83,11 +86,11 @@ class Run {
 
   /** One git call as `tok`: the edge's smart HTTP path under the repository, `{status, body, ms}` with the body read
    *  whole and dropped. Status 0 is a fetch that threw or timed out. */
-  async git(method, path, tok, headers, body, keepText = false) {
+  async git(method, path, tok, headers, body, keepText = false, repo = this.spec.repo) {
     await this.slots.take();
     const t = this.now();
     try {
-      const r = await fetch(`${this.spec.edge}/${this.spec.repo}.git${path}`, { method, signal: AbortSignal.timeout(120_000), body,
+      const r = await fetch(`${this.spec.edge}/${repo}.git${path}`, { method, signal: AbortSignal.timeout(120_000), body,
         headers: { authorization: `Basic ${btoa(`x:${tok}`)}`, "user-agent": "git/2.56.0", ...headers } });
       this.slots.give();
       const buf = await r.arrayBuffer();
@@ -103,7 +106,7 @@ class Run {
   /** One command of M8-WP6's scale mix (`plan.mjs` `scaleKind`). Each call is sampled as its kind; a command is one
    *  call except a push and a developer fetch. */
   async scaleCommand(g, at, step) {
-    const kind = scaleKind(at);
+    const kind = scaleKind(at, this.spec.merges);
     const tok = this.users[this.u++ % this.users.length].token;
     let ms = 0, last = 0;
     const done = (k, r) => {
@@ -121,17 +124,35 @@ class Run {
       return r;
     };
     const v2 = { "git-protocol": "version=2", "content-type": "application/x-git-upload-pack-request" };
+    // LR-6's networks (`spec.nets`, `plan.mjs` `netOf`): reads, pages, clones and fetches spread over them; writes go
+    // to the write repository. Without `nets`, every command goes to `spec.repo` at `spec.main`, as before.
+    const net = this.spec.nets?.[netOf(g, this.spec.nets.length)] ?? { repo: this.spec.repo, main: this.spec.main, issues: this.spec.issues };
     const fetchMain = (k, depth) => this.git("POST", "/git-upload-pack", tok, v2, pktBody(["command=fetch", null, "no-progress", "ofs-delta",
-      `want ${this.spec.main}`, ...(depth ? [`deepen ${depth}`] : []), "done"])).then((r) => done(k, r));
+      `want ${net.main}`, ...(depth ? [`deepen ${depth}`] : []), "done"]), false, net.repo).then((r) => done(k, r));
     if (kind === "read") {
-      const n = this.spec.firstIssue + (g % this.spec.issues);
-      done("read", await this.api("GET", g % 3 ? `/issues/${n}` : g % 2 ? "/pulls?per_page=30" : "/commits?per_page=30", tok));
+      // Issue reads go to a network's seeded issues; one with none reads its pulls or commits.
+      const n = this.spec.firstIssue + (g % Math.max(1, net.issues ?? 0));
+      const r = await this.api("GET", g % 3 && net.issues ? `/issues/${n}` : g % 2 ? "/pulls?per_page=30" : "/commits?per_page=30", tok, undefined, net.repo);
+      done("read", r);
+      // The member's share of the read, its `tier` stage: LR-6's learner read line.
+      if (r.tier !== null && r.status === 200) this.note("tier", r.tier, r.status, step);
     } else if (kind === "graphql") {
-      const [owner, name] = this.spec.repo.split("/");
+      const [owner, name] = net.repo.split("/");
       done("graphql", await this.gql(tok, { query: "query($o: String!, $n: String!) { repository(owner: $o, name: $n) { issues(first: 10) { totalCount } } }",
         variables: { o: owner, n: name } }));
     } else if (kind === "web") {
-      done("web", await this.page(tok, `/${this.spec.repo}`));
+      done("web", await this.page(tok, `/${net.repo}`));
+    } else if (kind === "merge") {
+      // A pull request merged (`cost.py`'s merges, 5% of metadata writes): a branch at main, one file by the git data
+      // API, its PR, and the merge, then its branch deleted. The merge's own time is LR-6's merge line.
+      const b = `scale-m/${this.spec.run}-${this.spec.i}-${this.branches++}`, main = this.spec.main;
+      const ref = done("ref", await this.api("POST", "/git/refs", tok, { ref: `refs/heads/${b}`, sha: main }));
+      const t = ref.status === 201 && done("tree", await this.api("POST", "/git/trees", tok, { base_tree: main, tree: [{ path: `${b}.txt`, mode: "100644", type: "blob", content: `${b}\n` }] }));
+      const cm = t?.status === 201 && done("commit", await this.api("POST", "/git/commits", tok, { message: b, tree: t.body.sha, parents: [main] }));
+      const up = cm?.status === 201 && done("patch", await this.api("PATCH", `/git/refs/heads/${b}`, tok, { sha: cm.body.sha }));
+      const p = up?.status === 200 && done("pr", await this.api("POST", "/pulls", tok, { title: b, head: b, base: "main" }));
+      if (p?.status === 201) done("merge", await this.api("PUT", `/pulls/${p.body.number}/merge`, tok, { merge_method: "squash" }));
+      if (ref.status === 201) done("unref", await this.api("DELETE", `/git/refs/heads/${b}`, tok));
     } else if (kind === "comment") {
       done("comment", await this.api("POST", `/issues/${this.spec.firstIssue + (g % this.spec.issues)}/comments`, tok, { body: `scale comment ${this.spec.run} ${g}` }));
     } else if (kind === "push") {

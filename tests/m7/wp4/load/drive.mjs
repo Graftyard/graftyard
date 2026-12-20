@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
-import { SCALE_WRITES_PER_COMMAND, STEP_DOWN_WHY, config, earlyAbort, rollingGuard, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, untilDropped, writesPerCommand } from "./plan.mjs";
+import { scaleWritesPerCommand, STEP_DOWN_WHY, config, earlyAbort, rollingGuard, fitSteps, perUserPerMin, refusedTable, stepAt, stepsMs, summarize, untilDropped, writesPerCommand } from "./plan.mjs";
 
 const here = dirname(new URL(import.meta.url).pathname);
 const root = join(here, "../../../..");
@@ -90,7 +90,12 @@ if (env.CAL_ALL_STEPS && fit.dropped.length) {
 // DEMOTE_PER_MIN: every user stays Human only under 60 writes a minute at the top step's rate, in the client with the
 // fewest users (each client sends rate / n over its own users).
 const top = Math.max(...steps.map(([r]) => r)), fewest = Math.floor(users.length / n);
-const perUser = perUserPerMin(top / n, fewest, env.MIX === "scale" ? SCALE_WRITES_PER_COMMAND : writesPerCommand(DELETE_MERGED));
+// LR-6 (`tests/m8/results/m8-wp6-plan.md`, Part 2): MERGES=1 makes one comment slot of the scale mix a merged pull
+// request, and NETS names a JSON file of the networks the reads, pages, clones and fetches spread over
+// (`[{repo, main, issues}]`, the write repository first; `plan.mjs` `netOf`).
+const MERGES = env.MERGES === "1";
+const NETS = env.NETS ? JSON.parse(readFileSync(env.NETS, "utf8")) : undefined;
+const perUser = perUserPerMin(top / n, fewest, env.MIX === "scale" ? scaleWritesPerCommand(MERGES) : writesPerCommand(DELETE_MERGED));
 if (!(perUser < 50)) throw new Error(`${fewest} users a client at ${top}/s write ${perUser.toFixed(1)} a minute each, too near DEMOTE_PER_MIN`);
 
 async function call(path, body, timeout = 120_000) {
@@ -159,9 +164,9 @@ const page = (msg) => {
 const run = `cal${Date.now().toString(36)}`, t0 = Date.now() + 30_000;
 const spec = { run, n, t0, steps, edge: env.EDGE, repo: env.REPO, main: env.MAIN, users, issues: Number(env.ISSUES ?? 196),
   firstIssue: Number(env.FIRST_ISSUE ?? 4), issueCap: Number(env.ISSUE_CAP ?? 1), mix: env.MIX ?? "bf62", web: env.WEB, maxInFlight: Number(env.MAX_IN_FLIGHT ?? 12),
-  deleteMerged: DELETE_MERGED, flushMs: Number(env.FLUSH_S ?? 30) * 1000 };
+  deleteMerged: DELETE_MERGED, flushMs: Number(env.FLUSH_S ?? 30) * 1000, merges: MERGES, nets: NETS };
 ev({ start: { run, n, steps, users: users.length, perUserPerMinAtTop: +perUser.toFixed(1), maxInFlight: spec.maxInFlight, deleteMerged: DELETE_MERGED, spend: spend0,
-  until: UNTIL ? { afterMin: AFTER_MS / 60_000, stagePage: pageAt } : undefined } });
+  merges: MERGES, nets: NETS?.length, until: UNTIL ? { afterMin: AFTER_MS / 60_000, stagePage: pageAt } : undefined } });
 // The clients that started (`cal.mjs` `/start`): every route after reaches these objects. A short start is logged.
 const st = await call("/start", { spec }, 300_000), clients = st.clients;
 if (st.failed?.length) ev({ startShort: { started: st.started, of: st.of, failed: st.failed } });

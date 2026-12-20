@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { SCALE_WRITES_PER_COMMAND, WRITES_PER_COMMAND, scaleKind, config, cursorIndex, earlyAbort, rollingGuard, fitSteps, followPoll, kindOf, perUserPerMin, placementGate, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
+import { SCALE_WRITES_PER_COMMAND, WRITES_PER_COMMAND, netOf, scaleKind, config, cursorIndex, earlyAbort, rollingGuard, fitSteps, followPoll, kindOf, perUserPerMin, placementGate, refusedTable, shedReason, slimProjected, slimShare, stepAt, summarize, untilDropped, usersFor, writesPerCommand } from "./plan.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 
@@ -53,6 +53,23 @@ test("the scale mix is cost.py's workload per thousand", () => {
   // 11.7, fetches 5.8; the API share splits REST reads, GraphQL and web pages 6:2:2.
   assert.deepEqual(c, { read: 5840, graphql: 1940, web: 1940, comment: 80, push: 30, ci: 110, fetch: 60 });
   assert.ok(Math.abs(SCALE_WRITES_PER_COMMAND - 0.014) < 1e-12);
+  // MERGES: one of the 8 comment slots a thousand is a merge, and nothing else moves.
+  const m = {};
+  for (let g = 0; g < 10_000; g++) m[scaleKind(g, true)] = (m[scaleKind(g, true)] ?? 0) + 1;
+  assert.deepEqual(m, { ...c, comment: 70, merge: 10 });
+});
+
+test("LR-6's networks: 10% to the write repository, 25% to the monorepo, the rest even over the small ones", () => {
+  const count = (n) => { const c = Array(n).fill(0); for (let g = 0; g < 99_000; g++) c[netOf(g, n)]++; return c; };
+  const c = count(100);
+  assert.equal(c[0], 9_900);
+  assert.equal(c[1], 24_750);
+  // 98 small networks share 65%: each 643 to 670 of 99,000, none empty.
+  const small = c.slice(2);
+  assert.ok(Math.min(...small) >= 600 && Math.max(...small) <= 700, `${Math.min(...small)}..${Math.max(...small)}`);
+  assert.deepEqual(count(1), [99_000]);
+  assert.deepEqual(count(2), [74_250, 24_750]);
+  assert.equal(count(3)[2], 64_350);
 });
 
 test("steps and users split as the driver relies on", () => {

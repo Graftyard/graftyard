@@ -71,6 +71,13 @@ require("fs").writeFileSync(process.argv[1], JSON.stringify(users), { mode: 0o60
 # line and a GUARD mark. `plan.mjs` `rollingGuard`'s own test covers each line's boundary.
 [ -n "${GUARD:-}" ] && ABORT=guard
 [ -n "${SCALE:-}" ] && export STUB_STEP=scale SCALE_STEPS=${STUB_STEPS:-30:12}
+# NETS=1 (with SCALE=1): LR-6's Part 2 load, four networks in nets.json and SCALE_MERGES=1, at 60 a second for 20 s so
+# the rare kinds come up: reads reach every network, and a merge goes to the write repository.
+if [ -n "${NETS:-}" ]; then
+  export SCALE_MERGES=1 SCALE_STEPS=${STUB_STEPS:-60:20}
+  echo '[{"repo":"m7w/bf62","main":null,"issues":196},{"repo":"m8scale/linux","main":"'"$(printf 'b%.0s' {1..40})"'","issues":0},
+    {"repo":"m8scale/net2","main":"'"$(printf 'c%.0s' {1..40})"'","issues":0},{"repo":"m8scale/net3","main":"'"$(printf 'c%.0s' {1..40})"'","issues":0}]' >"$K/row/nets.json"
+fi
 abort=${ABORT:+0.75}
 [ -n "${GUARD:-}" ] && abort=0.25
 P=$P K=$K L=$L STUB_HOST=http://127.0.0.1:$PORT WRANGLER_BIN=$here/stub.sh STUB_DIR=$S STUB_PORT=$PORT LAG_S=5 \
@@ -108,6 +115,15 @@ if [ -n "${SCALE:-}" ]; then
   seen=$(curl -s "http://127.0.0.1:$PORT/edge/_fake/log" | jq '[.[].who] | unique')
   check "every request went as a seeded user" "[ \"\$(echo '$seen' | jq '[.[] | select(startswith(\"bad:\"))] | length')\" = 0 ]"
   check "no token in the row's lines" '! grep -q "ghp_stub" "$K/row/cal.jsonl" "$S/cal.out"'
+  if [ -n "${NETS:-}" ]; then
+    log=$(curl -s "http://127.0.0.1:$PORT/edge/_fake/log")
+    for r in m7w/bf62 m8scale/linux m8scale/net2 m8scale/net3; do
+      check "requests reached $r" "echo '$log' | jq -e '[.[] | select(.path | contains(\"/$r\"))] | length > 0' >/dev/null"
+    done
+    check "a merge went to the write repository" "echo '$log' | jq -e '[.[] | select(.method == \"PUT\" and (.path | test(\"/repos/m7w/bf62/pulls/[0-9]+/merge\$\")))] | length > 0' >/dev/null"
+    check "no write went to a read network" "echo '$log' | jq -e '[.[] | select(.method != \"GET\" and (.path | contains(\"/m8scale/\")) and (.path | endswith(\"git-upload-pack\") | not))] | length == 0' >/dev/null"
+    check "the start line names the merges and four networks" "grep -q '\"merges\":true,\"nets\":4' \"$K/row/cal.jsonl\""
+  fi
   [ $fail = 0 ] || { echo "--- cal.out"; tail -20 "$S/cal.out"; echo "--- scale.log"; tail -20 "$L/scale.log"; }
   exit $fail
 fi
