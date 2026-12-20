@@ -1,6 +1,6 @@
 import { HttpResponse } from "msw";
 import { createOpenApiHttp } from "openapi-msw";
-import { UI_BASE, WATCH_EVENTS, type UiPaths } from "@/areas/activity/ui-api";
+import { UI_BASE, type UiPaths } from "@/areas/activity/ui-api";
 import { parseQuery, type SearchType } from "@/areas/activity/search-query";
 import { failing, serviceUnavailable } from "../faults";
 import { gate, http, notFound, page, unprocessable } from "../http";
@@ -178,27 +178,6 @@ export const handlers = [
     return activity.setThreadSubscribed(params.thread_id, false)
       ? response(204).empty()
       : response.untyped(notFound());
-  }),
-
-  ui.get("/notifications/saved", async ({ response }) => {
-    const fault = await gate("notifications");
-    if (fault) return response.untyped(fault);
-    const list = activity.saved().map((t) => t.thread);
-    return response(200).json(list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
-  }),
-
-  ui.put("/notifications/saved/{thread_id}", async ({ params, response }) => {
-    const fault = await gate("notifications-update");
-    if (fault) return response.untyped(fault);
-    activity.setSaved(params.thread_id, true);
-    return response(204).empty();
-  }),
-
-  ui.delete("/notifications/saved/{thread_id}", async ({ params, response }) => {
-    const fault = await gate("notifications-update");
-    if (fault) return response.untyped(fault);
-    activity.setSaved(params.thread_id, false);
-    return response(204).empty();
   }),
 
   ui.get("/notifications/done", async ({ response }) => {
@@ -464,51 +443,6 @@ export const handlers = [
     const fault = await gate("watch-update");
     if (fault) return response.untyped(fault);
     activity.unwatch(params.owner, params.repo);
-    return response(204).empty();
-  }),
-
-  ui.get("/repos/{owner}/{repo}/subscription/events", async ({ params, response }) => {
-    const fault = await gate("watch");
-    if (fault) return response.untyped(fault);
-    return response(200).json({
-      events: activity.watch(params.owner, params.repo)?.events ?? null,
-    });
-  }),
-
-  ui.put("/repos/{owner}/{repo}/subscription/events", async ({ params, request, response }) => {
-    const fault = await gate("watch-update");
-    if (fault) return response.untyped(fault);
-    if (!findRepo(params.owner, params.repo)) return response.untyped(notFound());
-    const { events } = await request.json();
-    if (!events.length)
-      return response.untyped(unprocessable("Subscription", "events", "missing_field"));
-    if (events.some((e) => !WATCH_EVENTS.includes(e))) {
-      return response.untyped(unprocessable("Subscription", "events", "invalid"));
-    }
-    const repo = findRepo(params.owner, params.repo)!;
-    if (events.includes("discussions") && !repo.has_discussions) {
-      return response(422).json({
-        message: "Validation Failed",
-        documentation_url: `${HOST}/docs`,
-        errors: [
-          {
-            resource: "Subscription",
-            field: "events",
-            code: "invalid",
-            message: `Discussions are turned off for ${repo.full_name}.`,
-          },
-        ],
-      });
-    }
-    return response(200).json({
-      events: activity.setCustom(params.owner, params.repo, events).events,
-    });
-  }),
-
-  ui.delete("/repos/{owner}/{repo}/subscription/events", async ({ params, response }) => {
-    const fault = await gate("watch-update");
-    if (fault) return response.untyped(fault);
-    activity.clearCustom(params.owner, params.repo);
     return response(204).empty();
   }),
 

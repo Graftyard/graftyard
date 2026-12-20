@@ -370,6 +370,22 @@ impl Inbox {
         v.sort_by_key(|l| std::cmp::Reverse((l.row.updated, l.row.index, l.thread)));
         v
     }
+
+    /// The web inbox's Done box: the threads `view` hides as done, newest first. A thread with a notice newer than
+    /// its done mark is back in `view` and not here.
+    pub fn done(&self, user: &UserRows) -> Vec<Listed> {
+        let mut v: Vec<Listed> = self
+            .threads
+            .iter()
+            .filter_map(|(t, r)| {
+                let m = user.threads.get(t).filter(|m| m.done && r.updated <= m.set.at)?;
+                let last_read = m.read.then_some(m.set.at);
+                Some(Listed { thread: *t, row: r.clone(), unread: !m.read, last_read })
+            })
+            .collect();
+        v.sort_by_key(|l| std::cmp::Reverse((l.row.updated, l.row.index, l.thread)));
+        v
+    }
 }
 
 fn row(n: &Notice, participating: bool) -> InboxRow {

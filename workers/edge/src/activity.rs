@@ -231,6 +231,63 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, host: &Host, segs: &[&str], q
     }))
 }
 
+/// The most threads the web inbox's Done box lists [guess: the page reads one list and no more].
+const DONE_MAX: usize = 100;
+
+/// The web inbox's private routes (F62; `design/SHARED.md`, "How the edge serves it"), from the same `Inbox` and
+/// `ThreadRow`s as GHES's: `GET notifications/done` lists the done threads, `DELETE notifications/done/{id}` moves one
+/// back to the inbox, and `PUT notifications/threads/{id}/unread` marks one unread. `None` for another path or before
+/// both formats.
+pub async fn ui_route(c: &Ctx<'_>, req: &Request, host: &Host, segs: &[&str]) -> Result<Option<Reply>> {
+    let method = req.method();
+    let routed = matches!(
+        (&method, segs),
+        (Method::Get, ["notifications", "done"])
+            | (Method::Delete, ["notifications", "done", _])
+            | (Method::Put, ["notifications", "threads", _, "unread"])
+    );
+    if !routed || !enabled(c) {
+        return Ok(None);
+    }
+    let who = crate::authenticate(c, req).await?;
+    let a = match me(who.as_ref()) {
+        Ok(a) => a,
+        Err(x) => return Ok(Some(x)),
+    };
+    let who = who.expect("me");
+    let (ib, u) = match inbox(c, a).await {
+        Ok(x) => x,
+        Err(x) => return Ok(Some(x)),
+    };
+    let done = ib.done(&u);
+    Ok(Some(match segs {
+        ["notifications", "done"] => {
+            let page: Vec<_> = done.into_iter().take(DONE_MAX).collect();
+            let repos = repos_for(c, page.iter().map(|l| l.thread.repo).collect(), a).await;
+            let items =
+                page.iter().filter_map(|l| repos.get(&l.thread.repo).map(|rd| act::thread_json(&rd.view(host), l)));
+            Reply::json(200, Value::Array(items.collect()))
+        }
+        ["notifications", "done", id] => {
+            let Some(l) = act::thread_id(id).and_then(|t| done.into_iter().find(|l| l.thread == t)) else {
+                return Ok(Some(Reply::not_found()));
+            };
+            let rec = UserRecord::Thread { thread: l.thread, read: !l.unread, done: false };
+            set_record(c, &who, a, rec).await.map_or_else(|x| x, |()| Reply::empty(204))
+        }
+        ["notifications", "threads", id, "unread"] => {
+            let Some(t) = act::thread_id(id).filter(|t| ib.threads.contains_key(t)) else {
+                return Ok(Some(Reply::not_found()));
+            };
+            let done = u.threads.get(&t).is_some_and(|m| m.done);
+            set_record(c, &who, a, UserRecord::Thread { thread: t, read: false, done })
+                .await
+                .map_or_else(|x| x, |()| Reply::empty(204))
+        }
+        _ => Reply::not_found(),
+    }))
+}
+
 /// The caller's `Inbox` and `UserRows`, through its `Identity` leader's `/inbox`.
 async fn inbox(c: &Ctx<'_>, a: AccountId) -> std::result::Result<(graftyard_git::inbox::Inbox, UserRows), Reply> {
     let record = match crate::placement(c, a).await {

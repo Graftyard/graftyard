@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { api, ApiError, unwrap, type Schemas } from "@/api/client";
 import { SEARCH_TYPES, queryFor, type SearchType } from "./search-query";
-import { ui, type WatchEvent } from "./ui-api";
+import { ui } from "./ui-api";
 
 // One factory per page region. Keys start with the REST path segments.
 
@@ -31,12 +31,6 @@ export const inboxQuery = () =>
     },
     refetchInterval: (q) => (q.state.data?.pollInterval ?? DEFAULT_POLL_S) * 1000,
     staleTime: 0,
-  });
-
-export const savedQuery = () =>
-  queryOptions({
-    queryKey: ["_t", "ui", "notifications", "saved"],
-    queryFn: ({ signal }) => unwrap(ui.GET("/notifications/saved", { signal })),
   });
 
 export const doneQuery = () =>
@@ -201,24 +195,19 @@ export const watchersQuery = ({ owner, repo }: Repo) =>
 
 // ---- Watching ----
 
-export type WatchMode = "participating" | "all" | "ignore" | "custom";
-export type WatchState = { mode: WatchMode; events: WatchEvent[] };
+export type WatchMode = "participating" | "all" | "ignore";
+export type WatchState = { mode: WatchMode };
 
 // GHES has no subscription at all for "participating and @mentions" (GET answers 404).
-// The custom event list lives in the private UI API.
 export const watchQuery = ({ owner, repo }: Repo) =>
   queryOptions({
     queryKey: ["repos", owner, repo, "subscription"],
     queryFn: async ({ signal }): Promise<WatchState> => {
       const path = { params: { path: { owner, repo } }, signal };
-      const [sub, custom] = await Promise.all([
-        api.GET("/repos/{owner}/{repo}/subscription", path),
-        unwrap(ui.GET("/repos/{owner}/{repo}/subscription/events", path)),
-      ]);
+      const sub = await api.GET("/repos/{owner}/{repo}/subscription", path);
       if (!sub.response.ok && sub.response.status !== 404) {
         throw new ApiError(sub.response.status, sub.error);
       }
-      if (custom.events) return { mode: "custom", events: custom.events };
       const s = sub.data;
       const mode: WatchMode = !s
         ? "participating"
@@ -227,7 +216,7 @@ export const watchQuery = ({ owner, repo }: Repo) =>
           : s.subscribed
             ? "all"
             : "participating";
-      return { mode, events: [] };
+      return { mode };
     },
   });
 

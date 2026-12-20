@@ -1,5 +1,4 @@
 import type { Schemas } from "@/api/client";
-import type { WatchEvent } from "@/areas/activity/ui-api";
 import {
   API,
   HOST,
@@ -120,24 +119,11 @@ type Watch = {
   subscribed: boolean;
   ignored: boolean;
   created_at: string;
-  // "Custom" in the web UI: only these events notify. Null when not custom.
-  events: WatchEvent[] | null;
 };
 
 const watches = new Map<string, Watch>([
-  [
-    "graftyard/edge",
-    { subscribed: true, ignored: false, created_at: "2025-03-02T09:00:00Z", events: null },
-  ],
-  [
-    "graftyard/raft",
-    {
-      subscribed: true,
-      ignored: false,
-      created_at: "2025-04-11T10:00:00Z",
-      events: ["releases", "security_alerts"],
-    },
-  ],
+  ["graftyard/edge", { subscribed: true, ignored: false, created_at: "2025-03-02T09:00:00Z" }],
+  ["graftyard/raft", { subscribed: true, ignored: false, created_at: "2025-04-11T10:00:00Z" }],
 ]);
 
 // The other people watching each repository. The viewer is added when they watch.
@@ -163,7 +149,7 @@ function subscription(owner: string, repo: string, w: Watch): Schemas["repositor
 
 // "none" is a thread with no notification yet, made when an issue page subscribes.
 type Box = "inbox" | "done" | "none";
-type ThreadState = { thread: Thread; box: Box; saved: boolean; subscribed: boolean };
+type ThreadState = { thread: Thread; box: Box; subscribed: boolean };
 
 let threadSeq = 4100;
 
@@ -219,7 +205,7 @@ function threadForIssueId(id: string): ThreadState | undefined {
     t.id = id;
     t.url = `${API}/notifications/threads/${id}`;
     t.subscription_url = `${t.url}/subscription`;
-    const rec: ThreadState = { thread: t, box: "none", saved: false, subscribed: false };
+    const rec: ThreadState = { thread: t, box: "none", subscribed: false };
     threads.push(rec);
     return rec;
   }
@@ -227,7 +213,7 @@ function threadForIssueId(id: string): ThreadState | undefined {
 }
 
 function push(t: Thread, extra: Partial<Omit<ThreadState, "thread">> = {}) {
-  threads.push({ thread: t, box: "inbox", saved: false, subscribed: true, ...extra });
+  threads.push({ thread: t, box: "inbox", subscribed: true, ...extra });
 }
 
 function seedNotifications() {
@@ -280,9 +266,8 @@ function seedNotifications() {
       minutesAgo(5 * 1440),
       false,
     ),
-    { saved: true },
   );
-  // Saved and done ones, so every sidebar box has something.
+  // Done ones, so every sidebar box has something.
   push(
     threadFor(
       edge,
@@ -291,7 +276,6 @@ function seedNotifications() {
       minutesAgo(4 * 1440),
       false,
     ),
-    { saved: true },
   );
   push(
     threadFor(
@@ -639,7 +623,6 @@ function bucket(b: Bucket): Schemas["rate-limit"] {
 export const activity = {
   // Notifications
   threads: (box: Box) => threads.filter((t) => t.box === box),
-  saved: () => threads.filter((t) => t.saved),
   thread: (id: string) => threads.find((t) => t.thread.id === id),
   markRead(id: string) {
     const t = threads.find((x) => x.thread.id === id);
@@ -678,12 +661,6 @@ export const activity = {
       n++;
     }
     return n;
-  },
-  setSaved(id: string, saved: boolean) {
-    const t = threads.find((x) => x.thread.id === id);
-    if (!t) return false;
-    t.saved = saved;
-    return true;
   },
   threadSubscription(t: ThreadState, ignored = false): Schemas["thread-subscription"] {
     return {
@@ -749,39 +726,22 @@ export const activity = {
       subscribed: Boolean(body.subscribed) && !body.ignored,
       ignored: Boolean(body.ignored),
       created_at: prev?.created_at ?? new Date().toISOString(),
-      // "All activity" and "Ignore" both replace a custom choice.
-      events: null,
     };
     watches.set(key(owner, repo), w);
     return w;
-  },
-  setCustom(owner: string, repo: string, events: WatchEvent[]) {
-    const prev = watches.get(key(owner, repo));
-    const w: Watch = {
-      subscribed: false,
-      ignored: false,
-      created_at: prev?.created_at ?? new Date().toISOString(),
-      events,
-    };
-    watches.set(key(owner, repo), w);
-    return w;
-  },
-  clearCustom(owner: string, repo: string) {
-    const w = watches.get(key(owner, repo));
-    if (w) w.events = null;
   },
   unwatch(owner: string, repo: string) {
     watches.delete(key(owner, repo));
   },
   watchers(owner: string, repo: string): SimpleUser[] {
     const w = watches.get(key(owner, repo));
-    const mine = w && (w.subscribed || w.events) ? [users.mira] : [];
+    const mine = w?.subscribed ? [users.mira] : [];
     return [...mine, ...(otherWatchers[key(owner, repo)] ?? [])];
   },
   watched: () =>
     core.repos().filter((r) => {
       const w = watches.get(r.full_name.toLowerCase());
-      return w && (w.subscribed || w.events);
+      return w?.subscribed;
     }),
 
   // Events

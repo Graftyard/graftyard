@@ -1213,6 +1213,40 @@ fn an_inbox_keeps_the_newest_notice_and_ignores_an_entry_at_or_below_its_sources
     assert_eq!(i.sources[&a], graftyard_types::Index(9), "sources never moves back");
 }
 
+/// The web inbox's Done box (F62) holds exactly the threads `/notifications` hides as done: a thread marked done, not
+/// one only read, and not one a newer notice brought back. Moving one back to the inbox keeps its read state.
+#[test]
+fn the_done_box_lists_what_the_inbox_hides_and_a_newer_notice_brings_a_thread_back() {
+    let th = |n| ThreadId { repo: REPO, number: n };
+    let notice = |n, at: u64| Notice {
+        thread: th(n),
+        reason: inbox::Reason::Subscribed,
+        at: Timestamp(at),
+        index: graftyard_types::Index(at),
+        title: "t".into(),
+        kind: graftyard_git::issues::IssueKind::Issue,
+        latest_comment: None,
+    };
+    let mut i = Inbox::default();
+    i.apply(ChainId::Repo(REPO), graftyard_types::Index(1), &[notice(1, 100), notice(2, 110), notice(3, 120)]);
+    let mut u = graftyard_identity::UserRows::default();
+    let mark = |read, done, at: u64| graftyard_identity::ThreadRow {
+        read,
+        done,
+        set: graftyard_identity::RecordAt { at: Timestamp(at), index: graftyard_types::Index(at) },
+    };
+    u.threads.insert(th(1), mark(true, true, 200));
+    u.threads.insert(th(2), mark(false, true, 200));
+    u.threads.insert(th(3), mark(true, false, 200));
+    let ids = |v: Vec<inbox::Listed>| v.iter().map(|l| (l.thread.number, l.unread)).collect::<Vec<_>>();
+    assert_eq!(ids(i.done(&u)), [(2, true), (1, false)], "newest first, each with its own read state");
+    assert_eq!(ids(i.view(&u, true, false, None)), [(3, false)], "the inbox hides both done threads");
+    // A notice newer than thread 1's done mark brings it back to the inbox and out of Done.
+    i.apply(ChainId::Repo(REPO), graftyard_types::Index(2), &[notice(1, 300)]);
+    assert_eq!(ids(i.done(&u)), [(2, true)]);
+    assert_eq!(ids(i.view(&u, true, false, None)), [(1, true), (3, false)]);
+}
+
 /// A REST reply for `crates/api/gh/validate.py`, written when `$GRAFTYARD_REPLIES` is set.
 fn keep_rest(case: &str, path: &str, status: u16, body: serde_json::Value) {
     if let Ok(dir) = std::env::var("GRAFTYARD_REPLIES") {

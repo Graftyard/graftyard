@@ -1,23 +1,12 @@
-import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useForm } from "@tanstack/react-form";
 import { toast } from "sonner";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowDown01Icon, StarIcon, ViewIcon, ViewOffIcon } from "@hugeicons/core-free-icons";
-import { api, ApiError, unwrap, type Schemas } from "@/api/client";
+import { api, unwrap, type Schemas } from "@/api/client";
 import { repoQuery } from "@/areas/core/queries";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,7 +23,6 @@ import {
   type WatchMode,
   type WatchState,
 } from "./queries";
-import { ui, WATCH_EVENTS, type WatchEvent } from "./ui-api";
 
 type Repo = { owner: string; repo: string };
 type FullRepo = Schemas["full-repository"];
@@ -122,7 +110,7 @@ export function StarButton(r: Repo) {
 // ---- Watch ----
 
 const MODES: Record<
-  Exclude<WatchMode, "custom">,
+  WatchMode,
   { label: string; hint: string; body?: { subscribed: boolean; ignored: boolean } }
 > = {
   participating: {
@@ -141,26 +129,14 @@ const MODES: Record<
   },
 };
 
-export const EVENT_LABELS: Record<WatchEvent, string> = {
-  issues: "Issues",
-  pulls: "Pull requests",
-  releases: "Releases",
-  discussions: "Discussions",
-  security_alerts: "Security alerts",
-};
-
 export function WatchButton(r: Repo) {
   const queryClient = useQueryClient();
   const { data: watch } = useSuspenseQuery(watchQuery(r));
   const { data: watchers } = useSuspenseQuery(watchersQuery(r));
-  const [customOpen, setCustomOpen] = useState(false);
 
   const set = useMutation({
-    mutationFn: async (mode: Exclude<WatchMode, "custom">) => {
+    mutationFn: async (mode: WatchMode) => {
       const path = { params: { path: r } };
-      // Leaving custom clears its event list first.
-      if (watch.mode === "custom")
-        await unwrap(ui.DELETE("/repos/{owner}/{repo}/subscription/events", path));
       const body = MODES[mode].body;
       await unwrap(
         body
@@ -171,7 +147,7 @@ export function WatchButton(r: Repo) {
     onMutate: async (mode) => {
       await queryClient.cancelQueries({ queryKey: watchQuery(r).queryKey });
       const before = queryClient.getQueryData<WatchState>(watchQuery(r).queryKey);
-      queryClient.setQueryData<WatchState>(watchQuery(r).queryKey, { mode, events: [] });
+      queryClient.setQueryData<WatchState>(watchQuery(r).queryKey, { mode });
       return before;
     },
     onError: (e, mode, before) => {
@@ -189,7 +165,7 @@ export function WatchButton(r: Repo) {
       ),
   });
 
-  const watching = watch.mode === "all" || watch.mode === "custom";
+  const watching = watch.mode === "all";
   const label = watch.mode === "ignore" ? "Ignoring" : watching ? "Unwatch" : "Watch";
   return (
     <>
@@ -222,11 +198,10 @@ export function WatchButton(r: Repo) {
               <DropdownMenuRadioGroup
                 value={watch.mode}
                 onValueChange={(v) => {
-                  if (v === "custom") setCustomOpen(true);
-                  else if (v !== watch.mode) set.mutate(v as Exclude<WatchMode, "custom">);
+                  if (v !== watch.mode) set.mutate(v as WatchMode);
                 }}
               >
-                {(Object.keys(MODES) as Exclude<WatchMode, "custom">[]).map((m) => (
+                {(Object.keys(MODES) as WatchMode[]).map((m) => (
                   <DropdownMenuRadioItem
                     key={m}
                     value={m}
@@ -239,21 +214,6 @@ export function WatchButton(r: Repo) {
                     </span>
                   </DropdownMenuRadioItem>
                 ))}
-                <DropdownMenuRadioItem
-                  value="custom"
-                  className="items-start rounded-sm"
-                  data-testid="watch-custom"
-                  closeOnClick
-                >
-                  <span className="flex flex-col">
-                    <span className="font-medium">Custom</span>
-                    <span className="text-muted-foreground text-xs">
-                      {watch.mode === "custom"
-                        ? watch.events.map((e) => EVENT_LABELS[e]).join(", ")
-                        : "Choose the events, as well as participating and @mentions."}
-                    </span>
-                  </span>
-                </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
             </DropdownMenuGroup>
           </DropdownMenuContent>
@@ -270,137 +230,6 @@ export function WatchButton(r: Repo) {
           {watchers.length}
         </Button>
       </ButtonGroup>
-      <CustomWatchDialog repo={r} open={customOpen} onOpenChange={setCustomOpen} current={watch} />
     </>
-  );
-}
-
-// Custom watching: a TanStack Form over the event checkboxes. The client requires one
-// event; the server's 422 (such as discussions on a repository without them) lands on
-// the field.
-function CustomWatchDialog({
-  repo: r,
-  open,
-  onOpenChange,
-  current,
-}: {
-  repo: Repo;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  current: WatchState;
-}) {
-  const queryClient = useQueryClient();
-  const form = useForm({
-    defaultValues: {
-      events: current.mode === "custom" ? current.events : (["issues", "pulls"] as WatchEvent[]),
-    },
-    onSubmit: async ({ value, formApi }) => {
-      const { data, error, response } = await ui.PUT("/repos/{owner}/{repo}/subscription/events", {
-        params: { path: r },
-        body: { events: value.events },
-      });
-      if (response.status === 422 && error) {
-        const messages = (error.errors ?? []).map((e) => e.message ?? `${e.field} is ${e.code}`);
-        formApi.setFieldMeta("events", (m) => ({
-          ...m,
-          errorMap: { ...m.errorMap, onServer: messages.join(" ") },
-        }));
-        return;
-      }
-      if (!response.ok || !data) {
-        toast.error("Could not save custom watching", {
-          description: new ApiError(response.status, error).message,
-        });
-        return;
-      }
-      queryClient.setQueryData<WatchState>(watchQuery(r).queryKey, {
-        mode: "custom",
-        events: data.events ?? [],
-      });
-      void queryClient.invalidateQueries({ queryKey: watchQuery(r).queryKey });
-      void queryClient.invalidateQueries({ queryKey: watchersQuery(r).queryKey });
-      toast.success(`Watching ${r.owner}/${r.repo}: custom`);
-      onOpenChange(false);
-    },
-  });
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="rounded-sm sm:max-w-sm" data-testid="custom-watch">
-        <DialogHeader>
-          <DialogTitle>Custom notifications</DialogTitle>
-          <DialogDescription>
-            Get participating and @mentions for {r.owner}/{r.repo}, plus every event you check.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void form.handleSubmit();
-          }}
-          className="flex flex-col gap-3"
-        >
-          <form.Field
-            name="events"
-            validators={{
-              onChange: ({ value }) => (value.length ? undefined : "Choose at least one event."),
-            }}
-          >
-            {(field) => (
-              <fieldset className="flex flex-col gap-2">
-                <legend className="sr-only">Events</legend>
-                {WATCH_EVENTS.map((ev) => (
-                  <label key={ev} className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      checked={field.state.value.includes(ev)}
-                      onCheckedChange={(on) =>
-                        field.handleChange(
-                          on
-                            ? [...field.state.value, ev]
-                            : field.state.value.filter((x) => x !== ev),
-                        )
-                      }
-                      data-testid={`event-${ev}`}
-                    />
-                    {EVENT_LABELS[ev]}
-                  </label>
-                ))}
-                {field.state.meta.errors.length > 0 && (
-                  <p
-                    className="text-destructive text-xs"
-                    role="alert"
-                    data-testid="custom-watch-error"
-                  >
-                    {field.state.meta.errors.join(" ")}
-                  </p>
-                )}
-              </fieldset>
-            )}
-          </form.Field>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="rounded-sm"
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-            <form.Subscribe selector={(s) => [s.isSubmitting, s.canSubmit] as const}>
-              {([submitting, canSubmit]) => (
-                <Button
-                  type="submit"
-                  size="sm"
-                  className="rounded-sm"
-                  disabled={submitting || !canSubmit}
-                >
-                  {submitting ? "Saving…" : "Apply"}
-                </Button>
-              )}
-            </form.Subscribe>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

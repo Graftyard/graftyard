@@ -11,13 +11,12 @@ import type { Thread } from "./queries";
 
 export type Action =
   | { kind: "read" | "unread" | "done" | "inbox" | "unsubscribe" | "resubscribe"; ids: string[] }
-  | { kind: "save" | "unsave"; ids: string[] }
   | { kind: "read-all"; before: string; repo?: { owner: string; repo: string } };
 
-export type View = "inbox" | "saved" | "done";
+export type View = "inbox" | "done";
 
-// A thread as a list shows it: its inbox state plus whether it is saved.
-export type Row = Thread & { saved: boolean };
+// A thread as a list shows it.
+export type Row = Thread;
 
 const has = (a: Action, id: string) => "ids" in a && a.ids.includes(id);
 
@@ -26,19 +25,13 @@ export function apply(rows: Row[], a: Action, view: View): Row[] {
   switch (a.kind) {
     case "done":
     case "unsubscribe":
-      return view === "inbox" || view === "saved" ? rows.filter((r) => !has(a, r.id)) : rows;
+      return view === "inbox" ? rows.filter((r) => !has(a, r.id)) : rows;
     case "inbox":
     case "resubscribe":
       return view === "done" ? rows.filter((r) => !has(a, r.id)) : rows;
     case "read":
     case "unread":
       return rows.map((r) => (has(a, r.id) ? { ...r, unread: a.kind === "unread" } : r));
-    case "save":
-      return rows.map((r) => (has(a, r.id) ? { ...r, saved: true } : r));
-    case "unsave":
-      return view === "saved"
-        ? rows.filter((r) => !has(a, r.id))
-        : rows.map((r) => (has(a, r.id) ? { ...r, saved: false } : r));
     case "read-all":
       return rows.map((r) =>
         r.updated_at <= a.before &&
@@ -64,10 +57,6 @@ export function inverse(a: Action): Action | undefined {
       return { kind: "resubscribe", ids: a.ids };
     case "resubscribe":
       return { kind: "unsubscribe", ids: a.ids };
-    case "save":
-      return { kind: "unsave", ids: a.ids };
-    case "unsave":
-      return { kind: "save", ids: a.ids };
     case "read-all":
       return undefined;
   }
@@ -112,10 +101,6 @@ async function send(a: Action) {
         );
         await unwrap(ui.DELETE("/notifications/done/{thread_id}", path(id)));
       });
-    case "save":
-      return each(a.ids, (id) => unwrap(ui.PUT("/notifications/saved/{thread_id}", path(id))));
-    case "unsave":
-      return each(a.ids, (id) => unwrap(ui.DELETE("/notifications/saved/{thread_id}", path(id))));
     case "read-all":
       return a.repo
         ? unwrap(
@@ -144,10 +129,6 @@ function describe(a: Action) {
       return `Unsubscribed from ${what}`;
     case "resubscribe":
       return `Subscribed to ${what} again`;
-    case "save":
-      return `Saved ${what}`;
-    case "unsave":
-      return `Removed ${what} from saved`;
     case "read-all":
       return a.repo
         ? `Marked everything in ${a.repo.owner}/${a.repo.repo} as read`
@@ -160,8 +141,6 @@ const PRESENT: Record<string, string> = {
   Moved: "move",
   Unsubscribed: "unsubscribe",
   Subscribed: "subscribe",
-  Saved: "save",
-  Removed: "remove",
 };
 const failed = (a: Action) => describe(a).replace(/^\w+/, (w) => `Could not ${PRESENT[w]}`);
 

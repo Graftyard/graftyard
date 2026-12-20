@@ -543,6 +543,26 @@ check("control: exactly one delivery, the control's issue_comment", Array.isArra
 check("control: exactly one notification, on #7", Array.isArray(n1.body) && n1.body.length === 1
   && String(n1.body[0].subject?.url).endsWith("/pulls/7"),
   { threads: Array.isArray(n1.body) ? n1.body.map((t) => [t.reason, t.subject?.url]) : n1.body });
+// F62: the web inbox's Done box, on the control's thread. Done hides it from `/notifications` and lists it under
+// `/_t/ui/notifications/done`; moving it back lists it in the inbox again, and mark-unread makes it unread there.
+const tid = Array.isArray(n1.body) ? n1.body[0]?.id : undefined;
+const box = async () => {
+  const [inb, done] = await Promise.all([api("GET", "/notifications?all=true", "m7yw"), api("GET", `${EDGE}/_t/ui/notifications/done`, "m7yw")]);
+  const ids = (r) => (Array.isArray(r.body) ? r.body.map((t) => `${t.id}:${t.unread}`) : [`status ${r.status}`]);
+  return { inbox: ids(inb), done: ids(done) };
+};
+const markDone = await api("DELETE", `/notifications/threads/${tid}`, "m7yw");
+const b1 = await box();
+const back = await api("DELETE", `${EDGE}/_t/ui/notifications/done/${tid}`, "m7yw");
+const backAgain = await api("DELETE", `${EDGE}/_t/ui/notifications/done/${tid}`, "m7yw");
+const b2 = await box();
+const unread = await api("PUT", `${EDGE}/_t/ui/notifications/threads/${tid}/unread`, "m7yw");
+const b3 = await box();
+check("F62: done, then back to the inbox, then unread, through the web inbox's routes",
+  markDone.status === 204 && JSON.stringify(b1) === JSON.stringify({ inbox: [], done: [`${tid}:false`] })
+  && back.status === 204 && backAgain.status === 404 && JSON.stringify(b2) === JSON.stringify({ inbox: [`${tid}:false`], done: [] })
+  && unread.status === 204 && JSON.stringify(b3) === JSON.stringify({ inbox: [`${tid}:true`], done: [] }),
+  { tid, markDone: markDone.status, b1, back: back.status, backAgain: backAgain.status, b2, unread: unread.status, b3 });
 if (!st.next) {
   const next = await api("POST", `/repos/${SRC}/issues`, "m7yc", { title: "after the import" });
   st.next = next.body?.number ?? `status ${next.status}`;

@@ -3,7 +3,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
-  Bookmark02Icon,
   CheckmarkCircle02Icon,
   InboxIcon,
   MailOpen01Icon,
@@ -20,7 +19,7 @@ import {
   type Row,
   type View,
 } from "@/areas/activity/notification-actions";
-import { doneQuery, inboxQuery, savedQuery, type Thread } from "@/areas/activity/queries";
+import { doneQuery, inboxQuery, type Thread } from "@/areas/activity/queries";
 import {
   reasonLabel,
   REASONS,
@@ -45,10 +44,10 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "cn";
 
-// The GHES inbox. The sidebar filters by box (inbox, saved, done), then repository, then
+// The GHES inbox. The sidebar filters by box (inbox, done), then repository, then
 // reason; ?unread narrows the inbox to unread threads. Rows select for bulk actions.
 
-const VIEWS = ["inbox", "saved", "done"] as const;
+const VIEWS = ["inbox", "done"] as const;
 
 type Search = { view?: View; repo?: string; reason?: string; unread?: boolean };
 
@@ -61,7 +60,6 @@ export const Route = createFileRoute("/notifications")({
   }),
   loader: ({ context }) => {
     void context.queryClient.prefetchQuery(inboxQuery());
-    void context.queryClient.prefetchQuery(savedQuery());
     void context.queryClient.prefetchQuery(doneQuery());
   },
   component: NotificationsPage,
@@ -89,16 +87,11 @@ function NotificationsPage() {
 // The rows a view shows, with every action still in flight applied over the server's.
 function useRows(view: View): Row[] {
   const inbox = useSuspenseQuery(inboxQuery()).data.threads;
-  const saved = useSuspenseQuery(savedQuery()).data;
   const done = useQuery({ ...doneQuery(), enabled: view === "done" });
   const pending = usePendingActions();
-  const savedIds = new Set(saved.map((t) => t.id));
-  const base: Thread[] = view === "inbox" ? inbox : view === "saved" ? saved : (done.data ?? []);
+  const base: Thread[] = view === "inbox" ? inbox : (done.data ?? []);
   if (done.error && view === "done") throw done.error;
-  return pending.reduce(
-    (rows, a) => apply(rows, a, view),
-    base.map((t) => ({ ...t, saved: savedIds.has(t.id) })),
-  );
+  return pending.reduce((rows, a) => apply(rows, a, view), base);
 }
 
 function SideLink({
@@ -134,7 +127,6 @@ function Sidebar() {
   const search = Route.useSearch();
   const view = search.view ?? "inbox";
   const inbox = useRows("inbox");
-  const saved = useRows("saved");
   const unread = inbox.filter((t) => t.unread).length;
   // Repository and reason counts come from the inbox, unread first, as GHES's do.
   const byRepo = countBy(inbox, (t) => t.repository.full_name);
@@ -152,13 +144,6 @@ function Sidebar() {
           icon={InboxIcon}
           label="Inbox"
           count={unread}
-        />
-        <SideLink
-          search={{ view: "saved" }}
-          active={view === "saved"}
-          icon={Bookmark02Icon}
-          label="Saved"
-          count={saved.length}
         />
         <SideLink
           search={{ view: "done" }}
@@ -266,15 +251,6 @@ function Inbox() {
                 >
                   Unsubscribe
                 </BulkButton>
-                {selectedRows.every((r) => r.saved) ? (
-                  <BulkButton icon={Bookmark02Icon} onClick={() => act({ kind: "unsave", ids })}>
-                    Unsave
-                  </BulkButton>
-                ) : (
-                  <BulkButton icon={Bookmark02Icon} onClick={() => act({ kind: "save", ids })}>
-                    Save
-                  </BulkButton>
-                )}
               </>
             ) : (
               <BulkButton icon={Undo02Icon} onClick={() => act({ kind: "inbox", ids })}>
@@ -460,14 +436,6 @@ function ThreadRow({
       >
         {reasonLabel(t.reason)}
       </Badge>
-      {t.saved && (
-        <HugeiconsIcon
-          icon={Bookmark02Icon}
-          strokeWidth={2}
-          className="text-primary size-3.5 shrink-0"
-          aria-label="Saved"
-        />
-      )}
       <span className="text-muted-foreground w-24 shrink-0 text-right text-xs group-hover:hidden">
         <Ago at={t.updated_at} />
       </span>
@@ -497,11 +465,6 @@ function ThreadRow({
               icon={CheckmarkCircle02Icon}
               label="Done"
               onClick={() => run({ kind: "done", ids: [t.id] })}
-            />
-            <RowAction
-              icon={Bookmark02Icon}
-              label={t.saved ? "Unsave" : "Save"}
-              onClick={() => run({ kind: t.saved ? "unsave" : "save", ids: [t.id] })}
             />
             <RowAction
               icon={NotificationOff02Icon}
@@ -550,14 +513,13 @@ function EmptyBox({ view, filtered }: { view: View; filtered: boolean }) {
     ? { title: "Nothing matches these filters", body: "Clear a filter in the sidebar to see more." }
     : {
         inbox: { title: "All caught up", body: "New notifications land here as they happen." },
-        saved: { title: "Nothing saved", body: "Save a notification to come back to it later." },
         done: { title: "Nothing is done yet", body: "Notifications you mark as done move here." },
       }[view];
   return (
     <Empty className="py-12" data-testid="notifications-empty">
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <HugeiconsIcon icon={view === "saved" ? Bookmark02Icon : InboxIcon} strokeWidth={2} />
+          <HugeiconsIcon icon={InboxIcon} strokeWidth={2} />
         </EmptyMedia>
         <EmptyTitle>{copy.title}</EmptyTitle>
         <EmptyDescription>{copy.body}</EmptyDescription>

@@ -351,6 +351,9 @@ pub async fn serve(c: &Ctx<'_>, req: &mut Request, host: &Host, rest: &str) -> R
     if let Some(r) = crate::installs::ui_route(c, req, &segs).await? {
         return respond(c, r);
     }
+    if let Some(r) = Box::pin(crate::activity::ui_route(c, req, host, &segs)).await? {
+        return respond(c, r);
+    }
     match (&method, segs.as_slice()) {
         (Method::Post, ["login", "session"]) => return sign_in(c, req).await,
         (Method::Delete, ["login", "session"]) => return sign_out(c, req).await,
@@ -402,7 +405,6 @@ async fn repo_get(
             | ["blame", _, _, ..]
             | ["readme"]
             | ["pulls", _, "files" | "commits" | "events" | "threads" | "merge-requirements" | "viewed"]
-            | ["subscription", "events"]
     ) {
         return Ok(Reply::not_found());
     }
@@ -412,7 +414,6 @@ async fn repo_get(
     };
     let v = rd.view(host);
     Ok(match tail {
-        ["subscription", "events"] => Reply::json(200, json!({ "events": null })),
         ["pulls", n, "viewed"] => match graftyard_api::ui::pull_shas(&v, n) {
             Some(_) => Reply::json(200, json!({ "paths": [] })),
             None => Reply::not_found(),
