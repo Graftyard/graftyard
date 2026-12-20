@@ -1280,8 +1280,8 @@ pub const RUNNER_VCPU_STOP_PCT: u8 = 70;   // [guess]
 pub enum UserRecord { Star { repo: RepoId, on: bool }, Watch { repo: RepoId, subscribed: bool, ignored: bool },
                       Follow { user: AccountId, on: bool }, Subscription { thread: ThreadId, subscribed: bool },
                       Thread { thread: ThreadId, read: bool, done: bool } }
-/// Derived, one object per account on its home site. The `Notify` consumer fills it from chain cursors. Notifications,
-/// feeds, `/issues`, and `/user/repos` read it, merged with `Identity` thread state, and lag commits by seconds (SHARED,
+/// `Members`, an `Authz` consumer (format 0x12.37; `decisions/DECISIONS.md`, "`memberships`"): on an org's leader alarm, from its `MembersCursor`, it commits each user whose `Member` row changed a `Membership { org, role }` (`None` on leaving) on that user's own `Authz` chain, then moves the cursor, as `Counts` writes watcher rows. The row is derived: a cursor rewind rewrites it. `/user/orgs` reads the user's own fold, and `/user/repos?affiliation=owner,organization_member` the user's and each org's folds, then each `Live` repository as its own `GET` does, at most `LIST_MAX`; an org's change shows seconds after it commits.
+/// Derived, one object per account on its home site. The `Notify` consumer fills it from chain cursors. Notifications, feeds, and `/issues` read it, merged with `Identity` thread state, and lag commits by seconds (SHARED,
 /// "Known deviations from GitHub"). On each day it changes, it writes a snapshot with a `sources` table of (chain, last
 /// index applied) to its site's bucket and one other site's. Rebuild loads the newest snapshot, takes read and done from
 /// the account's `Thread` records, and replays from followers and archives each chain in `sources` from its index, and
@@ -1362,7 +1362,7 @@ pub struct LifeboatStatus { pub decoder: ReleaseId, pub cursor_age: Duration }
 - The Actions state machine ("Actions runs and jobs"), with job leases extended only by `ExtendLeases`.
 - The two-release format rule ("Record formats and the two-release rule"), with the `Release` group's rollback barrier.
 - `RestoredTo`, `ResetTo`, tombstones, and retention ("Repository repair, tombstones, and retention"), with `ref_log` GC roots and customer-signed `RepoRestore` and `RepoReset`.
-- Event consumers ("Event fan-out"), with `Consumer` gaining `MergeQueue`, `Counts` (star and watcher counts), and the agent layer's `Insights`.
+- Event consumers ("Event fan-out"), with `Consumer` gaining `MergeQueue`, `Counts` (star and watcher counts), `Members` (an org's memberships on each member's own `Authz` chain), and the agent layer's `Insights`.
 
 **Not needed here.** `Mirror` chains and cross-cell heartbeats are gone. Every group in an install or cell is reachable from that install's or cell's edge, so authorization reads the owner's `Authz` group directly, and a huge org's `Authz` group adds learners instead of mirrors. Managed logins are claimed on the front account's `Names` groups, placed on `Tri`, so a continent loss never stalls a claim or loses a name.
 
@@ -1669,7 +1669,7 @@ Components are `chain groups` (voters and learners of every group), `pack bucket
 | derived stores | region | `Inbox` objects and `SearchShard`s on that site, and rate counters created there | After `SiteLost` the edge uses the `Inbox` on the account's next record site, rebuilt from the newest snapshot (Shape, `Inbox`). Search leaves the lost shards out with `incomplete_results` until `Search` rebuilds them on the domain's next site. Isolates count a lost key locally against the full limit. Watcher rows are chain state and keep a quorum |
 | derived stores | provider-wide | Every object, with DO errors | Notifications and cross-repository lists return 503, search returns `incomplete_results`, and rate limits fail open per isolate. Nothing canonical is lost, and consumer cursors hold position |
 | derived stores | control-plane | None at runtime | Objects are created by name on first use, and their classes ship in the site scripts from install |
-| derived stores | bad-deploy | Wrong rows written by one release of `Notify`, `Search`, `Counts`, or a class | Every store is derived. A cursor rewind replays `Notify` and `Search`, and a refold rebuilds watcher rows. Classes roll on their site script's site day, and counters reset with the hourly window |
+| derived stores | bad-deploy | Wrong rows written by one release of `Notify`, `Search`, `Counts`, `Members`, or a class | Every store is derived. A cursor rewind replays `Notify`, `Search`, and `Members`, and a refold rebuilds watcher rows. Classes roll on their site script's site day, and counters reset with the hourly window |
 | derived stores | bad-config | An owner's search domain or rate limits set wrong | `Domain` comes from the owner's `PlacementRecord`, and the shard's DO jurisdiction keeps resident documents inside it. Rate numbers are compiled from GitHub's documented values, on only where GHES limits are on |
 | derived stores | noisy-tenant | A viral repository's stars, one huge org's search writes, or one key's request flood | `Counts` coalesces watcher rows to one Bot entry a second per repository. `Search` writes through per-owner queue shards, and a slow shard is left out with `incomplete_results`. A flooding key costs its counter at most one call per isolate a second |
 | colo cache | instance | One data center's entries, or one match or put that fails; `put` resolves the same whether it stored or not [doc] | Never required: a miss, an error, or a match past `COLO_MATCH_WITHIN` reads members or checks packs as before, so the gate and `chain_open` go back to their uncached latency |

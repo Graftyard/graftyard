@@ -250,11 +250,15 @@ pub struct AppPage {
     pub updated: Timestamp,
 }
 
-/// The owner's `AppPage` rows, the trailing part of `OAuthPages`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The owner's `AppPage` rows, the trailing part of `OAuthPages`; then F62 group 9's membership rows (format 0x12.37,
+/// `crate::authz::MemberRows`) as a trailing part, so a fold that never held one keeps 0x12.36's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppPages {
     pub apps: BTreeMap<AppId, AppPage>,
+    pub more: crate::authz::MemberRows,
 }
+
+crate::compat::tail_serde!(AppPages { apps: BTreeMap<AppId, AppPage>, } more: crate::authz::MemberRows);
 
 /// "You can create up to 25 private keys for an app" [doc: GHES 3.22, "Managing private keys for GitHub Apps"].
 pub const APP_KEYS_MAX: usize = 25;

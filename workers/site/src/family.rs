@@ -2315,16 +2315,20 @@ impl Family for Authz {
             id::AUTHZ_FORMAT_V34,
             // F404's `Archived` (`crate::logkeep`), which a leader records only once `FormatsEnable` enabled it.
             id::AUTHZ_FORMAT_V35,
+            // F62 group 9's `Members` consumer, which runs only once the view enabled it (`crate::members`).
+            id::AUTHZ_FORMAT_V37,
         ]
     }
-    /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`): a transfer's
-    /// `Reserved` name and an enterprise change commit on this chain.
+    /// A leader's alarm after it applies entries runs the `Audit` consumer (`crate::audit`), whose own scan waits a
+    /// minute: a transfer's `Reserved` name and an enterprise change commit on this chain. Once `crate::members` runs,
+    /// the alarm comes in a second, so an org's membership reaches its member's chain in seconds.
     fn fold_alarm_ms(leading: bool) -> Option<i64> {
-        leading.then_some(id::audit::FINISH_AFTER.as_millis() as i64 + 1_000)
+        leading.then_some(id::members::MEMBERS_AFTER_MS as i64)
     }
     async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::audit::on_alarm(host).await;
         crate::logkeep::on_alarm(host);
+        crate::members::on_alarm(host).await;
     }
     /// `/finish`, the in-band first attempt at what a commit point just left owed (`crate::audit::finish_now`).
     fn route_paths() -> &'static [&'static str] {
@@ -2608,8 +2612,12 @@ impl crate::logkeep::Kept for Authz {
     fn unwrap(ev: &id::AuthzEvent) -> Option<&graftyard_fold::LogArchived> {
         if let id::AuthzEvent::Archived(a) = ev { Some(a) } else { None }
     }
-    fn floor(_env: &worker::Env, f: &id::AuthzFold) -> Option<raft::Index> {
-        Some(f.audit_cursor())
+    /// On an org's chain where `Members` runs, its cursor too: an entry archived past it would be a membership change
+    /// no member's row ever gets.
+    fn floor(env: &worker::Env, f: &id::AuthzFold) -> Option<raft::Index> {
+        let members = (f.opened == Some(id::AccountKind::Org) && crate::members::enabled(env))
+            .then(|| id::AuthzRead::member_rows(f).cursor);
+        Some(members.map_or(f.audit_cursor(), |m| m.min(f.audit_cursor())))
     }
 }
 

@@ -3,7 +3,7 @@
 # workerd, at $0. It reuses coldwrite's bed (`tests/coldwrite`: three site scripts on the site's head build, its member
 # stand-in and front) with one edge script on the head build, with FORMATS_ENABLED adding Tokens 0x11.2, Authz 0x12.19,
 # Identity 0x14.7, REST issue create's 32.29, F374's hashed sessions, Identity 0x14.13, and for F62's token page
-# Tokens 0x11.6 (classic scopes), Identity 0x14.15 (the listing) and Authz 0x12.31 (the OAuth Apps page), and Authz 0x12.32 (an account's own delete), Authz 0x12.21 and 0x12.33 (the GitHub Apps page), and Authz 0x12.34 (installations), with a stand-in
+# Tokens 0x11.6 (classic scopes), Identity 0x14.15 (the listing) and Authz 0x12.31 (the OAuth Apps page), and Authz 0x12.32 (an account's own delete), Authz 0x12.21 and 0x12.33 (the GitHub Apps page), and Authz 0x12.34 (installations), and Authz 0x12.37 with GRAFTYARD_MEMBERS on the sites (F62 group 9), with a stand-in
 # `graft-ops` (`OPS`) that answers `/mint` with a fake token, as tenantbed's does. `drive.mjs` seeds an org, two users and a collaborator through the edge's `/_bed/identity`, then
 # drives the private web API (`/_t/ui/`) as the pages do and checks every answer (see its header). Exits 1 on any other.
 #   bash tests/signinbed/run.sh            # build site and edge, serve, drive, stop
@@ -41,7 +41,9 @@ d = edit(d, "    return env[`EDGE${n}`].fetch(req);\n",
          "return env[`EDGE${n}`].fetch(new Request(url, req)); }\n    return env[`EDGE${n}`].fetch(req);\n")
 open(f"{b}/driver.mjs", "w").write(d)
 r = open(f"{cw}/run.sh").read()
-r = edit(r, '32.12,32.14,18.3"', '32.12,32.14,18.3,17.2,18.19,20.7,32.29,20.13,17.6,20.15,18.31,18.32,18.21,18.33,18.34"')
+r = edit(r, '32.12,32.14,18.3"', '32.12,32.14,18.3,17.2,18.19,20.7,32.29,20.13,17.6,20.15,18.31,18.32,18.21,18.33,18.34,18.37"')
+# F62 group 9: the sites run the `Members` consumer (`workers/site/src/members.rs`), as a site day sets it.
+r = edit(r, '"vars": {"SITE_ID": str(me),', '"vars": {"SITE_ID": str(me), "GRAFTYARD_MEMBERS": "1",')
 json.dump({"name": "sb-ops", "main": f"{b}/ops.mjs", "compatibility_date": "2026-10-01"}, open(f"{b}/w-ops.json", "w"))
 r = edit(r, '        "r2_buckets": buckets,\n    }, open(f"{b}/w-edge{n}.json", "w"))',
          '        "r2_buckets": buckets, "services": [{"binding": "OPS", "service": "sb-ops"}],\n'

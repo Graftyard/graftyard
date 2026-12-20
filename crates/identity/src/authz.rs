@@ -37,7 +37,7 @@ use crate::{
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
     AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28, AUTHZ_FORMAT_V29, AUTHZ_FORMAT_V30,
-    AUTHZ_FORMAT_V31, AUTHZ_FORMAT_V32, AUTHZ_FORMAT_V33, AUTHZ_FORMAT_V34,
+    AUTHZ_FORMAT_V31, AUTHZ_FORMAT_V32, AUTHZ_FORMAT_V33, AUTHZ_FORMAT_V34, AUTHZ_FORMAT_V37,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -339,6 +339,17 @@ pub enum AuthzEvent {
     /// F404 (format 0x12.35): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
     /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
     Archived(graftyard_fold::LogArchived),
+    // ---- F62 group 9, format 37 ----
+    /// On a user's own chain: the user's role in `org` (`None` once it left), which the `Members` consumer copies from
+    /// the org's `Member` rows (`decisions/DECISIONS.md`, "`memberships`").
+    Membership {
+        org: AccountId,
+        role: Option<OrgRole>,
+    },
+    /// On an org's chain: the `Members` consumer's cursor. Every entry through it has had its memberships copied.
+    MembersCursor {
+        through: Index,
+    },
 }
 
 /// An account's tombstone (`AuthzEvent::Deleted`).
@@ -612,6 +623,15 @@ impl Record for AuthzEvent {
                 e.u8(38);
                 a.encode(e.0);
             }
+            AuthzEvent::Membership { org, role } => {
+                e.u8(39);
+                enc::account(&mut e, *org);
+                e.option(role.as_ref(), |e, r| e.u8(*r as u8));
+            }
+            AuthzEvent::MembersCursor { through } => {
+                e.u8(40);
+                e.u64(through.0);
+            }
         }
     }
 }
@@ -820,6 +840,30 @@ pub fn sole_admin_of_requiring(a: &AuthzFold, user: AccountId) -> bool {
         && a.members.values().filter(|r| **r == OrgRole::Admin).count() == 1
 }
 
+/// F62 group 9 (format 0x12.37), the trailing part of `apps::AppPages`: on a user's chain the orgs it belongs to with
+/// its role, and on an org's chain the `Members` consumer's cursor (`decisions/DECISIONS.md`, "`memberships`").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberRows {
+    pub orgs: BTreeMap<AccountId, OrgRole>,
+    pub cursor: Index,
+}
+
+impl MemberRows {
+    fn write(&mut self, ev: &AuthzEvent) {
+        match ev {
+            AuthzEvent::Membership { org, role: Some(r) } => {
+                self.orgs.insert(*org, *r);
+            }
+            AuthzEvent::Membership { org, role: None } => {
+                self.orgs.remove(org);
+            }
+            // Never back: two cursor commands in one entry leave the later of the two.
+            AuthzEvent::MembersCursor { through } => self.cursor = self.cursor.max(*through),
+            _ => {}
+        }
+    }
+}
+
 impl ActionsRows {
     fn write(&mut self, ev: &AuthzEvent) {
         match ev {
@@ -915,6 +959,9 @@ impl ActionsRows {
             }
             AuthzEvent::App { app, record: None } => {
                 self.more.more.more.more.more.more.more.more.more.more.more.more.more.more.apps.remove(app);
+            }
+            AuthzEvent::Membership { .. } | AuthzEvent::MembersCursor { .. } => {
+                self.more.more.more.more.more.more.more.more.more.more.more.more.more.more.more.write(ev);
             }
             _ => {}
         }
@@ -1158,6 +1205,10 @@ pub trait AuthzRead {
     /// F62 group 6: the owner's GitHub App pages (`apps::AppPages`).
     fn app_pages(&self) -> &apps::AppPages {
         &self.oauth_pages().more
+    }
+    /// F62 group 9: the orgs a user belongs to, and an org's `Members` cursor (`MemberRows`).
+    fn member_rows(&self) -> &MemberRows {
+        &self.app_pages().more
     }
     /// The key of a `Deleted` name entry holding `repo`, and its `retain_until`.
     fn deleted_name(&self, repo: RepoId) -> Option<(RepoNameKey, Timestamp)>;
@@ -1405,7 +1456,9 @@ where
         | AuthzEvent::SmimeRoot(_)
         | AuthzEvent::DeletedRepo { .. }
         | AuthzEvent::OAuthPage { .. }
-        | AuthzEvent::AppPage { .. } => {}
+        | AuthzEvent::AppPage { .. }
+        | AuthzEvent::Membership { .. }
+        | AuthzEvent::MembersCursor { .. } => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
         // F404: kept beside the log (`archive_keys`), not in the fold.
         AuthzEvent::Archived(_) => {}
@@ -1620,6 +1673,8 @@ impl Scratch for AuthzScratch<'_> {
                 | AuthzEvent::OAuthApp { record: None, .. }
                 | AuthzEvent::AppPage { .. }
                 | AuthzEvent::App { record: None, .. }
+                | AuthzEvent::Membership { .. }
+                | AuthzEvent::MembersCursor { .. }
         ) {
             self.actions.to_mut().write(ev);
         }
@@ -1712,6 +1767,11 @@ impl Scratch for AuthzScratch<'_> {
             }
             AuthzEvent::AppPage { .. } if self.format.is_some_and(|f| f < AUTHZ_FORMAT_V33) => {
                 Err("AppPage before format 0x12.33".into())
+            }
+            AuthzEvent::Membership { .. } | AuthzEvent::MembersCursor { .. }
+                if self.format.is_some_and(|f| f < AUTHZ_FORMAT_V37) =>
+            {
+                Err("a membership row before format 0x12.37".into())
             }
             AuthzEvent::AppPage { app, .. } if self.app(*app).is_none() => {
                 Err(format!("{app:?} has no App record").into())
@@ -2247,6 +2307,18 @@ pub enum AuthzOp {
         row: InstallationRow,
         app_owner: AccountId,
     },
+    // ---- F62 group 9, format 37 ----
+    /// The `Members` consumer's copy of the user's role in `org` (`None` once it left) onto the user's own chain. Only
+    /// the operator sends it, and only on a user's chain: `NotOpened` on a chain never opened, which the consumer skips,
+    /// and `BadRecord` on any other kind's. A row it already holds is no event.
+    SetMembership {
+        org: AccountId,
+        role: Option<OrgRole>,
+    },
+    /// The `Members` consumer's cursor on an org's chain. Only the operator sends it, and it never moves back.
+    MembersCursor {
+        through: Index,
+    },
 }
 
 /// The reason a self-service delete's tombstone records.
@@ -2685,6 +2757,15 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
             enc::db(&mut e, id.0);
             installation_row(&mut e, row);
             enc::account(&mut e, *app_owner);
+        }
+        AuthzOp::SetMembership { org, role } => {
+            e.u8(67);
+            enc::account(&mut e, *org);
+            e.option(role.as_ref(), |e, r| e.u8(*r as u8));
+        }
+        AuthzOp::MembersCursor { through } => {
+            e.u8(68);
+            e.u64(through.0);
         }
     }
 }
@@ -3213,7 +3294,11 @@ impl AuthzCmd {
         }
         let next = NameEpoch(s.epoch.0 + 1);
         match &self.op {
-            AuthzOp::Open { .. } | AuthzOp::AuditCursor { .. } | AuthzOp::CreateForkPending(_) => {
+            AuthzOp::Open { .. }
+            | AuthzOp::AuditCursor { .. }
+            | AuthzOp::CreateForkPending(_)
+            | AuthzOp::SetMembership { .. }
+            | AuthzOp::MembersCursor { .. } => {
                 unreachable!("handled above")
             }
             AuthzOp::FreeingDeleted(_) => {
@@ -3970,6 +4055,7 @@ impl Command for AuthzCmd {
             AuthzOp::DeleteOwnAccount { .. } => AUTHZ_FORMAT_V32,
             AuthzOp::PutAppPage { .. } => AUTHZ_FORMAT_V33,
             AuthzOp::InstallApp { .. } => AUTHZ_FORMAT_V34,
+            AuthzOp::SetMembership { .. } | AuthzOp::MembersCursor { .. } => AUTHZ_FORMAT_V37,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,
@@ -4090,6 +4176,29 @@ impl AuthzCmd {
                 return Ok((SmallVec::new(), AuthzOut::Done));
             }
             return Ok((smallvec![AuthzEvent::AuditCursor { through: *through }], AuthzOut::Done));
+        }
+        match &self.op {
+            AuthzOp::SetMembership { .. } | AuthzOp::MembersCursor { .. } if !self.cred.is_operator() => {
+                return Err(AuthzErr::Forbidden);
+            }
+            AuthzOp::SetMembership { org, role } => {
+                match s.opened() {
+                    None => return Err(AuthzErr::NotOpened),
+                    Some(AccountKind::User) if s.owner() != Some(*org) => {}
+                    Some(_) => return Err(AuthzErr::BadRecord),
+                }
+                if s.member_rows().orgs.get(org) == role.as_ref() {
+                    return Ok((SmallVec::new(), AuthzOut::Done));
+                }
+                return Ok((smallvec![AuthzEvent::Membership { org: *org, role: *role }], AuthzOut::Done));
+            }
+            AuthzOp::MembersCursor { through } => {
+                if *through <= s.member_rows().cursor {
+                    return Ok((SmallVec::new(), AuthzOut::Done));
+                }
+                return Ok((smallvec![AuthzEvent::MembersCursor { through: *through }], AuthzOut::Done));
+            }
+            _ => {}
         }
         self.check_claim(s, deps)?;
         self.check_install(s, deps)?;

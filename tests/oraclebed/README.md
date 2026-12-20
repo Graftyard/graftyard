@@ -16,11 +16,11 @@ in about 2 minutes, and the oracles take about 7 minutes more.
 | --- | --- | --- |
 | clients | 29 pass, 0 fail | |
 | `t/` | 413 pass, 14 fail, 97 n/a, 8 skip | The 14 M1-WP6 left as harness limits or tests that follow an n/a test: t5539 #3, t5541 #29, #35 and #36, t5550's 8 dumb-HTTP followers, and t5551 #5 (response headers) and #16. None is new |
-| gh | 41 ok, 0 fail | `gh repo list`, `repo list ob --visibility public` and `api users/ob/repos` (F62 group 8), `gh issue close -r "not planned"`, `reopen`, `gh pr close` and `reopen` (F371), and `repos/{o}/{r}/readme` (F372), beside `release list`, `issue lock`, `unlock`, `comment --edit-last` and `issue list -m` (F166, F152 to F154) |
+| gh | 43 ok, 0 fail | `api user/orgs` and `api user/repos` (F62 group 9), `gh repo list`, `repo list ob --visibility public` and `api users/ob/repos` (F62 group 8), `gh issue close -r "not planned"`, `reopen`, `gh pr close` and `reopen` (F371), and `repos/{o}/{r}/readme` (F372), beside `release list`, `issue lock`, `unlock`, `comment --edit-last` and `issue list -m` (F166, F152 to F154) |
 | Octokit | 21 ok, 0 fail | `paginate repos.listForUser` one per page (F62 group 8), `getContent` of a file and of the root, `getBranch`, `getReadme`, and a file created, updated and deleted through contents (F372) |
 | Terraform | init, apply, a clean plan and destroy | `github_repository_file` beside the label and the issue (F372) |
-| ssh | 14 ok, 0 fail | G32's deploy keys: `gh repo deploy-key add`, `list` and `delete`, then git over a local `graft-sshd` (below). With v0 fetch since: 17 ok, 0 fail, run alone (`ONLY=ssh`) |
-| validate.py | 97 cases, 0 fail | 47 REST and 50 GraphQL cases from 187 exchanges over 70 routes, gh's `RepositoryList` and `users/{username}/repos` among them, against `ghes-3.22.json` and the SDL, the `deploy-key` replies among them |
+| ssh | 17 ok, 0 fail | G32's deploy keys: `gh repo deploy-key add`, `list` and `delete`, then git over a local `graft-sshd` (below), and v0 fetch |
+| validate.py | 99 cases, 0 fail | 49 REST and 50 GraphQL cases from 189 exchanges over 72 routes, gh's `RepositoryList`, `users/{username}/repos`, `user/orgs` and `user/repos` among them, against `ghes-3.22.json` and the SDL, the `deploy-key` replies among them |
 | L0-11 byte diff | 208 replies, 0 differ | |
 | wasm traps | 0 | |
 

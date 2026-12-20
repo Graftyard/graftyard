@@ -49,6 +49,10 @@
 //   6l. F62 group 8: GET /orgs/sorg/repos lists the private `priv` to an admin with a factor and to no member the
 //      org's two-factor rule holds out, outsider or anonymous caller; a user's list is public only; GraphQL's
 //      `repositoryOwner` answers the same, and null for an unknown login;
+//   6m. F62 group 9: GET /user/orgs lists sorg to smember (401 anonymously); GET /user/repos lists sorg's private repo
+//      by affiliation (none for `owner` alone, 422 for `type` with `visibility`); soutsider, added through PUT
+//      /orgs/sorg/memberships as a plain member, lists sorg within 10 s and only its own repository (sorg sets no base
+//      permission), and after DELETE no org;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -885,6 +889,53 @@ const conn = (r) => r.json?.data?.repositoryOwner?.repositories;
 check(conn(gqAdmin)?.totalCount === 1 && conn(gqAdmin)?.nodes?.[0]?.nameWithOwner === "sorg/priv"
   && conn(gqOutsider)?.totalCount === 0 && gqNone.status === 200 && gqNone.json?.data?.repositoryOwner === null,
   `repositoryOwner(sorg): admin ${conn(gqAdmin)?.totalCount}, outsider ${conn(gqOutsider)?.totalCount}; an unknown login ${JSON.stringify(gqNone.json?.data)}`);
+
+// ---- 6m. F62 group 9: /user/orgs and /user/repos ----
+// smember is an admin of sorg (section 6) with a factor, so it reads `priv`. sorg's admin adds soutsider, given a factor
+// again because sorg requires one, through the REST membership route: the Members consumer copies each change to the
+// member's own chain within seconds, and once it is removed the org's fold no longer names it. sorg sets no base
+// permission, so a plain member reads none of its private repositories, as on GHES.
+const orgsOf = async (pat) => {
+  const r = await http("GET", "/api/v3/user/orgs", { pat });
+  return Array.isArray(r.json) ? r.json.map((o) => o.login).join(",") : `${r.status}`;
+};
+const reposOf = async (pat, q = "") => {
+  const r = await http("GET", `/api/v3/user/repos${q}`, { pat });
+  return Array.isArray(r.json) ? r.json.map((x) => x.full_name).join(",") : `${r.status}`;
+};
+const until = async (f, want) => {
+  let got;
+  for (let i = 0; i < 20; i++) {
+    got = await f();
+    if (got === want) return got;
+    await sleep(500);
+  }
+  return got;
+};
+const outTotp2 = await addTotp(sessionOf(await ui("POST", "login/session", { body: { login: "soutsider", password: NEWPW } })));
+const uoAnon = await http("GET", "/api/v3/user/orgs");
+const uoMember = await until(() => orgsOf(pats[MEMBER]), "sorg");
+const urMember = await reposOf(pats[MEMBER], "?affiliation=owner%2Corganization_member");
+const urOwnerOnly = await reposOf(pats[MEMBER], "?affiliation=owner");
+const urBad = await http("GET", "/api/v3/user/repos?type=owner&visibility=public", { pat: pats[MEMBER] });
+check(uoAnon.status === 401 && uoMember === "sorg" && urMember === "sorg/priv" && urOwnerOnly === ""
+  && urBad.status === 422,
+  `smember: /user/orgs anonymous ${uoAnon.status}, [${uoMember}]; /user/repos [${urMember}], owner only [${urOwnerOnly}], type with visibility ${urBad.status}`);
+const t0 = Date.now();
+const added = await http("PUT", "/api/v3/orgs/sorg/memberships/soutsider", { pat: pats[MEMBER], body: { role: "member" } });
+const uoAdded = await until(() => orgsOf(pats[OUTSIDER]), "sorg");
+const tAdded = Date.now() - t0;
+const urOutsider = await reposOf(pats[OUTSIDER]);
+check(outTotp2.r.status === 200 && added.status === 200 && uoAdded === "sorg" && tAdded < 10_000
+  && urOutsider === "soutsider/mine",
+  `soutsider added: ${added.status}, /user/orgs [${uoAdded}] after ${tAdded} ms, /user/repos [${urOutsider}]`);
+const left = await http("DELETE", "/api/v3/orgs/sorg/memberships/soutsider", { pat: pats[MEMBER] });
+const uoLeft = await orgsOf(pats[OUTSIDER]);
+await sleep(11_000); // past READ_CACHE, so the org's fold the list reads again is the new one
+const uoLeftLater = await orgsOf(pats[OUTSIDER]);
+const urLeft = await reposOf(pats[OUTSIDER]);
+check(left.status === 204 && uoLeftLater === "" && urLeft === "soutsider/mine",
+  `soutsider removed: ${left.status}, /user/orgs at once [${uoLeft}], after READ_CACHE [${uoLeftLater}], /user/repos [${urLeft}]`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });
