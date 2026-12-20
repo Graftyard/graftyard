@@ -105,6 +105,77 @@ Commands 9 and 10 need the account API on Ben's machine for that run: a short-li
 the dashboard and deleted after, or the thread holds the customer key for those minutes. **That choice is Ben's**
 (`m8-wp9-ben-steps.md`).
 
+## Step 2's sealed settings
+
+The seal makes every variable and binding below final (`docs/admin-guide.md`, "What the seal checks, and what you
+must choose before it"; F337). Each one is set where a document promises what it turns on, and left off only where no
+document promises it.
+
+| Setting | Script | Value | Why |
+| --- | --- | --- | --- |
+| `GRAFTYARD_INLINE_GC` | sites | `1` | SHARED's Retention row and the privacy policy promise force-pushed-away objects are deleted; F230 holds only with it |
+| `GRAFTYARD_ARTIFACTS` | edge | `1` | The user guide keeps artifacts 90 days and serves `upload-artifact@v4` through the pin map; SHARED's `actions-artifacts` is T0 (v3) and T1 (v4) |
+| `GRAFTYARD_ARTIFACTS_V4` | sites | `1` | The same v4 promise: without it no job message names `ResultsServiceUrl`, and only beside the edge's `GRAFTYARD_ARTIFACTS` |
+| `GRAFTYARD_MIGRATIONS` | edge | `1` | `docs/ghes-migration.md` offers the REST migrations export and says it must be set before the seal; off, it can never be offered |
+| `PLAN` | edge | `pro` | `graftyard.dev` is a Pro zone (100 MB body limit) |
+| `EDGE_CAP_BYTES` | edge | `90000000` | The user guide and `docs/runbook-413.md` promise 90 MB on Pro; `deploy-edge.mjs` sets 80 MB unless overridden |
+| `SSH_CAP_BYTES` | edge | unset (2 GB) | The user guide promises 2 GB over SSH unless set; step 4's 150 MB push fits |
+| `--web` | edge | `web/dist/client` | The user guide's sign-in, settings and web pages; without it every web page is 404 |
+| `slots` | ops | `DEPLOY_TOKEN`, `READ_TOKEN`, `MINT_WRAP_KEY` | The admin guide's Rotation runbook rotates these three only if both slots are bound before the seal |
+| `SECRETS_WRAP_KEY_B` | ops | `graft-prod-wrap-key-b`, current slot 0 | The Rotation runbook's `SecretsWrapKey` row writes the idle slot, so slot B must be bound |
+| `PAGES`, `TRAFFIC`, `PAGER_DEST`, `vault_status` | sites, edge, front, ops | `graft_prod_pages`, `graft_prod_traffic` | The admin guide's paging section and LR-5's pages |
+| `SLO_STREAM` | edge | `graft_prod_slo` | `docs/legal/sla.md` and the admin guide read bad minutes with `graftyard slo query`; LR-7 (M8-WP7) reads production's stream |
+| `--oidc` | sites | `<store>/graft-prod-` | The user guide serves cloud OIDC tokens from `/_services/token`; the binding is final once sealed |
+| `--ssh` | sites, edge | the store's `SSH_HOST_KEY_A` and `_B` | `ssh.graftyard.dev` moves here in step 4 |
+| `SHARD_INSTANCE`, `SHARD_WARM_HOURS` | sites | unset (`standard-2`, 1 h) | The cost plan's 50-developer tier; no document promises a warm shard |
+| `--email` | sites, edge | Ben's choice | The user guide and privacy policy promise mail only "if your install has email turned on" |
+| `AUDIT_STREAM` | sites | unset | No document promises a customer an audit stream; the privacy policy's Basin row has no retention yet (a decision for Ben) |
+| `RATE_LIMITS`, `PUSH_CAPS`, `MANAGED` | edge | unset | SHARED: GHES rate limits are off by default in self-hosted; push caps and managed rules are managed mode's |
+| `graft-mcp`, `GRAFTYARD_INSIGHTS` | front, sites | off | The user guide's MCP line says "if the install runs it"; agents stay off at launch |
+
+The thread runs these with `STORE` (the account's one Secrets Store), `GIT_IMG` and `SSH_IMG` (the digest-pinned
+images from step 1), and `RSP` (the run-service public key, hex). `hostkeys.json` is graft-m3f's edge `SSH_HOST_KEYS`
+verbatim (`tests/m8/wp2/m3fstate.sh`), so the edge announces the same slots.
+
+```bash
+# Sites (README step 4; again with --ops graft-prod-ops after graft-ops exists)
+node workers/site/deploy.mjs sites.json --anchor install.toml --image "$GIT_IMG" \
+  --export-bucket graft-prod-export --var GRAFTYARD_HOST=git.graftyard.dev \
+  --run-key "$STORE/graft-prod-run-service-key" --pages graft_prod_pages \
+  --ssh "$STORE" --ssh-image "$SSH_IMG" --edge graft-prod-edge --oidc "$STORE/graft-prod-" \
+  --var GRAFTYARD_INLINE_GC=1 --var GRAFTYARD_ARTIFACTS_V4=1
+# Edge (README step 5's last deploy; again with --ops graft-prod-ops)
+node tests/m1/integ/deploy-edge.mjs sites.json graft-prod-edge --anchor install.toml \
+  --genesis-signed genesis.signed --ssh hostkeys.json --var HOST=git.graftyard.dev --var RUN_SERVICE_PUBLIC="$RSP" \
+  --var PLAN=pro --var EDGE_CAP_BYTES=90000000 --var GRAFTYARD_ARTIFACTS=1 --var GRAFTYARD_MIGRATIONS=1 \
+  --export-bucket graft-prod-export --pages graft_prod_pages --traffic graft_prod_traffic \
+  --slo-stream "$(cat slo-stream.id)" --web web/dist/client
+# graft-ops: both SecretsWrapKey slots bound, slot 0 current
+node workers/ops/deploy.mjs graft-prod-ops "$STORE" graft-prod-mint-key graft-prod-wrap-key-a graft-prod-wrap-key-b 0 \
+  --executor executor.json
+```
+
+`executor.json` adds, beside README step 6's fields:
+
+```json
+"pages": "graft_prod_pages", "pager_dest": "PAGER_DEST", "traffic": "graft_prod_traffic",
+"vault_status": {"url": "<command 9's URL>", "token": "graft-prod-vault-status-token"},
+"slots": {"DEPLOY_TOKEN": ["graft-prod-deploy-token", "graft-prod-deploy-token-1"],
+          "READ_TOKEN": ["graft-prod-read-token", "graft-prod-read-token-1"],
+          "MINT_WRAP_KEY": ["graft-prod-mint-key", "graft-prod-mint-key-1"]}
+```
+
+Slot 1 of the deploy token, read token and mint key holds a placeholder until a `Rotate` writes a real value: only a
+`Rotate`'s probe reads an idle slot, and it pages rather than switch to a value that does not work
+(`workers/ops/src/exec.rs`, `slot_value`) [code read]. `graft-prod-wrap-key-b` is a real key (`{"slot": 1, "key": ...}`),
+because `/wrap` and `/unwrap` parse both bound slots (`wrap_keys`). The SLO stream, its R2 Data Catalog sink and its
+pipeline are created as `tests/m7/wp12/gcon.sh` creates m2b's, named `graft_prod_slo`, `graft_prod_slo_sink` and
+`graft_prod_slo_pipe`, into bucket `graft-prod-slo`; `slo-stream.id` holds the stream's id. Before the site deploy,
+`node deploy/actions-oidc/oidckey.mjs "$STORE" A --sites sites.json --prefix graft-prod-`, then `B --active A`, write
+both `ActionsOidcKey` slots; step 7's `oidc bic-rule` and `oidc check` run after the host cutover (step 4). v4
+artifacts by tag also need the `graftyard-actions` org with the forks pushed (`tests/m4/wp3/bf76/build-forks.sh`), a
+step after the seal that changes no setting.
+
 ## Masked-dialog secrets
 
 The thread opens one masked dialog per name, and never prints a value.
@@ -118,8 +189,9 @@ The thread opens one masked dialog per name, and never prints a value.
 | `GRAFT_PROD_ADMIN_PAT` | Command 7's `admin.pat` | Step 2's smoke push, clone and PR |
 
 The thread draws and stores the rest itself, each in the account's one Secrets Store from a 0600 file on stdin:
-`graft-prod-run-service-key`, `graft-prod-deploy-token`, `graft-prod-read-token`, `graft-prod-wrap-key-a` and
-`graft-prod-mint-key`. `genesis` writes `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`.
+`graft-prod-run-service-key`, `graft-prod-deploy-token`, `graft-prod-read-token`, `graft-prod-wrap-key-a`,
+`graft-prod-wrap-key-b`, `graft-prod-mint-key`, the three idle slots `graft-prod-deploy-token-1`,
+`graft-prod-read-token-1` and `graft-prod-mint-key-1`, and `oidckey.mjs`'s `graft-prod-ACTIONS_OIDC_KEY_A` and `_B`. `genesis` writes `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`.
 
 ## Names
 
