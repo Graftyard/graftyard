@@ -138,7 +138,9 @@ document promises it.
 | `--email` | sites, edge | `email.json` (`EMAIL_REPLY_KEY`), `GRAFTYARD_MAIL_FROM=notifications@mail.graftyard.dev`, `GRAFTYARD_REPLY_DOMAIN=reply.graftyard.dev` | The lead's decision (2026-12-20): FRAME's "transactional email in Milestone 7" asked for it, BF-80 and BF-81 passed, Email Sending is already in "Stack", and left off the sealed install would lose signup verification, password reset and notifications for good |
 | `AUDIT_STREAM` | sites | unset | No document promises a customer an audit stream; the privacy policy's Basin row has no retention yet (a decision for Ben) |
 | `RATE_LIMITS`, `PUSH_CAPS`, `MANAGED` | edge | unset | SHARED: GHES rate limits are off by default in self-hosted; push caps and managed rules are managed mode's |
-| `graft-mcp`, `GRAFTYARD_INSIGHTS` | front, sites | off | The user guide's MCP line says "if the install runs it"; agents stay off at launch |
+| `graft-mcp` | front | off | The user guide's MCP line says "if the install runs it"; agents stay off at launch |
+| `--insights`, `--insights-b`, `--edge-origin` | sites | `$STORE/graft-prod-INSIGHTS_APP_KEY_A`, `graft-prod-INSIGHTS_APP_KEY_B`, `https://git.graftyard.dev` | Both `InsightsAppKey` slots bound, so `graftyard apps rotate` (M8-WP12) can rotate the key after the seal: the consumer signs with the `Release` view's slot (`workers/site/src/insights.rs`, `app_jwt`). `--insights-b` needs `--insights`, which also sets `GRAFTYARD_INSIGHTS=1`, `GRAFTYARD_EDGE_ORIGIN` and the `global_fetch_strictly_public` flag. The consumer turns on from command 11 either way (32.48, in R0's `formats.txt`), and it moves a repository's cursor without a call until `graftyard-insights` is registered and installed there. No repository exists before command 11, so the variable sends no 32.48 command early |
+| `slots` `INSIGHTS_APP_KEY` | ops | `graft-prod-INSIGHTS_APP_KEY_A`, `graft-prod-INSIGHTS_APP_KEY_B` | A `Rotate { InsightsAppKey }` probe reads the new slot through `graft-ops`' `INSIGHTS_APP_KEY_1` and checks the App lists it (`workers/ops/src/exec.rs`, `slot_value`); without the binding the rotation cannot pass its probe |
 | `GRAFTYARD_OIDC_CLAIMS` (BF-73) and the other format-tied switches | sites | unset, on from command 11 | Each is on once the `Release` view holds its formats (`decisions/DECISIONS.md`, "`flags-follow-enabled`"; `workers/site/src/actions.rs`, `oidc_claims`, needs 21.8, which R0's `formats.txt` lists). Command 11 enables 21.8, so every run after it records its actor (`RunActor`) for F415's run lists and tokens, and the edge's dispatch names the actor from its own view (F247). Set to `1` at install, a site would send 0x15.8 before command 11 enables it, which SHARED's rule 2 forbids. No run starts before command 11 |
 
 The thread runs these with `STORE` (the account's one Secrets Store), `GIT_IMG` and `SSH_IMG` (the digest-pinned
@@ -153,7 +155,9 @@ node workers/site/deploy.mjs sites.json --anchor install.toml --image "$GIT_IMG"
   --ssh "$STORE" --ssh-image "$SSH_IMG" --edge graft-prod-edge --oidc "$STORE/graft-prod-" \
   --var GRAFTYARD_INLINE_GC=1 --var GRAFTYARD_ARTIFACTS_V4=1 \
   --email email.json --var GRAFTYARD_MAIL_FROM=notifications@mail.graftyard.dev \
-  --var GRAFTYARD_REPLY_DOMAIN=reply.graftyard.dev
+  --var GRAFTYARD_REPLY_DOMAIN=reply.graftyard.dev \
+  --insights "$STORE/graft-prod-INSIGHTS_APP_KEY_A" --insights-b graft-prod-INSIGHTS_APP_KEY_B \
+  --edge-origin https://git.graftyard.dev
 # Edge (README step 5's last deploy; again with --ops graft-prod-ops)
 node tests/m1/integ/deploy-edge.mjs sites.json graft-prod-edge --anchor install.toml \
   --genesis-signed genesis.signed --ssh hostkeys.json --var HOST=git.graftyard.dev --var RUN_SERVICE_PUBLIC="$RSP" \
@@ -173,8 +177,17 @@ node workers/ops/deploy.mjs graft-prod-ops "$STORE" graft-prod-mint-key graft-pr
 "vault_status": {"url": "<command 9's URL>", "token": "graft-prod-vault-status-token"},
 "slots": {"DEPLOY_TOKEN": ["graft-prod-deploy-token", "graft-prod-deploy-token-1"],
           "READ_TOKEN": ["graft-prod-read-token", "graft-prod-read-token-1"],
-          "MINT_WRAP_KEY": ["graft-prod-mint-key", "graft-prod-mint-key-1"]}
+          "MINT_WRAP_KEY": ["graft-prod-mint-key", "graft-prod-mint-key-1"],
+          "INSIGHTS_APP_KEY": ["graft-prod-INSIGHTS_APP_KEY_A", "graft-prod-INSIGHTS_APP_KEY_B"]}
 ```
+
+Before the first site deploy, the thread runs `graftyard apps init --host git.graftyard.dev --store "$STORE"
+--secret-prefix graft-prod- --out apps`, which writes the Apps' keys to the store, `graft-prod-INSIGHTS_APP_KEY_A`
+among them, and `apps/apps.json` (public halves only). It then writes `graft-prod-INSIGHTS_APP_KEY_B` as a placeholder:
+`apps rotate` needs `graftyard-insights`' App id, which its `ClaimSlug` answers only once the edge is up, after this
+deploy, and a binding to a missing secret may fail the deploy [unverified, `workers/site/deploy.mjs`]. The consumer
+signs with slot 0 until a `Rotate` switches it, and only that `Rotate`'s probe reads slot 1. The first rotation's `graftyard apps rotate --secret InsightsAppKey --slot 1 --store "$STORE" --app-id <id> --out apps` writes
+the real key over it.
 
 Slot 1 of the deploy token, read token and mint key holds a placeholder until a `Rotate` writes a real value: only a
 `Rotate`'s probe reads an idle slot, and it pages rather than switch to a value that does not work
@@ -258,7 +271,8 @@ The thread opens one masked dialog per name, and never prints a value.
 The thread draws and stores the rest itself, each in the account's one Secrets Store from a 0600 file on stdin:
 `graft-prod-run-service-key`, `graft-prod-deploy-token`, `graft-prod-read-token`, `graft-prod-wrap-key-a`,
 `graft-prod-wrap-key-b`, `graft-prod-mint-key`, the three idle slots `graft-prod-deploy-token-1`,
-`graft-prod-read-token-1` and `graft-prod-mint-key-1`, and `oidckey.mjs`'s `graft-prod-ACTIONS_OIDC_KEY_A` and `_B`. `genesis` writes `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`.
+`graft-prod-read-token-1` and `graft-prod-mint-key-1`, `apps init`'s keys under `graft-prod-` with the placeholder
+`graft-prod-INSIGHTS_APP_KEY_B`, and `oidckey.mjs`'s `graft-prod-ACTIONS_OIDC_KEY_A` and `_B`. `genesis` writes `graftyard-<install>-drain-0` and `graftyard-<install>-executor-0`.
 
 ## Names
 
