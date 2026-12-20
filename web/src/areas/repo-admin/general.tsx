@@ -23,9 +23,9 @@ import {
   TypedConfirm,
   useRepoPatch,
   type RepoParams,
+  type RepoPatch,
 } from "./kit";
-import { ui } from "./private-api";
-import { adminSettingsQuery, branchesQuery, topicsQuery } from "./queries";
+import { branchesQuery, topicsQuery } from "./queries";
 
 type FullRepo = Schemas["full-repository"];
 
@@ -317,23 +317,6 @@ export function TopicsEditor({ params }: { params: RepoParams }) {
 // ---- Features ----
 
 export function Features({ params }: { params: RepoParams }) {
-  const { data: repo } = useSuspenseQuery(repoQuery(params));
-  const key = repoQuery(params).queryKey;
-  const discussions = useMutation({
-    mutationFn: (on: boolean) =>
-      call(
-        ui.PATCH("/repos/{owner}/{repo}/admin-settings", {
-          params: { path: params },
-          body: { has_discussions: on },
-        }),
-      ),
-    onMutate: (on) => optimistic<FullRepo>(key, (old) => ({ ...old, has_discussions: on })),
-    onError: (e, _on, rollback) => {
-      rollback?.();
-      failed("Could not change discussions")(e);
-    },
-    onSettled: () => refetch(key),
-  });
   return (
     <div className="divide-y">
       <SettingRow
@@ -350,19 +333,6 @@ export function Features({ params }: { params: RepoParams }) {
         title="Wikis"
         description="Host documentation for the repository in a wiki."
         control={<RepoSwitch params={params} field="has_wiki" label="Wikis" />}
-      />
-      <SettingRow
-        title="Discussions"
-        description="A place for the community to ask questions and share ideas."
-        control={
-          <Switch
-            aria-label="Discussions"
-            data-setting="has_discussions"
-            checked={repo.has_discussions}
-            disabled={repo.archived}
-            onCheckedChange={(on) => discussions.mutate(on)}
-          />
-        }
       />
       <SettingRow
         title="Template repository"
@@ -435,9 +405,11 @@ export function PullRequestSettings({ params }: { params: RepoParams }) {
   const autoMerge = useMutation({
     mutationFn: (on: boolean) =>
       call(
-        ui.PATCH("/repos/{owner}/{repo}/admin-settings", {
+        // GHES 3.22's description leaves `allow_auto_merge` out of the update, which the edge
+        // takes as GitHub does.
+        api.PATCH("/repos/{owner}/{repo}", {
           params: { path: params },
-          body: { allow_auto_merge: on },
+          body: { allow_auto_merge: on } as RepoPatch,
         }),
       ),
     onMutate: (on) => optimistic<FullRepo>(key, (old) => ({ ...old, allow_auto_merge: on })),
@@ -594,61 +566,6 @@ function PresetSelect<P extends { id: string; label: string }>({
         ))}
       </NativeSelect>
     </label>
-  );
-}
-
-// ---- Archives: Git LFS ----
-
-export function LfsSetting({ params }: { params: RepoParams }) {
-  const { data: settings } = useSuspenseQuery({
-    ...adminSettingsQuery(params),
-    // While enabling runs in the background, poll until it settles.
-    refetchInterval: (q) => (q.state.data?.lfs === "enabling" ? 1000 : false),
-  });
-  const { data: repo } = useSuspenseQuery(repoQuery(params));
-  const key = adminSettingsQuery(params).queryKey;
-  const toggle = useMutation({
-    mutationFn: async (on: boolean) => {
-      const req = on
-        ? api.PUT("/repos/{owner}/{repo}/lfs", { params: { path: params } })
-        : api.DELETE("/repos/{owner}/{repo}/lfs", { params: { path: params } });
-      return call(req);
-    },
-    onMutate: (on) =>
-      optimistic<typeof settings>(key, (old) => ({ ...old, lfs: on ? "enabling" : "disabled" })),
-    onError: (e, _on, rollback) => {
-      rollback?.();
-      failed("Git LFS not changed")(e);
-    },
-    onSettled: () => refetch(key),
-  });
-  const mb = (settings.lfs_bytes / 1_048_576).toFixed(1);
-  return (
-    <SettingRow
-      title="Include Git LFS objects in archives"
-      description={
-        settings.lfs === "enabling"
-          ? "Turning on: moving stored objects into archives. This takes a few seconds."
-          : settings.lfs === "enabled"
-            ? `Source code archives include ${mb} MB of LFS objects.`
-            : "Source code archives contain LFS pointer files only."
-      }
-      control={
-        <div className="flex items-center gap-2">
-          {settings.lfs === "enabling" && (
-            <Badge variant="warning-light" data-testid="lfs-state">
-              Enabling
-            </Badge>
-          )}
-          <Switch
-            aria-label="Include Git LFS objects in archives"
-            checked={settings.lfs !== "disabled"}
-            disabled={settings.lfs === "enabling" || repo.archived}
-            onCheckedChange={(on) => toggle.mutate(on)}
-          />
-        </div>
-      }
-    />
   );
 }
 

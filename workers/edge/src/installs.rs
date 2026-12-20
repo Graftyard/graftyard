@@ -312,6 +312,34 @@ async fn caller(
     Ok(Ok((who, me.0, app)))
 }
 
+/// `GET /_t/ui/repos/{o}/{r}/installations` (F62): the owner's installations that reach `repo` (all repositories, or
+/// selected with it), as GHES's `installation`, in id order, from the owner's `Authz` fold `authz` the read already
+/// holds; the Actions App's own row is left out, as GitHub lists no installation for it. GHES 3.22's REST lists only
+/// the installation of the authenticated App on a repository.
+pub(crate) async fn repo_installations(c: &Ctx<'_>, owner: AccountId, authz: &AuthzFold, repo: RepoId) -> Reply {
+    let mut items = Vec::new();
+    for (id, st) in &authz.more.installations {
+        let Some(row) = st.row.as_ref() else { continue };
+        if graftyard_identity::stateless::is_actions_installation(*id) {
+            continue;
+        }
+        let reaches = match &row.repos {
+            graftyard_identity::RepoScope::All => true,
+            graftyard_identity::RepoScope::Selected(ids) => ids.contains(&repo),
+        };
+        if !reaches {
+            continue;
+        }
+        let Ok(Some((app_owner, app))) = crate::ident::app_record(c, row.app).await else { continue };
+        let f = Found { id: *id, owner, fold: authz.clone(), row: row.clone(), since: st.not_before, app_owner, app };
+        match render(c, &f).await {
+            Ok(v) => items.push(v),
+            Err(r) => return r,
+        }
+    }
+    Reply::json(200, Value::Array(items))
+}
+
 /// `GET /user/installations`: `{total_count, installations}`, in id order.
 async fn list(c: &Ctx<'_>, req: &Request, query: &str) -> Result<Answer> {
     let (_, me, only) = match caller(c, req, DOC_LIST).await? {

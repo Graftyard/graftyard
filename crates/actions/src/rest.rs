@@ -196,6 +196,51 @@ pub fn merge_steps(kept: &mut Vec<Value>, update: &Value) {
     kept.sort_by_key(|k| k["number"].as_u64());
 }
 
+/// `GET /_t/ui/repos/{o}/{r}/actions/runs/{id}/graph` (F62): each visible job of the run with the names of the jobs it
+/// `needs:`, in the order the run created them, as the run page draws its graph. GHES 3.22's REST lists a run's jobs
+/// but not their `needs`, which only the run's own `JobSpec`s keep.
+pub fn graph(jobs: &[JobRow]) -> Value {
+    let name = |id| jobs.iter().find(|j| j.spec.id == id).map(|j| &*j.spec.name);
+    let out: Vec<Value> = visible_jobs(jobs)
+        .map(|j| {
+            let needs: Vec<&str> = j.spec.needs.iter().filter_map(|n| name(*n)).collect();
+            json!({ "name": &*j.spec.name, "needs": needs, "job_id": j.spec.id.0.0,
+                "environment": j.spec.environment.as_deref() })
+        })
+        .collect();
+    json!({ "jobs": out })
+}
+
+/// `GET /_t/ui/repos/{o}/{r}/actions/workflows/{path}/source` (F62): a workflow file on the default branch, its `on:`
+/// events, and its `workflow_dispatch` inputs in file order, or `null` without that trigger, as the run-workflow form
+/// reads them. GHES 3.22's `workflow` names the file but not its triggers or inputs. An input's fields are the parser's
+/// (`crate::workflow`), so a type the parser does not know reads as `string`.
+pub fn workflow_source(path: &str, src: &str) -> Value {
+    let parsed = crate::workflow::parse(path, src);
+    let events = parsed.workflow.events.clone().unwrap_or_default();
+    let dispatch = events.get("workflow_dispatch").map(|d| {
+        let inputs = d["inputs"].as_object().cloned().unwrap_or_default();
+        let order = crate::workflow::dispatch_input_order(src);
+        let mut names: Vec<&String> = inputs.keys().collect();
+        names.sort_by_key(|n| order.iter().position(|o| o == *n).unwrap_or(usize::MAX));
+        let out: Vec<Value> = names
+            .into_iter()
+            .map(|n| {
+                let mut input = inputs[n].clone();
+                for (k, v) in [("description", json!("")), ("required", json!(false))] {
+                    input.as_object_mut().map(|o| o.entry(k).or_insert(v));
+                }
+                if input.get("type").is_none() {
+                    input["type"] = json!("string");
+                }
+                json!({ "name": n, "input": input })
+            })
+            .collect();
+        Value::Array(out)
+    });
+    json!({ "path": path, "events": events.keys().collect::<Vec<_>>(), "dispatch": dispatch, "source": src })
+}
+
 /// The runner's millisecond timestamps to the second, as GitHub renders times (`graftyard_wire::time`).
 fn trim_ms(t: &str) -> String {
     match t.split_once('.') {
@@ -378,5 +423,45 @@ mod tests {
             std::fs::write(format!("{dir}/secrets-wait-job.rest.json"), serde_json::to_vec_pretty(&v).unwrap())
                 .unwrap();
         }
+    }
+
+    /// F62's run graph: `needs` named by each job's name, and a held job's absence; and the run-workflow form's
+    /// inputs in the order the file writes them, which the parser's map does not keep.
+    #[test]
+    fn the_graph_names_needs_and_the_source_keeps_input_order() {
+        let mut build = row(1, JobState::InProgress { runner: RunnerId(DbId(5)), lease_until: Timestamp(1) });
+        build.spec.name = "build".into();
+        let mut test = row(2, JobState::Pending { needs: Default::default() });
+        test.spec.name = "test (linux)".into();
+        test.spec.needs = [JobId(DbId(1))].into_iter().collect();
+        let mut deploy = row(3, JobState::Pending { needs: Default::default() });
+        deploy.spec.name = "deploy".into();
+        deploy.spec.needs = [JobId(DbId(2)), JobId(DbId(1))].into_iter().collect();
+        deploy.spec.environment = Some("production".into());
+        let held = row(4, JobState::Held { needs: Default::default(), since: Timestamp(1) });
+        let g = graph(&[build, test, deploy, held]);
+        assert_eq!(
+            g,
+            json!({ "jobs": [
+                { "name": "build", "needs": [], "job_id": 1, "environment": null },
+                { "name": "test (linux)", "needs": ["build"], "job_id": 2, "environment": null },
+                { "name": "deploy", "needs": ["test (linux)", "build"], "job_id": 3, "environment": "production" },
+            ] })
+        );
+
+        let src = "on:\n  push:\n  workflow_dispatch:\n    inputs:\n      zone:\n        type: choice\n        options: [a, b]\n        required: true\n      dry:\n        type: boolean\n        default: true\n      note:\n        description: why\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n";
+        let s = workflow_source(".github/workflows/d.yml", src);
+        assert_eq!(s["events"], json!(["push", "workflow_dispatch"]));
+        let names: Vec<&str> = s["dispatch"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["zone", "dry", "note"], "file order, not sorted");
+        assert_eq!(
+            s["dispatch"][0]["input"],
+            json!({ "type": "choice", "options": ["a", "b"], "required": true, "description": "" })
+        );
+        assert_eq!(s["dispatch"][1]["input"]["default"], json!(true));
+        assert_eq!(s["dispatch"][2]["input"], json!({ "type": "string", "description": "why", "required": false }));
+        assert_eq!(s["source"], src);
+        let plain = workflow_source("ci.yml", "on: [push]\njobs:\n  x:\n    runs-on: a\n    steps:\n      - run: b\n");
+        assert_eq!(plain["dispatch"], Value::Null);
     }
 }

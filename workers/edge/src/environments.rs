@@ -209,6 +209,73 @@ pub async fn repo_route(
     Ok(Some(r))
 }
 
+/// `GET /_t/ui/repos/{o}/{r}/deployments/pending` (F62): every deployment of the repository whose newest status is
+/// `waiting`, as GHES 3.22's `pending-deployment` of its run's environment with the `deployment` beside it, so the
+/// deployments page reviews each through its run's `POST .../pending_deployments`. A run whose jobs no longer wait on
+/// the environment (approved, or its shard does not answer) is left out. At most `PENDING_RUNS` runs are read.
+pub async fn pending(c: &Ctx<'_>, rd: &Read, who: Option<&Principal>) -> Result<Reply> {
+    if !on(c) || !c.cfg.enabled.contains(&graftyard_git::deployments::REPO_FORMAT_DEPLOYMENTS) {
+        return Ok(Reply::json(200, json!([])));
+    }
+    let waiting_deps: Vec<_> = graftyard_git::deployments::deployments(&rd.meta)
+        .into_iter()
+        .filter(|d| {
+            d.run.is_some()
+                && graftyard_git::deployments::last(&rd.meta, d.id)
+                    .is_some_and(|s| s.state == graftyard_git::deployments::DeploymentState::Waiting)
+        })
+        .collect();
+    let mut runs: Vec<i64> = waiting_deps.iter().filter_map(|d| d.run.map(|r| r.0)).collect();
+    runs.sort_unstable();
+    runs.dedup();
+    runs.truncate(PENDING_RUNS);
+    let chain = ChainId::Actions(rd.repo.owner, actions_shard(rd.repo.id));
+    let reads = runs.iter().map(|r| crate::actions::shard_read(c, chain, json!({ "run": r })));
+    let got = futures_util::future::join_all(reads).await;
+    let me = who.and_then(|w| w.actor.user()).map(|u| u.0);
+    let mut held: Vec<(DbId, EnvGate, graftyard_types::Timestamp)> = Vec::new();
+    for (run, v) in runs.iter().zip(got) {
+        let Ok(v) = v else { continue };
+        let jobs: Vec<JobRow> =
+            v["jobs"].as_array().into_iter().flatten().filter_map(|j| serde_json::from_value(j.clone()).ok()).collect();
+        let gates: Vec<(i64, EnvGate)> = serde_json::from_value(v["gates"].clone()).unwrap_or_default();
+        for (g, since) in waiting(&jobs, &gates) {
+            held.push((DbId(*run), g.clone(), since));
+        }
+    }
+    let users = held.iter().flat_map(|(_, g, _)| g.reviewers.iter()).filter_map(|x| match x {
+        EnvReviewer::User(u) => Some(*u),
+        EnvReviewer::Team(_) => None,
+    });
+    let creators = waiting_deps.iter().map(|d| d.creator);
+    let dir = with_logins(c, rd, users.chain(creators)).await;
+    let h = host(c)?;
+    let view = graftyard_api::view::Repo { host: &h, at: rd.at.clone(), core: &rd.core, meta: &rd.meta, dir: &dir };
+    let out: Vec<Value> = waiting_deps
+        .iter()
+        .filter_map(|d| {
+            let (_, g, since) = held.iter().find(|(run, g, _)| Some(*run) == d.run && g.env == d.environment)?;
+            let p = graftyard_api::environments::Pending {
+                name: &g.env,
+                id: g.env_id,
+                wait_timer: g.wait_timer,
+                since: *since,
+                reviewers: &g.reviewers,
+                can_approve: me.is_some_and(|u| matched(rd, u, g).is_some()),
+            };
+            let mut row = graftyard_api::environments::pending(&view, rd.dir.authz.as_ref(), &p);
+            row["deployment"] = graftyard_api::deployments::deployment(&view, d);
+            row["run_id"] = json!(d.run.map(|r| r.0));
+            Some(row)
+        })
+        .collect();
+    Ok(Reply::json(200, Value::Array(out)))
+}
+
+/// The most runs `pending` reads from the Actions shard in one request [guess: a page of waiting deployments, well
+/// under the subrequest limit].
+const PENDING_RUNS: usize = 25;
+
 /// The directory with the logins of `users` it lacks, read from their `Names` shards, so each renders as itself.
 async fn with_logins(
     c: &Ctx<'_>,

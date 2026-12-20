@@ -51,8 +51,6 @@ export type AdminState = {
   deliveries: Map<number, Delivery[]>;
   keys: DeployKey[];
   preReceive: (PreReceiveHook & { default_enforcement: string; configurable: boolean })[];
-  lfs: "enabled" | "enabling" | "disabled";
-  lfsBytes: number;
   // Branch names. Seeded from world.ts by the repository's first name, so a rename keeps them.
   branches: string[];
   // Set on a fork or a repository generated from a template.
@@ -485,8 +483,6 @@ function empty(names: string[] = []): AdminState {
     deliveries: new Map(),
     keys: [],
     preReceive: preReceiveDefaults(),
-    lfs: "disabled",
-    lfsBytes: 0,
     seededForks: [],
   };
 }
@@ -713,8 +709,6 @@ function seedEdge(repo: Repository): AdminState {
       "2026-10-30T18:44:00Z",
     ),
   ];
-  s.lfs = "enabled";
-  s.lfsBytes = 734_003_200;
   return s;
 }
 
@@ -904,10 +898,9 @@ export const admin = {
   },
   rules(s: AdminState): ProtectionRule[] {
     const names = s.branches;
-    return [...s.protections].map(([pattern, { protection, created_at }]) => ({
+    return [...s.protections].map(([pattern, { protection }]) => ({
       pattern,
       protection,
-      created_at,
       matching_branches: names.filter((b) => matchesPattern(pattern, b)),
     }));
   },
@@ -928,21 +921,6 @@ export const admin = {
       if (s.keys.some((k) => k.key.split(/\s+/).slice(0, 2).join(" ") === body)) return true;
     }
     return false;
-  },
-  // Check names seen on the repository, for the required-checks autocomplete.
-  checkNames(repo: Repository): string[] {
-    const state = db.state(repo.owner.login, repo.name);
-    const seen = new Set<string>([
-      "test (ubuntu-latest)",
-      "test (macos-latest)",
-      "clippy",
-      "rustfmt",
-      "build",
-      "ci/deploy-preview",
-    ]);
-    for (const pr of state?.pulls ?? [])
-      for (const run of db.checkRuns(pr.head.sha)) seen.add(run.name);
-    return [...seen].sort();
   },
   installationsFor(repo: Repository): Installation[] {
     return installations

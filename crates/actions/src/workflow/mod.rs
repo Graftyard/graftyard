@@ -288,6 +288,21 @@ pub fn parse(file: &str, src: &str) -> Parsed {
     Parsed { workflow: w, errors: cx.errs.list, read_failed: false }
 }
 
+/// The names under `on.workflow_dispatch.inputs` in the order the file writes them, which `Workflow::events` (a sorted
+/// map) does not keep; empty when the file does not load or has no such inputs.
+pub fn dispatch_input_order(src: &str) -> Vec<String> {
+    let Ok(root) = template::load(src) else { return Vec::new() };
+    let inputs = root
+        .map()
+        .and_then(|m| node_get(m, "on"))
+        .and_then(Node::map)
+        .and_then(|m| node_get(m, "workflow_dispatch"))
+        .and_then(Node::map)
+        .and_then(|m| node_get(m, "inputs"))
+        .and_then(Node::map);
+    inputs.into_iter().flatten().filter_map(|(k, _)| k.str().map(str::to_owned)).collect()
+}
+
 // ---- Events
 
 fn convert_on(cx: &mut Cx, n: &Node) -> Map<String, Value> {

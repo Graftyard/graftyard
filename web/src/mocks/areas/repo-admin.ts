@@ -215,31 +215,6 @@ export const handlers = [
     return response(200).json({ names: repo.topics });
   }),
 
-  http.put("/repos/{owner}/{repo}/lfs", async ({ params, response }) => {
-    const fault = await gate("admin-repo-lfs");
-    if (fault) return response.untyped(fault);
-    const found = admin.state(params.owner, params.repo);
-    if (!found) return response.untyped(notFound());
-    const rec = found.admin;
-    if (rec.lfs === "disabled") {
-      // Enabling migrates the repository's storage in the background.
-      rec.lfs = "enabling";
-      setTimeout(() => {
-        if (rec.lfs === "enabling") rec.lfs = "enabled";
-      }, 3500);
-    }
-    return response(202).json({});
-  }),
-
-  http.delete("/repos/{owner}/{repo}/lfs", async ({ params, response }) => {
-    const fault = await gate("admin-repo-lfs");
-    if (fault) return response.untyped(fault);
-    const found = admin.state(params.owner, params.repo);
-    if (!found) return response.untyped(notFound());
-    found.admin.lfs = "disabled";
-    return response(204).empty();
-  }),
-
   http.get("/repos/{owner}/{repo}/forks", async ({ params, query, response }) => {
     const fault = await gate("admin-repo-forks");
     if (fault) return response.untyped(fault);
@@ -456,27 +431,6 @@ export const handlers = [
   }),
 
   // ---- Private /_t/ui paths ----
-
-  ui.get("/repos/{owner}/{repo}/admin-settings", async ({ params, response }) => {
-    const fault = await gate("admin-repo-general");
-    if (fault) return response.untyped(fault);
-    const found = admin.state(params.owner, params.repo);
-    if (!found) return response.untyped(notFound());
-    return response(200).json({ lfs: found.admin.lfs, lfs_bytes: found.admin.lfsBytes });
-  }),
-
-  ui.patch("/repos/{owner}/{repo}/admin-settings", async ({ params, request, response }) => {
-    const fault = await gate("admin-repo-features");
-    if (fault) return response.untyped(fault);
-    const repo = db.state(params.owner, params.repo)?.repo;
-    if (!repo) return response.untyped(notFound());
-    if (repo.archived)
-      return response.untyped(forbidden("Repository was archived so is read-only."));
-    const body = await request.json();
-    if (body.has_discussions !== undefined) repo.has_discussions = body.has_discussions;
-    if (body.allow_auto_merge !== undefined) repo.allow_auto_merge = body.allow_auto_merge;
-    return response(200).json(full(repo));
-  }),
 
   ui.get("/repos/{owner}/{repo}/installations", async ({ params, response }) => {
     const fault = await gate("admin-repo-installations");

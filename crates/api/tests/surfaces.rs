@@ -4240,6 +4240,26 @@ fn branch_protection_put_edits_the_branch_s_rule_and_delete_removes_it() {
         assert_eq!(plan_signatures(&off, "f", true).unwrap_err().status, 404);
         assert_eq!(get_signatures(&off, "f").status, 404);
     }
+    // F62: the settings page's rule list, every protected pattern in order with the branches it matches. A wildcard
+    // rule (no REST route names one) and a branch it does not match: `rel*` covers `release` and `rel` but not `f`.
+    {
+        c.push("refs/heads/release", oid(3));
+        c.push("refs/heads/rel", oid(4));
+        let r = c.repo(0, &h, &dir);
+        let op = graftyard_git::issue_ops::IssueOp::SetRule {
+            id: None,
+            pattern: "rel*".into(),
+            protection: r.rules()[0].protection.clone(),
+        };
+        c.commit(OWNER, op).unwrap();
+        let r = c.repo(0, &h, &dir);
+        let list = graftyard_api::protection::rules_list(&r);
+        let rows = list.value().as_array().unwrap().clone();
+        let got: Vec<(String, Value)> =
+            rows.iter().map(|x| (x["pattern"].as_str().unwrap().to_owned(), x["matching_branches"].clone())).collect();
+        assert_eq!(got, [("main".into(), json!(["main"])), ("rel*".into(), json!(["rel", "release"]))]);
+        assert_eq!(rows[0]["protection"], get(&r, "main").value().clone(), "the same protected-branch as REST's");
+    }
     let r = c.repo(0, &h, &dir);
     // A body missing one of GitHub's four required keys, or naming a wildcard branch, is 422 before any commit.
     assert_eq!(plan_put(&r, "main", &json!({ "required_status_checks": null })).unwrap_err().status, 422);

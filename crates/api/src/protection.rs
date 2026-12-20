@@ -170,6 +170,33 @@ pub fn get(r: &Repo<'_>, branch: &str) -> Reply {
     }
 }
 
+/// `GET /_t/ui/repos/{o}/{r}/protection-rules` (F62): every branch rule with a protection, in pattern order, as the web
+/// app's rule list reads them: the pattern, its `protected-branch` as `GET .../branches/{pattern}/protection` renders
+/// it, and the branches it matches, in name order. GHES's own page reads GraphQL's `branchProtectionRules`; 3.22's
+/// REST has no list. The fold keeps no time a rule was made, so none is shown.
+pub fn rules_list(r: &Repo<'_>) -> Reply {
+    let branches = crate::rest::refs_under(r, "refs/heads/");
+    let mut rules: Vec<BranchRule> = r.rules().into_iter().filter(|x| x.protection.is_some()).collect();
+    rules.sort_by(|a, b| a.pattern.cmp(&b.pattern));
+    let out: Vec<Value> = rules
+        .iter()
+        .map(|rule| {
+            let matching: Vec<&str> = branches
+                .iter()
+                .filter(|(name, _)| {
+                    graftyard_git::refs::RefName::parse(format!("refs/heads/{name}").as_bytes())
+                        .is_ok_and(|f| graftyard_git::issue_ops::branch_matches(&rule.pattern, &f))
+                })
+                .map(|(name, _)| name.as_str())
+                .collect();
+            let p = rule.protection.as_ref().expect("a protection");
+            json!({ "pattern": &*rule.pattern, "protection": protected_branch(r, &rule.pattern, p),
+                "matching_branches": matching })
+        })
+        .collect();
+    Reply::json(200, Value::Array(out))
+}
+
 /// The reply of a committed `SetRule`: `PUT`'s 200 from the rule after the entry applied, or `DELETE`'s 204, whose
 /// entry deleted the rule's row.
 pub fn saved(acked: &Acked<IssueOut>, after: &Repo<'_>, branch: &str) -> Reply {

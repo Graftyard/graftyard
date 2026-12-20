@@ -71,9 +71,7 @@ function DispatchForm({
   onDone,
   ...repo
 }: Repo & { workflow: Schemas["workflow"]; onDone: () => void }) {
-  const { data: source } = useSuspenseQuery(
-    workflowSourceQuery({ ...repo, workflowId: workflow.id }),
-  );
+  const { data: source } = useSuspenseQuery(workflowSourceQuery({ ...repo, path: workflow.path }));
   const { data: branches } = useSuspenseQuery(branchesQuery(repo));
   const { data: envs } = useSuspenseQuery(environmentsQuery(repo));
   const navigate = useNavigate();

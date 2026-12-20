@@ -47,7 +47,10 @@ export type EnvSettings = {
 
 // Not in GHES REST: the deployments a protected environment holds for review. The run-level
 // endpoint belongs to Actions, so this mock keeps its own list, served on the private API.
-export type PendingReview = Schemas["pending-deployment"] & { deployment: Deployment };
+export type PendingReview = Schemas["pending-deployment"] & {
+  deployment: Deployment;
+  run_id: number;
+};
 
 type RepoDeployments = {
   repo: Repository;
@@ -363,6 +366,8 @@ function pendingFor(r: RepoDeployments, e: EnvSettings, d: Deployment): PendingR
   const served = serveEnvironment(r.repo, e);
   return {
     deployment: d,
+    // The run whose job waits: one per held deployment in this mock, numbered off the deployment.
+    run_id: 70_000 + d.id,
     environment: {
       id: served.id,
       node_id: served.node_id,
@@ -566,6 +571,25 @@ export const deploymentsDb = {
 
   pendingFor: (r: RepoDeployments, deploymentId: number) =>
     r.pending.find((p) => p.deployment.id === deploymentId),
+  pendingOfRun: (r: RepoDeployments, runId: number) => r.pending.filter((p) => p.run_id === runId),
+
+  // A run's review, as GHES's `POST .../actions/runs/{run_id}/pending_deployments` takes it:
+  // approval runs each named environment's deployment, rejection fails it.
+  review(r: RepoDeployments, runId: number, envIds: number[], approve: boolean, comment: string) {
+    const picked = r.pending.filter(
+      (p) => p.run_id === runId && envIds.includes(p.environment.id!),
+    );
+    for (const p of picked) {
+      if (approve) this.approve(r, p.deployment, comment);
+      else {
+        r.pending = r.pending.filter((x) => x !== p);
+        this.addStatus(r, p.deployment, "failure", {
+          description: comment ? `Rejected by @mira: ${comment}` : "Rejected by @mira",
+        });
+      }
+    }
+    return picked.map((p) => p.deployment);
+  },
 
   // Approval: the review leaves the pending list and the deployment runs.
   approve(r: RepoDeployments, d: Deployment, comment: string) {

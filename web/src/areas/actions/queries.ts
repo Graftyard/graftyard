@@ -63,17 +63,21 @@ export const runsQuery = ({ owner, repo, ...f }: Repo & RunFilters) =>
     refetchInterval: (q) => live(q.state.data?.workflow_runs.some(runBusy) ?? false),
   });
 
-export const workflowSourceQuery = ({ owner, repo, workflowId }: Repo & { workflowId: number }) =>
-  queryOptions({
-    queryKey: ["_t", "ui", "repos", owner, repo, "actions", "workflows", workflowId, "source"],
+// By the workflow's file name, which the edge reads on the default branch: it keeps no
+// numeric workflow ids (F415).
+export const workflowSourceQuery = ({ owner, repo, path }: Repo & { path: string }) => {
+  const file = path.split("/").pop() ?? path;
+  return queryOptions({
+    queryKey: ["_t", "ui", "repos", owner, repo, "actions", "workflows", file, "source"],
     queryFn: ({ signal }) =>
       unwrap(
         ui.GET("/repos/{owner}/{repo}/actions/workflows/{workflow_id}/source", {
-          params: { path: { owner, repo, workflow_id: String(workflowId) } },
+          params: { path: { owner, repo, workflow_id: file } },
           signal,
         }),
       ),
   });
+};
 
 type RunRef = Repo & { runId: number };
 

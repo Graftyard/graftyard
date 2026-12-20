@@ -6,7 +6,6 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Cancel01Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { api, type Schemas } from "@/api/client";
-import { Ago } from "@/components/github";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -67,7 +66,7 @@ export function ProtectionRules({ params }: { params: RepoParams }) {
             </Link>
             <p className="text-muted-foreground text-xs">
               {summary(r.protection)} · Applies to {r.matching_branches.length} branch
-              {r.matching_branches.length === 1 ? "" : "es"} · created <Ago at={r.created_at} />
+              {r.matching_branches.length === 1 ? "" : "es"}
             </p>
           </div>
           <Button
@@ -384,7 +383,7 @@ export function ProtectionEditor({ params, pattern }: { params: RepoParams; patt
                         <div className="max-w-md">
                           <Suggest
                             label="Search for status checks"
-                            placeholder="Search for status checks in the last week"
+                            placeholder="Search for status checks on the default branch"
                             items={checkNames.filter((c) => !field.state.value.includes(c))}
                             allowFree
                             unavailable={checks.error?.message}

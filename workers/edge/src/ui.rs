@@ -406,6 +406,11 @@ async fn repo_get(
             | ["readme"]
             | ["branch-summaries"]
             | ["pulls", _, "files" | "commits" | "events" | "threads" | "merge-requirements"]
+            | ["protection-rules"]
+            | ["installations"]
+            | ["deployments", "pending"]
+            | ["actions", "runs", _, "graph"]
+            | ["actions", "workflows", _, "source"]
     ) {
         return Ok(Reply::not_found());
     }
@@ -414,7 +419,52 @@ async fn repo_get(
         Err(x) => return Ok(x),
     };
     let v = rd.view(host);
+    // Repository admin's lists: admin only, as GHES's settings pages are; anyone else gets the 404 GHES answers.
+    let admin = || {
+        who.and_then(|w| w.actor.user()).and_then(|u| crate::collab::permission(&rd, u.0))
+            == Some(graftyard_identity::RepoPermission::Admin)
+    };
     Ok(match tail {
+        ["protection-rules"] if admin() => graftyard_api::protection::rules_list(&v),
+        ["installations"] if admin() => match rd.dir.authz.as_ref() {
+            Some(a) => crate::installs::repo_installations(c, rd.repo.owner, a, rd.repo.id).await,
+            None => unavailable("the owner's Authz chain did not answer; retry"),
+        },
+        ["protection-rules" | "installations"] => Reply::not_found(),
+        ["deployments", "pending"] => crate::environments::pending(c, &rd, who).await?,
+        ["actions", "runs", run, "graph"] => {
+            let Ok(run) = run.parse::<i64>() else { return Ok(Reply::not_found()) };
+            let chain = ChainId::Actions(rd.repo.owner, graftyard_actions::actions_shard(rd.repo.id));
+            let got = match crate::actions::shard_read(c, chain, json!({ "run": run })).await {
+                Ok(x) => x,
+                Err(e) => return Ok(unavailable(&e)),
+            };
+            let repo = got["run"]["run"]["repo"].clone();
+            if serde_json::from_value::<graftyard_types::RepoId>(repo).ok() != Some(rd.repo.id) {
+                return Ok(Reply::not_found());
+            }
+            let jobs: Vec<graftyard_actions::shard::JobRow> = got["jobs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|j| serde_json::from_value(j.clone()).ok())
+                .collect();
+            Reply::json(200, graftyard_actions::rest::graph(&jobs))
+        }
+        // A workflow is named by its file, as the runs it started name it (`workflow-run.path`); GHES 3.22's numeric
+        // workflow ids are not kept (F415).
+        ["actions", "workflows", file, "source"] => {
+            let file = decode(file);
+            let path = if file.contains('/') { file } else { format!(".github/workflows/{file}") };
+            let Some((_, sha)) = graftyard_api::contents::at(&v, "") else { return Ok(Reply::not_found()) };
+            match shard_json(c, &rd, "blob", &[("commit", sha.hex()), ("path", path.clone())]).await {
+                Ok(x) => Reply::json(
+                    200,
+                    graftyard_actions::rest::workflow_source(&path, x["text"].as_str().unwrap_or_default()),
+                ),
+                Err(x) => x,
+            }
+        }
         ["branch-summaries"] => {
             // Each branch's compare against the default branch's tip and its tip commit, read at once; a read the
             // cache does not answer leaves that branch's counts 0 and its author empty.

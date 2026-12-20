@@ -13,6 +13,7 @@ import { failing } from "../faults";
 import { gate, http, notFound, page, unprocessable } from "../http";
 import { branches, sha } from "../world";
 import { actions, annotationsFor, environments, type JobRec, type RunRec } from "./actions-db";
+import { deploymentsDb } from "./deployments-db";
 
 // Workflows, runs, jobs, logs, artifacts, and deployment reviews; the private UI reads
 // the run page needs; the job log relay; and the signed blob URLs GHES redirects to.
@@ -505,6 +506,21 @@ export const handlers = [
       const fault = await gate("actions-review");
       if (fault) return response.untyped(fault);
       const rec = actions.run(full(params), Number(params.run_id));
+      // A held deployment the deployments page reviews, whose run this mock does not draw.
+      const deps = deploymentsDb.state(params.owner, params.repo);
+      if (!rec && deps && deploymentsDb.pendingOfRun(deps, Number(params.run_id)).length) {
+        const body = await request.json();
+        const reviewed = deploymentsDb.review(
+          deps,
+          Number(params.run_id),
+          body.environment_ids,
+          body.state === "approved",
+          body.comment,
+        );
+        return reviewed.length
+          ? response(200).json(reviewed)
+          : response.untyped(unprocessable("PendingDeployment", "environment_ids", "invalid"));
+      }
       if (!rec) return response.untyped(notFound());
       const body = await request.json();
       if (body.environment_ids.length === 0)

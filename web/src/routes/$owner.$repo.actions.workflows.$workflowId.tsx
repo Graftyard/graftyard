@@ -95,7 +95,7 @@ function WorkflowBody() {
         </Alert>
       )}
       <Region name="workflow file" rows={2}>
-        <WorkflowSource workflowId={workflow.id} />
+        <WorkflowSource path={workflow.path} />
       </Region>
       <RunsPanel
         workflow={workflow}
@@ -163,9 +163,9 @@ function ToggleWorkflow({
   );
 }
 
-function WorkflowSource({ workflowId }: { workflowId: number }) {
+function WorkflowSource({ path }: { path: string }) {
   const { owner, repo } = Route.useParams();
-  const { data } = useSuspenseQuery(workflowSourceQuery({ owner, repo, workflowId }));
+  const { data } = useSuspenseQuery(workflowSourceQuery({ owner, repo, path }));
   return (
     <Collapsible>
       <Panel

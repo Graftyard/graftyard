@@ -18202,3 +18202,25 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 **Activation.** None needed: no refusal is new, and a 32.72 entry exists only once `FormatsEnable` enabled it, after every member reads it.
 
 **Flip.** A fold row that records viewed files or an auto-merge request (GitHub's `enablePullRequestAutoMerge`) serves the dropped controls again. A row that keeps who resolved a thread fills `resolvedBy`.
+
+### `ui-admin-actions`: repository admin's lists, the run graph, a workflow's source and the deployments awaiting review are served from existing rows, and the settings page's private switches are dropped, 2026-12-20
+
+**Status.** M8-WP4's F62 repository admin, Actions and releases groups (`build/BUILD-PLAN.md`), under the lead's rulings on the route decisions (T-01a17bda, 2026-12-20), built at $0. No format, no new event, no new command.
+
+**Decision.**
+- **Repository admin.** `GET /_t/ui/repos/{o}/{r}/protection-rules` lists every branch rule with a protection in pattern order, each with its `protected-branch` as REST renders it and the branches it matches; `GET .../installations` lists the owner's installations that reach the repository from the owner's `Authz` fold, as GHES's `installation`, without the Actions App's row. Both answer a repository admin only and 404 to anyone else, as GHES's settings pages do. Branch rules carry no `created_at`: the fold keeps no time a rule was made. The required-checks picker reads REST's `commits/{default_branch}/check-runs` and `statuses`, and "Allow auto-merge" is REST's `PATCH /repos/{o}/{r}`, which the edge already took. `admin-settings` (the Discussions switch and the LFS panel) and `check-names` are dropped with their mocks.
+- **Actions.** `GET .../actions/runs/{id}/graph` names each visible job's `needs:` by job name from the run's `JobSpec`s. `GET .../actions/workflows/{file}/source` reads the workflow file on the default branch's tip by its file name, with its `on:` events and its `workflow_dispatch` inputs in the order the file writes them. The unserved GHES REST routes the Actions pages call are F415.
+- **Releases.** `GET .../deployments/pending` lists each deployment whose newest status is `waiting` and that a run created, as the run's `pending-deployment` with `deployment` and `run_id`, reading at most 25 runs [guess] from the Actions shard. The review dialog groups the chosen deployments by run and posts GHES 3.22's `POST actions/runs/{run_id}/pending_deployments` with `{environment_ids, state, comment}`, the call that releases a waiting job.
+
+**Why.** GHES 3.22's REST has no list of branch rules (its page reads GraphQL's `branchProtectionRules`), lists only the authenticated App's installation, returns a run's jobs without `needs`, and names a workflow's file without its triggers or inputs, so each of these reads needs a private route or a page loses a feature. Each reads rows the edge already holds. `PATCH /repos` in GHES 3.22 takes no `has_discussions` and no fold holds discussions, and LFS has no repository switch, so the two switches had nothing to read or write. Reviewing through `pending_deployments` is what GHES does, and it advances the run as well as the deployment, which a deployment status alone does not.
+
+**What it beat.**
+- **GraphQL's `branchProtectionRules`** for the rule list: the page renders REST's `protected-branch` everywhere else, and the connection would need a second renderer of the same rule.
+- **A numeric workflow id for the source route**: no row keeps one (F415), and the run already names its file.
+- **Reviewing through a `waiting` deployment's status**, as the mock did: it leaves the run's job held.
+
+**Evidence.** [measured, native, $0] `crates/api/tests/surfaces.rs`, `branch_protection_put_edits_the_branch_s_rule_and_delete_removes_it`: a `rel*` rule matches `rel` and `release` and not `main`; `crates/actions/src/rest.rs`, `the_graph_names_needs_and_the_source_keeps_input_order`: `needs` by name in spec order, a held job left out, inputs in file order with GHES's defaults, and no `dispatch` without the trigger. Both edgeboots served the new routes from the edge's own wasm. The web app's general settings, the required-checks picker, a workflow's Run workflow form and the deployments review dialog rendered against its mocks.
+
+**Activation.** None needed: no refusal is new.
+
+**Flip.** A row that keeps when a branch rule was made restores `created_at`. A Discussions feature or a repository LFS switch brings back the dropped switches. Numeric workflow ids (F415) move the source route to `workflows/{workflow_id}/source`.

@@ -399,19 +399,21 @@ function ReviewDialog({
   const pendingKey = pendingReviewsQuery(repo).queryKey;
   const review = useMutation({
     mutationFn: async (verdict: "approve" | "reject") => {
-      for (const id of chosen) {
+      // One review per run, naming every chosen environment it waits on, as GHES takes it.
+      const byRun = new Map<number, number[]>();
+      for (const p of pending) {
+        if (!chosen.has(p.deployment.id) || p.environment.id === undefined) continue;
+        byRun.set(p.run_id, [...(byRun.get(p.run_id) ?? []), p.environment.id]);
+      }
+      for (const [run_id, environment_ids] of byRun) {
         await send(
-          api.POST("/repos/{owner}/{repo}/deployments/{deployment_id}/statuses", {
-            params: { path: { ...repo, deployment_id: id } },
-            body:
-              verdict === "approve"
-                ? { state: "in_progress", description: comment.trim() }
-                : {
-                    state: "failure",
-                    description: comment.trim()
-                      ? `Rejected by @mira: ${comment.trim()}`
-                      : "Rejected by @mira",
-                  },
+          api.POST("/repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments", {
+            params: { path: { ...repo, run_id } },
+            body: {
+              environment_ids,
+              state: verdict === "approve" ? "approved" : "rejected",
+              comment: comment.trim(),
+            },
           }),
         );
       }

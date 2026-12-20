@@ -222,7 +222,8 @@ pub fn status(meta: &(impl Read + ?Sized), id: DbId, status: DbId) -> Option<Dep
     get_rec(meta, "deployment_status", &[int(id.0), rev(status)])
 }
 
-fn last(meta: &(impl Read + ?Sized), id: DbId) -> Option<DeploymentStatusRecord> {
+/// Deployment `id`'s newest status.
+pub fn last(meta: &(impl Read + ?Sized), id: DbId) -> Option<DeploymentStatusRecord> {
     meta.scan("deployment_status", &[int(id.0)], 1)
         .into_iter()
         .find(|(k, _)| k.first() == Some(&int(id.0)))

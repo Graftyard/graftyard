@@ -5,24 +5,18 @@ import {
   DangerZone,
   DefaultBranch,
   Features,
-  LfsSetting,
   PullRequestSettings,
   RenameForm,
   TopicsEditor,
 } from "@/areas/repo-admin/general";
 import { ArchivedNotice } from "@/areas/repo-admin/kit";
-import { adminSettingsQuery, branchesQuery, topicsQuery } from "@/areas/repo-admin/queries";
+import { branchesQuery, topicsQuery } from "@/areas/repo-admin/queries";
 import { PageHeader, Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 
 export const Route = createFileRoute("/$owner/$repo/settings/general")({
   loader: ({ context: { queryClient }, params }) => {
-    for (const q of [
-      repoQuery(params),
-      topicsQuery(params),
-      branchesQuery(params),
-      adminSettingsQuery(params),
-    ]) {
+    for (const q of [repoQuery(params), topicsQuery(params), branchesQuery(params)]) {
       void queryClient.prefetchQuery(q as never);
     }
   },
@@ -63,11 +57,6 @@ function GeneralPage() {
       <Panel title="Pull requests" flush>
         <Region name="pull request settings" rows={5}>
           <PullRequestSettings params={params} />
-        </Region>
-      </Panel>
-      <Panel title="Archives" flush>
-        <Region name="archive settings" rows={1}>
-          <LfsSetting params={params} />
         </Region>
       </Panel>
       <section className="flex flex-col gap-2">

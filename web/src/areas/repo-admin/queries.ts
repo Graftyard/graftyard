@@ -15,13 +15,6 @@ export const topicsQuery = (r: Repo) =>
       call(api.GET("/repos/{owner}/{repo}/topics", { params: path(r), signal })),
   });
 
-export const adminSettingsQuery = (r: Repo) =>
-  queryOptions({
-    queryKey: ["_t", "ui", "repos", r.owner, r.repo, "admin-settings"],
-    queryFn: ({ signal }) =>
-      call(ui.GET("/repos/{owner}/{repo}/admin-settings", { params: path(r), signal })),
-  });
-
 // The branch names, read from the branches list the code area owns.
 export const branchesQuery = (r: Repo) =>
   queryOptions({
@@ -90,11 +83,21 @@ export const protectionQuery = (r: Repo & { branch: string }) =>
       ),
   });
 
+// The required-checks picker's suggestions: each check run and status context reported on
+// the default branch's tip, once, through GHES's own check-runs and statuses reads.
 export const checkNamesQuery = (r: Repo) =>
   queryOptions({
-    queryKey: ["_t", "ui", "repos", r.owner, r.repo, "check-names"],
-    queryFn: ({ signal }) =>
-      call(ui.GET("/repos/{owner}/{repo}/check-names", { params: path(r), signal })),
+    queryKey: ["repos", r.owner, r.repo, "check-names"],
+    queryFn: async ({ signal }) => {
+      const repo = await call(api.GET("/repos/{owner}/{repo}", { params: path(r), signal }));
+      const params = { path: { ...r, ref: repo.default_branch }, query: { per_page: 100 } };
+      const [runs, statuses] = await Promise.all([
+        call(api.GET("/repos/{owner}/{repo}/commits/{ref}/check-runs", { params, signal })),
+        call(api.GET("/repos/{owner}/{repo}/commits/{ref}/statuses", { params, signal })),
+      ]);
+      const names = [...runs.check_runs.map((c) => c.name), ...statuses.map((s) => s.context)];
+      return [...new Set(names)].sort();
+    },
   });
 
 export const rulesetsQuery = (r: Repo) =>

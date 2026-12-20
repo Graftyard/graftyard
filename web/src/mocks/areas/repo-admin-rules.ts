@@ -188,13 +188,6 @@ export const handlers = [
     },
   ),
 
-  ui.get("/repos/{owner}/{repo}/check-names", async ({ params, response }) => {
-    const fault = await gate("admin-repo-checks");
-    if (fault) return response.untyped(fault);
-    const found = admin.state(params.owner, params.repo);
-    return found ? response(200).json(admin.checkNames(found.repo)) : response.untyped(notFound());
-  }),
-
   // ---- Rulesets ----
 
   http.get("/repos/{owner}/{repo}/rulesets", async ({ params, query, response }) => {

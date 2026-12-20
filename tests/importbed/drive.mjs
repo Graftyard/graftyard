@@ -631,6 +631,28 @@ check("F62: branch-summaries counts each branch against main, with its tip's aut
     idea: [1, 1, false, false, 7, "open", true, true],
   }), { status: bs.status, rows });
 
+// F62: repository admin's lists, the run graph and a workflow's source on the edge's own wasm. The archive's `main`
+// rule is the one protected pattern; `m7yw`, a reader, gets the 404 GHES's settings pages answer. The control push's
+// run is `ci.yml`'s one `build` job, and its source keeps both triggers with no dispatch form.
+const ui = (path, who) => api("GET", `${EDGE}/_t/ui/repos/${SRC}/${path}`, who);
+const [pr, prW, ins, insW, graph, src, pend] = await Promise.all([ui("protection-rules", "m7yc"),
+  ui("protection-rules", "m7yw"), ui("installations", "m7yc"), ui("installations", "m7yw"),
+  ui(`actions/runs/${ran[0]?.id}/graph`, "m7yc"), ui("actions/workflows/ci.yml/source", "m7yc"),
+  ui("deployments/pending", "m7yc")]);
+const rules = Array.isArray(pr.body) ? pr.body.map((x) => [x.pattern, x.matching_branches, !!x.protection?.url]) : pr.body;
+check("F62: protection-rules lists main's rule and the branch it matches, for an admin only",
+  pr.status === 200 && JSON.stringify(rules) === JSON.stringify([["main", ["main"], true]]) && prW.status === 404,
+  { status: pr.status, rules, reader: prW.status });
+check("F62: installations answers an admin a list and a reader 404",
+  ins.status === 200 && Array.isArray(ins.body) && insW.status === 404, { status: ins.status, reader: insW.status });
+check("F62: the run graph names ci.yml's build job and the source its triggers",
+  graph.status === 200 && JSON.stringify(graph.body?.jobs?.map((j) => [j.name, j.needs])) === JSON.stringify([["build", []]])
+  && src.status === 200 && JSON.stringify(src.body?.events) === JSON.stringify(["pull_request", "push"])
+  && src.body?.dispatch === null && src.body?.path === ".github/workflows/ci.yml",
+  { graph: [graph.status, graph.body?.jobs], source: [src.status, src.body?.events, src.body?.dispatch] });
+check("F62: deployments/pending is empty with no waiting deployment", pend.status === 200
+  && JSON.stringify(pend.body) === "[]", { status: pend.status, body: pend.body });
+
 // The `rest:migrations` round trip, where the edge serves it.
 const list = await api("GET", "/orgs/m7yo/migrations", "m7yc");
 if (list.status === 404) {

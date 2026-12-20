@@ -53,8 +53,8 @@ export const serverError =
 // /api/uploads, the path GHES serves it on for a same-origin client.
 //
 // The private UI API: the deployments a protected environment holds for review. GHES
-// exposes those only per workflow run (Actions owns that endpoint), so the deployments
-// page reads them here, and approves or rejects through deployment statuses.
+// lists those only per workflow run, so the deployments page reads them here, and
+// approves or rejects each through its run's `pending_deployments`.
 
 export type UploadPaths = {
   "/repos/{owner}/{repo}/releases/{release_id}/assets": {
@@ -72,8 +72,11 @@ export type UploadPaths = {
   };
 };
 
+// A deployment waiting on its environment's reviewers, with the run whose job waits: the
+// review goes through that run's GHES `POST .../actions/runs/{run_id}/pending_deployments`.
 export type PendingReview = Schemas["pending-deployment"] & {
   deployment: Schemas["deployment"];
+  run_id: number;
 };
 
 export type UiPaths = {
