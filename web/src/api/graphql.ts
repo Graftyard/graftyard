@@ -27,7 +27,31 @@ export type PullMergeState = {
   } | null;
 };
 
-type Results = { PullMergeState: PullMergeState };
+export type RollupContext =
+  | { __typename: "CheckRun"; status: string; conclusion: string | null }
+  | { __typename: "StatusContext"; state: string };
+
+export type PullSummaryNode = {
+  number: number;
+  reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
+  totalCommentsCount: number | null;
+  statusCheckRollup: { contexts: { nodes: RollupContext[] } } | null;
+};
+
+// The pull request list's review and check badges (F62): the newest 100, as the REST list reads them.
+export type PullSummaries = { repository: { pullRequests: { nodes: PullSummaryNode[] } } | null };
+
+// The draft and thread mutations' payloads, of which the pages read nothing: they refresh after.
+type Done = Record<string, unknown>;
+
+type Results = {
+  PullMergeState: PullMergeState;
+  PullSummaries: PullSummaries;
+  SetDraft: Done;
+  SetReady: Done;
+  ResolveThread: Done;
+  UnresolveThread: Done;
+};
 
 export type PersistedRequest = {
   operationName: Operation;

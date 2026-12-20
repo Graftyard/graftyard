@@ -1400,6 +1400,7 @@ async fn commit_issue_rid(
     let rest_label = matches!(what, What::LabelUpdated { .. });
     let gql_edit = matches!(&what, What::Graphql { field, .. } if graphql::GQL_EDITS.contains(&field.as_str()));
     let gql_state = matches!(&what, What::Graphql { field, .. } if graphql::GQL_STATES.contains(&field.as_str()));
+    let gql_thread = matches!(&what, What::Graphql { field, .. } if graphql::GQL_THREADS.contains(&field.as_str()));
     let render =
         Render { host: c.cfg.host.clone(), isolation: false, dir: rd.dir.clone(), what, doc: doc.map(Into::into) };
     // M7-WP13: a site admin whose read went through on an unlock writes as `Actor::SiteAdmin` (32.46), and the leader
@@ -1424,6 +1425,8 @@ async fn commit_issue_rid(
     call.gql_edit = gql_edit && IssueCall::edit_mark(&call.op);
     // 32.68 (F371) for GraphQL's close and reopen, likewise.
     call.gql_state = gql_state && IssueCall::state_mark(&call.op);
+    // 32.72 (F62) for GraphQL's review thread resolve and unresolve, likewise.
+    call.gql_thread = gql_thread && IssueCall::thread_mark(&call.op);
     // 32.36 (F137) for a REST label update, likewise.
     call.rest_label = rest_label && IssueCall::label_mark(&call.op);
     // Format 32.8, once `FormatsEnable` enabled it, only for a command that can write an agent event: a pull request
@@ -2514,6 +2517,11 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
     let gql_state_on = c.cfg.enabled.contains(&graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE);
     let target = target.filter(|_| {
         gql_state_on || !gq.roots().is_ok_and(|r| r.iter().any(|(f, _)| graphql::GQL_STATES.contains(&f.as_str())))
+    });
+    // F62: `resolveReviewThread` and `unresolveReviewThread` likewise, once 32.72 is enabled.
+    let gql_thread_on = c.cfg.enabled.contains(&graftyard_git::issue_ops::call::REPO_FORMAT_GQL_THREAD);
+    let target = target.filter(|_| {
+        gql_thread_on || !gq.roots().is_ok_and(|r| r.iter().any(|(f, _)| graphql::GQL_THREADS.contains(&f.as_str())))
     });
     // A merge reads only the rows it plans from, and its logins while the git cache plans it: neither needs the
     // other, and only the leader's render reads them (the `Plan::Merge` arm). Every other request reads both tiers

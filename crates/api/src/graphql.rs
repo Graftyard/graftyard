@@ -53,6 +53,10 @@ pub fn route(req: &Request<'_>) -> Result<Option<Target>, GqlError> {
             "dequeuePullRequest" | "updateIssue" | "updateIssueComment" => {
                 a.get("input").and_then(|i| i.get("id")).and_then(Value::as_str).and_then(route_id)
             }
+            // F62: a review thread's resolve names its thread.
+            "resolveReviewThread" | "unresolveReviewThread" => {
+                a.get("input").and_then(|i| i.get("threadId")).and_then(Value::as_str).and_then(route_id)
+            }
             _ => a.get("input").and_then(|i| {
                 ["repositoryId", "subjectId", "pullRequestId", "labelableId", "assignableId", "lockableId", "issueId"]
                     .iter()
@@ -137,6 +141,22 @@ pub const GQL_EDITS: [&str; 3] = ["lockLockable", "unlockLockable", "updateIssue
 /// The mutations of format 32.68 (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_STATE`), which the edge routes only
 /// once it is enabled.
 pub const GQL_STATES: [&str; 4] = ["closeIssue", "reopenIssue", "closePullRequest", "reopenPullRequest"];
+
+/// The mutations of format 32.72 (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_THREAD`), which the edge routes only
+/// once it is enabled.
+pub const GQL_THREADS: [&str; 2] = ["resolveReviewThread", "unresolveReviewThread"];
+
+/// The review thread a `PRRT_` node id names in this repository, with its pull request: the id is the thread's first
+/// comment's, so a reply's id, or one on another repository, names none.
+fn thread_of(r: &Repo<'_>, id: &str) -> Option<(DbId, IssueNumber)> {
+    let id = NodeId::parse(id).filter(|n| n.ty == NodeType::PullRequestReviewThread && n.repo() == Some(r.at.id))?;
+    let row: graftyard_git::tiers::CommentRow =
+        graftyard_git::tiers::get_rec(r.meta, "comment", &[graftyard_git::tiers::int(id.id())])?;
+    match row.on {
+        CommentTarget::Review { n, .. } if row.reply_to.is_none() => Some((DbId(id.id()), n)),
+        _ => None,
+    }
+}
 
 /// The number of the milestone a `MI_` node id names in this repository, which holds the milestone's id, not its number.
 fn milestone_of(r: &Repo<'_>, id: &str) -> Option<u32> {
@@ -509,6 +529,18 @@ pub fn plan(req: &Request<'_>, r: &Repo<'_>) -> Result<Planned, Value> {
             let change = IssueChange::State { open, reason: (!pull).then_some(reason) };
             planned(Plan::Issue(Box::new(IssueOp::Change { n, change })), Some(n))
         }
+        // The web app's resolve and unresolve of a review thread (F62): `Resolve` in format 32.72, which `decide` allows
+        // the thread's author or a writer. The thread is its first comment, as `PullRequestReviewThread.id` names it.
+        "resolveReviewThread" | "unresolveReviewThread" => {
+            let (thread, n) = s("threadId")
+                .and_then(|id| thread_of(r, id))
+                .ok_or_else(|| not_found(field, "Could not resolve to a node with that global id."))?;
+            let op = IssueOp::Resolve {
+                thread: graftyard_git::issues::CommentId(thread),
+                resolved: field == "resolveReviewThread",
+            };
+            planned(Plan::Issue(Box::new(op)), Some(n))
+        }
         // `gh pr ready` and `gh pr ready --undo` (B0-36's ready-for-review): the draft flag, which `decide` refuses an
         // `Agent` to clear (`AgentRule::ReadyForReview`).
         "markPullRequestReadyForReview" | "convertPullRequestToDraft" => {
@@ -804,21 +836,18 @@ pub fn render_payload(
     acked: &Acked<graftyard_git::issue_ops::IssueOut>,
     after: &Repo<'_>,
 ) -> Value {
-    // `updateIssueComment`'s payload names the comment its input named, which the command's `IssueOut::Done` does not.
-    let comment = (field == "updateIssueComment")
-        .then(|| {
-            req.roots()
-                .ok()?
-                .into_iter()
-                .find(|(f, _)| f == field)?
-                .1
-                .get("input")?
-                .get("id")?
-                .as_str()
-                .map(str::to_owned)
-        })
-        .flatten()
-        .and_then(|id| issue_comment_of(after, &id))
+    // `updateIssueComment`'s payload names the comment its input named, and a thread's resolve the thread, which the
+    // command's `IssueOut::Done` does not.
+    let key = match field {
+        "updateIssueComment" => Some("id"),
+        f if GQL_THREADS.contains(&f) => Some("threadId"),
+        _ => None,
+    };
+    let id = key.and_then(|key| {
+        req.roots().ok()?.into_iter().find(|(f, _)| f == field)?.1.get("input")?.get(key)?.as_str().map(str::to_owned)
+    });
+    let comment = id
+        .and_then(|id| if key == Some("id") { issue_comment_of(after, &id) } else { thread_of(after, &id) })
         .map(|(id, _)| id);
     req.run(&MutationRoot { p: &Shown { field: field.to_owned(), subject, comment }, out: &acked.out, r: after })
 }
@@ -871,6 +900,8 @@ impl Obj for Payload<'_> {
             "reopenIssue" => "ReopenIssuePayload",
             "closePullRequest" => "ClosePullRequestPayload",
             "reopenPullRequest" => "ReopenPullRequestPayload",
+            "resolveReviewThread" => "ResolveReviewThreadPayload",
+            "unresolveReviewThread" => "UnresolveReviewThreadPayload",
             _ => "AddCommentPayload",
         }
     }
@@ -926,6 +957,9 @@ impl Obj for Payload<'_> {
                 let it = r.item(n)?;
                 let row = r.comment_of(n, graftyard_git::issues::CommentId(id))?;
                 obj(crate::gql::comment(r, id, row, it.is_pull(), n))
+            }
+            ("thread", IssueOut::Done) if GQL_THREADS.contains(&self.root.p.field.as_str()) => {
+                obj(crate::gql::review_thread(r, self.root.p.subject?, self.root.p.comment?)?)
             }
             ("commentEdge", IssueOut::Id(id)) => obj(Edge { r, n: self.root.p.subject?, id: *id }),
             ("pullRequestReview", IssueOut::Id(id)) => obj(crate::gql::review(r, self.root.p.subject?, *id)?),

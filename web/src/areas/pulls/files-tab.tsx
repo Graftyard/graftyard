@@ -7,27 +7,20 @@ import type { Schemas } from "@/api/client";
 import { FileDiff, type Anchor, type DiffView, type Selection } from "@/components/diff";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "cn";
-import {
-  useAddDraftComment,
-  useLineComment,
-  useStartReview,
-  useViewed,
-  WriteError,
-} from "./mutations";
+import { useLineComment, useStartReview, WriteError } from "./mutations";
 import { sameAnchor } from "./patch";
-import { pullFilesQuery, pullQuery, viewedQuery, type Pull } from "./queries";
+import { pullFilesQuery, pullQuery, type Pull } from "./queries";
 import type { ReviewModel } from "./review-data";
 import { threadAnchor, ThreadView, type Thread } from "./threads";
 
 type File = Schemas["diff-entry"];
 type Draft = { path: string; sel: Selection };
 
-// The Files changed tab: a file tree beside the diffs, viewed checkboxes, split and
-// unified views, line and range comments, and the threads already on each line.
+// The Files changed tab: a file tree beside the diffs, split and unified views, line and
+// range comments, and the threads already on each line.
 export function FilesTab({
   pull,
   model,
@@ -41,11 +34,7 @@ export function FilesTab({
 }) {
   const { data: files } = useSuspenseQuery(pullFilesQuery(pull));
   const { data: pr } = useSuspenseQuery(pullQuery(pull));
-  const { data: viewed } = useSuspenseQuery(viewedQuery(pull));
-  const markViewed = useViewed(pull);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const seen = new Set(viewed.paths);
   const open = pr.state === "open";
 
   const threadsByFile = useMemo(() => {
@@ -55,7 +44,6 @@ export function FilesTab({
   }, [model.threads]);
 
   const jump = (path: string) => {
-    setExpanded((s) => new Set(s).add(path));
     document
       .querySelector(`[data-file="${CSS.escape(path)}"]`)
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -64,8 +52,8 @@ export function FilesTab({
   return (
     <div className="flex flex-col gap-3" data-testid="files-tab">
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-muted-foreground" data-testid="viewed-count">
-          {seen.size} / {files.length} files viewed
+        <span className="text-muted-foreground" data-testid="file-count">
+          {files.length} {files.length === 1 ? "file" : "files"} changed
         </span>
         {model.pending && (
           <Badge variant="warning-light" size="sm">
@@ -90,11 +78,10 @@ export function FilesTab({
           className="bg-card sticky top-2 max-h-[80vh] overflow-auto rounded-sm border p-1 text-sm"
           aria-label="Changed files"
         >
-          <FileTree files={files} viewed={seen} threads={threadsByFile} onPick={jump} />
+          <FileTree files={files} threads={threadsByFile} onPick={jump} />
         </nav>
         <div className="flex min-w-0 flex-col gap-3">
           {files.map((f) => {
-            const isViewed = seen.has(f.filename);
             const fileThreads = threadsByFile.get(f.filename) ?? [];
             const sel = draft?.path === f.filename ? draft.sel : null;
             return (
@@ -106,28 +93,9 @@ export function FilesTab({
                 headSha={pr.head.sha}
                 model={model}
                 threads={fileThreads}
-                collapsed={isViewed && !expanded.has(f.filename)}
                 selection={open ? sel : null}
                 onSelect={open ? (s) => setDraft({ path: f.filename, sel: s }) : undefined}
                 onCancel={() => setDraft(null)}
-                header={
-                  <label className="ml-2 flex items-center gap-1.5 border-l pl-2 font-sans">
-                    <Checkbox
-                      checked={isViewed}
-                      aria-label={`Viewed ${f.filename}`}
-                      onCheckedChange={(on) => {
-                        markViewed.mutate({ path: f.filename, viewed: on });
-                        setExpanded((s) => {
-                          const n = new Set(s);
-                          n.delete(f.filename);
-                          return n;
-                        });
-                      }}
-                    />
-                    Viewed
-                  </label>
-                }
-                onExpand={() => setExpanded((s) => new Set(s).add(f.filename))}
               />
             );
           })}
@@ -144,12 +112,9 @@ function FileBlock({
   headSha,
   model,
   threads,
-  collapsed,
   selection,
   onSelect,
   onCancel,
-  header,
-  onExpand,
 }: {
   pull: Pull;
   file: File;
@@ -157,12 +122,9 @@ function FileBlock({
   headSha: string;
   model: ReviewModel;
   threads: Thread[];
-  collapsed: boolean;
   selection: Selection | null;
   onSelect?: (s: Selection) => void;
   onCancel: () => void;
-  header: ReactNode;
-  onExpand: () => void;
 }) {
   const open = Boolean(onSelect);
   const after = useCallback(
@@ -214,27 +176,14 @@ function FileBlock({
         selection={selection}
         onSelect={onSelect}
         after={after}
-        collapsed={collapsed}
         header={
-          <>
-            {threads.length > 0 && (
-              <span className="text-muted-foreground ml-2 font-sans">
-                {threads.length} {threads.length === 1 ? "thread" : "threads"}
-              </span>
-            )}
-            {header}
-          </>
+          threads.length > 0 && (
+            <span className="text-muted-foreground ml-2 font-sans">
+              {threads.length} {threads.length === 1 ? "thread" : "threads"}
+            </span>
+          )
         }
       />
-      {collapsed && (
-        <button
-          type="button"
-          className="text-muted-foreground hover:text-foreground -mt-px rounded-b-sm border px-3 py-1 text-left text-xs"
-          onClick={onExpand}
-        >
-          Viewed. Show the diff again.
-        </button>
-      )}
     </div>
   );
 }
@@ -256,7 +205,6 @@ function LineCommentForm({
 }) {
   const single = useLineComment(pull);
   const start = useStartReview(pull);
-  const add = useAddDraftComment(pull);
   const [lo, hi] = [selection.start.line, selection.end.line].sort((a, b) => a - b);
   const comment = (body: string) => ({
     path,
@@ -271,7 +219,6 @@ function LineCommentForm({
       const c = comment(value.body.trim());
       try {
         if (value.mode === "single") await single.mutateAsync({ ...c, commit_id: headSha });
-        else if (pendingId) await add.mutateAsync({ reviewId: pendingId, comment: c });
         else await start.mutateAsync(c);
         onDone();
       } catch (e) {
@@ -330,25 +277,27 @@ function LineCommentForm({
         <form.Subscribe selector={(s) => s.isSubmitting}>
           {(busy) => (
             <>
+              <Button
+                type="submit"
+                variant={pendingId ? "default" : "outline"}
+                size="sm"
+                disabled={busy}
+                onClick={() => form.setFieldValue("mode", "single")}
+              >
+                Add single comment
+              </Button>
+              {/* GHES 3.22 REST adds no comment to a pending review, so a review starts only
+                  when none is pending. */}
               {!pendingId && (
                 <Button
                   type="submit"
-                  variant="outline"
                   size="sm"
                   disabled={busy}
-                  onClick={() => form.setFieldValue("mode", "single")}
+                  onClick={() => form.setFieldValue("mode", "review")}
                 >
-                  Add single comment
+                  Start a review
                 </Button>
               )}
-              <Button
-                type="submit"
-                size="sm"
-                disabled={busy}
-                onClick={() => form.setFieldValue("mode", "review")}
-              >
-                {pendingId ? "Add review comment" : "Start a review"}
-              </Button>
             </>
           )}
         </form.Subscribe>
@@ -387,12 +336,10 @@ function buildTree(files: File[]): Dir {
 
 function FileTree({
   files,
-  viewed,
   threads,
   onPick,
 }: {
   files: File[];
-  viewed: Set<string>;
   threads: Map<string, Thread[]>;
   onPick: (path: string) => void;
 }) {
@@ -432,18 +379,13 @@ function FileTree({
           <li key={f.filename} role="treeitem">
             <button
               type="button"
-              className={cn(
-                "hover:bg-muted flex w-full items-center gap-1 rounded-sm py-1 pr-1 text-left",
-                viewed.has(f.filename) && "text-muted-foreground",
-              )}
+              className="hover:bg-muted flex w-full items-center gap-1 rounded-sm py-1 pr-1 text-left"
               style={{ paddingLeft: level * 12 + 22 }}
               onClick={() => onPick(f.filename)}
               data-tree-file={f.filename}
             >
               <HugeiconsIcon icon={File01Icon} strokeWidth={2} className="size-3.5 shrink-0" />
-              <span className={cn("truncate", viewed.has(f.filename) && "line-through")}>
-                {f.filename.split("/").pop()}
-              </span>
+              <span className="truncate">{f.filename.split("/").pop()}</span>
               {n > 0 && <span className="text-muted-foreground ml-auto text-xs">{n}</span>}
               <span
                 className={cn(

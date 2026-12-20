@@ -2,5 +2,25 @@
   "PullMergeState": {
     "sha256": "c48e6d58cbac59dbd9a0f704f7e24d5fd8da5339f5bcd21e19f26fd1059dee13",
     "query": "query PullMergeState($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { mergeable mergeStateStatus reviewDecision headRefOid } } }"
+  },
+  "PullSummaries": {
+    "sha256": "e6cc4b0ebe7ed399012291dd348ad9b95ccd18e8904e3cc662fa9a2f550703af",
+    "query": "query PullSummaries($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequests(first: 100, states: [OPEN, CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number reviewDecision totalCommentsCount statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { status conclusion } ... on StatusContext { state } } } } } } } }"
+  },
+  "SetDraft": {
+    "sha256": "51ab15025629fd262e2d7ceb5719da9a1087935acf7df5e3de386564a041eb35",
+    "query": "mutation SetDraft($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+  },
+  "SetReady": {
+    "sha256": "c9c9c331f7b5fe813ab377417c6ce74be1d4b9b8c03c266c1e5a31fe03108372",
+    "query": "mutation SetReady($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+  },
+  "ResolveThread": {
+    "sha256": "64f905d4be4af92ba252d8df4223617975d931407ccfb1e8b929a0798893fc3f",
+    "query": "mutation ResolveThread($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id isResolved } } }"
+  },
+  "UnresolveThread": {
+    "sha256": "80dbf46d399d127b90f1e14a62818b7f9516f4e2cf7ed3c6da472fccfc5bffd3",
+    "query": "mutation UnresolveThread($id: ID!) { unresolveReviewThread(input: {threadId: $id}) { thread { id isResolved } } }"
   }
 }

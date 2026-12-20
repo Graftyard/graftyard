@@ -22,7 +22,6 @@ import { BranchName } from "./bits";
 import { runState, type Requirement } from "./merge-rules";
 import {
   refreshPull,
-  useAutoMerge,
   useHeadBranch,
   useMerge,
   useSetDraft,
@@ -72,12 +71,12 @@ const LOOK: Record<Requirement["state"], { icon: typeof CheckmarkCircle02Icon; t
 };
 
 // The merge box: requirements from branch protection, the methods the repository allows,
-// an editable commit message, update branch, auto-merge, and branch cleanup after merge.
+// an editable commit message, update branch, and branch cleanup after merge.
 export function MergeBox({ pull }: { pull: Pull }) {
   const { data: pr } = useSuspenseQuery(pullQuery(pull));
   const { data: req } = useSuspenseQuery(mergeRequirementsQuery(pull));
-  // The requirements poll while a check runs; when the state moves (or auto-merge
-  // lands), refresh the pull and its checks so the header and tabs agree.
+  // The requirements poll while a check runs; when the state moves, refresh the pull and
+  // its checks so the header and tabs agree.
   const qc = useQueryClient();
   const last = useRef(req.mergeable_state);
   useEffect(() => {
@@ -253,12 +252,7 @@ export function MergeBox({ pull }: { pull: Pull }) {
             This repository allows no merge method. An admin can enable one in settings.
           </p>
         ) : pr.draft ? null : (
-          <MergeForm
-            pull={pull}
-            allowed={allowed}
-            blocked={blocked}
-            autoMergeAllowed={repo.allow_auto_merge ?? false}
-          />
+          <MergeForm pull={pull} allowed={allowed} blocked={blocked} />
         )}
       </div>
     </section>
@@ -355,22 +349,19 @@ function MergeForm({
   pull,
   allowed,
   blocked,
-  autoMergeAllowed,
 }: {
   pull: Pull;
   allowed: typeof METHODS;
   blocked: boolean;
-  autoMergeAllowed: boolean;
 }) {
   const { data: pr } = useSuspenseQuery(pullQuery(pull));
   // The commit list only seeds the squash message, so the form works without it.
   const commits = useQuery(pullCommitsQuery(pull)).data ?? [];
   const merge = useMerge(pull);
-  const auto = useAutoMerge(pull);
   const [method, setMethod] = useState<MergeMethod>(
     allowed.find((m) => m.value === "squash")?.value ?? allowed[0].value,
   );
-  const [editing, setEditing] = useState<"merge" | "auto" | null>(null);
+  const [editing, setEditing] = useState(false);
   const meta = allowed.find((m) => m.value === method) ?? allowed[0];
 
   const defaults = (m: MergeMethod) =>
@@ -389,40 +380,15 @@ function MergeForm({
   const form = useForm({
     defaultValues: defaults(method),
     onSubmit: async ({ value }) => {
-      if (editing === "auto")
-        await auto.mutateAsync({ method, title: value.title, message: value.message });
-      else
-        await merge.mutateAsync({
-          method,
-          title: value.title,
-          message: value.message,
-          sha: pr.head.sha,
-        });
-      setEditing(null);
+      await merge.mutateAsync({
+        method,
+        title: value.title,
+        message: value.message,
+        sha: pr.head.sha,
+      });
+      setEditing(false);
     },
   });
-
-  if (pr.auto_merge)
-    return (
-      <div className="flex flex-wrap items-center gap-3" data-testid="auto-merge-on">
-        <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} className="text-info size-5" />
-        <div className="min-w-0 flex-1 text-sm">
-          <p className="font-semibold">Auto-merge enabled</p>
-          <p className="text-muted-foreground text-xs">
-            {pr.auto_merge.enabled_by.login} enabled auto-merge ({pr.auto_merge.merge_method}). This
-            pull request merges when every requirement passes.
-          </p>
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={auto.isPending}
-          onClick={() => auto.mutate(null)}
-        >
-          Disable auto-merge
-        </Button>
-      </div>
-    );
 
   if (editing)
     return (
@@ -467,13 +433,11 @@ function MergeForm({
           <form.Subscribe selector={(s) => s.isSubmitting}>
             {(busy) => (
               <Button type="submit" size="sm" disabled={busy}>
-                {editing === "auto"
-                  ? `Confirm auto-merge (${meta.label.toLowerCase()})`
-                  : `Confirm ${meta.verb.toLowerCase()}`}
+                {`Confirm ${meta.verb.toLowerCase()}`}
               </Button>
             )}
           </form.Subscribe>
-          <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(null)}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>
             Cancel
           </Button>
         </div>
@@ -508,22 +472,12 @@ function MergeForm({
         size="sm"
         variant={blocked ? "outline" : "default"}
         disabled={blocked}
-        onClick={() => setEditing("merge")}
+        onClick={() => setEditing(true)}
         data-testid="merge-button"
       >
         <HugeiconsIcon icon={GitMergeIcon} strokeWidth={2} data-icon="inline-start" />
         {meta.verb}
       </Button>
-      {blocked && autoMergeAllowed && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setEditing("auto")}
-          data-testid="enable-auto-merge"
-        >
-          Enable auto-merge
-        </Button>
-      )}
       {blocked && (
         <p className="text-muted-foreground flex items-center gap-1 text-xs">
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} className="size-3.5" />

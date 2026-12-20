@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "@/api/client";
-import { graphql } from "@/api/graphql";
+import { graphql, type PullSummaryNode, type RollupContext } from "@/api/graphql";
+import type { CheckState, ReviewDecision } from "./merge-rules";
 import { ui } from "./ui-api";
 
 // One factory per page region. Keys are the REST path segments, so a /_t/ui read sits
@@ -24,15 +25,56 @@ export const pullsQuery = ({ owner, repo }: Repo) =>
       ),
   });
 
+export type PullSummary = {
+  number: number;
+  // Null when the base branch requires no approval.
+  review_decision: ReviewDecision | null;
+  review_comments: number;
+  checks: { state: CheckState; passed: number; failed: number; pending: number; total: number };
+};
+
+// A check run or commit status as the rollup counts it, as merge-rules' runState does.
+const FAILED = new Set([
+  "FAILURE",
+  "TIMED_OUT",
+  "ACTION_REQUIRED",
+  "CANCELLED",
+  "STARTUP_FAILURE",
+  "ERROR",
+]);
+function contextState(c: RollupContext): Exclude<CheckState, "none"> {
+  if (c.__typename === "StatusContext")
+    return c.state === "PENDING" || c.state === "EXPECTED"
+      ? "pending"
+      : FAILED.has(c.state)
+        ? "failure"
+        : "success";
+  if (c.status !== "COMPLETED") return "pending";
+  return c.conclusion && FAILED.has(c.conclusion) ? "failure" : "success";
+}
+
+export function summaryOf(n: PullSummaryNode): PullSummary {
+  const states = (n.statusCheckRollup?.contexts.nodes ?? []).map(contextState);
+  const count = (s: CheckState) => states.filter((x) => x === s).length;
+  const [failed, pending] = [count("failure"), count("pending")];
+  const state: CheckState =
+    states.length === 0 ? "none" : failed ? "failure" : pending ? "pending" : "success";
+  return {
+    number: n.number,
+    review_decision: n.reviewDecision,
+    review_comments: n.totalCommentsCount ?? 0,
+    checks: { state, passed: count("success"), failed, pending, total: states.length },
+  };
+}
+
+// The list's review and check badges: GraphQL's reviewDecision and statusCheckRollup for
+// the newest 100 pull requests, as the REST list reads them.
 export const pullSummariesQuery = ({ owner, repo }: Repo) =>
   queryOptions({
-    queryKey: ["repos", owner, repo, "pulls", "summary"],
+    queryKey: ["graphql", "PullSummaries", owner, repo],
     queryFn: ({ signal }) =>
-      unwrap(
-        ui.GET("/repos/{owner}/{repo}/pulls/summary", {
-          params: { path: { owner, repo } },
-          signal,
-        }),
+      graphql("PullSummaries", { owner, name: repo }, signal).then((d) =>
+        (d.repository?.pullRequests.nodes ?? []).map(summaryOf),
       ),
     // A check that is still running changes the row; poll until every row settles.
     refetchInterval: (q) => (q.state.data?.some((s) => s.checks.pending > 0) ? 4000 : false),
@@ -48,9 +90,6 @@ export const pullQuery = (p: Pull) =>
           signal,
         }),
       ),
-    // Auto-merge happens on the server when the last requirement passes.
-    refetchInterval: (q) =>
-      q.state.data?.auto_merge && q.state.data.state === "open" ? 3000 : false,
   });
 
 export const pullFilesQuery = (p: Pull) =>
@@ -131,18 +170,6 @@ export const threadsQuery = (p: Pull) =>
     queryFn: ({ signal }) =>
       unwrap(
         ui.GET("/repos/{owner}/{repo}/pulls/{pull_number}/threads", {
-          params: { path: pullPath(p) },
-          signal,
-        }),
-      ),
-  });
-
-export const viewedQuery = (p: Pull) =>
-  queryOptions({
-    queryKey: ["repos", p.owner, p.repo, "pulls", p.number, "viewed"],
-    queryFn: ({ signal }) =>
-      unwrap(
-        ui.GET("/repos/{owner}/{repo}/pulls/{pull_number}/viewed", {
           params: { path: pullPath(p) },
           signal,
         }),

@@ -795,6 +795,11 @@ impl<'r> Node<'r> {
             "mergeable" => leaf(self.mergeable()),
             "mergeStateStatus" => leaf(self.merge_state()),
             "reviewDecision" => leaf(self.review_decision()),
+            // GitHub counts the conversation's comments and the review comments, as the issue row's count does.
+            "totalCommentsCount" => leaf(self.it.row.comments),
+            // The head commit's rollup, as `commits(last: 1) { nodes { commit { statusCheckRollup } } }` reads it, without
+            // the commit count's compare.
+            "statusCheckRollup" => rollup(r, &head.head_sha, Some(pull.base.clone())),
             "additions" | "deletions" => {
                 let c = r.counts(pull, head);
                 leaf(if f == "additions" { c.additions } else { c.deletions })
@@ -813,6 +818,15 @@ impl<'r> Node<'r> {
                     .filter(|(_, v)| v.state != ReviewState::Pending)
                     .map(|(id, row)| Box::new(Review { r, id, row }) as Box<dyn Obj>);
                 obj(Conn::window("PullRequestReviewConnection", nodes.collect(), a))
+            }
+            // F62: each review thread, named by its first comment, oldest first.
+            "reviewThreads" => {
+                let nodes = r
+                    .review_comments_of(n)
+                    .into_iter()
+                    .filter(|(_, c)| c.reply_to.is_none())
+                    .map(|(id, row)| Box::new(Thread { r, root: id.0, row }) as Box<dyn Obj>);
+                obj(Conn::window("PullRequestReviewThreadConnection", nodes.collect(), a))
             }
             "reviewRequests" => {
                 let nodes = r.review_requests_of(n).into_iter().map(|g| Box::new(Request { r, g }) as Box<dyn Obj>);
@@ -927,6 +941,45 @@ impl Obj for Comment<'_> {
                 self.id.0
             )),
             "viewerDidAuthor" => leaf(me.is_some() && me == self.row.author),
+            _ => return None,
+        })
+    }
+}
+
+/// A review thread, named by its first comment (F62's resolve and unresolve). The fold does not record who resolved
+/// it, so `resolvedBy` is null.
+pub fn review_thread<'r>(r: &'r Repo<'r>, n: IssueNumber, root: DbId) -> Option<impl Obj + 'r> {
+    let row: CommentRow = graftyard_git::tiers::get_rec(r.meta, "comment", &[graftyard_git::tiers::int(root.0)])?;
+    matches!(row.on, graftyard_git::issues::CommentTarget::Review { n: on, .. } if on == n).then_some(Thread {
+        r,
+        root,
+        row,
+    })
+}
+
+struct Thread<'r> {
+    r: &'r Repo<'r>,
+    root: DbId,
+    row: CommentRow,
+}
+
+impl Obj for Thread<'_> {
+    fn type_name(&self) -> &'static str {
+        "PullRequestReviewThread"
+    }
+    fn field<'s>(&'s self, f: &str, _: &Args) -> Option<Out<'s>> {
+        let graftyard_git::issues::CommentTarget::Review { at, .. } = &self.row.on else { return None };
+        Some(match f {
+            "id" => leaf(scoped(NodeType::PullRequestReviewThread, self.r, self.root.0)),
+            "isResolved" => leaf(self.row.resolved),
+            "resolvedBy" => Out::Null,
+            "path" => leaf(&*at.path),
+            "line" => leaf(at.line),
+            "startLine" => leaf(at.start_line),
+            "diffSide" => leaf(match at.side {
+                graftyard_git::issues::DiffSide::Left => "LEFT",
+                graftyard_git::issues::DiffSide::Right => "RIGHT",
+            }),
             _ => return None,
         })
     }
@@ -1081,18 +1134,17 @@ impl Obj for CommitObj<'_> {
     fn field<'s>(&'s self, f: &str, _: &Args) -> Option<Out<'s>> {
         Some(match f {
             "oid" => leaf(self.oid.hex()),
-            "statusCheckRollup" => {
-                let runs = self.r.check_runs(&self.oid);
-                let statuses = latest_statuses(self.r, &self.oid);
-                if runs.is_empty() && statuses.is_empty() {
-                    Out::Null
-                } else {
-                    obj(Rollup { r: self.r, base: self.base.clone(), runs, statuses })
-                }
-            }
+            "statusCheckRollup" => rollup(self.r, &self.oid, self.base.clone()),
             _ => return None,
         })
     }
+}
+
+/// `Commit.statusCheckRollup` of `oid`: null with no check run and no status.
+fn rollup<'r>(r: &'r Repo<'r>, oid: &ObjectId, base: Option<RefName>) -> Out<'r> {
+    let runs = r.check_runs(oid);
+    let statuses = latest_statuses(r, oid);
+    if runs.is_empty() && statuses.is_empty() { Out::Null } else { obj(Rollup { r, base, runs, statuses }) }
 }
 
 /// The latest status per context, as the rollup and the combined status show them.

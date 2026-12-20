@@ -124,6 +124,12 @@ pub const REPO_FORMAT_GQL_EDIT: Format = Format { family: 0x20, version: 67 };
 /// `FormatsEnable` enabled it. It is main's highest repository format plus one when it merged
 /// (`decisions/DECISIONS.md`, "`format-order`").
 pub const REPO_FORMAT_GQL_STATE: Format = Format { family: 0x20, version: 68 };
+/// F62 (M8-WP4): GraphQL's `resolveReviewThread` and `unresolveReviewThread`, the `Resolve` command, marked by the edge
+/// (`IssueCall::gql_thread`), whose payloads a release without their `graphql::render_payload` arms cannot render after
+/// the entry commits. It carries what 32.68 does and adds no event. A member that cannot read it refuses it before it
+/// commits, and the edge routes those mutations only once `FormatsEnable` enabled it. It is main's highest repository
+/// format plus one when it merged (`decisions/DECISIONS.md`, "`format-order`").
+pub const REPO_FORMAT_GQL_THREAD: Format = Format { family: 0x20, version: 72 };
 /// AM3-WP2a, base forks (`build/BUILD-PLAN.md`): `RepoEvent::Genesis` (tag 50), whose fork's core `fork` row names the
 /// repository's network. A member that cannot read it refuses it before it commits, and the edge sends it only once
 /// `FormatsEnable` enabled it. It is above every format on main when it merged, not 32.31: an entry takes the highest
@@ -168,6 +174,9 @@ pub struct IssueCall {
     /// Format 32.68 (`REPO_FORMAT_GQL_STATE`): a GraphQL close or reopen (`IssueCall::state_mark`), whose payload only a
     /// 32.68 member renders.
     pub gql_state: bool,
+    /// Format 32.72 (`REPO_FORMAT_GQL_THREAD`): a GraphQL thread resolve or unresolve (`IssueCall::thread_mark`),
+    /// whose payload only a 32.72 member renders.
+    pub gql_thread: bool,
     /// Format 32.36 (`REPO_FORMAT_LABEL_UPDATE`): a REST label update (`IssueCall::label_mark`), whose reply only a
     /// 32.36 member renders.
     pub rest_label: bool,
@@ -253,6 +262,10 @@ impl IssueCall {
         // 32.36 likewise: a REST label update.
         if self.rest_label {
             return REPO_FORMAT_LABEL_UPDATE;
+        }
+        // 32.72 likewise: a GraphQL thread resolve or unresolve.
+        if self.gql_thread {
+            return REPO_FORMAT_GQL_THREAD;
         }
         // 32.68 likewise: a GraphQL close or reopen.
         if self.gql_state {
@@ -348,6 +361,7 @@ impl IssueCall {
             rest_edit: false,
             gql_edit: false,
             gql_state: false,
+            gql_thread: false,
             rest_label: false,
             rest_pull: false,
             app_bot: false,
@@ -376,6 +390,11 @@ impl IssueCall {
     /// `State`.
     pub fn state_mark<B>(op: &IssueOp<B>) -> bool {
         matches!(op, IssueOp::Change { change: crate::issues::IssueChange::State { .. }, .. })
+    }
+
+    /// Whether `op` is a command 32.72 marks when it comes from GraphQL: a thread's resolve or unresolve.
+    pub fn thread_mark<B>(op: &IssueOp<B>) -> bool {
+        matches!(op, IssueOp::Resolve { .. })
     }
 
     /// Whether `op` is a command 32.36 marks when it comes from REST: a `DefineLabel` of an existing label's id.
@@ -504,6 +523,7 @@ impl<'de> Deserialize<'de> for IssueCall {
             REPO_FORMAT_ISSUE_EDIT,
             REPO_FORMAT_GQL_EDIT,
             REPO_FORMAT_GQL_STATE,
+            REPO_FORMAT_GQL_THREAD,
             REPO_FORMAT_LABEL_UPDATE,
             REPO_FORMAT_MILESTONES,
             REPO_FORMAT_APP_AUTHOR,
@@ -558,6 +578,8 @@ impl<'de> Deserialize<'de> for IssueCall {
         let gql = fmt(REPO_FORMAT_GQL_EDIT);
         // 32.68 carries what 32.67 does.
         let gql_state = fmt(REPO_FORMAT_GQL_STATE);
+        // 32.72 carries what 32.68 does.
+        let gql_thread = fmt(REPO_FORMAT_GQL_THREAD);
         // 32.36 carries what 32.35 does.
         let label = fmt(REPO_FORMAT_LABEL_UPDATE);
         // 32.37 carries what 32.35 does.
@@ -566,8 +588,16 @@ impl<'de> Deserialize<'de> for IssueCall {
         let bots = fmt(REPO_FORMAT_APP_AUTHOR);
         // AM4-WP2's format always carries an App's claims.
         let insights = fmt(crate::insights::REPO_FORMAT_INSIGHTS);
-        let assign =
-            fmt(REPO_FORMAT_ASSIGN) || comment || pause || edit || gql || gql_state || label || milestones || bots;
+        let assign = fmt(REPO_FORMAT_ASSIGN)
+            || comment
+            || pause
+            || edit
+            || gql
+            || gql_state
+            || gql_thread
+            || label
+            || milestones
+            || bots;
         let w: Wire = serde_json::from_value(v).map_err(serde::de::Error::custom)?;
         // 32.46 carries a user's credential, and only it names a site admin.
         let site_admin = fmt(crate::repo::REPO_FORMAT_SITE_ADMIN);
@@ -613,6 +643,7 @@ impl<'de> Deserialize<'de> for IssueCall {
         c.rest_edit = edit && IssueCall::edit_mark(&c.op);
         c.gql_edit = gql && IssueCall::edit_mark(&c.op);
         c.gql_state = gql_state && IssueCall::state_mark(&c.op);
+        c.gql_thread = gql_thread && IssueCall::thread_mark(&c.op);
         c.rest_label = label && IssueCall::label_mark(&c.op);
         c.app_bot = bots && IssueCall::bot_mark(&c.op);
         c.fork_mode = fork && matches!(c.op, IssueOp::CreateRun(_));

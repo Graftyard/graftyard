@@ -18179,3 +18179,26 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 **Activation.** Every rule is new: `SetActionsAccess` and the `actions_access` row exist in no committed entry, so committed history replays unchanged.
 
 **Flip.** If GHES shows outside collaborators of C must not run a private S's action (its warning says they can see its logs, so GHES allows it), the launch service adds C's collaborator check. If a runner needs the token for longer than one hour (an action downloaded late in a long job), it takes the job's remaining life instead.
+
+### `gql-thread`: the web app's pull list badges, draft and thread resolution go through GraphQL, with resolve and unresolve on repository format 32.72, 2026-12-20
+
+**Status.** M8-WP4's F62 pulls group (`build/BUILD-PLAN.md`), under the lead's approval of the route decisions (T-01a17bda, 2026-12-20), built at $0. Repository format 32.72 (`graftyard_git::issue_ops::call::REPO_FORMAT_GQL_THREAD`), main's newest plus one when it merges (`format-order`). No new event, no new command.
+
+**Decision.**
+- **Badges.** The pull list keeps REST's `pulls` for its rows and takes each row's review decision, comment count and check rollup from one persisted `PullSummaries` document: GHES 3.22's `PullRequest.reviewDecision`, `totalCommentsCount` (the item's comments) and `statusCheckRollup` (the head's latest check run and status per context, the same rollup `Commit.statusCheckRollup` answers).
+- **Draft.** `SetDraft` and `SetReady` send `convertPullRequestToDraft` and `markPullRequestReadyForReview` with the pull request's `node_id`, which the edge already served for `gh pr ready`.
+- **Threads.** `PullRequest.reviewThreads` lists `PullRequestReviewThread` nodes (`PRRT_`, repository-scoped, named by the thread's first comment id) with `isResolved`, `path`, `line`, `startLine` and `diffSide`; `resolvedBy` is `null`, because the fold keeps who resolved a thread only in the timeline. `resolveReviewThread` and `unresolveReviewThread` plan the `Resolve` command, which `decide` allows the thread's author or a writer. A reply's id, or a thread of another repository, is NOT_FOUND as GHES answers an id it cannot resolve. `pulls/{n}/threads` carries each thread's `node_id` for the page. The edge marks the call `gql_thread` and routes the two mutations only once 32.72 is enabled.
+- **Dropped.** Viewed files, auto-merge and adding a line comment to a pending review leave the web app with their controls and mocks, and the edge no longer serves `pulls/{n}/viewed` (`design/SHARED.md`, "How the edge serves it").
+
+**Why.** The resolve takes a new format for the reason `gql-state` did: a 32.71 member commits `Resolve` but has no `render_payload` arm for these two, so a mixed release would ack the write and render the wrong payload. The badges and draft read or plan what is already served. No fold holds viewed files or an auto-merge request, and GHES 3.22's REST adds review comments only in the `POST pulls/{n}/reviews` that creates the review, so serving any of the three would invent a route GHES does not have.
+
+**What it beat.**
+- **A private `/_t/ui` summary route** for the badges, which the mock had: GHES's GraphQL answers the same three fields, and a private route would duplicate the rollup.
+- **Listing threads through a persisted `PullThreads` document** in place of `pulls/{n}/threads`: the page needs each thread's comments with their diff hunks, which the private route already joins, so the document would add a second read for the same data.
+- **Keeping auto-merge** as a stored request: it needs a new row and a merge driven by a check's completion, a feature, not a route.
+
+**Evidence.** [measured, native, $0] `crates/api/tests/surfaces.rs`, `web_pull_documents_list_badges_and_resolve_threads`, through the web app's own persisted documents: a rollup of 3 contexts with only the latest status per context, 2 comments, a null decision with no review rule, one thread for a comment and its reply, resolve and unresolve read back through `pulls/{n}/threads`, a reader refused, a reply's id NOT_FOUND; `crates/git/tests/issues.rs`, the 32.72 round trip and a close never marked; `crates/git/tests/fold_corpus.golden`'s 32.72 rows; `crates/api/gh/validate.py` against the pinned GHES 3.22 schema, 3 GraphQL replies, none failed; `tests/m0carried/plant492.py`, 2 of 2 mutants caught. The web app's pull list, files tab, a resolved thread and a draft made ready rendered against its mocks.
+
+**Activation.** None needed: no refusal is new, and a 32.72 entry exists only once `FormatsEnable` enabled it, after every member reads it.
+
+**Flip.** A fold row that records viewed files or an auto-merge request (GitHub's `enablePullRequestAutoMerge`) serves the dropped controls again. A row that keeps who resolved a thread fills `resolvedBy`.

@@ -73,10 +73,12 @@ pub enum NodeType {
     Deployment,
     /// A deployment status (M7-WP14), GitHub's `DES_` prefix.
     DeploymentStatus,
+    /// A pull request's review thread (F62), GitHub's `PRRT_` prefix, named by its first comment's id.
+    PullRequestReviewThread,
 }
 
 impl NodeType {
-    const ALL: [NodeType; 19] = [
+    const ALL: [NodeType; 20] = [
         Self::User,
         Self::Organization,
         Self::Repository,
@@ -96,6 +98,7 @@ impl NodeType {
         Self::ProtectionRule,
         Self::Deployment,
         Self::DeploymentStatus,
+        Self::PullRequestReviewThread,
     ];
 
     pub const fn prefix(self) -> &'static str {
@@ -119,6 +122,7 @@ impl NodeType {
             Self::ProtectionRule => "GA",
             Self::Deployment => "DE",
             Self::DeploymentStatus => "DES",
+            Self::PullRequestReviewThread => "PRRT",
         }
     }
 
@@ -143,6 +147,7 @@ impl NodeType {
             Self::ProtectionRule => "DeploymentProtectionRule",
             Self::Deployment => "Deployment",
             Self::DeploymentStatus => "DeploymentStatus",
+            Self::PullRequestReviewThread => "PullRequestReviewThread",
         }
     }
 

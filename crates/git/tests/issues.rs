@@ -1896,6 +1896,19 @@ fn a_multi_field_issue_edit_commits_whole_or_not_at_all() {
     let mut wire = serde_json::to_value(call(lock(None))).unwrap();
     wire["format"] = serde_json::json!([0x20, 68]);
     assert!(serde_json::from_value::<IssueCall>(wire).is_err(), "32.68 marks only a close or a reopen");
+    // F62: GraphQL's thread resolve is the `Resolve` command, marked 32.72; the mark on a close is malformed.
+    let resolve = IssueOp::Resolve { thread: graftyard_git::issues::CommentId(DbId(9)), resolved: true };
+    let mut g = call(resolve);
+    let before = g.format();
+    g.gql_thread = IssueCall::thread_mark(&g.op);
+    let wire = serde_json::to_value(&g).unwrap();
+    assert_eq!(wire["format"], serde_json::json!([0x20, 72]), "unmarked it was {before:?}");
+    let back: IssueCall = serde_json::from_value(wire).unwrap();
+    assert!(back.gql_thread && back.op == g.op, "{back:?}");
+    let close = IssueOp::Change { n, change: IssueChange::State { open: false, reason: None } };
+    let mut wire = serde_json::to_value(call(close)).unwrap();
+    wire["format"] = serde_json::json!([0x20, 72]);
+    assert!(serde_json::from_value::<IssueCall>(wire).is_err(), "32.72 marks only a thread's resolve");
 }
 
 /// F137's REST label update (format 32.36): a `DefineLabel` of an existing label's id renames it, recolors it, and

@@ -1,11 +1,11 @@
 import type { Schemas } from "@/api/client";
 import {
-  checkRollup,
   evaluate,
   linkedIssues,
   MERGEABLE,
   verdicts,
   type Requirements,
+  type ReviewDecision,
 } from "@/areas/pulls/merge-rules";
 import { hunkUpTo } from "@/areas/pulls/patch";
 import type {
@@ -13,7 +13,6 @@ import type {
   MergeMethod,
   MergeRequirements,
   PullEvent,
-  PullSummary,
   ThreadState,
 } from "@/areas/pulls/ui-api";
 import {
@@ -30,7 +29,6 @@ import { plans, raftPull, type CommitPlan } from "./pulls-seed";
 import {
   API,
   branchSha,
-  edge,
   HOST,
   id,
   raft,
@@ -42,7 +40,7 @@ import {
 } from "../world";
 
 // The pull request area's own state: each repository's commit graph, reviews, review
-// comments, thread resolution, viewed files, PR timeline events, branch protection, and
+// comments, thread resolution, PR timeline events, branch protection, and
 // the timers that move check runs along. Issues, pulls, files, and check runs themselves
 // stay in core-db.ts, so the issue list and the issue page see merges and new PRs.
 
@@ -309,13 +307,12 @@ const NONE: Requirements = { required_checks: [], required_approvals: 0, strict:
 export const requirementsFor = (full: string, branch: string) =>
   protection.get(`${full.toLowerCase()}:${branch}`);
 
-// ---- Reviews, review comments, threads, viewed files, events ----
+// ---- Reviews, review comments, threads, events ----
 
 type PullExtra = {
   reviews: Review[];
   comments: ReviewComment[];
   threads: Map<number, ThreadState>;
-  viewed: Map<string, Set<string>>;
   events: PullEvent[];
   requestedTeams: Team[];
   // The commits as they were when the PR merged or lost its head branch.
@@ -332,7 +329,6 @@ export function extra(state: RepoState, number: number): PullExtra {
       reviews: [],
       comments: [],
       threads: new Map(),
-      viewed: new Map(),
       events: [],
       requestedTeams: [],
     };
@@ -488,29 +484,42 @@ export function sync(state: RepoState, pr: PullRequest) {
 const isPending = (e: PullExtra, c: ReviewComment) =>
   e.reviews.some((r) => r.id === c.pull_request_review_id && r.state === "PENDING");
 
+// A thread's GraphQL id, from its first comment's id, as the edge names it.
+export const threadNodeId = (rootId: number) => `PRRT_${rootId}`;
+
+// Each thread's state as GET .../threads lists it: every root comment, resolved or not.
+export function threadStates(e: PullExtra): ThreadState[] {
+  return visibleComments(e)
+    .filter((c) => !c.in_reply_to_id)
+    .map(
+      (c) =>
+        e.threads.get(c.id) ?? {
+          root_id: c.id,
+          node_id: threadNodeId(c.id),
+          resolved: false,
+          resolved_by: null,
+        },
+    );
+}
+
 export function visibleComments(e: PullExtra) {
   return e.comments.filter((c) => !isPending(e, c));
 }
 
-export function summary(state: RepoState, pr: PullRequest): PullSummary {
+// GraphQL's reviewDecision, as the merge box and the list read it.
+export function reviewDecision(state: RepoState, pr: PullRequest): ReviewDecision | null {
   sync(state, pr);
   const e = extra(state, pr.number);
   const required = requirementsFor(state.repo.full_name, pr.base.ref)?.required_approvals ?? 0;
   const states = [...verdicts(e.reviews).values()];
   const approvals = states.filter((s) => s === "APPROVED").length;
-  return {
-    number: pr.number,
-    review_decision: states.includes("CHANGES_REQUESTED")
-      ? "CHANGES_REQUESTED"
-      : approvals >= Math.max(1, required)
-        ? "APPROVED"
-        : required > 0 || pr.requested_reviewers?.length || e.requestedTeams.length
-          ? "REVIEW_REQUIRED"
-          : null,
-    approvals,
-    review_comments: pr.review_comments,
-    checks: checkRollup(db.checkRuns(pr.head.sha)),
-  };
+  return states.includes("CHANGES_REQUESTED")
+    ? "CHANGES_REQUESTED"
+    : approvals >= Math.max(1, required)
+      ? "APPROVED"
+      : required > 0 || pr.requested_reviewers?.length || e.requestedTeams.length
+        ? "REVIEW_REQUIRED"
+        : null;
 }
 
 export function requirementsView(state: RepoState, pr: PullRequest): MergeRequirements {
@@ -539,11 +548,6 @@ export function requirementsView(state: RepoState, pr: PullRequest): MergeRequir
 
 // ---- Check runs that move on their own ----
 
-// Anything that can satisfy a merge requirement re-checks auto-merge.
-function changed() {
-  autoMerge();
-}
-
 export function simulate(
   run: CheckRun,
   outcome: CheckRun["conclusion"],
@@ -565,14 +569,12 @@ export function simulate(
   setTimeout(() => {
     run.status = "in_progress";
     run.output = { ...run.output, title: "In progress", summary: "Running" };
-    changed();
   }, ms[0]);
   setTimeout(() => {
     run.status = "completed";
     run.conclusion = outcome;
     run.completed_at = new Date().toISOString();
     run.output = { ...run.output, title: summary, summary };
-    changed();
   }, ms[1]);
 }
 
@@ -672,7 +674,6 @@ export function setOpen(state: RepoState, pr: PullRequest, open: boolean) {
     issue.closed_at = pr.closed_at;
     issue.state_reason = open ? "reopened" : null;
   }
-  if (!open) pr.auto_merge = null;
   state.repo.open_issues_count = state.repo.open_issues = state.issues.filter(
     (i) => i.state === "open",
   ).length;
@@ -776,7 +777,6 @@ export function merge(
   pr.merged_at = now;
   pr.merged_by = actor;
   pr.merge_commit_sha = result.sha;
-  pr.auto_merge = null;
   pr.state = "closed";
   pr.closed_at = now;
   touch(state, pr, now);
@@ -809,7 +809,6 @@ export function merge(
   });
   if (state.repo.delete_branch_on_merge) deleteBranch(state, pr.head.ref, actor);
   sync(state, pr);
-  changed();
   return { ok: true, sha: result.sha };
 }
 
@@ -880,40 +879,13 @@ export function updateBranch(state: RepoState, pr: PullRequest) {
     base_ref: pr.base.ref,
   });
   sync(state, pr);
-  changed();
-}
-
-// Merges every open pull request whose auto-merge is on and whose requirements now pass.
-function autoMerge() {
-  for (const repo of db.repos()) {
-    const state = db.state(repo.owner.login, repo.name);
-    if (!state) continue;
-    for (const pr of state.pulls) {
-      if (pr.state !== "open" || !pr.auto_merge) continue;
-      sync(state, pr);
-      if (pr.mergeable_state !== "clean") continue;
-      const { merge_method, commit_title, commit_message, enabled_by } = pr.auto_merge;
-      merge(
-        state,
-        pr,
-        { method: merge_method, title: commit_title, message: commit_message },
-        enabled_by,
-      );
-    }
-  }
-}
-
-export function afterReview() {
-  changed();
 }
 
 // ---- Seed ----
 
 function seed() {
   // Repository settings the merge box reads. repo-admin owns them; these defaults make
-  // every merge method and auto-merge visible somewhere in the mock.
-  edge.allow_auto_merge = true;
-  raft.allow_auto_merge = true;
+  // every merge method visible somewhere in the mock.
   raft.allow_merge_commit = true;
   raft.delete_branch_on_merge = false;
 
@@ -1009,7 +981,6 @@ function seed() {
       title: "1,204 of 1,204 responses match",
       summary: "1,204 of 1,204 recorded responses match byte for byte.",
     };
-    changed();
   }, 30_000);
 
   // Reviews and threads on #1.
@@ -1093,8 +1064,12 @@ function seed() {
   );
   e1.reviews.push(r3, r1, r2);
   e1.comments.push(c3, c1, c1r, c2);
-  e1.threads.set(c3.id, { root_id: c3.id, resolved: true, resolved_by: users.mira });
-  e1.viewed.set("mira", new Set(["crates/wire/src/method.rs"]));
+  e1.threads.set(c3.id, {
+    root_id: c3.id,
+    node_id: threadNodeId(c3.id),
+    resolved: true,
+    resolved_by: users.mira,
+  });
   e1.events.push({
     id: id(),
     actor: users.mira,

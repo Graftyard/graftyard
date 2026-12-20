@@ -3031,6 +3031,82 @@ fn gh_close_and_reopen_issues_and_pulls_through_their_own_documents() {
     }
 }
 
+/// F62's pull request pages through the web app's own persisted documents (`web/src/api/persisted.json`): the list's
+/// `PullSummaries` (the head's rollup over check runs and the latest status per context, and the comment count), and
+/// a review thread resolved and unresolved by its `PRRT_` id, which the threads read names. Only a thread's first
+/// comment is a thread, and a reader who neither wrote it nor can write is refused.
+#[test]
+fn web_pull_documents_list_badges_and_resolve_threads() {
+    let docs: Value = serde_json::from_str(include_str!("../../../web/src/api/persisted.json")).unwrap();
+    let text = |op: &str| docs[op]["query"].as_str().unwrap().to_owned();
+    let mut c = seeded();
+    let (h, dir) = (host(), Dir::new(WRITER));
+    let at = LineAnchor { commit: oid(2), path: "src/lib.rs".into(), line: 3, start_line: None, side: DiffSide::Right };
+    let comment = |c: &mut Chain, who, reply_to| match c
+        .commit(
+            who,
+            IssueOp::Comment {
+                on: CommentTarget::Review { n: IssueNumber(2), review: None, at: at.clone() },
+                body: "look".into(),
+                reply_to,
+            },
+        )
+        .unwrap()
+    {
+        IssueOut::Id(id) => graftyard_git::issues::CommentId(id),
+        o => panic!("{o:?}"),
+    };
+    let root = comment(&mut c, WRITER, None);
+    let answer = comment(&mut c, OWNER, Some(root));
+
+    let vars = json!({ "owner": "o", "name": "r" }).as_object().cloned();
+    let q = text("PullSummaries");
+    let list = query(&Request::parse(&q, vars.clone(), None).unwrap(), Some(&c.repo(0, &h, &dir)));
+    let nodes = list["data"]["repository"]["pullRequests"]["nodes"].as_array().unwrap_or_else(|| panic!("{list}"));
+    let pr = nodes.iter().find(|n| n["number"] == json!(2)).unwrap();
+    // `ci` succeeded and `lint` failed; `jenkins` went pending then success, and only the latest counts.
+    let contexts = &pr["statusCheckRollup"]["contexts"]["nodes"];
+    assert_eq!(contexts.as_array().unwrap().len(), 3, "{pr}");
+    assert!(contexts.as_array().unwrap().iter().any(|x| x["conclusion"] == json!("FAILURE")), "{pr}");
+    assert!(contexts.as_array().unwrap().iter().any(|x| x["state"] == json!("SUCCESS")), "{pr}");
+    assert_eq!(pr["totalCommentsCount"], json!(2), "both review comments count: {pr}");
+    // `protect(&["ci"])` asks no review, so GHES's decision is null.
+    assert_eq!(pr["reviewDecision"], Value::Null, "{pr}");
+    keep("f62-PullSummaries", &Doc { name: "PullSummaries".into(), query: q, variables: vars.clone() }, &vars, &list);
+
+    let threads = graftyard_api::ui::threads(&c.repo(0, &h, &dir), "2");
+    let listed = threads.value().as_array().unwrap().clone();
+    assert_eq!(listed.len(), 1, "a reply is no thread: {listed:?}");
+    let thread = listed[0]["node_id"].as_str().unwrap().to_owned();
+    assert_eq!(thread, NodeId::scoped(NodeType::PullRequestReviewThread, REPO, root.0.0).encode());
+
+    let run = |c: &mut Chain, who: i64, op: &str, id: &str| -> Result<Value, Value> {
+        let vars = json!({ "id": id }).as_object().cloned();
+        let q = text(op);
+        let req = Request::parse(&q, vars.clone(), None).unwrap();
+        assert_eq!(route(&req).unwrap(), Some(Target::Id(REPO.0.0)), "{op}");
+        let p = plan(&req, &c.repo(0, &h, &dir))?;
+        let Plan::Issue(cmd) = p.plan.clone() else { panic!() };
+        let out = c.commit(who, *cmd).map_err(|e| json!(format!("{e:?}")))?;
+        let reply = render(&req, &p, &ack(out), &c.repo(0, &h, &dir));
+        keep(&format!("f62-{op}"), &Doc { name: op.into(), query: text(op), variables: vars.clone() }, &vars, &reply);
+        Ok(reply)
+    };
+    let resolved = |c: &Chain| graftyard_api::ui::threads(&c.repo(0, &h, &dir), "2").value()[0]["resolved"].clone();
+    let reply = run(&mut c, WRITER, "ResolveThread", &thread).unwrap();
+    assert_eq!(reply["data"]["resolveReviewThread"]["thread"], json!({ "id": thread, "isResolved": true }));
+    assert_eq!(resolved(&c), json!(true));
+    // The reader neither wrote the thread nor can write.
+    assert_eq!(run(&mut c, READER, "UnresolveThread", &thread).unwrap_err(), json!("Forbidden"));
+    let reply = run(&mut c, WRITER, "UnresolveThread", &thread).unwrap();
+    assert_eq!(reply["data"]["unresolveReviewThread"]["thread"]["isResolved"], json!(false));
+    assert_eq!(resolved(&c), json!(false));
+    // A reply's id names no thread.
+    let bad = NodeId::scoped(NodeType::PullRequestReviewThread, REPO, answer.0.0).encode();
+    let e = run(&mut c, WRITER, "ResolveThread", &bad).unwrap_err();
+    assert_eq!(e["errors"][0]["type"], json!("NOT_FOUND"), "{e}");
+}
+
 /// Journey 3 (`design/DESIGN.md`, "Commit and read paths"): `gh label create bug` is a `DefineLabel` whose 201 is the
 /// label the leader holds after the entry, a taken name answers gh's `already_exists`, and an issue opened with the
 /// label is in `GET /repos/o/r/issues?labels=bug&sort=updated` from the next read, newest update first.

@@ -977,6 +977,8 @@ impl Family for Repo {
             git::actions_access::REPO_FORMAT_ACTIONS_ACCESS,
             // F385: a restore's re-applied collaborator and deploy key removals, which only `restore apply` sends.
             git::restore_access::REPO_FORMAT_RESTORE_ACCESS,
+            // F62: GraphQL's review thread resolve and unresolve, whose payloads only a member of this release renders.
+            git::issue_ops::call::REPO_FORMAT_GQL_THREAD,
             // M7-WP13: a site admin's unlock, bypass and undelete (`RepoEvent::SiteAdmin`).
             git::repo::REPO_FORMAT_SITE_ADMIN,
             // M7-WP11: a plan's `RuleFacts` and `PrSync`'s `LastPush` (the code-owner, last-push and signature rules).

@@ -6,8 +6,9 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, ApiError, type Schemas } from "@/api/client";
-import { pullQuery, threadsQuery, viewedQuery } from "./queries";
-import { ui, type DraftComment, type MergeMethod, type ThreadState } from "./ui-api";
+import { graphql } from "@/api/graphql";
+import { pullQuery, threadsQuery } from "./queries";
+import type { DraftComment, MergeMethod, ThreadState } from "./ui-api";
 
 // Every write on the pull request pages. None retries (the query client's default), each
 // rolls its optimistic change back and toasts on failure, and each refreshes what it
@@ -143,17 +144,17 @@ export function useUpdatePull(p: Pull, opts: { quiet422?: boolean } = {}) {
   );
 }
 
+// GraphQL's convertPullRequestToDraft and markPullRequestReadyForReview, by the pull
+// request's node id; REST has no draft write.
 export function useSetDraft(p: Pull) {
+  const qc = useQueryClient();
   return usePullWrite(
     p,
     "Changing the draft state",
-    (draft: boolean) =>
-      write(
-        ui.PUT("/repos/{owner}/{repo}/pulls/{pull_number}/draft", {
-          params: { path: path(p) },
-          body: { draft },
-        }),
-      ),
+    async (draft: boolean) => {
+      const { node_id } = await qc.ensureQueryData(pullQuery(p));
+      return graphql(draft ? "SetDraft" : "SetReady", { id: node_id });
+    },
     {
       apply: (qc, draft) =>
         optimistic<PullRecord>(qc, pullQuery(p).queryKey, (pr) => ({ ...pr, draft })),
@@ -194,41 +195,6 @@ export function useUpdateBranch(p: Pull) {
         }),
       ),
     { success: () => "Branch updated. Checks are running again." },
-  );
-}
-
-export function useAutoMerge(p: Pull) {
-  return usePullWrite(
-    p,
-    "Changing auto-merge",
-    (v: { method: MergeMethod; title: string; message: string } | null) =>
-      v
-        ? write(
-            ui.PUT("/repos/{owner}/{repo}/pulls/{pull_number}/auto-merge", {
-              params: { path: path(p) },
-              body: { merge_method: v.method, commit_title: v.title, commit_message: v.message },
-            }),
-          )
-        : write(
-            ui.DELETE("/repos/{owner}/{repo}/pulls/{pull_number}/auto-merge", {
-              params: { path: path(p) },
-            }),
-          ),
-    {
-      apply: (qc, v) =>
-        optimistic<PullRecord>(qc, pullQuery(p).queryKey, (pr) => ({
-          ...pr,
-          auto_merge: v
-            ? {
-                enabled_by: pr.user,
-                merge_method: v.method,
-                commit_title: v.title,
-                commit_message: v.message,
-              }
-            : null,
-        })),
-      success: (_r, v) => (v ? "Auto-merge enabled" : "Auto-merge disabled"),
-    },
   );
 }
 
@@ -361,17 +327,6 @@ export function useStartReview(p: Pull) {
   );
 }
 
-export function useAddDraftComment(p: Pull) {
-  return usePullWrite(p, "Adding to the review", (v: { reviewId: number; comment: DraftComment }) =>
-    write(
-      ui.POST("/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/comments", {
-        params: { path: { ...path(p), review_id: v.reviewId } },
-        body: v.comment,
-      }),
-    ),
-  );
-}
-
 export function useSubmitReview(p: Pull) {
   return usePullWrite(
     p,
@@ -480,51 +435,18 @@ export function useResolveThread(p: Pull) {
   return usePullWrite(
     p,
     "Changing the conversation",
-    (v: { rootId: number; resolved: boolean }) => {
-      const params = { path: { ...path(p), comment_id: v.rootId } };
-      return v.resolved
-        ? write(
-            ui.PUT("/repos/{owner}/{repo}/pulls/{pull_number}/threads/{comment_id}", {
-              params,
-              body: {},
-            }),
-          )
-        : write(
-            ui.DELETE("/repos/{owner}/{repo}/pulls/{pull_number}/threads/{comment_id}", { params }),
-          );
-    },
+    // GraphQL's resolveReviewThread and unresolveReviewThread, by the thread's node id.
+    (v: { rootId: number; nodeId: string; resolved: boolean }) =>
+      graphql(v.resolved ? "ResolveThread" : "UnresolveThread", { id: v.nodeId }),
     {
       apply: (qc, v) =>
-        optimistic<ThreadState[]>(qc, threadsQuery(p).queryKey, (list) => [
-          ...list.filter((t) => t.root_id !== v.rootId),
-          { root_id: v.rootId, resolved: v.resolved, resolved_by: null },
-        ]),
+        optimistic<ThreadState[]>(qc, threadsQuery(p).queryKey, (list) =>
+          list.map((t) =>
+            t.root_id === v.rootId ? { ...t, resolved: v.resolved, resolved_by: null } : t,
+          ),
+        ),
     },
   );
-}
-
-export function useViewed(p: Pull) {
-  const qc = useQueryClient();
-  const key = viewedQuery(p).queryKey;
-  return useMutation({
-    mutationFn: (v: { path: string; viewed: boolean }) =>
-      write(
-        ui.PUT("/repos/{owner}/{repo}/pulls/{pull_number}/viewed", {
-          params: { path: path(p) },
-          body: v,
-        }),
-      ),
-    onMutate: async (v) => ({
-      undo: await optimistic<{ paths: string[] }>(qc, key, (old) => ({
-        paths: v.viewed ? [...old.paths, v.path] : old.paths.filter((x) => x !== v.path),
-      })),
-    }),
-    onError: (e, _v, ctx) => {
-      ctx?.undo();
-      toast.error("Marking the file failed", { description: describe(e) });
-    },
-    onSettled: () => qc.invalidateQueries({ queryKey: key, exact: true }),
-  });
 }
 
 // ---- Checks ----

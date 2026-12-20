@@ -19,6 +19,8 @@ export type ReviewComment = Schemas["pull-request-review-comment"];
 export type Thread = {
   root: ReviewComment;
   replies: ReviewComment[];
+  // The thread's GraphQL id; null until the threads read lists it.
+  nodeId: string | null;
   resolved: boolean;
   resolvedBy: string | null;
   // The viewer's unsubmitted comments, shown only to them.
@@ -41,6 +43,7 @@ export function threadsOf(
       byRoot.set(c.id, {
         root: c,
         replies: [],
+        nodeId: state.get(c.id)?.node_id ?? null,
         resolved: state.get(c.id)?.resolved ?? false,
         resolvedBy: state.get(c.id)?.resolved_by?.login ?? null,
         pending: pendingIds.has(c.pull_request_review_id ?? -1),
@@ -97,6 +100,7 @@ export function ThreadView({
   open: boolean;
 }) {
   const resolve = useResolveThread(pull);
+  const nodeId = thread.nodeId;
   const [expanded, setExpanded] = useState(!thread.resolved);
   const shown = expanded || !thread.resolved;
   return (
@@ -133,13 +137,13 @@ export function ThreadView({
               {shown ? "Hide" : "Show"} conversation
             </Button>
           )}
-          {!thread.pending && open && (
+          {!thread.pending && open && nodeId !== null && (
             <Button
               variant="outline"
               size="xs"
               disabled={resolve.isPending}
               onClick={() => {
-                resolve.mutate({ rootId: thread.root.id, resolved: !thread.resolved });
+                resolve.mutate({ rootId: thread.root.id, nodeId, resolved: !thread.resolved });
                 setExpanded(thread.resolved);
               }}
             >

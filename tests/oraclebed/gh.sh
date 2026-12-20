@@ -4,8 +4,8 @@
 # answer, and M8-WP4's four rows: `release list` (F166), `issue lock` and `unlock` (F152), `issue comment
 # --edit-last` (F153) and `issue list -m` (F154), F371's `issue` and `pr` `close` and `reopen`, and F90's Actions
 # access level on a private repository, F62 group 8's `repo list` and `users/{u}/repos`, and group 9's
-# `user/orgs` and `user/repos`. Prints `ok <command>` or `FAIL <command>: <output>` per command and
-# exits 1 on any FAIL. The owner's token comes in GH_TOKEN_OWNER and reaches gh only through GH_ENTERPRISE_TOKEN.
+# `user/orgs` and `user/repos`, and F62 pulls' review thread resolve and unresolve. Prints `ok <command>` or
+# `FAIL <command>: <output>` per command and exits 1 on any FAIL. The owner's token comes in GH_TOKEN_OWNER and reaches gh only through GH_ENTERPRISE_TOKEN.
 #   GH_TOKEN_OWNER=<pat> bash tests/oraclebed/gh.sh <host> <owner/repo> <gh config dir>
 set -uo pipefail
 HOST=$1 R=$2 CFG=$3
@@ -67,6 +67,23 @@ run "release create" "/releases/" release create v1 -R "$R" --target main --note
 run "release list (F166)" "v1" release list -R "$R"
 run "release view" "v1" release view v1 -R "$R"
 run "api release assets (F166)" '"name"' api "repos/$R/releases/$(gh api "repos/$R/releases/tags/v1" -q .id)/assets"
+# F62 pulls: a line comment's review thread, resolved and unresolved through GraphQL (repository 32.72).
+pn=$(gh pr view ghf -R "$R" --json number -q .number 2>/dev/null)
+head=$(gh pr view ghf -R "$R" --json headRefOid -q .headRefOid 2>/dev/null)
+run "api pulls/{n}/comments" '"id"' api "repos/$R/pulls/$pn/comments" -f body=look -f commit_id="$head" -f path=b \
+  -F line=1 -f side=RIGHT
+TQ='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
+  reviewThreads(first: 10) { nodes { id isResolved path } } } } }'
+tid=$(gh api graphql -f query="$TQ" -f o="${R%%/*}" -f r="${R#*/}" -F n="$pn" \
+  -q '.data.repository.pullRequest.reviewThreads.nodes[0].id' 2>/dev/null)
+RQ='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id isResolved } } }'
+UQ='mutation($id: ID!) { unresolveReviewThread(input: {threadId: $id}) { thread { id isResolved } } }'
+run "api graphql resolveReviewThread (F62)" '^true$' api graphql -f query="$RQ" -f id="$tid" \
+  -q .data.resolveReviewThread.thread.isResolved
+run "api graphql reviewThreads resolved (F62)" '^true$' api graphql -f query="$TQ" -f o="${R%%/*}" -f r="${R#*/}" \
+  -F n="$pn" -q '.data.repository.pullRequest.reviewThreads.nodes[0].isResolved'
+run "api graphql unresolveReviewThread (F62)" '^false$' api graphql -f query="$UQ" -f id="$tid" \
+  -q .data.unresolveReviewThread.thread.isResolved
 run "pr merge --squash" "" pr merge ghf -R "$R" --squash
 # F62 group 8: the owner's repository lists. ob/main and ob/bf16 are public (run.sh), ob/r is not.
 O=${R%%/*}

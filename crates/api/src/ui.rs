@@ -37,15 +37,18 @@ pub fn events(r: &Repo<'_>, n: &str) -> Reply {
     Reply::json(200, Value::Array(out))
 }
 
-/// `GET pulls/{n}/threads`: each review thread's root comment and whether it is resolved. The fold does not record
-/// who resolved it, so `resolved_by` is `null`.
+/// `GET pulls/{n}/threads`: each review thread's root comment, its GraphQL id (`resolveReviewThread`'s `threadId`) and
+/// whether it is resolved. The fold does not record who resolved it, so `resolved_by` is `null`.
 pub fn threads(r: &Repo<'_>, n: &str) -> Reply {
     let Some(it) = pull(r, n) else { return Reply::not_found() };
     let out: Vec<Value> = r
         .review_comments_of(it.n)
         .into_iter()
         .filter(|(_, c)| c.reply_to.is_none())
-        .map(|(id, c)| json!({ "root_id": id.0.0, "resolved": c.resolved, "resolved_by": null }))
+        .map(|(id, c)| {
+            let node_id = crate::wire::scoped(crate::wire::NodeType::PullRequestReviewThread, r, id.0.0);
+            json!({ "root_id": id.0.0, "node_id": node_id, "resolved": c.resolved, "resolved_by": null })
+        })
         .collect();
     Reply::json(200, Value::Array(out))
 }

@@ -6,7 +6,6 @@ import { actionsApp, HOST, id, teams, users, type SimpleUser } from "../world";
 import { db, type PullRequest, type RepoState } from "./core-db";
 import {
   addEvent,
-  afterReview,
   annotations,
   commitsOf,
   comparison,
@@ -365,7 +364,6 @@ export const handlers = [
     }
     touch(state, pr);
     sync(state, pr);
-    afterReview();
     return response(200).json(pr);
   }),
 
@@ -783,7 +781,6 @@ export const handlers = [
         reviewer: review.user ?? users.org,
       });
       touch(state, pr);
-      afterReview();
       return response(200).json(review);
     },
   ),
@@ -1080,7 +1077,6 @@ export const handlers = [
         })),
       );
     db.addCheckRun(body.head_sha, run);
-    afterReview();
     return response(201).json(run);
   }),
 
@@ -1175,5 +1171,4 @@ function submitted(state: RepoState, pr: PullRequest) {
   pr.requested_reviewers = pr.requested_reviewers?.filter((u) => u.login !== viewer.login);
   touch(state, pr);
   sync(state, pr);
-  afterReview();
 }

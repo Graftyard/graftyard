@@ -17,7 +17,6 @@ import {
   RefreshIcon,
   UserAdd01Icon,
   UserRemove01Icon,
-  Clock01Icon,
 } from "@hugeicons/core-free-icons";
 import type { Schemas } from "@/api/client";
 import { Conversation, type TimelineEvent } from "@/components/conversation";
@@ -263,8 +262,6 @@ const EVENT_ICON: Record<PullEvent["event"], typeof EyeIcon> = {
   review_requested: UserAdd01Icon,
   review_request_removed: UserRemove01Icon,
   review_dismissed: Comment01Icon,
-  auto_merge_enabled: Clock01Icon,
-  auto_merge_disabled: Clock01Icon,
 };
 
 function eventText(e: PullEvent): ReactNode {
@@ -332,10 +329,6 @@ function eventText(e: PullEvent): ReactNode {
           dismissed {e.reviewer.login}'s review: <i>{e.dismissal_message}</i>
         </>
       );
-    case "auto_merge_enabled":
-      return `enabled auto-merge (${e.merge_method})`;
-    case "auto_merge_disabled":
-      return "disabled auto-merge";
   }
 }
 

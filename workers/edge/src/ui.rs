@@ -405,7 +405,7 @@ async fn repo_get(
             | ["blame", _, _, ..]
             | ["readme"]
             | ["branch-summaries"]
-            | ["pulls", _, "files" | "commits" | "events" | "threads" | "merge-requirements" | "viewed"]
+            | ["pulls", _, "files" | "commits" | "events" | "threads" | "merge-requirements"]
     ) {
         return Ok(Reply::not_found());
     }
@@ -439,10 +439,6 @@ async fn repo_get(
             let compares: Vec<Value> = compares.into_iter().map(Option::unwrap_or_default).collect();
             graftyard_api::ui::branch_summaries(&v, &tips, &compares, &raws)
         }
-        ["pulls", n, "viewed"] => match graftyard_api::ui::pull_shas(&v, n) {
-            Some(_) => Reply::json(200, json!({ "paths": [] })),
-            None => Reply::not_found(),
-        },
         ["pulls", n, "events"] => graftyard_api::ui::events(&v, n),
         ["pulls", n, "threads"] => graftyard_api::ui::threads(&v, n),
         ["pulls", n, "merge-requirements"] => {
@@ -809,7 +805,6 @@ async fn seed(c: &Ctx<'_>, req: &Request, host: &Host, path: &str, tab: Option<&
                     {
                         out.push(json!([nk(&["files"]), x]));
                     }
-                    out.push(json!([nk(&["viewed"]), { "paths": [] }]));
                 }
                 _ => {}
             }

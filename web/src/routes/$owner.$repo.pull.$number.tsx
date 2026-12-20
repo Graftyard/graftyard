@@ -18,7 +18,6 @@ import {
   reviewCommentsQuery,
   reviewsQuery,
   threadsQuery,
-  viewedQuery,
   type Pull,
 } from "@/areas/pulls/queries";
 import { ReviewBox } from "@/areas/pulls/review-box";
@@ -64,10 +63,7 @@ export const Route = createFileRoute("/$owner/$repo/pull/$number")({
         .preload()
         .catch(() => {});
     }
-    if (deps.tab === "files") {
-      void qc.prefetchQuery(pullFilesQuery(params));
-      void qc.prefetchQuery(viewedQuery(params));
-    }
+    if (deps.tab === "files") void qc.prefetchQuery(pullFilesQuery(params));
     // Checks are keyed by the head sha, which only the PR knows.
     const pr = await qc.ensureQueryData(pullQuery(params)).catch(() => undefined);
     if (pr) void qc.prefetchQuery(checkRunsQuery({ ...params, ref: pr.head.sha }));
