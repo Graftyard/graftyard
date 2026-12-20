@@ -63,8 +63,8 @@ export const runsQuery = ({ owner, repo, ...f }: Repo & RunFilters) =>
     refetchInterval: (q) => live(q.state.data?.workflow_runs.some(runBusy) ?? false),
   });
 
-// By the workflow's file name, which the edge reads on the default branch: it keeps no
-// numeric workflow ids (F415).
+// By the workflow's file name, which the edge reads on the default branch. Numeric
+// workflow ids are served elsewhere (F415), but the source route still takes the file name.
 export const workflowSourceQuery = ({ owner, repo, path }: Repo & { path: string }) => {
   const file = path.split("/").pop() ?? path;
   return queryOptions({
@@ -325,19 +325,6 @@ export const branchesQuery = ({ owner, repo }: Repo) =>
       ),
   });
 
-export const runnerDownloadsQuery = ({ owner, repo }: Repo) =>
-  queryOptions({
-    queryKey: ["repos", owner, repo, "actions", "runners", "downloads"],
-    queryFn: ({ signal }) =>
-      unwrap(
-        api.GET("/repos/{owner}/{repo}/actions/runners/downloads", {
-          params: { path: { owner, repo } },
-          signal,
-        }),
-      ),
-    staleTime: Infinity,
-  });
-
 export const cachesQuery = ({
   owner,
   repo,
@@ -374,54 +361,6 @@ export const cacheUsageQuery = ({ owner, repo }: Repo) =>
   });
 
 // ---- Organization ----
-
-export const orgSecretReposQuery = (org: string, name: string) =>
-  queryOptions({
-    queryKey: ["orgs", org, "actions", "secrets", name, "repositories"],
-    queryFn: ({ signal }) =>
-      unwrap(
-        api.GET("/orgs/{org}/actions/secrets/{secret_name}/repositories", {
-          params: { path: { org, secret_name: name } },
-          signal,
-        }),
-      ),
-  });
-
-export const orgVariableReposQuery = (org: string, name: string) =>
-  queryOptions({
-    queryKey: ["orgs", org, "actions", "variables", name, "repositories"],
-    queryFn: ({ signal }) =>
-      unwrap(
-        api.GET("/orgs/{org}/actions/variables/{name}/repositories", {
-          params: { path: { org, name } },
-          signal,
-        }),
-      ),
-  });
-
-export const runnerGroupsQuery = (org: string) =>
-  queryOptions({
-    queryKey: ["orgs", org, "actions", "runner-groups"],
-    queryFn: ({ signal }) =>
-      unwrap(
-        api.GET("/orgs/{org}/actions/runner-groups", {
-          params: { path: { org }, query: { per_page: 100 } },
-          signal,
-        }),
-      ),
-  });
-
-export const runnerGroupReposQuery = (org: string, groupId: number) =>
-  queryOptions({
-    queryKey: ["orgs", org, "actions", "runner-groups", groupId, "repositories"],
-    queryFn: ({ signal }) =>
-      unwrap(
-        api.GET("/orgs/{org}/actions/runner-groups/{runner_group_id}/repositories", {
-          params: { path: { org, runner_group_id: groupId } },
-          signal,
-        }),
-      ),
-  });
 
 export const orgReposQuery = (org: string) =>
   queryOptions({

@@ -38,6 +38,7 @@ use worker::*;
 use crate::Ctx;
 use crate::api::{Read, read, unavailable};
 
+pub(crate) mod lists;
 mod oidc;
 pub(crate) mod pinmap;
 pub(crate) mod sub;
@@ -873,6 +874,16 @@ async fn dispatch(c: &Ctx<'_>, rd: &Read, chain: ChainId, b: &Value) -> Result<R
         Ok(v) => v["text"].as_str().unwrap_or_default().to_owned(),
         Err(x) => return Ok(x),
     };
+    // F415: GHES's dispatch route runs only a file with an `on: workflow_dispatch` at the ref [doc: GHES 3.22 REST,
+    // "Create a workflow dispatch event"]; the admin route runs any.
+    if b["ghes"] == true
+        && !graftyard_actions::workflow::parse(path, &src)
+            .workflow
+            .events
+            .is_some_and(|e| e.contains_key("workflow_dispatch"))
+    {
+        return Ok(Reply::error(422, "Workflow does not have 'workflow_dispatch' trigger", "rest/actions/workflows"));
+    }
     let tokens = c.cfg.enabled.contains(&graftyard_actions::shard::ACTIONS_FORMAT_TOKENS)
         && c.cfg.enabled.contains(&graftyard_identity::AUTHZ_FORMAT_V14);
     // A run marked as a fork pull request's, whose jobs read no secret (BF-59): no fork route exists yet, so the
@@ -1116,10 +1127,25 @@ pub async fn rest_read(c: &Ctx<'_>, rd: &Read, view: &graftyard_api::view::Repo<
         Ok(graftyard_actions::rest::job(&x, &run, j, &created, &steps, runner.as_ref().map(|(i, n)| (*i, n.as_str()))))
     };
     Ok(match tail {
-        ["runs", _] => Reply::json(
-            200,
-            graftyard_actions::rest::workflow_run(&x, &run, &jobs, &created, &graftyard_wire::time::iso(crate::now())),
-        ),
+        // F415: the run's number and actor, which a member built before F415 does not answer.
+        ["runs", _] => {
+            let mut w = graftyard_actions::rest::workflow_run(
+                &x,
+                &run,
+                &jobs,
+                &created,
+                &graftyard_wire::time::iso(crate::now()),
+            );
+            if let Some(n) = v["number"].as_u64() {
+                w["run_number"] = json!(n);
+            }
+            if let Ok((a, l)) = serde_json::from_value::<(AccountId, String)>(v["actor"].clone()) {
+                let u = graftyard_api::wire::account_json(&host, a, &l, false, false);
+                w["triggering_actor"] = u.clone();
+                w["actor"] = u;
+            }
+            Reply::json(200, w)
+        }
         // `agent-ci`: a held run lists no jobs, and its jobs read as not found, until it is approved.
         ["runs", _, "jobs"] => {
             let mut out = Vec::new();

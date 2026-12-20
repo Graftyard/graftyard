@@ -7,15 +7,12 @@ import {
   AlertCircleIcon,
   ArrowLeft01Icon,
   InformationCircleIcon,
-  Refresh01Icon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
-import { api } from "@/api/client";
 import { byStep, useJobLog } from "@/areas/actions/log";
 import { matchesIn, parseAnchor, StepSection, useScrollToAnchor } from "@/areas/actions/log-view";
-import { jobQuery, jobsQuery, runQuery } from "@/areas/actions/queries";
+import { jobQuery, jobsQuery } from "@/areas/actions/queries";
 import { Duration, lookLabel, lookOf, StatusIcon } from "@/areas/actions/status";
-import { send, useWrite } from "@/areas/actions/write";
 import { Region } from "@/components/region";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
@@ -33,7 +30,6 @@ export const Route = createFileRoute("/$owner/$repo/actions/runs_/$runId/job/$jo
     q: typeof s.q === "string" && s.q ? s.q : undefined,
   }),
   loader: ({ context, params }) => {
-    void context.queryClient.prefetchQuery(runQuery(params));
     void context.queryClient.prefetchQuery(jobsQuery(params));
     void context.queryClient.prefetchQuery(jobQuery(params));
   },
@@ -95,7 +91,6 @@ function JobLog() {
   const navigate = Route.useNavigate();
   const { hash } = useLocation();
   const { data: job } = useSuspenseQuery(jobQuery(params));
-  const { data: run } = useSuspenseQuery(runQuery(params));
   const log = useJobLog(params, job);
   const steps = byStep(log.lines);
   const anchor = parseAnchor(hash);
@@ -138,26 +133,6 @@ function JobLog() {
   useScrollToAnchor(anchor, log.source !== "connecting");
 
   const total = [...steps.values()].reduce((n, s) => n + matchesIn(s, debounced), 0);
-
-  const rerun = useWrite({
-    run: () =>
-      send(
-        api.POST("/repos/{owner}/{repo}/actions/jobs/{job_id}/rerun", {
-          params: { path: { owner: params.owner, repo: params.repo, job_id: job.id } },
-          body: {},
-        }),
-      ),
-    invalidates: () => [["repos", params.owner, params.repo, "actions"]],
-    success: () => `Re-running ${job.name}`,
-    failure: `Could not re-run ${job.name}`,
-  });
-  // A re-run makes a new job: follow it once the jobs list has it.
-  const { data: jobs } = useSuspenseQuery(jobsQuery(params));
-  const latest = jobs.jobs.find((j) => j.name === job.name);
-  useEffect(() => {
-    if (rerun.isSuccess && latest && latest.id !== job.id)
-      void navigate({ params: { ...params, jobId: latest.id }, replace: true });
-  }, [rerun.isSuccess, latest, job.id, navigate, params]);
 
   return (
     <Frame spacing="sm" dense>
@@ -210,16 +185,6 @@ function JobLog() {
                 {total} result{total === 1 ? "" : "s"}
               </span>
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={run.status !== "completed" || rerun.isPending}
-              onClick={() => rerun.mutate(undefined)}
-              title={run.status !== "completed" ? "Wait for the run to finish" : undefined}
-            >
-              <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} data-icon="inline-start" />
-              Re-run this job
-            </Button>
           </div>
         </div>
         {job.runner_name && (

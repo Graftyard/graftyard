@@ -24,16 +24,6 @@ const blobs = createOpenApiHttp<BlobPaths>({ baseUrl: BLOB_BASE });
 const full = (p: { owner: string; repo: string }) => `${p.owner}/${p.repo}`.toLowerCase();
 const known = (p: { owner: string; repo: string }) => full(p) in branches;
 
-const forbidden = (message: string) =>
-  HttpResponse.json(
-    {
-      message,
-      documentation_url: "https://docs.github.com/enterprise-server@3.22/rest/actions",
-      status: "403",
-    },
-    { status: 403 },
-  );
-
 const conflict = (message: string) =>
   HttpResponse.json(
     {
@@ -154,28 +144,6 @@ export const handlers = [
     },
   ),
 
-  http.put(
-    "/repos/{owner}/{repo}/actions/workflows/{workflow_id}/enable",
-    async ({ params, response }) => {
-      const fault = await gate("actions-workflow-state");
-      if (fault) return response.untyped(fault);
-      return actions.setWorkflowState(full(params), params.workflow_id, "active")
-        ? response(204).empty()
-        : response.untyped(notFound());
-    },
-  ),
-
-  http.put(
-    "/repos/{owner}/{repo}/actions/workflows/{workflow_id}/disable",
-    async ({ params, response }) => {
-      const fault = await gate("actions-workflow-state");
-      if (fault) return response.untyped(fault);
-      return actions.setWorkflowState(full(params), params.workflow_id, "disabled_manually")
-        ? response(204).empty()
-        : response.untyped(notFound());
-    },
-  ),
-
   http.post(
     "/repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches",
     async ({ params, request, response }) => {
@@ -284,17 +252,6 @@ export const handlers = [
     },
   ),
 
-  http.delete("/repos/{owner}/{repo}/actions/runs/{run_id}", async ({ params, response }) => {
-    const fault = await gate("actions-delete-run");
-    if (fault) return response.untyped(fault);
-    const rec = actions.run(full(params), Number(params.run_id));
-    if (!rec) return response.untyped(notFound());
-    if (rec.run.status !== "completed")
-      return response.untyped(forbidden("Cannot delete a workflow run that is not completed."));
-    actions.deleteRun(rec);
-    return response(204).empty();
-  }),
-
   http.post("/repos/{owner}/{repo}/actions/runs/{run_id}/cancel", async ({ params, response }) => {
     const fault = await gate("actions-cancel");
     if (fault) return response.untyped(fault);
@@ -304,45 +261,6 @@ export const handlers = [
       return response.untyped(conflict("Cannot cancel a workflow run that is completed."));
     actions.cancel(rec);
     return response(202).json({});
-  }),
-
-  http.post("/repos/{owner}/{repo}/actions/runs/{run_id}/rerun", async ({ params, response }) => {
-    const fault = await gate("actions-rerun");
-    if (fault) return response.untyped(fault);
-    const rec = actions.run(full(params), Number(params.run_id));
-    if (!rec) return response.untyped(notFound());
-    if (rec.run.status !== "completed")
-      return response.untyped(forbidden("This workflow is already running."));
-    actions.rerun(rec);
-    return response(201).json({});
-  }),
-
-  http.post(
-    "/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs",
-    async ({ params, response }) => {
-      const fault = await gate("actions-rerun");
-      if (fault) return response.untyped(fault);
-      const rec = actions.run(full(params), Number(params.run_id));
-      if (!rec) return response.untyped(notFound());
-      if (rec.run.status !== "completed")
-        return response.untyped(forbidden("This workflow is already running."));
-      const failed = actions.failedKeys(rec);
-      if (failed.size === 0)
-        return response.untyped(forbidden("This workflow run has no failed jobs."));
-      actions.rerun(rec, failed);
-      return response(201).json({});
-    },
-  ),
-
-  http.post("/repos/{owner}/{repo}/actions/jobs/{job_id}/rerun", async ({ params, response }) => {
-    const fault = await gate("actions-rerun");
-    if (fault) return response.untyped(fault);
-    const j = actions.job(Number(params.job_id));
-    if (!j || j.run.full !== full(params)) return response.untyped(notFound());
-    if (j.run.run.status !== "completed")
-      return response.untyped(forbidden("This workflow is already running."));
-    actions.rerun(j.run, new Set([j.spec.key]));
-    return response(201).json({});
   }),
 
   // ---- Jobs and logs ----

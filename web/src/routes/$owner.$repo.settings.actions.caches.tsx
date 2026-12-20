@@ -1,13 +1,12 @@
 import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { createColumnHelper, useTable } from "@tanstack/react-table";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Delete02Icon, GitBranchIcon } from "@hugeicons/core-free-icons";
-import { api, type Schemas } from "@/api/client";
+import { GitBranchIcon } from "@hugeicons/core-free-icons";
+import type { Schemas } from "@/api/client";
 import { branchesQuery, cacheUsageQuery, cachesQuery } from "@/areas/actions/queries";
 import { formatBytes } from "@/areas/actions/status";
-import { send, useWrite } from "@/areas/actions/write";
 import { Ago } from "@/components/github";
 import { PageHeader, Panel } from "@/components/panel";
 import { Region } from "@/components/region";
@@ -19,7 +18,6 @@ import {
 } from "@/components/reui/data-grid/data-grid";
 import { DataGridTable } from "@/components/reui/data-grid/data-grid-table";
 import { Badge } from "@/components/reui/badge";
-import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 
@@ -99,7 +97,6 @@ function Caches() {
   const params = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const queryClient = useQueryClient();
   const options = cachesQuery({
     ...params,
     ref: search.ref,
@@ -108,33 +105,6 @@ function Caches() {
   });
   const { data } = useSuspenseQuery(options);
   const { data: branches } = useSuspenseQuery(branchesQuery(params));
-
-  const remove = useWrite({
-    run: (c: Cache) =>
-      send(
-        api.DELETE("/repos/{owner}/{repo}/actions/caches/{cache_id}", {
-          params: { path: { ...params, cache_id: c.id ?? 0 } },
-        }),
-      ),
-    invalidates: () => [
-      ["repos", params.owner, params.repo, "actions", "caches"],
-      cacheUsageQuery(params).queryKey,
-    ],
-    optimistic: (c) => {
-      const before = queryClient.getQueryData(options.queryKey);
-      queryClient.setQueryData(
-        options.queryKey,
-        (d) =>
-          d && {
-            total_count: d.total_count - 1,
-            actions_caches: d.actions_caches.filter((x) => x.id !== c.id),
-          },
-      );
-      return () => queryClient.setQueryData(options.queryKey, before);
-    },
-    success: (c) => `Deleted cache ${c.key}`,
-    failure: (c) => `Could not delete cache ${c.key}`,
-  });
 
   const columns = useMemo(
     () =>
@@ -175,23 +145,7 @@ function Caches() {
             <span className="text-muted-foreground">{getValue() && <Ago at={getValue()!} />}</span>
           ),
         }),
-        column.display({
-          id: "delete",
-          header: "",
-          size: 48,
-          cell: ({ row }) => (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Delete cache ${row.original.key}`}
-              onClick={() => remove.mutate(row.original)}
-            >
-              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
-            </Button>
-          ),
-        }),
       ]),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 

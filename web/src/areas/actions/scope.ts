@@ -1,7 +1,7 @@
 import { api, unwrap } from "@/api/client";
 import { queryOptions } from "@tanstack/react-query";
 
-// Secrets, variables, and runners live at a repository or at the organization. One type
+// Secrets and variables live at a repository or at the organization. One type
 // names which, so each panel serves both and every call picks its path from it.
 export type Scope = { kind: "repo"; owner: string; repo: string } | { kind: "org"; org: string };
 
@@ -97,22 +97,16 @@ export const variablesQuery = (s: Scope) =>
     },
   });
 
-export const runnersQuery = (s: Scope) =>
+// Runners are listed per repository only: the edge serves no organization runners.
+export const runnersQuery = ({ owner, repo }: { owner: string; repo: string }) =>
   queryOptions({
-    queryKey: [...scopeKey(s), "runners"],
+    queryKey: [...scopeKey({ kind: "repo", owner, repo }), "runners"],
     queryFn: ({ signal }) =>
-      s.kind === "repo"
-        ? unwrap(
-            api.GET("/repos/{owner}/{repo}/actions/runners", {
-              params: { path: { owner: s.owner, repo: s.repo }, query: { per_page: 100 } },
-              signal,
-            }),
-          )
-        : unwrap(
-            api.GET("/orgs/{org}/actions/runners", {
-              params: { path: { org: s.org }, query: { per_page: 100 } },
-              signal,
-            }),
-          ),
+      unwrap(
+        api.GET("/repos/{owner}/{repo}/actions/runners", {
+          params: { path: { owner, repo }, query: { per_page: 100 } },
+          signal,
+        }),
+      ),
     refetchInterval: 5000,
   });

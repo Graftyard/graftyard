@@ -90,7 +90,8 @@ reqs=("/api/v3/repos/o/r" "/api/v3/repos/o/r/pulls?state=all&per_page=5" "/api/v
   "DELETE /api/v3/repos/o/r/milestones/1" \
   "/api/graftyard/v1/admin/accounts/o" "POST /api/graftyard/v1/admin/repos/o/r/undelete" \
   "POST /api/graftyard/v1/admin/repos/o/r/unlock" "/api/graftyard/v1/admin/repos/o/r/audit" \
-  "POST /api/graftyard/v1/repos/o/r/insights")
+  "POST /api/graftyard/v1/repos/o/r/insights" "/api/v3/repos/o/r/actions/workflows" \
+  "/api/v3/repos/o/r/actions/runs?status=completed" "POST /api/v3/repos/o/r/actions/workflows/ci.yml/dispatches")
 # With no member bound, each lookup here waits out LOOKUP_FOR (20 s) before its 503, so the requests go out together and
 # are checked in order after: one after another they took about 10 minutes of the CI job. Together they queue on the
 # isolate's shared read wait (`rcwait`) and some answer after 30 s, so curl allows 90 s: a hang is still 000.

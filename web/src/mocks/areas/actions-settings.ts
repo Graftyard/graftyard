@@ -3,10 +3,10 @@ import type { Schemas } from "@/api/client";
 import { fromBase64, publicKeyOf, sealOpen, toBase64 } from "@/areas/actions/sealed-box";
 import { gate, http, notFound, page, unprocessable } from "../http";
 import { API, branches, edge, org, raft, repositories, sha, web, type Repository } from "../world";
-import { runner, runners, type RunnerRec } from "./actions-db";
+import { runners, type RunnerRec } from "./actions-db";
 
 // Actions settings for repositories and the organization: permissions, sealed secrets,
-// variables, self-hosted runners and runner groups, and caches.
+// variables, self-hosted runners, and caches.
 
 type Secret = Schemas["actions-secret"];
 type Variable = Schemas["actions-variable"];
@@ -194,91 +194,16 @@ const orgVariables: OrgVariable[] = [
   },
 ];
 
-type Group = Schemas["runner-groups-org"] & { repos: number[] };
-let groupSeq = 3;
-const group = (id: number, name: string, visibility: string, repos: number[] = []): Group => ({
-  id,
-  name,
-  visibility,
-  default: id === 1,
-  runners_url: `${API}/orgs/graftyard/actions/runner-groups/${id}/runners`,
-  selected_repositories_url: `${API}/orgs/graftyard/actions/runner-groups/${id}/repositories`,
-  inherited: false,
-  allows_public_repositories: id === 1,
-  workflow_restrictions_read_only: false,
-  restricted_to_workflows: false,
-  selected_workflows: [],
-  repos,
-});
-const groups: Group[] = [group(1, "Default", "all"), group(2, "GPU", "selected", [edge.id])];
-
 const visibleTo = (v: Visibility, selected: number[], r: Repository) =>
   v === "all" ||
   (v === "private" && r.visibility !== "public") ||
   (v === "selected" && selected.includes(r.id));
-
-function minimal(r: Repository): Schemas["minimal-repository"] {
-  const { license, ...rest } = r;
-  return {
-    ...rest,
-    license: license && {
-      key: license.key,
-      name: license.name,
-      url: license.url,
-      node_id: license.node_id,
-      spdx_id: license.spdx_id ?? undefined,
-    },
-  };
-}
 
 const publicRunner = ({ scope, repo, ...r }: RunnerRec): Schemas["runner"] => (
   void scope,
   void repo,
   r
 );
-
-const registrationToken = (scope: string): Schemas["authentication-token"] => ({
-  token: `A${sha(`reg:${scope}:${Date.now()}`).slice(0, 28).toUpperCase()}`,
-  expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-});
-
-const tooManyLabels = () =>
-  HttpResponse.json(
-    {
-      message: "Validation Failed",
-      documentation_url:
-        "https://docs.github.com/enterprise-server@3.22/rest/actions/self-hosted-runners",
-      errors: ["A runner may have at most 100 labels"],
-    },
-    { status: 422 },
-  );
-
-function labelsBody(r: RunnerRec) {
-  return { total_count: r.labels.length, labels: r.labels };
-}
-
-function setLabels(r: RunnerRec, custom: string[]) {
-  const readOnly = r.labels.filter((l) => l.type === "read-only");
-  r.labels = [
-    ...readOnly,
-    ...[...new Set(custom.map((l) => l.trim()).filter(Boolean))]
-      .filter((l) => !readOnly.some((x) => x.name.toLowerCase() === l.toLowerCase()))
-      .map((name, i) => ({ id: 500 + i + name.length, name, type: "custom" as const })),
-  ];
-}
-
-const DOWNLOADS: Schemas["runner-application"][] = [
-  ["linux", "x64"],
-  ["linux", "arm64"],
-  ["osx", "arm64"],
-  ["win", "x64"],
-].map(([os, arch]) => ({
-  os,
-  architecture: arch,
-  filename: `actions-runner-${os}-${arch}-2.329.0.${os === "win" ? "zip" : "tar.gz"}`,
-  download_url: `https://ghes.graftyard.test/_runner/v2.329.0/actions-runner-${os}-${arch}-2.329.0.${os === "win" ? "zip" : "tar.gz"}`,
-  sha256_checksum: sha(`${os}${arch}`) + sha(`${arch}${os}`).slice(0, 24),
-}));
 
 function state(p: { owner: string; repo: string }) {
   return repoState.get(full(p));
@@ -293,15 +218,6 @@ export const handlers = [
     const s = state(params);
     return s ? response(200).json(s.permissions) : response.untyped(notFound());
   }),
-  http.put("/repos/{owner}/{repo}/actions/permissions", async ({ params, request, response }) => {
-    const fault = await gate("actions-permissions-update");
-    if (fault) return response.untyped(fault);
-    const s = state(params);
-    if (!s) return response.untyped(notFound());
-    const body = await request.json();
-    s.permissions = { ...s.permissions, ...body };
-    return response(204).empty();
-  }),
   http.get(
     "/repos/{owner}/{repo}/actions/permissions/selected-actions",
     async ({ params, response }) => {
@@ -311,47 +227,12 @@ export const handlers = [
       return s ? response(200).json(s.selected) : response.untyped(notFound());
     },
   ),
-  http.put(
-    "/repos/{owner}/{repo}/actions/permissions/selected-actions",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-permissions-update");
-      if (fault) return response.untyped(fault);
-      const s = state(params);
-      if (!s) return response.untyped(notFound());
-      const body = (await request.json()) ?? {};
-      const bad = (body.patterns_allowed ?? []).find(
-        (p) => !/^[\w.-]+(\/[\w.*-]+)*(@[\w.*-]+)?$/.test(p),
-      );
-      if (bad)
-        return response.untyped(unprocessable("SelectedActions", "patterns_allowed", "invalid"));
-      if (s.permissions.allowed_actions !== "selected")
-        return response.untyped(
-          HttpResponse.json(
-            { message: "Selected actions are only used when allowed_actions is selected." },
-            { status: 409 },
-          ),
-        );
-      s.selected = { ...s.selected, ...body };
-      return response(204).empty();
-    },
-  ),
   http.get("/repos/{owner}/{repo}/actions/permissions/workflow", async ({ params, response }) => {
     const fault = await gate("actions-permissions");
     if (fault) return response.untyped(fault);
     const s = state(params);
     return s ? response(200).json(s.workflow) : response.untyped(notFound());
   }),
-  http.put(
-    "/repos/{owner}/{repo}/actions/permissions/workflow",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-permissions-update");
-      if (fault) return response.untyped(fault);
-      const s = state(params);
-      if (!s) return response.untyped(notFound());
-      s.workflow = { ...s.workflow, ...(await request.json()) };
-      return response(204).empty();
-    },
-  ),
   http.get(
     "/repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval",
     async ({ params, response }) => {
@@ -359,17 +240,6 @@ export const handlers = [
       if (fault) return response.untyped(fault);
       const s = state(params);
       return s ? response(200).json(s.fork) : response.untyped(notFound());
-    },
-  ),
-  http.put(
-    "/repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-permissions-update");
-      if (fault) return response.untyped(fault);
-      const s = state(params);
-      if (!s) return response.untyped(notFound());
-      s.fork = await request.json();
-      return response(204).empty();
     },
   ),
   http.get(
@@ -381,20 +251,6 @@ export const handlers = [
       return s
         ? response(200).json({ days: s.retention, maximum_allowed_days: 400 })
         : response.untyped(notFound());
-    },
-  ),
-  http.put(
-    "/repos/{owner}/{repo}/actions/permissions/artifact-and-log-retention",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-permissions-update");
-      if (fault) return response.untyped(fault);
-      const s = state(params);
-      if (!s) return response.untyped(notFound());
-      const { days } = await request.json();
-      if (!Number.isInteger(days) || days < 1 || days > 400)
-        return response.untyped(unprocessable("ArtifactAndLogRetention", "days", "invalid"));
-      s.retention = days;
-      return response(204).empty();
     },
   ),
 
@@ -563,79 +419,12 @@ export const handlers = [
       .map(publicRunner);
     return response(200).json({ total_count: list.length, runners: page(list, query) });
   }),
-  http.get("/repos/{owner}/{repo}/actions/runners/downloads", async ({ params, response }) => {
-    const fault = await gate("actions-runners");
-    if (fault) return response.untyped(fault);
-    return known(params) ? response(200).json(DOWNLOADS) : response.untyped(notFound());
-  }),
-  http.post(
-    "/repos/{owner}/{repo}/actions/runners/registration-token",
-    async ({ params, response }) => {
-      const fault = await gate("actions-runner-token");
-      if (fault) return response.untyped(fault);
-      if (!known(params)) return response.untyped(notFound());
-      const token = registrationToken(full(params));
-      // A runner configured with this token comes online a little later, as config.sh would.
-      setTimeout(() => {
-        if (
-          !runners.some(
-            (r) => r.name === `edge-runner-new-${token.token.slice(1, 5).toLowerCase()}`,
-          )
-        )
-          runners.push(
-            runner(
-              `edge-runner-new-${token.token.slice(1, 5).toLowerCase()}`,
-              "online",
-              ["linux", "x64"],
-              "repo",
-              full(params),
-            ),
-          );
-      }, 15_000);
-      return response(201).json(token);
-    },
-  ),
   http.get("/repos/{owner}/{repo}/actions/runners/{runner_id}", async ({ params, response }) => {
     const fault = await gate("actions-runners");
     if (fault) return response.untyped(fault);
     const r = runners.find((x) => x.id === Number(params.runner_id) && x.repo === full(params));
     return r ? response(200).json(publicRunner(r)) : response.untyped(notFound());
   }),
-  http.delete("/repos/{owner}/{repo}/actions/runners/{runner_id}", async ({ params, response }) => {
-    const fault = await gate("actions-runner-delete");
-    if (fault) return response.untyped(fault);
-    const i = runners.findIndex(
-      (x) => x.id === Number(params.runner_id) && x.repo === full(params),
-    );
-    if (i < 0) return response.untyped(notFound());
-    if (runners[i].busy)
-      return response.untyped(
-        HttpResponse.json(
-          {
-            message: "Validation Failed",
-            documentation_url:
-              "https://docs.github.com/enterprise-server@3.22/rest/actions/self-hosted-runners",
-            errors: ["This runner is running a job. Cancel the job first."],
-          },
-          { status: 422 },
-        ),
-      );
-    runners.splice(i, 1);
-    return response(204).empty();
-  }),
-  http.put(
-    "/repos/{owner}/{repo}/actions/runners/{runner_id}/labels",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-runner-labels");
-      if (fault) return response.untyped(fault);
-      const r = runners.find((x) => x.id === Number(params.runner_id) && x.repo === full(params));
-      if (!r) return response.untyped(notFound());
-      const { labels } = await request.json();
-      if (labels.length > 100) return response.untyped(tooManyLabels());
-      setLabels(r, labels);
-      return response(200).json(labelsBody(r));
-    },
-  ),
 
   // ---- Caches ----
 
@@ -681,15 +470,6 @@ export const handlers = [
     return s
       ? response(200).json({ repo_cache_size_limit_in_gb: s.cacheLimitGb })
       : response.untyped(notFound());
-  }),
-  http.delete("/repos/{owner}/{repo}/actions/caches/{cache_id}", async ({ params, response }) => {
-    const fault = await gate("actions-cache-delete");
-    if (fault) return response.untyped(fault);
-    const s = state(params);
-    if (!s?.caches.some((c) => c.id === Number(params.cache_id)))
-      return response.untyped(notFound());
-    s.caches = s.caches.filter((c) => c.id !== Number(params.cache_id));
-    return response(204).empty();
   }),
   http.delete("/repos/{owner}/{repo}/actions/caches", async ({ params, query, response }) => {
     const fault = await gate("actions-cache-delete");
@@ -764,17 +544,6 @@ export const handlers = [
     orgSecrets.splice(i, 1);
     return response(204).empty();
   }),
-  http.get(
-    "/orgs/{org}/actions/secrets/{secret_name}/repositories",
-    async ({ params, response }) => {
-      const fault = await gate("actions-org-secrets");
-      if (fault) return response.untyped(fault);
-      const s = orgSecrets.find((x) => x.name === params.secret_name.toUpperCase());
-      if (!isOrg(params.org) || !s) return response.untyped(notFound());
-      const list = repositories.filter((r) => s.selected.includes(r.id)).map(minimal);
-      return response(200).json({ total_count: list.length, repositories: list });
-    },
-  ),
   http.put(
     "/orgs/{org}/actions/secrets/{secret_name}/repositories",
     async ({ params, request, response }) => {
@@ -873,180 +642,4 @@ export const handlers = [
     orgVariables.splice(i, 1);
     return response(204).empty();
   }),
-  http.get("/orgs/{org}/actions/variables/{name}/repositories", async ({ params, response }) => {
-    const fault = await gate("actions-org-variables");
-    if (fault) return response.untyped(fault);
-    const v = orgVariables.find((x) => x.name === params.name.toUpperCase());
-    if (!isOrg(params.org) || !v) return response.untyped(notFound());
-    const list = repositories.filter((r) => v.selected.includes(r.id)).map(minimal);
-    return response(200).json({ total_count: list.length, repositories: list });
-  }),
-
-  // ---- Organization runners and runner groups ----
-
-  http.get("/orgs/{org}/actions/runners", async ({ params, query, response }) => {
-    const fault = await gate("actions-org-runners");
-    if (fault) return response.untyped(fault);
-    if (!isOrg(params.org)) return response.untyped(notFound());
-    const name = query.get("name");
-    const list = runners
-      .filter((r) => r.scope === "org" && (!name || r.name === name))
-      .map(publicRunner);
-    return response(200).json({ total_count: list.length, runners: page(list, query) });
-  }),
-  http.post("/orgs/{org}/actions/runners/registration-token", async ({ params, response }) => {
-    const fault = await gate("actions-runner-token");
-    if (fault) return response.untyped(fault);
-    return isOrg(params.org)
-      ? response(201).json(registrationToken(`org:${org.login}`))
-      : response.untyped(notFound());
-  }),
-  http.delete("/orgs/{org}/actions/runners/{runner_id}", async ({ params, response }) => {
-    const fault = await gate("actions-runner-delete");
-    if (fault) return response.untyped(fault);
-    const i = runners.findIndex((x) => x.id === Number(params.runner_id) && x.scope === "org");
-    if (!isOrg(params.org) || i < 0) return response.untyped(notFound());
-    if (runners[i].busy)
-      return response.untyped(
-        HttpResponse.json(
-          {
-            message: "Validation Failed",
-            documentation_url:
-              "https://docs.github.com/enterprise-server@3.22/rest/actions/self-hosted-runners",
-            errors: ["This runner is running a job. Cancel the job first."],
-          },
-          { status: 422 },
-        ),
-      );
-    runners.splice(i, 1);
-    return response(204).empty();
-  }),
-  http.put(
-    "/orgs/{org}/actions/runners/{runner_id}/labels",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-runner-labels");
-      if (fault) return response.untyped(fault);
-      const r = runners.find((x) => x.id === Number(params.runner_id) && x.scope === "org");
-      if (!isOrg(params.org) || !r) return response.untyped(notFound());
-      const { labels } = await request.json();
-      if (labels.length > 100) return response.untyped(tooManyLabels());
-      setLabels(r, labels);
-      return response(200).json(labelsBody(r));
-    },
-  ),
-  http.get("/orgs/{org}/actions/runner-groups", async ({ params, query, response }) => {
-    const fault = await gate("actions-runner-groups");
-    if (fault) return response.untyped(fault);
-    if (!isOrg(params.org)) return response.untyped(notFound());
-    const list = groups.map(({ repos, ...g }) => (void repos, g));
-    return response(200).json({ total_count: list.length, runner_groups: page(list, query) });
-  }),
-  http.post("/orgs/{org}/actions/runner-groups", async ({ params, request, response }) => {
-    const fault = await gate("actions-runner-groups-write");
-    if (fault) return response.untyped(fault);
-    if (!isOrg(params.org)) return response.untyped(notFound());
-    const body = await request.json();
-    const name = body.name.trim();
-    if (!name) return response.untyped(unprocessable("RunnerGroup", "name", "missing_field"));
-    if (groups.some((g) => g.name.toLowerCase() === name.toLowerCase()))
-      return response.untyped(unprocessable("RunnerGroup", "name", "already_exists"));
-    const g = group(groupSeq++, name, body.visibility ?? "all", body.selected_repository_ids ?? []);
-    g.allows_public_repositories = body.allows_public_repositories ?? false;
-    groups.push(g);
-    for (const id of body.runners ?? []) {
-      const r = runners.find((x) => x.id === id);
-      if (r) r.runner_group_id = g.id;
-    }
-    const { repos, ...out } = g;
-    void repos;
-    return response(201).json(out);
-  }),
-  http.patch(
-    "/orgs/{org}/actions/runner-groups/{runner_group_id}",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-runner-groups-write");
-      if (fault) return response.untyped(fault);
-      const g = groups.find((x) => x.id === Number(params.runner_group_id));
-      if (!isOrg(params.org) || !g) return response.untyped(notFound());
-      const body = await request.json();
-      const name = body.name.trim();
-      if (!name) return response.untyped(unprocessable("RunnerGroup", "name", "missing_field"));
-      if (groups.some((x) => x !== g && x.name.toLowerCase() === name.toLowerCase()))
-        return response.untyped(unprocessable("RunnerGroup", "name", "already_exists"));
-      if (g.default && body.visibility && body.visibility !== "all")
-        return response.untyped(unprocessable("RunnerGroup", "visibility", "invalid"));
-      g.name = name;
-      if (body.visibility) g.visibility = body.visibility;
-      if (body.allows_public_repositories !== undefined)
-        g.allows_public_repositories = body.allows_public_repositories;
-      const { repos, ...out } = g;
-      void repos;
-      return response(200).json(out);
-    },
-  ),
-  http.delete(
-    "/orgs/{org}/actions/runner-groups/{runner_group_id}",
-    async ({ params, response }) => {
-      const fault = await gate("actions-runner-groups-write");
-      if (fault) return response.untyped(fault);
-      const i = groups.findIndex((x) => x.id === Number(params.runner_group_id));
-      if (!isOrg(params.org) || i < 0) return response.untyped(notFound());
-      if (groups[i].default)
-        return response.untyped(unprocessable("RunnerGroup", "id", "default_group"));
-      for (const r of runners) if (r.runner_group_id === groups[i].id) r.runner_group_id = 1;
-      groups.splice(i, 1);
-      return response(204).empty();
-    },
-  ),
-  http.get(
-    "/orgs/{org}/actions/runner-groups/{runner_group_id}/repositories",
-    async ({ params, response }) => {
-      const fault = await gate("actions-runner-groups");
-      if (fault) return response.untyped(fault);
-      const g = groups.find((x) => x.id === Number(params.runner_group_id));
-      if (!isOrg(params.org) || !g) return response.untyped(notFound());
-      const list = repositories.filter((r) => g.repos.includes(r.id)).map(minimal);
-      return response(200).json({ total_count: list.length, repositories: list });
-    },
-  ),
-  http.put(
-    "/orgs/{org}/actions/runner-groups/{runner_group_id}/repositories",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-runner-groups-write");
-      if (fault) return response.untyped(fault);
-      const g = groups.find((x) => x.id === Number(params.runner_group_id));
-      if (!isOrg(params.org) || !g) return response.untyped(notFound());
-      g.repos = (await request.json()).selected_repository_ids;
-      return response(204).empty();
-    },
-  ),
-  http.get(
-    "/orgs/{org}/actions/runner-groups/{runner_group_id}/runners",
-    async ({ params, query, response }) => {
-      const fault = await gate("actions-runner-groups");
-      if (fault) return response.untyped(fault);
-      const g = groups.find((x) => x.id === Number(params.runner_group_id));
-      if (!isOrg(params.org) || !g) return response.untyped(notFound());
-      const list = runners
-        .filter((r) => r.scope === "org" && r.runner_group_id === g.id)
-        .map(publicRunner);
-      return response(200).json({ total_count: list.length, runners: page(list, query) });
-    },
-  ),
-  http.put(
-    "/orgs/{org}/actions/runner-groups/{runner_group_id}/runners",
-    async ({ params, request, response }) => {
-      const fault = await gate("actions-runner-groups-write");
-      if (fault) return response.untyped(fault);
-      const g = groups.find((x) => x.id === Number(params.runner_group_id));
-      if (!isOrg(params.org) || !g) return response.untyped(notFound());
-      const ids = (await request.json()).runners;
-      for (const r of runners) {
-        if (r.scope !== "org") continue;
-        if (ids.includes(r.id)) r.runner_group_id = g.id;
-        else if (r.runner_group_id === g.id) r.runner_group_id = 1;
-      }
-      return response(204).empty();
-    },
-  ),
 ];

@@ -171,10 +171,15 @@ impl Family for Actions {
             // edge's `pending_deployments` and `approvals` render. A member built before 0x15.16 answers neither.
             let gates: Vec<(i64, &act::EnvGate)> =
                 f.run_jobs(RunId(r)).into_iter().filter_map(|j| Some((j.spec.id.0.0, f.gate(j.spec.id)?))).collect();
-            return json!({ "run": f.run(RunId(r)), "jobs": jobs, "gates": gates, "reviews": f.reviews(RunId(r)) });
+            // F415: the run's number and actor, which GHES's `workflow-run` shows; a member built before F415 answers
+            // neither.
+            return json!({ "run": f.run(RunId(r)), "jobs": jobs, "gates": gates, "reviews": f.reviews(RunId(r)),
+                "number": f.run_number(RunId(r)), "actor": f.run_actor(RunId(r)) });
         }
         // `{"repoRuns": repo}`: every run of the repository with its trigger, for BF-37's driver (the edge's admin
-        // `GET runs`), newest first, at most 200.
+        // `GET runs`), newest first, at most 200. F415: each row also carries the run, its number and actor, and its
+        // jobs' states, which GHES's `GET actions/runs` renders (`graftyard_actions::rest::ListedRun`); a member built
+        // before F415 answers without them.
         if let Some(repo) = id_of(q, "repoRuns") {
             let runs: Vec<Value> = f
                 .runs
@@ -184,11 +189,48 @@ impl Family for Actions {
                 .take(200)
                 .map(|(id, r)| {
                     let sha: String = r.run.head_sha.iter().map(|b| format!("{b:02x}")).collect();
+                    let jobs: Vec<&JobState> = f.run_jobs(*id).into_iter().map(|j| &j.state).collect();
                     json!({ "id": id, "event": r.run.event, "workflow": r.run.workflow, "head_ref": r.run.head_ref,
-                        "head_sha": sha, "trigger": r.run.trigger.1.0, "status": r.status })
+                        "head_sha": sha, "trigger": r.run.trigger.1.0, "status": r.status, "run": r.run,
+                        "number": f.run_number(*id), "actor": f.run_actor(*id), "jobs": jobs })
                 })
                 .collect();
             return json!({ "runs": runs });
+        }
+        // F415: `{"repoRunners": repo}`, the repository's runners (or with `"owner": true` the owner's, on shard 0) with
+        // whether each holds a session and a job; and `{"repoCacheList": repo}`, the repository's committed cache
+        // entries. A member built before F415 answers the summary below, with neither field.
+        if let Some(repo) = id_of(q, "repoRunners") {
+            let owner = q.get("owner").and_then(Value::as_bool) == Some(true);
+            let busy: std::collections::BTreeSet<RunnerId> = f.jobs.values().filter_map(|j| j.state.runner()).collect();
+            let runners: Vec<Value> = f
+                .runners
+                .iter()
+                .filter(|(_, r)| match r.scope {
+                    act::RunnerScope::Owner => owner,
+                    act::RunnerScope::Repo(x) => !owner && x.0 == repo,
+                })
+                .map(|(id, r)| {
+                    json!({ "id": id, "name": r.name, "labels": r.labels, "ephemeral": r.ephemeral,
+                        "hosted": r.hosted, "version": r.version, "online": f.sessions.contains_key(id),
+                        "busy": busy.contains(id) })
+                })
+                .collect();
+            return json!({ "repoRunners": runners });
+        }
+        if let Some(repo) = id_of(q, "repoCacheList") {
+            let entries: Vec<Value> = f
+                .more
+                .more
+                .entries
+                .iter()
+                .filter(|(_, e)| e.repo.0 == repo && e.committed())
+                .map(|(id, e)| {
+                    json!({ "id": id.0, "ref": e.scope, "key": e.key, "version": e.version, "size": e.size,
+                        "created": e.created, "last_used": e.last_used })
+                })
+                .collect();
+            return json!({ "repoCacheList": entries });
         }
         // `{"jobToken": job}` (`gh-token`): the job's run and declared `permissions:`, which `acquirejob` mints from.
         if let Some(j) = id_of(q, "jobToken") {

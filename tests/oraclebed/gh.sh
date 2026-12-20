@@ -27,7 +27,8 @@ echo "client: $(gh --version | head -1)"
 git -c init.defaultBranch=main init -q "$W/src" && cd "$W/src" || exit 2
 g() { git -c user.name=ob -c user.email=ob@oraclebed.test -c credential.helper= "$@"; }
 U="https://x:$GH_ENTERPRISE_TOKEN@$HOST/$R.git"
-echo one >a && echo '# oraclebed' >README.md && g add a README.md && g commit -qm one && g push -q "$U" HEAD:refs/heads/main 2>&1 | tail -2
+mkdir -p .github/workflows && printf 'name: Oracle CI\non: workflow_dispatch\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: "true"\n' >.github/workflows/oci.yml
+echo one >a && echo '# oraclebed' >README.md && g add a README.md .github && g commit -qm one && g push -q "$U" HEAD:refs/heads/main 2>&1 | tail -2
 g checkout -qb ghf && echo two >b && g add b && g commit -qm two && g push -q "$U" ghf 2>&1 | tail -2
 cd "$W" || exit 2
 
@@ -99,6 +100,13 @@ run "api graphql reviewThreads resolved (F62)" '^true$' api graphql -f query="$T
 run "api graphql unresolveReviewThread (F62)" '^false$' api graphql -f query="$UQ" -f id="$tid" \
   -q .data.unresolveReviewThread.thread.isResolved
 run "pr merge --squash" "" pr merge ghf -R "$R" --squash
+# F415: the workflow list from main's `.github/workflows`, a workflow by file name and by its id, and the runs list,
+# empty on this install, which creates no runs (no run-service key).
+run "workflow list (F415)" "Oracle CI" workflow list -R "$R"
+wid=$(gh api "repos/$R/actions/workflows/oci.yml" -q .id 2>/dev/null)
+run "workflow view by id (F415)" "oci.yml" api "repos/$R/actions/workflows/$wid" -q .path
+run "api actions/runs (F415)" '^0$' api "repos/$R/actions/runs" -q .total_count
+run "api actions/permissions (F415)" '^true$' api "repos/$R/actions/permissions" -q .enabled
 # F62 group 8: the owner's repository lists. ob/main and ob/bf16 are public (run.sh), ob/r is not.
 O=${R%%/*}
 run "repo list (F62)" "^$R\b" repo list

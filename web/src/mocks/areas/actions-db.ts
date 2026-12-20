@@ -573,18 +573,8 @@ type RunSeed = {
   inputs?: Record<string, string | boolean>;
 };
 
-function newJobs(rec: RunRec, keys?: Set<string>, keep?: JobRec[]): JobRec[] {
+function newJobs(rec: RunRec): JobRec[] {
   return rec.spec.jobs.map((spec) => {
-    const kept = keep?.find((k) => k.spec.key === spec.key);
-    if (kept && keys && !keys.has(spec.key)) {
-      // A job a partial re-run keeps: GHES copies it into the new attempt as it was.
-      const copy: JobRec = {
-        ...kept,
-        job: { ...kept.job, run_attempt: rec.run.run_attempt },
-        listeners: new Set(),
-      };
-      return copy;
-    }
     const id = jobSeq++;
     const { plan, annotations } = planJob(spec, rec.ctx);
     const url = `${rec.repo.html_url}/actions/runs/${rec.run.id}/job/${id}`;
@@ -783,43 +773,6 @@ export const actions = {
     return rec;
   },
 
-  // A new attempt. `keys` names the jobs to run again (with their dependents); the rest
-  // are copied as they finished. No keys: every job runs again.
-  rerun(rec: RunRec, keys?: Set<string>) {
-    const prev = current(rec);
-    rec.snapshots.push(structuredClone(rec.run));
-    rec.run.run_attempt = (rec.run.run_attempt ?? 1) + 1;
-    rec.run.previous_attempt_url = `${rec.run.url}/attempts/${rec.run.run_attempt - 1}`;
-    rec.ctx = { ...rec.ctx, attempt: rec.run.run_attempt };
-    const now = iso(Date.now());
-    rec.run.run_started_at = now;
-    touch(rec, now);
-    let wanted = keys;
-    if (wanted) {
-      // Dependents of a re-run job run again too.
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const s of rec.spec.jobs)
-          if (!wanted.has(s.key) && (s.needs ?? []).some((n) => wanted!.has(n))) {
-            wanted.add(s.key);
-            grew = true;
-          }
-      }
-    }
-    rec.pending = [];
-    rec.attempts.push(newJobs(rec, wanted, prev));
-    refreshRun(rec);
-    setTimeout(() => advance(rec), 1500);
-  },
-
-  failedKeys: (rec: RunRec) =>
-    new Set(
-      current(rec)
-        .filter((j) => j.job.conclusion === "failure" || j.job.conclusion === "cancelled")
-        .map((j) => j.spec.key),
-    ),
-
   cancel(rec: RunRec) {
     for (const j of current(rec)) if (j.job.status !== "completed") j.cancelled = true;
     rec.pending = [];
@@ -831,14 +784,6 @@ export const actions = {
       refreshRun(rec);
       touch(rec, iso(Date.now()));
     }, 600);
-  },
-
-  deleteRun(rec: RunRec) {
-    runs.set(
-      rec.full,
-      runs.get(rec.full)!.filter((r) => r !== rec),
-    );
-    for (const j of rec.attempts.flat()) jobsById.delete(j.job.id);
   },
 
   review(rec: RunRec, envIds: number[], state: "approved" | "rejected", comment: string) {
@@ -912,14 +857,6 @@ export const actions = {
 
   // The blob a job's logs URL redirects to: one line per log line, timestamp first.
   logText: (j: JobRec) => j.log.map((l) => `${l.at} ${l.text}`).join("\n"),
-
-  setWorkflowState(full: string, idOrFile: string, state: Workflow["state"]) {
-    const w = actions.workflow(full, idOrFile);
-    if (!w) return false;
-    w.workflow.state = state;
-    w.workflow.updated_at = iso(Date.now());
-    return true;
-  },
 };
 
 // ---- Seed history ----

@@ -18280,7 +18280,7 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 
 **Activation.** None needed: no refusal is new.
 
-**Flip.** A row that keeps when a branch rule was made restores `created_at`. A Discussions feature or a repository LFS switch brings back the dropped switches. Numeric workflow ids (F415) move the source route to `workflows/{workflow_id}/source`.
+**Flip.** A row that keeps when a branch rule was made restores `created_at`. A Discussions feature or a repository LFS switch brings back the dropped switches. Numeric workflow ids (F415, served by hash since `actions-lists`) could move the source route to `workflows/{workflow_id}/source`.
 
 ### `stafftools-views`: the site admin console's lists are a bounded first page from existing rows, and the global hook delivery log is dropped, 2026-12-20
 
@@ -18304,3 +18304,28 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 **Activation.** None needed: no refusal is new.
 
 **Flip.** A paging account index (F416) replaces the walk and lets the lists page. A row that keeps a user's name, LDAP DN or a global hook's deliveries fills the fields that are `null` or brings the delivery log back.
+
+### `actions-lists`: the Actions pages' GHES REST lists, dispatch and settings reads are served from existing rows, with a workflow's id a hash of its repository and path; the run controls no op backs are dropped, 2026-12-20
+
+**Status.** M8-WP4's F415 (`build/BUILD-PLAN.md`), under the lead's ruling (T-01a17bda, 2026-12-20): serve what existing rows back, drop the rest with its page control. Built at $0. No format, no new event, no new command; the site's `repoRuns` read gains fields and two reads are new, which a member built before answers without (it rides the next site build, not a site day of its own).
+
+**Decision.**
+- **Workflow ids.** A workflow's id is the first 6 bytes of SHA-256 over the repository id and the file's path (`graftyard_actions::rest::workflow_id`): positive, under 2^53, the same for the file and every run of it, and kept by no row. `workflow-run.workflow_id` and `workflow_url` use it; `run_number` is the run's `RunNumber`, else its id.
+- **Lists.** `GET actions/workflows` reads `.github/workflows` on the default branch's tip from the git cache, each file's `name:` from its blob, then adds any path only runs name as `deleted`. `GET actions/runs` and `workflows/{id}/runs` filter and page the shard's `repoRuns` (its newest 200 runs), whose rows now carry the run, its number, actor and job states.
+- **Dispatch.** `POST workflows/{id}/dispatches` is the admin route's existing dispatch for a writer, with the caller as the run's actor, refused 422 when the file has no `on: workflow_dispatch`. Dispatch `inputs` are not carried into the job (no row holds them).
+- **Settings reads.** Runners (repository admin) and caches read the shard's rows through two new reads, `repoRunners` and `repoCacheList`. The five `permissions` reads answer the fixed settings every repository runs with; `organization-secrets` and `organization-variables` filter the owner's `Authz` rows with `SecretScope::reaches`.
+- **Dropped with their controls.** Re-run, re-run failed jobs, job re-run and run delete; workflow enable and disable; cache delete; runner registration tokens, label edits and removal; the five settings `PUT`s (the page is read-only); org runners and runner groups; and the org secret's and variable's repository lists.
+
+**Why.** Every served route reads rows the shard, the git cache or the owner's `Authz` already keep, so no format or site day is needed, and `gh run list`, `gh run view`, `gh workflow list` and `gh workflow run` work. A re-run needs a new attempt of a run, which no op makes (`attempt` exists but nothing increments it); a deleted run or cache, a disabled workflow, a changed setting or a runner group each needs a new row or op, so each is a format and, for a refusal, history replay, out of proportion for controls no launch row names.
+
+**What it beat.**
+- **A numbered workflow row** (an id per new path, written by the trigger): a new Actions format, a refusal on committed history and a site day, for an id a hash gives with no row.
+- **Reading each run with `{"run": id}`** for the list: up to N shard reads a page, where one `repoRuns` read carries every row.
+- **Serving re-run** through a second `CreateRun` at a new key: it would make a new run, not a new attempt of the old one, which `run_attempt` and `previous_attempt_url` would misreport.
+
+**Evidence.** [measured, native, $0] `crates/actions/src/rest.rs`, `workflow_ids_and_run_filters_follow_ghes`: ids differ by repository and path and stay under 2^53; a bare `created` date covers its day and `>` excludes it, `status` matches a conclusion, `actor` ignores case; a listed run carries its number, workflow id and actor, and `validate.py` accepts its `workflow-run` and `workflow`. [measured, local workerd, $0] `tests/importbed` (F415 checks): the push run's list row names `ci.yml`'s id with run number 1 and no `actor`, since the bed sets no `GRAFTYARD_OIDC_CLAIMS` and the trigger then records none (BF-73's gate; the native test covers a recorded actor), the workflow list names ci.yml by the same id, `?event=pull_request` keeps none, and a dispatch of a file without `workflow_dispatch` is 422 for a writer and 404 for a reader. `tests/oraclebed` (2026-12-20, local): `gh.sh`'s four F415 checks pass (`gh workflow list`, a workflow by id, `actions/runs` total 0, `actions/permissions` enabled) within gh 58 ok and 0 fail, and `validate.py` checked their four replies against `ghes-3.22.json` among 55 REST and 58 GraphQL replies with 0 failed; clients, Octokit, Terraform, ssh and the L0-11 byte diff (208 replies, 0 differ) pass, and git's t/ has the same 14 failures as LR-4's recorded run (`tests/oraclebed/raw/lr4/oracles.log`). Both edgeboots pass with the three Actions routes in `reqs` and no 500 or wasm trap.
+
+**Activation.** None needed: no refusal is new.
+
+**Flip.** An op that makes a new attempt of a run brings back re-run; a disabled-workflow row brings enable and disable, which would set `state`; a row for dispatch inputs carries them into `inputs`.
+

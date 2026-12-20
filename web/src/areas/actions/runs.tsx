@@ -101,7 +101,7 @@ function WorkflowList({ active, ...repo }: Repo & { active?: number }) {
             <span className="truncate">{w.name}</span>
             {w.state !== "active" && (
               <Badge variant="outline" size="sm" className="ml-auto">
-                Disabled
+                Deleted
               </Badge>
             )}
           </Link>

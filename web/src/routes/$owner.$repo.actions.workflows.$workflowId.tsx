@@ -1,12 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Alert02Icon, File01Icon } from "@hugeicons/core-free-icons";
-import { api, type Schemas } from "@/api/client";
 import { RunWorkflow } from "@/areas/actions/dispatch";
 import { runsQuery, workflowSourceQuery, workflowsQuery } from "@/areas/actions/queries";
 import { ActionsShell, RunsPanel, validateRunSearch, type RunSearch } from "@/areas/actions/runs";
-import { send, useWrite } from "@/areas/actions/write";
 import { Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
@@ -71,7 +69,7 @@ function WorkflowBody() {
             {workflow.name}
             {!active && (
               <Badge variant="outline" data-testid="workflow-state">
-                Disabled
+                Deleted
               </Badge>
             )}
           </h1>
@@ -80,18 +78,17 @@ function WorkflowBody() {
             {workflow.path}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <ToggleWorkflow workflow={workflow} owner={owner} repo={repo} />
-          <RunWorkflow workflow={workflow} owner={owner} repo={repo} />
-        </div>
+        {active && (
+          <div className="flex flex-wrap items-center gap-2">
+            <RunWorkflow workflow={workflow} owner={owner} repo={repo} />
+          </div>
+        )}
       </div>
       {!active && (
         <Alert variant="warning" data-testid="disabled-note">
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} />
-          <AlertTitle>This workflow is disabled</AlertTitle>
-          <AlertDescription>
-            Its triggers do nothing until you enable it. Past runs stay listed.
-          </AlertDescription>
+          <AlertTitle>This workflow file is no longer on the default branch</AlertTitle>
+          <AlertDescription>Past runs stay listed.</AlertDescription>
         </Alert>
       )}
       <Region name="workflow file" rows={2}>
@@ -105,61 +102,6 @@ function WorkflowBody() {
         repo={repo}
       />
     </div>
-  );
-}
-
-function ToggleWorkflow({
-  workflow,
-  owner,
-  repo,
-}: {
-  workflow: Schemas["workflow"];
-  owner: string;
-  repo: string;
-}) {
-  const queryClient = useQueryClient();
-  const key = workflowsQuery({ owner, repo }).queryKey;
-  const enable = workflow.state !== "active";
-  const toggle = useWrite({
-    run: (on: boolean) =>
-      send(
-        on
-          ? api.PUT("/repos/{owner}/{repo}/actions/workflows/{workflow_id}/enable", {
-              params: { path: { owner, repo, workflow_id: workflow.id } },
-            })
-          : api.PUT("/repos/{owner}/{repo}/actions/workflows/{workflow_id}/disable", {
-              params: { path: { owner, repo, workflow_id: workflow.id } },
-            }),
-      ),
-    invalidates: () => [key],
-    optimistic: (on) => {
-      const before = queryClient.getQueryData(key);
-      queryClient.setQueryData(
-        key,
-        (d) =>
-          d && {
-            ...d,
-            workflows: d.workflows.map((w) =>
-              w.id === workflow.id
-                ? { ...w, state: on ? ("active" as const) : ("disabled_manually" as const) }
-                : w,
-            ),
-          },
-      );
-      return () => queryClient.setQueryData(key, before);
-    },
-    success: (on) => `${workflow.name} ${on ? "enabled" : "disabled"}`,
-    failure: (on) => `Could not ${on ? "enable" : "disable"} ${workflow.name}`,
-  });
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => toggle.mutate(enable)}
-      disabled={toggle.isPending}
-    >
-      {enable ? "Enable workflow" : "Disable workflow"}
-    </Button>
   );
 }
 

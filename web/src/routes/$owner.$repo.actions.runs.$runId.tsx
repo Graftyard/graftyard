@@ -93,8 +93,6 @@ function RunPage() {
 function RunHeader() {
   const params = Route.useParams();
   const { data: run } = useSuspenseQuery(runQuery(params));
-  const { data: jobs } = useSuspenseQuery(jobsQuery(params));
-  const failed = jobs.jobs.some((j) => j.conclusion === "failure" || j.conclusion === "cancelled");
   const running = run.status !== "completed";
   const pr = run.pull_requests?.[0];
   return (
@@ -111,7 +109,7 @@ function RunHeader() {
             {(run.run_attempt ?? 1) > 1 && <> · Attempt #{run.run_attempt}</>}
           </p>
         </div>
-        <RunActions run={run} failed={failed} {...params} />
+        <RunActions run={run} {...params} />
       </div>
       <dl className="bg-card grid grid-cols-2 gap-x-6 gap-y-3 rounded-sm border px-4 py-3 text-sm sm:grid-cols-4">
         <div className="col-span-2 sm:col-span-1">

@@ -653,6 +653,35 @@ check("F62: the run graph names ci.yml's build job and the source its triggers",
 check("F62: deployments/pending is empty with no waiting deployment", pend.status === 200
   && JSON.stringify(pend.body) === "[]", { status: pend.status, body: pend.body });
 
+// F415: the GHES Actions lists on the edge's own wasm. ci.yml is main's one workflow; the control push's run names it
+// by the same id, with its number. This site sets no GRAFTYARD_OIDC_CLAIMS, so the trigger records no actor (BF-73)
+// and the run has none, as GHES's `workflow-run` allows. `?event=pull_request` keeps none, and a reader may not dispatch;
+// ci.yml has no `workflow_dispatch`, so a writer's dispatch is GHES's 422.
+const [wfs, wf1, runsAll, runsWf, runsPr, disp, dispW, perms] = await Promise.all([
+  api("GET", `/repos/${SRC}/actions/workflows`, "m7yc"), api("GET", `/repos/${SRC}/actions/workflows/ci.yml`, "m7yw"),
+  api("GET", `/repos/${SRC}/actions/runs?per_page=1`, "m7yw"),
+  api("GET", `/repos/${SRC}/actions/workflows/ci.yml/runs?branch=main`, "m7yc"),
+  api("GET", `/repos/${SRC}/actions/runs?event=pull_request`, "m7yc"),
+  api("POST", `/repos/${SRC}/actions/workflows/ci.yml/dispatches`, "m7yc", { ref: "main" }),
+  api("POST", `/repos/${SRC}/actions/workflows/ci.yml/dispatches`, "m7yw", { ref: "main" }),
+  api("GET", `/repos/${SRC}/actions/permissions/workflow`, "m7yc")]);
+const wid = wfs.body?.workflows?.[0]?.id;
+const run0 = runsAll.body?.workflow_runs?.[0];
+check("F415: actions/workflows lists ci.yml by its id, and workflows/ci.yml answers the same id",
+  wfs.status === 200 && wfs.body.total_count === 1 && wfs.body.workflows[0].path === ".github/workflows/ci.yml"
+  && wfs.body.workflows[0].state === "active" && wf1.status === 200 && wf1.body.id === wid,
+  { status: [wfs.status, wf1.status], workflows: wfs.body?.workflows?.map((w) => [w.id, w.name, w.path, w.state]) });
+check("F415: actions/runs lists the push run with its workflow's id and run number, and no actor without BF-73",
+  runsAll.status === 200 && runsAll.body.total_count === 1 && run0?.id === ran[0]?.id && run0?.workflow_id === wid
+  && run0?.run_number === 1 && run0?.event === "push" && run0 && !("actor" in run0),
+  { status: runsAll.status, run: run0 && [run0.id, run0.workflow_id, run0.run_number, run0.event, run0.actor?.login] });
+check("F415: workflows/ci.yml/runs keeps it, ?event=pull_request keeps none",
+  runsWf.status === 200 && runsWf.body.workflow_runs?.[0]?.id === ran[0]?.id && runsPr.status === 200
+  && runsPr.body.total_count === 0, { status: [runsWf.status, runsPr.status], counts: [runsWf.body?.total_count, runsPr.body?.total_count] });
+check("F415: a dispatch of a file without workflow_dispatch is 422 for a writer, 404 for a reader; settings read",
+  disp.status === 422 && dispW.status === 404 && perms.status === 200
+  && perms.body.default_workflow_permissions === "read", { status: [disp.status, dispW.status, perms.status] });
+
 // The `rest:migrations` round trip, where the edge serves it.
 const list = await api("GET", "/orgs/m7yo/migrations", "m7yc");
 if (list.status === 404) {

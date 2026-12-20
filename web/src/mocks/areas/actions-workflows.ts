@@ -48,7 +48,8 @@ export type WorkflowSpec = {
     inputs: Record<string, string | boolean>,
   ) => { field: string; code: string } | null;
   jobs: JobSpec[];
-  state?: Schemas["workflow"]["state"];
+  // The edge reports a workflow as active, or deleted once its file leaves the default branch.
+  state?: "active" | "deleted";
   created: string;
   source: string;
 };
@@ -799,7 +800,7 @@ const edgeStale: WorkflowSpec = {
   file: "stale.yml",
   name: "Stale issues",
   events: ["schedule"],
-  state: "disabled_manually",
+  state: "deleted",
   created: "2025-05-04T08:00:00Z",
   source: `name: Stale issues
 

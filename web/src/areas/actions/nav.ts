@@ -3,7 +3,6 @@ import {
   DatabaseIcon,
   Key01Icon,
   PlayCircleIcon,
-  ServerStack01Icon,
   Settings02Icon,
 } from "@hugeicons/core-free-icons";
 import type { NavEntry } from "../nav";
@@ -71,21 +70,5 @@ export const nav: NavEntry[] = [
     to: "/orgs/$org/settings/variables/actions",
     icon: Key01Icon,
     order: 21,
-  },
-  {
-    slot: "org-settings",
-    group: ORG_GROUP,
-    label: "Runners",
-    to: "/orgs/$org/settings/actions/runners",
-    icon: ComputerIcon,
-    order: 22,
-  },
-  {
-    slot: "org-settings",
-    group: ORG_GROUP,
-    label: "Runner groups",
-    to: "/orgs/$org/settings/actions/runner-groups",
-    icon: ServerStack01Icon,
-    order: 23,
   },
 ];

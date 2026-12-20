@@ -22,7 +22,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
-import { orgReposQuery, orgSecretReposQuery, orgVariableReposQuery } from "./queries";
+import { orgReposQuery } from "./queries";
 import { sealSecret } from "./sealed-box";
 import {
   publicKeyQuery,
@@ -218,19 +218,6 @@ function ConfigDialog({
 }) {
   const editing = initial.name !== undefined;
   const queryClient = useQueryClient();
-  // An org entry with selected access starts from the repositories it has now.
-  const { data: selected } = useSuspenseQuery({
-    queryKey: [...scopeKey(scope), `${kind}s`, initial.name ?? "", "repositories", "seed"],
-    queryFn: async () => {
-      if (scope.kind !== "org" || !initial.name || initial.visibility !== "selected") return [];
-      const q =
-        kind === "secret"
-          ? orgSecretReposQuery(scope.org, initial.name)
-          : orgVariableReposQuery(scope.org, initial.name);
-      return (await queryClient.fetchQuery(q)).repositories.map((r) => r.id);
-    },
-    staleTime: 0,
-  });
   const [sealedNote, setSealedNote] = useState<string>();
   const listKey = (kind === "secret" ? secretsQuery(scope) : variablesQuery(scope)).queryKey;
 
@@ -334,7 +321,9 @@ function ConfigDialog({
       name: initial.name ?? "",
       value: kind === "variable" ? (initial.value ?? "") : "",
       visibility: initial.visibility ?? "all",
-      repos: selected,
+      // The edge does not serve an org entry's repository list, so selected access starts
+      // empty and saving sends the repositories picked here.
+      repos: [],
     } as Draft,
     onSubmit: async ({ value }) => {
       await save.mutateAsync(value).then(onClose, () => undefined);

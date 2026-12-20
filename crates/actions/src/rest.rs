@@ -2,8 +2,9 @@
 //! `{total_count, jobs}` list (the pinned description, `web/src/api/ghes.d.ts`, `components.schemas`). Pure renderers
 //! over the shard's rows: the edge reads the rows and the repository and passes what GHES shows of them.
 //!
-//! - **Ids.** A run's `run_number` is its id until `ActionsTrigger` numbers runs per workflow [inference: GHES
-//!   numbers per workflow, which only a trigger that keeps a counter can do]. `workflow_id` is 0 for the same reason.
+//! - **Ids.** A run's `run_number` is its `RunNumber` (0x15.8, F119), else its id, for a run created before runs were
+//!   numbered. A workflow's id is `workflow_id(repo, path)`, a hash of its repository and file, so no row keeps one
+//!   and a run names its workflow's id without a read (F415).
 //! - **Times.** A job's `created_at` is the run's; `started_at` and `completed_at` come from the runner's own step
 //!   report when the edge kept one (`steps`); `completed_at` is the job's own `at`, when the shard completed it.
 //! - **Steps** are the runner's `WorkflowStepsUpdate` rows, merged by number, which the edge stores beside the job's
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::job::{Conclusion, JobState, RunStatus, derive_run_status};
 use crate::shard::{JobRow, WorkflowRun};
+use graftyard_types::RepoId;
 
 /// What GHES shows of the repository around a run: its owner and name, its `minimal-repository` JSON, and the
 /// install's web and API roots.
@@ -74,6 +76,201 @@ fn branch(r: &WorkflowRun) -> Option<&str> {
     r.head_ref.strip_prefix("refs/heads/")
 }
 
+/// A workflow's GHES id (F415): the first 6 bytes of SHA-256 over the repository id and the file's path, so it is
+/// positive, under 2^53 (JavaScript's exact integers, which the web app and Octokit parse it as), and the same for every
+/// run of the file and for the file itself, with no row kept. A file deleted and added again keeps its id, as on GHES.
+pub fn workflow_id(repo: RepoId, path: &str) -> i64 {
+    use sha2::Digest as _;
+    let h = sha2::Sha256::new().chain_update(repo.0.0.to_be_bytes()).chain_update(path.as_bytes()).finalize();
+    let mut b = [0u8; 8];
+    b[2..].copy_from_slice(&h[..6]);
+    (i64::from_be_bytes(b)).max(1)
+}
+
+/// A workflow's display name: its `name:`, else its path, as GHES names a workflow without one.
+pub fn workflow_name(path: &str, src: &str) -> String {
+    crate::workflow::parse(path, src)
+        .workflow
+        .name
+        .as_ref()
+        .and_then(|n| n.str())
+        .map_or_else(|| path.to_owned(), str::to_owned)
+}
+
+/// GHES's `workflow` for the file at `path` named `name`. `state` is `active` for a file on the default branch and
+/// `deleted` for one only runs name; the times are the file's last commit's, or the run's for a deleted one [inference:
+/// no row keeps when a workflow was first seen].
+pub fn workflow(c: &Ctx<'_>, repo: RepoId, path: &str, name: &str, active: bool, at: &str) -> Value {
+    let id = workflow_id(repo, path);
+    let file = path.rsplit('/').next().unwrap_or(path);
+    json!({
+        "id": id,
+        "node_id": format!("W_{id}"),
+        "name": name,
+        "path": path,
+        "state": if active { "active" } else { "deleted" },
+        "created_at": at,
+        "updated_at": at,
+        "url": format!("{}/repos/{}/actions/workflows/{id}", c.api, c.full_name),
+        "html_url": format!("{}/{}/blob/HEAD/{path}", c.web, c.full_name),
+        "badge_url": format!("{}/{}/workflows/{file}/badge.svg", c.web, c.full_name),
+    })
+}
+
+/// One run of the shard's `{"repoRuns": repo, "full": true}` list: the run, its number and actor, and each job's state,
+/// which a `workflow-run` and the list's `status` filter read.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct ListedRun {
+    pub run: WorkflowRun,
+    #[serde(default)]
+    pub number: Option<u64>,
+    #[serde(default)]
+    pub actor: Option<(graftyard_types::AccountId, Box<str>)>,
+    #[serde(default)]
+    pub jobs: Vec<JobState>,
+}
+
+impl ListedRun {
+    /// The run's creation time: the earliest time a job holds, as `rest_read` takes it [inference: no row keeps it].
+    pub fn created(&self) -> Option<graftyard_types::Timestamp> {
+        self.jobs
+            .iter()
+            .filter_map(|j| match j {
+                JobState::Queued { since, .. }
+                | JobState::Held { since, .. }
+                | JobState::SecretsWait { since, .. }
+                | JobState::EnvWait { since, .. } => Some(*since),
+                JobState::Completed { at, .. } => Some(*at),
+                _ => None,
+            })
+            .min()
+    }
+}
+
+/// GHES 3.22's `GET actions/runs` filters [doc: GHES 3.22 REST, "List workflow runs for a repository"]: `actor` (a
+/// login), `branch`, `event`, `status` (a status or a conclusion), `head_sha`, `created` (`>=`, `<=`, `>`, `<` or a
+/// `from..to` range of dates or times), and the workflow, by `workflow_id`, for `workflows/{id}/runs`.
+#[derive(Clone, Debug, Default)]
+pub struct RunFilter {
+    pub workflow: Option<i64>,
+    pub actor: Option<String>,
+    pub branch: Option<String>,
+    pub event: Option<String>,
+    pub status: Option<String>,
+    pub head_sha: Option<String>,
+    pub created: Option<(Option<i64>, Option<i64>)>,
+}
+
+impl RunFilter {
+    pub fn parse(query: &str) -> RunFilter {
+        let mut f = RunFilter::default();
+        for (k, v) in query.split('&').filter_map(|kv| kv.split_once('=')) {
+            let v = unpercent(v);
+            if v.is_empty() {
+                continue;
+            }
+            match k {
+                "actor" => f.actor = Some(v),
+                "branch" => f.branch = Some(v),
+                "event" => f.event = Some(v),
+                "status" => f.status = Some(v),
+                "head_sha" => f.head_sha = Some(v.to_ascii_lowercase()),
+                "created" => f.created = Some(created_range(&v)),
+                _ => {}
+            }
+        }
+        f
+    }
+
+    pub fn keeps(&self, r: &ListedRun) -> bool {
+        let (status, conclusion) = listed_status(r);
+        let at = r.created().map(|t| t.0 as i64);
+        self.workflow.is_none_or(|w| workflow_id(r.run.repo, &r.run.workflow) == w)
+            && self.actor.as_deref().is_none_or(|a| r.actor.as_ref().is_some_and(|(_, l)| l.eq_ignore_ascii_case(a)))
+            && self.branch.as_deref().is_none_or(|b| branch(&r.run) == Some(b))
+            && self.event.as_deref().is_none_or(|e| &*r.run.event == e)
+            && self.status.as_deref().is_none_or(|s| s == status || Some(s) == conclusion)
+            && self.head_sha.as_deref().is_none_or(|s| hex(&r.run.head_sha) == s)
+            && self
+                .created
+                .is_none_or(|(from, to)| at.is_some_and(|t| from.is_none_or(|f| t >= f) && to.is_none_or(|u| t <= u)))
+    }
+}
+
+fn unpercent(s: &str) -> String {
+    let s = s.replace('+', " ");
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match (b[i], b.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok())) {
+            (b'%', Some(x)) => {
+                out.push(x);
+                i += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// GitHub's search date syntax for `created`, in milliseconds, inclusive at both ends: a bare date covers its day. A
+/// value it cannot read matches nothing, as GitHub answers an empty list.
+fn created_range(v: &str) -> (Option<i64>, Option<i64>) {
+    const DAY: i64 = 86_400_000;
+    let at = |s: &str, end: bool| -> Option<i64> {
+        if let Some(t) = graftyard_wire::time::parse_iso(s) {
+            return Some(t.0 as i64);
+        }
+        let t = graftyard_wire::time::parse_iso(&format!("{s}T00:00:00Z"))?.0 as i64;
+        Some(if end { t + DAY - 1 } else { t })
+    };
+    let never = (Some(i64::MAX), Some(i64::MIN));
+    let one = |s: &str, end| at(s, end).map_or(never, |t| (Some(t), Some(t)));
+    if let Some((a, b)) = v.split_once("..") {
+        let from = if a == "*" { None } else { at(a, false) };
+        let to = if b == "*" { None } else { at(b, true) };
+        return if (a != "*" && from.is_none()) || (b != "*" && to.is_none()) { never } else { (from, to) };
+    }
+    let (op, rest) = [">=", "<=", ">", "<"].iter().find_map(|o| v.strip_prefix(o).map(|r| (*o, r))).unwrap_or(("", v));
+    match op {
+        ">=" => (one(rest, false).0, None),
+        ">" => (one(rest, true).1.map(|t| t.saturating_add(1)), None),
+        "<=" => (None, one(rest, true).1),
+        "<" => (None, one(rest, false).0.map(|t| t.saturating_sub(1))),
+        _ => (one(rest, false).0, one(rest, true).1),
+    }
+}
+
+fn listed_status(r: &ListedRun) -> (&'static str, Option<&'static str>) {
+    let (mut status, conclusion) = run_status(derive_run_status(&r.jobs));
+    if status == "queued" && r.jobs.iter().any(|s| matches!(s, JobState::EnvWait { .. })) {
+        status = "waiting";
+    }
+    (status, conclusion)
+}
+
+/// A listed run as GHES's `workflow-run`, with its number, workflow id and actor.
+pub fn listed_run(c: &Ctx<'_>, r: &ListedRun, actor: Option<&Value>, now: &str) -> Value {
+    let created = r.created().map_or_else(|| now.to_owned(), graftyard_wire::time::iso);
+    let jobs: Vec<JobRow> = Vec::new();
+    let mut v = workflow_run(c, &r.run, &jobs, &created, now);
+    let (status, conclusion) = listed_status(r);
+    v["status"] = json!(status);
+    v["conclusion"] = json!(conclusion);
+    if let Some(n) = r.number {
+        v["run_number"] = json!(n);
+    }
+    if let Some(a) = actor {
+        v["actor"] = a.clone();
+        v["triggering_actor"] = a.clone();
+    }
+    v
+}
+
 /// GHES's `workflow-run`. `created` is when the run was created (the shard's first job `since`, or the caller's).
 pub fn workflow_run(c: &Ctx<'_>, run: &WorkflowRun, jobs: &[JobRow], created: &str, updated: &str) -> Value {
     let states: Vec<JobState> = jobs.iter().map(|j| j.state.clone()).collect();
@@ -99,7 +296,7 @@ pub fn workflow_run(c: &Ctx<'_>, run: &WorkflowRun, jobs: &[JobRow], created: &s
         "event": &*run.event,
         "status": status,
         "conclusion": conclusion,
-        "workflow_id": 0,
+        "workflow_id": workflow_id(run.repo, &run.workflow),
         "url": base,
         "html_url": format!("{}/{}/actions/runs/{id}", c.web, c.full_name),
         "pull_requests": [],
@@ -113,7 +310,7 @@ pub fn workflow_run(c: &Ctx<'_>, run: &WorkflowRun, jobs: &[JobRow], created: &s
         "cancel_url": format!("{base}/cancel"),
         "rerun_url": format!("{base}/rerun"),
         "previous_attempt_url": null,
-        "workflow_url": format!("{}/repos/{}/actions/workflows/{id}", c.api, c.full_name),
+        "workflow_url": format!("{}/repos/{}/actions/workflows/{}", c.api, c.full_name, workflow_id(run.repo, &run.workflow)),
         "head_commit": null,
         "repository": c.repository,
         "head_repository": c.repository,
@@ -423,6 +620,75 @@ mod tests {
             std::fs::write(format!("{dir}/secrets-wait-job.rest.json"), serde_json::to_vec_pretty(&v).unwrap())
                 .unwrap();
         }
+    }
+
+    /// F415: a workflow's id is one per (repository, path), under 2^53, and every run of the file names it; the runs
+    /// list's filters read GitHub's syntax: a bare `created` date covers its whole day and `>` excludes it, `status`
+    /// matches a conclusion too, and `actor` ignores case.
+    #[test]
+    fn workflow_ids_and_run_filters_follow_ghes() {
+        let (a, b) = (
+            workflow_id(RepoId(DbId(7)), ".github/workflows/ci.yml"),
+            workflow_id(RepoId(DbId(8)), ".github/workflows/ci.yml"),
+        );
+        assert!(a > 0 && a < 1 << 53 && b > 0 && b < 1 << 53);
+        assert_ne!(a, b, "the same file in another repository is another workflow");
+        assert_ne!(a, workflow_id(RepoId(DbId(7)), ".github/workflows/cd.yml"));
+        let day = graftyard_wire::time::parse_iso("2026-12-19T00:00:00Z").unwrap().0;
+        let listed = |path: &str, at: u64, c: Option<Conclusion>, login: &str| ListedRun {
+            run: WorkflowRun {
+                id: RunId(DbId(9)),
+                repo: RepoId(DbId(7)),
+                workflow: path.into(),
+                event: "push".into(),
+                head_sha: [0xab; 20],
+                head_ref: "refs/heads/main".into(),
+                trigger: (ChainId::Repo(RepoId(DbId(7))), Index(3)),
+                attempt: 1,
+                concurrency: None,
+                fork: false,
+            },
+            number: Some(4),
+            actor: Some((graftyard_types::AccountId(DbId(41)), login.into())),
+            jobs: vec![match c {
+                Some(conclusion) => JobState::Completed { conclusion, at: Timestamp(at) },
+                None => JobState::Queued { labels: LabelSet::parse(["x"]).unwrap(), since: Timestamp(at) },
+            }],
+        };
+        let late = listed(".github/workflows/ci.yml", day + 86_399_000, Some(Conclusion::Failure), "Octocat");
+        let next = listed(".github/workflows/ci.yml", day + 86_400_000, None, "hubot");
+        let keeps = |q: &str, r: &ListedRun| RunFilter::parse(q).keeps(r);
+        assert!(keeps("created=2026-12-19", &late) && !keeps("created=2026-12-19", &next));
+        assert!(!keeps("created=%3E2026-12-19", &late) && keeps("created=%3E2026-12-19", &next));
+        assert!(keeps("created=2026-12-18..2026-12-19", &late) && !keeps("created=2026-12-18..2026-12-19", &next));
+        assert!(!keeps("created=yesterday", &late), "an unreadable date matches nothing");
+        assert!(keeps("status=failure", &late) && keeps("status=completed", &late) && !keeps("status=failure", &next));
+        assert!(keeps("status=queued", &next));
+        assert!(keeps("actor=octocat", &late) && !keeps("actor=octocat", &next));
+        assert!(keeps("branch=main&event=push", &late) && !keeps("branch=dev", &late));
+        assert!(keeps(&format!("head_sha={}", "AB".repeat(20)), &late));
+        let w = RunFilter { workflow: Some(a), ..RunFilter::default() };
+        assert!(w.keeps(&late) && !RunFilter { workflow: Some(b), ..RunFilter::default() }.keeps(&late));
+        let repo = json!({ "id": 7 });
+        let c = Ctx { web: "https://h", api: "https://h/api/v3", full_name: "o/r", repository: &repo };
+        // The edge passes `graftyard_api::wire::account_json`, GHES's `simple-user`.
+        let u = |k: &str| format!("https://h/api/v3/users/Octocat/{k}");
+        let octocat = json!({ "login": "Octocat", "id": 41, "node_id": "MDQ6VXNlcjQx",
+            "avatar_url": "https://h/identicons/Octocat.png", "gravatar_id": "", "url": "https://h/api/v3/users/Octocat",
+            "html_url": "https://h/Octocat", "followers_url": u("followers"), "following_url": u("following{/other_user}"),
+            "gists_url": u("gists{/gist_id}"), "starred_url": u("starred{/owner}{/repo}"),
+            "subscriptions_url": u("subscriptions"), "organizations_url": u("orgs"), "repos_url": u("repos"),
+            "events_url": u("events{/privacy}"), "received_events_url": u("received_events"), "type": "User",
+            "site_admin": false });
+        let v = listed_run(&c, &late, Some(&octocat), "2026-12-20T00:00:00Z");
+        assert_eq!((v["run_number"].as_u64(), v["workflow_id"].as_i64()), (Some(4), Some(a)));
+        assert_eq!((v["status"].as_str(), v["conclusion"].as_str()), (Some("completed"), Some("failure")));
+        assert_eq!(v["workflow_url"], format!("https://h/api/v3/repos/o/r/actions/workflows/{a}"));
+        assert_eq!(v["created_at"], "2026-12-19T23:59:59Z");
+        assert_eq!(v["actor"]["login"], "Octocat");
+        let wf = workflow(&c, RepoId(DbId(7)), ".github/workflows/ci.yml", "CI", true, "2026-12-19T00:00:00Z");
+        assert_eq!((wf["id"].as_i64(), wf["state"].as_str()), (Some(a), Some("active")));
+        assert_eq!(wf["badge_url"], "https://h/o/r/workflows/ci.yml/badge.svg");
     }
 
     /// F62's run graph: `needs` named by each job's name, and a held job's absence; and the run-workflow form's
