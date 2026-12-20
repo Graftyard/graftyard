@@ -69,3 +69,7 @@ if os.environ.get("PREFIX"):
 print(json.dumps(out))
 for k, x in who.most_common(5):
     print(f"  {k:40} ${x:.2f}")
+# BY=1 with PREFIX: every one of the prefix's scripts and applications by product, as one JSON line, for a row's cost
+# split by component before its teardown deletes the applications the meter names them by.
+if os.environ.get("BY") and os.environ.get("PREFIX"):
+    print(json.dumps({"by": {k: round(x, 4) for k, x in sorted(who.items()) if k.startswith(os.environ["PREFIX"])}}))

@@ -89,6 +89,16 @@ spend() {
   done
   echo unknown
 }
+# ACCT_STOP (M8-WP6's Part 2, whose $200 prefix stop sits above the account's $180 a UTC day): the whole account's
+# spend since this UTC day's midnight, read beside the prefix's; over ACCT_STOP stops the row as STOP does. A failed
+# read stops nothing (the prefix read still holds).
+acct_over() {
+  [ -n "${ACCT_STOP:-}" ] && [ "${STUB:-}" != 1 ] || return 1
+  local a; a=$(timeout 110 python3 tests/fanout/acctcost.py "$(date -u +%FT00:00:00Z)" 2>/dev/null | head -1 | jq -r '.usd // empty' 2>/dev/null)
+  echo "account today: \$${a:-unknown}" | ts >>"$L/spend.log"
+  [ -n "$a" ] && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$a" "$ACCT_STOP" &&
+    mark "STOP: account \$$a today (stop \$$ACCT_STOP)"
+}
 over() { [ "$1" = unknown ] || python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > float(sys.argv[2]) else 1)' "$1" "$STOP"; }
 # The salvage (the chain's `onexit`) can run: SALVAGE_S set, none run yet, the child restored, and the step (`s`)
 # neither `halfcheck` nor `after`. It starts SALVAGE_MARGIN (8) dollars under STOP, so its halfcheck (about $5 to $8
@@ -397,6 +407,9 @@ down)
   INSTALL=$P GRAFT_EDGE=$GRAFT_EDGE BED_TOKEN_FILE=$K/bed.token timeout 600 python3 tests/fanout/teardown.py --sweep 2>&1 | tail -n 3
   echo "sweep exit ${PIPESTATUS[0]}"
   bash "$0" logs; echo "last read before teardown: \$$(spend)"
+  # The prefix's spend by script and application, while the meter still names them (M8-WP6's line-by-line bill).
+  [ "${STUB:-}" = 1 ] || [ ! -f "$K/start.iso" ] || BY=1 PREFIX=$P- timeout 110 python3 tests/fanout/acctcost.py "$(cat "$K/start.iso")" 2>/dev/null |
+    grep '^{"by"' >>"$K/row/by.jsonl" || echo "by-component read failed"
   queues() { api "/queues?per_page=1000" | jq -r --arg p "$P-" '.result[]? | select(.queue_name | startswith($p)) | .queue_id'; }
   for q in $(queues); do for c in $(api "/queues/$q/consumers" | jq -r '.result[]?.consumer_id'); do
     echo "consumer $c: $(api "/queues/$q/consumers/$c" -X DELETE | jq -c .success)"; done; done
@@ -511,6 +524,7 @@ chain)
     if [ "$s" != down ]; then
       sp=$(spend); echo "before $s: \$$sp" | ts >>"$L/spend.log"
       over "$sp" && { mark "STOP: spend \$$sp before $s (stop \$$STOP)"; exit 3; }
+      acct_over && exit 3
       early "$sp" && { mark "STOP: spend \$$sp before $s, past the salvage's \$$(salvage_at) (stop \$$STOP)"; exit 3; }
     fi
     mark "chain: $s"; RUN7_ROOT=$root bash "$run" "$s" >"$L/$s.out" 2>&1 & cur=$!
@@ -522,6 +536,7 @@ chain)
       if [ $(( $(date +%s) - t )) -ge "$CHECK_S" ]; then
         t=$(date +%s); sp=$(spend); echo "during $s: \$$sp" | ts >>"$L/spend.log"
         over "$sp" && { mark "STOP: spend \$$sp during $s (stop \$$STOP), killed"; exit 3; }
+        acct_over && exit 3
         early "$sp" && { mark "STOP: spend \$$sp during $s, past the salvage's \$$(salvage_at) (stop \$$STOP), killed"; exit 3; }
         if [ -n "$pg" ] && [ -z "$paged" ] && [ "$sp" != unknown ] && [ "$sp0" != unknown ] &&
           python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) - float(sys.argv[2]) > float(sys.argv[3]) else 1)' "$sp" "$sp0" "$pg"; then
