@@ -93,9 +93,13 @@ class Run {
       const r = await fetch(`${this.spec.edge}/${repo}.git${path}`, { method, signal: AbortSignal.timeout(120_000), body,
         headers: { authorization: `Basic ${btoa(`x:${tok}`)}`, "user-agent": "git/2.56.0", ...headers } });
       this.slots.give();
-      const buf = await r.arrayBuffer();
-      const text = keepText ? new TextDecoder("latin1").decode(buf) : "";
-      return { status: r.status, body: r.status >= 400 ? `${buf.byteLength} bytes` : null, text, ms: this.now() - t };
+      // Read whole as before, but counted chunk by chunk unless the text is kept: LR-6's monorepo CI clone is a
+      // depth-1 pack of 100 MB or more, which a client object's 128 MB would not hold.
+      let bytes = 0, text = "";
+      if (keepText) { const buf = await r.arrayBuffer(); bytes = buf.byteLength; text = new TextDecoder("latin1").decode(buf); }
+      else if (r.body) { const rd = r.body.getReader(); for (let c; !(c = await rd.read()).done;) bytes += c.value.byteLength; }
+      this.gitBytes = (this.gitBytes ?? 0) + bytes;
+      return { status: r.status, body: r.status >= 400 ? `${bytes} bytes` : null, text, ms: this.now() - t };
     } catch (e) {
       this.slots.give();
       this.err(e);
@@ -321,7 +325,7 @@ class Run {
   summary() {
     const w = this.slots.waits, l = this.lags, mx = (xs) => (xs.length ? Math.max(...xs) : 0);
     return { i: this.spec.i, sending: this.sending ?? null, state: this.state, startLateMs: this.startLateMs ?? null, cutAtTail: this.cutAtTail ?? null, users: this.users.length,
-      inflight: this.inflight.size, calls: this.calls, failed: this.failed, patches: this.patches, pairs: this.pairs, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
+      inflight: this.inflight.size, calls: this.calls, failed: this.failed, gitBytes: this.gitBytes ?? 0, patches: this.patches, pairs: this.pairs, errors: this.errors, refused: this.refused, slotWaits: { n: w.length, max: mx(w) }, lagMs: { n: l.length, max: mx(l) } };
   }
   async flush(done) {
     const chunk = { run: this.spec.run, i: this.spec.i, seq: this.seq = (this.seq ?? 0) + 1, done, samples: this.samples, ...(done ? { summary: this.summary() } : {}) };

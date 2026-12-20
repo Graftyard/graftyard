@@ -300,7 +300,7 @@ const spend1 = spend(), cmds = samples.filter((s) => s[1].startsWith("cmd:")).le
 ev({ summary: { run, clients: sums.length, of: n, stopped, terms: [...terms], spend0, spend1, loadUsd, commands: cmds,
   usdPer1000: loadUsd !== null && cmds ? +((loadUsd * 1000) / cmds).toFixed(4) : null,
   usdPerCommand: spend0 !== null && spend1 !== null && cmds ? +((spend1 - spend0) / cmds).toExponential(3) : null, cutAtTail: sums.reduce((s, x) => s + (x.cutAtTail ?? 0), 0),
-  maxLagMs: Math.max(0, ...sums.map((s) => s.lagMs?.max ?? 0)), maxSlotWaitMs: Math.max(0, ...sums.map((s) => s.slotWaits?.max ?? 0)),
+  gitGB: +(sums.reduce((s, x) => s + (x.gitBytes ?? 0), 0) / 1e9).toFixed(3), maxLagMs: Math.max(0, ...sums.map((s) => s.lagMs?.max ?? 0)), maxSlotWaitMs: Math.max(0, ...sums.map((s) => s.slotWaits?.max ?? 0)),
   errors: Object.fromEntries(Object.entries(errors).sort((a, b) => b[1] - a[1]).slice(0, 25)) } });
 // UNTIL=dropped ends without `MetaDropped` only when its steps or STOP_LOAD ran out first: the row did not split.
 if (UNTIL && !untilStop) { ev({ untilFailed: { marks, stopped } }); process.exitCode = 9; }
