@@ -128,7 +128,7 @@ document promises it.
 | `--oidc` | sites | `<store>/graft-prod-` | The user guide serves cloud OIDC tokens from `/_services/token`; the binding is final once sealed |
 | `--ssh` | sites, edge | the store's `SSH_HOST_KEY_A` and `_B` | `ssh.graftyard.dev` moves here in step 4 |
 | `SHARD_INSTANCE`, `SHARD_WARM_HOURS` | sites | unset (`standard-2`, 1 h) | The cost plan's 50-developer tier; no document promises a warm shard |
-| `--email` | sites, edge | Ben's choice | The user guide and privacy policy promise mail only "if your install has email turned on" |
+| `--email` | sites, edge | `email.json` (`EMAIL_REPLY_KEY`), `GRAFTYARD_MAIL_FROM=notifications@mail.graftyard.dev`, `GRAFTYARD_REPLY_DOMAIN=reply.graftyard.dev` | The lead's decision (2026-12-20): FRAME's "transactional email in Milestone 7" asked for it, BF-80 and BF-81 passed, Email Sending is already in "Stack", and left off the sealed install would lose signup verification, password reset and notifications for good |
 | `AUDIT_STREAM` | sites | unset | No document promises a customer an audit stream; the privacy policy's Basin row has no retention yet (a decision for Ben) |
 | `RATE_LIMITS`, `PUSH_CAPS`, `MANAGED` | edge | unset | SHARED: GHES rate limits are off by default in self-hosted; push caps and managed rules are managed mode's |
 | `graft-mcp`, `GRAFTYARD_INSIGHTS` | front, sites | off | The user guide's MCP line says "if the install runs it"; agents stay off at launch |
@@ -143,13 +143,16 @@ node workers/site/deploy.mjs sites.json --anchor install.toml --image "$GIT_IMG"
   --export-bucket graft-prod-export --var GRAFTYARD_HOST=git.graftyard.dev \
   --run-key "$STORE/graft-prod-run-service-key" --pages graft_prod_pages \
   --ssh "$STORE" --ssh-image "$SSH_IMG" --edge graft-prod-edge --oidc "$STORE/graft-prod-" \
-  --var GRAFTYARD_INLINE_GC=1 --var GRAFTYARD_ARTIFACTS_V4=1
+  --var GRAFTYARD_INLINE_GC=1 --var GRAFTYARD_ARTIFACTS_V4=1 \
+  --email email.json --var GRAFTYARD_MAIL_FROM=notifications@mail.graftyard.dev \
+  --var GRAFTYARD_REPLY_DOMAIN=reply.graftyard.dev
 # Edge (README step 5's last deploy; again with --ops graft-prod-ops)
 node tests/m1/integ/deploy-edge.mjs sites.json graft-prod-edge --anchor install.toml \
   --genesis-signed genesis.signed --ssh hostkeys.json --var HOST=git.graftyard.dev --var RUN_SERVICE_PUBLIC="$RSP" \
   --var PLAN=pro --var EDGE_CAP_BYTES=90000000 --var GRAFTYARD_ARTIFACTS=1 --var GRAFTYARD_MIGRATIONS=1 \
   --export-bucket graft-prod-export --pages graft_prod_pages --traffic graft_prod_traffic \
-  --slo-stream "$(cat slo-stream.id)" --web web/dist/client
+  --slo-stream "$(cat slo-stream.id)" --web web/dist/client \
+  --email email.json --var GRAFTYARD_MAIL_FROM=notifications@mail.graftyard.dev
 # graft-ops: both SecretsWrapKey slots bound, slot 0 current
 node workers/ops/deploy.mjs graft-prod-ops "$STORE" graft-prod-mint-key graft-prod-wrap-key-a graft-prod-wrap-key-b 0 \
   --executor executor.json
@@ -175,6 +178,51 @@ pipeline are created as `tests/m7/wp12/gcon.sh` creates m2b's, named `graft_prod
 both `ActionsOidcKey` slots; step 7's `oidc bic-rule` and `oidc check` run after the host cutover (step 4). v4
 artifacts by tag also need the `graftyard-actions` org with the forks pushed (`tests/m4/wp3/bf76/build-forks.sh`), a
 step after the seal that changes no setting.
+
+### Email on graftyard.dev
+
+`email.json` is `{"EMAIL_REPLY_KEY": "<64 hex digits>"}`, drawn by the thread with `openssl rand -hex 32` into a 0600
+file, and the same file goes to the sites and the edge, since both sign and check reply addresses. `GRAFTYARD_EMAIL`
+stays unset: the sites' switch turns on from the view once command 11 enables 32.41 and 20.5, both in R0's
+`formats.txt`, and the edge serves mail once 20.5 is enabled and the key is bound (`workers/edge/src/mail.rs`,
+`enabled`). Mail links name `GRAFTYARD_HOST`, so they open only after step 4's host cutover.
+
+The zone needs three changes, all on subdomains, made by the thread under `CLOUDFLARE_API_TOKEN` in step 2's window
+after the edge deploy. The account token holds Email Sending Write, Email Routing Rules Write and Zone Settings Write
+[measured, `GET accounts/<id>/tokens/<id>`, 2026-12-20]. They follow BF-80's and BF-81's setup on this same zone
+(`tests/m7/results/m7-wp9-bf80.md`, "Zone setup"), without its test-only sink on `mail.`:
+
+1. **Sending on `mail.graftyard.dev`:** `POST zones/<zone>/email/sending/subdomains` with
+   `{"name": "mail.graftyard.dev"}`. Cloudflare adds and locks MX and SPF on `cf-bounce.mail.graftyard.dev` and DKIM at
+   `cf-bounce._domainkey.mail.graftyard.dev`, and `_dmarc.mail.graftyard.dev` `v=DMARC1; p=reject;` because none
+   exists [doc: Cloudflare Email Service, "Domain configuration", Sending records]. `p=reject` stays: Email Sending is
+   the only sender for `mail.`, and BF-80's forged-header probes show Cloudflare's SMTP refuses a `From` that is not the
+   onboarded domain.
+2. **Routing on `reply.graftyard.dev`:** `POST zones/<zone>/email/routing/dns` with `{"name": "reply.graftyard.dev"}`,
+   then `PUT zones/<zone>/email/routing` with `{"support_subaddress": true}`, because notices carry
+   `Reply-To: reply+<token>@reply.graftyard.dev` (`crates/git/src/email.rs`). It adds and locks MX on `reply.`, and
+   Routing's own apex records: MX to `route1` to `route3.mx.cloudflare.net`, SPF `v=spf1
+   include:_spf.mx.cloudflare.net ~all` and DKIM at `cf2024-1._domainkey` [doc: "Domain configuration", Routing
+   records; `m7-wp9-f215.md`, "Teardown", found all three after BF-81's run]. Mail to an apex address then meets
+   Cloudflare's MX and, with no rule for it, is refused "Address does not exist".
+3. **The rule:** `POST zones/<zone>/email/routing/rules` with matcher `{"type": "literal", "field": "to", "value":
+   "reply@reply.graftyard.dev"}` and action `{"type": "worker", "value": ["graft-prod-edge"]}`; the edge's
+   `#[event(email)]` handler posts the reply.
+
+**No existing mail on graftyard.dev changes.** Read on 2026-12-20, the zone holds no DNS record of any type, Email
+Routing is `unconfigured` with only its disabled catch-all, no sending subdomain exists, and public DNS answers no MX
+or TXT at the apex and NXDOMAIN for `_dmarc.`, `mail.` and `reply.` [measured, Cloudflare API and DoH]. With no MX
+and no A record at the apex, no address on graftyard.dev receives mail today, so Routing's apex MX replaces nothing
+(no error 2008), its SPF is new rather than merged, and subaddressing is a zone setting no other rule uses. Nothing
+needs a dashboard click. If Ben ever wants a mailbox on graftyard.dev itself, it goes through Routing's rules (forward
+to a verified address), not another provider's MX. Teardown follows `deploy/install/README.md`, Teardown step 5.
+
+**Sending quota.** The account's Email Sending quota is 200 messages a day to arbitrary recipients, shared with the
+test installs (`GET accounts/<id>/email/sending/limits`, 2026-12-20, 0 sent). Cloudflare raises it with reputation;
+if launch traffic nears it, Ben requests an increase under **Settings > Limits** [doc: Email Service, "Limits"]. A
+send over the quota fails with `E_DAILY_LIMIT_EXCEEDED`, which `send_failure` holds (`crates/git/src/email.rs`), so
+notices wait and go out once the quota allows, as BF-80's blocked sends did; an account mail from the edge (a verify or
+reset link) is logged and lost, and the person asks again (`workers/edge/src/mail.rs`, `send_account`).
 
 ## Masked-dialog secrets
 
