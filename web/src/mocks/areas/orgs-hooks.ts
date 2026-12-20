@@ -14,8 +14,7 @@ import {
   teamById,
 } from "./orgs-db";
 
-// The organization's webhooks and their deliveries, its rulesets and their history, and
-// the pre-receive hooks the site admin lets it enforce.
+// The organization's webhooks and their deliveries, and its rulesets and their history.
 
 type Hook = Schemas["org-hook"];
 type Ruleset = Schemas["repository-ruleset"];
@@ -383,75 +382,4 @@ export const handlers = [
       return v ? response.untyped(HttpResponse.json(v)) : response.untyped(notFound());
     },
   ),
-
-  // ---- Pre-receive hooks ----
-
-  http.get("/orgs/{org}/pre-receive-hooks", async ({ params, query, response }) => {
-    const fault = await gate("orgs-pre-receive");
-    if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
-    return response(200).json(page(orgDb.preReceive, query));
-  }),
-
-  http.get("/orgs/{org}/pre-receive-hooks/{pre_receive_hook_id}", async ({ params, response }) => {
-    const fault = await gate("orgs-pre-receive");
-    if (fault) return response.untyped(fault);
-    const h =
-      findOrg(params.org) &&
-      orgDb.preReceive.find((x) => x.id === Number(params.pre_receive_hook_id));
-    return h ? response(200).json(h) : response.untyped(notFound());
-  }),
-
-  http.patch(
-    "/orgs/{org}/pre-receive-hooks/{pre_receive_hook_id}",
-    async ({ params, request, response }) => {
-      const fault = await gate("orgs-pre-receive-save");
-      if (fault) return response.untyped(fault);
-      const h =
-        findOrg(params.org) &&
-        orgDb.preReceive.find((x) => x.id === Number(params.pre_receive_hook_id));
-      if (!h) return response.untyped(notFound());
-      const body = (await request.json()) ?? {};
-      if (body.enforcement && !["enabled", "disabled", "testing"].includes(body.enforcement)) {
-        return response.untyped(unprocessable("PreReceiveHook", "enforcement", "invalid"));
-      }
-      const locked = !orgDb.preReceiveDefaults.has(h.id!) || !siteAllows(h.id!);
-      if (locked) {
-        return response.untyped(unprocessable("PreReceiveHook", "enforcement", "not_allowed"));
-      }
-      if (body.enforcement) h.enforcement = body.enforcement;
-      if (body.allow_downstream_configuration !== undefined) {
-        h.allow_downstream_configuration = body.allow_downstream_configuration;
-      }
-      h.configuration_url = `${h.configuration_url!.replace(/\/admin\//, `/orgs/${orgDb.org.login}/`)}`;
-      log("pre_receive_hook.enforcement", viewer, {
-        name: h.name,
-        data: { enforcement: h.enforcement },
-      });
-      return response(200).json(h);
-    },
-  ),
-
-  http.delete(
-    "/orgs/{org}/pre-receive-hooks/{pre_receive_hook_id}",
-    async ({ params, response }) => {
-      const fault = await gate("orgs-pre-receive-save");
-      if (fault) return response.untyped(fault);
-      const h =
-        findOrg(params.org) &&
-        orgDb.preReceive.find((x) => x.id === Number(params.pre_receive_hook_id));
-      if (!h) return response.untyped(notFound());
-      h.enforcement = orgDb.preReceiveDefaults.get(h.id!) ?? "disabled";
-      h.allow_downstream_configuration = siteAllows(h.id!);
-      h.configuration_url = h.configuration_url!.replace(`/orgs/${orgDb.org.login}/`, "/admin/");
-      log("pre_receive_hook.enforcement", viewer, { name: h.name, data: { enforcement: "reset" } });
-      return response(200).json(h);
-    },
-  ),
 ];
-
-// Whether the site admin lets organizations change this hook's enforcement. block-secrets
-// is enforced instance-wide.
-function siteAllows(id: number) {
-  return id !== 13;
-}

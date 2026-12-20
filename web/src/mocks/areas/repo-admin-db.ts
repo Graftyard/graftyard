@@ -18,8 +18,8 @@ import {
 import { db } from "./core-db";
 
 // Repository administration's records: collaborators, invitations, team grants, branch
-// protection, rulesets, autolinks, webhooks and their deliveries, deploy keys, pre-receive
-// hooks, and installed apps. Each repository's record is keyed by its id, so a rename or a
+// protection, rulesets, autolinks, webhooks and their deliveries, deploy keys, and
+// installed apps. Each repository's record is keyed by its id, so a rename or a
 // transfer through db.moveRepo keeps every setting.
 
 type Collaborator = Schemas["collaborator"];
@@ -32,7 +32,6 @@ type Autolink = Schemas["autolink"];
 type Hook = Schemas["hook"];
 type Delivery = Schemas["hook-delivery"];
 type DeployKey = Schemas["deploy-key"];
-type PreReceiveHook = Schemas["repository-pre-receive-hook"];
 type Installation = Schemas["installation"];
 type Protection = Schemas["branch-protection"];
 
@@ -50,7 +49,6 @@ export type AdminState = {
   hooks: Hook[];
   deliveries: Map<number, Delivery[]>;
   keys: DeployKey[];
-  preReceive: (PreReceiveHook & { default_enforcement: string; configurable: boolean })[];
   // Branch names. Seeded from world.ts by the repository's first name, so a rename keeps them.
   branches: string[];
   // Set on a fork or a repository generated from a template.
@@ -482,38 +480,8 @@ function empty(names: string[] = []): AdminState {
     hooks: [],
     deliveries: new Map(),
     keys: [],
-    preReceive: preReceiveDefaults(),
     seededForks: [],
   };
-}
-
-function preReceiveDefaults(): AdminState["preReceive"] {
-  return [
-    {
-      id: 1,
-      name: "reject-large-files",
-      enforcement: "enabled",
-      default_enforcement: "enabled",
-      configurable: false,
-      configuration_url: `${API}/admin/pre-receive-hooks/1`,
-    },
-    {
-      id: 2,
-      name: "require-signed-tags",
-      enforcement: "testing",
-      default_enforcement: "testing",
-      configurable: true,
-      configuration_url: `${API}/admin/pre-receive-hooks/2`,
-    },
-    {
-      id: 3,
-      name: "block-secrets",
-      enforcement: "disabled",
-      default_enforcement: "disabled",
-      configurable: true,
-      configuration_url: `${API}/admin/pre-receive-hooks/3`,
-    },
-  ];
 }
 
 function ruleset(

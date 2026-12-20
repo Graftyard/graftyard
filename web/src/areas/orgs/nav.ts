@@ -6,7 +6,6 @@ import {
   SecurityCheckIcon,
   Settings01Icon,
   ShieldKeyIcon,
-  Shield01Icon,
   UserGroupIcon,
   UserMultipleIcon,
   WebhookIcon,
@@ -66,14 +65,6 @@ export const nav: NavEntry[] = [
     order: 40,
     group: "Code, planning, and automation",
     match: ["/orgs/$org/settings/rules/$rulesetId"],
-  },
-  {
-    slot: "org-settings",
-    label: "Pre-receive hooks",
-    to: "/orgs/$org/settings/pre-receive-hooks",
-    icon: Shield01Icon,
-    order: 41,
-    group: "Code, planning, and automation",
   },
   {
     slot: "org-settings",

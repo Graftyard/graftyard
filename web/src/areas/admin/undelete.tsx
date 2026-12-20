@@ -237,7 +237,6 @@ const accountReads = (login: string): QueryKey[] => [
   staffOrgsQuery().queryKey,
   staffReposQuery().queryKey,
   deletedReposQuery(login).queryKey,
-  ["enterprise"],
 ];
 
 const noun = (a: AdminAccount) => (a.kind === "user" ? "user" : "organization");

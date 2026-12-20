@@ -1,6 +1,5 @@
 // Long-running mock state as a timeline, read at the current time instead of driven by
-// timers: a process is its start time plus the phases it walks through. A paused clock
-// banks the time it ran, so pause and resume move the same timeline.
+// timers: a process is its start time plus the phases it walks through.
 
 export type Phase<S> = readonly [state: S, ms: number];
 
@@ -27,13 +26,6 @@ export type Clock = { banked: number; runningSince: number | null };
 export const startedClock = (at = Date.now()): Clock => ({ banked: 0, runningSince: at });
 export const elapsed = (c: Clock, now = Date.now()) =>
   c.banked + (c.runningSince === null ? 0 : now - c.runningSince);
-export function pause(c: Clock, now = Date.now()) {
-  c.banked = elapsed(c, now);
-  c.runningSince = null;
-}
-export function resume(c: Clock, now = Date.now()) {
-  if (c.runningSince === null) c.runningSince = now;
-}
 
 export const iso = (ms: number) => new Date(ms).toISOString();
 

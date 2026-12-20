@@ -4,14 +4,9 @@ import {
   Building03Icon,
   DashboardSquare01Icon,
   Database01Icon,
-  FileScriptIcon,
-  Key01Icon,
-  Megaphone01Icon,
   Robot01Icon,
-  ServerCogIcon,
   ShieldUserIcon,
   UserGroupIcon,
-  WebhookIcon,
 } from "@hugeicons/core-free-icons";
 import type { NavEntry } from "../nav";
 
@@ -32,14 +27,6 @@ export const nav: NavEntry[] = [
     to: "/stafftools/overview",
     icon: DashboardSquare01Icon,
     order: 0,
-  },
-  {
-    slot: "admin",
-    group: "Site",
-    label: "Announcement",
-    to: "/stafftools/announcement",
-    icon: Megaphone01Icon,
-    order: 1,
   },
 
   {
@@ -68,30 +55,6 @@ export const nav: NavEntry[] = [
     icon: Database01Icon,
     order: 50,
   },
-  {
-    slot: "admin",
-    group: "Code",
-    label: "Pre-receive hooks",
-    to: "/stafftools/pre-receive-hooks",
-    icon: FileScriptIcon,
-    order: 51,
-  },
-  {
-    slot: "admin",
-    group: "Code",
-    label: "Global webhooks",
-    to: "/stafftools/hooks",
-    icon: WebhookIcon,
-    order: 52,
-  },
-  {
-    slot: "admin",
-    group: "Code",
-    label: "Tokens",
-    to: "/stafftools/tokens",
-    icon: Key01Icon,
-    order: 53,
-  },
 
   {
     slot: "admin",
@@ -100,14 +63,6 @@ export const nav: NavEntry[] = [
     to: "/stafftools/migrations",
     icon: ArrowDataTransferHorizontalIcon,
     order: 70,
-  },
-  {
-    slot: "admin",
-    group: "Operations",
-    label: "Management console",
-    to: "/stafftools/manage",
-    icon: ServerCogIcon,
-    order: 71,
   },
 
   {

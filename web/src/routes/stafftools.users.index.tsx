@@ -210,7 +210,7 @@ function CreateUser({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
   const create = useWrite({
     run: (body: { login: string; email?: string; suspended: boolean }) =>
       send(api.POST("/admin/users", { body })),
-    invalidate: [staffUsersQuery().queryKey, ["enterprise"]],
+    invalidate: [staffUsersQuery().queryKey],
     success: (u) => `Created ${u.login}. An invitation went to their email.`,
     onSuccess: (u) => {
       onOpenChange(false);

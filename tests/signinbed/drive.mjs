@@ -56,6 +56,7 @@
 //   6n. F62: stafftools, once smember is an admin of the install's org: the users list (smember a site admin, sowner
 //      not, in id order, and not scollab, whom no walk reaches), sorg with its owners, members and repository, sorg/priv, the Apps, one user by
 //      login (an org's login 404), 404 to a non-admin and 401 anonymously; a suspension shows its time and reason;
+//      F417: site admin promote and demote through `/users/{u}/site_admin`, never of oneself;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -972,6 +973,19 @@ const suBack = await st("users/soutsider", pats[MEMBER]);
 check(sus.status === 204 && /^\d{4}-/.test(suSusp.json?.suspended_at ?? "")
   && suSusp.json?.suspension_reason === "bed suspension" && unsus.status === 204 && suBack.json?.suspended_at === null,
   `stafftools: a suspension shows its time and reason, and an unsuspend clears it (suspend ${sus.status}: ${suSusp.json?.suspended_at} "${suSusp.json?.suspension_reason}", unsuspend ${unsus.status}: ${suBack.json?.suspended_at})`);
+
+// F417: site admin promote and demote are the install org's `SetMember` (`Admin`, then `Member`): sowner becomes a
+// site admin, which the users page shows and which lets it open stafftools, and then is not; no admin demotes itself.
+const promo = await http("PUT", "/api/v3/users/sowner/site_admin", { pat: pats[MEMBER] });
+const [suPromo, suAsOwner] = await Promise.all([st("users/sowner", pats[MEMBER]), st("users", pats[OWNER])]);
+const demo = await http("DELETE", "/api/v3/users/sowner/site_admin", { pat: pats[MEMBER] });
+const [suDemo, suOwnerAfter] = await Promise.all([st("users/sowner", pats[MEMBER]), st("users", pats[OWNER])]);
+const selfDemo = await http("DELETE", "/api/v3/users/smember/site_admin", { pat: pats[MEMBER] });
+const byNonAdmin = await http("PUT", "/api/v3/users/soutsider/site_admin", { pat: pats[OWNER] });
+check(promo.status === 204 && suPromo.json?.site_admin === true && suAsOwner.status === 200
+  && demo.status === 204 && suDemo.json?.site_admin === false && suOwnerAfter.status === 404
+  && selfDemo.status === 403 && byNonAdmin.status === 404,
+  `stafftools (F417): promote ${promo.status} (site_admin ${suPromo.json?.site_admin}, opens stafftools ${suAsOwner.status}), demote ${demo.status} (site_admin ${suDemo.json?.site_admin}, stafftools ${suOwnerAfter.status}), self-demote ${selfDemo.status}, by a non-admin ${byNonAdmin.status}`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

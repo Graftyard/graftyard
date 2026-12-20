@@ -7,7 +7,6 @@ import {
   ShieldKeyIcon,
   UserMultipleIcon,
   WebhookIcon,
-  ServerIcon,
 } from "@hugeicons/core-free-icons";
 import type { NavEntry } from "../nav";
 
@@ -78,14 +77,6 @@ export const nav: NavEntry[] = [
     to: "/$owner/$repo/settings/keys",
     icon: Key01Icon,
     order: 44,
-    group: "Code and automation",
-  },
-  {
-    slot: "repo-settings",
-    label: "Pre-receive hooks",
-    to: "/$owner/$repo/settings/pre-receive-hooks",
-    icon: ServerIcon,
-    order: 45,
     group: "Code and automation",
   },
   {

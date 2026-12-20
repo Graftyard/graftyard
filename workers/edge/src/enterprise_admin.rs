@@ -9,6 +9,8 @@
 //! - `DELETE /admin/users/{u}`: the console's `AuthzOp::DeleteAccount`, kept `RETAIN_DELETED_MS` and undeletable
 //!   (`crate::admin`), then the row suspended in band.
 //! - `POST /admin/organizations`: `open_account` as an org, then `AuthzOp::SetMember` with `admin` as its admin.
+//! - `PUT` and `DELETE /users/{u}/site_admin` (F417): `AuthzOp::SetMember` on the install's own org, `Admin` or
+//!   `Member`.
 //! - `POST` and `DELETE /admin/users/{u}/authorizations`: a real `gho_` for the user (`TokensOp::StoreWith`, its
 //!   `fields.client` `IMPERSONATION_CLIENT`), listed as `impersonation by <admin> (<id>)`; the `DELETE` revokes each
 //!   one the admin listed (`TokensOp::Revoke`) and unlists it. The reply's `scopes` and `X-OAuth-Scopes` are what the
@@ -39,7 +41,7 @@ const DOC: &str = "rest/enterprise-admin";
 pub fn ours(m: &Method, segs: &[&str]) -> bool {
     matches!(
         (m, segs),
-        (Method::Put | Method::Delete, ["users", _, "suspended"])
+        (Method::Put | Method::Delete, ["users", _, "suspended" | "site_admin"])
             | (Method::Post, ["admin", "users"])
             | (Method::Patch | Method::Delete, ["admin", "users", _])
             | (Method::Post | Method::Delete, ["admin", "users", _, "authorizations"])
@@ -67,6 +69,7 @@ pub async fn route(c: &Ctx<'_>, req: &mut Request, segs: &[&str]) -> Result<Repl
     let a = Admin { c, who: &who, id: admin.0, login: &admin_login, host: &host, install: &install };
     let r = match (req.method(), segs) {
         (m @ (Method::Put | Method::Delete), ["users", u, "suspended"]) => a.suspend(u, m == Method::Put, &body).await,
+        (m @ (Method::Put | Method::Delete), ["users", u, "site_admin"]) => a.site_admin(u, m == Method::Put).await,
         (Method::Post, ["admin", "users"]) => a.create_user(&body).await,
         (Method::Patch, ["admin", "users", u]) => a.rename(u, false, &body).await,
         (Method::Delete, ["admin", "users", u]) => a.delete_user(u).await,
@@ -184,6 +187,32 @@ impl Admin<'_, '_> {
             if let Some(e) = refused(&done) {
                 return Err(crate::api::unavailable(&format!("the account row was refused: {e}")));
             }
+        }
+        Ok(Reply::empty(204))
+    }
+
+    /// `PUT` and `DELETE /users/{u}/site_admin` (F417): a site admin is an admin of the install's own org
+    /// (`graftyard_identity::site_admin`), so promote is `SetMember` with `Admin` on its `Authz` chain and demote
+    /// `SetMember` with `Member`, which keeps the user in the org, as GHES keeps a demoted admin's account and access.
+    /// Never the admin's own demotion, so an install keeps a site admin.
+    async fn site_admin(&self, login: &str, promote: bool) -> Answer {
+        let u = self.user(login).await?;
+        if !promote && u == self.id {
+            return Err(Reply::error(403, "You cannot demote yourself.", DOC));
+        }
+        let action = if promote { "promote_site_admin" } else { "demote_site_admin" };
+        self.audit(u, action, &format!("{action} via API by {}", self.login)).await?;
+        let role = if promote { "Admin" } else { "Member" };
+        let install = graftyard_identity::install_account();
+        let op = json!({ "SetMember": { "user": UserId(u), "role": role } });
+        let cmd = json!({ "cred": self.who.credential_shard(), "op": op });
+        let done = commit_owner(self.c, ChainId::Authz(install), install, cmd).await?;
+        if let Some(e) = refused(&done) {
+            return Err(crate::api::unavailable(&format!("the install's membership was refused: {e}")));
+        }
+        // M7-WP10 (F221): an admin of an org that requires two factors holds it, as `crate::ident::membership` does.
+        if promote && crate::signin::requires(self.install) {
+            crate::signin::hold(self.c, u, install).await;
         }
         Ok(Reply::empty(204))
     }

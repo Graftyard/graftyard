@@ -2,14 +2,12 @@ import { HttpResponse } from "msw";
 import type { Schemas } from "@/api/client";
 import type { StaffOrg, StaffUser } from "@/areas/admin/stafftools-api";
 import type { AdminAccount, Tombstone } from "@/areas/admin/graftyard-admin-api";
-import { API, HOST, avatar, id, org, orgMembers, repositories, sha, user, users } from "../world";
-import { db as core } from "./core-db";
+import { API, avatar, id, org, orgMembers, repositories, sha, user, users } from "../world";
 import { DAY_MS, daysAgo, iso } from "./admin-time";
 
-// The site admin console's store: users and orgs as stafftools sees them, keys, tokens,
-// global webhooks, pre-receive hooks and environments, and the announcement. Records are
-// typed by the GHES 3.22 schema they are served as. Migrations, the management console,
-// and the Graftyard rows live in admin-ops-db.ts.
+// The site admin console's store: users and orgs as stafftools sees them, and the tokens
+// impersonation creates. Records are typed by the GHES 3.22 schema they are served as.
+// Migrations and the Graftyard rows live in admin-ops-db.ts.
 
 type SimpleUser = Schemas["simple-user"];
 const DOCS = "https://docs.github.com/enterprise-server@3.22/rest/enterprise-admin";
@@ -158,7 +156,6 @@ export function renameUser(u: StaffUser, login: string) {
 
 export function deleteUser(u: StaffUser) {
   people.splice(people.indexOf(u), 1);
-  for (let i = keys.length - 1; i >= 0; i--) if (keys[i]!.user_id === u.id) keys.splice(i, 1);
   for (let i = tokens.length - 1; i >= 0; i--) {
     if (tokens[i]!.user?.login === u.login) tokens.splice(i, 1);
   }
@@ -173,104 +170,7 @@ export function simple(u: StaffUser): SimpleUser {
   return rest;
 }
 
-// The full user GHES answers an LDAP mapping change with.
-export function ldapUser(u: StaffUser): Schemas["ldap-mapping-user"] {
-  return {
-    ...simple(u),
-    ldap_dn: u.ldap_dn ?? undefined,
-    gravatar_id: u.gravatar_id,
-    name: u.name,
-    company: null,
-    blog: null,
-    location: null,
-    email: u.email,
-    hireable: null,
-    bio: null,
-    public_repos: u.public_repos,
-    public_gists: 0,
-    followers: 0,
-    following: 0,
-    created_at: u.created_at ?? new Date(0).toISOString(),
-    updated_at: new Date().toISOString(),
-    private_gists: 0,
-    total_private_repos: 0,
-    owned_private_repos: 0,
-    disk_usage: 0,
-    collaborators: 0,
-    two_factor_authentication: u.two_factor,
-    suspended_at: u.suspended_at,
-  };
-}
-
-// An LDAP sync is queued, then lands a few seconds later.
-const LDAP_SYNC_MS = 4000;
-export function queueLdapSync(u: StaffUser) {
-  u.ldap_sync = "queued";
-  setTimeout(() => {
-    if (!people.includes(u) || u.ldap_sync !== "queued") return;
-    u.ldap_sync = "synced";
-    u.ldap_synced_at = new Date().toISOString();
-  }, LDAP_SYNC_MS);
-}
-
-// ---- SSH keys (user keys and deploy keys, as GET /admin/keys lists them) ----
-
-function publicKey(
-  title: string,
-  owner: { user?: StaffUser; repo?: Schemas["repository"] },
-  created: string,
-  lastUsed: string | null,
-  readOnly = false,
-): Schemas["public-key-full"] {
-  const n = id();
-  const material = sha(`key:${title}`);
-  return {
-    id: n,
-    key: `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${btoa(material).slice(0, 43)}`,
-    user_id: owner.user?.id ?? null,
-    repository_id: owner.repo?.id ?? null,
-    url: `${API}/user/keys/${n}`,
-    title,
-    read_only: readOnly,
-    verified: true,
-    created_at: created,
-    added_by: owner.user?.login ?? "mira",
-    last_used: lastUsed,
-    enabled: true,
-  };
-}
-
-const [mira, devi, tomas, lin] = [
-  findUser("mira")!,
-  findUser("devi")!,
-  findUser("tomas")!,
-  findUser("lin")!,
-];
-const edge = repositories[0]!;
-
-const keys: Schemas["public-key-full"][] = [
-  publicKey("mira@laptop", { user: mira }, "2025-03-02T09:30:00Z", "2026-11-08T08:12:00Z"),
-  publicKey("mira@yubikey", { user: mira }, "2025-11-14T10:00:00Z", "2026-11-01T19:00:00Z"),
-  publicKey("devi@workstation", { user: devi }, "2025-03-05T12:00:00Z", "2026-11-07T15:40:00Z"),
-  publicKey("tomas@ci-runner", { user: tomas }, "2025-04-12T08:30:00Z", null),
-  publicKey("lin@mbp", { user: lin }, "2025-05-21T09:00:00Z", "2026-10-30T11:00:00Z"),
-  publicKey(
-    "deploy: edge staging",
-    { repo: edge },
-    "2026-02-01T10:00:00Z",
-    "2026-11-08T09:00:00Z",
-    true,
-  ),
-];
-
-export const listKeys = () => keys;
-export function deleteKeys(ids: number[]) {
-  const before = keys.length;
-  for (let i = keys.length - 1; i >= 0; i--) if (ids.includes(keys[i]!.id)) keys.splice(i, 1);
-  return before - keys.length;
-}
-
-// ---- Personal access tokens and impersonation tokens ----
+// ---- Impersonation tokens ----
 
 const app = (name: string, client: string) => ({
   client_id: client,
@@ -285,7 +185,7 @@ function token(
   scopes: string[],
   created: string,
   expires: string | null,
-  appRef = app("Personal access token", "00000000000000000000"),
+  appRef: ReturnType<typeof app>,
 ): Schemas["authorization"] {
   const n = id();
   const digest = sha(`token:${u.login}:${note}`);
@@ -309,13 +209,8 @@ function token(
 }
 
 const tokens: Schemas["authorization"][] = [
-  token(mira, "gh cli", ["repo", "read:org", "workflow"], "2025-11-14T10:00:00Z", null),
-  token(mira, "terraform", ["admin:org", "repo"], "2026-06-01T09:00:00Z", "2027-06-01T09:00:00Z"),
-  token(devi, "release scripts", ["repo", "write:packages"], "2026-03-02T12:00:00Z", null),
-  token(tomas, "local dev", ["repo"], "2026-08-20T08:00:00Z", "2026-11-20T08:00:00Z"),
-  token(findUser("release-bot")!, "tag and publish", ["repo"], "2025-03-10T00:00:00Z", null),
   token(
-    lin,
+    findUser("lin")!,
     "Site admin impersonation token",
     ["repo"],
     "2026-11-07T18:00:00Z",
@@ -323,14 +218,6 @@ const tokens: Schemas["authorization"][] = [
     IMPERSONATION_APP,
   ),
 ];
-
-export const listTokens = () => tokens;
-export function deleteToken(tokenId: number) {
-  const i = tokens.findIndex((t) => t.id === tokenId);
-  if (i < 0) return false;
-  tokens.splice(i, 1);
-  return true;
-}
 
 export const impersonationFor = (u: StaffUser) =>
   tokens.find((t) => t.user?.login === u.login && t.app.client_id === IMPERSONATION_APP.client_id);
@@ -446,284 +333,4 @@ export function createOrg(login: string, admin: string, profileName: string | un
 
 export function renameOrg(o: StaffOrg, login: string) {
   Object.assign(o, { ...orgSimple(login, o.description), id: o.id, node_id: o.node_id });
-}
-
-// ---- Announcement ----
-
-export const announcement: Schemas["announcement"] = {
-  announcement:
-    "Scheduled maintenance **Saturday 14 November, 22:00 to 23:00 UTC**. Git pushes queue for up to 60 s while the `graftyard/raft` groups move. See the [runbook](https://graftyard.dev/runbook).",
-  expires_at: "2026-11-15T00:00:00Z",
-  user_dismissible: true,
-};
-
-// ---- Global webhooks ----
-
-export const HOOK_EVENTS = ["user", "organization", "repository", "team", "membership", "member"];
-
-type Hook = Schemas["global-hook"];
-const hooks: Hook[] = [];
-
-export function makeHook(input: {
-  name: string;
-  config: { url: string; content_type?: string; secret?: string; insecure_ssl?: string };
-  events?: string[];
-  active?: boolean;
-}): Hook {
-  const n = id();
-  const now = new Date().toISOString();
-  const hook: Hook = {
-    type: "Global",
-    id: n,
-    name: input.name,
-    active: input.active ?? true,
-    events: input.events?.length ? input.events : ["user", "organization"],
-    config: {
-      url: input.config.url,
-      content_type: input.config.content_type ?? "json",
-      insecure_ssl: input.config.insecure_ssl ?? "0",
-      ...(input.config.secret ? { secret: "********" } : {}),
-    },
-    updated_at: now,
-    created_at: now,
-    url: `${API}/admin/hooks/${n}`,
-    ping_url: `${API}/admin/hooks/${n}/pings`,
-  };
-  hooks.push(hook);
-  return hook;
-}
-
-makeHook({
-  name: "web",
-  config: { url: "https://audit.graftyard.test/ghes/hooks", secret: "s" },
-  events: ["user", "organization", "repository", "team"],
-});
-makeHook({
-  name: "web",
-  config: { url: "https://chat-relay.graftyard.test/admin", insecure_ssl: "1" },
-  events: ["user"],
-  active: false,
-});
-
-export const listHooks = () => hooks;
-export const findHook = (hookId: number) => hooks.find((h) => h.id === hookId);
-export function deleteHook(h: Hook) {
-  hooks.splice(hooks.indexOf(h), 1);
-}
-// ---- Pre-receive environments and hooks ----
-
-type Env = Schemas["pre-receive-environment"];
-type PreHook = Schemas["pre-receive-hook"];
-
-function env(name: string, image: string | null, state: string, isDefault = false): Env {
-  const n = id();
-  return {
-    id: n,
-    name,
-    image_url: image ?? "githubenterprise://internal",
-    url: `${API}/admin/pre-receive-environments/${n}`,
-    html_url: `${HOST}/admin/pre-receive-environments/${n}`,
-    default_environment: isDefault,
-    created_at: isDefault ? "2025-01-10T00:00:00Z" : "2026-03-12T10:00:00Z",
-    hooks_count: 0,
-    download: {
-      url: `${API}/admin/pre-receive-environments/${n}/downloads/latest`,
-      state,
-      downloaded_at: state === "success" ? "2026-03-12T10:04:00Z" : null,
-      message: null,
-    },
-  };
-}
-
-const envs: Env[] = [
-  env("default", null, "success", true),
-  env(
-    "node-22-alpine",
-    "https://artifacts.graftyard.test/pre-receive/node-22-alpine.tar.gz",
-    "success",
-  ),
-  env(
-    "python-3.13",
-    "https://artifacts.graftyard.test/pre-receive/python-3.13.tar.gz",
-    "not_started",
-  ),
-];
-
-export const findEnv = (envId: number) => envs.find((e) => e.id === envId);
-export function listEnvs() {
-  for (const e of envs) e.hooks_count = preHooks.filter((h) => h.environment?.id === e.id).length;
-  return envs;
-}
-export function createEnv(name: string, image: string) {
-  const e = env(name, image, "not_started");
-  e.created_at = new Date().toISOString();
-  envs.push(e);
-  return e;
-}
-export const deleteEnv = (e: Env) => void envs.splice(envs.indexOf(e), 1);
-
-// not_started, then in_progress, then success; an image URL on a host that does not
-// resolve ends in failed, with the message GHES shows.
-const DOWNLOAD_MS = 6000;
-export function startDownload(e: Env) {
-  const d = (e.download ??= {});
-  d.state = "in_progress";
-  d.message = null;
-  setTimeout(() => {
-    if (!envs.includes(e)) return;
-    if (e.image_url?.includes("unreachable")) {
-      d.state = "failed";
-      d.message = `Failed to download ${e.image_url}: getaddrinfo ENOTFOUND`;
-    } else {
-      d.state = "success";
-      d.downloaded_at = new Date().toISOString();
-    }
-  }, DOWNLOAD_MS);
-  return { ...d, state: "not_started" };
-}
-
-const repoRef = (r: Schemas["repository"]) => ({
-  id: r.id,
-  full_name: r.full_name,
-  url: r.url,
-  html_url: r.html_url,
-});
-
-const preHooks: PreHook[] = [];
-
-export function makePreHook(input: {
-  name: string;
-  script: string;
-  repo: Schemas["repository"];
-  env: Env;
-  enforcement?: string;
-  allow_downstream_configuration?: boolean;
-}) {
-  const h: PreHook = {
-    id: id(),
-    name: input.name,
-    enforcement: input.enforcement ?? "disabled",
-    script: input.script,
-    script_repository: repoRef(input.repo),
-    environment: input.env,
-    allow_downstream_configuration: input.allow_downstream_configuration ?? false,
-  };
-  preHooks.push(h);
-  return h;
-}
-
-makePreHook({
-  name: "block-large-files",
-  script: "hooks/block_large_files.sh",
-  repo: edge,
-  env: envs[0]!,
-  enforcement: "enabled",
-  allow_downstream_configuration: true,
-});
-makePreHook({
-  name: "require-signed-tags",
-  script: "hooks/require_signed_tags.js",
-  repo: edge,
-  env: envs[1]!,
-  enforcement: "testing",
-  allow_downstream_configuration: true,
-});
-makePreHook({
-  name: "no-plaintext-secrets",
-  script: "hooks/no_secrets.py",
-  repo: repositories[1]!,
-  env: envs[2]!,
-  enforcement: "disabled",
-});
-
-export const listPreHooks = () => preHooks;
-export const findPreHook = (hookId: number) => preHooks.find((h) => h.id === hookId);
-export function deletePreHook(h: PreHook) {
-  preHooks.splice(preHooks.indexOf(h), 1);
-}
-export const repoForRef = (ref: { [key: string]: unknown } | undefined) => {
-  const name = typeof ref?.full_name === "string" ? ref.full_name : undefined;
-  return core.repos().find((r) => r.full_name === name);
-};
-
-// A repository's view of the instance hooks. Per-repository overrides are repo-admin's
-// writes, so this serves the instance setting.
-export function repoHooks(): Schemas["repository-pre-receive-hook"][] {
-  return preHooks.map((h) => ({
-    id: h.id,
-    name: h.name,
-    enforcement: h.enforcement,
-    configuration_url: `${API}/admin/pre-receive-hooks/${h.id}`,
-  }));
-}
-
-// ---- Stats and license, computed from the stores so every write shows up ----
-
-export function stats(): Schemas["enterprise-overview"] {
-  const states = core.repos().map((r) => core.state(r.owner.login, r.name)!);
-  const issues = states.flatMap((s) => s.issues.filter((i) => !i.pull_request));
-  const pulls = states.flatMap((s) => s.pulls);
-  const comments = states.flatMap((s) => [...s.comments.values()].flat());
-  const repos = core.repos();
-  return {
-    repos: {
-      total_repos: repos.length,
-      root_repos: repos.filter((r) => !r.fork).length,
-      fork_repos: repos.filter((r) => r.fork).length,
-      org_repos: repos.filter((r) => r.owner.type === "Organization").length,
-      total_pushes: 18_412,
-      total_wikis: repos.filter((r) => r.has_wiki).length,
-    },
-    hooks: {
-      total_hooks: hooks.length,
-      active_hooks: hooks.filter((h) => h.active).length,
-      inactive_hooks: hooks.filter((h) => !h.active).length,
-    },
-    pages: { total_pages: repos.filter((r) => r.has_pages).length },
-    orgs: {
-      total_orgs: orgs.length,
-      disabled_orgs: 0,
-      total_teams: 3,
-      total_team_members: 7,
-    },
-    users: {
-      total_users: people.length,
-      admin_users: people.filter((u) => u.site_admin).length,
-      suspended_users: people.filter((u) => u.suspended_at).length,
-    },
-    pulls: {
-      total_pulls: pulls.length,
-      merged_pulls: pulls.filter((p) => p.merged_at).length,
-      mergeable_pulls: pulls.filter((p) => p.state === "open" && p.mergeable !== false).length,
-      unmergeable_pulls: pulls.filter((p) => p.mergeable === false).length,
-    },
-    issues: {
-      total_issues: issues.length,
-      open_issues: issues.filter((i) => i.state === "open").length,
-      closed_issues: issues.filter((i) => i.state === "closed").length,
-    },
-    milestones: { total_milestones: 2, open_milestones: 1, closed_milestones: 1 },
-    gists: { total_gists: 4, private_gists: 3, public_gists: 1 },
-    comments: {
-      total_commit_comments: 6,
-      total_gist_comments: 1,
-      total_issue_comments: comments.length,
-      total_pull_request_comments: 9,
-    },
-  };
-}
-
-export const SEATS = 25;
-export const LICENSE_EXPIRES = "2027-03-31T23:59:59Z";
-
-export function license(): Schemas["license-info"] {
-  const used = people.filter((u) => !u.suspended_at).length;
-  return {
-    seats: SEATS,
-    seats_used: used,
-    seats_available: SEATS - used,
-    kind: "standard",
-    days_until_expiration: Math.ceil((Date.parse(LICENSE_EXPIRES) - Date.now()) / 86_400_000),
-    expire_at: LICENSE_EXPIRES,
-  };
 }

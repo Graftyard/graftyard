@@ -374,13 +374,6 @@ export const rulesetHistoryQuery = (org: string, id: number) =>
       ),
   });
 
-export const preReceiveQuery = (org: string) =>
-  queryOptions({
-    queryKey: ["orgs", org, "pre-receive-hooks"],
-    queryFn: ({ signal }) =>
-      unwrap(api.GET("/orgs/{org}/pre-receive-hooks", { ...path(org), signal })),
-  });
-
 export type AuditFilters = { phrase: string; include: "web" | "git" | "all" };
 
 // Paged as GHES pages it, 100 a page; the virtual table loads the next page as it nears

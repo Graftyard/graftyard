@@ -1,53 +1,28 @@
 import { useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
-import { toast } from "sonner";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Add01Icon,
-  ArrowTurnBackwardIcon,
   CancelCircleIcon,
-  CheckmarkCircle02Icon,
   Delete02Icon,
   Download04Icon,
   LockKeyIcon,
-  PauseIcon,
-  PlayIcon,
   SquareUnlock01Icon,
 } from "@hugeicons/core-free-icons";
 import { api, type Schemas } from "@/api/client";
 import {
-  liveMigrationQuery,
-  liveMigrationsQuery,
   orgMigrationsQuery,
   staffOrgsQuery,
   staffReposQuery,
   userMigrationsQuery,
 } from "@/areas/admin/queries";
-import {
-  message,
-  send,
-  showFieldErrors,
-  StateBadge,
-  TextField,
-  useWrite,
-  when,
-} from "@/areas/admin/ui";
+import { send, showFieldErrors, StateBadge, useWrite, when } from "@/areas/admin/ui";
 import { PageHeader, Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
-import {
-  Stepper,
-  StepperDescription,
-  StepperIndicator,
-  StepperItem,
-  StepperNav,
-  StepperSeparator,
-  StepperTitle,
-  StepperTrigger,
-} from "@/components/reui/stepper";
 import {
   Timeline,
   TimelineContent,
@@ -58,15 +33,6 @@ import {
   TimelineSeparator,
   TimelineTitle,
 } from "@/components/reui/timeline";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -86,58 +52,30 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 
-const TABS = ["exports", "live"] as const;
-type Tab = (typeof TABS)[number];
-
 export const Route = createFileRoute("/stafftools/migrations")({
-  validateSearch: (s: Record<string, unknown>): { tab?: Tab; org?: string; live?: string } => ({
-    tab: s.tab === "live" ? "live" : undefined,
+  validateSearch: (s: Record<string, unknown>): { org?: string } => ({
     org: typeof s.org === "string" && s.org ? s.org : undefined,
-    live: typeof s.live === "string" && s.live ? s.live : undefined,
   }),
   loader: ({ context: { queryClient }, location }) => {
     const q = new URLSearchParams(location.searchStr);
     void queryClient.prefetchQuery(staffOrgsQuery());
-    if (q.get("tab") === "live") void queryClient.prefetchQuery(liveMigrationsQuery());
-    else void queryClient.prefetchQuery(exportsQuery(q.get("org") ?? "graftyard"));
+    void queryClient.prefetchQuery(exportsQuery(q.get("org") ?? "graftyard"));
   },
   component: Page,
 });
 
 function Page() {
-  const { tab = "exports" } = Route.useSearch();
   return (
     <>
       <PageHeader
         title="Migrations"
-        description="Export an organization's repositories to an archive, or move repositories live to another GitHub with a cutover."
+        description="Export an organization's repositories to an archive."
       />
-      <div className="mb-3 flex gap-1 border-b text-sm" role="tablist">
-        {TABS.map((t) => (
-          <Link
-            key={t}
-            from={Route.fullPath}
-            search={{ tab: t === "exports" ? undefined : t }}
-            role="tab"
-            aria-selected={tab === t}
-            className="text-muted-foreground aria-selected:border-primary aria-selected:text-foreground -mb-px border-b-2 border-transparent px-3 py-1.5 font-medium"
-          >
-            {t === "exports" ? "Organization exports" : "Live migrations"}
-          </Link>
-        ))}
-      </div>
-      {tab === "exports" ? (
-        <Region name="organizations" rows={4}>
-          <Exports />
-        </Region>
-      ) : (
-        <Region name="live migrations" rows={4}>
-          <LiveMigrations />
-        </Region>
-      )}
+      <Region name="organizations" rows={4}>
+        <Exports />
+      </Region>
     </>
   );
 }
@@ -572,523 +510,6 @@ function StartExport({ org, onClose }: { org: string; onClose: () => void }) {
           </Button>
           <Button size="sm" type="submit" form="start-export" disabled={start.isPending}>
             Start export
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// ---- Live migrations ----
-
-// The state machine the stepper draws: each step is a status, and each status allows
-// the actions in its row. Paused sits on the running step.
-const STEPS = [
-  { title: "Created", statuses: ["created"] },
-  { title: "Queued", statuses: ["queued"] },
-  { title: "Migrating", statuses: ["in_progress", "paused"] },
-  { title: "Cutting over", statuses: ["cutting_over"] },
-  { title: "Completed", statuses: ["completed"] },
-] as const;
-
-type Action = "start" | "pause" | "resume" | "cutover" | "revert-cutover" | "cancel";
-const ACTIONS: Record<string, Action[]> = {
-  created: ["start", "cancel"],
-  queued: ["pause", "cancel"],
-  in_progress: ["pause", "cutover", "cancel"],
-  paused: ["resume", "cancel"],
-  cutting_over: ["revert-cutover"],
-  completed: ["revert-cutover"],
-  failed: [],
-  terminated: [],
-};
-
-function LiveMigrations() {
-  const { data } = useSuspenseQuery({
-    ...liveMigrationsQuery(),
-    refetchInterval: (q) =>
-      q.state.data?.migrations.some((m) =>
-        ["queued", "in_progress", "cutting_over"].includes(m.status ?? ""),
-      )
-        ? 2000
-        : false,
-  });
-  const { live } = Route.useSearch();
-  const [creating, setCreating] = useState(false);
-  const selected = live ?? data.migrations[0]?.migration_id;
-  return (
-    <div className="flex flex-col gap-4">
-      <Panel
-        title={`${data.total_count} live ${data.total_count === 1 ? "migration" : "migrations"}`}
-        actions={
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" />
-            New live migration
-          </Button>
-        }
-        flush
-      >
-        {data.migrations.length === 0 ? (
-          <p className="text-muted-foreground p-6 text-center text-sm">No live migrations.</p>
-        ) : (
-          <ul className="divide-y" data-testid="live-migrations">
-            {data.migrations.map((m) => (
-              <li key={m.migration_id}>
-                <Link
-                  from={Route.fullPath}
-                  search={(p) => ({ ...p, live: m.migration_id })}
-                  data-active={m.migration_id === selected || undefined}
-                  className="hover:bg-muted/40 data-active:bg-muted flex items-center gap-3 px-4 py-2 text-sm"
-                >
-                  <span className="font-medium">
-                    {m.source_organization_login}/{m.source_repository_name}
-                  </span>
-                  <span className="text-muted-foreground text-xs">
-                    to {m.target_organization_login}/{m.target_repository_name}
-                  </span>
-                  <LiveBadge status={m.status} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Panel>
-      {selected && (
-        <Region name="live migration" rows={6}>
-          <LiveDetail key={selected} id={selected} />
-        </Region>
-      )}
-      {creating && <NewLive onClose={() => setCreating(false)} />}
-    </div>
-  );
-}
-
-function LiveBadge({ status }: { status: string | null }) {
-  const tone =
-    status === "completed"
-      ? "success-light"
-      : status === "terminated" || status === "failed"
-        ? "destructive-light"
-        : status === "paused"
-          ? "outline"
-          : "warning-light";
-  return (
-    <StateBadge tone={tone}>
-      <span data-live-status>{(status ?? "unknown").replace("_", " ")}</span>
-    </StateBadge>
-  );
-}
-
-function LiveDetail({ id }: { id: string }) {
-  const { data } = useSuspenseQuery({
-    ...liveMigrationQuery(id),
-    refetchInterval: (q) =>
-      ["queued", "in_progress", "cutting_over"].includes(q.state.data?.migration?.status ?? "")
-        ? 1000
-        : false,
-  });
-  const m = data.migration!;
-  const status = m.status ?? "created";
-  const combined = data.combined_state;
-  const summary = data.target_state?.repository_summaries[0];
-  const step =
-    Math.max(
-      0,
-      STEPS.findIndex((s) => (s.statuses as readonly string[]).includes(status)),
-    ) + 1;
-  const done = status === "completed";
-  const [forcing, setForcing] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const act = useWrite({
-    run: async ({ action, force }: { action: Action; force?: boolean }) => {
-      const params = { params: { path: { migration_id: id } } };
-      if (action === "cutover")
-        return send(
-          api.POST("/enterprise/live-migrations/{migration_id}/cutover", {
-            ...params,
-            body: { force },
-          }),
-        );
-      if (action === "revert-cutover")
-        return send(api.POST("/enterprise/live-migrations/{migration_id}/revert-cutover", params));
-      const path = `/enterprise/live-migrations/{migration_id}/${action}` as const;
-      return send(api.POST(path, params));
-    },
-    invalidate: [liveMigrationQuery(id).queryKey, liveMigrationsQuery().queryKey],
-    success: (_, v) =>
-      ({
-        start: "Started",
-        pause: "Paused",
-        resume: "Resumed",
-        cutover: "Cutover started",
-        "revert-cutover": "Cutover reverted",
-        cancel: "Cancelled",
-      })[v.action],
-    onSuccess: () => {
-      setForcing(false);
-      setCancelling(false);
-    },
-  });
-  const allowed = ACTIONS[status] ?? [];
-  const buttons: {
-    action: Action;
-    label: string;
-    icon: typeof PlayIcon;
-    tone?: "destructive" | "outline";
-  }[] = [
-    { action: "start", label: "Start", icon: PlayIcon },
-    { action: "pause", label: "Pause", icon: PauseIcon, tone: "outline" },
-    { action: "resume", label: "Resume", icon: PlayIcon },
-    { action: "cutover", label: "Cut over", icon: CheckmarkCircle02Icon },
-    {
-      action: "revert-cutover",
-      label: "Revert cutover",
-      icon: ArrowTurnBackwardIcon,
-      tone: "outline",
-    },
-    { action: "cancel", label: "Cancel migration", icon: CancelCircleIcon, tone: "destructive" },
-  ];
-  const processed = summary
-    ? Math.round((summary.total_processed / Math.max(1, summary.total)) * 100)
-    : 0;
-  return (
-    <Panel
-      title={
-        <span className="flex items-center gap-2">
-          {m.source_organization_login}/{m.source_repository_name} to {m.target_organization_login}/
-          {m.target_repository_name}
-          <LiveBadge status={status} />
-        </span>
-      }
-      actions={<code className="text-muted-foreground text-xs">{m.migration_id}</code>}
-    >
-      <div className="flex flex-col gap-4">
-        <Stepper value={step} data-testid="live-stepper">
-          <StepperNav>
-            {STEPS.map((s, i) => (
-              <StepperItem
-                key={s.title}
-                step={i + 1}
-                completed={i + 1 < step || (done && i + 1 === step)}
-                loading={
-                  ["queued", "in_progress", "cutting_over"].includes(status) && i + 1 === step
-                }
-              >
-                <StepperTrigger className="flex-col gap-1.5" disabled>
-                  <StepperIndicator>{i + 1}</StepperIndicator>
-                  <StepperTitle className="text-xs">{s.title}</StepperTitle>
-                  <StepperDescription className="text-xs">
-                    {
-                      i + 1 === step && status === "paused"
-                        ? "paused"
-                        : i + 1 === step
-                          ? "current"
-                          : "\u00a0" /* keeps every step the same height */
-                    }
-                  </StepperDescription>
-                </StepperTrigger>
-                {i < STEPS.length - 1 && (
-                  <StepperSeparator className="group-data-[state=completed]/step:bg-primary" />
-                )}
-              </StepperItem>
-            ))}
-          </StepperNav>
-        </Stepper>
-        {status === "terminated" && (
-          <Alert variant="destructive">
-            <HugeiconsIcon icon={CancelCircleIcon} strokeWidth={2} />
-            <AlertTitle>Cancelled</AlertTitle>
-            <AlertDescription>
-              The source repository was not changed. Start a new live migration to try again.
-            </AlertDescription>
-          </Alert>
-        )}
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="text-sm">
-            <p data-testid="live-message">{combined?.display_message}</p>
-            {summary && (
-              <div className="mt-2">
-                <div className="flex justify-between text-xs">
-                  <span>Backfill</span>
-                  <span className="tabular-nums" data-testid="live-progress">
-                    {summary.total_processed} of {summary.total} resources
-                  </span>
-                </div>
-                <Progress value={processed} className="mt-1" />
-                <p className="text-muted-foreground mt-1 text-xs">
-                  Initial git push {summary.initial_git_push_complete ? "done" : "pending"} ·{" "}
-                  {summary.total_live_update} live updates · {summary.total_failed} failed
-                </p>
-              </div>
-            )}
-            {combined?.cutover_blockers.length ? (
-              <ul
-                className="text-muted-foreground mt-2 list-disc pl-4 text-xs"
-                data-testid="cutover-blockers"
-              >
-                {combined.cutover_blockers.map((b) => (
-                  <li key={b}>{b}</li>
-                ))}
-              </ul>
-            ) : null}
-            <div className="mt-3 flex flex-wrap gap-2">
-              {buttons
-                .filter((b) => allowed.includes(b.action))
-                .map((b) => (
-                  <Button
-                    key={b.action}
-                    size="sm"
-                    variant={b.tone ?? "default"}
-                    disabled={act.isPending}
-                    onClick={() => {
-                      if (b.action === "cutover" && !combined?.ready_for_cutover) setForcing(true);
-                      else if (b.action === "cancel") setCancelling(true);
-                      else act.mutate({ action: b.action });
-                    }}
-                  >
-                    <HugeiconsIcon icon={b.icon} strokeWidth={2} data-icon="inline-start" />
-                    {b.label}
-                  </Button>
-                ))}
-            </div>
-            {forcing && (
-              <Alert variant="warning" className="mt-3">
-                <AlertTitle>Backfill has not finished</AlertTitle>
-                <AlertDescription>
-                  A forced cutover makes the target authoritative now. Data not yet copied stays
-                  only on the source.
-                  <span className="mt-2 flex gap-2">
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      onClick={() => act.mutate({ action: "cutover", force: true })}
-                    >
-                      Force cutover
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setForcing(false)}>
-                      Wait
-                    </Button>
-                  </span>
-                </AlertDescription>
-              </Alert>
-            )}
-            {act.error && <p className="text-destructive mt-2 text-xs">{message(act.error)}</p>}
-            <AlertDialog open={cancelling} onOpenChange={setCancelling}>
-              <AlertDialogContent className="rounded-sm">
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Cancel this live migration?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    A cancelled migration cannot be resumed. The source repository stays as it is.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel size="sm">Keep it</AlertDialogCancel>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={act.isPending}
-                    onClick={() => act.mutate({ action: "cancel" })}
-                  >
-                    Cancel migration
-                  </Button>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </div>
-          <div>
-            <h3 className="mb-1 text-xs font-semibold">Messages</h3>
-            <ul
-              className="max-h-48 divide-y overflow-auto rounded-sm border text-xs"
-              data-testid="live-messages"
-            >
-              {data.messages.map((x, i) => (
-                <li key={i} className="flex gap-2 px-2 py-1">
-                  <span
-                    className={
-                      x.message_type === "warning"
-                        ? "text-warning-foreground dark:text-warning"
-                        : "text-muted-foreground"
-                    }
-                  >
-                    {x.created_at
-                      ? new Date(x.created_at).toLocaleTimeString("en-GB", { timeZone: "UTC" })
-                      : ""}
-                  </span>
-                  <span>{x.message}</span>
-                </li>
-              ))}
-            </ul>
-            <dl className="text-muted-foreground mt-2 grid grid-cols-[auto_1fr] gap-x-3 text-xs">
-              <dt>Target</dt>
-              <dd className="truncate">{m.target_api_endpoint}</dd>
-              <dt>Visibility</dt>
-              <dd>{m.target_visibility}</dd>
-              <dt>Started</dt>
-              <dd>{when(m.started_at)}</dd>
-              <dt>Completed</dt>
-              <dd>{when(m.completed_at)}</dd>
-              <dt>Expires</dt>
-              <dd>{when(m.expires_at)}</dd>
-            </dl>
-          </div>
-        </div>
-      </div>
-    </Panel>
-  );
-}
-
-function NewLive({ onClose }: { onClose: () => void }) {
-  const { data: repos } = useQuery(staffReposQuery());
-  const navigate = Route.useNavigate();
-  const create = useWrite({
-    run: (body: {
-      source_organization_login: string;
-      source_repository_name: string;
-      target_organization_login: string;
-      target_repository_name: string;
-      target_api_endpoint: string;
-      pat_name: string;
-      target_visibility: "private" | "internal";
-    }) => send(api.POST("/enterprise/live-migrations", { body })),
-    invalidate: [liveMigrationsQuery().queryKey],
-    success: "Live migration created. Start it when ready.",
-    onSuccess: (r) => {
-      onClose();
-      void navigate({ search: (p) => ({ ...p, live: r.migration_id }) });
-    },
-    onError: (e) => {
-      if (
-        showFieldErrors(e, form, {
-          source_repository_name: "source",
-          target_repository_name: "target_repo",
-          target_api_endpoint: "endpoint",
-          pat_name: "pat",
-        })
-      )
-        return true;
-      if (e instanceof Error && "status" in e && e.status === 409) {
-        toast.error(e.message);
-        return true;
-      }
-    },
-  });
-  const form = useForm({
-    defaultValues: {
-      source: "graftyard/edge",
-      target_org: "graftyard-cloud",
-      target_repo: "edge",
-      endpoint: "https://api.github.com",
-      pat: "LIVE_MIGRATION_PAT",
-      visibility: "private" as "private" | "internal",
-    },
-    onSubmit: ({ value }) => {
-      const [org, name] = value.source.split("/") as [string, string];
-      return create
-        .mutateAsync({
-          source_organization_login: org,
-          source_repository_name: name,
-          target_organization_login: value.target_org.trim(),
-          target_repository_name: value.target_repo.trim(),
-          target_api_endpoint: value.endpoint.trim(),
-          pat_name: value.pat.trim(),
-          target_visibility: value.visibility,
-        })
-        .catch(() => {});
-    },
-  });
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="rounded-sm sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>New live migration</DialogTitle>
-          <DialogDescription>
-            The source stays writable while data copies. At cutover it goes read only, then
-            archived.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          id="new-live"
-          className="grid gap-3 sm:grid-cols-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void form.handleSubmit();
-          }}
-        >
-          <form.Field name="source">
-            {(field) => (
-              <Field
-                className="sm:col-span-2"
-                data-invalid={field.state.meta.errors.length > 0 || undefined}
-              >
-                <FieldLabel htmlFor="live-source">Source repository</FieldLabel>
-                <NativeSelect
-                  id="live-source"
-                  value={field.state.value}
-                  onChange={(e) => field.handleChange(e.target.value)}
-                >
-                  {(repos ?? []).map((r) => (
-                    <NativeSelectOption key={r.id} value={r.full_name}>
-                      {r.full_name}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-                {field.state.meta.errors.length > 0 && (
-                  <FieldError>{field.state.meta.errors.join(". ")}</FieldError>
-                )}
-              </Field>
-            )}
-          </form.Field>
-          <form.Field
-            name="target_org"
-            validators={{ onSubmit: ({ value }) => (!value.trim() ? "Required." : undefined) }}
-          >
-            {(field) => <TextField field={field} label="Target organization" />}
-          </form.Field>
-          <form.Field
-            name="target_repo"
-            validators={{ onSubmit: ({ value }) => (!value.trim() ? "Required." : undefined) }}
-          >
-            {(field) => <TextField field={field} label="Target repository" />}
-          </form.Field>
-          <form.Field name="endpoint">
-            {(field) => <TextField field={field} label="Target API" className="sm:col-span-2" />}
-          </form.Field>
-          <form.Field
-            name="pat"
-            validators={{
-              onSubmit: ({ value }) => (!value.trim() ? "Name the stored token." : undefined),
-            }}
-          >
-            {(field) => (
-              <TextField
-                field={field}
-                label="Stored token name"
-                description="A target token saved in the management console."
-              />
-            )}
-          </form.Field>
-          <form.Field name="visibility">
-            {(field) => (
-              <Field>
-                <FieldLabel htmlFor="live-vis">Target visibility</FieldLabel>
-                <NativeSelect
-                  id="live-vis"
-                  value={field.state.value}
-                  onChange={(e) => field.handleChange(e.target.value as "private" | "internal")}
-                >
-                  <NativeSelectOption value="private">private</NativeSelectOption>
-                  <NativeSelectOption value="internal">internal</NativeSelectOption>
-                </NativeSelect>
-              </Field>
-            )}
-          </form.Field>
-        </form>
-        <DialogFooter>
-          <Button size="sm" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button size="sm" type="submit" form="new-live" disabled={create.isPending}>
-            Create
           </Button>
         </DialogFooter>
       </DialogContent>

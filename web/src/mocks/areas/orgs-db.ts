@@ -700,42 +700,6 @@ export function recordRulesetVersion(r: Ruleset, actorId: number) {
   recordRulesetVersion(tags, users.mira.id);
 }
 
-// ---- Pre-receive hooks the site admin made available to the org ----
-
-const preReceive: Schemas["org-pre-receive-hook"][] = [
-  {
-    id: 11,
-    name: "reject-large-files",
-    enforcement: "enabled",
-    configuration_url: `${API}/admin/pre-receive-hooks/11`,
-    allow_downstream_configuration: true,
-  },
-  {
-    id: 12,
-    name: "require-signed-off-by",
-    enforcement: "testing",
-    configuration_url: `${API}/orgs/${org.login}/pre-receive-hooks/12`,
-    allow_downstream_configuration: true,
-  },
-  {
-    id: 13,
-    name: "block-secrets",
-    enforcement: "enabled",
-    configuration_url: `${API}/admin/pre-receive-hooks/13`,
-    allow_downstream_configuration: false,
-  },
-  {
-    id: 14,
-    name: "conventional-commits",
-    enforcement: "disabled",
-    configuration_url: `${API}/admin/pre-receive-hooks/14`,
-    allow_downstream_configuration: true,
-  },
-];
-// What each hook reverts to when the org removes its own enforcement.
-const preReceiveDefaults = new Map(preReceive.map((h) => [h.id!, h.enforcement!]));
-preReceive[1].enforcement = "enabled";
-
 // ---- Audit log ----
 
 type AuditEvent = Schemas["audit-log-event"];
@@ -920,8 +884,6 @@ export const orgDb = {
   deliveries,
   rulesets,
   rulesetHistory,
-  preReceive,
-  preReceiveDefaults,
   audit,
 };
 

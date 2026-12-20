@@ -4,7 +4,7 @@ import { id } from "../world";
 import { admin, delivery, deployKey } from "./repo-admin-db";
 import { invalid } from "./repo-admin";
 
-// Autolinks, webhooks and their deliveries, deploy keys, and pre-receive hook enforcement.
+// Autolinks, webhooks and their deliveries, and deploy keys.
 
 type Hook = Schemas["hook"];
 
@@ -366,83 +366,4 @@ export const handlers = [
     if (rec) rec.keys = rec.keys.filter((k) => k.id !== Number(params.key_id));
     return response(204).empty();
   }),
-
-  // ---- Pre-receive hooks ----
-
-  http.get("/repos/{owner}/{repo}/pre-receive-hooks", async ({ params, response }) => {
-    const fault = await gate("admin-repo-pre-receive");
-    if (fault) return response.untyped(fault);
-    const rec = admin.state(params.owner, params.repo)?.admin;
-    if (!rec) return response.untyped(notFound());
-    return response(200).json(
-      rec.preReceive.map(
-        ({ default_enforcement, configurable, ...h }) => (
-          void default_enforcement,
-          void configurable,
-          h
-        ),
-      ),
-    );
-  }),
-
-  http.get(
-    "/repos/{owner}/{repo}/pre-receive-hooks/{pre_receive_hook_id}",
-    async ({ params, response }) => {
-      const fault = await gate("admin-repo-pre-receive");
-      if (fault) return response.untyped(fault);
-      const h = admin
-        .state(params.owner, params.repo)
-        ?.admin.preReceive.find((x) => x.id === Number(params.pre_receive_hook_id));
-      if (!h) return response.untyped(notFound());
-      const { default_enforcement, configurable, ...rest } = h;
-      void default_enforcement;
-      void configurable;
-      return response(200).json(rest);
-    },
-  ),
-
-  http.patch(
-    "/repos/{owner}/{repo}/pre-receive-hooks/{pre_receive_hook_id}",
-    async ({ params, request, response }) => {
-      const fault = await gate("admin-repo-pre-receive-save");
-      if (fault) return response.untyped(fault);
-      const h = admin
-        .state(params.owner, params.repo)
-        ?.admin.preReceive.find((x) => x.id === Number(params.pre_receive_hook_id));
-      if (!h) return response.untyped(notFound());
-      if (!h.configurable) {
-        return response.untyped(
-          invalid(
-            "PreReceiveHook",
-            "enforcement",
-            "invalid",
-            `${h.name} is enforced for the whole instance and cannot be changed here`,
-          ),
-        );
-      }
-      const { enforcement } = (await request.json()) ?? {};
-      if (enforcement) h.enforcement = enforcement;
-      const { default_enforcement, configurable, ...rest } = h;
-      void default_enforcement;
-      void configurable;
-      return response(200).json(rest);
-    },
-  ),
-
-  http.delete(
-    "/repos/{owner}/{repo}/pre-receive-hooks/{pre_receive_hook_id}",
-    async ({ params, response }) => {
-      const fault = await gate("admin-repo-pre-receive-save");
-      if (fault) return response.untyped(fault);
-      const h = admin
-        .state(params.owner, params.repo)
-        ?.admin.preReceive.find((x) => x.id === Number(params.pre_receive_hook_id));
-      if (!h) return response.untyped(notFound());
-      h.enforcement = h.default_enforcement;
-      const { default_enforcement, configurable, ...rest } = h;
-      void default_enforcement;
-      void configurable;
-      return response(200).json(rest);
-    },
-  ),
 ];

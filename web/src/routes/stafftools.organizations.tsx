@@ -185,7 +185,7 @@ function CreateOrg({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
   const create = useWrite({
     run: (body: { login: string; admin: string; profile_name?: string }) =>
       send(api.POST("/admin/organizations", { body })),
-    invalidate: [ORGS, ["enterprise"]],
+    invalidate: [ORGS],
     success: (o) => `Created ${o.login}`,
     onSuccess: () => {
       onOpenChange(false);

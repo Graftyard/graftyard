@@ -12,13 +12,12 @@ import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { call, failed, optimistic, refetch } from "./client";
 import { applyServerErrors, EmptyRow, FieldMessage, TypedConfirm, type RepoParams } from "./kit";
-import { autolinksQuery, deployKeysQuery, installationsQuery, preReceiveQuery } from "./queries";
+import { autolinksQuery, deployKeysQuery, installationsQuery } from "./queries";
 
-// Autolinks, deploy keys, pre-receive hooks, and installed GitHub Apps.
+// Autolinks, deploy keys, and installed GitHub Apps.
 
 // ---- Autolinks ----
 
@@ -398,85 +397,6 @@ export function DeployKeys({ params }: { params: RepoParams }) {
 function fingerprint(key: string) {
   const [type, body = ""] = key.split(/\s+/);
   return `${type} SHA256:${body.slice(-43, -11)}…`;
-}
-
-// ---- Pre-receive hooks ----
-
-type PreReceive = Schemas["repository-pre-receive-hook"];
-const ENFORCE = ["enabled", "testing", "disabled"] as const;
-
-export function PreReceiveHooks({ params }: { params: RepoParams }) {
-  const { data } = useSuspenseQuery(preReceiveQuery(params));
-  const { data: repo } = useSuspenseQuery(repoQuery(params));
-  const key = preReceiveQuery(params).queryKey;
-  const update = useMutation({
-    mutationFn: (v: { id: number; enforcement: (typeof ENFORCE)[number] }) =>
-      call(
-        api.PATCH("/repos/{owner}/{repo}/pre-receive-hooks/{pre_receive_hook_id}", {
-          params: { path: { ...params, pre_receive_hook_id: v.id } },
-          body: { enforcement: v.enforcement },
-        }),
-      ),
-    onMutate: (v) =>
-      optimistic<PreReceive[]>(key, (old) =>
-        old.map((h) => (h.id === v.id ? { ...h, enforcement: v.enforcement } : h)),
-      ),
-    onError: (e, _v, rollback) => {
-      rollback?.();
-      failed("Enforcement not changed")(e);
-    },
-    onSuccess: (h) => toast.success(`${h.name} is now ${h.enforcement}`),
-    onSettled: () => refetch(key),
-  });
-  const reset = useMutation({
-    mutationFn: (id: number) =>
-      call(
-        api.DELETE("/repos/{owner}/{repo}/pre-receive-hooks/{pre_receive_hook_id}", {
-          params: { path: { ...params, pre_receive_hook_id: id } },
-        }),
-      ),
-    onError: failed("Enforcement not reset"),
-    onSuccess: (h) => toast.success(`${h.name} follows the instance default (${h.enforcement})`),
-    onSettled: () => refetch(key),
-  });
-  if (data.length === 0)
-    return <EmptyRow>The site administrator has not installed pre-receive hooks.</EmptyRow>;
-  return (
-    <ul className="divide-y" data-testid="pre-receive-hooks">
-      {data.map((h) => (
-        <li key={h.id} className="flex items-center gap-3 px-4 py-2.5" data-hook={h.name}>
-          <div className="min-w-0 flex-1">
-            <div className="font-mono text-sm font-semibold">{h.name}</div>
-            <div className="text-muted-foreground text-xs">
-              {h.enforcement === "enabled"
-                ? "Rejects pushes that fail the script."
-                : h.enforcement === "testing"
-                  ? "Runs on every push and reports failures without rejecting."
-                  : "Does not run on this repository."}
-            </div>
-          </div>
-          <NativeSelect
-            size="sm"
-            aria-label={`Enforcement for ${h.name}`}
-            value={h.enforcement}
-            disabled={repo.archived}
-            onChange={(e) =>
-              update.mutate({ id: h.id!, enforcement: e.target.value as (typeof ENFORCE)[number] })
-            }
-          >
-            {ENFORCE.map((x) => (
-              <NativeSelectOption key={x} value={x}>
-                {x[0].toUpperCase() + x.slice(1)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <Button variant="ghost" size="sm" onClick={() => reset.mutate(h.id!)}>
-            Use default
-          </Button>
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 // ---- Installed GitHub Apps ----

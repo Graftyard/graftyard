@@ -12,9 +12,7 @@ import {
 import { gyAdmin, type AuditAction, type DeletedRepo } from "@/areas/admin/graftyard-admin-api";
 import {
   deletedReposQuery,
-  preReceiveHooksQuery,
   repoAuditQuery,
-  repoPreReceiveQuery,
   staffOrgsQuery,
   staffReposQuery,
   staffUsersQuery,
@@ -39,9 +37,8 @@ const full = (s: unknown) => (typeof s === "string" && s.includes("/") ? s : und
 export const Route = createFileRoute("/stafftools/repositories")({
   validateSearch: (
     s: Record<string, unknown>,
-  ): { q?: string; repo?: string; audit?: string; tab?: Tab; owner?: string } => ({
+  ): { q?: string; audit?: string; tab?: Tab; owner?: string } => ({
     q: typeof s.q === "string" && s.q ? s.q : undefined,
-    repo: full(s.repo),
     audit: full(s.audit),
     tab: s.tab === "deleted" ? "deleted" : undefined,
     owner: typeof s.owner === "string" && s.owner ? s.owner : undefined,
@@ -53,11 +50,6 @@ export const Route = createFileRoute("/stafftools/repositories")({
       return;
     }
     void queryClient.prefetchQuery(staffReposQuery());
-    const repo = q.get("repo");
-    if (repo?.includes("/")) {
-      const [owner, name] = repo.split("/") as [string, string];
-      void queryClient.prefetchQuery(repoPreReceiveQuery(owner, name));
-    }
     const audit = q.get("audit");
     if (audit?.includes("/")) {
       const [owner, name] = audit.split("/") as [string, string];
@@ -68,7 +60,7 @@ export const Route = createFileRoute("/stafftools/repositories")({
 });
 
 function Repos() {
-  const { repo, audit, tab = "all", owner = "graftyard" } = Route.useSearch();
+  const { audit, tab = "all", owner = "graftyard" } = Route.useSearch();
   return (
     <>
       <PageHeader
@@ -103,11 +95,6 @@ function Repos() {
               <Audit key={audit} fullName={audit} />
             </Region>
           )}
-          {repo && (
-            <Region name="repository pre-receive hooks" rows={3}>
-              <RepoHooks key={repo} fullName={repo} />
-            </Region>
-          )}
         </div>
       )}
     </>
@@ -120,7 +107,7 @@ const time = (at: string) =>
 
 function RepoGrid() {
   const { data } = useSuspenseQuery(staffReposQuery());
-  const { q = "", repo, audit } = Route.useSearch();
+  const { q = "", audit } = Route.useSearch();
   const navigate = Route.useNavigate();
   const [unlocking, setUnlocking] = useState<StaffRepo>();
   const col = columns<StaffRepo>();
@@ -158,7 +145,6 @@ function RepoGrid() {
               unlocked until {time(row.original.unlocked_until)}
             </Badge>
           )}
-          {row.original.full_name === repo && <Badge size="sm">selected</Badge>}
         </span>
       ),
     }),
@@ -238,7 +224,6 @@ function RepoGrid() {
         onSearch={(v) => navigate({ search: (p) => ({ ...p, q: v || undefined }), replace: true })}
         placeholder="Search repositories"
         empty="No repositories match."
-        onRowClick={(r) => navigate({ search: (p) => ({ ...p, repo: r.full_name }) })}
       />
       {unlocking && <UnlockRepo repo={unlocking} onClose={() => setUnlocking(undefined)} />}
     </>
@@ -481,56 +466,6 @@ function Deleted({ owner }: { owner: string }) {
           run={(v) => undelete.mutateAsync({ row: restoring, reason: v.reason })}
           error={undelete.error}
         />
-      )}
-    </Panel>
-  );
-}
-
-// What each instance hook does on this repository. A repository admin overrides a hook
-// that allows it, in the repository's settings.
-function RepoHooks({ fullName }: { fullName: string }) {
-  const [owner, repo] = fullName.split("/") as [string, string];
-  const { data } = useSuspenseQuery(repoPreReceiveQuery(owner, repo));
-  const { data: hooks } = useSuspenseQuery(preReceiveHooksQuery());
-  return (
-    <Panel
-      title={`Pre-receive hooks on ${fullName}`}
-      actions={
-        <Link to="/stafftools/pre-receive-hooks" className="text-xs hover:underline">
-          Edit instance hooks
-        </Link>
-      }
-      flush
-    >
-      {data.length === 0 ? (
-        <p className="text-muted-foreground p-4 text-sm">No pre-receive hooks on this instance.</p>
-      ) : (
-        <ul className="divide-y" data-testid="repo-hooks">
-          {data.map((h) => {
-            const global = hooks.find((g) => g.id === h.id);
-            return (
-              <li key={h.id} className="flex flex-wrap items-center gap-3 px-4 py-2 text-sm">
-                <span className="min-w-0 flex-1 font-medium">{h.name}</span>
-                <span className="text-muted-foreground text-xs">
-                  {global?.allow_downstream_configuration
-                    ? "Repository admins may override this."
-                    : "Repositories cannot override this."}
-                </span>
-                <StateBadge
-                  tone={
-                    h.enforcement === "enabled"
-                      ? "success-light"
-                      : h.enforcement === "testing"
-                        ? "warning-light"
-                        : "outline"
-                  }
-                >
-                  {h.enforcement}
-                </StateBadge>
-              </li>
-            );
-          })}
-        </ul>
       )}
     </Panel>
   );

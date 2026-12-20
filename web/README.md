@@ -64,11 +64,11 @@ Rules for an area:
 | `pulls`      | Pull request list, compare and create, pull request page (conversation, commits, checks, files with review comments and a virtualized diff), reviews, merge box, auto-merge                                                         |
 | `actions`    | Runs, workflows and dispatch, run page with job graph and deployment review, job log streamed over a mocked `LogRelay` socket with the saved-log fallback, Actions settings, secrets, variables, runners, caches, org runner groups |
 | `releases`   | Releases with asset upload, deployments, environments with protection rules, secrets, and variables                                                                                                                                 |
-| `repo-admin` | Repository settings (general, access, branch protection, rulesets and insights, autolinks, webhooks and deliveries, deploy keys, pre-receive hooks, installations), new repository, fork                                            |
+| `repo-admin` | Repository settings (general, access, branch protection, rulesets and insights, autolinks, webhooks and deliveries, deploy keys, installations), new repository, fork                                                               |
 | `orgs`       | Profiles, organization overview, repositories, teams, people, organization settings                                                                                                                                                 |
 | `account`    | The viewer's settings (profile, emails, keys, tokens, two-factor, sessions, applications, developer settings, GitHub Apps, notifications), sign-in, device code, OAuth consent, App installation                                    |
 | `activity`   | Notifications inbox, search, command palette, watch and star, stargazers and watchers, home feed, rate limit                                                                                                                        |
-| `admin`      | Site admin (overview, announcement, users, organizations, repositories, pre-receive hooks, global webhooks, tokens, migrations and live migrations, management console, agent Apps, release log)                                    |
+| `admin`      | Site admin (overview, users, organizations, repositories, migrations, agent Apps, release log)                                                                                                                                      |
 | `agents`     | Agents tab (tasks, leases, activity feed), session log page, trust view, repository and organization agent settings, MCP grants, and agent widgets on PRs, issues, and home                                                         |
 
 ## Mocks

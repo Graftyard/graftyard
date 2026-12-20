@@ -239,13 +239,6 @@ export const deployKeysQuery = (r: Repo) =>
       call(api.GET("/repos/{owner}/{repo}/keys", { params: path(r), signal })),
   });
 
-export const preReceiveQuery = (r: Repo) =>
-  queryOptions({
-    queryKey: ["repos", r.owner, r.repo, "pre-receive-hooks"],
-    queryFn: ({ signal }) =>
-      call(api.GET("/repos/{owner}/{repo}/pre-receive-hooks", { params: path(r), signal })),
-  });
-
 export const installationsQuery = (r: Repo) =>
   queryOptions({
     queryKey: ["_t", "ui", "repos", r.owner, r.repo, "installations"],

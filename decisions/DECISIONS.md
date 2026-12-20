@@ -18352,3 +18352,23 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 **Activation.** None needed: no refusal is new.
 
 **Flip.** A row that maps a commit's address to an account would let `author` match an unverified address the account claims, and fill each item's `author` and `committer` accounts, which are `null` today (F414).
+
+### `stafftools-admin`: the site admin console serves site admin promote and demote, and drops the regions no row backs, 2026-12-20
+
+**Status.** M8-WP4's F417 (`build/BUILD-PLAN.md`), under the lead's defaults (T-01a17bda, 2026-12-20): drop `/manage/v1`, the license and live migrations; drop pre-receive unless something already stores hooks; serve site admin promote and demote, and the announcement, if an `Identity` row exists; serve stats only if cheap. Built at $0. No format, no new row, no new op.
+
+**Decision.**
+- **Served.** `PUT` and `DELETE /users/{username}/site_admin`, for a site admin only (anyone else 404, as the other `rest:enterprise-admin` routes answer, and only once 0x14.9 is enabled). A site admin is an admin of the install's own org (`graftyard_identity::site_admin`), so promote commits `AuthzOp::SetMember` with `Admin` on `Authz(install)` and demote `SetMember` with `Member`, which keeps the user in the org. Each first commits `IdentityOp::AdminAudit` on the user's chain under the admin's credential (`admin-audit`). Demoting oneself is 403, so an install keeps a site admin; a promoted user of an org that requires two factors holds it, as `PUT /orgs/{org}/memberships` does.
+- **Dropped, with their pages, nav entries and controls.** The announcement (`/enterprise/announcement`): no row keeps an install-wide message, so serving it needs a new op on the install's chain and a banner read on every page. Stats (`/enterprise/stats/*`) and the license: counts over every account and repository need the account index F416 lacks, so they are not cheap. `/admin/keys` and `/admin/tokens`: install-wide lists of every account's `Identity` and `Tokens` rows, the same missing index; each user still lists and deletes their own. LDAP mapping and sync: the LDAP sign-in keeps only the DN's digest and no sync job exists. Global webhooks (`/admin/hooks`): no row and no `Webhooks` consumer target. Pre-receive hooks and environments, globally and per repository and org: nothing stores or runs a hook. Live migrations: exports stay; no live cutover exists. `/manage/v1`: the install's own admin API and site days do the appliance console's work (`design/SHARED.md`, `rest:enterprise-admin` row).
+
+**Why.** Promote and demote map onto a row and an op that already exist and already decide `site_admin` everywhere, so serving them costs one route. Every dropped region needs a new row, a new op or an install-wide index; serving any is a format with history replay or a site day, out of proportion for controls no launch row names.
+
+**What it beat.**
+- **A separate site admin flag** on the `Account` or `Identity` row: a second source of truth beside the install org's admins, which every permission check reads.
+- **Stats by walking the stafftools first page:** counts that silently stop at 100 accounts would read as the install's totals.
+
+**Evidence.** [measured, local workerd, $0] `tests/signinbed` 6n (F417 check): smember promotes sowner (204), whose stafftools row then shows `site_admin` true and who opens the console, demotes it (204, `site_admin` false, console 404 again), cannot demote itself (403), and sowner as a non-admin gets 404. The web build after the drops passes `npm run check`, and no page outside the mocks names a dropped route (`rg` over `web/src`).
+
+**Activation.** None needed: no refusal is new.
+
+**Flip.** An op that keeps an install message brings the announcement back; F416's account index makes stats, `/admin/keys` and `/admin/tokens` a paged read; a `Webhooks` target for the install brings global hooks; a stored pre-receive hook with a runner brings that region back.

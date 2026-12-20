@@ -7,22 +7,14 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ArrowLeft02Icon,
   Copy01Icon,
-  Delete02Icon,
   Key01Icon,
-  Refresh01Icon,
   ShieldUserIcon,
   UserBlock01Icon,
   UserCheck01Icon,
   UserSwitchIcon,
 } from "@hugeicons/core-free-icons";
-import { api, type Schemas } from "@/api/client";
-import {
-  adminAccountQuery,
-  keysQuery,
-  staffUserQuery,
-  staffUsersQuery,
-  tokensQuery,
-} from "@/areas/admin/queries";
+import { api } from "@/api/client";
+import { adminAccountQuery, staffUserQuery, staffUsersQuery } from "@/areas/admin/queries";
 import type { StaffUser } from "@/areas/admin/stafftools-api";
 import { DeleteAccount, DeletedBanner } from "@/areas/admin/undelete";
 import { send, showFieldErrors, StateBadge, TextField, useWrite, when } from "@/areas/admin/ui";
@@ -31,7 +23,6 @@ import { UserAvatar } from "@/components/github";
 import { Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
-import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -42,8 +33,6 @@ export const Route = createFileRoute("/stafftools/users/$username")({
   loader: ({ context: { queryClient }, params }) => {
     void queryClient.prefetchQuery(staffUserQuery(params.username));
     void queryClient.prefetchQuery(adminAccountQuery(params.username));
-    void queryClient.prefetchQuery(keysQuery());
-    void queryClient.prefetchQuery(tokensQuery());
   },
   component: UserPage,
 });
@@ -66,8 +55,8 @@ function UserPage() {
   );
 }
 
-// The user record is the region every section reads; sections with their own reads
-// (keys, authorizations) are their own regions.
+// The user record is the region every section reads; sections with their own reads are
+// their own regions.
 function UserRegions({ username }: { username: string }) {
   const { data: u } = useSuspenseQuery(staffUserQuery(username));
   return (
@@ -80,21 +69,12 @@ function UserRegions({ username }: { username: string }) {
         <div className="flex flex-col gap-4">
           <SiteAdmin u={u} />
           <Suspension u={u} />
-          <Ldap u={u} />
         </div>
         <div className="flex flex-col gap-4">
-          <Region name="impersonation" rows={3}>
-            <Impersonation u={u} />
-          </Region>
+          <Impersonation u={u} />
           <Rename u={u} />
         </div>
       </div>
-      <Region name="SSH keys" rows={3}>
-        <Keys u={u} />
-      </Region>
-      <Region name="authorizations" rows={3}>
-        <Authorizations u={u} />
-      </Region>
       <Region name="danger zone" rows={1} fallback={null}>
         <DeleteAccount login={u.login} />
       </Region>
@@ -103,7 +83,6 @@ function UserRegions({ username }: { username: string }) {
 }
 
 const userKey = (login: string) => staffUserQuery(login).queryKey;
-const statsKeys = [["enterprise"], staffUsersQuery().queryKey];
 
 // Writes that change the user record show their result at once and roll back on failure.
 function useUserPatch(u: StaffUser) {
@@ -162,7 +141,7 @@ function SiteAdmin({ u }: { u: StaffUser }) {
         throw e;
       }
     },
-    invalidate: [userKey(u.login), ...statsKeys],
+    invalidate: [userKey(u.login), staffUsersQuery().queryKey],
     success: (_, promote) =>
       promote
         ? `${u.login} is now a site administrator`
@@ -229,7 +208,7 @@ function Suspension({ u }: { u: StaffUser }) {
         throw e;
       }
     },
-    invalidate: [userKey(u.login), ...statsKeys],
+    invalidate: [userKey(u.login), staffUsersQuery().queryKey],
     success: (_, suspend) => (suspend ? `${u.login} is suspended` : `${u.login} is unsuspended`),
     onSuccess: () => setReason(""),
   });
@@ -300,7 +279,7 @@ function Rename({ u }: { u: StaffUser }) {
           body: { login },
         }),
       ),
-    invalidate: [staffUsersQuery().queryKey, keysQuery().queryKey, tokensQuery().queryKey],
+    invalidate: [staffUsersQuery().queryKey],
     success: (r) => r.message ?? "Rename queued",
     onSuccess: (_, login) => {
       queryClient.removeQueries({ queryKey: userKey(u.login) });
@@ -357,11 +336,7 @@ function Rename({ u }: { u: StaffUser }) {
 const SCOPES = ["repo", "read:org", "user", "workflow", "admin:repo_hook", "gist"];
 
 function Impersonation({ u }: { u: StaffUser }) {
-  const { data } = useSuspenseQuery(tokensQuery());
-  const existing = data.find(
-    (t) => t.user?.login === u.login && t.app.client_id.includes("impersonation"),
-  );
-  const [scopes, setScopes] = useState<string[]>(existing?.scopes ?? ["repo"]);
+  const [scopes, setScopes] = useState<string[]>(["repo"]);
   const [shown, setShown] = useState<string>();
   const create = useWrite({
     run: () =>
@@ -371,11 +346,11 @@ function Impersonation({ u }: { u: StaffUser }) {
           body: { scopes },
         }),
       ),
-    invalidate: [tokensQuery().queryKey],
+    invalidate: [],
     onSuccess: (auth) => {
       if (auth.token) {
         setShown(auth.token);
-        toast.success(`Impersonation token ${existing ? "replaced" : "created"} for ${u.login}`);
+        toast.success(`Impersonation token created for ${u.login}`);
       } else {
         toast.info(
           "The existing token already has these scopes. GHES shows a token only when it is created.",
@@ -390,7 +365,7 @@ function Impersonation({ u }: { u: StaffUser }) {
           params: { path: { username: u.login } },
         }),
       ),
-    invalidate: [tokensQuery().queryKey],
+    invalidate: [],
     success: "Impersonation token revoked",
     onSuccess: () => setShown(undefined),
   });
@@ -453,220 +428,19 @@ function Impersonation({ u }: { u: StaffUser }) {
           disabled={create.isPending || scopes.length === 0 || !!u.suspended_at}
           onClick={() => create.mutate(undefined)}
         >
-          {existing ? "Update token scopes" : "Create impersonation token"}
+          Create impersonation token
         </Button>
-        {existing && (
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={revoke.isPending}
-            onClick={() => revoke.mutate(undefined)}
-          >
-            Revoke
-          </Button>
-        )}
-        {existing && (
-          <span className="text-muted-foreground text-xs" data-testid="impersonation-existing">
-            Active: <code>{(existing.scopes ?? []).join(", ")}</code>, ends in{" "}
-            {existing.token_last_eight}
-          </span>
-        )}
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={revoke.isPending}
+          onClick={() => revoke.mutate(undefined)}
+        >
+          Revoke
+        </Button>
       </div>
       {scopes.length === 0 && (
         <p className="text-destructive mt-1 text-xs">Pick at least one scope.</p>
-      )}
-    </Panel>
-  );
-}
-
-function Ldap({ u }: { u: StaffUser }) {
-  const queryClient = useQueryClient();
-  const map = useWrite({
-    run: (ldap_dn: string) =>
-      send(
-        api.PATCH("/admin/ldap/users/{username}/mapping", {
-          params: { path: { username: u.login } },
-          body: { ldap_dn },
-        }),
-      ),
-    invalidate: [userKey(u.login)],
-    success: "LDAP mapping saved",
-    onError: (e) => showFieldErrors(e, form, { ldap_dn: "ldap_dn" }),
-  });
-  const sync = useWrite({
-    run: () =>
-      send(
-        api.POST("/admin/ldap/users/{username}/sync", { params: { path: { username: u.login } } }),
-      ),
-    invalidate: [userKey(u.login)],
-    success: "LDAP sync queued",
-    // The sync lands a few seconds later; read the user again once it should have.
-    onSuccess: () =>
-      setTimeout(() => void queryClient.invalidateQueries({ queryKey: userKey(u.login) }), 4500),
-  });
-  const form = useForm({
-    defaultValues: { ldap_dn: u.ldap_dn ?? "" },
-    onSubmit: ({ value }) => map.mutateAsync(value.ldap_dn.trim()).catch(() => {}),
-  });
-  return (
-    <Panel
-      title="LDAP"
-      actions={
-        <StateBadge
-          tone={
-            u.ldap_sync === "synced"
-              ? "success-light"
-              : u.ldap_sync === "queued"
-                ? "warning-light"
-                : "outline"
-          }
-        >
-          <span data-testid="ldap-sync">
-            {u.ldap_sync === "never" ? "not synced" : u.ldap_sync}
-          </span>
-        </StateBadge>
-      }
-    >
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void form.handleSubmit();
-        }}
-      >
-        <form.Field
-          name="ldap_dn"
-          validators={{
-            onSubmit: ({ value }) => (!value.trim() ? "Enter a distinguished name." : undefined),
-          }}
-        >
-          {(field) => (
-            <TextField
-              field={field}
-              label="Distinguished name"
-              placeholder="uid=octocat,ou=people,dc=graftyard,dc=test"
-              description={
-                u.ldap_synced_at ? `Last synced ${when(u.ldap_synced_at)}.` : "Never synced."
-              }
-            />
-          )}
-        </form.Field>
-        <div className="flex gap-2">
-          <Button size="sm" variant="outline" type="submit" disabled={map.isPending}>
-            Save mapping
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={sync.isPending || !u.ldap_dn || u.ldap_sync === "queued"}
-            onClick={() => sync.mutate(undefined)}
-          >
-            <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} data-icon="inline-start" />
-            Sync now
-          </Button>
-        </div>
-      </form>
-    </Panel>
-  );
-}
-
-function Keys({ u }: { u: StaffUser }) {
-  const queryClient = useQueryClient();
-  const { data } = useSuspenseQuery(keysQuery());
-  const mine = data.filter((k) => k.user_id === u.id);
-  const remove = useWrite({
-    run: async (key: Schemas["public-key-full"]) => {
-      const before = queryClient.getQueryData(keysQuery().queryKey);
-      queryClient.setQueryData(keysQuery().queryKey, (old) => old?.filter((k) => k.id !== key.id));
-      try {
-        return await send(
-          api.DELETE("/admin/keys/{key_ids}", { params: { path: { key_ids: String(key.id) } } }),
-        );
-      } catch (e) {
-        queryClient.setQueryData(keysQuery().queryKey, before);
-        throw e;
-      }
-    },
-    invalidate: [keysQuery().queryKey],
-    success: (_, k) => `Deleted key ${k.title}`,
-  });
-  return (
-    <Panel title={`SSH keys (${mine.length})`} flush>
-      {mine.length === 0 ? (
-        <p className="text-muted-foreground p-4 text-sm">No SSH keys.</p>
-      ) : (
-        <ul className="divide-y" data-testid="ssh-keys">
-          {mine.map((k) => (
-            <li key={k.id} className="flex items-center gap-3 px-4 py-2 text-sm">
-              <HugeiconsIcon
-                icon={Key01Icon}
-                strokeWidth={2}
-                className="text-muted-foreground size-4"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="font-medium">{k.title}</div>
-                <code className="text-muted-foreground block truncate text-xs">{k.key}</code>
-                <div className="text-muted-foreground text-xs">
-                  Added {when(k.created_at)} · last used {when(k.last_used)}
-                </div>
-              </div>
-              {k.read_only && (
-                <Badge variant="outline" size="sm">
-                  read only
-                </Badge>
-              )}
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(k)}
-              >
-                <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} data-icon="inline-start" />
-                Delete
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
-function Authorizations({ u }: { u: StaffUser }) {
-  const { data } = useSuspenseQuery(tokensQuery());
-  const mine = data.filter((t) => t.user?.login === u.login);
-  return (
-    <Panel
-      title={`Authorizations (${mine.length})`}
-      actions={
-        <Link to="/stafftools/tokens" search={{ q: u.login }} className="text-xs hover:underline">
-          Manage in Tokens
-        </Link>
-      }
-      flush
-    >
-      {mine.length === 0 ? (
-        <p className="text-muted-foreground p-4 text-sm">No tokens or authorizations.</p>
-      ) : (
-        <ul className="divide-y" data-testid="authorizations">
-          {mine.map((t) => (
-            <li key={t.id} className="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
-              <span className="font-medium">{t.note ?? t.app.name}</span>
-              <span className="text-muted-foreground text-xs">{t.app.name}</span>
-              <span className="flex flex-wrap gap-1">
-                {(t.scopes ?? []).map((s) => (
-                  <Badge key={s} variant="outline" size="sm" className="font-mono">
-                    {s}
-                  </Badge>
-                ))}
-              </span>
-              <span className="text-muted-foreground ml-auto text-xs">
-                …{t.token_last_eight} ·{" "}
-                {t.expires_at ? `expires ${when(t.expires_at)}` : "no expiry"}
-              </span>
-            </li>
-          ))}
-        </ul>
       )}
     </Panel>
   );
