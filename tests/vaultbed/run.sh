@@ -7,7 +7,8 @@
 #
 # Before the feed's first round the bed also plants one object of a repository chain whose two entries name stored
 # packs, with the packs and their `Committed` markers in site 0's bucket: one pack's bytes are the entry's (9 MiB, two
-# of the vault's upload parts), the other's are not. The round folds it in as an object written before its state.
+# of the vault's upload parts), the other's are not. Two more entries promote both into the first pack and archive
+# entry 1 whole and entry 2 stripped (F418), so the chain's cursor reaches 4. The round folds it in as an object written before its state.
 #
 # Each `/_cron` is one vault minute as its two Cron Triggers run it (`decisions/DECISIONS.md`, `vault-copy-cron`): the
 # feed's `* * * * *`, then the copies' `*/1 * * * *`, then the feed's again, so the copies' work reaches `state/vault`
@@ -151,7 +152,7 @@ check(p["bad"]["pack"] not in keys, "the bad pack is never stored")
 st = v.get("state") or {}
 check(st.get("missed") == 1, f"one copy counted missed (got {st.get('missed')})")
 cur = st.get("feed", {}).get("cursors", {})
-check(cur.get(p["chain"]) == 2 and cur.get("repo:900001", 0) >= 2, f"cursors {cur}")
+check(cur.get(p["chain"]) == p["index"] and cur.get("repo:900001", 0) >= 2, f"cursors {cur}")
 check(all(k.startswith(("feed/", "entries/", "snapshot/", "pack/", "state/")) for k in keys),
       "every key is under a locked prefix or state/")
 open(f"{b}/vault-{label}.json", "w").write(json.dumps(v))

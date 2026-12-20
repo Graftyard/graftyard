@@ -1095,8 +1095,85 @@ pub fn kept(c: ChainId, cp: &graftyard_vault::restore::ChainPlan) -> Result<Vec<
             graftyard_actions::shard::ActionsEvent::Archived(a) => Some(a),
             _ => None,
         }),
-        ChainId::Repo(_) | ChainId::RepoMeta(_) | ChainId::Release => Ok(Vec::new()),
+        ChainId::Repo(_) | ChainId::RepoMeta(_) => repo_archives(c, cp),
+        ChainId::Release => Ok(Vec::new()),
     }
+}
+
+/// F418: a repository chain's archive objects (each `RepoEvent::Archived` with an `Archive` key), rebuilt from the
+/// vault's rows below and from `first`, since only the source's buckets held them and a restored member truncates
+/// through a range once its key is in two buckets. The source wrote each range whole (`ARCHIVE_FORMAT`) or, with inline
+/// GC on, stripped (`ARCHIVE_FORMAT_STRIPPED`, each inline pack first under its own `Inline` key); no row says which, so
+/// a range is whichever format rebuilds to its key's digest. A stripped range's `Inline` keys come back for the entries
+/// the vault holds whole; one it holds stripped lost its packs to GC, as on the source, and reads of it answer as they
+/// did there (410, or its stripped row to a backfill). `Err` names a range whose rows the plan lacks or that neither
+/// format rebuilds: that chain is held and not posted (`copy_packs`).
+fn repo_archives(c: ChainId, cp: &graftyard_vault::restore::ChainPlan) -> Result<Vec<Kept>, String> {
+    use graftyard_fold::{ARCHIVE_FORMAT_STRIPPED, archive_header, archive_header_of, encode_archive_row};
+    use graftyard_git::inline::{StrippedRow, strip};
+    let stripped = |r: &[u8]| r.first() == Some(&graftyard_vault::STRIPPED_ROW);
+    let entry = |r: &[u8]| -> Result<LogEntry<RepoEvent>, String> {
+        if stripped(r) {
+            return Ok(StrippedRow::decode(&r[1..])?.entry()?.0);
+        }
+        graftyard_raft::codec::from_bytes(r).map_err(|e| e.to_string())
+    };
+    // `below` is rows 1 to `first - 1` when the vault holds every one, and empty otherwise.
+    let start = if cp.below.is_empty() { cp.first.0 } else { 1 };
+    let rows: Vec<&[u8]> = cp.below.iter().chain(&cp.rows).map(Vec::as_slice).collect();
+    let named: Vec<graftyard_git::pack::Archived> = rows
+        .iter()
+        .filter_map(|r| entry(r).ok())
+        .flat_map(|e| match e.body {
+            EntryBody::Events(evs) => evs
+                .into_iter()
+                .filter_map(|ev| match ev {
+                    RepoEvent::Archived(a) if matches!(a.key, R2Key::Archive { .. }) => Some(a),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let sum = |b: &[u8]| Digest(Sha256::digest(b).into());
+    let mut out = Vec::new();
+    for a in named {
+        let R2Key::Archive { digest, .. } = a.key else { unreachable!("filtered to archive keys") };
+        let range = a.from.0.checked_sub(start).and_then(|lo| rows.get(lo as usize..=(a.to.0 - start) as usize));
+        let Some(range) = range else {
+            // A range wholly below a snapshot the vault lacks the rows under: no restored member holds a row of it.
+            if a.to.0 < cp.first.0 {
+                continue;
+            }
+            return Err(format!("{c}: the archive of {}..={} is not in the restored rows", a.from.0, a.to.0));
+        };
+        if range.iter().all(|r| !stripped(r)) {
+            let mut whole = archive_header();
+            range.iter().for_each(|r| encode_archive_row(r, &mut whole));
+            if sum(&whole) == digest {
+                out.push((a.key.to_string(), whole));
+                continue;
+            }
+        }
+        let (mut object, mut inline) = (archive_header_of(ARCHIVE_FORMAT_STRIPPED), Vec::new());
+        for (n, r) in range.iter().enumerate() {
+            if stripped(r) {
+                encode_archive_row(&r[1..], &mut object);
+                continue;
+            }
+            let index = Index(a.from.0 + n as u64);
+            let (s, packs) = strip(r).map_err(|e| format!("{c} entry {}: {e}", index.0))?;
+            encode_archive_row(&s.encode(), &mut object);
+            inline.extend(packs.into_iter().map(|(slot, b)| (R2Key::Inline { chain: c, index, slot }.to_string(), b)));
+        }
+        if sum(&object) != digest {
+            return Err(format!("{c}: {} rebuilt from the restored rows is not its key's digest", a.key));
+        }
+        // Each inline pack before the object that names it, as the source's leader put them.
+        out.extend(inline);
+        out.push((a.key.to_string(), object));
+    }
+    Ok(out)
 }
 
 /// F413: a kept chain's rebuilt objects (`kept`), each put create-only with its SHA-256 into the content sites of the
@@ -1134,11 +1211,13 @@ pub type Held = BTreeMap<ChainId, Vec<String>>;
 /// copied.
 pub fn copy_packs(p: &Plan, src: &Source, dst: &Sites) -> Res<(Held, BTreeSet<ChainId>, usize)> {
     let (mut held, mut unposted, mut copied) = (BTreeMap::new(), BTreeSet::new(), 0);
-    let records = placements(p);
+    let (records, repo_owners) = (placements(p), owners(p));
     for (c, cp) in &p.chains {
-        // A system chain's record is the genesis's, on every site; an owner's chain's is its owner's `Placement`.
+        // A system chain's record is the genesis's, on every site; an owner's chain's is its owner's `Placement`, and a
+        // repository's is its own owner's (the site's `archive::buckets` of the chain's record).
         let owner = match c {
             ChainId::Identity(a) | ChainId::Authz(a) | ChainId::Actions(a, _) => Some(*a),
+            ChainId::Repo(r) | ChainId::RepoMeta(r) => repo_owners.get(r).copied(),
             _ => None,
         };
         let content = owner.and_then(|a| records.get(&a)).map(|r| graftyard_types::SiteSet::of(r.content_sites()));
@@ -2855,5 +2934,113 @@ mod kept_tests {
             }
         }
         fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod repo_archive_tests {
+    use graftyard_git::log_archive::archive_object_in;
+    use graftyard_git::pack::PackRef;
+    use graftyard_git::repo::{REPO_FORMAT_V1, RepoEvent};
+    use graftyard_raft::{EntryBody, LogEntry, Term, TierSet, bootstrap, codec, digest};
+    use graftyard_types::{DbId, PlacementName, PlacementRecord, RequestId, SiteId, Ulid};
+    use graftyard_vault::restore::ChainPlan;
+
+    use super::*;
+
+    /// F418: a restored repository chain's archive objects, which only the source's buckets held, are rebuilt from the
+    /// vault's rows as the source's leader wrote them: a whole range in `ARCHIVE_FORMAT`, and a range written with
+    /// inline GC on in `ARCHIVE_FORMAT_STRIPPED` from rows the vault holds whole or stripped, with the inline packs of
+    /// the whole ones first. A range whose rows changed holds the chain; one below a snapshot without rows is skipped.
+    #[test]
+    fn a_repo_chains_whole_and_stripped_archives_are_rebuilt_from_its_rows() {
+        let c = ChainId::Repo(RepoId(DbId(902_778)));
+        let rec = PlacementRecord {
+            name: PlacementName::Tri,
+            sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+            home: SiteId(0),
+            generation: 1,
+            moving_from: None,
+            at: Timestamp(1_000),
+        };
+        let mut log: Vec<LogEntry<RepoEvent>> = vec![bootstrap(c, &rec).unwrap()];
+        let push = |log: &mut Vec<LogEntry<RepoEvent>>, body| {
+            let prev = log.last().unwrap();
+            let e = LogEntry {
+                term: Term(2),
+                index: Index(prev.index.0 + 1),
+                prev: digest(prev),
+                format: REPO_FORMAT_V1,
+                tiers: TierSet::CORE,
+                at: Timestamp(2_000 + prev.index.0),
+                requests: Default::default(),
+                extend: None,
+                body,
+            };
+            log.push(e);
+        };
+        let refs = |k: u8| {
+            EntryBody::Events(vec![RepoEvent::Refs {
+                push: RequestId(Ulid(u128::from(k))),
+                actor: None,
+                updates: Vec::new(),
+                pack: Some(PackRef::Inline(format!("PACK inline {k}").into_bytes())),
+            }])
+        };
+        push(&mut log, EntryBody::Noop);
+        push(&mut log, refs(3));
+        push(&mut log, refs(4));
+        let stored: Vec<Vec<u8>> = log.iter().map(codec::to_bytes).collect();
+        let range = |lo: usize, hi: usize| -> Vec<(Index, Timestamp, Vec<u8>)> {
+            (lo..=hi).map(|i| (log[i - 1].index, log[i - 1].at, stored[i - 1].clone())).collect()
+        };
+        // The source's leader: 1..=2 whole, then 3..=4 with inline GC on, its packs put first.
+        let ((whole, wa), none) = archive_object_in(c, &range(1, 2), false).unwrap();
+        let ((cut, ca), puts) = archive_object_in(c, &range(3, 4), true).unwrap();
+        assert!(none.is_empty());
+        assert_eq!(puts.len(), 2);
+        push(&mut log, EntryBody::Events(vec![RepoEvent::Archived(wa.clone()), RepoEvent::Archived(ca.clone())]));
+        push(&mut log, EntryBody::Noop);
+        let mut rows: Vec<Vec<u8>> = log.iter().map(codec::to_bytes).collect();
+        let plan = |rows: Vec<Vec<u8>>| ChainPlan {
+            snapshot: vec![],
+            below: vec![],
+            first: Index(1),
+            rows,
+            packs: vec![],
+            rolled: vec![],
+            after: vec![],
+            stuck: None,
+        };
+        let s = |k: &R2Key| k.to_string();
+        // Every row whole: both inline packs come back before the stripped object.
+        let want = vec![
+            (s(&wa.key), whole.clone()),
+            (s(&puts[0].0), puts[0].1.clone()),
+            (s(&puts[1].0), puts[1].1.clone()),
+            (s(&ca.key), cut.clone()),
+        ];
+        assert_eq!(kept(c, &plan(rows.clone())).unwrap(), want);
+        // GC took entry 3's pack: the vault holds it stripped, the object still rebuilds, and only entry 4's pack is put.
+        let (sr, _) = graftyard_git::inline::strip(&rows[2]).unwrap();
+        rows[2] = [&[graftyard_vault::STRIPPED_ROW][..], &sr.encode()].concat();
+        let got = kept(c, &plan(rows.clone())).unwrap();
+        assert_eq!(got, vec![want[0].clone(), want[2].clone(), want[3].clone()]);
+        assert!(want[2].0.starts_with(&format!("inline/{c}/")) && want[2].0.ends_with("4-0"), "{}", want[2].0);
+        // Entry 4 changed after the leader archived it: the stripped range matches its digest in neither format.
+        let mut bad = rows.clone();
+        let mut e: LogEntry<RepoEvent> = codec::from_bytes(&bad[3]).unwrap();
+        e.at = Timestamp(9);
+        bad[3] = codec::to_bytes(&e);
+        assert!(kept(c, &plan(bad)).unwrap_err().contains("is not its key's digest"));
+        // From a snapshot at 4 without the rows below: 3..=4 lies wholly below it and owes nothing, 1..=2 too.
+        let from5 = ChainPlan { first: Index(5), ..plan(rows[4..].to_vec()) };
+        assert_eq!(kept(c, &from5).unwrap(), vec![]);
+        // From a snapshot at 3 without the rows below: 3..=4 reaches a posted row the plan cannot rebuild it from.
+        let from4 = ChainPlan { first: Index(4), ..plan(rows[3..].to_vec()) };
+        assert!(kept(c, &from4).unwrap_err().contains("3..=4 is not in the restored rows"));
+        // With the rows below, the snapshot's chain rebuilds both.
+        let below = ChainPlan { first: Index(5), below: rows[..4].to_vec(), ..plan(rows[4..].to_vec()) };
+        assert_eq!(kept(c, &below).unwrap(), got);
     }
 }

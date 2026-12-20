@@ -32,7 +32,9 @@
       the one raised keeps its permission at the cutoff; and the edge refuses re-apply
       commands that are not the manifest's. F413: the kept `Identity` chain's snapshot and archive objects, rebuilt by
       apply from its rows, sit in every site bucket with their SHA-256s, each follower truncated below the snapshot,
-      and it leads and takes a write. Step 5: every chain but the held one answered `opened`, takes the write
+      and it leads and takes a write. F418: the snapshot repository's two archive objects (one whole, one stripped)
+      and its inline pack, rebuilt by apply from rows the vault holds partly stripped, sit in every site bucket with
+      their SHA-256s, the packs GC took in none, and each follower truncated below 7. Step 5: every chain but the held one answered `opened`, takes the write
       after its restore, and refuses a gated write no longer; a rerun's re-apply commands joined their first rows (the
       index after them is the one `gated` saw). Exits 1 on any failure.
 """
@@ -51,7 +53,8 @@ OPERATOR = {"account": None, "key": None}
 REPO, OWNER, OWNER2 = 900123, 4242, 4343
 # Three repositories on REPO's `Names` shard, restored from the vault with their packs: the second names a pack the
 # vault lacks; the third starts from a snapshot at 5 of both its tiers, its entries 3 and 5 held stripped and its inline
-# entry 6, past the snapshot, held whole (`workers/vault/examples/restorebed.rs`, `restore-snapshot`, F352).
+# entry 6, past the snapshot, held whole (`workers/vault/examples/restorebed.rs`, `restore-snapshot`, F352), and its
+# rows archive 1 to 2 whole and 3 to 7 stripped (F418).
 REPOS = [900446, 900891, 900925]
 CHAINS = ["tokens:7", "ids", "tokens:0"]
 # What the source wrote that step 4 checks: each verifying key by kid, and the `jti` revoked after the cutoff.
@@ -515,11 +518,30 @@ def snapshot(bed, chain, w, lead, answer, judge):
     at `to` on every voter, then took rows `to`+1 to its index, which are the vault's byte for byte; each tier's fold
     digest at the index is the source's; and the CLI waited out the voters' install."""
     to, index = w["snapshot"]["to"], w["index"]
+    # F418: apply rebuilt the two archive objects its rows name (1 to 2 whole, 3 to 7 stripped from rows the vault
+    # holds partly stripped) and entry 6's inline pack, so each follower truncated below the last range's `to`.
+    arch = w["archives"]
+    for o in arch["objects"] + arch["inline"]:
+        for site in (0, 1, 2):
+            got = {x["key"]: x for x in bucket(bed, site, o["key"])}.get(o["key"])
+            judge(got is not None and got["size"] == o["bytes"] and got["sha256"] == o["sha256"],
+                  f"{chain}: {o['key']} in site {site} with its SHA-256 ({got and got['sha256'][:12]})")
+    for key in arch["gone"]:
+        judge(all(not bucket(bed, site, key) for site in (0, 1, 2)), f"{chain}: {key}, which GC took, is in no site bucket")
+    first = arch["to"]
     # A leader serves no `/log_rows`: each follower's rows.
     for site in (s for s in (0, 1, 2) if s != lead):
-        rows = bed.rows(chain, site, to + 1)
-        judge([r.hex() for r in rows[:index - to]] == w["hex"][to:index],
-              f"{chain}: site {site}'s rows {to + 1} to {index} are the vault's, byte for byte, from the install at {to}")
+        q = urllib.parse.urlencode({"site": site, "name": f"{chain}#1#f{site}", "path": "/log_rows?from=1"})
+        b = bytes.fromhex(json.load(urllib.request.urlopen(f"{bed.base}/raw?{q}", timeout=60))["hex"])
+        head = json.loads(b[4:4 + int.from_bytes(b[:4], "big")])
+        # A follower truncates through each range in order, only once its key is in two buckets (`Host::truncate`), so
+        # a log starting at the last range's `to` shows both keys were; the page from 1 names the range holding it.
+        judge(head.get("first") == first and arch["objects"][0]["key"] in json.dumps(head.get("archive")),
+              f"{chain}: site {site}'s stored log starts at {first}, row 1 in the first archive ({head.get('first')}, "
+              f"{head.get('archive')})")
+        rows = bed.rows(chain, site, first)
+        judge([r.hex() for r in rows[:index - first + 1]] == w["hex"][first - 1:index],
+              f"{chain}: site {site}'s rows {first} to {index} are the vault's, byte for byte, from the install at {to}")
     # The leader's two tiers at the index (`/read {"tiers"}` is a leader's read) fold to the source's at the cutoff.
     t = bed.read(chain, lead, {"tiers": True, "at": index}).get("value") or {}
     got = {k: (t.get(k) or {}).get("at") for k in ("core", "metadata")}

@@ -12,7 +12,11 @@
 //! as `stripped/`, each inline entry stripped exactly when the install's sweeper deletes its inline key
 //! (`graftyard_git::gc::GcRead::inline_deletable`): 3 and 5, not 6, which lies past the snapshot (F352). Without that
 //! rule 6 is stripped too, and the plan is stuck with no snapshot past it. `out` also names its `to`,
-//! each row's hex, and both tiers' fold digests after entry 7, the source's fold at the cutoff.
+//! each row's hex, and both tiers' fold digests after its last entry, the source's fold at the cutoff.
+//!
+//! F418: `snap` then promotes 1 to 7 at 8 and at 9 records two archive ranges, 1 to 2 whole and 3 to 7 stripped (inline
+//! GC on), whose objects only the source's buckets held. `out`'s `archives` names both objects, entry 6's inline pack,
+//! the packs GC took with entries 3 and 5, which no restore can put back, and the `to` its followers truncate below.
 //!
 //! `repo` also carries F385's collaborators: three rows before the cutoff and one entry a minute past it that removes
 //! the first, lowers the second and raises the third; `out` names what the restored rows must read.
@@ -238,8 +242,8 @@ const OWNER: i64 = 4242;
 /// The snapshot chain's snapshot index: entry 5, itself a stripped row.
 const TO: u64 = 5;
 
-/// The snapshot chain: its rows under `stripped/` with entries 3 and 5 stripped, its packs, and a snapshot of both
-/// tiers at `TO` built from its own fold. Answers its chain and what `drive.py` checks.
+/// The snapshot chain: its rows under `stripped/` with entries 3 and 5 stripped, its packs, a snapshot of both tiers at
+/// `TO` built from its own fold, and two archive ranges (F418). Answers its chain and what `drive.py` checks.
 fn snapshot_chain(write: &dyn Fn(&str, &[u8]), r: RepoId, at: u64) -> (String, serde_json::Value) {
     let sum = |b: &[u8]| Digest(Sha256::digest(b).into());
     let (chain, network) = (ChainId::Repo(r), NetworkId::of_root(r));
@@ -301,6 +305,19 @@ fn snapshot_chain(write: &dyn Fn(&str, &[u8]), r: RepoId, at: u64) -> (String, s
     rows.push(next(&rows, refs(5, inline(5))));
     rows.push(next(&rows, refs(6, inline(6))));
     rows.push(next(&rows, refs(7, stored_pack(7, 7))));
+    // F418: the leader promoted 1 to 7, then archived 1 to 2 whole (`ARCHIVE_FORMAT`) and, once a site day turned
+    // inline GC on, 3 to 7 stripped, entry 6's inline pack first under its `Inline` key. Only the source's buckets held
+    // the objects; the restore rebuilds them from the vault's rows, entries 3 and 5 among them held stripped.
+    let promoted = graftyard_git::pack::Promoted { from: Index(1), to: Index(7), pack: stored_pack(8, 8).unwrap() };
+    rows.push(next(&rows, EntryBody::Events(vec![RepoEvent::Promoted(promoted)])));
+    let range = |lo: usize, hi: usize| -> Vec<(Index, Timestamp, Vec<u8>)> {
+        rows[lo - 1..hi].iter().map(|e| (e.index, e.at, codec::to_bytes(e))).collect()
+    };
+    let ((whole, wa), _) = graftyard_git::log_archive::archive_object_in(chain, &range(1, 2), false).unwrap();
+    let ((cut, ca), inline) = graftyard_git::log_archive::archive_object_in(chain, &range(3, 7), true).unwrap();
+    let object = |k: &R2Key, b: &[u8]| json!({ "key": k.to_string(), "sha256": sum(b).hex(), "bytes": b.len() });
+    let (archived_to, objects) = (ca.to.0, [object(&wa.key, &whole), object(&ca.key, &cut)]);
+    rows.push(next(&rows, EntryBody::Events(vec![RepoEvent::Archived(wa), RepoEvent::Archived(ca)])));
     // The source's fold through `TO`, both tiers snapshotted there as a member's writer does, then on to the last row.
     let mut fold = RepoFold::new(r, AccountId(DbId(OWNER)));
     for e in &rows[..TO as usize] {
@@ -348,10 +365,22 @@ fn snapshot_chain(write: &dyn Fn(&str, &[u8]), r: RepoId, at: u64) -> (String, s
     };
     let gone = Timestamp(at + gc.windows.consumed_keep_ms);
     let inline_at = [3u64, 5, 6];
+    let stripped = |i: u64| inline_at.contains(&i) && gc.inline_deletable(Index(i), gone);
+    // The leader's inline packs the vault's rows still hold (entry 6's); GC took the stripped entries' (3 and 5).
+    let (kept, lost): (Vec<_>, Vec<_>) = inline.iter().partition(|(k, _)| match k {
+        R2Key::Inline { index, .. } => !stripped(index.0),
+        _ => unreachable!("an inline put"),
+    });
+    let archives = json!({
+        "to": archived_to,
+        "objects": objects,
+        "inline": kept.iter().map(|(k, b)| object(k, b)).collect::<Vec<_>>(),
+        "gone": lost.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>(),
+    });
     let mut page = Vec::new();
     for (n, row) in stored.iter().enumerate() {
         let i = n as u64 + 1;
-        if inline_at.contains(&i) && gc.inline_deletable(Index(i), gone) {
+        if stripped(i) {
             let (cut, _) = graftyard_git::inline::strip(row).unwrap();
             export::frame(&mut page, &[&[graftyard_vault::STRIPPED_ROW][..], &cut.encode()].concat());
         } else {
@@ -370,6 +399,7 @@ fn snapshot_chain(write: &dyn Fn(&str, &[u8]), r: RepoId, at: u64) -> (String, s
         "rows": stored.iter().map(|b| sum(b).hex()).collect::<Vec<_>>(),
         "packs": planted,
         "snapshot": { "to": TO, "keys": keys },
+        "archives": archives,
         "hex": stored.iter().map(|b| b.iter().map(|x| format!("{x:02x}")).collect::<String>()).collect::<Vec<_>>(),
         "fold": { "core": tiers(Tier::Core), "metadata": tiers(Tier::Metadata) },
     });
