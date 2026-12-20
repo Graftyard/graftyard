@@ -27,7 +27,7 @@ export class FakeEdge extends DurableObject {
     const p = url.pathname, n = ++this.n;
     const sha = (n * 2654435761 % 2 ** 32).toString(16).padStart(40, "0");
     // The scale mix's reads (`cal.mjs` `scaleCommand`).
-    if (req.method === "GET" && /\/repos\/[^/]+\/[^/]+\/(issues\/\d+|pulls|commits)$/.test(p)) return Response.json(p.endsWith("s") ? [] : { number: 1 });
+    if (req.method === "GET" && /\/repos\/[^/]+\/[^/]+\/(issues\/\d+|pulls|commits|commits\/main)$/.test(p)) return Response.json(p.endsWith("s") ? [] : { number: 1 });
     if (req.method === "POST" && p === "/api/graphql") return Response.json({ data: { repository: { issues: { totalCount: 1 } } } });
     if (req.method === "GET" && /^\/[^/]+\/[^/.]+$/.test(p)) return new Response("<html>repo</html>", { headers: { "content-type": "text/html" } });
     if (req.method === "POST" && p.endsWith(".git/git-upload-pack")) {
