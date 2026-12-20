@@ -1,0 +1,3 @@
+{"setup_usd": 0.99, "users": 300, "load_h": 1.76, "load_rate": 22.8,
+ "member_usd_h": 4.80, "member_duration_usd_h": 3.65, "registry_usd_h": 0.74, "client_usd_h": 0.41,
+ "other_usd_h": 0.13, "shard_usd_h": 0.0742, "drain_usd": 0.2}

@@ -1,6 +1,6 @@
 # M8-WP6: the 2,000-developer scale run, costed plan
 
-**Plan only. Nothing runs until the operator approves it.** The plan has three parts. Part 0 makes `scripts/cost.py` price the git cache shards the way the code runs them, at $0, because today the model and the code disagree on the largest line of the bill. Part 1 is a 2-hour calibration at the 300-developer mix, about $10 to $15. Part 2 is LR-6 itself: a 6-hour peak window at the 2,000-developer mix on a fresh test install, about $120 to $200 with a $200 stop. Part 2 needs Ben to raise the cap for one row, as he did for BF-62's full rows.
+**Plan only. Nothing runs until the operator approves it.** Part 2 as approved is above its stop; "Part 2 under $200" below gives the shapes that fit and recommends one. The plan has three parts. Part 0 makes `scripts/cost.py` price the git cache shards the way the code runs them, at $0, because today the model and the code disagree on the largest line of the bill. Part 1 is a 2-hour calibration at the 300-developer mix, about $10 to $15. Part 2 is LR-6 itself: a 6-hour peak window at the 2,000-developer mix on a fresh test install, about $120 to $200 with a $200 stop. Part 2 needs Ben to raise the cap for one row, as he did for BF-62's full rows.
 
 **What LR-6 measures.** Commit and read latency against the design's lines, and the bill for the run's whole span against `scripts/cost.py` applied to the run's own measured quantities, within a margin Ben sets. This plan proposes ±25%.
 
@@ -101,6 +101,38 @@ The row starts at 00:30Z so it falls in one UTC day. On that day no other row ru
 | CI clones served from the clone cache only (warm before the window) | up to $25 of egress | K2 stays open |
 | Reuse a standing install (graft-m4a or graft-m2b) | $4 to $6 of install | their history and leftover networks pollute the bill read |
 | Stop at Part 1 and scale its per-unit rates | about $110 to $190 | LR-6 is not met as written: the 2,000-developer tier itself never runs |
+
+## Part 2 under $200 (2026-12-20, $0)
+
+**Recommendation: option F. Run the full 2,000-developer tier at 180 requests/s for a 3-hour window over 30 networks, with the seed packed into 1 hour. Estimate: $81 to $101 with K16's fix, and $147 to $179 if the fix saves nothing on Cloudflare.** It is the only shape that stays under the $200 stop at both ends without changing what LR-6 measures. The approved shape (option A) still comes to $208 to $298 with the fix. Nothing hosted runs until the lead and Ben approve a shape.
+
+Every figure below comes from `tests/m8/wp6/estimate.py tests/m8/wp6/part1-rates.json`. The rates are Part 1's: member $4.80 an hour, of which $3.65 is duration; registries $0.74; the load client $0.41; the edge and other Workers $0.13; a `standard-3` network $0.0742 an hour. Shape settings come from the environment: `NETS`, `WINDOW_H`, `SEED_H`, `RATE`, `USERS`. `DURATION_CUT` divides only the duration part of the member line.
+
+The duration cut is bounded two ways. A cut of 10 is the bed's per-commit figure (`m8-wp6-k16.md`). A cut of 1 is Part 1's build, in case the fix saves nothing on Cloudflare. The scale install builds from main, so it carries the fix.
+
+| Option | Shape | With the fix (cut 10) | Fix saves nothing (cut 1) | Containers | Reads LR-6? |
+| --- | --- | --- | --- | --- | --- |
+| A, approved | N = 100, 6 h window, 2 h seed | $219 to $322 | $351 to $477 | $90 to $181 | Yes, but over the stop |
+| B, shorter warm time | A with the seed packed into 1 h | $208 to $298 | $339 to $454 | $79 to $158 | Yes, but over the stop |
+| C, fewer networks | N = 30, 6 h, 1 h seed | $152 to $187 | $284 to $343 | $24 to $48 | Yes. Over the stop without the fix |
+| D, shorter window | N = 100, 3 h, 1 h seed | $113 to $164 | $179 to $242 | $45 to $90 | Yes. Over the stop without the fix |
+| E, half the developers | 1,000 users at 90/s, N = 100, 6 h, 1 h seed | $144 to $229 | $209 to $307 | $79 to $158 | No: the 2,000 tier never runs |
+| **F, fewer networks and a shorter window** | **N = 30, 3 h, 1 h seed** | **$81 to $101** | **$147 to $179** | **$14 to $27** | **Yes** |
+| G, F shorter still | N = 30, 2 h, 1 h seed | $58 to $72 | $102 to $124 | $10 to $20 | Thin: about 1.5 h steady |
+
+**Why the container line moves only with networks and hours.** Each network that serves a request keeps its own container warm until an hour after its last request (K15). `SHARD_WARM_HOURS` can only lengthen that, since its floor is 1 hour. So during the window every used network is warm whatever the setting, and the warm window saves only the gap between the seed and the window (option B, about $11 to $23). Fewer developers active at once (E) cuts members and registries, not containers, because every network still gets read. It also stops being the 2,000-developer run LR-6 names.
+
+**Why F still reads LR-6 honestly.**
+
+- **Load.** The tier and its peak are unchanged: 2,000 users with their own tokens, `cost.workload("large")`'s mix at 3× the mean, 180 requests/s. LR-6's latency lines are judged at that rate.
+- **Networks.** 30 networks still hold the write repository, the linux monorepo and 28 small networks, and `netOf` (`tests/m7/wp4/load/plan.mjs`) still sends them 10%, 25% and 65% of the load. The write repository and the monorepo carry the same load as at N = 100, so the commit, merge and monorepo read lines are unchanged. Each small network carries about 3.5 times more.
+- **Window.** 3 hours leaves about 2.5 steady hours after the ramp: about 1.6 M requests, about 18,000 writes, and about 1,600 merges with `MERGES=1`. Each p99 rests on thousands of samples. Part 1 settled within 15 minutes.
+- **Bill.** LR-6 compares the measured bill with `cost.py`'s formulas applied to the run's own requests, rows and container hours (`costlines.py`), not with a monthly total. So 30 networks and 3 hours test the same formulas at a smaller container count. The container line was within 0.9× in Part 1.
+- **What it does not show.** The container line at 100 or 200 networks. That scales linearly per network-hour, which Part 1 already measured.
+
+**Fits the day.** With the fix working, F's $81 to $101 plus production's $4 to $9 fits the account's $180 a UTC day with room to spare. If the fix saves nothing, F's $147 to $179 plus production comes to $151 to $188, so the account stop could end the row in its last half hour. graft-prod's first site day reads member duration per request from Analytics (the lead, 2026-12-20), which settles which case holds before F runs. If the fix saves nothing, run G ($102 to $124) instead, with no lift. The chain keeps its $200 prefix stop, and the row starts at 00:30Z.
+
+**Settings for F.** `NETS_N=30`, `SCALE_STEPS` ramping to 180/s with 3 h at 180, `SCALE_MERGES=1`, and `SHARD_INSTANCE=standard-4`. The order stays `nets`, `users`, `cold`, `scale`: the seed's networks lapse during `users` (K15), and `cold` reads their first fetch, so the seed bills about an hour of containers. Everything else stays as in Part 2.
 
 ## Decisions this plan needs
 

@@ -10,6 +10,7 @@ RATES.json holds Part 1's measured figures:
   load_h               the load's hours at its rate
   load_rate            requests a second Part 1 offered
   member_usd_h         Durable Object Member duration, rows and requests an hour during the load (all sites)
+  member_duration_usd_h  the duration part of member_usd_h, which DURATION_CUT divides (K16's fix, `tick-while-due`)
   registry_usd_h       Registry objects an hour during the load
   client_usd_h         the load client's own Workers and Durable Objects an hour
   other_usd_h          the rest an hour during the load (edge Workers, hook sink, sequencers)
@@ -17,14 +18,19 @@ RATES.json holds Part 1's measured figures:
   drain_usd            the spend from the load's end to the read-back
 
 and Part 2's plan: N networks, its rate, the window, the shard instance's price ratio, and the seed's container
-hours. Prints each line and the total as JSON."""
+hours. Each can be set from the environment (NETS, RATE, USERS, WINDOW_H, SEED_H), with DURATION_CUT, how many times
+less member duration a request bills than in Part 1 (default 1, Part 1's build). Prints each line and the total as
+JSON."""
 import json
 import sys
 
 r = json.load(open(sys.argv[1]))
 P2 = dict(users=2000, rate=180, window_h=6, nets=100, seed_h=2.0, shard_ratio=0.1131 / 0.0742)
-for k in ("window_h", "nets"):
+for k in ("window_h", "nets", "rate", "users", "seed_h"):
     P2[k] = float(__import__("os").environ.get(k.upper(), P2[k]))
+# K16's fix cuts only the duration part of the member line (`tests/m8/results/m8-wp6-k16.md`).
+cut = float(__import__("os").environ.get("DURATION_CUT", 1))
+r["member_usd_h"] -= r.get("member_duration_usd_h", 0) * (1 - 1 / cut)
 # Member duration follows the member objects in use, not the request rate: each request keeps a member active about
 # 3 s (the host's tick runs ACTIVE_FOR_MS after any input, and a follower's raft call is held about 3.1 s), so a
 # member at one request every 11 s bills a third of its wall time [measured in Part 1, per object; mechanism
