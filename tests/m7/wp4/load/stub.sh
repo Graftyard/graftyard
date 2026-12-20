@@ -104,6 +104,7 @@ if [ -n "${SCALE:-}" ]; then
   check "the run used the scale mix" 'jq -e "select(.summary) | .summary.commands > 0" "$K/row/cal.jsonl" >/dev/null'
   kinds=$(jq -c 'select(.step) | .step.kinds | keys' "$K/row/cal.jsonl" | head -1)
   for k in read graphql web ci; do check "the $k kind reached the edge" "echo '$kinds' | jq -e 'index(\"$k\")' >/dev/null"; done
+  check "every kind answered 2xx" 'jq -e "select(.step) | .step.kinds | to_entries | all(.value.codes | keys | all(startswith(\"2\")))" "$K/row/cal.jsonl" >/dev/null'
   seen=$(curl -s "http://127.0.0.1:$PORT/edge/_fake/log" | jq '[.[].who] | unique')
   check "every request went as a seeded user" "[ \"\$(echo '$seen' | jq '[.[] | select(startswith(\"bad:\"))] | length')\" = 0 ]"
   check "no token in the row's lines" '! grep -q "ghp_stub" "$K/row/cal.jsonl" "$S/cal.out"'

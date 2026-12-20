@@ -172,7 +172,8 @@ class Run {
     await this.slots.take();
     const t = this.now();
     try {
-      const r = await fetch(`${this.spec.web ?? this.spec.edge}${path}`, { signal: AbortSignal.timeout(120_000),
+      // `||`: run7.sh passes WEB unset as "", which `??` kept, so every page went to a bare path (status 0).
+      const r = await fetch(`${this.spec.web || this.spec.edge}${path}`, { signal: AbortSignal.timeout(120_000),
         headers: { authorization: `token ${tok}`, accept: "text/html", "user-agent": "graftyard-scale" } });
       this.slots.give();
       await r.arrayBuffer();
