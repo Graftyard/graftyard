@@ -9,7 +9,7 @@
 // bf85.md, m7-wp3-bf66.md, bf84-rerun.md, m7-wp6-bf65.md, m7-wp7-restore.md, m7-wp7-restore-time.md, bf86-caps.md,
 // m7-wp3-managed-row.md, m7-wp3-front-content-row.md, m7-wp7-lifeboat-restore.md, m7-wp4-bf62.md, m7-wp5-bf64.md, f280-residency-hosted.md, f280-residency-rerun.md, m7-wp14-deployments-design.md, m7-wp7-l010.md, m7-wp7-l010-m7r2.md, tests/am3/results/fork-hosted-plan.md
 // and lf19.md. The plan wins wherever this file is shorter or older.
-export const asOf = '19 December 2026';
+export const asOf = '20 December 2026';
 const row = (id: string) => ` <span class="rid">${id}</span>`;
 
 export type State = 'done' | 'now' | 'next';
@@ -262,15 +262,20 @@ const plan: Milestone[] = [
         'A 24-hour fuzz of six sign-in and token parsers, about 5.8 billion runs, found nothing' + row('LR-3'),
         'A stopped export feed pages the operator on a hosted test install' + row('LR-5a'),
       ] },
+      { title: 'Done 20 December', items: [
+        'Restores skip a purged account, checked on both backup beds' + row('F406'),
+        'Every Actions page, the commit list and the site admin pages now call only routes the edge serves' + row('F415, F420, F417'),
+        'The git image builds from a list of mirrors' + row('F421'),
+        'Rotating an App key or client secret' + row('apps rotate'),
+      ] },
       { title: 'Under way', items: [
-        'M7\'s carry-overs: the first write after idle, the January 12 archive check, and the open restore gaps' + row('M8-WP2'),
-        'The web app\'s missing account settings pages (seven groups built so far), and private actions shared inside an organization' + row('M8-WP4'),
+        'Operator tools: one left to build, moving an owner to another placement' + row('M8-WP12'),
+        'The production install, waiting on its first step' + row('M8-WP9'),
+        'The 2,000-developer load run: part 1 ran for $12; part 2 is held to keep Cloudflare spend down' + row('M8-WP6'),
       ] },
       { title: 'After that', items: [
         'A restore drill on the production install' + row('LR-5b'),
         'A multi-day run inside the uptime targets' + row('M8-WP7'),
-        'A load run at 2,000 developers with the bill read from the account' + row('M8-WP6'),
-        'A production install, with ssh.graftyard.dev moved onto it' + row('M8-WP9'),
         'Terms, privacy policy, data processing agreement, SLA and pricing' + row('M8-WP10'),
       ] },
       { title: 'Gate', items: ['A paying customer could run on the production install, with the docs, a support policy and published terms' + row('LR-11')] },
