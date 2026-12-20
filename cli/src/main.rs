@@ -1,7 +1,7 @@
 //! `graftyard`, the operator CLI (`design/DESIGN.md`, "Usage (caller's view)", the operator block; "Install
 //! operations"). Milestone 1 builds `init`, `sites add`, `sites add-spare`, `placement set`, `genesis`, `sign`, and
 //! `install --genesis`; Milestone 3 `admin bootstrap` and `mint-key rotate | step`; AM2 `apps init`; AM3 `agents init`;
-//! AM3-WP6 `agents rotate` and `agents template`. The deploy token comes from `CLOUDFLARE_API_TOKEN`.
+//! AM3-WP6 `agents rotate` and `agents template`; M8-WP12 `apps rotate`. The deploy token comes from `CLOUDFLARE_API_TOKEN`.
 
 mod access;
 mod admin;
@@ -1093,6 +1093,31 @@ enum AppsCmd {
         #[arg(long, default_value = ".")]
         out: PathBuf,
     },
+    /// Rotates McpAppKey, McpClientSecret or InsightsAppKey (the Rotation runbook). Without --retire: draws the new
+    /// value for --slot into the install's Secrets Store as <prefix><NAME>_A or _B, records its public half or hash in
+    /// apps.json, and writes the PutApp that lists both slots' values; send it with `import send`, then sign the
+    /// `Rotate` to --slot. With --retire, 24 hours after that switch: writes the PutApp that takes the other slot's
+    /// value off the App. Either way the request is apps-rotate.request.json under --out.
+    Rotate {
+        /// McpAppKey, McpClientSecret, or InsightsAppKey.
+        #[arg(long)]
+        secret: String,
+        /// The slot the new value goes in, and the `Rotate` switches to: 1 (B) after `apps init`, then 0 (A).
+        #[arg(long)]
+        slot: u8,
+        /// The App's id: graftyard-mcp's for McpAppKey and McpClientSecret, graftyard-insights' for InsightsAppKey.
+        #[arg(long)]
+        app_id: i64,
+        /// Take the other slot's value off the App instead of drawing one: --slot is the slot the `Rotate` switched to.
+        #[arg(long)]
+        retire: bool,
+        /// The Secrets Store id `apps init --store` named; the install's graft-ops-<install> when absent.
+        #[arg(long, conflicts_with = "retire")]
+        store: Option<String>,
+        /// The folder holding apps.json; the request file goes there too.
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1775,6 +1800,10 @@ fn run(cli: Cli) -> Res<()> {
                 }
                 (None, None) => Err("apps init takes --host or --app-ids".into()),
             }
+        }
+        Cmd::Apps { cmd: AppsCmd::Rotate { secret, slot, app_id, retire, store, out } } => {
+            let secret = apps::Rotated::parse(&secret)?;
+            apps::rotate(config, &apps::RotateArgs { out: &out, secret, slot, retire, app_id, store: store.as_deref() })
         }
         Cmd::Agents { cmd: AgentsCmd::Init { host, app_ids, account, store, secret_prefix, webhook_url, out } } => {
             match (host, app_ids) {

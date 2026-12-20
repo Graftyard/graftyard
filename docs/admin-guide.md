@@ -212,7 +212,10 @@ before you seal too, because nothing changes them afterwards:
 - Paging: `PAGES` on every script, `TRAFFIC` on the edge, and `pages`, `pager_dest`, `traffic`, `vault_status` and
   `runners_status` in the executor file.
 - `slots` in the executor file, if you want `Rotate` for the deploy token, read token, or `MintWrapKey`. Without both
-  slots bound, those secrets cannot rotate after the seal.
+  slots bound, those secrets cannot rotate after the seal. For the MCP and Insights App keys and the MCP client secret,
+  run `graftyard apps rotate --slot 1` for each before the seal, so slot B exists, then bind it: `MCP_APP_KEY`,
+  `MCP_CLIENT_SECRET` and `INSIGHTS_APP_KEY` in `slots`, `graft-mcp`'s `--client-secret-b`, and the sites'
+  `--insights-b <prefix>INSIGHTS_APP_KEY_B`. Each first rotation is then a `Rotate` to slot 1 and a `--retire`.
 - The edge's `PLAN` (`pro`, `business`, or `enterprise`), `EDGE_CAP_BYTES`, and, with SSH on, `SSH_CAP_BYTES` (one
   push through the SSH front, 2 GB unless set).
 - The web assets (`--web` on the edge deploy).
@@ -463,7 +466,7 @@ pages and waits for your `Abort`.
 | `ActionsOidcKey` | `node deploy/actions-oidc/oidckey.mjs <store id> <A or B> --sites sites.json --prefix <prefix> --active <A or B>`, with the prefix step 4 of the install used (none for an install whose `--oidc` named no prefix) |
 | `SecretsWrapKey` | A new 32-byte key in the idle slot |
 | `AgentsAppKey`, `WorkspaceAppKey` | `graftyard agents rotate --app <graftyard-agent or graftyard-workspace> --app-id <id>`, then commit its `PutApp` |
-| `McpAppKey`, `McpClientSecret`, `InsightsAppKey` | **Gap:** DESIGN names `graftyard apps rotate`, which is not built yet (`build/BUILD-PLAN.md`, M8-WP12) |
+| `McpAppKey`, `McpClientSecret`, `InsightsAppKey` | `graftyard apps rotate --secret <name> --slot <idle slot> --app-id <id> --out <apps folder>` draws the new value into the idle slot (`_B` for slot 1, `_A` for slot 0) and writes `apps-rotate.request.json`; send it with `graftyard import send`, then sign the `Rotate`. 24 hours after the switch, `graftyard apps rotate --secret <name> --slot <same slot> --app-id <id> --retire --out <apps folder>` writes the `PutApp` that takes the old value off; send it too. The `--out` folder is the one `apps init` wrote `apps.json` to. Both slots must be bound before the seal: `slots` in `graft-ops`' executor file, `graft-mcp`'s `--client-secret-b`, and the sites' `--insights-b` |
 | `HostedRunnersAppKey` | No `Rotate`: add a key to the App, write it over the runner account's one slot, and remove the old key after 24 hours |
 | Export token | `graftyard vault token`, given to the vault Worker; revoke the old `jti` after the next pull |
 | Lifeboat key | `graftyard lifeboat remove`, then `graftyard lifeboat init` |
@@ -504,6 +507,5 @@ These steps have no product tool today.
 
 | Step | Gap | Test installs use |
 | --- | --- | --- |
-| Rotating MCP and Insights App keys | `graftyard apps rotate` is not built (`build/BUILD-PLAN.md`, M8-WP12) | Nothing |
 | Security log past 30 days | The account security log (`/settings/security`) shows the last 30 days of events, the entries the members keep; GHES keeps 90. Older events are in the archive objects but no page reads them (F401) | Nothing |
 | Moving an owner's placement | `placement set <id>` writes only an owner's first record; a move needs `MovePlacement` and the move Workflow, which no operator tool starts | Nothing |

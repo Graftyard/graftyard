@@ -7,7 +7,7 @@
 //                                [--ops <graft-ops script>] [--var K=V ...] [--only <site id>] [--down <site id>]
 //                                [--audit-stream <Basin Pipelines stream id>] [--run-key <store id>/<secret name>]
 //                                [--ssh <store id> --ssh-image <digest-pinned image> --edge <edge script>] [--ssh-off]
-//                                [--export-bucket <bucket>] [--insights <store id>[/<secret name>] --edge-origin <https origin>]
+//                                [--export-bucket <bucket>] [--insights <store id>[/<secret name>] [--insights-b <secret name>] --edge-origin <https origin>]
 //                                [--email <secrets.json>]
 //                                [--ring-key <store id>/<secret name>] [--keys <signed genesis or Keys entry>]
 //                                [--ring-public] [--pages <Analytics Engine dataset>]
@@ -55,6 +55,10 @@
 // and mints installation tokens at, and binds that store's secret (default `INSIGHTS_APP_KEY_A`; with apps init's
 // `--secret-prefix`, the prefixed name apps.json records) as `INSIGHTS_APP_KEY_A`: the `graftyard-insights` App key
 // `graftyard apps init` stored in the install account. Pass it only once `FormatsEnable` enabled 32.48.
+// `--insights-b <secret name>` also binds `INSIGHTS_APP_KEY_B` to that store's secret, the slot `graftyard apps rotate
+// --secret InsightsAppKey --slot 1` writes; the consumer signs with the slot the `Release` view names, so a `Rotate`
+// needs no site day once both are bound. Draw slot B before the seal, since a binding to a missing secret may fail the
+// deploy [unverified], and the seal makes the bindings final.
 // `--ring-key <store id>/<secret name>` binds that Secrets Store secret as `RING_KEY`, the Ed25519 seed (hex) this
 // account's site signs its ring calls with (design/DESIGN.md, Shape, "Account-separated sites (option)";
 // src/ring.rs). A sites table with any `Https` site needs `--keys <latest signed genesis or Keys entry>`: the run
@@ -127,6 +131,8 @@ const edgeScript = flagValue("--edge");
 if (sshStore && !edgeScript) throw new Error("--ssh needs --edge <edge script>, which the SSH front's git requests go to");
 const exportBucket = flagValue("--export-bucket");
 const [insightsStore, insightsSecret = "INSIGHTS_APP_KEY_A"] = (flagValue("--insights") ?? "").split("/").map((x) => x || undefined);
+const insightsB = flagValue("--insights-b");
+if (insightsB && !insightsStore) throw new Error("--insights-b needs --insights");
 const edgeOrigin = flagValue("--edge-origin");
 if (insightsStore && !/^https:\/\/[^/]+$/.test(edgeOrigin ?? "")) throw new Error("--insights needs --edge-origin <https origin>, with no path");
 const pages = flagValue("--pages");
@@ -233,6 +239,7 @@ function config(site, targets, own = true, phase1 = false) {
       ...(sshStore ? ["SSH_HOST_KEY_A", "SSH_HOST_KEY_B"].map((n) => ({ binding: n, store_id: sshStore, secret_name: n })) : []),
       ...oidcSecrets,
       ...(insightsStore ? [{ binding: "INSIGHTS_APP_KEY_A", store_id: insightsStore, secret_name: insightsSecret }] : []),
+      ...(insightsB ? [{ binding: "INSIGHTS_APP_KEY_B", store_id: insightsStore, secret_name: insightsB }] : []),
     ] } : {}),
     ...(emailSecrets ? { send_email: [{ name: "EMAIL" }] } : {}),
     ...(pages ? { analytics_engine_datasets: [{ binding: "PAGES", dataset: pages }] } : {}),

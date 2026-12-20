@@ -115,6 +115,8 @@ pub struct InitOpts {
     pub mcp_origin: Option<String>,
 }
 
+/// The fields before `key_b` are slot A's (`_A`, `Rotate` slot 0), as `apps init` drew them; `apps rotate` adds slot
+/// B's (`_B`, slot 1) and marks a value it took off the record retired, so `record` lists what the App holds now.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedApp {
     pub slug: String,
@@ -124,6 +126,25 @@ pub struct SavedApp {
     pub key_created: u64,
     /// SHA-256 of the client secret, hex; `Graftyard MCP` only.
     pub client_secret_sha256: Option<String>,
+    /// Slot A's `AppKey.id`: 1 from `apps init`, a new id once `apps rotate` draws slot A again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_a_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_a_retired: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub client_secret_a_retired: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_b: Option<SavedKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret_b_sha256: Option<String>,
+}
+
+/// A key `apps rotate` drew: its `AppKey.id`, DER `SubjectPublicKeyInfo` in hex, and `AppKey.created`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedKey {
+    pub id: i64,
+    pub public_key: String,
+    pub created: u64,
 }
 
 /// One planned command and the chain whose leader decides it.
@@ -188,30 +209,40 @@ pub fn claims() -> Vec<Planned> {
     APPS.iter().map(|a| Planned::names(NamesOp::ClaimSlug { slug: slug(a.slug), owner: install_account() })).collect()
 }
 
-/// The `AppRecord` of one App, from its claimed id and `apps.json`.
+/// The `AppRecord` of one App, from its claimed id and `apps.json`: every key and client secret hash it holds in a
+/// slot `apps rotate` has not retired, slot A's first.
 fn record(spec: &AppSpec, id: AppId, callback: &str, saved: &SavedApp) -> Res<AppRecord> {
-    let public = unhex(&saved.public_key).ok_or_else(|| format!("{STATE}: {}'s public_key is not hex", spec.slug))?;
-    let client_secrets = match (&saved.client_secret_sha256, spec.mcp) {
-        (Some(h), true) => {
-            let h: [u8; 32] = unhex(h)
-                .and_then(|b| b.try_into().ok())
-                .ok_or_else(|| format!("{STATE}: {}'s client_secret_sha256 is not 32 bytes of hex", spec.slug))?;
-            smallvec![SecretHash(h)]
-        }
-        (None, false) => smallvec![],
-        _ => return Err(format!("{STATE}: {} has a client secret hash only if it is Graftyard MCP", spec.slug)),
+    let bad = |f: &str| format!("{STATE}: {}'s {f} is not hex", spec.slug);
+    let hash = |h: &str| -> Res<SecretHash> {
+        unhex(h).and_then(|b| b.try_into().ok()).map(SecretHash).ok_or_else(|| bad("client secret hash"))
     };
+    if saved.client_secret_sha256.is_some() != spec.mcp || (!spec.mcp && saved.client_secret_b_sha256.is_some()) {
+        return Err(format!("{STATE}: {} has a client secret hash only if it is Graftyard MCP", spec.slug));
+    }
+    let mut client_secrets = smallvec![];
+    if let Some(h) = saved.client_secret_sha256.as_deref().filter(|_| !saved.client_secret_a_retired) {
+        client_secrets.push(hash(h)?);
+    }
+    if let Some(h) = &saved.client_secret_b_sha256 {
+        client_secrets.push(hash(h)?);
+    }
+    let mut keys = smallvec![];
+    if !saved.key_a_retired {
+        let public = unhex(&saved.public_key).ok_or_else(|| bad("public_key"))?;
+        // Key id 1 from `apps init`, as `tests/am1/rest/apps.mjs` writes it [inference].
+        let id = DbId(saved.key_a_id.unwrap_or(1));
+        keys.push(AppKey { id, public: RsaPublic(public.into()), created: Timestamp(saved.key_created) });
+    }
+    if let Some(k) = &saved.key_b {
+        let public = unhex(&k.public_key).ok_or_else(|| bad("key_b"))?;
+        keys.push(AppKey { id: DbId(k.id), public: RsaPublic(public.into()), created: Timestamp(k.created) });
+    }
     Ok(AppRecord {
         id,
         slug: slug(spec.slug),
         name: spec.name.into(),
         client: ClientId::for_app(id),
-        // Key id 1, as `tests/am1/rest/apps.mjs` writes it [inference].
-        keys: smallvec![AppKey {
-            id: DbId(1),
-            public: RsaPublic(public.into()),
-            created: Timestamp(saved.key_created)
-        }],
+        keys,
         permissions: PermissionSet(spec.permissions.iter().map(|(k, a)| ((*k).into(), *a)).collect()),
         events: smallvec![],
         webhook: None,
@@ -315,6 +346,11 @@ fn init_with(cf: &Cf, t: &InstallToml, host: &str, opts: &InitOpts, out: &Path) 
             public_key: hex(der.as_bytes()),
             key_created: created,
             client_secret_sha256,
+            key_a_id: None,
+            key_a_retired: false,
+            client_secret_a_retired: false,
+            key_b: None,
+            client_secret_b_sha256: None,
         });
     }
     let seal = hex(&random::<32>());
@@ -360,6 +396,222 @@ pub fn register(out: &Path, ids: &[i64]) -> Res<()> {
         "wrote {} commands to {}: graftyard-mcp is App {mcp}, graftyard-insights App {insights}",
         reqs.len(),
         path.display()
+    );
+    Ok(())
+}
+
+/// What `apps rotate` rotates: DESIGN's Rotation runbook rows `McpAppKey`, `McpClientSecret` and `InsightsAppKey`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rotated {
+    McpAppKey,
+    McpClientSecret,
+    InsightsAppKey,
+}
+
+impl Rotated {
+    pub fn parse(s: &str) -> Res<Rotated> {
+        match s {
+            "McpAppKey" => Ok(Rotated::McpAppKey),
+            "McpClientSecret" => Ok(Rotated::McpClientSecret),
+            "InsightsAppKey" => Ok(Rotated::InsightsAppKey),
+            _ => Err(format!("--secret {s:?}: McpAppKey, McpClientSecret, or InsightsAppKey")),
+        }
+    }
+
+    fn slug(self) -> &'static str {
+        if self == Rotated::InsightsAppKey { "graftyard-insights" } else { "graftyard-mcp" }
+    }
+
+    /// Slot A's Secrets Store name before the prefix; slot B's ends `_B`.
+    fn slot_a(self) -> &'static str {
+        match self {
+            Rotated::McpAppKey => MCP_APP_KEY,
+            Rotated::McpClientSecret => MCP_CLIENT_SECRET,
+            Rotated::InsightsAppKey => INSIGHTS_APP_KEY,
+        }
+    }
+
+    /// `graft-ops`' `slots` key for it (`workers/ops/deploy.mjs`).
+    fn slots_key(self) -> &'static str {
+        self.slot_a().strip_suffix("_A").expect("slot A names end in _A")
+    }
+}
+
+const ROTATE: &str = "apps-rotate.request.json";
+
+/// Pure: stages `value` (the new key's DER `SubjectPublicKeyInfo` in hex, or the new client secret's SHA-256 in hex) in
+/// `slot` of `secret`'s App, or with `retire` takes the other slot's value off. Errors when the slot already holds a
+/// staged value, or `retire` would leave the App with none.
+pub fn rotate_saved(saved: &mut Saved, secret: Rotated, slot: u8, value: Option<&str>, created: u64) -> Res<()> {
+    let app =
+        saved.apps.iter_mut().find(|a| a.slug == secret.slug()).ok_or(format!("{STATE}: no {}", secret.slug()))?;
+    let next_id = 1 + app_key_ids(app).into_iter().max().unwrap_or(1);
+    match (secret, slot, value) {
+        (Rotated::McpClientSecret, 0, Some(h)) => {
+            if !app.client_secret_a_retired {
+                return Err("slot A's client secret is still listed: retire it first (--retire --slot 1)".into());
+            }
+            app.client_secret_sha256 = Some(h.into());
+            app.client_secret_a_retired = false;
+        }
+        (Rotated::McpClientSecret, 1, Some(h)) => {
+            if app.client_secret_b_sha256.is_some() {
+                return Err("slot B's client secret is already staged: retire it first (--retire --slot 0)".into());
+            }
+            app.client_secret_b_sha256 = Some(h.into());
+        }
+        (Rotated::McpClientSecret, 1, None) => {
+            if app.client_secret_b_sha256.is_none() {
+                return Err("slot B holds no client secret: stage it first".into());
+            }
+            app.client_secret_a_retired = true;
+        }
+        (Rotated::McpClientSecret, 0, None) => {
+            if app.client_secret_a_retired {
+                return Err("slot A holds no client secret".into());
+            }
+            app.client_secret_b_sha256 = None;
+        }
+        (_, 0, Some(k)) => {
+            if !app.key_a_retired {
+                return Err("slot A's key is still listed: retire it first (--retire --slot 1)".into());
+            }
+            let id = next_id;
+            app.public_key = k.into();
+            app.key_created = created;
+            app.key_a_id = Some(id);
+            app.key_a_retired = false;
+        }
+        (_, 1, Some(k)) => {
+            if app.key_b.is_some() {
+                return Err("slot B's key is already staged: retire it first (--retire --slot 0)".into());
+            }
+            let id = next_id;
+            app.key_b = Some(SavedKey { id, public_key: k.into(), created });
+        }
+        (_, 1, None) => {
+            if app.key_b.is_none() {
+                return Err("slot B holds no key: stage it first".into());
+            }
+            app.key_a_retired = true;
+        }
+        (_, 0, None) => {
+            if app.key_a_retired {
+                return Err("slot A holds no key".into());
+            }
+            app.key_b = None;
+        }
+        (_, s, _) => return Err(format!("--slot {s}: 0 (A) or 1 (B)")),
+    }
+    Ok(())
+}
+
+/// Every `AppKey.id` the App's keys have held, so a new one never reuses an id.
+fn app_key_ids(app: &SavedApp) -> Vec<i64> {
+    let mut ids = vec![app.key_a_id.unwrap_or(1)];
+    ids.extend(app.key_b.as_ref().map(|k| k.id));
+    ids
+}
+
+/// `graftyard apps rotate` (DESIGN's Rotation runbook rows `McpAppKey`, `McpClientSecret`, `InsightsAppKey`):
+/// - Without `--retire`: draws a new RSA-2048 key (or a client secret) for `slot`, writes it to the install's store as
+///   `<prefix><NAME>_A` or `_B` and nowhere else, records its public half (or hash) in `apps.json`, and writes the
+///   `PutApp` whose record lists both slots' values. Commit it with `import send`, then sign `Rotate { secret, slot }`.
+/// - With `--retire`: once the `Rotate` switched to `slot`, writes the `PutApp` that takes the other slot's value off
+///   the App; DESIGN waits 24 h after the switch first. The other slot's secret stays in the store until the next
+///   rotation overwrites it.
+///
+/// `app_id` is the App's id from `apps init --app-ids`; `store` the Secrets Store `apps init --store` named, if it did.
+#[derive(Clone, Copy)]
+pub struct RotateArgs<'a> {
+    pub out: &'a Path,
+    pub secret: Rotated,
+    pub slot: u8,
+    pub retire: bool,
+    pub app_id: i64,
+    pub store: Option<&'a str>,
+}
+
+pub fn rotate(config: &Path, a: &RotateArgs<'_>) -> Res<()> {
+    let RotateArgs { out, secret, slot, retire, app_id, .. } = *a;
+    let state = out.join(STATE);
+    let text = std::fs::read_to_string(&state)
+        .map_err(|e| format!("{}: {e} (the folder `apps init` wrote it to)", state.display()))?;
+    let mut saved: Saved = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", state.display()))?;
+    if retire {
+        rotate_saved(&mut saved, secret, slot, None, 0)?;
+        return rotate_write(&saved, out, secret, app_id, "retired the other slot's value");
+    }
+    let t = InstallToml::load(config)?;
+    let cf = Cf::from_env(&t.account)?;
+    rotate_with(&cf, &t, &mut saved, a)
+}
+
+/// `rotate`'s draw, into the store `apps init` used: `--store`, else the install's `graft-ops-<install>`, under the
+/// prefix `apps.json` records.
+fn rotate_with(cf: &Cf, t: &InstallToml, saved: &mut Saved, a: &RotateArgs<'_>) -> Res<()> {
+    let RotateArgs { out, secret, slot, app_id, .. } = *a;
+    let letter = match slot {
+        0 => 'A',
+        1 => 'B',
+        s => return Err(format!("--slot {s}: 0 (A) or 1 (B)")),
+    };
+    let name = format!("{}{}_{letter}", saved.secret_prefix, secret.slots_key());
+    let store = match a.store {
+        Some(s) => s.to_owned(),
+        None => cf.store(&format!("graft-ops-{}", t.install.to_ascii_lowercase()))?,
+    };
+    // Checked before the draw, so a refused slot writes nothing to the store.
+    rotate_saved(&mut saved.clone(), secret, slot, Some(""), 0)?;
+    let created = now().0;
+    let (value, listed) = match secret {
+        Rotated::McpClientSecret => {
+            let v = hex(&random::<20>());
+            let h = hex(&secret_hash(&v).0);
+            (v, h)
+        }
+        _ => {
+            let key = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).map_err(|e| format!("RSA keygen: {e}"))?;
+            let pem = key.to_pkcs8_pem(LineEnding::LF).map_err(|e| format!("PKCS#8: {e}"))?;
+            let der = key.to_public_key().to_public_key_der().map_err(|e| format!("SPKI: {e}"))?;
+            (pem.to_string(), hex(der.as_bytes()))
+        }
+    };
+    rotate_saved(saved, secret, slot, Some(&listed), created)?;
+    let comment = format!("graftyard apps rotate: {}'s {secret:?}, slot {letter}", secret.slug());
+    cf.put_secret(&store, &name, &value, &comment)?;
+    println!("  {name}: written to Secrets Store {store}; no copy kept");
+    rotate_write(saved, out, secret, app_id, &format!("staged slot {letter}"))?;
+    println!(
+        "bind both slots before the Rotate: \"slots\": {{\"{}\": [\"{}{}\", \"{}{}_B\"]}} in graft-ops' executor file{}",
+        secret.slots_key(),
+        saved.secret_prefix,
+        secret.slot_a(),
+        saved.secret_prefix,
+        secret.slots_key(),
+        if secret == Rotated::McpClientSecret { ", and graft-mcp's --client-secret-b" } else { "" }
+    );
+    Ok(())
+}
+
+/// Writes the `PutApp` for `secret`'s App from `saved`, then `apps.json`, so a lost request file is written again by
+/// `apps init --app-ids` from the same state.
+fn rotate_write(saved: &Saved, out: &Path, secret: Rotated, app_id: i64, did: &str) -> Res<()> {
+    let spec = APPS.iter().find(|a| a.slug == secret.slug()).expect("both Apps are in the table");
+    let s = saved.apps.iter().find(|a| a.slug == spec.slug).ok_or_else(|| format!("{STATE}: no {}", spec.slug))?;
+    let rec = record(spec, AppId(DbId(app_id)), &callback(saved), s)?;
+    let (keys, secrets) = (rec.keys.len(), rec.client_secrets.len());
+    let note = "Commit as the operator with `graftyard import send`: the record lists every value the App holds now.";
+    let req =
+        Planned::authz(AuthzOp::PutApp { record: Box::new(rec) }).request(&format!("PutApp ({})", spec.slug), note);
+    let path = out.join(ROTATE);
+    write_requests(&path, &[req])?;
+    std::fs::write(out.join(STATE), serde_json::to_string_pretty(saved).expect("json") + "\n")
+        .map_err(|e| format!("{STATE}: {e}"))?;
+    println!(
+        "{did}: wrote {} ({} lists {keys} keys and {secrets} client secrets); send it with `graftyard import send`",
+        path.display(),
+        spec.slug
     );
     Ok(())
 }
@@ -639,6 +891,131 @@ pub(crate) mod tests {
         assert!(graftyard_identity::appauth::verify_app_jwt(&jwt, m, now).is_err(), "not MCP's key");
         std::fs::remove_dir_all(&out).unwrap();
     }
+    /// M8-WP12, `apps rotate`: two full rotations of each secret through the leaders' own `decide`. Each staging writes
+    /// one secret, to the slot's name and nowhere else, and a `PutApp` that commits and lists the old value and the new;
+    /// each retire's `PutApp` lists only the new one. The probe `graft-ops` runs before its switch (`app_lists`'s rule: a
+    /// key whose public half, or a secret whose hash, the record lists) holds for the new value, and the old one stops
+    /// verifying once retired. A second staging before the retire refuses before it draws anything.
+    #[test]
+    fn rotate_stages_each_slot_in_turn_and_retire_takes_the_old_value_off() {
+        use graftyard_identity::AuthzRead as _;
+        use graftyard_identity::appauth::{client_secret_ok, sign_app_jwt, verify_app_jwt};
+        let opts = InitOpts { secret_prefix: "p-".into(), ..InitOpts::default() };
+        let (out, posted) = step_one(&opts);
+        let mut l = Leaders { names: BTreeMap::new(), authz: AuthzFold::new(install_account()) };
+        l.authz(&AuthzCmd {
+            cred: CredentialShard::NONE,
+            op: AuthzOp::Open { kind: AccountKind::Org, enterprise: None },
+        });
+        let claims: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(out.join(CLAIMS)).unwrap()).unwrap();
+        let ids: Vec<AppId> = claims
+            .iter()
+            .map(|r| match l.names(&serde_json::from_value(r["cmd"].clone()).unwrap()) {
+                NamesOut::App(id) => id,
+                o => panic!("{o:?}"),
+            })
+            .collect();
+        register(&out, &[ids[0].0.0, ids[1].0.0]).unwrap();
+        let reqs: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(out.join(REGISTER)).unwrap()).unwrap();
+        for r in &reqs {
+            match r["kind"].as_str().unwrap() {
+                "graftyard.authz.command" => l.authz(&serde_json::from_value(r["cmd"].clone()).unwrap()),
+                _ => {
+                    l.names(&serde_json::from_value(r["cmd"].clone()).unwrap());
+                }
+            }
+        }
+        let t = install();
+        let at = graftyard_types::Timestamp(now().0);
+        // Commits the request file's one PutApp, as `import send` does, and returns the App's record after it.
+        let commit = |l: &mut Leaders, app: AppId| {
+            let reqs: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(out.join(ROTATE)).unwrap()).unwrap();
+            assert_eq!(reqs.len(), 1);
+            let cmd: AuthzCmd = serde_json::from_value(reqs[0]["cmd"].clone()).unwrap();
+            assert!(matches!(cmd.op, AuthzOp::PutApp { .. }));
+            l.authz(&cmd);
+            l.authz.app(app).unwrap().clone()
+        };
+        // One staging against a Secrets Store stub that serves the slot's search and its POST: the value written.
+        let stage = |secret: Rotated, slot: u8, app: AppId| -> (String, String) {
+            let stored = Arc::new(Mutex::new(Vec::new()));
+            let log = stored.clone();
+            let (url, _rx) = serve(2, move |s| {
+                let ok = |r: Value| (200, json!({ "success": true, "result": r }).to_string());
+                if s.line.starts_with("GET") {
+                    return ok(json!([]));
+                }
+                let v: Value = serde_json::from_slice(&s.body).unwrap();
+                log.lock().unwrap().push((s.line.split(' ').nth(1).unwrap().to_string(), v[0].clone()));
+                ok(json!([{ "id": "x" }]))
+            });
+            let text = std::fs::read_to_string(out.join(STATE)).unwrap();
+            let mut saved: Saved = serde_json::from_str(&text).unwrap();
+            let a = RotateArgs { out: &out, secret, slot, retire: false, app_id: app.0.0, store: Some("st1") };
+            rotate_with(&Cf::with(&url, "be2a", "t"), &t, &mut saved, &a).unwrap();
+            let stored = stored.lock().unwrap().clone();
+            assert_eq!(stored.len(), 1, "one secret written");
+            (stored[0].1["name"].as_str().unwrap().into(), stored[0].1["value"].as_str().unwrap().into())
+        };
+        let retire = |secret: Rotated, slot: u8, app: AppId| {
+            let a = RotateArgs { out: &out, secret, slot, retire: true, app_id: app.0.0, store: None };
+            rotate(Path::new("/nonexistent/install.toml"), &a).unwrap();
+        };
+        let (mcp, insights) = (ids[0], ids[1]);
+        for (secret, app, a_name) in
+            [(Rotated::McpAppKey, mcp, "p-MCP_APP_KEY_A"), (Rotated::InsightsAppKey, insights, "p-INSIGHTS_APP_KEY_A")]
+        {
+            let jwt_ok = |rec: &AppRecord, pem: &str| {
+                verify_app_jwt(&sign_app_jwt(&RsaPrivateKey::from_pkcs8_pem(pem).unwrap(), app, at), rec, at).is_ok()
+            };
+            let mut old = posted[a_name].1.clone();
+            for (slot, name) in [(1, format!("{}_B", a_name.strip_suffix("_A").unwrap())), (0, a_name.to_string())] {
+                let (n, new) = stage(secret, slot, app);
+                assert_eq!(n, name);
+                let rec = commit(&mut l, app);
+                assert_eq!(rec.keys.len(), 2, "{secret:?} slot {slot}: both keys before the switch");
+                assert!(jwt_ok(&rec, &old) && jwt_ok(&rec, &new), "{secret:?} slot {slot}: either key verifies");
+                let file = std::fs::read_to_string(out.join(ROTATE)).unwrap();
+                for line in new.lines().filter(|l| !l.starts_with("-----")) {
+                    assert!(!file.contains(line), "a line of the new key in the request file");
+                }
+                // A second staging of the same slot refuses before any call (the stub is gone).
+                let text = std::fs::read_to_string(out.join(STATE)).unwrap();
+                let mut saved: Saved = serde_json::from_str(&text).unwrap();
+                let a = RotateArgs { out: &out, secret, slot, retire: false, app_id: app.0.0, store: Some("st1") };
+                assert!(rotate_with(&Cf::with("http://127.0.0.1:9", "be2a", "t"), &t, &mut saved, &a).is_err());
+                retire(secret, slot, app);
+                let rec = commit(&mut l, app);
+                assert_eq!(rec.keys.len(), 1, "{secret:?} slot {slot}: one key after the retire");
+                assert!(jwt_ok(&rec, &new) && !jwt_ok(&rec, &old), "{secret:?} slot {slot}: only the new key verifies");
+                let ids: Vec<i64> = l.authz.app(app).unwrap().keys.iter().map(|k| k.id.0).collect();
+                assert_eq!(ids, [if slot == 1 { 2 } else { 3 }], "a new key never reuses an id");
+                old = new;
+            }
+        }
+        // The client secret: the MCP record keeps its key through it, and the other App is untouched.
+        let mut old = posted["p-MCP_CLIENT_SECRET_A"].1.clone();
+        for (slot, name) in [(1, "p-MCP_CLIENT_SECRET_B"), (0, "p-MCP_CLIENT_SECRET_A")] {
+            let (n, new) = stage(Rotated::McpClientSecret, slot, mcp);
+            assert_eq!(n, name);
+            let rec = commit(&mut l, mcp);
+            assert!(client_secret_ok(&rec.client_secrets, &old) && client_secret_ok(&rec.client_secrets, &new));
+            retire(Rotated::McpClientSecret, slot, mcp);
+            let rec = commit(&mut l, mcp);
+            assert!(client_secret_ok(&rec.client_secrets, &new) && !client_secret_ok(&rec.client_secrets, &old));
+            assert_eq!((rec.client_secrets.len(), rec.keys.len()), (1, 1));
+            old = new;
+        }
+        assert!(l.authz.app(insights).unwrap().client_secrets.is_empty());
+        // A retire that would leave no value refuses, as does a client secret for graftyard-insights.
+        let text = std::fs::read_to_string(out.join(STATE)).unwrap();
+        let mut saved: Saved = serde_json::from_str(&text).unwrap();
+        assert!(rotate_saved(&mut saved.clone(), Rotated::McpAppKey, 1, None, 0).is_err());
+        assert!(rotate_saved(&mut saved, Rotated::McpAppKey, 2, Some("00"), 0).is_err());
+        assert!(Rotated::parse("SecretsWrapKey").is_err());
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+
     /// `--store`, `--secret-prefix` and `--mcp-origin`: the secrets go to the named store under the prefix, with no
     /// store lookup or create, and the registration's callback is the given origin's, not `mcp.<host>`'s.
     #[test]

@@ -14,7 +14,8 @@
 //!   App check, writes nothing for an unchanged row (200), and refuses a moved head (409), which a newer push's job
 //!   covers. The token is minted at the edge (`POST /app/installations/{id}/access_tokens`) under an App JWT signed
 //!   with the `INSIGHTS_APP_KEY_A` Secrets Store binding `graftyard apps init` stored in the install account (LF-11),
-//!   and kept until a minute before it expires. Then `ConsumerCursorCmd { Insights }` commits on this member.
+//!   or `_B` once the `Release` view's `InsightsAppKey` slot is 1 (`graftyard apps rotate`), and kept until a minute
+//!   before it expires. Then `ConsumerCursorCmd { Insights }` commits on this member.
 //! - **Off by default.** Runs only where the site variable `GRAFTYARD_INSIGHTS` is `1`, which a site day sets once
 //!   `FormatsEnable` enabled `REPO_FORMAT_INSIGHTS`, along with `GRAFTYARD_EDGE_ORIGIN`, the edge's origin. A
 //!   repository on which `graftyard-insights` is not installed moves its cursor with no call.
@@ -47,8 +48,9 @@ const BATCH: u64 = 100;
 const RETRY_MS: i64 = 5_000;
 /// A token is used until this long before it expires.
 const TOKEN_MARGIN_MS: u64 = 60_000;
-/// The App key's Secrets Store binding: `graftyard apps init`'s slot A name (`cli/src/apps.rs`, `INSIGHTS_APP_KEY`).
-const APP_KEY: &str = "INSIGHTS_APP_KEY_A";
+/// The App key's Secrets Store bindings: slot 0, `graftyard apps init`'s `INSIGHTS_APP_KEY_A`, and slot 1,
+/// `graftyard apps rotate`'s `INSIGHTS_APP_KEY_B` (`cli/src/apps.rs`).
+const APP_KEYS: [&str; 2] = ["INSIGHTS_APP_KEY_A", "INSIGHTS_APP_KEY_B"];
 /// One shard prediction or edge call waits at most this long [guess: `predict::PREDICT_WAIT_MS`, the shard's own].
 const CALL_WAIT: std::time::Duration = std::time::Duration::from_millis(predict::PREDICT_WAIT_MS + 5_000);
 
@@ -308,17 +310,30 @@ async fn token(env: &Env, origin: &str, app: AppId, inst: InstallationId) -> std
     Ok(t)
 }
 
-/// An App JWT for `app`, signed with the `INSIGHTS_APP_KEY_A` Secrets Store binding: PEM PKCS#8, as `graftyard apps
-/// init` writes it (`cli/src/apps.rs`), so the key lives in the install account and no agents account holds it.
+/// An App JWT for `app`, signed with the key in the `Release` view's slot of `InsightsAppKey` (`APP_KEYS`): PEM PKCS#8,
+/// as `graftyard apps init` and `apps rotate` write it (`cli/src/apps.rs`), so the key lives in the install account and
+/// no agents account holds it, and a `Rotate { InsightsAppKey, slot }` switch is signed under with no new version. A
+/// script with no anchor reads slot 0; one whose view holds no entry yet waits for the next round, since a guessed
+/// slot could sign with a key the App no longer lists (OPEN-QUESTIONS R45).
 async fn app_jwt(env: &Env, app: AppId, now: u64) -> std::result::Result<String, String> {
+    let slot = match crate::release::anchor(env) {
+        None => Some(0),
+        // `enabled`, read first on every round, refreshed the view.
+        Some(_) => graftyard_lookup::view::with(|r| {
+            (r.count() > 0).then(|| r.fold.slot(graftyard_release::SecretName::InsightsAppKey))
+        }),
+    };
+    let binding = *slot
+        .and_then(|s| APP_KEYS.get(usize::from(s)))
+        .ok_or("InsightsAppKey: no Release view yet, or a slot other than 0 or 1")?;
     let text = env
-        .secret_store(APP_KEY)
-        .map_err(|e| e.to_string())?
+        .secret_store(binding)
+        .map_err(|e| format!("{binding}: {e}"))?
         .get()
         .await
         .map_err(|e| e.to_string())?
-        .ok_or("INSIGHTS_APP_KEY_A is not set")?;
-    let key = graftyard_actions::oidc::parse_key(&text).map_err(|e| format!("INSIGHTS_APP_KEY_A: {e}"))?;
+        .ok_or_else(|| format!("{binding} is not set"))?;
+    let key = graftyard_actions::oidc::parse_key(&text).map_err(|e| format!("{binding}: {e}"))?;
     Ok(graftyard_identity::appauth::sign_app_jwt(&key, app, graftyard_types::Timestamp(now)))
 }
 
