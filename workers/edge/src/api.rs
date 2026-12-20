@@ -4484,7 +4484,7 @@ async fn write_file(
 /// Object `sha` as the network's git cache holds it (`/ui/object`, disk first): its type and raw bytes, a tree as its
 /// listing, and with `tree` the tree of a commit `sha` names. `Ok(None)` when the cache does not hold it once caught
 /// up, and `Ok(Err(()))` when the cache refuses it 422: a blob over its limit, or a tree read of a blob or a tag.
-async fn git_object(
+pub(crate) async fn git_object(
     c: &Ctx<'_>,
     rd: &Read,
     sha: graftyard_git::refs::ObjectId,

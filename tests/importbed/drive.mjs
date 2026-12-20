@@ -616,6 +616,21 @@ check("control: the push adds exactly one push delivery (with the comment's and 
   JSON.stringify(evs) === JSON.stringify(["issue_comment", "issues", "push"]),
   { deliveries: evs });
 
+// F62: the branches page's rows on the edge's own wasm. After the control push main is one past the merge c3; `idea`
+// (#7, open) is c3 and one commit, `fix` (#3, merged) is the merge's second parent. Each row's ahead and behind are the
+// git cache's compare against main, its author the tip commit's.
+const bs = await api("GET", `${EDGE}/_t/ui/repos/${SRC}/branch-summaries`, "m7yc");
+const row = (n) => (Array.isArray(bs.body) ? bs.body.find((b) => b.name === n) : undefined);
+const brief = (b) => b && [b.ahead, b.behind, b.default, b.protected, b.pull?.number ?? null, b.pull?.state ?? null,
+  b.sha === (b.name === "main" ? st.pushed : b.sha), b.author?.name !== "" && /^\d{4}-/.test(b.updated_at)];
+const rows = Object.fromEntries(["main", "fix", "idea"].map((n) => [n, brief(row(n))]));
+check("F62: branch-summaries counts each branch against main, with its tip's author and its pull request",
+  bs.status === 200 && bs.body.length === 3 && JSON.stringify(rows) === JSON.stringify({
+    main: [0, 0, true, true, null, null, true, true],
+    fix: [0, 2, false, false, 3, "merged", true, true],
+    idea: [1, 1, false, false, 7, "open", true, true],
+  }), { status: bs.status, rows });
+
 // The `rest:migrations` round trip, where the edge serves it.
 const list = await api("GET", "/orgs/m7yo/migrations", "m7yc");
 if (list.status === 404) {

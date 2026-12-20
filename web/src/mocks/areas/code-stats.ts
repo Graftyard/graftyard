@@ -1,11 +1,9 @@
 import type { Schemas } from "@/api/client";
-import type { TrafficPoint } from "@/areas/code/ui-api";
-import { sha, type Repository, type SimpleUser } from "../world";
+import type { Repository, SimpleUser } from "../world";
 import { blob, commitFiles, history, type CodeRepo, type Commit } from "./code-db";
 
 // Statistics derived from the commit graph on the default branch, as GHES computes them
-// for /languages, /contributors, and /stats/*. Traffic has no git source, so it is a
-// seeded series scaled by the repository's stars.
+// for /languages, /contributors, and /stats/*.
 
 const LANGUAGE: [RegExp, string][] = [
   [/\.rs$/, "Rust"],
@@ -139,39 +137,4 @@ export function punchCard(code: CodeRepo, tip: Commit): Schemas["code-frequency-
     for (let hour = 0; hour < 24; hour++) out.push([day, hour, grid.get(`${day}:${hour}`) ?? 0]);
   }
   return out;
-}
-
-const noise = (seed: string) => parseInt(sha(seed).slice(0, 6), 16) / 0xffffff;
-
-// The last 14 days, or the last 14 weeks folded from them, as GHES's traffic API reports.
-export function traffic(repo: Repository, kind: "views" | "clones", per: "day" | "week") {
-  const base = (kind === "views" ? 42 : 9) * (repo.stargazers_count / 100);
-  const days = Array.from({ length: per === "week" ? 98 : 14 }, (_, i) => {
-    const t = NOW - (per === "week" ? 97 - i : 13 - i) * 86400_000;
-    const d = new Date(t);
-    const weekend = d.getUTCDay() === 0 || d.getUTCDay() === 6;
-    const count = Math.round(
-      base * (weekend ? 0.45 : 1) * (0.6 + noise(`${repo.full_name}:${kind}:${i}:${per}`) * 0.9),
-    );
-    const timestamp = `${d.toISOString().slice(0, 10)}T00:00:00Z`;
-    return {
-      timestamp,
-      count,
-      uniques: Math.max(1, Math.round(count * (kind === "views" ? 0.31 : 0.55))),
-    };
-  });
-  const points: TrafficPoint[] =
-    per === "day"
-      ? days
-      : Array.from({ length: 14 }, (_, w) => {
-          const slice = days.slice(w * 7, w * 7 + 7);
-          return {
-            timestamp: slice[0].timestamp,
-            count: slice.reduce((n, p) => n + p.count, 0),
-            uniques: Math.round(slice.reduce((n, p) => n + p.uniques, 0) * 0.7),
-          };
-        });
-  const count = points.reduce((n, p) => n + p.count, 0);
-  const uniques = Math.round(points.reduce((n, p) => n + p.uniques, 0) * 0.62);
-  return { points, totals: { count, uniques } };
 }

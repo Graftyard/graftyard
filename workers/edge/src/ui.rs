@@ -404,6 +404,7 @@ async fn repo_get(
             | ["tree-commits", _, ..]
             | ["blame", _, _, ..]
             | ["readme"]
+            | ["branch-summaries"]
             | ["pulls", _, "files" | "commits" | "events" | "threads" | "merge-requirements" | "viewed"]
     ) {
         return Ok(Reply::not_found());
@@ -414,6 +415,30 @@ async fn repo_get(
     };
     let v = rd.view(host);
     Ok(match tail {
+        ["branch-summaries"] => {
+            // Each branch's compare against the default branch's tip and its tip commit, read at once; a read the
+            // cache does not answer leaves that branch's counts 0 and its author empty.
+            let (tips, def) = graftyard_api::ui::branch_tips(&v);
+            let compares = tips.iter().map(|(_, sha)| async {
+                match def {
+                    Some(d) => shard_json(c, &rd, "compare", &[("base", d.hex()), ("head", sha.hex())]).await.ok(),
+                    None => None,
+                }
+            });
+            let raws = tips.iter().map(|(_, sha)| async {
+                match crate::api::git_object(c, &rd, *sha, false, false).await {
+                    Ok(Ok(Some(o))) if o.kind == "commit" => Some(o.bytes),
+                    _ => None,
+                }
+            });
+            let (compares, raws) = futures_util::future::join(
+                futures_util::future::join_all(compares),
+                futures_util::future::join_all(raws),
+            )
+            .await;
+            let compares: Vec<Value> = compares.into_iter().map(Option::unwrap_or_default).collect();
+            graftyard_api::ui::branch_summaries(&v, &tips, &compares, &raws)
+        }
         ["pulls", n, "viewed"] => match graftyard_api::ui::pull_shas(&v, n) {
             Some(_) => Reply::json(200, json!({ "paths": [] })),
             None => Reply::not_found(),

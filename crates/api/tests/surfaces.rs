@@ -1687,6 +1687,71 @@ fn rest_pull_commits_lists_a_two_commit_pull_request_oldest_first() {
     assert!(link.contains("/pulls/2/commits?") && link.contains("page=2"), "{link}");
 }
 
+/// F62: `branch-summaries` from the fold and the git cache's reads: each branch's ahead and behind from its compare,
+/// its author and date from its tip commit, `protected` from the branch rules, the tip's combined status from its
+/// latest status per context, and the newest pull request from it. Newest tip first; a branch the cache did not
+/// answer counts 0 and has no author.
+#[test]
+fn branch_summaries_join_the_fold_with_the_git_cache_s_compares_and_tips() {
+    use graftyard_api::ui::{branch_summaries, branch_tips};
+    let mut c = seeded();
+    c.push("refs/heads/gone", oid(7));
+    c.commit(WRITER, status(14, 1, "deploy", StatusState::Failure)).unwrap();
+    c.commit(WRITER, status(15, 1, "build", StatusState::Success)).unwrap();
+    let (h, dir) = (host(), Dir::new(WRITER));
+    let r = c.repo(0, &h, &dir);
+    let (tips, def) = branch_tips(&r);
+    assert_eq!(def, Some(oid(1)), "compared against main's tip");
+    let names: Vec<&str> = tips.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["f", "gone", "main"], "name order, as the edge reads them");
+    let raw = |at: u64, who: &str| {
+        format!(
+            "tree {}\nauthor {who} <x@example.com> {at} +0000\ncommitter C <c@example.com> 1 +0000\n\nm\n",
+            oid(30).hex()
+        )
+        .into_bytes()
+    };
+    let compares = [json!({ "ahead_by": 2, "behind_by": 5 }), Value::Null, json!({ "ahead_by": 0, "behind_by": 0 })];
+    let raws = [Some(raw(1_700_000_100, "Fay")), None, Some(raw(1_700_000_000, "Mo"))];
+    let got = branch_summaries(&r, &tips, &compares, &raws);
+    assert_eq!(got.status, 200);
+    let rows = got.value().as_array().unwrap().clone();
+    let pick = |v: &Value| {
+        (
+            v["name"].clone(),
+            v["ahead"].clone(),
+            v["behind"].clone(),
+            v["author"]["name"].clone(),
+            v["updated_at"].clone(),
+        )
+    };
+    assert_eq!(
+        rows.iter().map(pick).collect::<Vec<_>>(),
+        [
+            (json!("f"), json!(2), json!(5), json!("Fay"), json!("2023-11-14T22:15:00Z")),
+            (json!("main"), json!(0), json!(0), json!("Mo"), json!("2023-11-14T22:13:20Z")),
+            (json!("gone"), json!(0), json!(0), json!(""), json!("")),
+        ],
+        "newest tip first; the unanswered branch last, with no counts or author"
+    );
+    let by = |n: &str| rows.iter().find(|v| v["name"] == n).unwrap().clone();
+    let (f, main) = (by("f"), by("main"));
+    assert_eq!(
+        (&main["default"], &main["protected"]),
+        (&json!(true), &json!(true)),
+        "main is the default and protected"
+    );
+    assert_eq!((&f["default"], &f["protected"]), (&json!(false), &json!(false)));
+    assert_eq!(f["pull"], json!({ "number": 2, "state": "open" }), "f is pull request #2's head");
+    assert_eq!(main["pull"], Value::Null);
+    // f's tip has jenkins pending then success: its latest is success. main's has a failure beside a success.
+    assert_eq!(
+        (&f["status"], &main["status"], &by("gone")["status"]),
+        (&json!("success"), &json!("failure"), &Value::Null)
+    );
+    assert_eq!(f["sha"], json!(oid(2).hex()));
+}
+
 /// F264's note: a repository with no `RepoSettings` row (made without settings) names REST's default branch on
 /// GraphQL too, so Renovate does not read it as empty; a row's own default branch wins once written.
 #[test]

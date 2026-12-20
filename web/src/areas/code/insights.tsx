@@ -7,8 +7,6 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Line,
-  LineChart,
   Scatter,
   ScatterChart,
   XAxis,
@@ -28,21 +26,16 @@ import {
 } from "@/components/ui/chart";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
-  clonesQuery,
   codeFrequencyQuery,
   commitActivityQuery,
   commitsQuery,
   contributorStatsQuery,
   participationQuery,
-  popularPathsQuery,
   punchCardQuery,
-  referrersQuery,
-  viewsQuery,
 } from "./queries";
 import { firstLine, short, type Repo } from "./refs";
 
-// The Insights pages: one chart per GHES statistics endpoint, plus traffic from the
-// private API. Each panel is its own Region.
+// The Insights pages: one chart per GHES statistics endpoint. Each panel is its own Region.
 
 const theme = (light: string, dark: string) => ({ theme: { light, dark } });
 const BLUE = theme("#0969da", "#58a6ff");
@@ -423,156 +416,6 @@ export function PunchCard({ owner, repo }: Repo) {
           <Scatter data={rows} fill="var(--color-commits)" />
         </ScatterChart>
       </ChartContainer>
-    </Panel>
-  );
-}
-
-// ---- Traffic ----
-
-export function Traffic({ owner, repo, per }: Repo & { per: "day" | "week" }) {
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="grid gap-4 md:grid-cols-2">
-        <Region name="views" rows={4}>
-          <Views owner={owner} repo={repo} per={per} />
-        </Region>
-        <Region name="clones" rows={4}>
-          <Clones owner={owner} repo={repo} per={per} />
-        </Region>
-      </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        <Region name="referrers" rows={4}>
-          <Referrers owner={owner} repo={repo} />
-        </Region>
-        <Region name="popular content" rows={4}>
-          <PopularPaths owner={owner} repo={repo} />
-        </Region>
-      </div>
-    </div>
-  );
-}
-
-const pointLabel = (ts: string) =>
-  new Date(ts).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
-
-function TrafficChart({
-  points,
-  title,
-  count,
-  uniques,
-}: {
-  points: { timestamp: string; count: number; uniques: number }[];
-  title: string;
-  count: number;
-  uniques: number;
-}) {
-  const config = {
-    count: { label: "Total", ...GREEN },
-    uniques: { label: "Unique", ...BLUE },
-  } satisfies ChartConfig;
-  return (
-    <Panel
-      title={title}
-      actions={
-        <span className="text-xs">
-          <strong>{count}</strong> total · <strong>{uniques}</strong> unique
-        </span>
-      }
-    >
-      <ChartContainer config={config} className="aspect-auto h-44 w-full">
-        <LineChart
-          data={points.map((p) => ({ ...p, label: pointLabel(p.timestamp) }))}
-          margin={{ left: -20, top: 8 }}
-        >
-          <CartesianGrid vertical={false} />
-          <XAxis tick={TICK} dataKey="label" tickLine={false} axisLine={false} minTickGap={24} />
-          <YAxis
-            tick={TICK}
-            allowDecimals={false}
-            tickLine={false}
-            axisLine={false}
-            domain={NICE}
-            interval={0}
-          />
-          <ChartTooltip content={<ChartTooltipContent />} />
-          <ChartLegend content={<ChartLegendContent />} />
-          <Line dataKey="count" stroke="var(--color-count)" strokeWidth={2} dot={false} />
-          <Line dataKey="uniques" stroke="var(--color-uniques)" strokeWidth={2} dot={false} />
-        </LineChart>
-      </ChartContainer>
-    </Panel>
-  );
-}
-
-function Views({ owner, repo, per }: Repo & { per: "day" | "week" }) {
-  const { data } = useSuspenseQuery(viewsQuery({ owner, repo, per }));
-  return (
-    <TrafficChart title="Views" points={data.views} count={data.count} uniques={data.uniques} />
-  );
-}
-
-function Clones({ owner, repo, per }: Repo & { per: "day" | "week" }) {
-  const { data } = useSuspenseQuery(clonesQuery({ owner, repo, per }));
-  return (
-    <TrafficChart
-      title="Git clones"
-      points={data.clones}
-      count={data.count}
-      uniques={data.uniques}
-    />
-  );
-}
-
-function Referrers({ owner, repo }: Repo) {
-  const { data } = useSuspenseQuery(referrersQuery({ owner, repo }));
-  return (
-    <Panel title="Referring sites" flush>
-      <table className="w-full text-sm" data-testid="referrers">
-        <thead className="text-muted-foreground border-b text-xs">
-          <tr>
-            <th className="px-3 py-1.5 text-left font-medium">Site</th>
-            <th className="px-3 py-1.5 text-right font-medium">Views</th>
-            <th className="px-3 py-1.5 text-right font-medium">Unique</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y">
-          {data.map((r) => (
-            <tr key={r.referrer}>
-              <td className="px-3 py-1.5">{r.referrer}</td>
-              <td className="px-3 py-1.5 text-right tabular-nums">{r.count}</td>
-              <td className="px-3 py-1.5 text-right tabular-nums">{r.uniques}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Panel>
-  );
-}
-
-function PopularPaths({ owner, repo }: Repo) {
-  const { data } = useSuspenseQuery(popularPathsQuery({ owner, repo }));
-  return (
-    <Panel title="Popular content" flush>
-      <table className="w-full table-fixed text-sm" data-testid="popular-paths">
-        <thead className="text-muted-foreground border-b text-xs">
-          <tr>
-            <th className="px-3 py-1.5 text-left font-medium">Content</th>
-            <th className="w-16 px-3 py-1.5 text-right font-medium">Views</th>
-            <th className="w-16 px-3 py-1.5 text-right font-medium">Unique</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y">
-          {data.map((p) => (
-            <tr key={p.path}>
-              <td className="truncate px-3 py-1.5" title={p.path}>
-                {p.title}
-              </td>
-              <td className="px-3 py-1.5 text-right tabular-nums">{p.count}</td>
-              <td className="px-3 py-1.5 text-right tabular-nums">{p.uniques}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </Panel>
   );
 }

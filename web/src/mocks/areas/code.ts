@@ -43,7 +43,6 @@ import {
   languages,
   participation,
   punchCard,
-  traffic,
 } from "./code-stats";
 
 // The code browser's handlers: contents, git objects, commits, refs, statuses, and stats,
@@ -829,69 +828,5 @@ export const handlers = [
       };
     });
     return response(200).json(list.sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
-  }),
-
-  ui.get("/repos/{owner}/{repo}/traffic/views", async ({ params, query, response }) => {
-    const fault = await gate("code-traffic");
-    if (fault) return response.untyped(fault);
-    const r = codeRepo(params.owner, params.repo);
-    if (!r) return response.untyped(notFound());
-    const points = traffic(r.repo, "views", query.get("per") === "week" ? "week" : "day");
-    return response(200).json({ ...points.totals, views: points.points });
-  }),
-
-  ui.get("/repos/{owner}/{repo}/traffic/clones", async ({ params, query, response }) => {
-    const fault = await gate("code-traffic");
-    if (fault) return response.untyped(fault);
-    const r = codeRepo(params.owner, params.repo);
-    if (!r) return response.untyped(notFound());
-    const points = traffic(r.repo, "clones", query.get("per") === "week" ? "week" : "day");
-    return response(200).json({ ...points.totals, clones: points.points });
-  }),
-
-  ui.get("/repos/{owner}/{repo}/traffic/popular/referrers", async ({ params, response }) => {
-    const fault = await gate("code-traffic");
-    if (fault) return response.untyped(fault);
-    const r = codeRepo(params.owner, params.repo);
-    if (!r) return response.untyped(notFound());
-    // Shares of the same 14 days the views chart counts, so no table outnumbers it.
-    const { totals } = traffic(r.repo, "views", "day");
-    return response(200).json(
-      [
-        ["ghes.graftyard.test", 0.34],
-        ["graftyard.dev", 0.19],
-        ["chat.graftyard.test", 0.08],
-        ["search.graftyard.test", 0.05],
-        ["Bing", 0.01],
-      ].map(([referrer, share]) => ({
-        referrer: String(referrer),
-        count: Math.round(totals.count * Number(share)),
-        uniques: Math.max(1, Math.round(totals.uniques * Number(share))),
-      })),
-    );
-  }),
-
-  ui.get("/repos/{owner}/{repo}/traffic/popular/paths", async ({ params, response }) => {
-    const fault = await gate("code-traffic");
-    if (fault) return response.untyped(fault);
-    const r = codeRepo(params.owner, params.repo);
-    const c = r && at(r.code, null, r.repo.default_branch ?? "main");
-    if (!r) return response.untyped(notFound());
-    const files = c
-      ? [...c.files.keys()].filter((p) => /\.(rs|md|ts|tsx|toml)$/.test(p)).slice(0, 6)
-      : [];
-    const { totals } = traffic(r.repo, "views", "day");
-    const share = (f: number) => ({
-      count: Math.round(totals.count * f),
-      uniques: Math.max(1, Math.round(totals.uniques * f * 1.2)),
-    });
-    return response(200).json([
-      { path: `/${r.repo.full_name}`, title: r.repo.full_name, ...share(0.42) },
-      ...files.map((p, i) => ({
-        path: `/${r.repo.full_name}/blob/main/${p}`,
-        title: `${p} at main`,
-        ...share(0.12 - i * 0.017),
-      })),
-    ]);
   }),
 ];

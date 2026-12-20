@@ -176,6 +176,82 @@ pub fn merge_requirements(r: &Repo<'_>, n: &str, behind_by: u32) -> Reply {
     )
 }
 
+/// The most branches `branch-summaries` lists [guess: each costs the edge one compare and one object read on the git
+/// cache, so a page stays well under the Workers subrequest limit]. A repository with more lists the first in name
+/// order; REST's `branches` lists them all.
+pub const BRANCHES_MAX: usize = 100;
+
+/// The branches `branch-summaries` lists, in name order and at most `BRANCHES_MAX`, each with its tip, and the
+/// default branch's tip, which each branch is compared against.
+pub fn branch_tips(r: &Repo<'_>) -> (Vec<(String, ObjectId)>, Option<ObjectId>) {
+    let mut all = crate::rest::refs_under(r, "refs/heads/");
+    all.truncate(BRANCHES_MAX);
+    (all, crate::contents::at(r, "").map(|(_, sha)| sha))
+}
+
+/// `GET branch-summaries`: the branches page's rows, from the fold and, per branch of `tips`, the git cache's compare
+/// against the default branch's tip (`ahead_by`, `behind_by`) and the tip's raw commit (its author and date). A
+/// branch the cache did not answer counts 0 ahead and behind, with an empty author. `status` is the tip's combined
+/// status from the latest status per context (`failure` over `pending` over `success`), `null` with none; `pull` is
+/// the newest pull request from the branch in this repository. Newest tip first.
+pub fn branch_summaries(
+    r: &Repo<'_>,
+    tips: &[(String, ObjectId)],
+    compares: &[Value],
+    raws: &[Option<Vec<u8>>],
+) -> Reply {
+    use graftyard_git::issues::StatusState as S;
+    let def = crate::contents::at(r, "").map(|(name, _)| name);
+    let mut pulls: std::collections::BTreeMap<String, (u32, &'static str)> = Default::default();
+    for n in r.numbers(graftyard_git::issues::IssueKind::PullRequest, crate::view::StateFilter::All) {
+        let Some(it) = r.item(n) else { continue };
+        let (p, head) = it.pull.as_ref().expect("a pull request");
+        if p.head.repo != r.at.id {
+            continue;
+        }
+        let state = match head.state {
+            PrState::Open { draft: true } => "draft",
+            PrState::Open { draft: false } => "open",
+            PrState::Merged { .. } => "merged",
+            PrState::Closed { .. } => "closed",
+        };
+        let b = p.head.branch.display();
+        // `numbers` is newest first, so the first kept per branch is its newest.
+        pulls.entry(b.strip_prefix("refs/heads/").unwrap_or(&b).to_owned()).or_insert((n.0, state));
+    }
+    let mut out: Vec<(String, Value)> = tips
+        .iter()
+        .enumerate()
+        .map(|(i, (name, sha))| {
+            let c = compares.get(i).unwrap_or(&Value::Null);
+            let n = |k: &str| c[k].as_u64().unwrap_or(0);
+            let commit = raws.get(i).and_then(Option::as_deref).and_then(crate::rest::parse_commit);
+            let (author, date) = match &commit {
+                Some(c) => (c.author["name"].clone(), c.author["date"].as_str().unwrap_or_default().to_owned()),
+                None => (json!(""), String::new()),
+            };
+            let latest = crate::gql::latest_statuses(r, sha);
+            let status = match () {
+                _ if latest.is_empty() => Value::Null,
+                _ if latest.iter().any(|s| matches!(s.rec.state, S::Error | S::Failure)) => json!("failure"),
+                _ if latest.iter().any(|s| s.rec.state == S::Pending) => json!("pending"),
+                _ => json!("success"),
+            };
+            let full = graftyard_git::refs::RefName::parse(format!("refs/heads/{name}").as_bytes()).ok();
+            let protected = full.is_some_and(|f| !r.protections(&f).is_empty());
+            let pull = pulls.get(name).map_or(Value::Null, |(n, s)| json!({ "number": n, "state": s }));
+            let row = json!({
+                "name": name, "sha": sha.hex(), "ahead": n("ahead_by"), "behind": n("behind_by"), "updated_at": date,
+                "author": { "login": null, "name": author, "avatar_url": null },
+                "protected": protected, "default": def.as_deref() == Some(name.as_str()), "status": status, "pull": pull,
+            });
+            (date, row)
+        })
+        .collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    Reply::json(200, Value::Array(out.into_iter().map(|(_, v)| v).collect()))
+}
+
 /// The base tip and head of pull request `n`, which the shard's diff, compare, and commits read.
 pub fn pull_shas(r: &Repo<'_>, n: &str) -> Option<(ObjectId, ObjectId)> {
     let it = pull(r, n)?;

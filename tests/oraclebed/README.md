@@ -62,6 +62,9 @@ The same steps ran hosted on graft-m3f through `ssh.graftyard.dev` (`tests/m8/ho
 - **Not fixed, outside M8-WP4.** The web app's `/_t/ui/repos/{o}/{r}/readme` reads the default branch from the
   settings row alone, so a repository created without one (the bed's seed) answers 404 there while REST's readme
   answers from `main`.
+- **Harness, fixed (2026-12-20).** `t/` sometimes counted 412: t5702 #60 ends its output with a pkt-line flush and no
+  newline, so git's result line read `0000ok 60 - ...` and `report.py` skipped it. A result found mid-line now counts
+  when it is the next test's number; the run that read 412 reads 413 with the same 14 fails.
 - **Harness, fixed here.** The conformance front's mirror git did not trust a local CA, since git's test-lib unsets
   `GIT_SSL_CAINFO`. It now takes `SSL_CERT_FILE`. The slots must be public because git's tests clone anonymously.
   `CONFORMANCE_ADMIN_TOKEN` lets the front set a slot's default branch to its server repository's HEAD, which t5812's

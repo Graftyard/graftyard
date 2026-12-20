@@ -2,8 +2,7 @@ import createClient from "openapi-fetch";
 import { waitForMocks } from "@/api/client";
 
 // The private /_t/ui API: what the git cache computes and GHES REST does not serve
-// (design/SHARED.md, "Frontend and native app"). Traffic lives here too, because the
-// GHES 3.22 description has no traffic operations. Paths follow openapi-typescript's
+// (design/SHARED.md, "Frontend and native app"). Paths follow openapi-typescript's
 // shape so openapi-fetch and openapi-msw type both ends.
 
 export type CommitAuthor = { login: string | null; name: string; avatar_url: string | null };
@@ -60,12 +59,6 @@ export type BranchSummary = {
 // A directory's README, decoded (GET /repos/{owner}/{repo}/readme answers base64).
 export type Readme = { name: string; path: string; sha: string; size: number; text: string };
 
-export type TrafficPoint = { timestamp: string; count: number; uniques: number };
-export type ViewTraffic = { count: number; uniques: number; views: TrafficPoint[] };
-export type CloneTraffic = { count: number; uniques: number; clones: TrafficPoint[] };
-export type Referrer = { referrer: string; count: number; uniques: number };
-export type PopularPath = { path: string; title: string; count: number; uniques: number };
-
 type Basic = { message: string; status: string };
 type Repo = { owner: string; repo: string };
 type Json<T> = { headers: Record<string, unknown>; content: { "application/json": T } };
@@ -91,14 +84,6 @@ export type UiPaths = {
   } & Unused;
   "/repos/{owner}/{repo}/readme": { get: Get<Repo, Readme, { ref?: string }> } & Unused;
   "/repos/{owner}/{repo}/branch-summaries": { get: Get<Repo, BranchSummary[]> } & Unused;
-  "/repos/{owner}/{repo}/traffic/views": {
-    get: Get<Repo, ViewTraffic, { per?: "day" | "week" }>;
-  } & Unused;
-  "/repos/{owner}/{repo}/traffic/clones": {
-    get: Get<Repo, CloneTraffic, { per?: "day" | "week" }>;
-  } & Unused;
-  "/repos/{owner}/{repo}/traffic/popular/referrers": { get: Get<Repo, Referrer[]> } & Unused;
-  "/repos/{owner}/{repo}/traffic/popular/paths": { get: Get<Repo, PopularPath[]> } & Unused;
 };
 
 export const UI_BASE = "/_t/ui";

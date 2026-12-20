@@ -31,6 +31,9 @@ if os.path.exists(os.path.join(out, "events.tsv")):
             events[(version, script, test)].append((kind, method, uri, status, detail))
 
 TAP = re.compile(r"^(ok|not ok) (\d+)(?: -| #) ?(.*)$")
+# A test whose output does not end in a newline glues git's result line to it (t5702 #60 prints a pkt-line flush,
+# so its line reads "0000ok 60 - ..."). A result found mid-line counts only when it is the next test's number.
+TAP_GLUED = re.compile(r"(ok|not ok) (\d+)(?: -| #) ?(.*)$")
 rows = []
 for path in sorted(glob.glob(os.path.join(out, "*-t*.out"))):
     version, script = os.path.basename(path)[:-4].split("-", 1)
@@ -39,11 +42,15 @@ for path in sorted(glob.glob(os.path.join(out, "*-t*.out"))):
     if m:
         rows.append((version, script, "-", "(whole script)", "skip", m.group(1)))
         continue
+    last = 0
     for line in text.splitlines():
         m = TAP.match(line)
         if not m:
-            continue
+            m = TAP_GLUED.search(line)
+            if not m or int(m.group(2)) != last + 1:
+                continue
         ok, n, title = m.group(1), m.group(2), m.group(3)
+        last = int(n)
         evs = events.get((version, script, n), [])
         if ok == "ok" and title.startswith("skip "):
             reason = re.search(r"\((.*)\)\s*$", title)
