@@ -8,7 +8,9 @@
 # Before the feed's first round the bed also plants one object of a repository chain whose two entries name stored
 # packs, with the packs and their `Committed` markers in site 0's bucket: one pack's bytes are the entry's (9 MiB, two
 # of the vault's upload parts), the other's are not. Two more entries promote both into the first pack and archive
-# entry 1 whole and entry 2 stripped (F418), so the chain's cursor reaches 4. The round folds it in as an object written before its state.
+# entry 1 whole and entry 2 stripped (F418), and four more are a month-old GC run (F232) that pushed a third pack
+# (planted in site 0) and consumed one no bucket holds, so the chain's cursor reaches 8 and the first pass probes both
+# replaced packs: the consumed one gone, the pushed one served. The round folds it in as an object written before its state.
 #
 # Each `/_cron` is one vault minute as its two Cron Triggers run it (`decisions/DECISIONS.md`, `vault-copy-cron`): the
 # feed's `* * * * *`, then the copies' `*/1 * * * *`, then the feed's again, so the copies' work reaches `state/vault`
@@ -111,18 +113,19 @@ for _ in $(seq 120); do grep -q "Ready on" "$B/dev.log" && break; sleep 1; done
 F="http://127.0.0.1:$P"
 u() { curl -s -m 120 "$@"; }
 plant() { u -X POST --data-binary "@$1" "$F/_put?b=$2&key=$3${4:+&meta=$4}" -o /dev/null; }
-read -r OBJ GOODK GOODM GOODMETA BADK BADM BADMETA CHAIN < <(python3 - "$B/fx/plant.json" <<'PY'
+read -r OBJ GOODK GOODM GOODMETA BADK BADM BADMETA CHAIN PUSHK PUSHM PUSHMETA < <(python3 - "$B/fx/plant.json" <<'PY'
 import json, sys, urllib.parse
 p = json.load(open(sys.argv[1]))
 m = lambda x: urllib.parse.quote(json.dumps(x["meta"]))
 print(p["object"], p["good"]["pack"], p["good"]["marker"], m(p["good"]), p["bad"]["pack"], p["bad"]["marker"], m(p["bad"]),
-      p["chain"])
+      p["chain"], p["pushed"]["pack"], p["pushed"]["marker"], m(p["pushed"]))
 PY
 )
 : >"$B/empty"
 plant "$B/fx/object.bin" EXPORT "$OBJ"
 plant "$B/fx/good.pack" SITE0 "$GOODK"; plant "$B/empty" SITE0 "$GOODM" "$GOODMETA"
 plant "$B/fx/bad.pack" SITE0 "$BADK"; plant "$B/empty" SITE0 "$BADM" "$BADMETA"
+plant "$B/fx/pushed.pack" SITE0 "$PUSHK"; plant "$B/empty" SITE0 "$PUSHM" "$PUSHMETA"
 ok=1
 # The feed: a leader-led chain commits and reports; the cron's round writes its object.
 d=$(u "$F/_site/drive?chain=repo:900001"); echo "drive: $d"
@@ -153,6 +156,14 @@ st = v.get("state") or {}
 check(st.get("missed") == 1, f"one copy counted missed (got {st.get('missed')})")
 cur = st.get("feed", {}).get("cursors", {})
 check(cur.get(p["chain"]) == p["index"] and cur.get("repo:900001", 0) >= 2, f"cursors {cur}")
+if label == "pass1":
+    # F232: the month-old GC run's replaced packs are candidates past their keep, each probed in this pass. The one it
+    # consumed answers 404, so its gone clock starts; the pushed one it covered is still served, so its clock waits.
+    gc = st.get("gc", {})
+    gone, pushed = gc.get(p["gone"], {}), gc.get(p["pushed"]["pack"], {})
+    check(gone.get("probed") and gone.get("gone") == gone.get("probed") and pushed.get("probed") and
+          pushed.get("gone") is None and keys.get(p["pushed"]["pack"], {}).get("sha256") == p["pushed"]["sha256"],
+          f"F232: the GC run's consumed pack probed gone ({gone}), its covered push probed served ({pushed})")
 check(all(k.startswith(("feed/", "entries/", "snapshot/", "pack/", "state/")) for k in keys),
       "every key is under a locked prefix or state/")
 open(f"{b}/vault-{label}.json", "w").write(json.dumps(v))

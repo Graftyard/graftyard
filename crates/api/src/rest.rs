@@ -1867,11 +1867,14 @@ impl IssueFilter {
             && self.creator.is_none_or(|c| c.is_some() && c == row.author)
             && self.assignee.is_none_or(|w| want(w, &r.assignees_of(n)))
             && self.milestone.is_none_or(|w| want(w, graftyard_git::tiers::issue_milestone(r.meta, n).as_slice()))
-            && self
-                .mentioned
-                .as_deref()
-                .is_none_or(|l| mentions(&row.body, l) || r.comments_of(n).iter().any(|(_, c)| mentions(&c.body, l)))
+            && self.mentioned.as_deref().is_none_or(|l| mentioned(r, n, &row.body, l))
     }
+}
+
+/// Whether issue `n`, whose body is `body`, mentions `login` (lowercase) in its body or a comment: REST's and
+/// GraphQL's `mentioned` filter.
+pub(crate) fn mentioned(r: &Repo<'_>, n: IssueNumber, body: &str, login: &str) -> bool {
+    mentions(body, login) || r.comments_of(n).iter().any(|(_, c)| mentions(&c.body, login))
 }
 
 /// Whether `text` mentions `login` (lowercase) as GitHub writes one: `@login`, not inside a word or an email address,

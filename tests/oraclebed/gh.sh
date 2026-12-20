@@ -50,6 +50,20 @@ run "issue unlock (F152)" "" issue unlock "$n" -R "$R"
 run "api milestone" '"title"' api "repos/$R/milestones" -f title=v1.0
 run "issue edit -m" "" issue edit "$n" -R "$R" -m v1.0
 run "issue list -m (F154)" "oraclebed issue" issue list -R "$R" -m v1.0
+# F390: the list's filters. ob opened both issues; the second is assigned to ob and mentions ob-w, the first neither.
+run "issue create assigned (F390)" "/issues/" issue create -R "$R" -t "oraclebed assigned" -b "cc @ob-w" -a ob
+filtered() { # <label> <want: numbers in order, comma-joined> <list args...>
+  local label=$1 want=$2; shift 2
+  local got; got=$(gh issue list -R "$R" --state all --json number -q '[.[].number] | map(tostring) | join(",")' "$@" 2>&1)
+  if [ "$got" = "$want" ]; then echo "ok $label"; else echo "FAIL $label: want $want, got $got"; fails=$((fails + 1)); fi
+}
+m=$((n + 1))
+filtered "issue list --assignee ob (F390)" "$m" --assignee ob
+filtered "issue list --assignee ob-ro (F390)" "" --assignee ob-ro
+filtered "issue list --author ob (F390)" "$m,$n" --author ob
+filtered "issue list --mention ob-w (F390)" "$m" --mention ob-w
+run "api issues?assignee=ob (F390)" "^$m\$" api "repos/$R/issues?assignee=ob&state=all" -q '[.[].number] | map(tostring) | join(",")'
+run "api issues?mentioned=ob-w (F390)" "^$m\$" api "repos/$R/issues?mentioned=ob-w&state=all" -q '[.[].number] | map(tostring) | join(",")'
 run "issue close -r 'not planned' (F371)" "" issue close "$n" -R "$R" -r "not planned"
 run "api issue state_reason" '^not_planned$' api "repos/$R/issues/$n" -q .state_reason
 run "issue reopen (F371)" "" issue reopen "$n" -R "$R"

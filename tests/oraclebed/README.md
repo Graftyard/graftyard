@@ -59,6 +59,10 @@ The same steps ran hosted on graft-m3f through `ssh.graftyard.dev` (`tests/m8/ho
 - **F372, fixed here.** `GET contents/{path}`, `GET readme` and `GET branches/{branch}` answered 404, and `PUT` and
   `DELETE contents/{path}` were not served. That broke Octokit's `getContent`, Terraform's `github_repository_file`
   and `gh repo view`'s README.
+- **F390, fixed here (2026-12-20).** gh filters an issue list through GraphQL's `filterBy`, never REST's query: its
+  `mentioned` matched nothing, and `Repository.assignableUsers`, which `gh issue create -a` resolves logins through on
+  an enterprise host, was not served, so the create failed. Run with `ONLY="gh validate"`: 54 gh ok, 0 fail, and 76
+  replies valid against GHES 3.22.
 - **Not fixed, outside M8-WP4.** The web app's `/_t/ui/repos/{o}/{r}/readme` reads the default branch from the
   settings row alone, so a repository created without one (the bed's seed) answers 404 there while REST's readme
   answers from `main`.

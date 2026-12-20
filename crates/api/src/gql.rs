@@ -507,6 +507,17 @@ impl Obj for Repository<'_> {
                 }
             }
             "suggestedActors" => suggested_actors(r, a),
+            // `gh issue create -a` and `issue edit --add-assignee` resolve logins here on an enterprise host: the
+            // writers `Assign` keeps, by login, filtered by `query` as GitHub's prefix match; no bot, which is no User.
+            "assignableUsers" => {
+                let q = a.get("query").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let mut users: Vec<(String, AccountId)> =
+                    assignable_users(r).into_iter().map(|id| (r.dir.login(id).unwrap_or_default(), id)).collect();
+                users.retain(|(l, _)| l.to_lowercase().starts_with(&q));
+                users.sort_by_key(|(l, id)| (l.to_lowercase(), *id));
+                let nodes = users.into_iter().map(|(_, id)| Box::new(Account { r, id }) as Box<dyn Obj>);
+                obj(Conn::window("UserConnection", nodes.collect(), a))
+            }
             "issues" => obj(list(r, IssueKind::Issue, a)),
             "pullRequests" => obj(list(r, IssueKind::PullRequest, a)),
             "labels" => obj(Conn::window("LabelConnection", labels(r, r.labels()), a)),
@@ -560,6 +571,7 @@ fn list<'r>(r: &'r Repo<'r>, kind: IssueKind, a: &Args) -> Conn<'r> {
     let filter = a.get("filterBy").cloned().unwrap_or(Value::Null);
     let login = |k: &str| filter.get(k).and_then(Value::as_str).map(|l| r.dir.by_login(l));
     let (assignee, author, mention) = (login("assignee"), login("createdBy"), login("mentioned"));
+    let mentioned = filter.get("mentioned").and_then(Value::as_str).map(str::to_lowercase);
     let head = a.get("headRefName").and_then(Value::as_str).map(str::to_owned);
     let base = a.get("baseRefName").and_then(Value::as_str).map(str::to_owned);
     let keep = |it: &Item| {
@@ -573,8 +585,8 @@ fn list<'r>(r: &'r Repo<'r>, kind: IssueKind, a: &Args) -> Conn<'r> {
         state_ok
             && author.is_none_or(|w| w.is_some() && w == it.row.author)
             && assignee.is_none_or(|w| w.is_some_and(|w| r.assignees_of(it.n).contains(&w)))
-            // `mentioned` needs the mention index, which nothing writes yet; no item matches it.
-            && mention.is_none()
+            // `gh issue list --mention` (F390): an `@login` in the body or a comment, as REST's `mentioned` reads it.
+            && mentioned.as_deref().is_none_or(|l| crate::rest::mentioned(r, it.n, &it.row.body, l))
             && head.as_deref().is_none_or(|h| pull.is_some_and(|(p, _)| branch(&p.head.branch) == h))
             && base.as_deref().is_none_or(|b| pull.is_some_and(|(p, _)| branch(&p.base) == b))
     };

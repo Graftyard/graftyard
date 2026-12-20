@@ -2029,6 +2029,21 @@ fn suggested_actors_lists_writers_and_the_agent_only_where_decide_keeps_it() {
         .map(|e| e["node"]["login"].as_str().unwrap())
         .collect();
     assert_eq!(tail, ["bob", "o"], "{v}");
+    // F390: gh's `RepositoryAssignableUsers` (`issue create -a`, `issue edit --add-assignee` on an enterprise host)
+    // lists the same writers as Users, never the bot, which is no User.
+    let au = "query RepositoryAssignableUsers($endCursor:String$name:String!$owner:String!){repository(owner: $owner, \
+              name: $name){assignableUsers(first: 100, after: $endCursor){nodes{id,login,name},pageInfo{hasNextPage,endCursor}}}}";
+    let vars = json!({ "owner": "o", "name": "r", "endCursor": null }).as_object().cloned();
+    let v = query(&Request::parse(au, vars.clone(), None).unwrap(), Some(&over(&c, &r.0, &r.1)));
+    let users: Vec<&str> = v["data"]["repository"]["assignableUsers"]["nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{v}"))
+        .iter()
+        .map(|n| n["login"].as_str().unwrap())
+        .collect();
+    assert_eq!(users, ["alice", "bob", "o"], "{v}");
+    let d = Doc { name: "RepositoryAssignableUsers".into(), query: au.into(), variables: None };
+    keep("gh-RepositoryAssignableUsers", &d, &vars, &v);
 
     // `graftyard-workspace` not installed in-repo: no bot listed, and `decide` drops the bot's add.
     let mut c = seeded();
@@ -3221,6 +3236,23 @@ fn issue_list_filters_by_assignee_creator_mention_and_milestone() {
     assert!(!nums(&format!("state=all&since={}", graftyard_wire::iso(Timestamp(four.0 + 1000)))).contains(&4));
     assert_eq!(nums("state=all&since=2000-01-01T00:00:00Z").len(), 4);
     keep_rest("issues-assignee", "/repos/{owner}/{repo}/issues", &list_issues(&r, "assignee=alice"));
+    // gh's `issue list --assignee/--author/--mention` send GraphQL's `filterBy`, which reads the same rows.
+    let q = "query($a: String, $c: String, $m: String) { repository(owner: \"o\", name: \"r\") { issues(first: 10, \
+             states: [OPEN, CLOSED], filterBy: {assignee: $a, createdBy: $c, mentioned: $m}) { nodes { number } } } }";
+    let gql = |a: Value, c: Value, m: Value| -> Vec<i64> {
+        let vars = json!({ "a": a, "c": c, "m": m }).as_object().cloned();
+        let v = query(&Request::parse(q, vars, None).unwrap(), Some(&r));
+        assert!(v.get("errors").is_none(), "{v}");
+        let nodes = v["data"]["repository"]["issues"]["nodes"].as_array().unwrap().clone();
+        let mut n: Vec<i64> = nodes.iter().map(|i| i["number"].as_i64().unwrap()).collect();
+        n.sort_unstable_by(|a, b| b.cmp(a));
+        n
+    };
+    assert_eq!(gql(json!("alice"), Value::Null, Value::Null), [1]);
+    assert_eq!(gql(Value::Null, json!("bob"), Value::Null), [3, 1]);
+    assert_eq!(gql(Value::Null, Value::Null, json!("bob")), [4]);
+    assert_eq!(gql(Value::Null, Value::Null, json!("Alice")), [1]);
+    assert_eq!(gql(Value::Null, Value::Null, json!("carol")), Vec::<i64>::new());
 }
 
 /// Journey 2's review: `gh pr review --approve` sends `addPullRequestReview` with `event: APPROVE`, a `Review` at the
