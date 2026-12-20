@@ -2635,6 +2635,11 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 
 **Checklist for the first site day and `graft-ops` deploy after `pager-ledger` (b35b148b, the lead's ruling of 2026-12-19).** The pager ledger (`decisions/DECISIONS.md`, "`pager-ledger`"; F393, F296) ships with that day's site version, which adds the registry's `/pager` route, and that deploy's `graft-ops`. On the install that takes it first (WP9's is enough), hold one lasting cause, such as LR-8b's stopped vault copy cron, for at least 20 minutes, and read the destination's log. Pass: one page for the cause, and each page id once. Then read `graft-ops`' Workers Logs for `graft-ops pager ledger: site N`. Any such line means the ledger fell back to the isolate's own copy, which is accepted but must be explained. Record the result in F393's row.
 
+**Formats and switches for the first site day (the lead's ruling of 2026-12-20).** Work built at $0 that no test install takes on a site day of its own rides `graft-prod`'s first one (`tests/m8/results/m8-wp9-plan.md`, step 5), each read back once that day ends:
+
+- **F404's `LOG_KEEP` rule** (`decisions/DECISIONS.md`, "`log-keep`"): `FormatsEnable` with each family's `Archived` format (16.7, 17.8, 18.35, 19.2, 20.16, 21.17, 33.2) and the site variable `GRAFTYARD_LOG_KEEP=1`. Read back: each chain's leader records a `Snapshot` within its first hour as leader.
+- **F62 group 9** (`decisions/DECISIONS.md`, "`memberships`"): `FormatsEnable` with 18.37, the site variable `GRAFTYARD_MEMBERS=1`, and the edge day that serves `/user/orgs` and `/user/repos`. Read back: `gh api user/orgs` lists an org within 10 s of `PUT /orgs/{org}/memberships/{user}`.
+
 ### M8-WP10. Commercial and legal
 
 **Build.** Terms of service, a privacy policy, a data processing agreement, SLA text and pricing. This is the operator's work. `FRAME.md`, "Out of scope", excludes contract pricing today, so it needs an operator decision first.
