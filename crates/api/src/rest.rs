@@ -1802,6 +1802,62 @@ pub fn get_commit(r: &Repo<'_>, sha: ObjectId, raw: &[u8]) -> Reply {
     )
 }
 
+const LIST_COMMITS_DOC: &str = "rest/commits/commits#list-commits";
+
+/// `GET /repos/{o}/{r}/commits`' query (F420): the commit to list from (`sha`, the default branch when absent), and
+/// the `path`, `author`, `committer`, `since` and `until` filters, the times in Unix seconds, and the page.
+pub struct CommitList {
+    pub sha: ObjectId,
+    pub path: Option<String>,
+    pub author: Option<String>,
+    pub committer: Option<String>,
+    pub since: Option<u64>,
+    pub until: Option<u64>,
+    pub page: Page,
+}
+
+/// `CommitList` from the query, or GHES's refusal: 404 for a `sha` no ref or commit names, 409 for a repository with
+/// no default branch yet, and 422 for a time that is not ISO 8601.
+pub fn commit_list(r: &Repo<'_>, query: &str) -> Result<CommitList, Reply> {
+    let get = |k: &str| param(query, k).map(unpercent).filter(|v| !v.is_empty());
+    let sha = match get("sha") {
+        Some(s) => resolve(r, &s).ok_or_else(|| Reply::error(404, "Not Found", LIST_COMMITS_DOC))?,
+        None => crate::contents::at(r, "")
+            .map(|(_, sha)| sha)
+            .ok_or_else(|| Reply::error(409, "Git Repository is empty.", LIST_COMMITS_DOC))?,
+    };
+    let time = |k: &str| match get(k) {
+        None => Ok(None),
+        Some(t) => graftyard_wire::parse_iso(&t)
+            .map(|t| Some(t.0 / 1000))
+            .ok_or_else(|| Reply::error(422, "Validation Failed", LIST_COMMITS_DOC)),
+    };
+    Ok(CommitList {
+        sha,
+        path: get("path").map(|p| p.trim_matches('/').to_owned()).filter(|p| !p.is_empty()),
+        author: get("author"),
+        committer: get("committer"),
+        since: time("since")?,
+        until: time("until")?,
+        page: Page::parse(query),
+    })
+}
+
+/// One page of `GET /repos/{o}/{r}/commits` from the git cache's `/ui/log`, read for `per_page` + 1 commits from the
+/// page's start: GHES `commit` items, newest first, with `link` keeping the query's filters while more remain.
+pub fn list_commits(r: &Repo<'_>, list: &CommitList, query: &str, shard: &Value) -> Reply {
+    let all = crate::ui::commits(r, shard);
+    let Value::Array(mut items) = all.value().clone() else { return all };
+    let more = items.len() > list.page.per_page;
+    items.truncate(list.page.per_page);
+    let keep: Vec<(&str, &str)> = query.split('&').filter_map(|kv| kv.split_once('=')).collect();
+    let reply = Reply::json(200, Value::Array(items));
+    match graftyard_wire::link(&r.host.api(), r.at.id.0.0, "/commits", &keep, list.page, more, None) {
+        Some(l) => reply.with("link", l),
+        None => reply,
+    }
+}
+
 pub fn commit_not_found(reference: &str) -> Reply {
     Reply::error(422, &format!("No commit found for SHA: {reference}"), "rest/commits/commits#get-a-commit")
 }

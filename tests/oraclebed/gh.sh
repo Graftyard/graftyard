@@ -4,8 +4,8 @@
 # answer, and M8-WP4's four rows: `release list` (F166), `issue lock` and `unlock` (F152), `issue comment
 # --edit-last` (F153) and `issue list -m` (F154), F371's `issue` and `pr` `close` and `reopen`, and F90's Actions
 # access level on a private repository, F62 group 8's `repo list` and `users/{u}/repos`, and group 9's
-# `user/orgs` and `user/repos`, and F62 pulls' review thread resolve and unresolve. Prints `ok <command>` or
-# `FAIL <command>: <output>` per command and exits 1 on any FAIL. The owner's token comes in GH_TOKEN_OWNER and reaches gh only through GH_ENTERPRISE_TOKEN.
+# `user/orgs` and `user/repos`, F62 pulls' review thread resolve and unresolve, and F420's commit list. Prints
+# `ok <command>` or `FAIL <command>: <output>` per command and exits 1 on any FAIL. The owner's token comes in GH_TOKEN_OWNER and reaches gh only through GH_ENTERPRISE_TOKEN.
 #   GH_TOKEN_OWNER=<pat> bash tests/oraclebed/gh.sh <host> <owner/repo> <gh config dir>
 set -uo pipefail
 HOST=$1 R=$2 CFG=$3
@@ -34,6 +34,11 @@ cd "$W" || exit 2
 
 run "api user" '"login"' api user
 run "repo view" "$R" repo view "$R"
+# F420: main's commit list, newest first, and its path, author and paging filters. main holds the one commit "one".
+run "api commits (F420)" '^one$' api "repos/$R/commits" -q '.[0].commit.message'
+run "api commits?path=a&author=ob (F420)" '^1$' api "repos/$R/commits?path=a&author=ob@oraclebed.test" -q length
+run "api commits?path=b (F420)" '^0$' api "repos/$R/commits?path=b" -q length
+run "api commits?sha=ghf&per_page=1 (F420)" '^two$' api "repos/$R/commits?sha=ghf&per_page=1" -q '.[0].commit.message'
 run "api readme (F372)" '^README.md$' api "repos/$R/readme" -q .path
 run "label create" "" label create bug -R "$R" --color d73a4a --force
 run "issue create" "/issues/" issue create -R "$R" -t "oraclebed issue" -b body -l bug

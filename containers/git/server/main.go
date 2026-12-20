@@ -186,6 +186,10 @@
 //	                                 (oldest first): {"commits": [{"sha","raw": `git cat-file commit` of it, invalid
 //	                                 UTF-8 replaced by U+FFFD}],"truncated"}, the first 250 and truncated true past
 //	                                 them
+//	GET  /ui/log?net=N&commit=C&path=P&author=A&committer=A&since=S&until=U&skip=K&max=M  F420's commit list:
+//	                                 `git rev-list` from C, newest first, touching P when given, by author or
+//	                                 committer address (each repeatable, ORed), committed in [S, U] (Unix seconds),
+//	                                 skipping K, at most M (1 to 101): {"commits": [{"sha","raw"}]}
 //	GET  /ui/readme?net=N&commit=C&path=P  directory P's README, as GitHub picks it (README.md, .markdown, .rst,
 //	                                 .txt, README, then the first other README.* by name, all case-insensitive):
 //	                                 {"name","path","sha","size","text"}. 404 when there is none, 422 over 1 MiB or
@@ -4359,6 +4363,7 @@ func mux() *http.ServeMux {
 	m.HandleFunc("GET /ui/diff", handleUIDiff)
 	m.HandleFunc("GET /ui/compare", handleUICompare)
 	m.HandleFunc("GET /ui/commits", handleUICommits)
+	m.HandleFunc("GET /ui/log", handleUILog)
 	m.HandleFunc("GET /ui/readme", handleUIReadme)
 	m.HandleFunc("GET /ui/contents", handleUIContents)
 	m.HandleFunc("GET /ui/blob", handleUIBlob)

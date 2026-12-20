@@ -207,6 +207,7 @@ pub fn rest_serves(tail: &[&str]) -> bool {
             | ["commits", _, "statuses"]
             | ["check-runs", _]
             | ["check-runs", _, "annotations"]
+            | ["commits"]
             | ["commits", _]
             | ["releases", "tags", _]
             | ["tarball" | "zipball", _]
@@ -215,7 +216,7 @@ pub fn rest_serves(tail: &[&str]) -> bool {
 }
 
 /// The reply of a repository `GET` both the member (recording) and the edge (rendering) run, for the tails
-/// `rest_serves` names but `commits/{ref}`, whose reply the edge renders from the git object; `None` for any other. `index` is the tiers' index, which `GET /repos/{o}/{r}`'s ETag names.
+/// `rest_serves` names but `commits` and `commits/{ref}`, whose reply the edge renders from the git object; `None` for any other. `index` is the tiers' index, which `GET /repos/{o}/{r}`'s ETag names.
 pub fn rest_get(r: &Repo<'_>, tail: &[&str], query: &str, index: Index) -> Option<Reply> {
     use crate::{release, rest};
     use graftyard_git::blob::ArchiveFormat;
@@ -444,7 +445,11 @@ pub fn answer(
     match &spec.route {
         Route::Rest { tail, query, path, agent } => {
             let tail: Vec<&str> = tail.iter().map(String::as_str).collect();
-            if let ["commits", reference] = tail.as_slice() {
+            if let ["commits"] = tail.as_slice() {
+                // F420: the reply is the git cache's commit list; the rows give only where it starts
+                // (`rest::commit_list`).
+                let _ = crate::rest::commit_list(&r, query);
+            } else if let ["commits", reference] = tail.as_slice() {
                 // The reply is the git object's; the rows give only which commit (`rest::get_commit`), and under the
                 // media type its `graftyard_provenance` (`trust::with_provenance`).
                 if let Some(sha) = crate::rest::resolve(&r, reference)

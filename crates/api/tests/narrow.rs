@@ -714,6 +714,20 @@ fn single_object_routes_read_only_their_object() {
     same_rest(&c, &["commits", &sha, "statuses"], "per_page=1");
     let (_, meta) = same_rest(&c, &["commits", &sha, "statuses"], "");
     assert_eq!(meta.prefix("status", &[]).len(), 2, "only the commit's statuses, not the next commit's");
+    // F420: the commit list's reply is the git cache's; the member's rows say where it starts, default branch or `sha`.
+    let main = c.repo(0, &host(), &Dir::new(WRITER)).ref_value(&name("refs/heads/main")).unwrap();
+    let want = [("", Ok(main)), ("sha=main", Ok(main)), ("sha=gone", Err(404))];
+    for (q, want) in want {
+        let h = host();
+        let d = Dir::new(WRITER);
+        let whole = graftyard_api::rest::commit_list(&c.repo(0, &h, &d), q).map(|l| l.sha).map_err(|e| e.status);
+        let v = member(&c, rest_route(&["commits"], q));
+        let (core, meta, picks) = edge_side(&v);
+        let dir = Edge { base: Dir::new(WRITER), picks: &picks };
+        let r = Repo { host: &h, at: d.home(), core: &core, meta: &meta, dir: &dir };
+        let narrow = graftyard_api::rest::commit_list(&r, q).map(|l| l.sha).map_err(|e| e.status);
+        assert_eq!((narrow, whole), (want, want), "commits?{q}");
+    }
     // A check run by id is found by a scan: the member picks it, and sends only it.
     let (core, meta) = same_rest(&c, &["check-runs", "52"], "");
     assert_eq!(meta.prefix("check_run", &[]).len(), 1);

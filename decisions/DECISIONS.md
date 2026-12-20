@@ -18329,3 +18329,26 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 
 **Flip.** An op that makes a new attempt of a run brings back re-run; a disabled-workflow row brings enable and disable, which would set `state`; a row for dispatch inputs carries them into `inputs`.
 
+
+### `commit-list`: `GET /repos/{o}/{r}/commits` is the git cache's `rev-list`, one page read with one commit more, and a login filters by its verified addresses, 2026-12-20
+
+**Status.** M8-WP4's F420 (`build/BUILD-PLAN.md`), under the lead's ruling (T-01a17bda, 2026-12-20): serve the list with paging, and `sha`, `path`, `author`, `since` and `until` where existing data backs them. Built at $0. No format and no new row; the git cache gains a read-only route, `/ui/log`, which the site's shard forwards from its next build.
+
+**Decision.**
+- **The walk.** The container's `GET /ui/log` runs `git rev-list` from the resolved commit in git log's default order, newest first, with `--skip` and `--max-count` (at most 101), `-- <path>` under literal pathspecs, `--author` and `--committer` as `<address>` with `--fixed-strings`, so an address matches whole, and `--since` and `--until` as Unix seconds. Author and committer filters combine with AND, as git and GHES combine them.
+- **The page.** The edge asks for `per_page` + 1 commits from the page's start and lists `per_page`; the extra one only says whether `link` names a next page, which keeps every query parameter. `link` names no `last` page, as GHES's commit list does not.
+- **`sha`.** Absent, the default branch's tip; a branch, tag or full SHA otherwise, resolved from the fold as `commits/{ref}` resolves it. A name nothing holds is 404 and a repository with no default branch tip is 409 "Git Repository is empty.", as GHES answers.
+- **`author` and `committer`.** A value with `@` is an address. A login is its verified addresses from its `Identity` fold plus `{id}+{login}@users.noreply.{host}`, the address a web-made commit carries (F266); a login no account holds lists nothing.
+- **Rows.** The route is narrow (`narrow::rest_serves`): the member sends only the rows that say where the list starts, as for `commits/{ref}`, so a list never reads both tiers whole. A member built before this answers it `whole`, and the edge then reads both tiers as before.
+
+**Why.** Every commit fact is the git cache's, so the list costs one shard read a page and no row. WP6's scale mix sent the route once in six REST reads; it answered 404, and its whole-tier fallback added 503s under load.
+
+**What it beat.**
+- **Walking first parents on the edge** with `commits/{ref}` reads: one shard round trip per commit, 30 a page, and no `path` filter.
+- **Matching `author` by the commit's name** as well as its address: GHES documents the filter as a username or an address, and a name is not unique.
+
+**Evidence.** [measured, native, $0] `containers/git/server/ui_test.go`, `TestUILog`: three commits by `a@x`, `ba@x` and `a@x`, with committer `c@x`, list newest first; `author=a@x` keeps two, not `ba@x`'s; `author=ba@x&committer=c@x` keeps none; `since` and `until` include their bound; `skip=1&max=1` is the middle commit; a bad address, time, `max` or commit is 400 and a missing commit 404. `crates/api/tests/surfaces.rs`, `rest_list_commits_pages_from_the_default_branch_and_keeps_its_filters`: the default branch, `sha=f`, `path=%2Fsrc%2F`, a 404 name and a 422 time; a page lists `per_page` and its `link` keeps `sha` and `author`; `validate.py` accepts the reply. `crates/api/tests/narrow.rs`, `single_object_routes_read_only_their_object`: the narrow rows and both tiers resolve the same start. [measured, local workerd, $0] `tests/oraclebed` (2026-12-20, local), `gh.sh` through unmodified gh: main's one commit, `path=a` with the pusher's address, `path=b` empty, and `sha=ghf&per_page=1` all pass (gh 62 ok, 0 fail); `validate.py` checked the three `commits` replies against `ghes-3.22.json` among 58 REST cases, 0 failed; the L0-11 byte diff is 208 replies, 0 differ; git t/ has the same 14 failures as LR-4's recorded run. Both edgeboots serve `commits?path=a&author=o` from the edge's own wasm with no 500 or trap.
+
+**Activation.** None needed: no refusal is new.
+
+**Flip.** A row that maps a commit's address to an account would let `author` match an unverified address the account claims, and fill each item's `author` and `committer` accounts, which are `null` today (F414).

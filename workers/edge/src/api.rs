@@ -3396,6 +3396,11 @@ async fn rest_repo(c: &Ctx<'_>, req: &mut Request, host: &Host, p: &str, query: 
             None => rest::commit_not_found(reference),
         },
         (Method::Get, [on @ .., "reactions"]) => rest::list_reactions(&r, on, query),
+        // F420: the commits `sha` reaches, newest first, from the git cache's `/ui/log`.
+        (Method::Get, ["commits"]) => match rest::commit_list(&r, query) {
+            Ok(list) => list_commits(c, &rd, &r, &list, query).await,
+            Err(x) => x,
+        },
         (Method::Get, ["commits", reference]) => match rest::resolve(&r, reference) {
             Some(sha) => match commit_object(c, &rd.repo, sha).await {
                 Ok(Some(raw)) => rest::get_commit(&r, sha, &raw),
@@ -4100,6 +4105,10 @@ async fn rest_narrow(
     let r = rd.view(host);
     let rendered = js_sys::Date::now();
     let reply = match tail {
+        ["commits"] => match rest::commit_list(&r, query) {
+            Ok(list) => list_commits(c, &rd, &r, &list, query).await,
+            Err(x) => x,
+        },
         ["commits", reference] => match rest::resolve(&r, reference) {
             // Under the media type, `graftyard_provenance` from the member's `provenance` rows; a member of an
             // earlier release made no `provenance.pull` pick, so the render misses and the whole-tier read answers
@@ -4543,6 +4552,50 @@ pub(crate) async fn git_object(
         404 => Ok(Ok(None)),
         422 => Ok(Err(())),
         s => Err(fail(format!("{s} {}", r.text().await.unwrap_or_default()))),
+    }
+}
+
+/// The addresses an `author` or `committer` filter of `GET .../commits` matches: an address as given, or a login's
+/// verified addresses and its `users.noreply` one, as GitHub counts a user's commits. Empty for a login no account
+/// holds.
+async fn commit_addresses(c: &Ctx<'_>, who: &str) -> std::result::Result<Vec<String>, String> {
+    if who.contains('@') {
+        return Ok(vec![who.to_owned()]);
+    }
+    let Some(account) = crate::account_of(c, who).await? else { return Ok(Vec::new()) };
+    let mut out = vec![format!("{}+{who}@users.noreply.{}", account.0.0, c.cfg.host)];
+    if let Some(fold) = crate::ui::identity_fold(c, account).await? {
+        out.extend(fold.email().verified().map(|a| a.as_str().to_owned()));
+    }
+    Ok(out)
+}
+
+/// F420's `GET /repos/{o}/{r}/commits`: one page of `list`, read from the git cache's `/ui/log` for one commit past
+/// the page so `link` knows whether another follows.
+async fn list_commits(c: &Ctx<'_>, rd: &Read, r: &View<'_>, list: &rest::CommitList, query: &str) -> Reply {
+    let mut q = vec![
+        ("commit", list.sha.hex()),
+        ("skip", list.page.skip().to_string()),
+        ("max", (list.page.per_page + 1).to_string()),
+    ];
+    for (k, who) in [("author", &list.author), ("committer", &list.committer)] {
+        let Some(who) = who else { continue };
+        let found = match commit_addresses(c, who).await {
+            Ok(a) => a,
+            Err(e) => return unavailable(&format!("the account of {who}: {e}")),
+        };
+        // No address can match, so no commit does.
+        if found.is_empty() {
+            return rest::list_commits(r, list, query, &json!({ "commits": [] }));
+        }
+        q.extend(found.into_iter().map(|a| (k, a)));
+    }
+    q.extend(list.path.iter().map(|p| ("path", p.clone())));
+    q.extend(list.since.map(|s| ("since", s.to_string())));
+    q.extend(list.until.map(|u| ("until", u.to_string())));
+    match crate::ui::shard_json(c, rd, "log", &q).await {
+        Ok(x) => rest::list_commits(r, list, query, &x),
+        Err(x) => x,
     }
 }
 

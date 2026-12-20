@@ -265,8 +265,8 @@ const WARMING_KEY: &str = "warming";
 /// The error of a catch-up stopped or refused by `/teardown` (`graftyard_git::CatchUps::tear_down`).
 const TORN: &str = "the shard was torn down";
 /// The container's read-only routes for the web app (`containers/git/server/ui.go`), forwarded as `/ui/<route>`.
-const UI_ROUTES: [&str; 11] =
-    ["resolve", "tree", "blame", "diff", "compare", "readme", "commits", "blob", "raw", "object", "contents"];
+const UI_ROUTES: [&str; 12] =
+    ["resolve", "tree", "blame", "diff", "compare", "readme", "commits", "log", "blob", "raw", "object", "contents"];
 
 /// The shard container's instance type when the site sets no `SHARD_INSTANCE`: the 50-developer tier's
 /// (`design/DESIGN.md`, Shape, `HOT_POOL`). A site day sets the tier's size, `standard-4` at 2,000 developers, which

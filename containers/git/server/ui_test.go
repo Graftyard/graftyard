@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -487,6 +489,71 @@ func TestUIBlob(t *testing.T) {
 	for path, code := range map[string]int{"src": 404, "nope": 404, "logo.bin": 422, "-x": 400, "": 400} {
 		if got, body := uiGet(t, s, "/ui/blob?net=7&commit="+c+"&path="+path, nil); got != code {
 			t.Fatalf("blob %q: %d %s, want %d", path, got, body, code)
+		}
+	}
+}
+
+// F420's /ui/log: GHES's commit list filters, where an author address must match whole (a@x is not ba@x), author and
+// committer filters combine with AND, and since and until both include their bound.
+func TestUILog(t *testing.T) {
+	s, wt, push := uiRepo(t)
+	// Each commit's object is written by hand so its author, committer and date differ.
+	parent := ""
+	mk := func(file, author, committer string, at int) string {
+		commitMsg(t, wt, map[string]string{file: strconv.Itoa(at) + "\n"}, "scratch")
+		obj := "tree " + run(t, wt, "", "rev-parse", "HEAD^{tree}") + "\n"
+		if parent != "" {
+			obj += "parent " + parent + "\n"
+		}
+		obj += fmt.Sprintf("author A <%s> %d +0000\ncommitter C <%s> %d +0000\n\n%s\n", author, at, committer, at, file)
+		out, err := gitOut(wt, obj, "hash-object", "-t", "commit", "-w", "--stdin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent = strings.TrimSpace(string(out))
+		run(t, wt, "", "reset", "-q", "--hard", parent)
+		return parent
+	}
+	c1 := mk("a", "a@x", "a@x", 1000000000)
+	c2 := mk("b", "ba@x", "ba@x", 1000001000)
+	c3 := mk("a", "a@x", "c@x", 1000002000)
+	push()
+
+	for q, want := range map[string][]string{
+		"":                               {c3, c2, c1},
+		"&skip=1&max=1":                  {c2},
+		"&path=a":                        {c3, c1},
+		"&author=a@x":                    {c3, c1},
+		"&author=a@x&author=ba@x":        {c3, c2, c1},
+		"&committer=c@x":                 {c3},
+		"&author=ba@x&committer=c@x":     {},
+		"&since=1000001000":              {c3, c2},
+		"&until=1000001000":              {c2, c1},
+		"&path=a&since=1000000001":       {c3},
+		"&author=nobody@x&path=a&skip=0": {},
+	} {
+		var o struct{ Commits []struct{ Sha, Raw string } }
+		u := "/ui/log?net=7&commit=" + c3 + q + "&skip=0&max=101" // the case's skip and max come first
+		if code, body := uiGet(t, s, u, &o); code != 200 {
+			t.Fatalf("log %s: %d %s", q, code, body)
+		}
+		got := []string{}
+		for _, c := range o.Commits {
+			got = append(got, c.Sha)
+		}
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Fatalf("log %q: %v, want %v", q, got, want)
+		}
+		if len(o.Commits) > 0 && !strings.HasPrefix(o.Commits[0].Raw, "tree ") {
+			t.Fatalf("log %q: raw %q", q, o.Commits[0].Raw)
+		}
+	}
+	missing := strings.Repeat("ab", 20)
+	for q, code := range map[string]int{"commit=" + missing + "&skip=0&max=1": 404, "commit=" + c3 + "&skip=0&max=0": 400,
+		"commit=" + c3 + "&skip=0&max=102": 400, "commit=" + c3 + "&skip=0&max=1&author=a": 400,
+		"commit=" + c3 + "&skip=0&max=1&since=yesterday": 400, "commit=main&skip=0&max=1": 400} {
+		if got, body := uiGet(t, s, "/ui/log?net=7&"+q, nil); got != code {
+			t.Fatalf("log %s: %d %s, want %d", q, got, body, code)
 		}
 	}
 }

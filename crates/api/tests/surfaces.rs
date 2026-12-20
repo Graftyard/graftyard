@@ -1687,6 +1687,38 @@ fn rest_pull_commits_lists_a_two_commit_pull_request_oldest_first() {
     assert!(link.contains("/pulls/2/commits?") && link.contains("page=2"), "{link}");
 }
 
+/// REST `GET /repos/{o}/{r}/commits` (F420): `sha` defaults to the default branch and resolves a branch by name; a
+/// name nothing holds is 404 and a time that is not ISO 8601 is 422. The git cache is read for one commit past the
+/// page, which only decides `link`, and `link` keeps the caller's filters.
+#[test]
+fn rest_list_commits_pages_from_the_default_branch_and_keeps_its_filters() {
+    use graftyard_api::rest::{commit_list, list_commits};
+    let c = seeded();
+    let (h, dir) = (host(), Dir::new(WRITER));
+    let r = c.repo(0, &h, &dir);
+    assert_eq!(commit_list(&r, "").ok().map(|l| l.sha), Some(oid(1)), "main, the default branch");
+    let l = commit_list(&r, "sha=f&path=%2Fsrc%2F&since=2023-11-14T22:13:20Z&per_page=1").ok().unwrap();
+    assert_eq!((l.sha, l.path.as_deref(), l.since, l.until), (oid(2), Some("src"), Some(1_700_000_000), None));
+    assert_eq!(commit_list(&r, "sha=nope").err().map(|e| e.status), Some(404));
+    assert_eq!(commit_list(&r, "until=yesterday").err().map(|e| e.status), Some(422));
+
+    let raw = |at: u64| {
+        format!("tree {}\nauthor A <a@x.test> {at} +0000\ncommitter A <a@x.test> {at} +0000\n\nm{at}\n", oid(30).hex())
+    };
+    let shard = |n: u8| json!({ "commits": (0..n).map(|i| json!({ "sha": oid(50 + i).hex(), "raw": raw(1_700_000_000 + u64::from(i)) })).collect::<Vec<_>>() });
+    let q = "sha=f&author=ob&per_page=1";
+    let l = commit_list(&r, q).ok().unwrap();
+    let full = list_commits(&r, &l, q, &shard(2));
+    let shas: Vec<Value> = full.value().as_array().unwrap().iter().map(|c| c["sha"].clone()).collect();
+    assert_eq!(shas, [json!(oid(50).hex())], "the commit past the page is not listed");
+    let link = next(&full).expect("a next page");
+    assert!(
+        link.contains("/commits?") && link.contains("sha=f") && link.contains("author=ob") && link.contains("page=2")
+    );
+    keep_rest("list-commits", "/repos/{owner}/{repo}/commits", &full);
+    assert_eq!(next(&list_commits(&r, &l, q, &shard(1))), None, "a last page has no next");
+}
+
 /// F62: `branch-summaries` from the fold and the git cache's reads: each branch's ahead and behind from its compare,
 /// its author and date from its tip commit, `protected` from the branch rules, the tip's combined status from its
 /// latest status per context, and the newest pull request from it. Newest tip first; a branch the cache did not

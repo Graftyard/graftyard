@@ -866,31 +866,105 @@ func handleUICommits(w http.ResponseWriter, r *http.Request) {
 	if truncated {
 		ids = ids[:prCommitsMax]
 	}
-	commits := []rawCommit{}
-	if len(ids) > 0 {
-		out, err = git(rp, nil, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch")
-		if err != nil {
-			fail(w, 500, "%v", err)
-			return
-		}
-		// Each object is "<oid> <type> <size>\n", its size bytes, and "\n".
-		for _, id := range ids {
-			hdr, rest, ok := bytes.Cut(out, []byte("\n"))
-			f := strings.Fields(string(hdr))
-			if !ok || len(f) != 3 || f[0] != id || f[1] != "commit" {
-				fail(w, 500, "cat-file printed %q for %s", hdr, id)
-				return
-			}
-			n, err := strconv.Atoi(f[2])
-			if err != nil || n < 0 || n+1 > len(rest) || rest[n] != '\n' {
-				fail(w, 500, "cat-file printed a bad size %q for %s", f[2], id)
-				return
-			}
-			commits = append(commits, rawCommit{Sha: id, Raw: strings.ToValidUTF8(string(rest[:n]), "\uFFFD")})
-			out = rest[n+1:]
-		}
+	commits, err := rawCommits(rp, ids)
+	if err != nil {
+		fail(w, 500, "%v", err)
+		return
 	}
 	jsonOut(w, map[string]any{"commits": commits, "truncated": truncated})
+}
+
+// rawCommits is each of ids' `git cat-file commit`, in order, invalid UTF-8 replaced by U+FFFD.
+func rawCommits(rp string, ids []string) ([]rawCommit, error) {
+	commits := []rawCommit{}
+	if len(ids) == 0 {
+		return commits, nil
+	}
+	out, err := git(rp, nil, strings.NewReader(strings.Join(ids, "\n")+"\n"), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	// Each object is "<oid> <type> <size>\n", its size bytes, and "\n".
+	for _, id := range ids {
+		hdr, rest, ok := bytes.Cut(out, []byte("\n"))
+		f := strings.Fields(string(hdr))
+		if !ok || len(f) != 3 || f[0] != id || f[1] != "commit" {
+			return nil, fmt.Errorf("cat-file printed %q for %s", hdr, id)
+		}
+		n, err := strconv.Atoi(f[2])
+		if err != nil || n < 0 || n+1 > len(rest) || rest[n] != '\n' {
+			return nil, fmt.Errorf("cat-file printed a bad size %q for %s", f[2], id)
+		}
+		commits = append(commits, rawCommit{Sha: id, Raw: strings.ToValidUTF8(string(rest[:n]), "\uFFFD")})
+		out = rest[n+1:]
+	}
+	return commits, nil
+}
+
+// logMax is the most commits one /ui/log answer holds, a page of GHES's largest (100) and one more.
+const logMax = 101
+
+// logEmail is an address GHES's `author` or `committer` filter names: no space, '<', '>' or NUL, so git's
+// `<address>` match with --fixed-strings meets only that address.
+var logEmail = regexp.MustCompile(`^[^\s<>\x00]+@[^\s<>\x00]+$`)
+
+// handleUILog is F420's `GET /repos/{o}/{r}/commits`: the commits commit C reaches, newest first in git log's default
+// order, touching path P when given, whose author (or committer) address is one of the `author` (`committer`)
+// values, committed in [since, until] (Unix seconds), `skip` past the first, at most `max` (1 to logMax).
+func handleUILog(w http.ResponseWriter, r *http.Request) {
+	net, rp, ok := netParam(w, r, true)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	c, p := q.Get("commit"), q.Get("path")
+	skip, errS := strconv.Atoi(q.Get("skip"))
+	max, errM := strconv.Atoi(q.Get("max"))
+	if !hexRe.MatchString(c) || !uiPath(p) || errS != nil || skip < 0 || errM != nil || max < 1 || max > logMax {
+		fail(w, 400, "bad commit, path, skip or max")
+		return
+	}
+	args := []string{"rev-list", "--fixed-strings", "--skip=" + strconv.Itoa(skip), "--max-count=" + strconv.Itoa(max)}
+	for _, k := range []string{"author", "committer"} {
+		for _, a := range q[k] {
+			if !logEmail.MatchString(a) {
+				fail(w, 400, "bad %s %q", k, a)
+				return
+			}
+			args = append(args, "--"+k+"=<"+a+">")
+		}
+	}
+	for _, k := range []string{"since", "until"} {
+		if v := q.Get(k); v != "" {
+			if _, err := strconv.ParseInt(v, 10, 64); err != nil {
+				fail(w, 400, "bad %s", k)
+				return
+			}
+			args = append(args, "--"+k+"=@"+v)
+		}
+	}
+	args = append(args, "--end-of-options", c, "--")
+	if p != "" {
+		args = append(args, p)
+	}
+	l := lock(net)
+	l.RLock()
+	defer l.RUnlock()
+	if commitOf(rp, c) == "" {
+		fail(w, 404, "no commit %s", c)
+		return
+	}
+	out, err := git(rp, literal, nil, args...)
+	if err != nil {
+		fail(w, 500, "%v", err)
+		return
+	}
+	commits, err := rawCommits(rp, strings.Fields(string(out)))
+	if err != nil {
+		fail(w, 500, "%v", err)
+		return
+	}
+	jsonOut(w, map[string]any{"commits": commits})
 }
 
 // readmeRank orders README names the way GitHub picks one; any other README.* ranks after these.
