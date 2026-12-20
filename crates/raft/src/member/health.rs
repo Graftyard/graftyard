@@ -701,6 +701,11 @@ impl<C: Command> Member<C> {
         self.advance_probe();
     }
 
+    /// A `linkErrors` probe running: this member's pings for its leader, or this leader's probe of its followers.
+    pub(super) fn probe_due(&self) -> bool {
+        self.probing.is_some() || self.lead.as_ref().is_some_and(|l| l.health.probe.is_some())
+    }
+
     pub(super) fn tick_probe(&mut self) {
         let now = self.now;
         let Some(p) = self.probing.as_mut() else { return };

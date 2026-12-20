@@ -2397,6 +2397,29 @@ impl<C: Command> Member<C> {
         (by >= crate::EXTEND_MIN).then_some(ExtendLeases { since, by })
     }
 
+    /// A leader with work `tick_leader`, `tick_transfer` or `tick_health` acts on later: not yet serving, an entry or
+    /// command not yet committed, a read, a transfer, a refusal to classify, a call not answered, or a follower behind
+    /// or not told the latest commit (R29's commit round). An idle leader whose followers hold and know every entry has
+    /// none, so its host's ticker stops about one CALL_DEADLINE after the last commit.
+    pub(super) fn lead_due(&self) -> bool {
+        let Some(lead) = &self.lead else { return false };
+        let (last, commit) = (self.last(), self.state.commit);
+        !lead.ready
+            || lead.pending.is_some()
+            || !lead.reads.is_empty()
+            || lead.transfer.is_some()
+            || !lead.admission.is_empty()
+            || !lead.deciding.is_empty()
+            || !lead.blocks.is_empty()
+            || !lead.records.is_empty()
+            || !lead.refusals.is_empty()
+            || !lead.sent.is_empty()
+            || self
+                .targets()
+                .into_iter()
+                .any(|p| lead.next.get(&p).is_none_or(|n| *n <= last) || lead.told.get(&p).is_none_or(|t| *t < commit))
+    }
+
     pub(super) fn tick_leader(&mut self) {
         let Some(lead) = &self.lead else { return };
         let now = self.now;

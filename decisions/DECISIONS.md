@@ -18372,3 +18372,23 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 **Activation.** None needed: no refusal is new.
 
 **Flip.** An op that keeps an install message brings the announcement back; F416's account index makes stats, `/admin/keys` and `/admin/tokens` a paged read; a `Webhooks` target for the install brings global hooks; a stored pre-receive hook with a runner brings that region back.
+
+### `tick-while-due`: a member's ticker runs only while Raft has a deadline ahead, 2026-12-20
+
+**Decision.** The site host's ticker (`Host::kick`, `workers/site/src/host.rs`) checks before each 100 ms timer whether the core wants a tick (`raft::Member::wants_tick`) or anything waits on the member (`has_waiters`), and stops when neither holds. `ACTIVE_FOR_MS` stays as the outer bound (`quiet-failures`). `wants_tick` is true during a campaign or boot, a `linkErrors` probe, a read-index read not yet granted, and for a leader with any of: not yet serving, an entry, command, id block, record, read, transfer or refusal not done, a call not answered, or a follower behind or not told the latest commit, so R29's commit round still goes out. On test-faults builds the `confirm slow` timer each `sync()` armed now ends with the sync. No Raft rule, send, or persist-then-send changes.
+
+**Why.** K16: in Part 1, member duration was 61% of the bill, and `cost.py` priced it near zero. A pending `setTimeout` keeps a Durable Object from hibernating, so it bills duration (https://developers.cloudflare.com/durable-objects/platform/pricing/). The ticker ran `ACTIVE_FOR_MS` (3 s) after every input, so every member of a group stayed billable about 3 to 4.4 s for each request, leader and followers alike [measured, k16bed, `tests/m8/results/m8-wp6-k16.md`].
+
+**What it beat.**
+- **A shorter `ACTIVE_FOR_MS`:** it keeps a fixed bill per request on every member, and below `CALL_DEADLINE` it would stop the ticker before R29's commit round or a resend is due.
+- **Pricing the old ticker in `cost.py`:** it makes the model match the bill without lowering it.
+- **Driving every Raft deadline from the object's one alarm:** an alarm is an event, so it does not hold the object between deadlines. But the alarm is also the leader's drain check (`DRAIN_CHECK_MS`) and each family's work, and resends at `CALL_DEADLINE` would rearm it on every call; it is a larger change for the same idle members.
+
+**Evidence.**
+- k16bed (`tests/m8/wp6/k16bed/run.sh`, the site's own build in local workerd), billable ms per request 11 s apart, before → after: a commit on the leader 4,355 to 4,377 → 1,112 to 1,221; on each follower 4,056 to 4,067 → 1 to 7; a leader read 3,446 to 3,461 → 101 to 102; a follower's read-index read 3,041 to 3,068 → 102 to 109 [measured].
+- `an_idle_leader_tells_its_followers_the_last_commit_once` (`crates/raft/tests/scenarios.rs`) checks the leader wants a tick until its commit round is out, no member wants one in an idle group, and a read or a write in flight wants one until done; without the commit-round clause it fails. `cargo gc test -p graftyard-raft` passes. Gating the tests' and simulator's own `tick` on `wants_tick` left `sim`, `liveness`, `leadership` and `admission` passing [measured, probe, not kept].
+- `tests/quietbed/run.sh` PASS: both arms evicted while idle and commit a later put. `tests/edgeboot/run.sh`, both builds, PASS.
+
+**Activation.** None needed: no refusal is new. It ships with the next site day.
+
+**Flip.** A hosted row where a group misses a commit, read or transfer that a waiting client saw, with its leader's ticker stopped while the work was pending: then `wants_tick` misses a case, and that case goes into it. Or a hosted remeasure where member duration per request stays near Part 1's 3 s: then another timer holds members, and k16bed's timer windows by delay name it.

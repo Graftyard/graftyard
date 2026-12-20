@@ -15,7 +15,8 @@
 //!   goes to `Member::call_failed`, and the crate's `tick` resends, so the host never retries a message itself. A call
 //!   that missed CALL_DEADLINE is still awaited for LATE_LIMIT, and its answer, if it comes, is stepped (`answer`).
 //!   Every call's outcome, and the cause of each failure, is kept per peer for `/stats` (`PeerCalls`).
-//! - Time. `tick` runs every TICK while an input arrived in the last ACTIVE_FOR_MS or a call is held, and from the
+//! - Time. `tick` runs every TICK after an input while the core has a deadline ahead (`Member::wants_tick`) or a call
+//!   or waiter is held, at most ACTIVE_FOR_MS after the last input with nothing held, and from the
 //!   one alarm the design allows: a leader's, every 2 s while it served a request in the last 60 s (`design/DESIGN.md`,
 //!   Shape, the drain check). `tick` starts no campaign; campaigns start from `/campaign` and `/suspect`, and from a
 //!   voter's own alarm when it knows no leader while its group has leader-only work due (`keep_led`).
@@ -3907,13 +3908,17 @@ impl<F: Family> Host<F> {
             #[cfg(feature = "test-faults")]
             let at_begin = (h.tick_wakes.get(), h.inbound_log.entered(), h.loop_lag());
             // F334's split: this `sync()` is pending until it ends, and named by a `confirm slow` line if it is still
-            // pending CALL_DEADLINE after it began.
+            // pending CALL_DEADLINE after it began. The sync's end drops `slow_done`, which clears the timer: a pending
+            // timer keeps the object from hibernating, and this one billed a test install's member 1 s per sync (K16).
             #[cfg(feature = "test-faults")]
-            {
+            let slow_done = {
                 h.split.borrow_mut().pending.insert(seq, began);
                 let (split, w) = (h.split.clone(), Rc::downgrade(&h));
+                let (slow_done, ended) = oneshot::channel::<()>();
                 spawn_local(async move {
-                    Delay::from(raft::CALL_DEADLINE).await;
+                    if let Either::Left(_) = select(ended, Box::pin(Delay::from(raft::CALL_DEADLINE))).await {
+                        return;
+                    }
                     let Some(h) = w.upgrade() else { return };
                     if !split.borrow().pending.contains_key(&seq) {
                         return;
@@ -3923,9 +3928,12 @@ impl<F: Family> Host<F> {
                     let ms = now_ms().saturating_sub(began);
                     console_log!("{}", confirm_slow_line(&name, &h.state.id().to_string(), ms, &detail));
                 });
-            }
+                slow_done
+            };
             spawn_local(async move {
                 let synced = h.state.storage().sync().await;
+                #[cfg(feature = "test-faults")]
+                drop(slow_done);
                 #[cfg(feature = "test-faults")]
                 if let Some(done) = disk_done
                     && done > now_ms()
@@ -5161,7 +5169,15 @@ impl<F: Family> Host<F> {
             || self.callers.borrow().holding()
     }
 
-    /// Keeps `tick` running while inputs arrive or calls are held.
+    /// Whether the core has a deadline or resend ahead (`raft::Member::wants_tick`), or anything waits on it. A pending
+    /// timer keeps the object from hibernating, so the ticker bills Durable Object duration for as long as it runs: one
+    /// that ran ACTIVE_FOR_MS after every input billed a member about 4 s per request (`decisions/OPEN-QUESTIONS.md`,
+    /// K16).
+    fn tick_due(&self) -> bool {
+        self.has_waiters() || self.core.borrow().as_ref().is_some_and(|c| c.m.wants_tick())
+    }
+
+    /// Keeps `tick` running while inputs arrive or calls are held, and Raft has a deadline ahead (`tick_due`).
     pub fn kick(self: &Rc<Self>) {
         self.active_until.set(self.active_until.get().max(now_ms() + ACTIVE_FOR_MS));
         if self.ticking.replace(true) {
@@ -5176,6 +5192,19 @@ impl<F: Family> Host<F> {
             #[cfg(feature = "test-faults")]
             let mut late = 0;
             loop {
+                // Checked before each timer is set, so the input that kicked the ticker (spawned futures run after
+                // it) or the last tick has stepped: the ticker stops once `tick` has nothing due and nothing waits
+                // (`tick-while-due`), and in any case ACTIVE_FOR_MS after the last input with nothing waiting
+                // (`quiet-failures`). An input or alarm that leaves nothing due sets no timer.
+                {
+                    let Some(h) = w.upgrade() else { return };
+                    if h.dying.get() || (now_ms() > h.active_until.get() && !h.has_waiters()) || !h.tick_due() {
+                        h.ticking.set(false);
+                        #[cfg(feature = "test-faults")]
+                        h.tick_lag.set((0, 0));
+                        return;
+                    }
+                }
                 let due = now_ms() + TICK.as_millis() as u64;
                 #[cfg(feature = "test-faults")]
                 tick_lag.set((late, due));
@@ -5191,7 +5220,7 @@ impl<F: Family> Host<F> {
                 if lag >= 20 {
                     h.trace(Trace::Lag, 0, 0, 0, lag);
                 }
-                if h.dying.get() || (now_ms() > h.active_until.get() && !h.has_waiters()) || h.tick_once().is_err() {
+                if h.tick_once().is_err() {
                     h.ticking.set(false);
                     #[cfg(feature = "test-faults")]
                     h.tick_lag.set((0, 0));

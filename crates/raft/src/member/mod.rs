@@ -1062,6 +1062,15 @@ impl<C: Command> Member<C> {
         self.finish(())
     }
 
+    /// Whether a later `tick` has anything to do: a campaign, a boot, a probe, a remote read, or leader work with a
+    /// deadline or a resend ahead (`Member::lead_due`). While it is false and nothing waits on the member, a host may
+    /// stop its timer; the next input or the leader's alarm runs `tick` again. A pending timer keeps a Durable Object
+    /// from hibernating, so it bills duration for as long as its timer runs (`decisions/DECISIONS.md`,
+    /// "`tick-while-due`").
+    pub fn wants_tick(&self) -> bool {
+        self.campaign.is_some() || self.boot_acks.is_some() || self.probe_due() || self.remote_due() || self.lead_due()
+    }
+
     pub fn me(&self) -> SiteId {
         self.cfg.me
     }

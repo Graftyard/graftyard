@@ -50,8 +50,8 @@ Monthly list prices in US dollars for one install. Both designs are priced on th
 
 | Setup | 50 developers | 300 developers | 2,000 developers |
 | --- | --- | --- | --- |
-| Cloudflare default, one account and three sites (the base) | $227 | $1,712 | $17,601 |
-| Cloudflare default with the agent layer | $250 | $2,076 | $20,795 |
+| Cloudflare default, one account and three sites (the base) | $227 | $1,716 | $17,657 |
+| Cloudflare default with the agent layer | $250 | $2,087 | $20,879 |
 | AWS, one Region | $1,287 | $2,573 | $12,432 |
 | AWS, Paired (two Regions plus a witness) | $2,292 | $4,466 | $20,636 |
 | AWS `scrappy`: small-install profile, one Region with a cold recovery Region | $226 | not priced | not priced |
@@ -69,7 +69,7 @@ Read the table with these limits, all from `research/costs.md`:
 - The AWS figures include no agent layer. The AWS design was never priced with agents, so compare the AWS rows with the Cloudflare base row.
 - `scrappy` is not RPO zero for a Region loss, because its recovery Region is cold. `scrappy-paired` is RPO zero across two Regions. The Cloudflare base is RPO zero for the loss of any one of its three sites, which sit on three continents.
 
-The Cloudflare rows price git cache containers per network used a day, as the code runs them, at 0.1 networks a developer a day [guess] (`decisions/OPEN-QUESTIONS.md`, K14; `design/DESIGN.md`, Cost). Each shard stops an hour after its last request (K15), so a used network's containers run about 9 hours a day [guess]. At that guess the Cloudflare base costs less than AWS one Region at 50 and 300 developers ($227 against $1,287, and $1,712 against $2,573), and AWS `scrappy` costs $1 less at 50. At 2,000 developers AWS one Region costs less ($12,432 against $17,601) and AWS Paired more ($20,636). The comparison turns on the networks guess: at 0.0125 networks a developer a day (25 networks at 2,000 developers) the Cloudflare base is $6,771 there, under AWS one Region. An install that keeps shards a day (`SHARD_WARM_HOURS=24`) pays $38,231 at 2,000. Compare base with base: the AWS rows carry no agent layer.
+The Cloudflare rows price git cache containers per network used a day, as the code runs them, at 0.1 networks a developer a day [guess] (`decisions/OPEN-QUESTIONS.md`, K14; `design/DESIGN.md`, Cost). Each shard stops an hour after its last request (K15), so a used network's containers run about 9 hours a day [guess]. At that guess the Cloudflare base costs less than AWS one Region at 50 and 300 developers ($227 against $1,287, and $1,716 against $2,573), and AWS `scrappy` costs $1 less at 50. At 2,000 developers AWS one Region costs less ($12,432 against $17,657) and AWS Paired more ($20,636). The comparison turns on the networks guess: at 0.0125 networks a developer a day (25 networks at 2,000 developers) the Cloudflare base is $6,826 there, under AWS one Region. An install that keeps shards a day (`SHARD_WARM_HOURS=24`) pays $38,286 at 2,000. Compare base with base: the AWS rows carry no agent layer.
 
 ## The differences that decide between them
 

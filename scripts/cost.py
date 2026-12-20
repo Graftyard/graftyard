@@ -101,7 +101,14 @@ META_MIX = {"Comment": 0.4, "Review": 0.15, "IssueChanged": 0.2, "Labels": 0.1, 
 	"PrOpened": 0.05, "Merged": 0.05}   # ACTIVITY's metadata writes by kind: comments, reviews, issue and pull request
                                    # edits [guess]; merges at the 5% `workload` prices them at
 LEASE_MISS = 0.25                  # share of reads that find the leader lease expired and pay one read-index RPC
-WALL_S = dict(read=0.005, commit=0.12, append=0.005, lease=0.07)
+# Member duration per operation, the time a member is billable for it: DO duration runs while a timer is pending
+# (https://developers.cloudflare.com/durable-objects/platform/pricing/), and the host's 100 ms ticker runs while
+# `Member::wants_tick` (`tick-while-due`). k16bed, the site's own build in local workerd, one put or read every 11 s:
+# a leader's commit 1.1 to 1.2 s, until its R29 commit round is answered; a follower's append 1 to 7 ms; a leader read
+# and a follower's read-index read about 100 ms each, one tick [measured, `tests/m8/results/m8-wp6-k16.md`]. Before
+# the change every member stayed billable 3.0 to 4.4 s for each (K16). Under load a leader's operations overlap, which
+# DO pricing bills once, so these are upper bounds per operation.
+WALL_S = dict(read=0.1, commit=1.15, append=0.005, lease=0.1)
 CI_HIT = 0.7                       # clone-cache hit rate: about 3.75 CI checkouts per pushed SHA, the first one misses
 # Git CPU per operation. Measured on torvalds/linux (6.4 GiB pack, 12.0 million objects) in M0-WP9, B0-34.
 MERGE_VCPU_S = 0.05                # merge-tree test or queue merge: p50 5 to 45 ms by base age, pulls 28 ms, p99 at

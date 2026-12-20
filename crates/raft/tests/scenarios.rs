@@ -2839,17 +2839,33 @@ fn an_idle_leader_tells_its_followers_the_last_commit_once() {
     // Not before CALL_DEADLINE: a busy group's next entry carries the commit instead of an empty round.
     c.advance(deadline / 2);
     assert!(c.inbox.is_empty(), "a commit round inside CALL_DEADLINE");
+    // The commit round is still due, so a host whose ticker stops on `wants_tick` keeps it running (K16).
+    assert!(c.m(A).wants_tick(), "a leader with followers not told its commit");
     c.advance(deadline / 2 + 1);
     c.deliver_all();
     for s in [B, C] {
         assert_eq!(c.m(s).state().commit, commit, "{s:?} learned the last commit within one CALL_DEADLINE");
     }
-    // Told, the followers get nothing more from an idle leader.
+    // Told, the followers get nothing more from an idle leader, and no member has a tick due.
     for _ in 0..5 {
         c.advance(deadline + 1);
         assert!(c.inbox.is_empty(), "an idle leader sent {:?}", c.inbox.iter().map(|e| &e.msg).collect::<Vec<_>>());
     }
     assert_eq!(c.m(A).role(), Role::Leader);
+    for s in [A, B, C] {
+        assert!(!c.m(s).wants_tick(), "{s:?} wants a tick in an idle group");
+    }
+    // A follower's read-index read is due until it is granted; a command is due on the leader until it commits.
+    c.on(B, |m, now| m.read_index(now)).expect("queued for A");
+    assert!(c.m(B).wants_tick(), "a follower with a read out");
+    admit(&mut c, A, 30, put("next", "write"));
+    assert!(c.m(A).wants_tick(), "a leader with a command in flight");
+    c.deliver_all();
+    c.advance(deadline + 1);
+    c.deliver_all();
+    for s in [A, B, C] {
+        assert!(!c.m(s).wants_tick(), "{s:?} wants a tick once the read and the write are done");
+    }
 }
 
 /// A fresh leader has told no follower anything, so its first idle period sends each follower one empty round after

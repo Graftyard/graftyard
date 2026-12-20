@@ -395,6 +395,12 @@ impl<C: Command> Member<C> {
         }
     }
 
+    /// Read-index reads this member started that are not yet granted or failed: queued, in flight, or waiting to apply.
+    pub(super) fn remote_due(&self) -> bool {
+        let r = &self.remote;
+        !r.queued.is_empty() || !r.inflight.is_empty() || !r.waiting.is_empty()
+    }
+
     /// Time passing for remote reads: queued reads go out, and the newest batch in flight, unanswered after
     /// CALL_DEADLINE, is sent again. Its answer grants every batch sent before it (`on_read_index_res`), so resending
     /// those as well only adds calls to a leader that is already slow: on B0-35 m61 such resends were 2,446 of the
