@@ -1,7 +1,7 @@
 import { HttpResponse } from "msw";
 import { createOpenApiHttp } from "openapi-msw";
 import type { Schemas } from "@/api/client";
-import type { ExtPaths, UiPaths } from "@/areas/orgs/api";
+import type { ExtPaths } from "@/areas/orgs/api";
 import { gate, http, notFound, page, unprocessable } from "../http";
 import { API, me, users, type Repository } from "../world";
 import { db } from "./core-db";
@@ -19,12 +19,10 @@ import {
   teamById,
 } from "./orgs-db";
 
-// The organization itself: its profile, deletion, a queued rename, member privileges,
-// team defaults, members and memberships, invitations, outside collaborators, its
+// The organization itself: its profile, deletion, a queued rename, members and memberships, invitations, outside collaborators, its
 // repository list, and the audit log.
 
 const ext = createOpenApiHttp<ExtPaths>({ baseUrl: "/api/v3" });
-const ui = createOpenApiHttp<UiPaths>({ baseUrl: "/_t/ui" });
 const DOCS = "https://docs.github.com/enterprise-server@3.22/rest";
 
 // GHES's validation error with a message the form shows under its field.
@@ -252,46 +250,6 @@ export const handlers = [
     if (!findOrg(params.org) || !orgDb.rename.login) return response.untyped(notFound());
     Object.assign(orgDb.rename, { login: null, queued_at: null, message: "No rename is queued." });
     return response(204).empty();
-  }),
-
-  ui.patch("/orgs/{org}/member-privileges", async ({ params, request, response }) => {
-    const fault = await gate("orgs-privileges-save");
-    if (fault) return response.untyped(fault);
-    const o = findOrg(params.org);
-    if (!o) return response.untyped(notFound());
-    const body = await request.json();
-    Object.assign(o.org, body);
-    o.org.updated_at = new Date().toISOString();
-    log("org.update_member_privileges", viewer, { data: body });
-    return response(200).json(o.org);
-  }),
-
-  ui.get("/orgs/{org}/team-settings", async ({ params, response }) => {
-    const fault = await gate("orgs-team-settings");
-    if (fault) return response.untyped(fault);
-    const o = findOrg(params.org);
-    if (!o) return response.untyped(notFound());
-    return response(200).json({
-      members_can_create_teams: o.org.members_can_create_teams ?? true,
-      ...o.teamDefaults,
-    });
-  }),
-
-  ui.patch("/orgs/{org}/team-settings", async ({ params, request, response }) => {
-    const fault = await gate("orgs-team-settings-save");
-    if (fault) return response.untyped(fault);
-    const o = findOrg(params.org);
-    if (!o) return response.untyped(notFound());
-    const { members_can_create_teams, ...defaults } = await request.json();
-    if (members_can_create_teams !== undefined) {
-      o.org.members_can_create_teams = members_can_create_teams;
-    }
-    Object.assign(o.teamDefaults, defaults);
-    log("org.update_team_settings", viewer);
-    return response(200).json({
-      members_can_create_teams: o.org.members_can_create_teams ?? true,
-      ...o.teamDefaults,
-    });
   }),
 
   http.get("/organizations", async ({ query, response }) => {

@@ -1,5 +1,16 @@
-import { branchSha, edge, raft, sha, users, web, type Repository } from "../world";
-import type { CodeRepo, Commit } from "./code-db";
+import {
+  branchSha,
+  edge,
+  HOST,
+  raft,
+  repository,
+  sha,
+  users,
+  web,
+  type Repository,
+  type SimpleUser,
+} from "../world";
+import { makeCommit, person, putText, type CodeRepo, type Commit } from "./code-db";
 import { db } from "./core-db";
 import { edgeAfter, edgeFiles, edgeImages } from "./code-seed-edge";
 import { raftFiles, webFiles } from "./code-seed-small";
@@ -288,11 +299,70 @@ function seedWeb(): CodeRepo {
   return code;
 }
 
+// The profile READMEs GitHub shows: a user's from `{login}/{login}` and an org's from
+// `{org}/.github`'s `profile/README.md`. Each repository has one commit.
+function profileRepo(name: string, owner: SimpleUser, path: string, text: string) {
+  const repo = repository(name, "", "public", {
+    language: null,
+    stars: 0,
+    topics: [],
+    pushed: "2026-10-01T09:00:00Z",
+    owner,
+  });
+  db.addRepo(repo);
+  const code = empty(repo);
+  const c = makeCommit(code, {
+    message: "Add profile README",
+    author: person(owner),
+    committer: person(owner),
+    date: "2026-10-01T09:00:00Z",
+    parents: [],
+    files: new Map([[path, putText(text)]]),
+  });
+  code.branches.set("main", c.sha);
+  return [repo.id, code] as const;
+}
+
+const profiles = [
+  profileRepo(
+    "mira",
+    users.mira,
+    "README.md",
+    `### Hi, I'm Mira
+
+I work on the **edge Worker** and the **storage** groups at Graftyard.
+
+- **Now:** idempotent retries on the write path
+- **Learning:** Iceberg tables for audit retention
+- **Reach me** in \`#edge\` or at mira@graftyard.test
+`,
+  ),
+  profileRepo(
+    ".github",
+    users.org,
+    "profile/README.md",
+    `## Graftyard
+
+A GHES-compatible forge that runs on Cloudflare. Same REST and GraphQL wire format as
+GitHub Enterprise Server 3.22, so \`gh\`, Actions runners, and your existing tooling just work.
+
+| Repository | What it is |
+| --- | --- |
+| [edge](${HOST}/graftyard/edge) | The Rust edge Worker |
+| [raft](${HOST}/graftyard/raft) | Log, lease, transfer, and learners |
+| [web](${HOST}/graftyard/web) | This web app |
+
+**Contributing.** Read the design documents first, then pick a work package.
+`,
+  ),
+];
+
 // Keyed by repository id, so a renamed or transferred repository keeps its git data.
 const byId = new Map<number, CodeRepo>([
   [edge.id, seedEdge()],
   [raft.id, seedRaft()],
   [web.id, seedWeb()],
+  ...profiles,
 ]);
 
 // The repository and its git data. A repository another area created starts empty.

@@ -60,14 +60,6 @@ export const nav: NavEntry[] = [
   },
   {
     slot: "org-settings",
-    label: "Teams",
-    to: "/orgs/$org/settings/teams",
-    icon: UserGroupIcon,
-    order: 11,
-    group: "Access",
-  },
-  {
-    slot: "org-settings",
     label: "Rulesets",
     to: "/orgs/$org/settings/rules",
     icon: ShieldKeyIcon,

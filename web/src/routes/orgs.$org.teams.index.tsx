@@ -2,7 +2,7 @@ import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, Search01Icon } from "@hugeicons/core-free-icons";
-import { teamSettingsQuery, teamsQuery } from "@/areas/orgs/queries";
+import { teamsQuery } from "@/areas/orgs/queries";
 import { TeamForm, TeamTree } from "@/areas/orgs/teams";
 import { Panel } from "@/components/panel";
 import { Region } from "@/components/region";
@@ -18,7 +18,6 @@ export const Route = createFileRoute("/orgs/$org/teams/")({
   }),
   loader: ({ context, params }) => {
     void context.queryClient.prefetchQuery(teamsQuery(params.org));
-    void context.queryClient.prefetchQuery(teamSettingsQuery(params.org));
   },
   component: TeamsPage,
 });

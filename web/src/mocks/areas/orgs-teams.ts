@@ -245,7 +245,7 @@ export const handlers = [
     if (orgDb.teams.some((t) => t.slug === slug || t.name.toLowerCase() === name.toLowerCase())) {
       return response.untyped(unprocessable("Team", "name", "already_exists"));
     }
-    const privacy = body.privacy ?? orgDb.teamDefaults.default_privacy;
+    const privacy = body.privacy ?? "closed";
     const parent = parentFor({ ...body, privacy }, undefined);
     if ("error" in parent) return response.untyped(parent.error);
     const maintainers = (body.maintainers ?? []).map((l) => l.toLowerCase());
@@ -266,8 +266,7 @@ export const handlers = [
       name,
       description: body.description?.trim() || null,
       privacy,
-      notification_setting:
-        body.notification_setting ?? orgDb.teamDefaults.default_notification_setting,
+      notification_setting: body.notification_setting ?? "notifications_enabled",
       permission: body.permission ?? "pull",
       parentId: parent.id ?? null,
       // GHES makes the creator a maintainer unless maintainers are named.

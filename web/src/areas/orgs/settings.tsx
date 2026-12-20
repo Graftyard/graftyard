@@ -14,9 +14,9 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Ago } from "@/components/github";
-import { ext, send, ui, type MemberPrivileges, type PendingRename, type TeamSettings } from "./api";
+import { ext, send, type PendingRename } from "./api";
 import { applyServerErrors, Confirm, failed, FieldMessage, FormFailure, refetch } from "./kit";
-import { renameQuery, teamSettingsQuery } from "./queries";
+import { renameQuery } from "./queries";
 
 type Org = Schemas["organization-full"];
 type OrgPatch = NonNullable<
@@ -432,30 +432,10 @@ function DeleteRow({ org }: { org: string }) {
 
 // ---- Member privileges ----
 
-type PrivilegeKey = keyof MemberPrivileges;
-
-// Settings in PATCH /orgs/{org} save there; the rest of the page saves through the private
-// UI API. Both answer the whole org, so the switches read one record.
+// The settings GHES 3.22's `PATCH /orgs/{org}` takes. Each control saves on change.
 export function MemberPrivilegesForm({ org }: { org: string }) {
   const { data } = useSuspenseQuery(orgQuery(org));
-  const client = useQueryClient();
   const patch = useOrgPatch(org, "Setting not saved");
-  const privilege = useMutation({
-    mutationFn: (body: Partial<MemberPrivileges>) =>
-      send(ui.PATCH("/orgs/{org}/member-privileges", { params: { path: { org } }, body })),
-    onMutate: async (body) => {
-      const key = orgQuery(org).queryKey;
-      await client.cancelQueries({ queryKey: key });
-      const before = client.getQueryData<Org>(key);
-      client.setQueryData<Org>(key, (old) => old && { ...old, ...body });
-      return before;
-    },
-    onError: (e, _b, before) => {
-      client.setQueryData(orgQuery(org).queryKey, before);
-      failed("Setting not saved")(e);
-    },
-    onSuccess: (o) => client.setQueryData(orgQuery(org).queryKey, o),
-  });
   const saved = () => toast.success("Saved");
   const flag = (key: keyof OrgPatch & keyof Org, label: string) => (
     <Switch
@@ -463,14 +443,6 @@ export function MemberPrivilegesForm({ org }: { org: string }) {
       data-setting={key}
       checked={Boolean(data[key])}
       onCheckedChange={(on) => patch.mutate({ [key]: on }, { onSuccess: saved })}
-    />
-  );
-  const extra = (key: PrivilegeKey, label: string) => (
-    <Switch
-      aria-label={label}
-      data-setting={key}
-      checked={Boolean(data[key])}
-      onCheckedChange={(on) => privilege.mutate({ [key]: on }, { onSuccess: saved })}
     />
   );
   const creating = data.members_can_create_repositories !== false;
@@ -553,135 +525,8 @@ export function MemberPrivilegesForm({ org }: { org: string }) {
             title="Require sign-off on web-based commits"
             control={flag("web_commit_signoff_required", "Require sign-off on web-based commits")}
           />
-          <SettingRow
-            title="Members can change repository visibility"
-            description="Admins of a repository may switch it between public, internal, and private."
-            control={extra(
-              "members_can_change_repo_visibility",
-              "Members can change repository visibility",
-            )}
-          />
-          <SettingRow
-            title="Members can delete or transfer repositories"
-            control={extra("members_can_delete_repositories", "Members can delete repositories")}
-          />
-        </div>
-      </Panel>
-      <Panel title="Collaboration" flush>
-        <div className="divide-y">
-          <SettingRow
-            title="Repository admins can invite outside collaborators"
-            control={extra(
-              "members_can_invite_outside_collaborators",
-              "Admins can invite outside collaborators",
-            )}
-          />
-          <SettingRow
-            title="Members can delete issues"
-            control={extra("members_can_delete_issues", "Members can delete issues")}
-          />
-          <SettingRow
-            title="Readers can create discussions"
-            control={extra("readers_can_create_discussions", "Readers can create discussions")}
-          />
-          <SettingRow
-            title="Show commenters' full names"
-            control={extra(
-              "display_commenter_full_name_setting_enabled",
-              "Show commenters' full names",
-            )}
-          />
         </div>
       </Panel>
     </div>
-  );
-}
-
-// ---- Teams settings ----
-
-export function TeamSettingsForm({ org }: { org: string }) {
-  const { data } = useSuspenseQuery(teamSettingsQuery(org));
-  const client = useQueryClient();
-  const key = teamSettingsQuery(org).queryKey;
-  const save = useMutation({
-    mutationFn: (body: Partial<TeamSettings>) =>
-      send(ui.PATCH("/orgs/{org}/team-settings", { params: { path: { org } }, body })),
-    onMutate: async (body) => {
-      await client.cancelQueries({ queryKey: key });
-      const before = client.getQueryData<TeamSettings>(key);
-      client.setQueryData<TeamSettings>(key, (old) => old && { ...old, ...body });
-      return before;
-    },
-    onError: (e, _b, before) => {
-      client.setQueryData(key, before);
-      failed("Team setting not saved")(e);
-    },
-    onSuccess: (s) => {
-      client.setQueryData(key, s);
-      toast.success("Saved");
-    },
-    onSettled: () => refetch(key, orgQuery(org).queryKey),
-  });
-  return (
-    <Panel flush>
-      <div className="divide-y" data-testid="team-settings">
-        <SettingRow
-          title="Members can create teams"
-          description="When off, only owners create teams."
-          control={
-            <Switch
-              aria-label="Members can create teams"
-              data-setting="members_can_create_teams"
-              checked={data.members_can_create_teams}
-              onCheckedChange={(on) => save.mutate({ members_can_create_teams: on })}
-            />
-          }
-        />
-        <SettingRow
-          title="Default visibility for new teams"
-          description="Secret teams can't be nested."
-          control={
-            <NativeSelect
-              size="sm"
-              aria-label="Default visibility"
-              value={data.default_privacy}
-              onChange={(e) =>
-                save.mutate({ default_privacy: e.target.value as TeamSettings["default_privacy"] })
-              }
-            >
-              <NativeSelectOption value="closed">Visible</NativeSelectOption>
-              <NativeSelectOption value="secret">Secret</NativeSelectOption>
-            </NativeSelect>
-          }
-        />
-        <SettingRow
-          title="Notify members on @mention by default"
-          control={
-            <Switch
-              aria-label="Notify members on mention"
-              checked={data.default_notification_setting === "notifications_enabled"}
-              onCheckedChange={(on) =>
-                save.mutate({
-                  default_notification_setting: on
-                    ? "notifications_enabled"
-                    : "notifications_disabled",
-                })
-              }
-            />
-          }
-        />
-        <SettingRow
-          title="Team discussions"
-          description="GHES 3.22 retired team discussions in favour of repository discussions."
-          control={
-            <Switch
-              aria-label="Team discussions"
-              checked={data.team_discussions_enabled}
-              onCheckedChange={(on) => save.mutate({ team_discussions_enabled: on })}
-            />
-          }
-        />
-      </div>
-    </Panel>
   );
 }

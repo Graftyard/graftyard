@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -8,7 +7,6 @@ import {
   Link01Icon,
   Location01Icon,
   Mail01Icon,
-  PinIcon,
   UserGroupIcon,
 } from "@hugeicons/core-free-icons";
 import { api, type Schemas } from "@/api/client";
@@ -17,22 +15,14 @@ import { UserAvatar } from "@/components/github";
 import { MarkdownBody } from "@/components/markdown";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { send, ui, WriteError, type ProfileExtras } from "./api";
+import { send } from "./api";
 import { EmptyRow, failed, refetch } from "./kit";
 import {
   followersQuery,
   followingQuery,
   isFollowingQuery,
-  profileExtrasQuery,
+  orgReposQuery,
+  profileReadmeQuery,
   profileUserQuery,
   userOrgsListQuery,
   userReposListQuery,
@@ -223,147 +213,42 @@ export function ProfileOrgs({ login }: { login: string }) {
   );
 }
 
-export function ProfileReadme({ login }: { login: string }) {
-  const { data } = useSuspenseQuery(profileExtrasQuery(login));
-  if (!data.readme) return null;
+// The profile README (`profileReadmeQuery`), or nothing when there is none.
+export function ProfileReadme({ login, org = false }: { login: string; org?: boolean }) {
+  const { data } = useSuspenseQuery(profileReadmeQuery(login, org));
+  if (!data) return null;
   return (
-    <div className="rounded-sm border p-4" data-testid="profile-readme">
-      <p className="text-muted-foreground mb-2 font-mono text-xs">{login} / README.md</p>
-      <MarkdownBody text={data.readme} />
+    <div className="rounded-sm border p-4" data-testid={org ? "org-readme" : "profile-readme"}>
+      <p className="text-muted-foreground mb-2 font-mono text-xs">
+        {org ? `${login} / .github / profile / README.md` : `${login} / README.md`}
+      </p>
+      <MarkdownBody text={data} />
     </div>
   );
 }
 
-// Pinned repositories, with a dialog that lets the owner choose up to six.
-export function PinnedRepos({ login, canEdit }: { login: string; canEdit: boolean }) {
-  const { data } = useSuspenseQuery(profileExtrasQuery(login));
-  const [open, setOpen] = useState(false);
-  return (
-    <section className="flex flex-col gap-2" data-testid="pinned">
-      <div className="flex items-center gap-2">
-        <h2 className="text-sm font-semibold">
-          {data.pinned.length ? "Pinned" : "Popular repositories"}
-        </h2>
-        {canEdit && (
-          <Button
-            variant="ghost"
-            size="xs"
-            className="ml-auto"
-            onClick={() => setOpen(true)}
-            data-testid="customize-pins"
-          >
-            <HugeiconsIcon icon={PinIcon} strokeWidth={2} data-icon="inline-start" />
-            Customize your pins
-          </Button>
-        )}
-      </div>
-      {data.pinned.length ? <RepoCards repos={data.pinned} /> : <PopularRepos login={login} />}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-md">
-          {open && <PinEditor login={login} current={data} onDone={() => setOpen(false)} />}
-        </DialogContent>
-      </Dialog>
-    </section>
-  );
-}
-
-function PopularRepos({ login }: { login: string }) {
+// The owner's six most-starred repositories.
+export function PopularRepos({ login }: { login: string }) {
   const { data } = useSuspenseQuery(userReposListQuery(login, { sort: "pushed" }));
-  const top = [...data].sort((a, b) => (b.stargazers_count ?? 0) - (a.stargazers_count ?? 0));
-  if (!top.length) return <EmptyRow>{login} has no public repositories yet.</EmptyRow>;
-  return <RepoCards repos={top.slice(0, 6)} />;
+  return <Popular login={login} repos={data} />;
 }
 
-function PinEditor({
-  login,
-  current,
-  onDone,
-}: {
-  login: string;
-  current: ProfileExtras;
-  onDone: () => void;
-}) {
-  const client = useQueryClient();
-  const { data: repos } = useSuspenseQuery(userReposListQuery(login, { type: "all" }));
-  const [ids, setIds] = useState(current.pinned.map((r) => r.id));
-  const [error, setError] = useState<string>();
-  const key = profileExtrasQuery(login).queryKey;
-  const save = useMutation({
-    mutationFn: (repository_ids: number[]) =>
-      send(
-        ui.PUT("/profiles/{login}/pins", { params: { path: { login } }, body: { repository_ids } }),
-      ),
-    onMutate: async (repository_ids) => {
-      await client.cancelQueries({ queryKey: key });
-      const before = client.getQueryData<ProfileExtras>(key);
-      const pinned = repository_ids.flatMap((id) => repos.find((r) => r.id === id) ?? []);
-      client.setQueryData<ProfileExtras>(key, (old) => old && { ...old, pinned });
-      return before;
-    },
-    onError: (e, _v, before) => {
-      client.setQueryData(key, before);
-      setError(e instanceof WriteError ? e.message : String(e));
-      failed("Pins not saved")(e);
-    },
-    onSuccess: () => {
-      toast.success("Pins saved");
-      onDone();
-    },
-    onSettled: () => refetch(key),
-  });
-  const toggle = (id: number, on: boolean) =>
-    setIds((prev) => (on ? [...prev, id] : prev.filter((x) => x !== id)));
+export function PopularOrgRepos({ org }: { org: string }) {
+  const { data } = useSuspenseQuery(orgReposQuery(org));
+  return <Popular login={org} repos={data} />;
+}
+
+function Popular({ login, repos }: { login: string; repos: Schemas["minimal-repository"][] }) {
+  const top = [...repos].sort((a, b) => (b.stargazers_count ?? 0) - (a.stargazers_count ?? 0));
   return (
-    <form
-      className="flex flex-col gap-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        setError(undefined);
-        save.mutate(ids);
-      }}
-    >
-      <DialogHeader>
-        <DialogTitle>Edit pinned items</DialogTitle>
-        <DialogDescription>
-          Select up to six public repositories you'd like to show. {6 - ids.length} remaining.
-        </DialogDescription>
-      </DialogHeader>
-      <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded-sm border p-2">
-        {repos.map((r) => (
-          <li key={r.id}>
-            <label className="hover:bg-muted flex items-center gap-2 rounded-sm px-1 py-1 text-sm">
-              <Checkbox
-                checked={ids.includes(r.id)}
-                onCheckedChange={(on) => toggle(r.id, on)}
-                data-pin={r.full_name}
-              />
-              <span className="font-medium">{r.full_name}</span>
-              <span className="text-muted-foreground ml-auto text-xs capitalize">
-                {r.visibility}
-              </span>
-            </label>
-          </li>
-        ))}
-      </ul>
-      {ids.length > 6 && (
-        <p className="text-destructive text-xs" role="alert">
-          Pin at most six repositories.
-        </p>
+    <section className="flex flex-col gap-2" data-testid="popular">
+      <h2 className="text-sm font-semibold">Popular repositories</h2>
+      {top.length ? (
+        <RepoCards repos={top.slice(0, 6)} />
+      ) : (
+        <EmptyRow>{login} has no public repositories yet.</EmptyRow>
       )}
-      {error && (
-        <p className="text-destructive text-xs" role="alert" data-form-error>
-          {error}
-        </p>
-      )}
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? "Saving…" : "Save pins"}
-        </Button>
-      </DialogFooter>
-    </form>
+    </section>
   );
 }
 

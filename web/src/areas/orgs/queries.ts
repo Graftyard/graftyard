@@ -1,7 +1,8 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { api, ApiError, unwrap } from "@/api/client";
 import type { paths } from "@/api/ghes";
-import { ext, ui } from "./api";
+import { decodeText } from "@/areas/code/base64";
+import { ext } from "./api";
 
 // One factory per page region. Keys start with the REST path segments, so another area
 // reading the same path (GET /users, GET /orgs/{org}/repos) shares the cache entry.
@@ -18,18 +19,32 @@ export const profileUserQuery = (username: string) =>
       unwrap(api.GET("/users/{username}", { params: { path: { username } }, signal })),
   });
 
-export const profileExtrasQuery = (login: string) =>
+// A profile's README, as GitHub finds it: a user's from the `{login}/{login}` repository and an
+// org's from `{org}/.github`'s `profile/README.md`, both through REST. Null when there is none.
+export const profileReadmeQuery = (login: string, org = false) =>
   queryOptions({
-    queryKey: ["_t", "ui", "profiles", login],
-    queryFn: ({ signal }) =>
-      unwrap(ui.GET("/profiles/{login}", { params: { path: { login } }, signal })),
-  });
-
-export const contributionsQuery = (login: string) =>
-  queryOptions({
-    queryKey: ["_t", "ui", "profiles", login, "contributions"],
-    queryFn: ({ signal }) =>
-      unwrap(ui.GET("/profiles/{login}/contributions", { params: { path: { login } }, signal })),
+    queryKey: [
+      "repos",
+      login,
+      org ? ".github" : login,
+      org ? "contents/profile/README.md" : "readme",
+    ],
+    queryFn: async ({ signal }) => {
+      const call = org
+        ? api.GET("/repos/{owner}/{repo}/contents/{path}", {
+            params: { path: { owner: login, repo: ".github", path: "profile/README.md" } },
+            signal,
+          })
+        : api.GET("/repos/{owner}/{repo}/readme", {
+            params: { path: { owner: login, repo: login } },
+            signal,
+          });
+      if ((await call).response.status === 404) return null;
+      const file = await unwrap(call);
+      return "content" in file && typeof file.content === "string"
+        ? decodeText(file.content)
+        : null;
+    },
   });
 
 export const userReposListQuery = (username: string, q: UserReposQuery = {}) =>
@@ -285,12 +300,6 @@ export const renameQuery = (org: string) =>
   queryOptions({
     queryKey: ["orgs", org, "rename"],
     queryFn: ({ signal }) => unwrap(ext.GET("/orgs/{org}/rename", { ...path(org), signal })),
-  });
-
-export const teamSettingsQuery = (org: string) =>
-  queryOptions({
-    queryKey: ["_t", "ui", "orgs", org, "team-settings"],
-    queryFn: ({ signal }) => unwrap(ui.GET("/orgs/{org}/team-settings", { ...path(org), signal })),
   });
 
 export const hooksQuery = (org: string) =>

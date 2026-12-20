@@ -1,11 +1,5 @@
 import type { Schemas } from "@/api/client";
-import type {
-  MemberPrivileges,
-  OrganizationInvitation,
-  PendingRename,
-  ProfileExtras,
-  TeamSettings,
-} from "@/areas/orgs/api";
+import type { OrganizationInvitation, PendingRename } from "@/areas/orgs/api";
 import {
   API,
   HOST,
@@ -25,11 +19,7 @@ import {
   type Repository,
   type SimpleUser,
 } from "../world";
-import {
-  activity as feed,
-  people as activityPeople,
-  profiles as searchProfiles,
-} from "./activity-db";
+import { people as activityPeople, profiles as searchProfiles } from "./activity-db";
 import { db } from "./core-db";
 import { people as directory } from "./repo-admin-db";
 
@@ -441,19 +431,9 @@ export function slugify(name: string) {
     .replace(/^-|-$/g, "");
 }
 
-// ---- Settings the PATCH body does not cover ----
+// ---- Settings GET /orgs/{org} shows ----
 
-// Seeded onto the org record, which GET /orgs/{org} serves, so every write edits `org`.
-const privileges: MemberPrivileges & { members_can_create_teams: boolean } = {
-  members_can_delete_repositories: false,
-  members_can_change_repo_visibility: false,
-  members_can_invite_outside_collaborators: true,
-  members_can_delete_issues: false,
-  members_can_create_teams: true,
-  display_commenter_full_name_setting_enabled: false,
-  readers_can_create_discussions: true,
-};
-Object.assign(org, privileges, {
+Object.assign(org, {
   billing_email: "billing@graftyard.test",
   members_can_create_pages: true,
   members_allowed_repository_creation_type: "private",
@@ -918,123 +898,15 @@ export function searchAudit(phrase: string, order: "asc" | "desc", include: stri
   return order === "asc" ? hits : [...hits].reverse();
 }
 
-// ---- Profiles' README and pins (the private UI API) ----
-
-const readmes = new Map<string, string>([
-  [
-    "mira",
-    `### Hi, I'm Mira
-
-I work on the **edge Worker** and the **storage** groups at Graftyard.
-
-- **Now:** idempotent retries on the write path
-- **Learning:** Iceberg tables for audit retention
-- **Reach me** in \`#edge\` or at mira@graftyard.test`,
-  ],
-  [
-    "graftyard",
-    `## Graftyard
-
-A GHES-compatible forge that runs on Cloudflare. Same REST and GraphQL wire format as
-GitHub Enterprise Server 3.22, so \`gh\`, Actions runners, and your existing tooling just work.
-
-| Repository | What it is |
-| --- | --- |
-| [edge](${HOST}/graftyard/edge) | The Rust edge Worker |
-| [raft](${HOST}/graftyard/raft) | Log, lease, transfer, and learners |
-| [web](${HOST}/graftyard/web) | This web app |
-
-**Contributing.** Read the design documents first, then pick a work package.`,
-  ],
-  ["lin", "Distributed systems, mostly. Currently teaching learners to read."],
-]);
-const pins = new Map<string, string[]>([
-  ["mira", ["graftyard/edge", "graftyard/raft", "mira/dotfiles"]],
-  ["graftyard", ["graftyard/edge", "graftyard/raft", "graftyard/web"]],
-  ["lin", ["graftyard/raft", "graftyard/web"]],
-  ["devi", ["graftyard/edge"]],
-]);
-
-export const profilesDb = {
-  extras(login: string, visible: (full: string) => Repository | undefined): ProfileExtras {
-    return {
-      login,
-      readme: readmes.get(login) ?? null,
-      pinned: (pins.get(login) ?? []).flatMap((f) => {
-        const r = visible(f);
-        return r ? [minimalRepo(r)] : [];
-      }),
-    };
-  },
-  setPins(login: string, fullNames: string[]) {
-    pins.set(login, fullNames);
-  },
-};
-
-// ---- Contributions: one year of daily counts from the user's events ----
-
-const activity = new Map<string, number[]>();
-function seededYear(login: string) {
-  let days = activity.get(login);
-  if (days) return days;
-  const r = rng(parseInt(sha(`contrib:${login}`).slice(0, 8), 16));
-  const busy = login === "mira" ? 1 : login === "graftyard" ? 0 : 0.6;
-  days = Array.from({ length: 371 }, (_, i) => {
-    const weekday = new Date(Date.now() - i * DAY).getUTCDay();
-    const weekend = weekday === 0 || weekday === 6;
-    const roll = r();
-    if (roll < (weekend ? 0.75 : 0.25) / busy) return 0;
-    const base = Math.floor(Math.pow(r(), 2.2) * 14 * busy) + 1;
-    return i < 60 ? base + Math.floor(r() * 4) : base;
-  });
-  activity.set(login, days);
-  return days;
-}
-
-export function contributions(login: string) {
-  const days = [...seededYear(login)];
-  // Issues, pull requests, and comments this user wrote in the shared store count too, so
-  // opening an issue lights today's square.
-  for (const repo of db.repos()) {
-    const state = db.state(repo.owner.login, repo.name);
-    if (!state) continue;
-    const stamps = [
-      ...state.issues.filter((i) => i.user?.login === login).map((i) => i.created_at),
-      ...[...state.comments.values()]
-        .flat()
-        .filter((c) => c.user?.login === login)
-        .map((c) => c.created_at),
-    ];
-    for (const at of stamps) bump(at);
-  }
-  // So do the events the activity area's feed shows for them.
-  for (const e of feed.events()) if (e.actor.login === login && e.created_at) bump(e.created_at);
-  function bump(at: string) {
-    const i = Math.floor((Date.now() - Date.parse(at)) / DAY);
-    if (i >= 0 && i < days.length) days[i]++;
-  }
-  return days
-    .map((count, i) => ({ date: new Date(Date.now() - i * DAY).toISOString().slice(0, 10), count }))
-    .reverse();
-}
-
 // ---- Renderers to GHES schemas ----
 
 // Members who show their membership on their profile and in GET /orgs/{org}/public_members.
 const publicMembers = new Set(["mira", "devi", "lin"]);
 
-// members_can_create_teams lives on the org record; these are the rest of the page.
-const teamDefaults: Omit<TeamSettings, "members_can_create_teams"> = {
-  default_privacy: "closed",
-  default_notification_setting: "notifications_enabled",
-  team_discussions_enabled: false,
-};
-
 const rename: PendingRename = { login: null, queued_at: null, message: "No rename is queued." };
 
 export const orgDb = {
   org,
-  teamDefaults,
   rename,
   // DELETE /orgs/{org} sets this; GET /orgs/{org} then answers 404 until a reload.
   deleted: false,

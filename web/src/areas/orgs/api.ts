@@ -10,8 +10,6 @@ import { ApiError, waitForMocks, type Schemas } from "@/api/client";
 //   renames through the site admin's `PATCH /admin/organizations/{org}`. A rename is a
 //   queued job: it shows as pending until a site admin's maintenance window runs it, and
 //   the owner can cancel it before then.
-// - `/_t/ui/profiles/*` is the private UI API's profile README and pinned repositories,
-//   which github.com serves only through GraphQL.
 
 type Json<T> = { headers: { [name: string]: unknown }; content: { "application/json": T } };
 type Empty = { headers: { [name: string]: unknown }; content?: never };
@@ -40,14 +38,6 @@ export type PendingRename = {
   login: string | null;
   queued_at: string | null;
   message: string;
-};
-
-export type ProfileExtras = {
-  login: string;
-  // Markdown from the profile README, or null when there is none.
-  readme: string | null;
-  // At most six, in the order the owner chose.
-  pinned: Schemas["minimal-repository"][];
 };
 
 type OrgPath = { org: string };
@@ -110,73 +100,8 @@ export type ExtPaths = {
   };
 };
 
-// The org settings GHES 3.22 shows in its UI but does not accept in `PATCH /orgs/{org}`.
-export type MemberPrivileges = {
-  members_can_delete_repositories: boolean;
-  members_can_change_repo_visibility: boolean;
-  members_can_invite_outside_collaborators: boolean;
-  members_can_delete_issues: boolean;
-  display_commenter_full_name_setting_enabled: boolean;
-  readers_can_create_discussions: boolean;
-};
-
-// Team defaults and creation rules, from the org's Teams settings page.
-export type TeamSettings = {
-  members_can_create_teams: boolean;
-  default_privacy: "closed" | "secret";
-  default_notification_setting: "notifications_enabled" | "notifications_disabled";
-  team_discussions_enabled: boolean;
-};
-
-export type UiPaths = {
-  "/orgs/{org}/team-settings": {
-    get: {
-      parameters: { query?: never; header?: never; path: OrgPath; cookie?: never };
-      requestBody?: never;
-      responses: { 200: Json<TeamSettings>; 404: NotFound };
-    };
-    patch: {
-      parameters: { query?: never; header?: never; path: OrgPath; cookie?: never };
-      requestBody: { content: { "application/json": Partial<TeamSettings> } };
-      responses: { 200: Json<TeamSettings>; 404: NotFound; 422: ValidationFailed };
-    };
-  };
-  "/orgs/{org}/member-privileges": {
-    patch: {
-      parameters: { query?: never; header?: never; path: OrgPath; cookie?: never };
-      requestBody: { content: { "application/json": Partial<MemberPrivileges> } };
-      responses: { 200: Json<Schemas["organization-full"]>; 404: NotFound };
-    };
-  };
-  "/profiles/{login}": {
-    get: {
-      parameters: { query?: never; header?: never; path: { login: string }; cookie?: never };
-      requestBody?: never;
-      responses: { 200: Json<ProfileExtras>; 404: NotFound };
-    };
-  };
-  "/profiles/{login}/contributions": {
-    get: {
-      parameters: { query?: never; header?: never; path: { login: string }; cookie?: never };
-      requestBody?: never;
-      // One entry per day, oldest first, covering the last 53 weeks.
-      responses: { 200: Json<{ date: string; count: number }[]>; 404: NotFound };
-    };
-  };
-  "/profiles/{login}/pins": {
-    put: {
-      parameters: { query?: never; header?: never; path: { login: string }; cookie?: never };
-      requestBody: { content: { "application/json": { repository_ids: number[] } } };
-      responses: { 200: Json<ProfileExtras>; 404: NotFound; 422: ValidationFailed };
-    };
-  };
-};
-
 export const ext = createClient<ExtPaths>({ baseUrl: "/api/v3" });
 ext.use(waitForMocks);
-
-export const ui = createClient<UiPaths>({ baseUrl: "/_t/ui" });
-ui.use(waitForMocks);
 
 // A failed write. A 422 carries GHES's `errors[]`, kept by field so a form can show each
 // message under its input.

@@ -1,27 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery, useSuspenseQueries, useSuspenseQuery } from "@tanstack/react-query";
-import { userQuery } from "@/areas/core/queries";
+import { useSuspenseQueries, useSuspenseQuery } from "@tanstack/react-query";
 import { languagesQuery } from "@/areas/code/queries";
-import { PinnedRepos } from "@/areas/orgs/profile";
-import {
-  membersQuery,
-  orgReposQuery,
-  profileExtrasQuery,
-  publicMembersQuery,
-} from "@/areas/orgs/queries";
+import { PopularOrgRepos, ProfileReadme } from "@/areas/orgs/profile";
+import { orgReposQuery, profileReadmeQuery, publicMembersQuery } from "@/areas/orgs/queries";
 import { Language } from "@/areas/orgs/repos";
 import { UserAvatar } from "@/components/github";
-import { MarkdownBody } from "@/components/markdown";
 import { Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
 
-// An organization's overview: its README, pinned and popular repositories, the people,
+// An organization's overview: its README, popular and recent repositories, the people,
 // and the languages its repositories are written in.
 export const Route = createFileRoute("/orgs/$org/")({
   loader: ({ context: { queryClient }, params }) => {
-    void queryClient.prefetchQuery(profileExtrasQuery(params.org));
+    void queryClient.prefetchQuery(profileReadmeQuery(params.org, true));
     void queryClient.prefetchQuery(orgReposQuery(params.org));
     void queryClient.prefetchQuery(publicMembersQuery(params.org));
   },
@@ -34,10 +27,10 @@ function Overview() {
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
       <div className="flex min-w-0 flex-col gap-4">
         <Region name="organization README" rows={5}>
-          <Readme org={org} />
+          <ProfileReadme login={org} org />
         </Region>
-        <Region name="pinned repositories" rows={4}>
-          <Pinned org={org} />
+        <Region name="popular repositories" rows={4}>
+          <PopularOrgRepos org={org} />
         </Region>
         <Region name="repositories" rows={4}>
           <Recent org={org} />
@@ -57,25 +50,6 @@ function Overview() {
       </aside>
     </div>
   );
-}
-
-function Readme({ org }: { org: string }) {
-  const { data } = useSuspenseQuery(profileExtrasQuery(org));
-  if (!data.readme) return null;
-  return (
-    <div className="rounded-sm border p-4" data-testid="org-readme">
-      <p className="text-muted-foreground mb-2 font-mono text-xs">{org} / .github / README.md</p>
-      <MarkdownBody text={data.readme} />
-    </div>
-  );
-}
-
-function Pinned({ org }: { org: string }) {
-  const { data: viewer } = useSuspenseQuery(userQuery());
-  // Not suspended, so the pins still show when the member list fails; members can edit
-  // them once it loads.
-  const members = useQuery(membersQuery(org)).data ?? [];
-  return <PinnedRepos login={org} canEdit={members.some((m) => m.login === viewer.login)} />;
 }
 
 function Recent({ org }: { org: string }) {

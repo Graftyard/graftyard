@@ -1,27 +1,22 @@
-import { createOpenApiHttp } from "openapi-msw";
-import type { UiPaths } from "@/areas/orgs/api";
 import { gate, http, notFound, page, unprocessable } from "../http";
 import { me, type Repository } from "../world";
 import { db } from "./core-db";
 import { sortRepos } from "./orgs";
 import {
   allUsers,
-  contributions,
   findUser,
   follows,
   minimalRepo,
   orgAsUser,
   orgDb,
   orgSimple,
-  profilesDb,
   publicUser,
   reachable,
 } from "./orgs-db";
 
 // People: the instance's user list, each user's profile, follows, repositories, and
-// organizations, plus the private UI API's profile README, pins, and contribution counts.
+// organizations.
 
-const ui = createOpenApiHttp<UiPaths>({ baseUrl: "/_t/ui" });
 const viewer = me.login;
 const isOrg = (login: string) => !orgDb.deleted && login.toLowerCase() === orgDb.org.login;
 
@@ -155,44 +150,5 @@ export const handlers = [
     follows.unfollow(viewer, login);
     me.following = follows.following(viewer).length;
     return response(204).empty();
-  }),
-
-  // ---- The private UI API's profile extras ----
-
-  ui.get("/profiles/{login}", async ({ params, response }) => {
-    const fault = await gate("users-profile-extras");
-    if (fault) return response.untyped(fault);
-    const login = params.login.toLowerCase();
-    if (!findUser(login) && !isOrg(login)) return response.untyped(notFound());
-    return response(200).json(profilesDb.extras(login, visibleTo));
-  }),
-
-  ui.get("/profiles/{login}/contributions", async ({ params, response }) => {
-    const fault = await gate("users-contributions");
-    if (fault) return response.untyped(fault);
-    const login = params.login.toLowerCase();
-    if (!findUser(login)) return response.untyped(notFound());
-    return response(200).json(contributions(login));
-  }),
-
-  ui.put("/profiles/{login}/pins", async ({ params, request, response }) => {
-    const fault = await gate("users-pins-save");
-    if (fault) return response.untyped(fault);
-    const login = params.login.toLowerCase();
-    if (login !== viewer && !(isOrg(login) && orgDb.members.get(viewer)?.role === "admin")) {
-      return response.untyped(notFound());
-    }
-    const ids = (await request.json()).repository_ids;
-    if (ids.length > 6)
-      return response.untyped(unprocessable("Profile", "repository_ids", "too_many"));
-    const repos = ids.map((id) => db.repos().find((r) => r.id === id));
-    if (repos.some((r) => !r || !visibleTo(r.full_name))) {
-      return response.untyped(unprocessable("Profile", "repository_ids", "invalid"));
-    }
-    profilesDb.setPins(
-      login,
-      repos.map((r) => r!.full_name),
-    );
-    return response(200).json(profilesDb.extras(login, visibleTo));
   }),
 ];

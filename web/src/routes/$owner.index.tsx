@@ -13,16 +13,15 @@ import {
   UserMultipleIcon,
 } from "@hugeicons/core-free-icons";
 import { userQuery } from "@/areas/core/queries";
-import { ContributionGraph } from "@/areas/orgs/contributions";
 import {
   PeopleList,
-  PinnedRepos,
+  PopularRepos,
   ProfileCard,
   ProfileOrgs,
   ProfileReadme,
 } from "@/areas/orgs/profile";
 import {
-  profileExtrasQuery,
+  profileReadmeQuery,
   profileUserQuery,
   starredByQuery,
   userReposListQuery,
@@ -74,7 +73,7 @@ export const Route = createFileRoute("/$owner/")({
     }
   },
   loader: ({ context, params }) => {
-    void context.queryClient.prefetchQuery(profileExtrasQuery(params.owner));
+    void context.queryClient.prefetchQuery(profileReadmeQuery(params.owner));
     void context.queryClient.prefetchQuery(userQuery());
   },
   component: ProfilePage,
@@ -151,19 +150,11 @@ function Overview({ owner }: { owner: string }) {
       <Region name="profile README" rows={4}>
         <ProfileReadme login={owner} />
       </Region>
-      <Region name="pinned repositories" rows={4}>
-        <PinnedForViewer owner={owner} />
-      </Region>
-      <Region name="contributions" rows={6}>
-        <ContributionGraph login={owner} />
+      <Region name="popular repositories" rows={4}>
+        <PopularRepos login={owner} />
       </Region>
     </>
   );
-}
-
-function PinnedForViewer({ owner }: { owner: string }) {
-  const { data: viewer } = useSuspenseQuery(userQuery());
-  return <PinnedRepos login={owner} canEdit={viewer.login === owner} />;
 }
 
 function Repositories({ owner }: { owner: string }) {

@@ -24,7 +24,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { send } from "./api";
 import { applyServerErrors, EmptyRow, FieldMessage, FormFailure, refetch } from "./kit";
-import { teamQuery, teamSettingsQuery, teamsQuery } from "./queries";
+import { teamQuery, teamsQuery } from "./queries";
 
 type Team = Schemas["team"];
 type TeamFull = Schemas["team-full"];
@@ -191,7 +191,6 @@ export function TeamForm({
   onDone: () => void;
 }) {
   const { data: teams } = useSuspenseQuery(teamsQuery(org));
-  const { data: settings } = useSuspenseQuery(teamSettingsQuery(org));
   const navigate = useNavigate();
   const [failure, setFailure] = useState<string>();
   const parents = parentChoices(teams, team);
@@ -224,9 +223,9 @@ export function TeamForm({
       name: team?.name ?? "",
       description: team?.description ?? "",
       parent: team?.parent ? String(team.parent.id) : "",
-      privacy: (team?.privacy ?? settings.default_privacy) as Values["privacy"],
+      privacy: (team?.privacy ?? "closed") as Values["privacy"],
       notification_setting: (team?.notification_setting ??
-        settings.default_notification_setting) as Values["notification_setting"],
+        "notifications_enabled") as Values["notification_setting"],
     } satisfies Values,
     onSubmit: async ({ value, formApi }) => {
       setFailure(undefined);
