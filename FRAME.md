@@ -763,3 +763,13 @@ What this accepts: every account-scoped fault of a test row reaches production t
 - No test row deploys to production's scripts, zone host or Spectrum app.
 
 Moving production to its own account later is the zone move M8-WP9's first plan priced.
+
+### Operator decision, 2026-12-20, the production install, the scale run and the soak
+
+> "Approve the production install, scale test and soak as proposed"
+
+Three costed plans are approved as written:
+
+- **M8-WP9, the production install** (`tests/m8/results/m8-wp9-plan.md`). This covers step 4's in-place origin change of `ssh.graftyard.dev`'s Spectrum app to production's edge, and step 8's whole teardown of graft-m3f, 7 days after the cutover, keeping `SSH_HOST_KEY_A` and `_B`. Running cost is about $116 to $265 a month, about $15 one-time, and about $10 to $15 a year for the validation domain. Step 1 waits on the operator's five step-0 items (`tests/m8/results/m8-wp9-ben-steps.md`).
+- **M8-WP6, the scale run** (`tests/m8/results/m8-wp6-plan.md`). Part 1 calibrates at 300 developers with a $15 stop on `graft-m8scale`. Part 2 is LR-6, a 6-hour peak window at 2,000 developers, with a $200 stop on the prefix for that row's UTC day. That exceeds the $10 row cap and the $40 install cap for that row and day only. The bill margin is ±25%, and N is 100 networks, as the plan proposes. On Part 2's day, no other row runs above $10. The account's $180 stop still applies unless the operator lifts it for that day; the chain stops at whichever comes first.
+- **M8-WP7, the SLO soak** (`tests/m8/results/m8-wp7-plan.md`). It runs on `graft-prod` for 72 hours after M8-WP9's first site day, with a $20 a day stop on `graft-m8soak`. The soak org's identity rows stay in production as tombstones after cleanup.

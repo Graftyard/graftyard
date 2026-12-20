@@ -2605,7 +2605,7 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 | --- | --- | --- | --- |
 | LR-6 | That run, with the bill read for its whole span | Commit and read latency meet the design's lines, and the bill lands within the operator's margin of `scripts/cost.py` | Either misses |
 
-**Plan (2026-12-19).** `tests/m8/results/m8-wp6-plan.md`: $0 first, because `scripts/cost.py` prices 25 shards per site and the code runs one per network used (K14); then a 2-hour 300-developer calibration at about $10 to $15 and a 6-hour 2,000-developer peak window at about $127 to $204, on `graft-m8scale` with a $200 stop. Waits on the lead's K14 choice and Ben's approval.
+**Plan (2026-12-19).** `tests/m8/results/m8-wp6-plan.md`: $0 first, because `scripts/cost.py` prices 25 shards per site and the code runs one per network used (K14); then a 2-hour 300-developer calibration at about $10 to $15 and a 6-hour 2,000-developer peak window at about $127 to $204, on `graft-m8scale` with a $200 stop. K14 is ruled (a). **Approved by the operator (2026-12-20)**, as written, Part 2 at a $200 stop for its day (`FRAME.md`, "Operator decision, 2026-12-20, the production install, the scale run and the soak").
 
 ### M8-WP7. SLO soak
 
@@ -2615,7 +2615,7 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 | --- | --- | --- | --- |
 | LR-7 | Three days or more at about $40 a day | Reads, writes and web each stay inside their SLO budgets | Any budget spent |
 
-**Plan (2026-12-19).** `tests/m8/results/m8-wp7-plan.md`: 72 hours on `graft-prod` after M8-WP9's first site day, at about $8 to $14 a day of added load. Three days allow 0 bad read minutes, at most 2 write and 4 web. Job start and webhook first attempt are read from the load's records, because `SLO_STREAM` does not carry them (F409). Waits on WP9 and Ben's approval.
+**Plan (2026-12-19).** `tests/m8/results/m8-wp7-plan.md`: 72 hours on `graft-prod` after M8-WP9's first site day, at about $8 to $14 a day of added load. Three days allow 0 bad read minutes, at most 2 write and 4 web. Job start and webhook first attempt are read from the load's records, because `SLO_STREAM` does not carry them (F409). **Approved by the operator (2026-12-20)** at a $20 a day stop (`FRAME.md`, same decision); waits on WP9's first site day.
 
 ### M8-WP8. Documentation
 
@@ -2629,7 +2629,7 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 
 ### M8-WP9. Production install and cutover
 
-**Build.** A production install, `graft-prod`, in the shared test account under its own prefix (`FRAME.md`, "Operator decision, 2026-12-19, the production install shares the test account"), with its vault in the existing vault account and its lifeboats. `ssh.graftyard.dev` moved off graft-m3f (R35). graft-m3f's unreachable repositories traced (F331, F355, F357, F358). **Traced (2026-12-19, read-only, $0; `tests/m8/results/m8-wp9-unreachable.md`):** F331, F357 and F358 are state the harness's retire left on test installs, which the product's delete and purge cannot leave. F355's refusals are fixed by `gc-covered-promotion` and its repositories fetch on graft-m2b. No product fix is needed. **Costed plan (2026-12-19, revised for the shared account, awaiting the operator):** `tests/m8/results/m8-wp9-plan.md`. Every teardown and sweep refuses `graft-prod`, production's hosts and the secrets it binds by a fixed name (`tests/fanout/prodguard.py`, `tests/fanout/test_prodguard.py`). Starts only on the operator's approval of a costed plan, since it runs continuously.
+**Build.** A production install, `graft-prod`, in the shared test account under its own prefix (`FRAME.md`, "Operator decision, 2026-12-19, the production install shares the test account"), with its vault in the existing vault account and its lifeboats. `ssh.graftyard.dev` moved off graft-m3f (R35). graft-m3f's unreachable repositories traced (F331, F355, F357, F358). **Traced (2026-12-19, read-only, $0; `tests/m8/results/m8-wp9-unreachable.md`):** F331, F357 and F358 are state the harness's retire left on test installs, which the product's delete and purge cannot leave. F355's refusals are fixed by `gc-covered-promotion` and its repositories fetch on graft-m2b. No product fix is needed. **Costed plan (2026-12-19, revised for the shared account; approved by the operator 2026-12-20, `FRAME.md`, "Operator decision, 2026-12-20, the production install, the scale run and the soak"; step 1 waits on the operator's step-0 items):** `tests/m8/results/m8-wp9-plan.md`. Every teardown and sweep refuses `graft-prod`, production's hosts and the secrets it binds by a fixed name (`tests/fanout/prodguard.py`, `tests/fanout/test_prodguard.py`). Starts only on the operator's approval of a costed plan, since it runs continuously.
 
 | Row | Measurement | Pass | Fail |
 | --- | --- | --- | --- |
