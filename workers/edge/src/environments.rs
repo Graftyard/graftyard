@@ -288,6 +288,7 @@ async fn with_logins(
             e.insert(crate::ident::login(c, u).await.unwrap_or_else(|| "ghost".into()));
         }
     }
+    crate::api::with_purged(c, &mut dir);
     dir
 }
 

@@ -35,8 +35,12 @@ MUTANTS = [
     # 441 dropped (F256, `import-uploads`): no plan preflight is left to plant; a file rides the import route in pieces.
     # 442
     ("an imported ghost author renders as an account with no login, not GHES's ghost", W,
-     '    if id == graftyard_git::import::GHOST {\n        return ghost(h);\n    }\n',
-     '', API),
+     '    if id == graftyard_git::import::GHOST || dir.purged(id) {\n        return ghost(h);\n    }\n',
+     '    if dir.purged(id) {\n        return ghost(h);\n    }\n', API),
+    # 438b, F406: a purged author keeps its own id
+    ("a purged author renders with its own id, not the one ghost", W,
+     '    if id == graftyard_git::import::GHOST || dir.purged(id) {\n',
+     '    if id == graftyard_git::import::GHOST {\n', API),
 ]
 
 if __name__ == '__main__':

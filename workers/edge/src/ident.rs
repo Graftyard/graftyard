@@ -1209,6 +1209,7 @@ async fn login_of(c: &Ctx<'_>, a: AccountId) -> Option<String> {
     let v = system_read(c, ChainId::Names(graftyard_identity::account_shard(a)), json!({ "accountLogins": [a.0.0] }))
         .await
         .ok()?;
+    crate::api::note_purged(c, &v);
     v["accountLogins"][a.0.0.to_string()].as_str().map(str::to_owned)
 }
 
@@ -1229,6 +1230,12 @@ pub(crate) async fn account_of(
 /// counters 0]. `site_admin` is from the install's `Authz` this request read (`crate::install_authz`, M7-WP13): each
 /// route that renders a user reads it first.
 pub(crate) fn user_json(c: &Ctx<'_>, id: AccountId, login: &str, org: bool) -> Value {
+    // F406: an account this request read as purged (`api::note_purged`) is the install's one `ghost`.
+    if c.purged.borrow().contains(&id.0.0)
+        && let Ok(h) = graftyard_wire::Host::new(&c.cfg.host, false)
+    {
+        return graftyard_api::wire::ghost(&h);
+    }
     let (api, web) = (format!("https://{}/api/v3", c.cfg.host), format!("https://{}", c.cfg.host));
     let ty = if org { graftyard_wire::NodeType::Organization } else { graftyard_wire::NodeType::User };
     json!({

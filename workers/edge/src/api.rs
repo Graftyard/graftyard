@@ -763,6 +763,7 @@ pub(crate) async fn read_repo(
     }
     if merge.is_none() {
         rd.dir.logins = timed(c, "logins", read_logins(c, &rd)).await;
+        with_purged(c, &mut rd.dir);
     }
     Ok(Ok(rd))
 }
@@ -2778,6 +2779,7 @@ async fn graphql_post(c: &Ctx<'_>, req: &mut Request, host: &Host) -> Result<Rep
             };
             let cmd = MergeCmd::Merge(graphql::merge_command(&m, plan, who.clone()));
             rd.dir.logins = logins;
+            with_purged(c, &mut rd.dir);
             commit_merge(c, &rd, cmd, what).await
         }
         graphql::Plan::Enqueue { n, head } => commit_merge(c, &rd, queue(QueueAction::Enqueue { n, head }), what).await,
@@ -2807,6 +2809,7 @@ async fn agent_reads(c: &Ctx<'_>, rd: &mut Read, gq: &Gql<'_>, q: &str, host: &H
         let users = graftyard_api::gql::assignable_users(&r);
         let missing = users.into_iter().filter(|a| !rd.dir.logins.contains_key(&a.0.0)).collect();
         rd.dir.logins.extend(account_logins(c, &missing, LOGIN_SHARDS_MAX).await);
+        with_purged(c, &mut rd.dir);
     }
     for v in replace.iter().flat_map(|i| i["actorLogins"].as_array().cloned().unwrap_or_default()) {
         want.extend(v.as_str().map(str::to_owned));
@@ -2982,6 +2985,7 @@ pub(crate) async fn account_logins(
         crate::system_read(c, ChainId::Names(shard), json!({ "accountLogins": ids })).await
     });
     for v in futures_util::future::join_all(reads).await.into_iter().flatten() {
+        note_purged(c, &v);
         for (id, l) in v["accountLogins"].as_object().into_iter().flatten() {
             if let (Ok(id), Some(l)) = (id.parse(), l.as_str()) {
                 crate::rcache::put(&crate::rcache::ACCOUNT_LOGINS, id, at, l.to_owned());
@@ -2990,6 +2994,18 @@ pub(crate) async fn account_logins(
         }
     }
     out
+}
+
+/// F406: records the purged accounts a `Names` read named (`accountPurged`) on the request (`Ctx::purged`). A purged
+/// account has no login row, so none is cached and each request reads it again.
+pub(crate) fn note_purged(c: &Ctx<'_>, v: &Value) {
+    c.purged.borrow_mut().extend(v["accountPurged"].as_array().into_iter().flatten().filter_map(Value::as_i64));
+}
+
+/// The purged accounts this request read (`note_purged`) into `dir`, which then renders each as `ghost`; nothing when
+/// it read none, so the render's bytes are as before.
+pub(crate) fn with_purged(c: &Ctx<'_>, dir: &mut HostedDir) {
+    dir.purged.extend(c.purged.borrow().iter().copied());
 }
 
 /// An App's bot login, `{slug}[bot]`, from its record (`crate::ident::app_record`); `github-actions[bot]` for the

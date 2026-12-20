@@ -27,7 +27,12 @@ To delete your account, use **Delete account** at `/settings/account`: type your
 your password or a two-factor code. You must first hand off any organization you are the last owner of. Your account
 is suspended at once and purged after 14 days; until then a site admin can bring it back. The purge removes your
 repositories, tokens, keys, email addresses and security log, and frees your login; issues and comments you wrote stay,
-shown as `ghost`. The install's backup vault drops them about 35 days later.
+shown as `ghost`, the one user every deleted account shows as. The install's backup vault drops them about 35 days
+later.
+
+**A freed login can take over old mentions.** Once an account is purged, anyone can sign up with its login, and an
+`@login` written before then in an issue or a comment now names the new holder: mentions are text, as on GitHub and
+GitHub Enterprise Server. Only a new comment that mentions the login notifies the new holder.
 
 Desktop tools that sign in through a browser, such as GitHub Desktop, VS Code, and Git Credential Manager, open the
 install's `/login/oauth/authorize` page: sign in there and approve the app.

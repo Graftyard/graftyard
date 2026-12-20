@@ -260,6 +260,15 @@ fn a_fold_never_purged_keeps_its_bytes() {
     let back: IdentityFold = postcard::from_bytes(&bytes).unwrap();
     assert!(back.purged());
     assert_eq!(back, i);
+
+    // A `Names` shard's fork networks keep 0x10.4's bytes until an account on it is purged.
+    let mut rows = graftyard_identity::ForkRows::default();
+    rows.networks.insert(RepoId(graftyard_types::DbId(9)), graftyard_types::NetworkId(graftyard_types::DbId(8)));
+    let old = postcard::to_allocvec(&(&rows.networks,)).unwrap();
+    assert_eq!(postcard::to_allocvec(&rows).unwrap(), old, "ForkRows as 0x10.4 wrote it");
+    rows.more.purged.insert(owner);
+    let back: graftyard_identity::ForkRows = postcard::from_bytes(&postcard::to_allocvec(&rows).unwrap()).unwrap();
+    assert_eq!(back, rows);
 }
 
 /// The org's `ScrubMember` removes the purged member, its grants and its team rows, and leaves every other member's;
@@ -407,6 +416,12 @@ fn scrub_account_frees_the_login_and_leaves_its_neighbours() {
     let f: NamesFold = w.names(home).fresh_leader();
     assert_eq!((f.account(gone), f.account_login(gone)), (None, None));
     assert!(f.account(kept).is_some() && f.account_login(kept) == Some(&bob));
+    // The ghost mark: on the account's home shard only, and only for the purged account.
+    assert!(f.purged(gone) && !f.purged(kept), "home marks the purged account");
+    for chain in [lchain, echain].into_iter().filter(|c| *c != home) {
+        let f: NamesFold = w.names(chain).fresh_leader();
+        assert!(!f.purged(gone), "{chain}: a shard with only a key of the account holds no mark");
+    }
     // Re-sent, every shard decides to no events.
     for chain in [lchain, echain, home] {
         let n = commit_len(w.names(chain));
@@ -421,6 +436,9 @@ fn scrub_account_frees_the_login_and_leaves_its_neighbours() {
         w.names(lchain).fresh_leader().login(&ali.key()),
         Some(LoginRow::Claimed { account: next, kind: AccountKind::User })
     );
+    // The new holder of the login is no ghost; the purged account still is.
+    let f: NamesFold = w.names(home).fresh_leader();
+    assert!(f.purged(gone) && !f.purged(next));
     for chain in [lchain, echain, home] {
         let shard = match chain {
             ChainId::Names(s) => s,

@@ -72,6 +72,7 @@ pub async fn repo_route(
         creators.into_iter().filter(|a| !dir.logins.contains_key(&a.0.0)).take(100).collect();
     if !named.is_empty() {
         dir.logins.extend(crate::api::account_logins(c, &named, usize::MAX).await);
+        crate::api::with_purged(c, &mut dir);
     }
     let view = graftyard_api::view::Repo { host, at: rd.at.clone(), core: &rd.core, meta: &rd.meta, dir: &dir };
     let api = host.api();

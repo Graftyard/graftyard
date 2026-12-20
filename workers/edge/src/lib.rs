@@ -3052,6 +3052,10 @@ struct Ctx<'a> {
     /// placement, `Authz`, and login reads may use `rcache` entries up to `READ_CACHE` old. False for every other
     /// request, which reads them as before.
     read_class: std::cell::Cell<bool>,
+    /// F406: the purged accounts among those this request read logins for (each `Names` shard's `accountPurged`),
+    /// which `api::account_logins` and `ident::login` record and every `HostedDir` built for a render takes
+    /// (`api::with_purged`), so each renders as `ghost`.
+    purged: std::cell::RefCell<std::collections::BTreeSet<i64>>,
     /// A write whose command's `decide` reads the caller's credential shard and answers a refusal with the front's
     /// 401 (`write-identity`; `git_bound`, `api::rest_bound`, `api::graphql_bound`, `agents::serve`): its token row
     /// and a `ghs_` `jti` row may come from `rcache` within `READ_CACHE`, since the leader's read binds. False for
@@ -3187,6 +3191,7 @@ impl<'a> Ctx<'a> {
             gql_need: std::cell::Cell::new(None),
             agent_session: false,
             read_class: std::cell::Cell::new(false),
+            purged: Default::default(),
             decided: std::cell::Cell::new(false),
             write: std::cell::Cell::new(false),
             site_admin: std::cell::Cell::new(false),
@@ -6129,6 +6134,7 @@ async fn serve(
         gql_need: std::cell::Cell::new(None),
         agent_session: req.headers().has("x-graftyard-agent-session")?,
         read_class: std::cell::Cell::new(false),
+        purged: Default::default(),
         write: std::cell::Cell::new(false),
         site_admin: std::cell::Cell::new(false),
         leader_reads: std::cell::Cell::new(false),

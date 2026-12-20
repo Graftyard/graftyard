@@ -66,6 +66,11 @@ pub trait Directory {
     fn site_admin(&self, _id: AccountId) -> bool {
         false
     }
+    /// Whether the account was purged (F406), which renders it as the install's one `ghost` (`crate::wire::ghost`).
+    /// A directory that read no `accountPurged` answers false, and the account renders as before.
+    fn purged(&self, _id: AccountId) -> bool {
+        false
+    }
     /// Whether `FormatsEnable` enabled 32.37, so GraphQL serves `Repository.milestones` and `milestone`; until then
     /// they are `undefinedField`, as REST's milestone reads are 404. A member recording a narrow read records their
     /// rows either way, and the edge's directory decides.

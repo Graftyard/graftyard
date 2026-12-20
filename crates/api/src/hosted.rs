@@ -577,6 +577,10 @@ pub struct HostedDir {
     /// install's `Authz` (M7-WP13), so a write's leader renders `site_admin` as the edge's reads do. Absent when empty.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub site_admins: BTreeSet<i64>,
+    /// The purged accounts among those the edge read logins for (F406, each `Names` shard's `accountPurged`), which
+    /// render as `ghost`. Absent when empty, so a render that names no purged account is the same bytes as before.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub purged: BTreeSet<i64>,
     /// Another repository of the network a `createPullRequest` names as its head (`graphql::fork_head`), with that
     /// head branch's tip, which the edge read fresh on the head's own group before planning. Never crosses the
     /// binding: only the plan reads it, and the leader's render names the head by `PullHead`.
@@ -705,6 +709,9 @@ impl Directory for HostedDir {
     }
     fn site_admin(&self, id: AccountId) -> bool {
         self.site_admins.contains(&id.0.0)
+    }
+    fn purged(&self, id: AccountId) -> bool {
+        self.purged.contains(&id.0.0)
     }
     fn pick(&self, key: &str, select: &mut dyn FnMut() -> crate::view::Pick) -> crate::view::Pick {
         self.picks.get(key, select)

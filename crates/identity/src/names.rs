@@ -616,10 +616,24 @@ impl<'de> serde::Deserialize<'de> for CursorPart {
     }
 }
 
-/// AM3-WP2a's fork networks, keyed by the fork's repository id.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// AM3-WP2a's fork networks, keyed by the fork's repository id. Then F406's purged accounts as a trailing part, so a
+/// shard that purged no account keeps its bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ForkRows {
     pub networks: BTreeMap<RepoId, NetworkId>,
+    pub more: PurgedRows,
+}
+
+tail_serde!(ForkRows {
+    networks: BTreeMap<RepoId, NetworkId>,
+} more: PurgedRows);
+
+/// F406: the accounts purged on their `account_shard`, which `NamesEvent::Scrubbed` marks there as it drops their
+/// `AccountLogin` row. A renderer shows each as the install's one `ghost`, never by its own id; an account with no
+/// login row and no mark (a shard that did not answer) still renders as before.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgedRows {
+    pub purged: BTreeSet<AccountId>,
 }
 
 /// One `Names` shard's fold. `shard` is the chain's own shard: a command whose key belongs to another shard is
@@ -675,6 +689,8 @@ pub trait NamesRead {
     fn shortcode(&self, code: &Shortcode) -> Option<AccountId>;
     fn email(&self, email: &Digest) -> Option<AccountId>;
     fn retired(&self, owner: &LoginKey, repo: &RepoNameKey) -> bool;
+    /// Whether the account was purged, on its `account_shard` (F406).
+    fn purged(&self, account: AccountId) -> bool;
 }
 
 impl NamesRead for NamesFold {
@@ -717,6 +733,9 @@ impl NamesRead for NamesFold {
     fn retired(&self, owner: &LoginKey, repo: &RepoNameKey) -> bool {
         self.more.retired.contains(&(owner.clone(), repo.clone()))
     }
+    fn purged(&self, account: AccountId) -> bool {
+        self.more.more.more.more.purged.contains(&account)
+    }
 }
 
 struct Tables<'t, L, A, P, R, M> {
@@ -739,6 +758,7 @@ trait MoreTables {
     fn emails(&mut self) -> &mut dyn Table<Digest, AccountId>;
     fn retired(&mut self) -> &mut dyn Table<(LoginKey, RepoNameKey), ()>;
     fn networks(&mut self) -> &mut dyn Table<RepoId, NetworkId>;
+    fn purged(&mut self) -> &mut dyn Table<AccountId, ()>;
 }
 
 impl MoreTables for NamesMore {
@@ -768,6 +788,9 @@ impl MoreTables for NamesMore {
     }
     fn networks(&mut self) -> &mut dyn Table<RepoId, NetworkId> {
         &mut self.more.more.networks
+    }
+    fn purged(&mut self) -> &mut dyn Table<AccountId, ()> {
+        &mut self.more.more.more.purged
     }
 }
 
@@ -821,6 +844,14 @@ where
             for d in emails {
                 t.more.emails().del(d);
             }
+            // On the account's home shard, where its own rows are (`decide`'s `home`): the mark that renders it as
+            // `ghost`. Only there, so a shard that held only a login or email key of it keeps its bytes.
+            if t.more.account_logins().get(account).is_some()
+                || t.accounts.get(account).is_some()
+                || t.placements.get(account).is_some()
+            {
+                t.more.purged().put(*account, ());
+            }
             t.accounts.del(account);
             t.placements.del(account);
             t.more.account_logins().del(account);
@@ -839,6 +870,7 @@ struct MoreOverlay<'a> {
     emails: Overlay<'a, Digest, AccountId>,
     retired: SetOverlay<'a, (LoginKey, RepoNameKey)>,
     networks: Overlay<'a, RepoId, NetworkId>,
+    purged: SetOverlay<'a, AccountId>,
 }
 
 impl MoreTables for MoreOverlay<'_> {
@@ -868,6 +900,9 @@ impl MoreTables for MoreOverlay<'_> {
     }
     fn networks(&mut self) -> &mut dyn Table<RepoId, NetworkId> {
         &mut self.networks
+    }
+    fn purged(&mut self) -> &mut dyn Table<AccountId, ()> {
+        &mut self.purged
     }
 }
 
@@ -929,6 +964,9 @@ impl NamesRead for NamesScratch<'_> {
     }
     fn retired(&self, owner: &LoginKey, repo: &RepoNameKey) -> bool {
         self.more.retired.contains(&(owner.clone(), repo.clone()))
+    }
+    fn purged(&self, account: AccountId) -> bool {
+        self.more.purged.contains(&account)
     }
 }
 
@@ -1068,6 +1106,7 @@ impl Fold for NamesFold {
                 emails: Overlay::new(&m.emails),
                 retired: SetOverlay::new(&m.retired),
                 networks: Overlay::new(&m.more.more.networks),
+                purged: SetOverlay::new(&m.more.more.more.purged),
             },
         }
     }

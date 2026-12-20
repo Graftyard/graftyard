@@ -24,8 +24,9 @@ pub fn credential_refused(r: &graftyard_identity::CredentialRefusal) -> Reply {
 /// GitHub's `simple-user` for an account, or `None` for a host bot with no account.
 pub fn simple_user(h: &Host, dir: &dyn Directory, id: Option<AccountId>) -> Value {
     let Some(id) = id else { return Value::Null };
-    // An imported record whose archive user has no account here (F255).
-    if id == graftyard_git::import::GHOST {
+    // An imported record whose archive user has no account here (F255), and a purged account's (F406): GHES's one
+    // `ghost`, the same login and id for everyone, so nothing links a purged person's records by their own id.
+    if id == graftyard_git::import::GHOST || dir.purged(id) {
         return ghost(h);
     }
     if let Some(app) = graftyard_identity::AppId::of_bot(id) {
@@ -35,12 +36,16 @@ pub fn simple_user(h: &Host, dir: &dyn Directory, id: Option<AccountId>) -> Valu
     account_json(h, id, &login, dir.is_org(id), dir.site_admin(id))
 }
 
-/// GHES's `ghost` user, which stands for a deleted user's records: an imported record's `GHOST` author (F255) and a
-/// webhook's host-bot sender. Its id and fields are github.com's [unverified: no GHES instance; F253].
+/// `ghost`'s id: github.com's, which no GHES 3.22 capture confirms [unverified: no GHES instance; F253].
+pub const GHOST_ID: i64 = 10137;
+
+/// GHES's `ghost` user, which stands for a deleted user's records: an imported record's `GHOST` author (F255), a
+/// purged account (F406), and a webhook's host-bot sender. Its id and fields are github.com's [unverified: no GHES
+/// instance; F253].
 pub fn ghost(h: &Host) -> Value {
     let (api, web) = (h.api(), h.web());
     json!({
-        "login": "ghost", "id": 10137, "node_id": NodeId::top(NodeType::User, 10137).encode(),
+        "login": "ghost", "id": GHOST_ID, "node_id": NodeId::top(NodeType::User, GHOST_ID).encode(),
         "avatar_url": format!("{web}/identicons/ghost.png"), "gravatar_id": "",
         "url": format!("{api}/users/ghost"), "html_url": format!("{web}/ghost"),
         "followers_url": format!("{api}/users/ghost/followers"),
@@ -106,6 +111,9 @@ fn bot_user(h: &Host, dir: &dyn Directory, id: AccountId, app: graftyard_identit
 
 /// An account's node id: `O_` for an organization, `U_` for a user.
 pub fn account_node(dir: &dyn Directory, id: AccountId) -> String {
+    if dir.purged(id) {
+        return NodeId::top(NodeType::User, GHOST_ID).encode();
+    }
     NodeId::top(if dir.is_org(id) { NodeType::Organization } else { NodeType::User }, id.0.0).encode()
 }
 

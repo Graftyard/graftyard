@@ -2096,6 +2096,12 @@ impl Family for Names {
                 .filter_map(|i| Some((i.to_string(), json!(f.account_login(AccountId(DbId(i)))?.as_str()))))
                 .collect();
             out.insert("accountLogins".into(), Value::Object(m));
+            // F406: of those, the purged ones, which render as `ghost`; absent when none, so the reply is as before.
+            let purged: Vec<i64> =
+                ids.iter().filter_map(Value::as_i64).filter(|i| f.purged(AccountId(DbId(*i)))).collect();
+            if !purged.is_empty() {
+                out.insert("accountPurged".into(), json!(purged));
+            }
         }
         if let Some(r) = q.get("repoOwner").and_then(Value::as_i64) {
             out.insert("repoOwner".into(), json!(f.repo_owner(graftyard_types::RepoId(DbId(r)))));

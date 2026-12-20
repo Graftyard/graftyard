@@ -88,8 +88,8 @@ pub use ids::{IdBlock, IdCursor, IdsCmd, IdsErr, IdsEvent, IdsFold, IdsScratch};
 pub use manifest::{ManifestCode, ManifestRows};
 pub use names::{
     AccountRow, ClientRoute, CursorPart, ForkRows, Login, LoginKey, LoginRow, NAME_SHARDS, NameError, NameKey,
-    NamesCmd, NamesErr, NamesEvent, NamesFold, NamesMore, NamesOp, NamesOut, NamesRead, NamesScratch, RESERVED,
-    RESERVED_NEW, RESERVED_REGISTRY, RepoName, RepoNameKey, Shortcode, SlugRow, account_shard, name_shard,
+    NamesCmd, NamesErr, NamesEvent, NamesFold, NamesMore, NamesOp, NamesOut, NamesRead, NamesScratch, PurgedRows,
+    RESERVED, RESERVED_NEW, RESERVED_REGISTRY, RepoName, RepoNameKey, Shortcode, SlugRow, account_shard, name_shard,
 };
 pub use org::{
     INVITATION_TTL, InstanceAuth, InvitationEvent, InvitationGrant, InvitationId, InvitationRow, Invitee, LdapConfig,

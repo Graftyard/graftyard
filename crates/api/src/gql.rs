@@ -108,14 +108,19 @@ struct Account<'r> {
 
 impl Obj for Account<'_> {
     fn type_name(&self) -> &'static str {
-        if self.r.dir.is_org(self.id) { "Organization" } else { "User" }
+        if self.r.dir.is_org(self.id) && !self.r.dir.purged(self.id) { "Organization" } else { "User" }
     }
     fn field<'s>(&'s self, f: &str, _: &Args) -> Option<Out<'s>> {
-        let org = self.r.dir.is_org(self.id);
+        // F406: a purged account is GHES's one `ghost` (`crate::wire::ghost`), never its own login or id.
+        let purged = self.r.dir.purged(self.id);
+        let org = self.r.dir.is_org(self.id) && !purged;
         Some(match f {
+            "login" if purged => leaf("ghost"),
             "login" => leaf(self.r.dir.login(self.id).unwrap_or_else(|| "ghost".into())),
             "id" => leaf(account_node(self.r.dir, self.id)),
+            "name" if purged => leaf(Value::Null),
             "name" => leaf(self.r.dir.name(self.id)),
+            "databaseId" if purged => leaf(graftyard_wire::database_id(crate::wire::GHOST_ID)),
             "databaseId" if !org => leaf(graftyard_wire::database_id(self.id.0.0)),
             _ => return None,
         })

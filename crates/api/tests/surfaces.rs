@@ -5196,6 +5196,80 @@ fn an_imported_ghost_author_renders_ghes_ghost_and_none_stays_null() {
     assert!(!named.contains(&ghost), "no login is read for GHOST");
 }
 
+/// F406: a purged account's records render as the install's one `ghost`, the imported ghost's login and id, in REST
+/// and GraphQL alike: two purged authors are indistinguishable from each other, and nothing carries either one's own
+/// id. A living author renders the same bytes whether or not the directory read any purged account.
+#[test]
+fn purged_authors_render_as_the_one_ghost_and_others_are_unchanged() {
+    use graftyard_api::hosted::HostedDir;
+    let mut c = seeded();
+    let issue = |n: u32, author: i64| graftyard_git::repo::RepoEvent::IssueOpened {
+        n: IssueNumber(n),
+        capture: graftyard_git::issues::IssueCapture {
+            id: DbId(9100 + i64::from(n)),
+            author: Some(AccountId(DbId(author))),
+            title: "t".into(),
+            body: "".into(),
+            labels: SmallVec::new(),
+            assignees: SmallVec::new(),
+        },
+    };
+    let (gone1, gone2) = (7_000_011, 7_000_012);
+    let tag = TierSet::CORE.union(TierSet::METADATA);
+    c.entry(
+        EntryBody::Events(vec![
+            issue(30, gone1),
+            issue(31, gone2),
+            issue(32, WRITER),
+            issue(33, graftyard_git::import::GHOST.0.0),
+        ]),
+        tag,
+    );
+    let h = host();
+    let home = Dir::new(WRITER).home();
+    let plain = HostedDir {
+        home: Some(home.clone()),
+        logins: [(OWNER, "o".to_owned()), (WRITER, "alice".to_owned())].into(),
+        ..HostedDir::default()
+    };
+    let read = HostedDir { purged: [gone1, gone2].into(), ..plain.clone() };
+    let m = &c.members[0];
+    let render = |d: &HostedDir, n: &str| {
+        let r = Repo { host: &h, at: home.clone(), core: &m.core, meta: &m.meta, dir: d };
+        graftyard_api::rest::get_issue(&r, n).value()["user"].clone()
+    };
+    let (u1, u2, imported) = (render(&read, "30"), render(&read, "31"), render(&read, "33"));
+    assert_eq!(u1["login"], json!("ghost"), "{u1}");
+    assert_eq!(u1["id"], json!(graftyard_api::wire::GHOST_ID));
+    assert_eq!(u1, u2, "two purged authors are the same ghost");
+    assert_eq!(u1, imported, "the purged ghost is the imported one");
+    assert!(![gone1, gone2].iter().any(|g| u1.to_string().contains(&g.to_string())), "{u1}");
+    // Before the edge read the mark (or for a shard that did not answer): as before, the account's own id.
+    assert_eq!(render(&plain, "30")["id"], json!(gone1));
+    // A living author: the same bytes with or without purged accounts read.
+    assert_eq!(render(&plain, "32").to_string(), render(&read, "32").to_string());
+    assert_eq!(render(&read, "32")["login"], json!("alice"));
+
+    let q = r#"query { repository(owner: "o", name: "r") {
+        a: issue(number: 30) { author { login ... on User { id databaseId } } }
+        b: issue(number: 31) { author { login ... on User { id databaseId } } }
+        c: issue(number: 32) { author { login ... on User { id databaseId } } } } }"#;
+    let g = |d: &HostedDir| {
+        let r = Repo { host: &h, at: home.clone(), core: &m.core, meta: &m.meta, dir: d };
+        query(&Request::parse(q, None, None).unwrap(), Some(&r))["data"]["repository"].clone()
+    };
+    let (gr, gp) = (g(&read), g(&plain));
+    assert_eq!(gr["a"]["author"], gr["b"]["author"], "{gr}");
+    assert_eq!(
+        gr["a"]["author"],
+        json!({ "login": "ghost", "id": u1["node_id"], "databaseId": graftyard_api::wire::GHOST_ID }),
+        "{gr}"
+    );
+    assert_eq!(gr["c"], gp["c"], "a living author's GraphQL is unchanged");
+    // The mark crosses the binding only when it holds an account, so a write's render is the same bytes otherwise.
+    assert!(!serde_json::to_string(&plain).unwrap().contains("purged"));
+}
+
 /// F372 (M8-WP4): `GET contents/{path}` as a file, a directory and a symlink, `GET readme`, `GET branches/{branch}`
 /// with the branch's rule, and `PUT` and `DELETE contents/{path}`'s plans and 201 and 200. Each reply is kept for
 /// `crates/api/gh/validate.py` against GHES 3.22's response schemas.

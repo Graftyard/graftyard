@@ -109,7 +109,12 @@ three continents, so they leave the residency region (`design/SHARED.md`, "Publi
   archives. The install's backup vault erases them 35 days after the purge; if an unusual number of accounts are purged
   at once, the vault pauses erasure until your organization's administrator confirms them (the purge brake). Any
   lifeboat copy drops them when it next reads the install's changes. Issues and comments you wrote stay, shown as
-  `ghost` (`decisions/DECISIONS.md`, "`account-purge`", "`vault-purge`").
+  `ghost`: the same name and id every deleted account shows, so nothing on them links them to you or to each other
+  (`decisions/DECISIONS.md`, "`account-purge`", "`vault-purge`"). Their text is not changed, so anything you wrote in
+  them about yourself stays.
+- **Your username after a purge.** It becomes free, and anyone may sign up with it. An `@mention` of it in an issue or
+  comment written before then points at whoever holds it next, as on GitHub and GitHub Enterprise Server: mentions are
+  stored as text, not as a link to your account.
 - **Your own actions.** You can remove email addresses, keys, tokens, two-factor factors and sessions yourself.
   Removing one ends its use at once; the change itself stays in the account's history, as the [security
   log](#what-an-install-stores-and-for-how-long) shows.

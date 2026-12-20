@@ -693,12 +693,17 @@ pub(crate) async fn directory(
         let record = crate::release::system_record(env, chain).await?;
         crate::lookup::call(env, chain, &record, "/read", &json!({ "q": { "accountLogins": ids } })).await
     });
+    let mut purged = std::collections::BTreeSet::new();
     for (v, _) in futures_util::future::join_all(reads).await.into_iter().flatten() {
         for (id, l) in v.pointer("/value/accountLogins").and_then(Value::as_object).into_iter().flatten() {
             if let (Ok(id), Some(l)) = (id.parse::<i64>(), l.as_str()) {
                 logins.insert(id, l.to_owned());
             }
         }
+        // F406: a purged account renders as `ghost` in the payload, as on the API.
+        purged.extend(
+            v.pointer("/value/accountPurged").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64),
+        );
     }
     let login = logins.get(&owner.0.0).cloned().ok_or("the owner has no login row")?;
     let at = RepoRef { id: repo, owner: login, owner_id: owner, name };
@@ -714,7 +719,7 @@ pub(crate) async fn directory(
             Default::default()
         }
     };
-    Ok(HostedDir { home: Some(at), authz: Some(authz), logins, site_admins, ..HostedDir::default() })
+    Ok(HostedDir { home: Some(at), authz: Some(authz), logins, site_admins, purged, ..HostedDir::default() })
 }
 
 /// The install's own `Authz` fold, through `fresh`.
