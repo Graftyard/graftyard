@@ -15,20 +15,16 @@ import {
   TextField,
   useOptimistic,
 } from "@/areas/account/kit";
-import { call, emailsQuery, emailVisibilityQuery } from "@/areas/account/queries";
-import { ui, type EmailVisibility } from "@/areas/account/ui-api";
+import { call, emailsQuery } from "@/areas/account/queries";
+import { ui } from "@/areas/account/ui-api";
 import { PageHeader, Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldContent, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Switch } from "@/components/ui/switch";
 
 export const Route = createFileRoute("/settings/emails")({
   loader: ({ context: { queryClient } }) => {
     void queryClient.prefetchQuery(emailsQuery());
-    void queryClient.prefetchQuery(emailVisibilityQuery());
   },
   component: EmailsPage,
 });
@@ -46,9 +42,6 @@ function EmailsPage() {
         <EmailList />
       </Region>
       <AddEmail />
-      <Region name="email preferences" rows={3}>
-        <Preferences />
-      </Region>
     </div>
   );
 }
@@ -68,14 +61,6 @@ function EmailList() {
     apply: (old, email) => old.filter((e) => e.email !== email),
     invalidate: [userQuery().queryKey],
     onSuccess: (_r, email) => toast.success(`Removed ${email}`),
-  });
-  const primary = useOptimistic<Email[], string, Email[]>({
-    queryKey: key,
-    what: "Changing the primary address",
-    mutationFn: (email) => call(ui.PATCH("/settings/emails/primary", { body: { email } })),
-    apply: (old, email) => old.map((e) => ({ ...e, primary: e.email === email })),
-    invalidate: [emailVisibilityQuery().queryKey, userQuery().queryKey],
-    onSuccess: (_r, email) => toast.success(`${email} is now your primary address`),
   });
   const resend = useMutation({
     mutationFn: (email: string) => call(ui.POST("/settings/emails/verify", { body: { email } })),
@@ -116,16 +101,6 @@ function EmailList() {
                 >
                   <HugeiconsIcon icon={SentIcon} strokeWidth={2} data-icon="inline-start" />
                   Resend verification
-                </Button>
-              )}
-              {!e.primary && e.verified && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => primary.mutate(e.email)}
-                  disabled={primary.isPending}
-                >
-                  Make primary
                 </Button>
               )}
               {!e.primary && (
@@ -215,61 +190,6 @@ function AddEmail() {
           )}
         </form.Subscribe>
       </form>
-    </Section>
-  );
-}
-
-function Preferences() {
-  const { data: prefs } = useSuspenseQuery(emailVisibilityQuery());
-  const save = useOptimistic<EmailVisibility, Partial<EmailVisibility>, EmailVisibility>({
-    queryKey: emailVisibilityQuery().queryKey,
-    what: "Saving the email preference",
-    mutationFn: (body) => call(ui.PATCH("/settings/emails/visibility", { body })),
-    apply: (old, patch) => ({ ...old, ...patch }),
-    invalidate: [emailsQuery().queryKey, userQuery().queryKey],
-    onSuccess: () => toast.success("Email preferences saved"),
-  });
-  return (
-    <Section title="Primary email preferences">
-      <div className="flex max-w-xl flex-col gap-4" data-testid="email-preferences">
-        <Field orientation="horizontal">
-          <FieldContent>
-            <FieldLabel htmlFor="primary-visibility">Primary email visibility</FieldLabel>
-            <FieldDescription className="text-xs">
-              {prefs.visibility === "public"
-                ? "Your primary address can appear on your profile and in API responses."
-                : "Your primary address is hidden from your profile and the API."}
-            </FieldDescription>
-          </FieldContent>
-          <NativeSelect
-            id="primary-visibility"
-            size="sm"
-            value={prefs.visibility}
-            onChange={(e) =>
-              save.mutate({ visibility: e.target.value as EmailVisibility["visibility"] })
-            }
-          >
-            <NativeSelectOption value="public">Public</NativeSelectOption>
-            <NativeSelectOption value="private">Private</NativeSelectOption>
-          </NativeSelect>
-        </Field>
-        <Field orientation="horizontal">
-          <FieldContent>
-            <FieldLabel htmlFor="block-push">
-              Block command line pushes that expose my email
-            </FieldLabel>
-            <FieldDescription className="text-xs">
-              A push whose commits are authored with a private address is rejected.
-            </FieldDescription>
-          </FieldContent>
-          <Switch
-            id="block-push"
-            checked={prefs.block_push}
-            onCheckedChange={(on) => save.mutate({ block_push: on })}
-            aria-label="Block command line pushes that expose my email"
-          />
-        </Field>
-      </div>
     </Section>
   );
 }

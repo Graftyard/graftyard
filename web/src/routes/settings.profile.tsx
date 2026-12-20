@@ -1,25 +1,19 @@
-import { useRef } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
 import { toast } from "sonner";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { Delete02Icon, ImageUploadIcon } from "@hugeicons/core-free-icons";
 import { api, type Schemas } from "@/api/client";
 import { userQuery } from "@/areas/core/queries";
 import {
   applyServerErrors,
   failed,
   FieldErrors,
-  Section,
   SubmitButton,
   TextField,
 } from "@/areas/account/kit";
 import { call, emailsQuery } from "@/areas/account/queries";
-import { ui } from "@/areas/account/ui-api";
 import { PageHeader } from "@/components/panel";
 import { Region } from "@/components/region";
-import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
@@ -38,14 +32,9 @@ function ProfilePage() {
         title="Public profile"
         description="What other people see on your profile and next to your work."
       />
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_14rem]">
-        <Region name="profile" rows={8}>
-          <ProfileForm />
-        </Region>
-        <Region name="profile picture" rows={3}>
-          <AvatarPanel />
-        </Region>
-      </div>
+      <Region name="profile" rows={8}>
+        <ProfileForm />
+      </Region>
     </div>
   );
 }
@@ -230,110 +219,5 @@ function ProfileForm() {
         )}
       </form.Subscribe>
     </form>
-  );
-}
-
-const MAX_BYTES = 1_000_000;
-
-function AvatarPanel() {
-  const queryClient = useQueryClient();
-  const { data: user } = useSuspenseQuery(userQuery());
-  const input = useRef<HTMLInputElement>(null);
-  const key = userQuery().queryKey;
-
-  const upload = useMutation({
-    mutationFn: (data_url: string) => call(ui.POST("/settings/avatar", { body: { data_url } })),
-    onMutate: (data_url) => {
-      const previous = queryClient.getQueryData<User>(key);
-      if (previous) queryClient.setQueryData<User>(key, { ...previous, avatar_url: data_url });
-      return { previous };
-    },
-    onError: (error, _v, ctx) => {
-      if (ctx?.previous) queryClient.setQueryData(key, ctx.previous);
-      failed("Uploading the picture", error);
-    },
-    onSuccess: (u) => {
-      queryClient.setQueryData(key, u);
-      toast.success("Profile picture updated");
-    },
-  });
-  const remove = useMutation({
-    mutationFn: () => call(ui.DELETE("/settings/avatar")),
-    onError: (error) => failed("Removing the picture", error),
-    onSuccess: (u) => queryClient.setQueryData(key, u),
-  });
-
-  const pick = (file: File | undefined) => {
-    if (!file) return;
-    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
-      toast.error("Upload a PNG, JPEG, GIF, or WebP image");
-      return;
-    }
-    if (file.size > MAX_BYTES) {
-      toast.error("Images must be 1 MB or smaller");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => upload.mutate(String(reader.result));
-    reader.readAsDataURL(file);
-  };
-
-  const custom =
-    user.avatar_url.startsWith("data:image/") && !user.avatar_url.startsWith("data:image/svg+xml,");
-  return (
-    <Section title="Profile picture">
-      <div
-        className="hover:border-primary flex flex-col items-center gap-3 border border-dashed p-3"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          pick(e.dataTransfer.files[0]);
-        }}
-      >
-        <img
-          src={user.avatar_url}
-          alt={`@${user.login}`}
-          className="size-36 rounded-sm border object-cover"
-          data-pending={upload.isPending || undefined}
-          data-testid="avatar-preview"
-        />
-        <input
-          ref={input}
-          type="file"
-          accept="image/png,image/jpeg,image/gif,image/webp"
-          className="sr-only"
-          aria-label="Upload a profile picture"
-          onChange={(e) => {
-            pick(e.target.files?.[0]);
-            e.target.value = "";
-          }}
-        />
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => input.current?.click()}
-            disabled={upload.isPending}
-          >
-            <HugeiconsIcon icon={ImageUploadIcon} strokeWidth={2} data-icon="inline-start" />
-            {upload.isPending ? "Uploading…" : "Upload"}
-          </Button>
-          {custom && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => remove.mutate()}
-              disabled={remove.isPending}
-            >
-              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} data-icon="inline-start" />
-              Remove
-            </Button>
-          )}
-        </div>
-        <p className="text-muted-foreground text-center text-xs">
-          Drop an image here. PNG, JPEG, GIF, or WebP, up to 1 MB.
-        </p>
-      </div>
-    </Section>
   );
 }

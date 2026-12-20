@@ -25,7 +25,6 @@ import {
   MOCK_KEY,
   orgTwoFactor,
   refreshMethods,
-  myAvatar,
   pendingTwoFactor,
   recoveryCodes,
   RESERVED_LOGINS,
@@ -343,35 +342,6 @@ function findDeviceCode(code: string) {
 export const handlers = [
   // ---- Profile, account ----
 
-  http.post("/settings/avatar", async ({ request, response }) => {
-    const fault = await gate("account-avatar");
-    if (fault) return response.untyped(fault);
-    const { data_url } = await request.json();
-    if (!/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/.test(data_url)) {
-      return response.untyped(
-        invalid("Avatar", "file", "invalid", "Upload a PNG, JPEG, GIF, or WebP image"),
-      );
-    }
-    if (data_url.length > 1_400_000) {
-      return response.untyped(
-        invalid("Avatar", "file", "too_large", "Images must be 1 MB or smaller"),
-      );
-    }
-    me.avatar_url = data_url;
-    myAvatar.custom = true;
-    audit("user.update_avatar", "Uploaded a new profile picture");
-    return response(200).json(me);
-  }),
-
-  http.delete("/settings/avatar", async ({ response }) => {
-    const fault = await gate("account-avatar");
-    if (fault) return response.untyped(fault);
-    me.avatar_url = defaultAvatar();
-    myAvatar.custom = false;
-    audit("user.update_avatar", "Removed the profile picture");
-    return response(200).json(me);
-  }),
-
   http.patch("/settings/account/login", async ({ request, response }) => {
     const fault = await gate("account-rename");
     if (fault) return response.untyped(fault);
@@ -402,7 +372,7 @@ export const handlers = [
     me.login = login;
     me.url = `${API}/users/${login}`;
     me.html_url = `${HOST}/${login}`;
-    if (!myAvatar.custom) me.avatar_url = defaultAvatar();
+    me.avatar_url = defaultAvatar();
     me.updated_at = now();
     audit("user.rename", `Renamed ${old} to ${login}`);
     return response(200).json(me);
@@ -430,55 +400,6 @@ export const handlers = [
   }),
 
   // ---- Emails beyond REST ----
-
-  http.patch("/settings/emails/primary", async ({ request, response }) => {
-    const fault = await gate("account-email-primary");
-    if (fault) return response.untyped(fault);
-    const { email } = await request.json();
-    const target = db.emails.find((e) => e.email === email);
-    if (!target)
-      return response.untyped(
-        invalid("UserEmail", "email", "invalid", "That address is not on your account"),
-      );
-    if (!target.verified) {
-      return response.untyped(
-        invalid(
-          "UserEmail",
-          "email",
-          "unverified",
-          "Verify the address before you make it primary",
-        ),
-      );
-    }
-    const wasPublic = db.emailVisibility.visibility === "public";
-    for (const e of db.emails) {
-      e.primary = e === target;
-      e.visibility = e.primary && wasPublic ? "public" : e.primary ? "private" : null;
-    }
-    audit("user.change_primary_email", `Made ${email} primary`);
-    return response(200).json(db.emails);
-  }),
-
-  http.get("/settings/emails/visibility", async ({ response }) => {
-    const fault = await gate("account-email-prefs");
-    if (fault) return response.untyped(fault);
-    return response(200).json(db.emailVisibility);
-  }),
-
-  http.patch("/settings/emails/visibility", async ({ request, response }) => {
-    const fault = await gate("account-email-visibility");
-    if (fault) return response.untyped(fault);
-    const body = await request.json();
-    Object.assign(db.emailVisibility, body);
-    const primary = db.emails.find((e) => e.primary);
-    if (primary) primary.visibility = db.emailVisibility.visibility;
-    if (body.visibility === "private" && me.email === primary?.email) me.email = null;
-    audit(
-      "user.email_visibility",
-      `Primary email ${db.emailVisibility.visibility}, block pushes ${db.emailVisibility.block_push ? "on" : "off"}`,
-    );
-    return response(200).json(db.emailVisibility);
-  }),
 
   http.post("/settings/emails/verify", async ({ request, response }) => {
     const fault = await gate("account-email-verify");
@@ -1121,44 +1042,6 @@ export const handlers = [
     if (app) app.installations_count--;
     audit("integration_installation.destroy", `Uninstalled ${app?.name ?? inst.app_slug}`);
     return response(204).empty();
-  }),
-
-  // ---- Notifications ----
-
-  http.get("/settings/notifications", async ({ response }) => {
-    const fault = await gate("account-notifications");
-    if (fault) return response.untyped(fault);
-    return response(200).json(db.notifications);
-  }),
-
-  http.put("/settings/notifications", async ({ request, response }) => {
-    const fault = await gate("account-notifications-save");
-    if (fault) return response.untyped(fault);
-    const body = await request.json();
-    const verified = new Set(db.emails.filter((e) => e.verified).map((e) => e.email));
-    if (!verified.has(body.default_email)) {
-      return response.untyped(
-        invalid(
-          "NotificationSettings",
-          "default_email",
-          "unverified",
-          "Notification email must be a verified address",
-        ),
-      );
-    }
-    const route = body.routes.find((r) => !verified.has(r.email));
-    if (route) {
-      return response.untyped(
-        invalid(
-          "NotificationSettings",
-          "routes",
-          "unverified",
-          `${route.email} is not a verified address`,
-        ),
-      );
-    }
-    Object.assign(db.notifications, body);
-    return response(200).json(db.notifications);
   }),
 
   // ---- Signup, the verify and reset links, delivery (M7-WP9) ----

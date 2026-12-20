@@ -7,8 +7,6 @@ import type {
   ClientSecret,
   Delivery as NoticeDelivery,
   DeveloperApp,
-  EmailVisibility,
-  NotificationSettings,
   OAuthApp,
   Security,
   SecurityEvent,
@@ -137,7 +135,6 @@ const emails: Email[] = [
   { email: "mira@okafor.dev", primary: false, verified: true, visibility: null },
   { email: "m.okafor@lisbon.example", primary: false, verified: false, visibility: null },
 ];
-const emailVisibility: EmailVisibility = { visibility: "public", block_push: false };
 
 // Addresses other accounts hold. Adding one is a 422.
 const otherEmails = new Set(["tomas@graftyard.test", "lin@graftyard.test", "devi@graftyard.test"]);
@@ -885,20 +882,6 @@ export const authCodes = new Map<string, { client_id: string; expires_ms: number
 // A manifest code is spent once by POST /app-manifests/{code}/conversions, within an hour.
 export const manifestCodes = new Map<string, { slug: string; expires_ms: number; pem: string }>();
 
-// ---- Notifications ----
-
-const notifications: NotificationSettings = {
-  default_email: "mira@graftyard.test",
-  automatically_watch_repositories: true,
-  automatically_watch_teams: true,
-  participating: { email: true, web: true },
-  watching: { email: false, web: true },
-  actions: { email: true, web: true, failed_only: true },
-  dependabot: { email: false, web: true },
-  own_updates: false,
-  routes: [{ org: "graftyard", email: "mira@graftyard.test" }],
-};
-
 // ---- Sign-in ----
 
 export const loginAttempts = new Map<string, string>(); // attempt id -> login
@@ -932,7 +915,6 @@ export const takenLogins = () =>
       .map((u) => u.login.toLowerCase()),
   );
 
-export const myAvatar = { custom: false };
 export const defaultAvatar = () => avatar(me.login);
 
 // M7-WP9: where notifications go, and the links a signup or reset mailed. The mock's codes are
@@ -949,7 +931,6 @@ const mail = {
 export const db = {
   mail,
   emails,
-  emailVisibility,
   otherEmails,
   sshKeys,
   signingKeys,
@@ -963,7 +944,6 @@ export const db = {
   grants,
   authorizedApps,
   installations,
-  notifications,
   owners,
   ownerOf,
   appOwner,

@@ -38,12 +38,6 @@ export const emailsQuery = () =>
       call(api.GET("/user/emails", { params: { query: { per_page: 100 } }, signal })),
   });
 
-export const emailVisibilityQuery = () =>
-  queryOptions({
-    queryKey: ["_t", "ui", "settings", "emails", "visibility"],
-    queryFn: ({ signal }) => call(ui.GET("/settings/emails/visibility", { signal })),
-  });
-
 export const sshKeysQuery = () =>
   queryOptions({
     queryKey: ["user", "keys"],
@@ -221,12 +215,6 @@ export const deliveryQuery = () =>
   queryOptions({
     queryKey: ["_t", "ui", "settings", "delivery"],
     queryFn: ({ signal }) => call(ui.GET("/settings/delivery", { signal })),
-  });
-
-export const notificationSettingsQuery = () =>
-  queryOptions({
-    queryKey: ["_t", "ui", "settings", "notifications"],
-    queryFn: ({ signal }) => call(ui.GET("/settings/notifications", { signal })),
   });
 
 export const consentQuery = (q: ConsentQuery) =>

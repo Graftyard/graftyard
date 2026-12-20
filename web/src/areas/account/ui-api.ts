@@ -183,24 +183,9 @@ export type DeveloperApp = Omit<AppManifest, "hook_attributes"> & {
   updated_at: string;
 };
 
-export type Channels = { email: boolean; web: boolean };
-export type NotificationSettings = {
-  default_email: string;
-  automatically_watch_repositories: boolean;
-  automatically_watch_teams: boolean;
-  participating: Channels;
-  watching: Channels;
-  actions: Channels & { failed_only: boolean };
-  dependabot: Channels;
-  own_updates: boolean;
-  routes: { org: string; email: string }[];
-};
-
 // Where notifications go: the web inbox, email to the first verified address, or both.
 export type Delivery = "Web" | "Email" | "Both";
 export type DeliverySetting = { delivery: Delivery; verified: string[] };
-
-export type EmailVisibility = { visibility: "public" | "private"; block_push: boolean };
 
 export type DeviceRequest = {
   user_code: string;
@@ -229,15 +214,6 @@ export type Consent = {
 };
 
 export type UiPaths = {
-  "/settings/avatar": {
-    parameters: NoParams;
-    post: {
-      parameters: NoParams;
-      requestBody: Body<{ data_url: string }>;
-      responses: { 200: Json<Schemas["private-user"]>; 422: Invalid };
-    };
-    delete: { parameters: NoParams; responses: { 200: Json<Schemas["private-user"]> } };
-  };
   // Both re-ask for `current_password` once the account has one and for `code` once it has a
   // second factor, from a signed-in browser only; a token gets 403.
   "/settings/account/login": {
@@ -259,23 +235,6 @@ export type UiPaths = {
         code?: string;
       }>;
       responses: { 202: Json<{ deleted_at: string }>; 403: Failed; 409: Failed; 422: Invalid };
-    };
-  };
-  "/settings/emails/primary": {
-    parameters: NoParams;
-    patch: {
-      parameters: NoParams;
-      requestBody: Body<{ email: string }>;
-      responses: { 200: Json<Schemas["email"][]>; 422: Invalid };
-    };
-  };
-  "/settings/emails/visibility": {
-    parameters: NoParams;
-    get: { parameters: NoParams; responses: { 200: Json<EmailVisibility> } };
-    patch: {
-      parameters: NoParams;
-      requestBody: Body<Partial<EmailVisibility>>;
-      responses: { 200: Json<EmailVisibility> };
     };
   };
   "/settings/emails/verify": {
@@ -481,15 +440,6 @@ export type UiPaths = {
       responses: { 200: Json<Schemas["installation"]>; 404: Failed };
     };
     delete: { parameters: PathOf<{ id: number }>; responses: { 204: Empty; 404: Failed } };
-  };
-  "/settings/notifications": {
-    parameters: NoParams;
-    get: { parameters: NoParams; responses: { 200: Json<NotificationSettings> } };
-    put: {
-      parameters: NoParams;
-      requestBody: Body<NotificationSettings>;
-      responses: { 200: Json<NotificationSettings>; 422: Invalid };
-    };
   };
   // Sets the viewer's password (at least 8 characters) from a signed-in browser only;
   // `current_password` once the account has one, and `code` from an authenticator app or a
