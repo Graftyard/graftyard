@@ -26,8 +26,11 @@
 //! at 6, which truncates, and another cursor at 7. Only the source's buckets held its two objects, so the vault has its
 //! rows alone; `out`'s `kept` names the chain, its index, `to`, both keys and each row's SHA-256.
 //!
+//! F406: `gone`, a purged account as the vault holds it: its `Identity` and `Authz` chains, each ending in `Purged`
+//! naming it, written before the cutoff. No restore takes either; `out`'s `gone` names both chains.
+//!
 //!     cargo run -q -p graftyard-vault --example restorebed -- <vault dir> <at ms> <repo> <held repo> <snap repo> \
-//!         <out.json>
+//!         <gone account> <out.json>
 
 use graftyard_git::pack::{PackId, PackRef};
 use graftyard_git::refs::{ObjectId, RefName, RefUpdate};
@@ -43,8 +46,8 @@ use sha2::{Digest as _, Sha256};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let [_, vault, at, repo, held, snap, out] = args.as_slice() else {
-        panic!("usage: restorebed <vault dir> <at ms> <repo> <held repo> <snap repo> <out.json>")
+    let [_, vault, at, repo, held, snap, gone, out] = args.as_slice() else {
+        panic!("usage: restorebed <vault dir> <at ms> <repo> <held repo> <snap repo> <gone account> <out.json>")
     };
     let vault = std::path::PathBuf::from(vault);
     let at: u64 = at.parse().unwrap();
@@ -152,7 +155,65 @@ fn main() {
     let (chain, v) = snapshot_chain(&write, RepoId(DbId(snap.parse().unwrap())), at);
     chains.insert(chain, v);
     let kept = kept_chain(&write, at);
-    std::fs::write(out, serde_json::to_string_pretty(&json!({ "chains": chains, "kept": kept })).unwrap()).unwrap();
+    let gone = purged_chains(&write, AccountId(DbId(gone.parse().unwrap())), at);
+    let all = json!({ "chains": chains, "kept": kept, "gone": gone });
+    std::fs::write(out, serde_json::to_string_pretty(&all).unwrap()).unwrap();
+}
+
+/// F406's purged account: its `Identity` and `Authz` chains as a purge leaves them, entry 1, a `Noop`, then `Purged`
+/// naming the account, under entries/. The chains' names.
+fn purged_chains(write: &dyn Fn(&str, &[u8]), a: AccountId, at: u64) -> Vec<String> {
+    use graftyard_identity::{AUTHZ_FORMAT_V36, AuthzEvent, IDENTITY_FORMAT_V17, IdentityEvent};
+    let record = PlacementRecord {
+        name: PlacementName::Tri,
+        sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+        home: SiteId(0),
+        generation: 1,
+        moving_from: None,
+        at: Timestamp(at),
+    };
+    fn rows<E: graftyard_raft::Record + serde::Serialize>(
+        chain: ChainId,
+        record: &PlacementRecord,
+        format: graftyard_raft::Format,
+        last: E,
+        at: u64,
+    ) -> Vec<Vec<u8>> {
+        let mut rows: Vec<LogEntry<E>> = vec![bootstrap(chain, record).unwrap()];
+        for body in [EntryBody::Noop, EntryBody::Events(vec![last])] {
+            let prev = rows.last().unwrap();
+            let e = LogEntry {
+                term: Term(2),
+                index: Index(prev.index.0 + 1),
+                prev: digest(prev),
+                format,
+                tiers: TierSet::CORE,
+                at: Timestamp(at),
+                requests: Default::default(),
+                extend: None,
+                body,
+            };
+            rows.push(e);
+        }
+        rows.iter().map(codec::to_bytes).collect()
+    }
+    let chains = [
+        (
+            ChainId::Identity(a),
+            rows(ChainId::Identity(a), &record, IDENTITY_FORMAT_V17, IdentityEvent::Purged { account: a }, at),
+        ),
+        (ChainId::Authz(a), rows(ChainId::Authz(a), &record, AUTHZ_FORMAT_V36, AuthzEvent::Purged { account: a }, at)),
+    ];
+    let mut out = Vec::new();
+    for (chain, stored) in chains {
+        let mut page = Vec::new();
+        for row in &stored {
+            export::frame(&mut page, row);
+        }
+        write(&format!("entries/{chain}/{:020}-{:020}", 1, stored.len()), &page);
+        out.push(chain.to_string());
+    }
+    out
 }
 
 /// The kept `Identity` chain's account (F413); no `Names` row names it, so its objects go to every site bucket.

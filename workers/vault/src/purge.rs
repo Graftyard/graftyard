@@ -231,14 +231,15 @@ pub(crate) async fn step<H: Host>(h: &H, st: &mut VaultState, r: &mut Report, no
     let since = now.0.saturating_sub(BRAKE_WINDOW_MS);
     let recent =
         st.purges.values().filter(|p| p.arrived.0 >= since && st.brake_released.is_none_or(|t| p.arrived > t)).count();
-    if st.brake.is_none() && recent > brake_limit(st.feed.cursors.0.len()) {
+    if st.brake.is_none() && recent > h.brake_limit().unwrap_or_else(|| brake_limit(st.feed.cursors.0.len())) {
         st.brake = Some(Brake { at: now, purges: recent as u64 });
         moved = true;
     }
     let chains: Vec<ChainId> = st.purges.keys().copied().collect();
     for chain in chains {
         let p = st.purges[&chain].clone();
-        let step = gc_step(&p.gc, now);
+        // A test-faults vault's shorter window (`Host::purge_window`); `gc_step` never takes one past `RESTORE_WINDOW`.
+        let step = gc_step(&Gc { window: h.purge_window(), ..p.gc.clone() }, now);
         if step == GcStep::Wait || p.refused.is_some_and(|t| now.0.saturating_sub(t.0) < PROBE_EVERY_MS) {
             continue;
         }

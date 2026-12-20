@@ -45,6 +45,10 @@ struct Live {
     bucket: Bucket,
     base: String,
     token: String,
+    /// A test-faults vault's `PURGE_WINDOW_MS` and `PURGE_BRAKE` vars (`Host::purge_window`, `Host::brake_limit`):
+    /// `tests/vaultbed` waits out a purge in seconds and trips the brake with two. Never read by a product vault.
+    purge_window: Option<u64>,
+    brake: Option<usize>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -56,7 +60,9 @@ impl Live {
         let base = env.var("GRAFTYARD_URL").map_err(|_| "GRAFTYARD_URL is not set")?.to_string();
         let token = env.secret("EXPORT_TOKEN").map_err(|_| "EXPORT_TOKEN is not set")?.to_string();
         let bucket = env.bucket("VAULT").map_err(|_| "no VAULT bucket bound")?;
-        Ok(Live { bucket, base: base.trim_end_matches('/').to_string(), token })
+        let var = |k: &str| cfg!(feature = "test-faults").then(|| env.var(k).ok()?.to_string().parse().ok()).flatten();
+        let (purge_window, brake) = (var("PURGE_WINDOW_MS"), var("PURGE_BRAKE").map(|n: u64| n as usize));
+        Ok(Live { bucket, base: base.trim_end_matches('/').to_string(), token, purge_window, brake })
     }
 
     async fn fetch(&self, path: &str) -> std::result::Result<Response, String> {
@@ -126,6 +132,14 @@ impl Host for Live {
 
     fn part_bytes(&self) -> usize {
         PART_BYTES
+    }
+
+    fn purge_window(&self) -> Option<u64> {
+        self.purge_window
+    }
+
+    fn brake_limit(&self) -> Option<usize> {
+        self.brake
     }
 
     async fn up_start(&self, key: &str, sha256: Option<&Digest>) -> std::result::Result<String, String> {

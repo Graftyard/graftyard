@@ -19,15 +19,21 @@
 //! older one that has both, and a chain with none is stuck, saying why. When the vault holds every row from entry 1 to
 //! that `to`, whole or stripped, the plan keeps them (`ChainPlan::below`): the restore's base, its record, config and
 //! id block, comes from them.
+//!
+//! F406: a purged account is never restored (`purged`, `decisions/DECISIONS.md`, "`account-purge`"). An account whose
+//! `Identity` or `Authz` chain holds `Purged` in any row the vault holds, before the cutoff or after it, or whose home
+//! `Names` shard holds its `Scrubbed`, loses every chain of its own from the plan (`Identity`, `Authz`, `Actions`), as
+//! if the vault had already erased them; `Plan::purged` names the accounts. The `Names` and `Tokens` shards restore as
+//! they are, since the purge's own scrubs are rows on them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use graftyard_git::R2Key;
 use graftyard_git::export;
 use graftyard_git::pack::PackId;
 use graftyard_git::repo::{RepoEvent, stored_packs};
 use graftyard_raft::{EntryBody, Format, LogEntry, Term, codec};
-use graftyard_types::{ChainId, Digest, Index, NetworkId, RepoId, Timestamp};
+use graftyard_types::{AccountId, ChainId, Digest, Index, NetworkId, RepoId, Timestamp};
 
 use crate::{REPO_FAMILY, STRIPPED, STRIPPED_ROW};
 
@@ -80,6 +86,44 @@ impl ChainPlan {
 pub struct Plan {
     pub chains: BTreeMap<ChainId, ChainPlan>,
     pub newest: Option<Timestamp>,
+    /// The purged accounts whose chains the plan left out (F406).
+    pub purged: BTreeSet<AccountId>,
+}
+
+/// The accounts the vault's rows show purged (F406): a `Purged` on an account's own `Identity` or `Authz` chain, or a
+/// `Scrubbed` of it on its home `Names` shard, in any row held. A row that does not decode says nothing here.
+fn purged(held: &BTreeMap<ChainId, BTreeMap<u64, Vec<u8>>>) -> BTreeSet<AccountId> {
+    use graftyard_identity::{AuthzEvent, IdentityEvent, NamesEvent, account_shard};
+    fn events<'a, E: serde::de::DeserializeOwned + 'a>(
+        rows: &'a BTreeMap<u64, Vec<u8>>,
+    ) -> impl Iterator<Item = E> + 'a {
+        rows.values().filter_map(|r| codec::from_bytes::<LogEntry<E>>(r).ok()).flat_map(|e| match e.body {
+            EntryBody::Events(evs) => evs,
+            _ => Vec::new(),
+        })
+    }
+    let mut out = BTreeSet::new();
+    for (chain, rows) in held {
+        match *chain {
+            ChainId::Identity(a) => {
+                if events::<IdentityEvent>(rows).any(|e| matches!(e, IdentityEvent::Purged { account } if account == a))
+                {
+                    out.insert(a);
+                }
+            }
+            ChainId::Authz(a) => {
+                if events::<AuthzEvent>(rows).any(|e| matches!(e, AuthzEvent::Purged { account } if account == a)) {
+                    out.insert(a);
+                }
+            }
+            ChainId::Names(shard) => out.extend(events::<NamesEvent>(rows).filter_map(|e| match e {
+                NamesEvent::Scrubbed { account, .. } if account_shard(account) == shard => Some(account),
+                _ => None,
+            })),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// A row's index and `at`, from its header alone.
@@ -188,9 +232,16 @@ pub fn plan(
         }
     }
 
-    let mut out = Plan::default();
-    // The source's `Release` group is never restored: the restore genesis starts the new install's own.
-    for (chain, rows) in held.into_iter().filter(|(c, _)| *c != ChainId::Release) {
+    let mut out = Plan { purged: purged(&held), ..Plan::default() };
+    let own = |c: &ChainId| match c {
+        ChainId::Identity(a) | ChainId::Authz(a) | ChainId::Actions(a, _) => Some(*a),
+        _ => None,
+    };
+    // The source's `Release` group is never restored: the restore genesis starts the new install's own. Nor is a
+    // purged account's chain (F406).
+    let skip = |c: &ChainId| *c == ChainId::Release || own(c).is_some_and(|a| out.purged.contains(&a));
+    let held: Vec<_> = held.into_iter().filter(|(c, _)| !skip(c)).collect();
+    for (chain, rows) in held {
         let mut p = ChainPlan {
             snapshot: Vec::new(),
             below: Vec::new(),

@@ -23,9 +23,13 @@
 # the revoked pass (`decisions/DECISIONS.md`, `status-pull`); `export/chains` (F342) lists every chain with a group
 # under the token and none after the revocation, and the vault's first pass leaves no listed chain unheld, a chain the
 # feed has not carried (the `jti`'s `Tokens` shard, created while the feed is held) filled from entry 1 to its commit,
-# and nothing of it filled twice after the feed runs again; and workerd logs no wasm trap. Exits 1 otherwise.
+# and nothing of it filled twice after the feed runs again; F406: a site admin's early delete purges an account through
+# the members, the vault trusts both chains' `Purged` markers, erases them once the export's 404 held its 120 s test
+# window (no `entries/` or `snapshot/` object left), and two more accounts' four purges trip the brake, which holds them past the
+# window and shows in `/status` until `graftyard vault purge --release-brake` lifts it, after which both accounts'
+# chains are erased; and workerd logs no wasm trap. Exits 1 otherwise.
 # Needs worker-build, tests/m0's wrangler, and openssl. PREBUILT=<dir> takes site/, edge/, and vault/ builds from
-# <dir> instead (each `worker-build --release --out-dir <dir>/<name>`, site and edge with test-faults). Run from the
+# <dir> instead (each `worker-build --release --out-dir <dir>/<name>`, each with test-faults). Run from the
 # repository root.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
@@ -38,7 +42,7 @@ build() { (cd "$root/workers/$1" && worker-build --release --out-dir "$B/$1" "${
 if [ -n "${PREBUILT:-}" ]; then
   cp -r "$PREBUILT/site" "$PREBUILT/edge" "$PREBUILT/vault" "$B/"
 else
-  build site --features test-faults; build edge --features test-faults; build vault
+  build site --features test-faults; build edge --features test-faults; build vault --features test-faults
 fi
 ln -s "$B/site" "$B/out"   # driver.mjs imports ./out/index.js
 cd "$root" || exit 1
@@ -70,7 +74,7 @@ for s in sites:
     json.dump({
         "name": s["script"], "main": f"{b}/driver.mjs", "compatibility_date": "2026-10-01",
         "vars": {"SITE_ID": str(me), "GRAFTYARD_SITES": json.dumps(sites), "GRAFTYARD_EXPORT": "1",
-                 "GRAFTYARD_GENESIS": json.dumps(genesis)},
+                 "GRAFTYARD_GENESIS": json.dumps(genesis), "GRAFTYARD_PURGE": "1"},
         "durable_objects": {"bindings": [
             {"name": f"{n}_{t['id']}", "class_name": c, **({} if t["id"] == me else {"script_name": t["script"]})}
             for n, c in classes for t in sites]},
@@ -81,9 +85,9 @@ for s in sites:
     }, open(f"{b}/site{me}.json", "w"))
 # The edge, as tests/m1/integ/deploy-edge.mjs binds it: every site's classes by script, every site's bucket, the
 # export bucket, the test install's genesis, this install's anchor, and Tokens 0x11.2 (17.2) so `DELETE export/token`
-# can commit its `JtiRevoked`.
+# can commit its `JtiRevoked`, and Authz 0x12.18 and 0x12.36 (18.18, 18.36) for the site admin's early account delete.
 json.dump({"name": "vaultbed-edge", "main": f"{b}/edge/index.js", "compatibility_date": "2026-10-01",
-           "vars": {"PLAN": "pro", "SSH_OPTION": "off", "EDGE_CAP_BYTES": "80000000", "FORMATS_ENABLED": "32.1,17.2",
+           "vars": {"PLAN": "pro", "SSH_OPTION": "off", "EDGE_CAP_BYTES": "80000000", "FORMATS_ENABLED": "32.1,17.2,18.18,18.36",
                     "PART_BYTES": "5242880", "HOST": "vaultbed.example", "GRAFTYARD_SITES": json.dumps(sites),
                     "GRAFTYARD_GENESIS": json.dumps(genesis), "LOGINS": "{}",
                     "GRAFTYARD_INSTALL": anchor["install"], "GRAFTYARD_CUSTOMER_KEY": anchor["customer_key"]},
@@ -92,7 +96,8 @@ json.dump({"name": "vaultbed-edge", "main": f"{b}/edge/index.js", "compatibility
            "r2_buckets": buckets + [export]},
           open(f"{b}/edge/wrangler.json", "w"))
 json.dump({"name": "vaultbed-vault", "main": f"{b}/vault/index.js", "compatibility_date": "2026-10-01",
-           "vars": {"GRAFTYARD_URL": f"http://127.0.0.1:{port}"},
+           # F406: a purge erases after 120 s of 404 and more than 2 purges trip the brake (test-faults only).
+           "vars": {"GRAFTYARD_URL": f"http://127.0.0.1:{port}", "PURGE_WINDOW_MS": "120000", "PURGE_BRAKE": "2"},
            "triggers": {"crons": ["* * * * *", "*/1 * * * *"]},
            "r2_buckets": [{"binding": "VAULT", "bucket_name": "vaultbed-vault"}]},
           open(f"{b}/vault/wrangler.json", "w"))
@@ -279,6 +284,59 @@ print("rerun: " + ("ok   " if same and tagged else "FAIL ") + f"a pass from no s
 sys.exit(0 if same and tagged else 1)
 PY
 grep -q "holds another object\|vault pass failed" "$B/dev.log" && { echo "FAIL: the rerun pass failed"; ok=0; }
+# F406: real account purges through the install's members, erased by the vault, then the brake and its release.
+# A site admin's early delete (`DELETE /api/graftyard/v1/admin/accounts/{login}` with `{"early": true}`) of a seeded
+# account: the account's `Authz` leader purges it (`GRAFTYARD_PURGE=1`), its `Identity` and `Authz` chains end with
+# `Purged` and their members retire, so the export answers 404 for both. The vault erases each chain once that 404 has
+# held `PURGE_WINDOW_MS` (120 s here, 35 days on a product vault). Two more accounts deleted together are four purges,
+# past `PURGE_BRAKE` (2): the vault brakes, erases neither past the window, and pages it in `/status`, until
+# `graftyard vault purge --release-brake`, through the front's stand-in for the Cloudflare API, writes the release.
+GONES=3 node "$root/tests/lifeboatbed/seed.mjs" purge "$F" vaultbed-bed "$B/keys" || { echo "FAIL: the purge seed"; ok=0; }
+ADMIN_PAT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pat"])' "$B/keys/purge.json")
+GONE_IDS=($(python3 -c 'import json,sys; print(*(g["id"] for g in json.load(open(sys.argv[1]))["gones"]))' "$B/keys/purge.json"))
+GONE_LOGINS=($(python3 -c 'import json,sys; print(*(g["login"] for g in json.load(open(sys.argv[1]))["gones"]))' "$B/keys/purge.json"))
+vwait() { # $1: a Python test of `st` (state/vault) and `keys` (the vault's keys); $2: seconds
+  local t0=$SECONDS
+  while [ $((SECONDS - t0)) -lt "$2" ]; do
+    u "$F/_sitecron?cron=*/15+*+*+*+*" >/dev/null; u "$F/_cron" >/dev/null
+    u "$F/_vault" | python3 -c "import json,sys; v=json.load(sys.stdin); st=v['state'] or {}; keys=[o['key'] for o in v['objects']]; sys.exit(0 if ($1) else 1)" && return 0
+    sleep 3
+  done
+  return 1
+}
+both() { echo "'identity:$1' in st.get('$2', {}) and 'authz:$1' in st.get('$2', {})"; }
+held() { echo "not any(k.startswith(('entries/identity:$1/', 'entries/authz:$1/', 'snapshot/identity:$1/', 'snapshot/authz:$1/')) for k in keys)"; }
+del() { u -o "$B/del.body" -w '%{http_code}' -X DELETE -H 'host: vaultbed.example' -H "authorization: token $ADMIN_PAT" \
+  -H 'user-agent: graftyard-vaultbed' "$F/api/graftyard/v1/admin/accounts/$1" -d '{"reason": "vaultbed purge", "early": true}'; }
+G1=${GONE_IDS[0]}
+vwait "'identity:$G1' in st['feed']['cursors'] and 'authz:$G1' in st['feed']['cursors']" 240 \
+  && echo "purge: ok   the vault holds identity:$G1 and authz:$G1" || { echo "purge: FAIL the account's chains never reached the vault"; ok=0; }
+c=$(del "${GONE_LOGINS[0]}"); [ "$c" = 204 ] || { echo "purge: FAIL the early delete answered $c: $(head -c 300 "$B/del.body")"; ok=0; }
+if vwait "($(both "$G1" purges)) and all(st['purges'][c]['gc'].get('gone') for c in ('identity:$G1', 'authz:$G1'))" 600; then
+  echo "purge: ok   both chains' Purged markers trusted and the export's 404 clock running"
+else echo "purge: FAIL no trusted purge with a 404: $(grep "purge authz:$G1" "$B/dev.log" | tail -2)"; ok=0; fi
+if vwait "($(both "$G1" erased)) and not st.get('purges') and $(held "$G1")" 300; then
+  echo "purge: ok   identity:$G1 and authz:$G1 erased after the window, no entries/ or snapshot/ object left"
+else echo "purge: FAIL not erased: $(u "$F/_vault" | python3 -c 'import json,sys; s=json.load(sys.stdin)["state"]; print(s.get("purges"), s.get("erased"))')"; ok=0; fi
+for k in 1 2; do
+  c=$(del "${GONE_LOGINS[$k]}"); [ "$c" = 204 ] || { echo "purge: FAIL the early delete answered $c"; ok=0; }
+done
+if vwait "st.get('brake') and st['brake']['purges'] >= 3" 600; then echo "purge: ok   the purges past PURGE_BRAKE trip the brake"
+else echo "purge: FAIL no brake: $(u "$F/_vault" | python3 -c 'import json,sys; s=json.load(sys.stdin)["state"]; print(s.get("brake"), list(s.get("purges", {})))')"; ok=0; fi
+G2=${GONE_IDS[1]}; G3=${GONE_IDS[2]}
+paused="($(both "$G2" purges)) and ($(both "$G3" purges)) and st.get('brake') and not st.get('brake_released')"
+# Past the window and then some, nothing of the four is erased.
+sleep 130; vwait "$paused and all(st['purges'][c]['gc'].get('gone') for c in st['purges'])" 30 \
+  && echo "purge: ok   the brake holds all four past the window, their 404 clocks run out" \
+  || { echo "purge: FAIL the brake let a purge through: $(u "$F/_vault" | python3 -c 'import json,sys; s=json.load(sys.stdin)["state"]; print(s.get("brake"), s.get("erased"))')"; ok=0; }
+status braked 's["purges"]["brake"] >= 3 and s["purges"]["pending"] == 4' || ok=0
+rel=$(CLOUDFLARE_VAULT_API_TOKEN=vaultbed-cf GRAFTYARD_CF_API="$F/_cf" cargo run -q -p graftyard -- --config "$B/install.toml" \
+  vault purge --account bed --bucket vaultbed-vault --release-brake 2>&1); echo "release: $rel"
+if vwait "not st.get('brake') and st.get('brake_released') and ($(both "$G2" erased)) and ($(both "$G3" erased)) and $(held "$G2") and $(held "$G3")" 400; then
+  echo "purge: ok   released by the CLI, each paused purge erased a window after the release"
+else echo "purge: FAIL after the release: $(u "$F/_vault" | python3 -c 'import json,sys; s=json.load(sys.stdin)["state"]; print(s.get("brake"), list(s.get("purges", {})), list(s.get("erased", {})))')"; ok=0; fi
+status released '"brake" not in s["purges"] and s["purges"]["pending"] == 0 and s["purges"]["unverified"] == 0' || ok=0
+u "$F/_vault" >"$B/vault-rerun.json"
 # Revocation: the token revokes itself through the edge; after READ_CACHE the vault's pass is refused, names the 401,
 # and stores nothing more, though a new object waits in the feed.
 rv=$(u -o /dev/null -w '%{http_code}' -X DELETE -H "authorization: Bearer $(cat "$B/keys/export.token")" \

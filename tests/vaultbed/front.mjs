@@ -13,6 +13,8 @@
 //   again; `GET /_meta?key=`: an object's size and `sha256` metadata.
 // - `GET /_status?token=T`: the vault's own `GET /status` with `Authorization: Bearer T`, as `graft-ops` reads it,
 //   answered as `{status, body}`.
+// - `PUT /_cf/accounts/<a>/r2/buckets/<b>/objects/<key>`: the Cloudflare API's object write as `graftyard vault purge
+//   --release-brake` sends it (`GRAFTYARD_CF_API` pointed here), into the vault's bucket, with its token checked.
 async function listed(bucket, prefix) {
   const out = [];
   let cursor;
@@ -72,6 +74,14 @@ export default {
       const c = await env.VAULTB.get("state/copy");
       return Response.json({ objects: await listed(env.VAULTB, ""), state: s ? JSON.parse(await s.text()) : null,
                              copy: c ? JSON.parse(await c.text()) : null });
+    }
+    if (url.pathname.startsWith("/_cf/") && req.method === "PUT") {
+      const m = url.pathname.match(/^\/_cf\/accounts\/[^/]+\/r2\/buckets\/vaultbed-vault\/objects\/(.+)$/);
+      if (!m || req.headers.get("authorization") !== "Bearer vaultbed-cf") {
+        return Response.json({ success: false, errors: [{ code: 10000, message: "Authentication error" }] }, { status: 403 });
+      }
+      await env.VAULTB.put(decodeURIComponent(m[1]), await req.arrayBuffer());
+      return Response.json({ success: true, result: {} });
     }
     if (url.pathname === "/_export") return Response.json(await listed(env.EXPORT, "export/"));
     return env.EDGE.fetch(req);

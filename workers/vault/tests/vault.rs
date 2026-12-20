@@ -3646,8 +3646,11 @@ fn a_real_purge_erases_its_chain_35_days_after_the_install_retired_it() {
     // The marker's own pass found the chain served; the next daily probe, on day 2, found it gone.
     assert_eq!(st.purges[&gone].gc.gone, Some(Timestamp(T0 + 2 * DAY)));
     assert_eq!(st.purge_held, 1, "the feed object holding it is held back past its lock");
+    // The vault still holds every row of it, but a restore leaves a purged account out (F406), and its neighbour in.
     let p = graftyard_vault::restore::plan(&objects(&v), &BTreeMap::new(), Timestamp(T0 + DAY)).unwrap();
-    assert_eq!(p.chains[&gone].rows, inst.borrow().logs[&gone], "the pending chain restores with its full history");
+    assert!(kept(&v)[&gone].len() == 4 && !p.chains.contains_key(&gone), "the pending chain is held, not restored");
+    assert_eq!(p.purged, [AccountId(DbId(21))].into_iter().collect());
+    assert_eq!(p.chains[&kept_chain].rows, inst.borrow().logs[&kept_chain]);
     // Day 37, 35 days after its first 404: the probe still finds 404, and the chain is erased; the next compaction
     // drops its rows from the feed object and keeps its neighbour's.
     for d in 37..=38 {
@@ -3789,4 +3792,70 @@ fn a_compaction_cut_mid_batch_resumes_with_no_gap_and_no_duplicate() {
     for c in &chains {
         assert_eq!(p.chains[c].rows, inst.borrow().logs[c], "{c}");
     }
+}
+
+/// F406 at plan time: an account is left out of a restore when its `Purged` is in any row the vault holds, even past
+/// the cutoff, or when its home `Names` shard holds its `Scrubbed`; its `Identity`, `Authz` and `Actions` chains go,
+/// another account's stay, and the `Names` shard itself restores with the scrub in its rows.
+#[test]
+fn a_restore_leaves_out_a_purged_account_by_its_marker_or_its_home_scrub() {
+    use graftyard_identity::{AuthzEvent, NamesEvent, account_shard};
+    let entries = |chain: ChainId, rows: &[Vec<u8>]| {
+        let mut page = Vec::new();
+        for r in rows {
+            export::frame(&mut page, r);
+        }
+        (format!("entries/{chain}/{:020}-{:020}", 1, rows.len()), page)
+    };
+    let chained = |n: u64, last: Option<Vec<u8>>, at: &dyn Fn(u64) -> u64| -> Vec<Vec<u8>> {
+        let mut prev = graftyard_raft::PREV_ZERO;
+        let mut out = Vec::new();
+        for i in 1..=n {
+            let e: LogEntry<AuthzEvent> = acct_row(i, at(i), prev, graftyard_identity::AUTHZ_FORMAT_V36, Vec::new());
+            prev = graftyard_raft::digest(&e);
+            out.push(codec::to_bytes(&e));
+        }
+        if let Some(r) = last {
+            out.push(r);
+        }
+        out
+    };
+    let (late, scrubbed, kept) = (AccountId(DbId(41)), AccountId(DbId(42)), AccountId(DbId(43)));
+    let cutoff = Timestamp(T0 + 10 * 60_000);
+    // `late`'s `Authz` holds `Purged` at entry 3, an hour past the cutoff.
+    let mut late_rows = chained(2, None, &|_| T0);
+    let prev = graftyard_raft::digest(&codec::from_bytes::<LogEntry<AuthzEvent>>(&late_rows[1]).unwrap());
+    let purged: LogEntry<AuthzEvent> = acct_row(
+        3,
+        T0 + 70 * 60_000,
+        prev,
+        graftyard_identity::AUTHZ_FORMAT_V36,
+        vec![AuthzEvent::Purged { account: late }],
+    );
+    late_rows.push(codec::to_bytes(&purged));
+    // `scrubbed`'s home shard scrubs it before the cutoff; its own chains hold no marker the vault kept.
+    let home = ChainId::Names(account_shard(scrubbed));
+    let scrub: LogEntry<NamesEvent> = acct_row(
+        1,
+        T0,
+        graftyard_raft::PREV_ZERO,
+        graftyard_identity::NAMES_FORMAT_V8,
+        vec![NamesEvent::Scrubbed { account: scrubbed, logins: Vec::new(), emails: Vec::new() }],
+    );
+    let objects: BTreeMap<String, Vec<u8>> = [
+        entries(ChainId::Authz(late), &late_rows),
+        entries(ChainId::Identity(late), &chained(2, None, &|_| T0)),
+        entries(ChainId::Authz(scrubbed), &chained(2, None, &|_| T0)),
+        entries(ChainId::Actions(scrubbed, 0), &chained(2, None, &|_| T0)),
+        entries(home, &[codec::to_bytes(&scrub)]),
+        entries(ChainId::Authz(kept), &chained(2, None, &|_| T0)),
+    ]
+    .into_iter()
+    .collect();
+    let p = graftyard_vault::restore::plan(&objects, &BTreeMap::new(), cutoff).unwrap();
+    assert_eq!(p.purged, [late, scrubbed].into_iter().collect());
+    let chains: Vec<ChainId> = p.chains.keys().copied().collect();
+    assert_eq!(chains.len(), 2, "{chains:?}");
+    assert_eq!(p.chains[&ChainId::Authz(kept)].index(), Index(2), "another account restores as before");
+    assert_eq!(p.chains[&home].index(), Index(1), "the home shard restores, its scrub with it");
 }

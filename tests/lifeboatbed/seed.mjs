@@ -59,13 +59,19 @@ async function push(tok, repo, ref, expect, stored) {
   return v.pack;
 }
 
-// `purge` mode (F406): a site admin, an admin of the install account's org with a stored PAT, and an account to purge
-// with its login, `Placement`, opened `Authz` and created `Identity` chains. Writes <out>/purge.json (0600): both logins
-// and ids and the admin's PAT.
+// `purge` mode (F406): a site admin, an admin of the install account's org with a stored PAT, and `GONES` accounts
+// (default 1) to purge, each with its login, `Placement`, opened `Authz` and created `Identity` chains. Writes
+// <out>/purge.json (0600): the admin's PAT, the first account's login and id (`gone`, `goneId`), and every one
+// (`gones`).
 if (MODE === "purge") {
-  const ADMIN = 7000002, GONE = 7000003, INSTALL = 1;
+  const ADMIN = 7000002, INSTALL = 1, n = Number(process.env.GONES ?? 1);
+  const gones = Array.from({ length: n }, (_, k) => ({ id: 7000003 + k, login: k ? `lbgone${k + 1}` : "lbgone" }));
   const t = token();
-  for (const [a, login] of [[ADMIN, "lbadmin"], [GONE, "lbgone"]]) {
+  // The install account's own rows, which a real genesis made (lifeboatbed) and a `GRAFTYARD_GENESIS` stand-in does not
+  // (vaultbed): each is refused as already there when it is.
+  await commit(`names:${accountShard(INSTALL)}`, { InitPlacement: { owner: INSTALL, record: TRI } }, "RecordExists");
+  await commit(`authz:${INSTALL}`, { Open: { kind: "Org", enterprise: null } }, "AlreadyOpened");
+  for (const { id: a, login } of [{ id: ADMIN, login: "lbadmin" }, ...gones]) {
     await commit(`names:${accountShard(a)}`, { PutAccount: { id: a, suspended: false, sessions_not_before: 0 } });
     await commit(`names:${accountShard(a)}`, { InitPlacement: { owner: a, record: TRI } }, "RecordExists");
     await commit(`names:${loginShard(login)}`, { ClaimLogin: { login, kind: "User", account: a } }, "Taken");
@@ -75,10 +81,10 @@ if (MODE === "purge") {
   }
   await commit(`authz:${INSTALL}`, { SetMember: { user: ADMIN, role: "Admin" } });
   await commit(`tokens:${t.shard}`, { Store: { hash: t.hash, kind: "Pat", account: ADMIN, scopes: 1, expires: null } });
-  await commit(`identity:${ADMIN}`, { AddCredential: { credential: { Token: { hash: t.hash, kind: "Pat" } }, title: "lifeboatbed admin" } });
-  writeFileSync(`${OUT}/purge.json`, JSON.stringify({ admin: "lbadmin", gone: "lbgone", goneId: GONE, pat: t.text }),
-    { mode: 0o600 });
-  console.log(`seeded site admin lbadmin and lbgone (${GONE}) to purge`);
+  await commit(`identity:${ADMIN}`, { AddCredential: { credential: { Token: { hash: t.hash, kind: "Pat" } }, title: "bed site admin" } });
+  writeFileSync(`${OUT}/purge.json`,
+    JSON.stringify({ admin: "lbadmin", gone: gones[0].login, goneId: gones[0].id, gones, pat: t.text }), { mode: 0o600 });
+  console.log(`seeded site admin lbadmin and ${gones.map((g) => `${g.login} (${g.id})`).join(", ")} to purge`);
   process.exit(0);
 }
 

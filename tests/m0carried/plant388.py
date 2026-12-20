@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`restore-new-install` (`decisions/DECISIONS.md`): a restore genesis names its source and a cutoff
 (`crates/release/src/lib.rs`, `check_body`), and the restore planner (`workers/vault/src/restore.rs`, `plan`) takes each
-chain but `Release` to its last row at or before the cutoff.
+chain but `Release` and a purged account's (F406) to its last row at or before the cutoff.
 Run from the repository root:
 
     python3 tests/m0carried/plant388.py          # every mutant
@@ -17,6 +17,7 @@ L = 'crates/release/src/lib.rs'
 R = 'workers/vault/src/restore.rs'
 TL = ['cargo', 'test', '-q', '-p', 'graftyard-release', '--lib', 'genesis_body_rules']
 TV = ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'vault', 'a_restore_takes_each_chain_to_the_cutoff']
+TP = ['cargo', 'test', '-q', '-p', 'graftyard-vault', '--test', 'vault', 'a_restore_leaves_out_a_purged_account']
 MUTANTS = [
     ("a restore genesis with an empty source passes", L,
      'if named.is_empty() || r.cutoff.0 == 0 {', 'if r.cutoff.0 == 0 {', TL),
@@ -25,7 +26,9 @@ MUTANTS = [
     ("a row stamped exactly at the cutoff is dropped", R,
      '                    if at <= cutoff {', '                    if at < cutoff {', TV),
     ("the source's Release chain is restored too", R,
-     '.filter(|(c, _)| *c != ChainId::Release)', '.filter(|_| true)', TV),
+     '*c == ChainId::Release ||', 'false ||', TV),
+    ("a purged account's chains are restored too (F406)", R,
+     'held.into_iter().filter(|(c, _)| !skip(c))', 'held.into_iter().filter(|(c, _)| *c != ChainId::Release)', TP),
 ]
 
 if __name__ == '__main__':

@@ -278,6 +278,8 @@ pub fn report(p: &Plan, cutoff: Timestamp) -> Value {
         "behind_cutoff_ms": p.newest.map(|t| cutoff.0.saturating_sub(t.0)),
         "chains": chains,
         "stuck": stuck,
+        // F406: the purged accounts whose own chains the restore leaves out.
+        "purged": p.purged.iter().map(|a| a.0.0).collect::<Vec<_>>(),
     })
 }
 

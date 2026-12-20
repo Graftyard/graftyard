@@ -659,6 +659,15 @@ pub trait Host {
     }
     /// False when a lock rule refused it.
     async fn delete(&self, key: &str) -> Result<bool, String>;
+    /// A test-faults vault's purge window (`tests/vaultbed`): how long the install must answer 404 before a purged
+    /// chain is erased, in place of `RESTORE_WINDOW`, never longer. `None` on a product vault.
+    fn purge_window(&self) -> Option<u64> {
+        None
+    }
+    /// A test-faults vault's brake limit in place of `purge::brake_limit`; `None` on a product vault.
+    fn brake_limit(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// What `head` sees at a key.

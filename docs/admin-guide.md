@@ -382,7 +382,8 @@ after `"early": true`. It purges the account's repositories, removes its members
 retires its two chains and deletes their archives and Actions files. Its issues and comments stay, shown as `ghost`,
 and its login becomes free. A deleted repository is purged the same way when its 90 days end. Undelete works only until
 the purge runs. The vault erases the account 35 days later, and each lifeboat when it next reads the feed
-(`decisions/DECISIONS.md`, "`account-purge`").
+(`decisions/DECISIONS.md`, "`account-purge`"). A restore never brings a purged account back, even from a vault that
+still holds its rows: `graftyard restore plan` leaves its chains out and lists it under `purged` in the report.
 
 ## Paging and alerts
 

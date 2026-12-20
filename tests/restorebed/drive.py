@@ -34,7 +34,9 @@
       apply from its rows, sit in every site bucket with their SHA-256s, each follower truncated below the snapshot,
       and it leads and takes a write. F418: the snapshot repository's two archive objects (one whole, one stripped)
       and its inline pack, rebuilt by apply from rows the vault holds partly stripped, sit in every site bucket with
-      their SHA-256s, the packs GC took in none, and each follower truncated below 7. Step 5: every chain but the held one answered `opened`, takes the write
+      their SHA-256s, the packs GC took in none, and each follower truncated below 7. F406: the purged account's
+      chains, which the vault holds, are left out of the plan, posted nowhere and joined by no member, and its home
+      `Names` shard keeps its purge mark (`accountPurged`). Step 5: every chain but the held one answered `opened`, takes the write
       after its restore, and refuses a gated write no longer; a rerun's re-apply commands joined their first rows (the
       index after them is the one `gated` saw). Exits 1 on any failure.
 """
@@ -84,6 +86,10 @@ def token_shard(digest):
 USER = next(a for a in range(7310001, 7330001) if f"names:{account_shard(a)}" == CHAINS[-1])
 IDENTITY = f"identity:{USER}"
 CHAINS.append(IDENTITY)
+# F406: a purged account on the same `Names` shard, scrubbed there before the cutoff (`ScrubAccount`, which marks it
+# purged on its home shard); the vault holds its `Identity` and `Authz` chains ending in `Purged`
+# (`workers/vault/examples/restorebed.rs`). The restore leaves both chains out and keeps the mark.
+GONE = next(a for a in range(7330001, 7350001) if f"names:{account_shard(a)}" == CHAINS[-2])
 
 
 def pat_on(shard):
@@ -223,7 +229,10 @@ def setup(chain, rec):
             op({"AddSshKey": {"fingerprint": k[1], "account": USER, "repo": None}}) for k in SSH.values()]
     if chain == CHAINS[-2]:
         return [op({"PutAccount": {"id": USER, "suspended": False, "sessions_not_before": 0}}),
-                op({"InitPlacement": {"owner": USER, "record": rec}})]
+                op({"InitPlacement": {"owner": USER, "record": rec}}),
+                op({"PutAccount": {"id": GONE, "suspended": False, "sessions_not_before": 0}}),
+                op({"InitPlacement": {"owner": GONE, "record": rec}}),
+                op({"ScrubAccount": {"account": GONE, "logins": [], "emails": []}})]
     if chain == IDENTITY:
         own = lambda o: {"cred": {"account": USER, "key": None}, "op": o}
         exp = int(time.time() * 1000) + 86_400_000
@@ -285,7 +294,7 @@ def source(bed, ghex, out):
             bed.commit(chain, 0, c)
     time.sleep(3)
     src = {"cutoff": cutoff, "chains": {}, "repos": REPOS, "repos_at": repos_at, "keys": KEYS, "late_jti": LATE["jti"],
-           "pat": PAT[0], "ssh": {n: k[0] for n, k in SSH.items()}}
+           "pat": PAT[0], "ssh": {n: k[0] for n, k in SSH.items()}, "gone": GONE}
     for chain in CHAINS:
         rows = bed.rows(chain, 1)
         src["chains"][chain] = [hashlib.sha256(r).hexdigest() for r in rows]
@@ -356,6 +365,7 @@ def check(bed, out, report):
         judge(len(rows) > index, f"{chain}: a write after the restore committed (index {len(rows)})")
     repos(bed, out, plan, rep, judge)
     kept(bed, out, plan, rep, judge)
+    gone(bed, out, plan, rep, judge)
     reapplied(bed, src, rep, judge)
     opened(bed, out, rep, judge)
     # The edge's own checks, before any member stores: a manifest that is not the customer's, rows not the manifest's,
@@ -511,6 +521,23 @@ def kept(bed, out, plan, rep, judge):
               f"{chain}: site {site}'s rows {w['to']} to {index} are the vault's, byte for byte")
     done = write(bed, chain, lead, index).get("done") or {}
     judge("ok" in done, f"{chain}: a write after the restore commits ({done})")
+
+
+def gone(bed, out, plan, rep, judge):
+    """F406: the purged account's `Identity` and `Authz` chains, which the vault holds whole, are planned out, posted
+    nowhere and joined by no member; its home `Names` shard restores its purge mark, which renders it as `ghost`."""
+    src = json.load(open(f"{out}/source.json"))
+    a, held = src["gone"], json.load(open(f"{out}/repos.json"))["gone"]
+    judge(plan["purged"] == [a] and not any(c in plan["chains"] or c in rep for c in held),
+          f"the purged account {a}: planned out ({plan['purged']}), its chains {held} neither planned nor posted")
+    for c in held:
+        st = [bed.call(s, f"{c}#1#f{s}", "/status")["body"] for s in (0, 1, 2)]
+        judge(all(isinstance(b, dict) and b.get("joined") is False for b in st),
+              f"{c}: no member joined on the new install ({st})")
+    names = CHAINS[-2]
+    v = bed.read(names, lead_of(bed, names), {"accountLogins": [a, USER]})["value"]
+    judge(v.get("accountPurged") == [a],
+          f"{names}: the restored shard marks {a} purged, so its records render as ghost ({v})")
 
 
 def snapshot(bed, chain, w, lead, answer, judge):
