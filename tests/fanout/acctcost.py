@@ -40,26 +40,25 @@ if v.get("errors"):
 r = v["data"]["viewer"]["accounts"][0]
 who = collections.Counter()
 usd = collections.Counter()
+# Each script's or application's dollars by product, for BY=1.
+by = collections.defaultdict(collections.Counter)
+def add(product, name, x):
+    usd[product] += x
+    who[name] += x
+    by[name][product] += x
 for x in r["c"]:
     s = x["sum"]
     mem, cpu, disk = s["allocatedMemory"] / 2**30 * 0.0000025, s["cpuTimeSec"] * 0.000020, s["allocatedDisk"] / 1e9 * 0.00000007
-    usd["containers"] += mem + cpu + disk
-    who[apps.get(x["dimensions"]["applicationId"].replace("-", ""), "?")] += mem + cpu + disk
+    add("containers", apps.get(x["dimensions"]["applicationId"].replace("-", ""), "?"), mem + cpu + disk)
 for x in r["p"]:
     s = x["sum"]
-    rows = s["rowsWritten"] / 1e6 + s["rowsRead"] / 1e9
-    dur = s["activeTime"] / 1e6 * 0.125 * 15 / 1e6  # the bill's rate came out near $15 per million GB-s
-    usd["do_rows"] += rows
-    usd["do_duration"] += dur
-    who[ns.get(x["dimensions"]["namespaceId"], "?")] += rows + dur
+    name = ns.get(x["dimensions"]["namespaceId"], "?")
+    add("do_rows", name, s["rowsWritten"] / 1e6 + s["rowsRead"] / 1e9)
+    add("do_duration", name, s["activeTime"] / 1e6 * 0.125 * 15 / 1e6)  # the bill's rate came out near $15 per million GB-s
 for x in r["d"]:
-    c = x["sum"]["requests"] * 0.15 / 1e6
-    usd["do_requests"] += c
-    who[x["dimensions"]["scriptName"]] += c
+    add("do_requests", x["dimensions"]["scriptName"], x["sum"]["requests"] * 0.15 / 1e6)
 for x in r["w"]:
-    c = x["sum"]["requests"] * 0.30 / 1e6 + x["sum"]["cpuTimeUs"] / 1000 * 0.02 / 1e6
-    usd["workers"] += c
-    who[x["dimensions"]["scriptName"]] += c
+    add("workers", x["dimensions"]["scriptName"], x["sum"]["requests"] * 0.30 / 1e6 + x["sum"]["cpuTimeUs"] / 1000 * 0.02 / 1e6)
 out = {"from": a, "to": b, **{k: round(x, 2) for k, x in usd.items()}, "usd": round(sum(usd.values()), 2)}
 # PREFIX=graft-m1: also the cost of the scripts and container applications whose names start with it, Durable Object
 # requests counted under their script, for a run stop counted on one install's scripts while other installs run.
@@ -72,4 +71,4 @@ for k, x in who.most_common(5):
 # BY=1 with PREFIX: every one of the prefix's scripts and applications by product, as one JSON line, for a row's cost
 # split by component before its teardown deletes the applications the meter names them by.
 if os.environ.get("BY") and os.environ.get("PREFIX"):
-    print(json.dumps({"by": {k: round(x, 4) for k, x in sorted(who.items()) if k.startswith(os.environ["PREFIX"])}}))
+    print(json.dumps({"by": {k: {p: round(x, 4) for p, x in sorted(by[k].items())} for k in sorted(by) if k.startswith(os.environ["PREFIX"])}}))
