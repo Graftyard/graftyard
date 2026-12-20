@@ -492,6 +492,12 @@ impl Cf {
             .map(|_| ())
     }
 
+    /// Writes `body` to `key` in `bucket`, overwriting it (`graftyard vault purge --release-brake`'s release).
+    pub fn put_object(&self, bucket: &str, key: &str, body: &[u8]) -> Res<()> {
+        let path = format!("/r2/buckets/{bucket}/objects/{}", graftyard_lifeboat::feed::uri_encode(key, false));
+        self.call("PUT", &path, &[], Some(("text/plain", body))).map(|_| ())
+    }
+
     /// Every object under `prefix` in `bucket`, with its size and custom metadata, a 1,000-object page at a
     /// time (`graftyard packs orphans`). S3's `ListObjectsV2` carries no custom metadata; this listing does.
     pub fn list_objects(&self, bucket: &str, prefix: &str) -> Res<Vec<graftyard_git::ObjectInfo>> {

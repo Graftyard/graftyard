@@ -73,6 +73,10 @@ struct Fake {
     short: RefCell<Option<usize>>,
     /// The owner each repository chain's import names (`Imported::owner`).
     owners: RefCell<BTreeMap<ChainId, AccountId>>,
+    /// Each copy dropped (`Host::drop_copy`), in order.
+    dropped: RefCell<Vec<ChainId>>,
+    /// Rows the install's log holds for a chain beyond `row`'s, by index: an account chain's real entries.
+    rows: RefCell<BTreeMap<(ChainId, u64), Vec<u8>>>,
 }
 
 impl Fake {
@@ -80,8 +84,13 @@ impl Fake {
         let mut log = self.log.borrow_mut();
         let l = log.entry(c).or_default();
         while (l.len() as u64) < to {
-            l.push(row(c, l.len() as u64 + 1));
+            let i = l.len() as u64 + 1;
+            l.push(self.rows.borrow().get(&(c, i)).cloned().unwrap_or_else(|| row(c, i)));
         }
+    }
+
+    fn row_at(&self, c: ChainId, i: u64) -> Vec<u8> {
+        self.rows.borrow().get(&(c, i)).cloned().unwrap_or_else(|| row(c, i))
     }
 
     /// The feed writes one object carrying `chains` from their previous object's index.
@@ -93,7 +102,7 @@ impl Fake {
             batch: ChangeBatch { minute: 100, seq, chains: chains.iter().map(|(c, _, to)| (*c, Index(*to))).collect() },
             entries: chains
                 .iter()
-                .map(|(c, from, to)| (*c, Index(*from), (*from..=*to).map(|i| row(*c, i)).collect()))
+                .map(|(c, from, to)| (*c, Index(*from), (*from..=*to).map(|i| self.row_at(*c, i)).collect()))
                 .collect(),
         };
         self.feed.borrow_mut().push((o.batch.key().to_string(), export::encode_object(&o)));
@@ -151,6 +160,11 @@ impl Host for Fake {
         }
         self.kept.borrow_mut().insert(p.id, b);
         Ok(Copied::Kept)
+    }
+    async fn drop_copy(&self, chain: ChainId) -> Result<(), String> {
+        self.copy.borrow_mut().remove(&chain);
+        self.dropped.borrow_mut().push(chain);
+        Ok(())
     }
 }
 
@@ -291,7 +305,8 @@ fn a_chain_the_edge_answers_404_is_asked_no_more() {
 
 /// F169: a gone chain is asked again once its recheck is due, and on each decoder day. One the edge answered 404 in
 /// error (a `RepoOwner` read it could not prove, before the fix) answers rows again: it comes back and catches up,
-/// and the feed moves it again. One still 404 stays gone, asked once a day, and holds no cycle back.
+/// and the feed moves it again. F406: one still 404 at its recheck is gone for good, and its copy is dropped: it is
+/// never asked again, a decoder day included, and holds no cycle back.
 #[test]
 fn a_gone_chain_is_asked_again_and_comes_back_when_it_answers() {
     use graftyard_lifeboat::puller::GONE_RECHECK_MS;
@@ -329,21 +344,23 @@ fn a_gone_chain_is_asked_again_and_comes_back_when_it_answers() {
     );
     assert!(st.puller.behind.is_empty());
 
-    // `dead` still answers 404: gone again, asked again a day later and not before, and the copy is current.
-    assert!(st.puller.gone.contains(&dead));
+    // `dead` still answered 404 at its recheck: its copy is dropped, it is asked no more, and the copy is current.
+    assert_eq!(r.dropped, [dead]);
+    assert!(!st.puller.gone.contains(&dead) && st.puller.dropped.contains(&dead));
+    assert!(!h.copy.borrow().contains_key(&dead));
     h.edge_calls.borrow_mut().clear();
     *h.now.borrow_mut() += 1;
     run(&h, &mut st);
     assert!(!h.edge_calls.borrow().iter().any(|(c, _)| *c == dead));
     assert_eq!(st.current_at, *h.now.borrow() - 1);
 
-    // A decoder day makes every gone chain due at once.
+    // A decoder day rechecks every gone chain, and a dropped one is none of them.
     st.puller.recheck_gone();
     h.edge_calls.borrow_mut().clear();
     *h.now.borrow_mut() += 1;
     let r = run(&h, &mut st);
-    assert!(h.edge_calls.borrow().iter().any(|(c, _)| *c == dead));
-    assert_eq!(r.gone, [dead]);
+    assert!(!h.edge_calls.borrow().iter().any(|(c, _)| *c == dead));
+    assert!(r.gone.is_empty());
 
     // The feed moves IDS again; `dead`'s rows in an object are still not taken.
     *h.feed_down.borrow_mut() = false;
@@ -703,4 +720,81 @@ fn a_waiting_owner_keeps_its_share_while_a_turn_finds_many_moving_chains() {
     let turn = pass::AT_ONCE as u64;
     assert_eq!(r.pages as u64, turn + pass::PAGES_PER_PASS as u64 / 2, "one chunk of first pages, then the share");
     assert!(st.puller.held.get(a).0 - before >= (pass::PAGES_PER_PASS as u64 / 2) * page, "A got its share");
+}
+
+/// An `Authz` entry at `i` holding `ev`.
+fn authz_row(i: u64, ev: graftyard_identity::AuthzEvent) -> Vec<u8> {
+    codec::to_bytes(&LogEntry {
+        term: Term(1),
+        index: Index(i),
+        prev: Digest([0; 32]),
+        format: graftyard_identity::AUTHZ_FORMAT_V36,
+        tiers: TierSet::CORE,
+        at: Timestamp(1),
+        requests: Default::default(),
+        extend: None,
+        body: EntryBody::Events(vec![ev]),
+    })
+}
+
+/// F406: an account chain whose rows hold `Purged` loses its copy as the feed carries them, and no source moves it
+/// again; another chain in the same object keeps its copy.
+#[test]
+fn a_purged_accounts_chain_drops_its_copy_from_the_feed() {
+    use graftyard_identity::AuthzEvent;
+    let h = Fake::default();
+    let mut st = State::default();
+    let owner = AccountId(DbId(12));
+    let authz = ChainId::Authz(owner);
+    let opened = AuthzEvent::Opened { kind: graftyard_identity::AccountKind::User, enterprise: None };
+    h.rows.borrow_mut().insert((authz, 1), authz_row(1, opened));
+    h.rows.borrow_mut().insert((authz, 2), authz_row(2, AuthzEvent::Purged { account: owner }));
+    *h.now.borrow_mut() = 1_000;
+    h.round(0, &[(authz, 1, 1), (IDS, 1, 1)]);
+    run(&h, &mut st);
+    assert_eq!(h.copy.borrow()[&authz].len(), 1, "an account chain not purged keeps its copy");
+    h.round(1, &[(authz, 2, 2), (IDS, 2, 2)]);
+    let r = run(&h, &mut st);
+    assert_eq!(r.dropped, [authz]);
+    assert_eq!(h.dropped.borrow().as_slice(), [authz]);
+    assert!(!h.copy.borrow().contains_key(&authz), "its rows and storage went");
+    assert_eq!(h.copy.borrow()[&IDS].len(), 2, "the other chain's copy stays");
+    assert!(st.puller.dropped.contains(&authz) && !st.puller.held.0.contains_key(&authz));
+    // The feed and the edge move it no more, stale or not.
+    h.round(2, &[(authz, 3, 3)]);
+    *h.now.borrow_mut() += FEED_STALE_MS;
+    h.edge_calls.borrow_mut().clear();
+    run(&h, &mut st);
+    assert!(!h.copy.borrow().contains_key(&authz));
+    assert!(!h.edge_calls.borrow().iter().any(|(c, _)| *c == authz));
+    assert_eq!(State::decode(&st.encode()).unwrap(), st);
+}
+
+/// F406 beside F169: a chain the edge answers 404 once only goes gone and keeps its copy; a second 404, on its
+/// recheck a day later, drops the copy and the network's owed packs.
+#[test]
+fn a_second_404_on_the_recheck_drops_the_copy() {
+    use graftyard_lifeboat::puller::GONE_RECHECK_MS;
+    let h = Fake::default();
+    let mut st = State::default();
+    *h.now.borrow_mut() = 1_000;
+    h.round(0, &[(REPO, 1, 2), (IDS, 1, 1)]);
+    run(&h, &mut st);
+    assert_eq!(st.owed.len(), 2, "no pack served yet");
+    h.gone.borrow_mut().insert(REPO);
+    *h.now.borrow_mut() = 1_000 + FEED_STALE_MS;
+    let r = run(&h, &mut st);
+    assert_eq!(r.gone, [REPO]);
+    assert!(r.dropped.is_empty(), "one 404 only marks it gone");
+    assert_eq!(h.copy.borrow()[&REPO].len(), 2, "the copy keeps what it holds");
+    *h.now.borrow_mut() += GONE_RECHECK_MS;
+    let r = run(&h, &mut st);
+    assert_eq!(r.dropped, [REPO]);
+    assert!(!h.copy.borrow().contains_key(&REPO));
+    assert!(st.owed.is_empty(), "the dropped repository's packs are owed no more");
+    assert!(!st.puller.gone.contains(&REPO) && st.puller.dropped.contains(&REPO));
+    // A dropped chain holds no cycle back: the next pass is current as of this one.
+    *h.now.borrow_mut() += 1;
+    run(&h, &mut st);
+    assert_eq!(st.current_at, *h.now.borrow() - 1);
 }

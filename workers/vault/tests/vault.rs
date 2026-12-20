@@ -128,6 +128,8 @@ struct Install {
     inline_gone: BTreeSet<(ChainId, u64)>,
     /// An edge from before F339: `stripped=1` is ignored, so a page crossing an `inline_gone` entry is 410.
     no_stripped: bool,
+    /// F406: chains whose members a purge retired, which the entries endpoint answers 404.
+    retired: BTreeSet<ChainId>,
 }
 
 impl Install {
@@ -185,7 +187,7 @@ impl ExportSource for Install {
     /// An archived entry in `inline_gone` is served as the edge serves it (`export::ArchiveRows::restore_rows`): 410
     /// `INLINE_GONE` for its page, or with `stripped` its `STRIPPED_ROW`.
     fn log(&self, chain: ChainId, from: Index, limit: u64, stripped: bool) -> Result<Option<StoredLog>, ExportError> {
-        let Some(l) = self.logs.get(&chain) else { return Ok(None) };
+        let Some(l) = self.logs.get(&chain).filter(|_| !self.retired.contains(&chain)) else { return Ok(None) };
         let (first, archived) = self.first.get(&chain).copied().unwrap_or((1, false));
         let start = if archived { from.0 } else { from.0.max(first) };
         let mut rows = Vec::new();
@@ -280,6 +282,8 @@ struct Vault<'a> {
     sleepers: RefCell<Vec<u64>>,
     /// Bytes a copy read serves before it breaks off.
     cut: Cell<Option<usize>>,
+    /// F406: how many more `entries/` puts succeed before one fails, as a pass cut mid-compaction.
+    entries_puts: Cell<Option<u32>>,
 }
 
 /// A part upload or a read waiting out `Vault::tick` or `Vault::get_tick` on the model clock, as I/O does: every one
@@ -359,6 +363,7 @@ impl<'a> Vault<'a> {
             io_tick: Cell::new(0),
             sleepers: RefCell::default(),
             cut: Cell::new(None),
+            entries_puts: Cell::new(None),
         }
     }
 
@@ -550,8 +555,19 @@ impl Host for Vault<'_> {
         self.reads.borrow_mut().push(key.to_string());
         Ok(self.bucket.borrow().get(key).map(|(b, ..)| b.clone()))
     }
+    async fn read_dated(&self, key: &str) -> Result<Option<(Vec<u8>, Timestamp)>, String> {
+        self.reads.borrow_mut().push(key.to_string());
+        Ok(self.bucket.borrow().get(key).map(|(b, at, _)| (b.clone(), Timestamp(*at))))
+    }
     async fn put_create(&self, key: &str, body: Vec<u8>, sha256: &Digest) -> Result<bool, String> {
         self.writes.set(self.writes.get() + 1);
+        if key.starts_with("entries/") {
+            match self.entries_puts.get() {
+                Some(0) => return Err("the pass was cut".into()),
+                Some(n) => self.entries_puts.set(Some(n - 1)),
+                None => {}
+            }
+        }
         if self.io_tick.get() > 0 {
             Sleep { v: self, wake: self.now.get() + self.io_tick.get(), registered: false }.await;
         }
@@ -1957,7 +1973,8 @@ fn a_collected_inline_entry_leaves_its_vault_object_a_restore_window_after_the_i
     let again = back + DAY;
     assert!(stripped_at >= again + LOCK_DAYS * DAY, "a window after the 410 that held, not the first: {stripped_at}");
     assert!(stripped_at < again + (LOCK_DAYS + 2) * DAY, "{stripped_at}");
-    assert!(v.keys("feed/").len() == 1 && !v.keys("feed/").contains(&feed[0]), "the original is deleted");
+    // F406: the later run's feed object, past its own lock by then, was compacted into `entries/`.
+    assert!(!v.keys("feed/").contains(&feed[0]), "the original is deleted");
     assert!(!keep_waits());
 
     // Only entries 2 and 4 are stripped, each to its digest and references; every other row is byte for byte.
@@ -3483,4 +3500,293 @@ fn the_copy_scheduler_tries_every_owed_turn_within_10_passes() {
     };
     let bad: Vec<String> = seeds.iter().copied().filter_map(fairness_seed).collect();
     assert!(bad.is_empty(), "{} of {} seeds: {:?}", bad.len(), seeds.len(), &bad[..bad.len().min(5)]);
+}
+
+// ---- F406: account purges in the vault (`graftyard_vault::purge`) ----
+
+/// An account chain's row `i` after `prev`, with `events`, written at `at`, as a member stores it.
+fn acct_row<E: Clone + serde::Serialize>(i: u64, at: u64, prev: Digest, format: Format, events: Vec<E>) -> LogEntry<E> {
+    LogEntry {
+        term: Term(1),
+        index: Index(i),
+        prev,
+        format,
+        tiers: TierSet::NONE,
+        at: Timestamp(at),
+        requests: SmallVec::new(),
+        extend: None,
+        body: EntryBody::Events(events),
+    }
+}
+
+/// `n` chained `Identity` rows of `account`, the last one its `Purged` when `purged`, each written at `at`.
+fn identity_log(account: AccountId, n: u64, at: u64, purged: Option<AccountId>) -> Vec<Vec<u8>> {
+    use graftyard_identity::{IDENTITY_FORMAT_V17, IdentityEvent};
+    let mut prev = graftyard_raft::PREV_ZERO;
+    let mut out = Vec::new();
+    for i in 1..=n {
+        let evs = match purged {
+            Some(a) if i == n => vec![IdentityEvent::Purged { account: a }],
+            _ => Vec::new(),
+        };
+        let e = acct_row(i, at, prev, IDENTITY_FORMAT_V17, evs);
+        prev = graftyard_raft::digest(&e);
+        out.push(codec::to_bytes(&e));
+    }
+    let _ = account;
+    out
+}
+
+fn ident(n: i64) -> ChainId {
+    ChainId::Identity(AccountId(DbId(n)))
+}
+
+/// Runs the feed for `k` minutes of model time from `from`, a round and a vault minute each.
+fn minutes(inst: &RefCell<Install>, v: &Vault, from: u64, k: u64) {
+    for m in 0..k {
+        let t = from + m * 60_000;
+        inst.borrow_mut().feed(t);
+        v.now.set(t + 1_000);
+        v.drain();
+    }
+}
+
+/// The lead's forged-marker cases: a marker naming another account, one out of its chain's digest sequence, a row that
+/// does not decode, and a real marker on a chain the install still serves. None deletes anything, however long the
+/// vault waits; the untrusted ones are counted.
+#[test]
+fn a_forged_or_malformed_purge_marker_deletes_nothing() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let (other, skipped, garbled, served) = (ident(11), ident(12), ident(13), ident(14));
+    {
+        let mut i = inst.borrow_mut();
+        // Another account's marker on chain 11.
+        for r in identity_log(AccountId(DbId(11)), 3, T0, Some(AccountId(DbId(99)))) {
+            i.add(other, r);
+        }
+        // Chain 12's marker row does not follow its chain: its `prev` is not row 2's digest.
+        let mut rows = identity_log(AccountId(DbId(12)), 2, T0, None);
+        let bad = acct_row(
+            3,
+            T0,
+            Digest([7; 32]),
+            graftyard_identity::IDENTITY_FORMAT_V17,
+            vec![graftyard_identity::IdentityEvent::Purged { account: AccountId(DbId(12)) }],
+        );
+        rows.push(codec::to_bytes(&bad));
+        for r in rows {
+            i.add(skipped, r);
+        }
+        // Chain 13: row 2 does not decode, then a well-formed marker.
+        let good = identity_log(AccountId(DbId(13)), 3, T0, Some(AccountId(DbId(13))));
+        i.add(garbled, good[0].clone());
+        i.add(garbled, b"not a log row".to_vec());
+        i.add(garbled, good[2].clone());
+        // Chain 14: a real marker, but the install still serves the chain.
+        for r in identity_log(AccountId(DbId(14)), 3, T0, Some(AccountId(DbId(14)))) {
+            i.add(served, r);
+        }
+    }
+    minutes(&inst, &v, T0, 1);
+    let held_before = v.keys("feed/");
+    let st = v.state();
+    assert_eq!(st.purge_unverified, 3, "three markers untrusted: {:?}", st.purges);
+    assert_eq!(st.purges.keys().copied().collect::<Vec<_>>(), [served], "only the real marker opens a purge");
+    // Every day for 80 days: chain 14 is served, so its clock never starts; past `PURGE_SETTLE_MS` it is not pending.
+    for d in 1..=80 {
+        v.now.set(T0 + d * DAY);
+        v.run();
+    }
+    let st = v.state();
+    assert!(st.purges[&served].gc.gone.is_none(), "a served chain never starts the 404 clock");
+    assert!(!st.purges[&served].pending(Timestamp(T0 + 80 * DAY)));
+    assert!(st.feed.cursors.get(other) == Index(3) && st.feed.cursors.get(served) == Index(3));
+    // Compaction took the feed object past its lock into one `entries/` object per chain, every row kept.
+    assert!(v.keys("feed/").iter().all(|k| !held_before.contains(k)), "the old feed objects were compacted");
+    let k = kept(&v);
+    for c in [other, skipped, garbled, served] {
+        assert_eq!(k[&c].len(), 3, "{c}: every row kept");
+        assert_eq!(k[&c].values().cloned().collect::<Vec<_>>(), inst.borrow().logs[&c], "{c}: byte for byte");
+    }
+}
+
+/// A real purge: the marker follows its chain, the install answers 404 from then on, and 35 days of 404 later the
+/// chain's every object is gone, while another chain sharing its feed object keeps every row. Before then a restore
+/// still reads the pending chain whole from the held `feed/` object; compaction took the other chain past day 35.
+#[test]
+fn a_real_purge_erases_its_chain_35_days_after_the_install_retired_it() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let (gone, kept_chain) = (ident(21), ident(22));
+    {
+        let mut i = inst.borrow_mut();
+        for r in identity_log(AccountId(DbId(21)), 4, T0, Some(AccountId(DbId(21)))) {
+            i.add(gone, r);
+        }
+        for r in identity_log(AccountId(DbId(22)), 2, T0, None) {
+            i.add(kept_chain, r);
+        }
+        i.snapshot(gone, 2, 1);
+    }
+    minutes(&inst, &v, T0, 1);
+    inst.borrow_mut().retired.insert(gone);
+    let objects = |v: &Vault| -> BTreeMap<String, Vec<u8>> {
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect()
+    };
+    // The first probe, on day 1, starts the 404 clock. To day 35 the purge is pending, compaction holds back the feed
+    // object (past its lock on day 36) that holds it, and a restore reads the chain whole from it.
+    for d in 1..=36 {
+        v.now.set(T0 + d * DAY);
+        v.run();
+        let st = v.state();
+        assert!(st.purges.get(&gone).is_some_and(|p| p.pending(v.now())), "day {d}: still pending");
+    }
+    let st = v.state();
+    // The marker's own pass found the chain served; the next daily probe, on day 2, found it gone.
+    assert_eq!(st.purges[&gone].gc.gone, Some(Timestamp(T0 + 2 * DAY)));
+    assert_eq!(st.purge_held, 1, "the feed object holding it is held back past its lock");
+    let p = graftyard_vault::restore::plan(&objects(&v), &BTreeMap::new(), Timestamp(T0 + DAY)).unwrap();
+    assert_eq!(p.chains[&gone].rows, inst.borrow().logs[&gone], "the pending chain restores with its full history");
+    // Day 37, 35 days after its first 404: the probe still finds 404, and the chain is erased; the next compaction
+    // drops its rows from the feed object and keeps its neighbour's.
+    for d in 37..=38 {
+        v.now.set(T0 + d * DAY);
+        v.run();
+    }
+    let st = v.state();
+    assert!(!st.purges.contains_key(&gone) && !st.tails.contains_key(&gone), "erased from the state");
+    assert_eq!(st.feed.cursors.get(gone), Index(0));
+    let named: Vec<String> = v.keys("").into_iter().filter(|k| k.contains(&gone.to_string())).collect();
+    assert!(named.is_empty(), "no object names the chain: {named:?}");
+    let rows: Vec<Vec<u8>> = kept(&v).get(&gone).map(|m| m.values().cloned().collect()).unwrap_or_default();
+    assert!(rows.is_empty(), "no object holds a row of the chain");
+    assert_eq!(kept(&v)[&kept_chain].len(), 2, "the chain beside it keeps every row");
+    let p = graftyard_vault::restore::plan(&objects(&v), &BTreeMap::new(), Timestamp(T0 + DAY)).unwrap();
+    assert!(!p.chains.contains_key(&gone), "a restore finds nothing of it");
+    assert_eq!(p.chains[&kept_chain].rows, inst.borrow().logs[&kept_chain]);
+}
+
+/// The lead's refinement: a chain pending past day 35 restores whole; then the install serves it again (a forged
+/// purge), its pending state clears, and the next compaction takes it, with every row kept.
+#[test]
+fn a_purge_the_install_serves_again_clears_and_compaction_takes_its_chain() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let c = ident(31);
+    for r in identity_log(AccountId(DbId(31)), 3, T0, Some(AccountId(DbId(31)))) {
+        inst.borrow_mut().add(c, r);
+    }
+    minutes(&inst, &v, T0, 1);
+    inst.borrow_mut().retired.insert(c);
+    for d in 1..=30 {
+        v.now.set(T0 + d * DAY);
+        v.run();
+    }
+    // Served again on day 31, before its 35 days: the clock stops, and past `PURGE_SETTLE_MS` it is not pending.
+    inst.borrow_mut().retired.remove(&c);
+    for d in 31..=45 {
+        v.now.set(T0 + d * DAY);
+        v.run();
+    }
+    let st = v.state();
+    assert!(st.purges[&c].gc.gone.is_none() && st.purge_held == 0);
+    assert!(v.keys("feed/").is_empty(), "the feed object was compacted once nothing held it");
+    assert_eq!(kept(&v)[&c].values().cloned().collect::<Vec<_>>(), inst.borrow().logs[&c]);
+    assert_eq!(v.keys(&format!("entries/{c}/")).len(), 1);
+}
+
+/// The brake: a burst of real purges over `brake_limit` erases nothing, however long it lasts, until the customer
+/// writes the release; each paused purge then needs its own 35 days of 404 from the release.
+#[test]
+fn a_burst_of_purges_erases_nothing_until_the_brake_is_released() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let n = graftyard_vault::purge::BRAKE_MIN as i64 + 1;
+    let chains: Vec<ChainId> = (0..n).map(|k| ident(100 + k)).collect();
+    for (k, c) in chains.iter().enumerate() {
+        for r in identity_log(AccountId(DbId(100 + k as i64)), 2, T0, Some(AccountId(DbId(100 + k as i64)))) {
+            inst.borrow_mut().add(*c, r);
+        }
+    }
+    minutes(&inst, &v, T0, 1);
+    inst.borrow_mut().retired.extend(chains.iter().copied());
+    for d in 1..=80 {
+        v.now.set(T0 + d * DAY);
+        v.run();
+    }
+    let st = v.state();
+    assert!(st.brake.is_some_and(|b| b.purges == n as u64), "the brake engaged: {:?}", st.brake);
+    assert_eq!(st.purges.len(), n as usize, "nothing erased under the brake");
+    assert!(chains.iter().all(|c| !v.keys(&format!("entries/{c}/")).is_empty() || !v.keys("feed/").is_empty()));
+    // The release, as `graftyard vault purge --release-brake` writes it; a release older than the brake does nothing.
+    let write = |at: u64| {
+        v.bucket
+            .borrow_mut()
+            .insert(graftyard_vault::purge::BRAKE_RELEASE_KEY.into(), (at.to_string().into_bytes(), v.now.get(), None));
+    };
+    write(T0);
+    v.now.set(T0 + 81 * DAY);
+    v.run();
+    assert!(v.state().brake.is_some(), "a release from before the brake does not lift it");
+    write(T0 + 81 * DAY);
+    v.now.set(T0 + 82 * DAY);
+    v.run();
+    let st = v.state();
+    assert!(st.brake.is_none() && st.purges.len() == n as usize, "released, nothing erased yet");
+    for d in 83..=116 {
+        v.now.set(T0 + d * DAY);
+        v.run();
+    }
+    assert_eq!(v.state().purges.len(), n as usize, "34 days after the release: still nothing erased");
+    for d in 117..=119 {
+        v.now.set(T0 + d * DAY);
+        v.run();
+    }
+    let st = v.state();
+    assert!(st.purges.is_empty() && st.brake.is_none(), "35 days after the release every chain is erased");
+    assert!(kept(&v).keys().all(|c| !chains.contains(c)));
+}
+
+/// A compaction cut after its second `entries/` write resumes the same batch: nothing is lost, nothing written twice,
+/// and the batch's `feed/` objects are deleted only after every write.
+#[test]
+fn a_compaction_cut_mid_batch_resumes_with_no_gap_and_no_duplicate() {
+    let inst = RefCell::new(Install::default());
+    let v = Vault::new(&inst);
+    let chains: Vec<ChainId> = (1..=4).map(repo).collect();
+    for m in 0..3u64 {
+        for c in &chains {
+            let i = inst.borrow().logs.get(c).map_or(0, Vec::len) as u64 + 1;
+            inst.borrow_mut().add(*c, entry(i, T0 + m * 60_000, Vec::new()));
+        }
+        minutes(&inst, &v, T0 + m * 60_000, 1);
+    }
+    let before = kept(&v);
+    assert_eq!(v.keys("feed/").len(), 3);
+    v.entries_puts.set(Some(2));
+    v.now.set(T0 + 37 * DAY);
+    let cut = block_on(pass(&v)).unwrap_err();
+    assert!(cut.contains("the pass was cut"), "{cut}");
+    let st = v.state();
+    let batch = st.compaction.clone().expect("the batch is recorded before its first write");
+    assert!(!batch.written && batch.keys.len() == 3);
+    assert_eq!(v.keys("feed/").len(), 3, "no feed object deleted before every write");
+    assert_eq!(v.keys("entries/").len(), 2, "two of four runs written");
+    v.entries_puts.set(None);
+    let refused = v.refused_puts.get();
+    v.now.set(T0 + 37 * DAY + 60_000);
+    v.run();
+    let st = v.state();
+    assert!(st.compaction.is_none() && v.keys("feed/").is_empty());
+    assert_eq!(v.keys("entries/").len(), 4, "one object per chain, the two written before taken as they were");
+    assert_eq!(v.refused_puts.get() - refused, 2, "the resumed batch found its two writes there");
+    assert_eq!(kept(&v), before, "every row, once");
+    // Restore reads each chain from `entries/` alone past day 35.
+    let objects: BTreeMap<String, Vec<u8>> =
+        v.bucket.borrow().iter().map(|(k, (b, ..))| (k.clone(), b.clone())).collect();
+    let p = graftyard_vault::restore::plan(&objects, &BTreeMap::new(), Timestamp(T0 + DAY)).unwrap();
+    for c in &chains {
+        assert_eq!(p.chains[c].rows, inst.borrow().logs[c], "{c}");
+    }
 }

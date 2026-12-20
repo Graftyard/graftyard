@@ -21,7 +21,10 @@
 //!   asked for it on every pass for good.
 //! - **Recheck.** A gone chain is asked once more every `GONE_RECHECK_MS`, and on each `LifeboatDecoder` the puller
 //!   commits (`recheck_gone`), through the turn's probe budget. One that answers rows again is not gone: it comes
-//!   back, behind until a page ends short of the limit (F169: a 404 the edge gave in error loses nothing for good).
+//!   back, behind until a page ends short of the limit (F169: one 404 the edge gave in error loses nothing).
+//! - **Dropped.** A gone chain that answers 404 again on its recheck, a day later, is purged or retired for good, and
+//!   an account chain whose rows the copy took hold its `Purged` (F406): its copy is deleted, its rows and member
+//!   storage (`pass::Host::drop_copy`), and `drop_chain` forgets it, so neither source moves it again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -71,6 +74,9 @@ pub struct Puller {
     /// `decisions/DECISIONS.md`, "`lifeboat-owner-share`").
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub cut: BTreeSet<ChainId>,
+    /// Chains whose copy was dropped (`drop_chain`, F406): no source moves them again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub dropped: BTreeSet<ChainId>,
 }
 
 /// Rows for the importer of one chain, starting at the copy's next index.
@@ -118,7 +124,7 @@ impl Puller {
         self.feed_seen = now;
         let mut out = Vec::new();
         for ((c, to), (_, first, rows)) in o.batch.chains.iter().zip(&o.entries) {
-            if self.halted.contains(c) || self.gone.contains(c) {
+            if self.halted.contains(c) || self.gone.contains(c) || self.dropped.contains(c) {
                 continue;
             }
             let next = self.next(*c);
@@ -162,6 +168,17 @@ impl Puller {
         self.gone_asked.insert(chain, now);
         self.behind.remove(&chain);
         self.cut.remove(&chain);
+    }
+
+    /// `chain`'s copy was dropped: every row of it is forgotten, and no source moves it again.
+    pub fn drop_chain(&mut self, chain: ChainId) {
+        self.held.0.remove(&chain);
+        self.behind.remove(&chain);
+        self.halted.remove(&chain);
+        self.gone.remove(&chain);
+        self.gone_asked.remove(&chain);
+        self.cut.remove(&chain);
+        self.dropped.insert(chain);
     }
 
     /// Every gone chain is due for its recheck on the next pass: a `LifeboatDecoder` committed.

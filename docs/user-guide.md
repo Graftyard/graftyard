@@ -23,6 +23,12 @@ Turn on two-factor authentication at `/settings/security`: an authenticator app,
 are supported. A session lasts 14 days. The same page lists your sessions and your security log: sign-ins, factor
 changes, and tokens and keys created or removed, for about the last 30 days. It shows no IP address or location.
 
+To delete your account, use **Delete account** at `/settings/account`: type your login and "delete my account", and
+your password or a two-factor code. You must first hand off any organization you are the last owner of. Your account
+is suspended at once and purged after 14 days; until then a site admin can bring it back. The purge removes your
+repositories, tokens, keys, email addresses and security log, and frees your login; issues and comments you wrote stay,
+shown as `ghost`. The install's backup vault drops them about 35 days later.
+
 Desktop tools that sign in through a browser, such as GitHub Desktop, VS Code, and Git Credential Manager, open the
 install's `/login/oauth/authorize` page: sign in there and approve the app.
 

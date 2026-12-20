@@ -12,8 +12,8 @@ per-operation figures are still [guess] until measured (`design/DESIGN.md`, "Cos
 | Developers | Install, per month | Per developer | With SSH on | With agents | Evaluation (`Solo`, no availability target) |
 | --- | --- | --- | --- | --- | --- |
 | 50 | $227 | $5 | +$33 | +$23 | $128 |
-| 300 | $1,712 | $6 | +$114 | +$364 | $946 |
-| 2,000 | $17,601 | $9 | +$664 | +$3,194 | $9,527 |
+| 300 | $1,712 | $6 | +$114 | +$365 | $946 |
+| 2,000 | $17,605 | $9 | +$664 | +$3,194 | $9,527 |
 
 At every size about 70% of the bill is container memory and disk for the git cache shards ($156 of $227 at 50
 developers, `scripts/cost.py --detail small design`). The model prices them as the code runs them: one container per
@@ -25,7 +25,7 @@ proportion to the networks guess:
 | --- | --- | --- | --- |
 | 0.0125 (25 networks at 2,000) | $102 | $630 | $6,771 |
 | 0.05 | $165 | $1,088 | $11,413 |
-| **0.1 (the table above)** | **$227** | **$1,712** | **$17,601** |
+| **0.1 (the table above)** | **$227** | **$1,712** | **$17,605** |
 | 0.2 | $383 | $2,961 | $29,979 |
 
 An install that keeps each shard a day after its last request (`SHARD_WARM_HOURS=24`), so the first fetch after

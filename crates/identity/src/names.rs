@@ -25,7 +25,9 @@ use crate::credential::{CredentialRefusal, IdentityDep, Own, check_credential, c
 use crate::enc;
 use crate::ids::{IdBlock, IdCursor};
 use crate::overlay::{Overlay, SetOverlay, Table};
-use crate::{NAMES_FORMAT, NAMES_FORMAT_V2, NAMES_FORMAT_V3, NAMES_FORMAT_V4, NAMES_FORMAT_V5, NAMES_FORMAT_V6};
+use crate::{
+    NAMES_FORMAT, NAMES_FORMAT_V2, NAMES_FORMAT_V3, NAMES_FORMAT_V4, NAMES_FORMAT_V5, NAMES_FORMAT_V6, NAMES_FORMAT_V8,
+};
 
 pub const NAME_SHARDS: u16 = 1024;
 
@@ -418,6 +420,13 @@ pub enum NamesEvent {
     /// F404 (format 0x10.7): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
     /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
     Archived(graftyard_fold::LogArchived),
+    /// F406 (format 0x10.8): a purged account's rows on this shard go: the login and email keys listed, and its
+    /// `Account`, `Placement` and `AccountLogin` rows. The login is then free to claim.
+    Scrubbed {
+        account: AccountId,
+        logins: Vec<LoginKey>,
+        emails: Vec<Digest>,
+    },
 }
 
 /// Tags follow the design's `NamesEvent` declaration order, so tags 0 to 11 are the design's 12 variants. Milestone 1
@@ -511,7 +520,23 @@ impl Record for NamesEvent {
                 e.u8(15);
                 a.encode(e.0);
             }
+            NamesEvent::Scrubbed { account, logins, emails } => {
+                e.u8(16);
+                scrub_keys(&mut e, *account, logins, emails);
+            }
         }
+    }
+}
+
+fn scrub_keys(e: &mut Enc, account: AccountId, logins: &[LoginKey], emails: &[Digest]) {
+    enc::account(e, account);
+    e.count(logins.len());
+    for l in logins {
+        e.str(&l.0);
+    }
+    e.count(emails.len());
+    for d in emails {
+        e.0.extend_from_slice(&d.0);
     }
 }
 
@@ -789,6 +814,17 @@ where
         NamesEvent::AuditCursor { .. } => {}
         // F404: kept beside the log (`archive_keys`), not in the fold.
         NamesEvent::Archived(_) => {}
+        NamesEvent::Scrubbed { account, logins, emails } => {
+            for l in logins {
+                t.logins.del(l);
+            }
+            for d in emails {
+                t.more.emails().del(d);
+            }
+            t.accounts.del(account);
+            t.placements.del(account);
+            t.more.account_logins().del(account);
+        }
     }
 }
 
@@ -985,6 +1021,26 @@ impl Scratch for NamesScratch<'_> {
                 Some(by) => held("the email", by),
                 None => Ok(()),
             },
+            // F406: only keys of this shard, each naming the account.
+            NamesEvent::Scrubbed { account, logins, emails } => {
+                let here = |k: NameKey| self.fold.shard.is_none_or(|s| name_shard(&k) == s);
+                for l in logins {
+                    if !here(NameKey::Login(l.clone())) {
+                        return Err(format!("{l:?} is not on this shard").into());
+                    }
+                    match self.login(l) {
+                        Some(LoginRow::Claimed { account: a, .. } | LoginRow::Former { account: a })
+                            if a == *account => {}
+                        other => return Err(format!("{l:?} is {other:?}, not {account:?}'s").into()),
+                    }
+                }
+                for d in emails {
+                    if !here(NameKey::Email(*d)) || self.email(d) != Some(*account) {
+                        return Err(format!("the email is not {account:?}'s on this shard").into());
+                    }
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -1167,6 +1223,16 @@ pub enum NamesOp {
         owner: AccountId,
         network: NetworkId,
     },
+    // ---- format 8 (F406) ----
+    /// The account purge's scrub of `account` from this shard: of `logins` and `emails`, the keys on this shard whose
+    /// row names the account, and the account's own `Account`, `Placement` and `AccountLogin` rows when this is its
+    /// `account_shard`. Only the operator sends it; nothing here naming the account is no event. The shard need not be
+    /// any one key's: the purge sends one per shard (`crate::purge::plan`).
+    ScrubAccount {
+        account: AccountId,
+        logins: Vec<LoginKey>,
+        emails: Vec<Digest>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1328,6 +1394,10 @@ impl Record for NamesCmd {
                 enc::account(&mut e, *owner);
                 enc::db(&mut e, network.0);
             }
+            NamesOp::ScrubAccount { account, logins, emails } => {
+                e.u8(19);
+                scrub_keys(&mut e, *account, logins, emails);
+            }
         }
     }
 }
@@ -1352,6 +1422,8 @@ impl NamesCmd {
             NamesOp::ClaimEmail { email, .. } | NamesOp::ReleaseEmail { email, .. } => NameKey::Email(*email),
             NamesOp::Retire { owner, .. } => NameKey::Login(owner.clone()),
             NamesOp::AuditCursor { shard, .. } => return Some(*shard),
+            // Keys of several shards; `decide` keeps this shard's.
+            NamesOp::ScrubAccount { .. } => return None,
         };
         Some(name_shard(&key))
     }
@@ -1414,7 +1486,8 @@ impl NamesCmd {
             | NamesOp::RepoOwnerIn { .. }
             | NamesOp::ClaimShortcode { .. }
             | NamesOp::Retire { .. }
-            | NamesOp::AuditCursor { .. } => false,
+            | NamesOp::AuditCursor { .. }
+            | NamesOp::ScrubAccount { .. } => false,
         }
     }
 
@@ -1595,6 +1668,34 @@ impl NamesCmd {
                 }
                 one(NamesEvent::AuditCursor { through: *through }, NamesOut::Done)
             }
+            NamesOp::ScrubAccount { account, logins, emails } => {
+                let here = |k: NameKey| s.fold.shard.is_none_or(|sh| name_shard(&k) == sh);
+                let mut logins: Vec<LoginKey> = logins
+                    .iter()
+                    .filter(|l| here(NameKey::Login((*l).clone())))
+                    .filter(|l| {
+                        matches!(s.login(l), Some(LoginRow::Claimed { account: a, .. } | LoginRow::Former { account: a }) if a == *account)
+                    })
+                    .cloned()
+                    .collect();
+                logins.sort();
+                logins.dedup();
+                let mut emails: Vec<Digest> = emails
+                    .iter()
+                    .filter(|d| here(NameKey::Email(**d)) && s.email(d) == Some(*account))
+                    .copied()
+                    .collect();
+                emails.sort();
+                emails.dedup();
+                let home = s.fold.shard.is_none_or(|sh| sh == account_shard(*account))
+                    && (s.account(*account).is_some()
+                        || s.placement(*account).is_some()
+                        || s.account_login(*account).is_some());
+                if logins.is_empty() && emails.is_empty() && !home {
+                    return Ok((SmallVec::new(), NamesOut::Done));
+                }
+                one(NamesEvent::Scrubbed { account: *account, logins, emails }, NamesOut::Done)
+            }
         }
     }
 }
@@ -1623,6 +1724,7 @@ impl Command for NamesCmd {
             | NamesOp::RepoOwner { .. } => NAMES_FORMAT,
             NamesOp::AuditCursor { .. } => NAMES_FORMAT_V3,
             NamesOp::RepoOwnerIn { .. } => NAMES_FORMAT_V4,
+            NamesOp::ScrubAccount { .. } => NAMES_FORMAT_V8,
             _ => NAMES_FORMAT_V2,
         }
     }

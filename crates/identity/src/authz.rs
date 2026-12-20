@@ -37,7 +37,7 @@ use crate::{
     AUTHZ_FORMAT_V13, AUTHZ_FORMAT_V14, AUTHZ_FORMAT_V15, AUTHZ_FORMAT_V16, AUTHZ_FORMAT_V17, AUTHZ_FORMAT_V18,
     AUTHZ_FORMAT_V19, AUTHZ_FORMAT_V20, AUTHZ_FORMAT_V21, AUTHZ_FORMAT_V22, AUTHZ_FORMAT_V23, AUTHZ_FORMAT_V24,
     AUTHZ_FORMAT_V25, AUTHZ_FORMAT_V26, AUTHZ_FORMAT_V27, AUTHZ_FORMAT_V28, AUTHZ_FORMAT_V29, AUTHZ_FORMAT_V30,
-    AUTHZ_FORMAT_V31, AUTHZ_FORMAT_V32, AUTHZ_FORMAT_V33, AUTHZ_FORMAT_V34, AUTHZ_FORMAT_V37,
+    AUTHZ_FORMAT_V31, AUTHZ_FORMAT_V32, AUTHZ_FORMAT_V33, AUTHZ_FORMAT_V34, AUTHZ_FORMAT_V36, AUTHZ_FORMAT_V37,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -350,6 +350,18 @@ pub enum AuthzEvent {
     MembersCursor {
         through: Index,
     },
+    // ---- F406, format 36 ----
+    /// A site admin's `{"early": true}` on a deleted account: the tombstone's `retain_until` moves to `retain_until`,
+    /// the entry's time, so the purge is due at once (`crate::purge::due`).
+    Expedited {
+        retain_until: Timestamp,
+        actor: AccountId,
+        reason: Box<str>,
+    },
+    /// The account's purge: the chain's last event before its members are retired. `account` is the chain's owner.
+    Purged {
+        account: AccountId,
+    },
 }
 
 /// An account's tombstone (`AuthzEvent::Deleted`).
@@ -632,6 +644,14 @@ impl Record for AuthzEvent {
                 e.u8(40);
                 e.u64(through.0);
             }
+            AuthzEvent::Expedited { retain_until, actor, reason } => {
+                e.u8(41);
+                graftyard_fold::canon::write(e.0, &(retain_until, actor, reason));
+            }
+            AuthzEvent::Purged { account } => {
+                e.u8(42);
+                enc::account(&mut e, *account);
+            }
         }
     }
 }
@@ -841,12 +861,20 @@ pub fn sole_admin_of_requiring(a: &AuthzFold, user: AccountId) -> bool {
 }
 
 /// F62 group 9 (format 0x12.37), the trailing part of `apps::AppPages`: on a user's chain the orgs it belongs to with
-/// its role, and on an org's chain the `Members` consumer's cursor (`decisions/DECISIONS.md`, "`memberships`").
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// its role, and on an org's chain the `Members` consumer's cursor (`decisions/DECISIONS.md`, "`memberships`"). Then
+/// F406's purge marker (format 0x12.36, `crate::purge::PurgeRows`) as a trailing part, so a fold never purged keeps
+/// 0x12.37's bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberRows {
     pub orgs: BTreeMap<AccountId, OrgRole>,
     pub cursor: Index,
+    pub more: crate::purge::PurgeRows,
 }
+
+tail_serde!(MemberRows {
+    orgs: BTreeMap<AccountId, OrgRole>,
+    cursor: Index,
+} more: crate::purge::PurgeRows);
 
 impl MemberRows {
     fn write(&mut self, ev: &AuthzEvent) {
@@ -859,6 +887,7 @@ impl MemberRows {
             }
             // Never back: two cursor commands in one entry leave the later of the two.
             AuthzEvent::MembersCursor { through } => self.cursor = self.cursor.max(*through),
+            AuthzEvent::Purged { .. } => self.more.purged = true,
             _ => {}
         }
     }
@@ -892,6 +921,11 @@ impl ActionsRows {
                     Some(AccountTombstone { retain_until: *retain_until, actor: *actor, suspended: *suspended });
             }
             AuthzEvent::Undeleted { repo: None, .. } => self.more.more.more.account = None,
+            AuthzEvent::Expedited { retain_until, .. } => {
+                if let Some(t) = &mut self.more.more.more.account {
+                    t.retain_until = *retain_until;
+                }
+            }
             AuthzEvent::TwoFactorRequired { on } => self.more.more.more.more.two_factor_required = *on,
             AuthzEvent::ManifestCode { code, row: Some(r) } => {
                 self.more.more.more.more.more.codes.insert(*code, r.clone());
@@ -960,7 +994,7 @@ impl ActionsRows {
             AuthzEvent::App { app, record: None } => {
                 self.more.more.more.more.more.more.more.more.more.more.more.more.more.more.apps.remove(app);
             }
-            AuthzEvent::Membership { .. } | AuthzEvent::MembersCursor { .. } => {
+            AuthzEvent::Membership { .. } | AuthzEvent::MembersCursor { .. } | AuthzEvent::Purged { .. } => {
                 self.more.more.more.more.more.more.more.more.more.more.more.more.more.more.more.write(ev);
             }
             _ => {}
@@ -1210,6 +1244,10 @@ pub trait AuthzRead {
     fn member_rows(&self) -> &MemberRows {
         &self.app_pages().more
     }
+    /// F406: whether the account was purged (`AuthzEvent::Purged`).
+    fn purged(&self) -> bool {
+        self.member_rows().more.purged
+    }
     /// The key of a `Deleted` name entry holding `repo`, and its `retain_until`.
     fn deleted_name(&self, repo: RepoId) -> Option<(RepoNameKey, Timestamp)>;
     /// The enterprise an org belongs to, whose own `Authz` chain is a third dependency.
@@ -1458,7 +1496,9 @@ where
         | AuthzEvent::OAuthPage { .. }
         | AuthzEvent::AppPage { .. }
         | AuthzEvent::Membership { .. }
-        | AuthzEvent::MembersCursor { .. } => {}
+        | AuthzEvent::MembersCursor { .. }
+        | AuthzEvent::Expedited { .. }
+        | AuthzEvent::Purged { .. } => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
         // F404: kept beside the log (`archive_keys`), not in the fold.
         AuthzEvent::Archived(_) => {}
@@ -1675,6 +1715,8 @@ impl Scratch for AuthzScratch<'_> {
                 | AuthzEvent::App { record: None, .. }
                 | AuthzEvent::Membership { .. }
                 | AuthzEvent::MembersCursor { .. }
+                | AuthzEvent::Expedited { .. }
+                | AuthzEvent::Purged { .. }
         ) {
             self.actions.to_mut().write(ev);
         }
@@ -1772,6 +1814,22 @@ impl Scratch for AuthzScratch<'_> {
                 if self.format.is_some_and(|f| f < AUTHZ_FORMAT_V37) =>
             {
                 Err("a membership row before format 0x12.37".into())
+            }
+            AuthzEvent::Expedited { .. } | AuthzEvent::Purged { .. }
+                if self.format.is_some_and(|f| f < AUTHZ_FORMAT_V36) =>
+            {
+                Err("a purge event before format 0x12.36".into())
+            }
+            AuthzEvent::Expedited { retain_until, .. } => match self.tombstone() {
+                None => Err("an early purge of an account that is not deleted".into()),
+                Some(t) if *retain_until > t.retain_until => {
+                    Err(format!("an early purge at {retain_until:?} after the tombstone's {:?}", t.retain_until).into())
+                }
+                Some(_) => Ok(()),
+            },
+            AuthzEvent::Purged { .. } if self.purged() => Err("the account is purged twice".into()),
+            AuthzEvent::Purged { .. } if self.tombstone().is_none_or(|t| self.at < t.retain_until) => {
+                Err(format!("no tombstone due at {:?} to purge", self.at).into())
             }
             AuthzEvent::AppPage { app, .. } if self.app(*app).is_none() => {
                 Err(format!("{app:?} has no App record").into())
@@ -2319,6 +2377,22 @@ pub enum AuthzOp {
     MembersCursor {
         through: Index,
     },
+    // ---- F406, format 36 ----
+    /// A site admin's `{"early": true}` on a deleted account: the tombstone's `retain_until` becomes the entry's time,
+    /// so the purge is due at once. `DeleteAccount`'s site-admin rule and reason; an account not deleted is
+    /// `NotDeleted`, and a tombstone already due is no event.
+    ExpediteDelete {
+        reason: Box<str>,
+    },
+    /// The account purge's scrub of `user` from this chain: its org membership (which drops its team rows) and every
+    /// grant this chain holds for it, as existing `Member` and `Grant` events. Only the operator sends it; nothing to
+    /// remove is no event.
+    ScrubMember {
+        user: UserId,
+    },
+    /// The account purge's last entry on the account's own chain, once its tombstone is due. Only the operator sends
+    /// it; a chain already purged is no event. After it, every op but this one and the cursors is `Forbidden`.
+    Purge,
 }
 
 /// The reason a self-service delete's tombstone records.
@@ -2767,6 +2841,15 @@ fn encode_authz_op(op: &AuthzOp, out: &mut Vec<u8>) {
             e.u8(68);
             e.u64(through.0);
         }
+        AuthzOp::ExpediteDelete { reason } => {
+            e.u8(69);
+            graftyard_fold::canon::write(e.0, reason);
+        }
+        AuthzOp::ScrubMember { user } => {
+            e.u8(70);
+            enc::account(&mut e, user.0);
+        }
+        AuthzOp::Purge => e.u8(71),
     }
 }
 
@@ -2836,6 +2919,7 @@ impl AuthzCmd {
             | AuthzOp::UndeleteAccount { .. }
             | AuthzOp::UndeleteRepo { .. }
             | AuthzOp::DeleteOwnAccount { .. }
+            | AuthzOp::ExpediteDelete { .. }
                 if fold.owner != Some(agents::install_account()) =>
             {
                 d.push(ChainId::Authz(agents::install_account()))
@@ -2883,7 +2967,8 @@ impl AuthzCmd {
         let reason = match &self.op {
             AuthzOp::DeleteAccount { reason, .. }
             | AuthzOp::UndeleteAccount { reason }
-            | AuthzOp::UndeleteRepo { reason, .. } => reason,
+            | AuthzOp::UndeleteRepo { reason, .. }
+            | AuthzOp::ExpediteDelete { reason } => reason,
             _ => return None,
         };
         Some((|| {
@@ -2933,6 +3018,14 @@ impl AuthzCmd {
                         return Err(AuthzErr::RetentionEnded { retain_until: t.retain_until });
                     }
                     AuthzEvent::Undeleted { actor: admin, repo: None, suspended: t.suspended, reason: reason.clone() }
+                }
+                // F406 (0x12.36): the purge is due at once. A tombstone already due needs nothing.
+                AuthzOp::ExpediteDelete { .. } => {
+                    let t = tomb.ok_or(AuthzErr::NotDeleted)?;
+                    if t.retain_until <= s.at {
+                        return Ok((SmallVec::new(), AuthzOut::Done));
+                    }
+                    AuthzEvent::Expedited { retain_until: s.at, actor: admin, reason: reason.clone() }
                 }
                 AuthzOp::UndeleteRepo { key, repo, .. } => {
                     // An account's own tombstone comes back first: its repositories hide with it.
@@ -3298,7 +3391,9 @@ impl AuthzCmd {
             | AuthzOp::AuditCursor { .. }
             | AuthzOp::CreateForkPending(_)
             | AuthzOp::SetMembership { .. }
-            | AuthzOp::MembersCursor { .. } => {
+            | AuthzOp::MembersCursor { .. }
+            | AuthzOp::ScrubMember { .. }
+            | AuthzOp::Purge => {
                 unreachable!("handled above")
             }
             AuthzOp::FreeingDeleted(_) => {
@@ -3584,7 +3679,10 @@ impl AuthzCmd {
             | AuthzOp::RemoveSmimeRoot { .. } => {
                 unreachable!("decide_m3's")
             }
-            AuthzOp::DeleteAccount { .. } | AuthzOp::UndeleteAccount { .. } | AuthzOp::UndeleteRepo { .. } => {
+            AuthzOp::DeleteAccount { .. }
+            | AuthzOp::UndeleteAccount { .. }
+            | AuthzOp::UndeleteRepo { .. }
+            | AuthzOp::ExpediteDelete { .. } => {
                 unreachable!("decide_site_admin's")
             }
             AuthzOp::DeleteOwnAccount { .. } => unreachable!("decide_own_delete's"),
@@ -4056,6 +4154,7 @@ impl Command for AuthzCmd {
             AuthzOp::PutAppPage { .. } => AUTHZ_FORMAT_V33,
             AuthzOp::InstallApp { .. } => AUTHZ_FORMAT_V34,
             AuthzOp::SetMembership { .. } | AuthzOp::MembersCursor { .. } => AUTHZ_FORMAT_V37,
+            AuthzOp::ExpediteDelete { .. } | AuthzOp::ScrubMember { .. } | AuthzOp::Purge => AUTHZ_FORMAT_V36,
             AuthzOp::CreateForkPending(_) | AuthzOp::ForkDone { .. } => AUTHZ_FORMAT_V25,
             AuthzOp::SetScim { .. } | AuthzOp::ScimPut { .. } | AuthzOp::ScimHardDelete { .. } => AUTHZ_FORMAT_V26,
             AuthzOp::PutPackageManifest { .. } | AuthzOp::DeletePackageManifest { .. } => AUTHZ_FORMAT_V27,
@@ -4177,9 +4276,41 @@ impl AuthzCmd {
             }
             return Ok((smallvec![AuthzEvent::AuditCursor { through: *through }], AuthzOut::Done));
         }
+        // F406 (0x12.36): a purged chain takes nothing but its cursors and a repeated `Purge`, until its members are
+        // retired. No committed entry holds `Purged`, so this binds no committed history.
+        if s.purged() && !matches!(self.op, AuthzOp::Purge | AuthzOp::MembersCursor { .. }) {
+            return Err(AuthzErr::Forbidden);
+        }
         match &self.op {
-            AuthzOp::SetMembership { .. } | AuthzOp::MembersCursor { .. } if !self.cred.is_operator() => {
+            AuthzOp::SetMembership { .. }
+            | AuthzOp::MembersCursor { .. }
+            | AuthzOp::ScrubMember { .. }
+            | AuthzOp::Purge
+                if !self.cred.is_operator() =>
+            {
                 return Err(AuthzErr::Forbidden);
+            }
+            AuthzOp::ScrubMember { user } => {
+                if s.opened().is_none() {
+                    return Err(AuthzErr::NotOpened);
+                }
+                let mut evs: SmallVec<[AuthzEvent; 4]> = SmallVec::new();
+                if s.opened() == Some(AccountKind::Org) && s.role(*user).is_some() {
+                    evs.push(AuthzEvent::Member { user: *user, role: None });
+                }
+                let grants = s.fold.grants.keys().filter(|(r, u)| u == user && s.grant(*r, *user).is_some());
+                evs.extend(grants.map(|(repo, _)| AuthzEvent::Grant { repo: *repo, grantee: *user, permission: None }));
+                return Ok((evs, AuthzOut::Done));
+            }
+            AuthzOp::Purge => {
+                if s.purged() {
+                    return Ok((SmallVec::new(), AuthzOut::Done));
+                }
+                let owner = s.owner().ok_or(AuthzErr::NotOpened)?;
+                if s.tombstone().is_none_or(|t| t.retain_until > s.at) {
+                    return Err(AuthzErr::Forbidden);
+                }
+                return Ok((smallvec![AuthzEvent::Purged { account: owner }], AuthzOut::Done));
             }
             AuthzOp::SetMembership { org, role } => {
                 match s.opened() {

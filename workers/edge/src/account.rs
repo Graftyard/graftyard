@@ -11,8 +11,10 @@
 //!   its identity provider, so a user there cannot rename (403), as GHES 3.22 allows only an administrator.
 //! - `DELETE settings/account` takes GHES's typed confirmation too (the username or a verified address, and the phrase
 //!   `delete my account`), then commits `AuthzOp::DeleteOwnAccount` (Authz 0x12.32), which writes the site admin's
-//!   tombstone, and sets the account row suspended in band, as the site admin's delete does (`crate::admin`). A site
-//!   admin can undelete it for 90 days. Until 0x12.32 is enabled it answers 404, as before.
+//!   tombstone, and sets the account row suspended in band, as the site admin's delete does (`crate::admin`). The
+//!   tombstone keeps `OWN_DELETE_KEEP_MS`, 14 days (F406, `graftyard_identity::purge`), shorter than a site admin's
+//!   delete, so a site admin can undelete it for 14 days; then the site's purge erases the account
+//!   (`workers/site/src/purge.rs`). Until 0x12.32 is enabled it answers 404, as before.
 
 use graftyard_identity::{AccountKind, Actor, Credential, InstanceAuth, Login, Principal};
 use graftyard_types::{AccountId, ChainId, Timestamp};
@@ -122,7 +124,7 @@ async fn delete_account(c: &Ctx<'_>, who: &Principal, me: AccountId, b: &Value) 
     reauth(c, who, me, b).await?;
     let row = crate::account_row(c, me).await.map_err(|e| crate::api::unavailable(&e))?;
     let now = crate::now();
-    let retain_until = Timestamp(now.0 + crate::retain_ms(c));
+    let retain_until = Timestamp(now.0 + own_keep_ms(crate::retain_ms(c)));
     let op =
         graftyard_identity::AuthzOp::DeleteOwnAccount { retain_until, suspended: row.is_some_and(|r| r.suspended) };
     let cmd = json!({ "cred": who.credential_shard(), "op": op });
@@ -140,6 +142,12 @@ async fn delete_account(c: &Ctx<'_>, who: &Principal, me: AccountId, b: &Value) 
     Ok(Reply::json(202, json!({ "deleted_at": graftyard_wire::time::iso(now) })))
 }
 
+/// How long a self-service delete keeps its tombstone: `OWN_DELETE_KEEP_MS`, or a test install's shorter
+/// `x-graft-test-retain-ms` (`crate::retain_ms`, which answers 90 days without one).
+fn own_keep_ms(retain_ms: u64) -> u64 {
+    retain_ms.min(graftyard_identity::purge::OWN_DELETE_KEEP_MS)
+}
+
 /// Whether `typed` is one of the account's verified addresses, which GHES's dialog also takes.
 async fn verified_address(c: &Ctx<'_>, me: AccountId, typed: &str) -> std::result::Result<bool, Reply> {
     if !typed.contains('@') {
@@ -147,4 +155,18 @@ async fn verified_address(c: &Ctx<'_>, me: AccountId, typed: &str) -> std::resul
     }
     let fold = crate::ui::identity_fold(c, me).await.map_err(|e| crate::api::unavailable(&e))?;
     Ok(fold.is_some_and(|f| f.email().verified().any(|a| a.as_str().eq_ignore_ascii_case(typed))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F406: a user's own delete keeps 14 days, not a site admin's 90, and a test install's shorter retention wins.
+    #[test]
+    fn a_self_delete_keeps_a_fortnight_or_the_test_installs_shorter_retention() {
+        let keep = graftyard_identity::purge::OWN_DELETE_KEEP_MS;
+        assert_eq!(own_keep_ms(graftyard_identity::RETAIN_DELETED_MS), keep);
+        assert_eq!(own_keep_ms(60_000), 60_000);
+        assert_eq!(keep, 14 * 86_400_000);
+    }
 }

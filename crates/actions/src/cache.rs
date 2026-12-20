@@ -366,10 +366,13 @@ pub fn pieces(chunks: &[(u64, u64)], s: u64, e: u64) -> Vec<(usize, u64, u64)> {
         .collect()
 }
 
+/// Where every cache entry's chunks live in an owner's home bucket: `CACHE_ROOT<chain>/` holds one Actions shard's.
+pub const CACHE_ROOT: &str = "actions/cache/";
+
 /// An entry's chunk objects, in the owner's home bucket beside the job logs: `actions/cache/<chain>/<id>/`, each chunk
 /// at its start offset in 20 digits so a listing is in order.
 pub fn chunk_prefix(chain: ChainId, id: CacheId) -> String {
-    format!("actions/cache/{chain}/{}/", id.0)
+    format!("{CACHE_ROOT}{chain}/{}/", id.0)
 }
 
 pub fn chunk_key(chain: ChainId, id: CacheId, start: u64) -> String {

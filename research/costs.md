@@ -139,7 +139,7 @@ The first cost model found three costs that the DSQL design hid.
 | --- | --- | --- | --- | --- | --- |
 | 50 | $227 | $237 | $128 | $1,287 | $2,292 |
 | 300 | $1,712 | $1,622 | $946 | $2,573 | $4,466 |
-| 2,000 | $17,601 | $17,498 | $9,527 | $12,432 | $20,636 |
+| 2,000 | $17,605 | $17,502 | $9,527 | $12,432 | $20,636 |
 
 At 50 developers the cheapest reliable setups are the Cloudflare default at $227 (RPO zero across three continents, on the Pro plan with a 100 MB HTTPS push cap and an unpriced Spectrum add-on), AWS `scrappy` at $226 (one Region with a cold recovery Region, so a Region loss is not RPO zero), and AWS `scrappy-paired` at $388 (RPO zero across two Regions).
 
@@ -188,5 +188,5 @@ This is the Cloudflare default, from `python3 scripts/cost.py --detail small des
 | Developers | Cloudflare default | Agent layer added | Default with agents | Added share |
 | --- | --- | --- | --- | --- |
 | 50 | $227 | $23 | $250 | 10% |
-| 300 | $1,712 | $364 | $2,076 | 21% |
-| 2,000 | $17,601 | $3,194 | $20,795 | 18% |
+| 300 | $1,712 | $365 | $2,077 | 21% |
+| 2,000 | $17,605 | $3,194 | $20,799 | 18% |

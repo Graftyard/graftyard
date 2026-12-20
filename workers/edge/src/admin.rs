@@ -8,7 +8,9 @@
 //!   checks the admin again against the fold its entry read.
 //! - **Accounts.** `GET /accounts/{login}`, and `DELETE` it (`AuthzOp::DeleteAccount`, kept `RETAIN_DELETED_MS`),
 //!   and `POST /accounts/{login}/undelete` (`UndeleteAccount`), both on the account's own `Authz` chain. The `Account`
-//!   row's suspension follows through the `Audit` finisher (`Owed::Account`).
+//!   row's suspension follows through the `Audit` finisher (`Owed::Account`). F406: `DELETE` with `{"early": true}`
+//!   commits `ExpediteDelete` after the delete, or alone on an account already deleted, so the site's purge
+//!   (`workers/site/src/purge.rs`) is due at once; it needs Authz 0x12.36 enabled too, and answers 503 before.
 //! - **Repositories.** `GET /owners/{login}/deleted` lists the owner's names held `Deleted`.
 //!   `POST /repos/{o}/{r}/undelete` commits `UndeleteRepo` on the owner's chain, the commit point, then the chain's
 //!   own `Lifecycle::Undelete` in band; the finisher does it if this edge dies between (`Owed::Undelete`).
@@ -150,11 +152,22 @@ pub(crate) async fn commit_authz(
     owner: AccountId,
     op: graftyard_identity::AuthzOp,
 ) -> std::result::Result<std::result::Result<Value, Reply>, String> {
+    commit_authz_as(c, who, owner, c.rid, op).await
+}
+
+/// `commit_authz` under `rid`, for a request's second command on one chain.
+async fn commit_authz_as(
+    c: &Ctx<'_>,
+    who: &graftyard_identity::Principal,
+    owner: AccountId,
+    rid: graftyard_types::RequestId,
+    op: graftyard_identity::AuthzOp,
+) -> std::result::Result<std::result::Result<Value, Reply>, String> {
     if !c.cfg.enabled.contains(&graftyard_identity::AUTHZ_FORMAT_V18) {
         return Ok(Err(off(graftyard_identity::AUTHZ_FORMAT_V18)));
     }
     let cmd = json!({ "cred": who.credential_shard(), "op": op });
-    let done = match crate::ident::commit_owner(c, ChainId::Authz(owner), owner, cmd).await {
+    let done = match crate::ident::commit_owner_as(c, ChainId::Authz(owner), owner, rid, cmd).await {
         Ok(d) => d,
         Err(x) => return Ok(Err(x)),
     };
@@ -188,15 +201,30 @@ async fn delete_account(
         Ok(r) => r,
         Err(x) => return Ok(x),
     };
-    let Some((id, _, _)) = account_fold(c, login).await? else { return Ok(Reply::not_found()) };
-    let row = crate::account_row(c, id).await?;
-    let was = row.is_some_and(|r| r.suspended);
-    let retain_until = Timestamp(crate::now().0 + crate::retain_ms(c));
-    let op = graftyard_identity::AuthzOp::DeleteAccount { retain_until, suspended: was, reason };
-    if let Err(x) = commit_authz(c, who, id, op).await? {
-        return Ok(x);
+    let early = b["early"].as_bool() == Some(true);
+    if early && !c.cfg.enabled.contains(&graftyard_identity::AUTHZ_FORMAT_V36) {
+        return Ok(off(graftyard_identity::AUTHZ_FORMAT_V36));
     }
-    put_suspended(c, login, id, row, true).await;
+    let Some((id, _, f)) = account_fold(c, login).await? else { return Ok(Reply::not_found()) };
+    // An early purge of an account already deleted needs only its `ExpediteDelete`.
+    if !(early && f.tombstone().is_some()) {
+        let row = crate::account_row(c, id).await?;
+        let was = row.is_some_and(|r| r.suspended);
+        let retain_until = Timestamp(crate::now().0 + crate::retain_ms(c));
+        let op = graftyard_identity::AuthzOp::DeleteAccount { retain_until, suspended: was, reason: reason.clone() };
+        if let Err(x) = commit_authz(c, who, id, op).await? {
+            return Ok(x);
+        }
+        put_suspended(c, login, id, row, true).await;
+    }
+    if early {
+        // Its own request id: the delete took this request's on the same chain (`ident::commit_system_as`).
+        let rid = crate::mail::rid();
+        if let Err(x) = commit_authz_as(c, who, id, rid, graftyard_identity::AuthzOp::ExpediteDelete { reason }).await?
+        {
+            return Ok(x);
+        }
+    }
     Ok(Reply::empty(204))
 }
 

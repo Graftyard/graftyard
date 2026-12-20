@@ -174,6 +174,15 @@ impl Host for Live {
         }
     }
 
+    async fn read_dated(&self, key: &str) -> std::result::Result<Option<(Vec<u8>, Timestamp)>, String> {
+        let Some(o) = self.bucket.get(key).execute().await.map_err(err)? else { return Ok(None) };
+        let at = Timestamp(o.uploaded().as_millis());
+        match o.body() {
+            Some(b) => Ok(Some((b.bytes().await.map_err(err)?, at))),
+            None => Ok(Some((Vec::new(), at))),
+        }
+    }
+
     async fn put_create(&self, key: &str, body: Vec<u8>, sha256: &Digest) -> std::result::Result<bool, String> {
         let meta: std::collections::HashMap<String, String> =
             [("sha256".to_string(), sha256.hex())].into_iter().collect();
@@ -233,6 +242,25 @@ impl Host for Live {
         }
     }
 
+    async fn list_first(&self, prefix: &str, n: usize) -> std::result::Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        while out.len() < n {
+            let mut l = self.bucket.list().prefix(prefix).limit((n - out.len()).min(1_000) as u32);
+            if let Some(c) = cursor.take() {
+                l = l.cursor(c);
+            }
+            let page = l.execute().await.map_err(err)?;
+            out.extend(page.objects().iter().map(|o| o.key()));
+            match page.cursor().filter(|_| page.truncated()) {
+                Some(c) => cursor = Some(c),
+                None => break,
+            }
+        }
+        out.truncate(n);
+        Ok(out)
+    }
+
     async fn delete(&self, key: &str) -> std::result::Result<bool, String> {
         // A lock rule refuses the delete; the binding reports it as an error, which the next day's pass retries.
         Ok(self.bucket.delete(key).await.is_ok())
@@ -263,12 +291,22 @@ async fn passes(live: &Live) -> Option<VaultStatus> {
                     || st.missed > 0
                     || st.undecoded > 0
                     || r.no_snapshot > 0
+                    || st.brake.is_some()
+                    || r.stuck > 0
                 {
                     console_error!("{line}");
                 } else {
                     console_log!("{line}");
                 }
                 (seen.lag_ms, seen.missed, seen.undecoded) = (r.lag_ms, st.missed, st.undecoded);
+                seen.purges = Some(status::VaultPurges {
+                    pending: r.purges as u64,
+                    held: st.purge_held,
+                    stuck: r.stuck as u64,
+                    unverified: st.purge_unverified,
+                    brake: st.brake.map(|b| b.purges),
+                    compact_behind_ms: st.compact_behind_ms,
+                });
                 if r.feed_left {
                     seen.behind_ms = seen.behind_ms.max(r.lag_ms);
                 }

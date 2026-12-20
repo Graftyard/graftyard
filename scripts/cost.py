@@ -201,6 +201,9 @@ FEED_OBJECTS = DAYS * 24 * 240     # feed rounds and ChangeBatch objects at most
                                    # FEED_EVERY_MS (10 s) after the last claim, and hosted queue delivery adds about
                                    # 5 s [measured, m3fr37, tests/m5/results/m5-wp5-hosted.md]
 FEED_CHAINS_MAX = 200              # `export::BATCH_CHAINS_MAX`: chains one round reads at most (`export-host`)
+VAULT_COMPACT_RUNS = 1.5           # F406 (`vault-compact`): `entries/` objects a day's compaction writes per chain the
+                                   # day's feed carried, one per contiguous run; above 1 for a run split across two
+                                   # batches [guess]
 FEED_SWEEPS = DAYS + DAYS / 7 * 3  # full sweeps of every group a month (`report-guard`): the daily backstop, one
                                    # `MemberRegistry` slot every `export::SWEEP_EVERY_ROUNDS` rounds, and one audit
                                    # after each site day, at one site day per site a week [guess]; before the guard,
@@ -631,8 +634,14 @@ def model(tier, variant="design", split=None):
 		# inside the plan.
 		vault_gb = t["git_gb"] * churn * VAULT_LOCK_DAYS / 30 + t["core_gb"] + t["aux_gb"] + w["entries"] * 2 / 1024 / 1024
 		pack_parts = 2 + math.ceil(ACTIVITY["push_mb"] / VAULT_PART_MB)
-		vault_a = w["pushes"] * pack_parts + FEED_OBJECTS * 2 + w["groups"] * 4 + VAULT_STATUS + VAULT_COPY_RUNS * 3
-		vault_b = w["pushes"] + VAULT_PASSES + VAULT_STATUS + VAULT_COPY_RUNS * 3
+		# F406 (`vault-compact`): each `feed/` object past its lock is read once (Class B) and its rows rewritten as
+		# `entries/` objects, one per chain per run, at most one per entry (Class A), then deleted (free), with a listing
+		# (Class A) per batch of `COMPACT_OBJECTS`; a pending purge's probes are a few a day and not counted.
+		compact_a = min(w["entries"], FEED_OBJECTS * FEED_CHAINS_MAX, w["groups"] * DAYS * VAULT_COMPACT_RUNS) \
+			+ FEED_OBJECTS / 500 * 2
+		vault_a = (w["pushes"] * pack_parts + FEED_OBJECTS * 2 + w["groups"] * 4 + VAULT_STATUS + VAULT_COPY_RUNS * 3
+			+ compact_a)
+		vault_b = w["pushes"] + VAULT_PASSES + VAULT_STATUS + VAULT_COPY_RUNS * 3 + FEED_OBJECTS
 		lines["Vault account (plan, locked R2 copy, writes)"] = (price("cf.workers.paid.subscription")
 			+ over(vault_gb, INCLUDED["r2_storage"]) * price("cf.r2.standard.storage")
 			+ over(vault_a, INCLUDED["r2_a"]) / 1e6 * price("cf.r2.standard.class_a")

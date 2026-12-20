@@ -48,6 +48,7 @@ mod member;
 mod merge_queue;
 mod openbytes;
 mod prsync;
+mod purge;
 mod rate;
 // Also in unit tests, which drive a member over its fold (`host::tests`).
 #[cfg(any(test, feature = "test-faults"))]

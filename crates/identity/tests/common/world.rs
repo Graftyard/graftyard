@@ -48,6 +48,7 @@ impl World {
                     NAMES_FORMAT_V4,
                     graftyard_identity::NAMES_FORMAT_V5,
                     graftyard_identity::NAMES_FORMAT_V6,
+                    graftyard_identity::NAMES_FORMAT_V8,
                 ],
                 NamesFold::new(shard),
             );
@@ -70,6 +71,7 @@ impl World {
                     graftyard_identity::TOKENS_FORMAT_V5,
                     graftyard_identity::TOKENS_FORMAT_V6,
                     graftyard_identity::TOKENS_FORMAT_V7,
+                    graftyard_identity::TOKENS_FORMAT_V9,
                 ],
                 TokensFold::new(shard),
             );
@@ -112,6 +114,7 @@ impl World {
                     graftyard_identity::AUTHZ_FORMAT_V33,
                     graftyard_identity::AUTHZ_FORMAT_V34,
                     graftyard_identity::AUTHZ_FORMAT_V35,
+                    graftyard_identity::AUTHZ_FORMAT_V36,
                     graftyard_identity::AUTHZ_FORMAT_V37,
                 ],
                 AuthzFold::new(owner),
@@ -142,6 +145,7 @@ impl World {
                     graftyard_identity::IDENTITY_FORMAT_V14,
                     graftyard_identity::IDENTITY_FORMAT_V15,
                     graftyard_identity::IDENTITY_FORMAT_V16,
+                    graftyard_identity::IDENTITY_FORMAT_V17,
                 ],
                 IdentityFold::new(account),
             );

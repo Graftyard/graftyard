@@ -475,6 +475,17 @@ enum VaultCmd {
         #[arg(long, default_value = "graft-vault")]
         script: String,
     },
+    /// Releases the vault's purge brake (F406), under CLOUDFLARE_VAULT_API_TOKEN: only the customer can. Each paused
+    /// account purge then erases its chains 35 days after the vault's next pass.
+    Purge {
+        #[arg(long)]
+        account: String,
+        #[arg(long, default_value = "graft-vault")]
+        bucket: String,
+        /// Lift the brake the vault engaged after a burst of purges, once they are known to be real.
+        #[arg(long)]
+        release_brake: bool,
+    },
     /// Signs an export token offline and writes it to --out (mode 0600). Never prints the token or the key.
     Token {
         /// The customer's Ed25519 private key: a 64-hex-character seed or a PEM PRIVATE KEY.
@@ -1640,6 +1651,13 @@ fn run(cli: Cli) -> Res<()> {
         }
         Cmd::Lifeboat { cmd: LifeboatCmd::Remove { host, key, edge } } => {
             lifeboat::remove(config, &host, &key, edge.as_deref())
+        }
+        Cmd::Vault { cmd: VaultCmd::Purge { account, bucket, release_brake } } => {
+            if !release_brake {
+                return Err("graftyard vault purge: say --release-brake".into());
+            }
+            check_side_account(config, &account, Side::Vault)?;
+            vault::release_brake(&account, &bucket)
         }
         Cmd::Vault { cmd: VaultCmd::Token { key, scope, holder, days, out } } => {
             vault::token(config, &vault::TokenArgs { key: &key, scope: &scope, holder: &holder, days, out: &out })

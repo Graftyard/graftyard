@@ -6,7 +6,8 @@
 //!   R2's S3 API (`graftyard_lifeboat::feed`).
 //! - **Edge.** `EDGE_URL`, each request signed with the host's key (`LIFEBOAT_KEY`, the seed `graftyard lifeboat init`
 //!   wrote) as `LIFEBOAT_HOST` (`graftyard_identity::lifeboat::sign`).
-//! - **Copies.** Each chain's rows to the site build's `Member` on `MEMBER` (`POST /import`), one learner per chain.
+//! - **Copies.** Each chain's rows to the site build's `Member` on `MEMBER` (`POST /import`), one learner per chain. A
+//!   chain purged at the install loses its copy (`POST /drop`, F406; `graftyard_lifeboat::pass`, Dropped).
 //! - **Packs.** To `graft-blob` on `BLOB_URL`, which checks the checksum again before its durable put.
 //! - **Scrub.** Weekly, `graft-blob`'s `POST /_scrub`, which checks every key against its recorded SHA-256 and
 //!   repairs from a sibling. A key it cannot repair alarms with the key and the copy whose entry named it, on every
@@ -179,6 +180,24 @@ impl Host for Live {
         }
         let halt = v.get("halt").filter(|h| !h.is_null()).map(|h| h.to_string());
         Ok(Imported { held: Index(v["held"].as_u64().unwrap_or(0)), halt, owner })
+    }
+
+    /// The copy's member deletes its rows and storage (`POST /drop`, the site build's lifeboat-only route).
+    async fn drop_copy(&self, chain: ChainId) -> std::result::Result<(), String> {
+        let stub = self
+            .env
+            .durable_object("MEMBER")
+            .and_then(|n| n.get_by_name(&graftyard_lookup::lifeboat_object(chain)))
+            .map_err(err)?;
+        let mut init = RequestInit::new();
+        init.with_method(Method::Post);
+        let r = stub.fetch_with_request(Request::new_with_init("https://member/drop", &init).map_err(err)?).await;
+        match r.map(|r| r.status_code()) {
+            Ok(200) => Ok(()),
+            // The member resets as it answers, so the reply may be lost; the next pass's drop finds it reset.
+            Err(e) => Err(format!("drop {chain}: {e}")),
+            Ok(s) => Err(format!("drop {chain}: {s}")),
+        }
     }
 
     async fn put_pack(&self, p: &Owed) -> std::result::Result<Copied, String> {

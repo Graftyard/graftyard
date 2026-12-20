@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 graftyard-git = { path = "../crates/git" }
+# F406: an account chain's `Purged` in the rows the copy took (`pass::purged_in`).
+graftyard-identity = { path = "../crates/identity" }
 graftyard-raft = { path = "../crates/raft" }
 graftyard-types.workspace = true
 serde.workspace = true

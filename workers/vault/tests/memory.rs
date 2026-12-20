@@ -155,6 +155,9 @@ impl<'a> Host for Vault<'a> {
     async fn list(&self, _: &str) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
+    async fn read_dated(&self, _: &str) -> Result<Option<(Vec<u8>, Timestamp)>, String> {
+        Ok(None)
+    }
     async fn delete(&self, _: &str) -> Result<bool, String> {
         Ok(true)
     }

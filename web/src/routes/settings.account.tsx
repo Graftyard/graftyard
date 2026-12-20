@@ -249,7 +249,10 @@ function DangerZone() {
             <DialogContent className="sm:max-w-md">
               <DialogHeader>
                 <DialogTitle>Are you sure you want to do this?</DialogTitle>
-                <DialogDescription>This cannot be undone.</DialogDescription>
+                <DialogDescription>
+                  Your account is suspended now and purged in 14 days. Until then, a site admin can
+                  bring it back.
+                </DialogDescription>
               </DialogHeader>
               <form
                 noValidate

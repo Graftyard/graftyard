@@ -56,7 +56,33 @@ pub struct VaultStatus {
     pub copy_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_error: Option<String>,
+    /// F406: the account purges the vault is erasing (`graftyard_vault::purge`); `None` from a vault built before them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purges: Option<VaultPurges>,
 }
+
+/// The vault's account purges, as its last feed pass saw them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultPurges {
+    /// Purges whose chain the install answers 404 for, or whose marker is recent, before their erasure.
+    pub pending: u64,
+    /// `feed/` objects compaction held back because they hold a pending purge's rows.
+    pub held: u64,
+    /// Purges whose erasure a delete has refused for a day: the vault keeps their bytes past 35 days.
+    pub stuck: u64,
+    /// Purge markers the vault could not trust (another account's, or on a chain whose rows did not follow), since it
+    /// began.
+    pub unverified: u64,
+    /// The brake, with the purges that engaged it: no chain is erased until the customer releases it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brake: Option<u64>,
+    /// How far compaction trails the `feed/` objects past their lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_behind_ms: Option<u64>,
+}
+
+/// Compaction this far behind pages (`graftyard_vault::purge::COMPACT_BEHIND_ALARM_MS`).
+pub const VAULT_COMPACT_ALARM_MS: u64 = 2 * 86_400_000;
 
 /// The feed invocation's status with the copy invocation's, if it wrote one, as `GET /status` answers them: the copy
 /// side's time and error. Its missed copies are the feed side's to count, once it removes them from what is owed.
@@ -157,6 +183,28 @@ pub fn vault_alarms(read: Result<VaultStatus, String>, now: u64) -> Vec<Alarm> {
         let line = format!("PAGE graft-ops: the vault could not decode {} repository rows", s.undecoded);
         out.push(alarm(format!("vault undecoded {}", s.undecoded), line, false));
     }
+    if let Some(p) = &s.purges {
+        if let Some(n) = p.brake {
+            let line = format!(
+                "PAGE graft-ops: vault purge brake: {n} account purges in a week paused every erasure; if they are \
+                 real, the customer runs graftyard vault purge --release-brake"
+            );
+            out.push(alarm("vault purge brake", line, true));
+        }
+        if p.stuck > 0 {
+            let line =
+                format!("PAGE graft-ops: the vault could not delete {} purged chains' objects for a day", p.stuck);
+            out.push(alarm("vault purge stuck", line, true));
+        }
+        if p.unverified > 0 {
+            let line = format!("PAGE graft-ops: the vault could not trust {} purge markers", p.unverified);
+            out.push(alarm(format!("vault purge unverified {}", p.unverified), line, false));
+        }
+        if let Some(b) = p.compact_behind_ms.filter(|b| *b > VAULT_COMPACT_ALARM_MS) {
+            let line = format!("PAGE graft-ops: vault compaction trails the feed's lock by {} h", b / 3_600_000);
+            out.push(alarm("vault compaction behind", line, true));
+        }
+    }
     out
 }
 
@@ -220,6 +268,24 @@ mod tests {
         assert!(vault_alarms(Ok(at_bound), NOW).is_empty());
         let counts = VaultStatus { missed: 6, undecoded: 1, error: Some("401".into()), ..vault(NOW) };
         assert_eq!(keys(&vault_alarms(Ok(counts), NOW)), ["vault error", "vault missed 6", "vault undecoded 1"]);
+        // F406: pending purges and held objects alone page nothing; the brake, a stuck erasure, untrusted markers and
+        // compaction past its bound each page.
+        let quiet =
+            VaultPurges { pending: 3, held: 40, compact_behind_ms: Some(VAULT_COMPACT_ALARM_MS), ..Default::default() };
+        assert!(vault_alarms(Ok(VaultStatus { purges: Some(quiet), ..vault(NOW) }), NOW).is_empty());
+        let loud = VaultPurges {
+            stuck: 1,
+            unverified: 2,
+            brake: Some(31),
+            compact_behind_ms: Some(VAULT_COMPACT_ALARM_MS + 1),
+            ..Default::default()
+        };
+        let a = vault_alarms(Ok(VaultStatus { purges: Some(loud), ..vault(NOW) }), NOW);
+        assert_eq!(
+            keys(&a),
+            ["vault purge brake", "vault purge stuck", "vault purge unverified 2", "vault compaction behind"]
+        );
+        assert!(a[0].line.contains("graftyard vault purge --release-brake"));
     }
 
     /// `vault-copy-cron`: the copy invocation pages on its own. A vault whose copy cron never fired (no copy status)

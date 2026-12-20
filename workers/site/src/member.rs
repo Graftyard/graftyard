@@ -646,6 +646,16 @@ impl DurableObject for Member {
         if let (Method::Post, "/import") = (req.method(), url.path()) {
             return self.import(req).await;
         }
+        // A lifeboat copy of a chain purged or retired for good (F406, `graftyard_lifeboat::pass`): its rows and every
+        // table go, and the object resets, so it answers as never joined. Only the lifeboat's puller sends it.
+        if let (Method::Post, "/drop") = (req.method(), url.path()) {
+            if !crate::lifeboat::mode(&self.env) {
+                return Response::error("not a lifeboat", 404);
+            }
+            crate::retire::wipe(&self.state, now_ms(), true).await?;
+            host::abort(&self.state, "graftyard lifeboat copy dropped");
+            return Response::from_json(&json!({ "dropped": true }));
+        }
         if let (Method::Post, "/restore") = (req.method(), url.path()) {
             return self.restore(req).await;
         }

@@ -221,14 +221,23 @@ pub fn prefixes(network: NetworkId) -> Vec<String> {
         "committed/blob",
         "answers-cut",
     ];
-    let by_chain = ["archive", "snapshot", "inline-idx", "inline"];
     let mut out: Vec<String> = by_net.iter().map(|p| format!("{p}/{n}/")).collect();
-    for p in by_chain {
+    for p in BY_CHAIN {
         for c in ["repo", "repo-meta"] {
             out.push(format!("{p}/{c}:{n}/"));
         }
     }
     out
+}
+
+/// The key prefixes one chain's own objects live under (`crate::key::R2Key`'s `Display`): its archive objects and
+/// snapshots (F404's for a blob-fold chain), and a repository chain's inline packs.
+const BY_CHAIN: [&str; 4] = ["archive", "snapshot", "inline-idx", "inline"];
+
+/// Every key prefix `chain`'s own objects live under, each ending in `/` so `authz:12` does not match `authz:123`: what
+/// the account purge deletes for its `Identity` and `Authz` chains (F406).
+pub fn chain_prefixes(chain: ChainId) -> Vec<String> {
+    BY_CHAIN.iter().map(|p| format!("{p}/{chain}/")).collect()
 }
 
 /// One bucket's pass: every key under the network's prefixes deleted, 1,000 at a time. Returns (found, left after).
@@ -541,6 +550,38 @@ mod tests {
                 .into_iter()
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// F406: an account chain's prefixes match its own archive and snapshot keys as `R2Key` writes them, and neither
+    /// another account's whose id it prefixes nor a repository's.
+    #[test]
+    fn an_account_chains_prefixes_match_only_its_own_objects() {
+        use crate::key::R2Key;
+        use graftyard_types::{AccountId, Index, Tier};
+        let chain = ChainId::Authz(AccountId(DbId(12)));
+        let d = Digest([7; 32]);
+        let mine = [
+            R2Key::Archive { chain, from: Index(1), to: Index(9), digest: d },
+            R2Key::Snapshot { chain, tier: Tier::Core, from: Index(0), to: Index(9), digest: d },
+        ];
+        let other = ChainId::Authz(AccountId(DbId(123)));
+        let theirs = [
+            R2Key::Archive { chain: other, from: Index(1), to: Index(9), digest: d },
+            R2Key::Snapshot {
+                chain: ChainId::Repo(RepoId(DbId(12))),
+                tier: Tier::Core,
+                from: Index(0),
+                to: Index(9),
+                digest: d,
+            },
+        ];
+        let p = chain_prefixes(chain);
+        for k in mine.iter().map(|k| k.to_string()) {
+            assert!(p.iter().any(|x| k.starts_with(x.as_str())), "{k}");
+        }
+        for k in theirs.iter().map(|k| k.to_string()) {
+            assert!(!p.iter().any(|x| k.starts_with(x.as_str())), "{k}");
+        }
     }
 
     #[test]

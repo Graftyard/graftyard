@@ -96,6 +96,12 @@ pub const IDENTITY_FORMAT_V15: Format = Format { family: 0x14, version: 15 };
 /// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
 /// yet.
 pub const IDENTITY_FORMAT_V16: Format = Format { family: 0x14, version: 16 };
+/// F406, the account purge (`crate::purge`): the operator's `IdentityOp::Purge` once the account's `Authz` tombstone is
+/// due, and `IdentityEvent::Purged`, the chain's last event before its members are retired (the trailing
+/// `purge::PurgeRows` after `factors::TokenRows`). After it every op but `Purge` is `Forbidden`. Its refusals are its
+/// own op's, which no entry before it holds, so committed history replays unchanged. Read and enabled on the same terms
+/// as version 2.
+pub const IDENTITY_FORMAT_V17: Format = Format { family: 0x14, version: 17 };
 
 /// The audit log keeps this many entries in the fold; the archive keeps them all [guess].
 pub const AUDIT_KEEP: usize = 1_000;
@@ -230,6 +236,10 @@ pub enum IdentityEvent {
     /// F404 (format 0x14.16): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
     /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
     Archived(graftyard_fold::LogArchived),
+    /// F406 (format 0x14.17): the account's purge, the chain's last event before its members are retired.
+    Purged {
+        account: AccountId,
+    },
 }
 
 /// What the token settings page shows of a personal access token beyond its title (F62). Never the token itself:
@@ -521,6 +531,10 @@ impl Record for IdentityEvent {
                 e.u8(24);
                 a.encode(e.0);
             }
+            IdentityEvent::Purged { account } => {
+                e.u8(25);
+                enc::account(&mut e, *account);
+            }
             IdentityEvent::Session(s) => {
                 e.u8(5);
                 match s {
@@ -698,6 +712,11 @@ impl IdentityFold {
         &self.more.more.more.more.more.more
     }
 
+    /// F406: whether the account was purged (`IdentityEvent::Purged`, format 0x14.17).
+    pub fn purged(&self) -> bool {
+        self.factors().more.more.more.more.purged
+    }
+
     /// A listed token's page facts and when it was listed (format 0x14.15).
     pub fn token_listing(&self, hash: &[u8; 32]) -> Option<&crate::factors::TokenListing> {
         self.factors().more.more.more.tokens.get(hash)
@@ -813,6 +832,7 @@ impl IdentityFold {
             }
             // F404: kept beside the log (`archive_keys`), not in the fold.
             IdentityEvent::Archived(_) => {}
+            IdentityEvent::Purged { .. } => self.more.more.more.more.more.more.more.more.more.more.purged = true,
             IdentityEvent::Audit(a) => {
                 self.audit.push(a.clone());
                 if self.audit.len() > AUDIT_KEEP {
@@ -829,6 +849,8 @@ pub struct IdentityScratch<'a> {
     fold: Cow<'a, IdentityFold>,
     /// The entry's time: what `decide` and `verify` compare an email code's `expires` with (`crate::email`).
     at: Timestamp,
+    /// The format of the entry `check` judges (`Scratch::set_format`): `Purged` only from 0x14.17 on.
+    format: Option<Format>,
 }
 
 impl IdentityScratch<'_> {
@@ -839,6 +861,9 @@ impl IdentityScratch<'_> {
 
 impl Scratch for IdentityScratch<'_> {
     type Event = IdentityEvent;
+    fn set_format(&mut self, format: Format) {
+        self.format = Some(format);
+    }
     /// Email rows take the entry's time, which a later `Use` in the same entry compares; every other row keeps the
     /// default stamp a scratch always gave it.
     fn apply(&mut self, ev: &IdentityEvent) {
@@ -853,6 +878,10 @@ impl Scratch for IdentityScratch<'_> {
         let f = &self.fold;
         match ev {
             IdentityEvent::Archived(a) => a.check(),
+            IdentityEvent::Purged { .. } if self.format.is_some_and(|v| v < IDENTITY_FORMAT_V17) => {
+                Err("Purged before format 0x14.17".into())
+            }
+            IdentityEvent::Purged { .. } if f.purged() => Err("the account is purged twice".into()),
             IdentityEvent::Created(_) if f.created.is_some() => Err("created twice".into()),
             IdentityEvent::Credential(CredentialEvent::Added { credential, .. })
                 if f.credentials.contains_key(credential) =>
@@ -917,10 +946,10 @@ impl Fold for IdentityFold {
     type Scratch<'a> = IdentityScratch<'a>;
     /// A scratch with no entry time sees every email code as lapsed; the leader and `verify` use `scratch_at`.
     fn scratch(&self) -> IdentityScratch<'_> {
-        IdentityScratch { fold: Cow::Borrowed(self), at: Timestamp(0) }
+        IdentityScratch { fold: Cow::Borrowed(self), at: Timestamp(0), format: None }
     }
     fn scratch_at(&self, at: Timestamp, _tiers: TierSet) -> IdentityScratch<'_> {
-        IdentityScratch { fold: Cow::Borrowed(self), at }
+        IdentityScratch { fold: Cow::Borrowed(self), at, format: None }
     }
     fn apply(&mut self, ev: &IdentityEvent) {
         self.write(ev, RecordAt::default());
@@ -1148,6 +1177,11 @@ pub enum IdentityOp {
         title: Box<str>,
         meta: TokenMeta,
     },
+    // ---- format 0x14.17 (F406) ----
+    /// The account purge's last entry on this chain, once the account's `Authz` tombstone is due (read once per entry
+    /// on `Authz(account)`). Only the operator sends it; a chain already purged is no event. After it, every op but
+    /// this one is `Forbidden`.
+    Purge,
 }
 
 /// What `IdentityOp::RestoreRemove` removes. Wire tags: add variants at the end only.
@@ -1428,6 +1462,7 @@ impl Record for IdentityCmd {
                 e.str(title);
                 token_meta(&mut e, meta);
             }
+            IdentityOp::Purge => e.u8(45),
         }
     }
 }
@@ -1481,6 +1516,8 @@ impl IdentityCmd {
             (IdentityOp::RemoveFactor { .. }, _) => fold.factors().holds.iter().map(|o| ChainId::Authz(*o)).collect(),
             // Where the site-admin role is.
             (IdentityOp::AdminAudit { .. }, _) => smallvec![ChainId::Authz(crate::agents::install_account())],
+            // Where the tombstone is.
+            (IdentityOp::Purge, Some(a)) => smallvec![ChainId::Authz(a)],
             _ => SmallVec::new(),
         }
     }
@@ -1567,6 +1604,7 @@ impl Command for IdentityCmd {
             IdentityOp::SessionHashed { .. } => IDENTITY_FORMAT_V13,
             IdentityOp::OidcSignIn { .. } => IDENTITY_FORMAT_V14,
             IdentityOp::ListToken { .. } => IDENTITY_FORMAT_V15,
+            IdentityOp::Purge => IDENTITY_FORMAT_V17,
             _ => IDENTITY_FORMAT,
         }
     }
@@ -1590,6 +1628,14 @@ impl Command for IdentityCmd {
         check_credential(&self.cred, Own::Other, deps).map_err(IdentityErr::Unauthorized)?;
         let f = s.fold();
         let account = f.account.ok_or(IdentityErr::NotCreated)?;
+        // Format 0x14.17 (F406): a purged chain takes nothing but a repeated `Purge` until its members are retired. No
+        // committed entry holds `Purged`, so this binds no committed history.
+        if let IdentityOp::Purge = self.op {
+            return decide_purge(self, f, account, s.at, deps);
+        }
+        if f.purged() {
+            return Err(IdentityErr::Forbidden);
+        }
         // Format 0x14.9: a site admin's audit line, on any account's chain, under the admin's own credential. No other
         // op takes another account's credential, and no entry before 0x14.9 holds this op, so no committed entry meets
         // this branch.
@@ -1904,6 +1950,7 @@ impl Command for IdentityCmd {
             | IdentityOp::FailAttempt { .. } => decide_factor(self, f, account, deps),
             IdentityOp::AdminAudit { .. } => unreachable!("decide's 0x14.9 branch above"),
             IdentityOp::SessionHashed { .. } => unreachable!("decide's 0x14.13 branch above"),
+            IdentityOp::Purge => unreachable!("decide's 0x14.17 branch above"),
             IdentityOp::ImportGpg { name, armored } => {
                 if !self.cred.is_operator() {
                     return Err(IdentityErr::Forbidden);
@@ -1938,6 +1985,30 @@ impl Command for IdentityCmd {
             _ => IdentityOut::Done,
         }
     }
+}
+
+/// Format 0x14.17's `Purge` (F406): the operator's, once the account's `Authz` tombstone is due at the entry's time.
+fn decide_purge(
+    cmd: &IdentityCmd,
+    f: &IdentityFold,
+    account: AccountId,
+    at: Timestamp,
+    deps: &[(ChainId, IdentityDep)],
+) -> Result<(SmallVec<[IdentityEvent; 4]>, IdentityOut), IdentityErr> {
+    if !cmd.cred.is_operator() {
+        return Err(IdentityErr::Forbidden);
+    }
+    if f.purged() {
+        return Ok((SmallVec::new(), IdentityOut::Done));
+    }
+    let due = match dep(deps, ChainId::Authz(account))? {
+        IdentityDep::Authz(a) => a.owner() == Some(account) && a.tombstone().is_some_and(|t| t.retain_until <= at),
+        _ => false,
+    };
+    if !due {
+        return Err(IdentityErr::Forbidden);
+    }
+    Ok((smallvec![IdentityEvent::Purged { account }], IdentityOut::Done))
 }
 
 /// Format 0x14.12's `RestoreRemove`, the operator's: the events the account's own removal wrote, or none for a row

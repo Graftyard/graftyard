@@ -59,6 +59,7 @@ use sha2::{Digest as _, Sha256};
 pub use copy::{Checked, Copying, ShaMid};
 
 mod copy;
+pub mod purge;
 pub mod restore;
 #[cfg(target_arch = "wasm32")]
 mod worker;
@@ -323,6 +324,37 @@ pub struct VaultState {
     /// on the state's etag, freed by its final write, and taken over once `until` passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease: Option<Lease>,
+    /// F406 (`purge`): each `Identity` and `Authz` chain's last row taken and its digest, the purges a trusted marker
+    /// opened, markers the vault could not trust, the brake and its last release, each erased chain with the last feed
+    /// position its rows can be in, the compaction batch under way, when compaction next lists the feed, how far it
+    /// trails, and the `feed/` objects it held back for a pending purge.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tails: BTreeMap<ChainId, purge::Tail>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub purges: BTreeMap<ChainId, purge::Purge>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub purge_unverified: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brake: Option<purge::Brake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brake_released: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub erased: BTreeMap<ChainId, FeedPosition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<purge::Compaction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_next: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_behind_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub purge_held: u64,
+    /// The `feed/` objects compaction held back, with the pending purges that hold each.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub held_keys: BTreeMap<String, Vec<ChainId>>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// `state/copy`: the copy invocation's own state, which only it writes, under its own lease, as only the feed
@@ -603,6 +635,8 @@ pub trait Host {
     async fn inline_status(&self, chain: ChainId, index: Index) -> Result<(u16, bool), String>;
     /// The vault object at `key`.
     async fn read(&self, key: &str) -> Result<Option<Vec<u8>>, String>;
+    /// The vault object at `key` and when it was stored, which its lock counts from (`purge::compact`).
+    async fn read_dated(&self, key: &str) -> Result<Option<(Vec<u8>, Timestamp)>, String>;
     /// A create-only put (`If-None-Match: *`) carrying `sha256` as the object's `sha256` metadata: true when it
     /// created the object, false when the precondition refused it. R2 checks a bucket lock before the precondition, so
     /// a create-only put to a key a lock holds fails with `ObjectLockedByBucketPolicy` (409), not 412, and comes back
@@ -617,6 +651,12 @@ pub trait Host {
     /// when another pass wrote it first.
     async fn put_state(&self, key: &str, body: &[u8], etag: Option<&str>) -> Result<Option<String>, String>;
     async fn list(&self, prefix: &str) -> Result<Vec<String>, String>;
+    /// The first `n` keys under `prefix`, in key order: compaction's oldest feed objects (`purge::compact`).
+    async fn list_first(&self, prefix: &str, n: usize) -> Result<Vec<String>, String> {
+        let mut keys = self.list(prefix).await?;
+        keys.truncate(n);
+        Ok(keys)
+    }
     /// False when a lock rule refused it.
     async fn delete(&self, key: &str) -> Result<bool, String>;
 }
@@ -734,6 +774,13 @@ pub struct Report {
     /// entry they would strip, and of those chains, how many have no snapshot copy owed either (alarmed).
     pub held_whole: usize,
     pub no_snapshot: usize,
+    /// F406 (`purge`): chains erased, purges pending, purges whose erasure a delete refused for a day, `feed/` objects
+    /// compacted into `entries/`, and those held back for a pending purge.
+    pub erased: usize,
+    pub purges: usize,
+    pub stuck: usize,
+    pub compacted: usize,
+    pub purge_held: usize,
 }
 
 /// Why a pass stopped starting owed copies.
@@ -767,7 +814,8 @@ impl Report {
         format!(
             "vault pass kind=feed objects={} backfilled={} trimmed={} probes={} deleted={} stripped={} at={} lag_ms={} \
              chains={} owed={} gc={} missed_total={} undecoded={} stripped_in={} gone_pages={} walk={} walked={} \
-             listed={} held_whole={} no_snapshot={} step_ms={}{}{}{}{}",
+             listed={} held_whole={} no_snapshot={} purges={} erased={} stuck={} brake={} compacted={} purge_held={} \
+             step_ms={}{}{}{}{}",
             self.objects,
             self.backfilled,
             self.trimmed,
@@ -788,6 +836,12 @@ impl Report {
             st.listed.len(),
             self.held_whole,
             self.no_snapshot,
+            self.purges,
+            self.erased,
+            self.stuck,
+            st.brake.is_some(),
+            self.compacted,
+            self.purge_held,
             self.steps.map(|s| s.to_string()).join("/"),
             if self.more { " more" } else { "" },
             if self.lost { " lost" } else { "" },
@@ -844,6 +898,7 @@ fn row_format(row: &[u8]) -> Option<Format> {
 /// absorbed as its stripped entry, and its gone clock starts `now`, so the object holding it moves under `STRIPPED` a
 /// window later, as one holding a whole collected entry does.
 pub fn absorb(st: &mut VaultState, chain: ChainId, rows: &[impl AsRef<[u8]>], held: &str, now: Timestamp) {
+    purge::track(st, chain, rows, now);
     let (ChainId::Repo(repo) | ChainId::RepoMeta(repo)) = chain else { return };
     for row in rows {
         let row = row.as_ref();
@@ -1615,6 +1670,11 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
         }
     }
 
+    // F406: the purges' brake, probes and erasures, then compaction while the pass has budget and read the feed to its
+    // end (`purge`).
+    let purged = purge::step(h, &mut st, &mut r, now).await?;
+    let compacted = !r.feed_left && h.now() < deadline && purge::compact(h, &mut st, &mut etag, &mut r, now).await?;
+
     r.steps[5] = lap(h, &mut mark);
 
     // The invocation's next pass, timed by the longest pass so far, this one's included; with none, the final write
@@ -1626,6 +1686,8 @@ async fn held_pass<H: Host>(h: &H, hold: &Hold, deadline: Timestamp) -> Result<(
         || r.walked + r.backfilled_to > 0
         || (st.walk, st.walked) != (walk_before, walked_before)
         || rewrote
+        || purged
+        || compacted
         || r.next.is_none())
         && h.put_state(STATE_KEY, &st.encode(), etag.as_deref()).await?.is_none()
     {

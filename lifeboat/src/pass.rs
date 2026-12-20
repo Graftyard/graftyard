@@ -25,7 +25,12 @@
 //!   (`rolled_off`), so a copy enrolled after the install deleted it neither alarms nor waits on it.
 //! - **Halt.** A chain whose copy halted is moved by no source again (`Puller::halt`), and the pass names it.
 //! - **Gone.** A chain the edge answers 404 has no group, retired or purged for good (`Puller::gone`): it is asked no
-//!   more, and the pass names it. Any other status is asked again next pass.
+//!   more until its recheck, and the pass names it. Any other status is asked again next pass.
+//! - **Dropped.** F406: a gone chain that answers 404 again on its recheck, and an `Identity` or `Authz` chain whose
+//!   rows the copy took hold `Purged` (`purged_in`), lose their copy (`Host::drop_copy`: its rows and member
+//!   storage), and `Puller::drop_chain` forgets them, so a purged account or repository is not kept off Cloudflare
+//!   either. A single 404 still only marks a chain gone (F169's recheck), so one 404 the edge gave in error drops
+//!   nothing. A dropped repository's owed packs go too; the packs `graft-blob` already holds stay.
 //! - **Unreachable feed.** A feed that does not answer is a stale one: the pass goes on to the edge, and once no
 //!   object arrived for `FEED_STALE_MS` the edge serves every chain.
 //! - **Current.** With the feed fresh, a pass that leaves no chain with more to pull, from either source, is the copy's
@@ -150,6 +155,8 @@ pub trait Host {
     async fn import(&self, chain: ChainId, rows: &[Vec<u8>]) -> Result<Imported, String>;
     /// A signed `export/packs/{id}?network=`, kept only if it hashes to `checksum`.
     async fn put_pack(&self, p: &Owed) -> Result<Copied, String>;
+    /// Deletes `chain`'s copy: its rows and its member's storage (F406).
+    async fn drop_copy(&self, chain: ChainId) -> Result<(), String>;
 }
 
 /// What one pass did.
@@ -166,6 +173,8 @@ pub struct Report {
     pub halted: Vec<ChainId>,
     /// Chains the edge answered 404 this pass: no group, asked no more.
     pub gone: Vec<ChainId>,
+    /// Chains whose copy this pass dropped (F406): a second 404, or an account chain's `Purged`.
+    pub dropped: Vec<ChainId>,
     /// Edge answers with no rows: caught-up chains, and any status.
     pub probes: usize,
     /// Owed packs unserved on a live chain (`State::unserved`), and how many of them alarm.
@@ -275,6 +284,42 @@ pub fn rolled_off(st: &mut State) -> usize {
     dropped
 }
 
+/// Whether `rows` of `chain`, an account's `Identity` or `Authz` chain, hold its `Purged` (F406). A row that does not
+/// decode is the copy's to halt on, not the puller's: it is skipped here.
+pub fn purged_in(chain: ChainId, rows: &[Vec<u8>]) -> bool {
+    use graftyard_identity::{AuthzEvent, IdentityEvent};
+    fn any<E: serde::de::DeserializeOwned>(rows: &[Vec<u8>], hit: impl Fn(&E) -> bool) -> bool {
+        rows.iter().filter_map(|r| codec::from_bytes::<LogEntry<E>>(r).ok()).any(|e| match &e.body {
+            EntryBody::Events(evs) => evs.iter().any(&hit),
+            _ => false,
+        })
+    }
+    match chain {
+        ChainId::Authz(_) => any(rows, |e: &AuthzEvent| matches!(e, AuthzEvent::Purged { .. })),
+        ChainId::Identity(_) => any(rows, |e: &IdentityEvent| matches!(e, IdentityEvent::Purged { .. })),
+        _ => false,
+    }
+}
+
+/// Drops `chain`'s copy (`Host::drop_copy`), forgets it (`Puller::drop_chain`), and, for a repository, drops the packs
+/// its network still owes.
+async fn drop_chain<H: Host>(h: &H, st: &mut State, r: &mut Report, chain: ChainId) -> Result<(), String> {
+    h.drop_copy(chain).await?;
+    st.puller.drop_chain(chain);
+    if let Some(n) = network_of(&st.networks, chain).filter(|_| matches!(chain, ChainId::Repo(_))) {
+        let dropped: Vec<PackId> = st.owed.iter().filter(|o| o.network == n).map(|o| o.id).collect();
+        st.owed.retain(|o| o.network != n);
+        for id in dropped {
+            st.unserved.remove(&id);
+        }
+    }
+    r.gone.retain(|c| *c != chain);
+    if !r.dropped.contains(&chain) {
+        r.dropped.push(chain);
+    }
+    Ok(())
+}
+
 /// Imports one chain's rows and moves the cursor by what the copy then holds.
 async fn take<H: Host>(h: &H, st: &mut State, r: &mut Report, rows: Rows) -> Result<(), String> {
     let got = h.import(rows.chain, &rows.rows).await?;
@@ -287,6 +332,9 @@ async fn take<H: Host>(h: &H, st: &mut State, r: &mut Report, rows: Rows) -> Res
     st.owed.extend(owed);
     st.rolls.extend(rolls_in(rows.chain, rows_in));
     st.puller.applied(rows.chain, got.held);
+    if purged_in(rows.chain, rows_in) {
+        return drop_chain(h, st, r, rows.chain).await;
+    }
     let top = Index(rows.first.0 + rows.rows.len() as u64 - 1);
     if got.halt.is_some() {
         st.puller.halt(rows.chain);
@@ -330,6 +378,10 @@ async fn page<H: Host>(
             let (n, b) = (rows.len() as u64, rows.iter().map(|x| x.len() as u64).sum::<u64>());
             let rows = st.puller.take_page(chain, first, rows)?;
             take(h, st, r, rows).await?;
+            // A purged account's chain, dropped by its own rows (`purged_in`): nothing more to pull.
+            if st.puller.dropped.contains(&chain) {
+                return Ok(Step::Done(true));
+            }
             // After the import, which names a repository's owner on its first rows.
             *bytes.entry(owner_of(st, chain)).or_default() += b;
             let behind = st.puller.behind.get(&chain).is_some_and(|b| *b != REVIVED);
@@ -348,11 +400,15 @@ async fn page<H: Host>(
             st.puller.caught_up(chain);
             Ok(Step::Done(true))
         }
-        // No group: asked again only at its recheck.
+        // No group: asked again only at its recheck. A second 404, on the recheck, drops the copy (F406).
         Ok(Page::Status(404)) => {
             r.probes += 1;
-            st.puller.gone(chain, now);
-            r.gone.push(chain);
+            if recheck {
+                drop_chain(h, st, r, chain).await?;
+            } else {
+                st.puller.gone(chain, now);
+                r.gone.push(chain);
+            }
             Ok(Step::Done(true))
         }
         // A chain the edge cannot serve now (a 503 while its followers move, or one whose owner it cannot prove absent)

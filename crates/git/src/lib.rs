@@ -84,6 +84,8 @@ pub mod workflow_job;
 
 #[cfg(feature = "worker")]
 pub mod host;
+#[cfg(feature = "worker")]
+pub mod purge_run;
 
 pub use bucket::{Bucket, ObjectInfo, PutNew, StoreError};
 pub use ingest::{

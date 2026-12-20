@@ -270,6 +270,23 @@ pub(crate) fn upgrade_with(cf: &Cf, a: &UpgradeArgs) -> Res<()> {
     Ok(())
 }
 
+/// `graftyard vault purge --release-brake` (F406, `graftyard_vault::purge`): writes the release time to
+/// `BRAKE_RELEASE_KEY` in the vault's bucket under the vault account's token, which no install token reaches. The
+/// vault's next pass lifts the brake, and each paused purge's 35 days start again from then.
+pub fn release_brake(account: &str, bucket: &str) -> Res<()> {
+    let cf = Cf::from_env_var(account, TOKEN_VAR)?;
+    release_brake_with(&cf, bucket, now())
+}
+
+pub(crate) fn release_brake_with(cf: &Cf, bucket: &str, at: Timestamp) -> Res<()> {
+    cf.put_object(bucket, graftyard_vault::purge::BRAKE_RELEASE_KEY, at.0.to_string().as_bytes())?;
+    println!(
+        "  {bucket}: purge brake released at {}; each paused purge erases 35 days after the vault's next pass",
+        at.0
+    );
+    Ok(())
+}
+
 /// `install`, `owner:<id>`, or `repo:<id>`, as the token spells it.
 fn parse_scope(s: &str) -> Res<Scope> {
     export_token::parse_scope(s).ok_or_else(|| format!("--scope {s:?}: expected install, owner:<id>, or repo:<id>"))
@@ -779,5 +796,26 @@ mod tests {
         }
         drop(log);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// F406: the brake's release is one PUT of the release time to `state/brake-release` in the vault's bucket, under
+    /// the vault account's token, which is the only thing that reaches it.
+    #[test]
+    fn the_brake_release_writes_its_time_to_the_vault_bucket() {
+        let log = Log::default();
+        let lg = log.clone();
+        let (url, _rx) = serve(1, move |s| {
+            let (m, p) = (s.line.split(' ').next().unwrap_or("").to_string(), path(s));
+            lg.lock().unwrap().push((m, p, s.body.clone()));
+            (200, json!({ "success": true, "result": {} }).to_string())
+        });
+        release_brake_with(&Cf::with(&url, "v", "t"), "graft-vault", AT).unwrap();
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(
+            (log[0].0.as_str(), log[0].1.as_str()),
+            ("PUT", "/r2/buckets/graft-vault/objects/state%2Fbrake-release")
+        );
+        assert_eq!(log[0].2, AT.0.to_string().into_bytes());
     }
 }

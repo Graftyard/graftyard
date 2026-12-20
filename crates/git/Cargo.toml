@@ -8,7 +8,9 @@ publish.workspace = true
 [features]
 # The Workers host: R2 buckets and the git container behind a shard object, through worker-rs. Pure decisions and
 # their tests build without it.
-worker = ["dep:worker", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-streams"]
+# The lookup rule over Durable Object bindings is the Workers host's too: the repository purge both Workers run
+# (`crate::purge_run`) calls members and registries through it.
+worker = ["dep:worker", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-streams", "dep:graftyard-lookup"]
 
 [dependencies]
 arrayvec.workspace = true
@@ -19,6 +21,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 mail-parser = { version = "0.11", default-features = false }
 graftyard-fold = { path = "../fold" }
 graftyard-identity = { path = "../identity" }
+graftyard-lookup = { path = "../lookup", optional = true }
 graftyard-raft = { path = "../raft" }
 graftyard-types.workspace = true
 # M7-WP6: a `ghe-migrator` archive's ISO times (`crate::migration`).

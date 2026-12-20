@@ -19,6 +19,8 @@ test-faults = []
 [dependencies]
 graftyard-fold = { path = "../../crates/fold" }
 graftyard-git = { path = "../../crates/git" }
+# F406: the vault decodes `Identity` and `Authz` rows for their purge markers (`purge`).
+graftyard-identity = { path = "../../crates/identity" }
 graftyard-raft = { path = "../../crates/raft" }
 graftyard-types.workspace = true
 postcard.workspace = true
@@ -34,5 +36,4 @@ worker.workspace = true
 
 [dev-dependencies]
 futures-executor = "0.3"
-graftyard-identity = { path = "../../crates/identity" }
 smallvec.workspace = true

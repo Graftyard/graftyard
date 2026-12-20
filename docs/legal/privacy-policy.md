@@ -32,7 +32,7 @@ BYOC or self-hosted operator what their install keeps.
 | **SSH and GPG keys** | Public keys and their fingerprints | Until you remove them | `IdentityMore.key_text` |
 | **Sessions** | A session id, how you signed in, and a hash of a secret only your browser's cookie holds. **No IP address and no browser details** | A session lasts 14 days, or less where your identity provider sets an end | `workers/edge/src/ui.rs` (`SESSION_DAYS`); `crates/identity/src/factors.rs` (`SessionHashes`) |
 | **Device cookie** | A random value in your browser, used only to notice a sign-in from a new device. It is not stored on the server | 1 year in your browser | `workers/edge/src/signin.rs` (`DEVICE_COOKIE`) |
-| **Security log** | Your sign-ins, factor changes, and tokens and keys created or removed. **No IP address or location** | The last 30 days are shown, at most 1,000 events. The entries stay 30 to 37 days in the live log, then in archive objects until the account is purged | `workers/edge/src/seclog.rs`; `decisions/DECISIONS.md`, "`security-log`" and "`log-keep`" |
+| **Security log** | Your sign-ins, factor changes, and tokens and keys created or removed. **No IP address or location** | The last 30 days are shown, at most 1,000 events. The entries stay 30 to 37 days in the live log, then in archive objects until the account is purged, about 50 days after a self-service delete | `workers/edge/src/seclog.rs`; `decisions/DECISIONS.md`, "`security-log`" and "`log-keep`" |
 | **Audit log** | Who did what: account, org, repository, app, actor and action. No IP address | The log entries themselves; the audit stream's tables in Cloudflare's Basin have no retention set **[decision for Ben]** | `workers/site/src/audit.rs` (`STREAM_FIELDS`) |
 | **Your content** | Repositories (git commits carry author names and emails), issues, pull requests, reviews, comments, releases, packages | Until you or an admin deletes it; then as "Deleting your data" says | `design/SHARED.md`, "Repository repair, tombstones, and retention" |
 | **Actions** | Run and job state, logs, artifacts and caches | Logs and artifacts 90 days; caches 7 days after last use, at most 10 GB per repository; all three deleted with their repository | `deploy/install/main.tf` (lifecycle rules); `design/SHARED.md`, "Repository repair, tombstones, and retention" |
@@ -97,15 +97,19 @@ three continents, so they leave the residency region (`design/SHARED.md`, "Publi
 
 ## Deleting your data
 
-- **Repositories.** A deleted repository is kept 90 days so it can be restored, then a site admin can purge it. The
-  purge removes its storage and every copy in the install's buckets (`design/SHARED.md`, "Repository repair,
-  tombstones, and retention"; `decisions/DECISIONS.md`, "`repo-purge`"). **Gap:** the install starts no purge on its
-  own after the 90 days. The vault keeps the repository's change entries after the purge, and deletes its packs 35
-  days later (`workers/vault/src/lib.rs`; `decisions/OPEN-QUESTIONS.md`, F406).
-- **Accounts.** A site admin can delete an account. That marks it deleted and suspends it for 90 days
-  (`workers/edge/src/admin.rs`, `delete_account`). **Gap:** nothing yet erases a deleted account's data. Its
-  account chain, with its email addresses and security log, stays on the install's members, in the vault, and on any
-  lifeboat (`decisions/OPEN-QUESTIONS.md`, F406). Before launch, Ben must decide how an erasure request is met.
+- **Repositories.** A deleted repository is kept 90 days so it can be restored, then purged automatically; a site admin
+  can purge it sooner. The purge removes its storage and every copy in the install's buckets (`design/SHARED.md`,
+  "Repository repair, tombstones, and retention"; `decisions/DECISIONS.md`, "`repo-purge`", "`account-purge`"). The
+  vault deletes its packs 35 days later.
+- **Accounts.** You can delete your own account at `/settings/account`, and a site admin can delete any account. Your
+  data is erased within about 50 days of a self-service delete request, and about 125 days after an admin delete unless
+  the admin expedites it, unless a purge brake is holding it. Until the purge, 14 days after your own request or 90
+  after an admin's, the account is suspended and a site admin can restore it. The purge removes your account's
+  records, email addresses, factors, tokens, keys, security log and repositories from the install's members and
+  archives. The install's backup vault erases them 35 days after the purge; if an unusual number of accounts are purged
+  at once, the vault pauses erasure until your organization's administrator confirms them (the purge brake). Any
+  lifeboat copy drops them when it next reads the install's changes. Issues and comments you wrote stay, shown as
+  `ghost` (`decisions/DECISIONS.md`, "`account-purge`", "`vault-purge`").
 - **Your own actions.** You can remove email addresses, keys, tokens, two-factor factors and sessions yourself.
   Removing one ends its use at once; the change itself stays in the account's history, as the [security
   log](#what-an-install-stores-and-for-how-long) shows.

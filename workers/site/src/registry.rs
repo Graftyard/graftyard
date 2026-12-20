@@ -504,6 +504,25 @@ impl DurableObject for Registry {
                 let rows: Vec<Since> = sql.exec(crate::export_feed::PURGE_WAIT_GET, vec![chain.into()])?.to_array()?;
                 Response::from_json(&serde_json::json!({ "since": rows.first().map_or(now, |r| r.since) }))
             }
+            // The feed's cursor for one chain, for a purge on a site that binds no export bucket
+            // (`graftyard_git::purge_run::Feed::Registry`, F406): `null` when this site binds none either, so the install
+            // has no feed.
+            (Method::Get, "/export_cursor") => {
+                let chain: ChainId = query(&url, "chain")?.parse().map_err(|e| Error::RustError(format!("{e}")))?;
+                let Ok(bucket) = self.env.bucket("EXPORT") else {
+                    return Response::from_json(&serde_json::json!({ "cursor": null }));
+                };
+                use graftyard_git::Bucket as _;
+                let key = graftyard_git::key::R2Key::ExportState.to_string();
+                let state = graftyard_git::host::R2(bucket).get(&key).await.map_err(|e| Error::RustError(e.0))?;
+                let cursor = match state {
+                    Some(b) => {
+                        graftyard_git::export::FeedState::decode(&b).map_err(Error::RustError)?.cursors.get(chain)
+                    }
+                    None => graftyard_types::Index(0),
+                };
+                Response::from_json(&serde_json::json!({ "cursor": cursor.0 }))
+            }
             (Method::Post, "/export_round") => {
                 #[derive(Deserialize)]
                 struct Last {

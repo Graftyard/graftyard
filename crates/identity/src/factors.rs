@@ -180,11 +180,18 @@ crate::compat::tail_serde!(SessionHashes {
     hashes: BTreeMap<crate::credential::WebSessionId, [u8; 32]>,
 } more: TokenRows);
 
-/// Format 0x14.15 (F62): each personal access token's page facts by its hash, dropped with its listing.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Format 0x14.15 (F62): each personal access token's page facts by its hash, dropped with its listing. Then F406's
+/// purge marker (format 0x14.17, `crate::purge::PurgeRows`) as a trailing part, so a fold never purged keeps 0x14.15's
+/// bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TokenRows {
     pub tokens: BTreeMap<[u8; 32], TokenListing>,
+    pub more: crate::purge::PurgeRows,
 }
+
+crate::compat::tail_serde!(TokenRows {
+    tokens: BTreeMap<[u8; 32], TokenListing>,
+} more: crate::purge::PurgeRows);
 
 /// A token's page facts and its listing entry's time, which the page shows as its creation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

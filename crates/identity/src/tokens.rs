@@ -28,7 +28,7 @@ use crate::enc;
 use crate::overlay::{Overlay, SetOverlay, Table};
 use crate::{
     TOKENS_FORMAT, TOKENS_FORMAT_V2, TOKENS_FORMAT_V3, TOKENS_FORMAT_V4, TOKENS_FORMAT_V5, TOKENS_FORMAT_V6,
-    TOKENS_FORMAT_V7,
+    TOKENS_FORMAT_V7, TOKENS_FORMAT_V9,
 };
 
 /// 1,024 shards per home family.
@@ -794,6 +794,13 @@ pub enum TokensEvent {
     /// F404 (format 0x11.8): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
     /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
     Archived(graftyard_fold::LogArchived),
+    /// F406 (format 0x11.9): a purged account's rows on this shard go. Each hash's token, fields and lifeboat rows are
+    /// deleted, with a paired `ghu_`'s or `ghr_`'s partner; each fingerprint moves from `ssh_keys` to `ssh_removed`.
+    Scrubbed {
+        account: AccountId,
+        hashes: Vec<[u8; 32]>,
+        fingerprints: Vec<Fingerprint>,
+    },
 }
 
 fn token_fields(e: &mut Enc, f: &TokenFields) {
@@ -925,7 +932,23 @@ impl Record for TokensEvent {
                 e.u8(14);
                 a.encode(e.0);
             }
+            TokensEvent::Scrubbed { account, hashes, fingerprints } => {
+                e.u8(15);
+                scrub_keys(&mut e, *account, hashes, fingerprints);
+            }
         }
+    }
+}
+
+fn scrub_keys(e: &mut Enc, account: AccountId, hashes: &[[u8; 32]], fingerprints: &[Fingerprint]) {
+    enc::account(e, account);
+    e.count(hashes.len());
+    for h in hashes {
+        e.0.extend_from_slice(h);
+    }
+    e.count(fingerprints.len());
+    for f in fingerprints {
+        e.0.extend_from_slice(&f.0);
     }
 }
 
@@ -1144,6 +1167,21 @@ fn write(ev: &TokensEvent, t: &mut impl Table<[u8; 32], TokenRow>, m: &mut impl 
         TokensEvent::AuditCursor { .. } => {}
         // F404: kept beside the log (`archive_keys`), not in the fold.
         TokensEvent::Archived(_) => {}
+        TokensEvent::Scrubbed { hashes, fingerprints, .. } => {
+            for h in hashes {
+                // A paired `ghu_` and `ghr_` share one shard, so the partner goes in the same apply.
+                let paired = m.fields().get(h).and_then(|f| f.paired);
+                for h in std::iter::once(*h).chain(paired) {
+                    t.del(&h);
+                    m.fields().del(&h);
+                    m.lifeboat().del(&h);
+                }
+            }
+            for f in fingerprints {
+                m.ssh_keys().del(f);
+                m.ssh_removed().put(*f, ());
+            }
+        }
     }
 }
 
@@ -1191,7 +1229,41 @@ fn shard_of_event(ev: &TokensEvent) -> Option<TokenShard> {
         | TokensEvent::CodeUsed { .. }
         | TokensEvent::AuditCursor { .. }
         | TokensEvent::Archived(_) => None,
+        // Several keys: `check` places each (`scrub_refusal`).
+        TokensEvent::Scrubbed { .. } => None,
     }
+}
+
+/// Why a follower refuses a `Scrubbed`: a key on another shard, or a row that does not name the account.
+fn scrub_refusal(
+    s: &TokensScratch<'_>,
+    account: AccountId,
+    hashes: &[[u8; 32]],
+    fingerprints: &[Fingerprint],
+) -> Option<String> {
+    let off = |shard: TokenShard| s.fold.shard.is_some_and(|have| have != shard);
+    for h in hashes {
+        if off(shard_of_hash(h)) {
+            return Some("a scrubbed hash of another shard".into());
+        }
+        if !names_hash(s, h, account) {
+            return Some(format!("a scrubbed hash that does not name {account:?}"));
+        }
+    }
+    for f in fingerprints {
+        if off(fingerprint_shard(f)) {
+            return Some("a scrubbed fingerprint of another shard".into());
+        }
+        if s.ssh_key(f).is_none_or(|r| r.account != account) {
+            return Some(format!("{f:?} is not {account:?}'s key"));
+        }
+    }
+    None
+}
+
+/// Whether the hash's token or lifeboat row names `account`.
+fn names_hash(s: &impl TokensRead, hash: &[u8; 32], account: AccountId) -> bool {
+    s.token(hash).is_some_and(|r| r.account == account) || s.lifeboat(hash) == Some(account)
 }
 
 impl Scratch for TokensScratch<'_> {
@@ -1211,6 +1283,12 @@ impl Scratch for TokensScratch<'_> {
             return Err(format!("row of shard {want:?} on shard {have:?}").into());
         }
         let now = self.at;
+        if let TokensEvent::Scrubbed { account, hashes, fingerprints } = ev {
+            return match scrub_refusal(self, *account, hashes, fingerprints) {
+                Some(why) => Err(why.into()),
+                None => Ok(()),
+            };
+        }
         match ev {
             TokensEvent::Stored { hash, .. } | TokensEvent::StoredWith { hash, .. } if self.token(hash).is_some() => {
                 Err("hash stored twice".into())
@@ -1390,6 +1468,15 @@ pub enum TokensOp {
         shard: TokenShard,
         through: Index,
     },
+    // ---- format 9 (F406) ----
+    /// The account purge's scrub of `account` from `shard`: of `hashes` and `fingerprints`, the keys on this shard
+    /// whose row names the account. Only the operator sends it; nothing here naming the account is no event.
+    ScrubAccount {
+        shard: TokenShard,
+        account: AccountId,
+        hashes: Vec<[u8; 32]>,
+        fingerprints: Vec<Fingerprint>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1526,6 +1613,11 @@ impl Record for TokensCmd {
                 e.u16(shard.0);
                 e.u64(through.0);
             }
+            TokensOp::ScrubAccount { shard, account, hashes, fingerprints } => {
+                e.u8(14);
+                e.u16(shard.0);
+                scrub_keys(&mut e, *account, hashes, fingerprints);
+            }
         }
     }
 }
@@ -1549,7 +1641,7 @@ impl TokensCmd {
             }
             TokensOp::RevokeJti { jti, .. } => jti_shard(jti),
             TokensOp::PutVerifyingKey { .. } => TokenShard(0),
-            TokensOp::AuditCursor { shard, .. } => *shard,
+            TokensOp::AuditCursor { shard, .. } | TokensOp::ScrubAccount { shard, .. } => *shard,
         }
     }
 
@@ -1800,6 +1892,27 @@ impl TokensCmd {
                 }
                 done(smallvec![TokensEvent::AuditCursor { through: *through }])
             }
+            TokensOp::ScrubAccount { account, hashes, fingerprints, .. } => {
+                if !self.operator() {
+                    return Err(TokensErr::Forbidden);
+                }
+                let here = |shard: TokenShard| s.fold.shard.is_none_or(|have| have == shard);
+                let mut hashes: Vec<[u8; 32]> =
+                    hashes.iter().filter(|h| here(shard_of_hash(h)) && names_hash(s, h, *account)).copied().collect();
+                hashes.sort();
+                hashes.dedup();
+                let mut fingerprints: Vec<Fingerprint> = fingerprints
+                    .iter()
+                    .filter(|f| here(fingerprint_shard(f)) && s.ssh_key(f).is_some_and(|r| r.account == *account))
+                    .copied()
+                    .collect();
+                fingerprints.sort();
+                fingerprints.dedup();
+                if hashes.is_empty() && fingerprints.is_empty() {
+                    return done(SmallVec::new());
+                }
+                done(smallvec![TokensEvent::Scrubbed { account: *account, hashes, fingerprints }])
+            }
         }
     }
 }
@@ -1846,6 +1959,7 @@ impl Command for TokensCmd {
             TokensOp::Store { .. } | TokensOp::Revoke { .. } => TOKENS_FORMAT,
             TokensOp::AuditCursor { .. } => TOKENS_FORMAT_V3,
             TokensOp::StoreLifeboat { .. } => TOKENS_FORMAT_V5,
+            TokensOp::ScrubAccount { .. } => TOKENS_FORMAT_V9,
             _ if self.scoped() => TOKENS_FORMAT_V4,
             _ => TOKENS_FORMAT_V2,
         }

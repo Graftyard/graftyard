@@ -18033,6 +18033,62 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 
 **Flip.** If GHES 3.22's security log is shown to need `ip` or `location` filled for a client, record them on sign-in events from `req.cf()`. If the page must reach past 30 days, read the archive objects as `export::log` does.
 
+### `account-purge`: a deleted account is purged at its `retain_until`, 14 days after a self-delete and 90 after a site admin's, and a deleted repository purges itself, from Authz 0x12.36, Identity 0x14.17, Names 0x10.8 and Tokens 0x11.9, 2026-12-20
+
+**Status.** F406, the lead's rulings of 2026-12-19 and 2026-12-20 on the M8-WP10 design artifact "F404 and F406 designs". Built at $0, native tests, edgeboots and exportbed; not hosted. No new chain, store, Durable Object class, account or outside dependency.
+
+**Decision.**
+- **When.** A self-delete (`DELETE /_t/ui/settings/account`, `AuthzOp::DeleteOwnAccount`) keeps the account 14 days (`purge::OWN_DELETE_KEEP_MS` [guess]), a site admin's `DELETE /api/graftyard/v1/admin/accounts/{login}` 90 days. `{"early": true}` on the admin route commits `AuthzOp::ExpediteDelete`, which moves the tombstone's `retain_until` to the entry's time, so the purge is due at once. A site admin can undelete until the purge runs.
+- **Who runs it.** The leader of the account's own `Authz` chain, from its alarm (`workers/site/src/purge.rs`), once `purge::due` holds and `GRAFTYARD_PURGE` or the view enabled the four formats. In order: each live repository is deleted, then every repository purged as the admin route purges one (`graftyard_git::purge_run`, moved out of the edge); `ScrubMember` on each org's `Authz`; `ScrubAccount` on each `Tokens` shard and `Names` shard that holds a row of the account; `IdentityOp::Purge` and `AuthzOp::Purge`, each committing `Purged` naming the account; then both chains' members are retired after the feed carried their last entries (`feed-retired`), their archive and snapshot objects deleted from every site bucket, and the account's Actions logs, artifacts and caches from its home bucket. Every command is idempotent, so a cut batch reruns.
+- **Repositories.** The same alarm purges each repository its chain holds `Deleted`, by name or by F391's by-id row, once `retain_until` passed, and its second bucket pass once due. The admin route stays for `{"early": true}`.
+- **What stays.** Issues, comments and reviews the account wrote stay, shown as `ghost`, as GHES does. Its login is freed.
+- **Lifeboats** drop a chain's copy when its pulled rows hold `Purged`, or when it answers 404 on its daily recheck as well as the first time (`lifeboat/src/pass.rs`).
+
+**Why.** F406: a privacy policy and a DPA promise erasure, and nothing erased an account. The 14 days are the lead's: long enough to change one's mind, short enough that the policy can say "erased within about 50 days of a self-service delete request; about 125 days after an admin delete unless expedited, unless a purge brake is holding it" (14 + 35, 90 + 35, plus a day of probes).
+
+**What it beat.** Keeping the 90-day suspension for a self-delete (too long for a request the person made themselves); erasing comments with the account (breaks every thread it took part in, and GHES keeps them as `ghost`).
+
+**Evidence.** [measured, native, $0] `crates/identity/tests/purge.rs` (9 tests: today's history and an early purge verify on a fresh follower; a purge out of turn is refused; a fold never purged keeps its bytes; the scrubs take only the named account's rows; the plan runs and reruns as a no-op); `workers/site/src/purge.rs` tests (due times, the account first, Actions prefixes); `lifeboat/tests/pass.rs` (a purged chain's copy drops, its neighbour stays; a second 404 drops); `workers/edge/src/account.rs` (14 days, or a test install's shorter retention). `bash tests/edgeboot/run.sh`, `PRODUCT=1 bash tests/edgeboot/run.sh` and `bash tests/exportbed/run.sh` pass. Not run: an account purge end to end through members in workerd or hosted.
+
+**Activation.** Each new op is new under a new format, so no committed entry meets its refusals, and today's `Authz` history replays unchanged (`todays_history_then_an_early_purge_verify_on_a_fresh_follower`). Nothing purges until a site day enables the four formats; accounts deleted before then are purged after it.
+
+**Flip.** If a customer needs faster erasure than 14 days for a self-delete, lower `OWN_DELETE_KEEP_MS`; if they need comments erased, add a scrub of the account's authored rows on each repository chain.
+
+### `vault-purge`: the vault erases a purged chain only when its own copy holds the chain's `Purged` contiguous and the install has answered 404 for 35 days, and a burst of purges stops it, 2026-12-20
+
+**Status.** F406, the lead's ruling of 2026-12-20 (option B with the brake). Built at $0 (`workers/vault/src/purge.rs`), native tests and vaultbed; not hosted.
+
+**Decision.**
+- **Trust.** The feed carries no signature. The vault decodes every `Identity` and `Authz` row it takes and keeps each chain's tail, its last index and digest. A marker is trusted only on a row that follows the tail, its `prev` the tail's digest, naming the chain's own account; a row that does not decode or follow breaks the tail for good, a marker naming another account breaks it too, and a row past a trusted marker that a purged chain's `decide` would refuse cancels the purge. Each untrusted marker is counted and pages.
+- **Clock.** A trusted marker opens a purge, probed at most daily with `chains/{chain}/entries?from=1&limit=1`. The chain is erased once that answered 404 for `RESTORE_WINDOW` (35 days), from the first 404 to a probe after it; any other answer restarts the clock, and a chain still served 7 days after its marker is no longer pending.
+- **Brake.** More purges arriving in a rolling 7 days than the larger of 20 chains and 5% of the chains held [guess] pause every erasure and page "vault purge brake". `graftyard vault purge --release-brake`, under `CLOUDFLARE_VAULT_API_TOKEN`, writes `state/brake-release`; the install can never write it. Each paused purge's 35 days start again at the release.
+- **Erasure.** The chain's `entries/`, `snapshot/` and `stripped/entries/` objects are deleted; compaction drops its rows from `feed/` objects (`vault-compact`). A refused delete is retried daily and pages "vault purge stuck" after a day.
+
+**Why.** The same rule the vault deletes packs by (`vault-gc-runs`): an install's word alone never deletes a locked copy; its sustained 404, longer than the restore window, does. So a compromise noticed within 35 days loses nothing, and the brake bounds what one unnoticed for longer can erase.
+
+**What it beat.**
+- **A: purges signed by the customer key.** Every purge would need the customer's offline key, which a self-service delete cannot have.
+- **C: a signed feed.** Needs a signing key in the install that a compromise holds too. Flip to C if a customer asks for signed erasure.
+- **Deleting at the marker's arrival plus 35 days alone.** A forged row would erase history.
+
+**Evidence.** [measured, native, $0] `workers/vault/tests/vault.rs`: `a_forged_or_malformed_purge_marker_deletes_nothing` (another account's marker, one out of its chain's digest sequence, one after an undecodable row, and a real one on a chain the install still serves: 80 days, nothing erased, three counted); `a_real_purge_erases_its_chain_35_days_after_the_install_retired_it` (pending to day 36 and restorable whole from the held `feed/` object; erased on day 37 with no object naming it, its neighbour whole); `a_purge_the_install_serves_again_clears_and_compaction_takes_its_chain`; `a_burst_of_purges_erases_nothing_until_the_brake_is_released` (21 chains, 80 days, nothing; a release older than the brake does nothing; erased 35 days after the release, not 34). `crates/release/src/status.rs` pages each case.
+
+**Flip.** To C on a customer's request for signed erasure; the brake's threshold on its first false trip or miss.
+
+### `vault-compact`: the vault compacts `feed/` objects past their lock into one `entries/` object per chain per run, daily, 2026-12-20
+
+**Status.** F406, the lead's ruling of 2026-12-20 (option 1 with a late split, and my refinement he approved: a pending purge holds its objects back). Built at $0 (`workers/vault/src/purge.rs`, `compact`), native tests and vaultbed; not hosted.
+
+**Decision.** Daily, and on every pass while a backlog lasts, the vault takes the oldest `feed/` and `stripped/feed/` objects stored more than 35 days ago, up to 500 objects and 32 MiB, and writes each chain's rows as one `entries/` object per contiguous run, each row framed with its SHA-256 as the feed's are. The batch is recorded in `state/vault` before its first write and marked written after its last; only then are its objects deleted, so a cut pass resumes the same batch with every write create-only and the same bytes. An object holding a chain whose purge is pending, one a backfill still defers, or one F230's strip is under way on is skipped; held objects are counted in `/status`. Erased chains' rows are left out. Compaction more than 2 days behind pages.
+
+**Why.** A `feed/` object holds many chains, so without compaction a purged chain's rows stayed in every object that ever carried it. Splitting late writes one object per chain per day's runs instead of one per chain per feed object.
+
+**What it beat.** Splitting at absorb (one `entries/` write per chain per feed object, about 240 times as many writes); a chain index with a header scan (option 2: still leaves rows in shared objects); leaving rows in `feed/` (option 3: no erasure).
+
+**Evidence.** [measured, native, $0] `a_compaction_cut_mid_batch_resumes_with_no_gap_and_no_duplicate` (cut after two of four writes: no `feed/` object deleted; the next pass finds the two written, writes two, deletes three, every row once, and a restore reads each chain from `entries/` alone); every earlier vault test passes with compaction on, F230's strip included. Cost: `scripts/cost.py` prices a read per `feed/` object and a write per chain-run a day: the vault line goes $6, $17 and $160 to $6, $17 and $164 at 50, 300 and 2,000 developers.
+
+**Flip.** If compaction's writes cost more than measured, batch more than a day; if a restore needs per-object provenance, keep the `feed/` key in each `entries/` object's metadata.
+
 ### `log-keep`: every chain but `Release` keeps `LOG_KEEP` of log, a non-repository chain toward a fold snapshot, from each family's `Archived` format on, 2026-12-19
 
 **Status.** F404, the lead's ruling of 2026-12-19 on the M8-WP10 design artifact "F404 and F406 designs", with his defaults of the same day (snapshot at the archived range's end, request rows in the snapshot only if a restore needs them, the security log filtered to 30 days). Built at $0 (`workers/site/src/logkeep.rs`). One new event per family under formats reserved in `15e83f8`: `Identity` 0x14.16, `Authz` 0x12.35, `Names` 0x10.7, `Tokens` 0x11.8, `Ids` 0x13.2, `Actions` 0x15.17, `Network` 0x21.2. No new chain, store, Durable Object class, account or outside dependency; the objects sit in the site buckets repository archives already use.

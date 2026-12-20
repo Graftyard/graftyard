@@ -41,6 +41,7 @@ mod overlay;
 pub mod packages;
 pub mod password;
 mod placement;
+pub mod purge;
 pub mod saml;
 pub mod scim;
 pub mod sealed;
@@ -79,9 +80,9 @@ pub use identity::{
     IDENTITY_FORMAT_V2, IDENTITY_FORMAT_V3, IDENTITY_FORMAT_V4, IDENTITY_FORMAT_V5, IDENTITY_FORMAT_V6,
     IDENTITY_FORMAT_V7, IDENTITY_FORMAT_V8, IDENTITY_FORMAT_V9, IDENTITY_FORMAT_V10, IDENTITY_FORMAT_V11,
     IDENTITY_FORMAT_V12, IDENTITY_FORMAT_V13, IDENTITY_FORMAT_V14, IDENTITY_FORMAT_V15, IDENTITY_FORMAT_V16,
-    IdentityCmd, IdentityErr, IdentityEvent, IdentityFold, IdentityMore, IdentityOp, IdentityOut, IdentityScratch,
-    McpGrant, McpRows, RecordAt, RestoreRemove, SessionEvent, SsoEvent, TOKEN_DESCRIPTION_MAX, ThreadId, ThreadRow,
-    TokenMeta, UserRecord, UserRows, WatchRow, admin_audit_line, key_fingerprint,
+    IDENTITY_FORMAT_V17, IdentityCmd, IdentityErr, IdentityEvent, IdentityFold, IdentityMore, IdentityOp, IdentityOut,
+    IdentityScratch, McpGrant, McpRows, RecordAt, RestoreRemove, SessionEvent, SsoEvent, TOKEN_DESCRIPTION_MAX,
+    ThreadId, ThreadRow, TokenMeta, UserRecord, UserRows, WatchRow, admin_audit_line, key_fingerprint,
 };
 pub use ids::{IdBlock, IdCursor, IdsCmd, IdsErr, IdsEvent, IdsFold, IdsScratch};
 pub use manifest::{ManifestCode, ManifestRows};
@@ -229,9 +230,13 @@ pub const AUTHZ_FORMAT_V34: Format = Format { family: 0x12, version: 34 };
 /// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
 /// yet.
 pub const AUTHZ_FORMAT_V35: Format = Format { family: 0x12, version: 35 };
-/// Reserved for F406, the account purge's scrub of an org's rows and a site admin's `{"early": true}` delete (M8-WP10,
-/// 2026-12-19): no op takes it and no member reads it until F406 lands, so `workers/site/formats.txt` does not list it
-/// yet.
+/// F406, the account purge (`crate::purge`): a site admin's `{"early": true}` on a deleted account
+/// (`AuthzOp::ExpediteDelete`, `AuthzEvent::Expedited`, which moves the tombstone's `retain_until` to the entry's
+/// time), the operator's `ScrubMember` of a purged account's member and grant rows on another chain (existing `Member`
+/// and `Grant` events), and the operator's `Purge` once the tombstone is due (`AuthzEvent::Purged`, the trailing
+/// `purge::PurgeRows` after `MemberRows`), after which `decide` refuses every op but `Purge` and the cursors. Its
+/// refusals are its own ops', which no entry before it holds, so committed history replays unchanged. Read and
+/// enabled on the same terms as version 2.
 pub const AUTHZ_FORMAT_V36: Format = Format { family: 0x12, version: 36 };
 /// F62 group 9: the `Members` consumer's `MembersCursor` on an org's chain and `SetMembership` on each member's own
 /// chain, which `/user/orgs` and `/user/repos` read. Both ops are the operator's and new, so no entry before it holds
@@ -257,8 +262,10 @@ pub const NAMES_FORMAT_V6: Format = Format { family: 0x10, version: 6 };
 /// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
 /// yet.
 pub const NAMES_FORMAT_V7: Format = Format { family: 0x10, version: 7 };
-/// Reserved for F406, the account purge's scrub of the login's account row (M8-WP10, 2026-12-19): no op takes it and no
-/// member reads it until F406 lands, so `workers/site/formats.txt` does not list it yet.
+/// F406, the account purge (`crate::purge`): the operator's `NamesOp::ScrubAccount` and `NamesEvent::Scrubbed`, which
+/// delete a purged account's login and email rows on the shard and its `Account`, `Placement` and `AccountLogin` rows,
+/// so its login is free to claim, as GHES frees a deleted user's username. Its refusals are its own op's, which no
+/// entry before it holds, so committed history replays unchanged. Read and enabled on the same terms as version 2.
 pub const NAMES_FORMAT_V8: Format = Format { family: 0x10, version: 8 };
 pub const TOKENS_FORMAT_V3: Format = Format { family: 0x11, version: 3 };
 /// AM2-WP1: `StoreWith` of a `ghu_` from `token/scoped`, which may carry `repos` and an MCP grant's `grant` and
@@ -280,6 +287,9 @@ pub const TOKENS_FORMAT_V7: Format = Format { family: 0x11, version: 7 };
 /// 2026-12-19): no op takes it and no member reads it until F404 lands, so `workers/site/formats.txt` does not list it
 /// yet.
 pub const TOKENS_FORMAT_V8: Format = Format { family: 0x11, version: 8 };
-/// Reserved for F406, the account purge's scrub of the account's token rows (M8-WP10, 2026-12-19): no op takes it and
-/// no member reads it until F406 lands, so `workers/site/formats.txt` does not list it yet.
+/// F406, the account purge (`crate::purge`): the operator's `TokensOp::ScrubAccount` and `TokensEvent::Scrubbed`,
+/// which delete a purged account's token, field and lifeboat rows on the shard (a paired `ghu_` and `ghr_` together)
+/// and move its SSH fingerprints to `ssh_removed`, so a fingerprint stays unique forever. Its refusals are its own
+/// op's, which no entry before it holds, so committed history replays unchanged. Read and enabled on the same terms as
+/// version 2.
 pub const TOKENS_FORMAT_V9: Format = Format { family: 0x11, version: 9 };

@@ -127,6 +127,29 @@ impl Audited for Tokens {
     }
 }
 
+/// Takes the per-leadership guard for member `key`: `false` while a batch of this leadership runs on it. The account
+/// purge's batch (`crate::purge`) runs under it too, so the two never run at once on one member.
+pub(crate) fn take_guard(key: &str, leadership: (u64, u64)) -> bool {
+    RUNNING.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.get(key) == Some(&leadership) {
+            return false;
+        }
+        r.insert(key.to_owned(), leadership);
+        true
+    })
+}
+
+/// Drops the guard `take_guard` took, unless a later leadership holds it.
+pub(crate) fn drop_guard(key: &str, leadership: (u64, u64)) {
+    RUNNING.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.get(key) == Some(&leadership) {
+            m.remove(key);
+        }
+    });
+}
+
 /// The leader's half, on the member's alarm.
 pub async fn on_alarm<F: Audited>(h: &Rc<Host<F>>) {
     if !enabled(&h.env) {
@@ -284,13 +307,17 @@ async fn batch(
     Err("the batch did not converge".into())
 }
 
-/// A chain's fold through its leader's `fresh` (`{"q": {"dep": true}}`), or its empty fold when no group exists.
-async fn read(env: &Env, chain: ChainId) -> std::result::Result<AuditRead, String> {
-    let record = crate::release::record_for(env, chain).await?;
+/// A chain's fold bytes through its leader's `fresh` (`{"q": {"dep": true}}`) under `record`, or `None` when no group
+/// exists. The account purge (`crate::purge`) reads its own chains under the record it joined with.
+pub(crate) async fn read_bytes(
+    env: &Env,
+    chain: ChainId,
+    record: &graftyard_types::PlacementRecord,
+) -> std::result::Result<Option<Vec<u8>>, String> {
     let site = crate::SiteEnv::read(env).map_err(|e| e.to_string())?;
     let b = graftyard_lookup::Bindings { env, sites: &site.sites };
     let q = json!({ "q": { "dep": true } }).to_string();
-    let bytes = match graftyard_lookup::call_opt(&b, chain, &record, "/read", q.as_bytes()).await? {
+    Ok(match graftyard_lookup::call_opt(&b, chain, record, "/read", q.as_bytes()).await? {
         Some((v, _, _)) => Some(
             v.get("value")
                 .and_then(Value::as_str)
@@ -298,7 +325,13 @@ async fn read(env: &Env, chain: ChainId) -> std::result::Result<AuditRead, Strin
                 .ok_or_else(|| format!("{chain}: no fold in {v}"))?,
         ),
         None => None,
-    };
+    })
+}
+
+/// A chain's fold through its leader's `fresh` (`{"q": {"dep": true}}`), or its empty fold when no group exists.
+async fn read(env: &Env, chain: ChainId) -> std::result::Result<AuditRead, String> {
+    let record = crate::release::record_for(env, chain).await?;
+    let bytes = read_bytes(env, chain, &record).await?;
     let e = |x: codec::CodecError| format!("{chain}: {x}");
     Ok(match (chain, bytes) {
         (ChainId::Names(s), None) => AuditRead::Names(id::NamesFold::new(s)),
@@ -645,7 +678,7 @@ async fn repo_commit_as(
 
 /// Commits a step under a request id derived from it, so a batch run twice answers the second from the first's
 /// `request` row. `Ok(true)` when the leader refused it.
-async fn submit(env: &Env, step: Step) -> std::result::Result<bool, String> {
+pub(crate) async fn submit(env: &Env, step: Step) -> std::result::Result<bool, String> {
     let (chain, cmd) = match &step {
         Step::Repo(r, s) => return repo_step(env, *r, s).await,
         Step::Network(n, s) => return network_step(env, *n, s).await,
@@ -671,7 +704,7 @@ async fn submit(env: &Env, step: Step) -> std::result::Result<bool, String> {
 
 /// A step's request id: the tag `0x4155` ("AU") in the top 16 bits, which no edge-minted id has before the year
 /// 10889, then 112 bits of SHA-256 over the chain and the command.
-fn request_id(chain: ChainId, cmd: &Value) -> RequestId {
+pub(crate) fn request_id(chain: ChainId, cmd: &Value) -> RequestId {
     use sha2::Digest as _;
     let h = sha2::Sha256::new().chain_update(chain.to_string()).chain_update(cmd.to_string()).finalize();
     let low = u128::from_be_bytes(h[..16].try_into().expect("16 bytes")) & ((1u128 << 112) - 1);

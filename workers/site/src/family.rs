@@ -110,7 +110,8 @@ pub trait Family: 'static {
         &[]
     }
     /// Whether a purge may retire this member (`graftyard_git::purge`): only a repository chain whose fold holds the
-    /// `Deleted` tombstone, or its metadata child, which holds no core tier and is purged on its parent's.
+    /// `Deleted` tombstone, or its metadata child, which holds no core tier and is purged on its parent's; and (F406) an
+    /// account's `Identity` or `Authz` chain whose fold holds `Purged`.
     fn purgeable(_fold: &Self::Fold) -> bool {
         false
     }
@@ -2028,6 +2029,8 @@ impl Family for Names {
             id::NAMES_FORMAT_V6,
             // F404's `Archived` (`crate::logkeep`), which a leader records only once `FormatsEnable` enabled it.
             id::NAMES_FORMAT_V7,
+            // F406's `ScrubAccount`, which only the account purge sends, once the view enabled it (`crate::purge`).
+            id::NAMES_FORMAT_V8,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`).
@@ -2164,6 +2167,8 @@ impl Family for Tokens {
             id::TOKENS_FORMAT_V7,
             // F404's `Archived` (`crate::logkeep`), likewise.
             id::TOKENS_FORMAT_V8,
+            // F406's `ScrubAccount`, which only the account purge sends, once the view enabled it (`crate::purge`).
+            id::TOKENS_FORMAT_V9,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`).
@@ -2317,6 +2322,9 @@ impl Family for Authz {
             id::AUTHZ_FORMAT_V34,
             // F404's `Archived` (`crate::logkeep`), which a leader records only once `FormatsEnable` enabled it.
             id::AUTHZ_FORMAT_V35,
+            // F406's `ExpediteDelete`, which the edge sends only once `FormatsEnable` enabled it, and the account
+            // purge's `ScrubMember` and `Purge`, which run only once the view enabled it (`crate::purge`).
+            id::AUTHZ_FORMAT_V36,
             // F62 group 9's `Members` consumer, which runs only once the view enabled it (`crate::members`).
             id::AUTHZ_FORMAT_V37,
         ]
@@ -2331,6 +2339,15 @@ impl Family for Authz {
         crate::audit::on_alarm(host).await;
         crate::logkeep::on_alarm(host);
         crate::members::on_alarm(host).await;
+        crate::purge::on_alarm(host).await;
+    }
+    /// F406: a purge due now (`crate::purge`) is leader-only work, so a quiet chain's members elect a leader for it.
+    fn needs_leader(host: &std::rc::Rc<crate::host::Host<Self>>) -> bool {
+        crate::purge::needs_leader(host)
+    }
+    /// F406: a purged account's members may be retired (`graftyard_identity::purge`, `/purge_retire`).
+    fn purgeable(fold: &id::AuthzFold) -> bool {
+        id::AuthzRead::purged(fold)
     }
     /// `/finish`, the in-band first attempt at what a commit point just left owed (`crate::audit::finish_now`).
     fn route_paths() -> &'static [&'static str] {
@@ -2462,6 +2479,8 @@ impl Family for Identity {
             id::IDENTITY_FORMAT_V15,
             // F404's `Archived` (`crate::logkeep`), which a leader records only once `FormatsEnable` enabled it.
             id::IDENTITY_FORMAT_V16,
+            // F406's `Purge`, which only the account purge sends, once the view enabled it (`crate::purge`).
+            id::IDENTITY_FORMAT_V17,
         ]
     }
     /// A leader's alarm right after it applies entries runs the `Counts` consumer (`crate::activity`).
@@ -2471,6 +2490,10 @@ impl Family for Identity {
     async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::activity::counts_on_alarm(host).await;
         crate::logkeep::on_alarm(host);
+    }
+    /// F406: a purged account's members may be retired (`graftyard_identity::purge`, `/purge_retire`).
+    fn purgeable(fold: &id::IdentityFold) -> bool {
+        fold.purged()
     }
     fn route_paths() -> &'static [&'static str] {
         &["/inbox"]
@@ -2769,6 +2792,31 @@ impl Family for Ids {
 mod tests {
     use super::{Authz, Family, Identity, Ids, Names, Network, Repo, Tokens};
     use graftyard_raft::Format;
+
+    /// F406: an account's `Identity` and `Authz` members answer `purgeable`, which `/purge_retire` and the purge's gate
+    /// read, only once their own fold holds `Purged`; a deleted account's not yet purged stay unretirable.
+    #[test]
+    fn an_account_chain_is_purgeable_only_once_purged() {
+        use graftyard_identity::{AccountKind, AuthzEvent, AuthzFold, IdentityEvent, IdentityFold};
+        use graftyard_raft::Fold as _;
+        use graftyard_types::{AccountId, DbId, Timestamp};
+        let owner = AccountId(DbId(7));
+        let mut a = AuthzFold::new(owner);
+        a.apply(&AuthzEvent::Opened { kind: AccountKind::User, enterprise: None });
+        a.apply(&AuthzEvent::Deleted {
+            retain_until: Timestamp(1),
+            actor: owner,
+            suspended: false,
+            reason: "r".into(),
+        });
+        assert!(!Authz::purgeable(&a), "deleted, not purged");
+        a.apply(&AuthzEvent::Purged { account: owner });
+        assert!(Authz::purgeable(&a));
+        let mut i = IdentityFold::new(owner);
+        assert!(!Identity::purgeable(&i));
+        i.apply(&IdentityEvent::Purged { account: owner });
+        assert!(Identity::purgeable(&i));
+    }
 
     /// F251: `{"solo": site}` names every owner whose record is `Solo` on that site, and none whose record is `Solo`
     /// elsewhere, `Tri` with the site among its three, or moving with a `Solo` record behind it.

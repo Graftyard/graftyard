@@ -304,6 +304,18 @@ mode.
   (also `owner:<id>` or `repo:<id>`).
 - The vault account's token can remove the lock rules and delete every object. Keep it away from the install's
   operators.
+- **Account purges reach the vault 35 days late.** The vault erases a purged account's chains only after the install
+  has answered 404 for them for 35 days, and compacts its `feed/` objects into per-chain `entries/` objects once their
+  lock ends (`decisions/DECISIONS.md`, "`vault-purge`", "`vault-compact`"). More than 20 purges in a week (or 5% of the
+  chains it holds) stop every erasure and page `vault purge brake`. If the purges are real, the customer releases it
+  with the vault account's token:
+
+  ```
+  CLOUDFLARE_VAULT_API_TOKEN=... graftyard vault purge --account <vault account> --bucket <vault bucket> --release-brake
+  ```
+
+  Each paused purge then waits its own 35 days. If they are not real, do not release it: treat the install as
+  compromised and restore from the vault (below).
 
 ## The lifeboat
 
@@ -356,9 +368,21 @@ Changing a restore path's code runs `bash tests/restorebed/run.sh` first (`AGENT
 | Put back refs as they were at a time | `graftyard admin repo-restore <owner/name> --refs refs/heads/main --to <time> --reason <why> --key customer.key [--token-file <file>]` |
 | Reset a repository's whole content to a time | `graftyard admin repo-reset <owner/name> --to <time> --reason <why> --key customer.key [--token-file <file>]` |
 | Bring back a deleted repository or account before its retention ends | `graftyard admin undelete <owner/name or login> --reason <why> --edge https://<host> --token-file <site admin token>` |
+| Delete an account (kept 90 days, then purged) | `curl -X DELETE -H "authorization: Bearer $(cat <site admin token>)" -d '{"reason": "<why>"}' https://<host>/api/graftyard/v1/admin/accounts/<login>` |
+| Purge a deleted account now (an erasure request) | The same `DELETE` with `{"reason": "<why>", "early": true}`. Needs Authz format 0x12.36 enabled; 503 until then |
+| Purge a deleted repository before its 90 days | `curl -X POST -H "authorization: Bearer $(cat <site admin token>)" -d '{"early": true}' https://<host>/api/graftyard/v1/admin/repos/<id>/purge` |
 | Delete packs no chain names | `graftyard packs orphans <network ids> --edge https://<host> --token <export token file>`; rerun with `--delete --expect orphans.json` |
 
 `graft-ops` carries out `repo-restore` and `repo-reset`; a refusal pages.
+
+**Purges run themselves.** Once a site day enables Authz 0x12.36, Identity 0x14.17, Names 0x10.8 and Tokens 0x11.9
+(`release enable-formats` with that release's `formats.txt`), the leader of each deleted account's `Authz` chain purges
+it when its retention ends: 14 days after a person deletes their own account, 90 after a site admin does, or at once
+after `"early": true`. It purges the account's repositories, removes its memberships, tokens, keys and login rows,
+retires its two chains and deletes their archives and Actions files. Its issues and comments stay, shown as `ghost`,
+and its login becomes free. A deleted repository is purged the same way when its 90 days end. Undelete works only until
+the purge runs. The vault erases the account 35 days later, and each lifeboat when it next reads the feed
+(`decisions/DECISIONS.md`, "`account-purge`").
 
 ## Paging and alerts
 
