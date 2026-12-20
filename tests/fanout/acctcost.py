@@ -59,7 +59,21 @@ for x in r["d"]:
     add("do_requests", x["dimensions"]["scriptName"], x["sum"]["requests"] * 0.15 / 1e6)
 for x in r["w"]:
     add("workers", x["dimensions"]["scriptName"], x["sum"]["requests"] * 0.30 / 1e6 + x["sum"]["cpuTimeUs"] / 1000 * 0.02 / 1e6)
-out = {"from": a, "to": b, **{k: round(x, 2) for k, x in usd.items()}, "usd": round(sum(usd.values()), 2)}
+# A deleted install's rows leave the meter, its past included, so `tests/fanout/spendledger.py`'s records of torn-down
+# prefixes add back what the meter no longer names (`ledger`, in `usd`, and in `prefix_usd` for its own prefix).
+# LEDGER=0 reads the meter alone; a failed ledger read adds nothing and says so.
+ledger = {}
+if os.environ.get("LEDGER") != "0":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import spendledger
+        ledger = spendledger.added(a, b, lambda p: sum(x for k, x in who.items() if k.startswith(p)))
+    except Exception as e:
+        print(f"spend ledger unread: {e}", file=sys.stderr)
+for p, x in ledger.items():
+    who[p + "(ledger)"] += x
+out = {"from": a, "to": b, **{k: round(x, 2) for k, x in usd.items()},
+       "usd": round(sum(usd.values()) + sum(ledger.values()), 2), "ledger_usd": round(sum(ledger.values()), 2)}
 # PREFIX=graft-m1: also the cost of the scripts and container applications whose names start with it, Durable Object
 # requests counted under their script, for a run stop counted on one install's scripts while other installs run.
 if os.environ.get("PREFIX"):

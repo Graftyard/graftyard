@@ -3,7 +3,8 @@
 # operator's 2026-11-16 budget rule the meter is the whole account (tests/fanout/acctcost.py from ACCT_FROM), not one
 # install: per-install meters missed most of a $2,328 bill. Appends `cost {...}` and the phase to the status file, and
 # exits 1 once the account's spend since ACCT_FROM plus NEXT_USD (the next phase's expected cost, default 0) reaches
-# STOP_USD, or the run's own spend since RUN_FROM (default ACCT_FROM) plus NEXT_USD reaches RUN_STOP_USD.
+# STOP_USD, or the run's own spend since RUN_FROM (default ACCT_FROM) plus NEXT_USD reaches RUN_STOP_USD. Both reads
+# include torn-down installs' spend from tests/fanout/spendledger.py, which the meter forgets once they are deleted.
 #   ST=<status file> ACCT_FROM=2026-11-16T20:30:00Z STOP_USD=120 [RUN_FROM=<iso> RUN_STOP_USD=25 RUN_PREFIX=graft-m3f] [NEXT_USD=1]
 #     bash tests/fanout/costok.sh <phase>
 set -uo pipefail

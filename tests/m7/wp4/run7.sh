@@ -91,7 +91,8 @@ spend() {
 }
 # ACCT_STOP (M8-WP6's Part 2, whose $200 prefix stop sits above the account's $180 a UTC day): the whole account's
 # spend since this UTC day's midnight, read beside the prefix's; over ACCT_STOP stops the row as STOP does. A failed
-# read stops nothing (the prefix read still holds).
+# read stops nothing (the prefix read still holds). The read includes torn-down installs' spend from the spend ledger
+# (tests/fanout/spendledger.py), which `down` writes and the meter forgets.
 acct_over() {
   [ -n "${ACCT_STOP:-}" ] && [ "${STUB:-}" != 1 ] || return 1
   local a; a=$(timeout 110 python3 tests/fanout/acctcost.py "$(date -u +%FT00:00:00Z)" 2>/dev/null | head -1 | jq -r '.usd // empty' 2>/dev/null)
@@ -423,6 +424,10 @@ down)
   # The prefix's spend by script and application, while the meter still names them (M8-WP6's line-by-line bill).
   [ "${STUB:-}" = 1 ] || [ ! -f "$K/start.iso" ] || BY=1 PREFIX=$P- timeout 110 python3 tests/fanout/acctcost.py "$(cat "$K/start.iso")" 2>/dev/null |
     grep '^{"by"' >>"$K/row/by.jsonl" || echo "by-component read failed"
+  # The meter forgets the prefix once it is deleted, its past included: the ledger keeps its spend for costok.sh's and
+  # ACCT_STOP's account reads (acctcost.py adds it back), from the readings above.
+  [ "${STUB:-}" = 1 ] || [ ! -f "$K/row/spend.jsonl" ] || timeout 60 python3 tests/fanout/spendledger.py put "$P-" "$K/row/spend.jsonl" ||
+    echo "spend ledger write failed"
   queues() { api "/queues?per_page=1000" | jq -r --arg p "$P-" '.result[]? | select(.queue_name | startswith($p)) | .queue_id'; }
   for q in $(queues); do for c in $(api "/queues/$q/consumers" | jq -r '.result[]?.consumer_id'); do
     echo "consumer $c: $(api "/queues/$q/consumers/$c" -X DELETE | jq -c .success)"; done; done
