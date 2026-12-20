@@ -791,6 +791,9 @@ pub enum TokensEvent {
     LifeboatRevoked {
         hash: [u8; 32],
     },
+    /// F404 (format 0x11.8): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
+    /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
+    Archived(graftyard_fold::LogArchived),
 }
 
 fn token_fields(e: &mut Enc, f: &TokenFields) {
@@ -917,6 +920,10 @@ impl Record for TokensEvent {
                 e.u64(scopes.0);
                 e.option(expires.as_ref(), |e, t| enc::at(e, *t));
                 token_fields(&mut e, fields);
+            }
+            TokensEvent::Archived(a) => {
+                e.u8(14);
+                a.encode(e.0);
             }
         }
     }
@@ -1135,6 +1142,8 @@ fn write(ev: &TokensEvent, t: &mut impl Table<[u8; 32], TokenRow>, m: &mut impl 
         }
         // The fold's own field (`TokensFold::apply`); `decide` never reads it from a scratch view.
         TokensEvent::AuditCursor { .. } => {}
+        // F404: kept beside the log (`archive_keys`), not in the fold.
+        TokensEvent::Archived(_) => {}
     }
 }
 
@@ -1180,7 +1189,8 @@ fn shard_of_event(ev: &TokensEvent) -> Option<TokenShard> {
         TokensEvent::Revoked { .. }
         | TokensEvent::CodeApproved { .. }
         | TokensEvent::CodeUsed { .. }
-        | TokensEvent::AuditCursor { .. } => None,
+        | TokensEvent::AuditCursor { .. }
+        | TokensEvent::Archived(_) => None,
     }
 }
 
@@ -1192,6 +1202,9 @@ impl Scratch for TokensScratch<'_> {
     /// A hash or fingerprint is stored once, ever, and only on its own shard; an SSH fingerprint has one owner; a
     /// code is used once, only before it lapses, and a user code is approved once.
     fn check(&self, ev: &TokensEvent) -> Result<(), Box<str>> {
+        if let TokensEvent::Archived(a) = ev {
+            return a.check();
+        }
         if let (Some(want), Some(have)) = (shard_of_event(ev), self.fold.shard)
             && want != have
         {

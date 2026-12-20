@@ -72,6 +72,62 @@ pub fn decode_archive_some(buf: &[u8]) -> (Vec<&[u8]>, usize, Option<usize>) {
     (out, at, need)
 }
 
+/// F404: a non-repository chain's `Archived` (`decisions/DECISIONS.md`, "`log-keep`"), which each blob-fold family
+/// carries as its own event variant. The fold keeps nothing of it, so no fold's bytes change: every member keeps the
+/// committed ones in its `log_snapshots` and `archive_keys` tables instead (`workers/site/src/logkeep.rs`).
+/// - `Snapshot`: the group fold as of entry `to`, in the object `R2Key::Snapshot { chain, tier: Core, from: 0, to,
+///   digest }`: `codec::to_bytes` of `(to_at, config, id_block, fold bytes)`, put create-only in two buckets first.
+/// - `Range`: entries `from..=to` in the archive object `R2Key::Archive { chain, from, to, digest }`, as a
+///   repository's archive object holds them, likewise put first, on the way to the committed snapshot at `snapshot`.
+///   Members truncate their stored log below `to` only through the range that ends at its snapshot, once they can HEAD
+///   its key in two buckets, so a member whose next entry is gone installs that snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum LogArchived {
+    Snapshot {
+        chain: graftyard_types::ChainId,
+        to: graftyard_types::Index,
+        to_at: graftyard_types::Timestamp,
+        digest: graftyard_types::Digest,
+    },
+    Range {
+        chain: graftyard_types::ChainId,
+        from: graftyard_types::Index,
+        to: graftyard_types::Index,
+        from_at: graftyard_types::Timestamp,
+        to_at: graftyard_types::Timestamp,
+        digest: graftyard_types::Digest,
+        snapshot: graftyard_types::Index,
+    },
+}
+
+impl LogArchived {
+    /// A follower's check, the only refusal the event adds: a snapshot of an entry, or a range of at least one entry
+    /// whose times do not run backwards and that ends at or below its snapshot. Which range comes next is the leader's
+    /// choice from the rows every member keeps alike, and a member truncates only through the range that ends at its
+    /// snapshot, so a range out of order truncates nothing it should not.
+    pub fn check(&self) -> Result<(), Box<str>> {
+        match self {
+            LogArchived::Snapshot { to, .. } if to.0 == 0 => Err("a snapshot of no entry".into()),
+            LogArchived::Range { from, to, from_at, to_at, snapshot, .. }
+                if from.0 == 0 || to < from || to_at < from_at || to > snapshot =>
+            {
+                Err(format!("archived {from:?}..={to:?} toward {snapshot:?} is not a range of entries").into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether members truncate their stored log below this range's `to`: only a range that ends at its snapshot.
+    pub fn truncates(&self) -> bool {
+        matches!(self, LogArchived::Range { to, snapshot, .. } if to == snapshot)
+    }
+
+    /// The canonical bytes a family's `Record::encode` writes after the variant's tag.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        crate::canon::write(out, self);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

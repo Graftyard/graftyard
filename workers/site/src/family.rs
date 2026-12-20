@@ -29,6 +29,11 @@ pub struct ArchivedRange {
     pub from: u64,
     pub to: u64,
     pub to_at: u64,
+    /// F404: a kept family's fold snapshot at `to` (`crate::logkeep`), which members list in `log_snapshots`, not
+    /// `archive_keys`.
+    pub snapshot: bool,
+    /// Whether members truncate their stored log below `to` once the key is in two buckets.
+    pub truncate: bool,
 }
 pub type Out<F> = <<F as Family>::C as Command>::Out;
 pub type Err<F> = <<F as Family>::C as Command>::Err;
@@ -271,8 +276,8 @@ pub trait Family: 'static {
     {
         true
     }
-    /// `Write::Install`'s statements that make the loaded tables the member's fold.
-    fn install_stmts(_stmts: &mut Vec<Stmt>) {}
+    /// `Write::Install`'s statements that make the loaded tables, or the installed `fold`, the member's fold.
+    fn install_stmts(_fold: &Self::Fold, _stmts: &mut Vec<Stmt>) {}
     /// Family fields of a log entry on the harness's `/log` and the shard's `/entries`.
     fn entry_json(_e: &raft::LogEntry<Self::Ev>) -> serde_json::Map<String, Value> {
         serde_json::Map::new()
@@ -1713,7 +1718,14 @@ impl Family for Repo {
         evs.iter()
             .filter_map(|ev| match ev {
                 git::repo::RepoEvent::Archived(a) if matches!(a.key, git::R2Key::Archive { .. }) => {
-                    Some(ArchivedRange { key: a.key.to_string(), from: a.from.0, to: a.to.0, to_at: a.to_at.0 })
+                    Some(ArchivedRange {
+                        key: a.key.to_string(),
+                        from: a.from.0,
+                        to: a.to.0,
+                        to_at: a.to_at.0,
+                        snapshot: false,
+                        truncate: true,
+                    })
                 }
                 _ => None,
             })
@@ -1748,7 +1760,7 @@ impl Family for Repo {
     fn may_lead(host: &std::rc::Rc<crate::host::Host<Self>>) -> bool {
         !crate::load::meta_dropped(&host.state.storage().sql())
     }
-    fn install_stmts(stmts: &mut Vec<Stmt>) {
+    fn install_stmts(_fold: &git::repo::RepoFold, stmts: &mut Vec<Stmt>) {
         crate::load::install_stmts(stmts);
     }
     /// What the shard's `ChainLog` and the BF-16/17 drivers read: the packs the entry names, its ref updates, and
@@ -1998,6 +2010,8 @@ impl Family for Names {
     type Fold = id::NamesFold;
     type C = id::NamesCmd;
 
+    crate::logkeep::kept_family!();
+
     /// Format 3 is the `Audit` cursor's, written only by this release's own consumer once `GRAFTYARD_AUDIT` is set.
     /// Format 4 is a fork's `RepoOwner` row with its network (AM3-WP2a), sent only once `FormatsEnable` enabled it.
     /// Format 5 is a claim of a login F325 reserves (`saml`, `sso`), which `decide` refuses; format 6 is a claim of
@@ -2010,6 +2024,8 @@ impl Family for Names {
             id::NAMES_FORMAT_V4,
             id::NAMES_FORMAT_V5,
             id::NAMES_FORMAT_V6,
+            // F404's `Archived` (`crate::logkeep`), which a leader records only once `FormatsEnable` enabled it.
+            id::NAMES_FORMAT_V7,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`).
@@ -2018,6 +2034,7 @@ impl Family for Names {
     }
     async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::audit::on_alarm(host).await;
+        crate::logkeep::on_alarm(host);
     }
     fn new_fold(_sql: &SqlStorage, join: &Join) -> id::NamesFold {
         match join.chain {
@@ -2128,6 +2145,8 @@ impl Family for Tokens {
     type Fold = id::TokensFold;
     type C = id::TokensCmd;
 
+    crate::logkeep::kept_family!();
+
     /// Format 3 is the `Audit` cursor's, as for `Names`. Format 4 is `token/scoped`'s narrowed `ghu_` (AM2-WP1), 5
     /// the lifeboat enroll that revokes the account's earlier lifeboat tokens (M6-WP3), and 6 a token or code stored
     /// with named classic scopes (M7-WP16).
@@ -2141,6 +2160,8 @@ impl Family for Tokens {
             id::TOKENS_FORMAT_V6,
             // M7-WP14's SAML assertion replay row, which the edge sends only once `FormatsEnable` enabled it.
             id::TOKENS_FORMAT_V7,
+            // F404's `Archived` (`crate::logkeep`), likewise.
+            id::TOKENS_FORMAT_V8,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`).
@@ -2149,6 +2170,7 @@ impl Family for Tokens {
     }
     async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::audit::on_alarm(host).await;
+        crate::logkeep::on_alarm(host);
     }
     fn new_fold(_sql: &SqlStorage, join: &Join) -> id::TokensFold {
         match join.chain {
@@ -2231,6 +2253,8 @@ impl Family for Authz {
     type Fold = id::AuthzFold;
     type C = id::AuthzCmd;
 
+    crate::logkeep::kept_family!();
+
     fn reads() -> Vec<Format> {
         // 0x12.3 is AM1-WP2's `AgentApp` and `OrgAgents` ops, which the edge sends only once `FormatsEnable` enabled it;
         // 0x12.4 the `Audit` cursor's, written only by this release's own consumer once `GRAFTYARD_AUDIT` is set;
@@ -2289,6 +2313,8 @@ impl Family for Authz {
             id::AUTHZ_FORMAT_V33,
             // F62 group 7's `InstallApp`, which the edge sends only once `FormatsEnable` enabled it.
             id::AUTHZ_FORMAT_V34,
+            // F404's `Archived` (`crate::logkeep`), which a leader records only once `FormatsEnable` enabled it.
+            id::AUTHZ_FORMAT_V35,
         ]
     }
     /// A leader's alarm a minute after it applies entries runs the `Audit` consumer (`crate::audit`): a transfer's
@@ -2298,6 +2324,7 @@ impl Family for Authz {
     }
     async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::audit::on_alarm(host).await;
+        crate::logkeep::on_alarm(host);
     }
     /// `/finish`, the in-band first attempt at what a commit point just left owed (`crate::audit::finish_now`).
     fn route_paths() -> &'static [&'static str] {
@@ -2394,6 +2421,8 @@ impl Family for Identity {
     type Fold = id::IdentityFold;
     type C = id::IdentityCmd;
 
+    crate::logkeep::kept_family!();
+
     /// 0x14.2 is `AddKey` with its `KeyText` (BF-35), read on the same terms as every M3 format: the edge sends it only
     /// once `FormatsEnable` enabled it. 0x14.3 is M4-WP2's `SetRecord` and the `Counts` consumer's `CountsCursor`, on
     /// the same terms: the edge sends `SetRecord` only once 0x14.3 is enabled, and the consumer runs only under
@@ -2425,6 +2454,8 @@ impl Family for Identity {
             id::IDENTITY_FORMAT_V14,
             // F62's `ListToken`, likewise.
             id::IDENTITY_FORMAT_V15,
+            // F404's `Archived` (`crate::logkeep`), which a leader records only once `FormatsEnable` enabled it.
+            id::IDENTITY_FORMAT_V16,
         ]
     }
     /// A leader's alarm right after it applies entries runs the `Counts` consumer (`crate::activity`).
@@ -2433,6 +2464,7 @@ impl Family for Identity {
     }
     async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
         crate::activity::counts_on_alarm(host).await;
+        crate::logkeep::on_alarm(host);
     }
     fn route_paths() -> &'static [&'static str] {
         &["/inbox"]
@@ -2542,14 +2574,93 @@ impl Family for Identity {
 /// fork's commit point; `{"forks": parent}` lists a repository's direct forks for `GET /forks`, and `{}` the count.
 pub struct Network;
 
+impl crate::logkeep::Kept for Names {
+    const FORMAT: Format = id::NAMES_FORMAT_V7;
+    fn wrap(a: graftyard_fold::LogArchived) -> id::NamesEvent {
+        id::NamesEvent::Archived(a)
+    }
+    fn unwrap(ev: &id::NamesEvent) -> Option<&graftyard_fold::LogArchived> {
+        if let id::NamesEvent::Archived(a) = ev { Some(a) } else { None }
+    }
+    fn floor(_env: &worker::Env, f: &id::NamesFold) -> Option<raft::Index> {
+        Some(f.audit_cursor())
+    }
+}
+
+impl crate::logkeep::Kept for Tokens {
+    const FORMAT: Format = id::TOKENS_FORMAT_V8;
+    fn wrap(a: graftyard_fold::LogArchived) -> id::TokensEvent {
+        id::TokensEvent::Archived(a)
+    }
+    fn unwrap(ev: &id::TokensEvent) -> Option<&graftyard_fold::LogArchived> {
+        if let id::TokensEvent::Archived(a) = ev { Some(a) } else { None }
+    }
+    fn floor(_env: &worker::Env, f: &id::TokensFold) -> Option<raft::Index> {
+        Some(f.audit_cursor())
+    }
+}
+
+impl crate::logkeep::Kept for Authz {
+    const FORMAT: Format = id::AUTHZ_FORMAT_V35;
+    fn wrap(a: graftyard_fold::LogArchived) -> id::AuthzEvent {
+        id::AuthzEvent::Archived(a)
+    }
+    fn unwrap(ev: &id::AuthzEvent) -> Option<&graftyard_fold::LogArchived> {
+        if let id::AuthzEvent::Archived(a) = ev { Some(a) } else { None }
+    }
+    fn floor(_env: &worker::Env, f: &id::AuthzFold) -> Option<raft::Index> {
+        Some(f.audit_cursor())
+    }
+}
+
+impl crate::logkeep::Kept for Identity {
+    const FORMAT: Format = id::IDENTITY_FORMAT_V16;
+    fn wrap(a: graftyard_fold::LogArchived) -> id::IdentityEvent {
+        id::IdentityEvent::Archived(a)
+    }
+    fn unwrap(ev: &id::IdentityEvent) -> Option<&graftyard_fold::LogArchived> {
+        if let id::IdentityEvent::Archived(a) = ev { Some(a) } else { None }
+    }
+    /// The `Counts` consumer's cursor, whether or not it runs here: a consumer enabled later reads on from it.
+    fn floor(_env: &worker::Env, f: &id::IdentityFold) -> Option<raft::Index> {
+        Some(f.user().counts_cursor)
+    }
+}
+
+impl crate::logkeep::Kept for Network {
+    const FORMAT: Format = git::network::NETWORK_FORMAT_ARCHIVED;
+    fn wrap(a: graftyard_fold::LogArchived) -> git::network::NetworkEvent {
+        git::network::NetworkEvent::Archived(a)
+    }
+    fn unwrap(ev: &git::network::NetworkEvent) -> Option<&graftyard_fold::LogArchived> {
+        if let git::network::NetworkEvent::Archived(a) = ev { Some(a) } else { None }
+    }
+}
+
+impl crate::logkeep::Kept for Ids {
+    const FORMAT: Format = id::IDS_FORMAT_V2;
+    fn wrap(a: graftyard_fold::LogArchived) -> id::IdsEvent {
+        id::IdsEvent::Archived(a)
+    }
+    fn unwrap(ev: &id::IdsEvent) -> Option<&graftyard_fold::LogArchived> {
+        if let id::IdsEvent::Archived(a) = ev { Some(a) } else { None }
+    }
+}
+
 impl Family for Network {
     type Ev = git::network::NetworkEvent;
     type Fold = git::network::NetworkFold;
     type C = git::network::NetworkCmd;
 
+    crate::logkeep::kept_family!();
+    /// F404: a leader's alarm keeps `LOG_KEEP` of log (`crate::logkeep`).
+    async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
+        crate::logkeep::on_alarm(host);
+    }
+
     /// 0x21.1, the family's first format: the finisher sends it only once `FormatsEnable` enabled it.
     fn reads() -> Vec<Format> {
-        vec![git::network::NETWORK_FORMAT]
+        vec![git::network::NETWORK_FORMAT, git::network::NETWORK_FORMAT_ARCHIVED]
     }
     fn new_fold(_sql: &SqlStorage, join: &Join) -> git::network::NetworkFold {
         match join.chain {
@@ -2604,8 +2715,14 @@ impl Family for Ids {
     type Fold = id::IdsFold;
     type C = id::IdsCmd;
 
+    crate::logkeep::kept_family!();
+    /// F404: a leader's alarm keeps `LOG_KEEP` of log (`crate::logkeep`).
+    async fn on_alarm(host: &std::rc::Rc<crate::host::Host<Self>>) {
+        crate::logkeep::on_alarm(host);
+    }
+
     fn reads() -> Vec<Format> {
-        vec![id::IDS_FORMAT]
+        vec![id::IDS_FORMAT, id::IDS_FORMAT_V2]
     }
     /// The install's or managed cell's cell bits, `GRAFTYARD_CELL` on its site scripts (0 when unset). Each managed
     /// cell and the front lease from their own bits, so the front routes an id by them (`graftyard_wire::cell`).

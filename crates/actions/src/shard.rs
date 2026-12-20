@@ -403,6 +403,9 @@ pub enum ActionsEvent {
         user: AccountId,
         comment: Box<str>,
     },
+    /// F404 (format 0x15.17): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
+    /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
+    Archived(graftyard_fold::LogArchived),
 }
 
 impl Record for ActionsEvent {
@@ -723,6 +726,8 @@ fn apply_event(t: &mut impl Tables, ev: &ActionsEvent, at: Timestamp) {
                 }
             }
         }
+        // F404: kept beside the log (`archive_keys`), not in the fold.
+        ActionsEvent::Archived(_) => {}
     }
 }
 
@@ -1230,6 +1235,7 @@ impl Scratch for ActionsScratch<'_> {
     /// is a legal transition at the entry's time, and a run is new.
     fn check(&self, ev: &ActionsEvent) -> Result<(), Box<str>> {
         match ev {
+            ActionsEvent::Archived(a) => a.check(),
             ActionsEvent::Job { job, version, event } => {
                 let j = self.job(*job).ok_or("no such job")?;
                 if j.version != *version {

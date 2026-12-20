@@ -8,7 +8,8 @@
 //!   learner (`graftyard_lookup::log_rows`, never the leader, so the page costs the leader nothing), and names each
 //!   event with GHES 3.22's security-log action (`action`). No new event or format: history committed before this
 //!   change shows too.
-//! - **Not shown.** Entries a member archived (past `graftyard_fold::LOG_KEEP`, 30 days) and anything no event
+//! - **Not shown.** Entries older than `graftyard_fold::LOG_KEEP` (30 days), which members archive (F404,
+//!   `workers/site/src/logkeep.rs`) and the page drops whether or not they still store them, and anything no event
 //!   records: a wrong password commits nothing, so there is no `user.failed_login`, and no request's address or
 //!   country is kept, so `ip` and `location` are empty.
 
@@ -46,7 +47,7 @@ pub(crate) async fn serve(c: &Ctx<'_>, req: &Request) -> Result<Reply> {
     let q = req.url()?.query_pairs().find(|(k, _)| k == "q").map(|(_, v)| v.into_owned()).unwrap_or_default();
     let login = crate::ident::login(c, me).await.unwrap_or_default();
     Ok(match Box::pin(entries(c, me)).await {
-        Ok(es) => Reply::json(200, Value::Array(filter(log(&login, &es), &q))),
+        Ok(es) => Reply::json(200, Value::Array(filter(log(&login, &recent(es, crate::now())), &q))),
         Err(r) => r,
     })
 }
@@ -83,6 +84,13 @@ async fn entries(c: &Ctx<'_>, me: AccountId) -> std::result::Result<Vec<LogEntry
         }
     }
     Ok(out)
+}
+
+/// The entries of the last `LOG_KEEP` at `now`: what the privacy policy says the page shows.
+pub fn recent(mut es: Vec<LogEntry<IdentityEvent>>, now: graftyard_types::Timestamp) -> Vec<LogEntry<IdentityEvent>> {
+    let keep = graftyard_fold::LOG_KEEP.as_millis() as u64;
+    es.retain(|e| e.at.0.saturating_add(keep) >= now.0);
+    es
 }
 
 /// The page's rows for `entries` (oldest first), newest first: each event GHES 3.22's security log names, at its
@@ -403,5 +411,15 @@ mod tests {
         assert_eq!(actions("action:user. PASSWORD"), ["user.login"]);
         assert_eq!(actions("ci"), ["oauth_access.create"]);
         assert_eq!(actions(""), ["user.login", "oauth_access.create", "user.logout"]);
+    }
+
+    /// F404: the page shows the last `LOG_KEEP`, both sides of the boundary, whatever the members still store.
+    #[test]
+    fn the_page_keeps_the_last_thirty_days() {
+        const DAY: u64 = 86_400_000;
+        let now = Timestamp(100 * DAY);
+        let es = vec![entry(1, 70 * DAY - 1, vec![]), entry(2, 70 * DAY, vec![]), entry(3, 99 * DAY, vec![])];
+        let kept: Vec<u64> = recent(es, now).iter().map(|e| e.index.0).collect();
+        assert_eq!(kept, [2, 3]);
     }
 }

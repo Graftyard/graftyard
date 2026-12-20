@@ -227,6 +227,9 @@ pub enum IdentityEvent {
         hash: [u8; 32],
         meta: TokenMeta,
     },
+    /// F404 (format 0x14.16): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
+    /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
+    Archived(graftyard_fold::LogArchived),
 }
 
 /// What the token settings page shows of a personal access token beyond its title (F62). Never the token itself:
@@ -513,6 +516,10 @@ impl Record for IdentityEvent {
                 e.u8(23);
                 e.0.extend_from_slice(hash);
                 token_meta(&mut e, meta);
+            }
+            IdentityEvent::Archived(a) => {
+                e.u8(24);
+                a.encode(e.0);
             }
             IdentityEvent::Session(s) => {
                 e.u8(5);
@@ -804,6 +811,8 @@ impl IdentityFold {
             IdentityEvent::Sso(SsoEvent::Unlinked { org }) => {
                 self.sso.remove(org);
             }
+            // F404: kept beside the log (`archive_keys`), not in the fold.
+            IdentityEvent::Archived(_) => {}
             IdentityEvent::Audit(a) => {
                 self.audit.push(a.clone());
                 if self.audit.len() > AUDIT_KEEP {
@@ -843,6 +852,7 @@ impl Scratch for IdentityScratch<'_> {
     fn check(&self, ev: &IdentityEvent) -> Result<(), Box<str>> {
         let f = &self.fold;
         match ev {
+            IdentityEvent::Archived(a) => a.check(),
             IdentityEvent::Created(_) if f.created.is_some() => Err("created twice".into()),
             IdentityEvent::Credential(CredentialEvent::Added { credential, .. })
                 if f.credentials.contains_key(credential) =>

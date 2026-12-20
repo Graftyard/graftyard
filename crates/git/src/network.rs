@@ -23,6 +23,9 @@ pub const NETWORK_FORMAT_ARCHIVED: Format = Format { family: 0x21, version: 2 };
 pub enum NetworkEvent {
     /// A fork joins the network, forked from `parent`, a member (the root or an earlier fork).
     ForkAdded { repo: RepoId, parent: RepoId },
+    /// F404 (format 0x21.2): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
+    /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
+    Archived(graftyard_fold::LogArchived),
 }
 
 impl Record for NetworkEvent {
@@ -31,6 +34,10 @@ impl Record for NetworkEvent {
             NetworkEvent::ForkAdded { repo, parent } => {
                 out.push(0);
                 graftyard_fold::canon::write(out, &(repo, parent));
+            }
+            NetworkEvent::Archived(a) => {
+                out.push(1);
+                a.encode(out);
             }
         }
     }
@@ -92,11 +99,15 @@ impl NetworkScratch<'_> {
 impl Scratch for NetworkScratch<'_> {
     type Event = NetworkEvent;
     fn apply(&mut self, ev: &NetworkEvent) {
-        let NetworkEvent::ForkAdded { repo, parent } = ev;
-        self.added.insert(*repo, *parent);
+        if let NetworkEvent::ForkAdded { repo, parent } = ev {
+            self.added.insert(*repo, *parent);
+        }
     }
     fn check(&self, ev: &NetworkEvent) -> Result<(), Box<str>> {
-        let NetworkEvent::ForkAdded { repo, parent } = ev;
+        let (repo, parent) = match ev {
+            NetworkEvent::ForkAdded { repo, parent } => (repo, parent),
+            NetworkEvent::Archived(a) => return a.check(),
+        };
         if self.fold.network.is_some_and(|n| n.root() == *repo) {
             return Err(format!("{repo:?} is the network's root").into());
         }
@@ -117,8 +128,9 @@ impl Fold for NetworkFold {
         NetworkScratch { fold: self, added: BTreeMap::new() }
     }
     fn apply(&mut self, ev: &NetworkEvent) {
-        let NetworkEvent::ForkAdded { repo, parent } = ev;
-        self.forks.insert(*repo, *parent);
+        if let NetworkEvent::ForkAdded { repo, parent } = ev {
+            self.forks.insert(*repo, *parent);
+        }
     }
 }
 

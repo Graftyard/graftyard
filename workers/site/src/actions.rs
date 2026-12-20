@@ -59,13 +59,31 @@ pub(crate) fn rid(parts: &str) -> RequestId {
     RequestId(Ulid((0x4158u128 << 112) | low))
 }
 
+impl crate::logkeep::Kept for Actions {
+    const FORMAT: Format = act::ACTIONS_FORMAT_ARCHIVED;
+    fn wrap(a: graftyard_fold::LogArchived) -> ActionsEvent {
+        ActionsEvent::Archived(a)
+    }
+    fn unwrap(ev: &ActionsEvent) -> Option<&graftyard_fold::LogArchived> {
+        if let ActionsEvent::Archived(a) = ev { Some(a) } else { None }
+    }
+    /// The `RunOwner` round's cursor, which reads the stored log after it.
+    fn floor(_env: &worker::Env, f: &ActionsFold) -> Option<raft::Index> {
+        Some(f.owner_cursor)
+    }
+}
+
 impl Family for Actions {
     type Ev = ActionsEvent;
     type Fold = ActionsFold;
     type C = ActionsCmd;
 
+    crate::logkeep::kept_family!();
+
     fn reads() -> Vec<Format> {
-        act::ACTIONS_FORMATS.to_vec()
+        // F404's `Archived` (`crate::logkeep`), which a leader records only once `FormatsEnable` enabled it, beside
+        // every format a command is sent as.
+        act::ACTIONS_FORMATS.iter().copied().chain([act::ACTIONS_FORMAT_ARCHIVED]).collect()
     }
     fn fold_alarm_ms(leading: bool) -> Option<i64> {
         leading.then_some(CHECK_AFTER_MS)
@@ -74,6 +92,7 @@ impl Family for Actions {
         expire(host).await;
         crate::actions_cache::sweep(host).await;
         run_owner(host).await;
+        crate::logkeep::on_alarm(host);
     }
     fn route_paths() -> &'static [&'static str] {
         &["/runsvc", "/owner_fault"]

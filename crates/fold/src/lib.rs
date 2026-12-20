@@ -13,8 +13,8 @@ mod stream;
 mod tier;
 
 pub use archive::{
-    ARCHIVE_FORMAT, ARCHIVE_FORMAT_STRIPPED, ARCHIVE_HEADER, ArchiveError, archive_header, archive_header_of,
-    check_archive_header, decode_archive_some, encode_archive_row,
+    ARCHIVE_FORMAT, ARCHIVE_FORMAT_STRIPPED, ARCHIVE_HEADER, ArchiveError, LogArchived, archive_header,
+    archive_header_of, check_archive_header, decode_archive_some, encode_archive_row,
 };
 pub use snapshot::{
     FrameCheck, FrameCheckCursor, LIVE_UNDO_MAX, LOG_KEEP, LOG_MAX_BYTES, LiveStep, LiveVerdict, RESTORE_WINDOW,

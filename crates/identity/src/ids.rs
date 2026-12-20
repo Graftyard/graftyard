@@ -87,6 +87,9 @@ impl Default for IdsFold {
 pub enum IdsEvent {
     /// `block`, a whole block of this cell, now belongs to the group of `to`.
     Leased { block: IdBlock, to: ChainId },
+    /// F404 (format 0x13.2): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
+    /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
+    Archived(graftyard_fold::LogArchived),
 }
 
 impl Record for IdsEvent {
@@ -98,6 +101,10 @@ impl Record for IdsEvent {
                 enc::db(&mut e, block.base());
                 e.u32(block.len());
                 enc::chain(&mut e, *to);
+            }
+            IdsEvent::Archived(a) => {
+                e.u8(1);
+                a.encode(e.0);
             }
         }
     }
@@ -120,11 +127,15 @@ impl IdsScratch<'_> {
 impl Scratch for IdsScratch<'_> {
     type Event = IdsEvent;
     fn apply(&mut self, ev: &IdsEvent) {
-        let IdsEvent::Leased { block, .. } = ev;
-        self.next_block = self.next_block.max(block.base().block() + 1);
+        if let IdsEvent::Leased { block, .. } = ev {
+            self.next_block = self.next_block.max(block.base().block() + 1);
+        }
     }
     fn check(&self, ev: &IdsEvent) -> Result<(), Box<str>> {
-        let IdsEvent::Leased { block, .. } = ev;
+        let block = match ev {
+            IdsEvent::Leased { block, .. } => block,
+            IdsEvent::Archived(a) => return a.check(),
+        };
         let b = block.base();
         if b.cell() != self.fold.cell || b.offset() != 0 || block.len() != DbId::BLOCK_LEN {
             return Err(format!("lease of {block:?} is not a whole block of cell {}", self.fold.cell).into());
@@ -143,8 +154,9 @@ impl Fold for IdsFold {
         IdsScratch { fold: self, next_block: self.next_block }
     }
     fn apply(&mut self, ev: &IdsEvent) {
-        let IdsEvent::Leased { block, .. } = ev;
-        self.next_block = self.next_block.max(block.base().block() + 1);
+        if let IdsEvent::Leased { block, .. } = ev {
+            self.next_block = self.next_block.max(block.base().block() + 1);
+        }
     }
 }
 
@@ -193,8 +205,10 @@ impl Command for IdsCmd {
         Ok((smallvec![IdsEvent::Leased { block, to: self.to }], block))
     }
     fn replay(&self, events: &[IdsEvent]) -> IdBlock {
-        let IdsEvent::Leased { block, .. } = events[0];
-        block
+        match &events[0] {
+            IdsEvent::Leased { block, .. } => *block,
+            IdsEvent::Archived(_) => unreachable!("a lease's request row holds its lease"),
+        }
     }
 }
 

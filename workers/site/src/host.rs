@@ -2423,7 +2423,7 @@ impl<F: Family> Storage<F::Ev> for SqlStore<'_, F> {
                     )),
                     None => self.stmts.push(("DELETE FROM id_block", vec![])),
                 }
-                F::install_stmts(&mut self.stmts);
+                F::install_stmts(&gf.fold, &mut self.stmts);
                 self.applied = b.index;
                 self.installed = Some(*b);
             }
@@ -2454,11 +2454,20 @@ impl<F: Family> Storage<F::Ev> for SqlStore<'_, F> {
                         ));
                     }
                     for a in F::archived(e) {
+                        if a.snapshot {
+                            self.stmts.push((
+                                "INSERT OR REPLACE INTO log_snapshots (to_idx, to_at, key) VALUES (?, ?, ?)",
+                                vec![i(a.to), i(a.to_at), a.key.into()],
+                            ));
+                            continue;
+                        }
                         self.stmts.push((
                             "INSERT OR REPLACE INTO archive_keys (from_idx, to_idx, to_at, key) VALUES (?, ?, ?, ?)",
                             vec![i(a.from), i(a.to), i(a.to_at), a.key.clone().into()],
                         ));
-                        self.archived.push((a.key, a.to));
+                        if a.truncate {
+                            self.archived.push((a.key, a.to));
+                        }
                     }
                     applied.push(e);
                     let EntryBody::Events(evs) = &e.body else { continue };

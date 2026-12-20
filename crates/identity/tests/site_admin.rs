@@ -587,6 +587,61 @@ fn a_user_deletes_its_own_account_with_the_site_admins_tombstone_and_the_chain_r
     assert!(replay(&mut w, user) > 3);
 }
 
+/// F404 (Authz 0x12.35, DECISIONS "`log-keep`"): a leader records its chain's `Archived` after today's history of
+/// deletes, undeletes and refusals, and the whole log then verifies on a fresh follower, so no committed entry meets a
+/// refusal it could break. A malformed range, a snapshot of no entry, or a range past its snapshot is refused before
+/// it is appended, as every follower's `verify` would refuse it.
+#[test]
+fn an_archived_record_follows_todays_history_and_the_chain_replays() {
+    use graftyard_fold::LogArchived;
+    use graftyard_raft::{RecordError, RequestId, Resolution, Ulid};
+    let Install { mut w, site, user, .. } = install();
+    delete(&mut w, site, user, 30).unwrap();
+    undelete(&mut w, site, user).unwrap();
+    let chain = ChainId::Authz(user);
+    let g = w.authz(user);
+    let to = g.m(A).state().commit;
+    let (at, d) = (Timestamp(g.now.0), graftyard_types::Digest([7; 32]));
+    let range = |from: u64, to: u64, snapshot: u64| LogArchived::Range {
+        chain,
+        from: graftyard_types::Index(from),
+        to: graftyard_types::Index(to),
+        from_at: at,
+        to_at: at,
+        digest: d,
+        snapshot: graftyard_types::Index(snapshot),
+    };
+    let snap = LogArchived::Snapshot { chain, to, to_at: at, digest: d };
+    let bad = [
+        range(0, 3, 3),
+        range(5, 4, 5),
+        range(2, 4, 3),
+        LogArchived::Snapshot { chain, to: graftyard_types::Index(0), to_at: at, digest: d },
+    ];
+    let mut rid = 9_000u128;
+    let mut record = |g: &mut common::Group<AuthzCmd>, a: LogArchived| {
+        rid += 1;
+        let id = RequestId(Ulid(rid));
+        g.on(A, |m, now| m.record(now, id, graftyard_identity::AUTHZ_FORMAT_V35, vec![AuthzEvent::Archived(a)]))
+            .unwrap();
+        g.deliver_all();
+        g.resolutions.iter().find_map(|r| match r {
+            Resolution::Recorded { id: i, result } if *i == id => Some(result.clone()),
+            _ => None,
+        })
+    };
+    for a in bad {
+        let r = record(w.authz(user), a.clone());
+        assert!(matches!(r, Some(Err(RecordError::Refused(_)))), "{a:?}: {r:?}");
+    }
+    assert!(matches!(record(w.authz(user), snap), Some(Ok(_))));
+    assert!(matches!(record(w.authz(user), range(1, to.0, to.0)), Some(Ok(_))));
+    // The fold keeps nothing of either.
+    let f: AuthzFold = w.authz(user).fresh_leader();
+    assert!(f.tombstone().is_none());
+    assert!(replay(&mut w, user) > 5);
+}
+
 fn audit(w: &mut World, who: AccountId, admin: AccountId, on: AccountId, action: &str) -> Result<(), IdentityErr> {
     let op =
         IdentityOp::AdminAudit { admin, admin_login: "root".into(), action: action.into(), reason: "INC-77".into() };

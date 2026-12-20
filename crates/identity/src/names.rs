@@ -415,6 +415,9 @@ pub enum NamesEvent {
         owner: AccountId,
         network: NetworkId,
     },
+    /// F404 (format 0x10.7): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
+    /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
+    Archived(graftyard_fold::LogArchived),
 }
 
 /// Tags follow the design's `NamesEvent` declaration order, so tags 0 to 11 are the design's 12 variants. Milestone 1
@@ -503,6 +506,10 @@ impl Record for NamesEvent {
                 enc::repo(&mut e, *repo);
                 enc::account(&mut e, *owner);
                 enc::db(&mut e, network.0);
+            }
+            NamesEvent::Archived(a) => {
+                e.u8(15);
+                a.encode(e.0);
             }
         }
     }
@@ -780,6 +787,8 @@ where
         NamesEvent::AccountLogin { account, login } => t.more.account_logins().put(*account, login.clone()),
         // The fold's own field (`NamesFold::apply`); `decide` never reads it from a scratch view.
         NamesEvent::AuditCursor { .. } => {}
+        // F404: kept beside the log (`archive_keys`), not in the fold.
+        NamesEvent::Archived(_) => {}
     }
 }
 
@@ -928,6 +937,7 @@ impl Scratch for NamesScratch<'_> {
     fn check(&self, ev: &NamesEvent) -> Result<(), Box<str>> {
         let held = |what: &str, by: AccountId| Err(format!("{what} is held by {by:?}").into());
         match ev {
+            NamesEvent::Archived(a) => a.check(),
             NamesEvent::LoginClaimed { key, account, .. } => {
                 if key.is_reserved_for_followers() {
                     return Err(format!("{key:?} is reserved").into());

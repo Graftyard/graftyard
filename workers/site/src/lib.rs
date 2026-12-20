@@ -40,6 +40,7 @@ mod insights;
 mod lifeboat;
 mod live;
 mod load;
+mod logkeep;
 mod logread;
 mod logrelay;
 mod lookup;

@@ -32,7 +32,7 @@ BYOC or self-hosted operator what their install keeps.
 | **SSH and GPG keys** | Public keys and their fingerprints | Until you remove them | `IdentityMore.key_text` |
 | **Sessions** | A session id, how you signed in, and a hash of a secret only your browser's cookie holds. **No IP address and no browser details** | A session lasts 14 days, or less where your identity provider sets an end | `workers/edge/src/ui.rs` (`SESSION_DAYS`); `crates/identity/src/factors.rs` (`SessionHashes`) |
 | **Device cookie** | A random value in your browser, used only to notice a sign-in from a new device. It is not stored on the server | 1 year in your browser | `workers/edge/src/signin.rs` (`DEVICE_COOKIE`) |
-| **Security log** | Your sign-ins, factor changes, and tokens and keys created or removed. **No IP address or location** | What the account's last 2,000 log entries hold, at most 1,000 events shown (see the Gap below) | `workers/edge/src/seclog.rs`; `decisions/DECISIONS.md`, "`security-log`" |
+| **Security log** | Your sign-ins, factor changes, and tokens and keys created or removed. **No IP address or location** | The last 30 days are shown, at most 1,000 events. The entries stay 30 to 37 days in the live log, then in archive objects until the account is purged | `workers/edge/src/seclog.rs`; `decisions/DECISIONS.md`, "`security-log`" and "`log-keep`" |
 | **Audit log** | Who did what: account, org, repository, app, actor and action. No IP address | The log entries themselves; the audit stream's tables in Cloudflare's Basin have no retention set **[decision for Ben]** | `workers/site/src/audit.rs` (`STREAM_FIELDS`) |
 | **Your content** | Repositories (git commits carry author names and emails), issues, pull requests, reviews, comments, releases, packages | Until you or an admin deletes it; then as "Deleting your data" says | `design/SHARED.md`, "Repository repair, tombstones, and retention" |
 | **Actions** | Run and job state, logs, artifacts and caches | Logs and artifacts 90 days; caches 7 days after last use, at most 10 GB per repository; all three deleted with their repository | `deploy/install/main.tf` (lifecycle rules); `design/SHARED.md`, "Repository repair, tombstones, and retention" |
@@ -40,11 +40,6 @@ BYOC or self-hosted operator what their install keeps.
 | **Rate limiting** | A counter keyed by your IP address (an IPv6 address by its /64), for limits on requests and sign-ups | The current and previous window only | `crates/wire/src/rate.rs` (`RateKey`, `IpPrefix`); `workers/site/src/rate.rs` |
 | **Traffic and reliability metrics** | Per-minute counts by region and kind of request, with no user id or IP address | Analytics Engine keeps 3 months | `crates/release/src/traffic.rs`; `research/cloudflare.md` |
 | **Service logs** | Cloudflare Workers Logs, which can include logins in error lines | 7 days | `research/cloudflare.md` |
-
-**Gap: the security log's window.** The user and admin guides say the security log covers about the last 30 days.
-But only repository chains archive their old log entries (`design/DESIGN.md`, "Install operations", Lifeboat: "Only
-the `Repo` family archives"; `workers/site/src/family.rs`, `Family::archived`). So an account's own log is never cut
-by age. The page reads the account's last 2,000 log entries, however old, and lists at most 1,000 events from them (`decisions/OPEN-QUESTIONS.md`, F404).
 
 ## Email
 
@@ -64,8 +59,9 @@ retention (`design/DESIGN.md`, "Downtime", RPO and RTO):
 
 - **Three sites.** Every write is held on sites in different regions: North America, Western Europe and Asia-Pacific
   by default.
-- **The live log.** Each repository's recent changes are kept 30 days, then moved to archive objects in the
-  install's own storage. Archive objects are deleted only when the repository is purged (`design/SHARED.md`,
+- **The live log.** Each repository's and each account's recent changes are kept 30 days (an account's up to 37),
+  then moved to archive objects in the install's own storage (`decisions/DECISIONS.md`, "`log-keep`"). Archive
+  objects are deleted only when the repository is purged (`design/SHARED.md`,
   "Repository repair, tombstones, and retention"; `design/DESIGN.md`, "Install operations").
 - **Point-in-time recovery.** Cloudflare keeps 30 days of point-in-time recovery for each storage object
   (`design/DESIGN.md`, "Downtime").

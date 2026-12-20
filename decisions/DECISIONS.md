@@ -18008,11 +18008,43 @@ v1 takes the same path. The negotiation needs `multi_ack_detailed`, which git ha
 - **Reading the leader's fold:** a fold keeps current state, not history, and the page would load the leader the export reads exist to spare.
 - **Recording each request's address and country:** a write on every sign-in of data the residency domain would then hold, for two columns; the page shows them empty.
 
-**Not shown.** A wrong password commits nothing, so there is no `user.failed_login`. Entries past `LOG_KEEP` (30 days) are archived out of the members' stored log and not shown, nor is a group of one leader that has followers when every follower is down (the page answers 503, as an export read does).
+**Not shown.** A wrong password commits nothing, so there is no `user.failed_login`. Entries past `LOG_KEEP` (30 days) are not shown: the page drops them whether or not the members still store them, and the members archive them (`log-keep`, F404), nor is a group of one leader that has followers when every follower is down (the page answers 503, as an export read does).
 
 **Evidence.** [measured, native, $0] `workers/edge/src/seclog.rs` tests: each entry as `decide` writes it (sign-in, the first factor with its recovery set, a new recovery set, a recovery-code sign-in, a wrong code, three credentials in one entry, a removed fine-grained token, a password, the last factor removed, a site admin's suspend, a sign-out, and a counts cursor that logs nothing) names its action, newest first, with stable ids; the filter takes a prefix and text together. [measured, local workerd, $0] `tests/signinbed` section 6e through the edge's own wasm: a PAT gets 403; soutsider's session lists its sign-ins, its factor's add, enable, remove and disable, its password change, and section 6d's token creates and destroys, newest first, all as soutsider; `action:personal_access_token` lists exactly the fine-grained token's destroy and create; another account's log shows none of them. Its first run found a bug in `token-page`'s regenerate: the new token's `ListToken` and the old one's `RemoveCredential` went to the same `Identity` chain under one request id, which the leader took as a retry, so the old token stayed in the account's credentials (the page hid it only because its `Tokens` row was revoked), and the old token's `Revoke` shared that id too, so a new token drawn onto the old one's `Tokens` shard would have left the old value live. Each command now has its own id (`usertok::revoke_page_token`), and 6e's `oauth_access.destroy` is the check.
 
 **Flip.** If GHES 3.22's security log is shown to need `ip` or `location` filled for a client, record them on sign-in events from `req.cf()`. If the page must reach past 30 days, read the archive objects as `export::log` does.
+
+### `log-keep`: every chain but `Release` keeps `LOG_KEEP` of log, a non-repository chain toward a fold snapshot, from each family's `Archived` format on, 2026-12-19
+
+**Status.** F404, the lead's ruling of 2026-12-19 on the M8-WP10 design artifact "F404 and F406 designs", with his defaults of the same day (snapshot at the archived range's end, request rows in the snapshot only if a restore needs them, the security log filtered to 30 days). Built at $0 (`workers/site/src/logkeep.rs`). One new event per family under formats reserved in `15e83f8`: `Identity` 0x14.16, `Authz` 0x12.35, `Names` 0x10.7, `Tokens` 0x11.8, `Ids` 0x13.2, `Actions` 0x15.17, `Network` 0x21.2. No new chain, store, Durable Object class, account or outside dependency; the objects sit in the site buckets repository archives already use.
+
+**Decision.**
+- **The event.** `graftyard_fold::LogArchived`, each family's last event variant: a `Snapshot { to, to_at, digest }` or a `Range { from, to, from_at, to_at, digest, snapshot }`. The fold keeps nothing of it, so no fold's bytes change. Members keep the snapshots in `log_snapshots` and the ranges in `archive_keys`, as they apply them. A follower refuses only a snapshot of entry 0, and a range from entry 0, backwards, with times backwards, or ending past its snapshot.
+- **Snapshot first.** A leader puts `codec` of `(to_at, config, id block, fold)` at `applied` as `R2Key::Snapshot { tier: Core, from: 0 }`, create-only in the first two content buckets of its record, then records `Snapshot`. It takes one when the chain has none above its last archive, or the newest is a week older than `applied` by entry time (`SNAP_EVERY_MS` [guess]).
+- **Ranges after.** Once a committed snapshot at T is `LOG_KEEP` old by the wall clock and at or below every consumer's cursor on the chain, the leader archives from its last archive through T in pieces of at most `ARCHIVE_RANGE_MAX`, as a repository's archive object holds them. The cursors are the `Audit` cursor (`Names`, `Tokens`, `Authz`), the `Counts` cursor (`Identity`) and the `RunOwner` cursor (`Actions`). Only the piece that ends at T truncates: members drop their stored log below T once they can HEAD its key in two buckets (`Host::truncate`). The stored log so holds 30 to 37 days.
+- **Install.** After truncating, a member names the snapshot at T as its install source. A member sent it reads the object, checks its digest against its key, and installs the fold with an empty `request` table: every request row at or below T is 30 days old, far past `REQUEST_RETENTION`.
+- **When.** A leader asks at most once an hour, from its alarm, and only once a site day enabled the family's format (`GRAFTYARD_LOG_KEEP` or the view). A chain that nobody writes or leads archives at its next leadership: the lead's default ruled out a new waker. A lifeboat never truncates.
+- **The security log** shows the last 30 days by entry time, whatever the members still store (`workers/edge/src/seclog.rs`, `recent`).
+
+**Why.** F404: the privacy policy, the guides and SHARED's retention row said 30 days of live log, and only the `Repo` family archived, so an account's members kept its whole log and the security log showed whatever its last 2,000 entries held.
+
+**What it beat.**
+- **The repository's archive alarm with tiers.** These folds are one blob, and the alarm's promote and pack path is a repository's alone.
+- **Truncating at each range.** A member truncated below a range with no committed snapshot at or above it would have nothing to install from.
+- **Request rows in the snapshot.** Every row at or below T is past retention, so the snapshot carries none, and a restore needs none (the lead's default).
+
+**Evidence.** [measured, native, $0]
+- `crates/identity/tests/site_admin.rs`, `an_archived_record_follows_todays_history_and_the_chain_replays`: after today's deletes, undeletes and refusals, a leader records a snapshot and its range, and the whole log verifies on a fresh follower. A range from entry 0, a backwards range, a range past its snapshot, and a snapshot of entry 0 are each refused before they are appended.
+- `workers/site/src/logkeep.rs` tests: the plan snapshots first, archives only toward a snapshot `LOG_KEEP` old (one millisecond short is not), never past a consumer's cursor, and takes the newest; a snapshot reads back only under its own digest.
+- `workers/edge/src/seclog.rs`, `the_page_keeps_the_last_thirty_days`; `crates/git/tests/wire_tags.golden` pins each new variant at the end of its enum.
+
+Not run: a hosted or local-workerd install that truncates a non-repository chain and installs a member from its snapshot (restorebed, exportbed and vaultbed do not reach a chain 30 days old).
+
+**Activation.** Each family's `Archived` is new under a new format, so no committed entry holds one, and today's history replays unchanged (the test above). Nothing archives until a site day enables the format.
+
+**Not built.** A restore whose source chain starts past entry 1 because its log was truncated is still refused for a non-repository chain (`cli/src/restore.rs`, `base`: "only a repository chain does"). The vault holds every entry from 1 as long as it pulled the feed before the truncation, so a restore from a vault that kept up is unaffected.
+
+**Flip.** If an install needs a non-repository chain's history past 30 days on its members (an audit reader that reads the stored log), raise that family's floor or drop its `Kept` impl. If quiet chains must archive without a leadership, add them to the daily feed sweep's probe.
 
 ### `actions-logs`: Actions job logs sit under their repository in `actions/logs/`, expire at 90 days, and go with the repository's delete and purge, 2026-12-19
 

@@ -15,13 +15,12 @@
 ## What the drafts found in the product
 
 Writing the privacy policy against the code found three gaps. Actions logs (F405) now expire at 90 days and go with
-their repository. The other two need building before the policy can promise the usual things:
+their repository, and account logs (F404) now leave the live log after 30 days. The third needs building before the
+policy can promise the usual things:
 
 - **F406: no erasure.** Deleting an account only suspends it for 90 days. Nothing erases its data: email addresses,
   two-factor seeds and its security log stay on the members, in the vault and on any lifeboat. A repository purge is
   manual, and the vault keeps the purged repository's change entries.
-- **F404: account logs are not cut at 30 days.** Only repository chains archive by age, so the security log's
-  "about 30 days" is really whatever the account's last 2,000 log entries hold.
 
 ## Questions for Ben
 
@@ -53,7 +52,7 @@ their repository. The other two need building before the policy can promise the 
 **Data**
 
 13. What an erasure request removes and when (F406), including the vault and lifeboats.
-14. The security log's and account logs' retention (F404), and whether to add IP addresses as F399 proposes. The
-    privacy policy then has to say so.
+14. Whether 30 days of security log is enough (F404 built it; GHES keeps 90), and whether to add IP addresses as F399
+    proposes. The privacy policy then has to say so.
 15. Retention of the Basin audit tables, which have none set.
 16. Breach notice period in the DPA, and audit rights.

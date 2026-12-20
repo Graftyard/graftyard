@@ -336,6 +336,9 @@ pub enum AuthzEvent {
         app: AppId,
         page: apps::AppPage,
     },
+    /// F404 (format 0x12.35): a range of the chain's log, or its fold, put in its archive object (`graftyard_fold::LogArchived`).
+    /// The fold keeps nothing of it; members record it beside their log (`archive_keys`).
+    Archived(graftyard_fold::LogArchived),
 }
 
 /// An account's tombstone (`AuthzEvent::Deleted`).
@@ -604,6 +607,10 @@ impl Record for AuthzEvent {
             AuthzEvent::AppPage { app, page } => {
                 e.u8(37);
                 graftyard_fold::canon::write(e.0, &(app, page));
+            }
+            AuthzEvent::Archived(a) => {
+                e.u8(38);
+                a.encode(e.0);
             }
         }
     }
@@ -1400,6 +1407,8 @@ where
         | AuthzEvent::OAuthPage { .. }
         | AuthzEvent::AppPage { .. } => {}
         AuthzEvent::TwoFactorRequired { .. } => {}
+        // F404: kept beside the log (`archive_keys`), not in the fold.
+        AuthzEvent::Archived(_) => {}
         AuthzEvent::Team(TeamEvent::Created { team, .. }) => t.ids.apply_assigned(team.0),
         AuthzEvent::Invitation(InvitationEvent::Sent { id, .. }) => t.ids.apply_assigned(id.0),
         // `OrgRows::write`'s.
@@ -1625,6 +1634,7 @@ impl Scratch for AuthzScratch<'_> {
     /// name at an epoch that does not move forward, files a record under another key, or registers a closed App.
     fn check(&self, ev: &AuthzEvent) -> Result<(), Box<str>> {
         match ev {
+            AuthzEvent::Archived(a) => a.check(),
             AuthzEvent::Opened { .. } if self.opened.is_some() => Err("opened twice".into()),
             AuthzEvent::RepoName {
                 key,
