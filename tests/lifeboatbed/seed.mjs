@@ -4,13 +4,14 @@
 // operator, each system group created on first use (`"create": true`). Then two pushes through `/_bed/push`, each
 // placing a stored pack (`stored`); `run.sh` opens the pull request with gh.
 // Writes <out>/seed.json (0600): the PAT, the login, the repository and its id, and the packs.
-// `push` mode pushes one more stored pack to `f` with the seeded PAT and appends it to seed.json's packs.
-//   node tests/lifeboatbed/seed.mjs [push] <front url> <bed token> <out dir>
+// `push` mode pushes one more stored pack to `f` with the seeded PAT and appends it to seed.json's packs; `purge` mode
+// seeds a site admin and an account for F406's purge (below).
+//   node tests/lifeboatbed/seed.mjs [push|purge] <front url> <bed token> <out dir>
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const MODE = process.argv[2] === "push" ? "push" : "seed";
-const [FRONT, BED, OUT] = process.argv.slice(MODE === "push" ? 3 : 2);
+const MODE = ["push", "purge"].includes(process.argv[2]) ? process.argv[2] : "seed";
+const [FRONT, BED, OUT] = process.argv.slice(MODE === "seed" ? 2 : 3);
 const OP = { account: null, key: null };
 const TRI = { name: "Tri", sites: [0, 1, 2], home: 0, generation: 1, moving_from: null, at: 1 };
 const OWNER = 7000001, LOGIN = "lb", REPO = "r";
@@ -56,6 +57,29 @@ async function push(tok, repo, ref, expect, stored) {
   const o = v.outcome?.Ok ?? v.outcome;
   if (!o?.ok) throw new Error(`push ${ref}: ${JSON.stringify(v).slice(0, 400)}`);
   return v.pack;
+}
+
+// `purge` mode (F406): a site admin, an admin of the install account's org with a stored PAT, and an account to purge
+// with its login, `Placement`, opened `Authz` and created `Identity` chains. Writes <out>/purge.json (0600): both logins
+// and ids and the admin's PAT.
+if (MODE === "purge") {
+  const ADMIN = 7000002, GONE = 7000003, INSTALL = 1;
+  const t = token();
+  for (const [a, login] of [[ADMIN, "lbadmin"], [GONE, "lbgone"]]) {
+    await commit(`names:${accountShard(a)}`, { PutAccount: { id: a, suspended: false, sessions_not_before: 0 } });
+    await commit(`names:${accountShard(a)}`, { InitPlacement: { owner: a, record: TRI } }, "RecordExists");
+    await commit(`names:${loginShard(login)}`, { ClaimLogin: { login, kind: "User", account: a } }, "Taken");
+    await commit(`names:${accountShard(a)}`, { SetAccountLogin: { account: a, login } });
+    await commit(`authz:${a}`, { Open: { kind: "User", enterprise: null } }, "AlreadyOpened");
+    await commit(`identity:${a}`, { Create: { login, kind: "User", created: Date.now() } }, "AlreadyCreated");
+  }
+  await commit(`authz:${INSTALL}`, { SetMember: { user: ADMIN, role: "Admin" } });
+  await commit(`tokens:${t.shard}`, { Store: { hash: t.hash, kind: "Pat", account: ADMIN, scopes: 1, expires: null } });
+  await commit(`identity:${ADMIN}`, { AddCredential: { credential: { Token: { hash: t.hash, kind: "Pat" } }, title: "lifeboatbed admin" } });
+  writeFileSync(`${OUT}/purge.json`, JSON.stringify({ admin: "lbadmin", gone: "lbgone", goneId: GONE, pat: t.text }),
+    { mode: 0o600 });
+  console.log(`seeded site admin lbadmin and lbgone (${GONE}) to purge`);
+  process.exit(0);
 }
 
 if (MODE === "push") {

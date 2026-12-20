@@ -31,6 +31,10 @@
 #      by `git fetch`; `graft-git` killed with -9 and its directory deleted, a clone answers 503 with `Retry-After` and
 #      never a short pack, then matches once the copy is rebuilt from graft-blob alone; the git lag is published;
 #      graft-git runs the bundle's pinned git and listens on loopback only;
+#   10. F406: a site admin's early delete of a seeded account (`DELETE /api/graftyard/v1/admin/accounts/{login}` with
+#      `{"early": true}`, `GRAFTYARD_PURGE=1` on the install's sites) purges it; its `Identity` and `Authz` copies are
+#      dropped on their `Purged` rows and no longer held, the install answers 404 for the login, and the repository's
+#      copy still takes a push after it;
 #   and the state directory records the pinned workerd version, and workerd logs no wasm trap on either side.
 # Needs worker-build, tests/m0's wrangler and workerd, gh, git, go, docker (for the static lifeboat git), openssl,
 # python3 with cryptography, and `sudo -n` to add two loopback names to /etc/hosts (removed on exit). PREBUILT=<dir>
@@ -125,7 +129,8 @@ for s in sites:
     me = s["id"]
     json.dump({
         "name": s["script"], "main": f"{b}/driver.mjs", "compatibility_date": "2026-10-01",
-        "vars": {"SITE_ID": str(me), "GRAFTYARD_SITES": json.dumps(sites), "GRAFTYARD_EXPORT": "1", **anchor},
+        "vars": {"SITE_ID": str(me), "GRAFTYARD_SITES": json.dumps(sites), "GRAFTYARD_EXPORT": "1",
+                 "GRAFTYARD_PURGE": "1", **anchor},
         "durable_objects": {"bindings": [
             {"name": f"{n}_{x['id']}", "class_name": c, **({} if x["id"] == me else {"script_name": x["script"]})}
             for n, c in classes for x in sites]},
@@ -135,7 +140,8 @@ for s in sites:
         "migrations": [{"tag": "v1", "new_sqlite_classes": [c for _, c in classes]}],
     }, open(f"{b}/site{me}.json", "w"))
 # 17.5: Tokens 0x11.5, which `POST /api/graftyard/v1/lifeboat/tokens` needs; the rest as coldwrite's edge.
-formats = "32.1,32.4,32.5,32.6,32.7,32.9,16.2,17.2,18.2,20.1,32.10,18.4,32.8,32.12,32.14,18.3,17.5"
+# 18.18 and 18.36: the site admin's account delete and its `{"early": true}` (step 10, F406).
+formats = "32.1,32.4,32.5,32.6,32.7,32.9,16.2,17.2,18.2,20.1,32.10,18.4,32.8,32.12,32.14,18.3,17.5,18.18,18.36"
 json.dump({"name": "lbbed-edge", "main": f"{b}/builds/edge/index.js", "compatibility_date": "2026-10-01",
            "vars": {"PLAN": "pro", "SSH_OPTION": "off", "EDGE_CAP_BYTES": "80000000", "FORMATS_ENABLED": formats,
                     "PART_BYTES": "5242880", "HOST": main, "GRAFTYARD_SITES": json.dumps(sites), "LOGINS": "{}",
@@ -546,6 +552,30 @@ for b in bad:
 sys.exit(1 if bad else 0)
 PY
 u "$F/_edge?block=0" >/dev/null; u "$F/_feed?stop=0" >/dev/null
+
+echo "== 10. a purged account's copy is dropped (F406)"
+# A site admin's early delete through the product route, as the admin guide runs it; the account's `Authz` leader
+# purges it (`GRAFTYARD_PURGE=1` on the install's sites), its `Purged` rows reach the copy through the feed, and the
+# puller drops both chains' copies (`POST /drop` on the copy's members) while the repository's copy keeps up.
+node "$here/seed.mjs" purge "$F" lbbed-bed "$K" || fail "the purge seed"
+read -r ADMIN_PAT GONE GONE_ID < <(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s["pat"], s["gone"], s["goneId"])' "$K/purge.json")
+if until_status "s['held'].get('identity:$GONE_ID', 0) >= 2 and s['held'].get('authz:$GONE_ID', 0) >= 2" 240; then
+  pass "the copy holds identity:$GONE_ID and authz:$GONE_ID before the purge"
+else fail "the account's chains never reached the copy: $(status)"; fi
+c=$(u -o "$B/del.body" -w '%{http_code}' -X DELETE -H "host: $MAIN" -H @<(printf 'authorization: token %s\n' "$ADMIN_PAT") \
+  -H 'user-agent: lifeboatbed' "$F/api/graftyard/v1/admin/accounts/$GONE" -d '{"reason": "lifeboatbed purge", "early": true}')
+[ "$c" = 204 ] && pass "the site admin's early delete answers 204" || fail "the early delete answered $c: $(head -c 300 "$B/del.body")"
+if until_status "'identity:$GONE_ID' in s.get('dropped', []) and 'authz:$GONE_ID' in s.get('dropped', [])" 600; then
+  pass "the puller dropped identity:$GONE_ID and authz:$GONE_ID on their Purged rows"
+else fail "no drop: $(status) $(grep -E "purge authz:$GONE_ID" "$B/dev.log" | tail -3)"; fi
+status | python3 -c "import json,sys; s=json.load(sys.stdin); sys.exit(0 if 'identity:$GONE_ID' not in s['held'] and 'authz:$GONE_ID' not in s['held'] else 1)" \
+  && pass "neither chain is held any more" || fail "a dropped chain is still held: $(status)"
+c=$(u -o /dev/null -w '%{http_code}' -H "host: $MAIN" -H @<(printf 'authorization: token %s\n' "$PAT") -H 'user-agent: lifeboatbed' "$F/api/v3/users/$GONE")
+[ "$c" = 404 ] && pass "the install answers 404 for the purged login" || fail "GET /users/$GONE answered $c"
+node "$here/seed.mjs" push "$F" lbbed-bed "$K" || fail "the push after the purge"
+RC=$(commit_of "repo:$RID")
+until_status "s['held'].get('repo:$RID', 0) >= $RC and s['owed'] == 0" 180 \
+  && pass "repo:$RID's copy still reaches its leader's commit $RC after the drop" || fail "the copy stopped after the drop: $(status)"
 
 n=$(cat "$B/dev.log" "$B/workerd.log" | grep -c 'out of bounds\|RuntimeError'); echo "wasm traps: $n"; [ "$n" = 0 ] || ok=0
 grep -E "lifeboat_pass" "$B/workerd.log" | tail -2 | cut -c1-400 | sed 's/^/log: /'

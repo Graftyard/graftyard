@@ -428,6 +428,7 @@ impl DurableObject for Puller {
                     "unserved": st.unserved.len(),
                     "unserved_alarm": pass::unserved_alarm(&st, now()),
                     "gone": st.puller.gone,
+                    "dropped": st.puller.dropped,
                     "packs": st.packs,
                     "pages": st.pages,
                     "objects": st.objects,
