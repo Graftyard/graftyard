@@ -134,6 +134,27 @@ The duration cut is bounded two ways. A cut of 10 is the bed's per-commit figure
 
 **Settings for F.** `NETS_N=30`, `SCALE_STEPS` ramping to 180/s with 3 h at 180, `SCALE_MERGES=1`, and `SHARD_INSTANCE=standard-4`. The order stays `nets`, `users`, `cold`, `scale`: the seed's networks lapse during `users` (K15), and `cold` reads their first fetch, so the seed bills about an hour of containers. Everything else stays as in Part 2.
 
+**One command starts it** (`tests/m8/wp6/part2.sh`, $0 until it runs), from a worktree at main:
+
+```
+amp orb service start m8scale2 --command 'bash tests/m8/wp6/part2.sh'            # F
+amp orb service start m8scale2 --command 'SHAPE=G bash tests/m8/wp6/part2.sh'    # G
+```
+
+It waits for the next 00:30Z, then runs `run7.sh`'s self-tearing chain from `prep` to `down` under `graft-m8scale`, in fresh state directories (`~/.graft-m8scale-p2`, `~/.cache/m8scale-p2`). Part 1's are left alone: its `start.iso` would date the meter from Part 1's day, and its lock would end the chain at once.
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `STOP` | $200 | the approved prefix stop, read before each step and every 2 minutes |
+| `ACCT_STOP` | $172 | $8 under the account's $180: a read lags by minutes, the row bills up to about $35 an hour, and `down` spends about $1 |
+| `SCALE_STOP`, `SCALE_USD_PER_M` | $185, $68.5 | the load's own stop under `STOP` so the drain and teardown fit; Part 1's rate a million commands, the no-fix case |
+| `SCALE_STEPS` | F `60:600,120:600,180:9600`; G `…,180:6000` | a 20-minute ramp, then 180/s to 3 h (F) or 2 h (G) |
+| `NETS_N`, `CAL_USERS`, `CAL_PAR`, `CAL_N` | 30, 2,000, 8, 240 | 2,000 users take about 96 minutes, past the seed's 1-hour warm window |
+| `STEP_MAX`, `ROW_MAX` | `users=9000`, 10 h | the row ends by 10:30Z, inside the UTC day |
+| `LINUX_BARE`, `LINUX_PLAN`, `GIT_BARE` | `~/m8seed/` | the torvalds/linux and git/git clones and the 5 GB plan, already on the orb |
+
+`down`, on any exit, reads the prefix's spend by component into `by.jsonl`, writes the spend ledger (so `ACCT_STOP` and later account reads still see the row after its teardown), deletes every resource under the prefix and reads it back. A $0 run with `STUB=1 NOW=1` and stub steps (`stub-slim` at a $999 spend) stopped at the $200 line during the step and ran `down` against the empty prefix.
+
 ## Decisions this plan needs
 
 1. **N**, the number of networks the run uses, and the margin on the bill (±25% proposed).
