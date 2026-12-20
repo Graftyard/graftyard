@@ -112,6 +112,19 @@ Read), or a send that failed and will be retried.
 | `PAGE graft-agents-ops: ...` | The agents account's `graft-ops`; the lines mean what the install's do | As above |
 | `PAGE test: graftyard alerts init reached this destination; no action needed` | The test page from `alerts init` | Nothing |
 
+## Email Sending's daily quota
+
+Email is not paged. Cloudflare caps the account's Email Sending at a daily quota of messages to unverified recipients:
+200 a day on 2026-12-20 for the account `graft-prod` shares with the test installs, none of which binds `EMAIL`. Read
+it and today's use with `GET accounts/<id>/email/sending/limits` (`quota.value`, `usage.sent`, `usage.over_quota`).
+Over the quota, a notice is held and goes out once the quota allows, but a verify, reset or sign-in mail is logged as
+`mail: ... not sent: E_DAILY_LIMIT_EXCEEDED` in the edge's Workers Logs and lost, and the person asks again.
+
+When `usage.sent` passes about 150 in a day, or that line appears, request an increase before the next day: in the
+dashboard, **Manage account > Settings > Limits**, **Request increase**, product Email Sending, limit daily sending.
+Cloudflare also raises the quota on its own as the account's sending reputation grows. Test installs that turn mail on
+draw from the same quota, so none should run with `--email` beside production.
+
 ## Not pages
 
 - The lifeboat's lag alarm (past 5 minutes) and unserved-pack alarm (past an hour) are log lines on the lifeboat host.

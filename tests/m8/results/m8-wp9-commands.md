@@ -214,8 +214,19 @@ Routing is `unconfigured` with only its disabled catch-all, no sending subdomain
 or TXT at the apex and NXDOMAIN for `_dmarc.`, `mail.` and `reply.` [measured, Cloudflare API and DoH]. With no MX
 and no A record at the apex, no address on graftyard.dev receives mail today, so Routing's apex MX replaces nothing
 (no error 2008), its SPF is new rather than merged, and subaddressing is a zone setting no other rule uses. Nothing
-needs a dashboard click. If Ben ever wants a mailbox on graftyard.dev itself, it goes through Routing's rules (forward
-to a verified address), not another provider's MX. Teardown follows `deploy/install/README.md`, Teardown step 5.
+needs a dashboard click. Teardown follows `deploy/install/README.md`, Teardown step 5.
+
+**The apex lock is accepted.** Cloudflare's API has no way to route a subdomain alone: `POST email/routing/dns`
+"Enable[s] your Email Routing zone", and Routing's MX, SPF and DKIM go on the root domain [doc: Email Routing API,
+"Enable Email Routing"; "Domain configuration", Routing records], as F215's teardown found after BF-81's
+`{"name": "reply.<zone>"}` call. So **any future mailbox on graftyard.dev, such as `security@` or `legal@` for the
+legal documents' contact addresses, comes through an Email Routing rule** (forward to a verified destination address,
+or a Worker), never another provider's MX, which would need Routing disabled and would drop `reply.`.
+
+**Production has the whole quota.** On 2026-12-20 no deployed version of the account's 43 scripts binds `send_email`
+or sets a mail variable, neither zone has a sending subdomain or an enabled routing rule, and the account has no
+destination address; graft-m7e's mail setup was torn down with it (`m7-wp9-bf81.md`, "Teardown") [measured, Cloudflare
+API]. The per-day number and the request-an-increase step are in `docs/on-call.md`, "Email Sending's daily quota".
 
 **Sending quota.** The account's Email Sending quota is 200 messages a day to arbitrary recipients, shared with the
 test installs (`GET accounts/<id>/email/sending/limits`, 2026-12-20, 0 sent). Cloudflare raises it with reputation;
