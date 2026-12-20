@@ -968,12 +968,188 @@ fn copy_snapshot(
     Ok(Ok(cp.snapshot.len()))
 }
 
-/// Step 3: every pack the plan's chains name, copied from the vault into the site buckets, and each snapshot chain's
-/// snapshot objects (`copy_snapshot`). Answers, for each chain with a pack or a snapshot object that did not reach two
-/// regions, why, and the number of packs copied.
-pub fn copy_packs(p: &Plan, src: &Source, dst: &Sites) -> Res<(BTreeMap<ChainId, Vec<String>>, usize)> {
-    let (mut held, mut copied) = (BTreeMap::new(), 0);
+/// A kept chain's object a restored row names (F413): its key and the bytes rebuilt from the vault's rows.
+pub type Kept = (String, Vec<u8>);
+
+/// F413: the archive and snapshot objects a kept chain's restored rows name (`graftyard_fold::LogArchived`; DECISIONS
+/// `log-keep`), rebuilt from the vault's rows, since only the source's buckets held them and a restored member reads
+/// them: a range truncates the log below its snapshot, and a member sent the install reads the snapshot. A `Range` is
+/// its rows as `archive_object` writes them; a `Snapshot` is the fold of rows 1 to `to` with the config and id block
+/// there, as the leader wrote it (`graftyard_fold::kept_snapshot_bytes`). `Err` names the first object whose rebuilt
+/// bytes are not its key's digest, or whose rows the plan lacks: that chain is held, and no object of it is placed.
+fn kept_objects<F>(
+    c: ChainId,
+    cp: &graftyard_vault::restore::ChainPlan,
+    fold: F,
+    archived: impl Fn(&F::Event) -> Option<&graftyard_fold::LogArchived>,
+) -> Result<Vec<Kept>, String>
+where
+    F: graftyard_raft::Fold<Event: serde::de::DeserializeOwned> + serde::Serialize,
+{
+    use graftyard_fold::LogArchived;
+    let mut entries: Vec<LogEntry<F::Event>> = Vec::with_capacity(cp.rows.len());
+    for row in &cp.rows {
+        entries.push(
+            graftyard_raft::codec::from_bytes(row).map_err(|e| format!("{c}: a restored row does not decode: {e}"))?,
+        );
+    }
+    let named: Vec<LogArchived> = entries
+        .iter()
+        .flat_map(|e| match &e.body {
+            EntryBody::Events(evs) => evs.iter().filter_map(&archived).cloned().collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    if named.is_empty() {
+        return Ok(Vec::new());
+    }
+    if cp.first != Index(1) {
+        return Err(format!("{c} names kept objects but starts at entry {}, past its rows", cp.first.0));
+    }
+    let digest_of = |key: &R2Key| match key {
+        R2Key::Snapshot { digest, .. } | R2Key::Archive { digest, .. } => *digest,
+        _ => unreachable!("a kept object is a snapshot or an archive"),
+    };
+    let mut out = Vec::new();
+    for a in &named {
+        let (key, bytes) = match *a {
+            LogArchived::Range { from, to, .. } => {
+                let rows: Vec<(Index, Timestamp, Vec<u8>)> = (from.0..=to.0)
+                    .map(|i| {
+                        let (e, row) = (entries.get(i as usize - 1)?, cp.rows.get(i as usize - 1)?);
+                        Some((e.index, e.at, row.clone()))
+                    })
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| format!("{c}: the archive of {}..={} runs past the restored rows", from.0, to.0))?;
+                let (bytes, made) = graftyard_git::log_archive::archive_object(c, &rows)?;
+                (made.key, bytes)
+            }
+            LogArchived::Snapshot { chain, to, to_at, digest } => {
+                let below = entries
+                    .get(..to.0 as usize)
+                    .ok_or_else(|| format!("{c}: the snapshot at {} is past the restored rows", to.0))?;
+                let mut gf = graftyard_raft::GroupFold::new(fold.clone());
+                for e in below {
+                    gf.apply(e);
+                }
+                let fold = graftyard_raft::codec::to_bytes(&gf.fold);
+                let bytes = graftyard_fold::kept_snapshot_bytes(to_at, gf.config(), gf.id_block(), &fold);
+                (R2Key::Snapshot { chain, tier: graftyard_types::Tier::Core, from: Index(0), to, digest }, bytes)
+            }
+        };
+        let want = match *a {
+            LogArchived::Range { digest, .. } | LogArchived::Snapshot { digest, .. } => digest,
+        };
+        if digest_of(&key) != want || Digest(Sha256::digest(&bytes).into()) != want {
+            return Err(format!("{c}: {key} rebuilt from the restored rows is not its key's digest"));
+        }
+        out.push((key.to_string(), bytes));
+    }
+    Ok(out)
+}
+
+/// `kept_objects` for each kept family (`workers/site/src/logkeep.rs`, `Kept`); `Ok(empty)` for any other chain. The
+/// `Ids` fold's cell comes from its first `Leased` block, or 0 with none, as the site's `GRAFTYARD_CELL` would.
+pub fn kept(c: ChainId, cp: &graftyard_vault::restore::ChainPlan) -> Result<Vec<Kept>, String> {
+    use graftyard_identity as id;
+    match c {
+        ChainId::Identity(a) => kept_objects(c, cp, id::IdentityFold::new(a), |e| match e {
+            id::IdentityEvent::Archived(a) => Some(a),
+            _ => None,
+        }),
+        ChainId::Authz(o) => kept_objects(c, cp, id::AuthzFold::new(o), |e| match e {
+            id::AuthzEvent::Archived(a) => Some(a),
+            _ => None,
+        }),
+        ChainId::Names(s) => kept_objects(c, cp, id::NamesFold::new(s), |e| match e {
+            id::NamesEvent::Archived(a) => Some(a),
+            _ => None,
+        }),
+        ChainId::Tokens(s) => kept_objects(c, cp, id::TokensFold::new(s), |e| match e {
+            id::TokensEvent::Archived(a) => Some(a),
+            _ => None,
+        }),
+        ChainId::Ids => {
+            let cell = cp
+                .rows
+                .iter()
+                .filter_map(|r| graftyard_raft::codec::from_bytes::<LogEntry<id::IdsEvent>>(r).ok())
+                .find_map(|e| match e.body {
+                    EntryBody::Events(evs) => evs.into_iter().find_map(|ev| match ev {
+                        id::IdsEvent::Leased { block, .. } => Some(block.base().cell()),
+                        _ => None,
+                    }),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            kept_objects(c, cp, id::IdsFold::new(cell), |e| match e {
+                id::IdsEvent::Archived(a) => Some(a),
+                _ => None,
+            })
+        }
+        ChainId::Network(n) => kept_objects(c, cp, graftyard_git::network::NetworkFold::new(n), |e| match e {
+            graftyard_git::network::NetworkEvent::Archived(a) => Some(a),
+            _ => None,
+        }),
+        ChainId::Actions(..) => kept_objects(c, cp, graftyard_actions::shard::ActionsFold::default(), |e| match e {
+            graftyard_actions::shard::ActionsEvent::Archived(a) => Some(a),
+            _ => None,
+        }),
+        ChainId::Repo(_) | ChainId::RepoMeta(_) | ChainId::Release => Ok(Vec::new()),
+    }
+}
+
+/// F413: a kept chain's rebuilt objects (`kept`), each put create-only with its SHA-256 into the content sites of the
+/// chain's record (`content`) or every bucket. `Err` names why one did not reach two regions, or why none was built,
+/// which holds the chain, as a missing pack does.
+fn copy_kept(
+    c: ChainId,
+    cp: &graftyard_vault::restore::ChainPlan,
+    dst: &Sites,
+    content: Option<graftyard_types::SiteSet>,
+) -> Result<usize, String> {
+    let objects = kept(c, cp)?;
+    for (key, body) in &objects {
+        let results: Vec<(SiteId, Region, PutOutcome)> = dst
+            .buckets
+            .iter()
+            .filter(|(site, ..)| content.is_none_or(|s| s.contains(*site)))
+            .map(|(s, r, b)| (*s, *r, put_new(&dst.of(b), key, body, &[])))
+            .collect();
+        if let Err(e) = durable_sites(&results, Copies::TwoRegions) {
+            let why: Vec<String> = results.iter().map(|(s, _, o)| format!("site {}: {o:?}", s.0)).collect();
+            return Err(format!("{key}: {e} ({})", why.join("; ")));
+        }
+    }
+    Ok(objects.len())
+}
+
+/// Each held chain, with why: a pack, snapshot or kept object that did not land.
+pub type Held = BTreeMap<ChainId, Vec<String>>;
+
+/// Step 3: every pack the plan's chains name, copied from the vault into the site buckets, each snapshot chain's
+/// snapshot objects (`copy_snapshot`), and each kept chain's archive and snapshot objects rebuilt from its rows
+/// (`copy_kept`, F413). Answers, for each chain with a pack or an object that did not reach two regions or did not
+/// rebuild to its key's digest, why; the kept chains among them, which `apply` does not post; and the number of packs
+/// copied.
+pub fn copy_packs(p: &Plan, src: &Source, dst: &Sites) -> Res<(Held, BTreeSet<ChainId>, usize)> {
+    let (mut held, mut unposted, mut copied) = (BTreeMap::new(), BTreeSet::new(), 0);
+    let records = placements(p);
     for (c, cp) in &p.chains {
+        // A system chain's record is the genesis's, on every site; an owner's chain's is its owner's `Placement`.
+        let owner = match c {
+            ChainId::Identity(a) | ChainId::Authz(a) | ChainId::Actions(a, _) => Some(*a),
+            _ => None,
+        };
+        let content = owner.and_then(|a| records.get(&a)).map(|r| graftyard_types::SiteSet::of(r.content_sites()));
+        let content = match c {
+            ChainId::Network(n) => content_sites(p, *n),
+            _ => content,
+        };
+        if let Err(why) = copy_kept(*c, cp, dst, content) {
+            held.entry(*c).or_insert_with(Vec::new).push(why);
+            unposted.insert(*c);
+        }
         if !cp.snapshot.is_empty() {
             let content = match c {
                 ChainId::Repo(r) | ChainId::RepoMeta(r) => content_sites(p, graftyard_types::NetworkId::of_root(*r)),
@@ -991,7 +1167,7 @@ pub fn copy_packs(p: &Plan, src: &Source, dst: &Sites) -> Res<(BTreeMap<ChainId,
             }
         }
     }
-    Ok((held, copied))
+    Ok((held, unposted, copied))
 }
 
 /// `restore apply`'s inputs beyond install.toml and the vault.
@@ -1033,10 +1209,17 @@ pub fn apply(config: &Path, src: &Source, o: &ApplyOpts<'_>) -> Res<()> {
     }
     let (p, _) = read_plan(src, cutoff)?;
     // Step 3 before the rows: the manifest names the chains whose packs did not all land.
-    let (held, copied) = if p.chains.values().any(|c| !c.packs.is_empty() || !c.snapshot.is_empty()) {
+    let owes = |c: &ChainId, cp: &graftyard_vault::restore::ChainPlan| {
+        !cp.packs.is_empty() || !cp.snapshot.is_empty() || kept(*c, cp).map_or(true, |k| !k.is_empty())
+    };
+    // A kept chain whose objects did not rebuild to their digests or reach two regions (`unposted`) is held and not
+    // posted at all (F413): its members would truncate or answer from objects its buckets lack, and a leader of it
+    // could archive past them. The manifest still holds it, so the edge pages it, and a rerun once the vault is
+    // whole posts it.
+    let (held, unposted, copied) = if p.chains.iter().any(|(c, cp)| owes(c, cp)) {
         copy_packs(&p, src, &Sites::from_env(&t)?)?
     } else {
-        (BTreeMap::new(), 0)
+        (BTreeMap::new(), BTreeSet::new(), 0)
     };
     println!("copied {copied} packs into the site buckets; {} chains held read-only", held.len());
     // Step 4: the revocations past the cutoff and the signing key's rotation, signed with the rows.
@@ -1077,7 +1260,10 @@ pub fn apply(config: &Path, src: &Source, o: &ApplyOpts<'_>) -> Res<()> {
     let held_json: serde_json::Map<String, Value> = held.iter().map(|(c, w)| (c.to_string(), json!(w))).collect();
     let mut report = serde_json::Map::from_iter([
         ("manifest".to_string(), json!(signed)),
-        ("packs".to_string(), json!({ "copied": copied, "held": held_json })),
+        (
+            "packs".to_string(),
+            json!({ "copied": copied, "held": held_json, "unposted": unposted.iter().map(ChainId::to_string).collect::<Vec<_>>() }),
+        ),
         ("reapply".to_string(), json!(again)),
         (
             "pages".to_string(),
@@ -1141,6 +1327,9 @@ pub fn apply(config: &Path, src: &Source, o: &ApplyOpts<'_>) -> Res<()> {
                                 return;
                             }
                             if done.contains(c) {
+                                continue;
+                            }
+                            if unposted.contains(c) {
                                 continue;
                             }
                             let owner = match c {
@@ -2373,7 +2562,7 @@ mod tests {
                 (SiteId(2), Region::Apac, "b2".into()),
             ],
         };
-        let (held, copied) = copy_packs(&p, &Source::Dir(vault.clone()), &sites(&url)).unwrap();
+        let (held, _, copied) = copy_packs(&p, &Source::Dir(vault.clone()), &sites(&url)).unwrap();
         assert_eq!(copied, 1);
         assert_eq!(held.keys().copied().collect::<Vec<_>>(), vec![bad]);
         assert!(held[&bad][0].contains("not the bytes the row's PackRef names"), "{:?}", held[&bad]);
@@ -2402,7 +2591,7 @@ mod tests {
         let (url, seen) = serve(3, |s| (if s.line.contains("/b2/") { 500 } else { 200 }, String::new()));
         let mut one = sites(&url);
         one.buckets[1].1 = Region::Enam;
-        let (held, copied) = copy_packs(&p1, &Source::Dir(vault.clone()), &one).unwrap();
+        let (held, _, copied) = copy_packs(&p1, &Source::Dir(vault.clone()), &one).unwrap();
         assert_eq!((copied, held[&ok].len()), (0, 1));
         assert!(held[&ok][0].contains("in 1 regions"), "{:?}", held[&ok]);
         assert_eq!((0..3).filter_map(|_| seen.recv().ok()).filter(|r| r.line.contains("committed/")).count(), 0);
@@ -2438,7 +2627,7 @@ mod tests {
         p2.chains
             .insert(ChainId::Names(graftyard_types::NameShard(3)), ChainPlan { rows: vec![names_row], ..cp(vec![]) });
         let (url, seen) = serve(4, |_| (200, String::new()));
-        let (held, copied) = copy_packs(&p2, &Source::Dir(vault.clone()), &sites(&url)).unwrap();
+        let (held, _, copied) = copy_packs(&p2, &Source::Dir(vault.clone()), &sites(&url)).unwrap();
         assert_eq!((copied, held.len()), (1, 0), "{held:?}");
         let lines: Vec<String> = (0..4).map(|_| seen.recv().unwrap().line).collect();
         assert!(lines.iter().all(|l| !l.contains("/b2/")), "the Witness site's bucket took nothing: {lines:?}");
@@ -2478,10 +2667,193 @@ mod tests {
         p3.chains.insert(fork, cp(vec![a.clone()]));
         p3.chains.get_mut(&ChainId::Names(graftyard_types::NameShard(3))).unwrap().rows.push(fork_row);
         let (url, seen) = serve(4, |_| (200, String::new()));
-        let (held, copied) = copy_packs(&p3, &Source::Dir(vault), &sites(&url)).unwrap();
+        let (held, _, copied) = copy_packs(&p3, &Source::Dir(vault), &sites(&url)).unwrap();
         assert_eq!((copied, held.len()), (1, 0), "{held:?}");
         let lines: Vec<String> = (0..4).map(|_| seen.recv().unwrap().line).collect();
         assert!(lines.iter().all(|l| !l.contains("/b2/")), "a fork's chain places by its network's root: {lines:?}");
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use graftyard_fold::LogArchived;
+    use graftyard_identity::{IDENTITY_FORMAT_V16, IdentityEvent, IdentityFold};
+    use graftyard_raft::{EntryBody, GroupFold, LogEntry, Term, TierSet, bootstrap, codec, digest};
+    use graftyard_types::{
+        AccountId, ChainId, DbId, Digest, Index, PlacementName, PlacementRecord, Region, SiteId, Tier, Timestamp,
+    };
+    use graftyard_vault::restore::{ChainPlan, Plan};
+
+    use super::*;
+    use crate::genesis::tests::serve;
+
+    /// An `Identity` chain as a kept leader leaves it: entry 1, `CountsCursor` rows at 2 to 4, a snapshot of the fold
+    /// at 3 and the range 1..=3 toward it, then one more cursor at 7 past the snapshot. The snapshot's fold is the one
+    /// at 3 (cursor 3), not the chain's last (cursor 7), and each object's digest is its key's.
+    fn chain(a: AccountId) -> (ChainId, Vec<Vec<u8>>, Vec<u8>, Vec<u8>) {
+        let c = ChainId::Identity(a);
+        let rec = PlacementRecord {
+            name: PlacementName::Tri,
+            sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+            home: SiteId(0),
+            generation: 1,
+            moving_from: None,
+            at: Timestamp(1_000),
+        };
+        let mut rows: Vec<LogEntry<IdentityEvent>> = vec![bootstrap(c, &rec).unwrap()];
+        let push = |rows: &mut Vec<LogEntry<IdentityEvent>>, evs: Vec<IdentityEvent>| {
+            let prev = rows.last().unwrap();
+            let e = LogEntry {
+                term: Term(2),
+                index: Index(prev.index.0 + 1),
+                prev: digest(prev),
+                format: IDENTITY_FORMAT_V16,
+                tiers: TierSet::CORE,
+                at: Timestamp(1_000 + 10 * (prev.index.0 + 1)),
+                requests: Default::default(),
+                extend: None,
+                body: EntryBody::Events(evs),
+            };
+            rows.push(e);
+        };
+        for i in 2..=4 {
+            push(&mut rows, vec![IdentityEvent::CountsCursor(Index(i))]);
+        }
+        let mut gf = GroupFold::new(IdentityFold::new(a));
+        for e in &rows[..3] {
+            gf.apply(e);
+        }
+        let to_at = rows[2].at;
+        let snap = graftyard_fold::kept_snapshot_bytes(to_at, gf.config(), gf.id_block(), &codec::to_bytes(&gf.fold));
+        let stored: Vec<Vec<u8>> = rows.iter().map(codec::to_bytes).collect();
+        let range: Vec<(Index, Timestamp, Vec<u8>)> =
+            (0..3).map(|n| (rows[n].index, rows[n].at, stored[n].clone())).collect();
+        let (arch, made) = graftyard_git::log_archive::archive_object(c, &range).unwrap();
+        let sum = |b: &[u8]| Digest(Sha256::digest(b).into());
+        let named = [
+            LogArchived::Snapshot { chain: c, to: Index(3), to_at, digest: sum(&snap) },
+            LogArchived::Range {
+                chain: c,
+                from: Index(1),
+                to: Index(3),
+                from_at: rows[0].at,
+                to_at,
+                digest: made.digest,
+                snapshot: Index(3),
+            },
+        ];
+        push(&mut rows, named.iter().cloned().map(IdentityEvent::Archived).collect());
+        push(&mut rows, vec![IdentityEvent::CountsCursor(Index(7))]);
+        (c, rows.iter().map(codec::to_bytes).collect(), snap, arch)
+    }
+
+    fn plan(rows: Vec<Vec<u8>>) -> ChainPlan {
+        ChainPlan {
+            snapshot: vec![],
+            below: vec![],
+            first: Index(1),
+            rows,
+            packs: vec![],
+            rolled: vec![],
+            after: vec![],
+            stuck: None,
+        }
+    }
+
+    /// F413: a restored kept chain's archive and snapshot objects, which only the source's buckets held, are rebuilt
+    /// from its rows byte for byte under the keys its `Archived` rows name, and put create-only in its owner's
+    /// content buckets. A row that changes the rebuilt bytes holds the chain, and `apply` does not post it.
+    #[test]
+    fn a_kept_chains_objects_are_rebuilt_from_its_rows_and_a_wrong_one_holds_it() {
+        let a = AccountId(DbId(31));
+        let (c, rows, snap, arch) = chain(a);
+        let got = kept(c, &plan(rows.clone())).unwrap();
+        let want = vec![
+            (
+                R2Key::Snapshot {
+                    chain: c,
+                    tier: Tier::Core,
+                    from: Index(0),
+                    to: Index(3),
+                    digest: Digest(Sha256::digest(&snap).into()),
+                }
+                .to_string(),
+                snap,
+            ),
+            (
+                R2Key::Archive { chain: c, from: Index(1), to: Index(3), digest: Digest(Sha256::digest(&arch).into()) }
+                    .to_string(),
+                arch,
+            ),
+        ];
+        assert_eq!(got, want);
+        // A chain with no `Archived` row, or no kept family, owes nothing.
+        assert_eq!(kept(c, &plan(rows[..4].to_vec())).unwrap(), vec![]);
+        assert_eq!(kept(ChainId::Repo(graftyard_types::RepoId(DbId(9))), &plan(vec![])).unwrap(), vec![]);
+        // Row 2 changed after the leader wrote the objects: both rebuild to other bytes than their keys name.
+        let mut bad = rows.clone();
+        let mut e: LogEntry<IdentityEvent> = codec::from_bytes(&bad[1]).unwrap();
+        e.body = EntryBody::Events(vec![IdentityEvent::CountsCursor(Index(99))]);
+        bad[1] = codec::to_bytes(&e);
+        assert!(kept(c, &plan(bad.clone())).unwrap_err().contains("is not its key's digest"));
+        // Rows that start past entry 1 cannot rebuild a range from 1.
+        let late = ChainPlan { first: Index(2), rows: rows[1..].to_vec(), ..plan(vec![]) };
+        assert!(kept(c, &late).unwrap_err().contains("starts at entry 2"));
+        // `copy_packs`: the two objects go to the owner's content buckets (`Eu2w` on [1, 0, 2]: sites 1 and 0, never
+        // the Witness site 2), create-only; the wrong chain is held, unposted, and nothing of it is put.
+        let eu = PlacementRecord {
+            name: PlacementName::Eu2w,
+            sites: [SiteId(1), SiteId(0), SiteId(2)].into_iter().collect(),
+            home: SiteId(1),
+            generation: 1,
+            moving_from: None,
+            at: Timestamp(1),
+        };
+        let names = codec::to_bytes(&LogEntry::<graftyard_identity::NamesEvent> {
+            term: Term(1),
+            index: Index(1),
+            prev: Digest([0; 32]),
+            format: graftyard_raft::Format { family: 0x10, version: 4 },
+            tiers: TierSet::CORE,
+            at: Timestamp(1),
+            requests: Default::default(),
+            extend: None,
+            body: EntryBody::Events(vec![graftyard_identity::NamesEvent::Placement { owner: a, record: eu }]),
+        });
+        let other = ChainId::Identity(AccountId(DbId(32)));
+        let mut p = Plan::default();
+        p.chains.insert(c, plan(rows));
+        p.chains.insert(other, plan(bad));
+        p.chains.insert(ChainId::Names(graftyard_types::NameShard(0)), plan(vec![names]));
+        let (url, seen) = serve(4, |_| (200, String::new()));
+        let sites = Sites {
+            s3: S3 {
+                endpoint: url,
+                bucket: String::new(),
+                key_id: "k".into(),
+                secret: "s".into(),
+                region: "auto".into(),
+            },
+            buckets: vec![
+                (SiteId(0), Region::Enam, "b0".into()),
+                (SiteId(1), Region::Weur, "b1".into()),
+                (SiteId(2), Region::Apac, "b2".into()),
+            ],
+        };
+        let dir = crate::genesis::tests::scratch();
+        let (held, unposted, copied) = copy_packs(&p, &Source::Dir(dir.clone()), &sites).unwrap();
+        assert_eq!(copied, 0);
+        assert_eq!(held.keys().copied().collect::<Vec<_>>(), vec![other]);
+        assert_eq!(unposted.into_iter().collect::<Vec<_>>(), vec![other]);
+        let puts: Vec<_> = (0..4).map(|_| seen.recv().unwrap()).collect();
+        for ((key, body), pair) in want.iter().zip(puts.chunks(2)) {
+            for (b, r) in ["b0", "b1"].iter().zip(pair) {
+                assert_eq!(r.line, format!("PUT /{b}/{} HTTP/1.1", key.replace(':', "%3A")));
+                assert_eq!(&r.body, body);
+                assert!(r.headers.iter().any(|(k, v)| k == "if-none-match" && v == "*"));
+            }
+        }
+        fs::remove_dir_all(&dir).ok();
     }
 }

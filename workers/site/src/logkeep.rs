@@ -2,7 +2,7 @@
 //! `graftyard_fold::LOG_KEEP` of log, as a repository chain does (`decisions/DECISIONS.md`, "`log-keep`";
 //! `design/DESIGN.md`, Shape, "Packs"). `Release` keeps its whole log: every view replays it from genesis.
 //!
-//! - **Snapshot first.** A leading member puts its fold as of `applied` in a snapshot object (`snapshot_bytes`), create-only
+//! - **Snapshot first.** A leading member puts its fold as of `applied` in a snapshot object (`graftyard_fold::kept_snapshot_bytes`), create-only
 //!   in the first two content buckets of its record, and records `LogArchived::Snapshot`. It takes one when the chain
 //!   has none above its last archive, or the newest is `SNAP_EVERY` older than `applied` by entry time.
 //! - **Ranges after.** Once a committed snapshot at `T` is `LOG_KEEP` old by wall clock and at or below every consumer's
@@ -62,18 +62,7 @@ pub trait Kept: Family<Fold: serde::Serialize + serde::de::DeserializeOwned> {
     }
 }
 
-/// The object a snapshot names: the fold as of `to`, with entry `to`'s time and the committed config and id block
-/// there, which an install needs and the log below `to` no longer gives.
-pub fn snapshot_bytes(
-    to_at: Timestamp,
-    config: Option<&(Index, GroupConfig)>,
-    id_block: Option<IdBlock>,
-    fold: &[u8],
-) -> Vec<u8> {
-    codec::to_bytes(&(to_at, config, id_block, fold))
-}
-
-/// A snapshot object's parts, once its bytes match `digest`.
+/// A snapshot object's parts (`graftyard_fold::kept_snapshot_bytes`), once its bytes match `digest`.
 pub type Snapshot = (Timestamp, Option<(Index, GroupConfig)>, Option<IdBlock>, Vec<u8>);
 
 pub fn read_snapshot(bytes: &[u8], digest: Digest) -> std::result::Result<Snapshot, String> {
@@ -237,7 +226,8 @@ async fn step<F: Kept>(h: &Rc<Host<F>>) -> std::result::Result<bool, String> {
                 let gf = c.m.group_fold();
                 let to = gf.applied();
                 let to_at = Timestamp(entry_at::<F>(h, &sql, to).ok_or("no entry at applied")?.at.0);
-                let bytes = snapshot_bytes(to_at, gf.config(), gf.id_block(), &F::fold_bytes(&gf.fold));
+                let bytes =
+                    graftyard_fold::kept_snapshot_bytes(to_at, gf.config(), gf.id_block(), &F::fold_bytes(&gf.fold));
                 let digest = Digest(sha2::Sha256::digest(&bytes).into());
                 (LogArchived::Snapshot { chain, to, to_at, digest }, bytes)
             };
@@ -502,7 +492,7 @@ mod tests {
     /// A snapshot object reads back only with its own digest.
     #[test]
     fn a_snapshot_reads_back_only_under_its_digest() {
-        let bytes = snapshot_bytes(Timestamp(7), None, None, b"fold");
+        let bytes = graftyard_fold::kept_snapshot_bytes(Timestamp(7), None, None, b"fold");
         let d = Digest(sha2::Sha256::digest(&bytes).into());
         let (at, config, block, fold) = read_snapshot(&bytes, d).unwrap();
         assert_eq!((at, config, block, fold), (Timestamp(7), None, None, b"fold".to_vec()));

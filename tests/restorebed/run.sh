@@ -10,7 +10,9 @@
 #      vault holds them (`workers/vault/examples/restorebed.rs`): one whose rows name a stored pack the vault holds, one
 #      whose rows name one it holds and one it lacks, and one that starts from a snapshot of both tiers at 5, built
 #      from the repository's own fold, its entries 3 and 5 held stripped and its inline entry 6, past the snapshot,
-#      whole (`restore-snapshot`, F352), each with its `RepoOwner` row written before the cutoff.
+#      whole (`restore-snapshot`, F352), each with its `RepoOwner` row written before the cutoff. And one kept
+#      `Identity` chain (F413) whose rows record a snapshot at 4 and the range 1 to 4 toward it, objects only the
+#      source's buckets held, so the vault has its rows alone.
 #   2. The destination: a new install (`graftyard init`, its own customer key), a restore genesis naming the cutoff
 #      (`graftyard genesis --restore-from vault:bed --cutoff`), signed and installed through the edge's own build
 #      (workers/edge, test-faults) behind `front.mjs`, which must create no system chain itself. Then `graftyard restore
@@ -29,7 +31,8 @@
 # the repository whose pack is missing answers its writes `held` and is listed in the report while the other takes
 # writes, the snapshot chain's two snapshot objects sit in all three site buckets, its followers hold rows 6 to its index
 # byte for byte above the installed snapshot, its leader's two tiers fold to the source's at the index, and it takes a
-# write, apply exits non-zero for the held chain, the `jti` revoked after the cutoff is revoked again, `tokens:0`'s
+# write, the kept chain's snapshot and archive objects, rebuilt by apply from its rows, sit in all three site buckets
+# with their SHA-256s, its followers' stored logs start at 4 above that archive, and it leads and takes a write, apply exits non-zero for the held chain, the `jti` revoked after the cutoff is revoked again, `tokens:0`'s
 # restored keys retire at the cutoff beside the new key apply drew, `GET /user/keys` lists the kept SSH key and not the
 # one removed after the cutoff, the edge refuses re-apply commands the manifest did
 # not sign, every chain but the held one answers `opened` and the rerun's re-apply commands joined their first rows, and

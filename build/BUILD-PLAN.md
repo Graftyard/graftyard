@@ -2563,6 +2563,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 
 **Progress (2026-12-18, $0).** Import limits built on branch `wp2-import` (DECISIONS, "`import-uploads`"; closes F256): `graftyard import send` uploads each archive file and each pack over `INLINE_MAX` through the import route in 64 MiB pieces, each signed by the import file (a pack with its git step's position, in the file's `graftyard/import-file/2` form; a file with no pack keeps the `/1` bytes). The edge tees the pieces into the placement's buckets as multipart parts (the registry's `Tee`) and completes them only once the SHA-256 is the signed one and two regions hold them, and the git step commits with that pack as a `PackRef::Stored` after a git cache shard indexes it. The plan preflight and `--plan` are gone. `tests/importbed` with the stored-pack step and a 12 MB asset passes every F256 check (30 of 33); its 3 failures, the REST `/migrations` round trip and its two Octokit checks, fail the same way on main without F256, so they are the bed's and filed as F389.
 
+**Progress (2026-12-20, $0).** F413 is closed (the lead's rulings of 2026-12-20): `restore apply` rebuilds each kept chain's archive and snapshot objects from the vault's rows, checks each against its key's digest and puts it create-only in the owner's content buckets, and holds a chain whose object fails, posting none of it (`decisions/DECISIONS.md`, "`log-keep`", Restore). restorebed's kept `Identity` chain truncates below its snapshot on the rebuilt range. A restored repository's `archive/` objects are not rebuilt, filed as F418.
+
 ### M8-WP3. Security fixes and review
 
 **Build.** F57 (the OIDC client secret wrapped, not plaintext, on the `Authz` chain), F265 (classic tokens' GraphQL mutations scope-checked), F220 to F222 (two-factor enforced on writes, with no admin or collaborator gap), a written threat model, and the fuzzers in `crates/identity/fuzz` run.
@@ -2637,7 +2639,7 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 
 **Formats and switches for the first site day (the lead's ruling of 2026-12-20).** Work built at $0 that no test install takes on a site day of its own rides `graft-prod`'s first one (`tests/m8/results/m8-wp9-plan.md`, step 5), each read back once that day ends:
 
-- **F404's `LOG_KEEP` rule** (`decisions/DECISIONS.md`, "`log-keep`"): `FormatsEnable` with each family's `Archived` format (16.7, 17.8, 18.35, 19.2, 20.16, 21.17, 33.2) and the site variable `GRAFTYARD_LOG_KEEP=1`. Read back: each chain's leader records a `Snapshot` within its first hour as leader.
+- **F404's `LOG_KEEP` rule** (`decisions/DECISIONS.md`, "`log-keep`"): `FormatsEnable` with each family's `Archived` format (16.7, 17.8, 18.35, 19.2, 20.16, 21.17, 33.2) and the site variable `GRAFTYARD_LOG_KEEP=1`. Read back: each chain's leader records a `Snapshot` within its first hour as leader. A restore of such a chain rebuilds its objects from the vault's rows (F413, on main since M8-WP2).
 - **F62 group 9** (`decisions/DECISIONS.md`, "`memberships`"): `FormatsEnable` with 18.37, the site variable `GRAFTYARD_MEMBERS=1`, and the edge day that serves `/user/orgs` and `/user/repos`. Read back: `gh api user/orgs` lists an org within 10 s of `PUT /orgs/{org}/memberships/{user}`.
 
 ### M8-WP10. Commercial and legal

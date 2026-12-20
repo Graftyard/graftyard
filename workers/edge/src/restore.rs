@@ -171,6 +171,10 @@ pub async fn restore(c: &Ctx<'_>, req: &mut Request) -> Result<Response> {
     }
     let leader = elect(&b, &record, &voters).await;
     let held = manifest.held(body.chain);
+    // Every chain the manifest holds read-only pages once per isolate (F413): a missing pack, or a kept chain whose
+    // archive or snapshot objects did not rebuild to their digests, which `restore apply` does not post at all.
+    let line = |h: &ChainId| format!("PAGE restore: the manifest holds {h} read-only; restore apply's report says why");
+    graftyard_lookup::page_once(c.env, "edge", manifest.held.iter().map(|h| (format!("restore held {h}"), line(h))));
     let digest = reapply_digest(&texts);
     let mut reapplied = Vec::new();
     if leader.is_some() {

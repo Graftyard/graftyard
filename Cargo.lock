@@ -770,6 +770,7 @@ dependencies = [
  "flate2",
  "getrandom 0.3.4",
  "graftyard-actions",
+ "graftyard-fold",
  "graftyard-git",
  "graftyard-identity",
  "graftyard-lifeboat",

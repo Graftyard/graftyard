@@ -30,7 +30,9 @@
       removed, re-applied by `RestoreRemove` with the seed's removal (F311); the first vault repository's collaborator
       removed after the cutoff stays removed and the one lowered stays lowered, by one `RestoreAccess` (F385), while
       the one raised keeps its permission at the cutoff; and the edge refuses re-apply
-      commands that are not the manifest's. Step 5: every chain but the held one answered `opened`, takes the write
+      commands that are not the manifest's. F413: the kept `Identity` chain's snapshot and archive objects, rebuilt by
+      apply from its rows, sit in every site bucket with their SHA-256s, each follower truncated below the snapshot,
+      and it leads and takes a write. Step 5: every chain but the held one answered `opened`, takes the write
       after its restore, and refuses a gated write no longer; a rerun's re-apply commands joined their first rows (the
       index after them is the one `gated` saw). Exits 1 on any failure.
 """
@@ -350,6 +352,7 @@ def check(bed, out, report):
         judge(sums[:index] == src["chains"][chain][:index], f"{chain}: rows 1 to {index} are the source's, byte for byte")
         judge(len(rows) > index, f"{chain}: a write after the restore committed (index {len(rows)})")
     repos(bed, out, plan, rep, judge)
+    kept(bed, out, plan, rep, judge)
     reapplied(bed, src, rep, judge)
     opened(bed, out, rep, judge)
     # The edge's own checks, before any member stores: a manifest that is not the customer's, rows not the manifest's,
@@ -472,6 +475,41 @@ def collaborators(bed, chain, w, lead, rep, judge):
           f"{chain}: the removed collaborator is gone, the lowered one reads Read and the raised one its Read at the cutoff ({got})")
 
 
+def kept(bed, out, plan, rep, judge):
+    """F413: the kept `Identity` chain whose rows name a snapshot at `to` and the range 1 to `to` toward it, objects only
+    the source's buckets held. Apply rebuilt both from the rows into every site bucket with their SHA-256s, so each
+    follower truncated its log below `to` instead of paging the range missing, and the chain leads and takes a write."""
+    w = json.load(open(f"{out}/repos.json"))["kept"]
+    chain, index = w["chain"], w["index"]
+    a = rep[chain]
+    judge(a["status"] == 200 and a["answer"]["index"] == index == plan["chains"][chain]["index"],
+          f"{chain}: restore answered 200 at index {index} ({a['status']})")
+    judge(chain not in rep["packs"]["held"], f"{chain}: not held ({rep['packs']['held'].get(chain)})")
+    for o in (w["snapshot"], w["archive"]):
+        for site in (0, 1, 2):
+            got = {x["key"]: x for x in bucket(bed, site, o["key"])}.get(o["key"])
+            judge(got is not None and got["size"] == o["bytes"] and got["sha256"] == o["sha256"],
+                  f"{chain}: {o['key'].split('/')[0]} object in site {site} with its SHA-256 ({got and got['sha256'][:12]})")
+    lead = lead_of(bed, chain)
+    judge(lead is not None, f"{chain}: a restored voter leads (site {lead})")
+    if lead is None:
+        return
+    # A voter truncates only once the range's key is in two buckets (`Host::truncate`): each follower's stored log
+    # starts at `to`, and its page from 1 names the archive that holds the rows below.
+    for site in (s for s in (0, 1, 2) if s != lead):
+        q = urllib.parse.urlencode({"site": site, "name": f"{chain}#1#f{site}", "path": "/log_rows?from=1"})
+        b = bytes.fromhex(json.load(urllib.request.urlopen(f"{bed.base}/raw?{q}", timeout=60))["hex"])
+        head = json.loads(b[4:4 + int.from_bytes(b[:4], "big")])
+        judge(head.get("first") == w["to"] and w["archive"]["key"] in json.dumps(head.get("archive")),
+              f"{chain}: site {site}'s stored log starts at {w['to']}, below it the archive ({head.get('first')}, "
+              f"{head.get('archive')})")
+        rows = [hashlib.sha256(r).hexdigest() for r in bed.rows(chain, site, w["to"])]
+        judge(rows[:index - w["to"] + 1] == w["rows"][w["to"] - 1:index],
+              f"{chain}: site {site}'s rows {w['to']} to {index} are the vault's, byte for byte")
+    done = write(bed, chain, lead, index).get("done") or {}
+    judge("ok" in done, f"{chain}: a write after the restore commits ({done})")
+
+
 def snapshot(bed, chain, w, lead, answer, judge):
     """`restore-snapshot`: the chain whose rows start past a snapshot (entries 3 and 5 held stripped, 6 whole) installed both tiers
     at `to` on every voter, then took rows `to`+1 to its index, which are the vault's byte for byte; each tier's fold
@@ -508,6 +546,9 @@ def write(bed, chain, lead, through):
         r = bed.call(lead, f"{chain}#1#f{lead}", "/commit", {"rid": rid(), "cmd": cmd})
     elif chain.startswith("tokens:") or chain.startswith("names:") or chain == IDENTITY:
         r = bed.call(lead, f"{chain}#1#f{lead}", "/commit", {"rid": rid(), "cmd": cmds(chain)[0]})
+    elif chain.startswith("identity:"):
+        cmd = {"cred": OPERATOR, "op": {"CountsCursor": {"through": int(time.time() * 1000)}}}
+        r = bed.call(lead, f"{chain}#1#f{lead}", "/commit", {"rid": rid(), "cmd": cmd})
     else:
         cmd = {"consumerCursor": {"consumer": "Notify", "through": through, "request": rid()}}
         r = bed.call(lead, f"{chain}#1#f{lead}", "/commit", {"rid": cmd["consumerCursor"]["request"], "cmd": cmd})

@@ -17,6 +17,11 @@
 //! `repo` also carries F385's collaborators: three rows before the cutoff and one entry a minute past it that removes
 //! the first, lowers the second and raises the third; `out` names what the restored rows must read.
 //!
+//! F413: `kept`, an `Identity` chain as a kept leader leaves it (`decisions/DECISIONS.md`, "`log-keep`"): entry 1, a
+//! `Noop`, its `Created`, a `CountsCursor` at 4, a snapshot of the fold at 4 recorded at 5, the range 1 to 4 toward it
+//! at 6, which truncates, and another cursor at 7. Only the source's buckets held its two objects, so the vault has its
+//! rows alone; `out`'s `kept` names the chain, its index, `to`, both keys and each row's SHA-256.
+//!
 //!     cargo run -q -p graftyard-vault --example restorebed -- <vault dir> <at ms> <repo> <held repo> <snap repo> \
 //!         <out.json>
 
@@ -142,7 +147,90 @@ fn main() {
     }
     let (chain, v) = snapshot_chain(&write, RepoId(DbId(snap.parse().unwrap())), at);
     chains.insert(chain, v);
-    std::fs::write(out, serde_json::to_string_pretty(&json!({ "chains": chains })).unwrap()).unwrap();
+    let kept = kept_chain(&write, at);
+    std::fs::write(out, serde_json::to_string_pretty(&json!({ "chains": chains, "kept": kept })).unwrap()).unwrap();
+}
+
+/// The kept `Identity` chain's account (F413); no `Names` row names it, so its objects go to every site bucket.
+const KEPT: i64 = 7_400_001;
+
+/// F413's kept chain: its rows under `entries/`, as the vault holds them, and what `drive.py` checks. The snapshot
+/// object is the leader's (`graftyard_fold::kept_snapshot_bytes` over the `GroupFold` at 4) and the range object
+/// `archive_object`'s, and neither is written to the vault.
+fn kept_chain(write: &dyn Fn(&str, &[u8]), at: u64) -> serde_json::Value {
+    use graftyard_fold::LogArchived;
+    use graftyard_identity::{AccountCapture, AccountKind, IDENTITY_FORMAT_V16, IdentityEvent, IdentityFold, Login};
+    let sum = |b: &[u8]| Digest(Sha256::digest(b).into());
+    let a = AccountId(DbId(KEPT));
+    let chain = ChainId::Identity(a);
+    let record = PlacementRecord {
+        name: PlacementName::Tri,
+        sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+        home: SiteId(0),
+        generation: 1,
+        moving_from: None,
+        at: Timestamp(at),
+    };
+    let mut rows: Vec<LogEntry<IdentityEvent>> = vec![bootstrap(chain, &record).unwrap()];
+    let next = |rows: &mut Vec<LogEntry<IdentityEvent>>, body| {
+        let prev = rows.last().unwrap();
+        let e = LogEntry {
+            term: Term(2),
+            index: Index(prev.index.0 + 1),
+            prev: digest(prev),
+            format: IDENTITY_FORMAT_V16,
+            tiers: TierSet::CORE,
+            at: Timestamp(at),
+            requests: Default::default(),
+            extend: None,
+            body,
+        };
+        rows.push(e);
+    };
+    next(&mut rows, EntryBody::Noop);
+    let created =
+        AccountCapture { login: Login::parse("kept").unwrap(), kind: AccountKind::User, created: Timestamp(at) };
+    next(&mut rows, EntryBody::Events(vec![IdentityEvent::Created(created)]));
+    next(&mut rows, EntryBody::Events(vec![IdentityEvent::CountsCursor(Index(4))]));
+    let to = Index(4);
+    let mut gf = graftyard_raft::GroupFold::new(IdentityFold::new(a));
+    for e in &rows {
+        gf.apply(e);
+    }
+    let snap =
+        graftyard_fold::kept_snapshot_bytes(Timestamp(at), gf.config(), gf.id_block(), &codec::to_bytes(&gf.fold));
+    let stored: Vec<Vec<u8>> = rows.iter().map(codec::to_bytes).collect();
+    let range: Vec<(Index, Timestamp, Vec<u8>)> =
+        rows.iter().zip(&stored).map(|(e, b)| (e.index, e.at, b.clone())).collect();
+    let (arch, made) = graftyard_git::log_archive::archive_object(chain, &range).unwrap();
+    let snapshot = LogArchived::Snapshot { chain, to, to_at: Timestamp(at), digest: sum(&snap) };
+    next(&mut rows, EntryBody::Events(vec![IdentityEvent::Archived(snapshot)]));
+    let archived = LogArchived::Range {
+        chain,
+        from: Index(1),
+        to,
+        from_at: Timestamp(at),
+        to_at: Timestamp(at),
+        digest: made.digest,
+        snapshot: to,
+    };
+    next(&mut rows, EntryBody::Events(vec![IdentityEvent::Archived(archived)]));
+    next(&mut rows, EntryBody::Events(vec![IdentityEvent::CountsCursor(Index(6))]));
+    let stored: Vec<Vec<u8>> = rows.iter().map(codec::to_bytes).collect();
+    let mut page = Vec::new();
+    for row in &stored {
+        export::frame(&mut page, row);
+    }
+    write(&format!("entries/{chain}/{:020}-{:020}", 1, stored.len()), &page);
+    let snapshot_key = R2Key::Snapshot { chain, tier: Tier::Core, from: Index(0), to, digest: sum(&snap) };
+    json!({
+        "chain": chain.to_string(),
+        "index": stored.len(),
+        "to": to.0,
+        "snapshot": { "key": snapshot_key.to_string(), "sha256": sum(&snap).hex(), "bytes": snap.len() },
+        "archive": { "key": made.key.to_string(), "sha256": sum(&arch).hex(), "bytes": arch.len() },
+        "rows": stored.iter().map(|b| sum(b).hex()).collect::<Vec<_>>(),
+    })
 }
 
 /// The owner `tests/restorebed/drive.py` commits every vault repository's `RepoOwner` row for (`OWNER`).

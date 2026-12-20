@@ -128,6 +128,18 @@ impl LogArchived {
     }
 }
 
+/// The object a `LogArchived::Snapshot` names: the fold's bytes as of `to`, with entry `to`'s time and the committed
+/// config and id block there, which an install needs and the log below `to` no longer gives. A leader writes it
+/// (`workers/site/src/logkeep.rs`), and `graftyard restore apply` writes it again from the restored rows (F413).
+pub fn kept_snapshot_bytes(
+    to_at: graftyard_types::Timestamp,
+    config: Option<&(graftyard_types::Index, graftyard_raft::GroupConfig)>,
+    id_block: Option<graftyard_raft::IdBlock>,
+    fold: &[u8],
+) -> Vec<u8> {
+    graftyard_raft::codec::to_bytes(&(to_at, config, id_block, fold))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

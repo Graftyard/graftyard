@@ -17,6 +17,8 @@ getrandom = "0.3"
 # `runners register` writes the runner's JIT config as the runner service reads it; LF-11 (a test) parses `apps init`'s
 # insights key as the site scripts parse it.
 graftyard-actions = { path = "../crates/actions" }
+# `restore apply` rebuilds kept chains' archive and snapshot objects in the format the site writes them (F413).
+graftyard-fold = { path = "../crates/fold" }
 graftyard-identity = { path = "../crates/identity" }
 # `import ghes` maps the archive with the repository chain's own planner (`graftyard_git::migration`).
 graftyard-git = { path = "../crates/git" }
