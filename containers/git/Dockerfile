@@ -1,19 +1,24 @@
 # The git cache shard image (design/DESIGN.md, Stack, Containers; Shape, "Git cache shards (derived)"): upstream git
-# built from the kernel.org release tarball, checked against its published SHA-256, plus the shard server
+# built from the kernel.org release tarball (`GIT_MIRRORS`), checked against its published SHA-256, plus the shard server
 # (server/main.go). Built and pushed by wrangler from the shard script's config (tests/m1/wp5/wrangler.jsonc), or by
 # `docker build containers/git`.
 ARG GIT_VERSION=2.56.0
 ARG GIT_SHA256=26c56c296b38c0695b26fa95f475f1d01704d2d38e73465ca30b0b2f5dc789d3
+# Where the tarball comes from, tried in order: a mirror one network refuses is skipped for the next (F421: an orb's
+# proxy refuses mirrors.edge.kernel.org, and BM-7's hosted image build timed out on it). The checksum below decides
+# what is used, whichever answered.
+ARG GIT_MIRRORS="https://www.kernel.org/pub/software/scm/git https://mirrors.edge.kernel.org/pub/software/scm/git"
 
 FROM alpine:3.22 AS git
 ARG GIT_VERSION
 ARG GIT_SHA256
+ARG GIT_MIRRORS
 RUN apk add --no-cache build-base linux-headers cargo curl-dev expat-dev openssl-dev pcre2-dev zlib-dev perl gettext-dev xz curl
 # musl's regex lacks REG_STARTEND, so git uses its own, as Alpine's package does. The Rust parts build too, as
 # upstream builds them by default (Makefile, "Optional Rust support").
 ENV GIT_MAKE="prefix=/usr/local NO_TCLTK=1 NO_PERL=1 NO_PYTHON=1 NO_GETTEXT=1 USE_LIBPCRE2=1 NO_REGEX=NeedsStartEnd INSTALL_SYMLINKS=1"
 WORKDIR /src
-RUN curl -fsSLo git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+RUN for m in $GIT_MIRRORS; do curl -fsSL --connect-timeout 20 -o git.tar.xz "$m/git-${GIT_VERSION}.tar.xz" && break; done \
  && echo "${GIT_SHA256}  git.tar.xz" | sha256sum -c - \
  && tar -xJf git.tar.xz --strip-components=1 \
  && make -j"$(nproc)" $GIT_MAKE all && make $GIT_MAKE DESTDIR=/out install \
@@ -29,9 +34,10 @@ RUN curl -fsSLo git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git
 FROM alpine:3.22 AS static-git
 ARG GIT_VERSION
 ARG GIT_SHA256
+ARG GIT_MIRRORS
 RUN apk add --no-cache build-base linux-headers zlib-dev zlib-static pcre2-dev pcre2-static curl xz
 WORKDIR /src
-RUN curl -fsSLo git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+RUN for m in $GIT_MIRRORS; do curl -fsSL --connect-timeout 20 -o git.tar.xz "$m/git-${GIT_VERSION}.tar.xz" && break; done \
  && echo "${GIT_SHA256}  git.tar.xz" | sha256sum -c - \
  && tar -xJf git.tar.xz --strip-components=1 \
  && make -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_PERL=1 NO_PYTHON=1 NO_GETTEXT=1 NO_CURL=1 NO_EXPAT=1 \
