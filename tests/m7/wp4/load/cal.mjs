@@ -137,7 +137,7 @@ class Run {
       // Issue reads go to a network's seeded issues; one with none reads its pulls or commits.
       const n = this.spec.firstIssue + (g % Math.max(1, net.issues ?? 0));
       // `commits/main`, not the commit list: the edge serves no `GET /repos/{o}/{r}/commits` (404, then 503 from the
-      // whole-tier fallback), which failed about 10% of Part 1's requests (F419).
+      // whole-tier fallback), which failed about 10% of Part 1's requests (F420).
       const path = g % 3 && net.issues ? `/issues/${n}` : g % 2 ? "/pulls?per_page=30" : this.spec.nets ? "/commits/main" : "/commits?per_page=30";
       const r = await this.api("GET", path, tok, undefined, net.repo);
       done("read", r);

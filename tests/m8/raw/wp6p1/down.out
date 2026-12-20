@@ -1,0 +1,53 @@
+2026-12-20T14:50:31Z MARK down: start
+{"site":0,"dup":0,"role":"leader","term":2,"phases":1}
+{"site":1,"dup":0,"role":"follower","term":2,"phases":0}
+{"site":2,"dup":0,"role":"follower","term":2,"phases":0}
+git#0#net:196608 200
+{"torn_down": 3, "codes": {"200": 3}}
+sweep: no shard container running
+sweep exit 0
+{"script": "graft-m8scale-site-b", "events": 235828, "capped": 114, "failed": 13}
+{"script": "graft-m8scale-site-a", "events": 251010, "capped": 122, "failed": 9}
+{"script": "graft-m8scale-edge", "events": 165156, "capped": 58, "failed": 31}
+{"script": "graft-m8scale-site-a", "events": 304121, "capped": 151, "failed": 518}
+{"script": "graft-m8scale-site-b", "events": 296172, "capped": 148, "failed": 521}
+{"script": "graft-m8scale-site-c", "events": 300085, "capped": 150, "failed": 519}
+{"script": "graft-m8scale-site-c", "events": 223582, "capped": 108, "failed": 19}
+{"script": "graft-m8scale-site-c", "events": 0, "capped": 0, "failed": 570}
+{"script": "graft-m8scale-site-a", "events": 214, "capped": 0, "failed": 567}
+{"script": "graft-m8scale-site-b", "events": 0, "capped": 0, "failed": 586}
+last read before teardown: $12.28
+consumer 13a641d3d6d94e31b72e103ae2374b13: true
+consumer 302f2b013758431392520293981e03af: true
+consumer ad9e6e0be63d4f87b084850dff3face8: true
+script graft-m8scale-edge: true
+script graft-m8scale-hooksink: true
+script graft-m8scale-load: true
+script graft-m8scale-ops: true
+script graft-m8scale-site-a: true
+script graft-m8scale-site-b: true
+script graft-m8scale-site-c: true
+script graft-m8scale-tools-edge: true
+container app d03312dd94ca4862a6a5d2dc38f0794a: true
+container app 53c73525e39c4b8eb81c4e7d0b36c256: true
+container app ae17b1c625d64f5fb9aa84c611e00290: true
+graft-m8scale-load: {"emptied": 0, "refused": [], "left": 0}
+graft-m8scale-load: {"bucket_delete": 200, "errors": []}
+graft-m8scale-site-a-packs: {"emptied": 29, "refused": [], "left": 0}
+graft-m8scale-site-a-packs: {"bucket_delete": 200, "errors": []}
+graft-m8scale-site-b-packs: {"emptied": 28, "refused": [], "left": 0}
+graft-m8scale-site-b-packs: {"bucket_delete": 200, "errors": []}
+graft-m8scale-site-c-packs: {"emptied": 19, "refused": [], "left": 0}
+graft-m8scale-site-c-packs: {"bucket_delete": 200, "errors": []}
+queue 989d759e8ecc4970b8e635b4ce0fec6b: true
+queue 824e936ff76c44e08ccaa10b0b46a72c: true
+queue aee5c2121066428cb580d7aa8aa089a9: true
+secret 46cef7c9e618450c89422e369c003c7a: true
+secret 098301d5422c422ea2fbdb78f16dca06: true
+secret 5a55f45fb8454f08a9aa09bda7d3f2a3: true
+secret baac0112f35e42b3913f95e8015f469a: true
+secret 8e8f88a6cf964840b5162d9549468bd2: true
+Deleted graft-m8scale-gitshard:f1959d6d (sha256:fb3808908b5569875a9d69080c1320a99f3e7864240f66c22ec83a6fbdac4fb9)
+read-back graft-m8scale: {"scripts":[],"containers":[],"buckets":[],"queues":[],"secrets":[],"do":[]}
+2026-12-20T15:01:16Z MARK down: done
+exit 0

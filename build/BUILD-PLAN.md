@@ -2609,6 +2609,8 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 
 **Plan (2026-12-19).** `tests/m8/results/m8-wp6-plan.md`: $0 first, because `scripts/cost.py` prices 25 shards per site and the code runs one per network used (K14); then a 2-hour 300-developer calibration at about $10 to $15 and a 6-hour 2,000-developer peak window at about $127 to $204, on `graft-m8scale` with a $200 stop. K14 is ruled (a). **Approved by the operator (2026-12-20)**, as written, Part 2 at a $200 stop for its day (`FRAME.md`, "Operator decision, 2026-12-20, the production install, the scale run and the soak").
 
+**Part 1 ran (2026-12-20, `tests/m8/results/m8-wp6-part1.md`): $12.29, torn down clean.** 300 developers at 22.8 requests/s for 106 minutes. Its rates put Part 2 at about $350 to $476, above the $200 stop and the account's $180 a day, so **Part 2 waits on the operator**. Member Durable Object duration is 61% of the bill, and `scripts/cost.py` prices it at about $0 (K16), so the bill line misses by 10.7× as the script stands. The edge serves no commit list (F420). LR-6 is not yet run.
+
 ### M8-WP7. SLO soak
 
 **Build.** A multi-day run on a production-shaped install at steady mixed load, read from `SLO_STREAM` (`design/DESIGN.md`, "Downtime", "SLOs").

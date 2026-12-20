@@ -51,6 +51,8 @@ The same driver and chain at the medium mix (`cost.workload("medium")`, ×3: 26 
 
 Part 2's estimate is then recomputed from those rates before it runs. Stop: $15 on the prefix, which needs approval above the $10 row cap.
 
+**Ran 2026-12-20, $12.29** (`tests/m8/results/m8-wp6-part1.md`). Its rates put Part 2 at $350 to $476, not the $127 to $204 below. Member Durable Object duration, which the table below leaves out, comes to about $190 to $230 of that (K16).
+
 ## Part 2: LR-6, a 6-hour peak window at 2,000 developers
 
 **The install.** `graft-m8scale`: a fresh three-site test install in the shared account, the tier's `SHARD_INSTANCE=standard-4`, no SSH and no agents. Production (`graft-prod`) is never touched: `tests/fanout/prodguard.py` refuses its prefix in every teardown and driver. The scale run's container peak, at most about 4 vCPU per network used, stays far below the account's 15,000 vCPU beside production's 24.75.
