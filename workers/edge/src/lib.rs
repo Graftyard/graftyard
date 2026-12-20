@@ -102,6 +102,7 @@ mod seclog;
 mod secrets;
 mod signin;
 mod ssh;
+mod stafftools;
 mod traffic;
 mod transfer;
 mod twirp;

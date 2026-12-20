@@ -354,6 +354,9 @@ pub async fn serve(c: &Ctx<'_>, req: &mut Request, host: &Host, rest: &str) -> R
     if let Some(r) = Box::pin(crate::activity::ui_route(c, req, host, &segs)).await? {
         return respond(c, r);
     }
+    if let Some(r) = Box::pin(crate::stafftools::ui_route(c, req, &segs)).await? {
+        return respond(c, r);
+    }
     match (&method, segs.as_slice()) {
         (Method::Post, ["login", "session"]) => return sign_in(c, req).await,
         (Method::Delete, ["login", "session"]) => return sign_out(c, req).await,

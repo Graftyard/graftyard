@@ -1,6 +1,6 @@
 import { HttpResponse } from "msw";
 import type { Schemas } from "@/api/client";
-import type { HookDelivery, StaffOrg, StaffUser } from "@/areas/admin/stafftools-api";
+import type { StaffOrg, StaffUser } from "@/areas/admin/stafftools-api";
 import type { AdminAccount, Tombstone } from "@/areas/admin/graftyard-admin-api";
 import { API, HOST, avatar, id, org, orgMembers, repositories, sha, user, users } from "../world";
 import { db as core } from "./core-db";
@@ -148,14 +148,12 @@ export function createUser(login: string, email: string | null, suspended: boole
     suspension_reason: suspended ? "Created suspended." : null,
   });
   people.push(u);
-  deliver("user", "created", { user: simple(u) });
   return u;
 }
 
 export function renameUser(u: StaffUser, login: string) {
   const next = user(login, u.name ?? "");
   Object.assign(u, { ...next, id: u.id, node_id: u.node_id, site_admin: u.site_admin });
-  deliver("user", "renamed", { user: simple(u) });
 }
 
 export function deleteUser(u: StaffUser) {
@@ -164,7 +162,6 @@ export function deleteUser(u: StaffUser) {
   for (let i = tokens.length - 1; i >= 0; i--) {
     if (tokens[i]!.user?.login === u.login) tokens.splice(i, 1);
   }
-  deliver("user", "deleted", { user: simple(u) });
 }
 
 export function simple(u: StaffUser): SimpleUser {
@@ -193,7 +190,7 @@ export function ldapUser(u: StaffUser): Schemas["ldap-mapping-user"] {
     public_gists: 0,
     followers: 0,
     following: 0,
-    created_at: u.created_at,
+    created_at: u.created_at ?? new Date(0).toISOString(),
     updated_at: new Date().toISOString(),
     private_gists: 0,
     total_private_repos: 0,
@@ -442,7 +439,6 @@ export function createOrg(login: string, admin: string, profileName: string | un
     deleted: null,
   };
   orgs.push(o);
-  deliver("organization", "created", { organization: orgSimple(login, null) });
   const { name, created_at, admins, members, repositories: r, deleted, ...wire } = o;
   void [name, created_at, admins, members, r, deleted];
   return wire;
@@ -450,7 +446,6 @@ export function createOrg(login: string, admin: string, profileName: string | un
 
 export function renameOrg(o: StaffOrg, login: string) {
   Object.assign(o, { ...orgSimple(login, o.description), id: o.id, node_id: o.node_id });
-  deliver("organization", "renamed", { organization: orgSimple(login, o.description) });
 }
 
 // ---- Announcement ----
@@ -462,13 +457,12 @@ export const announcement: Schemas["announcement"] = {
   user_dismissible: true,
 };
 
-// ---- Global webhooks and their deliveries ----
+// ---- Global webhooks ----
 
 export const HOOK_EVENTS = ["user", "organization", "repository", "team", "membership", "member"];
 
 type Hook = Schemas["global-hook"];
 const hooks: Hook[] = [];
-const deliveries = new Map<number, HookDelivery[]>();
 
 export function makeHook(input: {
   name: string;
@@ -496,7 +490,6 @@ export function makeHook(input: {
     ping_url: `${API}/admin/hooks/${n}/pings`,
   };
   hooks.push(hook);
-  deliveries.set(n, []);
   return hook;
 }
 
@@ -516,78 +509,7 @@ export const listHooks = () => hooks;
 export const findHook = (hookId: number) => hooks.find((h) => h.id === hookId);
 export function deleteHook(h: Hook) {
   hooks.splice(hooks.indexOf(h), 1);
-  deliveries.delete(h.id!);
 }
-export const hookDeliveries = (hookId: number) =>
-  [...(deliveries.get(hookId) ?? [])].sort((a, b) => b.delivered_at.localeCompare(a.delivered_at));
-
-// The chat relay host does not resolve, so its deliveries fail, as a real one would.
-function respond(h: Hook): { code: number; status: string; body: string } {
-  return h.config?.url?.includes("chat-relay")
-    ? { code: 502, status: "Bad Gateway", body: "upstream connect error" }
-    : { code: 200, status: "OK", body: '{"ok":true}' };
-}
-
-function record(h: Hook, event: string, action: string | null, payload: unknown) {
-  const r = respond(h);
-  const n = id();
-  const guid = `${sha(`delivery:${n}`).slice(0, 8)}-${sha(`d2:${n}`).slice(0, 4)}-11ef-${sha(`d3:${n}`).slice(0, 4)}-${sha(`d4:${n}`).slice(0, 12)}`;
-  deliveries.get(h.id!)?.push({
-    id: n,
-    guid,
-    event,
-    action,
-    status_code: r.code,
-    status: r.status,
-    delivered_at: new Date().toISOString(),
-    duration: Math.round(40 + Math.random() * 260) / 1000,
-    request: {
-      headers: {
-        "Content-Type": `application/${h.config?.content_type ?? "json"}`,
-        "User-Agent": "GitHub-Hookshot/3.22",
-        "X-GitHub-Delivery": guid,
-        "X-GitHub-Event": event,
-        "X-GitHub-Hook-ID": String(h.id),
-        "X-GitHub-Hook-Installation-Target-Type": "business",
-        ...(h.config?.secret ? { "X-Hub-Signature-256": `sha256=${sha(`sig:${n}`)}` } : {}),
-      },
-      payload: action ? { action, ...(payload as object) } : payload,
-    },
-    response: {
-      headers: { "Content-Type": "application/json", Server: "nginx" },
-      body: r.body,
-    },
-  });
-}
-
-// Every active hook subscribed to the event gets a delivery, as GHES fans out global events.
-export function deliver(event: string, action: string, payload: Record<string, unknown>) {
-  for (const h of hooks) {
-    if (h.active && h.events?.includes(event)) {
-      record(h, event, action, {
-        ...payload,
-        sender: simple(mira),
-        enterprise: { slug: "graftyard" },
-      });
-    }
-  }
-}
-
-export function ping(h: Hook) {
-  record(h, "ping", null, {
-    zen: "Design for failure.",
-    hook_id: h.id,
-    hook: {
-      type: "Global",
-      id: h.id,
-      name: h.name,
-      active: h.active,
-      events: h.events,
-      config: h.config,
-    },
-  });
-}
-
 // ---- Pre-receive environments and hooks ----
 
 type Env = Schemas["pre-receive-environment"];

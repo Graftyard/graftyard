@@ -13,7 +13,8 @@ export type LdapSync = "never" | "queued" | "synced";
 export type StaffUser = Schemas["simple-user"] & {
   name: string | null;
   email: string | null;
-  created_at: string;
+  // Null when no row keeps when the account was made (the edge reads its Identity chain's creation).
+  created_at: string | null;
   suspended_at: string | null;
   suspension_reason: string | null;
   ldap_dn: string | null;
@@ -27,7 +28,8 @@ export type StaffUser = Schemas["simple-user"] & {
 
 export type StaffOrg = Schemas["organization-simple"] & {
   name: string | null;
-  created_at: string;
+  // Null on the edge: an org has no Identity chain, so no row keeps when it was made.
+  created_at: string | null;
   admins: string[];
   members: number;
   repositories: number;
@@ -39,19 +41,6 @@ export type StaffOrg = Schemas["organization-simple"] & {
 export type StaffRepo = Schemas["repository"] & {
   locked_by_migration: number | null;
   unlocked_until: string | null;
-};
-
-export type HookDelivery = {
-  id: number;
-  guid: string;
-  event: string;
-  action: string | null;
-  status_code: number;
-  status: string;
-  delivered_at: string;
-  duration: number;
-  request: { headers: Record<string, string>; payload: unknown };
-  response: { headers: Record<string, string>; body: string };
 };
 
 export type InstallApp = {
@@ -72,9 +61,6 @@ export type StafftoolsPaths = {
   "/repos": { get: { parameters: {}; responses: { 200: Json<StaffRepo[]> } } };
   "/orgs": { get: { parameters: {}; responses: { 200: Json<StaffOrg[]> } } };
   "/apps": { get: { parameters: {}; responses: { 200: Json<InstallApp[]> } } };
-  "/hooks/{hook_id}/deliveries": {
-    get: { parameters: { path: { hook_id: number } }; responses: { 200: Json<HookDelivery[]> } };
-  };
 };
 
 export const STAFFTOOLS_BASE = "/_t/ui/stafftools";

@@ -14,13 +14,11 @@ import {
   deletePreHook,
   deleteToken,
   deleteUser,
-  deliver,
   findEnv,
   findHook,
   findOrg,
   findPreHook,
   findUser,
-  hookDeliveries,
   impersonate,
   isLogin,
   ldapUser,
@@ -34,7 +32,6 @@ import {
   listUsers,
   makeHook,
   makePreHook,
-  ping,
   queueLdapSync,
   refuse,
   renameOrg,
@@ -170,7 +167,6 @@ export const handlers = [
       return response.untyped(refuse(403, "A suspended user cannot be a site administrator."));
     }
     u.site_admin = true;
-    deliver("user", "promoted_to_site_admin", { user: simple(u) });
     return response(204).empty();
   }),
 
@@ -185,7 +181,6 @@ export const handlers = [
       );
     }
     u.site_admin = false;
-    deliver("user", "demoted_from_site_admin", { user: simple(u) });
     return response(204).empty();
   }),
 
@@ -203,7 +198,6 @@ export const handlers = [
     const body = await request.json().catch(() => null);
     u.suspended_at = new Date().toISOString();
     u.suspension_reason = body?.reason?.trim() || null;
-    deliver("user", "suspend", { user: simple(u), reason: u.suspension_reason });
     return response(204).empty();
   }),
 
@@ -214,7 +208,6 @@ export const handlers = [
     if (!u) return response.untyped(notFound());
     u.suspended_at = null;
     u.suspension_reason = null;
-    deliver("user", "unsuspend", { user: simple(u) });
     return response(204).empty();
   }),
 
@@ -408,15 +401,7 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const h = findHook(Number(params.hook_id));
     if (!h) return response.untyped(notFound());
-    ping(h);
     return response(204).empty();
-  }),
-
-  staff.get("/hooks/{hook_id}/deliveries", async ({ params, response }) => {
-    const fault = await gate("admin-hook-deliveries");
-    if (fault) return response.untyped(fault);
-    if (!findHook(Number(params.hook_id))) return response.untyped(notFound());
-    return response(200).json(hookDeliveries(Number(params.hook_id)));
   }),
 
   // ---- Pre-receive environments ----

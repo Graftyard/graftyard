@@ -53,6 +53,9 @@
 //      by affiliation (none for `owner` alone, 422 for `type` with `visibility`); soutsider, added through PUT
 //      /orgs/sorg/memberships as a plain member, lists sorg within 10 s and only its own repository (sorg sets no base
 //      permission), and after DELETE no org;
+//   6n. F62: stafftools, once smember is an admin of the install's org: the users list (smember a site admin, sowner
+//      not, in id order, and not scollab, whom no walk reaches), sorg with its owners, members and repository, sorg/priv, the Apps, one user by
+//      login (an org's login 404), 404 to a non-admin and 401 anonymously; a suspension shows its time and reason;
 //   7. the device page approves gh's code under a session only (a PAT is refused), gh gets a token, a denied code
 //      stays pending; the consent page refuses a foreign redirect, sends Authorize and Cancel to the app's redirect,
 //      and the code it gives exchanges for a token once; a browser GET of `/login/oauth/authorize` is the web app's.
@@ -936,6 +939,39 @@ const uoLeftLater = await orgsOf(pats[OUTSIDER]);
 const urLeft = await reposOf(pats[OUTSIDER]);
 check(left.status === 204 && uoLeftLater === "" && urLeft === "soutsider/mine",
   `soutsider removed: ${left.status}, /user/orgs at once [${uoLeft}], after READ_CACHE [${uoLeftLater}], /user/repos [${urLeft}]`);
+
+// ---- 6n. F62: stafftools ----
+// smember becomes a site admin: an admin of the install's own org (account 1). The lists start from the install's
+// members and their orgs: smember, sorg, sorg's members, and their repositories. sowner (a sorg member, not a site
+// admin) and an anonymous caller get 404 and 401; any user opens by login, an org's login is 404.
+await commit("authz:1", { SetMember: { user: MEMBER, role: "Admin" } });
+const st = (p, pat) => http("GET", `/_t/ui/stafftools/${p}`, { pat });
+const [suUsers, suOrgs, suRepos, suApps, suOne, suOrgLogin, suNot, suAnon] = await Promise.all([
+  st("users", pats[MEMBER]), st("orgs", pats[MEMBER]), st("repos", pats[MEMBER]), st("apps", pats[MEMBER]),
+  st("users/soutsider", pats[MEMBER]), st("users/sorg", pats[MEMBER]), st("users", pats[OWNER]), st("users")]);
+const userRow = (u) => u && [u.site_admin, u.two_factor, !!u.suspended_at, u.deleted, /^\d{4}-/.test(u.created_at ?? "")];
+const byLogin = (l) => (Array.isArray(suUsers.json) ? suUsers.json.find((u) => u.login === l) : undefined);
+// sorg's members by now: sowner (made a member in 6), smember (its admin) and scoder (6b); soutsider left in 6m and
+// scollab was a collaborator. sowner dropped its last factor in 6 once it was no longer an owner.
+const orgRow = Array.isArray(suOrgs.json) ? suOrgs.json.map((o) => [o.login, o.admins, o.members, o.repositories]) : suOrgs.status;
+const suListed = Array.isArray(suUsers.json) ? suUsers.json.map((u) => u.login).join(",") : "";
+const repoNames = Array.isArray(suRepos.json) ? suRepos.json.map((r) => [r.full_name, r.visibility, r.unlocked_until]) : suRepos.status;
+check(suUsers.status === 200 && suListed === "sowner,smember,scoder"
+  && JSON.stringify(userRow(byLogin("smember"))) === JSON.stringify([true, true, false, null, true])
+  && JSON.stringify(userRow(byLogin("sowner"))) === JSON.stringify([false, false, false, null, true])
+  && JSON.stringify(orgRow) === JSON.stringify([["sorg", ["smember"], 3, 1]])
+  && JSON.stringify(repoNames) === JSON.stringify([["sorg/priv", "private", null]])
+  && suApps.status === 200 && Array.isArray(suApps.json)
+  && suOne.status === 200 && suOne.json?.login === "soutsider" && suOne.json?.site_admin === false
+  && suOrgLogin.status === 404 && suNot.status === 404 && suAnon.status === 401,
+  `stafftools: users ${suUsers.status} [${(suUsers.json ?? []).map?.((u) => u.login).join(",")}] smember ${JSON.stringify(userRow(byLogin("smember")))} sowner ${JSON.stringify(userRow(byLogin("sowner")))}; orgs ${JSON.stringify(orgRow)}; repos ${JSON.stringify(repoNames)}; apps ${suApps.status}; users/soutsider ${suOne.status}; users/sorg ${suOrgLogin.status}; not a site admin ${suNot.status}; anonymous ${suAnon.status}`);
+const sus = await http("PUT", "/api/v3/users/soutsider/suspended", { pat: pats[MEMBER], body: { reason: "bed suspension" } });
+const suSusp = await st("users/soutsider", pats[MEMBER]);
+const unsus = await http("DELETE", "/api/v3/users/soutsider/suspended", { pat: pats[MEMBER] });
+const suBack = await st("users/soutsider", pats[MEMBER]);
+check(sus.status === 204 && /^\d{4}-/.test(suSusp.json?.suspended_at ?? "")
+  && suSusp.json?.suspension_reason === "bed suspension" && unsus.status === 204 && suBack.json?.suspended_at === null,
+  `stafftools: a suspension shows its time and reason, and an unsuspend clears it (suspend ${sus.status}: ${suSusp.json?.suspended_at} "${suSusp.json?.suspension_reason}", unsuspend ${unsus.status}: ${suBack.json?.suspended_at})`);
 
 // ---- 7. the OAuth pages ----
 const dev = await http("POST", "/login/device/code", { body: { client_id: GH, scope: "repo" }, form: true });

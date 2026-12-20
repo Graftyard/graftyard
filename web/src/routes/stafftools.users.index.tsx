@@ -30,6 +30,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 
 const FILTERS = ["all", "admins", "suspended", "active"] as const;
 type Filter = (typeof FILTERS)[number];
@@ -50,12 +51,15 @@ function Users() {
     <>
       <PageHeader
         title="Users"
-        description="Every account on this instance. Open one to promote, suspend, rename, or impersonate it."
+        description="The site admins, the people in their organizations, and SCIM users. Open one to promote, suspend, rename, or impersonate it, or open any other user by login."
         actions={
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={2} data-icon="inline-start" />
-            Create user
-          </Button>
+          <>
+            <OpenByLogin />
+            <Button size="sm" onClick={() => setCreating(true)}>
+              <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={2} data-icon="inline-start" />
+              Create user
+            </Button>
+          </>
         }
       />
       <Region name="users" rows={8}>
@@ -63,6 +67,33 @@ function Users() {
       </Region>
       <CreateUser open={creating} onOpenChange={setCreating} />
     </>
+  );
+}
+
+// The list is a first page (OPEN-QUESTIONS F416), so any user also opens by login.
+function OpenByLogin() {
+  const goto = useNavigate();
+  const [login, setLogin] = useState("");
+  return (
+    <form
+      className="flex gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const l = login.trim();
+        if (l) void goto({ to: "/stafftools/users/$username", params: { username: l } });
+      }}
+    >
+      <Input
+        aria-label="Login"
+        placeholder="Login"
+        value={login}
+        onChange={(e) => setLogin(e.target.value)}
+        className="h-8 w-36"
+      />
+      <Button size="sm" variant="outline" type="submit" disabled={!login.trim()}>
+        Open by login
+      </Button>
+    </form>
   );
 }
 
@@ -119,9 +150,10 @@ const cols = [
     },
   ),
   col.accessor((u) => (u.two_factor ? "on" : "off"), { id: "2fa", header: "2FA" }),
-  col.accessor("created_at", {
+  col.accessor((u) => u.created_at ?? "", {
+    id: "created_at",
     header: "Created",
-    cell: ({ getValue }) => <Ago at={getValue()} />,
+    cell: ({ getValue }) => (getValue() ? <Ago at={getValue()} /> : "Unknown"),
   }),
 ];
 

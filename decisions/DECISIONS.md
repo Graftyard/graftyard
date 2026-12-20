@@ -18224,3 +18224,26 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 **Activation.** None needed: no refusal is new.
 
 **Flip.** A row that keeps when a branch rule was made restores `created_at`. A Discussions feature or a repository LFS switch brings back the dropped switches. Numeric workflow ids (F415) move the source route to `workflows/{workflow_id}/source`.
+
+### `stafftools-views`: the site admin console's lists are a bounded first page from existing rows, and the global hook delivery log is dropped, 2026-12-20
+
+**Status.** M8-WP4's F62 stafftools group (`build/BUILD-PLAN.md`), under the lead's ruling (T-01a17bda, 2026-12-20: build the views that read existing rows, file a full scan with real subrequest cost per account as its own row, and serve a bounded first page now), built at $0. No format, no new event, no new command. It closes F62.
+
+**Decision.**
+- **Who.** `GET /_t/ui/stafftools/{users, users/{login}, orgs, repos, apps}` answer a site admin, an admin of the install's own org read fresh as `crate::admin` reads it; anyone else gets 404 and an anonymous caller 401.
+- **Which accounts.** The walk starts from the install's own `Authz` members and SCIM users, adds the orgs each belongs to (`MemberRows`) and those orgs' members, and stops at 100 users and 100 orgs [guess]. The repositories are those owners' `Live` names, at most 100 in owner and name order, each read as `GET /repos/{o}/{r}` renders it with no read gate. `users/{login}` opens any user.
+- **What each row shows.** A user's suspension is its `Account` row's, with the time and reason of the newest suspend line a site admin wrote on its `Identity` audit, else its creation time; its creation time, first verified address and second factor come from its `Identity` fold, `site_admin` from the install's fold, and its tombstone from its own `Authz` fold. `name` and the LDAP fields are `null`. An org shows its owners, member count, live repository count and tombstone. A repository shows the caller's own live unlock. `apps` lists the Apps the install's account owns and those installed on it.
+- **Dropped.** The global webhook page's delivery log and the private `hooks/{id}/deliveries` route, with their mock; the page keeps GHES's ping.
+
+**Why.** No row lists every account: logins live on 1,024 `Names` shards with no listing read (F416), so a full list costs a read per shard before any account's rows. The walk reaches the accounts a site admin most often opens (the admins themselves and the orgs' people) from rows the edge already reads for other pages, at a few hundred subrequests. GHES 3.22 has no delivery list for a global hook, and no row keeps one.
+
+**What it beat.**
+- **A new `Names` read listing a shard's logins, walked across all 1,024 shards per page**: it changes the site script (a site day), and 1,024 reads six at a time (`research/cloudflare.md`, "Subrequests": six connections waiting for headers, 10,000 subrequests on Workers Paid) are about 170 round trips before any account's own rows; F416 holds it with a paging design.
+- **Leaving the lists unserved**: the Users, Organizations and Repositories pages would stay broken on the edge.
+- **Serving GHES's `GET /users` and `/organizations` in place of the private lists**: they would carry the same missing index and add a GHES reply the byte diff must cover.
+
+**Evidence.** [measured, local workerd, $0] `tests/signinbed` 6n through the edge's own wasm, passed (`signinbed: PASS`, 0 unexpected answers, 2026-12-20): after smember joins the install's org as admin, the users list is sowner, smember and scoder in id order, smember a site admin with a second factor and sowner neither, each with a creation time, and not scollab, whom no walk reaches; sorg with smember as its owner, 3 members and one repository; sorg/priv, private, with no unlock; the Apps; soutsider by login and sorg's login 404; 404 to sowner and 401 anonymously; a `PUT /users/soutsider/suspended` with a reason shows its time and reason, and the `DELETE` clears it. The web app's users page (with "Open by login"), a user opened by login, the organizations page and the global webhook page (its form, its ping with a "Ping sent" toast, and its danger zone) render against its mocks.
+
+**Activation.** None needed: no refusal is new.
+
+**Flip.** A paging account index (F416) replaces the walk and lets the lists page. A row that keeps a user's name, LDAP DN or a global hook's deliveries fills the fields that are `null` or brings the delivery log back.

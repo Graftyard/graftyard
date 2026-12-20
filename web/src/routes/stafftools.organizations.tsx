@@ -121,7 +121,11 @@ function OrgGrid({ onRename }: { onRename: (o: StaffOrg) => void }) {
     col.accessor((o) => o.admins.join(", "), { id: "admins", header: "Owners" }),
     col.accessor("members", { header: "Members" }),
     col.accessor("repositories", { header: "Repositories" }),
-    col.accessor("created_at", { header: "Created", cell: ({ getValue }) => when(getValue()) }),
+    col.accessor((o) => o.created_at ?? "", {
+      id: "created_at",
+      header: "Created",
+      cell: ({ getValue }) => (getValue() ? when(getValue()) : "Unknown"),
+    }),
     col.display({
       id: "actions",
       header: "",

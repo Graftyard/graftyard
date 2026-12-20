@@ -148,18 +148,6 @@ export const hookQuery = (hookId: number) =>
     },
   });
 
-export const hookDeliveriesQuery = (hookId: number) =>
-  queryOptions({
-    queryKey: ["_t", "stafftools", "hooks", hookId, "deliveries"],
-    queryFn: ({ signal }) =>
-      unwrap(
-        stafftools.GET("/hooks/{hook_id}/deliveries", {
-          params: { path: { hook_id: hookId } },
-          signal,
-        }),
-      ),
-  });
-
 // ---- Migrations ----
 
 export const orgMigrationsQuery = (org: string) =>

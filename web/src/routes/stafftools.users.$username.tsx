@@ -135,8 +135,8 @@ function Header({ u }: { u: StaffUser }) {
           {u.deleted && <StateBadge tone="destructive-light">deleted</StateBadge>}
         </h1>
         <p className="text-muted-foreground text-sm">
-          {u.name ?? "No name"} · {u.email ?? "no email"} · joined {when(u.created_at)} · 2FA{" "}
-          {u.two_factor ? "on" : "off"}
+          {u.name ?? "No name"} · {u.email ?? "no email"} · joined{" "}
+          {u.created_at ? when(u.created_at) : "date unknown"} · 2FA {u.two_factor ? "on" : "off"}
         </p>
       </div>
     </div>

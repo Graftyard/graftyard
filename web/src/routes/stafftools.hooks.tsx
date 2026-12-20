@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -11,12 +11,10 @@ import {
   WebhookIcon,
 } from "@hugeicons/core-free-icons";
 import { api, type Schemas } from "@/api/client";
-import { hookDeliveriesQuery, hookQuery, hooksQuery } from "@/areas/admin/queries";
-import type { HookDelivery } from "@/areas/admin/stafftools-api";
-import { send, showFieldErrors, StateBadge, TextField, useWrite, when } from "@/areas/admin/ui";
+import { hookQuery, hooksQuery } from "@/areas/admin/queries";
+import { send, showFieldErrors, StateBadge, TextField, useWrite } from "@/areas/admin/ui";
 import { PageHeader, Panel } from "@/components/panel";
 import { Region } from "@/components/region";
-import { Badge } from "@/components/reui/badge";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -28,7 +26,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FieldError, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
@@ -39,10 +36,8 @@ export const Route = createFileRoute("/stafftools/hooks")({
   }),
   loader: ({ context: { queryClient }, location }) => {
     const id = Number(new URLSearchParams(location.searchStr).get("hook"));
-    if (id > 0) {
-      void queryClient.prefetchQuery(hookQuery(id));
-      void queryClient.prefetchQuery(hookDeliveriesQuery(id));
-    } else void queryClient.prefetchQuery(hooksQuery());
+    if (id > 0) void queryClient.prefetchQuery(hookQuery(id));
+    else void queryClient.prefetchQuery(hooksQuery());
   },
   component: Page,
 });
@@ -147,7 +142,8 @@ function SavedHook({ id }: { id: number }) {
   return <HookDetail hook={hook} />;
 }
 
-// The form for a new hook, or a saved hook with its deliveries.
+// The form for a new hook, or a saved hook with its ping. GHES 3.22 lists no global
+// hook's deliveries, so the page shows none.
 function HookDetail({ hook }: { hook: Hook | undefined }) {
   const navigate = Route.useNavigate();
   return (
@@ -161,11 +157,7 @@ function HookDetail({ hook }: { hook: Hook | undefined }) {
         All webhooks
       </Link>
       <HookForm hook={hook} onSaved={(h) => navigate({ search: { hook: h.id } })} />
-      {hook && (
-        <Region name="deliveries" rows={4}>
-          <Deliveries hook={hook} />
-        </Region>
-      )}
+      {hook && <PingHook hook={hook} />}
       {hook && <DeleteHook hook={hook} />}
     </div>
   );
@@ -352,21 +344,19 @@ function HookForm({
   );
 }
 
-function Deliveries({ hook }: { hook: Hook }) {
-  const { data } = useSuspenseQuery(hookDeliveriesQuery(hook.id!));
-  const queryClient = useQueryClient();
+function PingHook({ hook }: { hook: Hook }) {
   const ping = useWrite({
     run: () =>
       send(api.POST("/admin/hooks/{hook_id}/pings", { params: { path: { hook_id: hook.id! } } })),
-    invalidate: [hookDeliveriesQuery(hook.id!).queryKey],
+    invalidate: [],
     success: "Ping sent",
-    onSuccess: () =>
-      void queryClient.invalidateQueries({ queryKey: hookDeliveriesQuery(hook.id!).queryKey }),
   });
   return (
-    <Panel
-      title={`Recent deliveries (${data.length})`}
-      actions={
+    <Panel title="Ping">
+      <div className="flex items-center gap-3 text-sm">
+        <span className="flex-1">
+          Send a <code>ping</code> event to {hook.config?.url} to check that it is reachable.
+        </span>
         <Button
           size="sm"
           variant="outline"
@@ -376,69 +366,8 @@ function Deliveries({ hook }: { hook: Hook }) {
           <HugeiconsIcon icon={SentIcon} strokeWidth={2} data-icon="inline-start" />
           Ping
         </Button>
-      }
-      flush
-    >
-      {data.length === 0 ? (
-        <p className="text-muted-foreground p-4 text-sm">
-          No deliveries yet. Ping the hook, or make a change it subscribes to, such as creating a
-          user.
-        </p>
-      ) : (
-        <ul className="divide-y" data-testid="deliveries">
-          {data.map((d) => (
-            <DeliveryRow key={d.id} d={d} />
-          ))}
-        </ul>
-      )}
+      </div>
     </Panel>
-  );
-}
-
-function DeliveryRow({ d }: { d: HookDelivery }) {
-  const ok = d.status_code < 300;
-  return (
-    <li>
-      <Collapsible>
-        <CollapsibleTrigger className="hover:bg-muted/40 flex w-full items-center gap-3 px-4 py-2 text-left text-sm">
-          <StateBadge tone={ok ? "success-light" : "destructive-light"}>{d.status_code}</StateBadge>
-          <code className="text-muted-foreground truncate text-xs">{d.guid}</code>
-          <Badge variant="outline" size="sm" className="font-mono">
-            {d.event}
-            {d.action ? `.${d.action}` : ""}
-          </Badge>
-          <span className="text-muted-foreground ml-auto text-xs">
-            {when(d.delivered_at)} · {d.duration.toFixed(2)} s
-          </span>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="bg-muted/30 grid gap-3 border-t px-4 py-3 text-xs md:grid-cols-2">
-          <div>
-            <h4 className="mb-1 font-semibold">Request</h4>
-            <pre className="bg-background overflow-auto rounded-sm border p-2">
-              {Object.entries(d.request.headers)
-                .map(([k, v]) => `${k}: ${v}`)
-                .join("\n")}
-            </pre>
-            <pre className="bg-background mt-2 max-h-64 overflow-auto rounded-sm border p-2">
-              {JSON.stringify(d.request.payload, null, 2)}
-            </pre>
-          </div>
-          <div>
-            <h4 className="mb-1 font-semibold">
-              Response {d.status_code} {d.status}
-            </h4>
-            <pre className="bg-background overflow-auto rounded-sm border p-2">
-              {Object.entries(d.response.headers)
-                .map(([k, v]) => `${k}: ${v}`)
-                .join("\n")}
-            </pre>
-            <pre className="bg-background mt-2 overflow-auto rounded-sm border p-2">
-              {d.response.body}
-            </pre>
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
-    </li>
   );
 }
 
@@ -458,7 +387,7 @@ function DeleteHook({ hook }: { hook: Hook }) {
   return (
     <Panel title="Danger zone" className="border-destructive/40">
       <div className="flex items-center gap-3 text-sm">
-        <span className="flex-1">Delete this webhook. Its delivery history goes with it.</span>
+        <span className="flex-1">Delete this webhook. It stops receiving events.</span>
         <Button size="sm" variant="destructive" onClick={() => setOpen(true)}>
           <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} data-icon="inline-start" />
           Delete webhook
