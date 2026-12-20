@@ -81,6 +81,7 @@ mod lifeboat;
 mod mail;
 mod manifest;
 mod mcp;
+mod memberships;
 mod migrations;
 mod oauthapps;
 mod oidc;

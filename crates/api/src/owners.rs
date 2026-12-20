@@ -120,6 +120,113 @@ pub fn page(url: &str, query: &str, bodies: Vec<Value>, total: usize) -> Reply {
     }
 }
 
+// ---- `GET /user/repos` and `GET /user/orgs` (F62 group 9, `decisions/DECISIONS.md`, "`memberships`") ----
+
+/// What `GET /user/repos` keeps and how it orders it, from its query; `Err` is GHES's 422 for `type` together with
+/// `visibility` or `affiliation` ("Will cause a `422` error if used in the same request as **visibility** or
+/// **affiliation**").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MineQuery {
+    pub sort: Sort,
+    pub desc: bool,
+    pub public: Option<bool>,
+    /// The caller's own repositories.
+    pub owner: bool,
+    /// Its orgs' repositories it reads through a membership.
+    pub orgs: bool,
+    /// Only repositories updated after or before these times (`since`, `before`): the creation time here, as
+    /// `updated_at` renders it.
+    pub since: Option<Timestamp>,
+    pub before: Option<Timestamp>,
+}
+
+pub const DOC_MINE: &str = "rest/repos/repos#list-repositories-for-the-authenticated-user";
+
+impl MineQuery {
+    pub fn parse(query: &str) -> Result<MineQuery, Reply> {
+        let bad = || Reply::error(422, "Validation Failed", DOC_MINE);
+        let ty = param(query, "type");
+        let vis = param(query, "visibility");
+        let aff = param(query, "affiliation");
+        if ty.is_some() && (vis.is_some() || aff.is_some()) {
+            return Err(bad());
+        }
+        let sort = match param(query, "sort") {
+            Some("created" | "updated" | "pushed") => Sort::Created,
+            _ => Sort::Name,
+        };
+        let desc = match param(query, "direction") {
+            Some("asc") => false,
+            Some("desc") => true,
+            _ => sort == Sort::Created,
+        };
+        // `type`: `owner` is the caller's own, `member` its orgs' (and, on GHES, collaborations), `public` and
+        // `private` every affiliation by visibility.
+        let (owner, orgs, public) = match ty {
+            Some("owner") => (true, false, None),
+            Some("member") => (false, true, None),
+            Some("public") => (true, true, Some(true)),
+            Some("private") => (true, true, Some(false)),
+            _ => {
+                // A client percent-encodes the list's commas (`%2C`), as Octokit and GitHub Desktop send it.
+                let aff = aff.map(|a| a.replace("%2C", ",").replace("%2c", ","));
+                let affs: Vec<&str> = aff
+                    .as_deref()
+                    .map(|a| a.split([',', '+', ' ']).filter(|x| !x.is_empty()).collect())
+                    .unwrap_or_default();
+                let all = affs.is_empty();
+                let public = match vis {
+                    Some("public") => Some(true),
+                    Some("private") => Some(false),
+                    _ => None,
+                };
+                (all || affs.contains(&"owner"), all || affs.contains(&"organization_member"), public)
+            }
+        };
+        let time = |k| match param(query, k) {
+            None => Ok(None),
+            Some(v) => graftyard_wire::parse_iso(&v.replace("%3A", ":")).map(Some).ok_or_else(bad),
+        };
+        Ok(MineQuery { sort, desc, public, owner, orgs, since: time("since")?, before: time("before")? })
+    }
+}
+
+/// `GET /user/repos`'s order and filter over `(owner login, repository)` pairs, each read by the edge as its own `GET`
+/// reads it: `full_name` compares `owner/name` without case, `created`, `updated` and `pushed` the creation time, and
+/// ties break by id.
+pub fn select_mine(mut repos: Vec<(String, Listed)>, q: &MineQuery) -> Vec<(String, Listed)> {
+    repos.retain(|(_, r)| {
+        q.public.is_none_or(|p| (r.settings.visibility == Visibility::Public) == p)
+            && q.since.is_none_or(|t| r.created > t)
+            && q.before.is_none_or(|t| r.created < t)
+    });
+    repos.sort_by(|(oa, a), (ob, b)| {
+        let o = match q.sort {
+            Sort::Name => {
+                format!("{oa}/{}", a.name).to_ascii_lowercase().cmp(&format!("{ob}/{}", b.name).to_ascii_lowercase())
+            }
+            Sort::Created => a.created.cmp(&b.created),
+        }
+        .then(a.id.cmp(&b.id));
+        if q.desc { o.reverse() } else { o }
+    });
+    repos
+}
+
+/// `GET /user/orgs`' page: each org as `organization-simple`, by id, with the route's `link` header.
+pub fn orgs_page(h: &Host, query: &str, mut orgs: Vec<(AccountId, String)>) -> Reply {
+    orgs.sort_by_key(|(id, _)| *id);
+    let p = Page::parse(query);
+    let total = orgs.len();
+    let body: Vec<Value> = orgs
+        .iter()
+        .skip(p.skip())
+        .take(p.per_page)
+        .map(|(id, login)| crate::enterprise_admin::organization_simple(h, *id, login))
+        .collect();
+    page(&format!("{}/user/orgs", h.api()), query, body, total)
+}
+
 // ---- GraphQL ----
 
 /// gh's `repo list` root fields: `repositoryOwner(login:)`, or `repositoryOwner: viewer` for the signed-in user.

@@ -187,3 +187,60 @@ fn a_rest_page_links_next_and_last_and_renders_ghes_minimal_repository() {
         }
     }
 }
+
+/// F62 group 9: `GET /user/repos`' query, order and filter over the caller's and its orgs' repositories, and `GET
+/// /user/orgs`' `organization-simple` page.
+#[test]
+fn user_repos_take_ghes_affiliation_type_and_full_name_order_and_user_orgs_page() {
+    use graftyard_api::owners::{MineQuery, orgs_page, select_mine};
+    // The user "o" owns two; org "Acme" owns two. `full_name` sorts `owner/name` without case, so Acme's come first
+    // although their names sort after o's.
+    let all = || {
+        vec![
+            ("o".to_owned(), listed(21, "zz", 4_000, true, false)),
+            ("o".to_owned(), listed(22, "aa", 1_000, false, false)),
+            ("Acme".to_owned(), listed(31, "yy", 3_000, false, false)),
+            ("Acme".to_owned(), listed(32, "xx", 2_000, true, false)),
+        ]
+    };
+    let names = |q: &str| -> Vec<String> {
+        select_mine(all(), &MineQuery::parse(q).unwrap()).into_iter().map(|(o, l)| format!("{o}/{}", l.name)).collect()
+    };
+    assert_eq!(names(""), ["Acme/xx", "Acme/yy", "o/aa", "o/zz"]);
+    assert_eq!(names("sort=created"), ["o/zz", "Acme/yy", "Acme/xx", "o/aa"], "created defaults to desc");
+    assert_eq!(names("visibility=private"), ["Acme/yy", "o/aa"]);
+    assert_eq!(names("since=2026-01-01T00:00:00Z").len(), 0);
+    let q = |s: &str| MineQuery::parse(s).unwrap();
+    assert!(q("").owner && q("").orgs, "GHES's default affiliation lists both");
+    assert!(q("affiliation=owner").owner && !q("affiliation=owner").orgs);
+    assert!(!q("affiliation=organization_member").owner && q("affiliation=organization_member").orgs);
+    assert!(q("affiliation=owner,organization_member").orgs && q("affiliation=owner%2Corganization_member").orgs);
+    assert!(!q("affiliation=collaborator").owner && !q("affiliation=collaborator").orgs, "no collaborator rows");
+    assert_eq!((q("type=owner").owner, q("type=owner").orgs), (true, false));
+    assert_eq!((q("type=member").owner, q("type=member").orgs), (false, true));
+    assert_eq!(q("type=private").public, Some(false));
+    for bad in ["type=owner&visibility=public", "type=all&affiliation=owner", "since=yesterday"] {
+        assert_eq!(MineQuery::parse(bad).unwrap_err().status, 422, "{bad}");
+    }
+
+    let h = host();
+    let orgs = vec![(AccountId(DbId(9)), "zorg".to_owned()), (AccountId(DbId(3)), "aorg".to_owned())];
+    let r = orgs_page(&h, "per_page=1", orgs.clone());
+    assert_eq!(r.status, 200);
+    assert_eq!(r.value()[0]["login"], "aorg", "orgs list by id");
+    assert!(r.header("link").unwrap().contains("rel=\"next\""));
+    let all_orgs = orgs_page(&h, "", orgs).value().clone();
+    if let Ok(dir) = std::env::var("GRAFTYARD_REPLIES") {
+        let mut c = Chain::new(1);
+        let s = apply_body(&defaults(AccountId(DbId(OWNER)), None), &json!({ "private": true }), false, "r").unwrap();
+        c.commit(OWNER, IssueOp::InitRepo(s)).unwrap();
+        let body = graftyard_api::activity::minimal_repository(&c.repo(0, &h, &Dir::new(READER)));
+        for (case, path, body) in [
+            ("memberships-user-orgs", "/user/orgs", all_orgs),
+            ("memberships-user-repos", "/user/repos", json!([body])),
+        ] {
+            let v = json!({ "method": "GET", "path": path, "status": 200, "body": body });
+            std::fs::write(format!("{dir}/{case}.rest.json"), serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+        }
+    }
+}

@@ -3,7 +3,8 @@
 # commands of `crates/api/gh/README.md` and `crates/api/lfs/README.md` that a repository with one pushed branch can
 # answer, and M8-WP4's four rows: `release list` (F166), `issue lock` and `unlock` (F152), `issue comment
 # --edit-last` (F153) and `issue list -m` (F154), F371's `issue` and `pr` `close` and `reopen`, and F90's Actions
-# access level on a private repository, and F62 group 8's `repo list` and `users/{u}/repos`. Prints `ok <command>` or `FAIL <command>: <output>` per command and
+# access level on a private repository, F62 group 8's `repo list` and `users/{u}/repos`, and group 9's
+# `user/orgs` and `user/repos`. Prints `ok <command>` or `FAIL <command>: <output>` per command and
 # exits 1 on any FAIL. The owner's token comes in GH_TOKEN_OWNER and reaches gh only through GH_ENTERPRISE_TOKEN.
 #   GH_TOKEN_OWNER=<pat> bash tests/oraclebed/gh.sh <host> <owner/repo> <gh config dir>
 set -uo pipefail
@@ -79,5 +80,8 @@ gh api user/repos -f name=actions-private -F private=true >/dev/null 2>&1
 run "api actions access (F90)" '^none$' api "repos/$P/actions/permissions/access" -q .access_level
 run "api actions access set (F90)" "" api -X PUT "repos/$P/actions/permissions/access" -f access_level=organization
 run "api actions access read back (F90)" '^organization$' api "repos/$P/actions/permissions/access" -q .access_level
+# F62 group 9: ob belongs to no org; its own repositories, actions-private among them, list through /user/repos.
+run "api user/orgs (F62)" '^\[\]$' api user/orgs
+run "api user/repos (F62)" '(^|,)actions-private(,|$)' api "user/repos?affiliation=owner,organization_member" -q '[.[].name] | join(",")'
 echo "fails: $fails"
 exit $((fails > 0))

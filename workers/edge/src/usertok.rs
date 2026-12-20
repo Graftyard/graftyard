@@ -254,6 +254,10 @@ pub fn classic_need(method: &Method, segs: &[&str]) -> Option<Need> {
             need(if read { &["read:org"] } else { &["admin:org"] }, MEMBERS)
         }
         (_, ["orgs", _, "teams", ..]) => need(if read { &["read:org"] } else { &["admin:org"] }, TEAMS),
+        // "this API requires at least `user` or `read:org` scope" [doc: GHES 3.22, `GET /user/orgs`].
+        (Method::Get, ["user", "orgs"]) => {
+            need(&["user", "read:org"], "rest/orgs/orgs#list-organizations-for-the-authenticated-user")
+        }
         // A deployment write: `repo_deployment` or `repo` [doc: GHES 3.22, "Scopes for OAuth apps", `repo_deployment`].
         (_, ["repos", _, _, "deployments", ..]) if !read => {
             need(&["repo_deployment", "repo"], "rest/deployments/deployments")
@@ -835,7 +839,7 @@ mod tests {
     /// The table against GHES 3.22's own sentences for the routes BF-88 sends, and what a narrower token may still do.
     #[test]
     fn each_route_asks_what_ghes_documents() {
-        let cases: [(Method, &str, Option<&[&str]>); 17] = [
+        let cases: [(Method, &str, Option<&[&str]>); 18] = [
             (Method::Get, "scim/v2/enterprises/e/Users", Some(&["scim:enterprise", "admin:enterprise"])),
             (Method::Delete, "scim/v2/enterprises/e/Users/9", Some(&["scim:enterprise", "admin:enterprise"])),
             (Method::Delete, "repos/o/r", Some(&["delete_repo"])),
@@ -851,6 +855,7 @@ mod tests {
             (Method::Get, "orgs/o/actions/secrets", Some(&["admin:org"])),
             (Method::Get, "orgs/o", None),
             (Method::Get, "user", None),
+            (Method::Get, "user/orgs", Some(&["user", "read:org"])),
             (Method::Delete, "repositories/7", Some(&["delete_repo"])),
             (Method::Post, "repositories/7/issues", Some(&["public_repo", "repo"])),
         ];

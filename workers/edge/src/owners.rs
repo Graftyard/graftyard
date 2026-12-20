@@ -37,7 +37,7 @@ const DOC_ORG: &str = "rest/repos/repos#list-organization-repositories";
 
 /// The owner's repositories the caller may read, in id order, each with its `minimal-repository`, and the owner's
 /// login and kind; `Ok(None)` when the account has no fold or was deleted.
-async fn listed(
+pub(crate) async fn listed(
     c: &Ctx<'_>,
     who: Option<&Principal>,
     id: AccountId,

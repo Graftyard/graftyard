@@ -75,6 +75,7 @@ mod txn;
 #[cfg(test)]
 #[path = "../../../crates/git/tests/common/mod.rs"]
 mod git_common;
+mod members;
 
 pub use broker::RunnerBroker;
 pub use hookseq::HookSequencer;

@@ -958,3 +958,92 @@ fn an_installation_from_the_page_follows_ghes_and_the_chain_replays() {
         assert!(replay(&mut w, owner) > 5);
     }
 }
+
+/// F62 group 9 (Authz 0x12.37, DECISIONS "`memberships`"): the `Members` consumer copies an org's memberships onto each
+/// member's own chain. On the org's committed history, members join, change role and leave; `members::plan` over the
+/// entries past the cursor names each changed user once with the org's role now, and its commands write the rows and
+/// the cursor. A user's own credential, an org's chain, and the org's own id are refused; a repeat is no event. Every
+/// chain then verifies entry by entry on a fresh follower.
+#[test]
+fn an_orgs_memberships_reach_each_member_and_the_chains_replay() {
+    use graftyard_identity::members;
+    let Install { mut w, org, org_admin, user, .. } = install();
+    let other = acct(0, 12, 3);
+    open(&mut w, other, AccountKind::User, other);
+    // The org's admin has no `Authz` chain of its own here: its row is refused `NotOpened`, which the site skips.
+    assert_eq!(
+        refused(w.authz_cmd(org_admin, members::set_membership(org, Some(OrgRole::Admin)))),
+        AuthzErr::NotOpened
+    );
+    open(&mut w, org_admin, AccountKind::User, org_admin);
+    let set = |w: &mut World, u: AccountId, role: Option<OrgRole>| {
+        let op = AuthzOp::SetMember { user: UserId(u), role };
+        w.authz_cmd(org, AuthzCmd { cred: as_user(org_admin), op }).unwrap();
+    };
+    // One round of the consumer, as the site runs it: the entries past the cursor, each user's row, then the cursor.
+    let round = |w: &mut World| -> Vec<(AccountId, Option<OrgRole>)> {
+        let fold: AuthzFold = w.authz(org).fresh_leader();
+        let g = w.authz(org);
+        let m = g.m(g.leader().unwrap());
+        let applied = m.state().commit;
+        let from = fold.member_rows().cursor.0 as usize;
+        let entries = m.log()[from..applied.0 as usize].to_vec();
+        let plan: Vec<_> = members::plan(&fold, &entries).into_iter().collect();
+        for (u, role) in &plan {
+            w.authz_cmd(*u, members::set_membership(org, *role)).unwrap();
+        }
+        w.authz_cmd(org, members::cursor(applied)).unwrap();
+        plan
+    };
+    let orgs_of = |w: &mut World, u: AccountId| w.authz(u).fresh_leader().member_rows().orgs.clone();
+
+    set(&mut w, user, Some(OrgRole::Member));
+    set(&mut w, other, Some(OrgRole::Member));
+    set(&mut w, other, Some(OrgRole::Admin));
+    // Before the first cursor, the fold's members are planned even with no entries read, as for an org whose entries
+    // were archived before the consumer ran.
+    let fresh: AuthzFold = w.authz(org).fresh_leader();
+    assert_eq!(members::plan(&fresh, &[]).len(), 3);
+    let first = round(&mut w);
+    // The org's admin joined at `open`, before any cursor: it is planned too. `other` once, with its role now.
+    assert_eq!(
+        first,
+        vec![(org_admin, Some(OrgRole::Admin)), (user, Some(OrgRole::Member)), (other, Some(OrgRole::Admin))]
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(orgs_of(&mut w, other).get(&org), Some(&OrgRole::Admin));
+    // A round with nothing new past the cursor plans nothing: the cursor entry itself holds no `Member`.
+    assert!(round(&mut w).is_empty());
+    set(&mut w, user, None);
+    assert_eq!(round(&mut w), vec![(user, None)]);
+    assert!(orgs_of(&mut w, user).is_empty(), "a member who left has no row");
+    assert_eq!(orgs_of(&mut w, other).len(), 1);
+
+    // Only the operator, only on a user's chain, never naming itself; a repeat writes nothing.
+    let r = refused(w.authz_cmd(
+        other,
+        AuthzCmd { cred: as_user(other), op: AuthzOp::SetMembership { org, role: Some(OrgRole::Member) } },
+    ));
+    assert_eq!(r, AuthzErr::Forbidden, "a user writing its own membership");
+    let r = refused(w.authz_cmd(
+        org,
+        AuthzCmd { cred: as_user(org_admin), op: AuthzOp::MembersCursor { through: graftyard_raft::Index(1) } },
+    ));
+    assert_eq!(r, AuthzErr::Forbidden, "an admin moving the cursor");
+    assert_eq!(refused(w.authz_cmd(org, members::set_membership(other, Some(OrgRole::Member)))), AuthzErr::BadRecord);
+    assert_eq!(refused(w.authz_cmd(user, members::set_membership(user, Some(OrgRole::Member)))), AuthzErr::BadRecord);
+    let before = w.authz(other).fresh_leader();
+    w.authz_cmd(other, members::set_membership(org, Some(OrgRole::Admin))).unwrap();
+    assert_eq!(w.authz(other).fresh_leader().member_rows(), before.member_rows());
+    // The cursor never moves back.
+    let at = w.authz(org).fresh_leader().member_rows().cursor;
+    w.authz_cmd(org, members::cursor(graftyard_raft::Index(1))).unwrap();
+    assert_eq!(w.authz(org).fresh_leader().member_rows().cursor, at);
+
+    for owner in [org, user, other, org_admin] {
+        replay(&mut w, owner);
+    }
+}

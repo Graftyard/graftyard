@@ -33,6 +33,7 @@ pub mod ldap;
 pub mod legacy;
 pub mod lifeboat;
 pub mod manifest;
+pub mod members;
 mod names;
 pub mod oidc;
 mod org;
@@ -62,9 +63,9 @@ pub use apps::{
 pub use authz::{
     AccountKind, AccountTombstone, ActionsRows, ActionsSubstitution, AgentRows, AuthzCmd, AuthzErr, AuthzEvent,
     AuthzFold, AuthzMore, AuthzOp, AuthzOut, AuthzRead, AuthzScratch, CREATE_INIT_MAX, CodeModeRows, CursorRows,
-    InstallationRow, InstallationState, NameEpoch, OrgRole, OrgRows, PendingFork, PendingForks, RETAIN_DELETED_MS,
-    RepoEntry, RepoPermission, SITE_ADMIN_REASON_MAX, SubstitutionRows, TombstoneRows, TwoFactorRows, actions_row,
-    sole_admin_of_requiring,
+    InstallationRow, InstallationState, MemberRows, NameEpoch, OrgRole, OrgRows, PendingFork, PendingForks,
+    RETAIN_DELETED_MS, RepoEntry, RepoPermission, SITE_ADMIN_REASON_MAX, SubstitutionRows, TombstoneRows,
+    TwoFactorRows, actions_row, sole_admin_of_requiring,
 };
 pub use cache::{IDENTITY_BUDGET_PER_ISOLATE, IdentityCache, Lookup, READ_CACHE, RequestClass};
 pub use credential::{
@@ -230,8 +231,13 @@ pub const AUTHZ_FORMAT_V34: Format = Format { family: 0x12, version: 34 };
 pub const AUTHZ_FORMAT_V35: Format = Format { family: 0x12, version: 35 };
 /// Reserved for F406, the account purge's scrub of an org's rows and a site admin's `{"early": true}` delete (M8-WP10,
 /// 2026-12-19): no op takes it and no member reads it until F406 lands, so `workers/site/formats.txt` does not list it
-/// yet. The next Authz format is 0x12.37.
+/// yet.
 pub const AUTHZ_FORMAT_V36: Format = Format { family: 0x12, version: 36 };
+/// F62 group 9: the `Members` consumer's `MembersCursor` on an org's chain and `SetMembership` on each member's own
+/// chain, which `/user/orgs` and `/user/repos` read. Both ops are the operator's and new, so no entry before it holds
+/// one and committed history replays unchanged (`decisions/DECISIONS.md`, "`memberships`"). Read and enabled on the
+/// same terms as version 2. The next Authz format is 0x12.38.
+pub const AUTHZ_FORMAT_V37: Format = Format { family: 0x12, version: 37 };
 /// The `Audit` consumer's cursor on `Names` and `Tokens` shards (`crate::audit`), M3's close. Read and enabled on the
 /// same terms as version 2.
 pub const NAMES_FORMAT_V3: Format = Format { family: 0x10, version: 3 };
