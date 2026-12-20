@@ -437,6 +437,8 @@ mod tests {
         for (m, p) in [
             (Method::Put, "users/mona/suspended"),
             (Method::Delete, "users/mona/suspended"),
+            (Method::Put, "users/mona/site_admin"),
+            (Method::Delete, "users/mona/site_admin"),
             (Method::Post, "admin/users"),
             (Method::Patch, "admin/users/mona"),
             (Method::Delete, "admin/users/mona"),
@@ -447,9 +449,9 @@ mod tests {
         ] {
             assert!(ours(&m, &p.split('/').collect::<Vec<_>>()), "{m:?} {p}");
         }
-        // `GET /users/{u}` and `PUT /users/{u}/site_admin` stay where they were (out of scope: 404 as before).
+        // `GET /users/{u}` stays where it was (out of scope: 404 as before).
         for (m, p) in
-            [(Method::Get, "users/mona"), (Method::Put, "users/mona/site_admin"), (Method::Get, "admin/users")]
+            [(Method::Get, "users/mona"), (Method::Get, "users/mona/site_admin"), (Method::Get, "admin/users")]
         {
             assert!(!ours(&m, &p.split('/').collect::<Vec<_>>()), "{m:?} {p}");
         }
