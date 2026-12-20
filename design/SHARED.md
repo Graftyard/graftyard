@@ -1107,7 +1107,7 @@ Graftyard ships one signed release in every mode. `design/DESIGN.md`, "Deploymen
 - A release is keyed by the SHA-256 of `release.json`.
 - The release record holds `builtAt`, `ciRunId`, `compatibility { comparedWith, reasons, rollbackBarrier }`, an optional digest-pinned deployer image, per-file SHA-256 and size, `label`, `publishedAt`, `releaseManifestSha256`, and `sourceCommit`. The signature is ECDSA P-256 (`ECDSA_SHA_256`) over the raw record bytes.
 - Every registry write is create-only, and nobody may overwrite or delete. Only the publisher may write or sign.
-- Retention is by tag. Development bundles expire after 180 days. `release retain` retags a release `retention=customer`, which never expires. Records and signatures never expire.
+- Retention is by tag. Development bundles expire after 180 days. `release retain` retags a release `retention=customer`, which never expires. Records and signatures never expire. On R2 the tag is a bucket lock rule: R2 has no object tags and its lifecycle rules filter by prefix only, so `retention=customer` is an `Indefinite` lock rule on the release folder's prefix, which outranks any lifecycle rule, at most 1,000 per bucket [doc: R2, "Bucket locks"] (`decisions/DECISIONS.md`, "`release-retain`").
 - Rollback is a deploy to an older release that was verified on that install, is not expired, and has no barrier on its `comparedWith` chain. A gap in the chain blocks it. `rollback-check` runs the same rule.
 
 **What Graftyard adds to the registry.**
@@ -1115,7 +1115,7 @@ Graftyard ships one signed release in every mode. `design/DESIGN.md`, "Deploymen
 - Graftyard publishes under its own key, or its own product prefix, so one product's publisher cannot sign for another.
 - The release record gains `product` and `phase` fields. The phase (enable, retire, or none) feeds the compatibility check, so only a retire phase sets `compatibility.rollbackBarrier`. Recovery after a barrier is roll-forward only.
 - `comparedWith` is computed per release line, so a customer pinned at N-2 keeps its rollback.
-- Every retire-phase release is retagged `retention=customer` (finding 15), and so is every release a BYOC install ever ran (`FRAME.md`, "Operator decision, 2026-12-18, the version and support policy").
+- Every retire-phase release is retagged `retention=customer` (finding 15), and so is every release a BYOC install ever ran (`FRAME.md`, "Operator decision, 2026-12-18, the version and support policy"). `graftyard release retain --bucket <registry> --entries <a BYOC install's release entries>` does both: it keeps each release whose `release.json` has `"phase": "retire"` (`release build --phase retire` writes it) and each release the install's `Release` history shows it running, and `--check` fails while any of them is untagged. The vendor runs it after each release it publishes and each BYOC roll.
 
 **Release timing per mode.**
 

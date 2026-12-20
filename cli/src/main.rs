@@ -730,12 +730,37 @@ enum ReleaseCmd {
         formats: PathBuf,
         #[arg(long)]
         label: String,
+        /// The release's phase, written into `release.json`: `enable` or `retire` (a retire-phase release is kept
+        /// forever, `release retain`). None when absent.
+        #[arg(long)]
+        phase: Option<String>,
         /// The release-signing private key: a 64-hex-character seed or a PEM PRIVATE KEY.
         #[arg(long)]
         key: PathBuf,
         /// A new folder.
         #[arg(long)]
         out: PathBuf,
+    },
+    /// F376: tags every release that must never expire `retention=customer`, an R2 `Indefinite` lock rule on its
+    /// folder's prefix in the registry bucket: each retire-phase release there, each release a BYOC install's
+    /// `--entries` show it running, and each `--release`. Keeps other lock rules; a rerun writes nothing. Under
+    /// `CLOUDFLARE_API_TOKEN` and `--account`, the vendor account that holds the bucket.
+    Retain {
+        /// The registry bucket, one `<label>/` folder per release.
+        #[arg(long)]
+        bucket: String,
+        /// The account that holds the bucket.
+        #[arg(long)]
+        account: String,
+        /// A release id (the SHA-256 of its `release.json`) to keep; repeat for more.
+        #[arg(long = "release")]
+        releases: Vec<String>,
+        /// A BYOC install's `release entries` file, replayed against `--config`'s anchor.
+        #[arg(long)]
+        entries: Option<PathBuf>,
+        /// List the releases that must be kept but are not, and fail if any are; write nothing.
+        #[arg(long)]
+        check: bool,
     },
     /// Reads every committed `Release` entry under an install-scoped export token (`graftyard vault token`) and
     /// writes the file `release roll --entries`, `release entry --entries` and `leave-evaluation` take.
@@ -1496,8 +1521,13 @@ fn run(cli: Cli) -> Res<()> {
         Cmd::Release { cmd: ReleaseCmd::EnableFormats { formats, token_file, release_key, key, edge } } => {
             release::enable_formats(config, &formats, &token_file, &release_key, &key, edge.as_deref())
         }
-        Cmd::Release { cmd: ReleaseCmd::Build { builds, formats, label, key, out } } => {
-            release::build(&builds, &formats, &label, &key, &out)
+        Cmd::Release { cmd: ReleaseCmd::Build { builds, formats, label, phase, key, out } } => {
+            release::build(&builds, &formats, &label, phase.as_deref(), &key, &out)
+        }
+        Cmd::Release { cmd: ReleaseCmd::Retain { bucket, account, releases, entries, check } } => {
+            let cf = cf::Cf::from_env(&account)?;
+            let a = release::Retain { bucket: &bucket, releases: &releases, entries: entries.as_deref(), check };
+            release::retain(config, &cf, &a)
         }
         Cmd::Release { cmd: ReleaseCmd::Entries { token_file, edge, out } } => {
             release::entries(config, &token_file, edge.as_deref(), &out)

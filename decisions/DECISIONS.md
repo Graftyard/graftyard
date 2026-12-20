@@ -18392,3 +18392,23 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 **Activation.** None needed: no refusal is new. It ships with the next site day.
 
 **Flip.** A hosted row where a group misses a commit, read or transfer that a waiting client saw, with its leader's ticker stopped while the work was pending: then `wants_tick` misses a case, and that case goes into it. Or a hosted remeasure where member duration per request stays near Part 1's 3 s: then another timer holds members, and k16bed's timer windows by delay name it.
+
+### `release-retain`: `retention=customer` is an R2 `Indefinite` lock rule on the release folder's prefix, set by `graftyard release retain` from the registry and a BYOC install's `Release` history, 2026-12-20
+
+**Status.** F376 (`decisions/OPEN-QUESTIONS.md`), built at $0 on the lead's ruling of 2026-12-20 (T-01a17bda). No format version, refusal, or wire change; no new Cloudflare product (R2 is in "Stack").
+
+**Decision.**
+- **The tag.** `design/SHARED.md`'s `retention=customer` is an R2 bucket lock rule `{"id": "retain-<first 32 hex of the release id>", "prefix": "<label>/", "condition": {"type": "Indefinite"}}` on the registry bucket the vendor publishes release folders to. A release whose folder an enabled `Indefinite` rule already covers needs none.
+- **What is kept.** `graftyard release retain --bucket <b> --account <a>` reads every `<prefix>/release.json` in the bucket, names each release by its SHA-256, and keeps: each whose record says `"phase": "retire"` (`release build --phase retire` writes the field; `check_bundle` and the vault read only `files`); each release `--entries` (a BYOC install's `release entries` file, replayed entry by entry against `--config`'s anchor) shows the install running at any point: every `SiteRelease`, each script's rolled release and the kept and rolled pair a roll left, each site's container release, each lifeboat decoder's, and the release of an intent in flight; and each `--release <id>`.
+- **Safety.** A kept release the bucket lacks is an error naming it, since nothing can keep it. Foreign lock rules stay, a rerun that finds every rule writes nothing, and a list over R2's 1,000 rules is refused before the write. `--check` writes nothing, lists each kept release without a rule, and fails if any.
+
+**Why.** R2 has no object tags: `PutObjectTagging` is not implemented and lifecycle rules filter by prefix only [doc: R2, "S3 API compatibility" and "Object lifecycles"]. A bucket lock rule outranks lifecycle deletion and can lock a prefix with no end [doc: R2, "Bucket locks"], so a 180-day development-bundle rule passes a kept folder by and nothing deletes or overwrites it. The release id already names the folder through its `release.json`, so the registry needs no index of its own. The history replay, not the fold's last state, is what "every release a BYOC install ever ran" means (`FRAME.md`, "Operator decision, 2026-12-18, the version and support policy", point 5): a fold keeps only the latest `SiteRelease` per site.
+
+**What it beat.**
+- **A copy into a `customer/` prefix that no lifecycle rule names:** a second copy of every kept release, and a copy can still be deleted.
+- **Custom metadata on each object:** R2 cannot change it in place, lifecycle rules cannot filter on it, and rewriting a signed folder's objects breaks "create-only".
+- **One lock rule per install instead of per release:** a prefix per install does not exist in a shared registry; per-release rules stay well under 1,000 at the support policy's pace [inference: N-2 plus retire releases].
+
+**Evidence.** [measured, native, $0] `cli/src/release.rs`, `release_retain_locks_every_release_an_install_ran_and_every_retire_release`: a history where every site ran R1 then R2, R3 uploaded and never run, and R4 a retire release no install ran; `--check` fails 3 of 3, `retain` locks exactly `r1/`, `r2/` and `r4/` and keeps the foreign rule, a rerun writes nothing, `--check` then passes, and a named release the bucket lacks is refused by its id. It fails when only the releases running at the end are kept and when the retire phase is not read [measured, mutants, not kept]. `release_build_writes_a_folder_graft_ops_and_the_vault_take` checks `--phase retire` lands in `release.json` and `--phase none` is refused. No vendor registry bucket exists yet, so no hosted run: the lock API is the one `graftyard vault init` sets on the hosted vault bucket.
+
+**Flip.** A vendor registry outside R2, which has object tags: then the tag is a tag. Or a kept-release count near R2's 1,000 rules: then the folders move under one prefix per retention class with one rule each.

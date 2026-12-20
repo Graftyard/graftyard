@@ -85,6 +85,23 @@ impl Cf {
         headers: &[(&str, &str)],
         body: Option<(&str, &[u8])>,
     ) -> Res<Value> {
+        let (status, text) = self.send(method, url, path, headers, body)?;
+        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if !(200..300).contains(&status) || v["success"] == json!(false) {
+            return Err(format!("{method} {path}: HTTP {status}: {}", errors(&v, &text)));
+        }
+        Ok(v)
+    }
+
+    /// One call with `call_url`'s retries: the last try's status and body, unparsed.
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<(&str, &[u8])>,
+    ) -> Res<(u16, String)> {
         // GET, PUT, DELETE and PATCH (the CLI's one PATCH sets a secret's value) leave the same state when sent twice,
         // so any failure is retried. A POST creates, so it is sent again only when it never reached the API (no
         // connection) or the API said it did nothing (429).
@@ -118,11 +135,7 @@ impl Cf {
             wait *= 2;
             tries += 1;
         };
-        let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if !(200..300).contains(&status) || v["success"] == json!(false) {
-            return Err(format!("{method} {path}: HTTP {status}: {}", errors(&v, &text)));
-        }
-        Ok(v)
+        Ok((status, text))
     }
 
     /// One try: the status and the whole body, or the error and whether the request may have reached the API (false
@@ -496,6 +509,16 @@ impl Cf {
     pub fn put_object(&self, bucket: &str, key: &str, body: &[u8]) -> Res<()> {
         let path = format!("/r2/buckets/{bucket}/objects/{}", graftyard_lifeboat::feed::uri_encode(key, false));
         self.call("PUT", &path, &[], Some(("text/plain", body))).map(|_| ())
+    }
+
+    /// `key`'s body as text, or `None` when `bucket` holds no such object (`release retain` reads `release.json`).
+    pub fn get_object(&self, bucket: &str, key: &str) -> Res<Option<String>> {
+        let path = format!("/r2/buckets/{bucket}/objects/{}", graftyard_lifeboat::feed::uri_encode(key, false));
+        match self.send("GET", &self.url(&path), &path, &[], None)? {
+            (404, _) => Ok(None),
+            (s, text) if (200..300).contains(&s) => Ok(Some(text)),
+            (s, text) => Err(format!("GET {path}: HTTP {s}: {}", text.chars().take(300).collect::<String>())),
+        }
     }
 
     /// Every object under `prefix` in `bucket`, with its size and custom metadata, a 1,000-object page at a

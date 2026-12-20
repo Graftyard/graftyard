@@ -31,7 +31,7 @@ use graftyard_release::{
 use graftyard_types::{AccountId, ChainId, DbId, Digest, ReleaseId, RepoId, SiteId, Timestamp, Ulid};
 use serde_json::Value;
 
-use crate::config::{InstallToml, Res, now, parse_public_key, random, read_private_key, unhex};
+use crate::config::{InstallToml, Res, hex, now, parse_public_key, random, read_private_key, unhex};
 use crate::genesis::{Answer, post_entry};
 
 /// Every `SecretName`, so `Rotate` parses one by its name.
@@ -527,8 +527,18 @@ pub const BUILD_FOLDERS: [&str; 9] =
 /// the test installs' `mkrel` wrote it), and `release.sig`, the release key's raw 64-byte Ed25519 signature over
 /// `release.json`. Prints R, the SHA-256 of `release.json`. Refuses a `formats.txt` the group would not take and an
 /// `out` that exists, so a signed folder is never changed in place.
-pub fn build(builds: &[(String, std::path::PathBuf)], formats: &Path, label: &str, key: &Path, out: &Path) -> Res<()> {
+pub fn build(
+    builds: &[(String, std::path::PathBuf)],
+    formats: &Path,
+    label: &str,
+    phase: Option<&str>,
+    key: &Path,
+    out: &Path,
+) -> Res<()> {
     use sha2::Digest as _;
+    if let Some(p) = phase.filter(|p| !matches!(*p, "enable" | "retire")) {
+        return Err(format!("--phase {p}: enable or retire (none is the default)"));
+    }
     let text = fs::read(formats).map_err(|e| format!("{}: {e}", formats.display()))?;
     let reads = String::from_utf8_lossy(&text)
         .lines()
@@ -575,7 +585,11 @@ pub fn build(builds: &[(String, std::path::PathBuf)], formats: &Path, label: &st
         fs::write(&p, b).map_err(|e| format!("{}: {e}", p.display()))?;
         listed.push(serde_json::json!({ "name": n, "sha256": crate::config::hex(&sha2::Sha256::digest(b)) }));
     }
-    let record = serde_json::to_vec(&serde_json::json!({ "files": listed, "label": label })).expect("json");
+    let mut rec = serde_json::json!({ "files": listed, "label": label });
+    if let Some(p) = phase {
+        rec["phase"] = p.into();
+    }
+    let record = serde_json::to_vec(&rec).expect("json");
     fs::write(out.join("release.json"), &record).map_err(|e| format!("{}: {e}", out.display()))?;
     fs::write(out.join("release.sig"), graftyard_release::sign_record(&seed, &record).0)
         .map_err(|e| format!("{}: {e}", out.display()))?;
@@ -654,6 +668,17 @@ pub fn entries(config: &Path, token_file: &Path, edge: Option<&str>, out: &Path)
 /// or a list of them, from position 0), replayed against this install's anchor: what `release roll` decides on. Every
 /// entry passes the group's own `check`, so a file another install wrote, or one with an entry changed, is refused.
 pub fn replay(t: &InstallToml, path: &Path) -> Res<graftyard_release::view::Replica> {
+    let entries = entries_of(path)?;
+    let mut r = graftyard_release::view::Replica::default();
+    r.extend(&t.anchor()?, 0, &entries).map_err(|e| format!("{}: {}: {e}", path.display(), e.variant()))?;
+    if r.fold.genesis.is_none() {
+        return Err(format!("{}: no genesis", path.display()));
+    }
+    Ok(r)
+}
+
+/// The entries of a file of `/view` answers, in order.
+fn entries_of(path: &Path) -> Res<Vec<(Vec<u8>, Timestamp)>> {
     let v: Value = serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let pages = match &v {
@@ -667,12 +692,127 @@ pub fn replay(t: &InstallToml, path: &Path) -> Res<graftyard_release::view::Repl
             entries.push((bytes, Timestamp(e[1].as_u64().ok_or("an entry is [hex, at]")?)));
         }
     }
+    Ok(entries)
+}
+
+/// Every release the install's `Release` group shows it running at any point of its history, each entry replayed
+/// against the install's anchor in turn: each site's `SiteRelease`, each script's kept and rolled release, each site's
+/// container images, each lifeboat decoder's release, and the release of an intent in flight (its forward steps run it
+/// before `IntentDone` records it). F376: what `release retain` keeps for a BYOC install.
+pub fn ran(t: &InstallToml, path: &Path) -> Res<std::collections::BTreeSet<[u8; 32]>> {
+    let anchor = t.anchor()?;
     let mut r = graftyard_release::view::Replica::default();
-    r.extend(&t.anchor()?, 0, &entries).map_err(|e| format!("{}: {}: {e}", path.display(), e.variant()))?;
+    let mut out = std::collections::BTreeSet::new();
+    for (i, e) in entries_of(path)?.into_iter().enumerate() {
+        r.extend(&anchor, i as u64, &[e]).map_err(|e| format!("{}: {}: {e}", path.display(), e.variant()))?;
+        let f = &r.fold;
+        let held = f.site_release.values().chain(f.rolled.values()).chain(f.containers.values());
+        out.extend(held.chain(f.lifeboat_release.values()).map(|r| r.0));
+        out.extend(f.deployed.values().flat_map(|(kept, rolled)| kept.iter().chain([rolled])).map(|r| r.0));
+        out.extend([&f.current, &f.under].into_iter().flatten().filter_map(|c| c.intent.intent.release()).map(|r| r.0));
+    }
     if r.fold.genesis.is_none() {
         return Err(format!("{}: no genesis", path.display()));
     }
-    Ok(r)
+    Ok(out)
+}
+
+/// The R2 bucket-lock rules `release retain` writes: one per kept release, on its folder's prefix, with no end.
+/// `retention=customer` is this rule, because R2 has no object tags and its lifecycle rules filter by prefix only
+/// (`design/SHARED.md`, "Release registry and signing"); a lock rule outranks any lifecycle rule [doc: R2, "Bucket
+/// locks"], so a development bundle's 180-day expiry passes it by.
+const RETAIN_RULE: &str = "retain-";
+/// R2's cap on a bucket's lock rules [doc: R2, "Bucket locks": "up to 1,000 rules"].
+const LOCK_RULES_MAX: usize = 1_000;
+
+/// `graftyard release retain`'s inputs.
+pub struct Retain<'a> {
+    /// The registry bucket the vendor publishes release folders to, one `<label>/` prefix each.
+    pub bucket: &'a str,
+    /// Releases to keep by id, beside the retire-phase ones and the ones `entries` shows an install running.
+    pub releases: &'a [String],
+    /// A BYOC install's `Release` entries (`release entries`), checked against `config`'s anchor.
+    pub entries: Option<&'a Path>,
+    /// Report what is not kept and fail, writing nothing.
+    pub check: bool,
+}
+
+/// `graftyard release retain` (F376): tags every release that must never expire `retention=customer`, an `Indefinite`
+/// lock rule on its folder's prefix (or one an enabled `Indefinite` rule on a shorter prefix already covers). It keeps every release whose `release.json` says `"phase": "retire"`, every
+/// release `--entries` shows a BYOC install running (`ran`), and each `--release`. Each must be in the bucket, found by
+/// the SHA-256 of its `release.json`. Other rules on the bucket are kept, and a rerun that finds every rule in place
+/// writes nothing. With `check`, it lists the kept releases that lack their rule and fails if any do.
+pub fn retain(config: &Path, cf: &crate::cf::Cf, a: &Retain) -> Res<()> {
+    use sha2::Digest as _;
+    // Release ids (the SHA-256 of `release.json`) to the reason each is kept.
+    let mut want: std::collections::BTreeMap<[u8; 32], &'static str> = std::collections::BTreeMap::new();
+    for r in a.releases {
+        let id = unhex(r).and_then(|b| b.try_into().ok()).ok_or_else(|| format!("--release {r}: 64 hex characters"))?;
+        want.insert(id, "named");
+    }
+    if let Some(path) = a.entries {
+        for id in ran(&InstallToml::load(config)?, path)? {
+            want.entry(id).or_insert("ran");
+        }
+    }
+    // Every release folder in the bucket: its prefix by id, and whether it is a retire-phase release.
+    let mut found = std::collections::BTreeMap::new();
+    for o in cf.list_objects(a.bucket, "")? {
+        let Some(prefix) = o.key.strip_suffix("release.json") else { continue };
+        if !prefix.ends_with('/') {
+            continue;
+        }
+        let Some(rec) = cf.get_object(a.bucket, &o.key)? else { continue };
+        let id: [u8; 32] = sha2::Sha256::digest(rec.as_bytes()).into();
+        let v: Value = serde_json::from_str(&rec).map_err(|e| format!("{}: {e}", o.key))?;
+        if v["phase"] == "retire" {
+            want.entry(id).or_insert("retire");
+        }
+        found.insert(id, prefix.to_string());
+    }
+    let missing: Vec<String> = want.keys().filter(|id| !found.contains_key(*id)).map(|id| hex(id)).collect();
+    if !missing.is_empty() {
+        return Err(format!("not in {}, so nothing can keep them: {}", a.bucket, missing.join(", ")));
+    }
+    let rules = cf.bucket_lock(a.bucket)?;
+    let kept = |prefix: &str| {
+        rules.iter().any(|r| {
+            let covers = prefix.starts_with(r["prefix"].as_str().unwrap_or_default());
+            r["enabled"] == true && covers && r["condition"]["type"] == "Indefinite"
+        })
+    };
+    let todo: Vec<([u8; 32], &str, &str)> =
+        want.iter().map(|(id, why)| (*id, found[id].as_str(), *why)).filter(|(_, prefix, _)| !kept(prefix)).collect();
+    for (id, prefix, why) in &todo {
+        println!("{} {} ({why}) at {prefix}", if a.check { "untagged" } else { "retain" }, hex(id));
+    }
+    if a.check {
+        return match todo.len() {
+            0 => {
+                println!("{} releases kept, each tagged retention=customer", want.len());
+                Ok(())
+            }
+            n => Err(format!("{n} of {} releases that must be kept are not tagged retention=customer", want.len())),
+        };
+    }
+    if todo.is_empty() {
+        println!("{} releases kept, each already tagged retention=customer", want.len());
+        return Ok(());
+    }
+    let mut next = rules.clone();
+    for (id, prefix, _) in &todo {
+        let rid = format!("{RETAIN_RULE}{}", &hex(id)[..32]);
+        next.retain(|r| r["id"] != rid.as_str());
+        next.push(serde_json::json!({
+            "id": rid, "enabled": true, "prefix": prefix, "condition": { "type": "Indefinite" },
+        }));
+    }
+    if next.len() > LOCK_RULES_MAX {
+        return Err(format!("{} lock rules on {}, over R2's {LOCK_RULES_MAX}", next.len(), a.bucket));
+    }
+    cf.put_bucket_lock(a.bucket, &next)?;
+    println!("tagged {} releases retention=customer; {} kept in all", todo.len(), want.len());
+    Ok(())
 }
 
 /// `graftyard release roll R`: from the group's entries (`--entries`), signs the first intent of the roll order that R
@@ -967,7 +1107,7 @@ mod tests {
         fs::write(&formats, "17.3\n32.1\n").unwrap();
         let rkey = key_file(&dir, "release.key", &[3; 32], false);
         let out = dir.join("r1");
-        build(&builds, &formats, "r1", &rkey, &out).unwrap();
+        build(&builds, &formats, "r1", None, &rkey, &out).unwrap();
         let record = fs::read(out.join("release.json")).unwrap();
         let sig = Signature(fs::read(out.join("release.sig")).unwrap().try_into().unwrap());
         let rec: Value = serde_json::from_slice(&record).unwrap();
@@ -992,7 +1132,7 @@ mod tests {
         assert_eq!(v.modules, vec![("entry.js".to_string(), b"vault entry.js".to_vec())]);
         // Under another key the bundle check refuses it.
         let other = dir.join("r1-other");
-        build(&builds, &formats, "r1", &key_file(&dir, "other.key", &[4; 32], false), &other).unwrap();
+        build(&builds, &formats, "r1", None, &key_file(&dir, "other.key", &[4; 32], false), &other).unwrap();
         let osig = Signature(fs::read(other.join("release.sig")).unwrap().try_into().unwrap());
         let r = graftyard_release::ops::check_bundle(
             &fold,
@@ -1003,9 +1143,149 @@ mod tests {
             graftyard_release::ops::Account::Install,
         );
         assert!(r.is_err());
-        assert!(build(&builds, &formats, "r1", &rkey, &out).unwrap_err().contains("built once"));
+        assert!(build(&builds, &formats, "r1", None, &rkey, &out).unwrap_err().contains("built once"));
         fs::write(&formats, "32.1\n17.3\n").unwrap();
-        assert!(build(&builds, &formats, "r2", &rkey, &dir.join("r2")).unwrap_err().contains("group's form"));
+        assert!(build(&builds, &formats, "r2", None, &rkey, &dir.join("r2")).unwrap_err().contains("group's form"));
+        assert!(build(&builds, &formats, "r3", Some("none"), &rkey, &dir.join("r3")).is_err());
+        fs::write(&formats, "17.3\n32.1\n").unwrap();
+        build(&builds, &formats, "r4", Some("retire"), &rkey, &dir.join("r4")).unwrap();
+        let rec: Value = serde_json::from_slice(&fs::read(dir.join("r4/release.json")).unwrap()).unwrap();
+        assert_eq!(rec["phase"], "retire");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// F376: `release retain` locks, with no end, the folder of every release the install's history shows it running
+    /// (R1, which every site ran and then left for R2, and R2) and of every retire-phase release (R4, which no install
+    /// ran), but not R3, uploaded and never run. It keeps a foreign rule, a rerun writes nothing, and `--check` fails
+    /// before and passes after. A release the entries name that the bucket lacks is refused.
+    #[test]
+    fn release_retain_locks_every_release_an_install_ran_and_every_retire_release() {
+        use std::sync::{Arc, Mutex};
+        let dir = scratch();
+        let config = install_toml(&dir, &CUSTOMER);
+        let unsigned = make_genesis(&dir, &config, "genesis.unsigned");
+        let signed = dir.join("genesis.signed");
+        sign(&unsigned, &signed, &key_file(&dir, "customer.key", &CUSTOMER, false), None).unwrap();
+        let t = InstallToml::load(&config).unwrap();
+        let anchor = t.anchor().unwrap();
+        let mut fold = ReleaseFold::default();
+        let mut log: Vec<(Vec<u8>, Timestamp)> = Vec::new();
+        let mut at = Timestamp(1_790_000_000_000);
+        let mut commit = |fold: &mut ReleaseFold, b: Vec<u8>, log: &mut Vec<_>| {
+            at = Timestamp(at.0 + 60_000);
+            let ev = fold.decide(&anchor, at, &b).unwrap();
+            fold.apply(&ev, at);
+            log.push((b, at));
+        };
+        commit(&mut fold, fs::read(&signed).unwrap(), &mut log);
+        let exec = [5u8; 32];
+        let mut k = fold.keys.clone().unwrap();
+        k.generation += 1;
+        k.executor = graftyard_release::public_key(&exec);
+        let signed_by = |f: &ReleaseFold, b: ReleaseEntry, key: &[u8; 32]| {
+            let bound = Bound { install: anchor.install, group: ChainId::Release, prev: f.last, parent: None };
+            let mut e = SignedEntry::unsigned(bound, b);
+            e.sign(key);
+            e.encode()
+        };
+        let e = signed_by(&fold, ReleaseEntry::Keys(Box::new(k)), &CUSTOMER);
+        commit(&mut fold, e, &mut log);
+        let reads = FormatSet::new([Format { family: 32, version: 1 }]);
+        let record = |label: &str, phase: &str| {
+            let sha = crate::config::hex(&sha2::Sha256::digest(reads.file().as_bytes()));
+            format!(r#"{{"files":[{{"name":"formats.txt","sha256":"{sha}"}}],"label":"{label}"{phase}}}"#)
+        };
+        let recs = [record("r1", ""), record("r2", ""), record("r3", ""), record("r4", r#","phase":"retire""#)];
+        let ids: Vec<ReleaseId> = recs.iter().map(|r| ReleaseId(sha2::Sha256::digest(r.as_bytes()).into())).collect();
+        for (n, rec) in recs.iter().enumerate().take(3) {
+            let up = ReleaseUploaded {
+                release: ids[n],
+                record_sig: sign_record(&[3; 32], rec.as_bytes()),
+                record: rec.as_bytes().into(),
+                versions: (0..4)
+                    .map(|s| (Script::Site(SiteId(s)), graftyard_release::VersionId([s + 1; 16])))
+                    .collect(),
+                images: smallvec::SmallVec::new(),
+                reads: reads.clone(),
+            };
+            let e = signed_by(&fold, ReleaseEntry::ReleaseUploaded(Box::new(up)), &exec);
+            commit(&mut fold, e, &mut log);
+            if n < 2 {
+                for s in 0..4 {
+                    let e = signed_by(&fold, ReleaseEntry::SiteRelease { site: SiteId(s), release: ids[n] }, &exec);
+                    commit(&mut fold, e, &mut log);
+                }
+            }
+        }
+        assert!(fold.site_release.values().all(|r| *r == ids[1]), "every site left R1 for R2");
+        let entries = dir.join("entries.json");
+        fs::write(&entries, serde_json::to_vec(&view(&log)).unwrap()).unwrap();
+
+        // The registry bucket as R2's API answers it, with one foreign rule; the lock rules are the stub's state.
+        let foreign = json!({ "id": "keep-me", "enabled": true, "prefix": "tmp/", "condition": { "type": "Age", "maxAgeSeconds": 60 } });
+        let rules = Arc::new(Mutex::new(vec![foreign.clone()]));
+        let puts = Arc::new(Mutex::new(0));
+        let (state, put_count) = (rules.clone(), puts.clone());
+        let bodies = recs.clone();
+        let (url, _rx) = serve(100, move |s| {
+            let p = s.line.split(' ').nth(1).unwrap().split("/accounts/vendor").nth(1).unwrap().to_string();
+            let ok = |r: Value| {
+                (200, json!({ "success": true, "result": r, "result_info": { "is_truncated": false } }).to_string())
+            };
+            if p.starts_with("/r2/buckets/reg/objects?") {
+                let keys = [
+                    "r1/release.json",
+                    "r1/formats.txt",
+                    "r2/release.json",
+                    "r3/release.json",
+                    "r4/release.json",
+                    "notes.json",
+                ];
+                return ok(Value::Array(keys.iter().map(|k| json!({ "key": k, "size": 1 })).collect()));
+            }
+            if let Some(n) = p.strip_prefix("/r2/buckets/reg/objects/r").and_then(|k| k.strip_suffix("%2Frelease.json"))
+            {
+                return (200, bodies[n.parse::<usize>().unwrap() - 1].clone());
+            }
+            match (s.line.split(' ').next().unwrap(), p.as_str()) {
+                ("GET", "/r2/buckets/reg/lock") => ok(json!({ "rules": *state.lock().unwrap() })),
+                ("PUT", "/r2/buckets/reg/lock") => {
+                    let v: Value = serde_json::from_slice(&s.body).unwrap();
+                    *state.lock().unwrap() = v["rules"].as_array().unwrap().clone();
+                    *put_count.lock().unwrap() += 1;
+                    ok(json!({}))
+                }
+                (m, p) => panic!("unexpected request: {m} {p}"),
+            }
+        });
+        let cf = crate::cf::Cf::with(&url, "vendor", "t");
+        let run = |check: bool| {
+            retain(&config, &cf, &Retain { bucket: "reg", releases: &[], entries: Some(&entries), check })
+        };
+
+        let before = run(true).unwrap_err();
+        assert!(before.contains("3 of 3"), "R1, R2 and R4 are kept and none is tagged yet: {before}");
+        assert_eq!(*puts.lock().unwrap(), 0, "--check writes nothing");
+        run(false).unwrap();
+        let after = rules.lock().unwrap().clone();
+        assert!(after.contains(&foreign), "a foreign rule stays");
+        let mut locked: Vec<&str> = after
+            .iter()
+            .filter(|r| r["condition"]["type"] == "Indefinite" && r["enabled"] == true)
+            .map(|r| r["prefix"].as_str().unwrap())
+            .collect();
+        locked.sort();
+        assert_eq!(locked, ["r1/", "r2/", "r4/"], "R3 was uploaded but never ran, and is not retire-phase");
+        run(false).unwrap();
+        assert_eq!(*puts.lock().unwrap(), 1, "a rerun finds every rule and writes nothing");
+        run(true).unwrap();
+
+        // A named release the bucket lacks cannot be kept, and the error names only it.
+        let gone = hex(&ids[2].0);
+        let named = [gone.clone(), "00".repeat(32)];
+        let err =
+            retain(&config, &cf, &Retain { bucket: "reg", releases: &named, entries: None, check: false }).unwrap_err();
+        assert!(err.contains(&"00".repeat(32)) && !err.contains(&gone), "{err}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
