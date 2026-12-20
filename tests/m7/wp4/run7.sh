@@ -228,7 +228,9 @@ mint)
   jq -n --rawfile v "$K/mint.secret" --arg n "$P-mint-wrap-key" '[{"name":$n,"value":($v|rtrimstr("\n")),"scopes":["workers"]}]' |
     api "/secrets_store/stores/$(store)/secrets" -X POST -H "content-type: application/json" --data @- | jq -c '{success, errors}'
   shred -u "$K/mint.secret"
-  node tests/m7/wp4/bed.mjs "$GRAFT_EDGE" "$K/bed.token" file <(jq '[.]' "$K/mint-key.request.json") 2>&1 | cut -c1-150
+  # `mint-key rotate` writes an array of requests now (graft-m8scale's first Part 1 chain wrapped it again and sent
+  # none); an older CLI wrote one object.
+  node tests/m7/wp4/bed.mjs "$GRAFT_EDGE" "$K/bed.token" file <(jq 'if type == "array" then . else [.] end' "$K/mint-key.request.json") 2>&1 | cut -c1-150
   ;;
 ops)
   twice node workers/ops/deploy.mjs "$P-ops" "$(store)" "$P-mint-wrap-key" >"$L/ops.log" 2>&1 || { tail -n 5 "$L/ops.log" | scrub; exit 1; }
