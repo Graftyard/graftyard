@@ -38,7 +38,7 @@ Job starts now reach the stream: the edge classes a runner's `acquirejob` as `jo
 
 **The risks of running on production, and how each is held:**
 
-1. **Test data stays in production.** Repositories, users and comments become production history, in the vault, which never deletes `entries/` or `feed/` objects, and on any lifeboat. A site admin's delete is a 90-day tombstone with no purge (F406). The load therefore uses one org, `graftyard-soak`, with 3 repositories and 20 users, all named as test data. After the soak the repositories are purged with the admin purge route and the users are deleted. Their identity rows stay as tombstones, which Ben accepts or refuses.
+1. **Test data stays in production.** Repositories, users and comments become production history, in the vault, which never deletes `entries/` or `feed/` objects. A site admin's delete is a 90-day tombstone with no purge (F406). The load therefore uses one org, `graftyard-soak`, with 3 repositories and 20 users, all named as test data. After the soak the repositories are purged with the admin purge route and the users are deleted. Their identity rows stay as tombstones, which Ben accepts or refuses.
 2. **The load hides a real outage, or causes one.** The load is about 0.1% of the 2,000-developer tier's mean and far below what BF-62 drove on one group. It runs in its own org's chains, so no customer group carries it. The driver stops itself on any page from `graft-ops`, and the lead decides whether to resume.
 3. **The soak spends production's budget.** It is read on its own: the load Worker under the `graft-m8soak` prefix, and production's spend by `graft-prod`. Both count toward the account's $180 stop and $200 limit.
 4. **A site day inside the window.** None is planned. If one has to run, it runs, because a drained site day under load is what the write budget is meant to absorb. The window is still read as one.
@@ -72,7 +72,7 @@ The bed differs from production in four places: the site admin comes from `/_bed
 | Reads | 2/s | REST repo reads, GraphQL, `info/refs`, a shallow clone every 30 s |
 | Writes | 1/s | comments, issue edits, a push every minute, a PR merge every 10 minutes |
 | Web | 1/s | `graft-front` pages: repository, PR list, PR view |
-| Actions | 1 job every 10 minutes | a one-step workflow on a self-hosted runner, as BM-7's row runs it, kept on a host that stays up 3 days (a WP9 lifeboat host or the orb as a service) [unverified: the runner has not run 3 days] |
+| Actions | 1 job every 10 minutes | a one-step workflow on a self-hosted runner, as BM-7's row runs it, kept up 3 days as an orb service, since `graft-prod` has no lifeboat host (`FRAME.md`, "Operator decision, 2026-12-21, scale run shape F; production with no lifeboats") [unverified: the runner has not run 3 days] |
 | Webhooks | each event to a sink Worker under `graft-m8soak` | every push, issue and PR event |
 
 ## Cost

@@ -262,9 +262,7 @@ The thread opens one masked dialog per name, and never prints a value.
 
 | Amp secret | From | Ends up |
 | --- | --- | --- |
-| `GRAFT_PROD_LIFEBOAT_DNS_TOKEN` | Step 0, item 2 | The lifeboats' `dns.json` (step 6) |
-| `GRAFT_PROD_PAGER_DEST` | Step 0, item 3 | `graftyard alerts init --dest @<file> --store <store>`, which writes the store's `PAGER_DEST` |
-| `GRAFT_PROD_LIFEBOAT_SSH_KEY` | Step 0, item 4, unless Ben adds the thread's public key instead | SSH to the lifeboat hosts |
+| `GRAFT_PROD_PAGER_DEST` | Step 0, item 1 | `graftyard alerts init --dest @<file> --store <store>`, which writes the store's `PAGER_DEST` |
 | `GRAFT_PROD_VAULT_STATUS_TOKEN` | Command 9's `vault-status.token` | Store secret `graft-prod-vault-status-token` |
 | `GRAFT_PROD_ADMIN_PAT` | Command 7's `admin.pat` | Step 2's smoke push, clone and PR |
 

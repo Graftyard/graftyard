@@ -1,18 +1,16 @@
 # M8-WP9: the production install, costed plan
 
-**Plan only. Nothing runs until the operator approves it.** The plan builds Graftyard's production install, `graft-prod`, in the existing Cloudflare account "Graftyard", beside the test installs, as Ben decided on 2026-12-19 (`FRAME.md`, "Operator decision, 2026-12-19, the production install shares the test account"). Its vault goes in the existing vault account, and two lifeboats run outside Cloudflare. It serves `git.graftyard.dev` on the zone that stays where it is, moves `ssh.graftyard.dev`'s Spectrum origin from graft-m3f's edge to production's (R35), runs the install's first site day for LR-9 and LR-5's restore drill from its vault, then tears graft-m3f down whole.
+**Plan only. Nothing runs until the operator approves it.** The plan builds Graftyard's production install, `graft-prod`, in the existing Cloudflare account "Graftyard", beside the test installs, as Ben decided on 2026-12-19 (`FRAME.md`, "Operator decision, 2026-12-19, the production install shares the test account"). Its vault goes in the existing vault account, and it runs with no lifeboat (`FRAME.md`, "Operator decision, 2026-12-21, scale run shape F; production with no lifeboats"): during a Cloudflare-wide outage it serves nothing, as managed mode already accepts. It serves `git.graftyard.dev` on the zone that stays where it is, moves `ssh.graftyard.dev`'s Spectrum origin from graft-m3f's edge to production's (R35), runs the install's first site day for LR-9 and LR-5's restore drill from its vault, then tears graft-m3f down whole.
 
 **Cost.**
 
-- **Running cost:** about $105 to $265 a month of added usage, from `scripts/cost.py`, plus two lifeboat hosts outside Cloudflare. The account's plans and the zone's Pro are already paid.
-- **One-time:** about $15 of usage, plus about $15 a year for the lifeboat's validation domain.
+- **Running cost:** about $105 to $265 a month of added usage, from `scripts/cost.py`. The account's plans and the zone's Pro are already paid.
+- **One-time:** about $15 of usage.
 
 **What Ben still has to provide before step 1:**
 
-1. **The lifeboat's validation zone and domain:** a new small domain on a Free zone in a separate account, and a DNS Write token for that zone only (R50).
-2. **Two lifeboat hosts** outside Cloudflare.
-3. **A pager destination** outside the test account (PagerDuty, Slack or a webhook) and a heartbeat monitor.
-4. **The key ceremony:** generate `customer.key` and the release key offline, hold them, and sign the six things this plan prepares.
+1. **A pager destination** outside the test account (PagerDuty, Slack or a webhook) and a heartbeat monitor.
+2. **The key ceremony:** generate `customer.key` and the release key offline, hold them, and sign the six things this plan prepares.
 
 ## Sharing the account changes four things
 
@@ -84,8 +82,6 @@ Agents (`scripts/cost_agents.py`, $23 at 50 developers) and hosted runners stay 
 
 **Against the account's caps:** at $3.80 to $8.70 a day, production uses 2% to 4% of the $200 daily limit and of the $180 stop, which every test row's `costok.sh` reads on the whole account. Test rows keep their current room.
 
-**Outside `scripts/cost.py`:** the two lifeboat hosts, at $0 to $10 a month each [guess], and the validation domain, at about $10 to $15 a year [guess].
-
 ## One-time cost: about $15 of usage
 
 | Item | Estimate | Source |
@@ -104,8 +100,6 @@ No Pro overlap and no new-account fees.
 
 | Item | Why |
 | --- | --- |
-| The validation zone: a new small domain on Free, in an account separate from "Graftyard", and a DNS Write token for that zone only, given to the thread as an Amp secret | R50: the lifeboat's `_acme-challenge` CNAME target |
-| Two lifeboat hosts, each with flush-honoring disks, at least 65,536 open files and 3× the repository bytes free | `docs/admin-guide.md`, "The lifeboat" |
 | A pager destination outside the test account, plus a heartbeat monitor | F394: a `workers.dev` destination in the install's own account gets 404 |
 | The key ceremony: `customer.key` and the release key, generated and held offline | Below |
 
@@ -128,17 +122,17 @@ Production's spend is read with `tests/fanout/acctcost.py` by the `graft-prod` p
 
 | # | Step | Expected | Stop |
 | --- | --- | --- | --- |
-| 0 | **Ben:** validation zone and its token, pager destination and heartbeat, lifeboat hosts, and the offline keys | $0 | none |
+| 0 | **Ben:** the pager destination and heartbeat, and the offline keys | $0 | none |
 | 1 | Build R0 from the main commit chosen that day: site, edge, front, ops, workflows and vault builds, and images `graft-prod-gitshard` and `graft-prod-sshfront` pushed to the account's registry. `graftyard release build` signs the folder | $0 | none |
 | 2 | Install on `workers.dev`, admin guide steps 0 to 10, every name under `graft-prod`. Terraform for buckets and queues, `init --mode self-hosted` with `vault_account` the existing vault account, three sites in enam, weur and apac plus spares, genesis, install, `graft-ops` with pages, alerts and the vault, `vault init` with its status token, `name-install`, the first site admin, R0 recorded, seal, `enable-formats`. Production flags: no `test-faults`, `--pages`, `--ssh <store>` binding the store's existing `SSH_HOST_KEY_A` and `_B` (below), `--email` with mail on `mail.graftyard.dev` and replies on `reply.graftyard.dev` (the lead's decision, 2026-12-20). Every setting the seal makes final is in `m8-wp9-commands.md`, "Step 2's sealed settings", each with its reason: set are the sites' `GRAFTYARD_INLINE_GC=1` and `GRAFTYARD_ARTIFACTS_V4=1`, the edge's `GRAFTYARD_ARTIFACTS=1`, `GRAFTYARD_MIGRATIONS=1`, `PLAN=pro`, `EDGE_CAP_BYTES=90000000`, `--web`, `--traffic` and `--slo-stream`, the sites' `--oidc`, both `InsightsAppKey` slots (`--insights` and `--insights-b`), and `graft-ops`' `slots` and both `SecretsWrapKey` slots; left off, because no document promises them, are `SSH_CAP_BYTES` (2 GB default), `SHARD_INSTANCE`, `SHARD_WARM_HOURS`, `AUDIT_STREAM`, `RATE_LIMITS`, `PUSH_CAPS`, `MANAGED` and MCP; the format-tied switches, BF-73's `GRAFTYARD_OIDC_CLAIMS` among them, stay unset and turn on from the `Release` view when `enable-formats` enables their formats. Smoke on `workers.dev`: push, clone, PR, merge, a token, a page reaching the destination, and the vault's `/status` under a minute old | about $4 | $8, or 6 h |
 | 3 | 24 h idle soak: `graft-ops` and the vault's crons, no page except the expected first-round ones. A watchdog service reads `graft-prod`'s spend and the account's every 2 minutes, warns at production's $8 a day, and pages if the account nears its $180 stop. The read goes in the results file | about $2 to $4 | $10 for the day |
 | 4 | **Host and SSH cutover**, in a window Ben picks. Terraform's second apply adds the custom domains `git.graftyard.dev` and `mcp.git.graftyard.dev` to `graft-prod-front` and takes the zone's rate rules (the entrypoint is empty today). Then `graftyard ssh spectrum --hostname ssh.graftyard.dev --edge graft-prod-edge` rewrites the one app's Worker origin in place, the PUT that F309's window drilled (`tests/m7/wp7/f309.sh`), with graft-m3f's origin recorded first for the revert. Check with stock OpenSSH and git, as on 2026-11-20 (`tests/m6/raw/cutover/e2e-m3fcut.log`): a key added, a repository created, a clone, push and fetch over SSH, read back over HTTPS, and the key deleted and refused. Then one SSH push of about 150 MB of random data, over Pro's 100 MB body limit, must land through Spectrum and the site's `SshOutbound`, with its ref read back over HTTPS, while the same size over HTTPS is refused at `EDGE_CAP_BYTES` (`decisions/DECISIONS.md`, "`ssh-cap`"; F402; main `ca4eace4`). That push is the hosted run `ssh-cap`'s Flip names. **The host key does not change:** production's fronts serve the same `SSH_HOST_KEY_A` slot that graft-m3f's fronts serve today (`SHA256:TMEOnXhy…`), so no SSH user sees a warning | under $1 | $2. Any failed check reverts the app to graft-m3f's edge with the same PUT, retried until a GET shows it |
 | 5 | **First site day, for LR-9.** R1 from main signed and put in the release bucket, then `graftyard release roll` through site a's `SiteDay` (drain, 1%, 10%, 50%, 100%, undrain, about 12 h with 2 h dwells). `graft-ops`' own gates roll back a breach. LR-9 is read once that day ends: it serves `ssh.graftyard.dev`, and the drill (step 7) passes. The day also runs `pager-ledger`'s first-deploy checklist (`build/BUILD-PLAN.md`, M8-WP9), and enables the formats and switches listed beside it: F404's `LOG_KEEP` rule and F62 group 9's memberships, and F406's account purge, `FormatsEnable` with 0x12.36, 0x14.17, 0x10.8 and 0x11.9 (its three bed cases passed on main `e4062c69`, so R1 is built from that commit or later; then an admin `{"early": true}` delete of a throwaway account, read back) | about $2 | $5 for the day. A rollback stops the step |
-| 6 | **Lifeboats**, two hosts. R50 first: the validation zone, its DNS token and one Let's Encrypt staging order through `acme::order`, then the real certificate. Then `lifeboat init`, `feed.json` with an export-bucket read token, `lifeboat bundle`, `start.sh`, `enroll` one developer, and a clone through the lifeboat read back against the install | $0 on Cloudflare | none on Cloudflare; host bills only |
+| 6 | **Dropped** (`FRAME.md`, "Operator decision, 2026-12-21, scale run shape F; production with no lifeboats"): no lifeboat, so no validation zone, DNS token, hosts or R50 order | $0 | none |
 | 7 | **LR-5's drill**, 24 h or more after step 3, so the vault holds a day. A drill install under its own test prefix (`graft-m8drill`), never `graft-prod`, so its teardown passes the guard: `genesis --restore-from vault:<vault account> --cutoff <a minute ago>`, `restore plan`, `restore apply`. Passes when every chain reaches its index byte for byte, leads and takes a write, as `tests/restorebed` checks it. Torn down after, then read back | about $3 to $4 | $8, or 4 h |
 | 8 | **graft-m3f's whole teardown**, 7 days after step 4 with no SSH session left on m3f's fronts (Workers Logs `ssh-hops`). In `tests/m7/wp7/teardown.sh`'s order (shards, queue consumers, scripts, container applications, buckets emptied and deleted, queues), then its prefixed secrets, tokens and images, then a read-back by prefix. **Kept:** `SSH_HOST_KEY_A` and `_B`, which production now binds; the guard refuses both names. The teardown ends F331's and F358's leftover repositories with it | $0 | A read-back that names a `graft-prod` resource, or either host-key secret missing, stops it |
 
-**About 4 days of calendar time after step 0**, mostly dwells and soaks: step 2 on day 1, step 3 on day 2, steps 4 and 5 on days 2 to 3, step 7 on day 3 or 4, step 8 on day 10. Step 6 runs whenever the hosts are ready.
+**About 4 days of calendar time after step 0**, mostly dwells and soaks: step 2 on day 1, step 3 on day 2, steps 4 and 5 on days 2 to 3, step 7 on day 3 or 4, step 8 on day 10. Step 6 is dropped: `graft-prod` runs with no lifeboat (`FRAME.md`, "Operator decision, 2026-12-21, scale run shape F; production with no lifeboats"). Nothing in steps 2 to 5 or 7 depends on one: with no `LifeboatAdd`, `FormatsEnable` waits on no lifeboat and `graft-ops` has none to page about, and LR-5's drill restores from the vault.
 
 ### Why production binds graft-m3f's host-key secrets
 
