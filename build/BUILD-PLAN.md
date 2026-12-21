@@ -2613,7 +2613,7 @@ WP1 to WP4, WP8 and WP12 start at once and cost $0 or a few dollars of hosted ch
 
 **K16's cause is fixed in code, at $0 (2026-12-20, `tests/m8/results/m8-wp6-k16.md`).** The host's 100 ms ticker kept every member billable 3 to 4.4 s per request; it now runs only while Raft has a deadline ahead (`tick-while-due`). In local workerd a commit bills the leader 1.1 to 1.2 s and each follower under 10 ms, and a read about 100 ms. By inference this puts Part 2 at about $209 to $321, still above its $200 stop. The fix ships on graft-prod's first site day, where member duration per request is read from Analytics (the lead, 2026-12-20).
 
-**Part 2 under $200, by design (2026-12-20, $0; `tests/m8/results/m8-wp6-plan.md`, "Part 2 under $200").** The plan recommends option F: the full 2,000-developer tier at 180 requests/s over 30 networks, a 3-hour window and a 1-hour seed, at $81 to $101 with K16's fix and $147 to $179 without it. Part 2 stays held until a shape is approved.
+**Part 2 under $200, by design (2026-12-20, $0; `tests/m8/results/m8-wp6-plan.md`, "Part 2 under $200").** The plan recommends option F: the full 2,000-developer tier at 180 requests/s over 30 networks, a 3-hour window and a 1-hour seed, at $81 to $101 with K16's fix and $147 to $179 without it. **The operator approved F (2026-12-21, `FRAME.md`, "Operator decision, 2026-12-21, scale run shape F; production with no lifeboats")**, under the $200 prefix stop and the account's $180, on a UTC day of its own after graft-prod's first site day; G (a 2-hour window) runs instead, under the same stops, if production's analytics show K16's fix saved nothing. `bash tests/m8/wp6/part2.sh` (`SHAPE=G` for G) starts it at the next 00:30Z. It waits on the lead's GO.
 
 ### M8-WP7. SLO soak
 
