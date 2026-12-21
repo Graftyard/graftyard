@@ -784,3 +784,10 @@ Model inference has no limit. Cloudflare spend is kept as low as the remaining g
 - Standing installs that no remaining gate uses are torn down. graft-m4a was torn down on 2026-12-20 (`tests/m8/raw/spendcut/m4a-teardown.log`). graft-m2b's site crons were removed the same day (saved in `tests/m8/raw/spendcut/`). graft-m2b stays for BF-87's 35-day read on 2027-01-12, and graft-m3f stays until M8-WP9 moves `ssh.graftyard.dev` to production.
 - WP6's Part 2 scale run is held. The earlier approval stands, but Part 2 starts only once K16's cause is fixed or priced and the estimate is brought back to the operator.
 - The production install and the soak still run as approved, since M8 cannot close without them.
+
+### Operator decision, 2026-12-21, scale run shape F; production with no lifeboats
+
+> "1, option F. 2 - can we use the same cloudflare account? also skip number 2.4, the small linux servers."
+
+- **LR-6 runs as shape F** (`tests/m8/results/m8-wp6-plan.md`, "Part 2 under $200"): 2,000 developers at the 3× peak rate, 30 networks, a 3-hour window and a 1-hour seed, about $81 to $101 with K16's fix, under the existing $200 prefix stop and the account's $180 stop. It runs after `graft-prod`'s first site day, on a UTC day of its own. If production's analytics show that K16's fix saved nothing, the lead runs shape G instead under the same stops.
+- **`graft-prod` runs with no lifeboat.** M8-WP9's step 6 is dropped, and so are step 0's lifeboat items: the two hosts, the validation account and domain, and its DNS token. With no lifeboat, nothing needs a second Cloudflare account. During a Cloudflare-wide outage, production then serves nothing, the same tradeoff managed mode already accepts (`design/DESIGN.md`, "Tradeoffs accepted", and the front door's provider-wide row). LR-9 (it serves `ssh.graftyard.dev` and passes LR-5's drill) and LR-5's drill do not need a lifeboat. R50, the lifeboat's public certificate, moves to Backlog. A lifeboat can be added later without a new install. If it is, its validation zone may live in the "Graftyard" account, with a DNS token scoped to that one zone.
