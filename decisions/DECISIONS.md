@@ -18412,3 +18412,31 @@ Not run: a hosted or local-workerd install that truncates a non-repository chain
 **Evidence.** [measured, native, $0] `cli/src/release.rs`, `release_retain_locks_every_release_an_install_ran_and_every_retire_release`: a history where every site ran R1 then R2, R3 uploaded and never run, and R4 a retire release no install ran; `--check` fails 3 of 3, `retain` locks exactly `r1/`, `r2/` and `r4/` and keeps the foreign rule, a rerun writes nothing, `--check` then passes, and a named release the bucket lacks is refused by its id. It fails when only the releases running at the end are kept and when the retire phase is not read [measured, mutants, not kept]. `release_build_writes_a_folder_graft_ops_and_the_vault_take` checks `--phase retire` lands in `release.json` and `--phase none` is refused. No vendor registry bucket exists yet, so no hosted run: the lock API is the one `graftyard vault init` sets on the hosted vault bucket.
 
 **Flip.** A vendor registry outside R2, which has object tags: then the tag is a tag. Or a kept-release count near R2's 1,000 rules: then the folders move under one prefix per retention class with one rule each.
+
+### `owner-move`: the `Audit` consumer moves an owner's groups in band, for a move that keeps every site and the home; a cross-site move is refused `NeedsCopy`, 2026-12-21
+
+**Status.** M8-WP12, built at $0 on the lead's choice of option (a) on 2026-12-21 (T-01a17bda). No format version or wire change. One new refusal, `NamesErr::NeedsCopy`, in `MovePlacement`'s leader `decide` only.
+
+**Decision.**
+- `graftyard placement set <id> <name> --sites ... --move` writes `MovePlacement` for an owner that has a record. Without `--move` it writes `InitPlacement` as before.
+- A `Placement` row that keeps a `moving_from` owes `Owed::OwnerMove { owner, generation }` on the owner's `Names` shard (`audit::names_owed`). `plan` reads the owner's record and `Authz` fold. It owes nothing once the row's generation is another, `moving_from` is clear, or the move needs a copy. Otherwise it gives `Step::OwnerMove` with every repository the `Authz` fold names live or deleted, plus its by-id deleted rows.
+- The site (`workers/site/src/audit.rs`, `owner_move`) walks `audit::owner_chains` in `ChainId` order: `Authz`, `Identity`, 16 Actions shards, and each repository's chain, metadata child and network. Each chain is found under the new record, whose lookup walks `moving_from`. A chain with no group is skipped. Each group goes through the same `/move` loop a transfer uses (`move_group`), and `group_move::next_step` plans `Grow` and `Leave` for `Solo` to `Tri`.
+- The leader keeps the last chain moved in its own SQLite (`owner_move_done`), keyed by owner and generation, as `purge_done` does. After `OWNER_MOVE_FOR_MS` (60 s [guess]) the batch fails, so the log cursor stays and the alarm resumes from the saved chain `RETRY_MS` later. A new leader has no row and starts again, and each group already moved answers `Done` on its first ask. Once every chain is done, it commits `FinishMove`.
+- The `Finisher` puts owner moves after every other owed item of a range, so a move that spans batches holds nothing else back.
+- `MovePlacement` refuses `NeedsCopy` with a reason when the move drops a site, changes a site's member kind, or moves the home (`placement::copy_needed`). It checks against every record still in `moving_from`. Followers check only the event (`Fold::check`), so committed moves such as BF-11's re-home still verify, and no activation point is needed.
+
+**Why.** An owner's home bucket alone holds its Actions logs, artifacts and caches, its migration archives and clone-cache entries, and a pack may sit in one content site's bucket until the sweeper's filler copies it. A move that keeps every site and the home loses none of these, and its group steps are `Grow`, `Leave` or a home transfer within the same sites. Running it in the consumer that already finishes transfers, with the same `/move` loop, adds no new failure domain.
+
+**What it beat.**
+- **A move Workflow per owner (option (b)):** it is the path for cross-site moves, which also need an object copy, and it is filed as F423. For same-site moves it adds a coordinator, instance limits and a second retry loop for no gain.
+- **Refusing a move larger than one batch:** the cursor costs one table and lets an owner with any number of repositories move.
+- **A cursor on the `Names` chain:** it would be a new command and format for state only this leader needs, and losing it costs one quick pass.
+
+**Evidence.**
+- `a_move_that_needs_objects_copied_is_refused` and `an_owner_move_bumps_generation_and_keeps_moving_from_until_finished` (`crates/identity/tests/decide.rs`). `an_owner_move_is_owed_until_finish_move` (`crates/identity/tests/audit.rs`). `move_writes_move_placement_for_an_account_only` (`cli/src/placement.rs`).
+- A local bed by hand (2026-12-21): migbed's three sites, the site's own test-faults build with `GRAFTYARD_AUDIT=1` and a 15 s move budget, and a `/ping` held 40 ms so new voters pass MIN_PAIR_RTT. It ran an evaluation install through `graftyard install`, `placement set default solo`, and two site admins, `alice` with 2 repositories and `bob` with 12, with a push to `alice/a1` [measured]:
+  - `placement set 65536 tri --sites A,B,C --home B --move` was refused `NeedsCopy("the home moves from site 0 to site 1, ...")`. Without `--move`, it was refused `RecordExists`.
+  - Both `--move` requests committed at generation 2. Alice's move took one batch: 24 chains, 4 groups, 8.8 s. Bob's first batch stopped after 8 of 54 chains: `resumes after repo:262151`. The next alarm went on from chain 8 and moved 6 more groups in 13.2 s, then `FinishMove`. Each moved group logged `Grow`/`Leave` twice, ending `Normal` on three voters on sites 0, 1 and 2 with home 0.
+  - The `Names` exports of both shards, decoded, end on `Tri` at generation 2 with `moving_from` clear. A second `--move` answers `Unchanged`. A push to `alice/a1` after the move commits, and a clone holds both commits. No wasm trap.
+
+**Flip.** A customer needs a cross-site move, such as residency or a site retired for good: build F423's coordinator and lift the refusal for the moves it covers. Or a hosted owner move whose batches never get past one chain: the budget or `MOVE_STEP` is wrong for real round trips.

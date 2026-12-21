@@ -32,13 +32,14 @@ use graftyard_types::{
 use serde::{Deserialize, Serialize};
 
 use crate::apps::{AppId, ClientId, Slug};
-use crate::authz::{AuthzCmd, AuthzEvent, AuthzFold, AuthzOp, RepoEntry};
+use crate::authz::{AuthzCmd, AuthzEvent, AuthzFold, AuthzOp, AuthzRead as _, RepoEntry};
 use crate::finish::{self, RepoLife, RepoStep, Step, Transfer, TransferStep, TransferView};
 use crate::identity::{CredentialRef, IdentityFold};
 use crate::names::{
     Login, LoginKey, NameKey, NamesCmd, NamesEvent, NamesFold, NamesOp, NamesRead, RepoName, RepoNameKey,
     account_shard, name_shard,
 };
+use crate::placement::move_copy_needed;
 use crate::tokens::{TokenKind, TokensCmd, TokensEvent, TokensFold, TokensOp, TokensRead};
 
 /// SHARED: "The `Audit` consumer finishes any other chain operation that nobody touched within a minute".
@@ -180,6 +181,13 @@ pub enum Owed {
         suspended: bool,
         deleted: bool,
     },
+    /// M8-WP12 (`decisions/DECISIONS.md`, "`owner-move`"): a `Placement` row of `owner` at `generation` that keeps the
+    /// record it replaced in `moving_from`, written by `MovePlacement` on the owner's `Names` shard: every group of the
+    /// owner moved to the record, then `FinishMove`.
+    OwnerMove {
+        owner: AccountId,
+        generation: u32,
+    },
 }
 
 /// A fold the planner reads, as the site's `dep` read answers it.
@@ -288,9 +296,40 @@ pub fn names_owed(e: &LogEntry<NamesEvent>) -> Vec<Owed> {
                 Some(Owed::App { slug: slug.clone(), app: *app, owner: *owner })
             }
             NamesEvent::LoginClaimed { key, account, .. } => Some(Owed::Login { account: *account, key: key.clone() }),
+            NamesEvent::Placement { owner, record } if record.moving_from.is_some() => {
+                Some(Owed::OwnerMove { owner: *owner, generation: record.generation })
+            }
             _ => None,
         })
         .collect()
+}
+
+/// The repositories an owner move moves, from the owner's `Authz` fold: each it names `Live` or `Deleted`, and each
+/// it keeps by id as deleted (F391), once each. A `Reserved` name is a transfer in, whose own finisher moves the group
+/// to this owner's record; an `Alias` names a repository another owner holds now.
+pub fn owner_repos(authz: &AuthzFold) -> Vec<RepoId> {
+    let named = authz.names.values().filter_map(|e| match e {
+        RepoEntry::Live { repo, .. } | RepoEntry::Deleted { repo, .. } => Some(*repo),
+        RepoEntry::Reserved { .. } | RepoEntry::Alias { .. } => None,
+    });
+    let mut out: Vec<RepoId> = named.chain(authz.deleted_rows().repos.keys().copied()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Every group an owner's record places, in `ChainId` order, which a move's cursor resumes after: each repository
+/// chain of `repos`, the network chain each would be the root of, the owner's `Authz` and `Identity` chains, its
+/// `actions` Actions shards, and each repository's metadata child. Many have no group (a network with no fork, an
+/// Actions shard no run used, a repository never split, an org's `Identity`); the site skips those.
+pub fn owner_chains(owner: AccountId, repos: &[RepoId], actions: u8) -> Vec<ChainId> {
+    let mut out = vec![ChainId::Authz(owner), ChainId::Identity(owner)];
+    out.extend((0..actions).map(|s| ChainId::Actions(owner, s)));
+    for r in repos {
+        out.extend([ChainId::Repo(*r), ChainId::RepoMeta(*r), ChainId::Network(NetworkId::of_root(*r))]);
+    }
+    out.sort();
+    out
 }
 
 impl Owed {
@@ -336,6 +375,8 @@ impl Owed {
                 vec![ChainId::Authz(*owner), ChainId::Names(name_shard(&NameKey::Repo(*repo)))]
             }
             Owed::Account { account, .. } => vec![ChainId::Authz(*account), ChainId::Names(account_shard(*account))],
+            // The owner's record, then the repositories its `Authz` fold names.
+            Owed::OwnerMove { owner, .. } => vec![ChainId::Names(account_shard(*owner)), ChainId::Authz(*owner)],
             // As for `Create`, the repository chain is asked for later through the plan's `Err`.
             // A detached fork (its network is its own id) has no network chain to read.
             Owed::Fork { owner, repo, network, .. } => {
@@ -517,6 +558,19 @@ pub fn plan<'a>(
             let home = names(ChainId::Names(account_shard(*account)))?;
             finish::account_suspend(*account, *suspended, *deleted, authz, home)
         }
+        Owed::OwnerMove { owner, generation } => {
+            // Owed only while the row is this move's and still moving: a later move owes its own item, and a
+            // `FinishMove` already committed leaves nothing. A move that needs objects copied is not built (F423):
+            // `placement set` refuses one, and a record written another way keeps `moving_from`, under which every
+            // lookup still finds each group where it is.
+            let Some(to) = names(ChainId::Names(account_shard(*owner)))?.placement(*owner) else { return Ok(None) };
+            if to.generation != *generation || to.moving_from.is_none() || move_copy_needed(to).is_some() {
+                return Ok(None);
+            }
+            let a = ChainId::Authz(*owner);
+            let Some(AuditRead::Authz(authz)) = read(a) else { return Err(a) };
+            Some(Step::OwnerMove { owner: *owner, to: to.clone(), repos: owner_repos(authz) })
+        }
     })
 }
 
@@ -618,6 +672,9 @@ impl Finisher {
     /// The batch for `(from, through]`, where `from` is the committed cursor, run at `now`.
     pub fn new(chain: ChainId, now: Timestamp, from: Index, through: Index, mut owed: Vec<Owed>) -> Finisher {
         owed.dedup();
+        // An owner move may take several batches (the site stops it at a time budget and fails the batch so the next
+        // resumes it), so it goes last: every other item of the range finishes first in each batch.
+        owed.sort_by_key(|o| matches!(o, Owed::OwnerMove { .. }));
         let report = Report { owed: owed.len() as u32, ..Report::default() };
         Finisher {
             chain,

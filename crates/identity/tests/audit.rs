@@ -1506,3 +1506,57 @@ fn audit_stream_rows_name_each_event_once_and_the_cursor_passes_them() {
     };
     assert!(audit::stream_rows(chain, &last).is_empty(), "{:?}", audit::stream_rows(chain, &last));
 }
+
+/// M8-WP12 (`decisions/DECISIONS.md`, "`owner-move`"): a `MovePlacement` row owes an owner move, planned as every
+/// repository the owner's `Authz` fold names, live or deleted, under the new record; once `FinishMove` committed, or
+/// for an older generation, it owes nothing.
+#[test]
+fn an_owner_move_is_owed_until_finish_move() {
+    let mut w = World::default();
+    let (owner, admin) = create_owner(&mut w, None);
+    let kept = commit_create(&mut w, owner, admin, &RepoName::parse("kept").unwrap(), "{}");
+    let gone = commit_create(&mut w, owner, admin, &RepoName::parse("gone").unwrap(), "{}");
+    let delete = AuthzOp::DeleteRepo { key: RepoName::parse("gone").unwrap().key(), retain_until: Timestamp(u64::MAX) };
+    w.authz_cmd(owner, AuthzCmd { cred: as_user(admin), op: delete }).unwrap();
+    let home = ChainId::Names(account_shard(owner));
+    let solo = PlacementRecord {
+        name: PlacementName::Solo,
+        sites: smallvec![SiteId(0)],
+        ..placed(&mut w, acct(0, 3, 9), [0, 1, 2])
+    };
+    w.names_cmd(home, NamesCmd { cred: OPS, op: NamesOp::InitPlacement { owner, record: solo } }).unwrap();
+    let mv = NamesOp::MovePlacement {
+        owner,
+        name: PlacementName::Tri,
+        sites: smallvec![SiteId(0), SiteId(1), SiteId(2)],
+        home: SiteId(0),
+        at: Timestamp(5),
+    };
+    w.names_cmd(home, NamesCmd { cred: OPS, op: mv }).unwrap();
+    let log = {
+        let g = w.names(home);
+        let s = g.leader().unwrap();
+        g.m(s).log().to_vec()
+    };
+    let owed: Vec<Owed> = log.iter().flat_map(audit::names_owed).collect();
+    assert_eq!(owed, [Owed::OwnerMove { owner, generation: 2 }], "the InitPlacement owes nothing");
+
+    let plan_now = |w: &mut World, o: &Owed| {
+        let reads = [(home, read(w, home)), (ChainId::Authz(owner), read(w, ChainId::Authz(owner)))];
+        audit::plan(o, Timestamp(0), |c| reads.iter().find(|(r, _)| *r == c).map(|(_, f)| f)).unwrap()
+    };
+    let Some(Step::OwnerMove { owner: o, to, repos }) = plan_now(&mut w, &owed[0]) else { panic!() };
+    assert_eq!((o, to.generation, to.name), (owner, 2, PlacementName::Tri));
+    let mut want = vec![kept, gone];
+    want.sort();
+    assert_eq!(repos, want, "a deleted repository's group moves too");
+    let chains = audit::owner_chains(owner, &repos, 2);
+    assert_eq!(chains.len(), 2 + 2 + 3 * 2);
+    assert!(chains.windows(2).all(|p| p[0] < p[1]), "the cursor's order");
+    assert!(chains.contains(&ChainId::Network(graftyard_types::NetworkId::of_root(kept))));
+
+    // An older generation's item owes nothing, and neither does this one once `FinishMove` committed.
+    assert_eq!(plan_now(&mut w, &Owed::OwnerMove { owner, generation: 1 }), None);
+    w.names_cmd(home, NamesCmd { cred: OPS, op: NamesOp::FinishMove { owner, generation: 2 } }).unwrap();
+    assert_eq!(plan_now(&mut w, &owed[0]), None);
+}

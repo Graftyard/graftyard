@@ -169,10 +169,12 @@ pub struct Placement { voters: ArrayVec<Member, 3>, learners: ArrayVec<Member, 1
 /// whose root repository it holds. `graftyard placement set <owner>` writes it; signup copies the default
 /// (`InitPlacement`). A system chain's is in the signed `Genesis.placements`, and only a customer-signed
 /// `LeaveEvaluation` changes it. `sites` are logical: `from_record` swaps a site `Release` records lost for its
-/// `ReplaceMember` spare. A change bumps `generation` and keeps the old record in `moving_from`. A Workflow then moves
-/// each group and child group from the old sites' `MemberRegistry` rows, one voter site per change (a one-site `Joint`,
-/// then `Normal`; leadership leaves a site before it is dropped; `reconfigure` refuses a disjoint `Joint`, BF-30), then
-/// clears `moving_from`; `home` alone is one change and a transfer. A repository group's step that moves its leader (a
+/// `ReplaceMember` spare. A change bumps `generation` and keeps the old record in `moving_from`. A mover then moves
+/// each group and child group, one voter site per change (a one-site `Joint`, then `Normal`; leadership leaves a site
+/// before it is dropped; `reconfigure` refuses a disjoint `Joint`, BF-30), then clears `moving_from` (`FinishMove`);
+/// `home` alone is one change and a transfer. A system chain's mover is the intent's Workflow. An owner's is the
+/// `Audit` consumer on its `Names` shard, in band, for a move that keeps every site with its kind and the home; one
+/// that needs objects copied between buckets is refused `NeedsCopy` (`decisions/DECISIONS.md`, "`owner-move`"). A repository group's step that moves its leader (a
 /// transfer, or a `home` the core then hands off to) first waits up to `WARM_BEFORE_TRANSFER` for that site's git cache
 /// shard, then goes cold; a failover never waits. A record's `home` only seeds bootstrap (BF-11).
 pub struct PlacementRecord { pub name: PlacementName, pub sites: SmallVec<[SiteId; 3]>, pub home: SiteId,

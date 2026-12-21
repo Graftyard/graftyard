@@ -227,7 +227,9 @@ impl World {
             Step::Tokens(_, cmd) => {
                 self.tokens_cmd(*cmd).expect("finisher step commits");
             }
-            Step::Authz(..) | Step::Identity(..) | Step::Repo(..) | Step::Network(..) => unreachable!(),
+            Step::Authz(..) | Step::Identity(..) | Step::Repo(..) | Step::Network(..) | Step::OwnerMove { .. } => {
+                unreachable!()
+            }
         }
     }
 

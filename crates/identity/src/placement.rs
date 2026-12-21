@@ -6,7 +6,7 @@
 
 use arrayvec::ArrayVec;
 use graftyard_types::{
-    AccountId, ChainId, MemberKind, Placement, PlacementChecks, PlacementError, PlacementName, PlacementRecord,
+    AccountId, ChainId, MemberKind, Placement, PlacementChecks, PlacementError, PlacementName, PlacementRecord, SiteId,
 };
 
 /// Validates a record for `owner` as `Placement::new` (or `Placement::solo` for `Solo`) would build its bootstrap
@@ -28,6 +28,39 @@ pub fn validate_record(
     }
     debug_assert!(voters.iter().all(|m| m.kind != MemberKind::Learner));
     Placement::new(voters.into_iter().collect::<ArrayVec<_, 3>>(), ArrayVec::new(), record.home, checks)
+}
+
+/// Why moving an owner from `from` to `to` needs objects copied between buckets, which nothing does yet, or `None`
+/// for a move the `Audit` consumer runs in band (`decisions/DECISIONS.md`, "`owner-move`"). It keeps every site of
+/// `from` with its member kind and keeps the home: then each group only grows or is renamed (`group_move::next_step`
+/// plans no swap), every content bucket stays one, and the home bucket, which alone holds the owner's Actions logs,
+/// artifacts and caches and its migration archives, stays the same. `Solo` to `Tri` on the same home is such a move.
+pub fn copy_needed(from: &PlacementRecord, to: &PlacementRecord) -> Option<String> {
+    let kind = |r: &PlacementRecord, s: SiteId| {
+        r.sites.iter().position(|x| *x == s).and_then(|i| r.name.kinds().get(i).copied())
+    };
+    let why = if from.home != to.home {
+        format!(
+            "the home moves from site {} to site {}, and the owner's Actions logs, artifacts and caches and its \
+             migration archives are in site {}'s bucket alone",
+            from.home.0, to.home.0, from.home.0
+        )
+    } else if let Some(s) = from.sites.iter().find(|s| kind(to, **s).is_none()) {
+        format!("site {} leaves the record, and the owner's packs and archives may be in its bucket alone", s.0)
+    } else {
+        let s = from.sites.iter().find(|s| kind(to, **s) != kind(from, **s))?;
+        format!("site {}'s member changes kind, and a group move swaps sites, never a member's kind", s.0)
+    };
+    Some(format!(
+        "{why}. Nothing copies an owner's objects between buckets yet, so only a move that keeps every site with its \
+         kind and keeps the home is built (decisions/OPEN-QUESTIONS.md, F423)"
+    ))
+}
+
+/// `copy_needed` from each older record `to` still keeps in `moving_from`, since a group may sit in any of them: the
+/// first reason found, or `None` when every group can move to `to` in band.
+pub fn move_copy_needed(to: &PlacementRecord) -> Option<String> {
+    to.lookup_order().skip(1).find_map(|from| copy_needed(from, to))
 }
 
 #[cfg(test)]

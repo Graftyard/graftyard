@@ -9,8 +9,12 @@
 //!   account` give each account they create. It writes no request: the genesis already wrote the install account's
 //!   own record (`InitPlacement` on `account_shard(1)`, which refuses a second one with `RecordExists`).
 //! - An account id writes that owner's `InitPlacement` as a request file `graftyard import send` commits. It takes only
-//!   an owner with no record yet; moving an owner that has one (`MovePlacement` and the move Workflow) has no operator
-//!   tool (`build/BUILD-PLAN.md`, M8-WP12).
+//!   an owner with no record yet (`RecordExists` otherwise).
+//! - An account id with `--move` writes `MovePlacement` instead, for an owner that has a record: the `Names` leader
+//!   writes the new record with the old one in `moving_from`, and the `Audit` consumer on that shard moves each of the
+//!   owner's groups and commits `FinishMove` (`decisions/DECISIONS.md`, "`owner-move`"). The leader refuses
+//!   `NeedsCopy` for a move that drops a site, changes a site's member kind, or moves the home, since nothing copies an
+//!   owner's objects between buckets yet (`decisions/OPEN-QUESTIONS.md`, F423); `NoRecord` and `Unchanged` too.
 
 use std::path::Path;
 
@@ -75,9 +79,16 @@ pub fn build(
     name: PlacementName,
     sites: &[SiteId],
     home: Option<SiteId>,
+    mv: bool,
 ) -> Res<Emitted> {
-    let (owner_id, op_name) = if owner == "default" {
+    let (owner_id, op_name) = if owner == "default" && !mv {
         (install_account(), "default")
+    } else if owner == "default" {
+        return Err(
+            "--move takes an account id: `default` is a record in install.toml, which `placement set default` \
+                    replaces"
+                .into(),
+        );
     } else if let Ok(n) = owner.parse::<i64>() {
         (AccountId(DbId(n)), "owner")
     } else {
@@ -99,10 +110,26 @@ pub fn build(
     let table = t.table();
     let checks = PlacementChecks { sites: &table, separate_accounts: t.separate_accounts(), rtt: &rtt, near: &[] };
     validate_record(owner_id, &record, t.evaluation, &checks).map_err(|e| format!("refused: {e}"))?;
-    let cmd = NamesCmd {
-        cred: CredentialShard::NONE,
-        op: NamesOp::InitPlacement { owner: owner_id, record: record.clone() },
+    let (op, label, note) = if mv {
+        let op = NamesOp::MovePlacement {
+            owner: owner_id,
+            name: record.name,
+            sites: record.sites.clone(),
+            home: record.home,
+            at: record.at,
+        };
+        let note = "Commit as the operator with `graftyard import send`, which the customer key signs. Refused \
+                    NoRecord for an owner with no record, Unchanged for the record it has, and NeedsCopy for a move \
+                    that drops a site, changes a site's member kind, or moves the home. Once it commits, the Audit \
+                    consumer moves the owner's groups and commits FinishMove.";
+        (op, "MovePlacement", note)
+    } else {
+        let op = NamesOp::InitPlacement { owner: owner_id, record: record.clone() };
+        let note = "Commit as the operator with `graftyard import send`, which the customer key signs. Refused \
+                    RecordExists once the owner has a record: move it with `placement set <id> --move`.";
+        (op, "InitPlacement", note)
     };
+    let cmd = NamesCmd { cred: CredentialShard::NONE, op };
     let mut bytes = Vec::new();
     cmd.encode(&mut bytes);
     let shard = account_shard(owner_id);
@@ -110,21 +137,30 @@ pub fn build(
         "kind": "graftyard.names.command",
         "install": t.install,
         "chain": ChainId::Names(shard),
-        "op": format!("InitPlacement ({op_name})"),
+        "op": format!("{label} ({op_name})"),
         "cmd": cmd,
         "command_hex": hex(&bytes),
-        "note": "Commit as the operator with `graftyard import send`, which the customer key signs. Refused \
-                 RecordExists once the owner has a record.",
+        "note": note,
     });
     Ok(Emitted { record, request })
 }
 
-pub fn set(config: &Path, owner: &str, name: &str, sites: &[String], home: Option<&str>, out: &Path) -> Res<()> {
+pub struct SetArgs<'a> {
+    pub owner: &'a str,
+    pub name: &'a str,
+    pub sites: &'a [String],
+    pub home: Option<&'a str>,
+    pub mv: bool,
+    pub out: &'a Path,
+}
+
+pub fn set(config: &Path, a: SetArgs) -> Res<()> {
+    let SetArgs { owner, name, sites, home, mv, out } = a;
     let mut t = InstallToml::load(config)?;
     let name = parse_name(name)?;
     let ids = sites.iter().map(|s| parse_site(&t, s)).collect::<Res<Vec<_>>>()?;
     let home = home.map(|h| parse_site(&t, h)).transpose()?;
-    let e = build(&t, owner, name, &ids, home)?;
+    let e = build(&t, owner, name, &ids, home, mv)?;
     println!(
         "placement {owner} {name:?} on sites {:?} home {} passed Placement::new's checks",
         ids.iter().map(|s| s.0).collect::<Vec<_>>(),
@@ -142,7 +178,8 @@ pub fn set(config: &Path, owner: &str, name: &str, sites: &[String], home: Optio
     let chain = e.request["chain"].as_str().unwrap_or("").to_owned();
     crate::apps::write_requests(out, &[e.request])?;
     println!(
-        "wrote the InitPlacement request for {chain} to {}; send it with `graftyard import send {} --key <customer key>`",
+        "wrote the {} request for {chain} to {}; send it with `graftyard import send {} --key <customer key>`",
+        if mv { "MovePlacement" } else { "InitPlacement" },
         out.display(),
         out.display()
     );
@@ -204,12 +241,12 @@ mod tests {
     #[test]
     fn tri_on_three_regions_is_emitted_for_the_names_leader() {
         let t = install(false);
-        let e = build(&t, "default", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), None).unwrap();
+        let e = build(&t, "default", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), None, false).unwrap();
         assert_eq!(e.record.sites.as_slice(), &[SiteId(0), SiteId(1), SiteId(2)]);
         assert_eq!(e.request["chain"], json!(ChainId::Names(account_shard(install_account())).to_string()));
         assert!(e.request["command_hex"].as_str().unwrap().len() > 20);
         // An owner's request is what the import route takes: a chain and a `NamesCmd` its leader decides.
-        let e = build(&t, "7100003", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), None).unwrap();
+        let e = build(&t, "7100003", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), None, false).unwrap();
         let owner = AccountId(DbId(7_100_003));
         let cmd: NamesCmd = serde_json::from_value(e.request["cmd"].clone()).unwrap();
         assert_eq!(cmd.op, NamesOp::InitPlacement { owner, record: e.record.clone() });
@@ -218,12 +255,33 @@ mod tests {
     }
 
     #[test]
+    fn move_writes_move_placement_for_an_account_only() {
+        let t = install(false);
+        let e = build(&t, "7100003", PlacementName::Na3, &ids(&t, &["A", "D", "B"]), None, true);
+        assert!(e.is_err_and(|e| e.contains("under MIN_PAIR_RTT")), "the new record passes Placement::new's checks");
+        let e = build(&t, "7100003", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), Some(SiteId(1)), true).unwrap();
+        let cmd: NamesCmd = serde_json::from_value(e.request["cmd"].clone()).unwrap();
+        let owner = AccountId(DbId(7_100_003));
+        let want = NamesOp::MovePlacement {
+            owner,
+            name: PlacementName::Tri,
+            sites: [SiteId(0), SiteId(1), SiteId(2)].into_iter().collect(),
+            home: SiteId(1),
+            at: e.record.at,
+        };
+        assert_eq!(cmd.op, want);
+        assert_eq!(e.request["op"], "MovePlacement (owner)");
+        let r = build(&t, "default", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), None, true);
+        assert!(r.is_err_and(|e| e.contains("--move takes an account id")));
+    }
+
+    #[test]
     fn two_sites_in_one_region_are_refused() {
         let mut t = install(false);
         t.sites[3].region = Region::Enam; // site D now shares enam with A
-        let r = build(&t, "default", PlacementName::Tri, &ids(&t, &["A", "B", "D"]), None);
+        let r = build(&t, "default", PlacementName::Tri, &ids(&t, &["A", "B", "D"]), None, false);
         assert!(r.as_ref().is_err_and(|e| e.contains("one region")), "{:?}", r.map(|_| ()));
-        let r = build(&t, "default", PlacementName::Tri, &[SiteId(0), SiteId(1), SiteId(0)], None);
+        let r = build(&t, "default", PlacementName::Tri, &[SiteId(0), SiteId(1), SiteId(0)], None, false);
         assert!(r.is_err_and(|e| e.contains("twice")));
     }
 
@@ -231,23 +289,23 @@ mod tests {
     fn a_pair_under_min_pair_rtt_or_unmeasured_is_refused() {
         let t = install(false);
         // enam and wnam read 12 ms apart in these rows.
-        let r = build(&t, "default", PlacementName::Na3, &ids(&t, &["A", "D", "B"]), None);
+        let r = build(&t, "default", PlacementName::Na3, &ids(&t, &["A", "D", "B"]), None, false);
         assert!(r.is_err_and(|e| e.contains("under MIN_PAIR_RTT")));
         let mut t = install(false);
         t.rtt.retain(|r| !(r.from == SiteId(1) && r.peer == SiteId(2)));
-        let r = build(&t, "default", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), None);
+        let r = build(&t, "default", PlacementName::Tri, &ids(&t, &["A", "B", "C"]), None, false);
         assert!(r.is_err_and(|e| e.contains("no round-trip measurement")));
     }
 
     #[test]
     fn solo_needs_the_evaluation_flag() {
         let t = install(false);
-        let r = build(&t, "eval-org", PlacementName::Solo, &ids(&t, &["A"]), None);
+        let r = build(&t, "eval-org", PlacementName::Solo, &ids(&t, &["A"]), None, false);
         assert!(r.is_err(), "a login is not an account id");
-        let r = build(&t, "42", PlacementName::Solo, &ids(&t, &["A"]), None);
+        let r = build(&t, "42", PlacementName::Solo, &ids(&t, &["A"]), None, false);
         assert!(r.is_err_and(|e| e.contains("evaluation flag")));
         let t = install(true);
-        assert!(build(&t, "42", PlacementName::Solo, &ids(&t, &["A"]), None).is_ok());
+        assert!(build(&t, "42", PlacementName::Solo, &ids(&t, &["A"]), None, false).is_ok());
     }
 
     #[test]
@@ -256,7 +314,7 @@ mod tests {
         assert!(parse_site(&t, "E").is_err_and(|e| e.contains("spare")));
         assert!(parse_site(&t, "Z").is_err());
         assert_eq!(parse_site(&t, "graft-site-b").unwrap(), SiteId(1));
-        let r = build(&t, "default", PlacementName::Us2w, &ids(&t, &["A", "D", "B"]), Some(SiteId(1)));
+        let r = build(&t, "default", PlacementName::Us2w, &ids(&t, &["A", "D", "B"]), Some(SiteId(1)), false);
         assert!(r.is_err(), "the witness slot cannot be home");
     }
 }

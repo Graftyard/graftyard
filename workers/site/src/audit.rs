@@ -203,10 +203,11 @@ pub async fn on_alarm<F: Audited>(h: &Rc<Host<F>>) {
     RUNNING.with(|r| r.borrow_mut().insert(key.clone(), leadership));
     let w = Rc::downgrade(h);
     let env = h.env.clone();
+    let sql = h.state.storage().sql();
     let through = scanned.through;
     spawn_local(async move {
         let t0 = now_ms();
-        let r = crate::host::within(BATCH_FOR, batch(&env, chain, now, cursor, through, owed, rows))
+        let r = crate::host::within(BATCH_FOR, batch(&env, &sql, chain, now, cursor, through, owed, rows))
             .await
             .unwrap_or_else(|| Err(format!("no answer in {} s", BATCH_FOR.as_secs())));
         match &r {
@@ -243,11 +244,12 @@ pub async fn finish_now<F: Audited>(h: &Rc<Host<F>>, body: Value) -> Result<Valu
     }
     RUNNING.with(|r| r.borrow_mut().insert(key.clone(), leadership));
     let env = h.env.clone();
+    let sql = h.state.storage().sql();
     let w = Rc::downgrade(h);
     spawn_local(async move {
         let t0 = now_ms();
         let now = Timestamp(now_ms());
-        let r = crate::host::within(BATCH_FOR, batch(&env, chain, now, cursor, cursor, vec![owed], Vec::new()))
+        let r = crate::host::within(BATCH_FOR, batch(&env, &sql, chain, now, cursor, cursor, vec![owed], Vec::new()))
             .await
             .unwrap_or_else(|| Err(format!("no answer in {} s", BATCH_FOR.as_secs())));
         match &r {
@@ -267,9 +269,12 @@ pub async fn finish_now<F: Audited>(h: &Rc<Host<F>>, body: Value) -> Result<Valu
     Ok(json!({ "started": true }))
 }
 
-/// One batch: plan, read, and commit until it is done.
+/// One batch: plan, read, and commit until it is done. `sql` is this member's storage, where an owner move keeps its
+/// cursor.
+#[allow(clippy::too_many_arguments)]
 async fn batch(
     env: &Env,
+    sql: &SqlStorage,
     chain: ChainId,
     now: Timestamp,
     from: Index,
@@ -295,6 +300,10 @@ async fn batch(
                     };
                     f.read(c, fold);
                 }
+            }
+            Want::Submit(Step::OwnerMove { owner, to, repos }) => {
+                let refused = owner_move(env, sql, owner, &to, &repos).await?;
+                f.submitted(refused);
             }
             Want::Submit(step) => {
                 let refused = submit(env, step).await?;
@@ -524,54 +533,10 @@ async fn repo_step(
     let site = crate::SiteEnv::read(env).map_err(|e| e.to_string())?;
     let b = graftyard_lookup::Bindings { env, sites: &site.sites };
     match step {
-        RepoStep::Move { to } => {
-            // Each step joins a member or waits for a config to commit, well past the lookup's 3.5 s call: the
-            // leader is found once, then called with a step's own deadline.
-            let body = json!({ "to": to }).to_string();
-            let probe = json!({ "q": { "probe": true } }).to_string();
-            // 40 steps, not counting the asks a step holds while the next leader's shard warms: those end within
-            // WARM_BEFORE_TRANSFER on their own.
-            let mut steps = 0;
-            while steps < 40 {
-                steps += 1;
-                let (_, _, t) = graftyard_lookup::call_opt(&b, chain, &record, "/read", probe.as_bytes())
-                    .await?
-                    .ok_or_else(|| format!("{chain}: no group"))?;
-                let Some((_, v)) =
-                    graftyard_lookup::post_within(&b, t.site, &t.do_name, "/move", body.as_bytes(), MOVE_STEP).await
-                else {
-                    graftyard_lookup::forget_leader(chain);
-                    continue;
-                };
-                console_log!("audit move {chain}: {v}");
-                if v["step"] == "Done" {
-                    return Ok(false);
-                }
-                // Refused before the step, or by `reconfigure` because leadership moved under it (`"NotLeader(..)"`,
-                // hosted BF-30 transfer #20): the next step goes to the new leader.
-                if v.pointer("/error/notLeader").is_some()
-                    || v["error"].as_str().is_some_and(|e| e.starts_with("NotLeader"))
-                {
-                    graftyard_lookup::forget_leader(chain);
-                    continue;
-                }
-                if let Some(e) = v.get("error") {
-                    return Err(format!("{chain} move: {e}"));
-                }
-                // The step waits for the next leader site's git cache shard (G11): ask again shortly.
-                if v.pointer("/ok/warming").is_some() {
-                    steps -= 1;
-                    worker::Delay::from(std::time::Duration::from_secs(5)).await;
-                    continue;
-                }
-                // A transfer completes within the LEASE; the next step goes to the new leader.
-                if v["ok"].get("transfer").is_some() {
-                    worker::Delay::from(std::time::Duration::from_millis(1_500)).await;
-                    graftyard_lookup::forget_leader(chain);
-                }
-            }
-            Err(format!("{chain}: the move did not finish in 40 steps"))
-        }
+        RepoStep::Move { to } => match move_group(&b, chain, &record, to).await? {
+            true => Ok(false),
+            false => Err(format!("{chain}: no group")),
+        },
         RepoStep::Settings { owner, enterprise } => {
             let cmd = graftyard_git::repo::RepoCmd::Transfer(graftyard_git::transfer::TransferSettings {
                 owner: *owner,
@@ -646,6 +611,146 @@ async fn repo_step(
     }
 }
 
+/// Moves `chain`'s group, found under `record`, to `to`: one `/move` step at a time on its leader until it answers
+/// `Done`. `Ok(false)` when no group answers for the chain.
+async fn move_group(
+    b: &graftyard_lookup::Bindings<'_>,
+    chain: ChainId,
+    record: &graftyard_types::PlacementRecord,
+    to: &graftyard_types::PlacementRecord,
+) -> std::result::Result<bool, String> {
+    // Each step joins a member or waits for a config to commit, well past the lookup's 3.5 s call: the leader is found
+    // once, then called with a step's own deadline.
+    let body = json!({ "to": to }).to_string();
+    let probe = json!({ "q": { "probe": true } }).to_string();
+    // 40 steps, not counting the asks a step holds while the next leader's shard warms: those end within
+    // WARM_BEFORE_TRANSFER on their own.
+    let mut steps = 0;
+    while steps < 40 {
+        steps += 1;
+        let Some((_, _, t)) = graftyard_lookup::call_opt(b, chain, record, "/read", probe.as_bytes()).await? else {
+            return Ok(false);
+        };
+        let Some((_, v)) =
+            graftyard_lookup::post_within(b, t.site, &t.do_name, "/move", body.as_bytes(), MOVE_STEP).await
+        else {
+            graftyard_lookup::forget_leader(chain);
+            continue;
+        };
+        console_log!("audit move {chain}: {v}");
+        if v["step"] == "Done" {
+            return Ok(true);
+        }
+        // Refused before the step, or by `reconfigure` because leadership moved under it (`"NotLeader(..)"`, hosted
+        // BF-30 transfer #20): the next step goes to the new leader.
+        if v.pointer("/error/notLeader").is_some() || v["error"].as_str().is_some_and(|e| e.starts_with("NotLeader")) {
+            graftyard_lookup::forget_leader(chain);
+            continue;
+        }
+        if let Some(e) = v.get("error") {
+            return Err(format!("{chain} move: {e}"));
+        }
+        // The step waits for the next leader site's git cache shard (G11): ask again shortly.
+        if v.pointer("/ok/warming").is_some() {
+            steps -= 1;
+            worker::Delay::from(std::time::Duration::from_secs(5)).await;
+            continue;
+        }
+        // A transfer completes within the LEASE; the next step goes to the new leader.
+        if v["ok"].get("transfer").is_some() {
+            worker::Delay::from(std::time::Duration::from_millis(1_500)).await;
+            graftyard_lookup::forget_leader(chain);
+        }
+    }
+    Err(format!("{chain}: the move did not finish in 40 steps"))
+}
+
+/// An owner move's cursor on the `Names` leader that runs it: the last chain moved, for the move's generation. A new
+/// leader has no row and starts again from the first chain, whose groups already moved each answer `Done` at once.
+const OWNER_MOVE_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS owner_move_done (owner INTEGER, generation INTEGER, chain TEXT, PRIMARY KEY (owner, generation))";
+/// The time one batch moves an owner's groups before it stops and resumes from its cursor in the next, below
+/// BATCH_FOR with room for one group's steps [guess: a `Solo` to `Tri` group is four steps of a few seconds each].
+const OWNER_MOVE_FOR_MS: u64 = 60_000;
+
+fn owner_move_cursor(sql: &SqlStorage, owner: graftyard_types::AccountId, generation: u32) -> Option<ChainId> {
+    sql.exec(OWNER_MOVE_SCHEMA, None).ok()?;
+    let args = vec![owner.0.0.into(), i64::from(generation).into()];
+    let rows =
+        crate::host::rows(sql, "SELECT chain FROM owner_move_done WHERE owner = ? AND generation = ?", args).ok()?;
+    match rows.first()?.first()? {
+        worker::SqlStorageValue::String(c) => c.parse().ok(),
+        _ => None,
+    }
+}
+
+fn set_owner_move_cursor(
+    sql: &SqlStorage,
+    owner: graftyard_types::AccountId,
+    generation: u32,
+    chain: Option<ChainId>,
+) -> std::result::Result<(), String> {
+    sql.exec(OWNER_MOVE_SCHEMA, None).map_err(|e| e.to_string())?;
+    let r = match chain {
+        Some(c) => sql.exec(
+            "INSERT OR REPLACE INTO owner_move_done (owner, generation, chain) VALUES (?, ?, ?)",
+            vec![owner.0.0.into(), i64::from(generation).into(), c.to_string().into()],
+        ),
+        None => sql.exec("DELETE FROM owner_move_done WHERE owner = ?", vec![owner.0.0.into()]),
+    };
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// `Step::OwnerMove` (`decisions/DECISIONS.md`, "`owner-move`"): every group `audit::owner_chains` names, found under
+/// `to` (whose lookup walks the records in `moving_from`), moved to `to`, in order from this leader's cursor, which
+/// moves past each chain once it is done; a chain with no group is skipped. Past OWNER_MOVE_FOR_MS it fails the batch,
+/// so the cursor on the log stays and the alarm resumes the move RETRY_MS later. Once every group moved, `FinishMove`. `Ok(true)` when the
+/// leader refused that, as a later move's generation does.
+async fn owner_move(
+    env: &Env,
+    sql: &SqlStorage,
+    owner: graftyard_types::AccountId,
+    to: &graftyard_types::PlacementRecord,
+    repos: &[graftyard_types::RepoId],
+) -> std::result::Result<bool, String> {
+    let site = crate::SiteEnv::read(env).map_err(|e| e.to_string())?;
+    let b = graftyard_lookup::Bindings { env, sites: &site.sites };
+    let chains = audit::owner_chains(owner, repos, graftyard_actions::ACTIONS_SHARDS);
+    let after = owner_move_cursor(sql, owner, to.generation);
+    let start = after.map_or(0, |a| chains.partition_point(|c| *c <= a));
+    #[cfg(feature = "test-faults")]
+    let budget =
+        env.var("GRAFTYARD_OWNER_MOVE_MS").ok().and_then(|v| v.to_string().parse().ok()).unwrap_or(OWNER_MOVE_FOR_MS);
+    #[cfg(not(feature = "test-faults"))]
+    let budget = OWNER_MOVE_FOR_MS;
+    let t0 = now_ms();
+    let mut moved = 0;
+    for (i, c) in chains.iter().enumerate().skip(start) {
+        // At least one chain a batch, so a move always progresses.
+        if i > start && now_ms() - t0 >= budget {
+            return Err(format!(
+                "owner move {owner:?} to generation {}: {i} of {} chains done ({moved} groups this batch), resumes \
+                 after {}",
+                to.generation,
+                chains.len(),
+                chains[i - 1]
+            ));
+        }
+        if move_group(&b, *c, to, to).await? {
+            moved += 1;
+        }
+        set_owner_move_cursor(sql, owner, to.generation, Some(*c))?;
+    }
+    console_log!("audit owner move {owner:?}: {} chains from {start}, {moved} groups moved", chains.len());
+    let chain = ChainId::Names(id::account_shard(owner));
+    let cmd = id::NamesCmd {
+        cred: graftyard_types::CredentialShard::NONE,
+        op: id::NamesOp::FinishMove { owner, generation: to.generation },
+    };
+    let refused = submit(env, Step::Names(chain, cmd)).await?;
+    set_owner_move_cursor(sql, owner, to.generation, None)?;
+    Ok(refused)
+}
+
 /// Commits a finisher's repository command under a request id derived from it. `Ok(true)` when the leader refused it.
 async fn repo_commit(
     b: &graftyard_lookup::Bindings<'_>,
@@ -686,6 +791,9 @@ pub(crate) async fn submit(env: &Env, step: Step) -> std::result::Result<bool, S
         Step::Tokens(c, cmd) => (*c, serde_json::to_value(cmd)),
         Step::Authz(c, cmd) => (*c, serde_json::to_value(cmd)),
         Step::Identity(c, cmd) => (*c, serde_json::to_value(cmd)),
+        Step::OwnerMove { .. } => {
+            return Err("an owner move runs only in an Audit batch, which holds its cursor".into());
+        }
     };
     let cmd = cmd.map_err(|e| e.to_string())?;
     let record = crate::release::record_for(env, chain).await?;

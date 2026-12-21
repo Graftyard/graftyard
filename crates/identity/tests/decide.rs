@@ -389,22 +389,26 @@ fn tri(sites: [u8; 3], home: u8) -> (PlacementName, smallvec::SmallVec<[SiteId; 
     (PlacementName::Tri, sites.iter().map(|s| SiteId(*s)).collect(), SiteId(home))
 }
 
-fn mv(owner: AccountId, sites: [u8; 3], home: u8, at: u64) -> NamesCmd {
-    let (name, sites, home) = tri(sites, home);
-    names_cmd(NamesOp::MovePlacement { owner, name, sites, home, at: Timestamp(at) })
+fn mv_to(owner: AccountId, name: PlacementName, sites: &[u8], home: u8, at: u64) -> NamesCmd {
+    let sites = sites.iter().map(|s| SiteId(*s)).collect();
+    names_cmd(NamesOp::MovePlacement { owner, name, sites, home: SiteId(home), at: Timestamp(at) })
+}
+
+fn solo(home: u8) -> PlacementRecord {
+    PlacementRecord { name: PlacementName::Solo, sites: smallvec![SiteId(home)], home: SiteId(home), ..record() }
 }
 
 #[test]
 fn an_owner_move_bumps_generation_and_keeps_moving_from_until_finished() {
     let owner = acct(0, 3, 3);
     let mut f = NamesFold::new(account_shard(owner));
-    let init = names_cmd(NamesOp::InitPlacement { owner, record: record() });
+    let init = names_cmd(NamesOp::InitPlacement { owner, record: solo(0) });
     entry(&mut f, std::slice::from_ref(&init), &[]);
     assert_eq!(entry(&mut f, &[init], &[]), [Err(NamesErr::RecordExists)]);
     let r1 = f.placement(owner).unwrap().clone();
     assert_eq!((r1.generation, r1.moving_from.is_none()), (1, true));
 
-    let r = entry(&mut f, &[mv(owner, [0, 1, 3], 0, 50)], &[]);
+    let r = entry(&mut f, &[mv_to(owner, PlacementName::Tri, &[0, 1, 2], 0, 50)], &[]);
     let NamesOut::Placement(r2) = r[0].clone().unwrap() else { panic!() };
     assert_eq!(r2.generation, 2);
     assert_eq!(r2.moving_from.as_deref(), Some(&r1));
@@ -413,13 +417,14 @@ fn an_owner_move_bumps_generation_and_keeps_moving_from_until_finished() {
     assert_eq!(gens, [2, 1]);
 
     // The same record again is refused; a second move during the move nests and keeps both older records.
-    assert_eq!(entry(&mut f, &[mv(owner, [0, 1, 3], 0, 60)], &[]), [Err(NamesErr::Unchanged)]);
-    let r = entry(&mut f, &[mv(owner, [0, 4, 3], 0, 70)], &[]);
+    let again = mv_to(owner, PlacementName::Tri, &[0, 1, 2], 0, 60);
+    assert_eq!(entry(&mut f, &[again], &[]), [Err(NamesErr::Unchanged)]);
+    let r = entry(&mut f, &[mv_to(owner, PlacementName::Na3, &[0, 1, 2], 0, 70)], &[]);
     let NamesOut::Placement(r3) = r[0].clone().unwrap() else { panic!() };
     let gens: Vec<u32> = r3.lookup_order().map(|r| r.generation).collect();
     assert_eq!(gens, [3, 2, 1]);
 
-    // The first move's Workflow finishing late may not clear the second's `moving_from`.
+    // The first move finishing late may not clear the second's `moving_from`.
     let finish = |generation| names_cmd(NamesOp::FinishMove { owner, generation });
     assert_eq!(entry(&mut f, &[finish(2)], &[]), [Err(NamesErr::StaleGeneration { current: 3 })]);
     assert!(f.placement(owner).unwrap().moving_from.is_some());
@@ -427,6 +432,37 @@ fn an_owner_move_bumps_generation_and_keeps_moving_from_until_finished() {
     let NamesOut::Placement(done) = r[0].clone().unwrap() else { panic!() };
     assert_eq!(done, PlacementRecord { moving_from: None, ..r3.clone() });
     assert_eq!(entry(&mut f, &[finish(3)], &[]), [Err(NamesErr::StaleGeneration { current: 3 })]);
+}
+
+/// M8-WP12 (`decisions/DECISIONS.md`, "`owner-move`"): a move that would leave objects in a bucket the new record
+/// does not name is refused until something copies them; one that keeps every site, kind and the home is not.
+#[test]
+fn a_move_that_needs_objects_copied_is_refused() {
+    let owner = acct(0, 3, 3);
+    let mut f = NamesFold::new(account_shard(owner));
+    entry(&mut f, &[names_cmd(NamesOp::InitPlacement { owner, record: record() })], &[]);
+    for (name, sites, home, why) in [
+        (PlacementName::Tri, [0, 1, 2], 1, "the home moves from site 0 to site 1"),
+        (PlacementName::Tri, [0, 1, 3], 0, "site 2 leaves the record"),
+        (PlacementName::Us2w, [0, 1, 2], 0, "site 2's member changes kind"),
+    ] {
+        let r = entry(&mut f, &[mv_to(owner, name, &sites, home, 9)], &[]);
+        let Err(NamesErr::NeedsCopy(msg)) = &r[0] else { panic!("{r:?}") };
+        assert!(msg.starts_with(why), "{msg}");
+    }
+    assert_eq!(f.placement(owner).unwrap().generation, 1);
+    // Tri to Solo drops two sites.
+    let r = entry(&mut f, &[mv_to(owner, PlacementName::Solo, &[0], 0, 9)], &[]);
+    assert!(matches!(&r[0], Err(NamesErr::NeedsCopy(m)) if m.starts_with("site 1 leaves")), "{r:?}");
+
+    // A nested move is checked against every record a group may still sit in: Solo on 0, then Tri on 0, 1, 2, then
+    // Tri on 0, 1, 3 drops site 2 of the middle record even though the first never had it.
+    let owner = acct(0, 3, 4);
+    let mut f = NamesFold::new(account_shard(owner));
+    entry(&mut f, &[names_cmd(NamesOp::InitPlacement { owner, record: solo(0) })], &[]);
+    assert!(entry(&mut f, &[mv_to(owner, PlacementName::Tri, &[0, 1, 2], 0, 9)], &[])[0].is_ok());
+    let r = entry(&mut f, &[mv_to(owner, PlacementName::Tri, &[0, 1, 3], 0, 10)], &[]);
+    assert!(matches!(&r[0], Err(NamesErr::NeedsCopy(m)) if m.starts_with("site 2 leaves")), "{r:?}");
 }
 
 #[test]

@@ -96,7 +96,7 @@ pub use org::{
     LdapEncryption, LdapWithConfig, OidcConfig, OidcWithConfig, OrgPolicy, SamlConfig, SignInMethod, TeamEvent, TeamId,
     TeamRow, is_install_account,
 };
-pub use placement::validate_record;
+pub use placement::{copy_needed, move_copy_needed, validate_record};
 pub use tokens::{
     AUTHORIZATION_CODE_TTL, CodeKind, CodeRow, DEVICE_CODE_TTL, Ed25519Public, Family, Fingerprint, GrantId, Jti, Kid,
     OpaqueToken, RedrawExhausted, RepoScope, SAML_ASSERTION_TTL, SHARDS_PER_FAMILY, SIGN_IN_LINK_TTL, ScopeSet,

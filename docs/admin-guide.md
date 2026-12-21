@@ -293,6 +293,21 @@ Features tied to formats turn on by themselves once their formats are enabled (`
   `ReplaceMember` onto the spare and starts one Workflow per group. Once the site is back and healthy for 24 hours,
   sign `{"Intent": {"intent": {"RestorePlacement": {"site": <n>}}}}` to move groups home.
 
+### Moving an owner to another placement
+
+An owner that has a record moves with `graftyard placement set <account id> <name> --sites <...> --move`, which writes
+a `MovePlacement` request. Send it with `graftyard import send <file> --key <customer key> --edge <url>`. Once it
+commits, the `Audit` consumer on the owner's `Names` shard moves each of the owner's groups about a minute later and
+then clears the move, so the install's site scripts must run with the consumer on (`GRAFTYARD_AUDIT`, or its formats
+enabled). An owner with many repositories moves over several alarms: each moves groups for about a minute and the next
+resumes where it stopped.
+
+Only a move that keeps every site of the current record, with its member kind, and keeps the home is taken today, such
+as `solo` to `tri` on the same home site. Any other answers `NeedsCopy` with the reason in `import send`'s output,
+because nothing copies an owner's packs, Actions data, and migration archives between buckets yet
+(`decisions/OPEN-QUESTIONS.md`, F423). `NoRecord` means the owner has no record yet: send `placement set <id>` without
+`--move`. `Unchanged` means the owner already has that record.
+
 ## The vault
 
 The vault is a Worker in its own account that pulls the install's change feed and copies every chain's entries and
@@ -508,4 +523,4 @@ These steps have no product tool today.
 | Step | Gap | Test installs use |
 | --- | --- | --- |
 | Security log past 30 days | The account security log (`/settings/security`) shows the last 30 days of events, the entries the members keep; GHES keeps 90. Older events are in the archive objects but no page reads them (F401) | Nothing |
-| Moving an owner's placement | `placement set <id>` writes only an owner's first record; a move needs `MovePlacement` and the move Workflow, which no operator tool starts | Nothing |
+| Moving an owner to other sites | `placement set <id> --move` takes only a move that keeps every site and the home (see "Moving an owner to another placement"); a move that drops a site or moves the home is refused, since nothing copies the owner's objects between buckets (F423) | Nothing |

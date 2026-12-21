@@ -56,6 +56,14 @@ pub enum Step {
     /// A step on a network chain, which this crate cannot name as a command: the site builds it
     /// (`graftyard_git::network`).
     Network(NetworkId, NetworkStep),
+    /// An owner move's groups (`crate::audit::Owed::OwnerMove`): each group `crate::audit::owner_chains` names for
+    /// `repos`, moved to `to` in order, then `FinishMove`. The site moves as many as one batch allows and the next batch
+    /// resumes after the last one moved.
+    OwnerMove {
+        owner: AccountId,
+        to: PlacementRecord,
+        repos: Vec<RepoId>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

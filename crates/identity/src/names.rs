@@ -1305,6 +1305,9 @@ pub enum NamesErr {
     RecordExists,
     /// The move names the record the owner already has.
     Unchanged,
+    /// M8-WP12: the move needs the owner's objects copied between buckets, which nothing does yet (the reason,
+    /// `crate::copy_needed`; `decisions/DECISIONS.md`, "`owner-move`").
+    NeedsCopy(String),
     StaleGeneration {
         current: u32,
     },
@@ -1595,6 +1598,11 @@ impl NamesCmd {
                     at: *at,
                 };
                 Placement::from_record(ChainId::Authz(*owner), &record).map_err(NamesErr::BadRecord)?;
+                // Only the leader's `decide` refuses it; a follower checks the event, so a move committed before this
+                // rule (BF-11's re-home) still verifies.
+                if let Some(why) = crate::placement::move_copy_needed(&record) {
+                    return Err(NamesErr::NeedsCopy(why));
+                }
                 placed(*owner, record)
             }
             NamesOp::FinishMove { owner, generation } => {

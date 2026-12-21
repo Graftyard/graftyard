@@ -1271,7 +1271,8 @@ enum MintKeyCmd {
 #[derive(Subcommand)]
 enum PlacementCmd {
     /// Checks a record with `Placement::new`'s rules. `default` records it in install.toml as the record new accounts
-    /// get; an account id writes that owner's `InitPlacement` request for `graftyard import send`.
+    /// get; an account id writes that owner's `InitPlacement` request for `graftyard import send`, or with --move its
+    /// `MovePlacement`.
     Set {
         /// `default` for the install account's record, or an account id.
         owner: String,
@@ -1281,6 +1282,11 @@ enum PlacementCmd {
         sites: Vec<String>,
         #[arg(long)]
         home: Option<String>,
+        /// Move an owner that has a record: writes `MovePlacement`, and the Audit consumer moves the owner's groups.
+        /// Only a move that keeps every site of the current record with its member kind, and keeps the home, such as
+        /// solo to tri on the same home; any other is refused NeedsCopy (decisions/OPEN-QUESTIONS.md, F423).
+        #[arg(long = "move")]
+        mv: bool,
         #[arg(long)]
         out: Option<PathBuf>,
     },
@@ -1427,9 +1433,13 @@ fn run(cli: Cli) -> Res<()> {
                 .collect::<Res<Vec<_>>>()?;
             sites::add(config, &bundle, &image, specs)
         }
-        Cmd::Placement { cmd: PlacementCmd::Set { owner, name, sites, home, out } } => {
+        Cmd::Placement { cmd: PlacementCmd::Set { owner, name, sites, home, mv, out } } => {
             let out = out.unwrap_or_else(|| PathBuf::from(format!("placement-{owner}.request.json")));
-            placement::set(config, &owner, &name, &sites, home.as_deref(), &out)
+            let home = home.as_deref();
+            placement::set(
+                config,
+                placement::SetArgs { owner: &owner, name: &name, sites: &sites, home, mv, out: &out },
+            )
         }
         Cmd::Genesis { out, release_key, vendor_key, sites, offline_keys, restore_from, cutoff } => {
             let t = InstallToml::load(config)?;
