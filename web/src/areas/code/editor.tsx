@@ -25,6 +25,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { encodeText } from "./base64";
 import {
   createBranch,
+  deleteBranch,
   deleteFile,
   errorText,
   invalidateCode,
@@ -206,9 +207,15 @@ function fullMessage(v: { message: string; description: string }) {
   return v.description.trim() ? `${v.message.trim()}\n\n${v.description.trim()}` : v.message.trim();
 }
 
-// Creates the branch when asked to, then runs the commit there.
-async function onBranch(r: Repo, from: string, v: CommitValues) {
-  if (v.target !== "branch") return from;
+// Creates the branch when asked to, then runs the commit there. A failed commit deletes
+// the branch it created, so the write leaves nothing behind and a retry starts clean.
+async function onBranch<T>(
+  r: Repo,
+  from: string,
+  v: CommitValues,
+  commit: (branch: string) => Promise<T>,
+) {
+  if (v.target !== "branch") return { target: from, result: await commit(from) };
   const name = v.newBranch.trim();
   const head = await queryClient.fetchQuery({
     queryKey: ["repos", r.owner, r.repo, "branches", from, "sha"],
@@ -223,7 +230,12 @@ async function onBranch(r: Repo, from: string, v: CommitValues) {
     staleTime: 0,
   });
   await createBranch(r, { name, sha: head });
-  return name;
+  try {
+    return { target: name, result: await commit(name) };
+  } catch (e) {
+    await deleteBranch(r, name).catch(() => {});
+    throw e;
+  }
 }
 
 // ---- Edit and create ----
@@ -250,19 +262,11 @@ export function FileEditor({
   const creating = !file;
   const save = useMutation({
     mutationFn: async (v: CommitValues) => {
-      const target = await onBranch(r, branch, v);
       const path = creating ? joinPath(dir, v.path.trim()) : file.path;
-      return {
-        target,
-        path,
-        result: await putFile(r, {
-          path,
-          text: v.text,
-          message: fullMessage(v),
-          branch: target,
-          sha: file?.sha,
-        }),
-      };
+      const done = await onBranch(r, branch, v, (target) =>
+        putFile(r, { path, text: v.text, message: fullMessage(v), branch: target, sha: file?.sha }),
+      );
+      return { ...done, path };
     },
     onMutate: (v) => {
       // The edit shows at once in the file view; a failure puts the old content back.
@@ -286,7 +290,6 @@ export function FileEditor({
       }
       setServerErrors(fields);
       setFailure(errorText(e));
-      toast.error(`Could not commit: ${errorText(e)}`);
     },
     onSuccess: async ({ target, path, result }) => {
       toast.success(`Committed ${result.commit.sha?.slice(0, 7)} to ${target}`);
@@ -478,20 +481,20 @@ export function DeleteFileDialog({
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const [failure, setFailure] = useState<string>();
   const remove = useMutation({
-    mutationFn: async (v: CommitValues) => {
-      const target = await onBranch(r, branch, v);
-      await deleteFile(r, {
-        path: file.path,
-        sha: file.sha,
-        message: fullMessage(v),
-        branch: target,
-      });
-      return target;
-    },
+    mutationFn: async (v: CommitValues) =>
+      (
+        await onBranch(r, branch, v, (target) =>
+          deleteFile(r, {
+            path: file.path,
+            sha: file.sha,
+            message: fullMessage(v),
+            branch: target,
+          }),
+        )
+      ).target,
     onError: (e) => {
       setServerErrors(e instanceof WriteError ? e.fields : {});
       setFailure(errorText(e));
-      toast.error(`Could not delete ${file.name}: ${errorText(e)}`);
     },
     onSuccess: async (target) => {
       toast.success(`Deleted ${file.path} on ${target}`);

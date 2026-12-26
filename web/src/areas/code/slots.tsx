@@ -27,7 +27,7 @@ import {
   readmeQuery,
   tagsQuery,
 } from "./queries";
-import { CopyButton, RefPicker, type Repo } from "./refs";
+import { ArchiveLinks, CopyButton, RefPicker, type Repo } from "./refs";
 
 // What the code area adds to the repository overview: the file list with a branch
 // picker, the README, languages, contributors, and the Clone menu.
@@ -106,6 +106,7 @@ function RefCounts({ owner, repo }: Repo) {
 
 function Readme({ owner, repo }: Repo) {
   const { data } = useSuspenseQuery(readmeQuery({ owner, repo }));
+  if (!data) return null;
   return (
     <Panel
       title={
@@ -261,19 +262,13 @@ function CloneMenu({ owner, repo }: Repo) {
               ? "Use a key from your SSH keys settings."
               : "Works with gh pointed at this host: gh auth login --hostname ghes.graftyard.test"}
         </p>
-        <div className="flex gap-2 border-t pt-2 text-xs">
-          <a
-            href={`${data.url}/zipball/${data.default_branch}`}
-            className="text-primary hover:underline"
-          >
-            Download ZIP
-          </a>
-          <a
-            href={`${data.url}/tarball/${data.default_branch}`}
-            className="text-primary hover:underline"
-          >
-            Download tarball
-          </a>
+        <div className="border-t pt-2">
+          <ArchiveLinks
+            owner={owner}
+            repo={repo}
+            refName={data.default_branch}
+            labels={["Download ZIP", "Download tarball"]}
+          />
         </div>
       </PopoverContent>
     </Popover>

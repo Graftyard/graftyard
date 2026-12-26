@@ -4,7 +4,6 @@ import type { ProtectionRule } from "@/areas/repo-admin/private-api";
 import {
   actionsApp,
   API,
-  branches,
   HOST,
   id,
   org,
@@ -15,6 +14,7 @@ import {
   type Repository,
   type SimpleUser,
 } from "../world";
+import { codeRepo, forkCode } from "./code-repos";
 import { db } from "./core-db";
 
 // Repository administration's records: collaborators, invitations, team grants, branch
@@ -49,15 +49,9 @@ export type AdminState = {
   hooks: Hook[];
   deliveries: Map<number, Delivery[]>;
   keys: DeployKey[];
-  // Branch names. Seeded from world.ts by the repository's first name, so a rename keeps them.
-  branches: string[];
   // Set on a fork or a repository generated from a template.
   parent?: Repository;
   template?: Repository;
-  // Forks that existed before this session. The world gives each repository forks_count 3
-  // but no fork repositories, so these stand behind that count; they are not in core-db, so
-  // they stay out of other areas' lists. Forks made this session are real repositories.
-  seededForks: Repository[];
 };
 
 // Every login the instance knows, for invitations, restrictions, and autocomplete.
@@ -466,9 +460,8 @@ export const installations: { install: Installation; repos: "all" | string[] }[]
 
 const states = new Map<number, AdminState>();
 
-function empty(names: string[] = []): AdminState {
+function empty(): AdminState {
   return {
-    branches: names,
     collaborators: [],
     invitations: [],
     teams: [],
@@ -480,7 +473,6 @@ function empty(names: string[] = []): AdminState {
     hooks: [],
     deliveries: new Map(),
     keys: [],
-    seededForks: [],
   };
 }
 
@@ -504,7 +496,7 @@ function ruleset(
 }
 
 function seedEdge(repo: Repository): AdminState {
-  const s = empty(branches[repo.full_name]);
+  const s = empty();
   s.collaborators = [
     { user: users.tomas, role: "write" },
     { user: users.lin, role: "triage" },
@@ -781,7 +773,7 @@ function ev(
 }
 
 function seedRaft(repo: Repository): AdminState {
-  const s = empty(branches[repo.full_name]);
+  const s = empty();
   s.collaborators = [{ user: users.lin, role: "admin" }];
   s.teams = [{ slug: "storage", role: "write" }];
   s.protections.set("main", {
@@ -805,7 +797,7 @@ function seedRaft(repo: Repository): AdminState {
 }
 
 function seedWeb(repo: Repository): AdminState {
-  const s = empty(branches[repo.full_name]);
+  const s = empty();
   s.collaborators = [{ user: users.lin, role: "write" }];
   s.teams = [{ slug: "maintainers", role: "admin" }];
   const preview = hook(repo, {
@@ -822,28 +814,40 @@ function seedWeb(repo: Repository): AdminState {
   return s;
 }
 
-function seededForks(parent: Repository): Repository[] {
+// The forks behind the world's forks_count of 3: real repositories in core-db that share
+// their parent's history, so each one in the forks list opens.
+function seedForks(parent: Repository) {
   const owners = [users.tomas, users.lin, users.devi];
-  return owners.slice(0, parent.forks_count).map((owner, i) => {
-    const r = repository(parent.name, parent.description ?? "", "public", {
-      language: parent.language,
-      stars: 0,
-      topics: [],
-      pushed: new Date(Date.parse("2026-10-20T12:00:00Z") - i * 9 * 86_400_000).toISOString(),
-      owner,
-    });
+  owners.slice(0, parent.forks_count).forEach((owner, i) => {
+    const r = repository(
+      parent.name,
+      parent.description ?? "",
+      parent.visibility === "public" ? "public" : "private",
+      {
+        language: parent.language,
+        stars: 0,
+        topics: [],
+        pushed: new Date(Date.parse("2026-10-20T12:00:00Z") - i * 9 * 86_400_000).toISOString(),
+        owner,
+      },
+    );
     r.fork = true;
     r.forks = r.forks_count = 0;
     r.created_at = new Date(Date.parse("2026-06-01T09:00:00Z") + i * 31 * 86_400_000).toISOString();
-    return r;
+    r.license = parent.license;
+    db.addRepo(r);
+    forkCode(parent, r, [parent.default_branch]);
+    states.set(r.id, { ...empty(), parent });
   });
 }
 
 for (const r of db.repos()) {
   const seed =
     r.name === "edge" ? seedEdge : r.name === "raft" ? seedRaft : r.name === "web" ? seedWeb : null;
-  if (seed && r.owner.login === "graftyard")
-    states.set(r.id, { ...seed(r), seededForks: seededForks(r) });
+  if (seed && r.owner.login === "graftyard") {
+    states.set(r.id, seed(r));
+    seedForks(r);
+  }
 }
 
 // ---- Store API ----
@@ -854,18 +858,23 @@ export const admin = {
     const repo = db.state(owner, name)?.repo;
     if (!repo) return undefined;
     let s = states.get(repo.id);
-    if (!s) states.set(repo.id, (s = empty([repo.default_branch])));
+    if (!s) states.set(repo.id, (s = empty()));
     return { repo, admin: s };
   },
-  // A repository this area created: its record starts with the given branches.
+  // A repository this area created, with its parent or template.
   create(repo: Repository, init: Partial<AdminState>) {
     states.set(repo.id, { ...empty(), ...init });
   },
   drop(repoId: number) {
     states.delete(repoId);
   },
-  rules(s: AdminState): ProtectionRule[] {
-    const names = s.branches;
+  // The repository's branch names, from the code area's refs, so a branch pushed, created,
+  // renamed, or deleted there is the one these settings see.
+  branches(repo: Repository): string[] {
+    return [...(codeRepo(repo.owner.login, repo.name)?.code.branches.keys() ?? [])];
+  },
+  rules({ repo, admin: s }: { repo: Repository; admin: AdminState }): ProtectionRule[] {
+    const names = admin.branches(repo);
     return [...s.protections].map(([pattern, { protection }]) => ({
       pattern,
       protection,

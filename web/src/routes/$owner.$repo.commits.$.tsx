@@ -12,8 +12,10 @@ import {
   SecurityCheckIcon,
 } from "@hugeicons/core-free-icons";
 import type { Schemas } from "@/api/client";
+import { Unresolved } from "@/areas/code/directory";
 import { commitsQuery, contributorsQuery, resolveQuery } from "@/areas/code/queries";
-import { CopyButton, RefPicker, firstLine, joinPath, short, useSwitchRef } from "@/areas/code/refs";
+import { CopyButton, RefPicker, firstLine, joinPath, short } from "@/areas/code/refs";
+import type { ResolvedRef } from "@/areas/code/ui-api";
 import { Ago, UserAvatar } from "@/components/github";
 import { PageHeader } from "@/components/panel";
 import { Region } from "@/components/region";
@@ -41,7 +43,7 @@ export const Route = createFileRoute("/$owner/$repo/commits/$")({
     const hit = await context.queryClient
       .ensureQueryData(resolveQuery({ owner, repo, splat: _splat }))
       .catch(() => undefined);
-    if (hit) {
+    if (hit && "ref" in hit) {
       void context.queryClient.prefetchQuery(
         commitsQuery({
           owner,
@@ -68,11 +70,30 @@ function CommitsPage() {
 
 function CommitsBody({ owner, repo, splat }: { owner: string; repo: string; splat: string }) {
   const { data: at } = useSuspenseQuery(resolveQuery({ owner, repo, splat }));
+  if (!("ref" in at)) return <Unresolved owner={owner} repo={repo} splat={splat} type={at.type} />;
+  return <CommitsAt owner={owner} repo={repo} at={at} />;
+}
+
+const cleanPath = (p: string) => p.trim().replace(/^\/+|\/+$/g, "");
+
+function CommitsAt({ owner, repo, at }: { owner: string; repo: string; at: ResolvedRef }) {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const switchRef = useSwitchRef("commits", { owner, repo }, at.path);
+  // Another ref keeps the path and author filters.
+  const switchRef = (ref: string) =>
+    void navigate({
+      to: "/$owner/$repo/commits/$",
+      params: { owner, repo, _splat: joinPath(ref, at.path) },
+      search: (prev) => ({ ...prev, page: undefined }),
+    });
   const path = search.path ?? at.path;
   const [pathDraft, setPathDraft] = useState(path);
+  // The input follows the URL when the URL changes under it (back, forward, a ref switch).
+  const [shownPath, setShownPath] = useState(path);
+  if (shownPath !== path) {
+    setShownPath(path);
+    if (cleanPath(pathDraft) !== path) setPathDraft(path);
+  }
   const debouncedPath = useDebouncedCallback(
     (value: string) =>
       void navigate({
@@ -108,7 +129,7 @@ function CommitsBody({ owner, repo, splat }: { owner: string; repo: string; spla
             value={pathDraft}
             onChange={(e) => {
               setPathDraft(e.target.value);
-              debouncedPath(e.target.value.trim().replace(/^\/+|\/+$/g, ""));
+              debouncedPath(cleanPath(e.target.value));
             }}
           />
         </label>
@@ -214,6 +235,7 @@ function CommitList({
           size="sm"
           variant="outline"
           disabled={page <= 1}
+          nativeButton={page <= 1}
           render={
             page > 1 ? (
               <Link
@@ -233,6 +255,7 @@ function CommitList({
           size="sm"
           variant="outline"
           disabled={!data.hasNext}
+          nativeButton={!data.hasNext}
           render={
             data.hasNext ? (
               <Link from={Route.fullPath} search={(prev) => ({ ...prev, page: page + 1 })} />
@@ -319,6 +342,7 @@ function CommitRow({
           variant="ghost"
           aria-label="Browse the repository at this point"
           title="Browse the repository at this point"
+          nativeButton={false}
           render={
             <Link
               to="/$owner/$repo/tree/$"

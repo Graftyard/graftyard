@@ -13,6 +13,7 @@ import { failing } from "../faults";
 import { gate, http, notFound, page, unprocessable } from "../http";
 import { branches, sha } from "../world";
 import { actions, annotationsFor, environments, type JobRec, type RunRec } from "./actions-db";
+import { db } from "./core-db";
 import { deploymentsDb } from "./deployments-db";
 
 // Workflows, runs, jobs, logs, artifacts, and deployment reviews; the private UI reads
@@ -22,7 +23,7 @@ const ui = createOpenApiHttp<UiPaths>({ baseUrl: UI_BASE });
 const blobs = createOpenApiHttp<BlobPaths>({ baseUrl: BLOB_BASE });
 
 const full = (p: { owner: string; repo: string }) => `${p.owner}/${p.repo}`.toLowerCase();
-const known = (p: { owner: string; repo: string }) => full(p) in branches;
+const known = (p: { owner: string; repo: string }) => db.state(p.owner, p.repo) !== undefined;
 
 const conflict = (message: string) =>
   HttpResponse.json(
@@ -323,7 +324,10 @@ export const handlers = [
     async ({ params, query, response }) => {
       const list = annotationsFor(Number(params.check_run_id));
       if (!list) return;
-      const fault = await gate("actions-annotations");
+      // The pulls area's key fails these too, since a PR's checks read them through this route.
+      const fault = await gate(
+        failing("pulls-annotations") ? "pulls-annotations" : "actions-annotations",
+      );
       if (fault) return response.untyped(fault);
       return response(200).json(page(list, query));
     },

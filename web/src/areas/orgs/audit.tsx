@@ -3,7 +3,10 @@ import { useSuspenseInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link } from "@tanstack/react-router";
 import type { Schemas } from "@/api/client";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Refresh01Icon } from "@hugeicons/core-free-icons";
 import { Badge } from "@/components/reui/badge";
+import { Button } from "@/components/ui/button";
 import { EmptyRow } from "./kit";
 import { auditQuery, type AuditFilters } from "./queries";
 
@@ -52,9 +55,8 @@ const CATEGORY_TONE: Record<
 };
 
 export function AuditLog({ org, filters }: { org: string; filters: AuditFilters }) {
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage } = useSuspenseInfiniteQuery(
-    auditQuery(org, filters),
-  );
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, error } =
+    useSuspenseInfiniteQuery(auditQuery(org, filters));
   const rows = data.pages.flat();
   const scroller = useRef<HTMLDivElement>(null);
   const v = useVirtualizer({
@@ -65,9 +67,11 @@ export function AuditLog({ org, filters }: { org: string; filters: AuditFilters 
   });
   const items = v.getVirtualItems();
   const last = items.at(-1)?.index ?? 0;
+  // A failed page stops the scroll loader; only Try again asks for it again.
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && last >= rows.length - 20) void fetchNextPage();
-  }, [last, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError && last >= rows.length - 20)
+      void fetchNextPage();
+  }, [last, rows.length, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   if (!rows.length) return <EmptyRow>No events match these filters.</EmptyRow>;
   return (
@@ -94,15 +98,32 @@ export function AuditLog({ org, filters }: { org: string; filters: AuditFilters 
           ))}
         </div>
       </div>
-      <p className="text-muted-foreground border-t px-4 py-1.5 text-xs" data-testid="audit-count">
-        {rows.length.toLocaleString()} events loaded
-        {hasNextPage
-          ? isFetchingNextPage
-            ? ", loading more…"
-            : ", scroll for more"
-          : ", end of the log"}
-        .
-      </p>
+      {isFetchNextPageError && !isFetchingNextPage ? (
+        <div
+          className="flex flex-wrap items-center gap-2 border-t px-4 py-1.5 text-xs"
+          role="alert"
+          data-testid="audit-count"
+        >
+          <span className="text-destructive">
+            {rows.length.toLocaleString()} events loaded. Could not load more events
+            {error ? `: ${error.message}` : ""}.
+          </span>
+          <Button size="xs" variant="outline" onClick={() => void fetchNextPage()}>
+            <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} data-icon="inline-start" />
+            Try again
+          </Button>
+        </div>
+      ) : (
+        <p className="text-muted-foreground border-t px-4 py-1.5 text-xs" data-testid="audit-count">
+          {rows.length.toLocaleString()} events loaded
+          {hasNextPage
+            ? isFetchingNextPage
+              ? ", loading more…"
+              : ", scroll for more"
+            : ", end of the log"}
+          .
+        </p>
+      )}
     </div>
   );
 }

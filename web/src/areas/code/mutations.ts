@@ -127,4 +127,29 @@ export function createStatus(
   );
 }
 
+// A source archive, fetched through the API so the session and the mock serve it, then
+// saved under the name its Content-Disposition gives.
+export async function downloadArchive(r: Repo, kind: "zipball" | "tarball", ref: string) {
+  const path =
+    kind === "tarball"
+      ? ("/repos/{owner}/{repo}/tarball/{ref}" as const)
+      : ("/repos/{owner}/{repo}/zipball/{ref}" as const);
+  const { response } = await api.GET(path, {
+    params: { path: { ...r, ref } },
+    parseAs: "stream",
+  });
+  if (!response.ok) throw new ApiError(response.status, await response.json().catch(() => null));
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const name =
+    /filename="?([^";]+)"?/.exec(disposition)?.[1] ??
+    `${r.repo}-${ref}.${kind === "zipball" ? "zip" : "tar.gz"}`;
+  const url = URL.createObjectURL(await response.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return name;
+}
+
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));

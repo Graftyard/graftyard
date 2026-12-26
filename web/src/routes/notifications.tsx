@@ -72,7 +72,7 @@ function NotificationsPage() {
         title="Notifications"
         description="Everything that needs your attention, across every repository."
       />
-      <div className="grid items-start gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 md:grid-cols-[14rem_minmax(0,1fr)]">
         <Region name="notification filters" rows={8}>
           <Sidebar />
         </Region>
@@ -436,10 +436,10 @@ function ThreadRow({
       >
         {reasonLabel(t.reason)}
       </Badge>
-      <span className="text-muted-foreground w-24 shrink-0 text-right text-xs group-hover:hidden">
+      <span className="text-muted-foreground w-24 shrink-0 text-right text-xs group-focus-within:hidden group-hover:hidden max-sm:[@media(hover:none)]:hidden">
         <Ago at={t.updated_at} />
       </span>
-      <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+      <div className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex [@media(hover:none)]:flex">
         {view === "done" ? (
           <RowAction
             icon={Undo02Icon}

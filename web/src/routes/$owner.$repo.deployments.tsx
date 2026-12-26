@@ -13,7 +13,14 @@ import {
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { api } from "@/api/client";
-import { errorText, send, serverError, WriteError, type PendingReview } from "@/areas/releases/api";
+import {
+  editClearsSubmitErrors,
+  errorText,
+  send,
+  serverError,
+  WriteError,
+  type PendingReview,
+} from "@/areas/releases/api";
 import { DeploymentBadge } from "@/areas/releases/parts";
 import {
   branchesQuery,
@@ -116,9 +123,16 @@ function EnvironmentFilter() {
   const { environment } = Route.useSearch();
   const { data: environments } = useSuspenseQuery(environmentsQuery(params));
   const { data: history } = useSuspenseQuery(deploymentHistoryQuery(params));
+  // GHES keeps a deleted environment's deployments, so their names stay filterable too.
+  const names = [
+    ...new Set([
+      ...environments.map((e) => e.name),
+      ...history.map((r) => r.deployment.environment),
+    ]),
+  ];
   const entries = [
     { name: undefined, label: "All environments" },
-    ...environments.map((e) => ({ name: e.name, label: e.name })),
+    ...names.map((name) => ({ name, label: name })),
   ];
   return (
     <nav
@@ -530,6 +544,7 @@ function NewDeployment({ onClose, ...repo }: Repo & { onClose: () => void }) {
   const { data: tags } = useSuspenseQuery(tagsQuery(repo));
   const [failure, setFailure] = useState<string>();
   const form = useForm({
+    listeners: editClearsSubmitErrors,
     defaultValues: {
       ref: "main",
       environment: environments[0]?.name ?? "production",

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useDebouncedCallback } from "@tanstack/react-pacer";
@@ -249,6 +249,12 @@ function RunList({
   const { data } = useSuspenseQuery(runsQuery({ ...repo, ...search, workflow }));
   const page = search.page ?? 1;
   const pages = Math.max(1, Math.ceil(data.total_count / RUNS_PER_PAGE));
+  // A page past the end (an old link, or runs that aged out) moves to the last page.
+  const past = data.total_count > 0 && page > pages;
+  useEffect(() => {
+    if (past) setSearch({ page: pages > 1 ? pages : undefined });
+  }, [past, pages, setSearch]);
+  if (past) return null;
   if (data.total_count === 0) {
     return (
       <div

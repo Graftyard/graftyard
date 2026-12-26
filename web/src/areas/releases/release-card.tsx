@@ -23,7 +23,7 @@ export function ReleaseCard({
   const title = release.name || release.tag_name;
   return (
     <article
-      className="grid items-start gap-3 md:grid-cols-[10rem_minmax(0,1fr)]"
+      className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 md:grid-cols-[10rem_minmax(0,1fr)]"
       data-release={release.tag_name}
     >
       <aside className="text-muted-foreground flex flex-row flex-wrap gap-x-4 gap-y-1.5 text-xs md:flex-col md:pt-2">

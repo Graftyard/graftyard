@@ -263,10 +263,6 @@ export const raft = repository(
 
 export const repositories = [edge, raft, web];
 
-export function findRepo(owner: string, name: string): Repository | undefined {
-  return repositories.find((r) => r.full_name.toLowerCase() === `${owner}/${name}`.toLowerCase());
-}
-
 // ---- The organization, its teams, and the branches every repository has ----
 
 export const org: Schemas["organization-full"] = {

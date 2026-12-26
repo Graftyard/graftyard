@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useForm } from "@tanstack/react-form";
+import { useForm, type AnyFieldApi } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -33,6 +33,7 @@ import { call, GraftyardError, gy, type Lease } from "./api";
 import { globProblem, literalFirstSegment, MAX_GLOBS, parseGlobs } from "./globs";
 import { accountQuery, agentAppsQuery, leasesKey, leasesQuery, tasksQuery } from "./queries";
 import { FINAL_STATES, shortId } from "./states";
+import { TASK_STATE } from "./task-state";
 import { TrustInline } from "./trust-view";
 
 type Repo = { owner: string; repo: string };
@@ -250,6 +251,16 @@ function HolderName({
   return <>{user.data?.login ?? `user ${actor.id}`}</>;
 }
 
+// A field shows one current error: editing it drops its submit-time and server errors, and
+// its change validator decides again.
+export function edit(field: AnyFieldApi, value: unknown) {
+  field.setMeta((m) => ({
+    ...m,
+    errorMap: { ...m.errorMap, onSubmit: undefined, onServer: undefined },
+  }));
+  field.handleChange(value);
+}
+
 type AcquireValues = {
   paths: string;
   mode: "shared" | "exclusive";
@@ -406,7 +417,7 @@ function AcquireForm({ onDone, ...r }: Repo & { onDone: () => void }) {
               className="min-h-20 font-mono text-xs"
               placeholder={"crates/api/src/rest/**\ndocs/api.md"}
               value={field.state.value}
-              onChange={(e) => field.handleChange(e.target.value)}
+              onChange={(e) => edit(field, e.target.value)}
               onBlur={field.handleBlur}
             />
             <FieldDescription>
@@ -428,7 +439,13 @@ function AcquireForm({ onDone, ...r }: Repo & { onDone: () => void }) {
                 id="lease-mode"
                 className="w-full"
                 value={field.state.value}
-                onChange={(e) => field.handleChange(e.target.value as AcquireValues["mode"])}
+                onChange={(e) => {
+                  edit(field, e.target.value as AcquireValues["mode"]);
+                  form.setFieldMeta("session", (m) => ({
+                    ...m,
+                    errorMap: { ...m.errorMap, onSubmit: undefined, onServer: undefined },
+                  }));
+                }}
               >
                 <NativeSelectOption value="shared">Shared</NativeSelectOption>
                 <NativeSelectOption value="exclusive">Exclusive</NativeSelectOption>
@@ -455,7 +472,7 @@ function AcquireForm({ onDone, ...r }: Repo & { onDone: () => void }) {
                 max={3600}
                 step={60}
                 value={Number.isNaN(field.state.value) ? "" : field.state.value}
-                onChange={(e) => field.handleChange(e.target.valueAsNumber)}
+                onChange={(e) => edit(field, e.target.valueAsNumber)}
               />
               <FieldError
                 errors={field.state.meta.errors.map((message) => ({ message: String(message) }))}
@@ -489,12 +506,13 @@ function AcquireForm({ onDone, ...r }: Repo & { onDone: () => void }) {
                   id="lease-session"
                   className="w-full"
                   value={field.state.value}
-                  onChange={(e) => field.handleChange(e.target.value)}
+                  onChange={(e) => edit(field, e.target.value)}
                 >
                   <NativeSelectOption value="">No task</NativeSelectOption>
                   {live.map((t) => (
                     <NativeSelectOption key={t.id} value={t.id}>
-                      {t.id.slice(0, 18)} {t.issue_number ? `#${t.issue_number}` : ""} {t.state}
+                      {shortId(t.id)} {t.issue_number ? `#${t.issue_number}` : ""}{" "}
+                      {TASK_STATE[t.state].label}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
@@ -521,7 +539,7 @@ function AcquireForm({ onDone, ...r }: Repo & { onDone: () => void }) {
               id="lease-intent"
               placeholder="What you are doing there"
               value={field.state.value}
-              onChange={(e) => field.handleChange(e.target.value)}
+              onChange={(e) => edit(field, e.target.value)}
             />
             <FieldDescription className="tabular-nums">
               {new TextEncoder().encode(field.state.value).length} / 280 bytes. Others see it
@@ -569,6 +587,8 @@ function AcquireForm({ onDone, ...r }: Repo & { onDone: () => void }) {
 }
 
 function LeaseRows({ leases }: { leases: Lease[] }) {
+  const viewer = useQuery(userQuery());
+  const { data: apps = [] } = useQuery(agentAppsQuery());
   return (
     <ul className="mt-1 flex flex-col gap-1.5">
       {leases.map((l) => (
@@ -586,7 +606,17 @@ function LeaseRows({ leases }: { leases: Lease[] }) {
             </code>
           ))}
           <span className="text-muted-foreground">
-            {l.holder.actor.type === "App" ? `App ${l.holder.app_id}` : `user ${l.holder.actor.id}`}
+            {viewer.data ? (
+              <HolderName
+                lease={l}
+                viewer={viewer.data}
+                appSlug={apps.find((a) => a.app_id === l.holder.app_id)?.slug}
+              />
+            ) : l.holder.actor.type === "App" ? (
+              `App ${l.holder.app_id}`
+            ) : (
+              `user ${l.holder.actor.id}`
+            )}
             , until {new Date(l.expires_at).toLocaleTimeString()}
           </span>
         </li>

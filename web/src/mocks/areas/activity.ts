@@ -4,7 +4,7 @@ import { UI_BASE, type UiPaths } from "@/areas/activity/ui-api";
 import { parseQuery, type SearchType } from "@/areas/activity/search-query";
 import { failing, serviceUnavailable } from "../faults";
 import { gate, http, notFound, page, unprocessable } from "../http";
-import { HOST, findRepo, me, users } from "../world";
+import { HOST, me, users } from "../world";
 import { db as core } from "./core-db";
 import { POLL_INTERVAL_S, activity, minimal, type Bucket } from "./activity-db";
 import {
@@ -112,7 +112,7 @@ export const handlers = [
   http.get("/repos/{owner}/{repo}/notifications", async ({ params, query, response }) => {
     const fault = await gate("notifications");
     if (fault) return response.untyped(fault);
-    if (!findRepo(params.owner, params.repo)) return response.untyped(notFound());
+    if (!core.state(params.owner, params.repo)) return response.untyped(notFound());
     const full = `${params.owner}/${params.repo}`.toLowerCase();
     return response(200).json(page(inbox(query, full), query), { headers: pollHeaders() });
   }),
@@ -120,7 +120,7 @@ export const handlers = [
   http.put("/repos/{owner}/{repo}/notifications", async ({ params, request, response }) => {
     const fault = await gate("notifications-update");
     if (fault) return response.untyped(fault);
-    if (!findRepo(params.owner, params.repo)) return response.untyped(notFound());
+    if (!core.state(params.owner, params.repo)) return response.untyped(notFound());
     const body = (await request.json().catch(() => undefined)) ?? {};
     activity.markAllRead(
       ("last_read_at" in body && body.last_read_at) || new Date().toISOString(),
@@ -374,7 +374,7 @@ export const handlers = [
   http.get("/user/starred/{owner}/{repo}", async ({ params, response }) => {
     const fault = await gate("stars");
     if (fault) return response.untyped(fault);
-    if (!findRepo(params.owner, params.repo)) return response.untyped(notFound());
+    if (!core.state(params.owner, params.repo)) return response.untyped(notFound());
     return activity.isStarred(params.owner, params.repo)
       ? response(204).empty()
       : response(404).json({
@@ -403,7 +403,7 @@ export const handlers = [
   http.get("/repos/{owner}/{repo}/stargazers", async ({ params, query, response }) => {
     const fault = await gate("stars");
     if (fault) return response.untyped(fault);
-    if (!findRepo(params.owner, params.repo)) return response.untyped(notFound());
+    if (!core.state(params.owner, params.repo)) return response.untyped(notFound());
     const list = activity
       .stargazers(params.owner, params.repo)
       .map((s) => ({ ...s.user, starred_at: s.at }));
@@ -415,14 +415,14 @@ export const handlers = [
   http.get("/repos/{owner}/{repo}/subscribers", async ({ params, query, response }) => {
     const fault = await gate("watch");
     if (fault) return response.untyped(fault);
-    if (!findRepo(params.owner, params.repo)) return response.untyped(notFound());
+    if (!core.state(params.owner, params.repo)) return response.untyped(notFound());
     return response(200).json(page(activity.watchers(params.owner, params.repo), query));
   }),
 
   http.get("/repos/{owner}/{repo}/subscription", async ({ params, response }) => {
     const fault = await gate("watch");
     if (fault) return response.untyped(fault);
-    if (!findRepo(params.owner, params.repo)) return response.untyped(notFound());
+    if (!core.state(params.owner, params.repo)) return response.untyped(notFound());
     const w = activity.watch(params.owner, params.repo);
     // GHES answers 404 when the viewer has no subscription: "participating" in the UI.
     return w
@@ -433,7 +433,7 @@ export const handlers = [
   http.put("/repos/{owner}/{repo}/subscription", async ({ params, request, response }) => {
     const fault = await gate("watch-update");
     if (fault) return response.untyped(fault);
-    if (!findRepo(params.owner, params.repo)) return response.untyped(notFound());
+    if (!core.state(params.owner, params.repo)) return response.untyped(notFound());
     const body = (await request.json().catch(() => undefined)) ?? {};
     const w = activity.setWatch(params.owner, params.repo, body);
     return response(200).json(activity.subscription(params.owner, params.repo, w));

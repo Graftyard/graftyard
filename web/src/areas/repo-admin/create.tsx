@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
 import { useNavigate } from "@tanstack/react-router";
 import { useDebouncedValue } from "@tanstack/react-pacer";
@@ -7,7 +7,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { AlertCircleIcon, CheckmarkCircle02Icon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { api } from "@/api/client";
-import { userOrgsQuery, userQuery, userReposQuery } from "@/areas/core/queries";
+import { orgQuery, userOrgsQuery, userQuery, userReposQuery } from "@/areas/core/queries";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -17,7 +17,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { call, failed, refetch } from "./client";
 import { normalizeRepoName } from "./domain";
 import { applyServerErrors, FieldMessage } from "./kit";
-import { gitignoreTemplatesQuery, licensesQuery, nameTakenQuery } from "./queries";
+import {
+  gitignoreTemplatesQuery,
+  licensesQuery,
+  nameTakenQuery,
+  orgMembershipQuery,
+} from "./queries";
 
 type Visibility = "public" | "internal" | "private";
 
@@ -68,6 +73,21 @@ export function NewRepoForm() {
   const [failure, setFailure] = useState<string>();
   const templates = repos.filter((r) => r.is_template);
   const isOrg = (o: string) => orgs.some((x) => x.login === o);
+  // An org's members may be barred from public repositories; its owners never are. Until
+  // both reads answer, Public stays open and the server has the last word.
+  const orgSettings = useQueries({ queries: orgs.map((o) => orgQuery(o.login)) });
+  const memberships = useQueries({ queries: orgs.map((o) => orgMembershipQuery(o.login)) });
+  const publicBarred = (o: string) => {
+    const i = orgs.findIndex((x) => x.login === o);
+    if (i < 0) return false;
+    const settings = orgSettings[i]?.data;
+    const role = memberships[i]?.data?.role;
+    return (
+      Boolean(settings && role) &&
+      !settings?.members_can_create_public_repositories &&
+      role !== "admin"
+    );
+  };
 
   const form = useForm({
     defaultValues: {
@@ -210,9 +230,9 @@ export function NewRepoForm() {
                 value={field.state.value}
                 onChange={(e) => {
                   field.handleChange(e.target.value);
-                  // An org here forbids public repositories; a user cannot own an internal one.
+                  // An org may forbid public repositories; a user cannot own an internal one.
                   const v = form.getFieldValue("visibility");
-                  if (isOrg(e.target.value) && v === "public")
+                  if (publicBarred(e.target.value) && v === "public")
                     form.setFieldValue("visibility", "private");
                   if (!isOrg(e.target.value) && v === "internal")
                     form.setFieldValue("visibility", "private");
@@ -306,7 +326,7 @@ export function NewRepoForm() {
                   ] as const
                 ).map(([v, label, description]) => {
                   const disabled =
-                    (v === "internal" && !isOrg(owner)) || (v === "public" && isOrg(owner));
+                    (v === "internal" && !isOrg(owner)) || (v === "public" && publicBarred(owner));
                   return (
                     <label
                       key={v}

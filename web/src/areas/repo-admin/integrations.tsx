@@ -6,7 +6,6 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Delete02Icon, Key01Icon, Link01Icon, PuzzleIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { api, type Schemas } from "@/api/client";
-import { repoQuery } from "@/areas/core/queries";
 import { Ago } from "@/components/github";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
@@ -146,6 +145,7 @@ export function AutolinkForm({ params }: { params: RepoParams }) {
 export function Autolinks({ params }: { params: RepoParams }) {
   const { data } = useSuspenseQuery(autolinksQuery(params));
   const key = autolinksQuery(params).queryKey;
+  const [confirm, setConfirm] = useState<Autolink>();
   const del = useMutation({
     mutationFn: (id: number) =>
       call(
@@ -158,36 +158,53 @@ export function Autolinks({ params }: { params: RepoParams }) {
       rollback?.();
       failed("Autolink not deleted")(e);
     },
-    onSuccess: () => toast.success("Autolink deleted"),
+    onSuccess: () => {
+      toast.success("Autolink deleted");
+      setConfirm(undefined);
+    },
     onSettled: () => refetch(key),
   });
   if (data.length === 0) return <EmptyRow>No autolink references.</EmptyRow>;
   return (
-    <ul className="divide-y" data-testid="autolinks">
-      {data.map((a) => (
-        <li key={a.id} className="flex items-center gap-3 px-4 py-2" data-prefix={a.key_prefix}>
-          <HugeiconsIcon
-            icon={Link01Icon}
-            strokeWidth={2}
-            className="text-muted-foreground size-4"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="font-mono text-sm font-semibold">
-              {a.key_prefix}&lt;{a.is_alphanumeric ? "alphanumeric" : "num"}&gt;
+    <>
+      <ul className="divide-y" data-testid="autolinks">
+        {data.map((a) => (
+          <li key={a.id} className="flex items-center gap-3 px-4 py-2" data-prefix={a.key_prefix}>
+            <HugeiconsIcon
+              icon={Link01Icon}
+              strokeWidth={2}
+              className="text-muted-foreground size-4"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="font-mono text-sm font-semibold">
+                {a.key_prefix}&lt;{a.is_alphanumeric ? "alphanumeric" : "num"}&gt;
+              </div>
+              <div className="text-muted-foreground truncate font-mono text-xs">
+                {a.url_template}
+              </div>
             </div>
-            <div className="text-muted-foreground truncate font-mono text-xs">{a.url_template}</div>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Delete ${a.key_prefix}`}
-            onClick={() => del.mutate(a.id)}
-          >
-            <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
-          </Button>
-        </li>
-      ))}
-    </ul>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Delete ${a.key_prefix}`}
+              onClick={() => setConfirm(a)}
+            >
+              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <TypedConfirm
+        open={confirm !== undefined}
+        onOpenChange={(o) => !o && setConfirm(undefined)}
+        title="Delete this autolink reference"
+        description="References with this prefix stop linking in issues, pull requests, and commits."
+        phrase={confirm?.key_prefix ?? ""}
+        action="Delete autolink"
+        pending={del.isPending}
+        onConfirm={() => confirm && del.mutate(confirm.id)}
+      />
+    </>
   );
 }
 
@@ -403,7 +420,6 @@ function fingerprint(key: string) {
 
 export function Installations({ params }: { params: RepoParams }) {
   const { data } = useSuspenseQuery(installationsQuery(params));
-  const { data: repo } = useSuspenseQuery(repoQuery(params));
   if (data.length === 0)
     return <EmptyRow>No GitHub Apps are installed on this repository.</EmptyRow>;
   return (
@@ -434,15 +450,14 @@ export function Installations({ params }: { params: RepoParams }) {
               Installed <Ago at={i.created_at} /> · events: {i.events.join(", ")}
             </div>
           </div>
-          {repo.owner.type === "Organization" && (
-            <Button
-              variant="outline"
-              size="sm"
-              render={<Link to="/orgs/$org/settings" params={{ org: repo.owner.login }} />}
-            >
-              Configure
-            </Button>
-          )}
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={<Link to="/settings/installations" />}
+          >
+            Configure
+          </Button>
         </li>
       ))}
     </ul>

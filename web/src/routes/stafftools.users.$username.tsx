@@ -23,6 +23,15 @@ import { UserAvatar } from "@/components/github";
 import { Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -142,6 +151,8 @@ function SiteAdmin({ u }: { u: StaffUser }) {
       }
     },
     invalidate: [userKey(u.login), staffUsersQuery().queryKey],
+    failure: (promote) =>
+      promote ? `Could not promote ${u.login}` : `Could not demote ${u.login}`,
     success: (_, promote) =>
       promote
         ? `${u.login} is now a site administrator`
@@ -167,7 +178,7 @@ function SiteAdmin({ u }: { u: StaffUser }) {
         ) : (
           <Button
             size="sm"
-            disabled={toggle.isPending || !!u.suspended_at}
+            disabled={toggle.isPending || !!u.suspended_at || !!u.deleted}
             onClick={() => toggle.mutate(true)}
           >
             <HugeiconsIcon icon={ShieldUserIcon} strokeWidth={2} data-icon="inline-start" />
@@ -175,8 +186,11 @@ function SiteAdmin({ u }: { u: StaffUser }) {
           </Button>
         )}
         {self && <span className="text-muted-foreground text-xs">You cannot demote yourself.</span>}
-        {u.suspended_at && !u.site_admin && (
-          <span className="text-muted-foreground text-xs">Unsuspend first.</span>
+        {u.deleted && !u.site_admin ? (
+          <span className="text-muted-foreground text-xs">Undelete first.</span>
+        ) : (
+          u.suspended_at &&
+          !u.site_admin && <span className="text-muted-foreground text-xs">Unsuspend first.</span>
         )}
       </div>
     </Panel>
@@ -186,6 +200,7 @@ function SiteAdmin({ u }: { u: StaffUser }) {
 function Suspension({ u }: { u: StaffUser }) {
   const { apply } = useUserPatch(u);
   const [reason, setReason] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const write = useWrite({
     run: async (suspend: boolean) => {
       const undo = apply(
@@ -209,8 +224,13 @@ function Suspension({ u }: { u: StaffUser }) {
       }
     },
     invalidate: [userKey(u.login), staffUsersQuery().queryKey],
+    failure: (suspend) =>
+      suspend ? `Could not suspend ${u.login}` : `Could not unsuspend ${u.login}`,
     success: (_, suspend) => (suspend ? `${u.login} is suspended` : `${u.login} is unsuspended`),
-    onSuccess: () => setReason(""),
+    onSuccess: () => {
+      setReason("");
+      setConfirming(false);
+    },
   });
   return (
     <Panel title="Suspension">
@@ -250,20 +270,49 @@ function Suspension({ u }: { u: StaffUser }) {
             <Button
               size="sm"
               variant="destructive"
-              disabled={write.isPending || u.site_admin}
-              onClick={() => write.mutate(true)}
+              disabled={write.isPending || u.site_admin || !!u.deleted}
+              onClick={() => setConfirming(true)}
             >
               <HugeiconsIcon icon={UserBlock01Icon} strokeWidth={2} data-icon="inline-start" />
               Suspend
             </Button>
-            {u.site_admin && (
+            {u.deleted ? (
               <span className="text-muted-foreground text-xs">
-                Demote a site admin before suspending.
+                A deleted account is already refused sign-in.
               </span>
+            ) : (
+              u.site_admin && (
+                <span className="text-muted-foreground text-xs">
+                  Demote a site admin before suspending.
+                </span>
+              )
             )}
           </div>
         </div>
       )}
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogContent className="rounded-sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Suspend {u.login}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              They are signed out at once and cannot sign in, push, or use tokens until a site admin
+              unsuspends them.
+              {reason.trim() ? ` Reason: ${reason.trim()}` : " No reason is given."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={write.isPending}
+              onClick={() => write.mutate(true)}
+            >
+              Suspend
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Panel>
   );
 }
@@ -280,6 +329,7 @@ function Rename({ u }: { u: StaffUser }) {
         }),
       ),
     invalidate: [staffUsersQuery().queryKey],
+    failure: `Could not rename ${u.login}`,
     success: (r) => r.message ?? "Rename queued",
     onSuccess: (_, login) => {
       queryClient.removeQueries({ queryKey: userKey(u.login) });
@@ -347,6 +397,7 @@ function Impersonation({ u }: { u: StaffUser }) {
         }),
       ),
     invalidate: [],
+    failure: `Could not create an impersonation token for ${u.login}`,
     onSuccess: (auth) => {
       if (auth.token) {
         setShown(auth.token);
@@ -366,6 +417,7 @@ function Impersonation({ u }: { u: StaffUser }) {
         }),
       ),
     invalidate: [],
+    failure: `Could not revoke the impersonation token for ${u.login}`,
     success: "Impersonation token revoked",
     onSuccess: () => setShown(undefined),
   });
@@ -425,7 +477,7 @@ function Impersonation({ u }: { u: StaffUser }) {
       <div className="mt-3 flex items-center gap-2">
         <Button
           size="sm"
-          disabled={create.isPending || scopes.length === 0 || !!u.suspended_at}
+          disabled={create.isPending || scopes.length === 0 || !!u.suspended_at || !!u.deleted}
           onClick={() => create.mutate(undefined)}
         >
           Create impersonation token
@@ -439,8 +491,16 @@ function Impersonation({ u }: { u: StaffUser }) {
           Revoke
         </Button>
       </div>
-      {scopes.length === 0 && (
-        <p className="text-destructive mt-1 text-xs">Pick at least one scope.</p>
+      {u.deleted ? (
+        <p className="text-muted-foreground mt-1 text-xs">A deleted user cannot be impersonated.</p>
+      ) : u.suspended_at ? (
+        <p className="text-muted-foreground mt-1 text-xs">
+          A suspended user cannot be impersonated.
+        </p>
+      ) : (
+        scopes.length === 0 && (
+          <p className="text-destructive mt-1 text-xs">Pick at least one scope.</p>
+        )
       )}
     </Panel>
   );

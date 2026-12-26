@@ -182,7 +182,8 @@ function VirtualRows({
             key={item.key}
             ref={v.measureElement}
             data-index={item.index}
-            className="absolute inset-x-0 top-0 min-w-max"
+            // Split halves wrap their code, so only unified rows grow past the scroller.
+            className={cn("absolute inset-x-0 top-0", view === "unified" && "min-w-max")}
             style={{ transform: `translateY(${item.start}px)` }}
           >
             <RowView row={rows[item.index]} view={view} selection={selection} onSelect={onSelect} />
@@ -225,7 +226,11 @@ function RowView({
       </div>
     );
   return (
-    <div className="grid grid-cols-2 items-stretch" role="row" data-view={view}>
+    <div
+      className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-stretch"
+      role="row"
+      data-view={view}
+    >
       <Half line={row.left} which="old" selection={selection} onSelect={onSelect} />
       <Half line={row.right} which="new" selection={selection} onSelect={onSelect} border />
     </div>

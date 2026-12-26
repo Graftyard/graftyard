@@ -98,8 +98,8 @@ export function RulesetList({ params }: { params: RepoParams }) {
             >
               {r.name}
             </Link>
-            <p className="text-muted-foreground text-xs capitalize">
-              {r.target ?? "branch"} ruleset · updated{" "}
+            <p className="text-muted-foreground text-xs">
+              <span className="capitalize">{r.target ?? "branch"}</span> ruleset · updated{" "}
               {r.updated_at ? <Ago at={r.updated_at} /> : "never"}
             </p>
           </div>
@@ -473,7 +473,24 @@ function Builder({
         <h3 className="text-sm font-semibold">Rules</h3>
         <form.Subscribe selector={(s) => s.values.target}>
           {(target) => (
-            <form.Field name="rules">
+            <form.Field
+              name="rules"
+              validators={{
+                onChange: ({ value }) => {
+                  for (const r of value) {
+                    if (
+                      (r.type === "commit_message_pattern" ||
+                        r.type === "branch_name_pattern" ||
+                        r.type === "tag_name_pattern") &&
+                      r.parameters?.operator === "regex" &&
+                      !validRegex(r.parameters.pattern)
+                    )
+                      return `${ruleLabel(r.type)}: ${r.parameters.pattern} is not a valid regular expression.`;
+                  }
+                  return undefined;
+                },
+              }}
+            >
               {(field) => (
                 <>
                   <ul className="flex flex-col divide-y rounded-sm border" data-testid="rules">
@@ -650,6 +667,15 @@ function RefList({
       {error}
     </div>
   );
+}
+
+function validRegex(pattern: string) {
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function RuleParams({
@@ -866,10 +892,19 @@ export function RuleInsights({ params, filters }: { params: RepoParams; filters:
         }),
         col.accessor("ref", {
           header: ({ column }) => <DataGridColumnHeader column={column} title="Ref" />,
-          cell: ({ getValue }) => (
-            <code className="font-mono text-xs">
+          // The row opens on click; this button is the same action for the keyboard.
+          cell: ({ getValue, row }) => (
+            <button
+              type="button"
+              className="hover:underline focus-visible:ring-ring rounded-sm font-mono text-xs focus-visible:ring-2 focus-visible:outline-none"
+              aria-label={`Show rule evaluation for ${getValue()}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpen(row.original.id);
+              }}
+            >
               {getValue()?.replace(/^refs\/(heads|tags)\//, "")}
-            </code>
+            </button>
           ),
           size: 240,
         }),

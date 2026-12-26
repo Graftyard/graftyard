@@ -1,5 +1,5 @@
 import type { SessionLog } from "@/areas/agents/api";
-import { HOST, sha } from "../world";
+import { HOST } from "../world";
 import { trustView, type AuthorInput } from "./agents-trust";
 
 // The pushed session log of the task behind graftyard/edge PR #9: reading files, a
@@ -60,10 +60,15 @@ const CLIPPY = Array.from(
     `warning: this \`if\` has identical blocks\n  --> crates/raft/src/group_${String(i).padStart(2, "0")}.rs:${40 + i}:5\n   |\n   = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#if_same_then_else`,
 ).join("\n");
 
-export function seedLog(id: string, head: string, issueAuthor: AuthorInput): SessionLog {
+// `fix` and `head` are the two commits the session pushed, in the order it pushed them.
+export function seedLog(
+  id: string,
+  fix: string,
+  head: string,
+  issueAuthor: AuthorInput,
+): SessionLog {
   const at = (m: number, s: number) =>
     `2026-11-06T13:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}Z`;
-  const fix = sha(`${id}:fix`);
   return {
     schema: 1,
     id,

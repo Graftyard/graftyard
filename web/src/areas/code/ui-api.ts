@@ -36,6 +36,8 @@ export type BlameRange = { start: number; end: number; commit: CommitSummary };
 
 export type Blame = {
   path: string;
+  // Git blames text only: a binary file has no lines.
+  binary: boolean;
   lines: string[];
   ranges: BlameRange[];
   oldest: string;
@@ -65,7 +67,7 @@ type Json<T> = { headers: Record<string, unknown>; content: { "application/json"
 type Get<P, T, Q = never> = {
   parameters: { query?: Q; header?: never; path: P; cookie?: never };
   requestBody?: never;
-  responses: { 200: Json<T>; 404: Json<Basic>; 503: Json<Basic> };
+  responses: { 200: Json<T>; 404: Json<Basic>; 422: Json<Basic>; 503: Json<Basic> };
 };
 type Unused = { put?: never; post?: never; delete?: never; patch?: never };
 

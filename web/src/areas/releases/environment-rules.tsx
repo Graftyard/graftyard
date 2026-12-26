@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/combobox";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { errorText, send } from "./api";
+import { editClearsSubmitErrors, errorText, send } from "./api";
 import { collaboratorsQuery, environmentsKey, environmentQuery, repoTeamsQuery } from "./queries";
 
 type Env = { owner: string; repo: string; name: string };
@@ -94,6 +94,7 @@ export function ProtectionRules(env: Env) {
   ];
 
   const form = useForm({
+    listeners: editClearsSubmitErrors,
     defaultValues: initial,
     onSubmit: async ({ value, formApi }) => {
       setFailure(undefined);

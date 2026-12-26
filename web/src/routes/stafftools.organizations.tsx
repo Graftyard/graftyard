@@ -77,9 +77,7 @@ function Orgs() {
           </Region>
         )}
       </div>
-      <Region name="users" fallback={null}>
-        <CreateOrg open={creating} onOpenChange={setCreating} />
-      </Region>
+      <CreateOrg open={creating} onOpenChange={setCreating} />
       {renaming && <RenameOrg org={renaming} onClose={() => setRenaming(undefined)} />}
     </>
   );
@@ -181,11 +179,11 @@ function OrgAccount({ login }: { login: string }) {
 }
 
 function CreateOrg({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const { data: users } = useSuspenseQuery(staffUsersQuery());
   const create = useWrite({
     run: (body: { login: string; admin: string; profile_name?: string }) =>
       send(api.POST("/admin/organizations", { body })),
     invalidate: [ORGS],
+    failure: (b) => `Could not create ${b.login}`,
     success: (o) => `Created ${o.login}`,
     onSuccess: () => {
       onOpenChange(false);
@@ -241,24 +239,18 @@ function CreateOrg({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
             {(field) => (
               <Field data-invalid={field.state.meta.errors.length > 0 || undefined}>
                 <FieldLabel htmlFor="org-admin">Admin</FieldLabel>
-                <NativeSelect
-                  id="org-admin"
-                  value={field.state.value}
-                  onChange={(e) => {
-                    field.setMeta((m) => ({
-                      ...m,
-                      errorMap: { ...m.errorMap, onServer: undefined },
-                    }));
-                    field.handleChange(e.target.value);
-                  }}
-                >
-                  {users.map((u) => (
-                    <NativeSelectOption key={u.login} value={u.login}>
-                      {u.login}
-                      {u.suspended_at ? " (suspended)" : ""}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                <Region name="users" rows={1}>
+                  <AdminSelect
+                    value={field.state.value}
+                    onChange={(v) => {
+                      field.setMeta((m) => ({
+                        ...m,
+                        errorMap: { ...m.errorMap, onServer: undefined },
+                      }));
+                      field.handleChange(v);
+                    }}
+                  />
+                </Region>
                 {field.state.meta.errors.length > 0 && (
                   <FieldError>{field.state.meta.errors.join(". ")}</FieldError>
                 )}
@@ -283,6 +275,23 @@ function CreateOrg({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
   );
 }
 
+// A deleted user cannot own an organization, so the picker leaves them out.
+function AdminSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { data: users } = useSuspenseQuery(staffUsersQuery());
+  return (
+    <NativeSelect id="org-admin" value={value} onChange={(e) => onChange(e.target.value)}>
+      {users
+        .filter((u) => !u.deleted)
+        .map((u) => (
+          <NativeSelectOption key={u.login} value={u.login}>
+            {u.login}
+            {u.suspended_at ? " (suspended)" : ""}
+          </NativeSelectOption>
+        ))}
+    </NativeSelect>
+  );
+}
+
 function RenameOrg({ org, onClose }: { org: StaffOrg; onClose: () => void }) {
   const rename = useWrite({
     run: (login: string) =>
@@ -293,6 +302,7 @@ function RenameOrg({ org, onClose }: { org: StaffOrg; onClose: () => void }) {
         }),
       ),
     invalidate: [ORGS],
+    failure: `Could not rename ${org.login}`,
     success: (r) => r.message ?? "Rename queued",
     onSuccess: onClose,
     onError: (e) => showFieldErrors(e, form, { login: "login" }),

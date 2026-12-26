@@ -101,7 +101,15 @@ function SecurityPage() {
 
 // A change to an account with a second factor spends a current one first (a stolen session
 // alone changes nothing), so each such change opens this step-up dialog.
-type StepUp = { title: string; run: (proof: Proof) => Promise<FactorChange> };
+type StepUp = {
+  title: string;
+  run: (proof: Proof) => Promise<FactorChange>;
+  onDone?: () => void;
+  onRefused?: (message: string) => void;
+};
+
+const needsProof = (e: unknown) =>
+  e instanceof ValidationError && e.errors.some((x) => x.field === "proof");
 
 function TwoFactor() {
   const queryClient = useQueryClient();
@@ -119,25 +127,42 @@ function TwoFactor() {
     if (r.recovery_codes) setCodes(r.recovery_codes);
     toast.success(message);
   };
-  // Runs `change` now on an account without a factor, else after the step-up.
+  // Sends `change` without a proof first, so the server checks everything else (such as a
+  // new authenticator's code) before a factor is spent, and opens the step-up only when it
+  // asks for one. A refusal of the change itself goes to `onRefused` when the caller shows
+  // it beside its own field, else to a toast.
   const guarded = (
     title: string,
     change: (proof?: Proof) => Promise<FactorChange>,
     done: string,
-  ) => {
-    if (!tfa.enabled) return change().then((r) => applied(r, done));
-    setStepUp({ title, run: (p) => change(p).then((r) => (applied(r, done), r)) });
-    return Promise.resolve();
-  };
+    then: Pick<StepUp, "onDone" | "onRefused"> = {},
+  ) =>
+    change().then(
+      (r) => {
+        applied(r, done);
+        then.onDone?.();
+      },
+      (e: unknown) => {
+        if (needsProof(e))
+          setStepUp({ title, run: (p) => change(p).then((r) => (applied(r, done), r)), ...then });
+        else if (e instanceof ValidationError && then.onRefused) then.onRefused(e.message);
+        else failed(title, e);
+      },
+    );
   const step = async (p: Proof) => {
     if (!stepUp) return;
     setStepUp({ ...stepUp, pending: true, error: undefined });
     try {
       await stepUp.run(p);
       setStepUp(undefined);
+      stepUp.onDone?.();
     } catch (e) {
-      if (e instanceof ValidationError) setStepUp({ ...stepUp, pending: false, error: e.message });
-      else {
+      if (e instanceof ValidationError && stepUp.onRefused && !needsProof(e)) {
+        setStepUp(undefined);
+        stepUp.onRefused(e.message);
+      } else if (e instanceof ValidationError) {
+        setStepUp({ ...stepUp, pending: false, error: e.message });
+      } else {
         setStepUp(undefined);
         failed(stepUp.title, e);
       }
@@ -156,15 +181,14 @@ function TwoFactor() {
       "Confirm adding an authenticator app",
       (proof) => call(ui.POST("/settings/security/two-factor", { body: body(proof) })),
       "Authenticator app added",
-    )
-      .then(() => {
-        setSetup(undefined);
-        setCode("");
-      })
-      .catch((e) => {
-        if (e instanceof ValidationError) setCodeError(e.message);
-        else failed("Adding the authenticator app", e);
-      });
+      {
+        onDone: () => {
+          setSetup(undefined);
+          setCode("");
+        },
+        onRefused: setCodeError,
+      },
+    );
   };
   const addKey = useMutation({
     mutationFn: async () => {
@@ -286,7 +310,12 @@ function TwoFactor() {
                           added {formatDate(k.added_at)}
                         </span>
                       </span>
-                      <Button size="xs" variant="ghost" onClick={() => removeKey(k.id, k.name)}>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={`Remove ${k.name}`}
+                        onClick={() => removeKey(k.id, k.name)}
+                      >
                         Remove
                       </Button>
                     </li>
@@ -504,7 +533,11 @@ function Sessions() {
             {!s.current && (
               <Confirm
                 trigger={
-                  <Button size="sm" variant="outline">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Revoke the session on ${s.device}`}
+                  >
                     <HugeiconsIcon icon={Logout02Icon} strokeWidth={2} data-icon="inline-start" />
                     Revoke
                   </Button>
@@ -635,7 +668,7 @@ function LogGrid({ q }: { q: string }) {
         emptyMessage="No events match."
         tableLayout={{ dense: true }}
       >
-        <div className="border">
+        <div className="overflow-x-auto border">
           <DataGridTable />
         </div>
         <DataGridPagination sizes={[10, 25, 50]} />

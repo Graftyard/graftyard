@@ -1,7 +1,8 @@
-import { createFileRoute, Link, Outlet } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound, Outlet } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { GitBranchIcon, RepositoryIcon, StarIcon } from "@hugeicons/core-free-icons";
+import { ApiError } from "@/api/client";
 import { repoQuery } from "@/areas/core/queries";
 import { Slot } from "@/areas/slots";
 import { Region } from "@/components/region";
@@ -10,7 +11,12 @@ import { Badge } from "@/components/reui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export const Route = createFileRoute("/$owner/$repo")({
-  loader: ({ context, params }) => void context.queryClient.prefetchQuery(repoQuery(params)),
+  // A 404 is the not-found page; any other failure falls through to the regions' own errors.
+  beforeLoad: async ({ context, params }) => {
+    await context.queryClient.ensureQueryData(repoQuery(params)).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) throw notFound();
+    });
+  },
   component: RepoLayout,
 });
 

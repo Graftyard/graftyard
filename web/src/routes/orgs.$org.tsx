@@ -1,7 +1,8 @@
-import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { createFileRoute, notFound, Outlet } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { CheckmarkBadge01Icon, Link01Icon, Location01Icon } from "@hugeicons/core-free-icons";
+import { ApiError } from "@/api/client";
 import { orgQuery } from "@/areas/core/queries";
 import { Region } from "@/components/region";
 import { TabNav } from "@/components/tab-nav";
@@ -11,7 +12,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 // An organization's header and tabs. Each area adds tabs through "org" nav.
 export const Route = createFileRoute("/orgs/$org")({
-  loader: ({ context, params }) => void context.queryClient.prefetchQuery(orgQuery(params.org)),
+  // A 404 is the not-found page; any other failure falls through to the regions' own errors.
+  beforeLoad: async ({ context, params }) => {
+    await context.queryClient.ensureQueryData(orgQuery(params.org)).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) throw notFound();
+    });
+  },
   component: OrgLayout,
 });
 

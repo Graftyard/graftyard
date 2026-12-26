@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Alert02Icon,
@@ -17,6 +18,7 @@ import { api, ApiError } from "@/api/client";
 import { JobGraph } from "@/areas/actions/job-graph";
 import {
   annotationsQuery,
+  approvalsQuery,
   artifactsQuery,
   jobsQuery,
   pendingDeploymentsQuery,
@@ -39,6 +41,14 @@ import { Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export const Route = createFileRoute("/$owner/$repo/actions/runs/$runId")({
@@ -57,8 +67,26 @@ export const Route = createFileRoute("/$owner/$repo/actions/runs/$runId")({
   component: RunPage,
 });
 
+// The run poll is the clock for the reads that change with it: a job reaching an
+// environment review, a finished job's artifact, a review recorded.
+function useFollowRun(params: { owner: string; repo: string; runId: number }) {
+  const queryClient = useQueryClient();
+  const { data: run } = useQuery(runQuery(params));
+  const stamp = run && `${run.status}:${run.conclusion}:${run.updated_at}`;
+  const seen = useRef(stamp);
+  useEffect(() => {
+    if (!stamp || stamp === seen.current) return;
+    const first = seen.current === undefined;
+    seen.current = stamp;
+    if (first) return;
+    for (const q of [pendingDeploymentsQuery, approvalsQuery, artifactsQuery])
+      void queryClient.invalidateQueries({ queryKey: q(params).queryKey });
+  }, [stamp, queryClient, params]);
+}
+
 function RunPage() {
   const params = Route.useParams();
+  useFollowRun(params);
   return (
     <div className="flex flex-col gap-4">
       <Link
@@ -268,6 +296,7 @@ function Artifacts() {
   const { data } = useSuspenseQuery(artifactsQuery(params));
   const queryClient = useQueryClient();
   const key = artifactsQuery(params).queryKey;
+  const [confirm, setConfirm] = useState<{ id: number; name: string } | null>(null);
   const remove = useWrite({
     run: (id: number) =>
       send(
@@ -341,7 +370,7 @@ function Artifacts() {
                 variant="ghost"
                 size="icon-sm"
                 aria-label={`Delete ${a.name}`}
-                onClick={() => remove.mutate(a.id)}
+                onClick={() => setConfirm({ id: a.id, name: a.name })}
               >
                 <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
               </Button>
@@ -349,6 +378,31 @@ function Artifacts() {
           ))}
         </ul>
       )}
+      <Dialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
+        <DialogContent className="rounded-sm">
+          <DialogHeader>
+            <DialogTitle>Delete {confirm?.name}?</DialogTitle>
+            <DialogDescription>
+              The artifact is removed from this run and can no longer be downloaded. This cannot be
+              undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="rounded-b-sm">
+            <Button variant="outline" onClick={() => setConfirm(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (confirm) remove.mutate(confirm.id);
+                setConfirm(null);
+              }}
+            >
+              Delete artifact
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Panel>
   );
 }

@@ -62,8 +62,8 @@ function Header() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold" data-testid="milestone-title">
+        <div className="min-w-0 grow basis-72">
+          <h1 className="text-xl font-semibold break-words" data-testid="milestone-title">
             {m.title}
           </h1>
           <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-3 text-sm">
@@ -87,7 +87,7 @@ function Header() {
             </span>
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
             size="sm"

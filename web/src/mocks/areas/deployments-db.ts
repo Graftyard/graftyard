@@ -2,19 +2,17 @@ import type { Schemas } from "@/api/client";
 import {
   HOST,
   branchSha,
-  branches,
   edge,
-  findRepo,
   id,
   raft,
   sha,
-  tags,
   teamMembers,
   teams,
   users,
   type Repository,
   type SimpleUser,
 } from "../world";
+import { db } from "./core-db";
 import { releasesDb } from "./releases-db";
 
 // Deployments, their statuses, environments with their protection rules, branch policies,
@@ -133,7 +131,7 @@ function deployment(
 ): Deployment {
   const n = id();
   const url = `${repo.url}/deployments/${n}`;
-  const isTag = (tags[repo.full_name] ?? []).includes(s.ref);
+  const isTag = releasesDb.tags(releasesDb.state(repo.owner.login, repo.name)!).includes(s.ref);
   return {
     url,
     id: n,
@@ -186,7 +184,8 @@ function seedRepo(repo: Repository, environments: EnvSettings[]): RepoDeployment
   return { repo, environments, deployments: [], statuses: new Map(), pending: [] };
 }
 
-const store = new Map<string, RepoDeployments>();
+// Keyed by repository id, so a renamed or transferred repository keeps its deployments.
+const store = new Map<number, RepoDeployments>();
 
 function push(
   r: RepoDeployments,
@@ -334,7 +333,7 @@ function push(
   push(r, waiting, [["queued", "2026-11-08T08:30:00Z", { description: "Waiting for review" }]]);
   const prodEnv = r.environments[0];
   r.pending.push(pendingFor(r, prodEnv, waiting));
-  store.set("graftyard/edge", r);
+  store.set(edge.id, r);
 }
 {
   const at = "2026-09-01T08:00:00Z";
@@ -359,7 +358,7 @@ function push(
       ["success", "2026-09-01T09:07:00Z", { url: "https://raft.graftyard.dev" }],
     ],
   );
-  store.set("graftyard/raft", r);
+  store.set(raft.id, r);
 }
 
 function pendingFor(r: RepoDeployments, e: EnvSettings, d: Deployment): PendingReview {
@@ -396,11 +395,13 @@ function canApprove(e: EnvSettings, d: Deployment) {
 
 // ---- Store API the handlers use ----
 
+// Every repository in the shared store has deployments; one another area created starts empty.
 function state(owner: string, name: string): RepoDeployments | undefined {
-  const key = `${owner}/${name}`.toLowerCase();
-  let s = store.get(key);
-  const repo = findRepo(owner, name);
-  if (!s && repo) store.set(key, (s = seedRepo(repo, [])));
+  const repo = db.state(owner, name)?.repo;
+  if (!repo) return undefined;
+  let s = store.get(repo.id);
+  if (!s) store.set(repo.id, (s = seedRepo(repo, [])));
+  s.repo = repo;
   return s;
 }
 
@@ -473,7 +474,7 @@ export const deploymentsDb = {
   refExists(r: RepoDeployments, ref: string) {
     const rel = releasesDb.state(r.repo.owner.login, r.repo.name)!;
     return (
-      (branches[r.repo.full_name] ?? []).includes(ref) ||
+      releasesDb.branches(rel).includes(ref) ||
       releasesDb.tags(rel).includes(ref) ||
       /^[0-9a-f]{7,40}$/.test(ref)
     );

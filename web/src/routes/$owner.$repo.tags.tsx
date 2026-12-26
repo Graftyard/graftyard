@@ -3,10 +3,10 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createColumnHelper, useTable } from "@tanstack/react-table";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Download04Icon, Tag01Icon } from "@hugeicons/core-free-icons";
+import { Tag01Icon } from "@hugeicons/core-free-icons";
 import type { Schemas } from "@/api/client";
 import { gitTagQuery, tagRefsQuery, tagsQuery } from "@/areas/code/queries";
-import { CopyButton, short } from "@/areas/code/refs";
+import { ArchiveLinks, CopyButton, short } from "@/areas/code/refs";
 import { Ago } from "@/components/github";
 import { PageHeader } from "@/components/panel";
 import { Region } from "@/components/region";
@@ -122,24 +122,7 @@ function TagGrid() {
         helper.display({
           id: "downloads",
           header: "Downloads",
-          cell: ({ row }) => (
-            <span className="flex items-center gap-3 text-xs">
-              <a
-                href={row.original.zipball_url}
-                className="text-primary flex items-center gap-1 hover:underline"
-              >
-                <HugeiconsIcon icon={Download04Icon} strokeWidth={2} className="size-3.5" />
-                zip
-              </a>
-              <a
-                href={row.original.tarball_url}
-                className="text-primary flex items-center gap-1 hover:underline"
-              >
-                <HugeiconsIcon icon={Download04Icon} strokeWidth={2} className="size-3.5" />
-                tar.gz
-              </a>
-            </span>
-          ),
+          cell: ({ row }) => <ArchiveLinks {...params} refName={row.original.name} icon />,
           size: 160,
         }),
       ]),

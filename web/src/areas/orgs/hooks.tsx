@@ -558,14 +558,24 @@ export function Deliveries({ org, hookId }: { org: string; hookId: number }) {
 }
 
 function DeliveryDetail({ org, hookId, id }: { org: string; hookId: number; id: number }) {
-  const { data, isPending, error } = useQuery(deliveryQuery(org, hookId, id));
+  const { data, isPending, error, refetch, isFetching } = useQuery(deliveryQuery(org, hookId, id));
   if (isPending)
     return <p className="text-muted-foreground px-4 py-3 text-xs">Loading the delivery…</p>;
   if (error) {
     return (
-      <p className="text-destructive px-4 py-3 text-xs" role="alert">
-        Could not load the delivery: {error.message}
-      </p>
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-xs" role="alert">
+        <span className="text-destructive">Could not load the delivery: {error.message}</span>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={isFetching}
+          onClick={() => void refetch()}
+          data-testid="delivery-retry"
+        >
+          <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} data-icon="inline-start" />
+          {isFetching ? "Trying…" : "Try again"}
+        </Button>
+      </div>
     );
   }
   return (

@@ -11,6 +11,7 @@ import {
   EmptyRow,
   failed,
   formatDate,
+  formRules,
   OneTimeSecret,
   Section,
   SubmitButton,
@@ -178,6 +179,7 @@ function OAuthAppForm({
   label: string;
 }) {
   const form = useForm({
+    ...formRules,
     defaultValues: initial,
     onSubmit: async ({ value, formApi }) => {
       try {

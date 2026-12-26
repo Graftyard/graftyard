@@ -163,15 +163,16 @@ export function TypedConfirm({
   children?: ReactNode;
 }) {
   const [typed, setTyped] = useState("");
+  // Each opening starts empty, however the dialog last closed: a parent that closes it after
+  // a successful confirm skips onOpenChange below.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setTyped("");
+  }
   const ok = typed.trim() === phrase;
   return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(o) => {
-        if (!o) setTyped("");
-        onOpenChange(o);
-      }}
-    >
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="sm:max-w-md">
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

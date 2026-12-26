@@ -85,9 +85,10 @@ export const handlers = [
     const r = deploymentsDb.state(params.owner, params.repo);
     const id = Number(params.deployment_id);
     if (!r || !r.deployments.some((d) => d.id === id)) return response.untyped(notFound());
-    // GHES deletes an active deployment only when it is the repository's only one.
+    // GHES deletes an active deployment, one whose latest status is success, only when it is
+    // the repository's only one. Any other status, failure and error included, is not active.
     const state = deploymentsDb.latestStatus(r, id)?.state;
-    if (r.deployments.length > 1 && state !== "inactive") {
+    if (r.deployments.length > 1 && state === "success") {
       return response(422).json({
         message:
           "We cannot delete an active deployment unless it is the only deployment in a given environment.",

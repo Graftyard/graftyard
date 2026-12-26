@@ -1,33 +1,57 @@
 import { queryOptions } from "@tanstack/react-query";
-import { api, unwrap, type Schemas } from "@/api/client";
-import { ui } from "./ui-api";
+import { api, ApiError, unwrap, type Schemas } from "@/api/client";
+import { ui, type ResolvedRef } from "./ui-api";
 
 // One queryOptions factory per page region. Keys start with the REST path segments; the
 // private /_t/ui reads start with "_t" so a GHES key never collides with them.
 
 type Repo = { owner: string; repo: string };
 
+// GHES answers an empty repository's contents with 404 "This repository is empty." and
+// its commits with 409 "Git Repository is empty.".
+export const isEmptyRepo = (e: unknown) =>
+  e instanceof ApiError &&
+  ((e.status === 404 && e.message === "This repository is empty.") ||
+    (e.status === 409 && e.message === "Git Repository is empty."));
+
+// A read whose 404 is a state the page draws (no README, no commits yet), not an error.
+const orNull = <T>(p: Promise<T>) =>
+  p.catch((e: unknown) => {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  });
+
+// What a <ref>/<path> splat names. "empty": the repository has no commits yet; "missing":
+// no branch, tag, or commit matches the splat (a 422, as GHES answers an unknown ref).
+export type Resolved = ResolvedRef | { type: "empty" | "missing" };
+
 export const resolveQuery = ({ owner, repo, splat }: Repo & { splat: string }) =>
   queryOptions({
     queryKey: ["_t", "repos", owner, repo, "resolve", splat],
-    queryFn: ({ signal }) =>
+    queryFn: ({ signal }): Promise<Resolved> =>
       unwrap(
         ui.GET("/repos/{owner}/{repo}/resolve/{splat}", {
           params: { path: { owner, repo, splat } },
           signal,
         }),
-      ),
+      ).catch((e: unknown) => {
+        if (isEmptyRepo(e)) return { type: "empty" as const };
+        if (e instanceof ApiError && e.status === 422) return { type: "missing" as const };
+        throw e;
+      }),
   });
 
 export const readmeQuery = ({ owner, repo, ref }: Repo & { ref?: string }) =>
   queryOptions({
     queryKey: ["_t", "repos", owner, repo, "readme", ref ?? null],
     queryFn: ({ signal }) =>
-      unwrap(
-        ui.GET("/repos/{owner}/{repo}/readme", {
-          params: { path: { owner, repo }, query: ref ? { ref } : {} },
-          signal,
-        }),
+      orNull(
+        unwrap(
+          ui.GET("/repos/{owner}/{repo}/readme", {
+            params: { path: { owner, repo }, query: ref ? { ref } : {} },
+            signal,
+          }),
+        ),
       ),
   });
 
@@ -51,6 +75,7 @@ export const treeCommitsQuery = ({
 }: Repo & { ref: string; path: string }) =>
   queryOptions({
     queryKey: ["_t", "repos", owner, repo, "tree-commits", ref, path],
+    // null: the repository has no commits yet.
     queryFn: ({ signal }) =>
       unwrap(
         path
@@ -62,7 +87,10 @@ export const treeCommitsQuery = ({
               params: { path: { owner, repo, ref } },
               signal,
             }),
-      ),
+      ).catch((e: unknown) => {
+        if (isEmptyRepo(e)) return null;
+        throw e;
+      }),
   });
 
 export const gitTreeQuery = ({ owner, repo, sha }: Repo & { sha: string }) =>
@@ -117,22 +145,31 @@ export const commitsQuery = ({ owner, repo, sha, path, author, page }: Repo & Co
         },
         signal,
       });
-      const commits = await unwrap(Promise.resolve({ data, error, response }));
+      const commits = await unwrap(Promise.resolve({ data, error, response })).catch(
+        (e: unknown) => {
+          if (isEmptyRepo(e)) return [];
+          throw e;
+        },
+      );
       return { commits, hasNext: /rel="next"/.test(response.headers.get("Link") ?? "") };
     },
   });
 
 // JSON is the default media type; the operation also lists diff and patch as strings.
+// null: no commit matches the ref (GHES answers 422 "No commit found for SHA").
 export const commitQuery = ({ owner, repo, ref }: Repo & { ref: string }) =>
   queryOptions({
     queryKey: ["repos", owner, repo, "commits", ref],
-    queryFn: async ({ signal }): Promise<Schemas["commit"]> => {
+    queryFn: async ({ signal }): Promise<Schemas["commit"] | null> => {
       const commit = await unwrap(
         api.GET("/repos/{owner}/{repo}/commits/{ref}", {
           params: { path: { owner, repo, ref } },
           signal,
         }),
-      );
+      ).catch((e: unknown) => {
+        if (isEmptyRepo(e) || (e instanceof ApiError && e.status === 422)) return null;
+        throw e;
+      });
       if (typeof commit === "string") throw new Error("Expected a JSON commit");
       return commit;
     },

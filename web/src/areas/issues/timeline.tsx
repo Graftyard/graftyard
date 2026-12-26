@@ -1,7 +1,8 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
+  AlertCircleIcon,
   CheckmarkCircle02Icon,
   CircleIcon,
   Edit02Icon,
@@ -9,6 +10,7 @@ import {
   Link04Icon,
   LockIcon,
   MilestoneIcon,
+  Refresh01Icon,
   SquareUnlock02Icon,
   Tag01Icon,
   UnavailableIcon,
@@ -17,6 +19,8 @@ import {
 import type { Schemas } from "@/api/client";
 import type { TimelineEvent } from "@/components/conversation";
 import { Ago, LabelBadge } from "@/components/github";
+import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
+import { Button } from "@/components/ui/button";
 import { timelineQuery } from "./queries";
 
 type Entry = Schemas["timeline-issue-events"];
@@ -150,9 +154,10 @@ function actorOf(e: Entry) {
   return "actor" in e && e.actor ? e.actor : null;
 }
 
-// The timeline's non-comment events as rail items for Conversation's `events` prop.
+// The timeline's non-comment events as rail items for Conversation's `events` prop. It does
+// not suspend or throw, so a failed read leaves the thread usable; `TimelineStatus` shows it.
 export function useTimelineEvents(thread: Thread): TimelineEvent[] {
-  const { data } = useSuspenseQuery(timelineQuery(thread));
+  const { data = [] } = useQuery(timelineQuery(thread));
   return data.flatMap((e, i) => {
     const row = describe(e, thread);
     if (!row) return [];
@@ -180,4 +185,29 @@ export function useTimelineEvents(thread: Thread): TimelineEvent[] {
       },
     ];
   });
+}
+
+// The timeline read's own error, shown beside the thread instead of in place of it.
+export function TimelineStatus({ thread }: { thread: Thread }) {
+  const { error, refetch, isRefetching } = useQuery(timelineQuery(thread));
+  if (!error) return null;
+  return (
+    <Alert variant="destructive" data-region-error="timeline">
+      <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+      <AlertTitle className="line-clamp-none">Could not load timeline events</AlertTitle>
+      <AlertDescription>
+        {error.message}
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-1"
+          disabled={isRefetching}
+          onClick={() => void refetch()}
+        >
+          <HugeiconsIcon icon={Refresh01Icon} strokeWidth={2} data-icon="inline-start" />
+          Try again
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
 }

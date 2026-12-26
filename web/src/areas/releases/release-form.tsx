@@ -24,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { errorText, send, serverError, WriteError } from "./api";
+import { editClearsSubmitErrors, errorText, send, serverError, WriteError } from "./api";
 import { AssetList } from "./parts";
 import { allReleasesQuery, branchesQuery, releasesKey, tagsQuery } from "./queries";
 import { AssetDropzone, useAssetUploads } from "./uploads";
@@ -71,7 +71,7 @@ export function ReleaseForm({
   const { data: tags } = useSuspenseQuery(tagsQuery(repo));
   const { data: branches } = useSuspenseQuery(branchesQuery(repo));
   const { data: releases } = useSuspenseQuery(allReleasesQuery(repo));
-  const up = useAssetUploads(repo);
+  const up = useAssetUploads(repo, release?.id);
   const [intent, setIntent] = useState<"publish" | "draft">("publish");
   const [failure, setFailure] = useState<string>();
   const tagNames = tags.map((t) => t.name);
@@ -84,8 +84,10 @@ export function ReleaseForm({
       name: release?.name ?? "",
       body: release?.body ?? "",
       prerelease: release?.prerelease ?? false,
-      makeLatest: release ? Boolean(latest) : true,
+      // A draft is never the latest, but publishing it asks to become the latest by default.
+      makeLatest: release && !release.draft ? Boolean(latest) : !release?.prerelease,
     } satisfies Values,
+    listeners: editClearsSubmitErrors,
     onSubmit: async ({ value, formApi }) => {
       setFailure(undefined);
       const draft = intent === "draft";
@@ -118,6 +120,7 @@ export function ReleaseForm({
           if (up.items.length > 0) {
             const ok = await up.sendAll(saved.id);
             if (!ok) {
+              up.handOff(saved.id);
               await queryClient.invalidateQueries({ queryKey: releasesKey(repo) });
               toast.error("Some files did not upload", {
                 description: "The release was saved as a draft. Fix the files and publish.",
@@ -309,9 +312,10 @@ export function ReleaseForm({
           actions={
             <form.Subscribe selector={(s) => s.values}>
               {(v) => (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <NativeSelect
                     size="sm"
+                    className="shrink-0"
                     aria-label="Previous tag"
                     value={v.previousTag}
                     onChange={(e) => form.setFieldValue("previousTag", e.target.value)}

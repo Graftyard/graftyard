@@ -45,6 +45,18 @@ type Incoming = Partial<AppManifest> & {
   default_events?: string[];
 };
 
+// The manifest flow returns to the App's own server, so redirect_url may be any origin,
+// but only over http or https: a `javascript:` URL would run in this page.
+function httpUrl(v: unknown): string | undefined {
+  if (typeof v !== "string") return;
+  try {
+    const url = new URL(v);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function fromManifest(raw: string | undefined): {
   values: AppFormValues;
   redirect?: string;
@@ -54,7 +66,7 @@ function fromManifest(raw: string | undefined): {
   try {
     const m = JSON.parse(raw) as Incoming;
     return {
-      redirect: m.redirect_url,
+      redirect: httpUrl(m.redirect_url),
       values: {
         ...emptyApp,
         name: m.name ?? "",

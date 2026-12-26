@@ -55,7 +55,7 @@ function RepositoriesPage() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="max-w-sm flex-1">
+        <InputGroup className="max-w-sm min-w-48 basis-full sm:basis-auto sm:flex-1">
           <InputGroupAddon>
             <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
           </InputGroupAddon>
@@ -131,9 +131,17 @@ function LanguageSelect({
   onChange: (v: string | undefined) => void;
 }) {
   const repos = useRepos(Route.useParams().org);
+  // The chosen language stays listed when this type has none of it, so the select shows
+  // why the list is empty and can clear it.
   const languages = useMemo(
-    () => [...new Set(repos.flatMap((r) => (r.language ? [r.language] : [])))].sort(),
-    [repos],
+    () =>
+      [
+        ...new Set([
+          ...repos.flatMap((r) => (r.language ? [r.language] : [])),
+          ...(value ? [value] : []),
+        ]),
+      ].sort(),
+    [repos, value],
   );
   return (
     <NativeSelect

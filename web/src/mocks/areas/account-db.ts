@@ -115,7 +115,7 @@ for (const [action, detail, m] of SEED_LOG) {
   });
 }
 // Older sign-ins, so the log pages.
-for (let day = 61; day < 120; day += 2) {
+for (let day = 61; day < 90; day += 2) {
   securityLog.push({
     id: id(),
     action: day % 6 === 1 ? "user.failed_login" : "user.login",

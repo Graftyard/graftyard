@@ -4,7 +4,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
-import { applyServerErrors, failed, FieldErrors, SubmitButton, TextField } from "./kit";
+import { applyServerErrors, failed, FieldErrors, formRules, SubmitButton, TextField } from "./kit";
 import { APP_EVENTS, PERMISSIONS } from "./permissions";
 import { PermissionMatrix } from "./token-fields";
 import type { AppManifest, AppPermissions } from "./ui-api";
@@ -75,12 +75,15 @@ const SERVER = {
   events: "events",
 };
 
+// The server's rule: http or https, and a host with a dot unless it is localhost.
+const URL_RE = /^https?:\/\/[^\s/]+\.[^\s]+$|^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/\S*)?$/;
+
 const url = (v: string, required = true) =>
   !v.trim()
     ? required
       ? "Enter a URL"
       : undefined
-    : /^https?:\/\/\S+/.test(v.trim())
+    : URL_RE.test(v.trim())
       ? undefined
       : "Enter an http or https URL";
 
@@ -98,6 +101,7 @@ export function AppForm({
   ownerLogin: string;
 }) {
   const form = useForm({
+    ...formRules,
     defaultValues: initial,
     onSubmit: async ({ value, formApi }) => {
       try {

@@ -1,5 +1,6 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import { ApiError } from "@/api/client";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { childTeamsQuery, teamMembersQuery, teamQuery } from "@/areas/orgs/queries";
 import { TeamForm } from "@/areas/orgs/teams";
 import { ChildTeams, DeleteTeam, TeamHeader, TeamMembers, TeamRepos } from "@/areas/orgs/team-page";
@@ -20,10 +21,14 @@ export const Route = createFileRoute("/orgs/$org/teams/$team")({
     tab: TABS.includes(s.tab as Tab) ? (s.tab as Tab) : undefined,
     edit: s.edit === true || s.edit === "true" ? true : undefined,
   }),
-  loader: ({ context: { queryClient }, params }) => {
-    void queryClient.prefetchQuery(teamQuery(params));
+  loader: async ({ context: { queryClient }, params }) => {
     void queryClient.prefetchQuery(teamMembersQuery(params));
     void queryClient.prefetchQuery(childTeamsQuery(params));
+    // A 404 (an unknown team, or a slug from before a rename) is the not-found page; any
+    // other failure falls through to the page, whose regions show their own errors.
+    await queryClient.fetchQuery(teamQuery(params)).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) throw notFound();
+    });
   },
   component: TeamPage,
 });
@@ -73,9 +78,7 @@ function TeamPage() {
             className="text-muted-foreground hover:text-foreground data-active:border-primary data-active:text-foreground flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 font-medium"
           >
             {LABEL[t]}
-            <Region name={`${t} count`} rows={1} fallback={null}>
-              <TabCount tab={t} />
-            </Region>
+            <TabCount tab={t} />
           </Link>
         ))}
       </nav>
@@ -109,22 +112,19 @@ function TeamPage() {
   );
 }
 
-// Each count reads only the query it needs, so one failed read blanks one count.
+// Each count reads only the query it needs. A count that is loading or failed shows
+// nothing; its tab's region shows the error.
 function TabCount({ tab }: { tab: Tab }) {
-  return tab === "teams" ? <ChildCount /> : <TeamCount tab={tab} />;
-}
-
-function ChildCount() {
-  const { data } = useSuspenseQuery(childTeamsQuery(Route.useParams()));
-  return <Count tab="teams" n={data.length} />;
-}
-
-function TeamCount({ tab }: { tab: Exclude<Tab, "teams"> }) {
-  const { data } = useSuspenseQuery(teamQuery(Route.useParams()));
-  return <Count tab={tab} n={tab === "members" ? data.members_count : data.repos_count} />;
-}
-
-function Count({ tab, n }: { tab: Tab; n: number | undefined }) {
+  const params = Route.useParams();
+  const team = useQuery({ ...teamQuery(params), enabled: tab !== "teams" });
+  const children = useQuery({ ...childTeamsQuery(params), enabled: tab === "teams" });
+  const n =
+    tab === "teams"
+      ? children.data?.length
+      : tab === "members"
+        ? team.data?.members_count
+        : team.data?.repos_count;
+  if (n === undefined) return null;
   return (
     <Badge variant="secondary" size="sm" data-count={tab}>
       {n}

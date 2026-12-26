@@ -8,6 +8,7 @@ import {
   applyServerErrors,
   failed,
   FieldErrors,
+  formRules,
   SubmitButton,
   TextField,
 } from "@/areas/account/kit";
@@ -62,11 +63,14 @@ function ProfileForm() {
       call(api.PATCH("/user", { body })),
     onSuccess: (updated) => {
       queryClient.setQueryData<User>(userQuery().queryKey, updated);
+      // The public email is each address's visibility on the Emails page.
+      void queryClient.invalidateQueries({ queryKey: emailsQuery().queryKey });
       toast.success("Profile updated");
     },
   });
 
   const form = useForm({
+    ...formRules,
     defaultValues: {
       name: user.name ?? "",
       email: user.email ?? "",

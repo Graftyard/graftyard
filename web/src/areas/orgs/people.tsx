@@ -214,7 +214,7 @@ function MemberRow({
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-2.5" data-member={user.login}>
       <UserAvatar user={user} size="default" />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-40">
         <Link
           to="/$owner"
           params={{ owner: user.login }}
@@ -313,6 +313,18 @@ type InviteValues = {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// The people a typed username or name means: an exact login wins, then a full name, then
+// any one word of a name, each ignoring case.
+function resolvePerson(people: User[], typed: string): User[] {
+  const v = typed.trim().toLowerCase();
+  if (!v) return [];
+  const login = people.filter((p) => p.login.toLowerCase() === v);
+  if (login.length) return login;
+  const name = people.filter((p) => p.name?.toLowerCase() === v);
+  if (name.length) return name;
+  return people.filter((p) => p.name?.toLowerCase().split(/\s+/).includes(v));
+}
+
 // POST /orgs/{org}/invitations by user id or by email, with a role and teams.
 export function InviteForm({ org, onDone }: { org: string; onDone: () => void }) {
   const { data: people } = useSuspenseQuery(usersDirectoryQuery());
@@ -328,7 +340,7 @@ export function InviteForm({ org, onDone }: { org: string; onDone: () => void })
   const key = invitationsQuery(org).queryKey;
   const invite = useMutation({
     mutationFn: (v: InviteValues) => {
-      const user = people.find((p) => p.login === v.who.trim());
+      const [user] = resolvePerson(people, v.who);
       return send(
         ext.POST("/orgs/{org}/invitations", {
           params: { path: { org } },
@@ -377,12 +389,16 @@ export function InviteForm({ org, onDone }: { org: string; onDone: () => void })
           onSubmit: ({ value }) => {
             const v = value.trim();
             if (!v) return "Choose a person or type an email address.";
-            if (people.some((p) => p.login === v)) {
-              return taken.has(v) ? `${v} is already a member or invited.` : undefined;
+            if (EMAIL_RE.test(v)) return undefined;
+            const found = resolvePerson(people, v);
+            if (found.length > 1) {
+              return `${found.length} people match ${v}. Choose one from the list.`;
             }
-            return EMAIL_RE.test(v)
-              ? undefined
-              : "No user has that name. Type a full email address.";
+            if (found.length === 1) {
+              const login = found[0].login;
+              return taken.has(login) ? `${login} is already a member or invited.` : undefined;
+            }
+            return "No user has that username or name. Type a full email address.";
           },
         }}
       >
@@ -391,6 +407,11 @@ export function InviteForm({ org, onDone }: { org: string; onDone: () => void })
             <Label htmlFor="invite-who">Username, name, or email</Label>
             <Autocomplete
               items={candidates.map((c) => c.login)}
+              filter={(login: string, query: string) => {
+                const p = candidates.find((c) => c.login === login);
+                const q = query.trim().toLowerCase();
+                return `${login} ${p?.name ?? ""}`.toLowerCase().includes(q);
+              }}
               value={field.state.value}
               onValueChange={(v) => field.handleChange(v)}
               openOnInputClick

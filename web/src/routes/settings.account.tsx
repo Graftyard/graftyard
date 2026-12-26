@@ -8,7 +8,14 @@ import { Alert02Icon, Delete02Icon } from "@hugeicons/core-free-icons";
 import type { AnyFieldApi } from "@tanstack/react-form";
 import type { Schemas } from "@/api/client";
 import { userQuery } from "@/areas/core/queries";
-import { applyServerErrors, failed, Section, SubmitButton, TextField } from "@/areas/account/kit";
+import {
+  applyServerErrors,
+  failed,
+  formRules,
+  Section,
+  SubmitButton,
+  TextField,
+} from "@/areas/account/kit";
 import { call, securityQuery } from "@/areas/account/queries";
 import { ui } from "@/areas/account/ui-api";
 import { PageHeader } from "@/components/panel";
@@ -94,6 +101,7 @@ function Rename() {
     },
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { login: user.login, current_password: "", code: "" },
     onSubmit: async ({ value, formApi }) => {
       try {
@@ -190,6 +198,7 @@ function DangerZone() {
     },
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { confirm_login: "", confirm_phrase: "", delete_password: "", delete_code: "" },
     onSubmit: async ({ value }) => {
       try {

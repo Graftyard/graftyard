@@ -3,7 +3,6 @@ import {
   API,
   HOST,
   edge,
-  findRepo,
   me,
   raft,
   sha,
@@ -98,6 +97,21 @@ const stargazers = new Map<string, { user: SimpleUser; at: string }[]>([
       at: minutesAgo(60 * (i * 20 + 5)),
     })),
   ],
+  [
+    "mira/dotfiles",
+    [
+      users.lin,
+      users.tomas,
+      outsiders[0],
+      outsiders[2],
+      outsiders[4],
+      outsiders[5],
+      outsiders[7],
+    ].map((u, i) => ({
+      user: u,
+      at: minutesAgo(60 * 24 * (i * 11 + 4)),
+    })),
+  ],
 ]);
 
 const key = (owner: string, repo: string) => `${owner}/${repo}`.toLowerCase();
@@ -107,7 +121,7 @@ function starredBy(login: string) {
   for (const [full, list] of stargazers) {
     const hit = list.find((s) => s.user.login === login);
     const [o, r] = full.split("/");
-    const repo = findRepo(o, r);
+    const repo = core.state(o, r)?.repo;
     if (hit && repo) out.push({ repo, at: hit.at });
   }
   return out;
@@ -689,7 +703,7 @@ export const activity = {
   isStarred: (owner: string, repo: string) =>
     (stargazers.get(key(owner, repo)) ?? []).some((s) => s.user.login === me.login),
   star(owner: string, repo: string) {
-    const r = findRepo(owner, repo);
+    const r = core.state(owner, repo)?.repo;
     if (!r) return false;
     const list = stargazers.get(key(owner, repo)) ?? [];
     if (!list.some((s) => s.user.login === me.login)) {
@@ -704,7 +718,7 @@ export const activity = {
     return true;
   },
   unstar(owner: string, repo: string) {
-    const r = findRepo(owner, repo);
+    const r = core.state(owner, repo)?.repo;
     if (!r) return false;
     const list = stargazers.get(key(owner, repo)) ?? [];
     const at = list.findIndex((s) => s.user.login === me.login);

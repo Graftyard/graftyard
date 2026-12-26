@@ -166,7 +166,7 @@ export function BlobView({
           </ButtonGroup>
         )}
         <span className="text-muted-foreground">
-          {lines > 0 && `${lines} lines · `}
+          {lines > 0 && `${lines} ${lines === 1 ? "line" : "lines"} · `}
           {formatBytes(file.size)}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-1">
@@ -179,6 +179,7 @@ export function BlobView({
               <Button
                 size="xs"
                 variant="outline"
+                nativeButton={false}
                 render={
                   <Link
                     to="/$owner/$repo/blame/$"
@@ -192,6 +193,7 @@ export function BlobView({
             <Button
               size="xs"
               variant="outline"
+              nativeButton={false}
               render={
                 <Link
                   to="/$owner/$repo/commits/$"

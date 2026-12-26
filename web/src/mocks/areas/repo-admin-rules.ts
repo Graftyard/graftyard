@@ -39,6 +39,23 @@ function rulesetProblem(body: RulesetBody, others: Ruleset[]) {
     ) {
       return invalid("Ruleset", "rules", "invalid", `The ${rule.type} rule needs a pattern`);
     }
+    if (
+      (rule.type === "commit_message_pattern" ||
+        rule.type === "branch_name_pattern" ||
+        rule.type === "tag_name_pattern") &&
+      rule.parameters?.operator === "regex"
+    ) {
+      try {
+        new RegExp(rule.parameters.pattern);
+      } catch {
+        return invalid(
+          "Ruleset",
+          "rules",
+          "invalid",
+          `The ${rule.type} rule's pattern ${rule.parameters.pattern} is not a valid regular expression`,
+        );
+      }
+    }
     if (rule.type === "pull_request" && rule.parameters) {
       const n = rule.parameters.required_approving_review_count;
       if (n < 0 || n > 10) {
@@ -60,7 +77,7 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const found = admin.state(params.owner, params.repo);
     if (!found) return response.untyped(notFound());
-    return response(200).json(admin.rules(found.admin));
+    return response(200).json(admin.rules(found));
   }),
 
   http.get("/repos/{owner}/{repo}/branches/{branch}/protection", async ({ params, response }) => {

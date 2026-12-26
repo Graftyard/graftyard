@@ -13,7 +13,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { api, type Schemas } from "@/api/client";
-import { errorText, send } from "@/areas/releases/api";
+import { editClearsSubmitErrors, errorText, send } from "@/areas/releases/api";
 import { environmentsKey, environmentsQuery } from "@/areas/releases/queries";
 import { useOptimisticWrite } from "@/areas/releases/write";
 import { PageHeader, Panel } from "@/components/panel";
@@ -207,6 +207,7 @@ function CreateEnvironment({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
   const [failure, setFailure] = useState<string>();
   const form = useForm({
+    listeners: editClearsSubmitErrors,
     defaultValues: { name: "" },
     onSubmit: async ({ value, formApi }) => {
       setFailure(undefined);

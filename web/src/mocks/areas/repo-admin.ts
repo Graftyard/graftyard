@@ -5,6 +5,7 @@ import { normalizeRepoName, TOPIC_RE } from "@/areas/repo-admin/domain";
 import { gate, http, notFound, page, unprocessable } from "../http";
 import { users, type Repository } from "../world";
 import { db } from "./core-db";
+import { orgDb } from "./orgs-db";
 import { admin, minimal } from "./repo-admin-db";
 import { gitignores, licenses } from "./repo-admin-catalog";
 import {
@@ -62,7 +63,7 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const found = admin.state(params.owner, params.repo);
     if (!found) return response.untyped(notFound());
-    const { repo, admin: rec } = found;
+    const { repo } = found;
     const onlyUnarchive = Object.keys(body).every((k) => k === "archived");
     if (repo.archived && !onlyUnarchive) {
       return response.untyped(forbidden("Repository was archived so is read-only."));
@@ -86,7 +87,7 @@ export const handlers = [
         ),
       );
     }
-    if (body.default_branch !== undefined && !rec.branches.includes(body.default_branch)) {
+    if (body.default_branch !== undefined && !admin.branches(repo).includes(body.default_branch)) {
       return response.untyped(
         invalid(
           "Repository",
@@ -225,7 +226,7 @@ export const handlers = [
       .filter((r) => admin.state(r.owner.login, r.name)?.admin.parent?.id === found.repo.id);
     const sort = query.get("sort") ?? "newest";
     const at = (r: Repository) => Date.parse(r.created_at ?? "");
-    const forks = [...live, ...found.admin.seededForks].sort((a, b) =>
+    const forks = live.sort((a, b) =>
       sort === "oldest"
         ? at(a) - at(b)
         : sort === "stargazers"
@@ -305,14 +306,18 @@ export const handlers = [
       );
     }
     const visibility = body.visibility ?? (body.private ? "private" : "public");
-    if (visibility === "public") {
-      // world.ts's org forbids members from creating public repositories.
+    // Org owners may create public repositories even when members may not.
+    if (
+      visibility === "public" &&
+      !orgDb.org.members_can_create_public_repositories &&
+      orgDb.members.get(users.mira.login)?.role !== "admin"
+    ) {
       return response.untyped(
         invalid(
           "Repository",
           "visibility",
           "invalid",
-          "Members of graftyard cannot create public repositories",
+          `Members of ${owner.login} cannot create public repositories`,
         ),
       );
     }

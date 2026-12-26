@@ -564,6 +564,7 @@ function RepoResult({ r }: { r: SearchItems["repositories"] }) {
 function CodeResult({ c }: { c: SearchItems["code"] }) {
   const [owner, repo] = c.repository.full_name.split("/");
   const fragment = c.text_matches?.find((m) => m.property === "content");
+  const ref = new URL(c.url).searchParams.get("ref") ?? c.repository.default_branch ?? "HEAD";
   return (
     <div className="min-w-0">
       <p className="text-sm">
@@ -577,7 +578,7 @@ function CodeResult({ c }: { c: SearchItems["code"] }) {
         <span className="text-muted-foreground px-1">·</span>
         <Link
           to="/$owner/$repo/blob/$"
-          params={{ owner, repo, _splat: c.path }}
+          params={{ owner, repo, _splat: `${ref}/${c.path}` }}
           className="text-primary font-mono font-semibold hover:underline"
         >
           {c.path}

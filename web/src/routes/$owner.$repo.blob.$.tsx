@@ -5,6 +5,7 @@ import type { Schemas } from "@/api/client";
 import { decodeText } from "@/areas/code/base64";
 import { BlobView } from "@/areas/code/blob-view";
 import { DeleteFileDialog, FileEditor } from "@/areas/code/editor";
+import { Unresolved } from "@/areas/code/directory";
 import { FileTree } from "@/areas/code/file-tree";
 import { contentsQuery, resolveQuery, treeCommitsQuery } from "@/areas/code/queries";
 import {
@@ -30,7 +31,7 @@ export const Route = createFileRoute("/$owner/$repo/blob/$")({
     const hit = await context.queryClient
       .ensureQueryData(resolveQuery({ owner, repo, splat: _splat }))
       .catch(() => undefined);
-    if (hit?.type === "file") {
+    if (hit && "ref" in hit && hit.type === "file") {
       void context.queryClient.prefetchQuery(
         contentsQuery({ owner, repo, ref: hit.ref, path: hit.path }),
       );
@@ -53,7 +54,8 @@ function BlobBody({ owner, repo, splat }: { owner: string; repo: string; splat: 
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const [deleting, setDeleting] = useState(false);
-  const switchRef = useSwitchRef("blob", { owner, repo }, at.path);
+  const switchRef = useSwitchRef("blob", { owner, repo }, "ref" in at ? at.path : "");
+  if (!("ref" in at)) return <Unresolved owner={owner} repo={repo} splat={splat} type={at.type} />;
   const editing = Boolean(search.edit) && at.kind === "branch";
   if (at.type !== "file") {
     return (
@@ -204,7 +206,7 @@ function FileCommit({
 }) {
   const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   const { data } = useSuspenseQuery(treeCommitsQuery({ owner, repo, ref: refName, path: dir }));
-  const entry = data.entries.find((e) => e.path === path);
+  const entry = data?.entries.find((e) => e.path === path);
   if (!entry) return null;
   return (
     <div className="overflow-hidden rounded-sm border">

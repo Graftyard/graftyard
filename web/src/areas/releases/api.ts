@@ -1,4 +1,5 @@
 import createClient from "openapi-fetch";
+import type { AnyFieldApi } from "@tanstack/react-form";
 import { ApiError, waitForMocks, type Schemas } from "@/api/client";
 
 // A failed write with GHES's validation errors kept by field, so a form can put each one
@@ -45,6 +46,15 @@ export const serverError =
     ...meta,
     errorMap: { ...meta.errorMap, onSubmit: message },
   });
+
+// TanStack Form listeners: editing a field drops its submit-time and server errors, so the
+// field shows one current error, the one its change validator gives for the new value.
+export const editClearsSubmitErrors = {
+  onChange: ({ fieldApi }: { fieldApi: AnyFieldApi }) => {
+    if (fieldApi.state.meta.errorMap.onSubmit === undefined) return;
+    fieldApi.setMeta((m) => ({ ...m, errorMap: { ...m.errorMap, onSubmit: undefined } }));
+  },
+};
 
 // Two APIs outside the generated GHES `paths`, typed by hand in openapi-typescript's shape.
 //

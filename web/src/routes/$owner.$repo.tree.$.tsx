@@ -3,7 +3,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { FileAddIcon, GitBranchIcon, Tag01Icon } from "@hugeicons/core-free-icons";
-import { Directory } from "@/areas/code/directory";
+import { repoQuery } from "@/areas/core/queries";
+import { Directory, Unresolved } from "@/areas/code/directory";
 import { FileEditor } from "@/areas/code/editor";
 import { FileTree } from "@/areas/code/file-tree";
 import { resolveQuery, treeCommitsQuery } from "@/areas/code/queries";
@@ -25,7 +26,7 @@ export const Route = createFileRoute("/$owner/$repo/tree/$")({
     const hit = await context.queryClient
       .ensureQueryData(resolveQuery({ owner, repo, splat: _splat }))
       .catch(() => undefined);
-    if (hit)
+    if (hit && "ref" in hit)
       void context.queryClient.prefetchQuery(
         treeCommitsQuery({ owner, repo, ref: hit.ref, path: hit.path }),
       );
@@ -47,7 +48,20 @@ function TreeBody({ owner, repo, splat }: { owner: string; repo: string; splat: 
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const [adding, setAdding] = useState(Boolean(search.new));
-  const switchRef = useSwitchRef("tree", { owner, repo }, at.path);
+  const switchRef = useSwitchRef("tree", { owner, repo }, "ref" in at ? at.path : "");
+  const close = () => {
+    setAdding(false);
+    void navigate({ search: {}, replace: true });
+  };
+  if (!("ref" in at)) {
+    return at.type === "empty" && adding ? (
+      <Region name="the editor" rows={6}>
+        <FirstFile owner={owner} repo={repo} onClose={close} />
+      </Region>
+    ) : (
+      <Unresolved owner={owner} repo={repo} splat={splat} type={at.type} />
+    );
+  }
   if (at.type === "file") {
     return (
       <p className="text-sm">
@@ -80,10 +94,6 @@ function TreeBody({ owner, repo, splat }: { owner: string; repo: string; splat: 
       </Empty>
     );
   }
-  const close = () => {
-    setAdding(false);
-    void navigate({ search: {}, replace: true });
-  };
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
       <aside className="bg-card hidden max-h-[70vh] overflow-y-auto rounded-sm border p-1 lg:block">
@@ -128,4 +138,10 @@ function TreeBody({ owner, repo, splat }: { owner: string; repo: string; splat: 
       </div>
     </div>
   );
+}
+
+// The first file of an empty repository, committed to its default branch.
+function FirstFile({ owner, repo, onClose }: { owner: string; repo: string; onClose: () => void }) {
+  const { data } = useSuspenseQuery(repoQuery({ owner, repo }));
+  return <FileEditor owner={owner} repo={repo} branch={data.default_branch} onClose={onClose} />;
 }

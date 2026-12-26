@@ -1,8 +1,10 @@
 import type { Schemas } from "@/api/client";
 import { negatedValues, parseQuery, values, type ParsedQuery } from "@/areas/activity/search-query";
-import { API, branches, me, sha, users, type Repository } from "../world";
+import { me, users, type Repository } from "../world";
 import { LABELS, db as core, label } from "./core-db";
 import { minimal, people, profiles } from "./activity-db";
+import { history, restCommit } from "./code-db";
+import { codeRepo } from "./code-repos";
 
 // GHES search over every fixture the shared store and world.ts expose. Each `search*`
 // takes a parsed query and returns scored items with text_matches, unsorted; the
@@ -328,7 +330,7 @@ export function searchCode(p: ParsedQuery): Schemas["code-search-result-item"][]
   return out;
 }
 
-// ---- Commits: each branch's head commit, with the message its PR or branch implies ----
+// ---- Commits: the history of each repository's default branch, from the code area's store ----
 
 export function searchCommits(p: ParsedQuery): Schemas["commit-search-result-item"][] {
   const inRepo = repoFilter(p);
@@ -336,60 +338,28 @@ export function searchCommits(p: ParsedQuery): Schemas["commit-search-result-ite
   const out: Schemas["commit-search-result-item"][] = [];
   for (const repo of core.repos()) {
     if (!inRepo(repo)) continue;
-    const state = core.state(repo.owner.login, repo.name)!;
-    for (const branch of branches[repo.full_name] ?? ["main"]) {
-      const pr = state.pulls.find((x) => x.head.ref === branch);
-      const author = pr?.user ?? users.mira;
-      const message = pr
-        ? `${pr.title}\n\n${pr.body ?? ""}`.trim()
-        : branch === "main"
-          ? `Merge the latest into ${repo.name}`
-          : `Start ${branch}`;
-      const date = pr?.updated_at ?? repo.pushed_at ?? repo.created_at ?? "";
-      if (authors.length && !authors.includes(author.login.toLowerCase())) continue;
-      if (!hits([message], p.terms)) continue;
-      const commitSha = sha(`${repo.full_name}:${branch}`);
-      const url = `${repo.url}/commits/${commitSha}`;
-      const git = {
-        name: author.name ?? author.login,
-        email: `${author.login}@graftyard.test`,
-        date,
-      };
+    const git = codeRepo(repo.owner.login, repo.name);
+    const tip = git?.code.branches.get(repo.default_branch);
+    if (!git || !tip) continue;
+    for (const c of history(git.code, tip)) {
+      if (authors.length && !authors.includes((c.author.user?.login ?? "").toLowerCase())) continue;
+      if (!hits([c.message], p.terms)) continue;
+      const rc = restCommit(git.code, repo, c);
+      const author = { name: c.author.name, email: c.author.email, date: c.date };
+      const committer = { name: c.committer.name, email: c.committer.email, date: c.date };
       out.push({
-        url,
-        sha: commitSha,
-        html_url: `${repo.html_url}/commit/${commitSha}`,
-        comments_url: `${url}/comments`,
-        commit: {
-          author: git,
-          committer: git,
-          comment_count: 0,
-          message,
-          tree: {
-            sha: sha(`tree:${commitSha}`),
-            url: `${repo.url}/git/trees/${sha(`tree:${commitSha}`)}`,
-          },
-          url: `${repo.url}/git/commits/${commitSha}`,
-          verification: {
-            verified: true,
-            reason: "valid",
-            payload: null,
-            signature: null,
-            verified_at: date,
-          },
-        },
-        author,
-        committer: git,
-        parents: [
-          {
-            sha: sha(`${repo.full_name}:main`),
-            url: `${API}/repos/${repo.full_name}/commits/${sha(`${repo.full_name}:main`)}`,
-          },
-        ],
+        url: rc.url,
+        sha: rc.sha,
+        html_url: rc.html_url,
+        comments_url: rc.comments_url,
+        commit: { ...rc.commit, author, committer },
+        author: c.author.user,
+        committer,
+        parents: rc.parents,
         repository: minimal(repo),
-        score: score([message], p.terms),
-        node_id: `C_${commitSha.slice(0, 12)}`,
-        text_matches: textMatches(url, "Commit", [["message", message]], p.terms),
+        score: score([c.message], p.terms),
+        node_id: rc.node_id,
+        text_matches: textMatches(rc.url, "Commit", [["message", c.message]], p.terms),
       });
     }
   }

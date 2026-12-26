@@ -232,22 +232,22 @@ function BranchRow({
       data-branch={b.name}
       data-pending={pending || undefined}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 sm:basis-auto sm:flex-1 sm:flex-nowrap">
         <Link
           to="/$owner/$repo/tree/$"
           params={{ ...params, _splat: b.name }}
-          className="bg-muted text-primary truncate rounded-sm px-1.5 py-0.5 font-mono text-xs hover:underline"
+          className="bg-muted text-primary max-w-full min-w-0 truncate rounded-sm px-1.5 py-0.5 font-mono text-xs hover:underline"
         >
           {b.name}
         </Link>
         <CopyButton value={b.name} label="Copy the branch name" />
         {b.default && (
-          <Badge variant="outline" size="sm">
+          <Badge variant="outline" size="sm" className="shrink-0">
             Default
           </Badge>
         )}
         {b.protected && (
-          <Badge variant="info-light" size="sm" title="Protected branch">
+          <Badge variant="info-light" size="sm" className="shrink-0" title="Protected branch">
             <HugeiconsIcon icon={LockIcon} strokeWidth={2} />
             Protected
           </Badge>
@@ -261,7 +261,7 @@ function BranchRow({
           <HugeiconsIcon
             icon={status.icon}
             strokeWidth={2}
-            className={`size-4 ${status.tone}`}
+            className={`size-4 shrink-0 ${status.tone}`}
             aria-label={status.label}
           />
         )}
@@ -292,7 +292,7 @@ function BranchRow({
           </span>
         </span>
       )}
-      <span className="w-16 text-right">
+      <span className="w-16 shrink-0 text-right">
         {b.pull && (
           <Link
             to="/$owner/$repo/pull/$number"
@@ -378,7 +378,8 @@ function CreateBranchDialog({ onClose }: { onClose: () => void }) {
     mutationFn: async (v: { name: string; from: string }) => {
       const sha =
         branches.find((b) => b.name === v.from)?.sha ??
-        (await queryClient.fetchQuery(commitQuery({ ...params, ref: v.from }))).sha;
+        (await queryClient.fetchQuery(commitQuery({ ...params, ref: v.from })))?.sha ??
+        "";
       return createBranch(params, { name: v.name, sha });
     },
     onMutate: (v) =>
@@ -451,7 +452,10 @@ function CreateBranchDialog({ onClose }: { onClose: () => void }) {
                   autoFocus
                   className="font-mono"
                   value={field.state.value}
-                  onChange={(e) => field.handleChange(e.target.value)}
+                  onChange={(e) => {
+                    field.handleChange(e.target.value);
+                    setServerErrors({});
+                  }}
                   aria-invalid={
                     field.state.meta.errors.length > 0 || Boolean(serverErrors.ref) || undefined
                   }
@@ -475,7 +479,10 @@ function CreateBranchDialog({ onClose }: { onClose: () => void }) {
                   owner={params.owner}
                   repo={params.repo}
                   current={field.state.value}
-                  onPick={field.handleChange}
+                  onPick={(ref) => {
+                    field.handleChange(ref);
+                    setServerErrors({});
+                  }}
                   label="Pick a source branch or tag"
                 />
                 <SourceSha from={field.state.value} />
@@ -573,7 +580,10 @@ function RenameDialog({ branch, onClose }: { branch: BranchSummary; onClose: () 
                   autoFocus
                   className="font-mono"
                   value={field.state.value}
-                  onChange={(e) => field.handleChange(e.target.value)}
+                  onChange={(e) => {
+                    field.handleChange(e.target.value);
+                    setServerErrors({});
+                  }}
                   aria-invalid={
                     field.state.meta.errors.length > 0 ||
                     Boolean(serverErrors.new_name) ||

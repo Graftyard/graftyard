@@ -1,7 +1,7 @@
 import { HttpResponse } from "msw";
 import type { Schemas } from "@/api/client";
 import { gate, http, notFound, page, unprocessable } from "../http";
-import { me, users } from "../world";
+import { me } from "../world";
 import { invalid } from "./orgs";
 import {
   deliver,
@@ -9,9 +9,10 @@ import {
   log,
   makeHook,
   makeRuleset,
-  orgDb,
+  person,
   recordRulesetVersion,
   teamById,
+  type OrgStore,
 } from "./orgs-db";
 
 // The organization's webhooks and their deliveries, and its rulesets and their history.
@@ -46,9 +47,14 @@ const EVENTS = new Set([
 ]);
 const viewer = me.login;
 
-function findHook(org: string, id: string) {
-  return findOrg(org) ? orgDb.hooks.find((h) => h.id === Number(id)) : undefined;
+// A hook with the org it belongs to, or nothing when either is unknown.
+function findHook(org: string, id: string): { o: OrgStore; h: Hook } | undefined {
+  const o = findOrg(org);
+  const h = o?.hooks.find((x) => x.id === Number(id));
+  return o && h ? { o, h } : undefined;
 }
+
+const actorId = () => person(viewer)!.id;
 
 function hookProblem(
   config: { url?: string; content_type?: string } | undefined,
@@ -96,25 +102,28 @@ const item = ({ request, response, url, ...rest }: Schemas["hook-delivery"]) => 
 );
 
 // A ruleset's name must be set, and a bypass team must exist, as in GHES.
-function rulesetProblem(body: {
-  name?: string;
-  enforcement?: string;
-  bypass_actors?: Schemas["repository-ruleset-bypass-actor"][];
-  conditions?: unknown;
-}) {
+function rulesetProblem(
+  o: OrgStore,
+  body: {
+    name?: string;
+    enforcement?: string;
+    bypass_actors?: Schemas["repository-ruleset-bypass-actor"][];
+    conditions?: unknown;
+  },
+) {
   if (body.name !== undefined && !body.name.trim()) {
     return unprocessable("Ruleset", "name", "missing_field");
   }
   for (const a of body.bypass_actors ?? []) {
-    if (a.actor_type === "Team" && !teamById(a.actor_id ?? -1)) {
+    if (a.actor_type === "Team" && !teamById(a.actor_id ?? -1, o)) {
       return invalid("Ruleset", "bypass_actors", "invalid", "A bypass team does not exist.");
     }
   }
   return undefined;
 }
 
-function nameTaken(name: string, except?: number) {
-  return orgDb.rulesets.some((r) => r.id !== except && r.name.toLowerCase() === name.toLowerCase());
+function nameTaken(o: OrgStore, name: string, except?: number) {
+  return o.rulesets.some((r) => r.id !== except && r.name.toLowerCase() === name.toLowerCase());
 }
 
 export const handlers = [
@@ -123,14 +132,16 @@ export const handlers = [
   http.get("/orgs/{org}/hooks", async ({ params, query, response }) => {
     const fault = await gate("orgs-hooks");
     if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
-    return response(200).json(page(orgDb.hooks, query));
+    const o = findOrg(params.org);
+    if (!o) return response.untyped(notFound());
+    return response(200).json(page(o.hooks, query));
   }),
 
   http.post("/orgs/{org}/hooks", async ({ params, request, response }) => {
     const fault = await gate("orgs-hook-save");
     if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
+    const o = findOrg(params.org);
+    if (!o) return response.untyped(notFound());
     const body = await request.json();
     if (body.name !== "web") {
       return response.untyped(
@@ -139,43 +150,47 @@ export const handlers = [
     }
     const problem = hookProblem(body.config, body.events);
     if (problem) return response.untyped(problem);
-    if (orgDb.hooks.some((h) => h.config.url === body.config.url)) {
+    if (o.hooks.some((h) => h.config.url === body.config.url)) {
       return response.untyped(
         invalid("Hook", "url", "already_exists", "A hook with this payload URL already exists."),
       );
     }
-    const h = makeHook({
-      url: body.config.url,
-      content_type: body.config.content_type ?? "form",
-      secret: body.config.secret,
-      insecure_ssl: String(body.config.insecure_ssl ?? "0"),
-      events: body.events ?? ["push"],
-      active: body.active ?? true,
-    });
-    orgDb.hooks.push(h);
+    const h = makeHook(
+      {
+        url: body.config.url,
+        content_type: body.config.content_type ?? "form",
+        secret: body.config.secret,
+        insecure_ssl: String(body.config.insecure_ssl ?? "0"),
+        events: body.events ?? ["push"],
+        active: body.active ?? true,
+      },
+      o.org.login,
+    );
+    o.hooks.push(h);
     // GHES pings a new hook at once; the receiver answers a moment later.
-    deliver(h, "ping", null, new Date(), { pending: true });
-    log("hook.create", viewer, { hook_id: h.id });
+    deliver(h, "ping", null, new Date(), { pending: true, into: o });
+    log("hook.create", viewer, { hook_id: h.id }, undefined, o);
     return response(201).json(h);
   }),
 
   http.get("/orgs/{org}/hooks/{hook_id}", async ({ params, response }) => {
     const fault = await gate("orgs-hook");
     if (fault) return response.untyped(fault);
-    const h = findHook(params.org, params.hook_id);
-    return h ? response(200).json(h) : response.untyped(notFound());
+    const f = findHook(params.org, params.hook_id);
+    return f ? response(200).json(f.h) : response.untyped(notFound());
   }),
 
   http.patch("/orgs/{org}/hooks/{hook_id}", async ({ params, request, response }) => {
     const fault = await gate("orgs-hook-save");
     if (fault) return response.untyped(fault);
-    const h = findHook(params.org, params.hook_id);
-    if (!h) return response.untyped(notFound());
+    const f = findHook(params.org, params.hook_id);
+    if (!f) return response.untyped(notFound());
+    const { o, h } = f;
     const body = (await request.json()) ?? {};
     const problem = hookProblem(body.config, body.events);
     if (problem) return response.untyped(problem);
     const url = body.config?.url;
-    if (url && orgDb.hooks.some((o) => o.id !== h.id && o.config.url === url)) {
+    if (url && o.hooks.some((o) => o.id !== h.id && o.config.url === url)) {
       return response.untyped(
         invalid("Hook", "url", "already_exists", "A hook with this payload URL already exists."),
       );
@@ -184,33 +199,35 @@ export const handlers = [
     if (body.events) h.events = body.events;
     if (body.active !== undefined) h.active = body.active;
     h.updated_at = new Date().toISOString();
-    log("hook.config_changed", viewer, { hook_id: h.id });
+    log("hook.config_changed", viewer, { hook_id: h.id }, undefined, o);
     return response(200).json(h);
   }),
 
   http.delete("/orgs/{org}/hooks/{hook_id}", async ({ params, response }) => {
     const fault = await gate("orgs-hook-delete");
     if (fault) return response.untyped(fault);
-    const h = findHook(params.org, params.hook_id);
-    if (!h) return response.untyped(notFound());
-    orgDb.hooks.splice(orgDb.hooks.indexOf(h), 1);
-    orgDb.deliveries.delete(h.id);
-    log("hook.destroy", viewer, { hook_id: h.id });
+    const f = findHook(params.org, params.hook_id);
+    if (!f) return response.untyped(notFound());
+    const { o, h } = f;
+    o.hooks.splice(o.hooks.indexOf(h), 1);
+    o.deliveries.delete(h.id);
+    log("hook.destroy", viewer, { hook_id: h.id }, undefined, o);
     return response(204).empty();
   }),
 
   http.get("/orgs/{org}/hooks/{hook_id}/config", async ({ params, response }) => {
     const fault = await gate("orgs-hook");
     if (fault) return response.untyped(fault);
-    const h = findHook(params.org, params.hook_id);
-    return h ? response(200).json(h.config) : response.untyped(notFound());
+    const f = findHook(params.org, params.hook_id);
+    return f ? response(200).json(f.h.config) : response.untyped(notFound());
   }),
 
   http.patch("/orgs/{org}/hooks/{hook_id}/config", async ({ params, request, response }) => {
     const fault = await gate("orgs-hook-save");
     if (fault) return response.untyped(fault);
-    const h = findHook(params.org, params.hook_id);
-    if (!h) return response.untyped(notFound());
+    const f = findHook(params.org, params.hook_id);
+    if (!f) return response.untyped(notFound());
+    const { h } = f;
     const body = (await request.json()) ?? {};
     const problem = hookProblem(body);
     if (problem) return response.untyped(problem);
@@ -221,10 +238,11 @@ export const handlers = [
   http.get("/orgs/{org}/hooks/{hook_id}/deliveries", async ({ params, query, response }) => {
     const fault = await gate("orgs-hook-deliveries");
     if (fault) return response.untyped(fault);
-    const h = findHook(params.org, params.hook_id);
-    if (!h) return response.untyped(notFound());
+    const f = findHook(params.org, params.hook_id);
+    if (!f) return response.untyped(notFound());
+    const { o, h } = f;
     const status = query.get("status");
-    const list = (orgDb.deliveries.get(h.id) ?? []).filter((d) =>
+    const list = (o.deliveries.get(h.id) ?? []).filter((d) =>
       status === "success"
         ? d.status_code >= 200 && d.status_code < 400
         : status === "failure"
@@ -238,8 +256,8 @@ export const handlers = [
   http.get("/orgs/{org}/hooks/{hook_id}/deliveries/{delivery_id}", async ({ params, response }) => {
     const fault = await gate("orgs-hook-delivery");
     if (fault) return response.untyped(fault);
-    const h = findHook(params.org, params.hook_id);
-    const d = h && orgDb.deliveries.get(h.id)?.find((x) => x.id === Number(params.delivery_id));
+    const f = findHook(params.org, params.hook_id);
+    const d = f?.o.deliveries.get(f.h.id)?.find((x) => x.id === Number(params.delivery_id));
     return d ? response(200).json(d) : response.untyped(notFound());
   }),
 
@@ -248,15 +266,16 @@ export const handlers = [
     async ({ params, response }) => {
       const fault = await gate("orgs-hook-redeliver");
       if (fault) return response.untyped(fault);
-      const h = findHook(params.org, params.hook_id);
-      const d = h && orgDb.deliveries.get(h.id)?.find((x) => x.id === Number(params.delivery_id));
-      if (!h || !d) return response.untyped(notFound());
+      const f = findHook(params.org, params.hook_id);
+      const d = f?.o.deliveries.get(f.h.id)?.find((x) => x.id === Number(params.delivery_id));
+      if (!f || !d) return response.untyped(notFound());
+      const { o, h } = f;
       if (!h.active) {
         return response.untyped(
           invalid("Hook", "active", "invalid", "This hook is inactive, so it cannot redeliver."),
         );
       }
-      deliver(h, d.event, d.action, new Date(), { redelivery: true, pending: true });
+      deliver(h, d.event, d.action, new Date(), { redelivery: true, pending: true, into: o });
       return response(202).json({});
     },
   ),
@@ -264,9 +283,10 @@ export const handlers = [
   http.post("/orgs/{org}/hooks/{hook_id}/pings", async ({ params, response }) => {
     const fault = await gate("orgs-hook-ping");
     if (fault) return response.untyped(fault);
-    const h = findHook(params.org, params.hook_id);
-    if (!h) return response.untyped(notFound());
-    deliver(h, "ping", null, new Date(), { pending: true });
+    const f = findHook(params.org, params.hook_id);
+    if (!f) return response.untyped(notFound());
+    const { o, h } = f;
+    deliver(h, "ping", null, new Date(), { pending: true, into: o });
     return response(204).empty();
   }),
 
@@ -275,56 +295,64 @@ export const handlers = [
   http.get("/orgs/{org}/rulesets", async ({ params, query, response }) => {
     const fault = await gate("orgs-rulesets");
     if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
+    const o = findOrg(params.org);
+    if (!o) return response.untyped(notFound());
     const targets = query.get("targets")?.split(",").filter(Boolean);
-    const list = orgDb.rulesets.filter((r) => !targets || targets.includes(r.target ?? "branch"));
+    const list = o.rulesets.filter((r) => !targets || targets.includes(r.target ?? "branch"));
     return response(200).json(page(list, query));
   }),
 
   http.post("/orgs/{org}/rulesets", async ({ params, request, response }) => {
     const fault = await gate("orgs-ruleset-save");
     if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
+    const o = findOrg(params.org);
+    if (!o) return response.untyped(notFound());
     const body = await request.json();
     const name = body.name.trim();
     if (!name) return response.untyped(unprocessable("Ruleset", "name", "missing_field"));
-    if (nameTaken(name))
+    if (nameTaken(o, name))
       return response.untyped(unprocessable("Ruleset", "name", "already_exists"));
-    const problem = rulesetProblem(body);
+    const problem = rulesetProblem(o, body);
     if (problem) return response.untyped(problem);
-    const r = makeRuleset({
-      name,
-      target: body.target ?? "branch",
-      enforcement: body.enforcement,
-      bypass_actors: body.bypass_actors ?? [],
-      conditions: body.conditions ?? null,
-      rules: body.rules ?? [],
-    });
-    orgDb.rulesets.push(r);
-    recordRulesetVersion(r, users.mira.id);
-    log("repository_ruleset.create", viewer, { name });
+    const r = makeRuleset(
+      {
+        name,
+        target: body.target ?? "branch",
+        enforcement: body.enforcement,
+        bypass_actors: body.bypass_actors ?? [],
+        conditions: body.conditions ?? null,
+        rules: body.rules ?? [],
+      },
+      undefined,
+      o.org.login,
+    );
+    o.rulesets.push(r);
+    recordRulesetVersion(r, actorId(), o.rulesetHistory);
+    log("repository_ruleset.create", viewer, { name }, undefined, o);
     return response(201).json(r);
   }),
 
   http.get("/orgs/{org}/rulesets/{ruleset_id}", async ({ params, response }) => {
     const fault = await gate("orgs-ruleset");
     if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
-    const r = orgDb.rulesets.find((x) => x.id === Number(params.ruleset_id));
+    const o = findOrg(params.org);
+    if (!o) return response.untyped(notFound());
+    const r = o.rulesets.find((x) => x.id === Number(params.ruleset_id));
     return r ? response(200).json(r) : response.untyped(notFound());
   }),
 
   http.put("/orgs/{org}/rulesets/{ruleset_id}", async ({ params, request, response }) => {
     const fault = await gate("orgs-ruleset-save");
     if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
-    const r = orgDb.rulesets.find((x) => x.id === Number(params.ruleset_id));
+    const o = findOrg(params.org);
+    if (!o) return response.untyped(notFound());
+    const r = o.rulesets.find((x) => x.id === Number(params.ruleset_id));
     if (!r) return response.untyped(notFound());
     const body = (await request.json()) ?? {};
-    if (body.name !== undefined && nameTaken(body.name.trim(), r.id)) {
+    if (body.name !== undefined && nameTaken(o, body.name.trim(), r.id)) {
       return response.untyped(unprocessable("Ruleset", "name", "already_exists"));
     }
-    const problem = rulesetProblem(body);
+    const problem = rulesetProblem(o, body);
     if (problem) return response.untyped(problem);
     const next: Ruleset = {
       ...r,
@@ -337,27 +365,29 @@ export const handlers = [
       updated_at: new Date().toISOString(),
     };
     Object.assign(r, next);
-    recordRulesetVersion(r, users.mira.id);
-    log("repository_ruleset.update", viewer, { name: r.name });
+    recordRulesetVersion(r, actorId(), o.rulesetHistory);
+    log("repository_ruleset.update", viewer, { name: r.name }, undefined, o);
     return response(200).json(r);
   }),
 
   http.delete("/orgs/{org}/rulesets/{ruleset_id}", async ({ params, response }) => {
     const fault = await gate("orgs-ruleset-delete");
     if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
-    const i = orgDb.rulesets.findIndex((x) => x.id === Number(params.ruleset_id));
+    const o = findOrg(params.org);
+    if (!o) return response.untyped(notFound());
+    const i = o.rulesets.findIndex((x) => x.id === Number(params.ruleset_id));
     if (i < 0) return response.untyped(notFound());
-    const [gone] = orgDb.rulesets.splice(i, 1);
-    log("repository_ruleset.destroy", viewer, { name: gone.name });
+    const [gone] = o.rulesets.splice(i, 1);
+    log("repository_ruleset.destroy", viewer, { name: gone.name }, undefined, o);
     return response(204).empty();
   }),
 
   http.get("/orgs/{org}/rulesets/{ruleset_id}/history", async ({ params, query, response }) => {
     const fault = await gate("orgs-ruleset-history");
     if (fault) return response.untyped(fault);
-    if (!findOrg(params.org)) return response.untyped(notFound());
-    const h = orgDb.rulesetHistory.get(Number(params.ruleset_id));
+    const o = findOrg(params.org);
+    if (!o) return response.untyped(notFound());
+    const h = o.rulesetHistory.get(Number(params.ruleset_id));
     if (!h) return response.untyped(notFound());
     return response(200).json(
       page(
@@ -375,8 +405,9 @@ export const handlers = [
     async ({ params, response }) => {
       const fault = await gate("orgs-ruleset-history");
       if (fault) return response.untyped(fault);
-      if (!findOrg(params.org)) return response.untyped(notFound());
-      const v = orgDb.rulesetHistory
+      const o = findOrg(params.org);
+      if (!o) return response.untyped(notFound());
+      const v = o.rulesetHistory
         .get(Number(params.ruleset_id))
         ?.find((x) => x.version_id === Number(params.version_id));
       return v ? response.untyped(HttpResponse.json(v)) : response.untyped(notFound());

@@ -1,4 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { repoQuery } from "@/areas/core/queries";
 import { Collaborators, Invitations, InviteForm, Teams } from "@/areas/repo-admin/access";
 import { ArchivedNotice } from "@/areas/repo-admin/kit";
 import {
@@ -22,6 +24,8 @@ export const Route = createFileRoute("/$owner/$repo/settings/access")({
 
 function AccessPage() {
   const params = Route.useParams();
+  // Teams belong to organizations, so a user's repository links nowhere for them.
+  const isOrg = useQuery(repoQuery(params)).data?.owner.type === "Organization";
   return (
     <div className="flex flex-col gap-6" data-testid="settings-access">
       <PageHeader
@@ -50,13 +54,15 @@ function AccessPage() {
         title="Teams with access"
         flush
         actions={
-          <Link
-            to="/orgs/$org/settings"
-            params={{ org: params.owner }}
-            className="text-primary text-xs hover:underline"
-          >
-            Manage teams in the organization
-          </Link>
+          isOrg && (
+            <Link
+              to="/orgs/$org/teams"
+              params={{ org: params.owner }}
+              className="text-primary text-xs hover:underline"
+            >
+              Manage teams in the organization
+            </Link>
+          )
         }
       >
         <Region name="teams" rows={2}>

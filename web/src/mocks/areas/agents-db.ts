@@ -17,6 +17,11 @@ import { HOST, branchSha, edge, raft, sha, user, users, web, type Repository } f
 import { checkRun, db as core, file, issueForPull, pullRequest, type PullSeed } from "./core-db";
 import { trustView, type AuthorInput } from "./agents-trust";
 import { seedLog } from "./agents-logs";
+import { step } from "./code-history";
+import { codeRepo } from "./code-repos";
+// Issues seeds its own numbers on graftyard/edge first, so the agent PRs seeded here take
+// the next free ones.
+import "./issues-db";
 
 // The agent layer's state: tasks, their session logs, leases, each repository's activity
 // ring, agent policy, the org's agent settings, MCP grants, agent Apps, and release
@@ -123,6 +128,28 @@ const memberAuthor = (login: string): AuthorInput => ({
   is_agent: false,
   first_contribution: false,
 });
+
+// An agent's push lands in the repository's git store on `branch`, so its sha opens as a
+// commit. A branch the store does not hold yet starts from the default branch.
+function pushCommit(
+  repo: Repository,
+  branch: string,
+  by: User,
+  message: string,
+  change: Record<string, string | ((src: string) => string)>,
+) {
+  const r = codeRepo(repo.owner.login, repo.name);
+  const from =
+    r && (r.code.branches.get(branch) ?? r.code.branches.get(r.repo.default_branch ?? "main"));
+  const base = r && from ? r.code.commits.get(from) : undefined;
+  if (!r || !base) return sha(`${repo.full_name}:${branch}:${message}`);
+  const c = step(r.code, base, { message, by, at: now(), change });
+  r.code.branches.set(branch, c.sha);
+  return c.sha;
+}
+
+const nextNumber = (s: RepoAgents) =>
+  Math.max(0, ...core.state(s.repo.owner.login, s.repo.name)!.issues.map((i) => i.number)) + 1;
 
 // ---- Repository state ----
 
@@ -352,6 +379,16 @@ const PLANNED: Record<string, string[]> = {
   "graftyard/web": ["web/src/**"],
 };
 
+const HANDLER_FIXED = `pub fn handle(req: &Request) -> Response {
+    let query = req.query();
+    let per_page = match query.get("per_page") {
+        Some(v) if !v.is_empty() => v.parse().unwrap_or(30),
+        _ => 30,
+    };
+    page(per_page)
+}
+`;
+
 let created = 0;
 
 // The controller's view of a Graftyard-run task, compressed into seconds: it starts, takes
@@ -362,6 +399,8 @@ function run(s: RepoAgents, t: Task, outcome: "pr" | "ask" | "fail", startIn = 3
   const at = (sec: number, fn: () => void) => steps.push({ at: sec, run: fn });
   const planned = PLANNED[s.repo.full_name] ?? ["src/**"];
   const ref = `refs/heads/graftyard/${t.id}/work`;
+  const path = planned[0].replace("**", "handlers.rs");
+  let head = "";
   at(startIn, () => {
     setState(s, t, "in_progress", "Reading the issue and the code it names.");
     acquire(
@@ -377,12 +416,14 @@ function run(s: RepoAgents, t: Task, outcome: "pr" | "ask" | "fail", startIn = 3
     );
   });
   at(startIn + 6, () => {
-    emit(s, {
-      type: "agent_push",
-      ref,
-      head_sha: sha(`${t.id}:push1`),
-      paths: [planned[0].replace("**", "handlers.rs")],
-    });
+    head = pushCommit(
+      s.repo,
+      ref.replace("refs/heads/", ""),
+      agentBot,
+      `Treat a missing or empty per_page as 30\n\nGraftyard session ${t.id}`,
+      { [path]: HANDLER_FIXED },
+    );
+    emit(s, { type: "agent_push", ref, head_sha: head, paths: [path] });
     emit(s, { type: "verdict", ref, verdict: "clean" });
   });
   if (outcome === "ask") {
@@ -399,13 +440,13 @@ function run(s: RepoAgents, t: Task, outcome: "pr" | "ask" | "fail", startIn = 3
   const end = startIn + (outcome === "ask" ? 29 : outcome === "fail" ? 15 : 13);
   if (outcome === "fail") {
     at(end, () => {
-      s.logs.set(t.id, generatedLog(s, t, false));
+      s.logs.set(t.id, generatedLog(s, t, head, false));
       setState(s, t, "failed", "cargo test failed: 2 of 314 tests after three attempts.");
     });
   } else {
     at(end, () => {
-      const pr = openAgentPull(s, t, ref);
-      s.logs.set(t.id, generatedLog(s, t, true, pr));
+      const pr = openAgentPull(s, t, ref, head);
+      s.logs.set(t.id, generatedLog(s, t, head, true, pr));
       t.pr_number = pr;
       setState(s, t, "completed", `Opened draft #${pr}.`);
       emit(s, {
@@ -437,9 +478,9 @@ function pullTitle(s: RepoAgents, t: Task) {
 }
 
 // Opens a draft PR in the shared store, from the task's branch, and records its AgentMeta.
-function openAgentPull(s: RepoAgents, t: Task, ref: string): number {
+function openAgentPull(s: RepoAgents, t: Task, ref: string, headSha: string): number {
   const state = core.state(s.repo.owner.login, s.repo.name)!;
-  const number = Math.max(0, ...state.issues.map((i) => i.number)) + 1;
+  const number = nextNumber(s);
   const head = ref.replace("refs/heads/", "");
   const path = (PLANNED[s.repo.full_name] ?? ["src/**"])[0].replace("**", "handlers.rs");
   const stamp = now();
@@ -463,6 +504,7 @@ function openAgentPull(s: RepoAgents, t: Task, ref: string): number {
     ],
   };
   const pr = pullRequest(s.repo, seed);
+  pr.head.sha = headSha;
   state.pulls.push(pr);
   state.issues.push(issueForPull(s.repo, seed, pr));
   state.files.set(number, seed.files);
@@ -470,14 +512,19 @@ function openAgentPull(s: RepoAgents, t: Task, ref: string): number {
   return number;
 }
 
-function generatedLog(s: RepoAgents, t: Task, passed: boolean, pr?: number): SessionLog {
+function generatedLog(
+  s: RepoAgents,
+  t: Task,
+  head: string,
+  passed: boolean,
+  pr?: number,
+): SessionLog {
   const issue = core
     .state(s.repo.owner.login, s.repo.name)
     ?.issues.find((i) => i.number === t.issue_number);
   const base = Date.parse(t.created_at);
   const at = (sec: number) => new Date(base + sec * 1000).toISOString();
   const path = (PLANNED[s.repo.full_name] ?? ["src/**"])[0].replace("**", "handlers.rs");
-  const head = sha(`${t.id}:push1`);
   return {
     schema: 1,
     id: t.id,
@@ -647,6 +694,9 @@ function openSeededPull(s: RepoAgents, seed: PullSeed) {
   state.pulls.push(pr);
   state.issues.push(issueForPull(s.repo, seed, pr));
   state.files.set(seed.number, seed.files);
+  state.repo.open_issues_count = state.repo.open_issues = state.issues.filter(
+    (i) => i.state === "open",
+  ).length;
   return pr;
 }
 
@@ -805,10 +855,10 @@ raftState.tasks.push(
 
 // PR #9's task has a pushed log. The failed and running tasks have none yet, so their
 // session pages answer 404.
-edgeState.logs.set(
-  SESSION_PR9,
-  seedLog(SESSION_PR9, branchSha("graftyard/edge", "lin/learner-reads"), memberAuthor("devi")),
-);
+// Its two pushes are the two commits on lin/learner-reads in the code store.
+const pr9Tip = branchSha("graftyard/edge", "lin/learner-reads");
+const pr9First = codeRepo("graftyard", "edge")?.code.commits.get(pr9Tip)?.parents[0] ?? pr9Tip;
+edgeState.logs.set(SESSION_PR9, seedLog(SESSION_PR9, pr9First, pr9Tip, memberAuthor("devi")));
 edgeState.agentPulls.set(9, SESSION_PR9);
 
 // Leases on graftyard/edge: the running task's Shared lease, the Codex agent's Exclusive
@@ -877,11 +927,13 @@ emit(edgeState, { type: "task", task_id: SESSION_PER_PAGE, state: "in_progress" 
 // graftyard-insights' neutral check runs on PR #9's head (design/AGENT-LAYER.md, Shape,
 // `InsightCheck`).
 const pr9Head = branchSha("graftyard/edge", "lin/learner-reads");
+// codex-connector's draft takes graftyard/edge's next free number.
+const CODEX_PR = nextNumber(edgeState);
 const pr9Verdict: Verdict = "path_overlap";
 for (const [name, summary] of [
   [
     "graftyard/overlap",
-    "1 overlapping ref(s), worst path_overlap. - refs/heads/codex/learner-bench (#17): path_overlap. Other pull requests for the same issue: #17. Paths are untrusted: escaped and capped.",
+    `1 overlapping ref(s), worst path_overlap. - refs/heads/codex/learner-bench (#${CODEX_PR}): path_overlap. Other pull requests for the same issue: #${CODEX_PR}. Paths are untrusted: escaped and capped.`,
   ],
   ["graftyard/provenance", `Session ${SESSION_PR9} (graftyard-agent), requested by lin from #6.`],
 ] as const) {
@@ -897,15 +949,16 @@ for (const [name, summary] of [
   );
   core.addCheckRun(pr9Head, { ...insight, app: insightsApp });
 }
-// A5 on graftyard/edge: codex-connector's draft #17 edits the same function as #9, so the
+// A5 on graftyard/edge: codex-connector's draft edits the same function as #9, so the
 // predictor calls the pair a conflict, and graftyard-insights labels both overlap:9 and
-// agent:<app>. #9's row lists #17 by its ref.
+// agent:<app>. #9's row lists the draft by its ref.
 const CODEX_REF = "refs/heads/codex/learner-bench";
-const pr17 = openSeededPull(edgeState, {
-  number: 17,
+const codexBot = user("codex-connector[bot]", "codex-connector", "Bot");
+const codexPull = openSeededPull(edgeState, {
+  number: CODEX_PR,
   title: "Benchmark learner reads and pick the learner by lag",
   body: "Opened by codex-connector for #6.\n\nAdds a read benchmark and picks the learner with the smallest lag.",
-  author: user("codex-connector[bot]", "codex-connector", "Bot"),
+  author: codexBot,
   head: "codex/learner-bench",
   draft: true,
   created: "2026-11-08T09:30:00Z",
@@ -945,11 +998,11 @@ const pr17 = openSeededPull(edgeState, {
     ),
   ],
 });
-edgeState.agentPulls.set(17, CODEX_SESSION);
-core.addCheckRun(pr17.head.sha, {
+edgeState.agentPulls.set(CODEX_PR, CODEX_SESSION);
+core.addCheckRun(codexPull.head.sha, {
   ...checkRun(
     edge,
-    pr17.head.sha,
+    codexPull.head.sha,
     "graftyard/overlap",
     "completed",
     "neutral",
@@ -963,19 +1016,24 @@ const pr9Ref = "refs/heads/lin/learner-reads";
 edgeState.verdicts.set(pr9Ref, {
   head: pr9Head,
   with: [
-    { ref: CODEX_REF, pr_number: 17, verdict: pr9Verdict, files: ["crates/raft/src/read.rs"] },
+    {
+      ref: CODEX_REF,
+      pr_number: CODEX_PR,
+      verdict: pr9Verdict,
+      files: ["crates/raft/src/read.rs"],
+    },
   ],
-  same_issue: [17],
+  same_issue: [CODEX_PR],
   cluster: 9,
 });
 edgeState.verdicts.set(CODEX_REF, {
-  head: pr17.head.sha,
+  head: codexPull.head.sha,
   with: [{ ref: pr9Ref, pr_number: 9, verdict: pr9Verdict, files: ["crates/raft/src/read.rs"] }],
   same_issue: [9],
   cluster: 9,
 });
 setInsightLabels(edgeState, 9, "graftyard-agent", 9);
-setInsightLabels(edgeState, 17, "codex-connector", 9);
+setInsightLabels(edgeState, CODEX_PR, "codex-connector", 9);
 // A closed cluster member keeps its label (LF-16): #14 overlapped #1 on the wire crate and
 // was closed, so #1, alone now, lost overlap:1 and #14 kept it.
 setInsightLabels(edgeState, 14, null, 1);
@@ -1003,10 +1061,17 @@ setInterval(() => {
   const codex = s.tasks.find((t) => t.id === CODEX_SESSION);
   if (codex && !FINAL.has(codex.state)) {
     const ref = "refs/heads/codex/learner-bench";
+    const head = pushCommit(
+      s.repo,
+      "codex/learner-bench",
+      codexBot,
+      `bench: learner read sample ${++codexPushes}`,
+      { "crates/raft/benches/read.rs": (src) => `${src}// sample ${codexPushes}\n` },
+    );
     emit(s, {
       type: "agent_push",
       ref,
-      head_sha: sha(`codex:${codexPushes++}`),
+      head_sha: head,
       paths: ["crates/raft/benches/read.rs"],
     });
     emit(s, {

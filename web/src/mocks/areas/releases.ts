@@ -2,7 +2,6 @@ import { HttpResponse } from "msw";
 import { createOpenApiHttp } from "openapi-msw";
 import type { UploadPaths } from "@/areas/releases/api";
 import { gate, http, notFound, page, unprocessable } from "../http";
-import { branches } from "../world";
 import { db } from "./core-db";
 import { releasesDb } from "./releases-db";
 
@@ -175,7 +174,7 @@ export const handlers = [
     }
     const target = body.target_commitish ?? s.repo.default_branch;
     const tagExists = releasesDb.tags(s).includes(tag);
-    if (!tagExists && !knownTarget(params.owner, params.repo, target)) {
+    if (!tagExists && !knownTarget(s, target)) {
       return response.untyped(unprocessable("Release", "target_commitish", "invalid"));
     }
     let notes = body.body;
@@ -415,9 +414,6 @@ function mergedPulls(owner: string, repo: string) {
   return db.state(owner, repo)?.pulls.filter((p) => p.merged_at) ?? [];
 }
 
-function knownTarget(owner: string, repo: string, target: string) {
-  return (
-    (branches[`${owner}/${repo}`.toLowerCase()] ?? []).includes(target) ||
-    /^[0-9a-f]{7,40}$/.test(target)
-  );
+function knownTarget(s: NonNullable<ReturnType<typeof releasesDb.state>>, target: string) {
+  return releasesDb.branches(s).includes(target) || /^[0-9a-f]{7,40}$/.test(target);
 }

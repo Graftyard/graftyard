@@ -106,13 +106,13 @@ function EnvironmentSecrets() {
                 <span className="text-muted-foreground text-xs">
                   {secrets.length} secret{secrets.length === 1 ? "" : "s"}
                 </span>
-                {/* The releases area owns the environment page; it is not in this worktree's route tree yet. */}
-                <a
-                  href={`/${params.owner}/${params.repo}/settings/environments/${encodeURIComponent(env.name)}`}
+                <Link
+                  to="/$owner/$repo/settings/environments/$name"
+                  params={{ owner: params.owner, repo: params.repo, name: env.name }}
                   className="text-primary ml-auto text-xs hover:underline"
                 >
                   Manage environment
-                </a>
+                </Link>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {secrets.map((s) => (

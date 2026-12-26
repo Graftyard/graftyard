@@ -16,6 +16,10 @@ export const nav: NavEntry[] = [
       "/$owner/$repo/commit/$sha",
       "/$owner/$repo/branches",
       "/$owner/$repo/tags",
+      "/$owner/$repo/releases",
+      "/$owner/$repo/deployments",
+      "/$owner/$repo/stargazers",
+      "/$owner/$repo/watchers",
     ],
   },
 ];

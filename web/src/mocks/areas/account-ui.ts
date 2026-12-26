@@ -4,7 +4,9 @@ import { SCOPE_NAMES } from "@/areas/account/permissions";
 import { UI_BASE, type AppPermissions, type Token, type UiPaths } from "@/areas/account/ui-api";
 import { failing } from "../faults";
 import { gate, notFound } from "../http";
-import { API, HOST, id, me, users } from "../world";
+import { HOST, id, me, user, users } from "../world";
+import { db as core } from "./core-db";
+import { transfer } from "./repo-admin-repos";
 import {
   account,
   addInstallation,
@@ -13,7 +15,6 @@ import {
   authCodes,
   authorizeApp,
   db,
-  defaultAvatar,
   DEVICE_TTL_MS,
   deviceCodes,
   grantFor,
@@ -208,12 +209,20 @@ function checkManifest(
   if (m.setup_url && !URL_RE.test(m.setup_url)) {
     return invalid("Integration", "setup_url", "invalid", "Setup URL must be an http or https URL");
   }
+  if (m.hook_attributes?.active && !m.hook_attributes.url?.trim()) {
+    return invalid(
+      "Integration",
+      "hook_attributes.url",
+      "missing_field",
+      "Webhook URL is required while the webhook is active",
+    );
+  }
   if (m.hook_attributes?.active && !URL_RE.test(m.hook_attributes.url)) {
     return invalid(
       "Integration",
       "hook_attributes.url",
       "invalid",
-      "Webhook URL is required while the webhook is active",
+      "Webhook URL must be an http or https URL",
     );
   }
   if (m.events?.length && !m.hook_attributes?.active && !self?.webhook.active) {
@@ -369,11 +378,14 @@ export const handlers = [
       );
     }
     const old = me.login;
-    me.login = login;
-    me.url = `${API}/users/${login}`;
-    me.html_url = `${HOST}/${login}`;
-    me.avatar_url = defaultAvatar();
-    me.updated_at = now();
+    // The viewer's shared record (every author, owner, and member entry holds it) and every
+    // URL it carries take the new login, and their repositories move with it, as a GHES
+    // rename does.
+    const owned = core.repos().filter((r) => r.owner.login.toLowerCase() === old.toLowerCase());
+    const renamed = { ...user(login, me.name ?? ""), id: me.id, node_id: me.node_id };
+    Object.assign(users.mira, renamed);
+    Object.assign(me, renamed, { updated_at: now() });
+    for (const r of owned) transfer(r, users.mira);
     audit("user.rename", `Renamed ${old} to ${login}`);
     return response(200).json(me);
   }),
@@ -728,8 +740,11 @@ export const handlers = [
     const q = (query.get("q") ?? "").trim().toLowerCase();
     const action = q.match(/action:(\S+)/)?.[1];
     const text = q.replace(/action:\S+/, "").trim();
+    // The log keeps 90 days, as GHES's does.
+    const since = Date.now() - 90 * 86_400_000;
     const list = db.securityLog.filter(
       (e) =>
+        new Date(e.created_at).getTime() >= since &&
         (!action || e.action.startsWith(action)) &&
         (!text || `${e.action} ${e.detail} ${e.location}`.toLowerCase().includes(text)),
     );

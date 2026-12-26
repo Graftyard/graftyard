@@ -185,12 +185,34 @@ function profileOf(login: string): Profile {
   );
 }
 
+// Every store here keys the viewer by their login at seed. The account area's rename edits
+// only `me`, so a login from a request goes through `canon` to reach those keys, and a
+// record goes out through `person` with the viewer's current login.
+const SELF = me.login;
+
+export function canon(login: string): string {
+  const l = login.toLowerCase();
+  if (l === me.login.toLowerCase()) return SELF;
+  return l === SELF ? "" : l;
+}
+
+// The store key of a stored record's owner, whose login may be the viewer's old or new one.
+export function ownerKey(login: string): string {
+  return login.toLowerCase() === SELF ? SELF : canon(login);
+}
+
+export function person(key: string): SimpleUser | undefined {
+  const u = people.get(key);
+  if (!u || key !== SELF) return u;
+  return { ...u, login: me.login, url: me.url, html_url: me.html_url, avatar_url: me.avatar_url };
+}
+
 export function findUser(login: string): SimpleUser | undefined {
-  return people.get(login.toLowerCase());
+  return person(canon(login));
 }
 
 export function allUsers(): SimpleUser[] {
-  return [...people.values()];
+  return [...people.keys()].map((k) => person(k)!);
 }
 
 // Who follows whom: follower login to the logins they follow.
@@ -211,9 +233,9 @@ const following = new Map<string, Set<string>>([
 ]);
 
 export const follows = {
-  following: (login: string) => [...(following.get(login) ?? [])].map((l) => people.get(l)!),
+  following: (login: string) => [...(following.get(login) ?? [])].map((l) => person(l)!),
   followers: (login: string) =>
-    [...following].filter(([, set]) => set.has(login)).map(([l]) => people.get(l)!),
+    [...following].filter(([, set]) => set.has(login)).map(([l]) => person(l)!),
   isFollowing: (who: string, target: string) => following.get(who)?.has(target) ?? false,
   follow(who: string, target: string) {
     if (!following.has(who)) following.set(who, new Set());
@@ -283,6 +305,7 @@ export function invitation(
   teamIds: number[],
   inviter: SimpleUser,
   created: Date,
+  into?: OrgStore,
 ): OrganizationInvitation {
   const id = invitationId++;
   return {
@@ -296,7 +319,7 @@ export function invitation(
     failed_reason: null,
     inviter,
     team_count: teamIds.length,
-    invitation_teams_url: `${API}/organizations/${org.id}/invitations/${id}/teams`,
+    invitation_teams_url: `${API}/organizations/${(into?.org ?? org).id}/invitations/${id}/teams`,
     invitation_source: "member",
   };
 }
@@ -311,6 +334,7 @@ export function addTeam(
     repos: [string, RepoPermission][];
     created?: string;
   },
+  into: TeamRec[] = teams,
 ) {
   const rec: TeamRec = {
     ...t,
@@ -320,7 +344,7 @@ export function addTeam(
     members: new Map(t.members),
     repos: new Map(t.repos),
   };
-  teams.push(rec);
+  into.push(rec);
   return rec;
 }
 
@@ -449,17 +473,20 @@ let deliveryId = 90_000;
 const hooks: Hook[] = [];
 const deliveries = new Map<number, Delivery[]>();
 
-export function makeHook(input: {
-  url: string;
-  content_type: string;
-  secret?: string;
-  insecure_ssl: string;
-  events: string[];
-  active: boolean;
-  created?: string;
-}): Hook {
+export function makeHook(
+  input: {
+    url: string;
+    content_type: string;
+    secret?: string;
+    insecure_ssl: string;
+    events: string[];
+    active: boolean;
+    created?: string;
+  },
+  owner = org.login,
+): Hook {
   const id = hookId++;
-  const base = `${API}/orgs/${org.login}/hooks/${id}`;
+  const base = `${API}/orgs/${owner}/hooks/${id}`;
   return {
     id,
     url: base,
@@ -493,8 +520,10 @@ export function deliver(
   event: string,
   action: string | null,
   at: Date,
-  opts: { redelivery?: boolean; pending?: boolean } = {},
+  opts: { redelivery?: boolean; pending?: boolean; into?: OrgStore } = {},
 ): Delivery {
+  const o = opts.into?.org ?? org;
+  const into = opts.into?.deliveries ?? deliveries;
   const id = deliveryId++;
   const guid = `${sha(`guid:${id}`).slice(0, 8)}-${sha(`g2:${id}`).slice(0, 4)}-11f0-${sha(`g3:${id}`).slice(0, 4)}-${sha(`g4:${id}`).slice(0, 12)}`;
   const result = outcome(hook.config.url);
@@ -507,8 +536,8 @@ export function deliver(
         }
       : {
           action,
-          organization: { login: org.login, id: org.id },
-          sender: { login: "mira", id: users.mira.id },
+          organization: { login: o.login, id: o.id },
+          sender: { login: me.login, id: users.mira.id },
           ...(event === "push" ? { ref: "refs/heads/main", after: sha(`push:${id}`) } : {}),
         };
   const d: Delivery = {
@@ -545,7 +574,7 @@ export function deliver(
           payload: result.body,
         },
   };
-  deliveries.set(hook.id, [d, ...(deliveries.get(hook.id) ?? [])]);
+  into.set(hook.id, [d, ...(into.get(hook.id) ?? [])]);
   if (opts.pending) {
     // The receiver answers a moment later, as a real delivery does.
     setTimeout(() => {
@@ -610,17 +639,17 @@ export type RulesetInput = Pick<
   "name" | "target" | "enforcement" | "bypass_actors" | "conditions" | "rules"
 >;
 
-export function makeRuleset(input: RulesetInput, at = now()): Ruleset {
+export function makeRuleset(input: RulesetInput, at = now(), owner = org.login): Ruleset {
   const id = rulesetId++;
   return {
     id,
     node_id: `RRS_${sha(`ruleset:${id}`).slice(0, 12)}`,
     source_type: "Organization",
-    source: org.login,
+    source: owner,
     current_user_can_bypass: "always",
     _links: {
-      self: { href: `${API}/orgs/${org.login}/rulesets/${id}` },
-      html: { href: `${HOST}/organizations/${org.login}/settings/rules/${id}` },
+      self: { href: `${API}/orgs/${owner}/rulesets/${id}` },
+      html: { href: `${HOST}/organizations/${owner}/settings/rules/${id}` },
     },
     created_at: at,
     updated_at: at,
@@ -628,15 +657,15 @@ export function makeRuleset(input: RulesetInput, at = now()): Ruleset {
   };
 }
 
-export function recordRulesetVersion(r: Ruleset, actorId: number) {
-  const list = rulesetHistory.get(r.id) ?? [];
+export function recordRulesetVersion(r: Ruleset, actorId: number, history = rulesetHistory) {
+  const list = history.get(r.id) ?? [];
   list.unshift({
     version_id: (list[0]?.version_id ?? 0) + 1,
     actor: { id: actorId, type: "User" },
     updated_at: r.updated_at ?? now(),
     state: structuredClone(r),
   });
-  rulesetHistory.set(r.id, list);
+  history.set(r.id, list);
 }
 
 {
@@ -711,23 +740,25 @@ export function log(
   actor: string,
   extra: Partial<AuditEvent> = {},
   at = new Date(),
+  into?: OrgStore,
 ) {
-  const actorUser = people.get(actor);
+  const actorUser = person(actor);
+  const o = into?.org ?? org;
   const event: AuditEvent = {
     "@timestamp": at.getTime(),
     created_at: at.getTime(),
     _document_id: sha(`audit:${auditSeq++}`).slice(0, 22),
     action,
-    actor,
+    actor: actorUser?.login ?? actor,
     actor_id: actorUser?.id,
     actor_location: { country_name: ACTOR_COUNTRY[actor] ?? "Portugal" },
-    org: org.login,
-    org_id: org.id,
+    org: o.login,
+    org_id: o.id,
     operation_type: OPERATION[action.split(".")[1] ?? ""] ?? "modify",
     transport_protocol_name: action.startsWith("git.") ? "ssh" : "http",
     ...extra,
   };
-  audit.push(event);
+  (into?.audit ?? audit).push(event);
   return event;
 }
 
@@ -813,7 +844,7 @@ const OPERATION: Record<string, string> = {
 // GHES audit-log search phrase: `actor:`, `action:` (a trailing `.*` or bare prefix
 // matches the category), `created:>=YYYY-MM-DD`, `created:<=`, `repo:`, `team:`, and
 // free words matched against the action and the actor.
-export function searchAudit(phrase: string, order: "asc" | "desc", include: string) {
+export function searchAudit(o: OrgStore, phrase: string, order: "asc" | "desc", include: string) {
   const terms = phrase.split(/\s+/).filter(Boolean);
   const checks = terms.map((t): ((e: AuditEvent) => boolean) => {
     const m = t.match(/^(-?)(\w+):(.*)$/);
@@ -822,16 +853,16 @@ export function searchAudit(phrase: string, order: "asc" | "desc", include: stri
     const test = ((): ((e: AuditEvent) => boolean) => {
       switch (key) {
         case "actor":
-          return (e) => e.actor === raw;
+          return (e) => e.actor === raw || ownerKey(e.actor ?? "") === canon(raw);
         case "action":
           return (e) => {
             const p = raw.replace(/\.\*$/, "");
             return e.action === p || (e.action ?? "").startsWith(`${p}.`);
           };
         case "repo":
-          return (e) => e.repo === raw || e.repo === `${org.login}/${raw}`;
+          return (e) => e.repo === raw || e.repo === `${o.org.login}/${raw}`;
         case "team":
-          return (e) => e.team === raw || e.team === `${org.login}/${raw}`;
+          return (e) => e.team === raw || e.team === `${o.org.login}/${raw}`;
         case "created": {
           const c = raw.match(/^(>=|<=|>|<)?(\d{4}-\d{2}-\d{2})$/);
           if (!c) return () => true;
@@ -858,7 +889,7 @@ export function searchAudit(phrase: string, order: "asc" | "desc", include: stri
       : include === "all"
         ? () => true
         : (e: AuditEvent) => !e.action!.startsWith("git.");
-  const hits = audit.filter((e) => source(e) && checks.every((c) => c(e)));
+  const hits = o.audit.filter((e) => source(e) && checks.every((c) => c(e)));
   return order === "asc" ? hits : [...hits].reverse();
 }
 
@@ -869,10 +900,27 @@ const publicMembers = new Set(["mira", "devi", "lin"]);
 
 const rename: PendingRename = { login: null, queued_at: null, message: "No rename is queued." };
 
-export const orgDb = {
+export type OrgStore = {
+  org: Schemas["organization-full"];
+  rename: PendingRename;
+  // DELETE /orgs/{org} sets this; GET /orgs/{org} then answers 404 until a reload.
+  deleted: boolean;
+  members: Map<string, Member>;
+  publicMembers: Set<string>;
+  outside: Map<string, string[]>;
+  invitations: OrganizationInvitation[];
+  invitationTeams: Map<number, number[]>;
+  teams: TeamRec[];
+  hooks: Hook[];
+  deliveries: Map<number, Delivery[]>;
+  rulesets: Ruleset[];
+  rulesetHistory: Map<number, RulesetVersion[]>;
+  audit: AuditEvent[];
+};
+
+export const orgDb: OrgStore = {
   org,
   rename,
-  // DELETE /orgs/{org} sets this; GET /orgs/{org} then answers 404 until a reload.
   deleted: false,
   members,
   publicMembers,
@@ -887,13 +935,87 @@ export const orgDb = {
   audit,
 };
 
-export function findOrg(name: string) {
-  return !orgDb.deleted && name.toLowerCase() === org.login.toLowerCase() ? orgDb : undefined;
+// A second organization, outside the seed's: it invited mira@okafor.dev, a verified address
+// of the viewer's, so the viewer holds a pending invitation until they accept it.
+const tidepoolUser = user("tidepool", "Tidepool", "Organization");
+const tidepoolApi = `${API}/orgs/tidepool`;
+const tidepool: OrgStore = {
+  org: {
+    ...org,
+    login: "tidepool",
+    id: tidepoolUser.id,
+    node_id: tidepoolUser.node_id,
+    url: tidepoolApi,
+    repos_url: `${tidepoolApi}/repos`,
+    events_url: `${tidepoolApi}/events`,
+    hooks_url: `${tidepoolApi}/hooks`,
+    issues_url: `${tidepoolApi}/issues`,
+    members_url: `${tidepoolApi}/members{/member}`,
+    public_members_url: `${tidepoolApi}/public_members{/member}`,
+    avatar_url: tidepoolUser.avatar_url,
+    html_url: `${HOST}/tidepool`,
+    description: "Tide tables and coastal sensor data.",
+    name: "Tidepool",
+    blog: null,
+    location: "Accra",
+    is_verified: false,
+    public_repos: 0,
+    followers: 3,
+    total_private_repos: 0,
+    owned_private_repos: 0,
+    two_factor_requirement_enabled: false,
+    billing_email: "billing@tidepool.test",
+    created_at: "2025-08-14T09:00:00Z",
+    updated_at: "2026-09-02T09:00:00Z",
+  },
+  rename: { login: null, queued_at: null, message: "No rename is queued." },
+  deleted: false,
+  members: new Map([
+    ["kofi", { role: "admin", twoFactor: true, joined: ago(480).toISOString() }],
+    ["elena", { role: "member", twoFactor: true, joined: ago(200).toISOString() }],
+  ]),
+  publicMembers: new Set(["kofi"]),
+  outside: new Map(),
+  invitations: [],
+  invitationTeams: new Map(),
+  teams: [],
+  hooks: [],
+  deliveries: new Map(),
+  rulesets: [],
+  rulesetHistory: new Map(),
+  audit: [],
+};
+tidepool.invitations.push(
+  invitation(
+    { login: SELF, email: "mira@okafor.dev" },
+    "direct_member",
+    [],
+    people.get("kofi")!,
+    ago(2),
+    tidepool,
+  ),
+);
+
+const stores = [orgDb, tidepool];
+
+export function findOrg(name: string): OrgStore | undefined {
+  const l = name.toLowerCase();
+  return stores.find((s) => !s.deleted && s.org.login.toLowerCase() === l);
 }
 
-export function orgSimple(): Schemas["organization-simple"] {
-  const { login, id, node_id, url, repos_url, events_url, hooks_url, issues_url } = org;
-  const { members_url, public_members_url, avatar_url, description } = org;
+// Every live organization, for lists and the user directory.
+export function liveOrgs(): OrgStore[] {
+  return stores.filter((s) => !s.deleted);
+}
+
+// The organization a team belongs to.
+export function storeOfTeam(t: TeamRec): OrgStore {
+  return stores.find((s) => s.teams.includes(t)) ?? orgDb;
+}
+
+export function orgSimple(o: OrgStore = orgDb): Schemas["organization-simple"] {
+  const { login, id, node_id, url, repos_url, events_url, hooks_url, issues_url } = o.org;
+  const { members_url, public_members_url, avatar_url, description } = o.org;
   return {
     login,
     id,
@@ -910,24 +1032,25 @@ export function orgSimple(): Schemas["organization-simple"] {
   };
 }
 
-export function teamById(id: number) {
-  return teams.find((t) => t.id === id);
+export function teamById(id: number, o: OrgStore = orgDb) {
+  return o.teams.find((t) => t.id === id);
 }
-export function teamBySlug(slug: string) {
-  return teams.find((t) => t.slug === slug.toLowerCase());
+export function teamBySlug(slug: string, o: OrgStore = orgDb) {
+  return o.teams.find((t) => t.slug === slug.toLowerCase());
 }
 
-function teamUrls(slug: string) {
-  const url = `${API}/orgs/${org.login}/teams/${slug}`;
+function teamUrls(slug: string, owner: string) {
+  const url = `${API}/orgs/${owner}/teams/${slug}`;
   return {
     url,
-    html_url: `${HOST}/orgs/${org.login}/teams/${slug}`,
+    html_url: `${HOST}/orgs/${owner}/teams/${slug}`,
     members_url: `${url}/members{/member}`,
     repositories_url: `${url}/repos`,
   };
 }
 
 function teamSimple(t: TeamRec): NonNullable<Schemas["nullable-team-simple"]> {
+  const o = storeOfTeam(t).org;
   return {
     id: t.id,
     node_id: `T_${sha(`team:${t.slug}`).slice(0, 12)}`,
@@ -938,18 +1061,18 @@ function teamSimple(t: TeamRec): NonNullable<Schemas["nullable-team-simple"]> {
     notification_setting: t.notification_setting,
     permission: t.permission,
     type: "organization",
-    organization_id: org.id,
-    ...teamUrls(t.slug),
+    organization_id: o.id,
+    ...teamUrls(t.slug, o.login),
   };
 }
 
 export function teamView(t: TeamRec): Schemas["team"] {
-  const parent = t.parentId === null ? null : teamById(t.parentId);
+  const parent = t.parentId === null ? null : teamById(t.parentId, storeOfTeam(t));
   return { ...teamSimple(t), parent: parent ? teamSimple(parent) : null };
 }
 
 export function teamFull(t: TeamRec): Schemas["team-full"] {
-  const parent = t.parentId === null ? null : teamById(t.parentId);
+  const parent = t.parentId === null ? null : teamById(t.parentId, storeOfTeam(t));
   return {
     ...teamSimple(t),
     privacy: t.privacy,
@@ -959,7 +1082,7 @@ export function teamFull(t: TeamRec): Schemas["team-full"] {
     repos_count: t.repos.size,
     created_at: t.created_at,
     updated_at: t.updated_at,
-    organization: org,
+    organization: storeOfTeam(t).org,
   };
 }
 
@@ -968,7 +1091,7 @@ export function teamMember(
   role: TeamRole,
   inherited = false,
 ): Schemas["team-member"] {
-  return { ...people.get(login)!, role, inherited };
+  return { ...person(login)!, role, inherited };
 }
 
 // GHES's permission flags for a role, each implying the ones below it.
@@ -1027,7 +1150,8 @@ export function minimalRepo(
 
 export function publicUser(u: SimpleUser): Schemas["public-user"] {
   const p = profileOf(u.login);
-  const owned = db.repos().filter((r) => r.owner.login === u.login && !r.private).length;
+  const key = canon(u.login);
+  const owned = db.repos().filter((r) => ownerKey(r.owner.login) === key && !r.private).length;
   return {
     ...u,
     name: p.name,
@@ -1041,17 +1165,23 @@ export function publicUser(u: SimpleUser): Schemas["public-user"] {
     twitter_username: p.twitter,
     public_repos: owned,
     public_gists: 0,
-    followers: follows.followers(u.login).length,
-    following: follows.following(u.login).length,
+    followers: follows.followers(key).length,
+    following: follows.following(key).length,
     created_at: p.created_at,
     updated_at: "2026-11-01T09:00:00Z",
   };
 }
 
 // The org as GET /users/{username} answers for it.
-export function orgAsUser(): Schemas["public-user"] {
+export function orgAsUser(o: OrgStore = orgDb): Schemas["public-user"] {
+  const { org } = o;
   return {
     ...users.org,
+    id: org.id,
+    node_id: org.node_id,
+    avatar_url: org.avatar_url,
+    url: `${API}/users/${org.login}`,
+    html_url: `${HOST}/${org.login}`,
     login: org.login,
     name: org.name ?? null,
     user_view_type: "public",
@@ -1070,26 +1200,29 @@ export function orgAsUser(): Schemas["public-user"] {
   };
 }
 
-// Repositories a user reaches through the org: owners see all, members through teams.
-export function reachable(login: string): Map<string, RepoPermission> {
+// Repositories a user (by store key) reaches through an org, or through every org they
+// belong to: owners see all, members through the base permission and teams.
+export function reachable(login: string, only?: OrgStore): Map<string, RepoPermission> {
   const out = new Map<string, RepoPermission>();
-  const m = members.get(login);
-  if (!m) {
-    for (const full of outside.get(login) ?? []) out.set(full, "push");
-    return out;
-  }
-  const orgRepos = db.repos().filter((r) => r.owner.login === org.login);
-  const base = asPermission(org.default_repository_permission ?? "read");
-  for (const r of orgRepos) {
-    const key = r.full_name.toLowerCase();
-    if (m.role === "admin") out.set(key, "admin");
-    else if (base && (!r.private || r.visibility === "internal")) out.set(key, base);
-  }
-  for (const t of teams) {
-    if (!t.members.has(login)) continue;
-    for (const [full, p] of t.repos) {
-      const prev = out.get(full);
-      if (!prev || LADDER.indexOf(p) > LADDER.indexOf(prev)) out.set(full, p);
+  for (const o of only ? [only] : liveOrgs()) {
+    const m = o.members.get(login);
+    if (!m) {
+      for (const full of o.outside.get(login) ?? []) out.set(full, "push");
+      continue;
+    }
+    const orgRepos = db.repos().filter((r) => r.owner.login === o.org.login);
+    const base = asPermission(o.org.default_repository_permission ?? "read");
+    for (const r of orgRepos) {
+      const key = r.full_name.toLowerCase();
+      if (m.role === "admin") out.set(key, "admin");
+      else if (base && (!r.private || r.visibility === "internal")) out.set(key, base);
+    }
+    for (const t of o.teams) {
+      if (!t.members.has(login)) continue;
+      for (const [full, p] of t.repos) {
+        const prev = out.get(full);
+        if (!prev || LADDER.indexOf(p) > LADDER.indexOf(prev)) out.set(full, p);
+      }
     }
   }
   return out;

@@ -44,13 +44,13 @@ export function SearchBox() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="text-muted-foreground hover:border-ring bg-background flex h-7 w-full max-w-72 min-w-0 items-center gap-2 rounded-sm border px-2 text-left text-xs"
+        className="text-muted-foreground hover:border-ring bg-background flex h-7 w-7 shrink-0 items-center justify-center gap-2 rounded-sm border text-left text-xs sm:w-full sm:max-w-72 sm:min-w-0 sm:shrink sm:justify-start sm:px-2"
         aria-label="Search or jump to"
         data-testid="search-box"
       >
         <HugeiconsIcon icon={Search01Icon} strokeWidth={2} className="size-3.5 shrink-0" />
-        <span className="flex-1 truncate">Search or jump to…</span>
-        <Kbd>/</Kbd>
+        <span className="hidden flex-1 truncate sm:block">Search or jump to…</span>
+        <Kbd className="hidden sm:inline-flex">/</Kbd>
       </button>
       <CommandDialog
         open={open}

@@ -1,7 +1,9 @@
 import type { Schemas } from "@/api/client";
 import { normalizeRepoName } from "@/areas/repo-admin/domain";
 import { fullRepository, org, repository, users, type Repository, type SimpleUser } from "../world";
+import { codeRepo, forkCode, initCode, templateCode } from "./code-repos";
 import { db } from "./core-db";
+import { gitignores } from "./repo-admin-catalog";
 import { admin } from "./repo-admin-db";
 
 // The repository lifecycle: create, generate from a template, fork, rename, transfer, and
@@ -89,10 +91,19 @@ export function create(input: CreateInput): Schemas["full-repository"] {
       }
     : null;
   db.addRepo(repo);
-  // An empty repository has no default branch until its first push.
-  admin.create(repo, {
-    branches: input.autoInit || input.license || input.gitignore ? ["main"] : [],
-  });
+  // auto_init, a .gitignore, or a license make one initial commit with those files. Without
+  // them the repository is empty: no commits and no branches until the first push.
+  const files: Record<string, string> = {};
+  if (input.autoInit)
+    files["README.md"] = `# ${repo.name}\n${repo.description ? `\n${repo.description}\n` : ""}`;
+  const ignore = gitignores.find((g) => g.name === input.gitignore);
+  if (ignore) files[".gitignore"] = ignore.source;
+  if (input.license) {
+    const year = now.slice(0, 4);
+    files.LICENSE = `${input.license.name}\n\nCopyright (c) ${year} ${input.owner.name ?? input.owner.login}\n`;
+  }
+  initCode(repo, users.mira, files);
+  admin.create(repo, {});
   return full(repo);
 }
 
@@ -114,11 +125,11 @@ export function generate(
   const repo = db.state(owner.login, name)!.repo;
   repo.language = template.language;
   repo.topics = [...(template.topics ?? [])];
-  const source = admin.state(template.owner.login, template.name)!.admin;
-  admin.create(repo, {
-    branches: allBranches ? [...source.branches] : [template.default_branch],
-    template,
-  });
+  repo.default_branch = template.default_branch;
+  const source = codeRepo(template.owner.login, template.name)!.code;
+  const wanted = allBranches ? [...source.branches.keys()] : [template.default_branch];
+  templateCode(template, repo, users.mira, wanted);
+  admin.create(repo, { template });
   return { ...created, template_repository: template };
 }
 
@@ -142,11 +153,10 @@ export function fork(
   repo.license = parent.license;
   repo.default_branch = parent.default_branch;
   db.addRepo(repo);
-  const source = admin.state(parent.owner.login, parent.name)!.admin;
-  admin.create(repo, {
-    branches: defaultBranchOnly ? [parent.default_branch] : [...source.branches],
-    parent,
-  });
+  const source = codeRepo(parent.owner.login, parent.name)!.code;
+  const wanted = defaultBranchOnly ? [parent.default_branch] : [...source.branches.keys()];
+  forkCode(parent, repo, wanted);
+  admin.create(repo, { parent });
   parent.forks_count += 1;
   parent.forks = parent.forks_count;
   return { ...full(repo), parent, source: parent };

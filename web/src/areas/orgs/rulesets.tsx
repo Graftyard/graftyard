@@ -86,6 +86,7 @@ export function RulesetList({ org }: { org: string }) {
     <ul className="divide-y" data-testid="rulesets">
       {data.map((r) => {
         const repos = conditionsOf(r).repository_name?.include ?? [];
+        const rules = r.rules?.length ?? 0;
         return (
           <li key={r.id} className="flex items-center gap-3 px-4 py-2.5" data-ruleset={r.name}>
             <HugeiconsIcon
@@ -102,11 +103,11 @@ export function RulesetList({ org }: { org: string }) {
                 {r.name}
               </Link>
               <p className="text-muted-foreground text-xs">
-                <span className="capitalize">{r.target ?? "branch"}</span> ruleset ·{" "}
-                {r.rules?.length ?? 0} rules ·{" "}
+                <span className="capitalize">{r.target ?? "branch"}</span> ruleset · {rules}{" "}
+                {rules === 1 ? "rule" : "rules"} ·{" "}
                 {repos.includes("~ALL")
                   ? "every repository"
-                  : `${repos.length} repository patterns`}{" "}
+                  : `${repos.length} repository ${repos.length === 1 ? "pattern" : "patterns"}`}{" "}
                 · updated {r.updated_at ? <Ago at={r.updated_at} /> : "never"}
               </p>
             </div>

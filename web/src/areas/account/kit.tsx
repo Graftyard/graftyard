@@ -58,14 +58,22 @@ export function failed(what: string, error: unknown) {
   });
 }
 
+// A field shows one error: the first that still holds.
 const errorsOf = (field: AnyFieldApi) =>
   (field.state.meta.errors as unknown[])
     .filter((e): e is string => typeof e === "string" && e.length > 0)
+    .slice(0, 1)
     .map((message) => ({ message }));
 
-// Clears a server error once the person edits the field again.
+// The rule every account form follows. Editing a field drops its submit-time and server
+// errors, and its change validator says what is still wrong. Leaving a field changes
+// nothing: no blur validation, so an error never vanishes and moves the form under the
+// pointer. Every submit runs every validator again (`formRules`).
+export const formRules = { canSubmitWhenInvalid: true } as const;
+
 export function change(field: AnyFieldApi, value: unknown) {
-  if (field.state.meta.errorMap.onServer) field.setErrorMap({ onServer: undefined });
+  const { onServer, onSubmit } = field.state.meta.errorMap;
+  if (onServer || onSubmit) field.setErrorMap({ onServer: undefined, onSubmit: undefined });
   field.handleChange(value);
 }
 
@@ -94,7 +102,6 @@ export function TextField({
           id={id}
           name={field.name}
           value={field.state.value ?? ""}
-          onBlur={field.handleBlur}
           onChange={(e) => change(field, e.target.value)}
           aria-invalid={invalid || undefined}
           placeholder={props.placeholder}
@@ -106,7 +113,6 @@ export function TextField({
           id={id}
           name={field.name}
           value={field.state.value ?? ""}
-          onBlur={field.handleBlur}
           onChange={(e) => change(field, e.target.value)}
           aria-invalid={invalid || undefined}
           {...props}

@@ -104,18 +104,20 @@ export function Grid<T extends object>({
   );
 }
 
-// A write: no retry, a toast on failure, the reads it changed invalidated after.
-// `onError` lets the caller roll back or map a 422 onto a form.
+// A write: no retry, a toast naming the failed action, the reads it changed invalidated
+// after. `onError` lets the caller roll back or map a 422 onto a form.
 export function useWrite<TVars, TData>({
   run,
   invalidate,
   success,
+  failure,
   onSuccess,
   onError,
 }: {
   run: (vars: TVars) => Promise<TData>;
   invalidate: QueryKey[];
   success?: string | ((data: TData, vars: TVars) => string);
+  failure: string | ((vars: TVars) => string);
   onSuccess?: (data: TData, vars: TVars) => void;
   onError?: (error: unknown, vars: TVars) => boolean | void;
 }) {
@@ -130,7 +132,9 @@ export function useWrite<TVars, TData>({
     onError: (error, vars) => {
       // A handled error (a 422 shown on its field) needs no toast.
       if (onError?.(error, vars) === true) return;
-      toast.error(message(error));
+      toast.error(typeof failure === "function" ? failure(vars) : failure, {
+        description: message(error),
+      });
     },
     onSettled: () =>
       Promise.all(invalidate.map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
@@ -208,7 +212,8 @@ export function showFieldErrors(error: unknown, form: AnyFormApi, fields: Record
   return shown;
 }
 
-// A labelled text input bound to a form field. Editing it clears its server error.
+// A labelled text input bound to a form field. Editing it clears its submit-time and
+// server errors.
 export function TextField({
   field,
   label,
@@ -235,7 +240,10 @@ export function TextField({
     "aria-invalid": errors.length > 0 || undefined,
     onBlur: field.handleBlur,
     onChange: (e: { target: { value: string } }) => {
-      field.setMeta((m) => ({ ...m, errorMap: { ...m.errorMap, onServer: undefined } }));
+      field.setMeta((m) => ({
+        ...m,
+        errorMap: { ...m.errorMap, onSubmit: undefined, onServer: undefined },
+      }));
       field.handleChange(e.target.value);
     },
   };

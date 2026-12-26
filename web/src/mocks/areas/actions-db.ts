@@ -1,8 +1,19 @@
 import type { Schemas } from "@/api/client";
 import type { RelayLine, RelayMessage } from "@/areas/actions/ui-api";
 import { failing } from "../faults";
-import { branchSha, edge, raft, sha, users, web, type Repository, type SimpleUser } from "../world";
+import {
+  branchSha,
+  edge,
+  raft,
+  sha,
+  teamMembers,
+  users,
+  web,
+  type Repository,
+  type SimpleUser,
+} from "../world";
 import { checkRun, db, type CheckRun } from "./core-db";
+import { deploymentsDb } from "./deployments-db";
 import { workflowSpecs, type Ctx, type JobSpec, type WorkflowSpec } from "./actions-workflows";
 
 // Workflow runs, their jobs and logs, artifacts, deployment reviews, and the run engine.
@@ -58,14 +69,28 @@ export type RunRec = {
   approvals: Schemas["environment-approvals"][];
 };
 
-// ---- Environments (owned by the releases area; these ids are what pending deployments name) ----
+// ---- Environments (owned by the releases area; read from its store, so a job waits on the
+// environment's current reviewers and dispatch accepts exactly the environments it lists) ----
 
 type Environment = { id: number; name: string; reviewers: SimpleUser[]; wait_timer: number };
-const ENVIRONMENTS: Environment[] = [
-  { id: 161088068, name: "staging", reviewers: [], wait_timer: 0 },
-  { id: 161088069, name: "production", reviewers: [users.mira, users.devi], wait_timer: 0 },
-];
-export const environments = (full: string) => (full === "graftyard/edge" ? ENVIRONMENTS : []);
+export function environments(full: string): Environment[] {
+  const [owner, name] = full.split("/");
+  const state = deploymentsDb.state(owner, name);
+  return (state?.environments ?? []).map((e) => ({
+    id: e.id,
+    name: e.name,
+    wait_timer: e.wait_timer,
+    reviewers: [
+      ...new Set(
+        e.reviewers.flatMap((r) =>
+          r.type === "User"
+            ? [r.reviewer]
+            : (teamMembers[r.reviewer.slug as keyof typeof teamMembers] ?? []),
+        ),
+      ),
+    ],
+  }));
+}
 
 // ---- Ids ----
 

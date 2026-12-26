@@ -51,8 +51,12 @@ function AuditPage() {
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
   const [text, setText] = useState(search.q ?? "");
   const setQuery = useDebouncedCallback((q: string) => set({ q: q || undefined }), { wait: 300 });
-  // git.* events are only in the git or all sources.
-  const include = search.include ?? (search.action === "git" ? "all" : "web");
+  // git.* events are only in the git or all sources, and every other action only in web or all.
+  const gitAction = search.action === "git";
+  const webAction = Boolean(search.action) && !gitAction;
+  const fits = (i: AuditSearch["include"], action: string | undefined) =>
+    i !== "git" || !action || action === "git";
+  const include = search.include ?? (gitAction ? "all" : "web");
   const filters = { phrase: phraseOf(search), include };
   return (
     <div className="flex flex-col gap-4">
@@ -66,7 +70,10 @@ function AuditPage() {
           size="sm"
           aria-label="Action"
           value={search.action ?? ""}
-          onChange={(e) => set({ action: e.target.value || undefined })}
+          onChange={(e) => {
+            const action = e.target.value || undefined;
+            set({ action, include: fits(search.include, action) ? search.include : undefined });
+          }}
         >
           {ACTIONS.map(([v, label]) => (
             <NativeSelectOption key={v} value={v}>
@@ -78,14 +85,25 @@ function AuditPage() {
           size="sm"
           aria-label="Source"
           value={include}
+          title={
+            gitAction
+              ? "Git actions are only in the Git and All sources."
+              : webAction
+                ? "Only Git actions are in the Git source."
+                : undefined
+          }
           onChange={(e) =>
             set({
               include: e.target.value === "web" ? undefined : (e.target.value as "git" | "all"),
             })
           }
         >
-          <NativeSelectOption value="web">Web events</NativeSelectOption>
-          <NativeSelectOption value="git">Git events</NativeSelectOption>
+          <NativeSelectOption value="web" disabled={gitAction}>
+            {gitAction ? "Web events (no Git actions)" : "Web events"}
+          </NativeSelectOption>
+          <NativeSelectOption value="git" disabled={webAction}>
+            {webAction ? "Git events (Git actions only)" : "Git events"}
+          </NativeSelectOption>
           <NativeSelectOption value="all">All events</NativeSelectOption>
         </NativeSelect>
         <label className="flex flex-col gap-0.5 text-xs">

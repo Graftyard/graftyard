@@ -100,6 +100,7 @@ function AppsTable() {
       }
     },
     invalidate: [KEY],
+    failure: (r) => `Could not unflag ${r.slug}`,
     success: (_, r) => `${r.slug} is no longer an agent app`,
     onSuccess: () => setRemoving(undefined),
   });
@@ -119,69 +120,71 @@ function AppsTable() {
           No Apps are flagged as agents.
         </p>
       ) : (
-        <table className="w-full text-sm" data-testid="agent-apps">
-          <thead className="bg-muted/50 text-muted-foreground text-left text-xs">
-            <tr>
-              <th className="px-4 py-2 font-medium">App</th>
-              <th className="px-4 py-2 font-medium">Kind</th>
-              <th className="px-4 py-2 font-medium">Confine</th>
-              <th className="px-4 py-2 font-medium">Acts as</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {data.map((r) => (
-              <tr key={r.app_id} data-app={r.slug}>
-                <td className="px-4 py-2">
-                  <span className="flex items-center gap-2">
-                    <HugeiconsIcon
-                      icon={Robot01Icon}
-                      strokeWidth={2}
-                      className="text-muted-foreground size-4"
-                    />
-                    <span className="font-medium">{r.slug}</span>
-                    <span className="text-muted-foreground text-xs">#{r.app_id}</span>
-                  </span>
-                </td>
-                <td className="px-4 py-2">
-                  <Badge variant={r.kind === "third_party" ? "outline" : "info-light"} size="sm">
-                    {KINDS[r.kind].label}
-                  </Badge>
-                </td>
-                <td className="px-4 py-2">
-                  {r.confine ? (
-                    <code className="text-xs">{r.confine}</code>
-                  ) : (
-                    <span className="text-muted-foreground">none</span>
-                  )}
-                </td>
-                <td className="px-4 py-2">
-                  <StateBadge tone={actor(r) === "Agent" ? "warning-light" : "outline"}>
-                    {actor(r)}
-                  </StateBadge>
-                </td>
-                <td className="px-4 py-2 text-right whitespace-nowrap">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={`Edit ${r.slug}`}
-                    onClick={() => setEditing(r)}
-                  >
-                    <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={2} />
-                  </Button>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={`Unflag ${r.slug}`}
-                    onClick={() => setRemoving(r)}
-                  >
-                    <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
-                  </Button>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm" data-testid="agent-apps">
+            <thead className="bg-muted/50 text-muted-foreground text-left text-xs">
+              <tr>
+                <th className="px-4 py-2 font-medium">App</th>
+                <th className="px-4 py-2 font-medium">Kind</th>
+                <th className="px-4 py-2 font-medium">Confine</th>
+                <th className="px-4 py-2 font-medium">Acts as</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y">
+              {data.map((r) => (
+                <tr key={r.app_id} data-app={r.slug}>
+                  <td className="px-4 py-2">
+                    <span className="flex items-center gap-2">
+                      <HugeiconsIcon
+                        icon={Robot01Icon}
+                        strokeWidth={2}
+                        className="text-muted-foreground size-4"
+                      />
+                      <span className="font-medium">{r.slug}</span>
+                      <span className="text-muted-foreground text-xs">#{r.app_id}</span>
+                    </span>
+                  </td>
+                  <td className="px-4 py-2">
+                    <Badge variant={r.kind === "third_party" ? "outline" : "info-light"} size="sm">
+                      {KINDS[r.kind].label}
+                    </Badge>
+                  </td>
+                  <td className="px-4 py-2">
+                    {r.confine ? (
+                      <code className="text-xs">{r.confine}</code>
+                    ) : (
+                      <span className="text-muted-foreground">none</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2">
+                    <StateBadge tone={actor(r) === "Agent" ? "warning-light" : "outline"}>
+                      {actor(r)}
+                    </StateBadge>
+                  </td>
+                  <td className="px-4 py-2 text-right whitespace-nowrap">
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`Edit ${r.slug}`}
+                      onClick={() => setEditing(r)}
+                    >
+                      <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={2} />
+                    </Button>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`Unflag ${r.slug}`}
+                      onClick={() => setRemoving(r)}
+                    >
+                      <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <Alert variant="info" className="m-3 w-auto">
         <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} />
@@ -265,6 +268,7 @@ function AppForm({
       return send(Promise.resolve({ data, error, response }));
     },
     invalidate: [KEY],
+    failure: "Could not save the agent app",
     success: (r) => `${r.slug} saved as ${KINDS[r.kind].label}`,
     onSuccess: (r) => {
       queryClient.setQueryData(KEY, (old) => [

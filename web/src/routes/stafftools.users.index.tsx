@@ -211,6 +211,7 @@ function CreateUser({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
     run: (body: { login: string; email?: string; suspended: boolean }) =>
       send(api.POST("/admin/users", { body })),
     invalidate: [staffUsersQuery().queryKey],
+    failure: (b) => `Could not create ${b.login}`,
     success: (u) => `Created ${u.login}. An invitation went to their email.`,
     onSuccess: (u) => {
       onOpenChange(false);
@@ -243,6 +244,7 @@ function CreateUser({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
         <form
           id="create-user"
           className="flex flex-col gap-3"
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
             void form.handleSubmit();
@@ -265,7 +267,7 @@ function CreateUser({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
             name="email"
             validators={{
               onSubmit: ({ value }) =>
-                value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)
+                value.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value.trim())
                   ? "That is not an email address."
                   : undefined,
             }}

@@ -95,6 +95,9 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const u = findUser(params.username);
     if (!u) return response.untyped(notFound());
+    if (u.deleted) {
+      return response.untyped(refuse(403, "A deleted user cannot be a site administrator."));
+    }
     if (u.suspended_at) {
       return response.untyped(refuse(403, "A suspended user cannot be a site administrator."));
     }
@@ -121,6 +124,7 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const u = findUser(params.username);
     if (!u) return response.untyped(notFound());
+    if (u.deleted) return response.untyped(refuse(403, "A deleted user cannot be suspended."));
     // GHES: any account except a site administrator may be suspended.
     if (u.site_admin) {
       return response.untyped(
@@ -148,6 +152,10 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const u = findUser(params.username);
     if (!u) return response.untyped(notFound());
+    if (u.deleted) return response.untyped(refuse(403, "A deleted user cannot be impersonated."));
+    if (u.suspended_at) {
+      return response.untyped(refuse(403, "A suspended user cannot be impersonated."));
+    }
     const { scopes } = await request.json();
     if (!scopes?.length) {
       return response.untyped(unprocessable("OauthAccess", "scopes", "missing_field"));
@@ -184,7 +192,7 @@ export const handlers = [
     }
     const admin = findUser(body.admin ?? "");
     if (!admin) return response.untyped(unprocessable("Organization", "admin", "invalid"));
-    if (admin.suspended_at)
+    if (admin.suspended_at || admin.deleted)
       return response.untyped(unprocessable("Organization", "admin", "invalid"));
     return response(201).json(
       createOrg(login, admin.login, body.profile_name?.trim() || undefined),

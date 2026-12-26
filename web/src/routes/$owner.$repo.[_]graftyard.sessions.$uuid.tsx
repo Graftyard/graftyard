@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -40,6 +40,24 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 
 export const Route = createFileRoute("/$owner/$repo/_graftyard/sessions/$uuid")({
+  beforeLoad: async ({ context, params }) => {
+    // A 404 is the one not-found state; any other failure falls through to the page,
+    // whose regions show their own errors.
+    const r = { owner: params.owner, repo: params.repo, id: params.uuid };
+    await context.queryClient.ensureQueryData(taskQuery(r)).catch((e: unknown) => {
+      if (e instanceof GraftyardError && e.status === 404) throw notFound();
+    });
+  },
+  notFoundComponent: () => (
+    <Empty className="border" data-session-missing>
+      <EmptyHeader>
+        <EmptyTitle>No such agent session</EmptyTitle>
+        <EmptyDescription>
+          This repository has no agent task with that id. Its sessions are listed on the Agents tab.
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  ),
   loader: ({ context, params }) => {
     const r = { owner: params.owner, repo: params.repo, id: params.uuid };
     void context.queryClient.prefetchQuery(taskQuery(r));
@@ -134,7 +152,17 @@ function SessionLogView() {
   if (log.isPending) return <Skeleton className="h-64" />;
   if (log.isError) {
     if (log.error instanceof GraftyardError && log.error.status === 404) {
-      return (
+      return finished && FINAL_STATES.has(finished) ? (
+        <Empty className="border" data-log-missing>
+          <EmptyHeader>
+            <EmptyTitle>No session log was pushed for this task.</EmptyTitle>
+            <EmptyDescription>
+              graftyard-workspace pushes the session log when the run ends, after secret scanning
+              and redaction. This run ended without one.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
         <Empty className="border" data-log-missing>
           <EmptyHeader>
             <EmptyTitle>The log has not been pushed yet.</EmptyTitle>
@@ -173,7 +201,7 @@ function SessionLogView() {
           <CodeBlockExpandButton />
         </CodeBlock>
       ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="flex min-w-0 flex-col gap-4">
             <Panel title="Plan">
               <MarkdownBody text={data.plan} />
@@ -182,7 +210,7 @@ function SessionLogView() {
               <Steps steps={data.steps} />
             </Panel>
           </div>
-          <aside className="flex flex-col gap-4">
+          <aside className="flex min-w-0 flex-col gap-4">
             <Panel title="Harness">
               <dl className="grid grid-cols-[5rem_1fr] gap-y-1 text-sm" data-harness>
                 <dt className="text-muted-foreground">Name</dt>

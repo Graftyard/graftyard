@@ -18,6 +18,7 @@ import {
   failed,
   FieldErrors,
   formatDate,
+  formRules,
   OneTimeSecret,
   SubmitButton,
   TextField,
@@ -337,6 +338,7 @@ function FineGrainedForm({ onCreated }: { onCreated: (t: IssuedToken) => void })
   const { data: repos } = useSuspenseQuery(userReposQuery());
   const create = useCreate(onCreated);
   const form = useForm({
+    ...formRules,
     defaultValues: {
       name: "",
       description: "",
@@ -547,6 +549,7 @@ function FineGrainedForm({ onCreated }: { onCreated: (t: IssuedToken) => void })
 function ClassicForm({ onCreated }: { onCreated: (t: IssuedToken) => void }) {
   const create = useCreate(onCreated);
   const form = useForm({
+    ...formRules,
     defaultValues: {
       note: "",
       expiry: "30" as ExpiryChoice,

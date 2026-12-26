@@ -24,8 +24,10 @@ import { FileDiff } from "@/components/diff";
 import { Ago, UserAvatar } from "@/components/github";
 import { Panel } from "@/components/panel";
 import { Region } from "@/components/region";
+import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -45,14 +47,39 @@ export const Route = createFileRoute("/$owner/$repo/commit/$sha")({
 
 function CommitPage() {
   return (
+    <Region name="this commit" fallback={<Skeleton className="h-28" />}>
+      <CommitBody />
+    </Region>
+  );
+}
+
+function CommitBody() {
+  const { owner, repo, sha } = Route.useParams();
+  const { data: c } = useSuspenseQuery(commitQuery({ owner, repo, ref: sha }));
+  if (!c) {
+    return (
+      <Empty className="border py-12" data-testid="commit-missing">
+        <EmptyHeader>
+          <EmptyTitle>Commit not found</EmptyTitle>
+          <EmptyDescription>
+            No commit in {owner}/{repo} matches <code className="font-mono">{sha}</code>.{" "}
+            <Link
+              to="/$owner/$repo"
+              params={{ owner, repo }}
+              className="text-primary hover:underline"
+            >
+              Go to the repository
+            </Link>
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
+  return (
     <div className="flex flex-col gap-4">
-      <Region name="this commit" fallback={<Skeleton className="h-28" />}>
-        <CommitHeader />
-      </Region>
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <Region name="files" rows={10}>
-          <Files />
-        </Region>
+      <CommitHeader c={c} />
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <Files c={c} />
         <div className="flex flex-col gap-4 lg:sticky lg:top-4">
           <Region name="statuses" rows={3}>
             <Statuses />
@@ -66,9 +93,8 @@ function CommitPage() {
   );
 }
 
-function CommitHeader() {
-  const { owner, repo, sha } = Route.useParams();
-  const { data: c } = useSuspenseQuery(commitQuery({ owner, repo, ref: sha }));
+function CommitHeader({ c }: { c: Schemas["commit"] }) {
+  const { owner, repo } = Route.useParams();
   const [title, ...rest] = c.commit.message.split("\n");
   const body = rest.join("\n").trim();
   const author =
@@ -85,6 +111,7 @@ function CommitHeader() {
           <Button
             size="sm"
             variant="outline"
+            nativeButton={false}
             render={<Link to="/$owner/$repo/tree/$" params={{ owner, repo, _splat: c.sha }} />}
           >
             <HugeiconsIcon icon={CodeIcon} strokeWidth={2} data-icon="inline-start" />
@@ -139,12 +166,11 @@ function CommitHeader() {
   );
 }
 
-function Files() {
-  const { owner, repo, sha } = Route.useParams();
-  const { data: c } = useSuspenseQuery(commitQuery({ owner, repo, ref: sha }));
+function Files({ c }: { c: Schemas["commit"] }) {
+  const { owner, repo } = Route.useParams();
   const files = c.files ?? [];
   return (
-    <section className="flex flex-col gap-3" data-testid="commit-files">
+    <section className="flex min-w-0 flex-col gap-3" data-testid="commit-files">
       <p className="text-sm">
         Showing{" "}
         <strong>
@@ -259,6 +285,7 @@ type StatusState = "error" | "failure" | "pending" | "success";
 function AddStatus({ onDone }: { onDone: () => void }) {
   const { owner, repo, sha } = Route.useParams();
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
+  const [failure, setFailure] = useState<string>();
   const key = combinedStatusQuery({ owner, repo, ref: sha }).queryKey;
   const post = useMutation({
     mutationFn: (v: {
@@ -295,7 +322,7 @@ function AddStatus({ onDone }: { onDone: () => void }) {
     onError: (e, _v, ctx) => {
       if (ctx?.previous) queryClient.setQueryData(key, ctx.previous);
       setServerErrors(e instanceof WriteError ? e.fields : {});
-      toast.error(`Could not add the status: ${errorText(e)}`);
+      setFailure(errorText(e));
     },
     onSuccess: (s) => {
       toast.success(`Reported ${s.context} as ${s.state}`);
@@ -318,6 +345,7 @@ function AddStatus({ onDone }: { onDone: () => void }) {
     },
     onSubmit: ({ value }) => {
       setServerErrors({});
+      setFailure(undefined);
       return post.mutateAsync({ ...value, context: value.context.trim() }).catch(() => {});
     },
   });
@@ -400,6 +428,12 @@ function AddStatus({ onDone }: { onDone: () => void }) {
       </form.Field>
       {serverErrors.sha && (
         <p className="text-destructive text-xs">This commit is not in the repository.</p>
+      )}
+      {failure && Object.keys(serverErrors).length === 0 && (
+        <Alert variant="destructive" data-testid="status-failure">
+          <AlertTitle>Status not reported</AlertTitle>
+          <AlertDescription>{failure}. The commit's statuses are unchanged.</AlertDescription>
+        </Alert>
       )}
       <form.Subscribe selector={(s) => s.isSubmitting}>
         {(submitting) => (

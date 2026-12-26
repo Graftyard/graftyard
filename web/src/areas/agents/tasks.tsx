@@ -237,9 +237,11 @@ export function TaskGrid({ filters, ...r }: Repo & { filters: TaskFilters }) {
       }
       tableLayout={{ dense: true, headerBackground: true, width: "auto" }}
     >
-      <DataGridContainer className="border-0" data-testid="task-grid">
-        <DataGridTable />
-      </DataGridContainer>
+      <div className="overflow-x-auto">
+        <DataGridContainer className="w-max min-w-full border-0" data-testid="task-grid">
+          <DataGridTable />
+        </DataGridContainer>
+      </div>
     </DataGrid>
   );
 }

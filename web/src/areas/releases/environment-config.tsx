@@ -19,7 +19,7 @@ import { Field, FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { errorText, send, serverError, WriteError } from "./api";
+import { editClearsSubmitErrors, errorText, send, serverError, WriteError } from "./api";
 import {
   branchPoliciesQuery,
   environmentQuery,
@@ -136,6 +136,7 @@ function PolicyForm({ policy, onDone, ...env }: Env & { policy?: Policy; onDone?
   const queryClient = useQueryClient();
   const key = branchPoliciesQuery(env).queryKey;
   const form = useForm({
+    listeners: editClearsSubmitErrors,
     defaultValues: {
       name: policy?.name ?? "",
       type: (policy?.type ?? "branch") as "branch" | "tag",
@@ -326,6 +327,7 @@ function SecretForm({
   const queryClient = useQueryClient();
   const key = envSecretsQuery(env).queryKey;
   const form = useForm({
+    listeners: editClearsSubmitErrors,
     defaultValues: { name: existing ?? "", value: "" },
     onSubmit: async ({ value, formApi }) => {
       const name = value.name.trim().toUpperCase();
@@ -504,6 +506,7 @@ function VariableForm({
   const queryClient = useQueryClient();
   const key = envVariablesQuery(env).queryKey;
   const form = useForm({
+    listeners: editClearsSubmitErrors,
     defaultValues: { name: existing?.name ?? "", value: existing?.value ?? "" },
     onSubmit: async ({ value, formApi }) => {
       const name = value.name.trim().toUpperCase();

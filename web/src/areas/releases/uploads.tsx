@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Cancel01Icon, CloudUploadIcon, Refresh01Icon } from "@hugeicons/core-free-icons";
@@ -21,11 +21,25 @@ export type Upload =
   | { id: string; file: File; phase: "sending"; progress: number }
   | { id: string; file: File; phase: "failed"; error: string };
 
-export function useAssetUploads(repo: Repo) {
+// Files a create could not upload, kept for the release's edit page, which mounts a new form.
+const handedOff = new Map<number, Upload[]>();
+
+export function useAssetUploads(repo: Repo, releaseId?: number) {
   const queryClient = useQueryClient();
-  const [items, setItems] = useState<Upload[]>([]);
+  const [items, setItems] = useState<Upload[]>(
+    () => (releaseId !== undefined && handedOff.get(releaseId)) || [],
+  );
+  useEffect(() => {
+    if (releaseId !== undefined) handedOff.delete(releaseId);
+  }, [releaseId]);
+  // Mirrors `items` at once, so a hand-off right after a failed upload sees the failure.
+  const itemsRef = useRef(items);
+  const update = (fn: (list: Upload[]) => Upload[]) => {
+    itemsRef.current = fn(itemsRef.current);
+    setItems(itemsRef.current);
+  };
   const patch = (id: string, next: Upload) =>
-    setItems((list) => list.map((u) => (u.id === id ? next : u)));
+    update((list) => list.map((u) => (u.id === id ? next : u)));
 
   // Sends one file and reports whether it landed. Never retried: the user retries a row.
   const send1 = useCallback(
@@ -43,7 +57,7 @@ export function useAssetUploads(repo: Repo) {
             ),
           }),
         );
-        setItems((list) => list.filter((x) => x.id !== u.id));
+        update((list) => list.filter((x) => x.id !== u.id));
         void queryClient.invalidateQueries({ queryKey: releasesKey(repo) });
         return true;
       } catch (e) {
@@ -63,7 +77,7 @@ export function useAssetUploads(repo: Repo) {
     const added: Upload[] = files.flatMap((f) =>
       f.file instanceof File ? [{ id: f.id, file: f.file, phase: "queued" as const }] : [],
     );
-    setItems((list) => [...list, ...added]);
+    update((list) => [...list, ...added]);
     return added;
   };
 
@@ -81,7 +95,9 @@ export function useAssetUploads(repo: Repo) {
     add,
     send: send1,
     sendAll,
-    remove: (id: string) => setItems((list) => list.filter((u) => u.id !== id)),
+    remove: (id: string) => update((list) => list.filter((u) => u.id !== id)),
+    // Keeps the files still here for the form that edits `toRelease` next.
+    handOff: (toRelease: number) => handedOff.set(toRelease, itemsRef.current),
     busy: items.some((u) => u.phase === "sending"),
   };
 }

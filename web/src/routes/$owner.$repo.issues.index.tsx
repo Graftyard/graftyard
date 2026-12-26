@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { use, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useLiveSuspenseQuery } from "@tanstack/react-db";
@@ -33,7 +33,7 @@ import {
 import { LabelDot } from "@/areas/issues/pickers";
 import { assigneesQuery, labelsQuery, milestonesQuery } from "@/areas/issues/queries";
 import { Ago, LabelBadge, StateIcon, UserAvatar } from "@/components/github";
-import { Region } from "@/components/region";
+import { Region, RegionSkeleton } from "@/components/region";
 import { Frame, FrameHeader, FramePanel } from "@/components/reui/frame";
 import {
   createFilterQuery,
@@ -105,18 +105,21 @@ function IssuesPage() {
       <Region name="issue filters" fallback={<div className="h-8" />}>
         <FilterBar />
       </Region>
+      {/* The pinned cards and the list read one collection, so one boundary owns its errors. */}
       <Region
-        name="pinned issues"
-        fallback={null}
+        name="issues"
+        fallback={
+          <Frame spacing="sm" dense>
+            <RegionSkeleton rows={8} />
+          </Frame>
+        }
         onRetry={() => issuesCollection(params).reload()}
       >
         <Pinned />
-      </Region>
-      <Frame spacing="sm" dense>
-        <Region name="issues" rows={8} onRetry={() => issuesCollection(params).reload()}>
+        <Frame spacing="sm" dense>
           <IssueList />
-        </Region>
-      </Frame>
+        </Frame>
+      </Region>
     </div>
   );
 }
@@ -125,12 +128,18 @@ function IssuesPage() {
 function SearchBox() {
   const { q = "" } = Route.useSearch();
   const navigate = Route.useNavigate();
+  // The box keeps what is typed; a `q` it did not send (a tab link, back and forward)
+  // replaces it.
+  const [box, setBox] = useState({ q, text: q, sent: q });
+  if (box.q !== q) setBox(q === box.sent ? { ...box, q } : { q, text: q, sent: q });
   const setQ = useDebouncedCallback(
-    (value: string) =>
+    (value: string) => {
+      setBox((b) => ({ ...b, sent: value }));
       void navigate({
         search: (prev) => ({ ...prev, q: value || undefined, page: undefined }),
         replace: true,
-      }),
+      });
+    },
     { wait: 200 },
   );
   return (
@@ -145,8 +154,11 @@ function SearchBox() {
         aria-label="Search issues"
         placeholder="Search by title or #number"
         className="rounded-sm pl-8"
-        defaultValue={q}
-        onChange={(e) => setQ(e.target.value)}
+        value={box.q === q ? box.text : q}
+        onChange={(e) => {
+          setBox((b) => ({ ...b, text: e.target.value }));
+          setQ(e.target.value);
+        }}
       />
     </label>
   );
@@ -313,11 +325,19 @@ function SortMenu() {
   );
 }
 
+// The repository's issues collection. Try again re-renders before the reload lands, while
+// the collection still reports the failed load, so a reload in flight suspends instead.
+function useIssues(params: { owner: string; repo: string }) {
+  const issues = issuesCollection(params);
+  if (issues.health.reloading) use(issues.reload());
+  return issues;
+}
+
 // ---- Pinned issues, from this browser's pins ----
 
 function Pinned() {
   const params = Route.useParams();
-  const issues = issuesCollection(params);
+  const issues = useIssues(params);
   const { data: pins } = useLiveSuspenseQuery({
     query: (q) => q.from({ p: pinnedCollection() }).orderBy(({ p }) => p.pinnedAt, "asc"),
   });
@@ -360,7 +380,7 @@ function IssueList() {
   const { filters, q = "", page = 1 } = search;
   const state = stateOf(filters);
   const { by, dir } = sortKey(search.sort);
-  const issues = issuesCollection(params);
+  const issues = useIssues(params);
   // The live query applies every rule but state and sorts; state splits it into the
   // open and closed counts and the shown rows.
   const { data } = useLiveSuspenseQuery({
@@ -402,12 +422,20 @@ function IssueList() {
       <FramePanel className="rounded-t-none p-0">
         {rows.length === 0 ? (
           <div className="px-4 py-10 text-center text-sm" data-testid="issues-empty">
-            <p className="font-semibold">No results matched your search.</p>
-            <p className="text-muted-foreground mt-1">
-              {filtered
-                ? "Try removing a filter or changing the search."
-                : "There are no issues here yet."}
-            </p>
+            {filtered ? (
+              <>
+                <p className="font-semibold">No results matched your search.</p>
+                <p className="text-muted-foreground mt-1">
+                  Try removing a filter or changing the search.
+                </p>
+              </>
+            ) : (
+              <p className="font-semibold">
+                {data.length === 0
+                  ? "There are no issues here yet."
+                  : `There are no ${state === "closed" ? "closed" : "open"} issues.`}
+              </p>
+            )}
           </div>
         ) : (
           <ul className="divide-y" data-testid="issue-list">

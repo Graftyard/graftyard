@@ -27,7 +27,9 @@ const VERDICT: Record<string, { label: string; tone: string }> = {
 function PullSidebar(props: Props) {
   const pull = { owner: props.owner, repo: props.repo, number: props.number };
   const { data: pr } = useSuspenseQuery(pullQuery(pull));
-  const { data: reviews } = useSuspenseQuery(reviewsQuery(pull));
+  // A failed reviews read costs the verdicts only, not the sidebar.
+  const reviewsQ = useQuery(reviewsQuery(pull));
+  const reviews = reviewsQ.data ?? [];
   const [opened, setOpened] = useState({ reviewers: false, assignees: false, labels: false });
   const opener = (key: keyof typeof opened) => (open: boolean) => {
     if (open) setOpened((o) => (o[key] ? o : { ...o, [key]: true }));
@@ -88,6 +90,14 @@ function PullSidebar(props: Props) {
           request.mutate(x.kind === "user" ? { add: on, user: x.user } : { add: on, team: x.team })
         }
       >
+        {reviewsQ.isError && (
+          <p className="text-destructive text-xs" role="alert">
+            Could not load reviews.{" "}
+            <button type="button" className="underline" onClick={() => void reviewsQ.refetch()}>
+              Try again
+            </button>
+          </p>
+        )}
         {reviewerLogins.size === 0 && requested.teams.length === 0 ? (
           <p className="text-muted-foreground text-xs">No reviews requested.</p>
         ) : (

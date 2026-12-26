@@ -56,20 +56,22 @@ Rules for an area:
 
 ## Areas
 
-| Area         | Pages                                                                                                                                                                                                                               |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core`       | Repository list, repository header and About                                                                                                                                                                                        |
-| `code`       | Overview file tree and README, tree, blob with edit and delete, blame, commits, commit, branches, tags, Insights (pulse, contributors, commits, code frequency, punch card, traffic), clone menu                                    |
-| `issues`     | Issue list with filters, new issue, issue page (edit, close, lock, pin, reactions, timeline, sidebar), labels, milestones                                                                                                           |
-| `pulls`      | Pull request list, compare and create, pull request page (conversation, commits, checks, files with review comments and a virtualized diff), reviews, merge box, auto-merge                                                         |
-| `actions`    | Runs, workflows and dispatch, run page with job graph and deployment review, job log streamed over a mocked `LogRelay` socket with the saved-log fallback, Actions settings, secrets, variables, runners, caches, org runner groups |
-| `releases`   | Releases with asset upload, deployments, environments with protection rules, secrets, and variables                                                                                                                                 |
-| `repo-admin` | Repository settings (general, access, branch protection, rulesets and insights, autolinks, webhooks and deliveries, deploy keys, installations), new repository, fork                                                               |
-| `orgs`       | Profiles, organization overview, repositories, teams, people, organization settings                                                                                                                                                 |
-| `account`    | The viewer's settings (profile, emails, keys, tokens, two-factor, sessions, applications, developer settings, GitHub Apps, notifications), sign-in, device code, OAuth consent, App installation                                    |
-| `activity`   | Notifications inbox, search, command palette, watch and star, stargazers and watchers, home feed, rate limit                                                                                                                        |
-| `admin`      | Site admin (overview, users, organizations, repositories, migrations, agent Apps, release log)                                                                                                                                      |
-| `agents`     | Agents tab (tasks, leases, activity feed), session log page, trust view, repository and organization agent settings, MCP grants, and agent widgets on PRs, issues, and home                                                         |
+| Area         | Pages                                                                                                                                                                                                            |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core`       | Repository list, repository header and About                                                                                                                                                                     |
+| `code`       | Overview file tree and README, tree, blob with edit and delete, blame, commits, commit, branches, tags, Insights (pulse, contributors, commits, code frequency, punch card), clone menu                          |
+| `issues`     | Issue list with filters, new issue, issue page (edit, close, lock, pin, reactions, timeline, sidebar), labels, milestones                                                                                        |
+| `pulls`      | Pull request list, compare and create, pull request page (conversation, commits, checks, files with review comments and a virtualized diff), reviews, merge box                                                  |
+| `actions`    | Runs, workflows and dispatch, run page with job graph and deployment review, job log streamed over a mocked `LogRelay` socket with the saved-log fallback, Actions settings, secrets, variables, runners, caches |
+| `releases`   | Releases with asset upload, deployments, environments with protection rules, secrets, and variables                                                                                                              |
+| `repo-admin` | Repository settings (general, access, branch protection, rulesets and insights, autolinks, webhooks and deliveries, deploy keys, installations), new repository, fork                                            |
+| `orgs`       | Profiles, organization overview, repositories, teams, people, organization settings                                                                                                                              |
+| `account`    | The viewer's settings (profile, emails, keys, tokens, two-factor, sessions, applications, developer settings, GitHub Apps, notifications), sign-in, device code, OAuth consent, App installation                 |
+| `activity`   | Notifications inbox, search, command palette, watch and star, stargazers and watchers, home feed, rate limit                                                                                                     |
+| `admin`      | Site admin (overview, users, organizations, repositories, migrations, agent Apps, release log)                                                                                                                   |
+| `agents`     | Agents tab (tasks, leases, activity feed), session log page, trust view, repository and organization agent settings, MCP grants, and agent widgets on PRs, issues, and home                                      |
+
+Insights Traffic, org runner groups, and a pull request's auto-merge and viewed files are dropped on purpose (F62 in `design/SHARED.md`, "How the edge serves it"; `decisions/DECISIONS.md`). Do not build them back.
 
 ## Mocks
 

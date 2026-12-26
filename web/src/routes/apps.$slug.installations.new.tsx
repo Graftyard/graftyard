@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { ApiError } from "@/api/client";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { CheckmarkCircle02Icon, PlugSocketIcon } from "@hugeicons/core-free-icons";
 import { userOrgsQuery, userQuery, userReposQuery } from "@/areas/core/queries";
@@ -22,8 +23,14 @@ export const Route = createFileRoute("/apps/$slug/installations/new")({
   validateSearch: (s: Record<string, unknown>): { account?: string } => ({
     account: typeof s.account === "string" && s.account ? s.account : undefined,
   }),
-  loader: ({ context: { queryClient }, params }) => {
-    void queryClient.prefetchQuery(appQuery(params.slug));
+  // An App that does not exist is the not-found page; any other failure falls through to
+  // the page, whose region shows it with a retry.
+  beforeLoad: async ({ context: { queryClient }, params }) => {
+    await queryClient.ensureQueryData(appQuery(params.slug)).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) throw notFound();
+    });
+  },
+  loader: ({ context: { queryClient } }) => {
     void queryClient.prefetchQuery(installationsQuery());
     void queryClient.prefetchQuery(userReposQuery());
   },

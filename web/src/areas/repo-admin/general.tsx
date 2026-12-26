@@ -677,11 +677,18 @@ function VisibilityDialog({
   ownerType,
   ...p
 }: DialogProps & { current: Visibility; ownerType: string }) {
-  const [choice, setChoice] = useState<Visibility>(current === "public" ? "private" : "public");
-  const patch = useRepoPatch(p.params, "Visibility not changed");
   const options = VISIBILITIES.filter(
     (v) => v !== current && (v !== "internal" || ownerType === "Organization"),
   );
+  const preferred = current === "public" ? "private" : "public";
+  const [choice, setChoice] = useState<Visibility>(preferred);
+  // The dialog stays mounted, so each opening picks a visibility other than the current one.
+  const [wasOpen, setWasOpen] = useState(p.open);
+  if (p.open !== wasOpen) {
+    setWasOpen(p.open);
+    if (p.open) setChoice(preferred);
+  }
+  const patch = useRepoPatch(p.params, "Visibility not changed");
   return (
     <TypedConfirm
       {...p}

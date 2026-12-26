@@ -4,6 +4,7 @@ import {
   branchesQuery,
   checkNamesQuery,
   protectionRulesQuery,
+  repoTeamsQuery,
   usersQuery,
 } from "@/areas/repo-admin/queries";
 import { PageHeader, Panel } from "@/components/panel";
@@ -16,6 +17,7 @@ export const Route = createFileRoute("/$owner/$repo/settings/branches/$pattern")
     void queryClient.prefetchQuery(branchesQuery(params));
     void queryClient.prefetchQuery(checkNamesQuery(params));
     void queryClient.prefetchQuery(usersQuery());
+    void queryClient.prefetchQuery(repoTeamsQuery(params));
   },
   component: ProtectionRulePage,
 });

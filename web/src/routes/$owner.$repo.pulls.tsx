@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useDebouncedCallback } from "@tanstack/react-pacer";
@@ -84,9 +85,18 @@ function PullsPage() {
 function SearchBox() {
   const { q = "" } = Route.useSearch();
   const navigate = Route.useNavigate();
+  const [text, setText] = useState(q);
+  // `sent` is the last value this box wrote to the URL; any other `q` (Clear filters, a
+  // link, back) replaces what the box shows.
+  const sent = useRef(q);
+  useEffect(() => {
+    if (q !== sent.current) setText((sent.current = q));
+  }, [q]);
   const update = useDebouncedCallback(
-    (value: string) =>
-      navigate({ search: (prev) => ({ ...prev, q: value || undefined }), replace: true }),
+    (value: string) => {
+      sent.current = value;
+      void navigate({ search: (prev) => ({ ...prev, q: value || undefined }), replace: true });
+    },
     { wait: 250 },
   );
   return (
@@ -101,8 +111,11 @@ function SearchBox() {
         aria-label="Filter pull requests"
         placeholder="Filter by title, #number, or branch"
         className="rounded-sm pl-8"
-        defaultValue={q}
-        onChange={(e) => update(e.target.value)}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          update(e.target.value);
+        }}
       />
     </label>
   );

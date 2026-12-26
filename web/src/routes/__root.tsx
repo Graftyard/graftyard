@@ -7,6 +7,7 @@ import {
   Scripts,
   ScriptOnce,
   createRootRouteWithContext,
+  useMatches,
 } from "@tanstack/react-router";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Moon02Icon, Sun03Icon } from "@hugeicons/core-free-icons";
@@ -60,7 +61,14 @@ function RootDocument({ children }: { children: React.ReactNode }) {
   );
 }
 
+// Pages for a visitor who is not signed in get a top bar without search, notifications or
+// the user menu.
+const SIGNED_OUT_PAGES = new Set<string>(["/login/", "/signup", "/login/reset", "/login/verify"]);
+
 function AppShell() {
+  const signedOutPage = useMatches({
+    select: (matches) => matches.some((m) => SIGNED_OUT_PAGES.has(m.routeId)),
+  });
   return (
     <>
       <header className="bg-card border-b">
@@ -69,23 +77,34 @@ function AppShell() {
             <Logo />
             Graftyard
           </Link>
-          {/* The shell prerender has no API, so everything that reads it renders only in the browser. */}
-          <ClientOnly>
-            <div className="flex min-w-0 flex-1 items-center gap-1">
-              <Slot name="topbar" props={{}} bare />
+          {signedOutPage ? (
+            <div className="ml-auto flex items-center gap-1">
+              <ClientOnly>
+                <MockPanel />
+              </ClientOnly>
+              <ThemeToggle />
             </div>
-          </ClientOnly>
-          <div className="flex items-center gap-1">
-            <ClientOnly>
-              <MockPanel />
-            </ClientOnly>
-            <ThemeToggle />
-            <ClientOnly fallback={<Skeleton className="size-6 rounded-sm" />}>
-              <Region name="user" fallback={<Skeleton className="size-6 rounded-sm" />}>
-                <UserMenu />
-              </Region>
-            </ClientOnly>
-          </div>
+          ) : (
+            <>
+              {/* The shell prerender has no API, so everything that reads it renders only in the browser. */}
+              <ClientOnly>
+                <div className="flex min-w-0 flex-1 items-center gap-1">
+                  <Slot name="topbar" props={{}} bare />
+                </div>
+              </ClientOnly>
+              <div className="flex items-center gap-1">
+                <ClientOnly>
+                  <MockPanel />
+                </ClientOnly>
+                <ThemeToggle />
+                <ClientOnly fallback={<Skeleton className="size-6 rounded-sm" />}>
+                  <Region name="user" compact fallback={<Skeleton className="size-6 rounded-sm" />}>
+                    <UserMenu />
+                  </Region>
+                </ClientOnly>
+              </div>
+            </>
+          )}
         </div>
       </header>
       <Outlet />

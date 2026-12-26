@@ -31,7 +31,7 @@ import {
   timelineQuery,
 } from "@/areas/issues/queries";
 import { Reactions } from "@/areas/issues/reactions";
-import { useTimelineEvents } from "@/areas/issues/timeline";
+import { TimelineStatus, useTimelineEvents } from "@/areas/issues/timeline";
 import { Slot } from "@/areas/slots";
 import { CommentCard, Conversation } from "@/components/conversation";
 import { Ago, LabelBadge, StateBadge } from "@/components/github";
@@ -263,6 +263,7 @@ function Thread() {
   };
   return (
     <div className="flex flex-col gap-4">
+      <TimelineStatus thread={params} />
       <Conversation
         {...params}
         opening={{ ...opening, node: <Opening issue={issue} /> }}

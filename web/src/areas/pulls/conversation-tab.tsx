@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { useForm } from "@tanstack/react-form";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
+  AlertCircleIcon,
   CancelCircleIcon,
   CheckmarkCircle02Icon,
   Comment01Icon,
@@ -22,6 +23,7 @@ import type { Schemas } from "@/api/client";
 import { Conversation, type TimelineEvent } from "@/components/conversation";
 import { Ago } from "@/components/github";
 import { MarkdownBody } from "@/components/markdown";
+import { Alert, AlertDescription, AlertTitle } from "@/components/reui/alert";
 import { Badge } from "@/components/reui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,17 +50,12 @@ const REVIEW_LOOK: Record<string, { icon: typeof EyeIcon; tone: string; verb: st
 
 // The Conversation tab: the issue comments the issues area owns, plus this area's
 // reviews, review threads, and PR events, on one rail through Conversation's `events`.
-export function ConversationTab({
-  pull,
-  model,
-  mergeBox,
-}: {
-  pull: Pull;
-  model: ReviewModel;
-  mergeBox: ReactNode;
-}) {
+// The events are only extra rail entries, so a failed read shows its own error and the
+// description, comments, and composer stay.
+export function ConversationTab({ pull, model }: { pull: Pull; model: ReviewModel }) {
   const { data: pr } = useSuspenseQuery(pullQuery(pull));
-  const { data: events } = useSuspenseQuery(pullEventsQuery(pull));
+  const eventsQ = useQuery(pullEventsQuery(pull));
+  const events = eventsQ.data ?? [];
   const open = pr.state === "open";
 
   const threadsByReview = new Map<number, typeof model.threads>();
@@ -134,7 +131,23 @@ export function ConversationTab({
         events={rail}
         composer={!pr.locked}
       />
-      {mergeBox}
+      {eventsQ.isError && (
+        <Alert variant="destructive" data-region-error="pull request events">
+          <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+          <AlertTitle>Could not load pull request events</AlertTitle>
+          <AlertDescription>
+            {eventsQ.error.message}
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-1"
+              onClick={() => void eventsQ.refetch()}
+            >
+              Try again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
     </div>
   );
 }

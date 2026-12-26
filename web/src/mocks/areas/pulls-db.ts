@@ -7,6 +7,7 @@ import {
   type Requirements,
   type ReviewDecision,
 } from "@/areas/pulls/merge-rules";
+import { unifiedDiff } from "@/areas/code/text-diff";
 import { hunkUpTo } from "@/areas/pulls/patch";
 import type {
   DraftComment,
@@ -25,21 +26,21 @@ import {
   type PullRequest,
   type RepoState,
 } from "./core-db";
-import { plans, raftPull, type CommitPlan } from "./pulls-seed";
 import {
-  API,
-  branchSha,
-  HOST,
-  id,
-  raft,
-  sha,
-  teams,
-  users,
-  type Repository,
-  type SimpleUser,
-} from "../world";
+  blobText,
+  history,
+  makeCommit,
+  person,
+  resolveRef as resolveGitRef,
+  restCommit,
+  type CodeRepo,
+  type Commit as GitCommit,
+} from "./code-db";
+import { codeRepo } from "./code-repos";
+import { raftPull } from "./pulls-seed";
+import { API, HOST, id, raft, sha, teams, users, type Repository, type SimpleUser } from "../world";
 
-// The pull request area's own state: each repository's commit graph, reviews, review
+// The pull request area's own state: reviews, review
 // comments, thread resolution, PR timeline events, branch protection, and
 // the timers that move check runs along. Issues, pulls, files, and check runs themselves
 // stay in core-db.ts, so the issue list and the issue page see merges and new PRs.
@@ -51,162 +52,92 @@ type Team = Schemas["team"];
 
 export const viewer = users.mira;
 
-// ---- Commit graph ----
+// ---- Commits and branches, read from the code area's git store ----
 
-type Node = { sha: string; commit: Commit; files: DiffEntry[]; author: SimpleUser };
-type Branch = { name: string; history: Node[]; conflicts: boolean };
+// Branches whose head conflicts with its base, as GHES's test merge would find.
+const conflicting = new Set(["graftyard/edge:release/0.4"]);
+const conflictKey = (state: RepoState, branch: string) =>
+  `${state.repo.full_name.toLowerCase()}:${branch}`;
+export const hasConflicts = (state: RepoState, branch: string) =>
+  conflicting.has(conflictKey(state, branch));
 
-const graphs = new Map<string, Map<string, Branch>>();
+export const gitOf = (state: RepoState) => codeRepo(state.repo.owner.login, state.repo.name)!.code;
 
-function node(
-  full: string,
-  shaValue: string,
-  parent: string | undefined,
-  plan: { message: string; author: SimpleUser; date: string },
-  files: DiffEntry[],
-  extraParent?: string,
-): Node {
-  const base = `${API}/repos/${full}`;
-  const who = {
-    name: plan.author.name ?? plan.author.login,
-    email: `${plan.author.login}@graftyard.test`,
-    date: plan.date,
-  };
-  const parents = [parent, extraParent].filter((p): p is string => Boolean(p));
-  const additions = files.reduce((n, f) => n + f.additions, 0);
-  const deletions = files.reduce((n, f) => n + f.deletions, 0);
-  return {
-    sha: shaValue,
-    files,
-    author: plan.author,
-    commit: {
-      url: `${base}/commits/${shaValue}`,
-      sha: shaValue,
-      node_id: `C_${shaValue.slice(0, 12)}`,
-      html_url: `${HOST}/${full}/commit/${shaValue}`,
-      comments_url: `${base}/commits/${shaValue}/comments`,
-      commit: {
-        url: `${base}/git/commits/${shaValue}`,
-        author: who,
-        committer: who,
-        message: plan.message,
-        comment_count: 0,
-        tree: { sha: sha(`tree:${shaValue}`), url: `${base}/git/trees/${sha(`tree:${shaValue}`)}` },
-        verification: {
-          verified: plan.author.login === "mira",
-          reason: plan.author.login === "mira" ? "valid" : "unsigned",
-          payload: null,
-          signature: null,
-          verified_at: plan.author.login === "mira" ? plan.date : null,
-        },
-      },
-      author: plan.author,
-      committer: plan.author,
-      parents: parents.map((p) => ({
-        sha: p,
-        url: `${base}/commits/${p}`,
-        html_url: `${HOST}/${full}/commit/${p}`,
-      })),
-      stats: { additions, deletions, total: additions + deletions },
-    },
-  };
-}
+export const branchTip = (state: RepoState, name: string) => gitOf(state).branches.get(name);
 
-let nodeSeq = 0;
-const freshSha = (full: string, branch: string) => sha(`${full}:${branch}:new:${nodeSeq++}`);
-
-function buildGraphs() {
-  for (const plan of plans) {
-    const full = plan.repo.full_name;
-    const state = db.state(plan.repo.owner.login, plan.repo.name)!;
-    const graph = new Map<string, Branch>();
-    const main: Node[] = [];
-    plan.main.forEach((c, i) => {
-      const prNumber = /\(#(\d+)\)$/.exec(c.message)?.[1];
-      const shaValue =
-        i === plan.main.length - 1
-          ? branchSha(full, "main")
-          : prNumber
-            ? sha(`${full}:merge:${prNumber}`)
-            : sha(`${full}:main:${i}`);
-      const [path, patch] = c.patch;
-      const f: DiffEntry = {
-        sha: sha(`${full}:main:${path}:${i}`),
-        filename: path,
-        status: patch.startsWith("@@ -0,0") ? "added" : "modified",
-        additions: patch.split("\n").filter((l) => l.startsWith("+")).length,
-        deletions: patch.split("\n").filter((l) => l.startsWith("-")).length,
-        changes: 0,
-        blob_url: `${HOST}/${full}/blob/main/${path}`,
-        raw_url: `${HOST}/${full}/raw/main/${path}`,
-        contents_url: `${API}/repos/${full}/contents/${path}?ref=main`,
-        patch,
-      };
-      f.changes = f.additions + f.deletions;
-      main.push(node(full, shaValue, main.at(-1)?.sha, c, [f]));
-    });
-    graph.set("main", { name: "main", history: main, conflicts: false });
-
-    for (const [name, b] of Object.entries(plan.branches)) {
-      const prFiles = state.pulls.find((p) => p.head.ref === name);
-      const files = b.files ?? (prFiles && state.files.get(prFiles.number)) ?? [];
-      const history = main.slice(0, b.fork);
-      b.commits.forEach((c: CommitPlan, i) => {
-        const shaValue =
-          i === b.commits.length - 1 ? branchSha(full, name) : sha(`${full}:${name}:${i}`);
-        const own = files.filter((f) => c.files.includes(f.filename));
-        history.push(node(full, shaValue, history.at(-1)?.sha, c, own));
-      });
-      graph.set(name, { name, history, conflicts: b.conflicts ?? false });
-    }
-    graphs.set(full.toLowerCase(), graph);
-  }
-}
-
-export function graph(full: string) {
-  let g = graphs.get(full.toLowerCase());
-  if (!g) {
-    // A repository another area created: one empty main branch.
-    g = new Map([["main", { name: "main", history: [], conflicts: false }]]);
-    graphs.set(full.toLowerCase(), g);
-  }
-  return g;
-}
-
-const tip = (b: Branch) => b.history.at(-1);
-
-// A ref is a branch name, `owner:branch`, or the sha of any commit in the graph.
-export function resolveRef(full: string, ref: string): Branch | undefined {
-  const g = graph(full);
+// A ref is a branch name, `owner:branch`, a tag, or the sha of any commit.
+export function resolveRef(state: RepoState, ref: string): string | undefined {
   const name = ref.includes(":") ? ref.slice(ref.indexOf(":") + 1) : ref;
-  const branch = g.get(name);
-  if (branch) return branch;
-  if (!/^[0-9a-f]{7,40}$/.test(name)) return undefined;
-  for (const b of g.values()) {
-    const i = b.history.findIndex((n) => n.sha.startsWith(name));
-    if (i >= 0) return { name, history: b.history.slice(0, i + 1), conflicts: false };
-  }
-  return undefined;
+  return resolveGitRef(gitOf(state), name)?.sha;
 }
 
-export function compareBranches(base: Branch, head: Branch) {
-  let i = 0;
-  while (i < base.history.length && i < head.history.length && base.history[i] === head.history[i])
-    i++;
-  const ahead = head.history.slice(i);
-  const behind = base.history.slice(i);
-  const files = new Map<string, DiffEntry>();
-  for (const n of ahead) for (const f of n.files) files.set(f.filename, f);
-  return { mergeBase: base.history[i - 1], ahead, behind, files: [...files.values()] };
+// A commit's ancestors never change, so each tip's history is computed once.
+const lineages = new Map<string, { list: GitCommit[]; set: Set<string> }>();
+function lineage(code: CodeRepo, tip: string) {
+  let hit = lineages.get(tip);
+  if (!hit) {
+    const list = history(code, tip);
+    if (list.length) lineages.set(tip, (hit = { list, set: new Set(list.map((c) => c.sha)) }));
+  }
+  return hit ?? { list: [], set: new Set<string>() };
+}
+
+// What `head` has that `base` lacks and the reverse, oldest first, and their merge base.
+export function compareShas(code: CodeRepo, base: string, head: string) {
+  const b = lineage(code, base);
+  const h = lineage(code, head);
+  const ahead = h.list.filter((c) => !b.set.has(c.sha)).reverse();
+  const behind = b.list.filter((c) => !h.set.has(c.sha)).reverse();
+  const mergeBase = h.list.find((c) => b.set.has(c.sha));
+  return { mergeBase, ahead, behind };
+}
+
+// The diff from one tree to another, in GHES's diff-entry shape.
+export function diffFiles(repo: Repository, from: GitCommit | undefined, to: GitCommit) {
+  const before: ReadonlyMap<string, string> = from?.files ?? new Map();
+  const after = to.files;
+  const paths = [...new Set([...before.keys(), ...after.keys()])]
+    .filter((p) => before.get(p) !== after.get(p))
+    .sort();
+  return paths.map((filename): DiffEntry => {
+    const oldBlob = before.get(filename);
+    const newBlob = after.get(filename);
+    const oldText = oldBlob ? blobText(oldBlob) : "";
+    const newText = newBlob ? blobText(newBlob) : "";
+    const d = oldText !== null && newText !== null ? unifiedDiff(oldText, newText) : undefined;
+    const ref = newBlob ? to.sha : (from?.sha ?? to.sha);
+    return {
+      sha: newBlob ?? oldBlob ?? null,
+      filename,
+      status: !oldBlob ? "added" : !newBlob ? "removed" : "modified",
+      additions: d?.additions ?? 0,
+      deletions: d?.deletions ?? 0,
+      changes: (d?.additions ?? 0) + (d?.deletions ?? 0),
+      blob_url: `${repo.html_url}/blob/${ref}/${filename}`,
+      raw_url: `${repo.html_url}/raw/${ref}/${filename}`,
+      contents_url: `${repo.url}/contents/${filename}?ref=${ref}`,
+      ...(d?.patch ? { patch: d.patch } : {}),
+    };
+  });
+}
+
+// The files a pull request from `head` into `base` changes.
+export function branchFiles(state: RepoState, base: string, head: string) {
+  const code = gitOf(state);
+  const { mergeBase } = compareShas(code, base, head);
+  return diffFiles(state.repo, mergeBase, code.commits.get(head)!);
 }
 
 export function comparison(
   state: RepoState,
-  base: Branch,
-  head: Branch,
-): Schemas["commit-comparison"] {
+  refs: { base: string; head: string },
+  base: string,
+  head: string,
+): Schemas["commit-comparison"] | undefined {
   const full = state.repo.full_name;
-  const c = compareBranches(base, head);
+  const code = gitOf(state);
+  const c = compareShas(code, base, head);
+  if (!c.mergeBase) return undefined;
   const status =
     c.ahead.length && c.behind.length
       ? "diverged"
@@ -215,29 +146,31 @@ export function comparison(
         : c.behind.length
           ? "behind"
           : "identical";
-  const empty = node(
-    full,
-    sha(`${full}:empty`),
-    undefined,
-    { message: "", author: users.org, date: state.repo.created_at ?? "" },
-    [],
-  ).commit;
-  const range = `${base.name}...${head.name}`;
+  const range = `${refs.base}...${refs.head}`;
   return {
     url: `${API}/repos/${full}/compare/${range}`,
     html_url: `${HOST}/${full}/compare/${range}`,
-    permalink_url: `${HOST}/${full}/compare/${tip(base)?.sha ?? ""}...${tip(head)?.sha ?? ""}`,
+    permalink_url: `${HOST}/${full}/compare/${base}...${head}`,
     diff_url: `${HOST}/${full}/compare/${range}.diff`,
     patch_url: `${HOST}/${full}/compare/${range}.patch`,
-    base_commit: tip(base)?.commit ?? empty,
-    merge_base_commit: c.mergeBase?.commit ?? empty,
+    base_commit: restCommit(code, state.repo, code.commits.get(base)!),
+    merge_base_commit: restCommit(code, state.repo, c.mergeBase),
     status,
     ahead_by: c.ahead.length,
     behind_by: c.behind.length,
     total_commits: c.ahead.length,
-    commits: c.ahead.map((n) => n.commit),
-    files: c.files,
+    commits: c.ahead.map((n) => restCommit(code, state.repo, n)),
+    files: diffFiles(state.repo, c.mergeBase, code.commits.get(head)!),
   };
+}
+
+// `onto`'s tree with the changes from `from` to `to` applied, as a clean merge writes it.
+function applied(from: GitCommit | undefined, to: GitCommit, onto: GitCommit) {
+  const files = new Map(onto.files);
+  const before: ReadonlyMap<string, string> = from?.files ?? new Map();
+  for (const [p, b] of to.files) if (before.get(p) !== b) files.set(p, b);
+  for (const p of before.keys()) if (!to.files.has(p)) files.delete(p);
+  return files;
 }
 
 // GHES nests this shape in check suites and combined statuses.
@@ -315,8 +248,9 @@ type PullExtra = {
   threads: Map<number, ThreadState>;
   events: PullEvent[];
   requestedTeams: Team[];
-  // The commits as they were when the PR merged or lost its head branch.
-  snapshot?: Commit[];
+  // Whether the head branch existed when the PR was last read, so a delete or restore
+  // from anywhere (this page, the branches page, a push) lands on its timeline.
+  headSeen?: boolean;
 };
 
 const extras = new Map<string, PullExtra>();
@@ -414,25 +348,32 @@ export const eventBase = (actor: SimpleUser = viewer) => ({
   created_at: new Date().toISOString(),
 });
 
+// The head's commits the base lacks. A merged or closed PR keeps the shas it last had, so
+// its commits outlive its head branch.
 export function commitsOf(state: RepoState, pr: PullRequest): Commit[] {
-  const e = extra(state, pr.number);
-  if (e.snapshot) return e.snapshot;
-  const g = graph(state.repo.full_name);
-  const head = g.get(pr.head.ref);
-  const base = g.get(pr.base.ref);
-  return head && base ? compareBranches(base, head).ahead.map((n) => n.commit) : [];
+  sync(state, pr);
+  const code = gitOf(state);
+  return compareShas(code, pr.base.sha, pr.head.sha).ahead.map((c) =>
+    restCommit(code, state.repo, c),
+  );
 }
 
 // ---- Derived PR fields: head and base shas, size, reviewers, mergeability ----
 
 export function sync(state: RepoState, pr: PullRequest) {
   const full = state.repo.full_name;
-  const g = graph(full);
-  const head = g.get(pr.head.ref);
-  const base = g.get(pr.base.ref);
+  const head = branchTip(state, pr.head.ref);
+  const base = branchTip(state, pr.base.ref);
   const e = extra(state, pr.number);
-  if (head && tip(head)) pr.head.sha = tip(head)!.sha;
-  if (base && tip(base) && !pr.merged) pr.base.sha = tip(base)!.sha;
+  if (e.headSeen !== undefined && e.headSeen !== Boolean(head))
+    addEvent(state, pr.number, {
+      ...eventBase(),
+      event: head ? "head_ref_restored" : "head_ref_deleted",
+      ref: pr.head.ref,
+    });
+  e.headSeen = Boolean(head);
+  if (head && pr.state === "open") pr.head.sha = head;
+  if (base && pr.state === "open") pr.base.sha = base;
   pr.review_comments = e.comments.filter((c) => !isPending(e, c)).length;
   // Labels and assignees live on the issue, which the issues area edits.
   const issue = issueOf(state, pr.number);
@@ -465,9 +406,9 @@ export function sync(state: RepoState, pr: PullRequest) {
     pr.mergeable_state = "unknown";
     return;
   }
-  const cmp = head && base ? compareBranches(base, head) : undefined;
+  const cmp = head && base ? compareShas(gitOf(state), base, head) : undefined;
   if (cmp) pr.commits = Math.max(1, cmp.ahead.length);
-  const conflicts = Boolean(head?.conflicts);
+  const conflicts = hasConflicts(state, pr.head.ref);
   const ev = evaluate({
     draft: pr.draft ?? false,
     runs: db.checkRuns(pr.head.sha),
@@ -524,10 +465,9 @@ export function reviewDecision(state: RepoState, pr: PullRequest): ReviewDecisio
 
 export function requirementsView(state: RepoState, pr: PullRequest): MergeRequirements {
   sync(state, pr);
-  const g = graph(state.repo.full_name);
-  const head = g.get(pr.head.ref);
-  const base = g.get(pr.base.ref);
-  const cmp = head && base ? compareBranches(base, head) : undefined;
+  const head = branchTip(state, pr.head.ref);
+  const base = branchTip(state, pr.base.ref);
+  const cmp = head && base ? compareShas(gitOf(state), base, head) : undefined;
   const req = requirementsFor(state.repo.full_name, pr.base.ref) ?? NONE;
   const ev = evaluate({
     draft: pr.draft ?? false,
@@ -535,7 +475,7 @@ export function requirementsView(state: RepoState, pr: PullRequest): MergeRequir
     reviews: extra(state, pr.number).reviews,
     requirements: req,
     behind_by: cmp?.behind.length ?? 0,
-    conflicts: Boolean(head?.conflicts),
+    conflicts: hasConflicts(state, pr.head.ref),
   });
   return {
     ...ev,
@@ -615,8 +555,8 @@ export function createPull(
   input: { title: string; body: string; head: string; base: string; draft: boolean },
 ): PullRequest {
   const full = state.repo.full_name;
-  const g = graph(full);
-  const cmp = compareBranches(g.get(input.base)!, g.get(input.head)!);
+  const headSha = branchTip(state, input.head)!;
+  const files = branchFiles(state, branchTip(state, input.base)!, headSha);
   const now = new Date().toISOString();
   const seed = {
     number: nextNumber(state),
@@ -627,14 +567,14 @@ export function createPull(
     draft: input.draft,
     created: now,
     updated: now,
-    files: cmp.files,
+    files,
   };
   const pr = pullRequest(state.repo, seed);
   retarget(pr, input.base);
-  pr.head.sha = tip(g.get(input.head)!)!.sha;
+  pr.head.sha = headSha;
   state.pulls.push(pr);
   state.issues.push(issueForPull(state.repo, seed, pr));
-  state.files.set(pr.number, cmp.files);
+  state.files.set(pr.number, files);
   state.repo.open_issues_count = state.repo.open_issues = state.issues.filter(
     (i) => i.state === "open",
   ).length;
@@ -717,13 +657,12 @@ export function merge(
       message: `${input.method} merges are not allowed on this repository`,
     };
 
-  const full = state.repo.full_name;
-  const g = graph(full);
-  const base = g.get(pr.base.ref)!;
-  const head = g.get(pr.head.ref)!;
-  const cmp = compareBranches(base, head);
+  const code = gitOf(state);
+  const base = code.commits.get(pr.base.sha)!;
+  const head = code.commits.get(pr.head.sha)!;
+  const cmp = compareShas(code, base.sha, head.sha);
   const now = new Date().toISOString();
-  const plan = { author: actor, date: now };
+  const who = { author: person(actor), committer: person(actor), date: now };
   const title =
     input.title ||
     (input.method === "squash"
@@ -732,46 +671,29 @@ export function merge(
   const message =
     input.message ??
     (input.method === "squash"
-      ? cmp.ahead.map((n) => `* ${n.commit.commit.message.split("\n")[0]}`).join("\n")
+      ? cmp.ahead.map((c) => `* ${c.message.split("\n")[0]}`).join("\n")
       : pr.title);
-  extra(state, pr.number).snapshot = cmp.ahead.map((n) => n.commit);
-  const parent = tip(base)?.sha;
-  let result: Node;
-  if (input.method === "squash") {
-    result = node(
-      full,
-      freshSha(full, pr.base.ref),
-      parent,
-      { ...plan, message: `${title}\n\n${message}` },
-      cmp.files,
-    );
-    base.history = [...base.history, result];
-  } else if (input.method === "rebase") {
-    let prev = parent;
-    const copies = cmp.ahead.map((n) => {
-      const c = node(
-        full,
-        freshSha(full, pr.base.ref),
-        prev,
-        { message: n.commit.commit.message, author: n.author, date: now },
-        n.files,
-      );
-      prev = c.sha;
-      return c;
-    });
-    base.history = [...base.history, ...copies];
-    result = copies.at(-1)!;
+  let result: GitCommit;
+  if (input.method === "rebase") {
+    result = base;
+    for (const c of cmp.ahead)
+      result = makeCommit(code, {
+        message: c.message,
+        author: c.author,
+        committer: person(actor),
+        date: now,
+        parents: [result.sha],
+        files: applied(code.commits.get(c.parents[0] ?? ""), c, result),
+      });
   } else {
-    result = node(
-      full,
-      freshSha(full, pr.base.ref),
-      parent,
-      { ...plan, message: `${title}\n\n${message}` },
-      [],
-      tip(head)?.sha,
-    );
-    base.history = [...base.history, ...cmp.ahead, result];
+    result = makeCommit(code, {
+      ...who,
+      message: `${title}\n\n${message}`,
+      parents: input.method === "squash" ? [base.sha] : [base.sha, head.sha],
+      files: applied(cmp.mergeBase, head, base),
+    });
   }
+  code.branches.set(pr.base.ref, result.sha);
 
   pr.merged = true;
   pr.merged_at = now;
@@ -814,68 +736,43 @@ export function merge(
 
 // Deletes a branch, and notes it on every pull request whose head it was.
 export function deleteBranch(state: RepoState, name: string, actor: SimpleUser = viewer) {
-  const g = graph(state.repo.full_name);
-  if (name === state.repo.default_branch || !g.has(name)) return false;
-  deleted.set(`${state.repo.full_name.toLowerCase()}:${name}`, g.get(name)!);
+  const code = gitOf(state);
+  if (name === state.repo.default_branch || code.protectedBranches.has(name)) return false;
+  if (!code.branches.delete(name)) return false;
   for (const pr of state.pulls.filter((p) => p.head.ref === name)) {
-    const e = extra(state, pr.number);
-    e.snapshot ??= commitsOf(state, pr);
+    extra(state, pr.number).headSeen = false;
     addEvent(state, pr.number, { ...eventBase(actor), event: "head_ref_deleted", ref: name });
   }
-  g.delete(name);
   return true;
 }
 
-const deleted = new Map<string, Branch>();
-
-export function restoreBranch(state: RepoState, name: string, at: string) {
-  const g = graph(state.repo.full_name);
-  const key = `${state.repo.full_name.toLowerCase()}:${name}`;
-  const old = deleted.get(key);
-  const found = old && tip(old)?.sha === at ? old : undefined;
-  const branch: Branch = found ?? {
-    name,
-    history: resolveRef(state.repo.full_name, at)?.history ?? [],
-    conflicts: false,
-  };
-  g.set(name, { ...branch, name });
-  deleted.delete(key);
-  for (const pr of state.pulls.filter((p) => p.head.ref === name)) {
-    if (!pr.merged) delete extra(state, pr.number).snapshot;
-    addEvent(state, pr.number, { ...eventBase(), event: "head_ref_restored", ref: name });
-  }
-  return g.get(name)!;
-}
-
 export function updateBranch(state: RepoState, pr: PullRequest) {
-  const full = state.repo.full_name;
-  const g = graph(full);
-  const base = g.get(pr.base.ref)!;
-  const head = g.get(pr.head.ref)!;
-  const cmp = compareBranches(base, head);
+  const code = gitOf(state);
+  const base = code.commits.get(branchTip(state, pr.base.ref)!)!;
+  const head = code.commits.get(branchTip(state, pr.head.ref)!)!;
+  const { mergeBase } = compareShas(code, base.sha, head.sha);
   const now = new Date().toISOString();
-  const mergeNode = node(
-    full,
-    freshSha(full, pr.head.ref),
-    tip(head)?.sha,
-    { message: `Merge branch '${pr.base.ref}' into ${pr.head.ref}`, author: viewer, date: now },
-    [],
-    tip(base)?.sha,
-  );
-  head.history = [...base.history, ...cmp.ahead, mergeNode];
-  head.conflicts = false;
+  const mergeCommit = makeCommit(code, {
+    message: `Merge branch '${pr.base.ref}' into ${pr.head.ref}`,
+    author: person(viewer),
+    committer: person(viewer),
+    date: now,
+    parents: [head.sha, base.sha],
+    files: applied(mergeBase, base, head),
+  });
+  code.branches.set(pr.head.ref, mergeCommit.sha);
   const before = pr.head.sha;
-  pr.head.sha = mergeNode.sha;
+  pr.head.sha = mergeCommit.sha;
   startRuns(
     state,
-    mergeNode.sha,
+    mergeCommit.sha,
     db.checkRuns(before).map((r) => r.name),
   );
   touch(state, pr, now);
   addEvent(state, pr.number, {
     ...eventBase(),
     event: "branch_updated",
-    commit_id: mergeNode.sha,
+    commit_id: mergeCommit.sha,
     base_ref: pr.base.ref,
   });
   sync(state, pr);
@@ -916,8 +813,6 @@ function seed() {
       ),
     );
   }
-
-  buildGraphs();
 
   const edgeState = db.state("graftyard", "edge")!;
   const pr1 = edgeState.pulls.find((p) => p.number === 1)!;

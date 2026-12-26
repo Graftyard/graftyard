@@ -275,7 +275,8 @@ export function CommitActivity({ owner, repo }: Repo) {
   const { data } = useSuspenseQuery(commitActivityQuery({ owner, repo }));
   if (data.length === 0) return <NoData what="commit activity" />;
   const rows = data.map((w) => ({ week: day(w.week), commits: w.total }));
-  const latest = data.at(-1)!;
+  // The newest week with commits; the current week is often still empty.
+  const latest = [...data].reverse().find((w) => w.total > 0) ?? data.at(-1)!;
   const config = { commits: { label: "Commits", ...GREEN } } satisfies ChartConfig;
   const dayConfig = { commits: { label: "Commits", ...BLUE } } satisfies ChartConfig;
   return (

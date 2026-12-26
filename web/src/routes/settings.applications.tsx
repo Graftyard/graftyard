@@ -113,7 +113,7 @@ function Grants() {
               </div>
               <Confirm
                 trigger={
-                  <Button size="sm" variant="destructive">
+                  <Button size="sm" variant="destructive" aria-label={`Revoke ${g.app.name}`}>
                     Revoke
                   </Button>
                 }
@@ -166,7 +166,7 @@ function AuthorizedApps() {
               </div>
               <Confirm
                 trigger={
-                  <Button size="sm" variant="destructive">
+                  <Button size="sm" variant="destructive" aria-label={`Revoke ${a.name}`}>
                     Revoke
                   </Button>
                 }

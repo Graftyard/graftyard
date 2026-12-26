@@ -7,12 +7,16 @@ import { db, type PullRequest, type RepoState } from "./core-db";
 import {
   addEvent,
   annotations,
+  branchFiles,
+  branchTip,
   commitsOf,
+  compareShas,
   comparison,
   createPull,
   eventBase,
   extra,
-  graph,
+  gitOf,
+  hasConflicts,
   makeComment,
   makeReview,
   merge,
@@ -26,7 +30,6 @@ import {
   viewer,
   visibleComments,
   minimalRepo,
-  compareBranches,
 } from "./pulls-db";
 
 // Pull requests, reviews, review comments, compare, and checks. The private /_t/ui
@@ -62,8 +65,7 @@ const list = (pr: PullRequest, state: RepoState) => ({
 
 // The run's latest state, resolved by sha, branch, or tag-less ref.
 function runsFor(state: RepoState, ref: string) {
-  const branch = resolveRef(state.repo.full_name, ref);
-  const shaValue = branch?.history.at(-1)?.sha ?? ref;
+  const shaValue = resolveRef(state, ref) ?? ref;
   return { sha: shaValue, runs: db.checkRuns(shaValue) };
 }
 
@@ -72,8 +74,8 @@ function findRun(state: RepoState, runId: number) {
     const run = db.checkRuns(pr.head.sha).find((r) => r.id === runId);
     if (run) return run;
   }
-  for (const b of graph(state.repo.full_name).values()) {
-    const run = db.checkRuns(b.history.at(-1)?.sha ?? "").find((r) => r.id === runId);
+  for (const tip of gitOf(state).branches.values()) {
+    const run = db.checkRuns(tip).find((r) => r.id === runId);
     if (run) return run;
   }
   return undefined;
@@ -234,10 +236,11 @@ export const handlers = [
     const headRef = body.head.includes(":")
       ? body.head.slice(body.head.indexOf(":") + 1)
       : body.head;
-    const g = graph(state.repo.full_name);
+    const baseTip = branchTip(state, body.base);
+    const headTip = branchTip(state, headRef);
     if (!title) return response.untyped(unprocessable("PullRequest", "title", "missing_field"));
-    if (!g.has(body.base)) return response.untyped(unprocessable("PullRequest", "base", "invalid"));
-    if (!g.has(headRef)) return response.untyped(unprocessable("PullRequest", "head", "invalid"));
+    if (!baseTip) return response.untyped(unprocessable("PullRequest", "base", "invalid"));
+    if (!headTip) return response.untyped(unprocessable("PullRequest", "head", "invalid"));
     if (headRef === body.base)
       return response.untyped(
         invalid("Validation Failed", [
@@ -263,7 +266,7 @@ export const handlers = [
           },
         ]),
       );
-    if (compareBranches(g.get(body.base)!, g.get(headRef)!).ahead.length === 0)
+    if (compareShas(gitOf(state), baseTip, headTip).ahead.length === 0)
       return response.untyped(
         invalid("Validation Failed", [
           {
@@ -318,9 +321,8 @@ export const handlers = [
     if (body.base !== undefined && body.base !== pr.base.ref) {
       if (pr.state !== "open")
         return response.untyped(unprocessable("PullRequest", "base", "invalid"));
-      const g = graph(state.repo.full_name);
-      if (!g.has(body.base))
-        return response.untyped(unprocessable("PullRequest", "base", "invalid"));
+      const baseTip = branchTip(state, body.base);
+      if (!baseTip) return response.untyped(unprocessable("PullRequest", "base", "invalid"));
       if (body.base === pr.head.ref)
         return response.untyped(
           invalid("Validation Failed", [
@@ -338,9 +340,9 @@ export const handlers = [
         base: { from: pr.base.ref, to: body.base },
       });
       retarget(pr, body.base);
-      const head = g.get(pr.head.ref);
+      const head = branchTip(state, pr.head.ref);
       if (head) {
-        const files = compareBranches(g.get(body.base)!, head).files;
+        const files = branchFiles(state, baseTip, head);
         state.files.set(pr.number, files);
         pr.changed_files = files.length;
         pr.additions = files.reduce((n, f) => n + f.additions, 0);
@@ -349,7 +351,7 @@ export const handlers = [
     }
     if (body.state !== undefined && body.state !== pr.state) {
       if (pr.merged) return response.untyped(invalid("Cannot reopen a merged pull request."));
-      if (body.state === "open" && !graph(state.repo.full_name).has(pr.head.ref))
+      if (body.state === "open" && !branchTip(state, pr.head.ref))
         return response.untyped(
           invalid("Validation Failed", [
             {
@@ -437,13 +439,13 @@ export const handlers = [
         return response.untyped(
           invalid("expected_head_sha does not match the pull request's HEAD"),
         );
-      const g = graph(state.repo.full_name);
-      const head = g.get(pr.head.ref);
-      const base = g.get(pr.base.ref);
+      const head = branchTip(state, pr.head.ref);
+      const base = branchTip(state, pr.base.ref);
       if (!head || !base || pr.state !== "open")
         return response.untyped(invalid("The head branch cannot be updated."));
-      if (head.conflicts) return response.untyped(invalid("merge conflict between base and head"));
-      if (compareBranches(base, head).behind.length === 0)
+      if (hasConflicts(state, pr.head.ref))
+        return response.untyped(invalid("merge conflict between base and head"));
+      if (compareShas(gitOf(state), base, head).behind.length === 0)
         return response.untyped(invalid("There are no new commits on the base branch."));
       updateBranch(state, pr);
       return response(202).json({
@@ -955,10 +957,11 @@ export const handlers = [
     if (!state) return response.untyped(notFound());
     const [baseRef, headRef] = params.basehead.split("...");
     if (!headRef) return response.untyped(unprocessable("Comparison", "basehead", "invalid"));
-    const base = resolveRef(state.repo.full_name, baseRef);
-    const head = resolveRef(state.repo.full_name, headRef);
-    if (!base || !head) return response.untyped(notFound());
-    return response(200).json(comparison(state, base, head));
+    const base = resolveRef(state, baseRef);
+    const head = resolveRef(state, headRef);
+    const cmp = base && head && comparison(state, { base: baseRef, head: headRef }, base, head);
+    if (!cmp) return response.untyped(notFound());
+    return response(200).json(cmp);
   }),
 
   // ---- Checks ----
@@ -1123,10 +1126,7 @@ export const handlers = [
 ];
 
 function allRuns(state: RepoState) {
-  const shas = new Set([
-    ...state.pulls.map((p) => p.head.sha),
-    ...[...graph(state.repo.full_name).values()].map((b) => b.history.at(-1)?.sha ?? ""),
-  ]);
+  const shas = new Set([...state.pulls.map((p) => p.head.sha), ...gitOf(state).branches.values()]);
   return [...shas].flatMap((s) => db.checkRuns(s));
 }
 

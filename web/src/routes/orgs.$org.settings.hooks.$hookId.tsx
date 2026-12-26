@@ -1,4 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import { ApiError } from "@/api/client";
 import { Deliveries, HookEditor } from "@/areas/orgs/hooks";
 import { deliveriesQuery, hookQuery } from "@/areas/orgs/queries";
 import { PageHeader, Panel } from "@/components/panel";
@@ -6,11 +7,15 @@ import { Region } from "@/components/region";
 
 // A webhook's settings and, for an existing hook, its recent deliveries.
 export const Route = createFileRoute("/orgs/$org/settings/hooks/$hookId")({
-  loader: ({ context: { queryClient }, params }) => {
+  loader: async ({ context: { queryClient }, params }) => {
+    if (params.hookId === "new") return;
+    // An id that is not a number, or a hook GHES answers 404 for, is the not-found page.
     const id = Number(params.hookId);
-    if (!Number.isInteger(id)) return;
-    void queryClient.prefetchQuery(hookQuery(params.org, id));
+    if (!/^\d+$/.test(params.hookId)) throw notFound();
     void queryClient.prefetchQuery(deliveriesQuery(params.org, id));
+    await queryClient.fetchQuery(hookQuery(params.org, id)).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) throw notFound();
+    });
   },
   component: HookPage,
 });

@@ -3,15 +3,15 @@ import {
   HOST,
   branchSha,
   edge,
-  findRepo,
   id,
   raft,
   sha,
-  tags,
   users,
   type Repository,
   type SimpleUser,
 } from "../world";
+import { codeRepo } from "./code-repos";
+import { db } from "./core-db";
 
 // Releases, their assets, and reactions, per repository. Records are typed by the GHES
 // schema they are served as. Tags created by publishing a release live here too, so the
@@ -247,9 +247,10 @@ function seed(repo: Repository, seeds: ReleaseSeed[]): RepoReleases {
   };
 }
 
-const store = new Map<string, RepoReleases>([
-  ["graftyard/edge", seed(edge, edgeSeeds)],
-  ["graftyard/raft", seed(raft, raftSeeds)],
+// Keyed by repository id, so a renamed or transferred repository keeps its releases.
+const store = new Map<number, RepoReleases>([
+  [edge.id, seed(edge, edgeSeeds)],
+  [raft.id, seed(raft, raftSeeds)],
 ]);
 
 let reactionId = 9000;
@@ -272,7 +273,7 @@ function react(
   r.reactions.set(rel.id, list);
 }
 {
-  const e = store.get("graftyard/edge")!;
+  const e = store.get(edge.id)!;
   react(e, "v0.3.0", users.tomas, "hooray", "2026-10-30T17:00:00Z");
   react(e, "v0.3.0", users.lin, "hooray", "2026-10-30T17:10:00Z");
   react(e, "v0.3.0", users.lin, "rocket", "2026-10-30T17:10:00Z");
@@ -283,11 +284,13 @@ function react(
 
 // ---- Store API the handlers use ----
 
+// Every repository in the shared store has releases; one another area created starts empty.
 function state(owner: string, name: string): RepoReleases | undefined {
-  const key = `${owner}/${name}`.toLowerCase();
-  let s = store.get(key);
-  const repo = findRepo(owner, name);
-  if (!s && repo) store.set(key, (s = seed(repo, [])));
+  const repo = db.state(owner, name)?.repo;
+  if (!repo) return undefined;
+  let s = store.get(repo.id);
+  if (!s) store.set(repo.id, (s = seed(repo, [])));
+  s.repo = repo;
   return s;
 }
 
@@ -297,6 +300,15 @@ const newestFirst = (a: Release, b: Release) => b.created_at.localeCompare(a.cre
 function latest(s: RepoReleases): Release | undefined {
   const marked = s.releases.find((r) => r.id === s.latestId && isFull(r));
   return marked ?? s.releases.filter(isFull).sort(newestFirst)[0];
+}
+
+// make_latest=false keeps a release off Latest: the current latest stays marked, or, when
+// this release was it, the newest other full release takes over.
+function keepOffLatest(s: RepoReleases, r: Release, before: Release | undefined) {
+  s.latestId =
+    before && before.id !== r.id
+      ? before.id
+      : (s.releases.filter((x) => isFull(x) && x.id !== r.id).sort(newestFirst)[0]?.id ?? null);
 }
 
 function withReactions(s: RepoReleases, r: Release): Release {
@@ -320,8 +332,14 @@ export const releasesDb = {
   },
   record: (s: RepoReleases, releaseId: number) => s.releases.find((x) => x.id === releaseId),
 
-  // Every tag the repository has: the shared world's, plus those publishing a release made.
-  tags: (s: RepoReleases) => [...(tags[s.repo.full_name] ?? []), ...s.createdTags],
+  // Every tag the repository has: its git tags, plus those publishing a release made.
+  tags: (s: RepoReleases) => [
+    ...(codeRepo(s.repo.owner.login, s.repo.name)?.code.tags.keys() ?? []),
+    ...s.createdTags,
+  ],
+  branches: (s: RepoReleases) => [
+    ...(codeRepo(s.repo.owner.login, s.repo.name)?.code.branches.keys() ?? []),
+  ],
   tagSha: (s: RepoReleases, tag: string) => branchSha(s.repo.full_name, `tag:${tag}`),
 
   create(
@@ -337,6 +355,7 @@ export const releasesDb = {
     },
   ): Release {
     const now = new Date().toISOString();
+    const before = latest(s);
     const r = release(s.repo, {
       tag: input.tag_name,
       target: input.target_commitish,
@@ -349,7 +368,10 @@ export const releasesDb = {
     });
     s.releases.push(r);
     this.publishTag(s, r);
-    if (input.make_latest !== "false" && isFull(r)) s.latestId = r.id;
+    if (isFull(r)) {
+      if (input.make_latest === "false") keepOffLatest(s, r, before);
+      else s.latestId = r.id;
+    }
     return withReactions(s, r);
   },
 
@@ -367,6 +389,7 @@ export const releasesDb = {
     },
   ): Release {
     const now = new Date().toISOString();
+    const before = latest(s);
     if (input.tag_name !== undefined) r.tag_name = input.tag_name;
     if (input.target_commitish !== undefined) r.target_commitish = input.target_commitish;
     if (input.name !== undefined) r.name = input.name;
@@ -383,7 +406,7 @@ export const releasesDb = {
     r.updated_at = now;
     this.publishTag(s, r);
     if (input.make_latest === "true" && isFull(r)) s.latestId = r.id;
-    if (input.make_latest === "false" && s.latestId === r.id) s.latestId = null;
+    if (input.make_latest === "false") keepOffLatest(s, r, before);
     return withReactions(s, r);
   },
 

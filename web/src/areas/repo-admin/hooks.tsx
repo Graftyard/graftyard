@@ -493,17 +493,19 @@ export function Deliveries({ params, hookId }: { params: RepoParams; hookId: num
                 <div className="hover:bg-muted/40 flex w-full items-center gap-2 px-4 py-2 text-left text-sm">
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-left"
                     onClick={() => setOpen(open === d.id ? undefined : d.id)}
                     aria-expanded={open === d.id}
                   >
                     <HugeiconsIcon
                       icon={ok ? CheckmarkCircle02Icon : AlertCircleIcon}
                       strokeWidth={2}
-                      className={ok ? "text-success size-4" : "text-destructive size-4"}
+                      className={
+                        ok ? "text-success size-4 shrink-0" : "text-destructive size-4 shrink-0"
+                      }
                     />
-                    <code className="truncate font-mono text-xs">{d.guid}</code>
-                    <Badge variant="outline" className="font-mono">
+                    <code className="min-w-40 flex-1 truncate font-mono text-xs">{d.guid}</code>
+                    <Badge variant="outline" className="max-w-full truncate font-mono">
                       {d.event}
                       {d.action ? `.${d.action}` : ""}
                     </Badge>

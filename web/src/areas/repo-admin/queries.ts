@@ -278,6 +278,15 @@ export const nameTakenQuery = (owner: string, name: string) =>
     retry: false,
   });
 
+// The viewer's own membership in an org: an owner (role admin) may create public
+// repositories even when the org forbids members to.
+export const orgMembershipQuery = (org: string) =>
+  queryOptions({
+    queryKey: ["user", "memberships", "orgs", org],
+    queryFn: ({ signal }) =>
+      call(api.GET("/user/memberships/orgs/{org}", { params: { path: { org } }, signal })),
+  });
+
 export const forksQuery = (r: Repo) =>
   queryOptions({
     queryKey: ["repos", r.owner, r.repo, "forks"],

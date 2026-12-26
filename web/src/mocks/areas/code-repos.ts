@@ -1,7 +1,6 @@
 import {
   branchSha,
   edge,
-  HOST,
   raft,
   repository,
   sha,
@@ -348,9 +347,9 @@ GitHub Enterprise Server 3.22, so \`gh\`, Actions runners, and your existing too
 
 | Repository | What it is |
 | --- | --- |
-| [edge](${HOST}/graftyard/edge) | The Rust edge Worker |
-| [raft](${HOST}/graftyard/raft) | Log, lease, transfer, and learners |
-| [web](${HOST}/graftyard/web) | This web app |
+| [edge](/graftyard/edge) | The Rust edge Worker |
+| [raft](/graftyard/raft) | Log, lease, transfer, and learners |
+| [web](/graftyard/web) | This web app |
 
 **Contributing.** Read the design documents first, then pick a work package.
 `,
@@ -364,6 +363,80 @@ const byId = new Map<number, CodeRepo>([
   [web.id, seedWeb()],
   ...profiles,
 ]);
+
+// ---- New repositories: what /new, a template, and a fork start with ----
+
+// One root commit holding `files`, at the tip of each of `branches`.
+export function initCode(
+  repo: Repository,
+  by: SimpleUser,
+  files: Record<string, string> | ReadonlyMap<string, string>,
+  branches = [repo.default_branch ?? "main"],
+  message = "Initial commit",
+) {
+  const code = empty(repo);
+  const blobs =
+    files instanceof Map
+      ? new Map(files)
+      : new Map(Object.entries(files).map(([path, text]) => [path, putText(text)]));
+  if (blobs.size > 0) {
+    const c = makeCommit(code, {
+      message,
+      author: person(by),
+      committer: person(by),
+      date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+      parents: [],
+      files: blobs,
+    });
+    for (const b of branches) code.branches.set(b, c.sha);
+  }
+  byId.set(repo.id, code);
+  return code;
+}
+
+// A repository generated from a template: a fresh history, one commit per copied branch
+// with that branch's files, as GHES writes it.
+export function templateCode(
+  template: Repository,
+  repo: Repository,
+  by: SimpleUser,
+  branches: string[],
+) {
+  const source = byId.get(template.id);
+  const code = empty(repo);
+  byId.set(repo.id, code);
+  for (const name of branches) {
+    const tip = source?.commits.get(source.branches.get(name) ?? "");
+    if (!tip) continue;
+    const c = makeCommit(code, {
+      message: "Initial commit",
+      author: person(by),
+      committer: person(by),
+      date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+      parents: [],
+      files: tip.files,
+    });
+    code.branches.set(name, c.sha);
+  }
+  return code;
+}
+
+// A fork shares its parent's history: every commit and tag, and the copied branches.
+export function forkCode(parent: Repository, repo: Repository, branches: string[]) {
+  const source = byId.get(parent.id);
+  const code = empty(repo);
+  if (source) {
+    code.commits = new Map(source.commits);
+    code.tags = new Map(source.tags);
+    code.tagObjects = new Map(source.tagObjects);
+    for (const name of branches) {
+      const tip = source.branches.get(name);
+      if (tip) code.branches.set(name, tip);
+    }
+  }
+  byId.set(repo.id, code);
+  return code;
+}
 
 // The repository and its git data. A repository another area created starts empty.
 export function codeRepo(owner: string, name: string) {

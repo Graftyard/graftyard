@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert02Icon,
   CheckmarkCircle02Icon,
@@ -21,11 +21,15 @@ export const Route = createFileRoute("/orgs_/$org/invitation")({
 
 function InvitationPage() {
   const { org } = Route.useParams();
+  const queryClient = useQueryClient();
+  const key = ["user", "memberships", org];
   const membership = useQuery({
-    queryKey: ["user", "memberships", org],
+    queryKey: key,
     queryFn: () => call(api.GET("/user/memberships/orgs/{org}", { params: { path: { org } } })),
     retry: false,
   });
+  // The active membership replaces the pending one in the cache, so coming back shows it,
+  // and the viewer's organization lists and the org's people read again.
   const accept = useMutation({
     mutationFn: () =>
       call(
@@ -34,10 +38,16 @@ function InvitationPage() {
           body: { state: "active" },
         }),
       ),
+    onSuccess: (m) => {
+      queryClient.setQueryData(key, m);
+      void queryClient.invalidateQueries({ queryKey: ["user", "orgs"] });
+      void queryClient.invalidateQueries({ queryKey: ["orgs", org] });
+      void queryClient.invalidateQueries({ queryKey: ["users"] });
+    },
   });
 
   if (signedOut(membership.error)) return <SignInFirst what={`answer ${org}'s invitation`} />;
-  if (accept.isSuccess || membership.data?.state === "active") {
+  if (membership.data?.state === "active") {
     return (
       <AuthCard
         icon={CheckmarkCircle02Icon}
@@ -50,8 +60,8 @@ function InvitationPage() {
       </AuthCard>
     );
   }
-  if (membership.isError || accept.isError) {
-    const e = membership.error ?? accept.error;
+  if (membership.isError) {
+    const e = membership.error;
     const none = e instanceof ApiError && e.status === 404;
     return (
       <AuthCard
@@ -93,6 +103,16 @@ function InvitationPage() {
       }
     >
       <div className="flex flex-col gap-2" data-testid="invitation-pending">
+        {accept.isError && (
+          <p
+            className="text-destructive text-sm"
+            role="alert"
+            data-testid="invitation-accept-error"
+          >
+            Could not join {org}
+            {accept.error.message ? `: ${accept.error.message}` : "."} Try again.
+          </p>
+        )}
         <Button disabled={accept.isPending} onClick={() => accept.mutate()}>
           {accept.isPending ? "Joining…" : `Join ${org}`}
         </Button>

@@ -255,6 +255,7 @@ function UnlockRepo({ repo, onClose }: { repo: StaffRepo; onClose: () => void })
       }
     },
     invalidate: [REPOS, repoAuditQuery(owner, name).queryKey],
+    failure: `Could not unlock ${repo.full_name}`,
     success: (u) => `${repo.full_name} is unlocked for you until ${when(u.until)}`,
     onSuccess: onClose,
     onError: shownInline,
@@ -402,6 +403,7 @@ function Deleted({ owner }: { owner: string }) {
       }
     },
     invalidate: [key, REPOS],
+    failure: ({ row }) => `Could not restore ${row.full_name}`,
     success: (r) => `Restored ${r.full_name}`,
     onSuccess: () => setRestoring(undefined),
     onError: shownInline,

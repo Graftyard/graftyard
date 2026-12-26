@@ -2,8 +2,9 @@ import { HttpResponse } from "msw";
 import type { Schemas } from "@/api/client";
 import { fromBase64, publicKeyOf, sealOpen, toBase64 } from "@/areas/actions/sealed-box";
 import { gate, http, notFound, page, unprocessable } from "../http";
-import { API, branches, edge, org, raft, repositories, sha, web, type Repository } from "../world";
+import { API, branches, edge, org, raft, sha, web, type Repository } from "../world";
 import { runners, type RunnerRec } from "./actions-db";
+import { db } from "./core-db";
 
 // Actions settings for repositories and the organization: permissions, sealed secrets,
 // variables, self-hosted runners, and caches.
@@ -17,8 +18,6 @@ type Cache = Schemas["actions-cache-list"]["actions_caches"][number];
 
 const now = () => new Date().toISOString();
 const full = (p: { owner: string; repo: string }) => `${p.owner}/${p.repo}`.toLowerCase();
-const known = (p: { owner: string; repo: string }) => full(p) in branches;
-const repoByName = (f: string) => repositories.find((r) => r.full_name === f)!;
 const isOrg = (o: string) => o.toLowerCase() === org.login;
 
 // Each scope has its own X25519 key pair. The mock keeps the secret half so it can open
@@ -205,8 +204,13 @@ const publicRunner = ({ scope, repo, ...r }: RunnerRec): Schemas["runner"] => (
   r
 );
 
+// Every repository in the store has Actions settings; one without seeded ones starts empty.
 function state(p: { owner: string; repo: string }) {
-  return repoState.get(full(p));
+  const repo = db.state(p.owner, p.repo)?.repo;
+  if (!repo) return undefined;
+  let s = repoState.get(full(p));
+  if (!s) repoState.set(full(p), (s = repoActions(repo, [], [])));
+  return s;
 }
 
 export const handlers = [
@@ -259,7 +263,7 @@ export const handlers = [
   http.get("/repos/{owner}/{repo}/actions/secrets/public-key", async ({ params, response }) => {
     const fault = await gate("actions-secrets");
     if (fault) return response.untyped(fault);
-    if (!known(params)) return response.untyped(notFound());
+    if (!state(params)) return response.untyped(notFound());
     return response(200).json(keyFor(full(params)).publicKey);
   }),
   http.get("/repos/{owner}/{repo}/actions/secrets", async ({ params, query, response }) => {
@@ -314,8 +318,8 @@ export const handlers = [
     async ({ params, query, response }) => {
       const fault = await gate("actions-repo-org-secrets");
       if (fault) return response.untyped(fault);
-      if (!known(params)) return response.untyped(notFound());
-      const r = repoByName(full(params));
+      const r = db.state(params.owner, params.repo)?.repo;
+      if (!r) return response.untyped(notFound());
       const list = orgSecrets
         .filter((x) => visibleTo(x.visibility, x.selected, r))
         .map(({ name, created_at, updated_at }) => ({ name, created_at, updated_at }));
@@ -393,8 +397,8 @@ export const handlers = [
     async ({ params, query, response }) => {
       const fault = await gate("actions-repo-org-variables");
       if (fault) return response.untyped(fault);
-      if (!known(params)) return response.untyped(notFound());
-      const r = repoByName(full(params));
+      const r = db.state(params.owner, params.repo)?.repo;
+      if (!r) return response.untyped(notFound());
       const list = orgVariables
         .filter((x) => visibleTo(x.visibility, x.selected, r))
         .map(({ name, value, created_at, updated_at }) => ({
@@ -412,7 +416,7 @@ export const handlers = [
   http.get("/repos/{owner}/{repo}/actions/runners", async ({ params, query, response }) => {
     const fault = await gate("actions-runners");
     if (fault) return response.untyped(fault);
-    if (!known(params)) return response.untyped(notFound());
+    if (!state(params)) return response.untyped(notFound());
     const name = query.get("name");
     const list = runners
       .filter((r) => r.scope === "repo" && r.repo === full(params) && (!name || r.name === name))

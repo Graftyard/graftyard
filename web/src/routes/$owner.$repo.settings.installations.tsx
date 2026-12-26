@@ -18,13 +18,9 @@ function InstallationsPage() {
         title="GitHub Apps"
         description={
           <>
-            Apps installed on this repository. Install, configure, or remove them from the{" "}
-            <Link
-              to="/orgs/$org/settings"
-              params={{ org: params.owner }}
-              className="text-primary hover:underline"
-            >
-              organization's settings
+            Apps installed on this repository. Install, configure, or remove them in your{" "}
+            <Link to="/settings/installations" className="text-primary hover:underline">
+              installed GitHub Apps
             </Link>
             .
           </>

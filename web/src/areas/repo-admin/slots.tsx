@@ -23,7 +23,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Textarea } from "@/components/ui/textarea";
 import { call, failed, refetch } from "./client";
 import { NameAvailability } from "./create";
 import { normalizeRepoName } from "./domain";
@@ -118,7 +117,6 @@ function ForkForm({ params, onDone }: { params: RepoParams; onDone: () => void }
     defaultValues: {
       owner: owners[0] ?? me.login,
       name: repo.name,
-      description: repo.description ?? "",
       defaultBranchOnly: true,
     },
     onSubmit: async ({ value, formApi }) => {
@@ -208,19 +206,6 @@ function ForkForm({ params, onDone }: { params: RepoParams; onDone: () => void }
           )}
         </form.Field>
       </div>
-      <form.Field name="description">
-        {(field) => (
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            Description{" "}
-            <span className="text-muted-foreground text-xs font-normal">(optional)</span>
-            <Textarea
-              rows={2}
-              value={field.state.value}
-              onChange={(e) => field.handleChange(e.target.value)}
-            />
-          </label>
-        )}
-      </form.Field>
       <form.Field name="defaultBranchOnly">
         {(field) => (
           <label className="flex items-start gap-2 text-sm">

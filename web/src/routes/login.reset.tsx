@@ -9,7 +9,7 @@ import {
   MailSend01Icon,
 } from "@hugeicons/core-free-icons";
 import { AuthCard } from "@/areas/account/auth-shell";
-import { applyServerErrors, failed, TextField } from "@/areas/account/kit";
+import { applyServerErrors, failed, formRules, TextField } from "@/areas/account/kit";
 import { call } from "@/areas/account/queries";
 import { ui } from "@/areas/account/ui-api";
 import { ApiError } from "@/api/client";
@@ -42,6 +42,7 @@ function RequestLink() {
     mutationFn: (login: string) => call(ui.POST("/login/reset", { body: { login } })),
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { login: "" },
     onSubmit: async ({ value }) => {
       try {
@@ -125,6 +126,7 @@ function NewPassword({ account, code }: { account: string; code: string }) {
       call(ui.PUT("/login/reset", { body: { account, code, password } })),
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { password: "", confirm: "" },
     onSubmit: async ({ value }) => {
       try {

@@ -205,6 +205,7 @@ export function WatchButton(r: Repo) {
                   <DropdownMenuRadioItem
                     key={m}
                     value={m}
+                    closeOnClick
                     className="items-start rounded-sm"
                     data-testid={`watch-${m}`}
                   >

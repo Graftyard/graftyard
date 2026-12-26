@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { Unresolved } from "@/areas/code/directory";
 import { blameQuery, resolveQuery } from "@/areas/code/queries";
 import {
   Breadcrumbs,
@@ -14,6 +15,7 @@ import { Ago, UserAvatar } from "@/components/github";
 import { Panel } from "@/components/panel";
 import { Region } from "@/components/region";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Blame: each run of lines with the commit that last changed it, and a heat bar from
@@ -25,7 +27,7 @@ export const Route = createFileRoute("/$owner/$repo/blame/$")({
     const hit = await context.queryClient
       .ensureQueryData(resolveQuery({ owner, repo, splat: _splat }))
       .catch(() => undefined);
-    if (hit?.type === "file")
+    if (hit && "ref" in hit && hit.type === "file")
       void context.queryClient.prefetchQuery(
         blameQuery({ owner, repo, ref: hit.ref, path: hit.path }),
       );
@@ -57,8 +59,28 @@ function BlamePage() {
 
 function BlameBody({ owner, repo, splat }: { owner: string; repo: string; splat: string }) {
   const { data: at } = useSuspenseQuery(resolveQuery({ owner, repo, splat }));
-  const switchRef = useSwitchRef("blame", { owner, repo }, at.path);
-  if (at.type !== "file") throw new Error(`${at.path || repo} is not a file`);
+  const switchRef = useSwitchRef("blame", { owner, repo }, "ref" in at ? at.path : "");
+  if (!("ref" in at)) return <Unresolved owner={owner} repo={repo} splat={splat} type={at.type} />;
+  if (at.type !== "file") {
+    return (
+      <Empty className="border py-12">
+        <EmptyHeader>
+          <EmptyTitle>
+            {at.type === "dir" ? `${at.path || repo} is a directory` : `No file at ${at.path}`}
+          </EmptyTitle>
+          <EmptyDescription>
+            <Link
+              to="/$owner/$repo/tree/$"
+              params={{ owner, repo, _splat: at.type === "dir" ? splat : at.ref }}
+              className="text-primary hover:underline"
+            >
+              {at.type === "dir" ? "Browse it" : `Browse ${at.ref}`}
+            </Link>
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -69,6 +91,7 @@ function BlameBody({ owner, repo, splat }: { owner: string; repo: string; splat:
           size="sm"
           variant="outline"
           className="ml-auto"
+          nativeButton={false}
           render={<Link to="/$owner/$repo/blob/$" params={{ owner, repo, _splat: splat }} />}
         >
           View file
@@ -93,6 +116,24 @@ function BlameTable({
   path: string;
 }) {
   const { data } = useSuspenseQuery(blameQuery({ owner, repo, ref: refName, path }));
+  if (data.binary) {
+    return (
+      <Empty className="border py-12">
+        <EmptyHeader>
+          <EmptyTitle>Blame is not available for binary files</EmptyTitle>
+          <EmptyDescription>
+            <Link
+              to="/$owner/$repo/blob/$"
+              params={{ owner, repo, _splat: joinPath(refName, path) }}
+              className="text-primary hover:underline"
+            >
+              View the file
+            </Link>
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
   const oldest = Date.parse(data.oldest);
   const span = Math.max(1, Date.parse(data.newest) - oldest);
   const heat = (date: string) =>

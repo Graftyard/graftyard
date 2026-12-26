@@ -57,11 +57,12 @@ function weeks(from: number, to: number) {
   return out;
 }
 
-const NOW = Date.parse("2026-11-08T12:00:00Z");
+// The window ends this week, so a commit made now counts at once.
+const thisWeek = () => weekOf(new Date().toISOString());
 
 export function contributorStats(code: CodeRepo, tip: Commit): Schemas["contributor-activity"][] {
   const all = history(code, tip.sha);
-  const span = weeks(weekOf(all.at(-1)!.date), weekOf(new Date(NOW).toISOString()));
+  const span = weeks(weekOf(all.at(-1)!.date), thisWeek());
   const repo = { url: "", html_url: "" } as Repository;
   return byAuthor(code, tip)
     .reverse()
@@ -83,7 +84,7 @@ export function contributorStats(code: CodeRepo, tip: Commit): Schemas["contribu
 
 export function commitActivity(code: CodeRepo, tip: Commit): Schemas["commit-activity"][] {
   const all = history(code, tip.sha);
-  const last = weekOf(new Date(NOW).toISOString());
+  const last = thisWeek();
   return weeks(last - 51 * WEEK, last).map((week) => {
     const days = [0, 0, 0, 0, 0, 0, 0];
     for (const c of all) if (weekOf(c.date) === week) days[new Date(c.date).getUTCDay()]++;
@@ -97,7 +98,7 @@ export function codeFrequency(
   tip: Commit,
 ): Schemas["code-frequency-stat"][] {
   const all = history(code, tip.sha);
-  return weeks(weekOf(all.at(-1)!.date), weekOf(new Date(NOW).toISOString())).map((w) => {
+  return weeks(weekOf(all.at(-1)!.date), thisWeek()).map((w) => {
     const files = all
       .filter((c) => weekOf(c.date) === w)
       .flatMap((c) => commitFiles(code, repo, c));

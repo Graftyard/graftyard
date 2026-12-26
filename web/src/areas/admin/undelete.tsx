@@ -262,6 +262,7 @@ export function DeletedBanner({ login }: { login: string }) {
       }
     },
     invalidate: accountReads(login),
+    failure: `Could not restore ${login}`,
     success: `Restored ${login}`,
     onSuccess: () => setOpen(false),
     onError: shownInline,
@@ -337,6 +338,7 @@ export function DeleteAccount({ login }: { login: string }) {
       }
     },
     invalidate: accountReads(login),
+    failure: `Could not delete ${login}`,
     success: `Deleted ${login}. It can be restored for ${RETENTION_DAYS} days.`,
     onSuccess: () => setOpen(false),
     onError: shownInline,

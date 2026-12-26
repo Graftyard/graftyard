@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { call, failed, optimistic, refetch } from "./client";
 import { ROLE_INFO, ROLES, roleOf, type Role } from "./domain";
-import { EmptyRow, Suggest, type RepoParams } from "./kit";
+import { EmptyRow, Suggest, TypedConfirm, type RepoParams } from "./kit";
 import { collaboratorsQuery, invitationsQuery, repoTeamsQuery, usersQuery } from "./queries";
 
 type Collaborator = Schemas["collaborator"];
@@ -161,6 +161,7 @@ export function Collaborators({ params }: { params: RepoParams }) {
   const { data } = useSuspenseQuery(collaboratorsQuery(params));
   const { data: repo } = useSuspenseQuery(repoQuery(params));
   const key = collaboratorsQuery(params).queryKey;
+  const [confirm, setConfirm] = useState<string>();
   const change = useMutation({
     mutationFn: (v: { login: string; role: Role }) =>
       call(
@@ -193,47 +194,62 @@ export function Collaborators({ params }: { params: RepoParams }) {
       rollback?.();
       failed("Collaborator not removed")(e);
     },
-    onSuccess: (_d, login) => toast.success(`Removed ${login}`),
+    onSuccess: (_d, login) => {
+      toast.success(`Removed ${login}`);
+      setConfirm(undefined);
+    },
     onSettled: () => refetch(key),
   });
   if (data.length === 0) return <EmptyRow>No one has direct access yet.</EmptyRow>;
   return (
-    <ul className="divide-y" data-testid="collaborators">
-      {data.map((c) => {
-        const role = roleOf(c.role_name ?? "") ?? "read";
-        const isOwner = c.login === repo.owner.login;
-        return (
-          <li key={c.login} className="flex items-center gap-3 px-4 py-2" data-login={c.login}>
-            <UserAvatar user={c} />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium">{c.login}</div>
-              <div className="text-muted-foreground text-xs">{c.name ?? "Collaborator"}</div>
-            </div>
-            {isOwner ? (
-              <Badge variant="outline">Owner</Badge>
-            ) : (
-              <>
-                <RoleSelect
-                  value={role}
-                  label={`Role for ${c.login}`}
-                  disabled={repo.archived}
-                  onChange={(r) => change.mutate({ login: c.login, role: r })}
-                />
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Remove ${c.login}`}
-                  disabled={repo.archived}
-                  onClick={() => remove.mutate(c.login)}
-                >
-                  <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
-                </Button>
-              </>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <ul className="divide-y" data-testid="collaborators">
+        {data.map((c) => {
+          const role = roleOf(c.role_name ?? "") ?? "read";
+          const isOwner = c.login === repo.owner.login;
+          return (
+            <li key={c.login} className="flex items-center gap-3 px-4 py-2" data-login={c.login}>
+              <UserAvatar user={c} />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium">{c.login}</div>
+                <div className="text-muted-foreground text-xs">{c.name ?? "Collaborator"}</div>
+              </div>
+              {isOwner ? (
+                <Badge variant="outline">Owner</Badge>
+              ) : (
+                <>
+                  <RoleSelect
+                    value={role}
+                    label={`Role for ${c.login}`}
+                    disabled={repo.archived}
+                    onChange={(r) => change.mutate({ login: c.login, role: r })}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove ${c.login}`}
+                    disabled={repo.archived}
+                    onClick={() => setConfirm(c.login)}
+                  >
+                    <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
+                  </Button>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <TypedConfirm
+        open={confirm !== undefined}
+        onOpenChange={(o) => !o && setConfirm(undefined)}
+        title={`Remove ${confirm ?? ""} from this repository`}
+        description="They lose their direct access at once. Access through a team stays."
+        phrase={confirm ?? ""}
+        action="Remove collaborator"
+        pending={remove.isPending}
+        onConfirm={() => confirm && remove.mutate(confirm)}
+      />
+    </>
   );
 }
 

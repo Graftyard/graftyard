@@ -76,6 +76,9 @@ function DispatchForm({
   const { data: envs } = useSuspenseQuery(environmentsQuery(repo));
   const navigate = useNavigate();
   const declared = source.dispatch;
+  // Fields edited since the last server reply: their 422 messages no longer apply.
+  const [edited, setEdited] = useState<string[]>([]);
+  const edit = (name: string) => setEdited((e) => (e.includes(name) ? e : [...e, name]));
 
   const dispatch = useWrite({
     run: (v: Values) =>
@@ -96,6 +99,7 @@ function DispatchForm({
       inputs: Object.fromEntries((declared ?? []).map(({ name, input }) => [name, initial(input)])),
     } as Values,
     onSubmit: async ({ value }) => {
+      setEdited([]);
       const result = await dispatch.mutateAsync(value).catch(() => undefined);
       if (!result) return;
       onDone();
@@ -115,7 +119,8 @@ function DispatchForm({
     );
   }
 
-  const serverError = (name: string) => fieldError(dispatch.error, name);
+  const serverError = (name: string) =>
+    edited.includes(name) ? undefined : fieldError(dispatch.error, name);
 
   return (
     <form
@@ -135,7 +140,10 @@ function DispatchForm({
               size="sm"
               className="w-full"
               value={field.state.value}
-              onChange={(e) => field.handleChange(e.target.value)}
+              onChange={(e) => {
+                edit("ref");
+                field.handleChange(e.target.value);
+              }}
             >
               {branches.map((b) => (
                 <NativeSelectOption key={b.name} value={b.name}>
@@ -160,6 +168,10 @@ function DispatchForm({
         >
           {(field) => {
             const id = `dispatch-${name}`;
+            const change = (v: string | boolean) => {
+              edit(`inputs.${name}`);
+              field.handleChange(v);
+            };
             const error = field.state.meta.errors[0] ?? serverError(`inputs.${name}`);
             const value = field.state.value;
             const label = (
@@ -174,7 +186,7 @@ function DispatchForm({
                   <Checkbox
                     id={id}
                     checked={value === true}
-                    onCheckedChange={(on) => field.handleChange(on === true)}
+                    onCheckedChange={(on) => change(on === true)}
                   />
                   {label}
                 </Field>
@@ -189,7 +201,7 @@ function DispatchForm({
                     value={String(value ?? "")}
                     aria-invalid={Boolean(error) || undefined}
                     onBlur={field.handleBlur}
-                    onChange={(e) => field.handleChange(e.target.value)}
+                    onChange={(e) => change(e.target.value)}
                   />
                 ) : (
                   <NativeSelect
@@ -198,7 +210,7 @@ function DispatchForm({
                     className="w-full"
                     value={String(value ?? "")}
                     aria-invalid={Boolean(error) || undefined}
-                    onChange={(e) => field.handleChange(e.target.value)}
+                    onChange={(e) => change(e.target.value)}
                   >
                     {(input.type === "choice"
                       ? input.options
@@ -221,7 +233,7 @@ function DispatchForm({
       ))}
       {dispatch.error &&
         !fieldError(dispatch.error, "ref") &&
-        !declared.some((d) => serverError(`inputs.${d.name}`)) && (
+        !declared.some((d) => fieldError(dispatch.error, `inputs.${d.name}`)) && (
           <Alert variant="destructive">
             <AlertTitle>Not started</AlertTitle>
             <AlertDescription>{dispatch.error.message}</AlertDescription>

@@ -15,7 +15,13 @@ import { AdminError, call, failed, optimistic, refetch } from "./client";
 import { matchesPattern } from "./domain";
 import { EmptyRow, FieldMessage, Suggest, TypedConfirm, type RepoParams } from "./kit";
 import type { ProtectionRule } from "./private-api";
-import { branchesQuery, checkNamesQuery, protectionRulesQuery, usersQuery } from "./queries";
+import {
+  branchesQuery,
+  checkNamesQuery,
+  protectionRulesQuery,
+  repoTeamsQuery,
+  usersQuery,
+} from "./queries";
 
 // ---- The rules list ----
 
@@ -105,6 +111,7 @@ type Values = {
   enforceAdmins: boolean;
   restrict: boolean;
   pushUsers: string[];
+  pushTeams: string[];
   forcePushes: boolean;
   deletions: boolean;
 };
@@ -128,6 +135,7 @@ function valuesOf(rule: ProtectionRule | undefined): Values {
     enforceAdmins: p?.enforce_admins?.enabled ?? false,
     restrict: Boolean(p?.restrictions),
     pushUsers: p?.restrictions?.users.flatMap((u) => (u.login ? [u.login] : [])) ?? [],
+    pushTeams: p?.restrictions?.teams.flatMap((t) => (t.slug ? [t.slug] : [])) ?? [],
     forcePushes: p?.allow_force_pushes?.enabled ?? false,
     deletions: p?.allow_deletions?.enabled ?? false,
   };
@@ -149,7 +157,7 @@ async function save(params: RepoParams, v: Values, previous: string | undefined)
               require_last_push_approval: v.lastPush,
             }
           : null,
-        restrictions: v.restrict ? { users: v.pushUsers, teams: [] } : null,
+        restrictions: v.restrict ? { users: v.pushUsers, teams: v.pushTeams } : null,
         required_linear_history: v.linear,
         allow_force_pushes: v.forcePushes,
         allow_deletions: v.deletions,
@@ -182,6 +190,9 @@ export function ProtectionEditor({ params, pattern }: { params: RepoParams; patt
   const checks = useQuery(checkNamesQuery(params));
   const checkNames = checks.data ?? [];
   const { data: people } = useSuspenseQuery(usersQuery());
+  // Only teams with access to the repository can be given push access; a failed read leaves
+  // the rule's own teams in place with nothing new to add.
+  const repoTeams = useQuery(repoTeamsQuery(params));
   const navigate = useNavigate();
   const isNew = pattern === "new";
   const rule = rules.find((r) => r.pattern === pattern);
@@ -455,47 +466,42 @@ export function ProtectionEditor({ params, pattern }: { params: RepoParams; patt
           <form.Subscribe selector={(s) => s.values.restrict}>
             {(on) =>
               on && (
-                <form.Field name="pushUsers">
-                  {(field) => (
-                    <div className="flex flex-col gap-2 pl-6">
-                      <div className="max-w-md">
-                        <Suggest
-                          label="Add people who can push"
-                          placeholder="Search for people"
-                          items={people
-                            .map((p) => p.login)
-                            .filter((l) => !field.state.value.includes(l))}
-                          onPick={(v) => field.handleChange([...field.state.value, v])}
-                        />
-                      </div>
-                      <ul className="flex flex-wrap gap-1.5" data-testid="push-users">
-                        {field.state.value.length === 0 && (
-                          <li className="text-muted-foreground text-xs">Only admins can push.</li>
-                        )}
-                        {field.state.value.map((l) => (
-                          <li key={l}>
-                            <Badge variant="outline" size="lg" className="gap-1">
-                              {l}
-                              <button
-                                type="button"
-                                aria-label={`Remove ${l}`}
-                                onClick={() =>
-                                  field.handleChange(field.state.value.filter((x) => x !== l))
-                                }
-                              >
-                                <HugeiconsIcon
-                                  icon={Cancel01Icon}
-                                  strokeWidth={2}
-                                  className="size-3"
-                                />
-                              </button>
-                            </Badge>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </form.Field>
+                <div className="flex flex-col gap-3 pl-6">
+                  <form.Field name="pushUsers">
+                    {(field) => (
+                      <PushList
+                        label="Add people who can push"
+                        placeholder="Search for people"
+                        items={people.map((p) => p.login)}
+                        values={field.state.value}
+                        onChange={field.handleChange}
+                        testId="push-users"
+                      />
+                    )}
+                  </form.Field>
+                  <form.Field name="pushTeams">
+                    {(field) => (
+                      <PushList
+                        label="Add teams who can push"
+                        placeholder="Search for teams"
+                        items={(repoTeams.data ?? []).map((t) => t.slug)}
+                        values={field.state.value}
+                        onChange={field.handleChange}
+                        testId="push-teams"
+                        unavailable={repoTeams.error?.message}
+                      />
+                    )}
+                  </form.Field>
+                  <form.Subscribe
+                    selector={(s) => s.values.pushUsers.length + s.values.pushTeams.length}
+                  >
+                    {(n) =>
+                      n === 0 && (
+                        <p className="text-muted-foreground text-xs">Only admins can push.</p>
+                      )
+                    }
+                  </form.Subscribe>
+                </div>
               )
             }
           </form.Subscribe>
@@ -558,6 +564,56 @@ export function ProtectionEditor({ params, pattern }: { params: RepoParams; patt
         onConfirm={() => del.mutate()}
       />
     </form>
+  );
+}
+
+function PushList({
+  label,
+  placeholder,
+  items,
+  values,
+  onChange,
+  testId,
+  unavailable,
+}: {
+  label: string;
+  placeholder: string;
+  items: string[];
+  values: string[];
+  onChange: (v: string[]) => void;
+  testId: string;
+  unavailable?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="max-w-md">
+        <Suggest
+          label={label}
+          placeholder={placeholder}
+          items={items.filter((i) => !values.includes(i))}
+          onPick={(v) => onChange([...values, v])}
+          unavailable={unavailable}
+        />
+      </div>
+      {values.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" data-testid={testId}>
+          {values.map((l) => (
+            <li key={l}>
+              <Badge variant="outline" size="lg" className="gap-1">
+                {l}
+                <button
+                  type="button"
+                  aria-label={`Remove ${l}`}
+                  onClick={() => onChange(values.filter((x) => x !== l))}
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+                </button>
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

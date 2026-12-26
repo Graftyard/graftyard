@@ -1,4 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import { ApiError } from "@/api/client";
 import { orgReposQuery, rulesetQuery, teamsQuery } from "@/areas/orgs/queries";
 import { RulesetEditor, RulesetHistory } from "@/areas/orgs/rulesets";
 import { PageHeader, Panel } from "@/components/panel";
@@ -11,11 +12,17 @@ export const Route = createFileRoute("/orgs/$org/settings/rules/$rulesetId")({
   validateSearch: (s: Record<string, unknown>): Search => ({
     target: s.target === "tag" ? "tag" : s.target === "branch" ? "branch" : undefined,
   }),
-  loader: ({ context: { queryClient }, params }) => {
+  loader: async ({ context: { queryClient }, params }) => {
     void queryClient.prefetchQuery(teamsQuery(params.org));
     void queryClient.prefetchQuery(orgReposQuery(params.org));
-    const id = Number(params.rulesetId);
-    if (id) void queryClient.prefetchQuery(rulesetQuery(params.org, id));
+    if (params.rulesetId === "new") return;
+    // An id that is not a number, or a ruleset GHES answers 404 for, is the not-found page.
+    if (!/^\d+$/.test(params.rulesetId)) throw notFound();
+    await queryClient
+      .fetchQuery(rulesetQuery(params.org, Number(params.rulesetId)))
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) throw notFound();
+      });
   },
   component: RulesetPage,
 });

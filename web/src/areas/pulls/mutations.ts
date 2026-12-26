@@ -7,7 +7,8 @@ import {
 import { toast } from "sonner";
 import { api, ApiError, type Schemas } from "@/api/client";
 import { graphql } from "@/api/graphql";
-import { pullQuery, threadsQuery } from "./queries";
+import { userQuery } from "@/areas/core/queries";
+import { labelsQuery, pullQuery, reviewCommentsQuery, threadsQuery } from "./queries";
 import type { DraftComment, MergeMethod, ThreadState } from "./ui-api";
 
 // Every write on the pull request pages. None retries (the query client's default), each
@@ -53,7 +54,9 @@ export async function write<T>(call: Promise<Result<T>>): Promise<T> {
 
 export const describe = (e: unknown) =>
   e instanceof ApiError
-    ? `${e.message} (HTTP ${e.status})`
+    ? e.message === `HTTP ${e.status}`
+      ? e.message
+      : `${e.message} (HTTP ${e.status})`
     : e instanceof Error
       ? e.message
       : String(e);
@@ -278,11 +281,20 @@ export function useSetLabels(p: Pull) {
         }),
       ),
     {
-      apply: (qc, names) =>
-        optimistic<PullRecord>(qc, pullQuery(p).queryKey, (pr) => ({
+      // An added label comes from the picker's list, already in the cache.
+      apply: (qc, names) => {
+        const known = qc.getQueryData(labelsQuery(p).queryKey) ?? [];
+        return optimistic<PullRecord>(qc, pullQuery(p).queryKey, (pr) => ({
           ...pr,
-          labels: pr.labels.filter((l) => names.includes(l.name)),
-        })),
+          labels: names.flatMap(
+            (n) =>
+              pr.labels.find((l) => l.name === n) ??
+              known
+                .filter((l) => l.name === n)
+                .map((l) => ({ ...l, description: l.description ?? "" })),
+          ),
+        }));
+      },
     },
   );
 }
@@ -388,25 +400,91 @@ export function useDismissReview(p: Pull) {
 
 // ---- Review comments ----
 
+type ReviewComment = Schemas["pull-request-review-comment"];
+
+let tempId = -1;
+
+// A comment as the server will list it, under a negative id until the refresh replaces it.
+function draftReviewComment(
+  qc: QueryClient,
+  v: DraftComment & { commit_id: string; in_reply_to_id?: number; diff_hunk?: string },
+): ReviewComment {
+  const viewer = qc.getQueryData(userQuery().queryKey);
+  const now = new Date().toISOString();
+  return {
+    url: "",
+    pull_request_review_id: null,
+    id: tempId--,
+    node_id: "",
+    diff_hunk: v.diff_hunk ?? "",
+    path: v.path,
+    commit_id: v.commit_id,
+    original_commit_id: v.commit_id,
+    ...(v.in_reply_to_id ? { in_reply_to_id: v.in_reply_to_id } : {}),
+    user: viewer ?? null,
+    body: v.body,
+    created_at: now,
+    updated_at: now,
+    html_url: "",
+    pull_request_url: "",
+    author_association: "OWNER",
+    _links: { self: { href: "" }, html: { href: "" }, pull_request: { href: "" } },
+    start_line: v.start_line ?? null,
+    start_side: v.start_side ?? null,
+    line: v.line,
+    side: v.side,
+  };
+}
+
+const addComment = (qc: QueryClient, p: Pull, c: ReviewComment) =>
+  optimistic<ReviewComment[]>(qc, reviewCommentsQuery(p).queryKey, (list) => [...list, c]);
+
 export function useLineComment(p: Pull) {
-  return usePullWrite(p, "Commenting", (v: DraftComment & { commit_id: string }) =>
-    write(
-      api.POST("/repos/{owner}/{repo}/pulls/{pull_number}/comments", {
-        params: { path: path(p) },
-        body: v,
-      }),
-    ),
+  return usePullWrite(
+    p,
+    "Commenting",
+    (v: DraftComment & { commit_id: string }) =>
+      write(
+        api.POST("/repos/{owner}/{repo}/pulls/{pull_number}/comments", {
+          params: { path: path(p) },
+          body: v,
+        }),
+      ),
+    { apply: (qc, v) => addComment(qc, p, draftReviewComment(qc, v)) },
   );
 }
 
 export function useReply(p: Pull) {
-  return usePullWrite(p, "Replying", (v: { to: number; body: string }) =>
-    write(
-      api.POST("/repos/{owner}/{repo}/pulls/{pull_number}/comments/{comment_id}/replies", {
-        params: { path: { ...path(p), comment_id: v.to } },
-        body: { body: v.body },
-      }),
-    ),
+  return usePullWrite(
+    p,
+    "Replying",
+    (v: { to: number; body: string }) =>
+      write(
+        api.POST("/repos/{owner}/{repo}/pulls/{pull_number}/comments/{comment_id}/replies", {
+          params: { path: { ...path(p), comment_id: v.to } },
+          body: { body: v.body },
+        }),
+      ),
+    {
+      apply: (qc, v) => {
+        const root = qc
+          .getQueryData<ReviewComment[]>(reviewCommentsQuery(p).queryKey)
+          ?.find((c) => c.id === v.to);
+        if (!root) return Promise.resolve(() => {});
+        return addComment(
+          qc,
+          p,
+          draftReviewComment(qc, {
+            ...root,
+            line: root.line ?? 0,
+            start_line: root.start_line ?? undefined,
+            start_side: root.start_side ?? undefined,
+            body: v.body,
+            in_reply_to_id: root.id,
+          }),
+        );
+      },
+    },
   );
 }
 
@@ -427,7 +505,17 @@ export function useEditComment(p: Pull) {
               body: { body: v.body },
             }),
           ),
-    { success: (_r, v) => (v.body === null ? "Comment deleted" : undefined) },
+    {
+      apply: (qc, v) =>
+        optimistic<ReviewComment[]>(qc, reviewCommentsQuery(p).queryKey, (list) =>
+          v.body === null
+            ? list.filter((c) => c.id !== v.id)
+            : list.map((c) =>
+                c.id === v.id ? { ...c, body: v.body!, updated_at: new Date().toISOString() } : c,
+              ),
+        ),
+      success: (_r, v) => (v.body === null ? "Comment deleted" : undefined),
+    },
   );
 }
 

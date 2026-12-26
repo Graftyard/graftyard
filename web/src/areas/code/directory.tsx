@@ -2,16 +2,20 @@ import { Link } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { File02Icon, Folder01Icon } from "@hugeicons/core-free-icons";
+import { repoQuery } from "@/areas/core/queries";
 import { Ago } from "@/components/github";
+import { Panel } from "@/components/panel";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import { treeCommitsQuery } from "./queries";
-import { firstLine, joinPath, LatestCommit, type Repo } from "./refs";
+import { CopyButton, firstLine, joinPath, LatestCommit, type Repo } from "./refs";
 
 // A directory's entries, each with the last commit that touched it, from the private
 // tree-commits read. The repository overview and the tree page both draw it.
 
 export function Directory({ owner, repo, ref, path }: Repo & { ref: string; path: string }) {
   const { data } = useSuspenseQuery(treeCommitsQuery({ owner, repo, ref, path }));
+  if (data === null) return <EmptyRepo owner={owner} repo={repo} />;
   const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
   if (data.entries.length === 0) {
     return (
@@ -89,5 +93,84 @@ export function Directory({ owner, repo, ref, path }: Repo & { ref: string; path
         </tbody>
       </table>
     </div>
+  );
+}
+
+// A repository with no commits: how to push the first one, or add a file here.
+export function EmptyRepo({ owner, repo }: Repo) {
+  const { data } = useSuspenseQuery(repoQuery({ owner, repo }));
+  const branch = data.default_branch;
+  const steps = [
+    `git clone ${data.clone_url}`,
+    `cd ${data.name}`,
+    `echo "# ${data.name}" >> README.md`,
+    "git add README.md",
+    'git commit -m "first commit"',
+    `git push -u origin ${branch}`,
+  ].join("\n");
+  return (
+    <div className="flex flex-col gap-3 p-4" data-testid="empty-repo">
+      <div className="flex flex-col gap-1">
+        <p className="font-semibold">This repository is empty</p>
+        <p className="text-muted-foreground text-sm">
+          Push a first commit to {branch}, or{" "}
+          <Link
+            to="/$owner/$repo/tree/$"
+            params={{ owner, repo, _splat: branch }}
+            search={{ new: true }}
+            className="text-primary hover:underline"
+          >
+            add a file
+          </Link>{" "}
+          here.
+        </p>
+      </div>
+      <div className="flex max-w-xl items-center gap-1">
+        <Input
+          readOnly
+          value={data.clone_url}
+          className="font-mono text-xs"
+          aria-label="Clone URL"
+          onFocus={(e) => e.target.select()}
+        />
+        <CopyButton value={data.clone_url} label="Copy the clone URL" />
+      </div>
+      <pre className="bg-muted overflow-x-auto rounded-sm p-3 font-mono text-xs leading-5">
+        {steps}
+      </pre>
+    </div>
+  );
+}
+
+// What a page shows when its splat resolves to no commit: the repository is empty, or no
+// branch, tag, or commit has the name.
+export function Unresolved({
+  owner,
+  repo,
+  splat,
+  type,
+}: Repo & { splat: string; type: "empty" | "missing" }) {
+  if (type === "empty") {
+    return (
+      <Panel flush>
+        <EmptyRepo owner={owner} repo={repo} />
+      </Panel>
+    );
+  }
+  return (
+    <Empty className="border py-12" data-testid="ref-missing">
+      <EmptyHeader>
+        <EmptyTitle>No branch, tag, or commit named {splat.split("/")[0]}</EmptyTitle>
+        <EmptyDescription>
+          <Link
+            to="/$owner/$repo"
+            params={{ owner, repo }}
+            className="text-primary hover:underline"
+          >
+            Go to the default branch
+          </Link>
+        </EmptyDescription>
+      </EmptyHeader>
+    </Empty>
   );
 }

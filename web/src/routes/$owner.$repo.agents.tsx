@@ -99,7 +99,9 @@ function Filters() {
   const setIssueFilter = useDebouncedCallback((v: string) => set({ issue: positiveInt(v) }), {
     wait: 300,
   });
-  const any = Object.values(search).some((v) => v !== undefined);
+  const any = [search.state, search.app, search.requester, search.issue].some(
+    (v) => v !== undefined,
+  );
   return (
     <div className="flex flex-wrap items-center gap-2" data-task-filters>
       <NativeSelect

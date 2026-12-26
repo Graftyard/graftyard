@@ -30,6 +30,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { shortId } from "./states";
 import { call, GraftyardError, gy } from "./api";
+import { edit } from "./leases";
 import { tasksKey } from "./queries";
 
 type Repo = { owner: string; repo: string };
@@ -186,7 +187,7 @@ function NewTaskForm({ onDone, ...r }: Repo & { onDone: () => void }) {
                     onValueChange={(v) => {
                       text.handleChange(v);
                       const match = open.find((i) => label(i) === v);
-                      field.handleChange(match ?? null);
+                      edit(field, match ?? null);
                     }}
                     itemToStringValue={(i: Issue) => label(i)}
                   >
@@ -250,7 +251,7 @@ function NewTaskForm({ onDone, ...r }: Repo & { onDone: () => void }) {
                   placeholder="Describe the change. The agent cannot touch workflows, CODEOWNERS, or AGENTS.md."
                   value={field.state.value}
                   onBlur={field.handleBlur}
-                  onChange={(e) => field.handleChange(e.target.value)}
+                  onChange={(e) => edit(field, e.target.value)}
                   aria-invalid={field.state.meta.errors.length > 0 || undefined}
                 />
                 <FieldDescription

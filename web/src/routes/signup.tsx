@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
 import { MailSend01Icon, UserAdd01Icon } from "@hugeicons/core-free-icons";
 import { AuthCard } from "@/areas/account/auth-shell";
-import { applyServerErrors, failed, TextField } from "@/areas/account/kit";
+import { applyServerErrors, failed, formRules, TextField } from "@/areas/account/kit";
 import { call } from "@/areas/account/queries";
 import { ui } from "@/areas/account/ui-api";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ function SignupPage() {
       call(ui.POST("/signup", { body: v })),
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { login: "", email: "", password: "" },
     onSubmit: async ({ value }) => {
       try {

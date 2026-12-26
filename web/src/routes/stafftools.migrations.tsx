@@ -33,6 +33,15 @@ import {
   TimelineSeparator,
   TimelineTitle,
 } from "@/components/reui/timeline";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -158,6 +167,7 @@ function MigrationList({ org }: { org: string }) {
 }
 
 function MigrationCard({ org, m }: { org: string; m: Migration }) {
+  const [confirming, setConfirming] = useState(false);
   const key = exportsQuery(org).queryKey;
   const own = org === ME;
   const state = m.state as ExportState;
@@ -186,6 +196,7 @@ function MigrationCard({ org, m }: { org: string; m: Migration }) {
       return data.size;
     },
     invalidate: [],
+    failure: `Could not download the archive of export #${m.id}`,
     success: (size) => `Downloaded the archive (${size} bytes)`,
   });
   const remove = useWrite({
@@ -196,7 +207,9 @@ function MigrationCard({ org, m }: { org: string; m: Migration }) {
         }),
       ),
     invalidate: [key],
+    failure: `Could not delete the archive of export #${m.id}`,
     success: "Archive deleted. The migration record stays.",
+    onSuccess: () => setConfirming(false),
   });
   const unlock = useWrite({
     run: (repo: string) =>
@@ -206,6 +219,7 @@ function MigrationCard({ org, m }: { org: string; m: Migration }) {
         }),
       ),
     invalidate: [key, staffReposQuery().queryKey],
+    failure: (repo) => `Could not unlock ${org}/${repo}`,
     success: (_, repo) => `Unlocked ${org}/${repo}`,
   });
   const failed = state === "failed";
@@ -322,12 +336,34 @@ function MigrationCard({ org, m }: { org: string; m: Migration }) {
                 size="sm"
                 variant="destructive"
                 disabled={state !== "exported" || !m.archive_url || remove.isPending}
-                onClick={() => remove.mutate(undefined)}
+                onClick={() => setConfirming(true)}
               >
                 <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} data-icon="inline-start" />
                 Delete archive
               </Button>
             )}
+            <AlertDialog open={confirming} onOpenChange={setConfirming}>
+              <AlertDialogContent className="rounded-sm">
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Delete the archive of export #{m.id}?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    The archive cannot be downloaded again. The migration record stays; start a new
+                    export to get another archive.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate(undefined)}
+                  >
+                    Delete archive
+                  </Button>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             {state === "exported" && !m.archive_url && (
               <span className="text-muted-foreground self-center text-xs">Archive deleted.</span>
             )}
@@ -389,6 +425,7 @@ function StartExport({ org, onClose }: { org: string; onClose: () => void }) {
           : api.POST("/orgs/{org}/migrations", { params: { path: { org } }, body }),
       ),
     invalidate: [exportsQuery(org).queryKey, staffReposQuery().queryKey],
+    failure: "Could not start the export",
     success: (m) => `Export #${m.id} queued`,
     onSuccess: onClose,
     onError: (e) => showFieldErrors(e, form, { repositories: "repositories" }),

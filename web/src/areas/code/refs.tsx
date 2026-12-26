@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ArrowDown01Icon,
   Copy01Icon,
+  Download04Icon,
   GitBranchIcon,
   GitCommitIcon,
   Tag01Icon,
@@ -18,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "cn";
+import { downloadArchive, errorText } from "./mutations";
 import { branchesQuery, tagsQuery } from "./queries";
 import type { CommitSummary } from "./ui-api";
 
@@ -54,6 +57,37 @@ export function CopyButton({
   );
 }
 
+// The zip and tarball of a ref, downloaded through the API rather than by navigating to it.
+export function ArchiveLinks({
+  owner,
+  repo,
+  refName,
+  labels = ["zip", "tar.gz"],
+  icon,
+}: Repo & { refName: string; labels?: [string, string]; icon?: boolean }) {
+  const download = useMutation({
+    mutationFn: (kind: "zipball" | "tarball") => downloadArchive({ owner, repo }, kind, refName),
+    onSuccess: (name) => toast.success(`Downloaded ${name}`),
+    onError: (e) => toast.error(`Download failed: ${errorText(e)}`),
+  });
+  return (
+    <span className="flex items-center gap-3 text-xs">
+      {(["zipball", "tarball"] as const).map((kind, i) => (
+        <button
+          key={kind}
+          type="button"
+          className="text-primary flex items-center gap-1 hover:underline disabled:opacity-60"
+          disabled={download.isPending}
+          onClick={() => download.mutate(kind)}
+        >
+          {icon && <HugeiconsIcon icon={Download04Icon} strokeWidth={2} className="size-3.5" />}
+          {labels[i]}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 // Branches and tags, filtered as you type. `to` decides where a pick goes.
 export function RefPicker({
   owner,
@@ -66,12 +100,14 @@ export function RefPicker({
   const [tab, setTab] = useState<"branches" | "tags">("branches");
   const [q, setQ] = useState("");
   const branches = useQuery({ ...branchesQuery({ owner, repo }), enabled: open });
-  const tags = useQuery({ ...tagsQuery({ owner, repo }), enabled: open });
+  // Also closed: the trigger shows a tag icon when the current ref is a tag.
+  const tags = useQuery(tagsQuery({ owner, repo }));
   const names = (tab === "branches" ? branches.data : tags.data)?.map((b) => b.name) ?? [];
   const shown = names.filter((n) => n.toLowerCase().includes(q.toLowerCase()));
   const loading = tab === "branches" ? branches.isPending : tags.isPending;
   const error = tab === "branches" ? branches.error : tags.error;
   const isSha = /^[0-9a-f]{40}$/.test(current);
+  const isTag = !isSha && Boolean(tags.data?.some((t) => t.name === current));
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -84,7 +120,7 @@ export function RefPicker({
             data-testid="ref-picker"
           >
             <HugeiconsIcon
-              icon={isSha ? GitCommitIcon : GitBranchIcon}
+              icon={isSha ? GitCommitIcon : isTag ? Tag01Icon : GitBranchIcon}
               strokeWidth={2}
               data-icon="inline-start"
             />

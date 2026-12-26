@@ -16,7 +16,9 @@ export function useReviewModel(pull: Pull) {
   const { data: viewer } = useSuspenseQuery(userQuery());
   const { data: reviews } = useSuspenseQuery(reviewsQuery(pull));
   const { data: comments } = useSuspenseQuery(reviewCommentsQuery(pull));
-  const { data: states } = useSuspenseQuery(threadsQuery(pull));
+  // Resolution state only decorates the threads; without it they show unresolved and
+  // offer no resolve button.
+  const { data: states = [] } = useQuery(threadsQuery(pull));
   const pending = reviews.find((r) => r.state === "PENDING" && r.user?.login === viewer.login);
   const { data: pendingRaw = [] } = useQuery({
     ...pendingCommentsQuery({ ...pull, reviewId: pending?.id ?? 0 }),

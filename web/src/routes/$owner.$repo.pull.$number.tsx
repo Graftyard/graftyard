@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useLiveQuery } from "@tanstack/react-db";
 import { commentsCollection } from "@/areas/issues/collections";
 import { ChecksTab } from "@/areas/pulls/checks-tab";
 import { CommitList } from "@/areas/pulls/commit-list";
@@ -92,16 +93,21 @@ function PullPage() {
           <Files />
         </Region>
       ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="flex min-w-0 flex-col gap-4">
             {tab === "conversation" && (
-              <Region
-                name="conversation"
-                rows={6}
-                onRetry={() => commentsCollection(params).reload()}
-              >
-                <Thread />
-              </Region>
+              <>
+                <Region
+                  name="conversation"
+                  rows={6}
+                  onRetry={() => commentsCollection(params).reload()}
+                >
+                  <Thread />
+                </Region>
+                <Region name="merge box" rows={3}>
+                  <MergeBox pull={params} />
+                </Region>
+              </>
             )}
             {tab === "commits" && (
               <Region name="commits" rows={5}>
@@ -131,6 +137,9 @@ function TabBar() {
   const { tab = "conversation" } = Route.useSearch();
   const pr = useQuery(pullQuery(params)).data;
   const reviews = useQuery(reviewCommentsQuery(params)).data;
+  // The comments collection shows a posted or deleted comment at once; the pull's own
+  // count catches up only on the next read.
+  const comments = useLiveQuery((q) => q.from({ c: commentsCollection(params) }));
   const runs = useQuery({
     ...checkRunsQuery({ ...params, ref: pr?.head.sha ?? "" }),
     enabled: Boolean(pr),
@@ -141,7 +150,9 @@ function TabBar() {
     {
       tab: "conversation",
       label: "Conversation",
-      count: pr ? pr.comments + (reviews?.length ?? 0) : undefined,
+      count: pr
+        ? (comments.isReady ? comments.data.length : pr.comments) + (reviews?.length ?? 0)
+        : undefined,
     },
     { tab: "commits", label: "Commits", count: pr?.commits },
     {
@@ -153,7 +164,7 @@ function TabBar() {
     { tab: "files", label: "Files changed", count: pr?.changed_files },
   ];
   return (
-    <nav className="flex gap-1 border-b" aria-label="Pull request" role="tablist">
+    <nav className="flex gap-1 overflow-x-auto border-b" aria-label="Pull request" role="tablist">
       {items.map((it) => (
         <Link
           key={it.tab}
@@ -166,7 +177,7 @@ function TabBar() {
           role="tab"
           aria-selected={tab === it.tab}
           className={cn(
-            "text-muted-foreground hover:text-foreground -mb-px flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm font-medium",
+            "text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap",
             "aria-selected:border-primary aria-selected:text-foreground",
           )}
           data-tab={it.tab}
@@ -193,17 +204,7 @@ function ReviewAction() {
 function Thread() {
   const pull: Pull = Route.useParams();
   const model = useReviewModel(pull);
-  return (
-    <ConversationTab
-      pull={pull}
-      model={model}
-      mergeBox={
-        <Region name="merge box" rows={3}>
-          <MergeBox pull={pull} />
-        </Region>
-      }
-    />
-  );
+  return <ConversationTab pull={pull} model={model} />;
 }
 
 function Commits() {

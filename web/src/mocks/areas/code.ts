@@ -61,6 +61,28 @@ const conflict = (message: string) =>
     { status: 409 },
   );
 
+// GHES's answers for a repository with no commits: contents and README say 404 "This
+// repository is empty.", and the commit list says 409 "Git Repository is empty.".
+const isEmpty = (code: CodeRepo) => code.branches.size === 0;
+const emptyRepo = () =>
+  HttpResponse.json(
+    {
+      message: "This repository is empty.",
+      documentation_url: "https://docs.github.com/enterprise-server@3.22/rest",
+      status: "404",
+    },
+    { status: 404 },
+  );
+const noCommit = (ref: string) =>
+  HttpResponse.json(
+    {
+      message: `No commit found for SHA: ${ref}`,
+      documentation_url: "https://docs.github.com/enterprise-server@3.22/rest",
+      status: "422",
+    },
+    { status: 422 },
+  );
+
 const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
 function summary(c: Commit): CommitSummary {
@@ -89,15 +111,16 @@ function findReadme(params: { owner: string; repo: string }, ref: string | null)
   return { r, path, key: c.files.get(path)!, ref: ref || (r.repo.default_branch ?? "main") };
 }
 
-// The changes PUT and DELETE contents write as one new commit on a branch.
+// The changes PUT and DELETE contents write as one new commit on a branch. The first
+// file in an empty repository makes the root commit of its default branch.
 function commitTo(
   code: CodeRepo,
   branch: string,
   message: string,
   change: (files: Map<string, string>) => void,
 ) {
-  const parent = code.commits.get(code.branches.get(branch)!)!;
-  const files = new Map(parent.files);
+  const parent = code.commits.get(code.branches.get(branch) ?? "");
+  const files = new Map(parent?.files ?? []);
   change(files);
   const me = person(users.mira);
   const c = makeCommit(code, {
@@ -105,7 +128,7 @@ function commitTo(
     author: me,
     committer: me,
     date: now(),
-    parents: [parent.sha],
+    parents: parent ? [parent.sha] : [],
     files,
   });
   code.branches.set(branch, c.sha);
@@ -140,6 +163,8 @@ export const handlers = [
   http.get("/repos/{owner}/{repo}/readme", async ({ params, query, response }) => {
     const fault = await gate("code-readme");
     if (fault) return response.untyped(fault);
+    const empty = codeRepo(params.owner, params.repo)?.code;
+    if (empty && isEmpty(empty)) return response.untyped(emptyRepo());
     const hit = findReadme(params, query.get("ref"));
     if (!hit) return response.untyped(notFound());
     return response(200).json(contentFile(hit.r.repo, hit.ref, hit.path, hit.key));
@@ -149,6 +174,7 @@ export const handlers = [
     const fault = await gate("code-contents");
     if (fault) return response.untyped(fault);
     const r = codeRepo(params.owner, params.repo);
+    if (r && isEmpty(r.code)) return response.untyped(emptyRepo());
     const ref = query.get("ref") || (r?.repo.default_branch ?? "main");
     const c = r && at(r.code, ref, ref);
     if (!r || !c) return response.untyped(notFound());
@@ -173,16 +199,17 @@ export const handlers = [
     if (!path || path.split("/").some((s) => s === "" || s === "." || s === ".." || s === ".git")) {
       return response.untyped(unprocessable("Content", "path", "invalid"));
     }
-    if (!r.code.branches.has(branch))
+    const first = isEmpty(r.code) && branch === (r.repo.default_branch ?? "main");
+    if (!r.code.branches.has(branch) && !first)
       return response.untyped(unprocessable("Commit", "branch", "invalid"));
     if (r.code.protectedBranches.has(branch) && path.startsWith(".github/workflows/")) {
       return response.untyped(
         conflict(`Changes to workflows on ${branch} must go through a pull request.`),
       );
     }
-    const head = r.code.commits.get(r.code.branches.get(branch)!)!;
-    const existing = head.files.get(path);
-    if (isDir(head.files, path))
+    const files = r.code.commits.get(r.code.branches.get(branch) ?? "")?.files ?? new Map();
+    const existing = files.get(path);
+    if (isDir(files, path))
       return response.untyped(unprocessable("Content", "path", "already_exists"));
     if (existing && body.sha !== existing) {
       return response.untyped(
@@ -472,6 +499,7 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const r = codeRepo(params.owner, params.repo);
     if (!r) return response.untyped(notFound());
+    if (isEmpty(r.code)) return response.untyped(conflict("Git Repository is empty."));
     const tip = at(r.code, query.get("sha"), r.repo.default_branch ?? "main");
     if (!tip) return response.untyped(notFound());
     const path = query.get("path")?.replace(/^\/+|\/+$/g, "");
@@ -510,11 +538,9 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const r = codeRepo(params.owner, params.repo);
     const c = r && at(r.code, params.ref, params.ref);
-    if (!r || !c) {
-      return r
-        ? response.untyped(unprocessable("Commit", "sha", "invalid"))
-        : response.untyped(notFound());
-    }
+    if (!r) return response.untyped(notFound());
+    if (isEmpty(r.code)) return response.untyped(conflict("Git Repository is empty."));
+    if (!c) return response.untyped(noCommit(params.ref));
     return response(200).json(restCommit(r.code, r.repo, c, true));
   }),
 
@@ -710,8 +736,10 @@ export const handlers = [
     const fault = await gate("code-resolve");
     if (fault) return response.untyped(fault);
     const r = codeRepo(params.owner, params.repo);
-    const hit = r && splitSplat(r.code, params.splat);
-    if (!r || !hit) return response.untyped(notFound());
+    if (r && isEmpty(r.code)) return response.untyped(emptyRepo());
+    if (!r) return response.untyped(notFound());
+    const hit = splitSplat(r.code, params.splat);
+    if (!hit) return response.untyped(noCommit(params.splat.split("/")[0]));
     const c = r.code.commits.get(hit.sha)!;
     const type =
       hit.path === "" || isDir(c.files, hit.path) ? "dir" : c.files.has(hit.path) ? "file" : null;
@@ -728,6 +756,7 @@ export const handlers = [
       const fault = await gate("code-tree-commits");
       if (fault) return response.untyped(fault);
       const r = codeRepo(params.owner, params.repo);
+      if (r && isEmpty(r.code)) return response.untyped(emptyRepo());
       const c = r && at(r.code, params.ref, params.ref);
       if (!r || !c) return response.untyped(notFound());
       const dir = ("path" in params ? params.path : "").replace(/^\/+|\/+$/g, "");
@@ -753,9 +782,20 @@ export const handlers = [
     if (fault) return response.untyped(fault);
     const r = codeRepo(params.owner, params.repo);
     const c = r && at(r.code, params.ref, params.ref);
-    const owners = r && c && blame(r.code, c, params.path);
-    if (!c || !owners) return response.untyped(notFound());
-    const lines = (decodeText(blob(c.files.get(params.path)!)!.b64) ?? "").split("\n");
+    const key = c?.files.get(params.path);
+    if (!r || !c || !key) return response.untyped(notFound());
+    const owners = blame(r.code, c, params.path);
+    if (!owners) {
+      return response(200).json({
+        path: params.path,
+        binary: true,
+        lines: [],
+        ranges: [],
+        oldest: c.date,
+        newest: c.date,
+      });
+    }
+    const lines = (decodeText(blob(key)!.b64) ?? "").split("\n");
     if (lines.at(-1) === "") lines.pop();
     const ranges: { start: number; end: number; commit: CommitSummary }[] = [];
     owners.forEach((commit, i) => {
@@ -766,6 +806,7 @@ export const handlers = [
     const dates = owners.map((o) => o.date).sort();
     return response(200).json({
       path: params.path,
+      binary: false,
       lines,
       ranges,
       oldest: dates[0] ?? c.date,
@@ -777,6 +818,8 @@ export const handlers = [
   ui.get("/repos/{owner}/{repo}/readme", async ({ params, query, response }) => {
     const fault = await gate("code-readme");
     if (fault) return response.untyped(fault);
+    const empty = codeRepo(params.owner, params.repo)?.code;
+    if (empty && isEmpty(empty)) return response.untyped(emptyRepo());
     const hit = findReadme(params, query.get("ref"));
     if (!hit) return response.untyped(notFound());
     const b = blob(hit.key)!;

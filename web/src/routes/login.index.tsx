@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useForm } from "@tanstack/react-form";
 import { CheckmarkCircle02Icon, Login01Icon, SmartPhone01Icon } from "@hugeicons/core-free-icons";
 import { AuthCard } from "@/areas/account/auth-shell";
-import { failed, TextField } from "@/areas/account/kit";
+import { failed, formRules, TextField } from "@/areas/account/kit";
 import { call, ValidationError } from "@/areas/account/queries";
 import { FactorEntry } from "@/areas/account/factor-entry";
 import { ui, type FactorMethods, type Proof } from "@/areas/account/ui-api";
@@ -23,14 +23,23 @@ type Step =
   | { kind: "two-factor"; attempt: string; login: string; methods: FactorMethods }
   | { kind: "done"; login: string };
 
+// Only a path on this origin, resolved the way the browser will resolve it: `/\host`,
+// `//host`, or `https:host` would leave the site. The shell prerender has no window, so it
+// resolves against a stand-in origin, which gives the same answer.
+function sameOriginPath(v: unknown): string | undefined {
+  if (typeof v !== "string" || !v.startsWith("/")) return;
+  const origin = typeof window === "undefined" ? "http://localhost" : window.location.origin;
+  try {
+    const url = new URL(v, origin);
+    if (url.origin === origin) return url.pathname + url.search + url.hash;
+  } catch {
+    // Not a URL at all.
+  }
+}
+
 export const Route = createFileRoute("/login/")({
   validateSearch: (s: Record<string, unknown>): { return_to?: string } => ({
-    return_to:
-      typeof s.return_to === "string" &&
-      s.return_to.startsWith("/") &&
-      !s.return_to.startsWith("//")
-        ? s.return_to
-        : undefined,
+    return_to: sameOriginPath(s.return_to),
   }),
   component: LoginPage,
 });
@@ -74,6 +83,7 @@ function PasswordStep({ onNext, return_to }: { onNext: (s: Step) => void; return
       call(ui.POST("/login/session", { body: v })),
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { login: "", password: "" },
     onSubmit: async ({ value }) => {
       setError(undefined);

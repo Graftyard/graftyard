@@ -171,9 +171,17 @@ function Repositories({ owner }: { owner: string }) {
       direction: sort === "full_name" ? "asc" : "desc",
     }),
   );
+  // The chosen language stays listed when this type has none of it, so the select shows
+  // why the list is empty and can clear it.
   const languages = useMemo(
-    () => [...new Set(data.flatMap((r) => (r.language ? [r.language] : [])))].sort(),
-    [data],
+    () =>
+      [
+        ...new Set([
+          ...data.flatMap((r) => (r.language ? [r.language] : [])),
+          ...(search.language ? [search.language] : []),
+        ]),
+      ].sort(),
+    [data, search.language],
   );
   const shown = data.filter((r) => matchRepo(r, q, search.language ?? ""));
   const set = (patch: Partial<Search>) =>
@@ -181,7 +189,7 @@ function Repositories({ owner }: { owner: string }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="max-w-sm flex-1">
+        <InputGroup className="max-w-sm min-w-48 basis-full sm:basis-auto sm:flex-1">
           <InputGroupAddon>
             <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
           </InputGroupAddon>

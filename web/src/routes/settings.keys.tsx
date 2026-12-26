@@ -17,6 +17,7 @@ import {
   EmptyRow,
   failed,
   formatDate,
+  formRules,
   Section,
   SubmitButton,
   TextField,
@@ -207,6 +208,7 @@ function AddSshKey({ onDone }: { onDone: () => void }) {
     },
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { title: "", type: "authentication" as "authentication" | "signing", key: "" },
     onSubmit: async ({ value }) => {
       try {
@@ -393,6 +395,7 @@ function AddGpgKey({ onDone }: { onDone: () => void }) {
     },
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { name: "", armored_public_key: "" },
     onSubmit: async ({ value }) => {
       try {

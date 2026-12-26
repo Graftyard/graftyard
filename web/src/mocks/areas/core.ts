@@ -23,7 +23,11 @@ export const handlers = [
   http.get("/user/repos", async ({ query, response }) => {
     const fault = await gate("repos");
     if (fault) return response.untyped(fault);
-    const repos = db.repos().sort((a, b) => a.full_name.localeCompare(b.full_name));
+    // The viewer's own repositories and their organizations', not other people's forks.
+    const repos = db
+      .repos()
+      .filter((r) => r.owner.type === "Organization" || r.owner.login === db.me.login)
+      .sort((a, b) => a.full_name.localeCompare(b.full_name));
     return response(200).json(page(repos, query));
   }),
 

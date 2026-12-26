@@ -10,6 +10,7 @@ import {
   applyServerErrors,
   Confirm,
   failed,
+  formRules,
   Section,
   SubmitButton,
   TextField,
@@ -140,6 +141,7 @@ function AddEmail() {
     },
   });
   const form = useForm({
+    ...formRules,
     defaultValues: { email: "" },
     onSubmit: async ({ value, formApi }) => {
       try {
