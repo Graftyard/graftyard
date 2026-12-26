@@ -503,6 +503,7 @@ id::audit::Owed 6 Delete 06020201
 id::audit::Owed 7 Fork 070201610161020161020201
 id::audit::Owed 8 Undelete 080202020161
 id::audit::Owed 9 Account 09020000
+id::audit::Owed 10 OwnerMove 0a0201
 id::AccountKind 0 User 00
 id::AccountKind 1 Org 01
 id::AccountKind 2 Enterprise 02
