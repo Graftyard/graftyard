@@ -629,7 +629,7 @@ mod tests {
             }
         };
         let sleep = |d: Duration| At(clock.clone(), clock.get() + d.as_millis() as u64);
-        let mut f = Box::pin(super::client_past_version(read, sleep));
+        let mut f = std::pin::pin!(super::client_past_version(read, sleep));
         for _ in 0..60_000 {
             if let Some(r) = f.as_mut().now_or_never() {
                 return (r.unwrap(), clock.get());

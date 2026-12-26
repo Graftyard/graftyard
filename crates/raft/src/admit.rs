@@ -293,7 +293,7 @@ impl Drain {
         let from = now.0.saturating_sub(DRAIN_WINDOW.as_millis() as u64);
         let (n, ms) =
             self.runs.iter().filter(|r| r.0.0 >= from).fold((0u64, 0u64), |(n, ms), r| (n + u64::from(r.1), ms + r.2));
-        (ms >= DRAIN_MIN.as_millis() as u64).then(|| n as f32 * 1000.0 / ms as f32)
+        (ms >= DRAIN_MIN.as_millis() as u64).then_some(n as f32 * 1000.0 / ms as f32)
     }
 }
 

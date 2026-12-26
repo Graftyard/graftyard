@@ -1290,7 +1290,7 @@ fn dispatch_goes_first_in_the_turn_and_the_rest_never_starve() {
     let held = std::pin::pin!(turn.take(MergeCause::HeadPush));
     let Poll::Ready(held) = held.poll(&mut cx) else { panic!("a free turn is taken at once") };
     let mut a = Box::pin(turn.take(MergeCause::Dispatch));
-    let mut b = Box::pin(turn.take(MergeCause::Get));
+    let mut b = std::pin::pin!(turn.take(MergeCause::Get));
     assert!(a.as_mut().poll(&mut cx).is_pending() && b.as_mut().poll(&mut cx).is_pending());
     assert_eq!(turn.waiting(), 2);
     drop(held);

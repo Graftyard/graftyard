@@ -7816,7 +7816,7 @@ mod tests {
                 names(acct, rec)
             }
         };
-        let mut f = Box::pin(chained(guess, first, second, third));
+        let mut f = std::pin::pin!(chained(guess, first, second, third));
         for _ in 0..1_000 {
             if let Some(out) = f.as_mut().now_or_never() {
                 return (out, clock.get(), log.borrow().clone());

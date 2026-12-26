@@ -3107,7 +3107,7 @@ where
         Some(_) => Receipt::Missed { report: true },
         None => Receipt::Missed { report: !busy },
     };
-    let mut send = Box::pin(send);
+    let mut send = std::pin::pin!(send);
     loop {
         if let Either::Left((r, _)) = select(send.as_mut(), Box::pin(wait(COMMIT_RECEIPT))).await {
             return ended(r, busy());
@@ -4903,7 +4903,7 @@ mod tests {
         }
         let (c1, c2, c3, c4) = (clock.clone(), clock.clone(), clock.clone(), clock.clone());
         let (camp2, camp3, bodies2) = (campaigned.clone(), campaigned.clone(), bodies.clone());
-        let mut req = Box::pin(lookup(
+        let mut req = std::pin::pin!(lookup(
             chain,
             move || c1.get(),
             move |k| {
@@ -6211,7 +6211,7 @@ mod tests {
         let all_reports = Rc::new(Cell::new(0u32));
         let led = Rc::new(Cell::new(false));
         let (c1, c2, r, l1, l2) = (clock.clone(), clock.clone(), all_reports.clone(), led.clone(), led.clone());
-        let mut req = Box::pin(lookup(
+        let mut req = std::pin::pin!(lookup(
             chain,
             move || c1.get(),
             move |k| {
@@ -6275,7 +6275,7 @@ mod tests {
         let reports = Rc::new(RefCell::new(Vec::new()));
         let (c1, c2, c3, p, r) = (clock.clone(), clock.clone(), clock.clone(), posts.clone(), reports.clone());
         let answer = Rc::new(answer);
-        let mut req = Box::pin(lookup(
+        let mut req = std::pin::pin!(lookup(
             chain,
             move || c1.get(),
             move |k| {
@@ -6450,7 +6450,7 @@ mod tests {
         let f0_posts = Rc::new(Cell::new(0u32));
         let (c1, c2, c3, p) = (clock.clone(), clock.clone(), clock.clone(), posts.clone());
         let (f1n, f2n) = (m(1, generation).do_name.to_string(), m(2, 1).do_name.to_string());
-        let mut req = Box::pin(lookup(
+        let mut req = std::pin::pin!(lookup(
             chain,
             move || c1.get(),
             move |k| {
