@@ -112,6 +112,30 @@ Commands 9 and 10 need the account API on Ben's machine for that run: a short-li
 the dashboard and deleted after, or the thread holds the customer key for those minutes. **That choice is Ben's**
 (`m8-wp9-ben-steps.md`).
 
+## Step 5: F406's read-backs on the first site day
+
+After that day's `FormatsEnable` of F406's four formats (`build/BUILD-PLAN.md`, M8-WP9, "Formats and switches for the
+first site day"), and before the throwaway account's delete, two reads, each with its pass line:
+
+1. **The four formats are enabled in the `Release` view.** Ben writes `f406.txt` with the lines `16.8`, `17.9`,
+   `18.36` and `20.17` (Names 0x10.8, Tokens 0x11.9, Authz 0x12.36, Identity 0x14.17, sorted as `formats.txt` is) and
+   reruns command 11 with it. A rerun reads the group's entries, replays them against the anchor, and posts only what
+   is not enabled (`cli/src/release.rs`, `enable_formats`). **Pass:** it prints `every format in f406.txt is enabled`
+   and posts nothing.
+
+   ```bash copy Copy F406 Read-Back
+   printf '16.8\n17.9\n18.36\n20.17\n' > f406.txt
+   graftyard release enable-formats --formats f406.txt --token-file operator.token \
+     --release-key release.key --key customer.key --edge "$EDGE"
+   ```
+
+2. **The vault's purge brake is clear.** The thread reads the vault's `/status` with `GRAFT_PROD_VAULT_STATUS_TOKEN`
+   (`docs/admin-guide.md`, the vault's status). **Pass:** `at` is under a minute old, `error` is absent, and
+   `purges` is present with no `brake` key: each pass writes `purges` and sets `brake` only while the brake holds
+   (`workers/vault/src/worker.rs`; `crates/release/src/status.rs`, `VaultPurges`). A `purges` missing altogether is a
+   vault built before F406, which fails the read. With the brake set, no account delete is tried that day, and the release is Ben's
+   (`graftyard vault purge --release-brake`).
+
 ## Step 2's sealed settings
 
 The seal makes every variable and binding below final (`docs/admin-guide.md`, "What the seal checks, and what you
