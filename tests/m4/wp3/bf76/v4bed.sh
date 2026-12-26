@@ -9,7 +9,7 @@ cache=${BF76_BUNDLES:-$B/bundles}
 mkdir -p "$cache" "$B/v4"
 fetch() { # repo sha path out
   [ -s "$cache/$4" ] && return 0
-  curl -sfL -m 120 -o "$cache/$4" "https://raw.githubusercontent.com/actions/$1/$2/$3"
+  curl -sfL --retry 5 --retry-delay 3 -m 120 -o "$cache/$4" "https://raw.githubusercontent.com/actions/$1/$2/$3"
 }
 fetch upload-artifact ea165f8d65b6e75b540449e92b4886f43607fa02 dist/upload/index.js up.js \
   && fetch download-artifact d3f86a106a0bac45b974a628896c90dbdf5c8093 dist/index.js down.js \
