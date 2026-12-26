@@ -4,7 +4,8 @@
 //! agents executor key in the agents account's Secrets Store.
 //!
 //! It is `graftyard apps init` (`cli/src/apps.rs`) for the agents account, and runs in the same two steps, because the
-//! App ids are the slug claims' answers and no operator route exists yet (`decisions/OPEN-QUESTIONS.md`, R14):
+//! App ids are the slug claims' answers. `graftyard import send` commits each request file
+//! (`decisions/OPEN-QUESTIONS.md`, R14):
 //!
 //! - `--host <host>` draws an RSA-2048 key per App, a 32-byte webhook secret (64 hex characters), and a 32-byte
 //!   Ed25519 seed for the agents executor key, writes all four to the agents account's Secrets Store and nowhere else,
@@ -270,7 +271,7 @@ fn init_with(cf: &Cf, t: &InstallToml, host: &str, opts: &InitOpts, out: &Path) 
         saved.agents_executor
     );
     println!(
-        "no operator route yet (R14): send the two ClaimSlug requests in {}, then run `graftyard agents init \
+        "send the two ClaimSlug requests in {} with `graftyard import send`, then run `graftyard agents init \
          --app-ids <graftyard-agent id>,<graftyard-workspace id> --out {}`",
         claims_path.display(),
         out.display()

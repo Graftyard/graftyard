@@ -2,9 +2,9 @@
 //! step 1; `build/BUILD-PLAN.md`, AM2-WP1): registers `Graftyard MCP` and `graftyard-insights` in the install account
 //! and stores their keys, the MCP client secret, and `graft-mcp`'s sealing key in the install's Secrets Store.
 //!
-//! No operator route exists yet (`decisions/OPEN-QUESTIONS.md`, R14), so, as `admin bootstrap` does, the command
-//! writes the commands each leader decides as request files. The App ids are the slug claims' answers, so it runs in
-//! two steps, as `tests/am1/rest/apps.mjs` sends them:
+//! As `admin bootstrap` does, the command writes the commands each leader decides as request files, which
+//! `graftyard import send` commits (`decisions/OPEN-QUESTIONS.md`, R14). The App ids are the slug claims' answers, so
+//! it runs in two steps, as `tests/am1/rest/apps.mjs` sends them:
 //!
 //! - `--host <host>` draws an RSA-2048 key per App, the MCP client secret, and the sealing key, writes all four to
 //!   Secrets Store and nowhere else, then writes `apps.json` (public halves and hashes only) and the two `ClaimSlug`
@@ -371,7 +371,7 @@ fn init_with(cf: &Cf, t: &InstallToml, host: &str, opts: &InitOpts, out: &Path) 
     write_requests(&claims_path, &reqs)?;
     println!("wrote {} (public keys and the client secret's hash only)", state.display());
     println!(
-        "no operator route yet (R14): send the two ClaimSlug requests in {}, then run `graftyard apps init \
+        "send the two ClaimSlug requests in {} with `graftyard import send`, then run `graftyard apps init \
          --app-ids <graftyard-mcp id>,<graftyard-insights id> --out {}`",
         claims_path.display(),
         out.display()
