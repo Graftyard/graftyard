@@ -1,0 +1,13 @@
+{
+  "id": "1c5b8da10a7347b2ad022e354d6f6595",
+  "modified_on": "2026-12-08T22:22:54.549493Z",
+  "origin_worker_name": "graft-m3f-edge",
+  "origin_worker_status": "available",
+  "protocol": "tcp/22",
+  "dns": {
+    "type": "CNAME",
+    "name": "ssh.graftyard.dev"
+  },
+  "traffic_type": "worker",
+  "origin_worker_id": "2b1732ace170464fa9a7146959da3fd5"
+}

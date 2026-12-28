@@ -52,7 +52,7 @@ The agent layer adds no GHES path and changes no GHES 3.22 response for a client
 
 Graftyard uses only Cloudflare products. A product enters the design only if the first table of `research/cloudflare.md` lists it with a usable status, and `design/DESIGN.md`, "Stack", copies that status. `scripts/check_design.py` enforces both. Workers KV, D1, Artifacts, and K2 are not used (`decisions/DECISIONS.md`, "KV, D1, and K2 are not used" and "Artifacts is not used").
 
-workerd, the Workers runtime that runs outside Cloudflare, is the one exception. It runs only the read-only lifeboat and evaluation installs, under the defaults in "Four Cloudflare questions still carry the run's defaults" below. The Oracle Cloud VM that relayed plain SSH for `graftyard.dev` is gone: `ssh.graftyard.dev` is a Spectrum Worker app on the zone since 2026-11-20, and Cloudflare is the only product in any serving path ("Operator decision, 2026-11-20, SSH on Cloudflare only" below).
+workerd, the Workers runtime that runs outside Cloudflare, is the one exception. It runs only the read-only lifeboat and evaluation installs, under the defaults in "Four Cloudflare questions still carry the run's defaults" below. The Oracle Cloud VM that relayed plain SSH for `graftyard.dev` is gone: `ssh.graftyard.dev` was a Spectrum Worker app on the zone from 2026-11-20 and is offline from 2026-12-28 until production's cutover, and Cloudflare is the only product in any serving path ("Operator decision, 2026-11-20, SSH on Cloudflare only" and "Operator decision, 2026-12-28, SSH offline until production" below).
 
 ### Three deployment modes, one signed artifact
 
@@ -800,3 +800,12 @@ Model inference has no limit. Cloudflare spend is kept as low as the remaining g
 - **Ben does the key ceremony himself.** The customer and release keys are generated and kept on his machine, as the plan wrote. The lead offered to generate them itself, since its Cloudflare token already reaches every resource; Ben declined. The keys are a second lock outside Cloudflare, so a leaked account token alone cannot rewrite production or its backups.
 - **What waits on it**: LR-9 and LR-5's drill directly, and LR-6 and LR-7 because each runs after `graft-prod`'s first site day. BF-87's 35-day read (LR-2) and LR-10 do not.
 - **graft-m1 and graft-m6a are torn down** (`tests/m8/raw/spendcut/`). graft-m6a's read-back was empty on 2026-12-26. graft-m1's last six buckets were too large to empty object by object, so each carries a lifecycle rule that expires every object and multipart upload after one day (set 2026-12-27 04:35Z); the lead's watchdog deletes the empty buckets.
+
+### Operator decision, 2026-12-28, SSH offline until production
+
+> "is all idle spend shut down on cloudflare?" Then: "can you shut down the ssh stuff too?"
+
+- **`ssh.graftyard.dev` is offline.** Its Spectrum app (`tcp/22`, Worker origin `graft-m3f-edge`) was deleted on 2026-12-28, and its config is saved in `tests/m8/raw/spendcut/ssh-graftyard-dev.spectrum.json`. A stock `git clone git@ssh.graftyard.dev:...` now fails to connect. HTTPS is unchanged.
+- **M8-WP9's step 4 creates the app again** with production's edge as its origin (`tests/m8/results/m8-wp9-plan.md`). The zone's one `tcp/22` slot is free until then.
+- **graft-m3f keeps its scripts and the `SSH_HOST_KEY_A` and `_B` secrets**, which production binds. Its SSH front containers stop on their own an hour after their last session, and with no app nothing starts them. Its deploys no longer need `--ssh`, since no app names its edge.
+- **Orphans left by earlier teardowns were deleted the same day**: graft-m1's and graft-m4a's PR-sync queues, the `graft-m7-workflows` workflows, and graft-m7s's three container applications. graft-m1's six expired buckets were deleted. graft-m3e's three pack buckets, each holding more than 1,000 small packs, carry the same one-day expiry rule from 03:27Z, and the lead's watchdog deletes them once empty.
