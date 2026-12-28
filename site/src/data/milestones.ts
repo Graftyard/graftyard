@@ -9,7 +9,7 @@
 // bf85.md, m7-wp3-bf66.md, bf84-rerun.md, m7-wp6-bf65.md, m7-wp7-restore.md, m7-wp7-restore-time.md, bf86-caps.md,
 // m7-wp3-managed-row.md, m7-wp3-front-content-row.md, m7-wp7-lifeboat-restore.md, m7-wp4-bf62.md, m7-wp5-bf64.md, f280-residency-hosted.md, f280-residency-rerun.md, m7-wp14-deployments-design.md, m7-wp7-l010.md, m7-wp7-l010-m7r2.md, tests/am3/results/fork-hosted-plan.md
 // and lf19.md. The plan wins wherever this file is shorter or older.
-export const asOf = '21 December 2026';
+export const asOf = '28 December 2026';
 const row = (id: string) => ` <span class="rid">${id}</span>`;
 
 export type State = 'done' | 'now' | 'next';
@@ -271,8 +271,12 @@ const plan: Milestone[] = [
         'Release retention: every release a self-hosted customer ran is kept' + row('F376'),
         'Database members bill about 4× less per commit and 30× less per read' + row('K16'),
       ] },
+      { title: 'Done 26 to 28 December', items: [
+        'Every screen of the web app tested in a browser; 110 of 114 findings fixed, the rest features dropped on purpose' + row('web QA'),
+        'Agent Apps registered through the import route, with no harness script' + row('R14'),
+      ] },
       { title: 'Under way', items: [
-        'The production install, waiting on its first step' + row('M8-WP9'),
+        'The production install, waiting on the operator\'s pager and key ceremony' + row('M8-WP9'),
         'The 2,000-developer load run: part 1 ran for $12; part 2 is redesigned to about $90 and waits on production' + row('M8-WP6'),
       ] },
       { title: 'After that', items: [
