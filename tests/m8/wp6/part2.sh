@@ -27,7 +27,7 @@ mkdir -p "$L"
 # figure that holds if K16's fix saves nothing on Cloudflare: the load's fit drops a step only if even that rate
 # would pass SCALE_STOP. ACCT_STOP sits $8 under the account's $180 a UTC day: a read lags the meter by minutes, the
 # chain reads every 2 minutes at up to about $35 an hour, and `down` spends about $1 after the stop.
-export STOP=200 ACCT_STOP=${ACCT_STOP:-172} SCALE_STOP=185 SCALE_USD_PER_M=68.5 CHECK_S=120
+export STOP=200 ACCT_STOP=${ACCT_STOP:-172} SCALE_STOP=${SCALE_STOP:-185} SCALE_USD_PER_M=68.5 CHECK_S=120
 export SHARD_INSTANCE=standard-4 NETS_N=30 CAL_USERS=2000 CAL_PAR=8 CAL_N=240 SCALE_MERGES=1
 export LINUX_BARE=$HOME/m8seed/linux.git LINUX_PLAN=$HOME/m8seed/linux.plan GIT_BARE=$HOME/m8seed/git.git
 # A 10-minute ramp at 60/s and 120/s, then 180/s to the end of the window: 3 h for F, 2 h for G.

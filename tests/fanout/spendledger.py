@@ -95,7 +95,10 @@ def added(a, b, live):
     """What the ledger adds to a meter read of [a, b], by prefix: each record's dollars in the window less what the live
     meter still names under its prefix (`live(prefix)`), never below 0. While the install exists the meter names its
     spend and this adds about 0; once it is deleted, nearly all of it."""
-    return {r["prefix"]: round(max(0.0, in_window(r, a, b) - live(r["prefix"])), 4) for r in records(a, b)}
+    by = {}
+    for r in records(a, b):
+        by[r["prefix"]] = by.get(r["prefix"], 0.0) + in_window(r, a, b)
+    return {p: round(max(0.0, x - live(p)), 4) for p, x in by.items()}
 
 
 if __name__ == "__main__":

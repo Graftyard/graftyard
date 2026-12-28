@@ -155,6 +155,33 @@ It waits for the next 00:30Z, then runs `run7.sh`'s self-tearing chain from `pre
 
 `down`, on any exit, reads the prefix's spend by component into `by.jsonl`, writes the spend ledger (so `ACCT_STOP` and later account reads still see the row after its teardown), deletes every resource under the prefix and reads it back. A $0 run with `STUB=1 NOW=1` and stub steps (`stub-slim` at a $999 spend) stopped at the $200 line during the step and ran `down` against the empty prefix.
 
+## Before Part 2 runs (written 2026-12-28 from M8-WP6's thread, which is archived)
+
+Part 2 waits on `graft-prod`'s first site day (M8-WP9 step 5), which waits on Ben's step 0 (`FRAME.md`, "Operator decision, 2026-12-26, production's step 0 deferred; Ben keeps the key ceremony"). Nothing below is decided by a new ruling; each item is a fact or setting the thread held that the sections above leave out. A fresh owner starts here.
+
+**Pick F or G by a number.** After the first site day, read `graft-prod`'s member Durable Object duration per request from Analytics and divide Part 1's (3 to 4.4 s a request, `m8-wp6-k16.md`) by it. That quotient is `DURATION_CUT`. Run F if it is 2 or more, and G if it is under 2. At a cut of 2, `NETS=30 WINDOW_H=3 SEED_H=1 DURATION_CUT=2 python3 tests/m8/wp6/estimate.py tests/m8/wp6/part1-rates.json` gives F $111 to $135, which with production's $4 to $9 leaves the account's $180 a margin of $36 or more. At a cut of 1 F is $147 to $179 and could meet the account stop in its last half hour; G is $102 to $124.
+
+**Stops as `part2.sh` sets them.** `STOP=200` on the prefix, `ACCT_STOP=172` on the account (a choice the thread made and the lead never ruled on; 175 was Part 1's), `SCALE_STOP=185` on the load. `SCALE_STOP` sits above `ACCT_STOP`, so in the no-fix case the account stop ends the chain before the load ends itself and the load's summary is lost; set `SCALE_STOP=160` in the command if the chosen shape's high estimate is within $20 of `ACCT_STOP`.
+
+**The latency early stop above is not wired.** "Commit p99 passes 5 s for 5 minutes" is not implemented: `drive.mjs`'s `ABORT_AFTER_MIN` judges BF-62's guard, not a p99 line, and `part2.sh` leaves it unset as Part 1 did. Until it is built, a failing row runs to its window's end under the dollar stops.
+
+**Proven only partly at $0.** The stub run (`STUB=1 NOW=1`) skipped `acct_over`, so the `ACCT_STOP` path has never fired; it rests on `run7.sh`'s code and BF-62's rows. It also never wrote `by.jsonl` or the ledger, which rest on Part 1's evidence. Its `down` sweep logged `FileNotFoundError` on a missing `bed.token` and still exited 0, so read `down`'s log, not only its exit code.
+
+**The seed inputs are not in the repo.** `~/m8seed/linux.git` and `~/m8seed/git.git` are bare clones of torvalds/linux and git/git, and `~/m8seed/linux.plan` is `python3 tests/fanout/b034plan.py ~/m8seed/linux.git ~/m8seed/linux.plan` (about 5 GB of pushes in 60 MB steps). They lived on the WP6 thread's orb; a new orb rebuilds them before step 3 below, about an hour of clone time and $0.
+
+**Launch, in order.**
+
+1. Wait for the first site day and the lead's GO. No hosted run before both.
+2. Choose F or G as above. Check that the next UTC day runs no other row above $10; the launcher does not check.
+3. In a fresh worktree at origin/main with a clean tree, rebuild `~/m8seed` if it is missing.
+4. `amp orb service start m8scale2 --command 'bash tests/m8/wp6/part2.sh'` (F), or with `SHAPE=G`. It waits for the next 00:30Z.
+5. Watch `~/.cache/m8scale-p2/marks.log`. If the chain cannot stop service `m8scale2` itself, stop it by hand.
+6. After `down`: read back the prefix empty, check `by.jsonl` and the ledger record, then write `tests/m8/results/m8-wp6-part2.md` and LR-6's row.
+
+**A rerun needs new state directories.** After a finished row, `chain.lock` and `down.done` make the chain do nothing; set new `K` and `L` (for example `~/.graft-m8scale-p3`). Two ledger records for one prefix in one window now add up (`tests/fanout/spendledger.py`, `added`), so a same-day retry is counted whole.
+
+**Accepted risks.** An orb pause during the 7 to 8 hour row kills the chain while the resources keep billing; the lead's 6-hourly watchdog tears a prefix down on its two-run rule. The `nets` step's duration was never measured, and the 96 minutes for `users` is extrapolated from Part 1's 300 users in 866 s.
+
 ## Decisions this plan needs
 
 1. **N**, the number of networks the run uses, and the margin on the bill (±25% proposed).

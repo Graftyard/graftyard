@@ -148,6 +148,24 @@ All of it, in step 8, as Ben chose. After step 4 no Spectrum app names graft-m3f
 
 M8-WP2 and WP4 ran their last m3f rows on 2026-12-18 and 12-19, and LR-5's first half ran there on 12-19. No open package names graft-m3f after WP9.
 
+## Starting from step 0 (written 2026-12-28 from M8-WP2's thread, which is archived)
+
+Ben deferred step 0 on 2026-12-26 and keeps the key ceremony himself (`FRAME.md`, "Operator decision, 2026-12-26, production's step 0 deferred; Ben keeps the key ceremony"). The lead does not ask for it; Ben says when he is ready. A fresh owner of M8-WP9 starts here, with `m8-wp9-ben-steps.md` for step 0 and `m8-wp9-commands.md` for steps 1 and 2.
+
+**On the day step 0 arrives, in order.**
+
+1. Rebuild R0 from the latest main whose CI passed (the sheet's `f1959d6d` pin is stale), then update the sheet's module SHA-256 table and Ben's `git checkout <R0 commit>` build line, and push them before Ben runs command 1.
+2. Put the API-token choice to Ben with the commands: for commands 9 and 10 (and `install --release`) he makes short-lived account tokens on his machine, or the thread holds the customer key for those minutes (`m8-wp9-commands.md`, "11. Formats"). It was never put to him.
+3. Ben runs the 11 commands; the thread runs step 2's sealed settings (`m8-wp9-commands.md`, "Step 2's sealed settings").
+
+**Unverified going in.** Slot 1 of the deploy token, read token and mint key, and `graft-prod-INSIGHTS_APP_KEY_B`, start as placeholders. That they are safe rests on reading `workers/ops/src/exec.rs`, not on an install, and a binding to a missing secret may fail the site deploy (`workers/site/deploy.mjs`). If step 2's deploy fails on a binding, write a real key into the slot rather than changing the plan's bindings.
+
+**Open questions this install closes.** R30: step 2's `graftyard sites add --image` and step 5's site day are the first product install to start shards from a CLI-uploaded image; record a shard starting on the new image in R30's row. F130: after step 4's host cutover, `graftyard oidc bic-rule` and `graftyard oidc check` as Python-urllib, recorded before (403, 1010) and after (200) in F130's row (`m8-wp9-commands.md` places them after step 4). R35 closes on step 4's SSH checks; F393 takes step 5's pager-ledger read.
+
+**Email.** Email Sending's 200 a day is shared with every test install, and production is the only script with `--email` (all 43 deployed scripts had no Email Sending binding on 2026-12-20, and the day's count was 0). Request the quota increase (`docs/on-call.md`, "Email Sending's daily quota") once mail links open after step 4; no test install takes `--email` while production runs.
+
+**Local beds on an orb.** Run beds whose data needs durable writes under `/dev/shm`, not `/home/user`: at about 50 kB/s of dsync writes, an opsbed under `/home/user` answered 503 "created, but no member leads" on every Tokens precreate range after about 490 s, and the same build under `/dev/shm` installed in 665 s (R14's check, 2026-12-26).
+
 ## Decisions this plan needs
 
 1. **Approve the plan**, including step 4's in-place origin change and step 8's whole teardown of graft-m3f.
